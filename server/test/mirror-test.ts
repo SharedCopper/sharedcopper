@@ -19,8 +19,9 @@
 //      mirror): nothing imported, the reason in the status, removing it brings the mirror back in; docs
 //      on the mirror while SharedCopper has an import of its own: merged (both parents), not diverged
 //   7. a tag the mirror already has elsewhere: refused, never replaced
-//   8. the GitHub App: the installation token asked for that repository with contents:write, git
-//      authenticated with it; a repository without the App installed is an error that says so
+//   8. the GitHub App: set only by an owner of the project's org (an editor: 403) whose GitHub sign-in can push
+//      to the repository through the App (can't reach it, or only read: 400, saying so); the installation token
+//      asked for that repository with contents:write, git authenticated with it
 //   9. a server without the App while a project uses it refuses to start; the schedule syncs on its own
 //  10. no token in the server's log; DELETE removes the mirror
 //
@@ -35,7 +36,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { testOrg, TEST_ORG } from "./test-org.ts";
+import { testAccount, testSession, TEST_ORG, withTestAccount } from "./test-org.ts";
 
 const { values: opt } = parseArgs({
   options: {
@@ -84,6 +85,9 @@ function readTree(dir: string) {
 const TOKEN = `glpat-${randomBytes(12).toString("hex")}`;
 const ADMIN = `admin-${randomBytes(12).toString("hex")}`;
 const APP_ID = "424242";
+// GitHub users' tokens (signing in with the App): one who may push to acme/board-gh, one who may only read it
+const USER_PUSH = `ghu_${randomBytes(12).toString("hex")}`;
+const USER_READ = `ghu_${randomBytes(12).toString("hex")}`;
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
 // GitHub hands out PKCS#1 ("BEGIN RSA PRIVATE KEY")
 writeFileSync(join(out, "app.pem"), keys.privateKey.export({ type: "pkcs1", format: "pem" }));
@@ -94,8 +98,10 @@ writeFileSync(join(out, "mirror.key"), `${randomBytes(32).toString("base64")}\n`
 const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(out, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_CEILING_DIRECTORIES: dirname(out) };
 writeFileSync(join(out, "gitconfig"), "[init]\n\tdefaultBranch = master\n[advice]\n\tdetachedHead = false\n");
 const gitLog: string[] = [];
+/** SharedCopper's own remote as Test (startServer): a token as the password, for that origin only. */
+let scAuth: string[] = [];
 function git(cwd: string, args: string[], who = "Erin") {
-  const r = spawnSync("git", ["-c", `user.name=${who}`, "-c", `user.email=${who.toLowerCase()}@example.com`, ...args], { cwd, env: gitEnv, encoding: "utf8" });
+  const r = spawnSync("git", ["-c", `user.name=${who}`, "-c", `user.email=${who.toLowerCase()}@example.com`, ...scAuth, ...args], { cwd, env: gitEnv, encoding: "utf8" });
   gitLog.push(`$ git ${args.join(" ")}  (${cwd}, exit ${r.status})\n${r.stdout}${r.stderr}`);
   return { code: r.status ?? -1, out: r.stdout, err: r.stderr };
 }
@@ -132,7 +138,7 @@ const hostLog = () =>
     .map((l) => JSON.parse(l) as Record<string, unknown>);
 let hostProc: ChildProcess | null = null;
 async function startHost() {
-  const h = spawn(process.execPath, [join(root, "server/test/mirror-host.ts"), "--port", String(hostPort), "--root", join(out, "host"), "--token", TOKEN, "--admin", ADMIN, "--app-id", APP_ID, "--public-key", join(out, "app.pub.pem"), "--installed", "acme/board-gh", "--log", hostLogFile], { stdio: ["ignore", "pipe", "inherit"] });
+  const h = spawn(process.execPath, [join(root, "server/test/mirror-host.ts"), "--port", String(hostPort), "--root", join(out, "host"), "--token", TOKEN, "--admin", ADMIN, "--app-id", APP_ID, "--public-key", join(out, "app.pub.pem"), "--installed", "acme/board-gh", "--user-push", USER_PUSH, "--user-read", USER_READ, "--log", hostLogFile], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((ok, fail) => {
     h.stdout!.on("data", (d) => String(d).includes("listening") && ok());
     h.on("exit", (code) => fail(new Error(`the host exited ${code}`)));
@@ -144,11 +150,16 @@ async function startHost() {
 let server: ChildProcess | null = null;
 const serverLog: string[] = [];
 const appEnv = { GITHUB_APP_ID: APP_ID, GITHUB_APP_PRIVATE_KEY_FILE: join(out, "app.pem"), GITHUB_API_URL: `${hostBase}/api/v3`, GITHUB_URL: `${hostBase}/gh` };
+// Signing in with GitHub (the App's own client): needed to check who may point the App at a repository
+const signInEnv = { PUBLIC_URL: base, GITHUB_CLIENT_ID: "Iv1.mirrortest", GITHUB_CLIENT_SECRET: "mirror-test-secret" };
 async function startServer(dataDir: string, extra: Record<string, string>) {
-  const env: NodeJS.ProcessEnv = { ...process.env, SHAREDCOPPER_REVISION: "mirror-test", MIRROR_KEY_FILE: join(out, "mirror.key"), ...extra };
+  const env: NodeJS.ProcessEnv = { ...process.env, SHAREDCOPPER_REVISION: "mirror-test", MIRROR_KEY_FILE: join(out, "mirror.key"), ...signInEnv, ...extra };
   for (const k of ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY_FILE", "GITHUB_API_URL", "GITHUB_URL", "GIT_MIRROR_EVERY_H"]) if (!(k in extra)) delete env[k];
-  testOrg(dataDir);
-  const s = spawn(process.execPath, [join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", dataDir, ...(opt.fonts ? ["--fonts", opt.fonts] : [])], { stdio: ["ignore", "pipe", "pipe"], env });
+  // Test, the org's owner, has signed in with GitHub too (they may push to acme/board-gh)
+  testAccount(dataDir, { login: TEST_ORG, name: "Test", githubToken: USER_PUSH });
+  const args = withTestAccount([join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", dataDir, ...(opt.fonts ? ["--fonts", opt.fonts] : [])]);
+  scAuth = ["-c", `http.${base}/.extraHeader=Authorization: Basic ${Buffer.from(`git:${testSession().token}`).toString("base64")}`];
+  const s = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"], env });
   const lines: string[] = [];
   s.stdout!.on("data", (d) => (lines.push(String(d)), serverLog.push(String(d))));
   s.stderr!.on("data", (d) => (lines.push(String(d)), serverLog.push(String(d))));
@@ -174,8 +185,10 @@ async function stopServer(s: ChildProcess) {
   await exited;
 }
 
-const api = async <T>(method: string, path: string, body?: unknown) => {
-  const r = await fetch(`${base}${path}`, { method, ...(body !== undefined ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}) });
+/** An API call as Test, or as the account named @a as (an editor of "test"). */
+const api = async <T>(method: string, path: string, body?: unknown, as?: string) => {
+  const headers: Record<string, string> = { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...(as ? { cookie: testSession(as).cookie } : {}) };
+  const r = await fetch(`${base}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   return { status: r.status, body: (await r.json()) as T };
 };
 type Status = { at: number; trigger: string; result: string; message: string; ours?: string; theirs?: string | null; branch?: string | null; lines?: string[]; tags?: { pushed: string[]; refused: string[] } };
@@ -208,8 +221,7 @@ try {
   const up = new FormData();
   up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`esp-xb2-head/${p}`, d])))]), "esp-xb2-head.zip");
   up.set("org", TEST_ORG);
-  up.set("by", "Uploader");
-  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string; gitUrl: string };
+  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up, headers: { cookie: testSession("Uploader").cookie } })).json()) as { id: string; board: string; gitUrl: string };
   const id = created.id;
   const scUrl = `${base}${created.gitUrl}`;
   const glUrl = `${hostBase}/gl/acme/board.git`;
@@ -279,8 +291,8 @@ try {
 
   // ---- 4. named versions are tags
   let t4 = Date.now();
-  await api("PUT", `/api/projects/${id}/schematic/history/names/${info3.schSeq}`, { name: "Rev A", by: "Alice" });
-  await api("PUT", `/api/boards/${created.board}/history/names/0`, { name: "Rev A", by: "Bob" });
+  await api("PUT", `/api/projects/${id}/schematic/history/names/${info3.schSeq}`, { name: "Rev A" }, "Alice");
+  await api("PUT", `/api/boards/${created.board}/history/names/0`, { name: "Rev A" }, "Bob");
   st = await nextSync(id, t4, "named");
   host = refsOf(glUrl, true);
   sc = refsOf(scUrl);
@@ -378,12 +390,38 @@ try {
   hostGit(m1, ["tag", "Rev-B", upload]);
   hostGit(m1, ["push", "-q", "origin", "Rev-B"]);
   t4 = Date.now();
-  await api("PUT", `/api/projects/${id}/schematic/history/names/${info3.schSeq}`, { name: "Rev B", by: "Alice" });
+  await api("PUT", `/api/projects/${id}/schematic/history/names/${info3.schSeq}`, { name: "Rev B" }, "Alice");
   st = await nextSync(id, t4, "named");
   host = refsOf(glUrl, true);
   check("tag conflict: refused, the mirror's tag kept", !!st && (st.tags?.refused ?? []).some((t) => t.startsWith("Rev-B")) && host.get("refs/tags/Rev-B") === upload && st.result === "up-to-date", st);
 
   // ---- 8. the GitHub App
+  // Only an owner of the org whose own GitHub account can push there may point the App at a repository
+  const asUser = async (name: string, role: "owner" | "editor", githubToken: string | undefined, repo: string) => {
+    const u = testAccount(data, { login: name.toLowerCase(), name, role, ...(githubToken ? { githubToken } : {}) });
+    const r = await fetch(`${base}/api/projects/${id}/mirror`, { method: "PUT", body: JSON.stringify({ kind: "github-app", repo }), headers: { "Content-Type": "application/json", cookie: u.cookie } });
+    return { status: r.status, error: ((await r.json()) as { error?: string }).error ?? "" };
+  };
+  const refusals = {
+    editor: await asUser("Ed", "editor", USER_PUSH, "acme/board-gh"),
+    noGitHub: await asUser("Olive", "owner", undefined, "acme/board-gh"),
+    readOnly: await asUser("Rhea", "owner", USER_READ, "acme/board-gh"),
+    notInstalled: await asUser("Rhea", "owner", USER_READ, "acme/other"),
+    signedOut: await (async () => {
+      const r = await fetch(`${base}/api/projects/${id}/mirror`, { method: "PUT", body: JSON.stringify({ kind: "github-app", repo: "acme/board-gh" }), headers: { "Content-Type": "application/json", cookie: "" } });
+      return { status: r.status, error: "" };
+    })(),
+  };
+  check(
+    "GitHub App: refused for an editor (403), an owner without GitHub sign-in (403), one who can only read there or can't reach it through the App (400), and the signed out (404)",
+    refusals.editor.status === 403 &&
+      refusals.noGitHub.status === 403 && /Sign in with GitHub/.test(refusals.noGitHub.error) &&
+      refusals.readOnly.status === 400 && /can't push to acme\/board-gh/.test(refusals.readOnly.error) &&
+      refusals.notInstalled.status === 400 && /can't reach acme\/other through SharedCopper's GitHub App/.test(refusals.notInstalled.error) &&
+      refusals.signedOut.status === 404,
+    refusals,
+  );
+  check("GitHub App: the refusals changed nothing (still the token mirror)", (await api<Info>("GET", `/api/projects/${id}/mirror`)).body.kind === "token");
   const before8 = hostLog().length;
   const t8 = Date.now();
   const gh = await api<Info>("PUT", `/api/projects/${id}/mirror`, { kind: "github-app", repo: "acme/board-gh" });
@@ -398,13 +436,7 @@ try {
   check("GitHub App: found the installation with a valid App JWT", ghLog.some((e) => e.api === "installation" && e.repo === "acme/board-gh" && e.jwt === "ok"), ghLog.filter((e) => e.api));
   check("GitHub App: asked for a token for that repository only, contents:write", tokenAsk?.jwt === "ok" && JSON.stringify(tokenAsk.repositories) === '["board-gh"]' && (tokenAsk.permissions as Record<string, string>)?.contents === "write", tokenAsk);
   check("GitHub App: git authenticated with the installation token", ghLog.some((e) => e.git === "gh/acme/board-gh" && e.user === "app") && !ghLog.some((e) => e.git === "gh/acme/board-gh" && e.user === "refused" && e.auth === "basic"));
-  const t8b = Date.now();
-  await api("PUT", `/api/projects/${id}/mirror`, { kind: "github-app", repo: "acme/other" });
-  st = await nextSync(id, t8b, "new");
-  check("GitHub App: a repository without the App says so", st?.result === "error" && /isn't installed on acme\/other/.test(st.message), st);
-  const t8c = Date.now();
-  await api("PUT", `/api/projects/${id}/mirror`, { kind: "github-app", repo: "acme/board-gh" });
-  await nextSync(id, t8c, "new");
+  check("GitHub App: the setter's GitHub permission was asked with their own token", ghLog.some((e) => e.api === "repo" && e.repo === "acme/board-gh" && e.user === "push"), ghLog.filter((e) => e.api === "repo"));
 
   // ---- 9. a restart without the App: refused; with it and a short schedule: syncs on its own
   await stopServer(server);

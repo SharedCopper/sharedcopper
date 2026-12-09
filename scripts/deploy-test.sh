@@ -54,7 +54,7 @@ wait_healthy() {
 docker volume create "$vol" >/dev/null
 # --health-interval: the image says 30 s; poll faster here so restarts are measured, not waited for
 docker create --name "$name" -p "127.0.0.1:$port:8080" -v "$vol:/data" \
-  -e ALLOWED_HOSTS=$host --health-interval=2s "$image" >/dev/null
+  -e ALLOWED_HOSTS=$host -e PUBLIC_REPOS=deny --health-interval=2s "$image" >/dev/null
 note "image $(docker image inspect -f '{{.Id}}' "$image") ($image)"
 start
 
@@ -78,10 +78,12 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 [ "$(code -H "Host: $host" "$base/")" = 200 ] || die "allowed host refused"
 note "Host guard: evil.example -> 421, $host -> 200"
 note "healthz: $(curl -s "$base/healthz")"
-# Uploads go into an org (accounts phase 2): the test user's, "test" (server/src/admin.ts)
-docker exec "$name" node server/src/admin.ts user add --email test@example.com --name Test --login test >/dev/null
+# Uploads go into an org (accounts phase 2): the test user's, "test", signed in (private repos: no request is
+# answered signed out)
+signin=$(container_signin "$name")
+cookie=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["cookie"])' <<<"$signin")
 
-pw() { DOCKER_EXTRA_ARGS="--network host" in_image playwright node "$ROOT/app/test/deploy.mjs" --base "$base" --out "$OUT" "$@"; }
+pw() { DOCKER_EXTRA_ARGS="--network host" in_image playwright node "$ROOT/app/test/deploy.mjs" --base "$base" --cookie "$cookie" --out "$OUT" "$@"; }
 
 # ---- edit
 pw --phase edit --board "$board" | tee -a "$summary"
@@ -98,8 +100,8 @@ pw --phase verify | tee -a "$summary"
 read -r seq hash < <(python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["crash"]; print(s["seq"], s["hash"])' "$OUT/state.json")
 docker kill -s KILL "$name" >/dev/null
 start
-got=$(curl -s -H "Host: $host" "$base/api/boards/$id/download?format=native" | sha256sum | cut -c1-64)
-gotseq=$(curl -s "$base/api/boards/$id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["seq"])')
+got=$(curl -s -H "Host: $host" -H "Cookie: $cookie" "$base/api/boards/$id/download?format=native" | sha256sum | cut -c1-64)
+gotseq=$(curl -s -H "Cookie: $cookie" "$base/api/boards/$id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["seq"])')
 if [ "$got" = "$hash" ] && [ "$gotseq" = "$seq" ]; then
   note "SIGKILL + start: seq $gotseq and content identical (journal replay)"
 else
@@ -115,7 +117,7 @@ head -40 "$OUT/v10-diff.txt" | tee -a "$summary"
 
 # ---- another tool's board, converted by the image's server (KiCad's importer test data)
 eagle=$BUILD/src/kicad/qa/data/pcbnew/plugins/eagle/test_eagle_23016/test_eagle.brd
-r=$(curl -s -w '\n%{http_code}' -F "file=@$eagle" -F "by=deploy-test" -F org=test "$base/api/convert")
+r=$(curl -s -w '\n%{http_code}' -H "Cookie: $cookie" -F "file=@$eagle" -F org=test "$base/api/convert")
 [ "${r##*$'\n'}" = 201 ] || die "POST /api/convert: $r"
 note "convert (Eagle): $(python3 -c 'import json,sys; j=json.loads(sys.argv[1]); print(j["name"], j["report"]["source_format"], j["report"]["statistics"])' "${r%$'\n'*}")"
 note "deploy test passed"

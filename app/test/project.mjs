@@ -46,7 +46,7 @@ import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
-import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
+import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -90,7 +90,7 @@ const serverLog = [];
 async function startServer() {
   const proc = spawn(
     process.execPath,
-    withTestOrg([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
+    withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   const from = serverLog.length;
@@ -130,7 +130,7 @@ const logs = [];
 const shot = (page, name) => page.screenshot({ path: join(out, `${renderer}-${name}.png`) });
 
 async function newPage(viewport = { width: 1500, height: 950 }) {
-  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1 });
+  const ctx = await browser.newContext(signedIn({ viewport, deviceScaleFactor: 1 }));
   const page = await ctx.newPage();
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${m.type()}: ${m.text()}`));

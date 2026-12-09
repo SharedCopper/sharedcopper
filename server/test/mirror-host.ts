@@ -10,9 +10,12 @@
 //   (either) username "admin", password --admin: the test itself, as the repository's owner
 //   GET  /api/v3/repos/<owner>/<repo>/installation          (the App's JWT) -> {id} if installed there
 //   POST /api/v3/app/installations/<id>/access_tokens       (the App's JWT) -> {token, expires_at, ...}
+//   GET  /api/v3/repos/<owner>/<repo>                        (a user's token, from signing in with the App) ->
+//        {full_name, permissions} where the App is installed: --user-push's token may push, --user-read's
+//        may only read; 404 elsewhere, 401 for any other token
 //
 //   node server/test/mirror-host.ts --port <p> --root <dir> --token <t> --admin <t> --app-id <id>
-//        --public-key <pem file> --installed <owner/repo,...> --log <file.jsonl>
+//        --public-key <pem file> --installed <owner/repo,...> --user-push <t> --user-read <t> --log <file.jsonl>
 // Every request is a line of --log (no secrets: whether auth passed, and as whom).
 
 import { spawn } from "node:child_process";
@@ -30,6 +33,8 @@ const { values: o } = parseArgs({
     "app-id": { type: "string" },
     "public-key": { type: "string" },
     installed: { type: "string", default: "" },
+    "user-push": { type: "string" },
+    "user-read": { type: "string" },
     log: { type: "string" },
   },
 });
@@ -89,6 +94,16 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
       repository_selection: "selected",
       repositories: [{ id: 1, name: body.repositories![0], full_name: owner }],
     });
+  }
+  m = /^\/repos\/([^/]+)\/([^/]+)$/.exec(path);
+  if (m && req.method === "GET") {
+    // A user's token: what they may do there, seen through the App's installation
+    const token = /^bearer (.+)$/i.exec(String(req.headers.authorization ?? ""))?.[1];
+    const as = token && token === o["user-push"] ? "push" : token && token === o["user-read"] ? "read" : null;
+    record({ api: "repo", repo: `${m[1]}/${m[2]}`, user: as ?? "unknown" });
+    if (!as) return json(res, 401, { message: "Bad credentials" });
+    if (!installed.has(`${m[1]}/${m[2]}`)) return json(res, 404, { message: "Not Found" });
+    return json(res, 200, { full_name: `${m[1]}/${m[2]}`, permissions: { admin: false, push: as === "push", pull: true } });
   }
   return json(res, 404, { message: "Not Found" });
 }

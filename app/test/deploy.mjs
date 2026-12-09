@@ -2,8 +2,10 @@
 // End-to-end test of a running SharedCopper server (the container), driven by
 // scripts/deploy-test.sh in the Playwright image on the build host, headless.
 //
-//   node deploy.mjs --base <url> --out <dir> --phase edit --board <file.kicad_pcb> [--move <ref>] [--value-of <ref>]
-//   node deploy.mjs --base <url> --out <dir> --phase verify      (after a restart; reads <out>/state.json)
+//   node deploy.mjs --base <url> --cookie <cookie> --out <dir> --phase edit --board <file.kicad_pcb> [--move <ref>] [--value-of <ref>]
+//   node deploy.mjs --base <url> --cookie <cookie> --out <dir> --phase verify      (after a restart; reads <out>/state.json)
+// --cookie: the test user's session (a Cookie header; deploy-test.sh makes it with server/test/session.ts in the
+// container): the browsers and the requests are signed in as them, an owner of the org "test".
 //
 // edit:   uploads the board through the list page's form, opens it in two browsers (Alice, Bob) at
 //         its repo's page (/<org>/<repo>), Alice drags a footprint with the mouse, Bob changes another footprint's Value in
@@ -29,6 +31,15 @@ const opt = (name, dflt) => {
 const base = opt("base");
 const out = opt("out");
 const phase = opt("phase", "edit");
+const cookie = opt("cookie");
+if (!cookie) throw new Error("--cookie is required (the test user's session)");
+/** A request to the server as the test user. */
+const get = (path) => fetch(`${base}${path}`, { headers: { cookie } });
+const host = new URL(base).hostname;
+const storageState = {
+  cookies: cookie.split(/;\s*/).map((c) => ({ name: c.slice(0, c.indexOf("=")), value: c.slice(c.indexOf("=") + 1), domain: host, path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" })),
+  origins: [],
+};
 await mkdir(out, { recursive: true });
 const sha = (data) => createHash("sha256").update(data).digest("hex");
 const statePath = join(out, "state.json");
@@ -43,7 +54,7 @@ result.browser = `chromium ${browser.version()}`;
 const clients = [];
 
 async function openClient(name, path) {
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, acceptDownloads: true });
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, acceptDownloads: true, storageState });
   const page = await context.newPage();
   const logs = [];
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
@@ -143,13 +154,13 @@ try {
     // The board's page: its repo's (/<org>/<repo>)
     await Promise.all([L.page.waitForURL((u) => u.pathname.startsWith(`/${TEST_ORG}/`), { timeout: 120000 }), L.page.click("#submit")]);
     const page = new URL(L.page.url()).pathname;
-    const id = (await (await fetch(`${base}/api/repos${page}`)).json()).boards[0].id;
+    const id = (await (await get(`/api/repos${page}`)).json()).boards[0].id;
     await L.page.waitForFunction(() => window.kicadweb?.collab, null, { timeout: 180000 });
     step({ name: "upload via the list page, editor opens", ok: true, id, ms: Date.now() - t0 });
     await shot(L, "uploaded");
     await L.page.context().close();
     clients.splice(clients.indexOf(L), 1);
-    const listing = await (await fetch(`${base}/api/boards`)).json();
+    const listing = await (await get("/api/boards")).json();
     step({ name: "board listed", ok: listing.some((b) => b.id === id), meta: listing.find((b) => b.id === id) });
 
     const A = await openClient("Alice", page);
@@ -205,14 +216,14 @@ try {
     // ---- Alice downloads for KiCad 10.0 through the UI
     const dl = await uiDownload(A, "download-1.kicad_pcb");
     step({ name: "download for KiCad 10.0 (UI)", ok: dl.version === 20260206 && dl.format === "kicad10", ...dl });
-    const native = Buffer.from(await (await fetch(`${base}/api/boards/${id}/download?format=native`)).arrayBuffer());
+    const native = Buffer.from(await (await get(`/api/boards/${id}/download?format=native`)).arrayBuffer());
     await writeFile(join(out, "native-1.kicad_pcb"), native);
     step({ name: "download native (HTTP)", ok: sha(native) === conv.hash, sha256: sha(native).slice(0, 16), version: Number(/\(version (\d+)\)/.exec(native.subarray(0, 200).toString())?.[1]) });
 
     await writeFile(statePath, JSON.stringify({ id, page, seq: conv.seq, hash: conv.hash, moved: { ref: moveRef, kiid: F.kiid, x: after.x, y: after.y }, value: { ref: valueRef, kiid: G.kiid, value: newValue }, download: dl, board: basename(board) }, null, 2));
   } else {
     const state = JSON.parse(await readFile(statePath, "utf8"));
-    const meta = await (await fetch(`${base}/api/boards/${state.id}`)).json();
+    const meta = await (await get(`/api/boards/${state.id}`)).json();
     step({ name: "board still at the same seq after the restart", ok: meta.seq === state.seq, seq: meta.seq, expected: state.seq });
     const C = await openClient("Carol", state.page);
     await shot(C, "reopened");

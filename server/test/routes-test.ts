@@ -12,10 +12,22 @@
 //  - git: /<org>/<repo>.git goes to the repo's project; a board alone has no git remote
 //  - the old /p/<id>, /b/<id> and /git/<id> are gone
 //  - caching headers per class: immutable, shared, shell (sendFile); public and immutable for a repo
-//    readable signed out (tagged with the repo and org); private for everything repo-scoped until step 5
+//    readable signed out (tagged with the repo and org); private for every other repo's responses
+//  - access (step 5, access.ts) on these routes: the signed out, a viewer, an editor, an owner, another org's
+//    owner and a server admin × pages, files, the API, git fetch and push (401 with WWW-Authenticate for
+//    git signed out; 404, never 403, for a repo someone can't read, before any redirect), /access, PATCH
+//    (visibility needs the server and the org to allow public repos; a change purges the repo's cache tags,
+//    and a failed purge is a 502 that says the change stands); a public repo's data the same for everyone
+//  - the CachePurger seam: Cloudflare's purge by tag against a fake API (chunks of 100, Bearer token, 429
+//    retried after Retry-After, a refusal thrown), CACHE_PURGE / PUBLIC_REPOS config
+//
+// Who a request is comes from a test header here (x-test-user; git: a token "token-<user>" as the basic-auth
+// password), through RepoHttp's viewer functions: the real sign-in (session cookies, API keys) is the server's
+// (auth.ts), tested in accounts-test.ts and, on the running server, access-test.ts.
 //
 //   node --test server/test/routes-test.ts
 
+import { eq } from "drizzle-orm";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -24,6 +36,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { pageUrls, projectPaths, resolvePage, type RepoInfo } from "../../app/src/repo-urls.ts";
+import { Access, CloudflareCachePurger, cachePurgerFromEnv, publicReposPolicy, type CachePurger, type Viewer } from "../src/access.ts";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
@@ -86,7 +99,42 @@ mkdirSync(join(appDir, "assets"), { recursive: true });
 writeFileSync(join(appDir, "index.html"), SHELL);
 writeFileSync(join(appDir, "assets", "main-abc123.js"), "export {};");
 writeFileSync(join(appDir, "boards.html"), SHELL);
-const deps: RepoHttp = { accounts, db: meta, git, shell: (req, res) => sendFile(req, res, appDir, "index.html", "shell") };
+
+// ---- Who: x-test-user names the user (as a session would); git's basic-auth password "token-<user>" (as a token)
+const viewerOf = async (userId: string | undefined): Promise<Viewer | null> => {
+  const u = userId ? await accounts.userInfo(userId) : null;
+  return u ? { userId: u.id, name: u.name, admin: u.admin, via: "session" } : null;
+};
+/** The purges asked for; `failNext` makes the next one throw (as Cloudflare refusing). */
+const purges: string[][] = [];
+let failNext = false;
+const purger: CachePurger = {
+  name: "test",
+  async purge(tags) {
+    if (failNext) {
+      failNext = false;
+      throw new Error("Cloudflare refused to purge the cache tags: 403 Authentication error");
+    }
+    purges.push(tags);
+  },
+};
+const access = new Access(accounts, { publicRepos: true });
+const deps: RepoHttp = {
+  accounts,
+  access,
+  purger,
+  db: meta,
+  git,
+  viewer: (req) => viewerOf(req.headers["x-test-user"] as string | undefined),
+  async tokenViewer(req) {
+    const h = req.headers.authorization;
+    if (!h) return null;
+    const password = Buffer.from(h.replace(/^basic /i, ""), "base64").toString().split(":")[1] ?? "";
+    const m = /^token-(.+)$/.exec(password);
+    return (m && (await viewerOf(m[1]))) || "invalid";
+  },
+  shell: (req, res, cache) => sendFile(req, res, appDir, "index.html", cache),
+};
 
 let base = "";
 const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -100,15 +148,19 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(404);
     res.end();
   })().catch((e) => {
-    res.writeHead(500);
-    res.end(String(e));
+    // (As main.ts: an error's status, or 500)
+    res.writeHead((e as { status?: number }).status ?? 500, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: String((e as Error).message ?? e) }));
   });
 });
 
-/** A request that never follows redirects. */
-const get = (path: string, init: RequestInit = {}) => fetch(`${base}${path}`, { redirect: "manual", ...init });
+/** A request as @a as (a user id; null: signed out) that never follows redirects. */
+const get = (path: string, init: RequestInit = {}, as: string | null = "u-alice") =>
+  fetch(`${base}${path}`, { redirect: "manual", ...init, headers: { ...(init.headers as Record<string, string>), ...(as ? { "x-test-user": as } : {}) } });
+/** git's basic auth with @a user's token. */
+const gitAs = (user: string, password = `token-${user}`) => ({ authorization: `Basic ${Buffer.from(`git:${password}`).toString("base64")}` });
 
-let ids: { head: string; multi: string; alone: string; renamed: string };
+let ids: { head: string; multi: string; alone: string; renamed: string; pub: string; bobs: string; aliceOrg: string };
 
 before(async () => {
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -131,7 +183,20 @@ before(async () => {
     { refName: "refs/heads/feature/x", sha: "2".repeat(40), kind: "branch" },
     { refName: "refs/tags/Rev-A", sha: "3".repeat(40), kind: "tag" },
   ]);
-  ids = { head: head.id, multi: multi.id, alone: alone.id, renamed: renamed.id };
+  // Alice's org's viewer and editor; Bob, another org's owner; Root, a server admin
+  await org("vic");
+  await org("ed");
+  const bob = await org("bob");
+  await org("root");
+  meta.drizzle.update(t.user).set({ role: "admin" }).where(eq(t.user.id, "u-root")).run();
+  await accounts.setMember(alice.id, "u-vic", "viewer");
+  await accounts.setMember(alice.id, "u-ed", "editor");
+  // A public repo of Alice's, and a private one of Bob's
+  const pub = await accounts.createRepo({ orgId: alice.id, name: "open hw", visibility: "public" });
+  addProject("p-pub", pub.id, { name: "open" });
+  const bobs = await accounts.createRepo({ orgId: bob.id, name: "secret" });
+  addProject("p-bob", bobs.id, { name: "secret" });
+  ids = { head: head.id, multi: multi.id, alone: alone.id, renamed: renamed.id, pub: pub.id, bobs: bobs.id, aliceOrg: alice.id };
 });
 
 after(() => {
@@ -185,8 +250,11 @@ test("pages: a project, its board alone, a board uploaded alone, each the app's 
     const r = await get(path);
     assert.equal(r.status, 200, path);
     assert.equal(await r.text(), SHELL, path);
-    assert.equal(r.headers.get("cache-control"), "no-cache", `${path}: the shell revalidates`);
+    // (A private repo's page is the shell only for who may read it: no shared cache keeps it)
+    assert.equal(r.headers.get("cache-control"), PRIVATE, `${path}: a private repo's page`);
   }
+  const r = await get("/alice/open-hw", {}, null);
+  assert.deepEqual([r.status, r.headers.get("cache-control")], [200, "no-cache"], "a public repo's page: the shell, revalidated");
   for (const path of ["/alice/multi", "/alice/multi/-/board/hardware/sub", "/alice/nope", "/nobody/esp-head", "/alice/esp-head/-/settings"]) {
     const r = await get(path);
     assert.equal(r.status, 404, path);
@@ -294,7 +362,7 @@ test("git: /<org>/<repo>.git is the repo's project; a board alone has none", asy
   assert.equal((await get("/alice/multi.git/info/refs?service=git-upload-pack")).status, 404, "several projects: not yet");
 });
 
-test("GET /api/repos/<org>/<repo>: the repo and its documents' URLs, private until step 5", async () => {
+test("GET /api/repos/<org>/<repo>: the repo and its documents' URLs (a private repo's: private)", async () => {
   let r = await get("/api/repos/alice/multi");
   assert.equal(r.status, 200);
   assert.equal(r.headers.get("cache-control"), PRIVATE);
@@ -342,4 +410,219 @@ test("caching classes: each response's headers", async () => {
     "Cache-Control": "public, max-age=31536000, immutable",
     "Cache-Tag": "repo-r1,org-o1",
   });
+});
+
+// ---- Access (step 5)
+
+test("access: a private repo is a 404 to the signed out and to other orgs, even at its old name; its org and admins read it", async () => {
+  const paths = ["/alice/esp-head", "/alice/esp-head/-/raw/master/README.md", "/api/repos/alice/esp-head", "/alice/old-name", "/api/repos/alice/old-name", "/alice/esp-head/-/tree/master"];
+  for (const as of [null, "u-bob", "u-nobody"])
+    for (const path of paths) {
+      const r = await get(path, {}, as);
+      const who = `${as ?? "signed out"} ${path}`;
+      assert.equal(r.status, 404, who);
+      assert.equal(r.headers.get("location"), null, `${who}: no redirect says it exists`);
+      assert.equal(r.headers.get("cache-control"), PRIVATE, who);
+      const s = path.split("/");
+      assert.equal(await r.text(), path.startsWith("/api") ? JSON.stringify({ error: `no repo ${s[3]}/${s[4]}` }) : `no repo alice/${s[2]}\n`, `${who}: the same answer as for no repo`);
+    }
+  assert.equal((await get("/alice/no-such-repo", {}, null)).status, 404);
+  for (const as of ["u-vic", "u-ed", "u-alice", "u-root"]) {
+    assert.equal((await get("/alice/esp-head/-/raw/master/README.md", {}, as)).status, 200, as);
+    assert.equal((await get("/alice/old-name", {}, as)).status, 301, as);
+  }
+  // Bob's own repo is his, not Alice's
+  assert.equal((await get("/bob/secret", {}, "u-alice")).status, 404);
+  assert.equal((await get("/bob/secret", {}, "u-bob")).status, 200);
+});
+
+test("access: /access says what each may do (per user: private)", async () => {
+  const expect: [string | null, string, unknown][] = [
+    [null, "/api/repos/alice/open-hw/access", { signedIn: false, level: "read", read: true, write: false, admin: false }],
+    ["u-bob", "/api/repos/alice/open-hw/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
+    ["u-vic", "/api/repos/alice/esp-head/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
+    ["u-ed", "/api/repos/alice/esp-head/access", { signedIn: true, level: "write", read: true, write: true, admin: false }],
+    ["u-alice", "/api/repos/alice/esp-head/access", { signedIn: true, level: "admin", read: true, write: true, admin: true }],
+    ["u-root", "/api/repos/alice/esp-head/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
+  ];
+  for (const [as, path, body] of expect) {
+    const r = await get(path, {}, as);
+    assert.equal(r.status, 200, `${as} ${path}`);
+    assert.deepEqual(await r.json(), body, `${as} ${path}`);
+    assert.equal(r.headers.get("cache-control"), PRIVATE);
+  }
+  assert.equal((await get("/api/repos/alice/esp-head/access", {}, null)).status, 404);
+  assert.equal((await get("/api/repos/alice/esp-head/access", {}, "u-bob")).status, 404);
+});
+
+test("access: git fetch needs read, push needs write; signed out git is asked for credentials", async () => {
+  gitCalls.length = 0;
+  const refs = "/alice/esp-head.git/info/refs?service=git-upload-pack";
+  const pushRefs = "/alice/esp-head.git/info/refs?service=git-receive-pack";
+  // Signed out: 401 with the challenge (for a repo that doesn't exist too: it says nothing)
+  for (const path of [refs, pushRefs, "/alice/nope.git/info/refs?service=git-upload-pack"]) {
+    const r = await get(path, {}, null);
+    assert.equal(r.status, 401, path);
+    assert.equal(r.headers.get("www-authenticate"), 'Basic realm="SharedCopper"', path);
+  }
+  // A token that isn't one: 401 again (git asks once more, then gives up)
+  let r = await get(refs, { headers: gitAs("u-alice", "token-nobody") }, null);
+  assert.deepEqual([r.status, r.headers.get("www-authenticate")], [401, 'Basic realm="SharedCopper"']);
+  // Another org's owner: no such repo
+  assert.equal((await get(refs, { headers: gitAs("u-bob") }, null)).status, 404);
+  // A viewer fetches, but doesn't push
+  assert.equal((await get(refs, { headers: gitAs("u-vic") }, null)).status, 200);
+  r = await get(pushRefs, { headers: gitAs("u-vic") }, null);
+  assert.equal(r.status, 403);
+  assert.match(await r.text(), /not push/);
+  assert.equal((await get("/alice/esp-head.git/git-receive-pack", { method: "POST", body: "0000", headers: gitAs("u-vic") }, null)).status, 403);
+  // An editor and the owner push
+  for (const u of ["u-ed", "u-alice"]) {
+    assert.equal((await get(pushRefs, { headers: gitAs(u) }, null)).status, 200, u);
+    assert.equal((await get("/alice/esp-head.git/git-receive-pack", { method: "POST", body: "0000", headers: gitAs(u) }, null)).status, 200, u);
+  }
+  // A server admin reads, but pushes only where they're a member
+  assert.equal((await get(refs, { headers: gitAs("u-root") }, null)).status, 200);
+  assert.equal((await get(pushRefs, { headers: gitAs("u-root") }, null)).status, 403);
+  // A public repo: fetched signed out; a push asks for credentials
+  assert.equal((await get("/alice/open-hw.git/info/refs?service=git-upload-pack", {}, null)).status, 200);
+  r = await get("/alice/open-hw.git/info/refs?service=git-receive-pack", {}, null);
+  assert.deepEqual([r.status, r.headers.get("www-authenticate")], [401, 'Basic realm="SharedCopper"']);
+  assert.deepEqual(
+    gitCalls.map((c) => `${c.project} ${c.rest} ${c.method}`),
+    ["p-head info/refs GET", "p-head info/refs GET", "p-head git-receive-pack POST", "p-head info/refs GET", "p-head git-receive-pack POST", "p-head info/refs GET", "p-pub info/refs GET"],
+    "only what was allowed reached git",
+  );
+});
+
+test("a public repo: read signed out, its data the same for everyone (public, tagged)", async () => {
+  const tags = `repo-${ids.pub},org-${ids.aliceOrg}`;
+  for (const as of [null, "u-bob", "u-alice"]) {
+    const r = await get("/api/repos/alice/open-hw", {}, as);
+    assert.equal(r.status, 200, String(as));
+    assert.equal(r.headers.get("cache-control"), "public, max-age=0, s-maxage=60, stale-while-revalidate=300");
+    assert.equal(r.headers.get("cache-tag"), tags);
+    assert.equal(r.headers.get("set-cookie"), null);
+    assert.equal(((await r.json()) as RepoInfo).visibility, "public");
+  }
+  // Settings still need its owners
+  assert.equal((await get("/api/repos/alice/open-hw", { method: "PATCH", body: "{}" }, null)).status, 403);
+});
+
+test("PATCH /api/repos/<org>/<repo>: owners only; visibility needs the server and the org; a change purges its tags", async () => {
+  const patch = (body: unknown, as: string | null = "u-alice", path = "/api/repos/alice/multi") =>
+    get(path, { method: "PATCH", body: JSON.stringify(body), headers: { "content-type": "application/json" } }, as);
+  assert.equal((await patch({ visibility: "public" }, "u-vic")).status, 403);
+  assert.equal((await patch({ visibility: "public" }, "u-ed")).status, 403);
+  assert.equal((await patch({ visibility: "public" }, "u-bob")).status, 404);
+  assert.equal((await patch({ visibility: "public" }, null)).status, 404);
+  assert.equal((await patch({ visibility: "open" })).status, 400);
+  assert.equal((await patch({ color: "red" })).status, 400);
+  assert.equal(purges.length, 0, "nothing refused was purged");
+
+  // Public: readable signed out at once, and its cache tags purged
+  let r = await patch({ visibility: "public", description: "A board" });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("cache-control"), PRIVATE, "the answer to a PATCH is the owner's");
+  assert.deepEqual(purges.pop(), [`repo-${ids.multi}`, `org-${ids.aliceOrg}`]);
+  assert.equal((await get("/alice/multi/main", {}, null)).status, 200);
+  // The same visibility again: nothing to purge
+  r = await patch({ description: "Still a board" });
+  assert.equal(r.status, 200);
+  assert.equal(purges.length, 0);
+
+  // The org stops allowing public repos: private to everyone outside it again (main.ts purges the org's tag)
+  await accounts.setOrgSettings(ids.aliceOrg, { allowPublicRepos: false });
+  assert.equal((await get("/alice/multi/main", {}, null)).status, 404);
+  assert.equal((await get("/alice/multi/main", {}, "u-vic")).status, 200);
+  r = await patch({ visibility: "public" }, "u-alice", "/api/repos/alice/esp-head");
+  assert.equal(r.status, 400);
+  assert.match(((await r.json()) as { error: string }).error, /organization doesn't allow public repos/);
+  await accounts.setOrgSettings(ids.aliceOrg, { allowPublicRepos: true });
+
+  // A purge that fails: 502, saying the change stands
+  failNext = true;
+  r = await patch({ visibility: "private" });
+  assert.equal(r.status, 502);
+  assert.match(((await r.json()) as { error: string }).error, /^saved, but the edge cache wasn't purged.*Cloudflare refused/);
+  assert.equal((await accounts.repo(ids.multi))?.visibility, "private");
+  assert.equal((await get("/alice/multi/main", {}, null)).status, 404);
+});
+
+test("a server that denies public repos: no repo is public, whatever its settings; levels() agrees with level()", async () => {
+  const deny = new Access(accounts, { publicRepos: false });
+  const pub = (await accounts.repo(ids.pub))!;
+  assert.equal(await deny.isPublic(pub), false);
+  assert.equal(await deny.level(null, pub), null);
+  assert.equal(await access.level(null, pub), "read");
+  const repos = [...(await accounts.repos([ids.head, ids.pub, ids.bobs])).values()];
+  for (const u of [null, "u-vic", "u-ed", "u-alice", "u-bob", "u-root"]) {
+    const v = await viewerOf(u ?? undefined);
+    const all = await access.levels(v, repos);
+    for (const repo of repos) assert.equal(all.get(repo.id), await access.level(v, repo), `${u} ${repo.slug}`);
+  }
+  assert.equal(publicReposPolicy("allow"), true);
+  assert.equal(publicReposPolicy("deny"), false);
+  assert.throws(() => publicReposPolicy(undefined), /PUBLIC_REPOS must be/);
+});
+
+test("CACHE_PURGE: required with public repos; cloudflare needs a zone and a token", () => {
+  assert.equal(cachePurgerFromEnv({}, false).name, "none");
+  assert.throws(() => cachePurgerFromEnv({ CACHE_PURGE: "cloudflare" }, false), /needs PUBLIC_REPOS=allow/);
+  assert.throws(() => cachePurgerFromEnv({}, true), /CACHE_PURGE must be/);
+  assert.equal(cachePurgerFromEnv({ CACHE_PURGE: "none" }, true).name, "none");
+  assert.throws(() => cachePurgerFromEnv({ CACHE_PURGE: "cloudflare", CLOUDFLARE_ZONE_ID: "nope", CLOUDFLARE_API_TOKEN: "t" }, true), /32-hex-digit/);
+  assert.throws(() => cachePurgerFromEnv({ CACHE_PURGE: "cloudflare", CLOUDFLARE_ZONE_ID: "a".repeat(32) }, true), /CLOUDFLARE_API_TOKEN is required/);
+  assert.equal(cachePurgerFromEnv({ CACHE_PURGE: "cloudflare", CLOUDFLARE_ZONE_ID: "a".repeat(32), CLOUDFLARE_API_TOKEN: "t" }, true).name, "cloudflare");
+});
+
+test("the Cloudflare purger: POST /zones/<zone>/purge_cache {tags}, 100 at a time, 429 retried, a refusal thrown", async () => {
+  const zone = "0123456789abcdef0123456789abcdef";
+  const seen: { path: string; auth: string; tags: string[] }[] = [];
+  let answers: { status: number; body: unknown; headers?: Record<string, string> }[] = [];
+  const fake = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      seen.push({ path: `${req.method} ${req.url}`, auth: String(req.headers.authorization), tags: (JSON.parse(Buffer.concat(chunks).toString()) as { tags: string[] }).tags });
+      const a = answers.shift() ?? { status: 200, body: { success: true, errors: [], messages: [], result: { id: zone } } };
+      res.writeHead(a.status, { "content-type": "application/json", ...a.headers });
+      res.end(JSON.stringify(a.body));
+    });
+  });
+  await new Promise<void>((ok) => fake.listen(0, "127.0.0.1", ok));
+  const apiUrl = `http://127.0.0.1:${(fake.address() as AddressInfo).port}/client/v4`;
+  try {
+    const cf = new CloudflareCachePurger({ zoneId: zone, token: "cf-token", apiUrl });
+    // 250 tags (and a duplicate): three requests of at most 100
+    const many = Array.from({ length: 250 }, (_, i) => `repo-${i}`);
+    await cf.purge([...many, "repo-0"]);
+    const purgePath = `POST /client/v4/zones/${zone}/purge_cache`;
+    assert.deepEqual(
+      seen.map((s) => [s.path, s.auth, s.tags.length]),
+      [
+        [purgePath, "Bearer cf-token", 100],
+        [purgePath, "Bearer cf-token", 100],
+        [purgePath, "Bearer cf-token", 50],
+      ],
+    );
+    assert.deepEqual(
+      seen.flatMap((s) => s.tags),
+      many,
+    );
+    // Rate limited (the Free plan: 5 a minute): retried after Retry-After
+    seen.length = 0;
+    answers = [{ status: 429, body: { success: false, errors: [{ code: 971, message: "Please wait and consider throttling your request speed" }] }, headers: { "retry-after": "1" } }];
+    const t0 = Date.now();
+    await cf.purge(["repo-x", "org-y"]);
+    assert.equal(seen.length, 2);
+    assert.ok(Date.now() - t0 >= 900, "waited as asked");
+    // Refused (a token without Cache Purge): thrown at once, saying what Cloudflare said
+    seen.length = 0;
+    answers = [{ status: 403, body: { success: false, errors: [{ code: 10000, message: "Authentication error" }] } }];
+    await assert.rejects(cf.purge(["repo-x"]), /Cloudflare refused to purge the cache tags repo-x: 403 Authentication error/);
+    assert.equal(seen.length, 1, "a refusal isn't retried");
+  } finally {
+    fake.close();
+  }
 });

@@ -25,6 +25,12 @@ export interface Org {
   personalOf: string | null;
 }
 
+/** An org's visibility settings (access.ts): whether its repos may be public, and a new repo's visibility. */
+export interface OrgSettings {
+  allowPublicRepos: boolean;
+  defaultVisibility: RepoVisibility;
+}
+
 /** A sign-up invite, without its code. */
 export interface Invite {
   id: string;
@@ -125,6 +131,49 @@ export class AccountsDb {
     return (r?.role as OrgRole | undefined) ?? null;
   }
 
+  /** Org @a orgId's visibility settings, or null when there's no such org. */
+  async orgSettings(orgId: string): Promise<OrgSettings | null> {
+    const r = await this.db.drizzle
+      .select({ allowPublicRepos: t.organization.allowPublicRepos, defaultVisibility: t.organization.defaultVisibility })
+      .from(t.organization)
+      .where(eq(t.organization.id, orgId))
+      .get();
+    if (!r) return null;
+    // (Rows made before the columns had their defaults: an org allows public repos; new repos are private)
+    return { allowPublicRepos: r.allowPublicRepos ?? true, defaultVisibility: r.defaultVisibility === "public" ? "public" : "private" };
+  }
+
+  /** Change org @a orgId's visibility settings (the server's own path; owners also change them through
+   *  better-auth's organization update, whose hook purges the same way). */
+  async setOrgSettings(orgId: string, s: Partial<OrgSettings>): Promise<void> {
+    const set: Partial<typeof t.organization.$inferInsert> = {};
+    if (s.allowPublicRepos !== undefined) set.allowPublicRepos = s.allowPublicRepos;
+    if (s.defaultVisibility !== undefined) set.defaultVisibility = s.defaultVisibility;
+    if (Object.keys(set).length) await this.db.drizzle.update(t.organization).set(set).where(eq(t.organization.id, orgId)).run();
+  }
+
+  /** The orgs @a userId is a member of, with their role. */
+  async memberships(userId: string): Promise<Map<string, OrgRole>> {
+    const rows = await this.db.drizzle.select({ orgId: t.member.organizationId, role: t.member.role }).from(t.member).where(eq(t.member.userId, userId)).all();
+    return new Map(rows.map((r) => [r.orgId, r.role as OrgRole]));
+  }
+
+  /** The id of @a userId's account with sign-in provider @a providerId ("github"), or null when they have none. */
+  async linkedAccount(userId: string, providerId: string): Promise<string | null> {
+    const r = await this.db.drizzle
+      .select({ id: t.account.id })
+      .from(t.account)
+      .where(and(eq(t.account.userId, userId), eq(t.account.providerId, providerId)))
+      .get();
+    return r?.id ?? null;
+  }
+
+  /** A user's name and server role (a git token's owner: access.ts Viewer), or null. */
+  async userInfo(userId: string): Promise<{ id: string; name: string; admin: boolean } | null> {
+    const r = await this.db.drizzle.select({ id: t.user.id, name: t.user.name, role: t.user.role }).from(t.user).where(eq(t.user.id, userId)).get();
+    return r ? { id: r.id, name: r.name, admin: r.role === "admin" } : null;
+  }
+
   /** Create the personal org of @a userId, with them as its owner; its id. */
   async createPersonalOrg(o: { userId: string; name: string; slug: string }): Promise<string> {
     const id = generateId();
@@ -137,7 +186,22 @@ export class AccountsDb {
     return id;
   }
 
+  /** Make @a userId a member of org @a orgId with @a role, or change their role there (admin.ts; the pages go
+   *  through better-auth's invitations). */
+  async setMember(orgId: string, userId: string, role: OrgRole): Promise<void> {
+    const had = await this.role(userId, orgId);
+    if (had === role) return;
+    if (had) await this.db.drizzle.update(t.member).set({ role }).where(and(eq(t.member.userId, userId), eq(t.member.organizationId, orgId))).run();
+    else await this.db.drizzle.insert(t.member).values({ id: generateId(), organizationId: orgId, userId, role, createdAt: new Date() }).run();
+  }
+
   // ---- Users
+
+  /** The id of the user with @a email, or null. */
+  async userByEmail(email: string): Promise<string | null> {
+    const r = await this.db.drizzle.select({ id: t.user.id }).from(t.user).where(eq(t.user.email, email.toLowerCase())).get();
+    return r?.id ?? null;
+  }
 
   async userCount(): Promise<number> {
     return (await this.db.drizzle.select({ n: count() }).from(t.user).get())!.n;
@@ -255,7 +319,7 @@ export class AccountsDb {
       slug,
       name: o.name.trim().slice(0, 200) || slug,
       description: o.description ?? null,
-      visibility: o.visibility ?? "private",
+      visibility: o.visibility ?? (await this.orgSettings(o.orgId))?.defaultVisibility ?? "private",
       defaultBranch: DEFAULT_BRANCH,
       mirrorMergePolicy: "auto-disjoint",
       createdAt: Date.now(),
@@ -268,6 +332,13 @@ export class AccountsDb {
 
   async repo(id: string): Promise<Repo | null> {
     return (await this.db.drizzle.select(repoColumns).from(t.repos).where(eq(t.repos.id, id)).get()) ?? null;
+  }
+
+  /** Repos @a ids, by id (a repo that's gone is left out). */
+  async repos(ids: readonly string[]): Promise<Map<string, Repo>> {
+    if (!ids.length) return new Map();
+    const rows = await this.db.drizzle.select(repoColumns).from(t.repos).where(inArray(t.repos.id, [...new Set(ids)])).all();
+    return new Map(rows.map((r) => [r.id, r]));
   }
 
   /** The repo /<orgSlug>/<repoSlug> names now, or the one it named before a rename or transfer
@@ -335,9 +406,37 @@ export class AccountsDb {
     return { ...r, orgId, slug };
   }
 
+  /** Change repo @a id's name, description or visibility (not its slug: moveRepo). */
+  async updateRepo(id: string, to: { name?: string; description?: string | null; visibility?: RepoVisibility }): Promise<Repo> {
+    const set: Partial<typeof t.repos.$inferInsert> = {};
+    if (to.name !== undefined) set.name = to.name.trim().slice(0, 200) || (await this.repo(id))?.slug;
+    if (to.description !== undefined) set.description = to.description === null ? null : to.description.slice(0, 2000);
+    if (to.visibility !== undefined) set.visibility = to.visibility;
+    if (Object.keys(set).length) await this.db.drizzle.update(t.repos).set(set).where(eq(t.repos.id, id)).run();
+    const r = await this.repo(id);
+    if (!r) throw new Error(`no repo ${id}`);
+    return r;
+  }
+
   /** Remove repo @a id for good (an upload KiCad refused: nothing else refers to it yet). */
   async deleteRepo(id: string): Promise<void> {
     await this.db.drizzle.delete(t.repos).where(eq(t.repos.id, id)).run();
+  }
+
+  // ---- View state (app/src/viewstate.ts): each user's own view of a board or project
+
+  async viewState(userId: string, key: string): Promise<unknown> {
+    const r = await this.db.drizzle.select({ state: t.viewStates.state }).from(t.viewStates).where(and(eq(t.viewStates.userId, userId), eq(t.viewStates.key, key))).get();
+    return r?.state ?? null;
+  }
+
+  async setViewState(userId: string, key: string, state: unknown): Promise<void> {
+    const updatedAt = Date.now();
+    await this.db.drizzle
+      .insert(t.viewStates)
+      .values({ userId, key, state, updatedAt })
+      .onConflictDoUpdate({ target: [t.viewStates.userId, t.viewStates.key], set: { state, updatedAt } })
+      .run();
   }
 
   // ---- A repo's refs (URL routing reads them here, never waking git)

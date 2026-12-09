@@ -65,8 +65,7 @@ interface MirrorInfo {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const NAME_KEY = "sharedcopper.name";
-/** The organization uploads go into (its slug), until uploads need a sign-in and take the signed-in user's
- *  (plans/accounts-phase2.md step 5). */
+/** The organization uploads go into (its slug); blank: the signed-in user's own (plans/accounts-phase2.md step 5). */
 const ORG_KEY = "sharedcopper.org";
 
 const nameInput = $<HTMLInputElement>("name");

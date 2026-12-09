@@ -156,6 +156,9 @@ export class CollabSession {
   private readonly api: (typeof API)["board" | "schematic"];
   readonly name: string;
   readonly color: string;
+  /** Node only (scripts): the WebSocket's upgrade headers, e.g. Authorization: Bearer <token> (a page's
+   *  browser sends its session cookie itself). */
+  private readonly headers: Record<string, string> | undefined;
   serverSeq = 0;
   /** The gid of the group at serverSeq (null at seq 0): with the seq, where a resume starts. */
   private serverGid: string | null = null;
@@ -245,8 +248,9 @@ export class CollabSession {
   private welcomeReject: ((e: Error) => void) | null = null;
   private readonly waiters = new Map<string, (m: ServerMessage) => void>();
 
-  constructor(core: CoreClient, opts: { doc: string; name: string; color: string; kind?: "board" | "schematic" }) {
+  constructor(core: CoreClient, opts: { doc: string; name: string; color: string; kind?: "board" | "schematic"; headers?: Record<string, string> }) {
     this.core = core;
+    this.headers = opts.headers;
     this.doc = opts.doc;
     this.kind = opts.kind ?? "board";
     this.api = API[this.kind];
@@ -276,7 +280,8 @@ export class CollabSession {
   }
 
   private open() {
-    const ws = new WebSocket(this.url);
+    // (Node's WebSocket takes headers in its second argument; a browser's never gets any)
+    const ws = this.headers ? new WebSocket(this.url, { headers: this.headers } as unknown as string[]) : new WebSocket(this.url);
     this.ws = ws;
     this.openedAt = Date.now();
     this.pingAt = 0;

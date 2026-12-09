@@ -33,8 +33,9 @@ export interface DocHost {
   acquire(id: string): Promise<DocLease | null>;
   /** The document if it is open now (never opens it). */
   peek(id: string): DocSession | undefined;
-  /** A client's WebSocket: its hello opens (or finds) the document, its messages go to it. */
-  accept(ws: WebSocket): void;
+  /** A client's WebSocket: its hello opens (or finds) the document, if @a gate lets it read it; its messages
+   *  go to it. */
+  accept(ws: WebSocket, gate: DocGate): void;
   /** Write the snapshot of a document's unsnapshotted edits (before its files move). */
   flush(id: string): void;
   /** The document was deleted: its clients are told @a what and it is closed. */
@@ -44,6 +45,19 @@ export interface DocHost {
   /** Snapshot every changed document and stop. */
   close(): void;
 }
+
+/** Who a WebSocket is (its upgrade's session cookie) and what it may do with a document (main.ts, access.ts). */
+export interface DocGate {
+  /** Who the peer is: the account's name and user id signed in, a name without a user id signed out ("Guest").
+   *  Null: the hello's name (a server with no accounts, whose --doc documents anyone may edit). */
+  user: { userId?: string; name: string } | null;
+  /** What it may do with document @a id: edit ("write"), watch ("read": ops are rejected, no jobs), or nothing
+   *  (null: the same answer as for no such document). */
+  level(id: string): Promise<"read" | "write" | null>;
+}
+
+/** The messages that change a document or run work on it (a watcher's are refused). */
+const WRITES = new Set<ClientMessage["t"]>(["ops", "job", "autoroute", "autorouteCancel", "autoroutePlan"]);
 
 /** Holding a lease for the duration of @a f. Null: no such document. */
 export async function withDoc<T>(host: DocHost, id: string, f: (doc: DocSession) => T | Promise<T>): Promise<T | null> {
@@ -156,16 +170,21 @@ export class LocalDocHost implements DocHost {
     };
   }
 
-  accept(ws: WebSocket) {
+  accept(ws: WebSocket, gate: DocGate) {
     let lease: DocLease | null = null;
     let client: ReturnType<DocSession["join"]> | null = null;
     let closed = false;
+    let readOnly = true;
     // Messages in order, the ones after the hello waiting for the document to open
     let queue: Promise<void> = Promise.resolve();
     const send = (msg: ServerMessage | { t: "error"; error: string }) => ws.send(JSON.stringify(msg));
 
     const hello = async (msg: Extract<ClientMessage, { t: "hello" }>) => {
       if (lease) return send({ t: "error", error: "already joined: one hello per connection" });
+      // (Before opening it: a document they can't read is the same as none, and isn't opened for them)
+      const level = await gate.level(String(msg.doc));
+      if (!level) return send({ t: "error", error: `no document ${msg.doc}` });
+      readOnly = level !== "write";
       let l: DocLease | null;
       try {
         l = await this.acquire(String(msg.doc));
@@ -183,15 +202,23 @@ export class LocalDocHost implements DocHost {
       lease = l;
       const peer: Peer = {
         clientId: String(msg.clientId).slice(0, 64),
-        name: String(msg.name).slice(0, 64),
+        // Signed in: who the account is, not what the page typed
+        name: (gate.user?.name ?? String(msg.name)).slice(0, 64),
         color: /^#[0-9a-f]{3,8}$/i.test(msg.color) ? msg.color : "#888888",
+        ...(gate.user?.userId ? { userId: gate.user.userId } : {}),
       };
-      client = l.doc.join(ws, peer, { resume: msg.resume, revision: this.opts.revision });
+      client = l.doc.join(ws, peer, { resume: msg.resume, revision: this.opts.revision, readOnly });
     };
 
     const handle = async (msg: ClientMessage) => {
       if (msg.t === "hello") return hello(msg);
       if (!lease || !client) return send({ t: "error", error: "say hello first" });
+      if (readOnly && WRITES.has(msg.t)) {
+        const error = "read only: you can view this document but not change it";
+        // (A group gets its reject, which the page rolls back as any other)
+        if (msg.t === "ops") return send({ t: "reject", gid: msg.gid, seq: lease.doc.seq, error });
+        return send({ t: "error", error });
+      }
       try {
         lease.doc.handle(client, msg);
       } catch (e) {

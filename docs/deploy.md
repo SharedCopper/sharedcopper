@@ -32,10 +32,13 @@ Environment (all optional; the image sets the paths):
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (a project zip also unpacked) |
 | `PUBLIC_URL` | (none) | The server's public origin, e.g. `https://sharedcopper.tomsawyerlabs.com` (no path): the README section SharedCopper keeps in each project's repository links to the project's page, `<PUBLIC_URL>/<org>/<repo>` ([Git](#git-clone-pull-and-push-a-project-b3b)); accounts' OAuth callbacks and passkeys need it too. Unset: no link, and no sign-in with GitHub, Google or passkeys. Anything but an http(s) origin stops the server at startup |
 | `BETTER_AUTH_SECRET` | a random one, generated once into `/data/auth-secret` | Signs and encrypts accounts' sessions and tokens (`server/src/auth.ts`). At least 32 characters (`openssl rand -base64 32`). Keep it with the data: changing it signs everyone out |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | (none) | Sign in with GitHub: an OAuth app whose callback URL is `<PUBLIC_URL>/api/auth/callback/github`. Both or neither; needs `PUBLIC_URL` |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | (none) | Sign in with GitHub: an OAuth app whose callback URL is `<PUBLIC_URL>/api/auth/callback/github`. Both or neither; needs `PUBLIC_URL`. For GitHub mirrors ([Mirrors](#mirrors-github-or-another-git-host-b3c)) use the GitHub App's own client ID and secret (its settings page, "Client secrets"; callback URL the same), so a sign-in shows which repositories the user can reach through the App |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | (none) | Sign in with Google: an OAuth client whose redirect URI is `<PUBLIC_URL>/api/auth/callback/google`. Both or neither; needs `PUBLIC_URL` |
 | `OIDC_PROVIDERS` | (none) | Sign in with OIDC providers (Authentik, Keycloak, Entra ID, Okta...): `<id>[,<id>...]`, lowercase letters, digits and hyphens. For each, `OIDC_<ID>_NAME` (the button's label), `OIDC_<ID>_DISCOVERY_URL` (its `/.well-known/openid-configuration`), `OIDC_<ID>_CLIENT_ID` and `OIDC_<ID>_CLIENT_SECRET`, all required (`<ID>`: the id in capitals, hyphens as underscores). Register the redirect URI `<PUBLIC_URL>/api/auth/callback/<id>`. Scopes `openid email profile`, PKCE. Needs `PUBLIC_URL` |
 | `SIGNUP` | `invite` | `invite`: a new account needs an invite: a server admin makes one (`node server/src/admin.ts --data /data invite create`, or `POST /api/invites`) and the person opens its link, `<PUBLIC_URL>/join/<code>`, before signing up. The first account on a server with none needs no invite and is its admin. `open`: anyone may sign up. Anything else stops the server at startup. There are no passwords: accounts sign in with a passkey, GitHub, Google or an OIDC provider |
+| `PUBLIC_REPOS` | required with `DATA_DIR` | `allow` or `deny`: whether this server has public repos at all, readable by anyone signed out ([Access](#access-and-visibility)). Required (a server with a data dir stops at startup without it) |
+| `CACHE_PURGE` | required when `PUBLIC_REPOS=allow` | `cloudflare` or `none`: how a change of who may read a repo signed out reaches the edge cache, which keeps public repos' answers for up to a minute ([Caching](#caching)). `none`: there is no shared cache in front of the server (or you accept a minute of stale public answers) |
+| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | (none; required with `CACHE_PURGE=cloudflare`) | The zone the server's hostname is in (its 32-character ID, the zone's overview page) and an account API token with the permission Zone › Cache Purge on that zone only: the server purges by Cache-Tag. `CLOUDFLARE_API_URL` (default `https://api.cloudflare.com/client/v4`) is for the tests |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_API_URL`, `GITHUB_URL`, `MIRROR_KEY_FILE`, `GIT_MIRROR_EVERY_H` | (none) | Projects' mirrors on GitHub or another git host: [Mirrors](#mirrors-github-or-another-git-host-b3c) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
 | `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | The autorouter: [Autoroute](#autoroute). Unset `FREEROUTING_JAR`: autorouting is off (`/healthz` says `"autoroute": null`). With it, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
@@ -572,9 +575,11 @@ git push                                          # your commits, imported as ed
     express as edits (B3a's 422): fix the files, commit, and push again (only the pushed commit's files
     are checked, so a follow-up commit is enough);
   - another branch or a tag: SharedCopper only accepts pushes to `master`.
-- **Limits**: no accounts yet, so no authentication: anyone who passes the Host check can clone and push,
-  as anyone can upload (LAN only, like the rest; per-user tokens come with accounts). Pushes and fetch
-  requests are limited to `MAX_UPLOAD_MB`. A version KiCad 10.0 can't hold without loss can't be fetched
+- **Sign-in**: git signs in with a token ([Access](#access-and-visibility)) as the password (any user name):
+  `git clone https://<user>:<token>@host/<org>/<repo>.git`, or a credential helper. Fetching needs read,
+  pushing write (an editor or owner of the repo's org); signed out, git is asked for credentials (`401`
+  with `WWW-Authenticate: Basic realm="SharedCopper"`) unless the repo is public (a fetch).
+- **Limits**: pushes and fetch requests are limited to `MAX_UPLOAD_MB`. A version KiCad 10.0 can't hold without loss can't be fetched
   (the fetch fails with what would be lost); download it with **Zip (Nightly)** on the project list instead. Projects only (a board
   uploaded alone has no repository yet). A push can't add a board to a project without one, rename a sheet
   file, or be merged with live edits (pull first).
@@ -585,12 +590,13 @@ git push                                          # your commits, imported as ed
 
 A project can keep its repository (above) on GitHub, through SharedCopper's GitHub App, or on any git host
 over HTTPS with an access token (GitLab, Gitea, Forgejo/Codeberg, or GitHub with a fine-grained token).
-One mirror per project, set through the API until accounts exist:
+One mirror per project, set by an owner of the project's org through the API (signed in: a token as a
+Bearer header):
 
 ```bash
-# GitHub, through the App (installed on that repository)
-curl -X PUT https://host/api/projects/<id>/mirror -H 'Content-Type: application/json' \
-  -d '{"kind": "github-app", "repo": "owner/name", "by": "Cameron"}'
+# GitHub, through the App (installed on that repository; you signed in with GitHub and can push there)
+curl -X PUT https://host/api/projects/<id>/mirror -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"kind": "github-app", "repo": "owner/name"}'
 # Another host: its HTTPS URL and a token allowed to push (username: the host's, any for GitLab)
 curl -X PUT https://host/api/projects/<id>/mirror -H 'Content-Type: application/json' \
   -d '{"kind": "token", "url": "https://gitlab.com/owner/name.git", "token": "glpat-...", "username": "oauth2"}'
@@ -626,9 +632,13 @@ syncs at once; then each one syncs when its last sync is `GIT_MIRROR_EVERY_H` (2
 Then every tag is pushed; a tag the mirror already has on another commit is refused and left as it is
 (`status.tags.refused`). The project list shows each mirror's last sync on the project's card.
 
-- **Limits**: no accounts yet, so anyone who passes the Host check can set a project's mirror, including
-  to any repository the GitHub App is installed on: install the App only on repositories meant for it, and
-  keep the server on the LAN. No webhooks yet (they need a public URL): commits made on the mirror come in
+- **Who**: setting or removing a mirror needs admin on the repo (an owner of its org). A mirror through the
+  GitHub App also needs the owner's own GitHub account to be able to push to that repository through the
+  App's installation: they sign in with GitHub (or link it), and SharedCopper asks GitHub with their token
+  (`403 Sign in with GitHub first` without one; `400 ... can't push to owner/name` or `... can't reach
+  owner/name through SharedCopper's GitHub App` otherwise). This needs `GITHUB_CLIENT_ID` and
+  `GITHUB_CLIENT_SECRET` to be the App's own client.
+- **Limits**: no webhooks yet (they need a public URL): commits made on the mirror come in
   at the next sync. A push from SharedCopper starts no CI (GitHub Actions, GitLab CI, Forgejo Actions):
   the mirror's workflows now pass through SharedCopper's commits, but every commit SharedCopper writes
   says `[skip ci]`, and these CIs skip a push whose newest commit says so. Your own commits run CI as
@@ -728,14 +738,57 @@ project out first: its git remote, or a download) and start with an empty `/data
 ### Organizations and uploads
 
 Every project and board belongs to a repo, and every repo to an organization: an upload names the org it goes into
-with an `org` field (its slug; `-F org=<slug>` with curl), and is refused without one (400) or for an org that
-doesn't exist (404). Each user's personal org is named after them at sign-up. Until sign-in is set up (or for
-scripts), an admin makes a user, and so their org, beside the running server:
+with an `org` field (its slug; `-F org=<slug>` with curl; without one, the uploader's personal org). Uploading
+needs a sign-in and editor or owner in that org (an org they aren't in: 404, as one that doesn't exist). Each
+user's personal org is named after them at sign-up. Until sign-in is set up, an admin makes a user, and so their
+org, beside the running server, and adds people to orgs:
 
 ```bash
 docker exec sharedcopper node server/src/admin.ts user add --email you@example.com --name "Your Name" --login you
 # {"user":"...","org":"you"}
+docker exec sharedcopper node server/src/admin.ts member add --org you --email them@example.com --role editor
+# {"org":"you","user":"...","role":"editor"}
 ```
+
+### Access and visibility
+
+Every request is someone's: their session (the pages), or a token (scripts and git: an API key, `scp_...`,
+made signed in with `POST /api/auth/api-key/create` `{"name": "..."}`; sent as `Authorization: Bearer <token>`,
+or as git's password). What they may do in a repo comes from their role in its org:
+
+- **viewer**: read (pages, files, downloads, history, exports, `git fetch`; on the WebSocket a read-only
+  watcher whose edits and jobs are refused);
+- **editor**: and write (edits, imports, uploads into the org, version names, `git push`);
+- **owner**: and admin (the repo's settings, `PATCH /api/repos/<org>/<repo>` `{name, description,
+  visibility}`; mirrors; deleting; the org's settings).
+
+Server admins read everything. Per-repo collaborators are still to come. A repo someone can't read answers
+`404`, as one that doesn't exist; a write they may not make, `403` (`401` signed out). Lists show what they can
+read; `GET /api/repos/<org>/<repo>/access` says what they may do there. Each user's view of a document (zoom,
+layers, grid) is kept on the server (`/api/viewstate/<key>`); signed out, in the browser.
+
+A repo is **public** (readable signed out, and by everyone signed in) only when all three allow it: the server
+(`PUBLIC_REPOS=allow`), its org (the org's setting `allowPublicRepos`, which its owners change, personal orgs
+too; turning it off makes every public repo there private at once) and the repo (`visibility: "public"`).
+`defaultVisibility` (an org setting) is what a new repo gets. The org settings change through better-auth's
+organization update, `POST /api/auth/organization/update` `{"organizationId": "...", "data":
+{"allowPublicRepos": false}}`.
+
+The CLI scripts (`scripts/project/update-pcb.ts`, `scripts/exchange/exchange-footprints.ts`) sign in with a
+token in `SHAREDCOPPER_TOKEN`.
+
+### Caching
+
+Each response says how caches may keep it (`server/src/http.ts`): the app's hashed files forever, the shell
+and libraries revalidated, anyone's own or private data never (`private, no-store`). A public repo's data
+(its info, files, raw files, imports) is the same for everyone: `public, max-age=0, s-maxage=60,
+stale-while-revalidate=300` with `Cache-Tag: repo-<id>,org-<id>`, and no cookie, so a CDN in front of the
+server (Cloudflare) can keep it for a minute; a file by its hash is `immutable`. Whatever is per user comes
+from its own request (`/access`, `/api/auth/get-session`). When who may read a repo changes (its visibility,
+or its org's settings), the server purges those tags (`CACHE_PURGE`); a purge that fails is reported (the
+change stands: `502 saved, but the edge cache wasn't purged`). On Cloudflare, purge by tag works on every
+plan (since 2025-04-01; Free: 5 purge requests a minute, 100 tags each), and caching `s-maxage` responses
+needs a cache rule making those paths eligible.
 
 ### Backups
 

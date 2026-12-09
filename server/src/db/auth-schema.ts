@@ -107,6 +107,10 @@ export const organization = sqliteTable("organization", {
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   metadata: text("metadata"),
   personalOf: text("personal_of"),
+  allowPublicRepos: integer("allow_public_repos", { mode: "boolean" }).default(
+    true,
+  ),
+  defaultVisibility: text("default_visibility").default("private"),
 });
 
 export const member = sqliteTable(

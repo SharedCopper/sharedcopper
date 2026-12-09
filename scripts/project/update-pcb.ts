@@ -13,6 +13,7 @@
 //     [--update-footprints J2,U1] [--drc] [--expect-board-seq N] [--expect-sch-seq N] [--out <dir>]
 //
 // --core: a directory with kicad-web-core.mjs/.wasm (a build, or the server's /core/).
+// SHAREDCOPPER_TOKEN: a token of the account to act as (an API key: an editor of the project's org).
 // --dry-run: KiCad's report of what would change; nothing is sent.
 // --options: overrides of the dialog's options (default: pcbnew's Update PCB from Schematic defaults).
 // --update-footprints: footprints (references) to update from their library (the project's own
@@ -57,6 +58,9 @@ function fail(msg: string): never {
 if (!values.project || !values.core) fail("--project and --core are required");
 const projectUrl = new URL(values.project);
 const origin = projectUrl.origin;
+// The account it acts as (a server with accounts refuses the signed out)
+const token = process.env.SHAREDCOPPER_TOKEN;
+const authHeaders: Record<string, string> | undefined = token ? { authorization: `Bearer ${token}` } : undefined;
 const target = await documentAt(projectUrl, getJson).catch((e: Error) => fail(e.message));
 if (target.kind !== "project") fail(`not a project's page (https://host/<org>/<repo>[/<project path>]): ${values.project}`);
 const id = target.id;
@@ -70,7 +74,7 @@ const problems: string[] = [];
 const notes: string[] = [];
 
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(new URL(path, origin));
+  const res = await fetch(new URL(path, origin), { headers: authHeaders });
   if (!res.ok) fail(`GET ${path}: HTTP ${res.status} ${await res.text()}`);
   return (await res.json()) as T;
 }
@@ -100,12 +104,12 @@ await Promise.all(
   project.files
     .filter((f) => f.kind !== "board" && f.kind !== "schematic")
     .map(async (f) => {
-      const res = await fetch(new URL(`/api/projects/${id}/files/${f.path.split("/").map(encodeURIComponent).join("/")}`, origin));
+      const res = await fetch(new URL(`/api/projects/${id}/files/${f.path.split("/").map(encodeURIComponent).join("/")}`, origin), { headers: authHeaders });
       if (!res.ok) fail(`${f.path}: HTTP ${res.status}`);
       files[f.path] = await res.arrayBuffer();
     }),
 );
-const sch = new CollabSession(client, { doc: `sch:${id}`, name: values.name, color: values.color, kind: "schematic" });
+const sch = new CollabSession(client, { doc: `sch:${id}`, name: values.name, color: values.color, kind: "schematic", headers: authHeaders });
 const schWelcome = await sch.connect(ws);
 if (!schWelcome.board) fail("the schematic's welcome has no sheets");
 await sch.exclusive(async () => {
@@ -115,7 +119,7 @@ await sch.exclusive(async () => {
 });
 log(`joined the schematic of ${project.name} at seq ${schWelcome.seq}`);
 
-const board = new CollabSession(client, { doc: project.board, name: values.name, color: values.color });
+const board = new CollabSession(client, { doc: project.board, name: values.name, color: values.color, headers: authHeaders });
 const welcome = await board.connect(ws);
 const before = fromB64(welcome.board!);
 await board.exclusive(async () => {

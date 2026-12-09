@@ -6,13 +6,14 @@
 // coordinates display). It is the viewer's own: it never goes over /collab and never changes what
 // another user sees.
 //
-// It sits behind a small store interface. The one backend today keeps it in this browser
-// (localStorage), keyed by the user's name and the board's id; there are no accounts yet. Once the
-// server has authentication, a server-side per-user store replaces BrowserViewStateStore behind the
-// same interface (and follows the user across browsers). A board uploaded again gets a new id, and
-// starts from the defaults. Every storage access is guarded: without storage (a private window, a
-// blocked site) the page works the same and simply does not remember.
+// It sits behind a small store interface (viewStateStore() picks one). Signed in, ServerViewStateStore keeps it
+// on the server per account (GET/PUT /api/viewstate/<key>: it follows the user across browsers). Signed out (a
+// public repo's visitor, or a server without accounts: the --doc documents), BrowserViewStateStore keeps it in
+// this browser (localStorage), keyed by the typed name and the board's id; every storage access there is
+// guarded: without storage (a private window, a blocked site) the page works the same and simply does not
+// remember. A board uploaded again gets a new id, and starts from the defaults.
 
+import { currentAccount } from "./account";
 import type { HighContrastMode, ObjectOpacity, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
 
 export interface ViewState {
@@ -54,10 +55,39 @@ export interface ViewStateKey {
   board: string;
 }
 
-/** Where view state lives. Today the browser; with accounts, the server. */
+/** Where view state lives: the server (signed in) or this browser. */
 export interface ViewStateStore {
-  load(key: ViewStateKey): ViewState | null;
+  load(key: ViewStateKey): Promise<ViewState | null>;
+  /** (Called as the page is left too: it must not need the page to stay.) */
   save(key: ViewStateKey, state: ViewState): void;
+}
+
+/** The store for this page: the server's when signed in, this browser's otherwise. */
+export async function viewStateStore(): Promise<ViewStateStore> {
+  return (await currentAccount()) ? new ServerViewStateStore() : new BrowserViewStateStore();
+}
+
+/** The signed-in user's view state on the server, one entry per board or project (key.user is the account). */
+export class ServerViewStateStore implements ViewStateStore {
+  private url(key: ViewStateKey) {
+    return `/api/viewstate/${encodeURIComponent(key.board)}`;
+  }
+
+  async load(key: ViewStateKey): Promise<ViewState | null> {
+    const r = await fetch(this.url(key));
+    if (!r.ok) throw new Error(`the server didn't give this page's view state (${r.status}): ${await r.text()}`);
+    const { state } = (await r.json()) as { state: ViewState | null };
+    return state && typeof state === "object" ? state : null;
+  }
+
+  save(key: ViewStateKey, state: ViewState) {
+    // keepalive: the last save goes out as the page is left
+    void fetch(this.url(key), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ state }), keepalive: true })
+      .then(async (r) => {
+        if (!r.ok) console.error(`view state not saved (${r.status}): ${await r.text()}`);
+      })
+      .catch((e) => console.error("view state not saved:", e));
+  }
 }
 
 const VERSION = 1;
@@ -68,7 +98,7 @@ export class BrowserViewStateStore implements ViewStateStore {
     return `sharedcopper.view.v${VERSION}.${encodeURIComponent(key.user)}.${encodeURIComponent(key.board)}`;
   }
 
-  load(key: ViewStateKey): ViewState | null {
+  async load(key: ViewStateKey): Promise<ViewState | null> {
     try {
       const text = localStorage.getItem(this.storageKey(key));
       if (!text) return null;
@@ -97,11 +127,17 @@ export class ViewStateController {
   readonly state: ViewState;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(
+  /** The controller of @a key's view state, read from @a store. */
+  static async open(store: ViewStateStore, key: ViewStateKey) {
+    return new ViewStateController(store, key, (await store.load(key)) ?? {});
+  }
+
+  private constructor(
     private readonly store: ViewStateStore,
     private readonly key: ViewStateKey,
+    state: ViewState,
   ) {
-    this.state = store.load(key) ?? {};
+    this.state = state;
     const flush = () => this.flush();
     addEventListener("pagehide", flush);
     addEventListener("visibilitychange", () => {

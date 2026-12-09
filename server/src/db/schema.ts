@@ -61,6 +61,23 @@ export const signupInvites = sqliteTable("signup_invites", {
   note: text(),
 });
 
+/** Each user's view of a board or a project (app/src/viewstate.ts: layers, panels, viewport...), the user's own:
+ *  never shared, never sent over /collab. Global rows (they follow the user, not the document). */
+export const viewStates = sqliteTable(
+  "view_states",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** A board's id, or "project:<id>" (viewstate.ts ViewStateKey.board). */
+    key: text().notNull(),
+    state: text({ mode: "json" }).$type<unknown>().notNull(),
+    /** ms since the epoch */
+    updatedAt: real("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.key] })],
+);
+
 /** An org's or repo's old names (a rename or transfer): /<orgSlug>/<repoSlug> redirects (301/308) to the repo. */
 export const repoSlugRedirects = sqliteTable(
   "repo_slug_redirects",

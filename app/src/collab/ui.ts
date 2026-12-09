@@ -36,7 +36,8 @@ import { HistoryPanel } from "./history-panel";
 import { PropertiesInspector } from "./inspector";
 import { ItemProperties } from "./item-properties";
 import { PopupMenu } from "./menu";
-import { BrowserViewStateStore, ViewStateController } from "../viewstate";
+import { ViewStateController, viewStateStore } from "../viewstate";
+import { currentAccount } from "../account";
 import { DisplayPanel } from "./display-panel";
 import { Overlay } from "./overlay";
 import { CollapsiblePanels } from "./panels";
@@ -119,8 +120,11 @@ function storedName() {
   }
 }
 
-/** The name this page goes by: ?name=, the one stored in this browser, or asked for once. */
+/** The name this page goes by: the account's when signed in (the server names peers by it anyway); otherwise
+ *  ?name=, the one stored in this browser, or asked for once. */
 export async function resolveName(params: URLSearchParams): Promise<string> {
+  const account = await currentAccount();
+  if (account) return account.name;
   const fromUrl = params.get("name");
   if (fromUrl) return fromUrl;
   const stored = storedName();
@@ -235,9 +239,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   const overlay = new Overlay(page.stage, view, session);
 
-  // This user's view of this board (viewstate.ts): remembered in this browser, never sent to the
-  // others. A server-side per-user store takes BrowserViewStateStore's place once there are accounts.
-  const viewState = new ViewStateController(new BrowserViewStateStore(), { user: name, board: doc });
+  // This user's view of this board (viewstate.ts): on the server per account (signed in) or in this browser,
+  // never sent to the others
+  const viewState = await ViewStateController.open(await viewStateStore(), { user: name, board: doc });
   // What was saved, as it was: the page patches the live state while it starts (e.g. the router's
   // first active layer) before this is applied
   const saved = structuredClone(viewState.state);

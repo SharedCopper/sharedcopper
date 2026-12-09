@@ -29,6 +29,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import * as schema from "./db/schema.ts";
+import type { Viewer } from "./access.ts";
 import type { AccountsDb } from "./accounts-db.ts";
 import { slugProblem, toSlug } from "./slugs.ts";
 
@@ -144,9 +145,23 @@ export function signInMethods(s: AuthSettings) {
   return { on, off };
 }
 
+/** What the server does when better-auth changes something it cares about. */
+export interface AuthHooks {
+  /** An org's settings changed (who may read its repos signed out): purge them from the edge cache. */
+  orgChanged?: (orgId: string) => Promise<void>;
+}
+
+/** An org's visibility settings from a create or update: refused when malformed. */
+function orgSettingsProblem(o: Record<string, unknown>) {
+  if (o.allowPublicRepos !== undefined && typeof o.allowPublicRepos !== "boolean")
+    throw new APIError("BAD_REQUEST", { message: "allowPublicRepos must be true or false" });
+  if (o.defaultVisibility !== undefined && o.defaultVisibility !== "public" && o.defaultVisibility !== "private")
+    throw new APIError("BAD_REQUEST", { message: 'defaultVisibility must be "public" or "private"' });
+}
+
 /** better-auth's options for this server: main.ts's instance, admin.ts's and the tests' (with testUtils);
  *  without @a db, the schema generator's (scripts/auth-schema.ts). */
-export function authOptions(db: AccountsDb | null, s: AuthSettings) {
+export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthHooks = {}) {
   const social: NonNullable<BetterAuthOptions["socialProviders"]> = {};
   if (s.publicUrl && s.github)
     social.github = {
@@ -177,6 +192,9 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings) {
       // stops a pre-registered unverified account from capturing the real owner's sign-in). No provider is
       // trusted past that check.
       accountLinking: { enabled: true },
+      // Providers' access and refresh tokens are encrypted at rest with the secret (a GitHub token is read back to
+      // check a mirror's repository: Auth.githubToken)
+      encryptOAuthTokens: true,
     },
     user: {
       additionalFields: {
@@ -222,6 +240,11 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings) {
             additionalFields: {
               /** The user whose personal org this is (null: a shared org). */
               personalOf: { type: "string", required: false, input: false },
+              /** Whether this org's repos may be public (readable signed out; the server's PUBLIC_REPOS must
+               *  allow it too: access.ts). Owners change it; turning it off hides every public repo at once. */
+              allowPublicRepos: { type: "boolean", required: false, defaultValue: true, input: true },
+              /** The visibility a new repo in this org gets: "private" or "public". */
+              defaultVisibility: { type: "string", required: false, defaultValue: "private", input: true },
             },
           },
         },
@@ -229,10 +252,16 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings) {
           beforeCreateOrganization: async ({ organization: o }) => {
             const p = o.slug === undefined ? "a slug is required" : slugProblem(o.slug);
             if (p) throw new APIError("BAD_REQUEST", { message: `organization slug: ${p}` });
+            orgSettingsProblem(o);
           },
           beforeUpdateOrganization: async ({ organization: o }) => {
             const p = o.slug === undefined ? null : slugProblem(o.slug);
             if (p) throw new APIError("BAD_REQUEST", { message: `organization slug: ${p}` });
+            orgSettingsProblem(o);
+          },
+          // Who may read the org's repos signed out may have changed: drop them from the edge cache
+          afterUpdateOrganization: async ({ organization: o }) => {
+            if (o) await hooks.orgChanged?.(o.id);
           },
         },
       }),
@@ -285,7 +314,8 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings) {
           ]
         : []),
       // Tokens for git over HTTPS (and later the API): owned by a user, sent as basic auth's password
-      apiKey({ defaultPrefix: "scp_", requireName: true, enableMetadata: false }),
+      // (better-auth's default limit, 10 requests a day per key, would stop a git client after five fetches)
+      apiKey({ defaultPrefix: "scp_", requireName: true, enableMetadata: false, rateLimit: { enabled: true, timeWindow: 3_600_000, maxRequests: 5000 } }),
     ],
   } satisfies BetterAuthOptions;
 }
@@ -317,24 +347,66 @@ export function authSecret(dataDir: string, fromEnv: string | undefined): string
   return secret;
 }
 
-export function createAuth(db: AccountsDb, s: AuthSettings) {
-  return betterAuth(authOptions(db, s));
+export function createAuth(db: AccountsDb, s: AuthSettings, hooks: AuthHooks = {}) {
+  return betterAuth(authOptions(db, s, hooks));
 }
 
-/** The server's accounts: better-auth's handler and the session behind a request. */
+/** The server's accounts: better-auth's handler and who is behind a request. */
 export class Auth {
   readonly instance: ReturnType<typeof createAuth>;
   readonly handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
   readonly settings: AuthSettings;
+  private readonly db: AccountsDb;
 
-  constructor(db: AccountsDb, s: AuthSettings) {
+  constructor(db: AccountsDb, s: AuthSettings, hooks: AuthHooks = {}) {
     this.settings = s;
-    this.instance = createAuth(db, s);
+    this.db = db;
+    this.instance = createAuth(db, s, hooks);
     this.handler = toNodeHandler(this.instance);
   }
 
   /** The signed-in user and session of @a req (its cookie), or null. */
   async session(req: IncomingMessage) {
     return this.instance.api.getSession({ headers: fromNodeHeaders(req.headers) });
+  }
+
+  /** Who sent @a req: its session cookie's user, or null when signed out. */
+  async viewer(req: IncomingMessage): Promise<Viewer | null> {
+    const s = await this.session(req);
+    if (!s) return null;
+    return { userId: s.user.id, name: s.user.name, admin: (s.user as { role?: string | null }).role === "admin", via: "session" };
+  }
+
+  /**
+   * A token's owner: an API key (scp_..., as GitHub's tokens) as git sends it (HTTP basic auth, the key as the
+   * password; the user name is anything) or a script does (Authorization: Bearer <key>). Null when @a req has no
+   * Authorization; "invalid" for one that isn't a key (unknown, expired, disabled, over its rate limit).
+   */
+  /** @a userId's GitHub access token from their GitHub sign-in (refreshed if it has expired), or null when they
+   *  have none (no GitHub account linked, or GitHub sign-in isn't set up). */
+  async githubToken(userId: string): Promise<string | null> {
+    // (Without PUBLIC_URL there's no GitHub sign-in: authOptions)
+    if (!this.settings.github || !this.settings.publicUrl) return null;
+    const accountId = await this.db.linkedAccount(userId, "github");
+    if (!accountId) return null;
+    const r = await this.instance.api.getAccessToken({ body: { accountId, userId } });
+    return r.accessToken ?? null;
+  }
+
+  async tokenViewer(req: IncomingMessage): Promise<Viewer | null | "invalid"> {
+    const h = req.headers.authorization;
+    if (!h) return null;
+    let key: string;
+    if (/^bearer /i.test(h)) key = h.slice(7).trim();
+    else if (/^basic /i.test(h)) {
+      const decoded = Buffer.from(h.slice(6).trim(), "base64").toString("utf8");
+      key = decoded.slice(decoded.indexOf(":") + 1);
+    } else return "invalid";
+    if (!key) return "invalid";
+    const v = await this.instance.api.verifyApiKey({ body: { key } }).catch(() => null);
+    if (!v?.valid || !v.key) return "invalid";
+    const u = await this.db.userInfo(v.key.referenceId);
+    if (!u) return "invalid";
+    return { userId: u.id, name: u.name, admin: u.admin, via: "token" };
   }
 }

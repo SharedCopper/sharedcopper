@@ -44,6 +44,11 @@
 //                                              _DISCOVERY_URL, _CLIENT_ID, _CLIENT_SECRET (all required; needs PUBLIC_URL)
 //   SIGNUP (invite)                            invite: a new account needs an invite (/join/<code>; the first account
 //                                              is the admin and needs none); open: anyone may sign up
+//   PUBLIC_REPOS / --public-repos              required with a data dir: allow (a repo may be public: readable signed
+//                                              out, cached at the edge, when its org allows it too) or deny (access.ts)
+//   CACHE_PURGE                                required with PUBLIC_REPOS=allow: cloudflare (CLOUDFLARE_ZONE_ID and
+//                                              CLOUDFLARE_API_TOKEN, scoped Zone > Cache Purge) or none (no edge cache):
+//                                              public repos' data is purged by tag when who may read it changes
 //   GIT_MIRROR_EVERY_H (24)                  sync each project's mirror (B3c, git-mirror.ts) this often
 //   GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_FILE SharedCopper's GitHub App (mirrors on GitHub); both or neither
 //   GITHUB_API_URL, GITHUB_URL                 GitHub's API and web origins (https://api.github.com,
@@ -56,13 +61,21 @@
 //
 //   --doc <id>=<board.kicad_pcb> [--journal <dir> [--resume]]   documents from files (M2 tests)
 //
+// Access (access.ts): with a data dir, every route below that touches a repo's data checks the viewer's level on
+// it: their session cookie, or a token (an API key: Authorization: Bearer <key>, or basic auth as git sends it).
+// Reading needs read (a repo they can't read is a 404, as one that doesn't exist); edits, imports, uploads and
+// version names need write; deleting and mirrors need admin. Lists show what the viewer can read. Without a data
+// dir there are no accounts: only the --doc documents, which anyone who reaches the server may edit.
+//
 // HTTP: GET /healthz; GET /source (302 to the exact commit served);
+// GET/PUT /api/viewstate/<key> (signed in: a page's view state, per user; JSON);
 // accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link),
 // /api/invites (server admins: GET, POST {uses?, days?, note?}, DELETE /<id>);
 // POST /api/convert (multipart: file, title?, by?): another tool's board (Altium, Eagle, PADS, ...) converted
 // with KiCad's importers on the server (convert.ts) and added as a board: 201 {id, url, report}, KiCad's
 // refusal a 422 {error, report, messages};
-// An upload goes into a new repo of the organization its `org` field names, and answers with the page's URL
+// An upload goes into a new repo of the organization its `org` field names (default: the uploader's own), which
+// they must be an editor or owner of, and answers with the page's URL
 // (repo-urls.ts); the lists and each document's info give theirs (url; a project's board alone: boardUrl).
 // GET /api/boards; POST /api/boards (multipart: pcb, pro?, dru? (custom rules, kept with the board), title?, by?, org); GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
 // GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N];
@@ -90,7 +103,8 @@
 // DELETE /api/projects/<id> (with its board). A delete moves the files to <data>/trash (trash.ts) and
 // answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
 // Repos (repo-http.ts): /<org>/<repo>[/<project path>] and /<org>/<repo>/-/board[/<project path>] (pages),
-// /<org>/<repo>/-/tree|blob|raw/<ref>/<path>, GET /api/repos/<org>/<repo>; a renamed repo's old name redirects.
+// /<org>/<repo>/-/tree|blob|raw/<ref>/<path>, GET|PATCH /api/repos/<org>/<repo>, GET /api/repos/<org>/<repo>/access;
+// a renamed repo's old name redirects.
 // Git (B3b, git.ts): /<org>/<repo>.git is the repo's project as a git repository over smart HTTP (clone, fetch,
 // pull; push of a fast-forward of the live tip, imported as with POST .../files); named versions are tags.
 // Mirrors (B3c, git-mirror.ts): GET/PUT/DELETE /api/projects/<id>/mirror (JSON {kind: "github-app", repo}
@@ -128,11 +142,13 @@ import { splitRules, withRules } from "./rules.ts";
 import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { SCH_DOC_PREFIX, selectProject } from "./projects.ts";
-import { AccountsDb } from "./accounts-db.ts";
+import { AccountsDb, type Repo } from "./accounts-db.ts";
+import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
 import { bad, cacheHeaders, isolation, json, readJson, sendFile } from "./http.ts";
 import { repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
+import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
 
 const { values } = parseArgs({
@@ -146,6 +162,7 @@ const { values } = parseArgs({
     host: { type: "string" },
     data: { type: "string" },
     "allowed-hosts": { type: "string" },
+    "public-repos": { type: "string" },
     journal: { type: "string" },
     resume: { type: "boolean", default: false },
     doc: { type: "string", multiple: true, default: [] },
@@ -184,6 +201,8 @@ const cfg = {
 };
 
 if (!cfg.coreDir) throw new Error("CORE_DIR / --core <dir with kicad-web-core.mjs> is required");
+// --doc documents have no repo, so no access control: only on a server without accounts
+if (cfg.dataDir && values.doc.length) throw new Error("--doc documents can't be used with a data dir (--data / DATA_DIR): they belong to no repo, so nobody's access would apply to them");
 if (!Number.isInteger(cfg.checkpointEvery) || cfg.checkpointEvery < 1)
   throw new Error(`CHECKPOINT_EVERY must be a whole number of op groups, at least 1 (got ${JSON.stringify(env.CHECKPOINT_EVERY)})`);
 if (!Number.isFinite(cfg.checkpointReplayMs) || cfg.checkpointReplayMs < 0)
@@ -243,6 +262,9 @@ const { host, db, boards: store, projects } = await openData({
 // organizations and repos (accounts-db.ts)
 let auth: Auth | null = null;
 let accounts: AccountsDb | null = null;
+// Who may do what with a repo (access.ts), and the edge cache's purger
+let access: Access | null = null;
+let purger: CachePurger | null = null;
 if (db) {
   const oauth = (prefix: string) => {
     const id = env[`${prefix}_CLIENT_ID`] || null;
@@ -259,7 +281,13 @@ if (db) {
     signup: signupPolicy(env.SIGNUP),
   };
   accounts = new AccountsDb(db);
-  auth = new Auth(accounts, settings);
+  const publicRepos = publicReposPolicy(values["public-repos"] ?? env.PUBLIC_REPOS);
+  access = new Access(accounts, { publicRepos });
+  const edge = cachePurgerFromEnv(env, publicRepos);
+  purger = edge;
+  console.log(`access: public repos ${publicRepos ? `allowed (PUBLIC_REPOS); edge cache purge: ${edge.name} (CACHE_PURGE)` : "denied (PUBLIC_REPOS): every repo needs a sign-in"}`);
+  // An org's settings changed (allowPublicRepos among them): who may read its repos signed out may have too
+  auth = new Auth(accounts, settings, { orgChanged: (orgId) => edge.purge([`org-${orgId}`]) });
   const methods = signInMethods(settings);
   console.log(`accounts: sign-in with ${methods.on.join(", ") || "nothing"}; sign-up ${settings.signup === "open" ? "open to anyone" : "by invite"} (SIGNUP)`);
   for (const m of methods.off) console.warn(`warning: accounts: no sign-in with ${m}`);
@@ -302,11 +330,12 @@ if (projects && db) {
 // Their mirrors (B3c): the GitHub App and the tokens' key when configured; a mirror that needs one the
 // server lacks stops it here
 let mirrors: MirrorService | null = null;
+let githubApp: GitHubApp | null = null;
 if (gitBridge && db && projects) {
-  const app =
+  const app = (githubApp =
     cfg.githubAppId && cfg.githubAppKeyFile
       ? new GitHubApp({ appId: cfg.githubAppId, privateKey: readFileSync(cfg.githubAppKeyFile, "utf8"), apiUrl: cfg.githubApiUrl, webUrl: cfg.githubUrl })
-      : null;
+      : null);
   const secrets = cfg.mirrorKeyFile ? MirrorSecrets.fromFile(cfg.mirrorKeyFile) : null;
   const known = projects;
   mirrors = new MirrorService({ db, bridge: gitBridge, has: (id) => known.has(id), app, secrets, everyMs: cfg.mirrorEveryH * 3600_000 });
@@ -336,9 +365,75 @@ for (const spec of values.doc) {
 
 const deletedBody = (e: TrashEntry) => ({ deleted: e.deleted, trash: e.folder });
 
+// ---- Access (access.ts)
+
+/** Who sent @a req: a token's owner (Authorization: Bearer, or basic auth as git sends it) or the session's user;
+ *  null signed out, and on a server without accounts. A token that isn't valid is a 401. */
+async function viewerOf(req: IncomingMessage): Promise<Viewer | null> {
+  if (!auth) return null;
+  const t = await auth.tokenViewer(req);
+  if (t === "invalid") throw bad(401, "that token isn't valid (unknown, expired or revoked): make a new one in your account's settings");
+  return t ?? (await auth.viewer(req));
+}
+
+/** The repo document @a docId is in (a board's; a project's schematic, sch:<project>), in the trash or not; null
+ *  for none (a --doc document, or no such document). */
+function docRepoId(docId: string): string | null {
+  if (!db) return null;
+  if (docId.startsWith(SCH_DOC_PREFIX)) return db.project(docId.slice(SCH_DOC_PREFIX.length), true)?.repo ?? null;
+  return db.board(docId, true)?.repo ?? null;
+}
+
+/**
+ * The viewer of @a req and repo @a repoId, if they may @a need there. Otherwise this throws: a 404 when they
+ * can't read it (as for no such @a what: names don't leak), a 401 signed out, a 403 signed in. A server without
+ * accounts (no data dir) has only --doc documents, which anyone may edit: viewer and repo are null.
+ */
+async function allowed(req: IncomingMessage, repoId: string | null, need: Level, what: string): Promise<{ viewer: Viewer | null; repo: Repo | null }> {
+  if (!access || !accounts) return { viewer: null, repo: null };
+  const viewer = await viewerOf(req);
+  const repo = repoId ? await accounts.repo(repoId) : null;
+  const level = repo ? await access.level(viewer, repo) : null;
+  if (!repo || !level) throw bad(404, `no such ${what}`);
+  if (!atLeast(level, need)) {
+    if (!viewer) throw bad(401, `sign in to change this ${what}`);
+    throw bad(403, need === "admin" ? `only an owner of this ${what}'s organization can do that` : `you can view this ${what} but not change it (an editor or owner of its organization can)`);
+  }
+  return { viewer, repo };
+}
+
+/** The items of @a list (each in a repo) that @a req's viewer can read. */
+async function readable<T extends { repo: string }>(req: IncomingMessage, list: T[]): Promise<T[]> {
+  if (!access || !accounts) return list;
+  const repos = await accounts.repos(list.map((x) => x.repo));
+  const levels = await access.levels(await viewerOf(req), repos.values());
+  return list.filter((x) => levels.get(x.repo));
+}
+
+/** What @a req's viewer may do with document @a docId (DocGate.level). */
+async function docLevel(viewer: Viewer | null, docId: string): Promise<"read" | "write" | null> {
+  // No accounts: the --doc documents (and nothing else exists)
+  if (!access || !accounts) return fileDocs.has(docId) ? "write" : null;
+  const repoId = docRepoId(docId);
+  const repo = repoId ? await accounts.repo(repoId) : null;
+  const level = repo ? await access.level(viewer, repo) : null;
+  return level ? (atLeast(level, "write") ? "write" : "read") : null;
+}
+
 // Repos' routes and pages (repo-http.ts), with a data dir
 const repoHttp: RepoHttp | null =
-  accounts && db ? { accounts, db, git: gitBridge, shell: (req, res) => !!appDir && sendFile(req, res, appDir, "index.html", "shell") } : null;
+  accounts && db && access && purger && auth
+    ? {
+        accounts,
+        access,
+        purger,
+        db,
+        git: gitBridge,
+        viewer: (req) => auth!.viewer(req),
+        tokenViewer: (req) => auth!.tokenViewer(req),
+        shell: (req, res, cache) => !!appDir && sendFile(req, res, appDir, "index.html", cache),
+      }
+    : null;
 
 /** Projects with their page's URL, their board's alone, and their git remote (repo-urls.ts). */
 async function projectsWithUrls<T extends { id: string; repo: string }>(list: T[]) {
@@ -362,11 +457,10 @@ async function boardsWithUrls<T extends { id: string; repo: string; project?: st
   });
 }
 
-/** The caching headers of a project's repo's data (repo-http.ts repoHeaders). */
-async function projectRepoHeaders(repoId: string, immutable = false) {
-  const repo = await accounts!.repo(repoId);
-  if (!repo) throw new Error(`no repo ${repoId}`);
-  return repoHeaders(repo, immutable);
+/** The caching headers of @a repo's data (repo-http.ts repoHeaders): class `public` (or `immutable`) when it can be
+ *  read signed out, so the response must be the same for every viewer; `private` otherwise. */
+async function dataHeaders(repo: Repo | null, immutable = false) {
+  return repo && access ? repoHeaders(access, repo, immutable) : cacheHeaders("private");
 }
 console.log(
   `core ${core.version()} ready in ${(performance.now() - t0).toFixed(0)} ms; ` +
@@ -440,16 +534,20 @@ async function uploadFrom(form: FormData) {
 }
 
 /**
- * Make a repo named @a name in the upload's organization (its `org` field: the slug of one that exists)
- * and run @a create in it; an upload KiCad refuses removes the repo again. Until uploads need a sign-in
- * (accounts phase 2 step 5, which takes the org from the session and checks the role), the form names it.
+ * Make a repo named @a name in the upload's organization (its `org` field: an org's slug; without it, the
+ * uploader's own) and run @a create in it; an upload KiCad refuses removes the repo again. The uploader must be
+ * an editor or owner there (an org they can't see is a 404, as one that doesn't exist).
  */
-async function inNewRepo<T>(org: string | undefined, name: string, create: (repo: string) => Promise<T>): Promise<T> {
-  if (!accounts) throw bad(400, "this server has no data dir; uploads are off");
-  if (!org) throw bad(400, "missing the org field: the slug of the organization the upload goes into");
-  const o = await accounts.orgBySlug(org);
-  if (!o) throw bad(404, `no organization "${org}"`);
-  const repo = await accounts.createRepo({ orgId: o.id, name });
+async function inNewRepo<T>(viewer: Viewer | null, org: string | undefined, name: string, create: (repo: string) => Promise<T>): Promise<T> {
+  if (!accounts || !access) throw bad(400, "this server has no data dir; uploads are off");
+  if (!viewer) throw bad(401, "sign in to upload");
+  const o = org ? await accounts.orgBySlug(org) : await accounts.personalOrg(viewer.userId);
+  if (!o) throw bad(404, org ? `no organization "${org}"` : "you have no organization of your own: name one in the org field");
+  if (!(await access.canCreateIn(viewer, o.id))) {
+    if (!(await accounts.role(viewer.userId, o.id))) throw bad(404, `no organization "${org}"`);
+    throw bad(403, `you can't add repos to "${o.slug}" (its editors and owners can)`);
+  }
+  const repo = await accounts.createRepo({ orgId: o.id, name, createdBy: viewer.userId });
   try {
     return await create(repo.id);
   } catch (e) {
@@ -476,9 +574,14 @@ async function historyApi(
   rest: string[],
   query: URLSearchParams,
   origin: { at: number; by: string | null; what: string },
+  /** Who asks, and whether they may name versions (write; reading the history needs read only). */
+  who: { viewer: Viewer | null; write: boolean },
   /** A version was named (its project's mirror syncs). */
   onNamed?: () => void,
 ) {
+  const mayWrite = () => {
+    if (!who.write) throw who.viewer ? bad(403, "you can view this document's history but not name its versions") : bad(401, "sign in to name versions");
+  };
   const seqArg = (s: string | undefined) => {
     const n = Number(s);
     if (s === undefined || s === "" || !Number.isInteger(n) || n < 0) throw bad(400, `bad seq ${JSON.stringify(s)}`);
@@ -498,13 +601,16 @@ async function historyApi(
   if (rest[0] === "names" && rest.length === 2) {
     const seq = seqArg(rest[1]);
     if (req.method === "PUT") {
+      mayWrite();
       const body = await readJson(req);
       if (typeof body.name !== "string") throw bad(400, "send {name, by}");
-      const named = doc.nameVersion(seq, body.name, typeof body.by === "string" ? body.by : "");
+      // (Signed in: by the account, whatever the body says)
+      const named = doc.nameVersion(seq, body.name, who.viewer?.name ?? (typeof body.by === "string" ? body.by : ""));
       onNamed?.();
       return json(res, 200, { named, names: doc.names() });
     }
     if (req.method === "DELETE") {
+      mayWrite();
       if (!doc.unnameVersion(seq)) return json(res, 404, { error: `version ${seq} has no name` });
       return json(res, 200, { names: doc.names() });
     }
@@ -539,6 +645,8 @@ async function historyApi(
 async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   if (!router) return json(res, 503, { error: "autorouting is not set up on this server" });
+  // (The router's time is the server's: an account's, where there are accounts)
+  if (auth && !(await viewerOf(req))) return json(res, 401, { error: "sign in to autoroute" });
   let upload: Awaited<ReturnType<typeof readUpload>>;
   let options: Record<string, unknown> = {};
   try {
@@ -582,6 +690,8 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   if (!store) return json(res, 400, { error: "this server has no data dir; uploads are off" });
   if (!converter) return json(res, 503, { error: 'not available on this server; choose "In this browser" instead' });
+  const viewer = await viewerOf(req);
+  if (!viewer) return json(res, 401, { error: "sign in to upload" });
   const form = await readForm(req);
   const file = form.get("file");
   if (!(file instanceof File)) return json(res, 400, { error: "missing the file field" });
@@ -603,7 +713,7 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
   try {
     const out = convertedBoard(reply);
     const bytes = async (f: File) => new Uint8Array(await f.arrayBuffer());
-    const meta = await inNewRepo(text("org"), stemOf(out.pcb.name), async (repo) =>
+    const meta = await inNewRepo(viewer, text("org"), stemOf(out.pcb.name), async (repo) =>
       store!.create(
         withUploadedRules({
           pcb: await bytes(out.pcb),
@@ -611,7 +721,7 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
           rules: out.dru ? await out.dru.text() : null,
           fileName: out.pcb.name,
           title: text("title"),
-          uploadedBy: text("by"),
+          uploadedBy: viewer.name,
           repo,
         }),
       ),
@@ -627,15 +737,17 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
 async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (parts.length === 2) {
     if (req.method === "GET") {
-      const boards = store ? await boardsWithUrls(store.list()) : [];
+      const boards = store ? await boardsWithUrls(await readable(req, store.list())) : [];
       const docs = [...fileDocs.values()].map((d) => ({ ...d.info(), open: true, url: `/?doc=${encodeURIComponent(d.id)}` }));
       return json(res, 200, [...docs, ...boards]);
     }
     if (req.method === "POST") {
       if (!store) return json(res, 400, { error: "this server has no data dir; uploads are off" });
-      const { org, ...upload } = await readUpload(req);
+      const viewer = await viewerOf(req);
+      if (!viewer) return json(res, 401, { error: "sign in to upload" });
+      const { org, uploadedBy: _by, ...upload } = await readUpload(req);
       try {
-        const meta = await inNewRepo(org, stemOf(upload.fileName), (repo) => store!.create(withUploadedRules({ ...upload, repo })));
+        const meta = await inNewRepo(viewer, org, stemOf(upload.fileName), (repo) => store!.create(withUploadedRules({ ...upload, uploadedBy: viewer.name, repo })));
         return json(res, 201, (await boardsWithUrls([meta]))[0]);
       } catch (e) {
         return uploadError(res, e);
@@ -645,9 +757,13 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
   }
 
   const id = parts[2] ?? "";
-  if (req.method === "DELETE" && parts[3] !== "history") {
+  if (fileDocs.has(id) && req.method === "DELETE" && parts[3] !== "history")
+    return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
+  // Its repo's access: deleting needs admin, changing write (boardApi), the rest read
+  const deleting = req.method === "DELETE" && parts[3] !== "history";
+  const { viewer, repo } = await allowed(req, fileDocs.has(id) ? null : (store?.has(id) ? store.meta(id).repo : null), deleting ? "admin" : "read", "board");
+  if (deleting) {
     if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
-    if (fileDocs.has(id)) return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
     if (!store?.has(id)) return json(res, 404, { error: "no such board" });
     const project = store.meta(id).project;
     if (project && projects?.has(project)) {
@@ -659,12 +775,13 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
     }
     return json(res, 200, deletedBody(store.remove(id)));
   }
-  const found = await withDoc(host, id, (doc) => boardApi(req, res, id, doc, parts, query));
+  const write = !repo || (await access!.can(viewer, repo, "write"));
+  const found = await withDoc(host, id, (doc) => boardApi(req, res, id, doc, parts, query, { viewer, write }));
   if (found === null) return json(res, 404, { error: "no such board" });
 }
 
-/** /api/boards/<id>/... on the open document. */
-async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, doc: DocSession, parts: string[], query: URLSearchParams) {
+/** /api/boards/<id>/... on the open document (@a who: the viewer, who can read it, and whether they can write). */
+async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, doc: DocSession, parts: string[], query: URLSearchParams, who: { viewer: Viewer | null; write: boolean }) {
   const what = parts[3] ?? "";
 
   if (what === "") {
@@ -684,6 +801,7 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
       parts.slice(4),
       query,
       { at: meta?.createdAt ?? started, by: meta?.uploadedBy ?? null, what: "Uploaded board" },
+      who,
       project ? () => mirrors?.soon(project) : undefined,
     );
   }
@@ -949,12 +1067,14 @@ const PLOT_TYPES: Record<string, string> = {
 async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (!projects || !store) return json(res, 400, { error: "this server has no data dir; projects are off" });
   if (parts.length === 2) {
-    if (req.method === "GET") return json(res, 200, await projectsWithUrls(projects.list().map((p) => ({ ...p, mirror: mirrors?.info(p.id) ?? null }))));
+    if (req.method === "GET") return json(res, 200, await projectsWithUrls((await readable(req, projects.list())).map((p) => ({ ...p, mirror: mirrors?.info(p.id) ?? null }))));
     if (req.method === "POST") {
-      const { org, ...upload } = await readProjectUpload(req);
+      const viewer = await viewerOf(req);
+      if (!viewer) return json(res, 401, { error: "sign in to upload" });
+      const { org, uploadedBy: _by, ...upload } = await readProjectUpload(req);
       try {
         // (selectProject throws for an upload that isn't one project, before a repo is made)
-        const meta = await inNewRepo(org, selectProject(upload.files).name, (repo) => projects!.create({ ...upload, repo }));
+        const meta = await inNewRepo(viewer, org, selectProject(upload.files).name, (repo) => projects!.create({ ...upload, uploadedBy: viewer.name, repo }));
         return json(res, 201, (await projectsWithUrls([meta]))[0]);
       } catch (e) {
         return uploadError(res, e);
@@ -964,13 +1084,18 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   }
 
   const id = parts[2] ?? "";
-  if (!projects.has(id)) return json(res, 404, { error: "no such project" });
-  if (req.method === "DELETE" && !(parts[3] === "schematic" && parts[4] === "history") && parts[3] !== "mirror") {
+  const what = parts[3] ?? "";
+  // Its repo's access: read for what reads, write for what changes it, admin to delete it or set its mirror
+  const mutating = req.method !== "GET" && req.method !== "HEAD";
+  const need: Level =
+    mutating && (what === "" || (what === "mirror" && parts.length === 4)) ? "admin" : mutating && !(what === "schematic" && parts[4] === "history") ? "write" : "read";
+  const { viewer, repo } = await allowed(req, projects.has(id) ? projects.meta(id).repo : null, need, "project");
+  if (req.method === "DELETE" && !(what === "schematic" && parts[4] === "history") && what !== "mirror") {
     if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
     return json(res, 200, deletedBody(projects.remove(id)));
   }
   const meta = projects.meta(id);
-  const what = parts[3] ?? "";
+  const who = { viewer, write: !repo || (await access!.can(viewer, repo, "write")) };
   const schDoc = `${SCH_DOC_PREFIX}${id}`;
   /** @a f on the project's schematic, open; a project whose schematic is gone meanwhile is a 404. */
   const onSchematic = async (f: (doc: DocSession) => unknown) => {
@@ -1004,7 +1129,15 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     }
     if (req.method === "PUT") {
       try {
-        return json(res, 200, mirrors.set(id, await readJson(req)));
+        const body = await readJson(req);
+        // The App pushes for whoever points it at a repository: they must be able to push there themselves
+        if (body.kind === "github-app" && githubApp && viewer) {
+          const token = await auth!.githubToken(viewer.userId);
+          if (!token) return json(res, 403, { error: "Sign in with GitHub first (link your GitHub account): a GitHub mirror needs your GitHub account to be able to push to the repository." });
+          const [owner, name] = String(body.repo ?? "").trim().replace(/\.git$/, "").split("/");
+          if (owner && name) await githubApp.checkUserCanPush(token, owner, name);
+        }
+        return json(res, 200, mirrors.set(id, { ...body, by: viewer?.name ?? body.by }));
       } catch (e) {
         if (e instanceof MirrorConfigError) return json(res, 400, { error: e.message });
         throw e;
@@ -1023,6 +1156,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
         parts.slice(5),
         query,
         { at: meta.createdAt, by: meta.uploadedBy ?? null, what: "Uploaded project" },
+        who,
         () => mirrors?.soon(id),
       ),
     );
@@ -1053,8 +1187,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     if (parts.length === 6 && parts[4] === "blobs") {
       const data = await projects.blob(id, parts[5]);
       if (!data) return json(res, 404, { error: "no such file version" });
-      // (By its hash: `immutable` once the repo can be read signed out)
-      res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "Content-Length": String(data.length), ...(await projectRepoHeaders(meta.repo, true)) });
+      // (By its hash: `immutable` when the repo can be read signed out)
+      res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "Content-Length": String(data.length), ...(await dataHeaders(repo, true)) });
       return res.end(data);
     }
     return json(res, 404, { error: "unknown endpoint" });
@@ -1067,8 +1201,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       ...isolation,
       "Content-Type": "application/octet-stream",
       "Content-Length": String(data.length),
-      // A repo's data: class `public` once step 5 knows the repo can be read signed out
-      ...(await projectRepoHeaders(meta.repo)),
+      // A repo's data: class `public` when the repo can be read signed out (the same bytes for everyone)
+      ...(await dataHeaders(repo)),
     });
     return res.end(data);
   }
@@ -1141,6 +1275,30 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   return json(res, 404, { error: "unknown endpoint" });
 }
 
+/**
+ * GET/PUT /api/viewstate/<key>: the signed-in user's own view of a board (<key>: its id) or a project
+ * ("project:<id>"): app/src/viewstate.ts, which keeps it in the browser when signed out. JSON, at most 64 KB; a
+ * document they can't read is a 404.
+ */
+async function viewStateApi(req: IncomingMessage, res: ServerResponse, parts: string[]) {
+  if (!accounts || !db) return json(res, 400, { error: "this server has no data dir; accounts are off" });
+  if (parts.length !== 3) return json(res, 404, { error: "unknown endpoint" });
+  const key = parts[2];
+  const docId = key.startsWith("project:") ? `${SCH_DOC_PREFIX}${key.slice("project:".length)}` : key;
+  const viewer = await viewerOf(req);
+  if (!viewer) return json(res, 401, { error: "sign in to keep your view on the server" });
+  await allowed(req, docRepoId(docId), "read", key.startsWith("project:") ? "project" : "board");
+  if (req.method === "GET") return json(res, 200, { state: (await accounts.viewState(viewer.userId, key)) ?? null });
+  if (req.method === "PUT") {
+    const body = await readJson(req, 64);
+    if (!body.state || typeof body.state !== "object" || Array.isArray(body.state)) throw bad(400, "send {state: {...}}");
+    await accounts.setViewState(viewer.userId, key, body.state);
+    res.writeHead(204, { ...isolation, ...cacheHeaders("private") });
+    return res.end();
+  }
+  return json(res, 405, { error: "method not allowed" });
+}
+
 async function route(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? "/", "http://x");
   const path = decodeURIComponent(url.pathname);
@@ -1177,6 +1335,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   }
   // Invites (/join/<code>, /api/invites: accounts-http.ts)
   if (auth && accounts && (await accountsRoute({ auth, accounts, publicUrl: cfg.publicUrl }, req, res, parts))) return;
+  if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
   if (parts[0] === "api" && parts[1] === "convert" && parts.length === 2) return convertApi(req, res);
@@ -1228,21 +1387,35 @@ const http = createServer((req, res) => {
 
 // ---- WebSocket
 
+// Who each upgrade is (its session cookie, or a token): the hello's document is checked against it (DocGate)
+const socketViewers = new WeakMap<IncomingMessage, Viewer | null>();
+
 const wss = new WebSocketServer({
   server: http,
   path: "/collab",
   maxPayload: 256 * 1024 * 1024,
-  verifyClient: ({ req, origin }: { req: IncomingMessage; origin?: string }) => {
-    if (!hostAllowed(req.headers.host)) return false;
+  verifyClient: (
+    { req, origin }: { req: IncomingMessage; origin?: string },
+    done: (ok: boolean, code?: number, message?: string) => void,
+  ) => {
+    if (!hostAllowed(req.headers.host)) return done(false, 421, "unknown host");
     // A browser page from another site must not join (cross-site WebSocket hijacking)
     if (origin && origin !== "null") {
+      let host = "";
       try {
-        if (new URL(origin).host.toLowerCase() !== String(req.headers.host).toLowerCase()) return false;
+        host = new URL(origin).host.toLowerCase();
       } catch {
-        return false;
+        // checked below
       }
+      if (host !== String(req.headers.host).toLowerCase()) return done(false, 403, "cross-site WebSocket");
     }
-    return true;
+    viewerOf(req).then(
+      (v) => {
+        socketViewers.set(req, v);
+        done(true);
+      },
+      (e) => done(false, (e as { status?: number }).status ?? 500, String((e as Error).message ?? e)),
+    );
   },
 });
 
@@ -1262,10 +1435,16 @@ const keepalive = setInterval(() => {
   }
 }, 30_000);
 
-wss.on("connection", (ws: WebSocket) => {
+wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
   alive.set(ws, true);
   ws.on("pong", () => alive.set(ws, true));
-  host.accept(ws);
+  const viewer = socketViewers.get(req) ?? null;
+  const gate: DocGate = {
+    // Signed in: the account's name; signed out (a public repo's watcher): a guest; no accounts: the hello's
+    user: !auth ? null : viewer ? { userId: viewer.userId, name: viewer.name } : { name: "Guest" },
+    level: (id) => docLevel(viewer, id),
+  };
+  host.accept(ws, gate);
 });
 
 http.listen(cfg.port, cfg.host, () => console.log(`listening on http://${cfg.host}:${cfg.port}`));

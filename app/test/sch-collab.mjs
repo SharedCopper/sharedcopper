@@ -65,7 +65,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
-import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
+import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -100,7 +100,7 @@ async function walk(dir) {
 
 const server = spawn(
   process.execPath,
-  withTestOrg([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), ...(opt("symlib") ? ["--symlib", opt("symlib")] : []), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
+  withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), ...(opt("symlib") ? ["--symlib", opt("symlib")] : []), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
   { stdio: ["ignore", "pipe", "pipe"] },
 );
 const serverLog = [];
@@ -129,7 +129,7 @@ const step = (s) => {
 const logs = [];
 
 async function open(name) {
-  const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
+  const ctx = await browser.newContext(signedIn({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 }, name));
   const page = await ctx.newPage();
   page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
@@ -1462,7 +1462,7 @@ try {
 
   // T9 phone width
   {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    const ctx = await browser.newContext(signedIn({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, "Phone"));
     const page = await ctx.newPage();
     page.on("pageerror", (e) => logs.push(`phone pageerror: ${e.message}`));
     await page.goto(`${base}${projectUrl}?name=Phone&renderer=${renderer}`);

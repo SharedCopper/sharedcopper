@@ -20,7 +20,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
-import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
+import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -39,7 +39,7 @@ const { zipSync, unzipSync } = createRequire(opt("server"))("fflate");
 const serverLog = [];
 const server = spawn(
   process.execPath,
-  withTestOrg([opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
+  withTestAccount([opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
   { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "update-files-test" } },
 );
 server.stdout.on("data", (d) => serverLog.push(String(d)));
@@ -88,7 +88,7 @@ result.browser = `chromium ${browser.version()}`;
 const ready = (c) =>
   c.page.waitForFunction(() => window.kicadweb?.project?.session?.connected && window.kicadweb?.collab?.session?.connected, null, { timeout: 180000 });
 async function openClient(name) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" });
+  const context = await browser.newContext(signedIn({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" }, name));
   const page = await context.newPage();
   const logs = [];
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));

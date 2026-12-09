@@ -23,7 +23,7 @@ import { existsSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
-import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
+import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -42,7 +42,7 @@ const dataDir = join(out, "data");
 const serverLog = [];
 const server = spawn(
   process.execPath,
-  withTestOrg([opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
+  withTestAccount([opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
   { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "history-test" } },
 );
 server.stdout.on("data", (d) => serverLog.push(String(d)));
@@ -75,7 +75,7 @@ const browser = await chromium.launch({ headless: true, args: [...(renderer === 
 result.browser = `chromium ${browser.version()}`;
 
 async function openClient(name) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" });
+  const context = await browser.newContext(signedIn({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" }, name));
   const page = await context.newPage();
   const logs = [];
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
@@ -680,7 +680,7 @@ async function vmeTiming() {
   if (existsSync(vpro)) form.set("pro", new Blob([await readFile(vpro)]), "vme-wren.kicad_pro");
   form.set("org", TEST_ORG);
   const { url: vurl } = await (await fetch(`${base}/api/boards`, { method: "POST", body: form })).json();
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" });
+  const ctx = await browser.newContext(signedIn({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" }, "Carol"));
   const page = await ctx.newPage();
   const C = { name: "Carol-vme", page, logs: [] };
   await page.goto(`${base}${vurl}?name=Carol&renderer=${renderer}`);
@@ -728,7 +728,7 @@ async function schematicHistory() {
   const { id: pid, url: purl } = await res.json();
   const api = `${base}/api/projects/${pid}/schematic`;
   const sheets = async (seq) => (await (await fetch(`${api}${seq === undefined ? "" : `?seq=${seq}`}`)).json()).files;
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" });
+  const ctx = await browser.newContext(signedIn({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" }, "Alice"));
   const page = await ctx.newPage();
   const P = { name: "Alice-project", page, logs: [] };
   page.on("pageerror", (e) => P.logs.push(`pageerror: ${e.message}`));

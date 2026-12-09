@@ -56,8 +56,11 @@ export interface CanonicalOp {
 
 export interface Peer {
   clientId: string;
+  /** The account's name when signed in (the server sets it; the hello's name otherwise). */
   name: string;
   color: string;
+  /** The account's user id; absent signed out, or on a server without accounts. */
+  userId?: string;
 }
 
 export interface PresenceState {
@@ -378,6 +381,9 @@ export type ServerMessage =
       pro?: string;
       name: string;
       you: Peer;
+      /** This connection may only watch (the repo's viewer, or signed out on a public repo): its ops are
+       *  rejected, and it runs no jobs. */
+      readOnly?: boolean;
       peers: Peer[];
       presence: Record<string, PresenceState>;
       lastDrc?: DrcResult;

@@ -6,6 +6,10 @@
 //       A user (as sign-up makes one: their personal org from the login, email or name), or the one with
 //       that email already; --admin makes them a server admin (invites). Prints {"user": <id>, "org": <slug>}.
 //
+//   node server/src/admin.ts --data <dir> member add --org <slug> --email <email> --role owner|editor|viewer
+//       Make the user with that email a member of the org with that role (or change their role there). Prints
+//       {"org": <slug>, "user": <id>, "role": <role>}.
+//
 //   node server/src/admin.ts --data <dir> invite create [--uses <n>] [--days <d>] [--note <text>]
 //       A sign-up invite (SIGNUP=invite) for n sign-ups (1) within d days (14). Prints its /join URL when
 //       PUBLIC_URL is set, else its code (open /join/<code> on the server). The code is shown only now.
@@ -18,7 +22,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AccountsDb } from "./accounts-db.ts";
-import { authOptions, authSecret } from "./auth.ts";
+import { authOptions, authSecret, roles, type OrgRole } from "./auth.ts";
 import { DB_FILE, MetaDb } from "./db.ts";
 
 const { values, positionals } = parseArgs({
@@ -32,16 +36,19 @@ const { values, positionals } = parseArgs({
     uses: { type: "string" },
     days: { type: "string" },
     note: { type: "string" },
+    org: { type: "string" },
+    role: { type: "string" },
   },
 });
 const usage = [
   "usage: admin.ts --data <dir> user add --email <email> --name <name> [--login <handle>] [--admin]",
+  "       admin.ts --data <dir> member add --org <slug> --email <email> --role owner|editor|viewer",
   "       admin.ts --data <dir> invite create [--uses <n>] [--days <d>] [--note <text>]",
 ].join("\n");
 const dataDir = values.data ?? process.env.DATA_DIR;
 if (!dataDir) throw new Error(`--data <dir> (or DATA_DIR) is required\n${usage}`);
 const command = positionals.join(" ");
-if (command !== "user add" && command !== "invite create") throw new Error(usage);
+if (command !== "user add" && command !== "member add" && command !== "invite create") throw new Error(usage);
 
 mkdirSync(resolve(dataDir), { recursive: true });
 const meta = new MetaDb(join(resolve(dataDir), DB_FILE));
@@ -67,6 +74,16 @@ try {
     const org = await accounts.personalOrg(user.id);
     if (!org) throw new Error(`user ${user.id} (${values.email}) has no personal org`);
     console.log(JSON.stringify({ user: user.id, org: org.slug, admin: (user as { role?: string | null }).role === "admin" }));
+  } else if (command === "member add") {
+    if (!values.org || !values.email || !values.role) throw new Error(`--org, --email and --role are required
+${usage}`);
+    if (!(values.role in roles)) throw new Error(`--role must be one of ${Object.keys(roles).join(", ")} (got ${values.role})`);
+    const org = await accounts.orgBySlug(values.org);
+    if (!org) throw new Error(`no organization ${values.org}`);
+    const user = await accounts.userByEmail(values.email);
+    if (!user) throw new Error(`no user with the email ${values.email} (admin.ts user add first)`);
+    await accounts.setMember(org.id, user, values.role as OrgRole);
+    console.log(JSON.stringify({ org: org.slug, user, role: values.role }));
   } else {
     const uses = values.uses === undefined ? 1 : Number(values.uses);
     const days = values.days === undefined ? 14 : Number(values.days);

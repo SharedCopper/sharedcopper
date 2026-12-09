@@ -13,6 +13,7 @@
 // changes.json: [{"ref": "R1", "libId": "Resistor_SMD:R_0201_0603Metric",
 //                 "zoneConnection"?: "inherited" | "solid" | ...   (checked after, if given)}]
 // --core: a directory with kicad-web-core.mjs/.wasm (a build with ExchangeFootprints).
+// SHAREDCOPPER_TOKEN: a token of the account to act as (an API key: an editor of the board's org).
 // --options: overrides of the dialog's update/reset options (default: pcbnew's Change Footprints
 //   defaults). --expect-seq: refuse unless the board is at that seq. --dry-run: exchange in the local
 //   copy only, check, send nothing. --out: before/after boards (and the board's project, as the
@@ -59,9 +60,12 @@ function fail(msg: string): never {
 if (!values.board || !values.core || !values.changes) fail("--board, --core and --changes are required");
 const boardUrl = new URL(values.board);
 const origin = boardUrl.origin;
+// SHAREDCOPPER_TOKEN: the account it acts as (a server with accounts refuses the signed out)
+const token = process.env.SHAREDCOPPER_TOKEN;
+const authHeaders: Record<string, string> | undefined = token ? { authorization: `Bearer ${token}` } : undefined;
 // A board's page: a board alone, a project's board alone (/-/board), or /?doc=<id>
 const target = await documentAt(boardUrl, async <T>(path: string) => {
-  const res = await fetch(new URL(path, origin));
+  const res = await fetch(new URL(path, origin), { headers: authHeaders });
   if (!res.ok) fail(`GET ${path}: HTTP ${res.status} ${await res.text()}`);
   return (await res.json()) as T;
 }).catch((e: Error) => fail(e.message));
@@ -85,7 +89,7 @@ const init = await client.request("kicadweb.core.v1.Init", {
 });
 log(`core ${init.version}, ${init.fonts} fonts`);
 
-const session = new CollabSession(client, { doc, name: values.name, color: values.color });
+const session = new CollabSession(client, { doc, name: values.name, color: values.color, headers: authHeaders });
 const welcome = await session.connect(`${origin.replace(/^http/, "ws")}/collab`);
 log(`joined ${welcome.name} (${doc}) at seq ${welcome.seq} as "${values.name}"; ${welcome.peers.length} other(s) connected`);
 if (values["expect-seq"] !== undefined && welcome.seq !== Number(values["expect-seq"])) {
@@ -182,7 +186,7 @@ if (!values["dry-run"]) {
   const server = await session.serverSave();
   const local = new Uint8Array((await client.request("kicadweb.board.v1.Save", {})).data);
   if (Buffer.compare(Buffer.from(server.data), Buffer.from(local)) !== 0) problems.push(`the server's board (seq ${server.seq}) differs from this copy`);
-  const res = await fetch(new URL(`/api/boards/${doc}/download?format=native`, origin));
+  const res = await fetch(new URL(`/api/boards/${doc}/download?format=native`, origin), { headers: authHeaders });
   const downloaded = new Uint8Array(await res.arrayBuffer());
   const dlSeq = Number(res.headers.get("x-sharedcopper-seq"));
   if (!res.ok) problems.push(`download: HTTP ${res.status}`);

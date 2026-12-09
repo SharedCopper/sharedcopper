@@ -12,7 +12,9 @@
 //   /<org>/<repo>/-/tree/<ref>[/<path>]     on the default branch, the repo or a project's directory → its page;
 //                                           otherwise 404 (no file browser yet: B3d, accounts-phase2.md step 6)
 //   /<org>/<repo>.git/...                   git smart HTTP: the repo's KiCad project (git.ts)
-//   GET /api/repos/<org>/<repo>             the repo and its documents' URLs (RepoInfo)
+//   GET /api/repos/<org>/<repo>             the repo and its documents' URLs (RepoInfo): the same for everyone
+//   PATCH /api/repos/<org>/<repo>           {name?, description?, visibility?}: its org's owners (level admin)
+//   GET /api/repos/<org>/<repo>/access      what the viewer may do there ({level, read, write, admin}): per user
 //
 // Canonical URLs: a renamed or transferred repo's old name (repo_slug_redirects) answers 301 (GET, HEAD) or
 // 308 (anything else: a git push) to the same path under its new one; a route-shape alias answers 302 (307 for
@@ -23,36 +25,44 @@
 // A <ref> is a branch or tag (the longest name in repo_refs the path starts with; the default branch's before
 // git has any) or a commit id (7–40 hex digits; all 40 pin the bytes: class `immutable` once readable).
 //
-// Who may read: step 5 (accounts-phase2.md). Until then readableSignedOut() is false for every repo and every
-// response here is class `private` (http.ts); repoCacheHeaders() gives `public` / `immutable` once it isn't.
-// A repo that doesn't exist and, after step 5, one the viewer can't read are the same 404.
+// Who may do what: access.ts (read: every route here; write: git push; admin: PATCH). A repo the viewer can't
+// read and one that doesn't exist are the same 404, before any redirect (a redirect would say it exists). git
+// gets a 401 with WWW-Authenticate instead while it sent no credentials, so it asks for them (a token as the
+// password). A public repo's data is class `public` / `immutable` (http.ts), the same bytes for everyone: nothing
+// that depends on the viewer goes into it (that's /access, class `private`).
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname } from "node:path";
 import { pageUrls, repoBase, resolvePage, type RepoInfo } from "../../app/src/repo-urls.ts";
-import type { AccountsDb, Repo, RepoRef } from "./accounts-db.ts";
+import { atLeast, type Access, type CachePurger, type Level, type Viewer } from "./access.ts";
+import type { AccountsDb, Repo, RepoRef, RepoVisibility } from "./accounts-db.ts";
 import type { MetaDb } from "./db.ts";
 import type { GitBridge } from "./git.ts";
-import { cacheHeaders, isolation, json, repoCacheHeaders } from "./http.ts";
+import { bad, cacheHeaders, isolation, json, readJson, repoCacheHeaders } from "./http.ts";
 import { slugProblem } from "./slugs.ts";
 
 export interface RepoHttp {
   accounts: AccountsDb;
+  access: Access;
+  purger: CachePurger;
   db: MetaDb;
   git: GitBridge | null;
-  /** Serve the app's page (index.html, class `shell`); false: this server has no app. */
-  shell(req: IncomingMessage, res: ServerResponse): boolean;
+  /** Who sent a request: its session's user (auth.ts Auth.viewer), or null. */
+  viewer(req: IncomingMessage): Promise<Viewer | null>;
+  /** A git client's token (auth.ts Auth.tokenViewer). */
+  tokenViewer(req: IncomingMessage): Promise<Viewer | null | "invalid">;
+  /** Serve the app's page (index.html) with these caching headers; false: this server has no app. */
+  shell(req: IncomingMessage, res: ServerResponse, cache: "shell" | "private"): boolean;
 }
 
-/** Whether repo @a repo can be read signed out. Step 5: PUBLIC_REPOS=allow, its org allows public repos, and
- *  it is public. Until then: no repo (and every repo response is `private`). */
-export function readableSignedOut(_repo: Repo): boolean {
-  return false;
+/** The caching headers of repo @a repo's data (@a immutable: its URL pins the bytes): `public` / `immutable`
+ *  when it can be read signed out, else `private`. */
+export async function repoHeaders(access: Access, repo: Repo, immutable = false) {
+  return repoCacheHeaders({ repoId: repo.id, orgId: repo.orgId, readableSignedOut: await access.isPublic(repo), immutable });
 }
 
-/** The caching headers of repo @a repo's data (@a immutable: its URL pins the bytes). */
-export const repoHeaders = (repo: Repo, immutable = false) =>
-  repoCacheHeaders({ repoId: repo.id, orgId: repo.orgId, readableSignedOut: readableSignedOut(repo), immutable });
+/** The edge cache's tags on repo @a repo's data (http.ts repoCacheHeaders). */
+export const repoTags = (repo: Pick<Repo, "id" | "orgId">) => [`repo-${repo.id}`, `org-${repo.orgId}`];
 
 /** The canonical page URLs of the documents in repos @a repoIds (app/src/repo-urls.ts pageUrls), by repo. */
 export async function repoUrls(d: Pick<RepoHttp, "accounts" | "db">, repoIds: readonly string[]) {
@@ -127,8 +137,22 @@ export async function repoRoute(d: RepoHttp, req: IncomingMessage, res: ServerRe
   if (slugProblem(slug)) return false;
 
   const found = await d.accounts.repoByPath(parts[0], slug);
-  if (!found) {
-    text(res, 404, `no repo ${parts[0]}/${slug}\n`);
+  const isGit = !!dotGit || /^(info\/refs|git-upload-pack|git-receive-pack)$/.test(parts.slice(2).join("/"));
+  // git sends a token (basic auth); a browser, its session cookie
+  let viewer: Viewer | null;
+  if (isGit) {
+    const v = await d.tokenViewer(req);
+    if (v === "invalid") {
+      challenge(res, "that token isn't valid (unknown, expired or revoked): make a new one in your account's settings\n");
+      return true;
+    }
+    viewer = v ?? (await d.viewer(req));
+  } else viewer = await d.viewer(req);
+  const level = found ? await d.access.level(viewer, found.repo) : null;
+  if (!found || !level) {
+    // Signed out, git asks for credentials (which says nothing about whether the repo exists)
+    if (isGit && !viewer) challenge(res, `sign in with a token as the password (no repo ${parts[0]}/${slug}, or it isn't public)\n`);
+    else text(res, 404, `no repo ${parts[0]}/${slug}\n`);
     return true;
   }
   const { repo } = found;
@@ -144,7 +168,7 @@ export async function repoRoute(d: RepoHttp, req: IncomingMessage, res: ServerRe
 
   const rest = parts.slice(2);
   if (dotGit) {
-    await gitRequest(d, req, res, repo, rest.join("/"), url);
+    await gitRequest(d, req, res, repo, rest.join("/"), url, viewer, level);
     return true;
   }
   // git's paths without .git
@@ -165,15 +189,16 @@ export async function repoRoute(d: RepoHttp, req: IncomingMessage, res: ServerRe
     alias(req, res, ref === repo.defaultBranch ? `${base}${under(gitPath)}${search}` : `${base}/-/tree/${encodePath(ref)}${under(gitPath)}${search}`);
     return true;
   }
-  page(d, req, res, repo, base, gitPath, false, url);
+  await page(d, req, res, repo, base, gitPath, false, url);
   return true;
 }
 
 /** A page (the app's shell) for the project or board at @a path, if the repo has one there. */
-function page(d: RepoHttp, req: IncomingMessage, res: ServerResponse, repo: Repo, base: string, path: string, board: boolean, url: URL) {
+async function page(d: RepoHttp, req: IncomingMessage, res: ServerResponse, repo: Repo, base: string, path: string, board: boolean, url: URL) {
   if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
   if (resolvePage(d.db.repoContent(repo.id), path, board)) {
-    if (!d.shell(req, res)) text(res, 404, "this server has no web app (APP_DIR)\n");
+    // (A private repo's page is a 200 only for who may read it: no shared cache keeps it)
+    if (!d.shell(req, res, (await d.access.isPublic(repo)) ? "shell" : "private")) text(res, 404, "this server has no web app (APP_DIR)\n");
     return;
   }
   // A file's path on the default branch: its viewer
@@ -184,7 +209,7 @@ function page(d: RepoHttp, req: IncomingMessage, res: ServerResponse, repo: Repo
 /** /<org>/<repo>/-/<what>/... */
 async function chrome(d: RepoHttp, req: IncomingMessage, res: ServerResponse, repo: Repo, base: string, segs: string[], url: URL) {
   const [what, ...more] = segs;
-  if (what === "board") return page(d, req, res, repo, base, more.join("/"), true, url);
+  if (what === "board") return await page(d, req, res, repo, base, more.join("/"), true, url);
   if (what !== "tree" && what !== "blob" && what !== "raw") return text(res, 404, "not a repo page\n");
   if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
   const r = splitRef(await d.accounts.refs(repo.id), repo.defaultBranch, more);
@@ -222,7 +247,7 @@ async function raw(d: RepoHttp, req: IncomingMessage, res: ServerResponse, repo:
     "Content-Type": rawType(path, file.bytes),
     "Content-Security-Policy": RAW_CSP,
     ETag: etag,
-    ...repoHeaders(repo, pinned),
+    ...(await repoHeaders(d.access, repo, pinned)),
   };
   if (req.headers["if-none-match"] === etag) {
     res.writeHead(304, headers);
@@ -232,19 +257,48 @@ async function raw(d: RepoHttp, req: IncomingMessage, res: ServerResponse, repo:
   res.end(req.method === "HEAD" ? undefined : file.bytes);
 }
 
-async function gitRequest(d: RepoHttp, req: IncomingMessage, res: ServerResponse, repo: Repo, rest: string, url: URL) {
+/** git's own 401: it asks for a user name and password (a token) and sends them again. */
+function challenge(res: ServerResponse, message: string) {
+  res.writeHead(401, { ...isolation, "Content-Type": "text/plain; charset=utf-8", "WWW-Authenticate": 'Basic realm="SharedCopper"', ...cacheHeaders("private") });
+  res.end(message);
+}
+
+async function gitRequest(d: RepoHttp, req: IncomingMessage, res: ServerResponse, repo: Repo, rest: string, url: URL, viewer: Viewer | null, level: Level) {
+  // A push (receive-pack, and its ref advertisement) writes
+  const push = rest === "git-receive-pack" || (rest === "info/refs" && url.searchParams.get("service") === "git-receive-pack");
+  if (push && !atLeast(level, "write")) {
+    if (!viewer) return challenge(res, "sign in to push: use a token as the password\n");
+    return text(res, 403, "you can read this repo but not push to it (an editor or owner of its organization can)\n");
+  }
   const project = gitProject(d, repo);
   if ("error" in project) return text(res, 404, `${project.error}\n`);
   return d.git!.handle(req, res, project.id, rest, url.searchParams);
 }
 
-/** GET /api/repos/<org>/<repo>: RepoInfo (a renamed repo's old name finds it: its url says the new one). */
+/** /api/repos/<org>/<repo>[/access] (a renamed repo's old name finds it: its url says the new one). */
 async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, parts: string[]) {
-  if (parts.length !== 4) return json(res, 404, { error: "unknown endpoint" });
-  if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
+  if (parts.length !== 4 && !(parts.length === 5 && parts[4] === "access")) return json(res, 404, { error: "unknown endpoint" });
   const found = await d.accounts.repoByPath(parts[2], parts[3]);
-  if (!found) return json(res, 404, { error: `no repo ${parts[2]}/${parts[3]}` });
-  const { repo } = found;
+  const viewer = await d.viewer(req);
+  const level = found ? await d.access.level(viewer, found.repo) : null;
+  if (!found || !level) return json(res, 404, { error: `no repo ${parts[2]}/${parts[3]}` });
+  if (parts[4] === "access") {
+    if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
+    return json(res, 200, { signedIn: viewer !== null, level, read: true, write: atLeast(level, "write"), admin: atLeast(level, "admin") }, cacheHeaders("private"));
+  }
+  let { repo } = found;
+  if (req.method === "PATCH") {
+    if (!atLeast(level, "admin")) return json(res, 403, { error: "only an owner of this repo's organization can change its settings" });
+    const was = repo;
+    repo = await updateRepo(d, repo, await readJson(req));
+    // Who may read it signed out may have changed: drop its data from the edge (a failure says so; the change stands)
+    if (was.visibility !== repo.visibility)
+      try {
+        await d.purger.purge(repoTags(repo));
+      } catch (e) {
+        return json(res, 502, { error: `saved, but the edge cache wasn't purged: it may serve the repo's old answers for a while (a minute; a pinned file, longer). ${(e as Error).message}` });
+      }
+  } else if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
   const name = (await d.accounts.repoNames([repo.id])).get(repo.id);
   if (!name) throw new Error(`repo ${repo.id} has no organization`);
   const base = repoBase(name.org, name.repo);
@@ -263,5 +317,28 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
     projects: content.projects.map((p) => ({ ...p, ...urls.projects.get(p.id)! })),
     boards: content.boards.map((b) => ({ ...b, url: urls.boards.get(b.id)! })),
   };
-  json(res, 200, info, repoHeaders(repo));
+  json(res, 200, info, req.method === "PATCH" ? cacheHeaders("private") : await repoHeaders(d.access, repo));
+}
+
+/** A PATCH's changes to @a repo: name, description, visibility (public needs the server and the org to allow it). */
+async function updateRepo(d: RepoHttp, repo: Repo, body: Record<string, unknown>): Promise<Repo> {
+  const to: { name?: string; description?: string | null; visibility?: RepoVisibility } = {};
+  for (const k of Object.keys(body)) if (!["name", "description", "visibility"].includes(k)) throw bad(400, `unknown setting ${JSON.stringify(k)} (name, description, visibility)`);
+  if (body.name !== undefined) {
+    if (typeof body.name !== "string" || !body.name.trim()) throw bad(400, "name must be a non-empty string");
+    to.name = body.name;
+  }
+  if (body.description !== undefined) {
+    if (body.description !== null && typeof body.description !== "string") throw bad(400, "description must be a string or null");
+    to.description = body.description;
+  }
+  if (body.visibility !== undefined) {
+    if (body.visibility !== "public" && body.visibility !== "private") throw bad(400, 'visibility must be "public" or "private"');
+    if (body.visibility === "public") {
+      if (!d.access.publicRepos) throw bad(400, "this server doesn't allow public repos (PUBLIC_REPOS=deny)");
+      if (!(await d.accounts.orgSettings(repo.orgId))?.allowPublicRepos) throw bad(400, "this repo's organization doesn't allow public repos (an owner can change that in its settings)");
+    }
+    to.visibility = body.visibility;
+  }
+  return d.accounts.updateRepo(repo.id, to);
 }

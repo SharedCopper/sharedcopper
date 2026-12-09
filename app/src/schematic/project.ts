@@ -16,7 +16,7 @@ import { CollabSession } from "../collab/session";
 import { colorFor } from "../collab/ui";
 import type { ItemInfo, Renderer, SchAnnotateOptions, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
-import { BrowserViewStateStore, ViewStateController, type SchematicView } from "../viewstate";
+import { ViewStateController, viewStateStore, type SchematicView } from "../viewstate";
 import { AnnotatePanel } from "./annotate-panel";
 import { ChangeSymbolsPanel } from "./change-symbols-panel";
 import { VariantsPanel } from "./variants-panel";
@@ -135,7 +135,7 @@ export async function openProject(opts: {
   modeSwitch.hidden = !board;
   $("project-name").textContent = project.title || project.name;
 
-  const viewState = new ViewStateController(new BrowserViewStateStore(), { user: opts.user, board: `project:${project.id}` });
+  const viewState = await ViewStateController.open(await viewStateStore(), { user: opts.user, board: `project:${project.id}` });
   const saved: SchematicView = structuredClone(viewState.state.schematic ?? {});
   const patch = (change: Partial<SchematicView>) =>
     viewState.patch({ schematic: { ...(viewState.state.schematic ?? {}), ...change } });

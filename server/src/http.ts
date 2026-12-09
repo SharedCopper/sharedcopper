@@ -49,7 +49,7 @@ export function cacheHeaders(c: CacheClass, tags: string[] = []): Record<string,
 }
 
 /**
- * The caching headers of a repo's data (repo-http.ts readableSignedOut says which repos): `private` unless the
+ * The caching headers of a repo's data (access.ts Access.isPublic says which repos): `private` unless the
  * repo can be read signed out; then `public`, or `immutable` for what its URL pins (a commit, a blob's hash),
  * tagged with the repo and its org so a visibility change at either level purges it from the edge. The same
  * bytes for every viewer: nothing per-user goes into such a response.
@@ -71,7 +71,7 @@ const types: Record<string, string> = {
 export const bad = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 /** Serve a file under root, preferring a precompressed .br/.gz sibling the client accepts. */
-export function sendFile(req: IncomingMessage, res: ServerResponse, root: string, rel: string, cache: "immutable" | "shared" | "shell") {
+export function sendFile(req: IncomingMessage, res: ServerResponse, root: string, rel: string, cache: "immutable" | "shared" | "shell" | "private") {
   const file = normalize(join(root, rel));
   if (!(file + sep).startsWith(normalize(root + sep)) || !existsSync(file) || !statSync(file).isFile()) return false;
   const accept = String(req.headers["accept-encoding"] ?? "");

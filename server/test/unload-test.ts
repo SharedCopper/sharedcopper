@@ -33,7 +33,7 @@ import { WebSocket } from "ws";
 import type { CanonicalOp, CapturedOp, ServerMessage } from "../../app/src/collab/protocol.ts";
 import { loadCore, type KiCadCore } from "../src/core.ts";
 import { openData, type Data } from "../src/data.ts";
-import { testOrg, testRepo, TEST_ORG } from "./test-org.ts";
+import { testRepo, testSession, TEST_ORG, withTestAccount } from "./test-org.ts";
 import type { DocLease } from "../src/doc-host.ts";
 import { JobRunner } from "../src/jobs.ts";
 import type { DocSession } from "../src/session.ts";
@@ -326,14 +326,16 @@ try {
   // side closed")
   const gitOk = async (cwd: string, args: string[]) => {
     try {
-      const r = await promisify(execFile)("git", ["-c", "user.name=Carol", "-c", "user.email=carol@example.com", ...args], { cwd, env: gitEnv, encoding: "utf8" });
+      const r = await promisify(execFile)("git", ["-c", "user.name=Carol", "-c", "user.email=carol@example.com", ...gitAuth, ...args], { cwd, env: gitEnv, encoding: "utf8" });
       return r.stdout + r.stderr;
     } catch (e) {
       throw new Error(`git ${args.join(" ")}: ${(e as { stderr?: string }).stderr ?? e}`);
     }
   };
-  testOrg(dir3);
-  const s = spawn(process.execPath, [join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", dir3, ...(opt.fonts ? ["--fonts", opt.fonts] : [])], {
+  // Signed in as Test: this process's fetch, the WebSocket and git (a token as the password)
+  const args = withTestAccount([join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", dir3, ...(opt.fonts ? ["--fonts", opt.fonts] : [])]);
+  const gitAuth = ["-c", `http.extraHeader=Authorization: Basic ${Buffer.from(`git:${testSession().token}`).toString("base64")}`];
+  const s = spawn(process.execPath, args, {
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, DOC_IDLE_S: "1", SHAREDCOPPER_REVISION: "unload-test" },
   });
@@ -361,7 +363,7 @@ try {
   const projectFiles = Object.fromEntries(Object.entries(fixture).filter(([p]) => !p.endsWith(".kicad_pcb")));
   const connect = (resume?: { seq: number; gid: string | null; pending: string[] }) =>
     new Promise<{ ws: WebSocket; welcome: Record<string, unknown>; msgs: Record<string, unknown>[] }>((ok, fail) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/collab`);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/collab`, { headers: { cookie: testSession().cookie } });
       const msgs: Record<string, unknown>[] = [];
       ws.once("error", fail);
       ws.on("message", (x) => {

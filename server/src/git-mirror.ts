@@ -90,6 +90,27 @@ export class GitHubApp implements InstallationTokens {
       throw new GitError(`GitHub gave SharedCopper's GitHub App no token for ${owner}/${repo} (${(e as { status?: number }).status ?? "no answer"}): ${(e as Error).message}. The App needs Contents: read and write.`);
     }
   }
+
+  /**
+   * Whether the GitHub user whose token @a userToken is may push to @a owner/@a repo (a mirror's set-up: the App
+   * pushes for them, so only someone who could push there themselves may point it there). With the App's own
+   * sign-in (GITHUB_CLIENT_ID: the App's client), a user's token sees a repository only through the App's
+   * installation on it, and with the user's own permission there. Throws MirrorConfigError saying why not.
+   */
+  async checkUserCanPush(userToken: string, owner: string, repo: string): Promise<void> {
+    let permissions: { push?: boolean; admin?: boolean } | undefined;
+    try {
+      const r = await this.request("GET /repos/{owner}/{repo}", { owner, repo, headers: { authorization: `bearer ${userToken}` } });
+      permissions = r.data.permissions;
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      if (status === 404 || status === 403)
+        throw new MirrorConfigError(`Your GitHub account can't reach ${owner}/${repo} through SharedCopper's GitHub App: install the App there (and have access to it yourself).`);
+      if (status === 401) throw new MirrorConfigError("GitHub refused your GitHub sign-in's token (expired or revoked): sign in with GitHub again.");
+      throw new MirrorConfigError(`GitHub didn't say whether you can push to ${owner}/${repo} (${status ?? "no answer"}): ${(e as Error).message}`);
+    }
+    if (!permissions?.push && !permissions?.admin) throw new MirrorConfigError(`Your GitHub account can't push to ${owner}/${repo}, so it can't be this project's mirror.`);
+  }
 }
 
 export class GitHubAppMirror implements GitMirror {

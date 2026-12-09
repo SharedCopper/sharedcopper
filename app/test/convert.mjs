@@ -16,7 +16,7 @@ import { spawn } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { TEST_ORG, withTestOrg } from "../../server/test/test-org.ts";
+import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -36,7 +36,7 @@ await mkdir(out, { recursive: true });
 
 const server = spawn(
   process.execPath,
-  withTestOrg([opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
+  withTestAccount([opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
   { stdio: ["ignore", "pipe", "pipe"] },
 );
 const serverLog = [];
@@ -62,7 +62,7 @@ const check = (name, ok, detail = "") => {
 };
 
 const browser = await chromium.launch({ args: ["--enable-features=SharedArrayBuffer"] });
-const context = await browser.newContext();
+const context = await browser.newContext(signedIn());
 const pageErrors = [];
 
 async function listPage(viewport) {

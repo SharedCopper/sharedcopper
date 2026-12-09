@@ -4,7 +4,10 @@
 // copy of the ESP-XB2 head project, the git command line as the client, and live collaborators over
 // the WebSocket (this process's own core, as a page's), on Linux and on Windows (Git for Windows):
 //
-//   1. clone: the project's files, one commit (the upload), the files equal to the project download;
+// Everyone is signed in (test-org.ts): git with a token as its password, the live clients and the API with a
+// session; each named person is an account of that name.
+//
+//   1. clone: signed out, git is asked for credentials (401); signed in, the project's files, one commit (the upload), the files equal to the project download;
 //      B3d: SharedCopper's renders (PCB front and back, root sheet: KiCad SVG plots, deterministic;
 //      B3d-2: the 3D views, KiCad's raytracer with kicad-packages3D's models: PNGs) with their index (the state, the board's summary), and a README.md embedding them
 //   2. pull after live edits by Alice (schematic) and Bob (PCB): a new commit, its author and co-author
@@ -42,7 +45,7 @@ import { parseArgs } from "node:util";
 import { WebSocket } from "ws";
 import type { CanonicalOp, CapturedOp } from "../../app/src/collab/protocol.ts";
 import { loadCore, type KiCadCore } from "../src/core.ts";
-import { testOrg, TEST_ORG } from "./test-org.ts";
+import { testSession, TEST_ORG, withTestAccount } from "./test-org.ts";
 
 const { values: opt } = parseArgs({
   options: {
@@ -105,9 +108,11 @@ const fetch: typeof globalThis.fetch = async (input, init) => {
 const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(out, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_CEILING_DIRECTORIES: dirname(out) };
 writeFileSync(join(out, "gitconfig"), "[init]\n\tdefaultBranch = master\n[advice]\n\tdetachedHead = false\n");
 const gitLog: string[] = [];
-function git(cwd: string, args: string[], who = "Carol") {
+/** git's credentials for the server (startServer), as `-c` options. */
+let gitAuth: string[] = [];
+function git(cwd: string, args: string[], who = "Carol", auth = gitAuth) {
   const t0 = performance.now();
-  const r = spawnSync("git", ["-c", `user.name=${who}`, "-c", `user.email=${who.toLowerCase()}@example.com`, ...args], { cwd, env: gitEnv, encoding: "utf8" });
+  const r = spawnSync("git", ["-c", `user.name=${who}`, "-c", `user.email=${who.toLowerCase()}@example.com`, ...auth, ...args], { cwd, env: gitEnv, encoding: "utf8" });
   const ms = performance.now() - t0;
   gitLog.push(`$ git ${args.join(" ")}  (${cwd}, ${(ms / 1000).toFixed(1)} s, exit ${r.status})\n${r.stdout}${r.stderr}`);
   return { code: r.status ?? -1, out: r.stdout, err: r.stderr, ms };
@@ -116,7 +121,7 @@ function git(cwd: string, args: string[], who = "Carol") {
 function gitAsync(cwd: string, args: string[], who = "Carol") {
   return new Promise<{ code: number; out: string; err: string; ms: number }>((ok) => {
     const t0 = performance.now();
-    const p = spawn("git", ["-c", `user.name=${who}`, "-c", `user.email=${who.toLowerCase()}@example.com`, ...args], { cwd, env: gitEnv });
+    const p = spawn("git", ["-c", `user.name=${who}`, "-c", `user.email=${who.toLowerCase()}@example.com`, ...gitAuth, ...args], { cwd, env: gitEnv });
     let o = "";
     let e = "";
     p.stdout.on("data", (d) => (o += String(d)));
@@ -149,8 +154,10 @@ const logOf = (cwd: string, range = "HEAD") =>
 let server: ChildProcess | null = null;
 const serverLog: string[] = [];
 async function startServer(dataDir: string, p = port) {
-  testOrg(dataDir);
-  const s = spawn(process.execPath, [join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(p), "--data", dataDir, ...(opt.fonts ? ["--fonts", opt.fonts] : [])], {
+  // Signed in as Test (this process's fetch), and git with Test's token (basic auth, as git sends a password)
+  const args = withTestAccount([join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(p), "--data", dataDir, ...(opt.fonts ? ["--fonts", opt.fonts] : [])]);
+  gitAuth = ["-c", `http.extraHeader=Authorization: Basic ${Buffer.from(`git:${testSession().token}`).toString("base64")}`];
+  const s = spawn(process.execPath, args, {
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, SHAREDCOPPER_REVISION: "git-test" },
   });
@@ -194,7 +201,8 @@ class Live {
   }
   static async join(doc: string, name: string) {
     const c = new Live(doc.startsWith("sch:") ? "schematic" : "board", name);
-    c.ws = new WebSocket(`ws://127.0.0.1:${port}/collab`);
+    // Signed in as the account named @a name (the peer name commits are attributed to)
+    c.ws = new WebSocket(`ws://127.0.0.1:${port}/collab`, { headers: { cookie: testSession(name).cookie } });
     await new Promise<void>((ok, fail) => {
       c.ws.once("open", () => ok());
       c.ws.once("error", fail);
@@ -278,8 +286,8 @@ try {
   const up = new FormData();
   up.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`esp-xb2-head/${p}`, d])))]), "esp-xb2-head.zip");
   up.set("org", TEST_ORG);
-  up.set("by", "Uploader");
-  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up })).json()) as { id: string; board: string; url: string; gitUrl: string };
+  // (By the account named Uploader: the first commit's author)
+  const created = (await (await fetch(`${base}/api/projects`, { method: "POST", body: up, headers: { cookie: testSession("Uploader").cookie } })).json()) as { id: string; board: string; url: string; gitUrl: string };
   const id = created.id;
   const url = `${base}${created.gitUrl}`;
   log(`project ${id}, board ${created.board}`);
@@ -292,8 +300,11 @@ try {
 
   // ---- 1. clone
   const c1 = join(out, "clone");
+  // Without credentials git is asked for them (401, WWW-Authenticate), and has none to give
+  let r = git(out, ["clone", url, "clone-anon"], "Carol", []);
+  check("clone signed out: git is asked for credentials (401), and fails without them", r.code !== 0 && /could not read Username|Authentication failed/.test(r.err), r.err);
   let t0 = performance.now();
-  let r = git(out, ["clone", url, "clone"]);
+  r = git(out, ["clone", url, "clone"]);
   const cloneMs = performance.now() - t0;
   const tree = readTree(c1);
   const zip = unzipSync(new Uint8Array(await (await fetch(`${base}/api/projects/${id}/download`)).arrayBuffer()));
@@ -403,10 +414,10 @@ try {
 
   // ---- 3. named versions
   const s3 = await alice.set(symbols[2].kiid, { Value: "ALICE-3" });
-  await fetch(`${base}/api/projects/${id}/schematic/history/names/${s3}`, { method: "PUT", body: JSON.stringify({ name: "Rev A", by: "Alice" }) });
+  await fetch(`${base}/api/projects/${id}/schematic/history/names/${s3}`, { method: "PUT", body: JSON.stringify({ name: "Rev A" }), headers: { cookie: testSession("Alice").cookie } });
   const s4 = await alice.set(symbols[3].kiid, { Value: "ALICE-4" });
   const b2 = await bob.set(footprints[1].kiid, { Value: "BOB-2" });
-  await fetch(`${base}/api/boards/${created.board}/history/names/${b2}`, { method: "PUT", body: JSON.stringify({ name: "PCB rev A", by: "Bob" }) });
+  await fetch(`${base}/api/boards/${created.board}/history/names/${b2}`, { method: "PUT", body: JSON.stringify({ name: "PCB rev A" }), headers: { cookie: testSession("Bob").cookie } });
   r = git(c1, ["pull", "--ff-only"]);
   l = logOf(c1);
   check("named versions: a commit per name, in order", r.code === 0 && l.length === 4 && l[1].subject === "Rev A" && l[0].subject === "PCB rev A", l.map((c) => c.subject));

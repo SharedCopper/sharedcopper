@@ -20,7 +20,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
-import { testOrg, TEST_ORG } from "../../server/test/test-org.ts";
+import { testSession, TEST_ORG, withTestAccount } from "../../server/test/test-org.ts";
 
 const { values: opt } = parseArgs({
   options: {
@@ -61,10 +61,10 @@ function readTree(dir: string) {
 const port = Number(opt.port);
 const base = `http://127.0.0.1:${port}`;
 const serverLog: string[] = [];
-testOrg(join(out, "data"));
+// (Signed in as Test: this process's fetch; the CLI with Test's token)
 const server = spawn(
   process.execPath,
-  [join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", join(out, "data"), ...(opt.fonts ? ["--fonts", opt.fonts] : []), ...(opt.fplib ? ["--fplib", opt.fplib] : [])],
+  withTestAccount([join(root, "server/src/main.ts"), "--core", opt.core!, "--port", String(port), "--data", join(out, "data"), ...(opt.fonts ? ["--fonts", opt.fonts] : []), ...(opt.fplib ? ["--fplib", opt.fplib] : [])]),
   { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "flow-test" } },
 );
 server.stdout.on("data", (d) => serverLog.push(String(d)));
@@ -126,7 +126,9 @@ try {
   // (Asynchronously: the server's output must keep draining meanwhile)
   const cli = async (extra: string[], name: string) => {
     const r = await new Promise<{ status: number | null; stdout: string; stderr: string }>((done) => {
-      const p = spawn(process.execPath, [join(root, "scripts/project/update-pcb.ts"), "--project", `${base}${created.url}`, "--core", opt.core!, "--threads", "4", "--out", join(out, name), ...extra]);
+      const p = spawn(process.execPath, [join(root, "scripts/project/update-pcb.ts"), "--project", `${base}${created.url}`, "--core", opt.core!, "--threads", "4", "--out", join(out, name), ...extra], {
+        env: { ...process.env, SHAREDCOPPER_TOKEN: testSession().token },
+      });
       let stdout = "";
       let stderr = "";
       p.stdout.on("data", (d) => (stdout += String(d)));

@@ -13,6 +13,7 @@ hosted service on Cloudflare. Nothing above a seam knows which backend it has.
 | Documents | `DocHost` (`server/src/doc-host.ts`) | `LocalDocHost`: a `DocSession` per open document, in-process | A Durable Object per document, driving a Container that runs this server |
 | A document's history | `DocStorage`: `JournalStore`, `CheckpointStore`, `ProjectFileStore`, `VersionNameStore` (`server/src/journal.ts`) | Files in the document's directory; names in the Db | The document's Durable Object SQLite (checkpoints over 2 MB in R2) |
 | Git remote | `GitBridge`, `GitProjectSource`, `GitCommitStore` (`server/src/git.ts`) | `FileGitBridge`: `git http-backend` over a bare repository on the volume; the commit mapping in the Db | The same bridge in the project's Container, the repository's packs in R2, the mapping in its Durable Object |
+| Edge cache purge | `CachePurger` (`server/src/access.ts`) | `CloudflareCachePurger` (purge by Cache-Tag through Cloudflare's API, `CACHE_PURGE=cloudflare`), or `NoCachePurger` (`none`: no shared cache) | The same Cloudflare purge |
 
 `server/src/data.ts` puts the self-host backends together (the server and the store-level tests use it).
 

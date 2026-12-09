@@ -536,7 +536,7 @@ export class DocSession {
    * history the welcome brings it up to date instead of carrying the whole board. A connection of
    * the same clientId still open (a socket that died without closing) is replaced.
    */
-  join(ws: WebSocket, peer: Peer, opts: { resume?: ResumeFrom; revision: string | null }): Client {
+  join(ws: WebSocket, peer: Peer, opts: { resume?: ResumeFrom; revision: string | null; readOnly?: boolean }): Client {
     if (this.closed) throw new Error(`${this.id} is closed`);
     for (const old of this.clients) {
       if (old.peer.clientId !== peer.clientId) continue;
@@ -559,6 +559,7 @@ export class DocSession {
       pro: this.pro ? b64(this.pro) : undefined,
       name: this.name,
       you: peer,
+      ...(opts.readOnly ? { readOnly: true } : {}),
       peers: [...this.clients].map((o) => o.peer),
       presence,
       lastDrc: this.lastDrc,

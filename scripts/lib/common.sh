@@ -74,3 +74,16 @@ timed() {
   printf '%s\t%s\t%ss\texit=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$label" "$(( $(date +%s) - start ))" "$status" >>"$LOGS/timings.log"
   return "$status"
 }
+
+# The test user Test (login "test": the org "test", which the image tests upload into) on the running service
+# container $1, signed in: prints {"cookie": "<Cookie header>", "token": "scp_..."}. server/src/admin.ts makes the
+# user; server/test/session.ts (copied in: the image has no tests) makes the session and the token as the other
+# tests' sign-ins are made (no test route on the server).
+container_signin() {
+  local name=$1 user
+  user=$(docker exec "$name" node server/src/admin.ts user add --email test@example.com --name Test --login test |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["user"])')
+  docker exec -u root "$name" mkdir -p /app/server/test
+  docker cp "$ROOT/server/test/session.ts" "$name:/app/server/test/session.ts" >&2
+  docker exec "$name" node server/test/session.ts --data /data --user "$user"
+}
