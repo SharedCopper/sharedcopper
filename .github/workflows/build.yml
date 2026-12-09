@@ -89,7 +89,7 @@ jobs:
 
       - name: Smoke test the image (healthcheck, pages, core headers)
         run: |
-          docker run -d --name sc -p 127.0.0.1:8080:8080 -e ALLOWED_HOSTS=sharedcopper.tomsawyerlabs.com \
+          docker run -d --name sc -p 127.0.0.1:8080:8080 -e ALLOWED_HOSTS=sharedcopper.tomsawyerlabs.com -e PUBLIC_REPOS=deny \
             "$IMAGE@${{ steps.push.outputs.digest }}"
           for i in $(seq 1 120); do
             [ "$(docker inspect -f '{{.State.Health.Status}}' sc)" = healthy ] && break
