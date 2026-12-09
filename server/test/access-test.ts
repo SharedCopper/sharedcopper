@@ -216,6 +216,12 @@ try {
     else check(`${who}: the WebSocket says there's no such document`, ws.error === `no document sch:${id}`, ws.error);
   }
 
+  // ---- A script's token (Authorization: Bearer) on the API and the repo routes
+  const bearer = (who: TestAccount, path: string) => fetch(`${base}${path}`, { headers: { authorization: `Bearer ${who.token}` } });
+  const byToken = await Promise.all([`/api/repos/${TEST_ORG}/${slug}`, `/api/projects/${id}`].map(async (p) => (await bearer(people.viewer, p)).status));
+  const badToken = await fetch(`${base}/api/repos/${TEST_ORG}/${slug}`, { headers: { authorization: "Bearer scp_not-a-token" } });
+  check("a token as a Bearer header reads the repo and its project; a bad one is a 401", byToken.every((s) => s === 200) && badToken.status === 401, { byToken, bad: badToken.status });
+
   // ---- Uploads, mirrors, deleting
   const viewerUp = new FormData();
   viewerUp.set("zip", new Blob([zipSync(Object.fromEntries(Object.entries(live).map(([p, d]) => [`x/${p}`, d])))]), "x.zip");

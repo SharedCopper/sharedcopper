@@ -436,7 +436,8 @@ const repoHttp: RepoHttp | null =
         purger,
         db,
         git: gitBridge,
-        viewer: (req) => auth!.viewer(req),
+        // (A token or the session: scripts read repos with a token, as they read the rest of the API)
+        viewer: viewerOf,
         tokenViewer: (req) => auth!.tokenViewer(req),
         shell: (req, res, cache) => !!appDir && sendFile(req, res, appDir, "index.html", cache),
       }

@@ -47,7 +47,7 @@ export interface RepoHttp {
   purger: CachePurger;
   db: MetaDb;
   git: GitBridge | null;
-  /** Who sent a request: its session's user (auth.ts Auth.viewer), or null. */
+  /** Who sent a request: a token's owner or its session's user (auth.ts), or null; throws a 401 for a bad token. */
   viewer(req: IncomingMessage): Promise<Viewer | null>;
   /** A git client's token (auth.ts Auth.tokenViewer). */
   tokenViewer(req: IncomingMessage): Promise<Viewer | null | "invalid">;
