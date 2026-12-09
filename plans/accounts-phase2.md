@@ -78,9 +78,22 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        immutable, tagged `repo-<id>,org-<id>`, only when `readableSignedOut`, false for every repo until step 5).
        Tests: `server/test/routes-test.ts` 10/10 (URL shapes, pages, redirects, raw, git, API, headers per class),
        git-overlay 38/38 (refs, `file()`), real-server URL and header checks in git-test.
-5. [ ] **Permissions** (current) on every HTTP route, the WebSocket hello (peers carry user ids, names from the
+5. [x] **Permissions** (2026-12-08) on every HTTP route, the WebSocket hello (peers carry user ids, names from the
        account), and git (token, push needs editor). Public repos readable signed out. View state per user
        on the server (replaces `BrowserViewStateStore`). B3c mirror API auth gap closed (parent plan step 2).
+       `server/src/access.ts` (`Access`: level from the org role, server admins read, `isPublic` = server ×
+       org × repo; `CachePurger` seam: `CloudflareCachePurger` by tag, `NoCachePurger`; `PUBLIC_REPOS` and
+       `CACHE_PURGE` required, fail loudly). main.ts `allowed()` on every API (404 when unreadable, 401
+       signed out, 403 signed in); repo-http.ts git basic auth (`scp_` token as the password, 401 +
+       `WWW-Authenticate: Basic realm="SharedCopper"`), `PATCH /api/repos/<org>/<repo>` (owners; a
+       visibility change purges), `/access` (per user, private); doc-host.ts `DocGate` (the hello's level,
+       read-only joins: ops `reject`, jobs refused); `/api/viewstate/<key>` (+ `view_states`,
+       `app/src/viewstate.ts` `ServerViewStateStore` when signed in); org settings `allowPublicRepos`,
+       `defaultVisibility` (better-auth additional fields; an org update purges `org-<id>`); mirror PUT needs
+       admin, and a GitHub App mirror the owner's GitHub token able to push there
+       (`GitHubApp.checkUserCanPush`). Tests: `test-org.ts` (`withTestAccount`, `testSession`, `signedIn`:
+       admin.ts + `server/test/session.ts`, testUtils in its own process), `access-test.ts` (the matrix on a
+       real server, fake Cloudflare), routes-test 18/18; every server and app suite signs in.
 6. [ ] **Pages**: sign in, account menu, org and repo lists, new repo / upload into an org, members and
        invites, tokens, repo settings (visibility, mirror).
 7. [ ] **Tests, docs, merge**: every suite on sentinel (`rbuild`), docs (deploy.md env, seams.md, README).
@@ -158,6 +171,22 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
 - unload-test ran git with `spawnSync`: a clone (renders first, ~3.7 s) blocked the test process past the
   server's 5 s keep-alive, and the next healthz fetch got the closed pooled socket (`TypeError: fetch
   failed` / `cause: SocketError: other side closed`). Git runs asynchronously there now.
+- Cloudflare purge by Cache-Tag is on every plan since 2025-04-01 (changelog "Purge by tag, prefix, hostname
+  for all plans", developers.cloudflare.com/changelog, and the purge-cache docs): Free 5 requests a minute,
+  100 tags a request. Caching `s-maxage` answers still needs a cache rule (Cloudflare doesn't cache JSON or
+  HTML by default).
+- better-auth's `getAccessToken` takes the account row's id, not a provider id (`error TS2353: Object
+  literal may only specify known properties, and 'providerId' does not exist`), and needs the social provider
+  registered (PUBLIC_URL + GITHUB_CLIENT_ID/SECRET).
+- better-auth checks the Origin of cookie-authenticated POSTs against `trustedOrigins`/`baseURL`: access-test
+  sets `PUBLIC_URL` for the organization update.
+- Node 26's `WebSocket` takes `{ headers }` as its second argument (undici), so the CLI scripts send the
+  cookie or token on the upgrade.
+- access-test's page checks need an app dir: without `--app` the page answers `404 this server has no web
+  app` (`{"read":[200,200,404,200],…}`); the test writes a stand-in `index.html`.
+- Merging master: its `mcad_peers` migration was generated on the old chain this branch's clean slate
+  replaced (drizzle-kit then wanted to drop `projects`/`server_state` and rebuild five tables); it was made
+  again after `permissions` (`20261209001439_mcad_peers`). Master's own migrations go when this branch lands.
 - history-bench's "after" opened the pre-B1 data dir through the take-in that went with the clean slate
   (`has boards/ but no sharedcopper.db`): it now puts the board's `meta.json` into a fresh database itself,
   in a test repo, and the journal upgrade is measured as before.
@@ -195,6 +224,35 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
   redirects are `private` (they say the repo exists).
 - Slugs are lowercase; `/Alice/Repo` 404s rather than redirecting.
 
+### Decisions in step 5 the plan didn't cover
+
+- Signed-out watchers of a public repo join the WebSocket as "Guest" (read only); without accounts (`--doc`
+  only) the hello's typed name stands and anyone may edit, as before.
+- Read-only clients: an `ops` group gets `reject` ("read only: you can view this document but not change it"),
+  which the page rolls back; `job`, `autoroute*` get an `error`.
+- An upload without `org` goes into the uploader's personal org; a non-member's org is a 404, a viewer's a 403.
+  Upload, version-name, convert and mirror authors come from the account (`by` is ignored when signed in).
+- autoroute and convert need a sign-in (convert also write in the org it adds to).
+- `docRepoId` includes trashed documents, so a reader of a deleted one still gets the "deleted" notice.
+- A private repo's page shell is `private, no-store`; a public one's `no-cache` (class shell). PATCH answers
+  and `/access` are private.
+- A failed purge answers `502 saved, but the edge cache wasn't purged…` (the change stands); the org hook
+  purges `org-<id>` on any org update (not only visibility fields: cheap, and never stale).
+- Tokens: `Authorization: Bearer <scp_…>` works on every API (scripts), basic auth for git; the CLI scripts
+  read `SHAREDCOPPER_TOKEN`. better-auth's `encryptOAuthTokens` is on (the GitHub token is read back).
+- `admin.ts member add --org --email --role` (tests, and self-hosters before the pages).
+- `--doc` together with a data dir is refused (the `--doc` documents have no repo to check access against).
+- The GitHub mirror check uses GitHub sign-in through the App's own client (`GITHUB_CLIENT_ID/SECRET` = the
+  App's), and asks `GET /repos/{owner}/{repo}` with the user's token: 404/403 = not reachable through the App,
+  no `push`/`admin` permission = refused.
+- MCAD (merged from master): its API needs read, its POSTs write; signed in, the account is the author.
+- The Docker image tests sign in by copying `server/test/session.ts` into the container
+  (`container_signin` in `scripts/lib/common.sh`): the image ships no test code.
+- Later: open WebSockets aren't re-checked when someone's access changes (they keep their level until they
+  reconnect); per-repo collaborators; imports don't purge (public data may be 60 s stale after one, which
+  s-maxage allows); repo transfers (`moveRepo`, no API yet) don't purge; mirror-test no longer exercises the
+  sync-time "App not installed" error (the PUT refuses first).
+
 ## Open questions (recommendation first)
 
 1. ~~Hostname~~ **Decided: `app.sharedcopper.com`** (user, 2026-12-08); the apex stays free for a landing page.
@@ -223,6 +281,19 @@ The same rules map onto the Worker later (phase 4): class 1 from R2/static asset
   (cairo) 40 ok, item-properties 15/15, pcb-drawing 9/9, project-sync 9/9, sch-collab 61/61, sch-decoupling 9/9,
   sch-exports 6/6, sch-find 9/9, sch-setup 17/17, sch-symbols 9/9, viewstate ok. Not run: the image tests (deploy,
   git-image, exchange scratch) and webgpu.
+
+- 2026-12-08: step 5 done (`6a52692`, merge of master's MCAD `2c88ad8`, `f4922d8`, `b42f0c2`). Local: accounts 13/13,
+  repos 5/5, routes 18/18, mcad-idx 1/1, app unit 14/14, typechecks clean. Sentinel (core from `core-image.sh`,
+  cairo): git overlay 38/38 + git 50/50 + access 39/39 + kicad ERC/DRC ok, mirror 37/37, import store + flow +
+  cairo 51 ok (flow first failed: update-pcb's `GET /api/repos/test/esp-xb2-head: HTTP 404` with a token, fixed
+  in `b42f0c2`), hosting unload 16/16, mcad idx 69/69 + store 18/18, project 20/20, board-setup 23/23, cvpcb 8/8,
+  fields-table 10/10, item-properties 15/15, pcb-drawing 9/9, pcb-exports 7/7, project-sync 9/9, sch-collab
+  61/61, sch-decoupling 9/9, sch-exports 6/6, sch-find 9/9, sch-setup 17/17, sch-symbols 9/9, history bench 26/26 +
+  ops 39/39 + cairo 40 ok, convert 33/33, exchange ok, viewstate ok, collab 23 ok, WebGPU gpu ok + project 20/20.
+  Not run: mcad's native == wasm (this sentinel checkout has no native build; master's MCAD thread runs it), and
+  the image tests (git-image, deploy, exchange scratch): `docker build` failed twice on snapshot.ubuntu.com
+  (`E: Failed to fetch https://snapshot.ubuntu.com/ubuntu/20261115T000000Z/dists/noble-updates/main/binary-amd64/Packages
+  502 Bad Gateway`), an outage on their side; the scripts sign in now (`container_signin`) and wait for a rerun.
 
 ## Things not to do
 
