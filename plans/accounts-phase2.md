@@ -152,6 +152,10 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        image), the GitHub App ID and client IDs (TBD literals), and the four `JACKSON_SHAREDCOPPER_*` secrets.
        The zone ID is a literal (`313fe432…`); `MIRROR_KEY_FILE` comes from a generated `MIRROR_KEY_HEX`.
        The health endpoint is now `/health` (`c3ddea4`); sentinel's old image still answers `/healthz`.
+       First public image: run 48271700764 (attempt 4, after three snapshot.ubuntu.com 502s), `c3ddea4`,
+       `sha256:94ae7376…`, pinned in the stack commit (`b4d55dd3`). **The ghcr package is private** (new org
+       packages start private; anonymous pull 401s): Cameron makes it public in the package settings, the step
+       after the GitHub App.
        d. ops: `servers/jackson/stacks/sharedcopper/` (compose, env.json, pin.json, prepare.sh, after sentinel's),
           loopback port from the port registry, `mem_limit` sized against Discourse, env: `ALLOWED_HOSTS`,
           `PUBLIC_URL=https://app.sharedcopper.com`, `PUBLIC_REPOS=allow`, `SIGNUP=invite`,
