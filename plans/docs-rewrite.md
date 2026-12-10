@@ -22,6 +22,14 @@ readability; Claude checks every fact, link, and anchor survives, then commits a
 
 ## Progress
 
-- [ ] Neon rewrite (current)
-- [ ] Claude review: facts, links, anchors
-- [ ] Commit and push
+- [x] Neon rewrite (worktree commit `a4cf894`)
+- [x] Claude review: scripted diff of links, code spans, code-block lines, env vars, numbers, and URLs, plus
+      anchor resolution across every tracked `.md`: nothing lost, no broken anchors; flagged items read by hand
+- [x] Commit and push
+
+## Findings
+
+- Neon kept facts well: every flagged "missing" item was reworded or moved, not dropped (e.g. `422`, exit `3`,
+  `404s` became "returns `404`").
+- `origin/master` changed the same files while Neon worked (`4546410` dropped the old name, `acffd2e` the coarser
+  STL); resolved by keeping Neon's text and re-applying those three edits by hand.
