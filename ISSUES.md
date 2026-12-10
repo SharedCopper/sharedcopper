@@ -144,6 +144,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   finished, so G6's wait for a report returned at once and read C104 before Alice's change reached her copy
   (pin 2 keeps its UUID through the change, so the pin loop still found the new symbol's functions). The panel
   now empties its report as a run starts: 6 of 6 WebGPU runs green.
+  The rename to SharedCopper's names (2026-12-09, Cairo, sentinel tree `111754b9`): vme-wren's S3
+  (`"shiftAdds":false`) failed 4 runs in a row, then green on the fifth; XB2 head passed every run.
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 
