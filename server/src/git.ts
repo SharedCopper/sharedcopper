@@ -87,6 +87,7 @@ import {
   type RenderIndex,
   type RenderSummary,
 } from "./git-readme.ts";
+import type { RepoFiles } from "./models.ts";
 import { isProjectPath } from "./projects.ts";
 
 // ---- The seam
@@ -212,10 +213,11 @@ export interface GitProjectSource {
   dir(project: string): string;
   /** The project's title (a new README.md's heading). */
   title(project: string): string;
-  /** The PCB's and the schematic's renders of a state, from its files (@a tree, as tree() gives them), keeping
-   *  @a previous ones whose inputs are the same. */
-  /** @a maxFileBytes is the largest file the renders branch takes: a model file for viewing is made to fit it. */
-  render(project: string, state: GitState, tree: Map<string, Uint8Array>, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders>;
+  /** The PCB's and the schematic's renders of a state, from its files (@a tree, as tree() gives them, and @a other,
+   *  the files outside the project in the commit drawn: B3d, the board's own 3D models), keeping @a previous ones
+   *  whose inputs are the same. @a maxFileBytes is the largest file the renders branch takes: a model file for
+   *  viewing is made to fit it. */
+  render(project: string, state: GitState, tree: Map<string, Uint8Array>, other: RepoFiles, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders>;
   state(project: string): Promise<GitState>;
   /** The first commit (the upload) and its state. */
   initial(project: string): Promise<{ state: GitState; plan: CommitPlan }>;
@@ -737,13 +739,29 @@ export class FileGitBridge implements GitBridge {
     if (!/^(refs\/(heads|tags)\/[^:]+|[0-9a-f]{7,64})$/.test(rev)) throw new Error(`not a ref or commit id: ${rev}`);
     const { repo } = this.paths(project);
     if (!existsSync(join(repo, "HEAD"))) return null;
+    const sha = await this.blobAt(repo, rev, path);
+    return sha ? { sha, bytes: await this.readBlob(repo, sha, path) } : null;
+  }
+
+  /** The blob at @a path in @a rev (a ref or commit id), or null when it has none there (or not a file). */
+  private async blobAt(repo: string, rev: string, path: string): Promise<string | null> {
     const obj = await this.inRepo(repo, ["rev-parse", "--verify", "--quiet", `${rev}:${path}`], { ok: [0, 1, 128] });
     if (obj.code) return null;
     const sha = obj.stdout.toString().trim();
-    if ((await this.inRepo(repo, ["cat-file", "-t", sha])).stdout.toString().trim() !== "blob") return null;
+    return (await this.inRepo(repo, ["cat-file", "-t", sha])).stdout.toString().trim() === "blob" ? sha : null;
+  }
+
+  /** A blob's bytes (@a path, for the error); throws (413) when it is over maxBytes. */
+  private async readBlob(repo: string, sha: string, path: string): Promise<Buffer> {
     const size = Number((await this.inRepo(repo, ["cat-file", "-s", sha])).stdout.toString().trim());
     if (size > this.maxBytes) throw Object.assign(new Error(`${path} is larger than ${this.maxBytes >> 20} MB`), { status: 413 });
-    return { sha, bytes: (await this.inRepo(repo, ["cat-file", "blob", sha])).stdout };
+    return (await this.inRepo(repo, ["cat-file", "blob", sha])).stdout;
+  }
+
+  /** Whether @a commit has each of @a files (RenderIndex.otherFiles: path -> blob, null for none) as they were. */
+  private async sameOtherFiles(repo: string, commit: string, files: Record<string, string | null> | undefined) {
+    for (const [path, blob] of Object.entries(files ?? {})) if ((await this.blobAt(repo, commit, path)) !== blob) return false;
+    return true;
   }
 
   /** Every file of a commit (`git ls-tree -r`; @a paths: only these, @a env: a push's quarantine). */
@@ -869,7 +887,13 @@ export class FileGitBridge implements GitBridge {
     const old = current ? await this.rendersAt(project, repo, current) : null;
     const index = old?.index ?? null;
     const releases = await this.releaseFiles(project, repo);
-    const same = !!index && index.version === RENDER_VERSION && index.schematic === state.schematic && index.board === state.board && !index.retry;
+    const same =
+      !!index &&
+      index.version === RENDER_VERSION &&
+      index.schematic === state.schematic &&
+      index.board === state.board &&
+      !index.retry &&
+      (await this.sameOtherFiles(repo, tip.sha, index.otherFiles));
     if (same && JSON.stringify(index.releases ?? {}) === JSON.stringify(releases)) return { commit: current, retry: false };
 
     let d: Drawn;
@@ -878,7 +902,7 @@ export class FileGitBridge implements GitBridge {
       const files = new Map<string, Uint8Array>();
       for (const name of Object.keys(index.files)) files.set(name, (await old!.file(name))!);
       d = { files, next: { ...index }, retry: false, said: `git ${project}: renders of ${JSON.stringify(state)}: the releases` };
-    } else d = await this.draw(project, state, old);
+    } else d = await this.draw(project, repo, tip, old);
     if (Object.keys(releases).length) d.next.releases = releases;
     else delete d.next.releases;
     const { tree, commit } = await this.commitRenders(project, repo, state, tip.at, d);
@@ -893,17 +917,28 @@ export class FileGitBridge implements GitBridge {
   }
 
   /**
-   * Draw @a state's renders (GitProjectSource.render, keeping @a previous's files whose inputs are the same). A file
-   * over maxFileBytes goes to the store (RenderIndex.large), or with no store is left out, with why.
+   * Draw the renders of @a commit's state (GitProjectSource.render, with the commit's files outside the project,
+   * keeping @a previous's files whose inputs are the same). A file over maxFileBytes goes to the store
+   * (RenderIndex.large), or with no store is left out, with why.
    */
-  private async draw(project: string, state: GitState, previous: PreviousRenders | null): Promise<Drawn> {
+  private async draw(project: string, repo: string, commit: GitCommitRecord, previous: PreviousRenders | null): Promise<Drawn> {
+    const { state } = commit;
     const t0 = performance.now();
     let r: GitRenders;
+    // The files outside the project that the renders read (the board's own 3D models), and their blobs: the renders
+    // are drawn again when one changes, though the state is the same (RenderIndex.otherFiles)
+    const otherFiles: Record<string, string | null> = {};
+    const other: RepoFiles = async (path) => {
+      if (isProjectPath(path)) return null;
+      const blob = await this.blobAt(repo, commit.sha, path);
+      otherFiles[path] = blob;
+      return blob ? new Uint8Array(await this.readBlob(repo, blob, path)) : null;
+    };
     try {
       // (render() sees every file in `files`, wherever it's kept)
       const index = previous?.index;
       const seen = index && { ...index, files: { ...index.files, ...Object.fromEntries(Object.entries(index.large ?? {}).map(([name, l]) => [name, l.size])) } };
-      r = await this.source.render(project, state, await this.source.tree(project, state), { index: seen ?? null, file: previous?.file ?? (async () => null) }, this.maxFileBytes);
+      r = await this.source.render(project, state, await this.source.tree(project, state), other, { index: seen ?? null, file: previous?.file ?? (async () => null) }, this.maxFileBytes);
     } catch (e) {
       if (e instanceof GitError) throw e;
       r = { files: new Map(), summary: { board: null, sheets: 0 }, errors: [`the PCB and schematic: ${(e as Error).message}`], modelErrors: [] };
@@ -932,6 +967,7 @@ export class FileGitBridge implements GitBridge {
       ...(r.retry ? { retry: true } : {}),
       ...(r.inputs && Object.keys(r.inputs).length ? { inputs: r.inputs } : {}),
       ...(r.coarser && Object.keys(r.coarser).length ? { coarser: r.coarser } : {}),
+      ...(Object.keys(otherFiles).length ? { otherFiles: Object.fromEntries(Object.entries(otherFiles).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) } : {}),
     };
     const problems = [...r.errors.map((e) => `couldn't render ${e}`), ...modelErrors];
     const stored = Object.keys(large).length ? ` (${Object.keys(large).join(", ")} in the store)` : "";
@@ -1023,8 +1059,8 @@ export class FileGitBridge implements GitBridge {
       if (!record) continue;
       let commit = renders;
       const { state } = record;
-      if (!(current && current.schematic === state.schematic && current.board === state.board && !current.retry)) {
-        const d = await this.draw(project, state, null);
+      if (!(current && current.schematic === state.schematic && current.board === state.board && !current.retry && (await this.sameOtherFiles(repo, record.sha, current.otherFiles)))) {
+        const d = await this.draw(project, repo, record, null);
         if (d.retry) {
           this.log(`${d.said}; release ${tag} waits for the next sync`);
           continue;

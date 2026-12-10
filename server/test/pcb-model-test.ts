@@ -15,7 +15,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { JobRunner } from "../src/jobs.ts";
-import { BoardRenderer, Packages3D, readModelsLock, SceneCache, type ExportedModel, type ModelExports } from "../src/models.ts";
+import { BoardRenderer, Packages3D, readModelsLock, repoFilesOf, SceneCache, type ExportedModel, type ModelExports } from "../src/models.ts";
 
 const { values } = parseArgs({
   options: { core: { type: "string" }, fonts: { type: "string" }, board: { type: "string" }, out: { type: "string" }, library: { type: "string" } },
@@ -66,7 +66,7 @@ const check = (name: string, pass: boolean, detail?: unknown) => {
 const results: Record<string, unknown> = { board: boardPath, library: library.name, exports };
 const run = async (name: string, jobs: JobRunner) => {
   const t = performance.now();
-  const r = await new BoardRenderer(jobs, library, scenes, (l) => console.log(`  ${l}`)).prepareModel({ pcb, pro, stem }, tree, exports).then((p) => p.make());
+  const r = await new BoardRenderer(jobs, library, scenes, (l) => console.log(`  ${l}`)).prepareModel({ pcb, pro, stem }, repoFilesOf(tree), exports).then((p) => p.make());
   const ms = performance.now() - t;
   for (const [file, data] of r.files) writeFileSync(join(out, `${name}-${file}`), data);
   console.log(`${name}: ${r.files.size} file(s) in ${ms.toFixed(0)} ms; models ${r.models.total - r.models.missing.length}/${r.models.total}`);
@@ -106,7 +106,7 @@ const fresh = await run("fresh", jobs2);
 check("M4 the same files in a new core (but STEP)", cold.files.size > 0 && !differing(cold, fresh).filter((f) => !isStep(f)).length, differing(cold, fresh));
 note("fresh", differing(cold, fresh).filter(isStep));
 const renderer = new BoardRenderer(jobs2, library, scenes);
-const inputs = async (b: Uint8Array, t: Map<string, Uint8Array>) => (await renderer.prepareModel({ pcb: b, pro, stem }, t, exports)).inputs;
+const inputs = async (b: Uint8Array, t: Map<string, Uint8Array>) => (await renderer.prepareModel({ pcb: b, pro, stem }, repoFilesOf(t), exports)).inputs;
 const base = await inputs(pcb, tree);
 const sheet = [...tree.keys()].find((p) => p.endsWith(".kicad_sch"));
 const otherTree = new Map(tree);
@@ -122,7 +122,7 @@ check(
 const full = cold.files.get("pcb.stl");
 if (full) {
   const fit = { maxBytes: full.length - 1, smaller: [{ "mesh-deflection": 0.5, "mesh-angle": 60 }] };
-  const fitted = await renderer.prepareModel({ pcb, pro, stem }, tree, { "pcb.stl": { ...exports["pcb.stl"], fit } }).then((p) => p.make());
+  const fitted = await renderer.prepareModel({ pcb, pro, stem }, repoFilesOf(tree), { "pcb.stl": { ...exports["pcb.stl"], fit } }).then((p) => p.make());
   const bytes = fitted.files.get("pcb.stl")?.length ?? 0;
   results.fit = { full: full.length, fitted: bytes, smaller: Object.fromEntries(fitted.smaller) };
   check("M6 an STL over its limit is exported coarser to fit", bytes > 0 && bytes <= fit.maxBytes && fitted.smaller.get("pcb.stl") === 0, results.fit);

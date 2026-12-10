@@ -14,7 +14,7 @@ import { copperLayersOf, MODEL_FILES, modelFileName, RENDER_FILES, RENDER_VERSIO
 import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner, PcbExportOptions } from "./jobs.ts";
-import type { BoardRenderer, ModelExports, RenderViews } from "./models.ts";
+import type { BoardRenderer, ModelExports, RenderViews, RepoFiles } from "./models.ts";
 import { kindOf, SCH_DOC_PREFIX, type ProjectMeta, type ProjectStore } from "./projects.ts";
 import { splitRules } from "./rules.ts";
 import type { DocSession } from "./session.ts";
@@ -119,7 +119,8 @@ export class ProjectGitSource implements GitProjectSource {
   }
 
   /**
-   * B3d's renders (git-readme.ts) of a state, from its files as a commit has them (@a tree, KiCad 10.0):
+   * B3d's renders (git-readme.ts) of a state, from its files as a commit has them (@a tree, KiCad 10.0, and @a other,
+   * the commit's files outside the project: the board's own 3D models):
    * the PCB's front and back (`pcb export svg`, the board's area only) and its statistics (`pcb export
    * stats`), its 3D views (models.ts BoardRenderer: `pcb render` with the footprints' models), and the
    * schematic's root sheet (`sch export svg`), each a job on a snapshot. A render that fails is left out, with why.
@@ -127,7 +128,7 @@ export class ProjectGitSource implements GitProjectSource {
    * With the 3D views, the board's 3D model files (MODEL_EXPORTS: KiCad's STEP and STL exporters), kept the same way;
    * the viewing STL is made to fit @a maxFileBytes (SMALLER).
    */
-  async render(id: string, state: GitState, tree: Map<string, Uint8Array>, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders> {
+  async render(id: string, state: GitState, tree: Map<string, Uint8Array>, other: RepoFiles, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders> {
     const meta = this.projects.meta(id);
     const files = new Map<string, Uint8Array>();
     const errors: string[] = [];
@@ -167,7 +168,7 @@ export class ProjectGitSource implements GitProjectSource {
         board.footprints = t ? { front: t.front, back: t.back, total: t.total } : null;
       } else errors.push(`the board summary: ${reason(stats)}`);
       if (this.renderer) {
-        const found = await this.renderer.prepareBoard({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name }, tree);
+        const found = await this.renderer.prepareBoard({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name }, async (path) => tree.get(path) ?? other(path));
         const prepared = found.views(ISO_VIEWS);
         // The base commit's views when they were drawn from the same inputs (a commit that changes only the schematic)
         const old = previous.index;

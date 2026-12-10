@@ -46,7 +46,9 @@ Next: [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md) (B3d-3: the board's STEP/ST
   - **kicad-packages3D** (`models.lock`: 10.0.8, its commit): fetched one model at a time by the server from
     GitLab raw at that commit, only the files a board names, kept under `DATA_DIR/models3d/packages3D/<commit>`;
     scenes under `DATA_DIR/models3d/scenes/<models module build id>/`. Nothing baked into the image.
-  - Project models (`${KIPRJMOD}/...`) come from the commit's tree (the project folder is the repo root).
+  - Project models (`${KIPRJMOD}/...`) come from the commit's tree (the project folder is the repo root): the
+    KiCad files from the state, the others (`lib/3d/*.step`, outside the KiCad files, so only in git) from the
+    commit drawn. `index.json`'s `otherFiles` keeps their blobs, so a push that changes only one draws again.
   - `server/src/models.ts`: `ModelLibrary` seam, `Packages3D` backend, `SceneCache`, `BoardRenderer`.
 - **OCCT 8.0.2** (2026-11-22, newest); KiCad's loaders build with it.
 - **Camera**: `pcb render` options `--side top|bottom`, `--rotate`, ortho, `--quality basic`, transparent PNG.

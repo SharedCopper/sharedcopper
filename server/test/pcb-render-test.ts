@@ -15,7 +15,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { JobRunner } from "../src/jobs.ts";
-import { BoardRenderer, Packages3D, readModelsLock, SceneCache, type RenderedViews, type RenderViews } from "../src/models.ts";
+import { BoardRenderer, Packages3D, readModelsLock, repoFilesOf, SceneCache, type RenderedViews, type RenderViews } from "../src/models.ts";
 
 const { values } = parseArgs({
   options: { core: { type: "string" }, fonts: { type: "string" }, board: { type: "string" }, out: { type: "string" }, library: { type: "string" } },
@@ -63,7 +63,7 @@ const check = (name: string, pass: boolean, detail?: unknown) => {
 const results: Record<string, unknown> = { board: boardPath, library: library.name, views };
 const run = async (name: string, jobs: JobRunner) => {
   const t = performance.now();
-  const r = await new BoardRenderer(jobs, library, scenes, (l) => console.log(`  ${l}`)).render({ pcb, pro, stem }, tree, views);
+  const r = await new BoardRenderer(jobs, library, scenes, (l) => console.log(`  ${l}`)).render({ pcb, pro, stem }, repoFilesOf(tree), views);
   const ms = performance.now() - t;
   for (const [view, png] of r.images) writeFileSync(join(out, `${name}-${view}.png`), png);
   console.log(`${name}: ${r.images.size} view(s) in ${ms.toFixed(0)} ms; models ${r.models.total - r.models.missing.length}/${r.models.total}`);
@@ -86,7 +86,7 @@ const jobs2 = new JobRunner(coreOptions);
 const warm = await run("warm", jobs2);
 check("R4 the same views in a new core, from the kept scenes", same(cold, warm));
 const renderer = new BoardRenderer(jobs2, library, scenes);
-const inputs = async (b: Uint8Array, t: Map<string, Uint8Array>) => (await renderer.prepare({ pcb: b, pro, stem }, t, views)).inputs;
+const inputs = async (b: Uint8Array, t: Map<string, Uint8Array>) => (await renderer.prepare({ pcb: b, pro, stem }, repoFilesOf(t), views)).inputs;
 const base = await inputs(pcb, tree);
 const sheet = [...tree.keys()].find((p) => p.endsWith(".kicad_sch"));
 const otherTree = new Map(tree);

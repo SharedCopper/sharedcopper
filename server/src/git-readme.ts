@@ -28,8 +28,9 @@ export const RENDER_INDEX = "index.json";
 export const README = "README.md";
 /** Where B3d-2 kept the renders on master: SharedCopper's next commit removes them. */
 export const OLD_RENDER_DIR = ".sharedcopper/renders";
-/** Bump to redraw every project's renders on its next sync (new views or options). */
-export const RENDER_VERSION = 3;
+/** Bump to redraw every project's renders on its next sync (new views or options). 4: the board's own 3D models
+ *  outside the KiCad project's files (B3d: lib/3d/*.step) are read from the commit (RenderIndex.otherFiles). */
+export const RENDER_VERSION = 4;
 export const MARK_START = "<!-- sharedcopper:start -->";
 export const MARK_END = "<!-- sharedcopper:end -->";
 
@@ -107,6 +108,9 @@ export interface RenderIndex {
   releases?: Record<string, string[]>;
   /** Model files exported coarser than usual to fit the file limit (git-source.ts STL_SMALLER): name -> how. */
   coarser?: Record<string, CoarserModel>;
+  /** The files outside the KiCad project the renders read (B3d: the board's own 3D models) -> their blob in the commit
+   *  drawn (null: it had none there). The renders are drawn again when one changes, though the state is the same. */
+  otherFiles?: Record<string, string | null>;
 }
 
 /** How a model file was made smaller to fit @a limitBytes: its mesh's tolerance (kicad-cli's --mesh-deflection and
