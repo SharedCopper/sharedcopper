@@ -83,7 +83,7 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
     host: HTMLElement,
     menuHost: HTMLElement,
   ) {
-    super(host, menuHost, "sch-setup", "Schematic Setup", PAGES, (t) => deps.onMessage(t));
+    super(host, menuHost, "sch-setup", "Schematic Setup", PAGES, (t) => deps.onMessage(t), "schematic-setup");
   }
 
   protected async load(): Promise<SetupData<SchSetupPage> | { error: string }> {

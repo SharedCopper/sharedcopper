@@ -208,6 +208,8 @@ extensions by default, and public repo data is not cached at the edge.
 - `/settings`: passkeys, linked sign-ins, API tokens, and (for server admins) invite links.
 - `/<org>`: an organization's repos, members, and settings.
 - `/`: your repos (when signed out: public repos) and the upload form.
+- `/docs` and `/docs/<page>`: the user guide (`docs/guide/`, built into the app; no accounts needed). Every page's
+  header links it, and `?` in the editors opens the keyboard shortcuts.
 - `/<org>/<repo>`: a repo's page showing its project (schematic next to live board) or its standalone board. A repo
   with several projects has one page each at `/<org>/<repo>/<project path>`. The board alone is at
   `/<org>/<repo>/-/board[/<project path>]` (and shows the schematic too), and `/?doc=<id>` opens any board by its id. A

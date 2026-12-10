@@ -22,15 +22,34 @@ writing the main prose and Claude reviewing it (not the other way round).
 
 ## Progress
 
-- [ ] Neon writes `docs/guide/` (current, in a worktree)
-- [ ] Plumbing: Vite plugin, `/docs` page, server route, header Help links
-- [ ] `?` shortcut overlay from `shortcuts.md`
-- [ ] Help links in dialogs/panels
-- [ ] Review Neon's prose against the code (UI labels, keys, behaviour)
-- [ ] Neon review of the UI text Claude adds (Help labels, overlay)
-- [ ] Typecheck, unit tests, browser check on sentinel; commit, push, deploy check
+- [x] Neon writes `docs/guide/` (worktree commit `faf1d82`, copied in)
+- [x] Plumbing: `app/guide-plugin.ts`, `docs.html` + `src/docs/`, server route, header Help links, Docker build
+- [x] `?` shortcut overlay from `shortcuts.md` (`src/shortcuts-overlay.ts`, toolbar button)
+- [x] Help links in dialogs/panels (`src/help.ts`: one topic map; DialogShell, panelFrame, SetupPanel, 6 own heads,
+      History/MCAD dock heads)
+- [x] Review Neon's prose against the code: 3 parallel Claude reviewers, ~60 findings; Neon applied them all
+- [x] Neon review of the UI text Claude adds: applied all but "Help" → "Guide" for the header link (kept "Help":
+      the conventional label people look for)
+- [x] Build, 22 unit tests, server typecheck, and `scripts/guide-test.sh` (G1–G7) pass on sentinel
+- [ ] Push; CI image; deploy check on `/health` (current)
 
 ## Findings
+
+- Board and schematic key events never reach KiCad's tool framework in the core: only the JS handlers in
+  `app/src/collab/` and `app/src/schematic/` define shortcuts. Desktop KiCad hotkeys don't carry over by themselves.
+- Code bugs found by the review and fixed: `Shift+Space` (zone 45°/free) was eaten by the local-origin `Space`
+  handler (`collab/ui.ts`); `Alt+T`, `Alt+Shift+V`, `Alt+/` compared `e.key`, which macOS's Option changes (now
+  `e.code` too).
+- Neon's first draft had placeholders like `<Provider>` in prose: GitHub drops them as HTML tags; the plugin now
+  refuses raw HTML.
+- The overlay's segmented control inside the scrolling grid collapsed to 0 px tall (`overflow: hidden` makes a grid
+  item's minimum height 0): it now sits outside the scrolling body. Found by G6 ("shortcuts-body intercepts
+  pointer events").
+- sentinel's rbuild checkout for this tree had a core from 2026-11-24 (`core.fontIndex is not a function`);
+  `scripts/guide-test.sh` takes `CORE=` (the test copied a 2026-12-09 core into `build/core-1209`). The Playwright
+  container sees only this checkout, so a core from another checkout must be copied in.
+- Guard rails in `app/test/unit/guide.test.ts`: every link between guide pages, every `src/help.ts` topic, and every
+  `/docs` link in `app/*.html` must land on an existing page and heading.
 
 ## Things not to do
 

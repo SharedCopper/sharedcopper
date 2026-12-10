@@ -93,7 +93,7 @@ export class TextGraphicsDialog {
   private entries = new Map<string, Entry>();
 
   constructor(private readonly deps: TextGraphicsDeps) {
-    this.shell = new DialogShell("text-graphics", "Edit Text and Graphics Properties", "Apply and Close", () => this.apply());
+    this.shell = new DialogShell("text-graphics", "Edit Text and Graphics Properties", "Apply and Close", () => this.apply(), "text-graphics");
     this.shell.dialog.classList.add("text-graphics-dialog");
     const menuHost = document.createElement("div");
     menuHost.className = "tg-menu-host";

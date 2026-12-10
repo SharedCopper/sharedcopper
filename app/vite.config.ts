@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { defineConfig } from "vite";
+import { guidePlugin } from "./guide-plugin";
 
 // The core uses SharedArrayBuffer (pthreads), which needs a cross-origin isolated page.
 const isolation = {
@@ -9,13 +10,16 @@ const isolation = {
 };
 
 export default defineConfig({
-  server: { headers: isolation },
+  // The user guide's pages (../docs/guide/*.md) are modules (guide-plugin.ts)
+  plugins: [guidePlugin()],
+  server: { headers: isolation, fs: { allow: [".", "../docs/guide"] } },
   preview: { headers: isolation },
   worker: { format: "es" },
   build: {
     target: "es2022",
     // index.html: the board page (editor / viewer); boards.html: the home page the server shows at / (and /new);
-    // account.html: the account pages (sign in, settings, an org's page, a repo's settings: src/pages/)
-    rollupOptions: { input: { index: "index.html", boards: "boards.html", account: "account.html" } },
+    // account.html: the account pages (sign in, settings, an org's page, a repo's settings: src/pages/);
+    // docs.html: the user guide at /docs (src/docs/)
+    rollupOptions: { input: { index: "index.html", boards: "boards.html", account: "account.html", docs: "docs.html" } },
   },
 });

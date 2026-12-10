@@ -43,6 +43,22 @@ a.brand {
   position: relative;
 }
 
+/* The header's link to the user guide (/docs), at the right, before the account menu */
+.help-link {
+  margin-left: auto;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.help-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.help-link + .account {
+  margin-left: 0;
+}
+
 .account-button {
   display: inline-flex;
   align-items: center;

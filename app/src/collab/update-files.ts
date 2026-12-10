@@ -126,7 +126,7 @@ export class UpdateFilesDialog {
   last: ImportAnswer | null = null;
 
   constructor(private readonly deps: UpdateFilesDeps) {
-    this.shell = new DialogShell("update-files-dialog", "Update Files", "Check Files", () => this.submit());
+    this.shell = new DialogShell("update-files-dialog", "Update Files", "Check Files", () => this.submit(), "update-files");
     this.shell.dialog.classList.add("update-files-dialog");
 
     const intro = document.createElement("p");

@@ -1,0 +1,239 @@
+# Schematic editor
+
+This page covers navigating sheets, collaborative schematic editing, placing symbols, running annotation and ERC,
+editing fields and BOMs, managing design variants and setup, searching nets, and exporting plots and netlists.
+
+## Viewing, navigating, and inspecting sheets
+
+A KiCad project opens at `/<org>/<repo>`. On a project with a board, use the **Board**, **Schematic**, and **Split**
+controls in the top toolbar to switch views (Split is available on screens wider than 900 px). A project without a
+board opens the schematic alone. In Split view, keyboard shortcuts go to whichever canvas you last clicked.
+
+- **Zoom and pan**: scroll the mouse wheel to zoom around the pointer, middle- or right-drag to pan, and press `Home`
+  (or click **Zoom to fit**) to fit the sheet.
+- **Sheet hierarchy**: browse sheets in the **Sheets** panel (right dock) by clicking a sheet or using arrow keys and
+  `Enter`. You can also double-click a hierarchical sheet symbol on the canvas to enter it, click any breadcrumb above
+  the sheet, click the up-arrow button (`Alt+Backspace`) to leave a sheet, press `PageUp` / `PageDown` for previous
+  or next sheet in page order, and press `Alt+Left` / `Alt+Right` to move back and forward in sheet history.
+- **Inspecting and net highlight**: click any symbol, pin, wire, label, or sheet to display its details (reference,
+  value, symbol library ID, footprint, pin info, and net) in the item card under **Sheets** and highlight its net.
+  Click **Clear Highlight** or press `Esc` to clear the highlight. On a project with a board, selecting a symbol or
+  highlighting a net cross-probes automatically (see [Schematic and board sync](sync.md#cross-probing)).
+- **Remembered view**: your active mode (**Board**, **Schematic**, or **Split**), current sheet, and per-sheet zoom
+  and pan are remembered per account and project (or in your browser when signed out).
+
+## Collaborative editing basics
+
+Every project schematic is a live collaborative document (`sch:<project id>`). Collaborators on the same sheet see
+each other's cursors, selections, and in-progress moves. Users with **Viewer** access are read-only (**View only**).
+
+### Selection, moving, dragging, and transforms
+
+KiCad's eeschema selection and move tools run directly in the browser:
+
+- **Select**: click an item (`Shift+click` adds, `Ctrl+click` toggles, `Ctrl+Shift+click` removes; `Cmd` in place of
+  `Ctrl` on macOS), or drag from empty paper to draw a selection box. On overlapping items, click or long-press (½ s)
+  to open eeschema's clarification menu (`1`–`9` picks an item, `A` selects all, `M` shows more choices, `Esc`
+  cancels).
+- **Selection Filter**: use the **Selection Filter** chips in the right dock (**All items**, **Rule Areas**,
+  **Symbols**, **Pins**, **Wires**, **Labels**, **Graphics**, **Images**, **Text**, **Other items**, **Locked items**)
+  to filter clicks and boxes. Chips flash when a click hits only filtered-out items.
+- **Move and drag**: dragging a selected item with the mouse drags it with connected wires following. From the
+  keyboard, press `M` to **Move** (detaching from wires) or `G` to **Drag** (keeping connected wires attached) the
+  selection or the item under the pointer; click to drop or `Esc` to cancel.
+- **Rotate, mirror, swap, and delete**: press `R` to rotate 90° counter-clockwise (`Shift+R` clockwise), `X` to mirror
+  horizontally, `Y` to mirror vertically, `Alt+S` to swap selected items' positions, and `Delete` to delete. `R`, `X`,
+  `Y`, and `Alt+S` also work while a move is in progress.
+- **Clipboard**: use the toolbar buttons or `Ctrl+C` (**Copy**), `Ctrl+X` (**Cut**), `Ctrl+V` (**Paste**), and
+  `Ctrl+D` (**Duplicate**). Clipboard data uses KiCad's native format, so you can copy and paste between sheets,
+  between projects, and to or from desktop KiCad. Pasted or duplicated items follow the pointer until you click (`Esc`
+  cancels).
+
+### Drawing wires, buses, labels, and graphics
+
+Select a tool from the schematic toolbar above the sheet or press its eeschema hotkey to start at the pointer. The edit
+actions (**Annotate Schematic**, **Electrical Rules Checker**, **Symbol Fields Table**, and so on) are icon buttons at
+the right of the same toolbar; hover one to see its name.
+
+- **Wire** (`W`), **Bus** (`B`), and **Lines** (`I`): click to place corners; double-click or press `End` to finish. A
+  wire also finishes when you click a pin, wire, or label, and a bus when you click a bus. Press `Backspace` (or
+  `Delete`) to undo the last segment, `/` to flip the corner posture, and `Shift+Space` to cycle **Free**, **90°**, and
+  **45°** line modes. Clicking an unconnected pin or wire end in the **Select** tool also starts a wire automatically.
+  Junctions are added and wires break or merge automatically as in eeschema.
+- **Label** (`L`), **Global Label** (`Ctrl+L`), **Hierarchical Label** (`H`), **Net Class Directive**, and **Text**
+  (`T`): a small dialog prompts for the text (and label shape where applicable), then the item follows the pointer
+  (`R` rotates, `X` and `Y` mirror) until you click to place it.
+- **No Connect** (`Q`): click a pin to place a no-connect flag (click again to remove).
+- **Junction** (`J`) and **Bus Entry** (`Z`): click to place (`R`, `X`, and `Y` orient a bus entry before placing).
+
+While a drawing tool is active, a hint bar at the bottom of the sheet shows instructions and a **Cancel** button
+(**Done** when nothing is in progress). Line tools add **Free** / **90°** / **45°**, and while a line is in progress,
+**Undo Segment** and **Finish**. Press `Esc` once to cancel what is in progress and again to return to **Select**.
+
+### Symbols and power symbols
+
+Press `A` (or click **Symbol**) to open **Add Symbol**, or press `P` (or click **Power Symbol**) to open **Add Power
+Symbol** over KiCad's official symbol libraries (fetched one library at a time on demand).
+
+1. Search by library, name, description, or keywords, and use arrow keys or click to preview a symbol.
+2. For multi-unit symbols, pick the unit under the preview; for symbols with alternate body styles (such as De Morgan),
+   also pick the body style.
+3. Optionally enable **Keep symbol** (places another copy immediately after clicking) or **Place all units**.
+4. Click **Place**, orient the symbol with `R`, `X`, or `Y`, and click on the sheet to place it (automatically
+   annotated).
+
+### Properties and fields
+
+When a single item is selected, its KiCad properties and fields appear in the right dock below the item card. Edit a
+text or numeric field and press `Enter` (or click outside) to commit; press `Esc` to revert an unsubmitted entry.
+(Rotation is read-only here; use `R`.) Toggle yes/no switches, pick choices from segmented controls or menus, toggle
+field visibility, or add a new field. Each change commits as one undoable edit for everyone.
+
+### Hierarchical sheets and Sync Sheet Pins
+
+Press `S` (or click **Hierarchical Sheet**) to draw a sheet rectangle with two clicks. A **Sheet Properties** dialog
+asks for the **Sheet name**, **File name** (a new file, or pick one of the project's sheet files), and **Page number**;
+when you link an existing file, confirm with **Link to This File**.
+
+- **Rename and renumber**: click a sheet symbol on the canvas and use **Rename…** or **Edit Page Number…** in the
+  item card under **Sheets**.
+- **Sync Sheet Pins**: click **Sync Sheet Pins** in the schematic toolbar to compare each sub-sheet's hierarchical
+  labels with its sheet pins. Add missing sheet pins, rename or match shapes, remove unmatched pins or labels, or place
+  a matching hierarchical label inside the sub-sheet.
+
+## Annotate Schematic
+
+Click **Annotate Schematic** in the schematic toolbar to open the **Annotate Schematic** panel:
+
+- Choose **Scope** (**Entire Schematic**, **Current Sheet**, or **Selection**, with **Include sub-sheets**), **Order**
+  (**Sort by X** / **Sort by Y**), **Numbering** (**First Free**, with **First free after**, or **Sheet × 100** /
+  **Sheet × 1000**), **Options** (**Keep Existing** or **Reset Existing**, with **Regroup units** when resetting), and
+  **Reused Sheets**.
+- Click **Annotate** to annotate as one undoable edit, or **Clear Annotation** to clear references.
+
+The **Reused Sheets** choice is a project setting saved for everyone when you run **Annotate**.
+
+## Electrical Rules Checker (ERC) and exclusions
+
+Click **Electrical Rules Checker** in the schematic toolbar to open the ERC panel:
+
+- Click **Run ERC** to run KiCad's ERC locally in your browser, or **Run on Server** to run ERC as a server job whose
+  results broadcast to every connected collaborator.
+- Filter results by severity chips. Click any violation to jump to its sheet and center on its marker.
+- Click **Exclude…** on a violation, enter an optional comment, and click **Exclude** (or click **Remove Exclusion**
+  on an excluded item). Exclusions are saved in `.kicad_pro` and shared with everyone, matching desktop KiCad.
+
+If the schematic changes after an ERC run, the panel notes that the results are out of date.
+
+## Symbol Fields Table and BOM export
+
+Click **Symbol Fields Table** in the schematic toolbar to open the spreadsheet editor and BOM exporter:
+
+### Editing fields in the Edit tab
+
+1. Pick a saved view under **View presets**, or configure **Filter** (scoped to **References**, **Visible**, or
+   **All**), **Scope** (**Entire Project**, **Current Sheet Only**, or **Current Sheet and Down**), **Group symbols**,
+   **Exclude DNP**, and visible **Fields** (click **Add Field…** to add new fields).
+2. Sort by clicking any column header. Double-click (or double-tap) a cell to edit it; editing a grouped row updates
+   every symbol in that group. Click a **DNP** or **Exclude from BOM** cell to toggle it.
+3. Click **Apply** to commit all pending edits to the schematic as a single undoable edit for everyone, or click
+   **Discard Changes** to drop them.
+4. Click **Save Preset…** (or **Delete Preset**) to save your current view preset in the project for all
+   collaborators.
+
+### Exporting a BOM in the Export tab
+
+Switch to the **Export** tab to preview and download a BOM matching `kicad-cli sch export bom`:
+
+1. Pick one of KiCad's **Format presets** (such as CSV, TSV, or Semicolons) or adjust **Field delimiter**, **String
+   delimiter**, **Reference delimiter**, **Range delimiter**, **Keep tabs**, **Keep line breaks**, and **Include byte
+   order mark**. Click **Save Preset…** to store custom format presets in the project.
+2. Click **Refresh Preview** to inspect the output.
+3. Click **Download BOM** to save the BOM file, or **Download XML for BOM Scripts** to download KiCad's legacy XML
+   netlist.
+
+## Update Symbols from Library and Change Symbols
+
+Click **Update Symbols from Library** in the schematic toolbar — or select symbols and click **Update Symbol…** or
+**Change Symbol…** (**Update Symbols…** / **Change Symbols…** for several) in the **Selection** group of the right
+dock — to open the **Update Symbols from Library** (or **Change Symbols**) panel:
+
+1. Choose **Update from Library** or **Change Symbols** under **Action**.
+2. Under **Symbols**, choose which symbols to target: all symbols (Update mode only), selected symbols, or symbols
+   matching a reference designator, value, or library identifier (supporting `*` and `?` wildcards).
+3. In **Change Symbols** mode, enter the **New library identifier** (`library:symbol`) or click **Choose…** to pick one
+   from KiCad's official libraries. An identifier you type is looked up in the project's own libraries first, then
+   KiCad's official libraries.
+4. Choose which fields and update options to apply, then click **Update** or **Change**. The panel displays KiCad's
+   report and applies the change as one undoable edit for everyone.
+
+## Swaps, pin functions, and symbol attributes
+
+Select items on the canvas and use the controls in the **Selection** group of the right dock:
+
+- **Swap** (`Alt+S`): swaps the positions of selected items.
+- **Swap Unit Labels**: available when two or more units of the same multi-unit symbol are selected.
+- **Swap Pin Labels** and **Swap Pins**: available when pins are selected. **Swap Pins** requires enabling **Allow
+  unconstrained pin swaps** (a per-browser preference, off by default).
+- **Pin function**: when a single selected pin has alternate functions in its library symbol, pick the active one under
+  **Pin 7** (that pin's number) → **Pin Function**.
+- **Attributes**: with several symbols selected, toggle **Exclude from Simulation**, **Exclude from Bill of
+  Materials**, **Exclude from Board**, **Exclude from Position Files**, and **Do not Populate** in the **Selection**
+  group; with one symbol selected, use the same switches in its properties (labeled **Exclude From …**). Each toggle is
+  one undoable edit.
+
+## Design Variants
+
+Click **Design Variants** in the schematic toolbar to manage KiCad 10 design variants:
+
+- **Showing**: choose `<Default>` or any project variant to view and edit in your browser (remembered per project in
+  your browser, independent of what teammates view). Any **Do not Populate**, exclude flags, or symbol field edits
+  made while viewing a variant apply only to that variant.
+- **Variants**: click **Add Variant…** or use a variant row's **Rename…**, **Copy…**, **Edit Description…**, and
+  **Delete…** buttons (saved to the project as one edit for everyone).
+
+BOM exports respect variants just as `kicad-cli sch export bom --variant` does.
+
+## Schematic Setup
+
+Click **Schematic Setup** in the schematic toolbar to edit schematic and project settings across KiCad's pages:
+
+- **Schematic pages**: **Formatting**, **Annotation**, **Field Name Templates**, **Violation Severity**, **Compare
+  Symbol with Library**, and **Pin Conflicts Map**.
+- **Project pages**: **Net Classes** (wire and bus thickness in mils, color as `#rrggbb` or `rgb(r, g, b)`, line
+  style, priority order via **Move Up** / **Move Down**, and net assignment patterns), **Bus Alias Definitions**,
+  **Net Chains** (rename, delete, or set chain class, net class, or color for chains created in desktop KiCad), **Text
+  Variables** (`${NAME}` substitutions), and **Embedded Files** (added files save immediately; removals and **Embed
+  fonts** apply on **Apply**).
+
+Changes stay local in the panel until you click **Apply** (**Revert** discards unapplied edits; **Reset to Defaults**
+loads KiCad's defaults without saving). Only changed settings are sent, so concurrent edits to different settings on
+the same page merge cleanly. In a project with a board, applying **Net Classes** or **Text Variables** updates the
+board for everyone as well.
+
+## Find and Replace and Net Navigator
+
+- **Find and Replace** (`Ctrl+F`; `F3` finds the next match): enter **Search for** and optionally **Replace with**,
+  toggle KiCad's search options (**Match case**, **Whole words only**, **Regular Expression**, **Search pin names
+  and numbers**, **Include hidden fields**, **Search the current sheet only**, **Search the current selection only**,
+  **Replace matches in reference designators**, **Search net names**; saved in your browser), and click **Find**,
+  **Replace**, or **Replace All**. **Replace** and **Replace All** each apply as one undoable edit for everyone.
+- **Net Navigator**: click **Net Navigator** in the schematic toolbar to list every net in the schematic. Type under
+  **Filter** (supports `*` and `?` wildcards) and click a net to highlight it and list its pins, labels, and sheet
+  pins grouped by sheet. Click any listed item to jump to its sheet, center on it, and select it.
+
+## Plots and netlists
+
+Both exports run KiCad's exporters on the server against the live schematic (including your latest synced edits):
+
+- **Plot**: click **Plot** in the schematic toolbar, choose **PDF**, **SVG**, **DXF**, **Postscript**, or **PNG**, set
+  options (**Plot drawing sheet**, **Color** or **Black and White**, **Draw hop-overs**, **Plot background color**,
+  and PDF or PNG options), and click **Plot Current Page** or **Plot All Pages** (multi-file plots download as a
+  `.zip`).
+- **Export Netlist**: click **Export Netlist** in the schematic toolbar, choose **KiCad**, **KiCad XML**, **OrcadPCB2**,
+  **Allegro**, **PADS**, **CadStar**, **SPICE**, or **SPICE Model**, and click **Export Netlist**.
+
+## Undo and redo
+
+Press `Ctrl+Z` to undo your last schematic edit and `Ctrl+Shift+Z` (or `Ctrl+Y`) to redo it. Undo is per user: you
+revert only your own edits while teammates' changes remain intact.

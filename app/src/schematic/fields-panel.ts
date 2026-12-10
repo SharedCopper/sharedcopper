@@ -15,6 +15,7 @@ import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
 import type { BomFormat, BomPreset, BomPresets, EditResult, FieldsAction, FieldsColumn, FieldsRow, FieldsScope, FieldsTable } from "../protocol";
+import { helpLink } from "../help";
 
 const VIEW_KEY = "sharedcopper.fields.view";
 
@@ -170,7 +171,7 @@ export class FieldsPanel {
     close.setAttribute("aria-label", "Close Symbol Fields Table");
     close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
     close.addEventListener("click", () => this.hide());
-    head.append(h, close);
+    head.append(h, helpLink("symbol-fields", "Symbol Fields Table"), close);
 
     this.status = el("div", "dlg-note");
     this.status.setAttribute("role", "status");

@@ -13,6 +13,7 @@ import { Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
 import type { SchDecouplingLink, SchHit } from "../protocol";
 import type { SchematicPicker, SchematicTools } from "./tools";
+import { helpLink } from "../help";
 
 type Point = { x: number; y: number };
 
@@ -67,7 +68,7 @@ export class DecouplingPanel {
     close.setAttribute("aria-label", "Close Decoupling Links");
     close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
     close.addEventListener("click", () => this.hide());
-    head.append(title, close);
+    head.append(title, helpLink("decoupling", "Decoupling Links"), close);
 
     let shown = true;
     try {

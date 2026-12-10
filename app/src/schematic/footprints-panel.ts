@@ -15,6 +15,7 @@ import { Switch } from "../collab/controls";
 import { drawPreview, FootprintLibrary } from "../collab/footprints";
 import type { CollabSession } from "../collab/session";
 import type { CvpcbFilters, CvpcbFootprintList, CvpcbSymbol, CvpcbSymbols, EditResult, FootprintPreview } from "../protocol";
+import { helpLink } from "../help";
 
 /** Rows the footprint list shows at once (CvPcb's list is virtual; this one grows on request). */
 const PAGE = 300;
@@ -189,7 +190,7 @@ export class FootprintsPanel {
     close.setAttribute("aria-label", "Close Assign Footprints");
     close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
     close.addEventListener("click", () => this.hide());
-    head.append(h, close);
+    head.append(h, helpLink("assign-footprints", "Assign Footprints"), close);
 
     this.status = el("div", "dlg-note");
     this.status.setAttribute("role", "status");

@@ -15,6 +15,7 @@ import { Switch } from "../collab/controls";
 import { FootprintLibrary } from "../collab/footprints";
 import type { CollabSession } from "../collab/session";
 import type { ReportLine, UpdatePcbOptions, UpdatePcbResult, UpdateSchematicOptions, UpdateSchematicResult } from "../protocol";
+import { helpLink, type HelpTopic } from "../help";
 
 const SEVERITIES: [ReportLine["severity"], string][] = [
   ["error", "Errors"],
@@ -86,7 +87,7 @@ export class ReportView {
 }
 
 /** The panel's frame: title, close button, option groups, actions, status line, report. */
-export function panelFrame(host: HTMLElement, id: string, title: string, onClose: () => void) {
+export function panelFrame(host: HTMLElement, id: string, title: string, onClose: () => void, help?: HelpTopic) {
   host.setAttribute("aria-labelledby", `${id}-title`);
   const head = document.createElement("div");
   head.className = "panel-head";
@@ -99,7 +100,7 @@ export function panelFrame(host: HTMLElement, id: string, title: string, onClose
   close.setAttribute("aria-label", `Close ${title}`);
   close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
   close.addEventListener("click", onClose);
-  head.append(h, close);
+  head.append(h, ...(help ? [helpLink(help, title)] : []), close);
   return head;
 }
 
@@ -150,7 +151,7 @@ export class UpdatePcbPanel {
     private readonly host: HTMLElement,
   ) {
     this.fplib = new FootprintLibrary(deps.core, new URL("/fplib/", location.href).href);
-    const head = panelFrame(host, "sch-update-pcb", "Update PCB from Schematic", () => this.hide());
+    const head = panelFrame(host, "sch-update-pcb", "Update PCB from Schematic", () => this.hide(), "update-pcb");
 
     this.updateButton = document.createElement("button");
     this.updateButton.type = "button";
@@ -343,7 +344,7 @@ export class UpdateSchematicPanel {
     private readonly deps: UpdatePanelDeps,
     private readonly host: HTMLElement,
   ) {
-    const head = panelFrame(host, "sch-update-sch", "Update Schematic from PCB", () => this.hide());
+    const head = panelFrame(host, "sch-update-sch", "Update Schematic from PCB", () => this.hide(), "update-schematic");
     this.updateButton = document.createElement("button");
     this.updateButton.type = "button";
     this.updateButton.className = "primary-btn";

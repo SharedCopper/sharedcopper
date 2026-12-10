@@ -8,6 +8,7 @@ out
 upstream
 plans
 docs
+!docs/guide
 **/node_modules
 app/dist
 app/public/core

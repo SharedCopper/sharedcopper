@@ -100,7 +100,7 @@ export class ChangeSymbolsPanel {
     private readonly deps: ChangeSymbolsDeps,
     private readonly host: HTMLElement,
   ) {
-    const head = panelFrame(host, "sch-change-symbols", "Update Symbols from Library", () => this.hide());
+    const head = panelFrame(host, "sch-change-symbols", "Update Symbols from Library", () => this.hide(), "change-symbols");
     this.title = head.querySelector("h3")!;
 
     this.modeSwitch = new Segmented<Mode>("Action", [

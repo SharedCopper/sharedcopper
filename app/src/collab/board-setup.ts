@@ -162,7 +162,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     host: HTMLElement,
     menuHost: HTMLElement,
   ) {
-    super(host, menuHost, "board-setup", "Board Setup", PAGES, (t) => deps.onMessage(t));
+    super(host, menuHost, "board-setup", "Board Setup", PAGES, (t) => deps.onMessage(t), "board-setup");
     // (someone's Board or Schematic Setup change: the open page follows, unapplied changes kept on top)
     let seen = deps.board.serverSeq;
     deps.board.onChange(() => {

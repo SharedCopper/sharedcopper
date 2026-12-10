@@ -126,7 +126,7 @@ export class SchematicPlotPanel {
       dpi: 300,
       antialias: true,
     });
-    const head = panelFrame(host, "sch-plot", "Plot", () => this.hide());
+    const head = panelFrame(host, "sch-plot", "Plot", () => this.hide(), "plots");
     this.body = document.createElement("div");
     this.body.className = "setup-body";
     this.status = document.createElement("div");
@@ -232,7 +232,7 @@ export class SchematicNetlistPanel {
     private readonly host: HTMLElement,
   ) {
     this.format = load<{ format: NetlistFormat }>(NETLIST_KEY, { format: "kicadsexpr" }).format;
-    const head = panelFrame(host, "sch-netlist", "Export Netlist", () => this.hide());
+    const head = panelFrame(host, "sch-netlist", "Export Netlist", () => this.hide(), "plots");
     // DIALOG_EXPORT_NETLIST's pages, as kicad-cli names the formats
     const formats = new Segmented<NetlistFormat>(
       "Netlist format",

@@ -133,7 +133,7 @@ export class MoveExactDialog {
   private first: RotationAnchor = "item";
 
   constructor(private readonly deps: PlacementDialogDeps) {
-    this.shell = new DialogShell("move-exact-dialog", "Move Exactly", "Move", () => this.apply());
+    this.shell = new DialogShell("move-exact-dialog", "Move Exactly", "Move", () => this.apply(), "placement");
     this.offset = new OffsetEntries(deps.client, { x: "Move X", y: "Move Y" }, moveState);
     this.rotation = new Entry("Rotate", "angle", moveState.rotation);
     this.anchor = new Segmented(
@@ -219,7 +219,7 @@ export class PositionRelativeDialog {
   private hover = false;
 
   constructor(private readonly deps: PlacementDialogDeps) {
-    this.shell = new DialogShell("position-relative-dialog", "Position Relative To", "Move", () => this.apply());
+    this.shell = new DialogShell("position-relative-dialog", "Position Relative To", "Move", () => this.apply(), "placement");
     this.offset = new OffsetEntries(deps.client, { x: "Offset X", y: "Offset Y" }, relState, {
       a: () => void this.reset("a"),
       b: () => void this.reset("b"),
@@ -396,7 +396,7 @@ export class CreateArrayDialog {
   private confirmed = false;
 
   constructor(private readonly deps: PlacementDialogDeps) {
-    this.shell = new DialogShell("create-array-dialog", "Create Array", "Create", () => this.apply());
+    this.shell = new DialogShell("create-array-dialog", "Create Array", "Create", () => this.apply(), "placement");
     const s = arrayState;
     const entry = (key: string, label: string, kind: "length" | "angle" | "count", v: number) =>
       (this.e[key] = new Entry(label, kind, v));

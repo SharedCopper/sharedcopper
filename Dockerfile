@@ -144,6 +144,7 @@ RUN cd app && bun install --frozen-lockfile
 COPY server/package.json server/bun.lock server/
 RUN cd server && bun install --frozen-lockfile
 COPY app app
+COPY docs/guide docs/guide
 COPY server server
 RUN cd app && bun run build \
  && cd ../server && bun run typecheck

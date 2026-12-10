@@ -93,7 +93,7 @@ export class PadDialog {
   last: { ok: boolean; error?: string; errors?: string[]; warnings?: string[] } | null = null;
 
   constructor(private readonly deps: PadDialogDeps) {
-    this.shell = new DialogShell("pad-properties", "Pad Properties", "OK", () => this.apply());
+    this.shell = new DialogShell("pad-properties", "Pad Properties", "OK", () => this.apply(), "pad-properties");
     this.shell.dialog.classList.add("pad-dialog");
     const menuHost = document.createElement("div");
     menuHost.className = "tg-menu-host";
@@ -766,7 +766,7 @@ export class PadActions {
   last: { ok: boolean; count?: number; error?: string } | null = null;
 
   constructor(private readonly deps: PadDialogDeps) {
-    this.shell = new DialogShell("push-pad-properties", "Push Pad Properties", "Change Pads on Current Footprint", () => this.push());
+    this.shell = new DialogShell("push-pad-properties", "Push Pad Properties", "Change Pads on Current Footprint", () => this.push(), "pad-properties");
     this.shell.dialog.classList.add("pad-push-dialog");
     // Its second button (wxID_APPLY)
     const identical = Object.assign(document.createElement("button"), { type: "button", textContent: "Change Pads on Identical Footprints" });

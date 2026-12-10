@@ -1470,6 +1470,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       if (sendFile(req, res, appDir, page, "shell")) return;
     }
     if (parts[0] === "view" && parts.length === 1 && sendFile(req, res, appDir, "index.html", "shell")) return;
+    // The user guide: /docs and /docs/<page> (the app's docs.html; plans/app-docs.md)
+    if (parts[0] === "docs" && parts.length <= 2 && sendFile(req, res, appDir, "docs.html", "shell")) return;
     if (parts[0] === "assets" && sendFile(req, res, appDir, parts.join("/"), "immutable")) return;
     if (sendFile(req, res, appDir, parts.join("/"), "shared")) return;
     if (accounts) {

@@ -10,6 +10,7 @@ import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
 import type { SchAnnotateMessage, SchAnnotateOptions } from "../protocol";
+import { helpLink } from "../help";
 
 export class AnnotatePanel {
   private options: SchAnnotateOptions | null = null;
@@ -47,7 +48,7 @@ export class AnnotatePanel {
     close.setAttribute("aria-label", "Close Annotate Schematic");
     close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
     close.addEventListener("click", () => this.hide());
-    head.append(title, close);
+    head.append(title, helpLink("annotate", "Annotate Schematic"), close);
 
     this.scope = new Segmented("Scope", [
       ["all", "Entire Schematic"],

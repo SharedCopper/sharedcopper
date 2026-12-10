@@ -10,7 +10,8 @@ files stay 100% compatible, with no desktop install.
 ## Features and status
 
 SharedCopper is a working prototype: multiple browsers can edit a real board or schematic live through the server,
-deployed as one container ([running it](docs/deploy.md)).
+deployed as one container ([running it](docs/deploy.md)). See the [user guide](docs/guide/index.md) (also served at `/docs`
+in the app), or press `?` in either editor for keyboard shortcuts.
 
 ### Collaboration and accounts
 
@@ -177,7 +178,7 @@ deployed as one container ([running it](docs/deploy.md)).
 
 | Path | What |
 |---|---|
-| `docs/` | Report, research notes, build docs and results, and designs (`docs/design/`) |
+| `docs/` | The user guide (`docs/guide/`, also served by the app at `/docs`), report, research notes, build docs and results, and designs (`docs/design/`) |
 | `plans/` | Living plans |
 | `kicad.lock`, `patches/kicad/` | Pinned upstream KiCad commit and our patch series on it |
 | `docker/`, `scripts/` | Pinned build images and the build scripts ([how to build](docs/build/README.md)) |

@@ -231,7 +231,7 @@ export class FabOutputsDialog {
     },
   ) {
     this.options = load();
-    this.shell = new DialogShell("fab-outputs", "Fabrication Outputs", "Generate", () => this.generate());
+    this.shell = new DialogShell("fab-outputs", "Fabrication Outputs", "Generate", () => this.generate(), "fab-outputs");
     this.shell.dialog.classList.add("fab-dialog");
     const outputs = new Segmented<FabOutput>("Output", OUTPUTS, this.options.output, (v) => {
       this.set("output", v);

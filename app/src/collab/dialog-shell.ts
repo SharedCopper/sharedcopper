@@ -3,6 +3,8 @@
 // The page's modal dialog in its look: a form with a title, a body, an inline error line, Cancel and
 // OK (the placement dialogs, Delete board/project). No alert/confirm: errors show in the dialog.
 
+import { helpLink, type HelpTopic } from "../help";
+
 /** A modal dialog shell in the page's look: a form, an inline error line, Cancel and OK. */
 export class DialogShell {
   readonly dialog: HTMLDialogElement;
@@ -12,7 +14,8 @@ export class DialogShell {
   readonly ok: HTMLButtonElement;
   private busy = false;
 
-  constructor(id: string, title: string, okLabel: string, private readonly submit: () => Promise<boolean>) {
+  /** @a help: the user guide's section for this dialog (a help button in its heading). */
+  constructor(id: string, title: string, okLabel: string, private readonly submit: () => Promise<boolean>, help?: HelpTopic) {
     this.dialog = document.createElement("dialog");
     this.dialog.id = id;
     this.dialog.className = "place-dialog";
@@ -25,6 +28,7 @@ export class DialogShell {
     h.id = `${id}-title`;
     h.textContent = title;
     head.append(h);
+    if (help) head.append(helpLink(help, title));
     this.body = document.createElement("div");
     this.body.className = "dlg-stack";
     this.error = document.createElement("div");

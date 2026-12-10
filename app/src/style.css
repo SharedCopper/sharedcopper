@@ -3486,3 +3486,122 @@ dialog::backdrop {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---- Keyboard shortcuts overlay (shortcuts-overlay.ts; the guide's shortcuts page) */
+.shortcuts-dialog {
+  width: min(620px, 94vw);
+  max-height: 88vh;
+  display: none;
+  flex-direction: column;
+}
+
+.shortcuts-dialog[open] {
+  display: flex;
+}
+
+.shortcuts-body {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.shortcuts-pick {
+  align-self: flex-start;
+  flex-shrink: 0;
+  margin-bottom: 4px;
+}
+
+.shortcuts-pick button {
+  padding: 3px 14px;
+}
+
+.shortcut-section h4,
+.shortcut-everywhere {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.shortcut-section dl {
+  display: grid;
+  /* one keys column width for every group, so the tables line up */
+  grid-template-columns: minmax(0, 13em) minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+}
+
+.shortcut-section dt {
+  color: var(--muted);
+}
+
+.chord {
+  white-space: nowrap;
+}
+
+.shortcut-section dd {
+  margin: 0;
+}
+
+.chord kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--panel-elev);
+  color: var(--text);
+  font: 11.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  text-align: center;
+}
+
+.shortcuts-foot {
+  margin: 12px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 520px) {
+  .shortcut-section dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .shortcut-section dd {
+    margin-bottom: 6px;
+  }
+}
+
+/* A dialog's or panel's help button (help.ts): at the right of its heading, beside the close button */
+.panel-head .help-btn,
+.dialog-head .help-btn,
+.dock-head .help-btn {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.panel-head .help-btn + .icon-btn {
+  margin-left: 0;
+}
+
+.help-btn:hover {
+  color: var(--text);
+}
+
+/* (a link drawn as an icon button: the guide opens in a new tab) */
+a.help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+a.help-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

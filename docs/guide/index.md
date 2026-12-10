@@ -1,0 +1,78 @@
+# Getting started with SharedCopper
+
+This guide explains what SharedCopper is, walks through your first collaborative session, and links to every other
+page in the user guide.
+
+## What SharedCopper is
+
+SharedCopper is a browser-based, real-time collaborative PCB and schematic editor. It runs KiCad's own C++ engines
+(pcbnew and eeschema) compiled to WebAssembly in your browser and on the server, so `.kicad_pcb`, `.kicad_sch`, and
+`.kicad_pro` files stay compatible with desktop KiCad without a local install.
+
+Every uploaded project or standalone board lives in a repository under an organization at `/<org>/<repo>`. Everyone
+with write access to that organization edits the same live document together, sees each other's cursors, selections,
+and in-progress moves or routes, and keeps their own undo stack and per-user view settings.
+
+SharedCopper is not affiliated with or endorsed by the KiCad project. Some areas, such as interactive routing and MCAD
+ProSTEP IDX sync, are still in progress and noted where relevant in this guide.
+
+## Five-minute walkthrough
+
+Follow these steps to bring a KiCad design into SharedCopper, edit it with a teammate, and export it back to KiCad.
+
+1. **Sign in.** Open `/login` (or click **Sign in** in the top-right corner). SharedCopper has no passwords: sign in
+   with a passkey, GitHub, Google, or an OIDC provider configured on the server. If this is a new account on an
+   invite-only server, open the invite link (`/join/<code>`) first; on a brand-new server with no users, open the
+   setup link (your server administrator gets this link from the server's log) so your account becomes the server
+   admin. See [Accounts and organizations](accounts.md).
+2. **Choose an organization and upload a design.** On the home page (`/`) or at `/new`, under **Add a project or
+   board** (**New repository** at `/new`), choose the organization under **Organization** (the last one you used is
+   selected; the first time, your personal organization). Drop a KiCad project folder or `.zip` archive, or click
+   **Choose folder…** or **Choose files…** to pick a project or a standalone `.kicad_pcb` (with an optional
+   `.kicad_pro`). You can also drop a board file from Altium, Eagle, PADS, Allegro, or other tools to convert it. Enter
+   an optional title and click **Upload and open** (or **Convert and open**). See [Projects, uploads, and
+   downloads](projects.md).
+3. **Open the board and schematic.** A project opens at `/<org>/<repo>` with both editors available. Use the
+   **Board**, **Schematic**, and **Split** controls in the top toolbar to view either editor alone or side by side
+   (Split is available on screens wider than 900 px). Use the mouse wheel to zoom, middle- or right-drag to pan, and
+   press `Home` to fit the view.
+4. **Invite a teammate.** Open the organization page (`/<org>`; your personal one is linked from the account menu). As
+   an owner, under **Invite someone**, enter your teammate's handle (shown on their `/settings` page), pick **Viewer**,
+   **Editor**, or **Owner**, and click **Invite**. They accept the invitation on their home page and then open the same
+   `/<org>/<repo>` URL.
+5. **Edit together.** On the board, select and drag a footprint, press `R` to rotate or `F` to flip, press `X` to
+   route a track, or edit values in the **Inspector**. On the schematic, draw wires with `W`, place symbols with `A`,
+   or drag parts with `G`. Everyone connected sees your cursor, selection, and in-progress moves, and each person
+   undoes only their own edits with `Ctrl+Z`.
+6. **Check and sync.** Run **DRC** from the board toolbar or **Electrical Rules Checker** from the schematic toolbar.
+   After changing the schematic, press `F8` on the schematic (or click **Update PCB from Schematic** in its toolbar) to
+   open **Update PCB from Schematic** and apply the changes to the board in one undoable step. See [Schematic and board
+   sync](sync.md).
+7. **Download or clone.** Click **Export** in the board toolbar (with **KiCad 10** selected by default) to download
+   the live board, or download the entire project as **Zip (KiCad 10)** from the home page. For projects, you can
+   also clone the repository over HTTPS with `git clone https://<host>/<org>/<repo>.git` using an API token from
+   `/settings`. See [Git and mirrors](git.md).
+
+## Guide contents
+
+- [Accounts and organizations](accounts.md): signing in without passwords, organizations, member roles, public versus
+  private repositories, and API tokens.
+- [Projects, uploads, and downloads](projects.md): uploading KiCad projects and standalone boards, converting boards
+  from other EDA tools, downloading KiCad 10.0 or nightly files, importing edits with **Update Files…**, and deleting
+  to the trash.
+- [Board editor](board-editor.md): rendering, navigation, selection, routing, zones, footprints, placement tools,
+  drawing and edit handles, properties, **Board Setup**, decoupling links, DRC, **Autoroute**, **Fabrication
+  Outputs**, the **MCAD** panel, per-user view state, and collaborator presence.
+- [Schematic editor](schematic-editor.md): navigating sheets, collaborative editing, symbols, annotation, ERC,
+  **Symbol Fields Table** and BOM export, library updates, pin swaps, attributes, **Design Variants**, **Schematic
+  Setup**, **Find and Replace**, **Net Navigator**, plots, and netlists.
+- [Schematic and board sync](sync.md): cross-probing, **Update PCB from Schematic** (`F8`), **Update Schematic from
+  PCB**, **Assign Footprints**, and decoupling links across both editors.
+- [History](history.md): browsing versions read-only, naming versions, full and partial restore, revert, replay,
+  visual diff comparison, and automatic DRC checks.
+- [Git and mirrors](git.md): cloning, pulling, and pushing over HTTPS with API tokens, commit and tag generation,
+  two-way mirrors to GitHub or other git hosts, generated README sections, and the `sharedcopper/renders` branch.
+- [Keyboard shortcuts](shortcuts.md): complete shortcut tables for global actions, the board editor, and the
+  schematic editor.
+
+If you are deploying or administering a SharedCopper server, see [Running SharedCopper as a service](../deploy.md).

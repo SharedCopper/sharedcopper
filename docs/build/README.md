@@ -575,6 +575,7 @@ Each helper script documents its purpose at the top:
 | `core-harness/src/sch_decoupling.cpp`, `decoupling_common.cpp` | Decoupling links on the schematic (overlay item and links list), and code shared between board (`decoupling.cpp`) and schematic links: claim parser, ground names, capacitance, and dashes |
 | `app/` | Web app: Vite + TypeScript, core in a module Worker (`src/core.worker.ts`), UI protocol (`src/protocol.ts`), collaboration client (`src/collab/`), and headless tests (`test/run.mjs`, `test/collab.mjs`) |
 | `app/src/schematic/` | Project page's schematic canvas, Sheets panel, and cross-probing |
+| `app/guide-plugin.ts`, `app/src/docs/`, `app/src/help.ts`, `app/src/shortcuts-overlay.ts` | The user guide (`docs/guide/*.md`) rendered at build time and served at `/docs`, the dialogs' and panels' help links, and the editors' `?` shortcut overlay (from `docs/guide/shortcuts.md`); `test/unit/guide.test.ts` checks the guide's links, help anchors, and shortcut format |
 | `server/` | Document server (TypeScript on Node 22+, Bun for packages): sessions, ops, presence, and jobs |
 | `server/src/model.ts` | What a collaborative document is to the session: a board or a project's schematic (load, save, and apply) |
 | `server/src/projects.ts` | KiCad projects: upload (zip or folder), sheet list, files, and download as a zip; the board is a board document |

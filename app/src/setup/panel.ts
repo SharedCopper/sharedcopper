@@ -12,6 +12,7 @@
 
 import { Entry, Segmented, Switch } from "../collab/controls";
 import { PopupMenu } from "../collab/menu";
+import type { HelpTopic } from "../help";
 import type { EditResult, SeverityRow } from "../protocol";
 import { group, panelFrame } from "../schematic/update-panel";
 
@@ -200,10 +201,11 @@ export abstract class SetupPanel<P extends string> {
     title: string,
     protected readonly pages: [P, string][],
     protected readonly onMessage: (text: string) => void,
+    help: HelpTopic,
   ) {
     this.page = pages[0][0];
     this.menu = new PopupMenu(menuHost);
-    const head = panelFrame(host, id, title, () => this.hide());
+    const head = panelFrame(host, id, title, () => this.hide(), help);
     this.pager = new Segmented<P>("Setup page", pages, this.page, (p) => {
       this.page = p;
       this.status.textContent = "";

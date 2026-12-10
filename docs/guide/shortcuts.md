@@ -1,0 +1,191 @@
+# Keyboard shortcuts
+
+This reference lists the keyboard shortcuts supported in SharedCopper. On macOS, `Cmd` works wherever `Ctrl` is listed
+(and for click modifiers) and `Option` works in place of `Alt`.
+
+## Everywhere
+
+| Keys | Action |
+|---|---|
+| `?` | Show keyboard shortcuts |
+| `Home` | Zoom to fit |
+| `Shift+Wheel` | Pan horizontally |
+| `Ctrl+Z` | Undo your last edit |
+| `Ctrl+Shift+Z` or `Ctrl+Y` | Redo |
+| `Esc` | Cancel active tool or move, clear selection, clear net highlight, or exit history preview |
+
+## Board editor
+
+### Tools
+
+| Keys | Action |
+|---|---|
+| `Esc` | Return to Select tool |
+| `X` | Route tracks |
+| `Z` | Draw a filled zone |
+| `A` | Open Add Footprint chooser |
+| `Ctrl+Shift+L` | Draw lines starting at pointer |
+| `Ctrl+Shift+A` | Draw arcs starting at pointer |
+| `Ctrl+Shift+C` | Draw circles starting at pointer |
+| `Ctrl+Shift+P` | Draw polygons starting at pointer |
+| `Ctrl+Shift+B` | Draw Bézier curves starting at pointer |
+
+### Selection and editing
+
+| Keys | Action |
+|---|---|
+| `E` | Focus Inspector properties, or open Pad Properties for one selected pad |
+| `R` | Rotate 90° counter-clockwise (in place, while dragging, or while placing a footprint) |
+| `Shift+R` | Rotate 90° clockwise (in place, while dragging, or while placing a footprint) |
+| `F` | Flip to opposite side (in place, while dragging, or while placing a footprint) |
+| `L` | Lock or unlock selected top-level items |
+| `Delete` or `Backspace` | Delete hovered zone corner, selected items, or item under pointer |
+| `Ctrl+C` | Copy selection or item under pointer |
+| `Ctrl+V` | Paste at pointer |
+| `Ctrl+D` | Duplicate selection at pointer |
+| `Shift+M` or `Ctrl+M` | Open Move Exactly dialog |
+| `Shift+P` | Open Position Relative To dialog |
+| `Ctrl+T` or `Alt+T` | Open Create Array dialog |
+
+### Routing
+
+| Keys | Action |
+|---|---|
+| `V` | Place through via while routing; with the Route tool idle, switch to the other layer of the active pair |
+| `Ctrl+V` | Place microvia while routing; with the Route tool idle, switch the layer pair instead of pasting |
+| `Alt+Shift+V` | Place blind or buried via while routing; with the Route tool idle, switch the layer pair |
+| `/` | Flip track posture while routing |
+| `W` | Next track width (Route tool) |
+| `Shift+W` | Previous track width (Route tool) |
+| `+` or `=` | Switch to next copper layer |
+| `-` | Switch to previous copper layer |
+| `PageUp` | Switch active copper layer to F.Cu |
+| `PageDown` | Switch active copper layer to B.Cu |
+| `Backspace` | Undo last routed segment |
+| `End` | Finish current route |
+
+### Zones
+
+| Keys | Action |
+|---|---|
+| `B` | Fill all copper zones |
+| `Ctrl+B` | Unfill all copper zones |
+| `/` or `Shift+Space` | Toggle 45° or free angle while drawing a zone |
+| `Backspace` | Undo last zone corner while drawing |
+| `End` | Close and fill zone while drawing |
+
+### Drawing shapes
+
+| Keys | Action |
+|---|---|
+| `/` | Switch arc direction while drawing an arc |
+| `Alt+/` | Cycle arc drawing mode while drawing an arc |
+| `Ctrl++` or `Ctrl+=` | Increase line width while drawing |
+| `Ctrl+-` | Decrease line width while drawing |
+| `Backspace` or `Delete` | Delete last point while drawing |
+| `End` | Finish arc, elliptical arc, or Bézier curve |
+
+### View and coordinates
+
+| Keys | Action |
+|---|---|
+| `` ` `` | Highlight net under pointer |
+| `Space` | Set local coordinate origin at pointer |
+
+### Menus and selection
+
+| Keys | Action |
+|---|---|
+| `1–9` | Pick a candidate in the clarification menu |
+| `A` | Select All in the clarification menu |
+| `M` | Show More Choices in the clarification menu |
+| `↑` or `↓` | Move through an open menu |
+| `Enter` | Run the highlighted menu item (an item's one-letter key also runs it) |
+| `Esc` | Close an open menu |
+
+## Schematic editor
+
+### Navigation
+
+| Keys | Action |
+|---|---|
+| `Alt+Backspace` | Leave current hierarchical sheet |
+| `PageUp` | Previous sheet in page order |
+| `PageDown` | Next sheet in page order |
+| `Alt+Left` | Back in sheet history |
+| `Alt+Right` | Forward in sheet history |
+
+### Selection and editing
+
+| Keys | Action |
+|---|---|
+| `M` | Move selection or item under pointer without dragging wires |
+| `G` | Drag selection or item under pointer with connected wires |
+| `R` | Rotate 90° counter-clockwise (in place, while moving, or while placing) |
+| `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing) |
+| `X` | Mirror horizontally (in place, while moving, or while placing) |
+| `Y` | Mirror vertically (in place, while moving, or while placing) |
+| `Alt+S` | Swap selected items' positions (in place or while moving) |
+| `Delete` | Delete selection or item under pointer |
+| `Ctrl+C` | Copy selection or item under pointer |
+| `Ctrl+X` | Cut selection or item under pointer |
+| `Ctrl+V` | Paste at pointer |
+| `Ctrl+D` | Duplicate selection or item under pointer |
+
+### Drawing and placement
+
+Pressing the active tool's key again while drawing or placing clicks at the pointer (adds a corner or places the item).
+
+| Keys | Action |
+|---|---|
+| `W` | Draw wire |
+| `B` | Draw bus |
+| `I` | Draw graphic line |
+| `Z` | Place wire-to-bus entry |
+| `Q` | Place or remove no-connect flag |
+| `J` | Place junction |
+| `L` | Place net label |
+| `Ctrl+L` | Place global label |
+| `H` | Place hierarchical label |
+| `T` | Place text |
+| `A` | Open Add Symbol chooser |
+| `P` | Open Add Power Symbol chooser |
+| `S` | Draw hierarchical sheet |
+| `Shift+Space` | Cycle line drawing mode (Free, 90°, 45°) |
+| `Shift` | Hold to turn off grid snapping while drawing or moving |
+| `/` | Flip corner posture while drawing a wire, bus, or line |
+| `Backspace` or `Delete` | Undo last segment while drawing a wire, bus, or line |
+| `End` | Finish wire, bus, or line |
+
+### Menus and selection
+
+| Keys | Action |
+|---|---|
+| `1–9` | Pick a candidate in the clarification menu |
+| `A` | Select All in the clarification menu |
+| `M` | Show More Choices in the clarification menu |
+| `↑` or `↓` | Move through an open menu |
+| `Enter` | Run the highlighted menu item (an item's one-letter key also runs it) |
+| `Esc` | Close an open menu |
+
+### Panels
+
+| Keys | Action |
+|---|---|
+| `↑` or `↓` | Sheets panel: move between sheets |
+| `Home` or `End` | Sheets panel: jump to first or last sheet |
+| `Enter` or `Space` | Sheets panel: open the focused sheet |
+| `←` | Sheets panel: go to the parent sheet |
+| `↑` or `↓` | Add Symbol list: move one row |
+| `PageUp` or `PageDown` | Add Symbol list: move 10 rows |
+| `Home` or `End` | Add Symbol list: jump to first or last row |
+| `↑` or `↓` or `←` or `→` | Symbol Fields Table: move between cells |
+| `Enter` or `F2` or `Space` | Symbol Fields Table: edit or toggle the focused cell |
+
+### Search and sync
+
+| Keys | Action |
+|---|---|
+| `Ctrl+F` | Open Find and Replace |
+| `F3` | Find next match |
+| `F8` | Open Update PCB from Schematic |

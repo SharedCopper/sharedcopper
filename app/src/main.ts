@@ -23,6 +23,7 @@ import { IC } from "./collab/context-menu";
 import { resolveName, startCollab, type CollabPage } from "./collab/ui";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
 import { parseRepoPage, resolvePage, type PageTarget, type RepoInfo } from "./repo-urls";
+import { ShortcutsOverlay, typing } from "./shortcuts-overlay";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -476,6 +477,22 @@ window.addEventListener("keydown", (e) => {
     $("pick").textContent = "";
   }
 });
+// ---- Keyboard shortcuts and help: ? or the toolbar's help button (the guide's shortcuts page)
+let shortcuts: ShortcutsOverlay | null = null;
+const openShortcuts = () => (shortcuts ??= new ShortcutsOverlay()).open(project && project.mode() === "sch" ? "Schematic editor" : "Board editor");
+$("help-btn").addEventListener("click", openShortcuts);
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey || typing(e) || document.querySelector("dialog[open]")) return;
+    // Before the editors' tools see it (capture): ? isn't one of KiCad's hotkeys
+    e.preventDefault();
+    e.stopPropagation();
+    openShortcuts();
+  },
+  true,
+);
+
 stage.addEventListener("dragover", (e) => {
   e.preventDefault();
   stage.classList.add("dragover");

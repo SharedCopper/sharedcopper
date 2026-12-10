@@ -88,7 +88,7 @@ export class SchematicFindPanel {
     } catch {
       this.options = {};
     }
-    const head = panelFrame(host, "sch-find", "Find and Replace", () => this.hide());
+    const head = panelFrame(host, "sch-find", "Find and Replace", () => this.hide(), "find");
     const f = textEntry("Search for", "", (v) => (this.find = v), () => void this.next());
     this.findInput = f.input;
     const r = textEntry("Replace with", "", (v) => (this.replace = v), () => void this.replaceOne());
@@ -261,7 +261,7 @@ export class NetNavigatorPanel {
     private readonly deps: FindDeps,
     private readonly host: HTMLElement,
   ) {
-    const head = panelFrame(host, "sch-netnav", "Net Navigator", () => this.hide());
+    const head = panelFrame(host, "sch-netnav", "Net Navigator", () => this.hide(), "find");
     const f = textEntry("Filter", "", (v) => {
       this.filter = v;
       this.renderNets();

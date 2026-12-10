@@ -1,0 +1,292 @@
+# Board editor
+
+This page covers navigating, selecting, routing, drawing, editing properties, configuring rules, running DRC and
+autorouting, exporting fabrication files, and collaborating in the SharedCopper PCB editor.
+
+## Layout and rendering
+
+A standalone board opens directly in the board editor at `/<org>/<repo>`. In a project with both schematic and board,
+switch between **Board**, **Schematic**, and **Split** in the top toolbar (Split is available on screens wider than
+900 px). The left sidebar holds the **Inspector**, **Routing & Grid**, and **Copper Zones** cards; the right dock holds
+**Layers**, **Display**, **Selection Filter**, **History**, and (once an MCAD tool is linked) **MCAD**. Click any panel
+heading to collapse or expand it.
+
+Boards render using KiCad's GPU canvas on **WebGPU (GPU)** by default, falling back automatically to KiCad's software
+canvas (**Cairo (software)**) when the browser does not support WebGPU. To switch renderers or check frame timings,
+click the gear (**Settings**) button in the top-right toolbar and choose **Renderer** under **Display**.
+
+## Navigating the canvas
+
+- **Zoom**: scroll the mouse wheel (zooms around the pointer), or press `Home` (or click **Zoom to fit**) to fit the
+  board.
+- **Pan**: middle-drag or right-drag on the canvas, or hold `Shift` while scrolling the wheel to pan horizontally.
+- **Local origin and coordinates**: press `Space` to set the local coordinate origin at the pointer (snapped to the
+  active grid in live sessions). The status bar shows X/Y and dx/dy/dist from the local origin; click **r·θ** in the
+  status bar to add polar coordinates (θ measured counter-clockwise).
+- **Layers**: in the **Layers** panel (right dock), check or uncheck layers under **Copper**, **Technical**, **User**,
+  and **Objects**, or click **All**, **Front**, or **Back** presets. Click the `▸` button on any copper layer row to
+  make it the active routing layer (or the active drawing layer while a drawing tool is open). Hovering over a hidden
+  layer or over a hidden **Tracks**, **Vias**, **Pads**, **Zones**, or **Ratsnest** toggle previews it faintly without
+  making it selectable.
+
+## Selection, clarification, and basic edits
+
+KiCad's own pcbnew selection tool runs in your browser:
+
+- **Click** selects what pcbnew would select (empty space clears). `Shift+click` adds to the selection, `Ctrl+click`
+  toggles, and `Ctrl+Shift+click` removes (`Cmd` in place of `Ctrl` on macOS).
+- **Clarification menu**: when items overlap ambiguously, hold the left mouse button for half a second (long press),
+  press `Alt+click` (on macOS and Linux, not Windows), or right-click and choose **Select Other (N)…** (or **Select
+  Other…** from a selection's menu). Pick an item with the pointer or keys `1`–`9`, press `A` for **Select All**, `M`
+  for **Show More Choices…**, or `Esc` to cancel.
+- **Selection box**: left-drag from empty space. Dragging left to right selects items fully inside the box; dragging
+  right to left selects items the box touches (`Shift` adds, `Ctrl+Shift` removes).
+- **Selection Filter** and **Left drag**: in the right dock's **Selection Filter** panel, toggle **All items** or
+  individual categories (**Locked items**, **Footprints**, **Text**, **Tracks**, **Vias**, **Pads**, **Graphics**,
+  **Zones**, **Rule Areas**, **Dimensions**, **Points**, **Other items**). Right-click any category chip for **Only
+  …**. If a click hits only filtered-out items, the excluding chips flash. Under **Left drag**, choose **Select**,
+  **Drag selected** (default), or **Drag any**.
+- **Move, rotate, flip, lock, and delete**: drag a selected footprint to move it (its ratsnest redraws live and its
+  nets highlight until dropped); press `R` / `Shift+R` to rotate or `F` to flip either in place or while dragging.
+  Press `L` to lock or unlock selected top-level items (locked items cannot move). Press `Delete` or `Backspace` to
+  delete (deleting a selected pad promotes the selection to its footprint first; press `Delete` again to delete the
+  footprint).
+- **Clipboard**: `Ctrl+C`, `Ctrl+V`, and `Ctrl+D` copy, paste at the pointer, and duplicate in KiCad's clipboard
+  format, compatible with desktop pcbnew.
+- **Net highlight**: press `` ` `` (or right-click an item and choose **Highlight Net “…”**) to highlight the net under
+  the pointer (press `` ` `` again to clear, or press `Esc` once to clear the selection and again to clear the net
+  highlight).
+- **Undo and redo**: `Ctrl+Z` undoes your last edit and `Ctrl+Shift+Z` (or `Ctrl+Y`) redoes it. Each collaborator has
+  their own undo stack.
+
+## Routing tracks
+
+Interactive routing, zones, and library footprint placement are actively developed (in progress) and run KiCad's
+push-and-shove router (PNS) directly in your browser.
+
+1. Click **Route** in the toolbar or press `X`.
+2. In the **Routing & Grid** card, set **Grid**, **Layer**, **Width** (`Netclass width` or board presets), **Via**,
+   and **Mode** (**Walk around**, **Shove**, or **Highlight collisions**).
+3. Click a pad or existing track to start routing. Move the pointer to route and click to fix segments.
+4. While routing, use these keys (the right-click menu offers **Finish Route**, **Undo Last Segment**, **Place
+   Through Via**, **Flip Track Posture**, **Switch Layer**, and **Cancel Route**):
+   - `V`: place a through via (when not routing, switches between the top and bottom layers of the active pair).
+   - `Ctrl+V`: place a microvia; `Alt+Shift+V`: place a blind/buried via.
+   - `/`: flip track posture.
+   - `W` / `Shift+W`: cycle track width forward or backward.
+   - `+` (or `=`) / `-`: next or previous copper layer; `PageUp` switches to `F.Cu`, `PageDown` to `B.Cu`.
+   - `Backspace`: undo the last routed segment.
+   - Double-click or press `End`: finish the route; `Esc`: cancel.
+
+Dragging a selected track or via in the **Select** tool drags it with KiCad's 45° router drag. Everyone connected sees
+your route preview as you draw, and finishing commits the route as one undoable edit.
+
+## Copper zones
+
+1. Click **Zone** in the toolbar or press `Z`.
+2. In the **Copper Zones** card (left sidebar), **New zone settings** opens so you can configure **Net**, **Layer**,
+   **Priority**, **Clearance**, **Min width**, **Pads** (**Thermal reliefs**, **Solid**, **Thermal for PTH**, **None**,
+   **Inherited**), **Relief gap**, **Spoke width**, **Fill** (**Solid** or **Hatched**), and **Name**.
+3. Click each corner of the outline (`/` or `Shift+Space` toggles 45° or free angle; `Backspace` removes the last
+   corner). Double-click, press `End`, or click the first corner to close and fill the zone.
+
+Selecting an existing zone opens **Selected zone settings** in the **Copper Zones** card; changing any field updates
+and refills the zone immediately. Drag a corner handle to move a corner, drag an edge midpoint handle to insert a new
+corner, or hover a corner and press `Delete` to remove it.
+
+Use the buttons in **Copper Zones** (or the right-click menu) to refill:
+
+- **Fill all** (`B`): fills all zones locally and broadcasts the fill data to collaborators.
+- **Unfill** (`Ctrl+B`): unfills all zones.
+- **Server fill**: runs zone filling on the server as a shared job and updates every connected browser.
+
+## Placing and exchanging footprints
+
+### Adding footprints from libraries
+
+Click **Add part** in the toolbar or press `A` to open the **Add Footprint** dialog over KiCad's official footprint
+libraries (bundled at a pinned release and fetched one library at a time on demand). Search by library, name,
+description, or keywords, preview the footprint, and click **Place** (or double-click a result). Move the footprint
+with the pointer (`R` / `Shift+R` rotates, `F` flips to the back side), then click to place it.
+
+### Updating and changing footprints
+
+- **Update**: select a footprint and click **Update** under **Library Footprint** in the **Inspector** (or right-click
+  and choose **Update from Library**) to refresh it from KiCad's official libraries.
+- **Change Footprint**: select one or more footprints and click **Change…** (or **Change footprints…** for a
+  multi-selection, or right-click and choose **Change Footprint…**). In the **Change Footprint** dialog, choose the
+  scope under **Apply to** (the single footprint, all footprints with the same library ID, all with the same value, or
+  all selected footprints), search for the replacement, set **Keep existing Reference/Value text layers, sizes &
+  positions** and **Match pad positions when origin shifts**, and click **Change Footprint**. The exchange applies as
+  one undoable edit.
+
+## Placement tools
+
+Open placement tools from the toolbar's **Arrange** menu or by right-clicking a selection:
+
+- **Align/Distribute** (two or more items for align; three or more unlocked items for distribute): **Align to Left**,
+  **Align to Horizontal Center**, **Align to Right**, **Align to Top**, **Align to Vertical Center**, **Align to
+  Bottom**, **Distribute Horizontally by Centers**, **Distribute Horizontally with Even Gaps**, **Distribute
+  Vertically by Centers**, and **Distribute Vertically with Even Gaps**. Align targets a locked item first, then the
+  item under the cursor when right-clicked, then the outermost item.
+- **Position ▸ Move Exactly…** (`Shift+M` or `Ctrl+M`): move by **Move X** / **Move Y** (or switch on **Use polar
+  coordinates** for **Distance** and **Angle**) and optionally **Rotate** around **Item anchor** (or **Selection
+  center**), **Local origin**, or **Drill/place origin**. Lengths default to mm; units such as `100 mil` or `0.1 in`
+  are accepted.
+- **Position ▸ Position Relative To…** (`Shift+P`): position the selection's anchor relative to an **Item** or
+  **Point** picked on the board (**Select Item…** / **Select Point…**), the **Local origin**, or the **Grid origin**,
+  plus a Cartesian or polar offset.
+- **Create Array…** (`Ctrl+T` or `Alt+T` when the browser reserves `Ctrl+T`): create a **Grid Array** (counts,
+  spacing, offsets, stagger, **Source items remain in place** or **Centre on source items**) or **Circular Array**
+  (center typed or picked, count, angle or **Full circle**, **Clockwise** or **Anti-clockwise**, **Rotate items**).
+  Choose **Duplicate selection** or **Arrange selection**, and choose **Keep existing reference designators** or
+  **Assign unique reference designators**.
+
+## Drawing graphic shapes and editing handles
+
+Click **Draw** in the toolbar to choose **Draw Lines** (`Ctrl+Shift+L`), **Draw Arcs** (`Ctrl+Shift+A`), **Draw
+Rectangles**, **Draw Circles** (`Ctrl+Shift+C`), **Draw Polygons** (`Ctrl+Shift+P`), **Draw Bezier Curve**
+(`Ctrl+Shift+B`), **Draw Ellipse**, or **Draw Elliptical Arcs**. Pressing a shortcut starts the tool with its first
+point at the pointer.
+
+While a drawing tool is active, a hint card at the bottom of the canvas shows the active **Layer**, line width (`−` /
+`+`, or `Ctrl+-` / `Ctrl++`), arc **Mode** (**Center, Start, End**, **Start, End, Midpoint**, **Start, End, Center**,
+**Tangent**, or **Start, Direction, End**; press `Alt+/` to cycle modes and `/` to switch arc direction), and, while a
+shape is in progress, **Delete Last Point** (`Backspace`), **Close Outline** (polygons), and **Finish** (`End`; arcs,
+elliptical arcs, and Bézier curves), plus **Cancel** (`Esc`; reads **Done** when nothing is in progress).
+
+Shapes snap to the grid, to other items' points, and (for lines, arcs, polygons, and curves) to 45° angles. Hold
+`Shift` to disable snapping to other items' points. Hold `Ctrl` to leave the grid and free angles (for rectangles,
+circles, ellipses, and elliptical arcs, which are free by default, holding `Ctrl` constrains to 45°).
+
+Selecting any drawn shape shows pcbnew's edit handles on the canvas. Drag a handle to reshape it (joined shapes with
+geometric constraints move along); press `Esc` during a drag to cancel. Each shape or handle drag is one undo step.
+
+## Properties, Pad Properties, and bulk text edits
+
+### Inspector and Properties panel
+
+Selecting an item populates the **Inspector** card (press `E` or double-click an item to focus it). Quick controls
+appear at the top (reference, value, coordinates, rotation, side, track width, via diameter/drill, and lock toggle),
+followed by KiCad's collapsible **Properties** section.
+
+With multiple items selected, **Properties** shows their shared properties, displays `Mixed` where values differ, and
+applies edits across the entire selection as one undo step. Clear an override entry to remove the override. To add a
+footprint field or custom property, enter a name at the bottom of the **Fields** or **Custom Properties** group and
+click **Add Field** or **Add Custom Property**; use the `⋯` button on a row to rename or remove it.
+
+### Pad Properties
+
+Right-click a pad and choose **Properties…** (or select a single pad and press `E`) to open **Pad Properties**. It
+exposes KiCad's **General**, **Connections**, **Clearance Overrides**, and **Teardrops** pages: pad type, number,
+net, position, angle, padstack mode (Normal, Front/Inner/Back, or Custom), per-layer shape and size, hole and
+backdrilling, copper and technical layers, thermal reliefs, clearances, and teardrops. KiCad's live validation runs
+as you edit; errors disable **OK**, while warnings allow saving. Custom pad shape primitives are preserved untouched.
+
+A pad's right-click menu also offers **Copy Pad Properties to Default**, **Paste Default Pad Properties to Selected**
+(works across multiple selected pads), and **Push Pad Properties to Other Pads…** (opens **Push Pad Properties** with
+matching filters and **Change Pads on Current Footprint** or **Change Pads on Identical Footprints**).
+
+### Edit Text and Graphics Properties
+
+Open the `⋯` (**More actions**) menu in the toolbar and click **Edit Text and Graphics Properties…** to bulk-edit
+reference designators, values, other footprint fields, and footprint or PCB text, graphics, and dimensions. Filter by
+layer, parent reference, parent footprint, or current selection, then apply specific values (leaving any field blank
+or `Unchanged` keeps current values) or reset to Board Setup defaults. Click **Apply and Close** to commit as one
+undo step.
+
+## Board Setup
+
+Open the `⋯` (**More actions**) menu and click **Board Setup…** to edit board and project settings. The **Board
+Setup** panel's page buttons, grouped here as in KiCad:
+
+- Board Stackup: **Board Editor Layers**, **Physical Stackup**, **Board Finish**, and **Drill Chart**. Removing copper
+  layers or disabling a layer with items prompts before deleting board items (footprint items on disabled layers are
+  hidden rather than deleted).
+- Text & Graphics: **Defaults**, **Formatting**, and **Text Variables**.
+- Design Rules: **Constraints**, **Solder Mask/Paste**, **Net Classes**, **Pre-defined Sizes**, **Microvia Stacks**,
+  **Zones**, **Teardrops**, **Length-tuning Patterns**, **Tuning Profiles**, **Component Classes**, **Custom Rules**
+  (edits `.kicad_dru` with KiCad's **Check Rule Syntax**), and **Violation Severity**.
+- Board Data: **Embedded Files** (added files save immediately; removals and **Embed fonts** apply on **Apply**).
+
+Click **Apply** to save the current page for everyone as one undo step (**Revert** discards unapplied edits; **Reset
+to Defaults** loads KiCad's defaults for that page). Changes take effect immediately in server DRC, and in a project
+**Net Classes** and **Text Variables** also update the schematic.
+
+## Decoupling links
+
+SharedCopper draws amber dashed lines from bypass capacitors to the supply pins they decouple (brightening when
+either end is selected and turning red if the target part, pin, or shared supply net is missing). Toggle them in the
+**Layers** panel under **Objects ▸ Decoupling links**.
+
+Each link comes from a two-pad footprint's **Decouples** field (`U1` or `U1:7`). You can type it directly in the
+**Inspector**, bring it over from the schematic with **Update PCB from Schematic** (see [Schematic and board
+sync](sync.md#decoupling-links-across-schematic-and-board)), or click **Arrange ▸ Decoupling Links from Schematic…**
+to pick local `.kicad_sch` files in your browser (not uploaded), review the suggested matches, and click **Set
+Fields**.
+
+## Design Rule Check (DRC)
+
+Click **DRC** in the top toolbar to run KiCad's DRC on the server against the live board and its `.kicad_pro` and
+`.kicad_dru` rules. Everyone viewing the board receives the result: the violation count appears on the **DRC** button
+badge, and violation and unconnected counts appear in the **Inspector** (when nothing is selected), with error/warning
+markers drawn on the canvas. Once the board changes after a DRC run, markers turn grey and the summary shows `stale`
+until DRC is run again.
+
+## Autoroute
+
+Click **Autoroute** in the toolbar (when enabled on the server) and choose **Route All Nets** or **Route Selected
+Nets** (routes the nets of selected tracks, vias, pads, and footprints). Existing tracks are left untouched.
+
+Autorouting runs stock Freerouting on the server through KiCad's Specctra DSN export and session import using the
+board's design rules. Every connected browser sees live progress on the **Autoroute** button badge and in the
+**Inspector** (when nothing is selected); anyone can click the toolbar button (it reads **Routing…** during a run) and
+choose **Cancel Autoroute** to stop a run. Completed routes arrive as a single undoable change by the person who
+started the run (`Autoroute: …` in History). Refill copper zones after autorouting.
+
+## Fabrication Outputs
+
+Open the `⋯` (**More actions**) menu and click **Fabrication Outputs…** to generate manufacturing files on the server
+using KiCad's exporters (`kicad-cli pcb export`) against the live board:
+
+- **Gerbers**, **Drill Files** (Excellon or Gerber X2, with optional drill map and drill report), **Component
+  Placement** (ASCII, CSV, or Gerber), **BOM**, **IPC-2581**, **ODB++**, **IPC-D-356**, **Plot** (PDF, SVG, DXF,
+  PostScript, or PNG), **GenCAD**, **HyperLynx**, **Board Statistics**, and **Stackup**.
+
+Adjust options and click **Generate**. Multi-file outputs download as a `.zip`. Your dialog options are remembered in
+your browser.
+
+## MCAD sync
+
+MCAD ProSTEP IDX exchange is in progress. It links a board with SolidWorks (via SharedCopper's IDX 4.5 add-in) or
+IDX 3.0 file tools (such as CircuitWorks) to exchange board outlines, holes, stackup, component placements, copper
+areas, and keepouts.
+
+1. Open the `⋯` (**More actions**) menu and click **Link MCAD tool…** to open the **MCAD** panel in the right dock.
+2. Enter a **Name**, choose **SolidWorks** or **IDX 3.0 file** under **Format**, and click **Link**.
+   - For **SolidWorks**, copy the **Link** and one-time **Code** into the add-in.
+   - For **IDX 3.0 file**, use **Download baseline (.idx)**, **Download changes (.idx)**, and **Upload proposal or
+     answer (.idx)** directly in the peer's row.
+3. When an MCAD tool sends proposals, a toolbar **MCAD** badge appears for every viewer. Open the **MCAD** panel to
+   review merged changes with their coordinate deltas, check or uncheck individual changes, hover or click a change to
+   ring or zoom to it on the board, click **Preview** to inspect the diff with [History's visual
+   diff](history.md#visual-diff-preview-and-drc), and click **Apply N** (or **Apply N · reject M**) or **Reject
+   all**.
+
+Accepted MCAD changes commit as one undoable edit (`MCAD changes (<peer>)` in History) and automatically run DRC. Use
+a peer's `⋯` menu for **Rename…**, **Sync log and IDX files…**, or **Unlink…**.
+
+## Per-user view state and collaborator presence
+
+Your visual setup is private to you and never alters what teammates see:
+
+- **Per-user view state**: layer visibility, the **Display** panel (**Inactive layers**: **Normal**, **Dim**, or
+  **Hide**; **Ratsnest**: **All layers** or **Visible layers**; nets hidden with right-click **Hide Net in Ratsnest**
+  and restored via their `✕` chips; and **Opacity** sliders for **Tracks**, **Vias**, **Pads**, **Zones**, **Images**,
+  and **Filled shapes**), active copper layer, **Selection Filter**, **Renderer**, collapsed panels, **Grid**, **r·θ**
+  polar display, and viewport position/zoom are saved on the server per account and board (or in your browser when
+  signed out).
+- **Presence**: the toolbar shows a connection indicator and collaborator avatars; opening the **Settings** popover
+  lists everyone connected under **Session**. On the canvas, each collaborator gets a distinct color for their named
+  cursor, selection boxes, drag previews, routes in progress, zone outlines, and shapes being drawn. Users with the
+  **Viewer** role see a **View only** badge in the status bar and cannot edit.

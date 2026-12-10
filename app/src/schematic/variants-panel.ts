@@ -67,7 +67,7 @@ export class VariantsPanel {
   ) {
     this.key = `sharedcopper.variant.${deps.project}`;
     this.menu = new PopupMenu(menuHost);
-    const head = panelFrame(host, "sch-variants", "Design Variants", () => this.hide());
+    const head = panelFrame(host, "sch-variants", "Design Variants", () => this.hide(), "variants");
     this.viewing = document.createElement("div");
     this.list = document.createElement("ul");
     this.list.className = "variant-list";
