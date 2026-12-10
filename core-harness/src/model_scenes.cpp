@@ -100,8 +100,10 @@ std::string KICADWEB::PcbModels( int aBoard )
     if( !board || !board->GetProject() )
         return json{ { "ok", false }, { "error", "bad board handle" }, { "models", json::array() } }.dump();
 
-    S3D_CACHE*    cache = PROJECT_PCB::Get3DCacheManager( board->GetProject() );
-    BOARD_ADAPTER adapter;
+    // ${KIPRJMOD} as this board's folder, not the first project's (harness.h)
+    PROJECT_DIR_ENV projectDir( wxFileName( board->GetProject()->GetProjectFullName() ).GetPath() );
+    S3D_CACHE*      cache = PROJECT_PCB::Get3DCacheManager( board->GetProject() );
+    BOARD_ADAPTER   adapter;
     adapter.SetBoard( board );
     adapter.Set3dCacheManager( cache );
 

@@ -8,7 +8,10 @@
 
 #include <string>
 
+#include <project.h>
+
 #include <wx/string.h>
+#include <wx/utils.h>
 
 class BOARD;
 class TOOL_MANAGER;
@@ -56,6 +59,35 @@ void FreeBoard( int aHandle );
 
 /// The loaded board behind a handle (owned by the session), or nullptr.
 BOARD* GetBoard( int aHandle );
+
+/// ${KIPRJMOD} names @a aBoard's project folder while this lives (its earlier value after). KiCad expands it from the
+/// process environment, which only the project made active sets (LoadBoard: only the first one is; later ones are
+/// passive), so a later board's own files (its models at `${KIPRJMOD}/lib/3d/...`) would be looked for in the first
+/// board's folder.
+class PROJECT_DIR_ENV
+{
+public:
+    /// @a aProjectDir: the folder, without a trailing separator (as SETTINGS_MANAGER::LoadProject sets it)
+    explicit PROJECT_DIR_ENV( const wxString& aProjectDir ) : m_had( wxGetEnv( PROJECT_VAR_NAME, &m_was ) )
+    {
+        wxSetEnv( PROJECT_VAR_NAME, aProjectDir );
+    }
+
+    ~PROJECT_DIR_ENV()
+    {
+        if( m_had )
+            wxSetEnv( PROJECT_VAR_NAME, m_was );
+        else
+            wxUnsetEnv( PROJECT_VAR_NAME );
+    }
+
+    PROJECT_DIR_ENV( const PROJECT_DIR_ENV& ) = delete;
+    PROJECT_DIR_ENV& operator=( const PROJECT_DIR_ENV& ) = delete;
+
+private:
+    wxString m_was; // (before m_had: its initializer fills this)
+    bool     m_had;
+};
 
 /// The session's headless TOOL_MANAGER (kicad-cli's CLI branch), created on first use; its view is
 /// the board's viewer, if one is attached (SetSessionView), so commits update the canvas as in pcbnew.

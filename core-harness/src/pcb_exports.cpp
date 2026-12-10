@@ -380,6 +380,10 @@ std::string KICADWEB::PcbExportJob( int aBoard, const std::string& aCommand, con
         return errorReply( e.what() ).dump();
     }
 
+    // ${KIPRJMOD} as this board's folder, not the first project's (harness.h): the models it names in its own
+    // folder (the 3D render, STEP, ...)
+    PROJECT_DIR_ENV projectDir( board->GetProject() ? wxFileName( board->GetProject()->GetProjectFullName() ).GetPath() : wxString() );
+
     EXPORT_CALL call;
     call.handle = aBoard;
     call.board = board;
