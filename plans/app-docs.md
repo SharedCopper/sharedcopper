@@ -31,7 +31,11 @@ writing the main prose and Claude reviewing it (not the other way round).
 - [x] Neon review of the UI text Claude adds: applied all but "Help" → "Guide" for the header link (kept "Help":
       the conventional label people look for)
 - [x] Build, 22 unit tests, server typecheck, and `scripts/guide-test.sh` (G1–G7) pass on sentinel
-- [ ] Push; CI image; deploy check on `/health` (current)
+- [x] Pushed (`8e69963`, `8e519fa`); CI "Build image" run 48527194446 passed on attempt 2 (attempt 1: the fonts
+      download from ftpmirror.gnu.org timed out, ISSUES.md)
+- [ ] Live on app.sharedcopper.com: at 2026-12-10 3:45 AM PST (11:45Z) `/health` still says `c3ddea4`. Jackson's
+      pin moves on the next Renovate run between 7 AM and 10 PM Pacific (ops `renovate.json`, no action here);
+      check `/health` for `8e519fa` or later and `/docs` answering 200 after that.
 
 ## Findings
 
