@@ -30,7 +30,7 @@ import { parseArgs } from "node:util";
 import { FsBlobStore } from "../src/blobs.ts";
 import { FileGitBridge, type GitRef, type GitCommitRecord, type GitCommitStore, type GitName, type GitProjectSource, type GitRenders, type MirrorRemote, type PreviousRenders, type PushInput, type PushOutcome } from "../src/git.ts";
 import { sameState, timeline, uploadCommit, type GitState, type GitStep, type GitVersion } from "../src/git-plan.ts";
-import { MARK_END, MARK_START, RENDERS_REF } from "../src/git-readme.ts";
+import { MARK_END, MARK_START, RENDERS_REF, type CoarserModel } from "../src/git-readme.ts";
 
 const { values: opt } = parseArgs({ options: { out: { type: "string" }, port: { type: "string", default: "18700" } } });
 if (!opt.out) throw new Error("--out is required");
@@ -69,6 +69,10 @@ class FakeSource implements GitProjectSource {
   renderRetry = false;
   /** An STL over the bridge's file limit (BIG bytes). */
   bigStl = false;
+  /** The STL made coarser to fit (git-source.ts SMALLER), as render() says. */
+  coarseStl: CoarserModel | null = null;
+  /** The file limit render() was last given. */
+  maxFileBytes = 0;
   /** Named versions (tags). */
   named: GitName[] = [];
   private clock = T0;
@@ -114,8 +118,10 @@ class FakeSource implements GitProjectSource {
     t.set("fake.kicad_pcb", Buffer.from(this.pcb.get(s.board!)!));
     return t;
   }
-  async render(_id: string, s: GitState, _tree: Map<string, Uint8Array>, previous: PreviousRenders): Promise<GitRenders> {
+  async render(_id: string, s: GitState, _tree: Map<string, Uint8Array>, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders> {
     this.renders++;
+    this.maxFileBytes = maxFileBytes;
+    let coarser: GitRenders["coarser"];
     const files = new Map<string, Uint8Array>();
     const errors = this.renderError ? [this.renderError] : [];
     if (!this.renderError) files.set("pcb-front.svg", Buffer.from(`<svg>front ${s.board}</svg>\n`));
@@ -141,9 +147,12 @@ class FakeSource implements GitProjectSource {
         files.set("pcb-iso-back.png", Buffer.from(`PNG iso back ${s.board}\n`));
       }
       inputs.model = `model of board ${s.board}`;
-      if (await keep("model", inputs.model, MODEL)) modelErrors.push(...(previous.index!.modelErrors ?? []));
-      else {
+      if (await keep("model", inputs.model, MODEL)) {
+        modelErrors.push(...(previous.index!.modelErrors ?? []));
+        coarser = previous.index!.coarser;
+      } else {
         this.modelsMade++;
+        if (this.coarseStl) coarser = { "pcb.stl": this.coarseStl };
         files.set("pcb.stl", Buffer.from(`STL board ${s.board}\n`.padEnd(this.bigStl ? BIG : 0, ".")));
         if (!this.renderError) files.set("pcb.step", Buffer.from(`STEP board ${s.board}\n`));
         else modelErrors.push("Couldn't export the STEP file: no board outline");
@@ -159,6 +168,7 @@ class FakeSource implements GitProjectSource {
       ...(this.renderRetry ? { retry: true } : {}),
       inputs,
       kept,
+      ...(coarser ? { coarser } : {}),
     };
   }
   async importPush(_id: string, push: PushInput): Promise<PushOutcome> {
@@ -604,6 +614,31 @@ try {
     (await branchFiles((await ours())!)).includes("pcb.stl") && (await stored()) === 0 && serverLog.some((l) => l.includes("1 large file(s) dropped")),
     { stored: await stored() },
   );
+
+  // ---- 10g2. a viewing STL made coarser to fit the limit: recorded, said on the branch's README.md, kept with it
+  source.coarseStl = { limitBytes: LIMIT, deflectionMm: 2, angleDeg: 90, detail: false };
+  source.edit("board", "Bob");
+  await bridge.syncMirror("p1", remote);
+  const coarse = async () => {
+    const r = (await ours())!;
+    return { index: JSON.parse(await show(r, "index.json")), details: await show(r, "README.md") };
+  };
+  const c10g = await coarse();
+  check(
+    "a coarser STL: render() gets the limit; the index records how, the README says so",
+    source.maxFileBytes === LIMIT &&
+      c10g.index.coarser?.["pcb.stl"]?.detail === false &&
+      /- \[pcb\.stl\]\(pcb\.stl\): Coarser STL 3D mesh of the board and parts, without the copper, silkscreen, or solder mask \([^,)]+, reduced to fit the 0\.004096 MB file limit\)\n/.test(c10g.details),
+    c10g,
+  );
+  source.edit("schematic", "Alice");
+  await bridge.syncMirror("p1", remote);
+  check("a schematic edit keeps it, still said", (await coarse()).index.coarser?.["pcb.stl"]?.deflectionMm === 2);
+  source.coarseStl = null;
+  source.edit("board", "Bob");
+  await bridge.syncMirror("p1", remote);
+  const c10g3 = await coarse();
+  check("made at full detail again: nothing said", c10g3.index.coarser === undefined && !/coarser|reduced/i.test(c10g3.details), c10g3);
 
   // ---- 10h. releases: each tag's renders kept on SharedCopper (never pushed), listed on the branch, served
   const rev = source.live();

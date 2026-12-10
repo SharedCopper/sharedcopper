@@ -135,8 +135,15 @@ export interface PcbModelJob extends BoardFiles {
   projectFiles: Record<string, Uint8Array>;
   /** KiCad's library models by their path in the library. */
   libraryFiles: Record<string, Uint8Array>;
-  /** Output name -> the `pcb export` command that writes it and its options. */
-  exports: Record<string, { command: string; options: PcbExportOptions }>;
+  /** Output name -> the `pcb export` command that writes it, its options, and how to make it fit a size. */
+  exports: Record<string, { command: string; options: PcbExportOptions; fit?: ModelFit }>;
+}
+
+/** A model file that must fit @a maxBytes: when the export is larger, it is exported again with each of @a smaller
+ *  (options over the export's own) in turn, and the first that fits is kept. When none does, the first export is. */
+export interface ModelFit {
+  maxBytes: number;
+  smaller: PcbExportOptions[];
 }
 
 export interface PcbModelResult {
@@ -144,8 +151,10 @@ export interface PcbModelResult {
   files: Record<string, { data?: Uint8Array; error?: string }>;
   /** Output name -> what KiCad's exporter reported (a model it couldn't add is a warning). */
   report: Record<string, { severity: string; text: string }[]>;
-  /** Output name -> how long its export took. */
+  /** Output name -> how long its export took (with the smaller ones). */
   ms: Record<string, number>;
+  /** Output name -> which of its fit's `smaller` made the file, for a file the first export made too large. */
+  smaller?: Record<string, number>;
 }
 
 /** A zone fill on a snapshot: the zones' filled states as ops, for the session to apply. */

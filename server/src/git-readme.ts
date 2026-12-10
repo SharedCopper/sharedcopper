@@ -105,6 +105,17 @@ export interface RenderIndex {
   large?: Record<string, { sha256: string; size: number }>;
   /** The release tags whose renders SharedCopper keeps (RELEASES_PREFIX) -> their files' names. */
   releases?: Record<string, string[]>;
+  /** Model files exported coarser than usual to fit the file limit (git-source.ts STL_SMALLER): name -> how. */
+  coarser?: Record<string, CoarserModel>;
+}
+
+/** How a model file was made smaller to fit @a limitBytes: its mesh's tolerance (kicad-cli's --mesh-deflection and
+ *  --mesh-angle), and whether it still has the copper, silkscreen, and solder mask. */
+export interface CoarserModel {
+  limitBytes: number;
+  deflectionMm: number;
+  angleDeg: number;
+  detail: boolean;
 }
 
 /** "the STEP file", "the STL file" */
@@ -182,15 +193,25 @@ export function managedBlock(info: ReadmeInfo): string {
 }
 
 /** What each file on RENDERS_BRANCH is, in the order its README.md lists them. */
-const FILE_TEXT: Record<string, (sheets: number) => string> = {
+const FILE_TEXT: Record<string, (index: RenderIndex) => string> = {
   [RENDER_FILES.isoFront]: () => "3D view of the PCB front",
   [RENDER_FILES.isoBack]: () => "3D view of the PCB back",
   [RENDER_FILES.front]: () => "2D plot of the PCB front",
   [RENDER_FILES.back]: () => "2D plot of the PCB back, viewed from the back",
   [MODEL_FILES.step]: () => "STEP 3D model of the board and parts, for mechanical CAD",
-  [MODEL_FILES.stl]: () => "STL 3D mesh of the board and parts, with the copper, silkscreen, and solder mask",
-  [RENDER_FILES.schematic]: (sheets) => (sheets > 1 ? `the root schematic sheet, 1 of ${sheets}` : "the schematic"),
+  [MODEL_FILES.stl]: (index) => {
+    const c = index.coarser?.[MODEL_FILES.stl];
+    const mesh = `${c ? "Coarser STL" : "STL"} 3D mesh of the board and parts`;
+    return c?.detail === false ? `${mesh}, without the copper, silkscreen, or solder mask` : `${mesh}, with the copper, silkscreen, and solder mask`;
+  },
+  [RENDER_FILES.schematic]: ({ summary: { sheets } }) => (sheets > 1 ? `the root schematic sheet, 1 of ${sheets}` : "the schematic"),
 };
+
+/** A file's line in README.md's list, after its link: what it is and its size (and why, when it was made smaller). */
+function fileText(index: RenderIndex, name: string, bytes: number) {
+  const c = index.coarser?.[name];
+  return `${FILE_TEXT[name]?.(index) ?? "a render"} (${size(bytes)}${c ? `, reduced to fit the ${c.limitBytes / 1e6} MB file limit` : ""})`;
+}
 
 /** RENDERS_BRANCH's README.md: what its files show, the board's facts, and what's missing and why. */
 export function detailsReadme(info: ReadmeInfo, index: RenderIndex): string {
@@ -214,9 +235,9 @@ export function detailsReadme(info: ReadmeInfo, index: RenderIndex): string {
   const order = Object.keys(FILE_TEXT);
   const names = Object.keys(index.files).sort((x, y) => (order.indexOf(x) + 1 || order.length + 1) - (order.indexOf(y) + 1 || order.length + 1) || x.localeCompare(y));
   lines.push("## Files", "");
-  for (const name of names) lines.push(`- [${name}](${name}): ${FILE_TEXT[name]?.(index.summary.sheets) ?? "a render"} (${size(index.files[name])})`);
+  for (const name of names) lines.push(`- [${name}](${name}): ${fileText(index, name, index.files[name])}`);
   for (const [name, l] of Object.entries(index.large ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
-    const what = `${FILE_TEXT[name]?.(index.summary.sheets) ?? "a render"} (${size(l.size)}), too large for git`;
+    const what = `${fileText(index, name, l.size)}, too large for git`;
     lines.push(info.api ? `- [${name}](${info.api}/renders/${encodeURIComponent(name)}): ${what}, on SharedCopper` : `- ${name}: ${what}; SharedCopper keeps it`);
   }
   lines.push(`- [${RENDER_INDEX}](${RENDER_INDEX}): the versions, files, and errors, as JSON`, "");

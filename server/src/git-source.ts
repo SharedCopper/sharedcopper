@@ -10,10 +10,10 @@ import { posix } from "node:path";
 import type { KiCadCore } from "./core.ts";
 import type { DocHost, DocLease } from "./doc-host.ts";
 import { GitError, type GitName, type GitProjectSource, type GitRenders, type PreviousRenders, type PushInput, type PushOutcome } from "./git.ts";
-import { copperLayersOf, MODEL_FILES, modelFileName, RENDER_FILES, RENDER_VERSION, stableSvg, statMm, type BoardSummary, type ModelsSummary } from "./git-readme.ts";
+import { copperLayersOf, MODEL_FILES, modelFileName, RENDER_FILES, RENDER_VERSION, stableSvg, statMm, type BoardSummary, type CoarserModel, type ModelsSummary } from "./git-readme.ts";
 import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
-import type { JobRunner } from "./jobs.ts";
+import type { JobRunner, PcbExportOptions } from "./jobs.ts";
 import type { BoardRenderer, ModelExports, RenderViews } from "./models.ts";
 import { kindOf, SCH_DOC_PREFIX, type ProjectMeta, type ProjectStore } from "./projects.ts";
 import { splitRules } from "./rules.ts";
@@ -39,13 +39,36 @@ const ISO_VIEWS: RenderViews = {
 const ISO_INPUTS = "3d";
 /** The 3D model files' entry in the render index's inputs. */
 const MODEL_INPUTS = "model";
+/** The copper, silkscreen and solder mask, as kicad-cli's `pcb export` options. */
+const DETAIL = { "include-tracks": true, "include-pads": true, "include-zones": true, "include-silkscreen": true, "include-soldermask": true };
 /** The board's 3D model files (git-readme.ts RENDERS_BRANCH, plans/pcb-3d-export-b3d3.md), as kicad-cli's `pcb export`
  *  commands: STEP with the parts' bodies, for mechanical CAD; STL with the copper, silkscreen and solder mask too, for
  *  hosts' 3D viewers. A VRML model is read as its STEP sibling (subst-models). */
 const MODEL_EXPORTS: ModelExports = {
   [MODEL_FILES.step]: { command: "step", options: { "subst-models": true } },
-  [MODEL_FILES.stl]: { command: "stl", options: { "subst-models": true, "include-tracks": true, "include-pads": true, "include-zones": true, "include-silkscreen": true, "include-soldermask": true } },
+  [MODEL_FILES.stl]: { command: "stl", options: { "subst-models": true, ...DETAIL } },
 };
+/** The viewing STL, when it's over the renders branch's file limit, is exported again with each of these in turn until
+ *  one fits: a coarser mesh (KiCad patch 0103's --mesh-deflection and --mesh-angle; KiCad's own are 0.14 mm and 30°),
+ *  then also without the copper, silkscreen and solder mask. When none fits, the first goes to SharedCopper's store.
+ *  On the ESP-XB2 head board (2.78 MB) the first step saves 36%; 2 mm and 90° only 4% more, and the second 75%
+ *  (plans/pcb-3d-export-b3d3.md Findings). */
+const SMALLER: Record<string, Omit<CoarserModel, "limitBytes">[]> = {
+  [MODEL_FILES.stl]: [
+    { deflectionMm: 0.5, angleDeg: 60, detail: true },
+    { deflectionMm: 0.5, angleDeg: 60, detail: false },
+  ],
+};
+const smallerOptions = (s: Omit<CoarserModel, "limitBytes">): PcbExportOptions => ({
+  "mesh-deflection": s.deflectionMm,
+  "mesh-angle": s.angleDeg,
+  ...(s.detail ? {} : Object.fromEntries(Object.keys(DETAIL).map((k) => [k, false]))),
+});
+/** MODEL_EXPORTS, with the files in SMALLER made to fit @a maxBytes. */
+const modelExports = (maxBytes: number): ModelExports =>
+  Object.fromEntries(
+    Object.entries(MODEL_EXPORTS).map(([name, e]) => [name, SMALLER[name] ? { ...e, fit: { maxBytes, smaller: SMALLER[name].map(smallerOptions) } } : e]),
+  );
 const FIX = "Fix the files above, commit, and push again.";
 
 /** "a, b, and c" */
@@ -101,9 +124,10 @@ export class ProjectGitSource implements GitProjectSource {
    * stats`), its 3D views (models.ts BoardRenderer: `pcb render` with the footprints' models), and the
    * schematic's root sheet (`sch export svg`), each a job on a snapshot. A render that fails is left out, with why.
    * The 3D views (seconds each) are kept from @a previous when drawn from the same inputs; the rest is quick.
-   * With the 3D views, the board's 3D model files (MODEL_EXPORTS: KiCad's STEP and STL exporters), kept the same way.
+   * With the 3D views, the board's 3D model files (MODEL_EXPORTS: KiCad's STEP and STL exporters), kept the same way;
+   * the viewing STL is made to fit @a maxFileBytes (SMALLER).
    */
-  async render(id: string, state: GitState, tree: Map<string, Uint8Array>, previous: PreviousRenders): Promise<GitRenders> {
+  async render(id: string, state: GitState, tree: Map<string, Uint8Array>, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders> {
     const meta = this.projects.meta(id);
     const files = new Map<string, Uint8Array>();
     const errors: string[] = [];
@@ -116,6 +140,7 @@ export class ProjectGitSource implements GitProjectSource {
     let retry = false;
     const inputs: Record<string, string> = {};
     const kept: string[] = [];
+    const coarser: Record<string, CoarserModel> = {};
     const pcb = tree.get(`${meta.name}.kicad_pcb`);
     if (state.board !== null && pcb) {
       const job = (command: string, options: Record<string, string | boolean>) => this.jobs.pcbExport({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name, command, options });
@@ -164,17 +189,20 @@ export class ProjectGitSource implements GitProjectSource {
         if (!retry) inputs[ISO_INPUTS] = prepared.inputs;
 
         // The 3D model files, kept the same way (with why one is missing)
-        const preparedModel = found.model(MODEL_EXPORTS);
-        const oldFiles = old && old.version === RENDER_VERSION && old.inputs?.[MODEL_INPUTS] === preparedModel.inputs ? Object.keys(MODEL_EXPORTS).filter((name) => old.files[name] !== undefined) : null;
+        const exports = modelExports(maxFileBytes);
+        const preparedModel = found.model(exports);
+        const oldFiles = old && old.version === RENDER_VERSION && old.inputs?.[MODEL_INPUTS] === preparedModel.inputs ? Object.keys(exports).filter((name) => old.files[name] !== undefined) : null;
         const oldModel = oldFiles ? await Promise.all(oldFiles.map(async (name) => [name, await previous.file(name)] as const)) : [];
         if (oldFiles && oldModel.every(([, data]) => data)) {
           for (const [name, data] of oldModel) files.set(name, data!);
           modelErrors.push(...(old!.modelErrors ?? []));
+          for (const name of oldFiles) if (old!.coarser?.[name]) coarser[name] = old!.coarser[name];
           kept.push(...oldFiles);
           inputs[MODEL_INPUTS] = preparedModel.inputs;
         } else {
           const r = await preparedModel.make();
           for (const [name, data] of r.files) files.set(name, data);
+          for (const [name, i] of r.smaller) coarser[name] = { limitBytes: maxFileBytes, ...SMALLER[name][i] };
           // A library out of reach is said once, by the views
           if (!(r.retry && retry)) for (const [name, why] of r.failed) modelErrors.push(`Couldn't export ${modelFileName(name)}: ${why}`);
           if (!r.retry) inputs[MODEL_INPUTS] = preparedModel.inputs;
@@ -189,7 +217,16 @@ export class ProjectGitSource implements GitProjectSource {
     const page = sch.ok ? sch.files?.[0] : undefined;
     if (page) files.set(RENDER_FILES.schematic, svg(page.data));
     else errors.push(`the schematic: ${reason(sch)}`);
-    return { files, summary: { board, ...(models ? { models } : {}), sheets: sheets.length }, errors, modelErrors, ...(retry ? { retry } : {}), inputs, kept };
+    return {
+      files,
+      summary: { board, ...(models ? { models } : {}), sheets: sheets.length },
+      errors,
+      modelErrors,
+      ...(retry ? { retry } : {}),
+      inputs,
+      kept,
+      ...(Object.keys(coarser).length ? { coarser } : {}),
+    };
   }
 
   /** Run @a f with the project's documents open. */

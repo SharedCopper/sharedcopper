@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import type { ModelsSummary } from "./git-readme.ts";
-import type { JobRunner, PcbExportOptions, PcbModel } from "./jobs.ts";
+import type { JobRunner, ModelFit, PcbExportOptions, PcbModel } from "./jobs.ts";
 
 /** Where KiCad's library models are in the core's filesystem: every KICAD<n>_3DMODEL_DIR points here. */
 export const LIBRARY_MODELS_DIR = "/models3d";
@@ -162,8 +162,8 @@ export interface PreparedViews {
 }
 
 /** The board's 3D model files to write: output name ("pcb.step") -> kicad-cli's `pcb export` command (step, stl,
- *  glb, ...) and its options. */
-export type ModelExports = Record<string, { command: string; options: PcbExportOptions }>;
+ *  glb, ...), its options, and how to make it fit a size (ModelFit). */
+export type ModelExports = Record<string, { command: string; options: PcbExportOptions; fit?: ModelFit }>;
 
 export interface ExportedModel {
   /** Output name -> the file, for the exports that wrote one. */
@@ -175,6 +175,8 @@ export interface ExportedModel {
   retry: boolean;
   /** Output name -> its export's time, ms. */
   ms: Record<string, number>;
+  /** Output name -> which of its fit's `smaller` made the file (ModelFit). */
+  smaller: Map<string, number>;
 }
 
 /** A board's 3D model files, ready to export. */
@@ -343,7 +345,7 @@ export class BoardRenderer {
     // A model without the parts that are only out of reach now would stay until the board changes
     if (unreachable) {
       const why = `${this.library!.name} was unreachable; will retry on the next sync`;
-      return { files: new Map(), failed: new Map(Object.keys(exports).map((n) => [n, why])), models: { total: found.listed.length, missing: [] }, retry: true, ms: {} };
+      return { files: new Map(), failed: new Map(Object.keys(exports).map((n) => [n, why])), models: { total: found.listed.length, missing: [] }, retry: true, ms: {}, smaller: new Map() };
     }
 
     const r = await this.jobs.pcbModel({ ...board, projectFiles: found.projectFiles, libraryFiles, exports });
@@ -353,6 +355,6 @@ export class BoardRenderer {
       if (f.data) files.set(name, f.data);
       else failed.set(name, f.error ?? "no file");
     }
-    return { files, failed, models: { total: found.listed.length, missing: [...missing.values()].sort(byReference) }, retry: false, ms: r.ms };
+    return { files, failed, models: { total: found.listed.length, missing: [...missing.values()].sort(byReference) }, retry: false, ms: r.ms, smaller: new Map(Object.entries(r.smaller ?? {})) };
   }
 }

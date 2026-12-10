@@ -12,6 +12,7 @@ import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from ".
 import {
   jobFailure,
   type BoardFiles,
+  type PcbExportOptions,
   type PcbModelJob,
   type PcbModelResult,
   type PcbModelsResult,
@@ -251,22 +252,33 @@ function pcbModel(c: KiCadCore, job: PcbModelJob): PcbModelResult {
     for (const [rel, data] of Object.entries(job.libraryFiles)) write(`${LIBRARY_MODELS_DIR}/${rel}`, data);
 
     const result: PcbModelResult = { files: {}, report: {}, ms: {} };
-    for (const [name, { command, options }] of Object.entries(job.exports)) {
-      const t = performance.now();
+    const exportOne = (command: string, options: PcbExportOptions) => {
       const r = JSON.parse(c.pcbExportJob(h, command, JSON.stringify(options))) as {
         ok: boolean;
         error?: string;
         files: { name: string; data: string }[];
         report: { severity: string; text: string }[];
       };
-      result.ms[name] = performance.now() - t;
-      result.report[name] = r.report;
       // One file per export (kicad-cli's 3D commands write the board's name with the format's extension)
-      if (r.ok && r.files.length === 1) result.files[name] = { data: new Uint8Array(Buffer.from(r.files[0].data, "base64")) };
-      else
-        result.files[name] = {
-          error: r.error ?? r.report.find((l) => l.severity === "error")?.text ?? (r.ok ? `${r.files.length} files written` : "no file"),
-        };
+      if (r.ok && r.files.length === 1) return { data: new Uint8Array(Buffer.from(r.files[0].data, "base64")), report: r.report };
+      return { error: r.error ?? r.report.find((l) => l.severity === "error")?.text ?? (r.ok ? `${r.files.length} files written` : "no file"), report: r.report };
+    };
+    for (const [name, { command, options, fit }] of Object.entries(job.exports)) {
+      const t = performance.now();
+      let made = exportOne(command, options);
+      // Too large: smaller exports in turn, until one fits (ModelFit)
+      if (fit && made.data && made.data.length > fit.maxBytes)
+        for (const [i, more] of fit.smaller.entries()) {
+          const smaller = exportOne(command, { ...options, ...more });
+          if (smaller.data && smaller.data.length <= fit.maxBytes) {
+            made = smaller;
+            (result.smaller ??= {})[name] = i;
+            break;
+          }
+        }
+      result.ms[name] = performance.now() - t;
+      result.report[name] = made.report;
+      result.files[name] = made.data ? { data: made.data } : { error: made.error };
     }
     return result;
   } finally {

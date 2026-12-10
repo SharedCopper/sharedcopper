@@ -118,6 +118,15 @@ check(
   !!sheet && inputsResult.again === base && inputsResult.sheetChanged === base && inputsResult.boardChanged !== base,
   inputsResult,
 );
+// M6: a file over its fit's limit comes back from the first smaller export that fits (ModelFit)
+const full = cold.files.get("pcb.stl");
+if (full) {
+  const fit = { maxBytes: full.length - 1, smaller: [{ "mesh-deflection": 0.5, "mesh-angle": 60 }] };
+  const fitted = await renderer.prepareModel({ pcb, pro, stem }, tree, { "pcb.stl": { ...exports["pcb.stl"], fit } }).then((p) => p.make());
+  const bytes = fitted.files.get("pcb.stl")?.length ?? 0;
+  results.fit = { full: full.length, fitted: bytes, smaller: Object.fromEntries(fitted.smaller) };
+  check("M6 an STL over its limit is exported coarser to fit", bytes > 0 && bytes <= fit.maxBytes && fitted.smaller.get("pcb.stl") === 0, results.fit);
+} else check("M6 an STL over its limit is exported coarser to fit (no pcb.stl in these exports)", !!process.env.MODEL_EXPORTS);
 await jobs2.close();
 
 results.failed = failed;

@@ -83,6 +83,7 @@ import {
   RENDER_VERSION,
   RENDERS_REF,
   userPart,
+  type CoarserModel,
   type RenderIndex,
   type RenderSummary,
 } from "./git-readme.ts";
@@ -180,6 +181,8 @@ export interface GitRenders {
   retry?: boolean;
   /** What each group of files was made from (RenderIndex.inputs). */
   inputs?: Record<string, string>;
+  /** Model files made smaller to fit the file limit (RenderIndex.coarser). */
+  coarser?: Record<string, CoarserModel>;
   /** The files kept from the previous renders rather than made again (for the log). */
   kept?: string[];
 }
@@ -211,7 +214,8 @@ export interface GitProjectSource {
   title(project: string): string;
   /** The PCB's and the schematic's renders of a state, from its files (@a tree, as tree() gives them), keeping
    *  @a previous ones whose inputs are the same. */
-  render(project: string, state: GitState, tree: Map<string, Uint8Array>, previous: PreviousRenders): Promise<GitRenders>;
+  /** @a maxFileBytes is the largest file the renders branch takes: a model file for viewing is made to fit it. */
+  render(project: string, state: GitState, tree: Map<string, Uint8Array>, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders>;
   state(project: string): Promise<GitState>;
   /** The first commit (the upload) and its state. */
   initial(project: string): Promise<{ state: GitState; plan: CommitPlan }>;
@@ -899,7 +903,7 @@ export class FileGitBridge implements GitBridge {
       // (render() sees every file in `files`, wherever it's kept)
       const index = previous?.index;
       const seen = index && { ...index, files: { ...index.files, ...Object.fromEntries(Object.entries(index.large ?? {}).map(([name, l]) => [name, l.size])) } };
-      r = await this.source.render(project, state, await this.source.tree(project, state), { index: seen ?? null, file: previous?.file ?? (async () => null) });
+      r = await this.source.render(project, state, await this.source.tree(project, state), { index: seen ?? null, file: previous?.file ?? (async () => null) }, this.maxFileBytes);
     } catch (e) {
       if (e instanceof GitError) throw e;
       r = { files: new Map(), summary: { board: null, sheets: 0 }, errors: [`the PCB and schematic: ${(e as Error).message}`], modelErrors: [] };
@@ -927,6 +931,7 @@ export class FileGitBridge implements GitBridge {
       ...(modelErrors.length ? { modelErrors } : {}),
       ...(r.retry ? { retry: true } : {}),
       ...(r.inputs && Object.keys(r.inputs).length ? { inputs: r.inputs } : {}),
+      ...(r.coarser && Object.keys(r.coarser).length ? { coarser: r.coarser } : {}),
     };
     const problems = [...r.errors.map((e) => `couldn't render ${e}`), ...modelErrors];
     const stored = Object.keys(large).length ? ` (${Object.keys(large).join(", ")} in the store)` : "";

@@ -594,7 +594,9 @@ git push                                          # your commits, imported as ed
   `index.json` (which state they show) and a `README.md` (the board's size and layers, missing 3D models,
   errors). The branch is one commit with no parent, replaced whenever the drawings change, so no clone
   carries their history; it's made at each mirror sync (a fetch from SharedCopper draws nothing, and
-  SharedCopper's own repository hides the branch). A file over GitHub's 100 MB limit goes to the server's
+  SharedCopper's own repository hides the branch). An STL over GitHub's 100 MB limit is exported again with a
+  coarser mesh (0.5 mm, 60°), then also without the copper, silkscreen and mask, until it fits; the branch's
+  `README.md` says so. A file still over the limit goes to the server's
   store instead (`<data>/projects/<id>/renders/<sha256>`; R2 on the hosted service), and the branch's
   `README.md` links it at `<PUBLIC_URL>/api/projects/<id>/renders/<file>`. Each release tag keeps its own
   renders and 3D model on the server (`refs/sharedcopper/releases/<tag>`, never pushed), listed in the

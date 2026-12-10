@@ -125,9 +125,9 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 - **Serving:** `GET /api/projects/<id>/renders/<name>` (the latest) and `/api/projects/<id>/releases/<tag>/<name>`,
   each from the commit's tree or, for a large file, the store.
 - **Clean-up:** after the renders branch is replaced, store files that neither it nor a release lists are deleted.
-- **Not now:** a coarser STL when the viewing STL is over the limit (section 2 above). KiCad's STL tessellation is
-  fixed (`step_pcb_model.cpp`: linear deflection 0.14, angular 30°); an option needs a KiCad patch. Until then a
-  huge STL goes to the store, and master's "View STL" link finds nothing on the branch.
+- **Coarser STL (step 11, built 2026-12-09):** a viewing STL over the limit is exported again coarser, then also
+  without the copper, silkscreen and mask (section 2 above), before the store. Only a file still over the limit
+  goes to the store, where master's "View STL" link finds nothing on the branch.
 
 ## Environment
 
@@ -183,10 +183,19 @@ enough. **Download** (STEP for enclosure work) needs the full-fidelity file wher
 9. [x] The temp repo `cinderblock/tmp-sharedcopper-model-ref` deleted (by the user, 2026-12-08).
 10. [x] Large files and releases (Decisions; "Large files and releases" below): overlay 53/53 (10g store, 10h
     releases), git-test 43/43 and mirror-test 45/45 (the routes) on sentinel.
-11. [ ] Later, not asked yet: a coarser viewing STL (a KiCad patch for the tessellation; "Not now" below).
+11. [x] A coarser viewing STL (user, 2026-12-09: "we can patch kicad"): KiCad patch 0103 (`--mesh-deflection`,
+    `--mesh-angle`; 0102 is now on `web-3d` too). The worker's `ModelFit` exports again with each smaller option
+    set until one fits (git-source.ts SMALLER: 0.5 mm and 60°, then also without the copper, silkscreen and
+    mask); `index.json` `coarser`, and the README line says so (Gemini 4 Neon: "Coarser" first, the size and
+    limit in one parenthesis). Overlay 56/56 (10g2); on sentinel pcb-model-test M1–M6, git-test 56/56,
+    mirror-test 45/45.
 
 ## Findings / gotchas
 
+- STL size by mesh tolerance, ESP-XB2 head board with copper, silkscreen and mask (2026-12-09, patch 0103):
+  0.14 mm/30° (KiCad's) 2.78 MB; 0.5 mm/60° 1.79 MB; 1 mm/45° 1.73 MB; 2 mm/90° 1.66 MB. Without the copper,
+  silkscreen and mask 0.79 MB, and 0.65 MB at 2 mm/90°. The flat copper and silkscreen dominate, so past the first
+  step a coarser mesh barely helps; leaving them out does. kicad-cli refuses `--mesh-deflection 0`.
 - `transfer.hideRefs refs/sharedcopper` (git.ts) hides the staging and mirror refs: the model ref must be
   un-hidden explicitly.
 - KiCad 10's `JOB_EXPORT_PCB_3D::FORMAT`: STEP, STEPZ, BREP, XAO, GLB, PLY, STL, U3D, PDF; options include

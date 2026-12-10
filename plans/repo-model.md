@@ -106,6 +106,9 @@ Task plan and findings: [git-overlay-b3d.md](git-overlay-b3d.md). Code: `server/
   never pushed), listed on the branch; mirrors and clones don't grow with releases. Served by
   `/api/projects/<id>/renders/<file>` and `/api/projects/<id>/releases/<tag>/<file>`. Store files no renders
   commit lists are dropped with the git prune.
+- **Coarser viewing STL (2026-12-09, user: "we can patch kicad"):** before the store, an STL over the limit is
+  exported again coarser (KiCad patch 0103: 0.5 mm, 60°), then also without the copper, silkscreen and mask;
+  `index.json` records how (`coarser`) and the branch's README.md says so.
 - **Renders:** `pcb-front.svg`, `pcb-back.svg` (mirrored) and `schematic.svg` (the root sheet), drawn by
   the server's core as jobs (`pcb export svg` with the board area only, `pcb export stats`, `sch export svg
   --pages 1`) from the state's own KiCad 10.0 files. KiCad's SVG title carries the plot's date; it is

@@ -1,0 +1,206 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 9 Dec 2026 16:11:56 -0800
+Subject: [PATCH] pcbnew: 3D export: the mesh formats' tolerance as options
+
+GLB, PLY and STL tessellate the board at a fixed linear deflection of
+0.14 mm and an angular deflection of 30 degrees. A large board with its
+copper, silkscreen and mask can make a file too big for where it goes
+(a git host's file limit, a web viewer). kicad-cli takes
+--mesh-deflection (mm) and --mesh-angle (degrees), and jobsets keep them
+as mesh_linear_deflection and mesh_angular_deflection. The defaults are
+the old fixed values.
+---
+ common/jobs/job_export_pcb_3d.cpp        |  6 ++++
+ common/jobs/job_export_pcb_3d.h          |  4 +++
+ kicad/cli/command_pcb_export_3d.cpp      | 36 ++++++++++++++++++++++++
+ pcbnew/exporters/step/exporter_step.cpp  |  2 ++
+ pcbnew/exporters/step/step_pcb_model.cpp | 18 ++++++++----
+ pcbnew/exporters/step/step_pcb_model.h   | 10 +++++++
+ 6 files changed, 70 insertions(+), 6 deletions(-)
+
+diff --git a/common/jobs/job_export_pcb_3d.cpp b/common/jobs/job_export_pcb_3d.cpp
+index 963afa8d8b2d9c69eaff19a6836c2c2c14ae02c4..6f1f47eb1cbe0fb7d48df0218950a934f8740dc0 100644
+--- a/common/jobs/job_export_pcb_3d.cpp
++++ b/common/jobs/job_export_pcb_3d.cpp
+@@ -140,6 +140,12 @@ JOB_EXPORT_PCB_3D::JOB_EXPORT_PCB_3D() :
+     m_params.emplace_back( new JOB_PARAM<double>( "board_outlines_chaining_epsilon",
+                                                   &m_3dparams.m_BoardOutlinesChainingEpsilon,
+                                                   m_3dparams.m_BoardOutlinesChainingEpsilon ) );
++    m_params.emplace_back( new JOB_PARAM<double>( "mesh_linear_deflection",
++                                                  &m_3dparams.m_MeshLinearDeflection,
++                                                  m_3dparams.m_MeshLinearDeflection ) );
++    m_params.emplace_back( new JOB_PARAM<double>( "mesh_angular_deflection",
++                                                  &m_3dparams.m_MeshAngularDeflection,
++                                                  m_3dparams.m_MeshAngularDeflection ) );
+     m_params.emplace_back( new JOB_PARAM<bool>( "cut_vias_in_body", &m_3dparams.m_CutViasInBody,
+                                                 m_3dparams.m_CutViasInBody ) );
+     m_params.emplace_back( new JOB_PARAM<bool>( "export_board_body", &m_3dparams.m_ExportBoardBody,
+diff --git a/common/jobs/job_export_pcb_3d.h b/common/jobs/job_export_pcb_3d.h
+index 7156ade7826487caaadcd027ae79455bb631640f..4e15ac1d5c32c35b13d6d62745e1dd310eef3bf5 100644
+--- a/common/jobs/job_export_pcb_3d.h
++++ b/common/jobs/job_export_pcb_3d.h
+@@ -57,6 +57,8 @@ public:
+             m_FillAllVias( false ),
+             m_OptimizeStep( true ),
+             m_ExtraPadThickness( true ),
++            m_MeshLinearDeflection( 0.14 ),
++            m_MeshAngularDeflection( 30.0 ),
+             m_Format( FORMAT::STEP ),
+             m_OutputFile()
+     {};
+@@ -102,6 +104,8 @@ public:
+     bool     m_FillAllVias;
+     bool     m_OptimizeStep;
+     bool     m_ExtraPadThickness;
++    double   m_MeshLinearDeflection;  ///< Mesh formats: the largest distance from the surface, in mm
++    double   m_MeshAngularDeflection; ///< Mesh formats: the largest angle between facets, in degrees
+     FORMAT   m_Format;
+     wxString m_OutputFile;
+ 
+diff --git a/kicad/cli/command_pcb_export_3d.cpp b/kicad/cli/command_pcb_export_3d.cpp
+index 8ae7a442be6e0d27cf092c0b1186299d7f0073f3..8f96fab0625fe4b19513634326993f8260488c32 100644
+--- a/kicad/cli/command_pcb_export_3d.cpp
++++ b/kicad/cli/command_pcb_export_3d.cpp
+@@ -57,6 +57,8 @@
+ #define ARG_VRML_MODELS_DIR "--models-dir"
+ #define ARG_VRML_MODELS_RELATIVE "--models-relative"
+ #define ARG_COMPONENT_FILTER "--component-filter"
++#define ARG_MESH_DEFLECTION "--mesh-deflection"
++#define ARG_MESH_ANGLE "--mesh-angle"
+ 
+ #define REGEX_QUANTITY "([\\s]*[+-]?[\\d]*[.]?[\\d]*)"
+ #define REGEX_DELIMITER "(?:[\\s]*x)"
+@@ -191,6 +193,25 @@ CLI::PCB_EXPORT_3D_COMMAND::PCB_EXPORT_3D_COMMAND( const std::string&        aNa
+                 .flag();
+     }
+ 
++    if( m_format == JOB_EXPORT_PCB_3D::FORMAT::UNKNOWN || m_format == JOB_EXPORT_PCB_3D::FORMAT::GLB
++        || m_format == JOB_EXPORT_PCB_3D::FORMAT::PLY || m_format == JOB_EXPORT_PCB_3D::FORMAT::STL )
++    {
++        m_argParser.add_argument( ARG_MESH_DEFLECTION )
++                .default_value( 0.14 )
++                .scan<'g', double>()
++                .help( UTF8STDSTR( _( "Mesh formats: the largest distance between the mesh and a "
++                                      "curved surface, in mm. Larger makes a smaller file" ) ) )
++                .metavar( "MM" );
++
++        m_argParser.add_argument( ARG_MESH_ANGLE )
++                .default_value( 30.0 )
++                .scan<'g', double>()
++                .help( UTF8STDSTR( _( "Mesh formats: the largest angle between neighboring "
++                                      "facets on a curved surface, in degrees. Larger makes a "
++                                      "smaller file" ) ) )
++                .metavar( "DEG" );
++    }
++
+     m_argParser.add_argument( ARG_USER_ORIGIN )
+             .default_value( std::string() )
+             .help( UTF8STDSTR( _( "User-specified output origin ex. 1x1in, 1x1inch, 25.4x25.4mm "
+@@ -250,6 +271,21 @@ int CLI::PCB_EXPORT_3D_COMMAND::doPerform( KIWAY& aKiway )
+         params.m_OptimizeStep = !m_argParser.get<bool>( ARG_NO_OPTIMIZE_STEP );
+     }
+ 
++    if( m_format == JOB_EXPORT_PCB_3D::FORMAT::UNKNOWN || m_format == JOB_EXPORT_PCB_3D::FORMAT::GLB
++        || m_format == JOB_EXPORT_PCB_3D::FORMAT::PLY || m_format == JOB_EXPORT_PCB_3D::FORMAT::STL )
++    {
++        params.m_MeshLinearDeflection = m_argParser.get<double>( ARG_MESH_DEFLECTION );
++        params.m_MeshAngularDeflection = m_argParser.get<double>( ARG_MESH_ANGLE );
++
++        if( !( params.m_MeshLinearDeflection > 0.0 ) || !( params.m_MeshAngularDeflection > 0.0 )
++            || params.m_MeshAngularDeflection > 180.0 )
++        {
++            wxFprintf( stderr, _( "Mesh deflection must be more than 0 mm, and the angle more "
++                                  "than 0 and at most 180 degrees\n" ) );
++            return EXIT_CODES::ERR_ARGS;
++        }
++    }
++
+     params.m_IncludeUnspecified = !m_argParser.get<bool>( ARG_NO_UNSPECIFIED );
+     params.m_IncludeDNP = !m_argParser.get<bool>( ARG_NO_DNP );
+     params.m_Overwrite = m_argParser.get<bool>( ARG_FORCE );
+diff --git a/pcbnew/exporters/step/exporter_step.cpp b/pcbnew/exporters/step/exporter_step.cpp
+index 9db972e19d869326ee77555e75d6e53e21a896d6..fb73d06cc67a8f3d94dfe57a12ac8de68714651c 100644
+--- a/pcbnew/exporters/step/exporter_step.cpp
++++ b/pcbnew/exporters/step/exporter_step.cpp
+@@ -1315,6 +1315,8 @@ bool EXPORTER_STEP::buildBoard3DShapes()
+     m_pcbModel->SetFuseShapes( m_params.m_FuseShapes );
+     m_pcbModel->SetNetFilter( m_params.m_NetFilter );
+     m_pcbModel->SetExtraPadThickness( m_params.m_ExtraPadThickness );
++    m_pcbModel->SetMeshDeflection( m_params.m_MeshLinearDeflection,
++                                   m_params.m_MeshAngularDeflection );
+ 
+     // Note: m_params.m_BoardOutlinesChainingEpsilon is used only to build the board outlines,
+     // not to set OCC chaining epsilon (much smaller)
+diff --git a/pcbnew/exporters/step/step_pcb_model.cpp b/pcbnew/exporters/step/step_pcb_model.cpp
+index aee8a08f04d243b1fe0898a1d9420b04229f6dfe..1cf6d699b948f08a25cfeb2de83fc262b3ed9d3f 100644
+--- a/pcbnew/exporters/step/step_pcb_model.cpp
++++ b/pcbnew/exporters/step/step_pcb_model.cpp
+@@ -890,6 +890,8 @@ STEP_PCB_MODEL::STEP_PCB_MODEL( const wxString& aPcbName, REPORTER* aReporter )
+     m_pcbName = aPcbName;
+     m_fuseShapes = false;
+     m_extraPadThickness = true;
++    m_meshLinearDeflection = 0.14;
++    m_meshAngularDeflection = 30.0;
+     m_outFmt = OUTPUT_FORMAT::FMT_OUT_UNKNOWN;
+ }
+ 
+@@ -2007,6 +2009,13 @@ void STEP_PCB_MODEL::SetExtraPadThickness( bool aValue )
+ }
+ 
+ 
++void STEP_PCB_MODEL::SetMeshDeflection( double aLinear, double aAngular )
++{
++    m_meshLinearDeflection = aLinear;
++    m_meshAngularDeflection = aAngular;
++}
++
++
+ void STEP_PCB_MODEL::SetCopperColor( double r, double g, double b )
+ {
+     m_copperColor[0] = r;
+@@ -4127,13 +4136,10 @@ bool STEP_PCB_MODEL::performMeshing( Handle( XCAFDoc_ShapeTool ) & aShapeTool )
+         TopoDS_Shape shape;
+         aShapeTool->GetShape( label, shape );
+ 
+-        // These deflection values basically affect the accuracy of the mesh generated, a tighter
++        // These deflection values set the accuracy of the mesh generated, a tighter
+         // deflection will result in larger meshes
+-        // We could make this a tunable parameter, but for now fix it
+-        const double      linearDeflection = 0.14;
+-        const double      angularDeflection = DEG2RAD( 30.0 );
+-        BRepMesh_IncrementalMesh mesh( shape, linearDeflection, false, angularDeflection,
+-                                       true );
++        BRepMesh_IncrementalMesh mesh( shape, m_meshLinearDeflection, false,
++                                       DEG2RAD( m_meshAngularDeflection ), true );
+     }
+ 
+     return true;
+diff --git a/pcbnew/exporters/step/step_pcb_model.h b/pcbnew/exporters/step/step_pcb_model.h
+index a6182ef4068b1a2eb8b1fd24d901a73c2f49c851..bd159271af873b022ad91d5815feb91c09cfc6b6 100644
+--- a/pcbnew/exporters/step/step_pcb_model.h
++++ b/pcbnew/exporters/step/step_pcb_model.h
+@@ -200,6 +200,14 @@ public:
+     void SetNetFilter( const wxString& aFilter );
+     void SetExtraPadThickness( bool aValue );
+ 
++    /**
++     * Set how closely the mesh formats (glTF, PLY, STL, U3D, PDF) follow curved surfaces.
++     *
++     * @param aLinear the largest distance between a facet and the surface, in mm.
++     * @param aAngular the largest angle between neighboring facets, in degrees.
++     */
++    void SetMeshDeflection( double aLinear, double aAngular );
++
+     // Set the max distance (in mm) to consider 2 points have the same coordinates
+     // and can be merged
+     void OCCSetMergeMaxDistance( double aDistance = OCC_MAX_DISTANCE_TO_MERGE_POINTS );
+@@ -379,6 +387,8 @@ private:
+     bool                            m_simplifyShapes;   // convert parts of outlines to arcs where possible
+     bool                            m_fuseShapes;       // fuse geometry together
+     bool                            m_extraPadThickness; // add extra thickness to pads
++    double                          m_meshLinearDeflection;  // mesh formats' tolerance, in mm
++    double                          m_meshAngularDeflection; // mesh formats' tolerance, in degrees
+     std::vector<TDF_Label>          m_pcb_labels;       // labels for the PCB model (one by main outline)
+     MODEL_MAP                       m_models;           // map of file names to model labels
+     int                             m_components;       // number of successfully loaded components;
