@@ -163,7 +163,7 @@ ops-managed VPS) behind Cloudflare's proxy, built so the move to Cloudflare Work
        (workflows enabled by another thread), both success; verify.sh: running `c3ddea4`, `/health` ok through Cloudflare.
        Finding: the zone's Browser Cache TTL (default 4 h) rewrote the shell's `no-cache` to `max-age=14400` for
        browsers (edge: REVALIDATED, fine). Fix staged: ops `66feb35b` (`cache_defaults.browser_ttl: 0`, Respect
-       Existing Headers; dry run: 1 update), branch `sharedcopper-browser-ttl`, awaiting a yes.
+       Existing Headers; dry run: 1 update), pushed (user: "yes, push"); live: the shell now reaches browsers as `no-cache`.
        d. ops: `servers/jackson/stacks/sharedcopper/` (compose, env.json, pin.json, prepare.sh, after sentinel's),
           loopback port from the port registry, `mem_limit` sized against Discourse, env: `ALLOWED_HOSTS`,
           `PUBLIC_URL=https://app.sharedcopper.com`, `PUBLIC_REPOS=allow`, `SIGNUP=invite`,
