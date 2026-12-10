@@ -453,7 +453,8 @@ export async function openProject(opts: {
   tools.onRejected = (c) => filterPanel.flash(c);
 
   // Collaborators on the sheet shown: their cursors, selections and moves in progress
-  overlay = new Overlay($("sch-stage"), pane.view, session, (p) => p.sheet === pane.current?.path);
+  // (on the canvas, not the stage: the stage also holds the sheet bar and the drawing tools above it)
+  overlay = new Overlay($("sch-canvas"), pane.view, session, (p) => p.sheet === pane.current?.path);
   session.onChange(() => overlay?.draw());
 
   // ---- Board / Schematic / Split (a segmented control: arrows move, as a radio group)
