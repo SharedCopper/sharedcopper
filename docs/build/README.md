@@ -473,6 +473,15 @@ bash scripts/sch-decoupling-test.sh cairo webgpu   # two browsers on pic_program
                                        # phone width, and the KiCad 10.0.8 round trip of the sheets (ERC)
 ```
 
+**Website screenshots**: two signed-in pages ("Alex" and "Sam") staged on pic_programmer, 1440×900 at 2×, every
+frame checked for toasts, banners, and private names. The uploaded copy's `.kicad_pro` sets `lib_footprint_issues` and
+`lib_footprint_mismatch` to ignore (the server's DRC has no global footprint table); the demo itself is unchanged:
+
+```bash
+bash scripts/site-shots-test.sh webgpu   # hero (live routing, light and dark), Update PCB, Symbol Fields Table,
+                                         # a history compare, Fabrication Outputs -> build/site-shots/<renderer>/
+```
+
 ### History, imports, git, and hosting (B1, B3a, B3b)
 
 **History** (B1, results: [b1-results.md](b1-results.md); design: "History" in
