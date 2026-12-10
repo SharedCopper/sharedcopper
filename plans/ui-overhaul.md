@@ -86,3 +86,6 @@ only, then out of quota); finished by Claude in branch `ui-overhaul`.
   overflow, no forbidden controls.
 - 2026-12-10: Browser suites on sentinel pass: accounts 25/25, guide, convert 33/33, project 20/20 (cairo and
   webgpu), after two fixes (Cancel's `quiet-btn`, the row error). Landed on master.
+- 2026-12-10 3:36 PM PST (23:36Z): `a174e5d` on master; CI "Build image" run 48669398112 passed. Not live:
+  app.sharedcopper.com `/health` still says `c3ddea4`. The ops Renovate runs stalled since 2026-12-09 05:58Z
+  (plans/app-docs.md); the deploy waits on Cameron's yes to start ops' `renovate.yml` by hand.
