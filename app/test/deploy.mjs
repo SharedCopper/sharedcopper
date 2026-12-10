@@ -147,7 +147,7 @@ try {
     // ---- upload through the board list page (the real form)
     const board = opt("board");
     const L = await openClient("Lister");
-    await L.page.goto(`${base}/`);
+    await L.page.goto(`${base}/new`);
     await L.page.click(`#into [data-org="${TEST_ORG}"]`);
     await L.page.setInputFiles("#files", [board, board.replace(/\.kicad_pcb$/, ".kicad_pro")]);
     await L.page.fill("#title", "ESP-XB2 head (deploy test)");

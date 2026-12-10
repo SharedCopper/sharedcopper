@@ -73,7 +73,7 @@ SharedCopper only accepts fast-forward pushes to `master`:
     read or express as edits — fix the files in a new commit and push again.
 - **Size and KiCad 10 limits**: pushes are capped by the server's upload size limit (100 MB by default), both the
   request and the total size of changed files. If a version uses nightly KiCad features that KiCad 10.0 cannot save
-  without loss, fetching fails and lists what would be lost; use **Zip (Nightly)** on the home page instead.
+  without loss, fetching fails and lists what would be lost; use the project's **Download** menu on the home page (**Project zip, KiCad nightly**) instead.
 
 ## Mirrors to GitHub or another Git host
 

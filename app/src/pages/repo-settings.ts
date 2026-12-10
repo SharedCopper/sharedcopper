@@ -7,7 +7,7 @@
 
 import type { Me, OrgPage } from "../account-types";
 import type { RepoInfo } from "../repo-urls";
-import { api, card, confirmInline, field, h, segmented, statusLine, time } from "./ui";
+import { api, card, confirmInline, crumbs, field, h, segmented, statusLine, time } from "./ui";
 
 interface Access {
   signedIn: boolean;
@@ -40,7 +40,8 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, s
   document.title = `Settings · ${repo.org}/${repo.slug} · SharedCopper`;
   const access = await api<Access>(`${path}/access`);
   main.append(
-    h("header", { className: "page-head" }, h("h1", {}, h("a", { href: repo.url, text: `${repo.org}/${repo.slug}` })), h("span", { className: "muted", text: "Settings" })),
+    crumbs([{ text: repo.org, href: `/${encodeURIComponent(repo.org)}` }, { text: repo.slug, href: repo.url }, { text: "Settings" }]),
+    h("header", { className: "page-head" }, h("h1", { text: "Repository settings" }), h("div", { className: "page-head-actions" }, h("a", { className: "btn", href: repo.url, text: "Open the repository" }))),
   );
   if (!access.admin) {
     main.append(card("Settings", h("p", { text: access.signedIn ? `Only owners of ${repo.org} can change this repository's settings.` : "Sign in as an owner of its organization to change this repository's settings." })));
@@ -72,7 +73,7 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, s
         },
         name.el,
         description.el,
-        h("button", { type: "submit", text: "Save" }),
+        h("button", { type: "submit", className: "primary", text: "Save" }),
       ),
       general.el,
     ),
@@ -122,9 +123,10 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, s
   const slugField = field("URL name", { id: "repo-slug", value: repo.slug, maxlength: "39" });
   const renamed = statusLine();
   const targets = me.orgs.filter((o) => o.slug !== repo.org && (o.role === "owner" || o.role === "editor"));
-  let target = targets[0]?.slug ?? "";
+  // (No destination until one is picked: a transfer is never one click away from a default)
+  let target = "";
   const moved = statusLine();
-  const transfer = h("button", { type: "button", className: "danger-btn", id: "transfer", text: "Transfer", disabled: !targets.length });
+  const transfer = h("button", { type: "button", className: "danger-outline", id: "transfer", text: "Transfer…", disabled: true });
   // (It names the destination chosen beside the button, so it's built on each press)
   const transferPrompt = () => {
     const to = targets.find((o) => o.slug === target);
@@ -169,16 +171,25 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, s
       h("p", { className: "muted small", text: "Lowercase letters, digits, and hyphens. Old links and Git remotes keep working." }),
       renamed.el,
       h("h3", { text: "Transfer" }),
+      targets.length ? h("p", { className: "muted small", text: "Move it to another organization you belong to. Its members get access instead of this one's." }) : null,
       targets.length
         ? h(
             "div",
             { className: "inline-form" },
-            segmented(
-              "To",
-              targets.map((o) => ({ value: o.slug, label: o.personal ? `${o.slug} (you)` : o.slug })),
-              target,
-              (v) => (target = v),
-            ).el,
+            h(
+              "div",
+              { className: "field" },
+              h("span", { text: "To" }),
+              segmented(
+                "Transfer to",
+                targets.map((o) => ({ value: o.slug, label: o.personal ? `${o.slug} (you)` : o.slug })),
+                target,
+                (v) => {
+                  target = v;
+                  transfer.disabled = false;
+                },
+              ).el,
+            ),
             transfer,
           )
         : h("p", { className: "muted", text: "You need to be an editor or owner of another organization to transfer this repository." }),
@@ -190,7 +201,7 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, s
   if (repo.projects.length === 1) await mirrorCard(main, repo.projects[0].id);
 
   // ---- Delete
-  const del = h("button", { type: "button", className: "danger-btn", id: "delete-repo", text: "Delete this repository" });
+  const del = h("button", { type: "button", className: "danger-outline", id: "delete-repo", text: "Delete this repository…" });
   confirmInline(del, {
     prompt: `Delete ${repo.org}/${repo.slug}? Its projects and boards go to the server's trash (an admin can restore them), and it's gone for everyone.`,
     confirm: `Delete ${repo.slug}`,
@@ -199,15 +210,18 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, s
       location.href = `/${encodeURIComponent(repo.org)}`;
     },
   });
-  main.append(h("section", { className: "card danger-zone" }, h("h2", { text: "Delete" }), del));
+  main.append(h("section", { className: "card danger-zone" }, h("h2", { text: "Delete" }), h("p", { className: "muted", text: "Its projects and boards go to the server's trash, where an admin can restore them." }), del));
 }
+
+/** A sync's results that need someone to act (server/src/git-mirror.ts). */
+const PROBLEMS = new Set(["diverged", "blocked", "error"]);
 
 /** The project's git mirror on GitHub (the server's GitHub App) or another host (a token): set, synced, removed. */
 async function mirrorCard(main: HTMLElement, project: string) {
   const path = `/api/projects/${encodeURIComponent(project)}/mirror`;
   const body = h("div");
   const status = statusLine();
-  main.append(card("Mirror", h("p", { className: "muted", text: "Keep a copy on GitHub or another Git host in sync: SharedCopper pushes its commits there and pulls in commits pushed there." }), body, status.el));
+  main.append(card("Mirror", h("p", { className: "muted", text: "Keep a copy on GitHub or another Git host in sync: SharedCopper pushes its commits there and imports commits pushed there." }), body, status.el));
 
   async function render() {
     let m: MirrorInfo | null = null;
@@ -226,7 +240,7 @@ async function mirrorCard(main: HTMLElement, project: string) {
           status.set("Syncing…");
           try {
             const r = await api<{ result: string; message: string }>(`${path}/sync`, { method: "POST" });
-            status.set(`${r.result}: ${r.message}`, r.result === "error");
+            status.set(r.message, PROBLEMS.has(r.result));
             await render();
           } catch (e) {
             status.set(`Didn't sync: ${(e as Error).message}`, true);
@@ -242,9 +256,15 @@ async function mirrorCard(main: HTMLElement, project: string) {
           await render();
         },
       });
+      const bad = !!s && PROBLEMS.has(s.result);
       body.replaceChildren(
-        h("p", {}, "Mirrored to ", h("a", { href: m.webUrl, target: "_blank", rel: "noopener", text: m.label }), ` (branch ${m.branch}).`),
-        h("p", { className: "muted small" }, s ? `${s.result}: ${s.message} · ` : "Not synced yet", s ? time(s.at) : null),
+        h("p", {}, "Mirrored to ", h("a", { href: m.webUrl, target: "_blank", rel: "noopener", text: m.label }), ", branch ", h("code", { text: m.branch }), "."),
+        h(
+          "p",
+          { className: `mirror-state small${bad ? " form-status error" : ""}` },
+          h("span", { className: `state-dot${bad ? " bad" : s ? "" : " idle"}`, "aria-hidden": "true" }),
+          s ? h("span", {}, `${s.message} `, time(s.at)) : "Not synced yet",
+        ),
         h("div", { className: "inline-form" }, sync, remove),
       );
       return;
@@ -300,7 +320,7 @@ async function mirrorCard(main: HTMLElement, project: string) {
         app,
         tok,
         branch.el,
-        h("button", { type: "submit", id: "set-mirror", text: "Set up mirror" }),
+        h("button", { type: "submit", className: "primary", id: "set-mirror", text: "Set up mirror" }),
       ),
     );
   }

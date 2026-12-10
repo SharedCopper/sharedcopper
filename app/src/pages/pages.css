@@ -1,381 +1,80 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* The account pages and the home page's account parts (plans/accounts-phase2.md step 6), on boards.css's tokens. */
-
-.page.narrow {
-  max-width: 820px;
-}
-
-.page h1 {
-  font-size: 20px;
-  margin: 4px 0 0;
-}
-
-.card h2 {
-  font-size: 15px;
-  margin: 4px 0 12px;
-}
-
-.card h3 {
-  font-size: 13px;
-  margin: 14px 0 6px;
-}
-
-.card p {
-  margin: 0 0 10px;
-}
-
-a.brand {
-  color: var(--text);
-  text-decoration: none;
-}
-
-.page-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 12px;
-}
-
-/* ---- The account menu */
-
-.account {
-  margin-left: auto;
-  position: relative;
-}
-
-/* The header's link to the user guide (/docs), at the right, before the account menu */
-.help-link {
-  margin-left: auto;
-  color: var(--muted);
-  text-decoration: none;
-}
-
-.help-link:hover {
-  color: var(--text);
-  text-decoration: underline;
-}
-
-.help-link + .account {
-  margin-left: 0;
-}
-
-.account-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 10px 3px 3px;
-  background: transparent;
-  border-color: var(--border);
-  color: var(--text);
-  border-radius: 999px;
-}
-
-.avatar {
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.account-name {
-  max-width: 16ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.account-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 10;
-  min-width: 200px;
-  display: grid;
-  padding: 4px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 6px 24px rgb(0 0 0 / 18%);
-}
-
-.account-menu[hidden] {
-  display: none;
-}
-
-.account-menu [role="menuitem"] {
-  display: block;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  text-decoration: none;
-  font: inherit;
-}
-
-.account-menu [role="menuitem"]:hover,
-.account-menu [role="menuitem"]:focus-visible {
-  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
-  outline: none;
-}
-
-.sign-in-link {
-  font-weight: 600;
-}
-
-/* ---- Forms */
-
-.field {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.field input {
-  font-weight: 400;
-  font-size: 14px;
-}
-
-.inline-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 10px 14px;
-  margin: 8px 0;
-}
-
-.stack-form {
-  display: grid;
-  gap: 10px;
-  justify-items: start;
-  margin: 8px 0;
-}
-
-.stack-form .field,
-.stack-form .field input {
-  width: min(100%, 520px);
-}
-
-.form-status {
-  margin: 6px 0 0;
-  font-size: 13px;
-}
-
-.form-status:empty {
-  display: none;
-}
-
-.form-status.error,
-.notice.error {
-  color: var(--danger);
-}
-
-.notice {
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel);
-}
-
-.notice.error {
-  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
-}
-
-input.secret {
-  font-family: ui-monospace, monospace;
-  min-width: min(100%, 420px);
-}
-
-a.button-link {
-  display: inline-block;
-  padding: 5px 14px;
-  border-radius: 6px;
-  background: var(--accent);
-  color: #fff;
-  text-decoration: none;
-}
+/* The account pages (account.html: sign in, settings, an org, a repo's settings), on shell.css. */
 
 /* ---- Sign in */
 
+.page.signin {
+  max-width: 460px;
+}
+
+.signin .page-head {
+  justify-content: center;
+  text-align: center;
+  margin: 8px 0 4px;
+}
+
 .providers {
   display: grid;
-  gap: 8px;
-  max-width: 340px;
-}
-
-.provider {
-  padding: 8px 14px;
-  background: var(--panel);
-  color: var(--text);
-  border-color: var(--border);
-  text-align: left;
-}
-
-.provider:hover {
-  border-color: var(--accent);
-}
-
-#passkey-sign-in {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
-}
-
-.signup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
   gap: 10px;
 }
 
-/* ---- Rows: passkeys, tokens, members, invitations */
-
-.rows {
-  list-style: none;
-  margin: 0 0 8px;
-  padding: 0;
+.provider {
+  justify-content: flex-start;
+  min-height: 40px;
+  padding: 0 16px;
 }
 
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
+#passkey-sign-in {
+  justify-content: center;
 }
 
-.row:last-child {
-  border-bottom: 0;
+.signup {
+  display: grid;
+  gap: 12px;
 }
 
-.row-main {
-  font-weight: 600;
-  flex: 1 1 12em;
-  min-width: 0;
-  overflow-wrap: anywhere;
+.signup .field input {
+  width: 100%;
 }
 
-.badge {
-  display: inline-block;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  font-size: 12px;
+.signup button {
+  min-height: 40px;
+}
+
+/* ---- Settings, an org: row parts */
+
+.row .segmented button {
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+/* A member's handle beside their name */
+.handle {
+  margin-left: 6px;
+  font-weight: 400;
   color: var(--muted);
 }
 
-.badge.public {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-  color: var(--accent);
-}
-
-/* A time: local, a tap shows UTC */
-button.time {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-decoration: underline dotted;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-
-/* ---- Switch */
-
-.switch-row {
+.mirror-state {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  margin-bottom: 12px;
+  margin: 0 0 12px;
 }
 
-.switch-row p {
-  flex-basis: 100%;
-  margin: 0;
-}
-
-.switch {
-  position: relative;
-  width: 40px;
-  height: 22px;
-  padding: 0;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-}
-
-.switch-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
+.state-dot {
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
+  background: var(--ok);
+}
+
+.state-dot.bad {
+  background: var(--danger);
+}
+
+.state-dot.idle {
   background: var(--muted);
-  transition: left 0.12s;
-}
-
-.switch[aria-checked="true"] {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.switch[aria-checked="true"] .switch-knob {
-  left: 20px;
-  background: #fff;
-}
-
-/* ---- Repo lists */
-
-.repo-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.repo {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.repo:last-child {
-  border-bottom: 0;
-}
-
-.repo-name {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.repo-description {
-  flex-basis: 100%;
-  margin: 0;
-}
-
-.danger-zone {
-  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
-}
-
-/* The home page's invitations and org chips */
-.invitation {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
 }

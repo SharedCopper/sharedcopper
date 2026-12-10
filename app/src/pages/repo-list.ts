@@ -14,12 +14,12 @@ export function repoList(repos: RepoSummary[], empty: string | Node | null, show
       h(
         "li",
         { className: "repo", "data-repo": `${r.org}/${r.slug}` },
-        h("a", { className: "repo-name", href: r.url, text: showOrg ? `${r.org}/${r.slug}` : r.slug }),
+        h("a", { className: "repo-name", href: r.url }, showOrg ? h("span", { className: "repo-org", text: `${r.org}/` }) : null, r.slug),
         h("span", { className: `badge ${r.public ? "public" : "private"}`, text: r.public ? "Public" : "Private" }),
         r.name !== r.slug ? h("span", { className: "muted", text: r.name }) : null,
-        r.description ? h("p", { className: "muted small repo-description", text: r.description }) : null,
+        r.description ? h("p", { className: "repo-description", text: r.description }) : null,
       ),
     );
-  if (!repos.length && empty) ul.append(h("li", { className: "muted" }, empty));
+  if (!repos.length && empty) ul.append(h("li", { className: "empty" }, empty));
   return ul;
 }

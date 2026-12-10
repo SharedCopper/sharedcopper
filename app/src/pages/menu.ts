@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Who is signed in (GET /api/me), and the account menu in a page's header: signed out, a Sign in link; signed in,
-// a button with their initials that opens a menu (their page, new repository, settings, sign out). A menu
-// button and role="menu" (WAI-ARIA's menu button pattern): Enter, Space or ArrowDown opens it on the first item,
-// arrows move, Escape closes it and returns to the button.
+// Who is signed in (GET /api/me), and the header every page outside the editors shares (boards.html,
+// account.html, docs.html): the brand, the sections (Repositories, Guide: the current one marked), and the
+// account. Signed out, a Sign in button; signed in, a button with their initials that opens the account menu
+// (their page, new repository, settings, sign out: ui.ts menuButton, WAI-ARIA's menu button pattern).
 
 import type { Me } from "../account-types";
-import { h, initials } from "./ui";
+import { caret, h, initials, menuButton } from "./ui";
 
 let me: Promise<Me | null> | null = null;
 
@@ -31,61 +31,42 @@ export async function signOut(to = "/") {
 /** The sign-in page's URL that comes back here afterwards. */
 export const loginUrl = () => `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
 
-/** The account menu for @a m (null: no accounts on this server: nothing). */
+/** Marks the header's section for this page (aria-current): the guide under /docs, else the repositories. */
+export function markSection() {
+  const here = location.pathname.startsWith("/docs") ? "docs" : location.pathname === "/" ? "home" : null;
+  for (const a of document.querySelectorAll<HTMLAnchorElement>(".top-nav a[data-section]")) {
+    if (a.dataset.section === here) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+}
+
+/** The account part of the header for @a m (null: no accounts on this server: nothing). */
 export function accountMenu(m: Me | null): HTMLElement {
+  markSection();
   const nav = h("nav", { className: "account", "aria-label": "Account" });
   if (!m) return nav;
   if (!m.user) {
-    nav.append(h("a", { className: "sign-in-link", href: loginUrl(), text: "Sign in" }));
+    // (Not on the sign-in page itself)
+    if (location.pathname !== "/login") nav.append(h("a", { className: "sign-in-link btn primary small", href: loginUrl(), text: "Sign in" }));
     return nav;
   }
   const u = m.user;
   const button = h(
     "button",
-    { type: "button", className: "account-button", id: "account-button", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "account-menu" },
+    { type: "button", className: "account-button", id: "account-button", "aria-label": `Account: ${u.name}` },
     h("span", { className: "avatar", "aria-hidden": "true", text: initials(u.name) }),
-    h("span", { className: "account-name", text: u.name }),
+    h("span", { className: "account-name", "aria-hidden": "true", text: u.name }),
+    caret(),
   );
-  const item = (text: string, href: string | null, onClick?: () => void) => {
-    const el = href ? h("a", { role: "menuitem", href, tabindex: "-1", text }) : h("button", { type: "button", role: "menuitem", tabindex: "-1", text });
-    if (onClick) el.addEventListener("click", onClick);
-    return el;
-  };
+  const link = (text: string, href: string) => h("a", { href, text });
   const error = h("p", { className: "row-error", role: "alert" });
-  const items = [
-    ...(u.handle ? [item(`${u.handle} (personal)`, `/${u.handle}`)] : []),
-    item("New repository", "/new"),
-    item("Settings", "/settings"),
-    item("Sign out", null, () => void signOut().catch((e) => (error.textContent = (e as Error).message))),
-  ];
-  const menu = h("div", { className: "account-menu", id: "account-menu", role: "menu", "aria-labelledby": "account-button", hidden: true }, ...items);
-  const open = (focus: number) => {
-    menu.hidden = false;
-    button.setAttribute("aria-expanded", "true");
-    items[(focus + items.length) % items.length].focus();
-  };
-  const close = (refocus: boolean) => {
-    menu.hidden = true;
-    button.setAttribute("aria-expanded", "false");
-    if (refocus) button.focus();
-  };
-  button.addEventListener("click", () => (menu.hidden ? open(0) : close(false)));
-  button.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") (e.preventDefault(), open(0));
-    else if (e.key === "ArrowUp") (e.preventDefault(), open(-1));
-  });
-  menu.addEventListener("keydown", (e) => {
-    const at = (items as HTMLElement[]).indexOf(document.activeElement as HTMLElement);
-    if (e.key === "Escape") (e.preventDefault(), close(true));
-    else if (e.key === "ArrowDown") (e.preventDefault(), items[(at + 1) % items.length].focus());
-    else if (e.key === "ArrowUp") (e.preventDefault(), items[(at - 1 + items.length) % items.length].focus());
-    else if (e.key === "Home") (e.preventDefault(), items[0].focus());
-    else if (e.key === "End") (e.preventDefault(), items[items.length - 1].focus());
-    else if (e.key === "Tab") close(false);
-  });
-  document.addEventListener("click", (e) => {
-    if (!menu.hidden && !nav.contains(e.target as Node)) close(false);
-  });
-  nav.append(button, menu, error);
+  const out = h("button", { type: "button", text: "Sign out" });
+  out.addEventListener("click", () => void signOut().catch((e) => (error.textContent = (e as Error).message)));
+  const items = [...(u.handle ? [link("Your page", `/${u.handle}`)] : []), link("New repository", "/new"), link("Settings", "/settings"), out];
+  const menu = menuButton(button, items, [`Signed in as ${u.name}${u.handle ? ` (${u.handle})` : ""}`]);
+  menu.menu.classList.add("account-menu");
+  menu.menu.id = "account-menu";
+  button.setAttribute("aria-controls", "account-menu");
+  nav.append(menu.el, error);
   return nav;
 }

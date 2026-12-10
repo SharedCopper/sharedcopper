@@ -1,105 +1,120 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-:root {
-  --bg: #f1f3f6;
-  --panel: #ffffff;
-  --text: #16191f;
-  --muted: #5d6675;
-  --border: #d8dee8;
-  --accent: #c96428;
-  --danger: #d13838;
-  /* White text on it reads in both themes */
-  --danger-strong: #c42b2b;
-  color-scheme: light dark;
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+/* The home page (/) and /new (boards.html, boards.ts), on pages/shell.css. */
+
+/* ---- Signed out: what this is, and the way in */
+
+.hero {
+  padding: 28px 28px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 55%),
+    var(--panel);
+  box-shadow: var(--shadow);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111318;
-    --panel: #181b21;
-    --text: #e6e9ef;
-    --muted: #8f98a8;
-    --border: #2c323e;
-    --accent: #e07b39;
-    --danger: #f05a5a;
-  }
+.hero h1 {
+  margin: 0 0 8px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
-* {
-  box-sizing: border-box;
+.hero p {
+  max-width: 62ch;
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 15px;
 }
 
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
-a {
+.hero[hidden],
+.page-head[hidden] {
+  display: none;
+}
+
+/* ---- Invitations to join an org */
+
+.invitations {
+  display: grid;
+  gap: 8px;
+}
+
+.invitations[hidden] {
+  display: none;
+}
+
+.invitation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: var(--accent-soft);
+}
+
+.invitation-text {
+  flex: 1 1 20em;
+}
+
+/* ---- Upload (/new) */
+
+.upload {
+  display: grid;
+  gap: 18px;
+}
+
+.upload .hint {
+  font-weight: 400;
+}
+
+.drop {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 16px;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius-card);
+  background: var(--panel-2);
+  text-align: center;
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    border-color 0.12s,
+    background-color 0.12s;
+}
+
+.drop:hover,
+.drop.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.drop-icon {
+  width: 30px;
+  height: 30px;
   color: var(--accent);
 }
 
-.top {
+.drop-text {
+  max-width: 46ch;
+  overflow-wrap: anywhere;
+}
+
+.drop.chosen .drop-text {
+  font-weight: 600;
+}
+
+.pick-buttons {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 10px 16px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-}
-
-.brand {
-  font-weight: 700;
-  font-size: 16px;
-}
-
-.tagline,
-.muted {
-  color: var(--muted);
-}
-
-.small {
-  font-size: 12px;
-}
-
-.you {
-  margin-left: auto;
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-input[type="text"] {
-  font: inherit;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-  min-width: 0;
-}
-
-button {
-  font: inherit;
-  padding: 5px 14px;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-  background: var(--accent);
-  color: #fff;
-  cursor: pointer;
-}
-
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.convert {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
+  justify-content: center;
+  gap: 8px;
 }
 
 .convert[hidden] {
@@ -108,40 +123,22 @@ button:disabled {
 
 .convert p {
   margin: 0;
-  flex-basis: 100%;
+  font-weight: 400;
 }
 
-.segmented {
-  display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--bg);
+.title input {
+  width: min(100%, 420px);
 }
 
-.segmented button {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text);
-}
-
-.segmented button + button {
-  border-left: 1px solid var(--border);
-}
-
-.segmented button[aria-checked="true"] {
-  background: var(--accent);
-  color: #fff;
-}
-
-.segmented button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -3px;
+.submit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
 }
 
 .convert-result {
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 .convert-result ul {
@@ -152,118 +149,126 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
-.page {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: 16px;
+.upload-notes {
+  margin: 18px 0 0;
+  padding: 14px 0 0 18px;
+  border-top: 1px solid var(--border);
   display: grid;
-  gap: 16px;
+  gap: 4px;
 }
 
-.card {
-  background: var(--panel);
+/* ---- What the list says (a delete done, a refresh that failed) */
+
+.list-status {
+  margin: 0;
+  padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px 16px 16px;
-  min-width: 0;
+  border-radius: var(--radius);
+  background: var(--panel);
 }
 
-.card h1 {
-  font-size: 15px;
-  margin: 4px 0 12px;
+.list-status:empty {
+  display: none;
 }
 
-.upload {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  align-items: center;
+.list-status.error {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
 }
 
-.drop {
-  flex: 1 1 320px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px;
-  border: 2px dashed var(--border);
-  border-radius: 8px;
-  cursor: pointer;
-  min-width: 0;
-}
-
-.drop.over {
-  border-color: var(--accent);
-}
-
-.drop {
-  flex-wrap: wrap;
-  justify-content: space-between;
-}
-
-.pick-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.pick-buttons button {
-  background: transparent;
-  color: var(--accent);
-}
-
-button:focus-visible,
-a:focus-visible,
-summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
+/* ---- Projects */
 
 .projects {
   display: grid;
-  gap: 10px;
 }
 
 .project {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
   min-width: 0;
+}
+
+.project:first-child {
+  padding-top: 4px;
+}
+
+.project:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 
 .project-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 12px;
+  align-items: center;
+  gap: 6px 12px;
 }
 
-.project-title {
-  font-size: 15px;
+.card h3.project-title {
+  flex: 1 1 16em;
+  min-width: 0;
   margin: 0;
+  color: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
   overflow-wrap: anywhere;
+}
+
+.project-title a {
+  text-decoration: none;
+}
+
+.project-title a:hover {
+  text-decoration: underline;
+}
+
+.item-meta {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.item-meta .sep {
+  margin: 0 6px;
+  color: var(--border-strong);
+}
+
+.project-peers {
+  margin-top: 6px;
 }
 
 .project-peers:empty {
   display: none;
 }
 
+.sheets {
+  margin-top: 6px;
+}
+
 .sheets summary {
+  width: fit-content;
   cursor: pointer;
-  padding: 4px 0;
+  padding: 2px 0;
   color: var(--muted);
   font-size: 13px;
 }
 
+.sheets summary:hover {
+  color: var(--text);
+}
+
 .sheet-list {
   list-style: none;
-  margin: 0;
-  padding: 0 0 4px;
+  margin: 4px 0 0;
+  padding: 4px 0;
+  border-left: 2px solid var(--border);
 }
 
 .sheet-list li {
-  padding: 3px 0;
+  padding: 3px 10px;
   overflow-wrap: anywhere;
 }
 
@@ -277,135 +282,117 @@ summary:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.title {
-  display: flex;
-  gap: 6px;
+/* ---- A row's actions: Open, a Download menu, Delete (its inline confirm takes their place) */
+
+.actions {
+  display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 6px 8px;
 }
+
+.actions .link-btn.danger {
+  margin-left: 4px;
+}
+
+.actions.confirming {
+  display: block;
+  flex-basis: 100%;
+  max-width: 460px;
+}
+
+/* ---- Boards alone */
 
 .boards {
   width: 100%;
+  margin-top: 4px;
   border-collapse: collapse;
 }
 
 .boards th,
 .boards td {
   text-align: left;
-  padding: 7px 8px;
+  padding: 10px 8px;
   border-bottom: 1px solid var(--border);
-  vertical-align: top;
+  vertical-align: middle;
+}
+
+.boards tr:last-child td {
+  border-bottom: 0;
 }
 
 .boards th {
+  padding-top: 4px;
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
 }
 
-.actions {
-  white-space: nowrap;
+.boards th:first-child,
+.boards td:first-child {
+  padding-left: 0;
 }
 
-.actions a + a,
-.actions a + .link-btn {
-  margin-left: 10px;
+.boards th:last-child,
+.boards td:last-child {
+  padding-right: 0;
+  text-align: right;
 }
 
-/* A button that reads as one of the row's links (Delete) */
-.link-btn {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
+/* "Changed" before a board's last change, where the table has no header (phones) */
+.cell-label {
+  display: none;
+}
+
+.board-name {
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.board-name:hover {
   text-decoration: underline;
 }
 
-.link-btn.danger {
-  color: var(--danger);
-}
-
-.danger-btn {
-  background: var(--danger-strong);
-  border-color: var(--danger-strong);
-}
-
-.quiet-btn {
-  background: transparent;
-  border-color: var(--border);
-  color: var(--text);
-}
-
-/* The row's inline "Delete <name>? This removes it for everyone." */
-.actions.confirming {
-  white-space: normal;
-  display: block;
-  min-width: 220px;
-  max-width: 360px;
-}
-
-.confirm {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
-}
-
-.confirm-text {
-  overflow-wrap: anywhere;
-}
-
-.confirm-buttons {
-  display: flex;
-  gap: 8px;
-}
-
-.confirm button {
-  padding: 3px 12px;
-}
-
-.row-error {
-  flex-basis: 100%;
-  color: var(--danger);
-  font-size: 12px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.row-error:empty {
-  display: none;
-}
-
-.list-status {
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel);
-}
-
-.list-status:empty {
-  display: none;
-}
-
+/* People in a document now: their colour, their name */
 .peer {
-  display: inline-block;
-  border-left: 4px solid;
-  padding: 0 6px;
-  margin: 0 4px 2px 0;
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 8px 2px 0;
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
-.foot {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: 8px 16px 24px;
+.peer::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--peer);
 }
 
-@media (max-width: 700px) {
+/* A project's mirror (B3c): one line under its details; a problem in the danger colour */
+.mirror {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.mirror-problem {
+  color: var(--danger);
+}
+
+@media (max-width: 760px) {
+  .hero {
+    padding: 20px 18px 18px;
+  }
+
+  .hero h1 {
+    font-size: 22px;
+  }
+
   .boards thead {
     display: none;
   }
@@ -413,37 +400,52 @@ summary:focus-visible {
   .boards tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding: 12px 0;
     border-bottom: 1px solid var(--border);
-    padding: 6px 0;
   }
 
-  .boards td {
+  .boards tr:last-child {
+    border-bottom: 0;
+  }
+
+  .boards td,
+  .boards td:first-child,
+  .boards td:last-child {
+    padding: 0;
     border: 0;
-    padding: 2px 4px;
-    /* a long board name breaks instead of widening the page */
+    text-align: left;
     overflow-wrap: anywhere;
   }
 
-  /* A row's delete confirm and its error take the row's width */
-  .boards td.actions-cell:has(.confirming, .row-error:not(:empty)) {
+  .boards td.board-cell {
     grid-column: 1 / -1;
   }
 
-  .actions.confirming {
-    max-width: none;
+  .cell-label {
+    display: inline;
   }
 
-  .you {
-    margin-left: 0;
+  .boards td.when-cell,
+  .boards td.format-cell {
+    color: var(--muted);
+    font-size: 12.5px;
   }
-}
 
-/* A project's mirror (B3c): one line under its details; a problem in the danger colour */
-.mirror {
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
+  .boards td.format-cell {
+    grid-column: 1;
+  }
 
-.mirror-problem {
-  color: var(--danger);
+  .boards td.peers-cell {
+    grid-column: 1 / -1;
+  }
+
+  .boards td.peers-cell:empty {
+    display: none;
+  }
+
+  .boards td.actions-cell {
+    grid-column: 1 / -1;
+    margin-top: 6px;
+  }
 }

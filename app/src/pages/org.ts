@@ -9,7 +9,7 @@
 import type { Me, OrgMember, OrgPage, OrgRole } from "../account-types";
 import { authClient } from "./auth-client";
 import { repoList } from "./repo-list";
-import { api, card, confirmInline, field, h, roleArticle, roleLabel, segmented, statusLine, time, toggle, unwrap } from "./ui";
+import { api, card, cardWithAction, confirmInline, field, h, roleArticle, roleLabel, rowMain, segmented, statusLine, time, toggle, unwrap } from "./ui";
 
 const ROLES: OrgRole[] = ["owner", "editor", "viewer"];
 const roleOptions = () => ROLES.map((r) => ({ value: r, label: roleLabel[r] }));
@@ -34,10 +34,10 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
   // ---- Repos
   const canCreate = role === "owner" || role === "editor";
   main.append(
-    card(
+    cardWithAction(
       "Repositories",
+      canCreate ? h("a", { className: "btn primary small", href: `/new?org=${encodeURIComponent(org.slug)}`, text: "New repository" }) : null,
       repoList(page.repos, role ? "No repositories yet." : "No repositories you can see.", false),
-      canCreate ? h("p", {}, h("a", { className: "button-link", href: `/new?org=${encodeURIComponent(org.slug)}`, text: "New repository" })) : null,
     ),
   );
 
@@ -49,7 +49,10 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
     const member = (m: OrgMember) => {
       const self = m.userId === me.user?.id;
       const lastOwner = m.role === "owner" && owners <= 1;
-      const who = h("span", { className: "row-main" }, m.handle ? h("a", { href: `/${m.handle}`, text: m.name }) : m.name, m.handle ? h("span", { className: "muted small", text: ` ${m.handle}` }) : null, self ? h("span", { className: "muted small", text: " (you)" }) : null);
+      const who = rowMain(
+        [m.handle ? h("a", { href: `/${m.handle}`, text: m.name }) : m.name, m.handle ? h("span", { className: "handle", text: m.handle }) : null, self ? h("span", { className: "muted", text: " (you)" }) : null],
+        [h("span", {}, "Member since ", time(m.since))],
+      );
       const li = h("li", { className: "row", "data-member": m.handle ?? m.userId }, who);
       if (owner && !lastOwner) {
         const change = async (r: OrgRole) => {
@@ -99,9 +102,8 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
         li.append(roles.el, remove);
       } else {
         li.append(h("span", { className: "badge", text: roleLabel[m.role] }));
-        if (lastOwner && owner) li.append(h("span", { className: "muted small", text: "The only owner: make someone else an owner first to change your role or leave." }));
       }
-      li.append(h("span", { className: "muted small" }, "Since ", time(m.since)));
+      if (lastOwner && owner) li.append(h("p", { className: "row-note", text: "The only owner: make someone else an owner first to change your role or leave." }));
       return li;
     };
     list.append(...page.members.map(member));
@@ -117,7 +119,12 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
       for (const i of list) {
         const who = i.name ?? i.handle ?? "this person";
         const withdraw = h("button", { type: "button", className: "link-btn danger", text: "Withdraw", "aria-label": `Withdraw invitation for ${who}` });
-        const li = h("li", { className: "row" }, h("span", { className: "row-main", text: `${i.name ?? "Someone"}${i.handle ? ` (${i.handle})` : ""}` }), h("span", { className: "badge", text: roleLabel[i.role] }), h("span", { className: "muted small" }, "Until ", time(i.expiresAt)), withdraw);
+        const li = h(
+          "li",
+          { className: "row" },
+          rowMain([i.name ?? "Someone", i.handle ? h("span", { className: "handle", text: i.handle }) : null], [`Invited as ${roleLabel[i.role].toLowerCase()}`, h("span", {}, "Open until ", time(i.expiresAt))]),
+          withdraw,
+        );
         confirmInline(withdraw, {
           prompt: `Withdraw ${who}'s invitation?`,
           confirm: "Withdraw invitation",
@@ -137,7 +144,7 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
     main.append(
       card(
         "Invite someone",
-        h("p", { className: "muted", text: "They need a SharedCopper account; their handle is in their Settings. They'll see the invitation on their home page." }),
+        h("p", { className: "muted", text: "They need a SharedCopper account: their handle is on their Settings page. They'll see the invitation on their home page." }),
         h("p", { className: "muted small", text: "Viewers read the repositories. Editors also edit them and add new ones. Owners also manage members and settings." }),
         pending,
         h(
@@ -161,7 +168,7 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
           },
           handle.el,
           h("div", { className: "field" }, h("span", { text: "Role" }), roles.el),
-          h("button", { type: "submit", id: "invite", text: "Invite" }),
+          h("button", { type: "submit", className: "primary", id: "invite", text: "Invite" }),
         ),
         status.el,
       ),

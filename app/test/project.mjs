@@ -194,7 +194,7 @@ try {
   // ---- P1 zip upload through the list page
   {
     const { page } = await newPage();
-    await page.goto(`${base}/`);
+    await page.goto(`${base}/new`);
     await page.click(`#into [data-org="${TEST_ORG}"]`);
     await page.setInputFiles("#files", zipPath);
     await page.fill("#title", "Complex hierarchy demo");
@@ -220,7 +220,7 @@ try {
   let folderUrl = "";
   {
     const { page } = await newPage();
-    await page.goto(`${base}/`);
+    await page.goto(`${base}/new`);
     await page.click(`#into [data-org="${TEST_ORG}"]`);
     await page.setInputFiles("#folder", folderPath);
     const dropText = await page.textContent("#drop-text");
@@ -238,7 +238,7 @@ try {
   let boardAloneUrl = "";
   {
     const { page } = await newPage();
-    await page.goto(`${base}/`);
+    await page.goto(`${base}/new`);
     await page.click(`#into [data-org="${TEST_ORG}"]`);
     await page.setInputFiles("#files", [join(demos, "video", "video.kicad_pcb"), join(demos, "video", "video.kicad_pro")]);
     await Promise.all([page.waitForURL(onRepoPage, { timeout: 120000 }), page.click("#submit")]);

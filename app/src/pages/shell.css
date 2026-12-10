@@ -1,0 +1,1009 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Every page outside the editors (home, account pages, the guide): tokens, the header, cards, buttons, fields,
+   segmented controls, switches, rows, menus and inline confirms (plans/ui-overhaul.md). The editor page has its
+   own stylesheet (style.css) and doesn't load this one. */
+
+:root {
+  --bg: #f5f6f8;
+  --panel: #ffffff;
+  --panel-2: #f9fafb;
+  --text: #14171c;
+  --muted: #5b6472;
+  --border: #dfe3ea;
+  --border-strong: #c5ccd7;
+  /* Copper: links, borders and accents; the fill takes white text in both themes (5:1) */
+  --accent: #b4531c;
+  --accent-fill: #b4531c;
+  --accent-fill-hover: #9a4515;
+  --accent-soft: #fbeee6;
+  --on-accent: #ffffff;
+  --danger: #c62828;
+  /* White text on it reads in both themes */
+  --danger-strong: #c42b2b;
+  --danger-soft: #fdecec;
+  --ok: #1f7a3d;
+  --shadow: 0 1px 2px rgb(16 24 40 / 5%), 0 1px 3px rgb(16 24 40 / 4%);
+  --shadow-pop: 0 8px 28px rgb(16 24 40 / 16%);
+  --radius: 8px;
+  --radius-card: 12px;
+  --page: 1040px;
+  --page-narrow: 760px;
+  --control-h: 34px;
+  color-scheme: light dark;
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115;
+    --panel: #171a20;
+    --panel-2: #1c2027;
+    --text: #e7eaf0;
+    --muted: #9aa3b2;
+    --border: #2a303a;
+    --border-strong: #3b4351;
+    --accent: #f0905a;
+    --accent-soft: #2c1f17;
+    --danger: #f26b6b;
+    --danger-soft: #2d1719;
+    --ok: #5cc77f;
+    --shadow: none;
+    --shadow-pop: 0 10px 32px rgb(0 0 0 / 55%);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* (Before any display rule: a hidden element stays hidden whatever its class makes it) */
+[hidden] {
+  display: none !important;
+}
+
+/* (An anchor's heading lands below the sticky header) */
+html {
+  scroll-padding-top: 68px;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+}
+
+main {
+  flex: 1 0 auto;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+
+code {
+  font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.25;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 12.5px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- The header: brand, the app's sections, then the account (pages/menu.ts) */
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  backdrop-filter: saturate(1.4) blur(8px);
+  -webkit-backdrop-filter: saturate(1.4) blur(8px);
+  border-bottom: 1px solid var(--border);
+}
+
+.top-inner {
+  max-width: var(--page);
+  margin: 0 auto;
+  min-height: 52px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 4px 20px;
+}
+
+a.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 15.5px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.brand-mark {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.top-nav {
+  display: flex;
+  gap: 2px;
+}
+
+.top-nav a {
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.top-nav a:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.top-nav a[aria-current="page"] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.top-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The account: Sign in, or the account button (pages/menu.ts) */
+
+.account {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.account .row-error {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  width: max-content;
+  max-width: 260px;
+}
+
+.account-button {
+  gap: 8px;
+  min-height: 34px;
+  padding: 2px 10px 2px 2px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.account-name {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Page layout */
+
+.page {
+  width: 100%;
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 24px 16px 32px;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.page.narrow {
+  max-width: var(--page-narrow);
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.page-head h1 {
+  font-size: 22px;
+  font-weight: 650;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.page-head .page-head-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+
+/* Where a page sits: org / repo / Settings */
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin: 0 0 -8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.crumbs a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.crumbs a:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.crumbs .sep {
+  color: var(--border-strong);
+}
+
+.foot {
+  width: 100%;
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 16px 16px 28px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* ---- Cards */
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow);
+  padding: 18px 20px 20px;
+  min-width: 0;
+}
+
+.card > h2,
+.card-head h2 {
+  font-size: 16px;
+  font-weight: 650;
+  margin: 0 0 8px;
+}
+
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+
+.card-head h2 {
+  margin: 0;
+}
+
+.card-head > :last-child:not(h2) {
+  margin-left: auto;
+}
+
+.card h3 {
+  font-size: 13px;
+  font-weight: 650;
+  margin: 18px 0 4px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.card p {
+  margin: 0 0 12px;
+}
+
+.card > p.lead {
+  color: var(--muted);
+}
+
+.danger-zone {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+}
+
+.danger-zone > h2 {
+  color: var(--danger);
+}
+
+/* ---- Buttons: neutral by default; .primary for the one main action; danger; link-like */
+
+button,
+a.btn,
+a.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-h);
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+
+button:hover:not(:disabled),
+a.btn:hover {
+  background: var(--panel-2);
+  border-color: color-mix(in srgb, var(--text) 30%, var(--border));
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+button.primary,
+a.btn.primary,
+a.button-link {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+button.primary:hover:not(:disabled),
+a.btn.primary:hover,
+a.button-link:hover {
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
+}
+
+/* A disabled main action: outlined, so it doesn't read as a pale version of the enabled one */
+button.primary:disabled {
+  background: var(--panel-2);
+  border-color: var(--border);
+  color: var(--muted);
+  opacity: 1;
+}
+
+button.small,
+a.btn.small {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.quiet-btn {
+  background: transparent;
+}
+
+.danger-btn {
+  background: var(--danger-strong);
+  border-color: var(--danger-strong);
+  color: #fff;
+}
+
+.danger-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger-strong) 85%, #000);
+  border-color: color-mix(in srgb, var(--danger-strong) 85%, #000);
+}
+
+/* The first step of something destructive: outlined; its inline confirm uses .danger-btn */
+.danger-outline {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+
+.danger-outline:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+/* A button that reads as a link (Remove, Revoke, Delete in a row) */
+.link-btn {
+  min-height: 0;
+  padding: 2px 2px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.link-btn:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+
+.link-btn.danger {
+  color: var(--danger);
+}
+
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- Fields */
+
+input[type="text"] {
+  height: var(--control-h);
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+
+input[type="text"]::placeholder {
+  color: color-mix(in srgb, var(--muted) 75%, transparent);
+}
+
+input[type="text"]:focus {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  outline-offset: 0;
+}
+
+input[readonly] {
+  background: var(--panel-2);
+}
+
+.field {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+}
+
+.field > span:first-child {
+  color: var(--muted);
+}
+
+.field input {
+  font-weight: 400;
+  font-size: 14px;
+}
+
+/* A field's control that isn't a text box keeps its own width */
+.field > .segmented,
+.field > .switch-row {
+  justify-self: start;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 14px;
+  margin: 12px 0 0;
+}
+
+.inline-form .field input {
+  width: 15em;
+  max-width: 100%;
+}
+
+.inline-form + p {
+  margin-top: 10px;
+}
+
+.stack-form {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  margin: 8px 0 0;
+}
+
+.stack-form .field,
+.stack-form .field input {
+  width: min(100%, 520px);
+}
+
+.form-status {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.form-status:empty {
+  display: none;
+}
+
+.form-status.error,
+.notice.error {
+  color: var(--danger);
+}
+
+.notice {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.notice.error {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: var(--danger-soft);
+}
+
+/* A secret shown once (a new token, an invite link) */
+.reveal {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.reveal p {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+
+.reveal .inline-form {
+  margin: 0;
+  flex-wrap: nowrap;
+}
+
+input.secret {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+
+/* ---- Segmented control (pages/ui.ts segmented) */
+
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.segmented button {
+  min-height: calc(var(--control-h) - 6px);
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.segmented button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.segmented button[aria-checked="true"],
+.segmented button[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 8%);
+}
+
+.segmented button:focus-visible {
+  outline-offset: 0;
+}
+
+/* ---- Switch (pages/ui.ts toggle) */
+
+.switch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 14px;
+}
+
+.switch-label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.switch-row p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  min-height: 0;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+}
+
+.switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: left 0.12s;
+}
+
+.switch[aria-checked="true"],
+.switch[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+}
+
+.switch[aria-checked="true"] .switch-knob {
+  left: 20px;
+  background: #fff;
+}
+
+/* ---- Rows: passkeys, tokens, members, invitations, invites */
+
+.rows {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-height: 48px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.row-main {
+  font-weight: 600;
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row-main .muted {
+  font-weight: 400;
+}
+
+.row-main a {
+  text-decoration: none;
+}
+
+.row-main a:hover {
+  text-decoration: underline;
+}
+
+/* A row's details under its name: when it was added, when it expires */
+.row-sub {
+  display: block;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.row-sub .sep {
+  margin: 0 6px;
+  color: var(--border-strong);
+}
+
+/* A row's explanation under it (the only owner can't leave) */
+.row-note {
+  flex-basis: 100%;
+  margin: -2px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.row.muted {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.badge.public {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* A time: local, a tap shows UTC (pages/ui.ts time) */
+button.time {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+button.time:hover:not(:disabled) {
+  background: none;
+  text-decoration-color: currentColor;
+}
+
+/* ---- Menus: the account menu and Download menus (pages/ui.ts menuButton) */
+
+.menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  min-width: 200px;
+  display: grid;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-pop);
+}
+
+.menu[hidden] {
+  display: none;
+}
+
+.menu [role="menuitem"] {
+  display: block;
+  min-height: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  text-decoration: none;
+  font: inherit;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.menu [role="menuitem"]:hover,
+.menu [role="menuitem"]:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+.menu .menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+.menu .menu-note {
+  padding: 6px 10px 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.caret {
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
+
+/* ---- Inline confirm (pages/ui.ts confirmInline; the home page's Delete) */
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+}
+
+.confirm-text {
+  overflow-wrap: anywhere;
+}
+
+.confirm-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.confirm button {
+  min-height: 28px;
+  padding: 0 12px;
+}
+
+.row-error {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: 12.5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.row-error:empty {
+  display: none;
+}
+
+/* ---- Repo lists (pages/repo-list.ts) */
+
+.repo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.repo:first-child {
+  padding-top: 0;
+}
+
+.repo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.repo:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.repo-name {
+  font-weight: 600;
+  font-size: 15px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.repo-name:hover {
+  text-decoration: underline;
+}
+
+.repo-name .repo-org {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.repo-when {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.repo-description {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+}
+
+.repo-list .empty {
+  padding: 8px 0 0;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .top-inner {
+    gap: 4px 10px;
+    padding: 0 12px;
+  }
+
+  .brand-name,
+  .account-name,
+  .account-button .caret {
+    display: none;
+  }
+
+  .account-button {
+    padding: 2px;
+  }
+
+  .page {
+    padding: 16px 12px 24px;
+    gap: 12px;
+  }
+
+  .card {
+    padding: 14px 14px 16px;
+  }
+
+  .page-head h1 {
+    font-size: 20px;
+  }
+
+  .repo-when {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+}

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The home page (/): the account menu, invitations to join orgs, the repos (signed in: the user's orgs'; signed
-// out: the public ones), and the board and project lists. Upload a board or a whole KiCad project (a folder, or
-// its zip), or another tool's board (converted to KiCad in this browser or on the server), into a new repo of one
-// of the user's orgs (chips); open one (its repo's page, /<org>/<repo>: app/src/repo-urls.ts), see a project's
-// sheet hierarchy, download a board or a project, delete one (confirmed inline in its row; a project's board goes
-// with its project). /new is the upload alone (a new repository; ?org=<slug> picks the org).
+// The home page (/): signed out, what SharedCopper is and the public repos; signed in, invitations to join orgs,
+// the user's orgs' repos (New repository goes to /new), and their projects and boards: open one (its repo's page,
+// /<org>/<repo>: app/src/repo-urls.ts), see a project's sheet hierarchy, download a board or a project (a
+// Download menu), delete one (confirmed inline in its row; a project's board goes with its project). /new is the
+// upload alone: a board or a whole KiCad project (a folder, or its zip), or another tool's board (converted to
+// KiCad in this browser or on the server), into a new repo of one of the user's orgs (chips; ?org=<slug> picks it).
 
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
 import { convertedBoard, importFailure, isOtherToolBoard, OTHER_TOOL_EXTENSIONS, type ImportReply } from "./convert-formats";
@@ -12,7 +12,7 @@ import type { ConvertMessage, ConvertRequest } from "./convert.worker";
 import type { InvitationForMe, OrgSummary, RepoList } from "./account-types";
 import { accountMenu, loadMe, loginUrl } from "./pages/menu";
 import { repoList } from "./pages/repo-list";
-import { h, roleArticle, segmented, time } from "./pages/ui";
+import { caret, h, menuButton, roleArticle, segmented, time } from "./pages/ui";
 
 interface BoardRow {
   id: string;
@@ -88,9 +88,11 @@ function readInto() {
   }
 }
 
+/** The orgs the user can make repos in. */
+const canCreateIn = (orgs: OrgSummary[]) => orgs.filter((o) => o.role === "owner" || o.role === "editor");
+
 /** The orgs the user can make repos in, as chips: ?org=, else the last one used, else their own. */
-function intoChips(orgs: OrgSummary[]) {
-  const can = orgs.filter((o) => o.role === "owner" || o.role === "editor");
+function intoChips(can: OrgSummary[]) {
   const asked = new URLSearchParams(location.search).get("org") ?? readInto();
   into = can.find((o) => o.slug === asked)?.slug ?? can.find((o) => o.personal)?.slug ?? can[0]?.slug ?? "";
   const chips = segmented(
@@ -109,7 +111,6 @@ function intoChips(orgs: OrgSummary[]) {
   for (const b of chips.el.querySelectorAll<HTMLButtonElement>("button")) b.dataset.org = b.dataset.value;
   $("into").replaceWith(Object.assign(chips.el, { id: "into" }));
   $("into").setAttribute("aria-labelledby", "into-label");
-  return can.length > 0;
 }
 
 /** Invitations to join an org: accept or decline here. */
@@ -118,8 +119,7 @@ function invitations(list: InvitationForMe[]) {
   box.hidden = !list.length;
   box.replaceChildren(
     ...list.map((i) => {
-      const status = Object.assign(document.createElement("span"), { className: "row-error" });
-      status.setAttribute("role", "alert");
+      const status = h("span", { className: "row-error", role: "alert" });
       const answer = (accept: boolean) => async () => {
         const r = await fetch(`/api/auth/organization/${accept ? "accept" : "reject"}-invitation`, {
           method: "POST",
@@ -130,11 +130,12 @@ function invitations(list: InvitationForMe[]) {
         if (accept) location.href = `/${encodeURIComponent(i.org.slug)}`;
         else row.remove();
       };
-      const row = Object.assign(document.createElement("p"), { className: "notice invitation" });
-      row.append(
-        `${i.inviter} invited you to join ${i.org.name} as ${roleArticle(i.role)}. `,
-        Object.assign(document.createElement("button"), { type: "button", textContent: "Accept", onclick: answer(true) }),
-        Object.assign(document.createElement("button"), { type: "button", className: "quiet-btn", textContent: "Decline", onclick: answer(false) }),
+      const row = h(
+        "p",
+        { className: "notice invitation" },
+        h("span", { className: "invitation-text" }, h("strong", { text: i.inviter }), ` invited you to join `, h("strong", { text: i.org.name }), ` as ${roleArticle(i.role)}.`),
+        h("button", { type: "button", className: "primary small", text: "Accept", onclick: answer(true) }),
+        h("button", { type: "button", className: "small", text: "Decline", onclick: answer(false) }),
         status,
       );
       return row;
@@ -146,48 +147,43 @@ async function account() {
   const me = await loadMe();
   $("account-slot").replaceWith(accountMenu(me));
   const signedIn = !!me?.user;
-  $("sign-in-card").hidden = signedIn;
-  if (me?.user) {
-    $("upload-card").hidden = false;
-    if (!intoChips(me.orgs)) {
-      $("upload-card").hidden = true;
-      $("sign-in-card").hidden = false;
-      $("sign-in-card").querySelector("p")!.textContent = "You're not an editor or owner of any organization, so you can't add repositories yet.";
-    }
-    invitations(me.invitations);
-  }
+  const can = me?.user ? canCreateIn(me.orgs) : [];
+  if (me?.user) invitations(me.invitations);
   if (newRepoPage) {
+    if (!signedIn) return location.replace(loginUrl());
     document.title = "New repository · SharedCopper";
-    $("upload-title").textContent = "New repository";
+    $("repos-title").textContent = "New repository";
     for (const id of ["repos-card", "projects-card", "boards-card", "list-status"]) $(id).hidden = true;
-    if (!signedIn) location.replace(loginUrl());
+    if (can.length) {
+      intoChips(can);
+      $("upload-card").hidden = false;
+    } else {
+      $("repos-card").hidden = false;
+      $("repos").replaceChildren(h("p", { className: "muted", text: "You're not an editor or owner of any organization, so you can't add repositories yet. Ask an organization's owner to invite you." }));
+    }
     return;
   }
-  const list = await (await fetch("/api/repos")).json() as RepoList;
+  // (Signed out: what this is, and the way in)
+  $("sign-in-card").hidden = signedIn;
+  $("new-repo").hidden = !can.length;
+  const list = (await (await fetch("/api/repos")).json()) as RepoList;
   const mine = list.scope === "mine";
-  // (Signed out with nothing public to show, the list is just a way in)
-  const nothingPublic = !mine && !list.repos.length;
-  $("repos-title").textContent = mine ? "Your repositories" : nothingPublic ? "Repositories" : "Public repositories";
+  // (Signed out with nothing public to show, the hero is the page)
+  if (!mine && !list.repos.length) {
+    $("repos-head").hidden = true;
+    $("repos-card").hidden = true;
+    return;
+  }
+  $("repos-title").textContent = mine ? "Your repositories" : "Public repositories";
   const empty = mine
-    ? $("upload-card").hidden
-      ? "No repositories yet."
-      : "No repositories yet. Upload a project or board below."
-    : h("span", {}, h("a", { href: loginUrl(), text: "Sign in" }), " to see your repositories.");
+    ? can.length
+      ? h("span", {}, "No repositories yet. ", h("a", { href: "/new", text: "Add a project or board" }), " to make one.")
+      : "No repositories yet. Ask an organization's owner to invite you."
+    : null;
   $("repos").replaceChildren(repoList(list.repos, empty));
 }
 
 void account().catch((e) => ($("repos").textContent = `Couldn't load your account: ${(e as Error).message}`));
-
-/** Local time, short (the board table's cells show it with UTC a tap away: timeCell). */
-function when(ms: number | null | undefined) {
-  if (!ms) return { text: "—" };
-  const d = new Date(ms);
-  const today = new Date().toDateString() === d.toDateString();
-  const text = today
-    ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" })
-    : d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
-  return { text };
-}
 
 function format(b: { fileVersion?: number | null; generatorVersion?: string | null }) {
   if (!b.fileVersion) return "";
@@ -195,68 +191,62 @@ function format(b: { fileVersion?: number | null; generatorVersion?: string | nu
   return `${release} (${b.fileVersion})`;
 }
 
-function cell(text: string) {
-  const td = document.createElement("td");
-  td.textContent = text;
-  return td;
-}
-
-/** A time cell: local, a tap shows UTC (pages/ui.ts time); @a fallback when there's none. */
-function timeCell(ms: number | null | undefined, fallback: string, suffix = "") {
-  const td = document.createElement("td");
-  if (ms) td.append(time(ms), suffix);
-  else td.textContent = fallback;
-  return td;
-}
-
-/** A link whose text is short ("Open", "KiCad 10"): @a label says what it does. */
-function link(text: string, href: string, label: string, download = false) {
-  const a = document.createElement("a");
-  a.textContent = text;
-  a.href = href;
-  a.setAttribute("aria-label", label);
-  if (download) a.setAttribute("download", "");
-  return a;
-}
-
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** A link without a tooltip (the page's newer parts carry their meaning in the text). */
-function plainLink(text: string, href: string, download = false) {
-  const a = Object.assign(document.createElement("a"), { textContent: text, href });
-  if (download) a.setAttribute("download", "");
-  return a;
+/** Parts of a line, with separators between the ones given. */
+function meta(...parts: (Node | string | null | false | undefined)[]) {
+  const line = h("p", { className: "item-meta" });
+  parts.filter((p): p is Node | string => !!p).forEach((p, i) => {
+    if (i) line.append(h("span", { className: "sep", "aria-hidden": "true", text: "·" }));
+    line.append(p);
+  });
+  return line;
+}
+
+/** "Added <time> by <who>" */
+const added = (ms: number | undefined, by: string | undefined) => (ms ? h("span", {}, "Added ", time(ms), by ? ` by ${by}` : "") : null);
+
+/** A document's last change ("No edits yet" before the first). */
+const changed = (seq: number | null, ms: number | null, prefix = "Changed ") => (seq === null && !ms ? "No edits yet" : ms ? h("span", {}, prefix, time(ms)) : null);
+
+/** A Download menu: each item a file to save. */
+function downloads(name: string, files: { text: string; href: string }[]) {
+  const button = h("button", { type: "button", className: "small", "aria-label": `Download ${name}` }, "Download", caret());
+  return menuButton(
+    button,
+    files.map((f) => h("a", { href: f.href, download: "", text: f.text })),
+  ).el;
 }
 
 /** The project's mirror: when it last synced, or what keeps it from syncing. */
 function mirrorLine(m: MirrorInfo) {
-  const line = Object.assign(document.createElement("div"), { className: "mirror small" });
-  const repo = Object.assign(plainLink(m.label, m.webUrl), { target: "_blank", rel: "noopener" });
+  const line = h("div", { className: "mirror" });
+  const repo = h("a", { href: m.webUrl, target: "_blank", rel: "noopener", text: m.label });
   const s = m.status;
-  const span = (text: string) => document.createTextNode(text);
-  if (!s) line.append(span("Not yet synced with "), repo);
+  if (!s) line.append("Not yet synced with ", repo);
   else if (s.result === "diverged") {
     line.classList.add("mirror-problem");
-    line.append(repo, span(`: both sides changed. SharedCopper's changes are on ${s.branch}. Merge them into ${m.branch}.`));
+    line.append(repo, `: both sides changed. SharedCopper's changes are on ${s.branch}. Merge them into ${m.branch}.`);
   } else if (s.result === "blocked") {
     line.classList.add("mirror-problem");
     const why = (s.lines ?? []).find((l) => l.startsWith("  "))?.trim() ?? s.lines?.[0] ?? "";
-    line.append(span("Can't import from "), repo, span(`.${why ? ` ${why}` : ""} Fix it on ${m.branch}.`));
+    line.append("Can't import from ", repo, `.${why ? ` ${why}` : ""} Fix it on ${m.branch}.`);
   } else if (s.result === "error") {
     line.classList.add("mirror-problem");
-    line.append(span("Couldn't sync with "), repo, span(` · ${when(s.at).text}: ${s.message}`));
-  } else line.append(span("Synced with "), repo, span(` · ${when(m.lastOk ?? s.at).text}`));
+    line.append("Couldn't sync with ", repo, " ", time(s.at), `: ${s.message}`);
+  } else line.append("Synced with ", repo, " ", time(m.lastOk ?? s.at));
   return line;
 }
 
-function peers(clients: { name: string; color: string }[]) {
-  const now = document.createElement("td");
+/** Who has the document open now: their colour and name. */
+function peers(clients: { name: string; color: string }[], el: HTMLElement) {
   for (const c of clients ?? []) {
-    const dot = Object.assign(document.createElement("span"), { className: "peer", textContent: c.name });
-    dot.style.borderColor = c.color;
-    now.append(dot);
+    const dot = h("span", { className: "peer", text: c.name });
+    dot.style.setProperty("--peer", c.color);
+    el.append(dot);
   }
-  return now;
+  if (clients?.length) el.setAttribute("aria-label", `Open now: ${clients.map((c) => c.name).join(", ")}`);
+  return el;
 }
 
 // ---- delete: the row's Delete turns its actions into "Delete <name>? This removes it for everyone."
@@ -267,15 +257,19 @@ const busyRows = new Set<string>();
 /** Why the server refused a row's delete, shown in the row (until it goes, or the next try). */
 const rowErrors = new Map<string, string>();
 
+/** The status line says @a text (@a error: a problem). */
+function say(text: string, error = false) {
+  listStatus.textContent = text;
+  listStatus.classList.toggle("error", error);
+}
+
 /** The actions' Delete for a board or project @a row, and the error of its last try. */
 function addDelete(target: DeleteTarget, row: HTMLElement, actions: HTMLElement) {
   const { kind, id, name } = target;
   const key = `${kind}:${id}`;
-  const button = Object.assign(document.createElement("button"), { type: "button", className: "link-btn danger", textContent: "Delete" });
-  button.setAttribute("aria-label", `Delete ${name}`);
+  const button = h("button", { type: "button", className: "link-btn danger", text: "Delete", "aria-label": `Delete ${name}` });
   actions.append(button);
-  const error = Object.assign(document.createElement("div"), { className: "row-error", textContent: rowErrors.get(key) ?? "" });
-  error.setAttribute("role", "alert");
+  const error = h("div", { className: "row-error", role: "alert", text: rowErrors.get(key) ?? "" });
   actions.after(error);
 
   button.addEventListener("click", () => {
@@ -283,15 +277,9 @@ function addDelete(target: DeleteTarget, row: HTMLElement, actions: HTMLElement)
     error.textContent = "";
     rowErrors.delete(key);
     const before = [...actions.childNodes];
-    const confirm = Object.assign(document.createElement("div"), { className: "confirm" });
-    confirm.setAttribute("role", "group");
-    confirm.setAttribute("aria-label", `Delete ${name}`);
-    const text = Object.assign(document.createElement("span"), { className: "confirm-text", textContent: deletePrompt(target) });
-    const yes = Object.assign(document.createElement("button"), { type: "button", className: "danger-btn", textContent: "Delete" });
-    const no = Object.assign(document.createElement("button"), { type: "button", className: "quiet-btn", textContent: "Cancel" });
-    const buttons = Object.assign(document.createElement("span"), { className: "confirm-buttons" });
-    buttons.append(yes, no);
-    confirm.append(text, buttons);
+    const yes = h("button", { type: "button", className: "danger-btn", text: "Delete" });
+    const no = h("button", { type: "button", className: "quiet-btn", text: "Cancel" });
+    const confirm = h("div", { className: "confirm", role: "group", "aria-label": `Delete ${name}` }, h("span", { className: "confirm-text", text: deletePrompt(target) }), h("span", { className: "confirm-buttons" }, yes, no));
     actions.classList.add("confirming");
     actions.replaceChildren(confirm);
     no.focus();
@@ -326,126 +314,122 @@ function addDelete(target: DeleteTarget, row: HTMLElement, actions: HTMLElement)
         return;
       }
       busyRows.delete(key);
-      const list = row.parentElement;
       row.remove();
-      listStatus.textContent = deletedStatus(name);
-      // The list's "nothing here" line, once the last row went
-      if (list && !list.children.length && !busyRows.size) void refresh().catch((e) => (listStatus.textContent = `Could not reload the list: ${e}`));
+      say(deletedStatus(name));
+      // The card goes once its last row went
+      if (!busyRows.size) void refresh().catch(refreshFailed);
     });
   });
 }
 
 function renderProjects(projects: ProjectRow[]) {
   const host = $("projects");
+  $("projects-card").hidden = !projects.length;
   // The list refreshes every few seconds: keep the sheet lists the user opened open
   const open = new Set([...host.querySelectorAll<HTMLElement>("details[open]")].map((d) => d.dataset.project));
-  if (!projects.length) {
-    host.innerHTML = `<p class="muted">No projects yet. Drop a project folder or .zip above.</p>`;
-    return;
-  }
   host.replaceChildren(
     ...projects.map((p) => {
-      const card = Object.assign(document.createElement("article"), { className: "project" });
-      card.setAttribute("aria-label", p.title || p.name);
-      card.dataset.projectCard = p.id;
-      const head = Object.assign(document.createElement("div"), { className: "project-head" });
-      const title = Object.assign(document.createElement("h2"), { className: "project-title" });
-      title.append(plainLink(p.title || p.name, p.url));
-      const added = when(p.createdAt);
-      const changed = when(p.lastChange);
-      const meta = Object.assign(document.createElement("div"), {
-        className: "muted small",
-        textContent: [
-          `${p.name}.kicad_pro`,
-          format(p),
-          `added ${added.text}${p.uploadedBy ? ` by ${p.uploadedBy}` : ""}`,
-          p.board ? (p.seq === null && !p.lastChange ? "board: no edits" : `board changed ${changed.text}`) : "no board",
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      });
-      const actions = Object.assign(document.createElement("div"), { className: "actions" });
+      const name = p.title || p.name;
+      const card = h("article", { className: "project", "aria-label": name, "data-project-card": p.id });
+      const actions = h("div", { className: "actions" }, h("a", { className: "btn small primary", href: p.url, text: "Open" }));
+      if (p.boardUrl) actions.append(h("a", { className: "btn small", href: p.boardUrl, text: "Board alone", "aria-label": `Open ${name}'s board alone` }));
       const api = `/api/projects/${p.id}/download`;
-      actions.append(plainLink("Open", p.url));
-      if (p.boardUrl) actions.append(plainLink("Board Only", p.boardUrl));
       actions.append(
-        plainLink("Zip (KiCad 10)", `${api}?format=kicad10`, true),
-        plainLink("Zip (Nightly)", `${api}?format=native`, true),
+        downloads(name, [
+          { text: "Project zip, KiCad 10", href: `${api}?format=kicad10` },
+          { text: "Project zip, KiCad nightly", href: `${api}?format=native` },
+        ]),
       );
-      head.append(title, actions);
-      addDelete({ kind: "project", id: p.id, name: p.title || p.name, hasBoard: !!p.board }, card, actions);
-      const now = peers(p.clients);
-      now.className = "project-peers";
+      const head = h("div", { className: "project-head" }, h("h3", { className: "project-title" }, h("a", { href: p.url, text: name })), actions);
+      if (signedIn) addDelete({ kind: "project", id: p.id, name, hasBoard: !!p.board }, card, actions);
 
       // The sheet hierarchy, each sheet a link into the project
-      const sheets = Object.assign(document.createElement("details"), { className: "sheets", open: open.has(p.id) });
-      sheets.dataset.project = p.id;
-      const summary = Object.assign(document.createElement("summary"), {
-        textContent: `${plural(p.sheets.length, "sheet")}, ${plural(p.sheets.reduce((n, s) => n + s.symbols, 0), "symbol")}`,
-      });
-      const list = Object.assign(document.createElement("ul"), { className: "sheet-list" });
+      const sheets = h("details", { className: "sheets", "data-project": p.id });
+      sheets.open = open.has(p.id);
+      const list = h("ul", { className: "sheet-list" });
       for (const s of p.sheets) {
-        const li = document.createElement("li");
-        li.style.paddingLeft = `${s.depth * 16}px`;
-        const name = s.depth === 0 ? `${p.name} (root)` : s.name;
-        li.append(
-          Object.assign(document.createElement("span"), { className: "page-no", textContent: s.page }),
-          plainLink(name, `${p.url}?sheet=${encodeURIComponent(s.path)}`),
-          Object.assign(document.createElement("span"), { className: "muted small", textContent: ` ${s.file} · ${plural(s.symbols, "symbol")}` }),
+        const li = h(
+          "li",
+          {},
+          h("span", { className: "page-no", text: s.page }),
+          h("a", { href: `${p.url}?sheet=${encodeURIComponent(s.path)}`, text: s.depth === 0 ? `${p.name} (root)` : s.name }),
+          h("span", { className: "muted small", text: ` ${s.file} · ${plural(s.symbols, "symbol")}` }),
         );
+        li.style.paddingLeft = `${10 + s.depth * 16}px`;
         list.append(li);
       }
-      sheets.append(summary, list);
-      card.append(head, meta, ...(p.mirror ? [mirrorLine(p.mirror)] : []), now, sheets);
+      sheets.append(h("summary", { text: `${plural(p.sheets.length, "sheet")}, ${plural(p.sheets.reduce((n, s) => n + s.symbols, 0), "symbol")}` }), list);
+      card.append(
+        head,
+        meta(`${p.name}.kicad_pro`, format(p), added(p.createdAt, p.uploadedBy), p.board ? changed(p.seq, p.lastChange, "Board changed ") : "No board"),
+        ...(p.mirror ? [mirrorLine(p.mirror)] : []),
+        peers(p.clients, h("div", { className: "project-peers" })),
+        sheets,
+      );
       return card;
     }),
   );
 }
 
+function renderBoards(boards: BoardRow[]) {
+  const alone = boards.filter((b) => !b.project);
+  $("boards-card").hidden = !alone.length;
+  $("boards").replaceChildren(
+    ...alone.map((b) => {
+      const name = b.title || b.name;
+      const tr = h("tr", { "data-board": b.id });
+      const actions = h("span", { className: "actions" }, h("a", { className: "btn small primary", href: b.url, text: "Open", "aria-label": `Open ${name}` }));
+      const api = `/api/boards/${b.id}/download`;
+      actions.append(
+        downloads(name, [
+          { text: "Board, KiCad 10", href: `${api}?format=kicad10` },
+          { text: "Board, KiCad nightly", href: `${api}?format=native` },
+        ]),
+      );
+      // (In its cell first: addDelete puts the row's error after the actions)
+      const actionsCell = h("td", { className: "actions-cell" }, actions);
+      if (signedIn) addDelete({ kind: "board", id: b.id, name }, tr, actions);
+      tr.append(
+        h("td", { className: "board-cell" }, h("a", { className: "board-name", href: b.url, text: name }), meta(b.title ? `${b.name}.kicad_pcb` : null, added(b.createdAt, b.uploadedBy))),
+        h("td", { className: "when-cell" }, b.seq === null && !b.lastChange ? "No edits yet" : b.lastChange ? h("span", {}, h("span", { className: "cell-label", text: "Changed " }), time(b.lastChange)) : "—"),
+        h("td", { className: "format-cell", text: format(b) }),
+        peers(b.clients, h("td", { className: "peers-cell" })),
+        actionsCell,
+      );
+      return tr;
+    }),
+  );
+}
+
+/** Whether someone is signed in (Delete is theirs to try: the server says if they may). */
+let signedIn = false;
+
+/** The list's last refresh failed: say so (and clear it once one works). */
+let refreshError = false;
+function refreshFailed(e: unknown) {
+  refreshError = true;
+  say(`Couldn't refresh the list: ${(e as Error).message ?? e}. Retrying.`, true);
+}
+
 async function refresh() {
-  const [boards, projects] = await Promise.all([
-    fetch("/api/boards").then((r) => r.json() as Promise<BoardRow[]>),
-    fetch("/api/projects").then((r) => (r.ok ? (r.json() as Promise<ProjectRow[]>) : [])),
-  ]);
+  const get = async <T>(path: string): Promise<T> => {
+    const r = await fetch(path, { headers: { accept: "application/json" } });
+    if (!r.ok) throw new Error(`${path} answered ${r.status} ${r.statusText}`);
+    return (await r.json()) as T;
+  };
+  const [boards, projects, me] = await Promise.all([get<BoardRow[]>("/api/boards"), get<ProjectRow[]>("/api/projects"), loadMe()]);
+  // (Signed out, nothing here is the visitor's to delete)
+  signedIn = !!me?.user;
+  if (refreshError) {
+    refreshError = false;
+    say("");
+  }
   // Not while a row asks to confirm a delete, or is deleting: this would rebuild it
   if (busyRows.size) return;
   const ids = new Set([...boards.map((b) => `board:${b.id}`), ...projects.map((p) => `project:${p.id}`)]);
   for (const key of rowErrors.keys()) if (!ids.has(key)) rowErrors.delete(key);
   renderProjects(projects);
-  const body = $("boards");
-  const alone = boards.filter((b) => !b.project);
-  if (!alone.length) {
-    body.innerHTML = `<tr><td colspan="6" class="muted">No standalone boards yet. Add one above.</td></tr>`;
-    return;
-  }
-  body.replaceChildren(
-    ...alone.map((b) => {
-      const tr = document.createElement("tr");
-      const nameTd = document.createElement("td");
-      nameTd.append(link(b.title || b.name, b.url, `Open ${b.name}.kicad_pcb`));
-      if (b.title) nameTd.append(Object.assign(document.createElement("div"), { className: "muted small", textContent: `${b.name}.kicad_pcb` }));
-      const actionsTd = Object.assign(document.createElement("td"), { className: "actions-cell" });
-      const actions = Object.assign(document.createElement("span"), { className: "actions" });
-      actionsTd.append(actions);
-      const api = `/api/boards/${b.id}/download`;
-      actions.append(
-        link("Open", b.url, "Open the live board"),
-        link("KiCad 10", `${api}?format=kicad10`, "Download for KiCad 10.0", true),
-        link("Native", `${api}?format=native`, "Download in KiCad nightly's format", true),
-      );
-      addDelete({ kind: "board", id: b.id, name: b.title || b.name }, tr, actions);
-      tr.dataset.board = b.id;
-      tr.append(
-        nameTd,
-        timeCell(b.createdAt, "—", b.uploadedBy ? ` · ${b.uploadedBy}` : ""),
-        b.seq === null && !b.lastChange ? cell("no edits") : timeCell(b.lastChange, "—"),
-        cell(format(b)),
-        peers(b.clients),
-        actionsTd,
-      );
-      return tr;
-    }),
-  );
+  renderBoards(boards);
 }
 
 // ---- upload: a board (.kicad_pcb + .kicad_pro), or a project (a folder's files, or its zip)
@@ -482,6 +466,7 @@ function choose(list: Chosen[]) {
   const k = kindOfChoice(list);
   submit.disabled = k.kind === "none";
   submit.textContent = k.kind === "convert" ? "Convert and open" : "Upload and open";
+  $("drop").classList.toggle("chosen", k.kind !== "none");
   $("convert").hidden = k.kind !== "convert";
   $("convert-result").hidden = true;
   uploadStatus.textContent = "";
@@ -491,10 +476,10 @@ function choose(list: Chosen[]) {
       : k.kind === "project"
         ? `Project ${k.pro.name.replace(/\.kicad_pro$/i, "")}: ${plural(list.length, "file")}`
         : k.kind === "board"
-          ? `${k.pcb.name}${k.pro ? ` + ${k.pro.name}` : " (no .kicad_pro; default design rules)"}`
+          ? `Board ${k.pcb.name}${k.pro ? ` + ${k.pro.name}` : " (no .kicad_pro: default design rules)"}`
           : k.kind === "convert"
             ? `${k.file.name}: board to convert`
-            : "Choose a KiCad project (folder or .zip), a .kicad_pcb, or another tool's board file";
+            : "That's not a KiCad project or board. Choose a project folder or .zip, a .kicad_pcb, or another tool's board file.";
 }
 
 // ---- another tool's board: where it is converted (remembered in this browser)
@@ -599,7 +584,8 @@ async function convert(file: File, form: FormData) {
   }
   const open = document.createElement("a");
   open.href = added.url;
-  open.textContent = "Open Board";
+  open.textContent = "Open the board";
+  open.className = "btn primary";
   box.replaceChildren(head, list, open);
   box.hidden = false;
   uploadStatus.textContent = "";
@@ -690,6 +676,6 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
 });
 
 if (!newRepoPage) {
-  void refresh().catch((e) => ($("boards").innerHTML = `<tr><td colspan="6">Could not load the list: ${String(e)}</td></tr>`));
-  setInterval(() => void refresh().catch(() => {}), 10_000);
+  void refresh().catch(refreshFailed);
+  setInterval(() => void refresh().catch(refreshFailed), 10_000);
 }

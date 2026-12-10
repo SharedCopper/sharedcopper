@@ -226,7 +226,7 @@ try {
     await page.goto(`${base}/login`);
     await Promise.all([page.waitForURL(`${base}/`, { timeout: 30000 }), page.click("#passkey-sign-in")]);
     const back = (await meOf(page)).user?.name;
-    step({ name: "A5 sign out from the menu, passkey sign-in", ok: firstFocused?.endsWith("(personal)") && last === "Sign out" && signedOut && back === "Pat Keys", firstFocused, last, signedOut, back });
+    step({ name: "A5 sign out from the menu, passkey sign-in", ok: firstFocused === "Your page" && last === "Sign out" && signedOut && back === "Pat Keys", firstFocused, last, signedOut, back });
   }
 
   // ---- A6 settings: passkeys and API tokens
@@ -297,7 +297,7 @@ try {
     await page.goto(`${base}/new?org=${TEST_ORG}`);
     await page.waitForSelector(`#into [data-org="${TEST_ORG}"][aria-checked="true"]`);
     const s = await page.evaluate(() => ({
-      title: document.getElementById("upload-title").textContent,
+      title: document.getElementById("repos-title").textContent,
       chips: [...document.querySelectorAll("#into button")].map((b) => b.textContent),
       lists: !document.getElementById("repos-card").hidden || !document.getElementById("boards-card").hidden,
     }));

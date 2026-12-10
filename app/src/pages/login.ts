@@ -34,7 +34,8 @@ export async function loginPage(main: HTMLElement, me: Me) {
   const m = await api<SignInMethods>("/api/sign-in-methods");
   const code = new URLSearchParams(location.search).get("error");
   const status = statusLine();
-  main.append(h("h1", { text: "Sign in to SharedCopper" }));
+  main.classList.add("signin");
+  main.append(h("header", { className: "page-head" }, h("h1", { text: "Sign in to SharedCopper" })));
   if (code) main.append(h("p", { className: "notice error", role: "alert", text: ERRORS[code] ?? `Sign-in didn't finish (${code.replace(/_/g, " ")}). Try again.` }));
 
   const none = !m.passkey && !m.github && !m.google && !m.oidc.length;
@@ -62,7 +63,7 @@ export async function loginPage(main: HTMLElement, me: Me) {
 
   const passkeyIn = h("button", {
     type: "button",
-    className: "provider",
+    className: "provider primary",
     id: "passkey-sign-in",
     text: "Sign in with a passkey",
     onclick: async () => {
@@ -97,7 +98,7 @@ export async function loginPage(main: HTMLElement, me: Me) {
   }
   const name = field("Your name", { id: "signup-name", maxlength: "100", autocomplete: "name" });
   const made = statusLine();
-  const create = h("button", { type: "submit", id: "passkey-sign-up", text: "Create account with a passkey" });
+  const create = h("button", { type: "submit", className: "primary", id: "passkey-sign-up", text: "Create account with a passkey" });
   const form = h(
     "form",
     {

@@ -5,13 +5,13 @@ designs back to desktop KiCad, bring in desktop edits with **Update Files…**, 
 
 ## Uploading a KiCad project or standalone board
 
-You need editor or owner access in at least one organization to upload. On the home page (`/`) or at `/new`, open the
-**Add a project or board** card (titled **New repository** on `/new`):
+You need editor or owner access in at least one organization to upload. Click **New repository** on the home page
+(`/`), on an organization's page, or in the account menu. Each opens `/new`:
 
 1. Select the target organization under **Organization** (remembered in your browser).
-2. Add your files by dropping them onto the drop zone, clicking **Choose folder…** for a project directory, or
+2. Add your files by dropping them onto the drop zone, clicking **Choose a folder…** for a project directory, or
    clicking **Choose files…** for a `.zip` archive or individual board files.
-3. Optionally enter a **Title (optional)**.
+3. Optionally enter a **Title**.
 4. Click **Upload and open**.
 
 Each upload creates a new repository in the selected organization. The server loads the schematic and board in KiCad's
@@ -54,7 +54,7 @@ SharedCopper can convert boards from other EDA tools into KiCad boards using KiC
 3. Click **Convert and open**.
 
 If KiCad reports warnings during import, SharedCopper lists the source format, footprint and track counts, and every
-warning before opening the board, with an **Open Board** link.
+warning before opening the board, with an **Open the board** link.
 
 Supported board formats and extensions:
 
@@ -79,9 +79,11 @@ KiCad 10 cannot open).
 
 ### From the home page
 
-- **Projects**: click **Zip (KiCad 10)** or **Zip (Nightly)** on a project card to download a `.zip` containing the
-  live board, every live `.kicad_sch` sheet, `.kicad_pro`, libraries, and settings.
-- **Standalone boards**: click **KiCad 10** or **Native** in the board's row to download the `.kicad_pcb`.
+- **Projects**: open a project's **Download** menu and choose **Project zip, KiCad 10** or **Project zip, KiCad
+  nightly** to download a `.zip` containing the live board, every live `.kicad_sch` sheet, `.kicad_pro`, libraries,
+  and settings.
+- **Standalone boards**: open the board's **Download** menu and choose **Board, KiCad 10** or **Board, KiCad
+  nightly** to download the `.kicad_pcb`.
 
 ### From the editor
 
@@ -134,7 +136,7 @@ Deleting a board, project, or repository requires **Owner** access in its organi
   project deletes both its schematic and its board.
 - **From the editor**: open the `⋯` (**More actions**) menu and click **Delete board…** or **Delete project…**, then
   confirm with **Delete board** or **Delete project**.
-- **From repository settings**: on `/<org>/<repo>/-/settings`, click **Delete this repository** under **Delete** and
+- **From repository settings**: on `/<org>/<repo>/-/settings`, click **Delete this repository…** under **Delete** and
   confirm with **Delete** followed by the repository's URL name (for example, **Delete my-board**).
 
 Open collaborator tabs immediately stop editing and show a notice (`This board was deleted. An admin can restore it.`

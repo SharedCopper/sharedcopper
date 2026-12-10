@@ -73,7 +73,7 @@ async function listPage(viewport) {
   // the converter's worker's requests
   page.on("worker", (w) => w.on("console", (m) => m.type() === "error" && pageErrors.push(`worker: ${m.text()}`)));
   page.on("pageerror", (e) => pageErrors.push(String(e)));
-  await page.goto(base, { waitUntil: "load" });
+  await page.goto(`${base}/new`, { waitUntil: "load" });
   return { page, requests };
 }
 
@@ -87,8 +87,8 @@ async function submit(page) {
   const outcome = await page
     .waitForFunction(
       () => {
-        // (The list is at /; a board's page is its repo's, /<org>/<repo>)
-        if (location.pathname !== "/") return { url: location.pathname };
+        // (The upload is at /new; a board's page is its repo's, /<org>/<repo>)
+        if (location.pathname !== "/new") return { url: location.pathname };
         const result = document.getElementById("convert-result");
         if (result && !result.hidden) return { url: result.querySelector("a").getAttribute("href"), notes: result.innerText };
         const status = document.getElementById("upload-status")?.textContent ?? "";

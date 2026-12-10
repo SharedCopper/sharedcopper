@@ -8,7 +8,7 @@
 import type { Me, SignInMethods } from "../account-types";
 import { authClient } from "./auth-client";
 import { loginUrl } from "./menu";
-import { api, card, confirmInline, copyButton, field, h, segmented, statusLine, time, unwrap } from "./ui";
+import { api, card, confirmInline, field, h, reveal, rowMain, segmented, statusLine, time, unwrap } from "./ui";
 
 interface Passkey {
   id: string;
@@ -47,7 +47,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   document.title = "Settings · SharedCopper";
   const user = me.user;
   const methods = await api<SignInMethods>("/api/sign-in-methods");
-  main.append(h("h1", { text: "Settings" }));
+  main.append(h("header", { className: "page-head" }, h("h1", { text: "Settings" })));
 
   // ---- Profile
   const name = field("Name", { id: "profile-name", value: user.name, maxlength: "100", autocomplete: "name" });
@@ -72,9 +72,9 @@ export async function settingsPage(main: HTMLElement, me: Me) {
           },
         },
         name.el,
-        h("button", { type: "submit", text: "Save" }),
+        h("button", { type: "submit", className: "primary", text: "Save" }),
       ),
-      user.handle ? h("p", { className: "muted small" }, "Your handle: ", h("a", { href: `/${user.handle}`, text: user.handle }), ". Others invite you to their organizations with it.") : null,
+      user.handle ? h("p", { className: "muted small" }, "Your handle is ", h("a", { href: `/${user.handle}`, text: user.handle }), ". People invite you to their organizations with it.") : null,
       profileStatus.el,
     ),
   );
@@ -107,7 +107,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
             await renderSignIn();
           },
         });
-      keys.append(h("li", { className: "row" }, h("span", { className: "row-main", text: p.name || "Passkey" }), h("span", { className: "muted small" }, "Added ", time(ms(p.createdAt))), remove, last ? h("span", { className: "muted small", text: keep }) : null));
+      keys.append(h("li", { className: "row" }, rowMain(p.name || "Passkey", [h("span", {}, "Added ", time(ms(p.createdAt))), last ? keep : null]), remove));
     }
     if (!passkeys.length) keys.append(h("li", { className: "row muted", text: "No passkeys yet." }));
     const add = h("button", {
@@ -143,7 +143,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
               await renderSignIn();
             },
           });
-        accounts.append(h("li", { className: "row" }, h("span", { className: "row-main", text: providerName(id) }), h("span", { className: "muted small" }, "Linked ", time(ms(a.createdAt))), unlink, held ? h("span", { className: "muted small", text: held }) : null));
+        accounts.append(h("li", { className: "row" }, rowMain(providerName(id), [h("span", {}, "Linked ", time(ms(a.createdAt))), held]), unlink));
       } else {
         const link = h("button", {
           type: "button",
@@ -157,7 +157,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
             }
           },
         });
-        accounts.append(h("li", { className: "row" }, h("span", { className: "row-main", text: providerName(id) }), h("span", { className: "muted small", text: "Not linked" }), link));
+        accounts.append(h("li", { className: "row" }, rowMain(providerName(id), ["Not linked"]), link));
       }
     }
     // (Passkeys off: PUBLIC_URL isn't set; then nobody has one either)
@@ -203,10 +203,11 @@ export async function settingsPage(main: HTMLElement, me: Me) {
         h(
           "li",
           { className: "row" },
-          h("span", { className: "row-main", text: k.name ?? "Token" }),
-          h("code", { className: "muted small", text: `${k.start ?? "scp_"}…` }),
-          h("span", { className: "muted small" }, k.expiresAt ? "Expires " : "Never expires", k.expiresAt ? time(ms(k.expiresAt)) : null),
-          h("span", { className: "muted small" }, k.lastRequest ? "Last used " : "Not used yet", k.lastRequest ? time(ms(k.lastRequest)) : null),
+          rowMain(k.name ?? "Token", [
+            h("code", { text: `${k.start ?? "scp_"}…` }),
+            h("span", {}, k.expiresAt ? "Expires " : "Never expires", k.expiresAt ? time(ms(k.expiresAt)) : null),
+            h("span", {}, k.lastRequest ? "Last used " : "Not used yet", k.lastRequest ? time(ms(k.lastRequest)) : null),
+          ]),
           revoke,
         ),
       );
@@ -216,7 +217,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   main.append(
     card(
       "API tokens",
-      h("p", { className: "muted", text: "For Git over HTTPS (use the token as the password) and scripts (Authorization: Bearer). Tokens have the same access as your account." }),
+      h("p", { className: "muted" }, "For Git over HTTPS (the token is the password) and scripts (", h("code", { text: "Authorization: Bearer <token>" }), "). A token has the same access as your account."),
       tokens,
       shown,
       h(
@@ -232,11 +233,8 @@ export async function settingsPage(main: HTMLElement, me: Me) {
               const made = unwrap(
                 await authClient.apiKey.create({ name: n, expiresIn: days.value === "never" ? null : Number(days.value) * 86_400 }),
               ) as unknown as { key: string };
-              const box = h("input", { type: "text", readonly: true, className: "secret", value: made.key, "aria-label": "Your new token", spellcheck: "false" });
-              shown.replaceChildren(
-                h("p", { className: "notice", text: "Your new token. Copy it now: it won't be shown again." }),
-                h("div", { className: "inline-form" }, box, copyButton(made.key)),
-              );
+              const box = reveal("Your new token. Copy it now: it won't be shown again.", made.key, "Your new token");
+              shown.replaceChildren(box.el);
               box.select();
               tokenName.input.value = "";
               await renderTokens();
@@ -247,7 +245,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
         },
         tokenName.el,
         h("div", { className: "field" }, h("span", { text: "Expires" }), days.el),
-        h("button", { type: "submit", id: "make-token", text: "Create token" }),
+        h("button", { type: "submit", className: "primary", id: "make-token", text: "Create token" }),
       ),
       tokenStatus.el,
     ),
@@ -283,9 +281,7 @@ async function invitesCard(main: HTMLElement) {
         h(
           "li",
           { className: "row" },
-          h("span", { className: "row-main", text: i.note || "Invite" }),
-          h("span", { className: "muted small", text: `${i.usesLeft} sign-up${i.usesLeft === 1 ? "" : "s"} left` }),
-          h("span", { className: "muted small" }, "Expires ", time(i.expiresAt)),
+          rowMain(i.note || "Invite", [`${i.usesLeft} sign-up${i.usesLeft === 1 ? "" : "s"} left`, h("span", {}, "Expires ", time(i.expiresAt))]),
           del,
         ),
       );
@@ -295,7 +291,7 @@ async function invitesCard(main: HTMLElement) {
   main.append(
     card(
       "Invite people",
-      h("p", { className: "muted", text: "Sign-up is invite-only. Send someone a link; it makes their account when they open it and sign up." }),
+      h("p", { className: "muted", text: "Sign-up is invite-only. Send someone a link: they open it and create their account." }),
       list,
       shown,
       h(
@@ -310,8 +306,8 @@ async function invitesCard(main: HTMLElement) {
                 body: { uses: Number(uses.value), days: Number(days.value), note: note.input.value.trim() || null },
               });
               const url = made.url ?? `${location.origin}/join/${made.code}`;
-              const box = h("input", { type: "text", readonly: true, className: "secret", value: url, "aria-label": "The invite link", spellcheck: "false" });
-              shown.replaceChildren(h("p", { className: "notice", text: "The invite link. Copy it now: it won't be shown again." }), h("div", { className: "inline-form" }, box, copyButton(url)));
+              const box = reveal("The invite link. Copy it now: it won't be shown again.", url, "The invite link");
+              shown.replaceChildren(box.el);
               box.select();
               note.input.value = "";
               await render();
@@ -323,7 +319,7 @@ async function invitesCard(main: HTMLElement) {
         note.el,
         h("div", { className: "field" }, h("span", { text: "Sign-ups" }), uses.el),
         h("div", { className: "field" }, h("span", { text: "Valid for" }), days.el),
-        h("button", { type: "submit", id: "make-invite", text: "Create invite link" }),
+        h("button", { type: "submit", className: "primary", id: "make-invite", text: "Create invite link" }),
       ),
       status.el,
     ),

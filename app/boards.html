@@ -4,39 +4,61 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>SharedCopper</title>
+    <link rel="stylesheet" href="/src/pages/shell.css" />
     <link rel="stylesheet" href="/src/boards.css" />
-    <link rel="stylesheet" href="/src/pages/pages.css" />
   </head>
   <body>
     <header class="top">
-      <a class="brand" href="/">SharedCopper</a>
-      <span class="tagline">Edit KiCad boards together, live</span>
-      <a class="help-link" href="/docs">Help</a>
-      <span id="account-slot"></span>
+      <div class="top-inner">
+        <a class="brand" href="/" aria-label="SharedCopper">
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="#b4531c" /><path d="M7 16.5h4.2l5.3-5.3V7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /><circle cx="7" cy="16.5" r="2.3" fill="#fff" /><circle cx="16.5" cy="7" r="2.3" fill="#fff" /></svg>
+          <span class="brand-name">SharedCopper</span>
+        </a>
+        <nav class="top-nav" aria-label="Sections">
+          <a href="/" data-section="home">Repositories</a>
+          <a href="/docs" data-section="docs">Guide</a>
+        </nav>
+        <div class="top-actions"><span id="account-slot"></span></div>
+      </div>
     </header>
-    <main class="page">
+    <main class="page" id="home">
+      <section class="hero" id="sign-in-card" hidden>
+        <h1>Edit KiCad projects together, live</h1>
+        <p>
+          SharedCopper runs KiCad's own engines in your browser. Open a project's schematics and board with your team, see each other's
+          changes as they happen, and download KiCad files any time.
+        </p>
+        <p class="hero-actions">
+          <a class="btn primary" href="/login" id="sign-in-to-upload">Sign in</a>
+          <a class="btn" href="/docs">Read the guide</a>
+        </p>
+      </section>
       <div id="invitations" class="invitations" hidden></div>
-      <section class="card" id="repos-card">
+      <header class="page-head" id="repos-head">
         <h1 id="repos-title">Repositories</h1>
+        <div class="page-head-actions"><a class="btn primary" id="new-repo" href="/new" hidden>New repository</a></div>
+      </header>
+      <section class="card" id="repos-card">
         <div id="repos"><p class="muted">Loading…</p></div>
       </section>
-      <section class="card" id="upload-card" hidden>
-        <h1 id="upload-title">Add a project or board</h1>
+      <section class="card upload-card" id="upload-card" hidden>
         <form id="upload" class="upload">
-          <div class="into">
+          <div class="field">
             <span id="into-label">Organization</span>
             <div id="into" class="segmented" role="radiogroup" aria-labelledby="into-label"></div>
+            <span class="muted small hint">The new repository's members are this organization's members.</span>
           </div>
           <div class="drop" id="drop">
-            <span id="drop-text">Drop a KiCad project (folder or <code>.zip</code>), a <code>.kicad_pcb</code> (with optional <code>.kicad_pro</code>), or a board from Altium, Eagle, PADS, or another tool</span>
+            <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            <span id="drop-text" class="drop-text">Drop a KiCad project folder or <code>.zip</code>, a <code>.kicad_pcb</code>, or another tool's board here</span>
             <span class="pick-buttons">
               <button id="pick-files" type="button">Choose files…</button>
-              <button id="pick-folder" type="button">Choose folder…</button>
+              <button id="pick-folder" type="button">Choose a folder…</button>
             </span>
             <input id="files" type="file" accept=".kicad_pcb,.kicad_pro,.kicad_sch,.zip" multiple hidden />
             <input id="folder" type="file" webkitdirectory multiple hidden />
           </div>
-          <div id="convert" class="convert" hidden>
+          <div id="convert" class="field convert" hidden>
             <span id="convert-label">Convert to KiCad</span>
             <div id="convert-where" class="segmented" role="radiogroup" aria-labelledby="convert-label">
               <button type="button" role="radio" data-where="browser" aria-checked="true" tabindex="0">In this browser</button>
@@ -44,40 +66,40 @@
             </div>
             <p id="convert-hint" class="muted small"></p>
           </div>
-          <label class="title">Title (optional) <input id="title" type="text" maxlength="200" spellcheck="false" /></label>
-          <button id="submit" type="submit" disabled>Upload and open</button>
-          <span id="upload-status" class="muted" role="status"></span>
+          <label class="field title">
+            <span>Title <span class="muted">(optional)</span></span>
+            <input id="title" type="text" maxlength="200" spellcheck="false" />
+          </label>
+          <div class="submit-row">
+            <button id="submit" class="primary" type="submit" disabled>Upload and open</button>
+            <span id="upload-status" class="muted" role="status"></span>
+          </div>
         </form>
         <div id="convert-result" class="convert-result" hidden></div>
-        <p class="muted small">
-          Each upload makes a new repository in the organization you choose. KiCad 10.0 and newer files; another tool's board is converted to KiCad. Uploading a project opens all
-          its schematic sheets alongside its board, with cross-probing between them. Editors and owners in the organization can edit the
-          same live board; download a board in KiCad 10.0 or nightly format, or the full project as a <code>.zip</code>,
-          at any time.
-        </p>
-      </section>
-      <section class="card" id="sign-in-card" hidden>
-        <h1>Add a project or board</h1>
-        <p><a href="/login" id="sign-in-to-upload">Sign in</a> to upload a KiCad project or board.</p>
+        <ul class="upload-notes muted small">
+          <li>KiCad 10.0 and newer files. A board from Altium, Eagle, PADS, or another tool is converted to KiCad.</li>
+          <li>A project opens with all its schematic sheets beside its board, with cross-probing between them.</li>
+          <li>Editors and owners of the organization edit the same live documents. Download KiCad files any time.</li>
+        </ul>
       </section>
       <p id="list-status" class="list-status" role="status"></p>
-      <section class="card" id="projects-card">
-        <h1>Projects</h1>
-        <div id="projects" class="projects"><p class="muted">Loading…</p></div>
+      <section class="card" id="projects-card" hidden>
+        <h2>Projects</h2>
+        <div id="projects" class="projects"></div>
       </section>
-      <section class="card" id="boards-card">
-        <h1>Boards</h1>
+      <section class="card" id="boards-card" hidden>
+        <h2>Boards</h2>
         <table class="boards">
           <thead>
-            <tr><th>Board</th><th>Added</th><th>Last change</th><th>Format</th><th>Now</th><th></th></tr>
+            <tr><th>Board</th><th>Last change</th><th>Format</th><th>Now</th><th><span class="visually-hidden">Actions</span></th></tr>
           </thead>
-          <tbody id="boards"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+          <tbody id="boards"></tbody>
         </table>
       </section>
     </main>
-    <footer class="foot muted small">
-      SharedCopper runs KiCad's C++ engines, compiled to WebAssembly. Not affiliated with or endorsed by
-      the KiCad project. <a href="/source">Source (AGPL-3.0)</a>
+    <footer class="foot">
+      SharedCopper runs KiCad's C++ engines, compiled to WebAssembly. Not affiliated with or endorsed by the KiCad project.
+      <a href="/source">Source (AGPL-3.0)</a>
     </footer>
     <script type="module" src="/src/boards.ts"></script>
   </body>

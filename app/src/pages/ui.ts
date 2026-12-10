@@ -132,10 +132,23 @@ export function toggle(label: string, on: boolean, onChange: (on: boolean) => vo
 /** UTC, as people read it: 2026-12-08 21:30Z */
 const utc = (d: Date) => `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)}Z`;
 
+/** @a d in the viewer's zone, as short as is still unambiguous: today the time alone, this year no year. */
+export function localTime(d: Date, now = new Date()) {
+  const sameDay = d.toDateString() === now.toDateString();
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return d.toLocaleString([], {
+    ...(sameDay ? {} : { month: "short", day: "numeric" }),
+    ...(sameYear ? {} : { year: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+}
+
 /** A time: the viewer's own (local, 12- or 24-hour as their locale has it, with the zone); a tap shows UTC. */
 export function time(ms: number) {
   const d = new Date(ms);
-  const local = d.toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  const local = localTime(d);
   const t = h("time", { datetime: d.toISOString(), text: local });
   const b = h("button", { type: "button", className: "time", "aria-label": `${local}; show in UTC` }, t);
   let showingUtc = false;
@@ -145,6 +158,109 @@ export function time(ms: number) {
     b.setAttribute("aria-label", showingUtc ? `${utc(d)}; show in your time zone` : `${local}; show in UTC`);
   });
   return b;
+}
+
+/** A small down caret for a menu button. */
+export function caret() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 10 10");
+  svg.setAttribute("class", "caret");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  for (const [k, v] of Object.entries({ d: "M2 3.5 5 6.5 8 3.5", fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round" }))
+    path.setAttribute(k, v);
+  svg.append(path);
+  return svg;
+}
+
+let menus = 0;
+
+/**
+ * A menu button (WAI-ARIA's menu button pattern): @a button opens @a items (links or buttons, each made a
+ * menuitem) below it. Enter, Space or ArrowDown opens it on the first item, ArrowUp on the last; arrows, Home and
+ * End move; Escape closes it and returns to the button; Tab, choosing an item, or a click elsewhere closes it.
+ * @a notes: lines of text (not items) shown above the items.
+ */
+export function menuButton(button: HTMLButtonElement, items: HTMLElement[], notes: string[] = []) {
+  const id = `menu-${++menus}`;
+  for (const i of items) {
+    i.setAttribute("role", "menuitem");
+    i.tabIndex = -1;
+  }
+  const menu = h("div", { className: "menu", id, role: "menu", hidden: true }, ...notes.map((n) => h("div", { className: "menu-note", role: "presentation", text: n })), ...items);
+  if (!button.id) button.id = `${id}-button`;
+  menu.setAttribute("aria-labelledby", button.id);
+  button.setAttribute("aria-haspopup", "menu");
+  button.setAttribute("aria-expanded", "false");
+  button.setAttribute("aria-controls", id);
+  const wrap = h("span", { className: "menu-wrap" });
+  const open = (focus: number) => {
+    menu.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    items[(focus + items.length) % items.length].focus();
+  };
+  const close = (refocus: boolean) => {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    if (refocus) button.focus();
+  };
+  button.addEventListener("click", () => (menu.hidden ? open(0) : close(false)));
+  button.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") (e.preventDefault(), open(0));
+    else if (e.key === "ArrowUp") (e.preventDefault(), open(-1));
+  });
+  menu.addEventListener("keydown", (e) => {
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape") (e.preventDefault(), close(true));
+    else if (e.key === "ArrowDown") (e.preventDefault(), items[(at + 1) % items.length].focus());
+    else if (e.key === "ArrowUp") (e.preventDefault(), items[(at - 1 + items.length) % items.length].focus());
+    else if (e.key === "Home") (e.preventDefault(), items[0].focus());
+    else if (e.key === "End") (e.preventDefault(), items[items.length - 1].focus());
+    else if (e.key === "Tab") close(false);
+  });
+  menu.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest("[role=menuitem]")) close(false);
+  });
+  document.addEventListener("click", (e) => {
+    if (!wrap.contains(e.target as Node)) close(false);
+  });
+  wrap.append(button, menu);
+  return { el: wrap, menu, close };
+}
+
+/** Where a page sits, as links: org / repo / … (the last part is the page itself). */
+export function crumbs(parts: { text: string; href?: string }[]) {
+  const nav = h("nav", { className: "crumbs", "aria-label": "Breadcrumb" });
+  parts.forEach((p, i) => {
+    if (i) nav.append(h("span", { className: "sep", "aria-hidden": "true", text: "/" }));
+    nav.append(p.href ? h("a", { href: p.href, text: p.text }) : h("span", { "aria-current": "page", text: p.text }));
+  });
+  return nav;
+}
+
+/** A row's name (@a title) with its details on a line under it (@a sub: separated by dots; empty ones left out). */
+export function rowMain(title: Child | Child[], sub: Child[] = []) {
+  const parts = sub.filter((c): c is Node | string => !!c);
+  const line = h("span", { className: "row-sub" });
+  parts.forEach((p, i) => {
+    if (i) line.append(h("span", { className: "sep", "aria-hidden": "true", text: "·" }));
+    line.append(p);
+  });
+  return h("span", { className: "row-main" }, ...(Array.isArray(title) ? title : [title]), parts.length ? line : null);
+}
+
+/** A card whose heading has an action at its right (New repository). */
+export function cardWithAction(title: string, action: Child, ...children: Child[]) {
+  return h("section", { className: "card" }, h("div", { className: "card-head" }, h("h2", { text: title }), action), ...children);
+}
+
+/** A secret shown once (a new token, an invite link): selected, with a Copy button. */
+export function reveal(heading: string, value: string, label: string) {
+  const box = h("input", { type: "text", readonly: true, className: "secret", value, "aria-label": label, spellcheck: "false" });
+  const el = h("div", { className: "reveal" }, h("p", { text: heading }), h("div", { className: "inline-form" }, box, copyButton(value)));
+  return { el, select: () => box.select() };
 }
 
 /**

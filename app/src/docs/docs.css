@@ -1,15 +1,12 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* The user guide (docs.html), on boards.css's tokens. */
-
-.section-link {
-  color: var(--muted);
-  text-decoration: none;
-}
+/* The user guide (docs.html), on pages/shell.css's tokens and header. */
 
 .docs {
-  max-width: 1100px;
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: var(--page);
   margin: 0 auto;
-  padding: 16px;
+  padding: 24px 16px 32px;
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
   gap: 24px;
@@ -18,7 +15,7 @@
 
 .docs-nav {
   position: sticky;
-  top: 16px;
+  top: 76px;
 }
 
 .docs-nav ul {
@@ -50,7 +47,8 @@
 .docs-page {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow);
   padding: 8px 28px 24px;
   min-width: 0;
 }

@@ -89,8 +89,8 @@ files are served at `/<org>/<repo>/-/raw/<branch, tag or commit>/<path>`.
 
 Organization owners can open `/<org>/<repo>/-/settings` to edit a repository's **Display name** and **Description**,
 change its **Visibility**, rename its **URL name** (**Rename**), **Transfer** it to another organization where you
-are an editor or owner, configure a Git **Mirror** (for repositories holding a KiCad project; standalone board
-repositories have no **Mirror** card and no Git access), or delete it (**Delete this repository**). Renaming or
+are an editor or owner (pick the organization, then **Transfer…** and confirm), configure a Git **Mirror** (for repositories holding a KiCad project; standalone board
+repositories have no **Mirror** card and no Git access), or delete it (**Delete this repository…**). Renaming or
 transferring a repository keeps old web links and Git remote URLs redirecting to the new location.
 
 ### Public versus private repositories
