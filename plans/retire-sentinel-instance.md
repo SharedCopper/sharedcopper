@@ -25,10 +25,12 @@ retiring the instance doesn't wait for it.
 
 1. [ ] Archive: stream the volume to `P:\Projects\Archive\Personal\SharedCopper\sentinel-data-2026-12-10.tar.gz`
        (read-only on sentinel: `docker run --rm -v sharedcopper_data:/d:ro alpine tar cz -C /d .`).
-2. [ ] Export ESP-XB2 head at its latest edit: on sentinel, a throwaway container of the last image that reads
-       this data (`e60ce37`, digest `sha256:95c5c9a9…`) on a copy of the volume, loopback only;
-       `GET /api/projects/3282fb38ec/download?format=native` (zip), then remove the container and the copy.
-3. [ ] Upload that zip to app.sharedcopper.com under Cameron's account.
+2. [ ] ESP-XB2 head moves to app.sharedcopper.com: Cameron, 2026-12-10: "have the XB2 thread get its data and
+       migrate to the new shared copper". Handed 2026-12-10 3:58 PM PST to [XB2 head board: finish routing, crystal
+       corner, JLC outputs](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/thread:mcp:46e27b19-7527-4745-9143-210c1bf0f67a:ed3ba9f8-cbc0-47f6-9420-9b842f2ae8b2:3):
+       it reads `projects/3282fb38ec/git` from the volume (read-only; its last push was `349fcbe` = version 421 at
+       3:18 PM PST, 22 minutes before sentinel broke) and re-creates the project on jackson. Steps 4–6 wait for it.
+3. [ ] (folded into 2)
 4. [ ] ops, one commit: delete `servers/sentinel/stacks/sharedcopper/` and `sites.d/sharedcopper.tomsawyerlabs.com.caddy`;
        drop its rows and section in `servers/sentinel/stacks/README.md` and `servers/sentinel/README.md`, the
        `sharedcopper.tomsawyerlabs.com` LAN record in `unifi/config/tomsawyerlabs.yaml`, and the sentinel sentence in
@@ -40,7 +42,11 @@ retiring the instance doesn't wait for it.
        "SharedCopper Sync (sentinel)" (https://github.com/settings/apps/sharedcopper-sync-sentinel).
 7. [ ] SharedCopper repo: drop sentinel-instance mentions in `docs/deploy.md` and plans that describe it as live.
 
-## Sentinel as a compute backend (separate design, not started)
+## Sentinel as a compute backend (parked option)
+
+Cameron, 2026-12-10: "write down as an option. bring it up in the future if we're hitting compute constraints".
+Not planned or built; raise it when jackson's CPU or memory limits autoroute, DRC, exports or renders
+(pointer in CLAUDE.md).
 
 Idea: jackson stays the only app server; heavy jobs (Freerouting autoroute, DRC, `kicad-cli` exports, 3D
 renders) run on sentinel's CPUs on users' behalf. Recommended shape: a `ComputeBackend` seam in the server with

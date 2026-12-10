@@ -7,6 +7,9 @@
 - **The repo is public**: `github.com/sharedcopper/sharedcopper` (user, 2026-12-09), so CI runs free on
   GitHub's standard runners. The old private `cinderblock/SharedCopper` is archived: never push to it.
 - Heavy builds and browser tests run on `sentinel` through `rbuild` (`docs/build/README.md`).
+- app.sharedcopper.com (jackson) is the only instance. If jackson hits compute limits (autoroute, DRC,
+  exports, renders), raise the parked option of sentinel as a compute backend jackson calls for users
+  (user, 2026-12-10; `plans/retire-sentinel-instance.md`). Don't build it unasked.
 - Plans: `plans/` (`prototype.md` is the main one). Anything that must stay private goes in
   `plans/private/` (its own private repo, ignored here), never in this repo.
 - Upstream candidates: `docs/upstream/README.md`. A new or dropped patch in `patches/kicad/`, or a
