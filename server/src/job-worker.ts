@@ -173,7 +173,8 @@ function pcbRender(c: KiCadCore, m: KiCadModels, job: PcbRenderJob): PcbRenderRe
   };
   try {
     const { projectDir } = boardModels(c, h);
-    for (const [rel, data] of Object.entries(job.projectFiles)) write(projectDir + rel, data);
+    // (In the board's folder, which freeBoard removes with them)
+    for (const [rel, data] of Object.entries(job.projectFiles)) put(c.FS, projectDir + rel, data);
     for (const [rel, data] of Object.entries(job.libraryFiles)) write(`${LIBRARY_MODELS_DIR}/${rel}`, data);
     for (const [name, data] of Object.entries(job.scenes)) write(`${MODEL_SCENES_DIR}/${name}`, data);
 
@@ -247,7 +248,8 @@ function pcbModel(c: KiCadCore, job: PcbModelJob): PcbModelResult {
   };
   try {
     const { projectDir } = boardModels(c, h);
-    for (const [rel, data] of Object.entries(job.projectFiles)) write(projectDir + rel, data);
+    // (In the board's folder, which freeBoard removes with them)
+    for (const [rel, data] of Object.entries(job.projectFiles)) put(c.FS, projectDir + rel, data);
     for (const [rel, data] of Object.entries(job.libraryFiles)) write(`${LIBRARY_MODELS_DIR}/${rel}`, data);
 
     const result: PcbModelResult = { files: {}, report: {}, ms: {} };
