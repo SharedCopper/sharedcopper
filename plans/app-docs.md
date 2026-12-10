@@ -36,6 +36,10 @@ writing the main prose and Claude reviewing it (not the other way round).
 - [ ] Live on app.sharedcopper.com: at 2026-12-10 3:45 AM PST (11:45Z) `/health` still says `c3ddea4`. Jackson's
       pin moves on the next Renovate run between 7 AM and 10 PM Pacific (ops `renovate.json`, no action here);
       check `/health` for `8e519fa` or later and `/docs` answering 200 after that.
+      At 2026-12-10 2:17 PM PST (22:17Z) still `c3ddea4`, `/docs` 404: none of ops' scheduled Renovate runs has
+      started since 2026-12-08 9:58 PM PST (2026-12-09 05:58Z, run 48240014423). The workflow is `active` and
+      no `renovate/**` branch exists. Starting it by hand (`gh workflow run renovate.yml --repo cinderblock/ops -f
+      dry_run=false`) touches ops, so it needs Cameron's yes.
 
 ## Findings
 
