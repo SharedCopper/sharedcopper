@@ -33,13 +33,17 @@ writing the main prose and Claude reviewing it (not the other way round).
 - [x] Build, 22 unit tests, server typecheck, and `scripts/guide-test.sh` (G1–G7) pass on sentinel
 - [x] Pushed (`8e69963`, `8e519fa`); CI "Build image" run 48527194446 passed on attempt 2 (attempt 1: the fonts
       download from ftpmirror.gnu.org timed out, ISSUES.md)
-- [ ] Live on app.sharedcopper.com: at 2026-12-10 3:45 AM PST (11:45Z) `/health` still says `c3ddea4`. Jackson's
-      pin moves on the next Renovate run between 7 AM and 10 PM Pacific (ops `renovate.json`, no action here);
-      check `/health` for `8e519fa` or later and `/docs` answering 200 after that.
-      At 2026-12-10 2:17 PM PST (22:17Z) still `c3ddea4`, `/docs` 404: none of ops' scheduled Renovate runs has
-      started since 2026-12-08 9:58 PM PST (2026-12-09 05:58Z, run 48240014423). The workflow is `active` and
-      no `renovate/**` branch exists. Starting it by hand (`gh workflow run renovate.yml --repo cinderblock/ops -f
-      dry_run=false`) touches ops, so it needs Cameron's yes.
+- [x] Live on app.sharedcopper.com: 2026-12-10 3:41 PM PST (23:41Z), `/health` revision `a174e5d` (contains
+      `8e519fa`), `/docs` and `/docs/shortcuts` answer 200. How it got there:
+      - None of ops' scheduled Renovate runs had started since 2026-12-08 9:58 PM PST (2026-12-09 05:58Z, run
+        48240014423), so Cameron OK'd a manual run (48663338449).
+      - Its batch failed app-check on sentinel (PR cinderblock/ops#28): the image stops without `PUBLIC_REPOS`
+        ("PUBLIC_REPOS must be "allow" ... or "deny" (got undefined)") and has no `/healthz`. Cameron OK'd ops
+        `7008d975` (sentinel `PUBLIC_REPOS: deny`, smoke on `/health`); the next run (48673961068) merged the batch.
+- [ ] Sentinel (sharedcopper.tomsawyerlabs.com) is crash-looping on the new image and answers 502: "/data/sharedcopper.db
+      is from before the repo model (accounts phase 2), which started over without a migration ... back up the data
+      dir, then start with an empty one". Its `sharedcopper_data` volume holds 61 MB (3 boards). Needs Cameron's call:
+      back up and start empty, roll sentinel back to `e60ce37`, or retire the sentinel instance.
 
 ## Findings
 
