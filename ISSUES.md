@@ -281,3 +281,13 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** in the emsdk image, `apt-get update --snapshot 20261115T000000Z && apt-cache policy ninja-build`.
 - **Why it matters:** a rebuild of those stages without cache isn't the dated package set, and fails
   when the Ubuntu mirror is down. Fix it with the next change that rebuilds the toolchain anyway.
+
+## The server's DRC flags every official-library footprint as a library problem
+
+- **What:** 2026-12-10, sentinel, pic_programmer uploaded as a zip (data-dir server, `--fplib` 10.0.8): the board
+  page's DRC listed 63 `lib_footprint_issues` warnings ("The current configuration does not include the footprint
+  library 'Capacitor_THT'", and the same for every other official library), while desktop KiCad 10's
+  `kicad-cli pcb drc` on the same files reports 5 `lib_footprint_issues` warnings and 0 errors.
+- **Repro:** `bash scripts/site-shots-test.sh webgpu` with the two `rule_severities` lines in `app/test/site-shots.mjs`
+  removed; or upload `pic_programmer` and run DRC on the board page.
+- **Why it matters:** a new user's first DRC on any real board is a wall of warnings that KiCad doesn't show.
