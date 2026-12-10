@@ -176,7 +176,8 @@ export class PcbDrawingTool implements ToolHandler {
     if (e.key === "Escape") action = "cancel";
     else if (e.key === "End") action = "finish";
     else if (e.key === "Backspace" || e.key === "Delete") action = "deleteLastPoint";
-    else if (e.key === "/" && e.altKey) action = "cycleArcMode";
+    // (Alt+/ by e.code too: macOS's Option changes e.key)
+    else if ((e.key === "/" || e.code === "Slash") && e.altKey) action = "cycleArcMode";
     else if (e.key === "/" && !mod) action = "arcPosture";
     else if (mod && (e.key === "+" || e.key === "=")) action = "incWidth";
     else if (mod && e.key === "-") action = "decWidth";

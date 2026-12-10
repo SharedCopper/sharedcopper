@@ -1129,8 +1129,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       }
       return;
     }
-    // Space: the local coordinates origin goes to the cursor (pcbnew's Reset Local Coordinates)
-    if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    // Space: the local coordinates origin goes to the cursor (pcbnew's Reset Local Coordinates); Shift+Space
+    // while drawing a zone is the zone tool's (45° or free angle)
+    if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.shiftKey && toolName === "zone")) {
       e.preventDefault();
       const p = page.coords.last ?? tool.pointer;
       page.coords.setLocalOrigin(snapToGrid(p));
@@ -1152,7 +1153,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (toolName === "place" && placeTool.key(e)) return;
     const k = e.key.toLowerCase();
     // pcbnew's Move Exactly (Shift+M; Ctrl+M as asked), Position Relative To (Shift+P), Create Array
-    // (Ctrl+T, which most browsers keep for a new tab: Alt+T too)
+    // (Ctrl+T, which most browsers keep for a new tab: Alt+T too, by e.code as well: macOS's Option changes e.key)
     if (toolName === "select" && k === "m" && ((e.shiftKey && !mod) || (mod && !e.shiftKey))) {
       e.preventDefault();
       void moveExact.open();
@@ -1163,7 +1164,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void positionRelative.open();
       return;
     }
-    if (toolName === "select" && k === "t" && ((mod && !e.shiftKey) || (e.altKey && !mod))) {
+    if (toolName === "select" && ((k === "t" && mod && !e.shiftKey) || ((k === "t" || e.code === "KeyT") && e.altKey && !mod))) {
       e.preventDefault();
       void createArray.open();
       return;

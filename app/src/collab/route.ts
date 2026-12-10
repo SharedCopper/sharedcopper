@@ -235,7 +235,8 @@ export class RouteTool implements ToolHandler {
       void this.undoSegment();
     } else if (k === "End" && this.routing) {
       void this.finish();
-    } else if (k.toLowerCase() === "v" && !mod && e.altKey && e.shiftKey) {
+    } else if ((k.toLowerCase() === "v" || e.code === "KeyV") && !mod && e.altKey && e.shiftKey) {
+      // (by e.code too: macOS's Option changes e.key)
       void this.placeVia(1);
     } else if (k.toLowerCase() === "v" && mod) {
       void this.placeVia(2);
