@@ -212,7 +212,7 @@ export abstract class SetupPanel<P extends string> {
       this.confirm.hidden = true;
       this.render();
     });
-    this.pager.el.classList.add("wrap", "setup-pager");
+    this.pager.el.classList.add("wrap");
     this.body = document.createElement("div");
     this.body.className = "setup-body";
     this.confirm = document.createElement("div");

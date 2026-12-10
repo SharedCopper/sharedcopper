@@ -243,7 +243,7 @@ export class SchematicNetlistPanel {
         store(NETLIST_KEY, { format: f });
       },
     );
-    formats.el.classList.add("wrap", "setup-pager");
+    formats.el.classList.add("wrap");
     this.status = document.createElement("div");
     this.status.className = "dlg-note";
     this.status.setAttribute("role", "status");

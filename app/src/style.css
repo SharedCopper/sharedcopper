@@ -2856,8 +2856,25 @@ dialog::backdrop {
   white-space: nowrap;
 }
 
-.segmented.wrap {
+/* Wrapping: each choice its own width, onto more rows when they don't fit (1px gaps over the border colour
+   draw the lines between them, across rows too) */
+.segmented.wrap:not(.stack) {
   flex-wrap: wrap;
+  gap: 1px;
+  background: var(--border);
+}
+
+.segmented.wrap:not(.stack) button {
+  flex: 1 1 auto;
+  background: var(--bg);
+}
+
+.segmented.wrap:not(.stack) button + button {
+  border-left: 0;
+}
+
+.segmented.wrap:not(.stack) button[aria-checked="true"] {
+  background: var(--accent);
 }
 
 /* Find and Replace's options; the net navigator's nets and a net's items */
@@ -2904,12 +2921,6 @@ dialog::backdrop {
 .sch-info-edit {
   display: grid;
   gap: 4px;
-}
-
-/* Schematic Setup's eleven pages: each chip its own width, wrapping onto more rows */
-.segmented.setup-pager button {
-  flex: 1 1 auto;
-  border-bottom: 1px solid var(--border);
 }
 
 /* eeschema's symbol chooser */
