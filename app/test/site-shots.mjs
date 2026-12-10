@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Screenshots for the public website (sharedcopper.com), staged on purpose rather than taken from the test suites.
-// The document server (data dir) and two signed-in headless Chromium pages, "Alex" and "Sam" (made-up names, no real
+// The document server (data dir) and two signed-in headless Chromium pages, "Alex" and "Riley" (made-up names, no real
 // person, example.com accounts that never show), on one project: KiCad's public pic_programmer demo (board and
 // schematic). Nothing opens on any screen. Desktop viewport 1440×900 at deviceScaleFactor 2, lossless PNG.
 //
-//   hero-light.png, hero-dark.png  Alex's board page while Sam routes a connection: Sam's cursor at the router's
-//                    head, his route in progress, both avatars in the header, DRC run on the server just before.
-//                    (Staging: Sam rips up one two-pad net's tracks, DRC runs, then Sam re-routes it along the old
-//                    path by mouse and stops part way. Afterwards he abandons it and undoes the rip-up.)
-//   schematic-update-pcb.png       the schematic with Sam's cursor and selection on a symbol whose value he changed,
+//   hero-light.png, hero-dark.png  Alex's board page while Riley routes a connection: Riley's cursor at the router's
+//                    head, their route in progress, both avatars in the header, DRC run on the server just before.
+//                    (Staging: Riley rips up one two-pad net's tracks on the front copper, across open board; DRC
+//                    runs, then Riley re-routes it along the old path by mouse and stops three quarters along the
+//                    last leg. Afterwards they abandon it and undoes the rip-up. The light and dark frames must
+//                    differ in the header's colour, or the run fails.)
+//   schematic-update-pcb.png       the schematic with Riley's cursor and selection on a symbol whose value they changed,
 //                    Alex's Update PCB from Schematic panel listing the change (previewed, not applied)
 //   schematic-fields-table.png     the same sheet with the Symbol Fields Table open
 //   history-compare.png            the ripped-up version compared with the live board: the net's tracks (added) and Alex's new
@@ -19,7 +21,6 @@
 //
 //   node site-shots.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
 //                       --app <dist> --demos <kicad demos dir> --out <dir> [--renderer webgpu|cairo]
-//   env: HERO_ZOOM (the share of the board's width the hero shows; default 0.6)
 import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -43,15 +44,14 @@ const { zipSync } = createRequire(serverPath)("fflate");
 const PROJECT = "pic_programmer";
 const VIEWPORT = { width: 1440, height: 900 };
 const SCALE = 2;
-const HERO_ZOOM = Number(process.env.HERO_ZOOM || 0.6);
 
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 const dataDir = join(out, "data");
 
-// ---- Accounts: Alex owns the org the project lives in ("alex"), Sam edits in it
+// ---- Accounts: Alex owns the org the project lives in ("alex"), Riley edits in it
 const alex = testAccount(dataDir, { login: "alex", name: "Alex" });
-const sam = testAccount(dataDir, { login: "sam", name: "Sam", role: "editor", in: alex.org });
+const riley = testAccount(dataDir, { login: "riley", name: "Riley", role: "editor", in: alex.org });
 
 const server = spawn(
   process.execPath,
@@ -164,9 +164,11 @@ async function audit(p, file) {
   if (leaks.length) result.leaks.push({ file, leaks });
 }
 /** A full-page PNG of @a p, audited. @a park: the pointer off the page first (no hover states or tooltips; not on
- *  a page whose pointer is part of the scene: it is that user's cursor on the other pages). */
+ *  a page whose pointer is part of the scene: it is that user's cursor on the other pages). The status bar's last
+ *  message is cleared first ("2 sheets loaded in 180 ms", "Downloaded …": about an earlier step, not the scene). */
 async function shot(p, file, { park = true } = {}) {
   if (park) await p.page.mouse.move(0, 0, { steps: 1 }).catch(() => {});
+  await ev(p, () => (document.getElementById("status").textContent = ""));
   await p.page.waitForTimeout(400);
   await p.page.screenshot({ path: join(out, file), type: "png" });
   await audit(p, file);
@@ -204,13 +206,24 @@ function segments(text) {
   return [...text.matchAll(re)].map((m) => ({ a: [nm(m[1]), nm(m[2])], b: [nm(m[3]), nm(m[4])], layer: m[5], net: m[6], kiid: m[7] }));
 }
 
+/** Distance from @a q to the segment @a a–@a b (nm). */
+function toSegment(q, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = dx || dy ? Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy))) : 0;
+  return Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy);
+}
+
 /**
- * A two-pad net routed with one chain of segments on one layer, no vias or arcs: what Sam rips up and routes again.
+ * A two-pad net routed with one chain of segments on one layer, no vias or arcs: what Riley rips up and routes again.
  * Returns its segments' kiids and the chain's vertices from one pad to the other (the chain's ends are the pads').
  * (Pads are footprints' children, not listed as board items: they are counted from the board file.)
+ * Preferred: on the front copper (drawn above the back layer's ground pour, so the route in progress reads at a
+ * glance), across open board (few other tracks or footprints beside it), about 30 mm long.
  */
 async function pickNet(p) {
   const text = await ev(p, () => window.sharedcopper.collab.boardText());
+  const fpBoxes = (await ev(p, () => window.sharedcopper.collab.list("FOOTPRINT"))).map((f) => f.bbox);
+  const all = segments(text);
   // Each pad's, via's and arc's own block (KiCad's formatter: a block closes on its own line at its indent)
   const netsIn = (re) => [...text.matchAll(re)].map((m) => new RegExp(NET).exec(m[0])?.[1]).filter(Boolean);
   const padsOf = new Map();
@@ -245,13 +258,31 @@ async function pickNet(p) {
     }
     if (left.size) continue;
     const length = segs.reduce((n, s) => n + Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]), 0);
-    // Long enough to read at the hero's zoom, with a few corners to follow; short enough to stay in one area
-    const score = Math.abs(length - 30e6) / 1e6 + (verts.length < 4 ? 20 : 0) + (verts.length > 8 ? 10 : 0);
-    candidates.push({ net, layer: segs[0].layer, kiids: segs.map((s) => s.kiid), verts, length, score });
+    // How crowded its path is: points every 0.5 mm (but the 3 mm at each pad) with another net's track within 1 mm,
+    // or inside a footprint
+    let along = 0, samples = 0, crowded = 0;
+    for (let i = 0; i + 1 < verts.length; i++) {
+      const [a, b] = [verts[i], verts[i + 1]];
+      const leg = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let d = 0; d < leg; d += 0.5e6) {
+        const at = along + d;
+        if (at < 3e6 || at > length - 3e6) continue;
+        const q = [a[0] + ((b[0] - a[0]) * d) / leg, a[1] + ((b[1] - a[1]) * d) / leg];
+        samples++;
+        const nearTrack = all.some((s) => s.net !== net && toSegment(q, s.a, s.b) < 1e6);
+        const inFootprint = fpBoxes.some(([x, y, w, h]) => q[0] > x && q[0] < x + w && q[1] > y && q[1] < y + h);
+        if (nearTrack || inFootprint) crowded++;
+      }
+      along += leg;
+    }
+    const crowd = samples ? crowded / samples : 1;
+    // Long enough to read at the hero's zoom, short enough to stay in one area; the front layer; open board
+    const score = Math.abs(length - 30e6) / 1e6 + (segs[0].layer === "F.Cu" ? 0 : 50) + crowd * 40 + (verts.length > 8 ? 10 : 0);
+    candidates.push({ net, layer: segs[0].layer, kiids: segs.map((s) => s.kiid), verts, length, crowd: Math.round(crowd * 100) / 100, score });
   }
   candidates.sort((x, y) => x.score - y.score);
   if (!candidates.length) throw new Error("no two-pad net routed with one chain of segments");
-  return { pick: candidates[0], others: candidates.slice(1, 6).map((c) => [c.net, Math.round(c.length / 1e5) / 10, c.verts.length]) };
+  return { pick: candidates[0], others: candidates.slice(1, 6).map((c) => [c.net, c.layer, Math.round(c.length / 1e5) / 10, c.verts.length, c.crowd]) };
 }
 
 /** The board's extent (footprints and tracks), nm. */
@@ -281,7 +312,7 @@ async function runDrc(p, pages) {
 let A = null;
 let S = null;
 try {
-  // ---- The project: KiCad's pic_programmer demo, uploaded by Alex into his org
+  // ---- The project: KiCad's pic_programmer demo, uploaded by Alex into their org
   {
     const files = await walk(join(demos, PROJECT));
     // The footprint library checks set to Ignore (Board Setup > Violation Severity): they check the footprints
@@ -303,27 +334,30 @@ try {
     note("uploaded", { projectUrl, files: Object.keys(files).length });
   }
   A = await open(alex);
-  S = await open(sam);
+  S = await open(riley);
   const both = [A, S];
   for (const p of both) await ev(p, () => window.sharedcopper.project.setMode("board"));
-  result.drawnWith = { Alex: await ev(A, () => window.sharedcopper.rendererInfo()), Sam: await ev(S, () => window.sharedcopper.rendererInfo()) };
+  result.drawnWith = { Alex: await ev(A, () => window.sharedcopper.rendererInfo()), Riley: await ev(S, () => window.sharedcopper.rendererInfo()) };
 
   // DRC on the demo as uploaded (what the hero's badge will say, but for the connection ripped up below)
   result.drcAsUploaded = await runDrc(A, both);
   note("DRC as uploaded", result.drcAsUploaded);
 
-  // ---- (a) hero: Sam rips up a net and routes it again while Alex watches
+  // ---- (a) hero: Riley rips up a net and routes it again while Alex watches
   const { pick, others } = await pickNet(A);
-  note("net to route", { net: pick.net, layer: pick.layer, lengthMm: Math.round(pick.length / 1e5) / 10, vertices: pick.verts.length, others });
+  note("net to route", { net: pick.net, layer: pick.layer, lengthMm: Math.round(pick.length / 1e5) / 10, vertices: pick.verts.length, crowd: pick.crowd, others });
   const box = await boardBox(A);
   const st = await ev(A, () => document.getElementById("stage").getBoundingClientRect().toJSON());
-  const nmPerPx = Math.max((box[2] * HERO_ZOOM) / st.width, (box[3] * HERO_ZOOM) / st.height);
-  // Centred mostly on the route, kept on the board
-  const rc = pick.verts.reduce((s, v) => [s[0] + v[0] / pick.verts.length, s[1] + v[1] / pick.verts.length], [0, 0]);
+  // Framed on the route: its extent about 70% of the canvas (but at least 35% of the board across), centred on it,
+  // kept on the board
+  const xs = pick.verts.map((v) => v[0]), ys = pick.verts.map((v) => v[1]);
+  const rbox = [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+  const nmPerPx = Math.max(rbox[2] / (0.7 * st.width), rbox[3] / (0.7 * st.height), (box[2] * 0.35) / st.width);
+  const rc = [rbox[0] + rbox[2] / 2, rbox[1] + rbox[3] / 2];
   const halfW = (st.width / 2) * nmPerPx, halfH = (st.height / 2) * nmPerPx;
   const clamp = (v, lo, hi) => (lo > hi ? (lo + hi) / 2 : Math.min(Math.max(v, lo), hi));
-  const cx = clamp(0.3 * (box[0] + box[2] / 2) + 0.7 * rc[0], box[0] + halfW, box[0] + box[2] - halfW);
-  const cy = clamp(0.3 * (box[1] + box[3] / 2) + 0.7 * rc[1], box[1] + halfH, box[1] + box[3] - halfH);
+  const cx = clamp(rc[0], box[0] + halfW, box[0] + box[2] - halfW);
+  const cy = clamp(rc[1], box[1] + halfH, box[1] + box[3] - halfH);
   for (const p of both) await boardView(p, cx, cy, nmPerPx);
 
   await ev(S, (k) => window.sharedcopper.collab.remove(k), pick.kiids);
@@ -332,7 +366,7 @@ try {
   result.drcHero = await runDrc(S, both);
   note("DRC with the net ripped up", result.drcHero);
 
-  // Sam routes along the old path: every corner but the last fixed by clicks, then the head part way along the last leg
+  // Riley routes along the old path: every corner fixed by clicks, then the head three quarters along the last leg
   await S.page.click("#tool-route");
   await waitIn(S, () => document.getElementById("tool-route").getAttribute("aria-pressed") === "true");
   // The router on the net's layer (its two pads are through-hole: the active layer decides)
@@ -346,7 +380,7 @@ try {
   await S.page.mouse.move(startAt.x, startAt.y);
   await S.page.mouse.click(startAt.x, startAt.y);
   await waitIn(S, () => window.sharedcopper.collab.route.routing, null, 10000);
-  const fixed = Math.max(1, verts.length - 3);
+  const fixed = verts.length - 2;
   const glide = async (from, to, steps = 8) => {
     for (let i = 1; i <= steps; i++) {
       await S.page.mouse.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
@@ -361,24 +395,29 @@ try {
     at = verts[i];
   }
   const next = verts[fixed + 1];
-  const head = { x: at.x + (next.x - at.x) * 0.65, y: at.y + (next.y - at.y) * 0.65 };
+  const head = { x: at.x + (next.x - at.x) * 0.75, y: at.y + (next.y - at.y) * 0.75 };
   await glide(at, head);
   await S.page.waitForTimeout(300);
-  await waitIn(A, () => [...window.sharedcopper.collab.session.peers.values()].some((p) => p.name === "Sam" && p.presence.route?.tracks?.length && p.presence.cursor), null, 10000);
+  await waitIn(A, () => [...window.sharedcopper.collab.session.peers.values()].some((p) => p.name === "Riley" && p.presence.route?.tracks?.length && p.presence.cursor), null, 10000);
   await A.page.waitForTimeout(500);
   result.heroPresence = await ev(A, () => [...window.sharedcopper.collab.session.peers.values()].map((p) => ({ name: p.name, route: p.presence.route ? { net: p.presence.route.net, tracks: p.presence.route.tracks?.length } : null, cursor: !!p.presence.cursor })));
   result.heroDrcLine = await ev(A, () => document.getElementById("drc-summary").textContent);
+  const chrome = () => ev(A, () => getComputedStyle(document.querySelector(".toolbar")).backgroundColor);
+  result.heroChrome = { light: await chrome() };
   await shot(A, "hero-light.png");
   await A.page.emulateMedia({ colorScheme: "dark" });
+  await A.page.waitForTimeout(300);
+  result.heroChrome.dark = await chrome();
+  if (result.heroChrome.dark === result.heroChrome.light) throw new Error(`the dark hero has the light chrome (${result.heroChrome.light})`);
   await shot(A, "hero-dark.png");
   await A.page.emulateMedia({ colorScheme: "light" });
-  // Sam's own screen, for comparison (his pointer stays where it is: the router's head follows it)
-  await shot(S, "hero-sam-light.png", { park: false });
+  // Riley's own screen, for comparison (their pointer stays where it is: the router's head follows it)
+  await shot(S, "hero-riley-light.png", { park: false });
   await S.page.emulateMedia({ colorScheme: "dark" });
-  await shot(S, "hero-sam-dark.png", { park: false });
+  await shot(S, "hero-riley-dark.png", { park: false });
   await S.page.emulateMedia({ colorScheme: "light" });
 
-  // The route abandoned (Esc) and Sam's rip-up undone (Ctrl+Z): the board is back to the demo's own routing, to the
+  // The route abandoned (Esc) and Riley's rip-up undone (Ctrl+Z): the board is back to the demo's own routing, to the
   // micron. (A route finished by hand is not the old one exactly, and the ground pour keeps the old route's gap until
   // a refill; a refill is a change to the whole pour, which a compare then shows across the board.)
   await S.page.keyboard.press("Escape");
@@ -388,7 +427,7 @@ try {
   await S.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, rippedSeq, { timeout: 30000 });
   await settle(both);
   const unrouted = (await ev(A, () => window.sharedcopper.collab.ratsnest())).length;
-  note("Sam abandoned the route and undid the rip-up", { unrouted });
+  note("Riley abandoned the route and undid the rip-up", { unrouted });
   if (unrouted) throw new Error(`${unrouted} unrouted after the undo`);
 
   // ---- (c) history: Alex changes a part's value, DRC again, then the ripped-up version compared with live
@@ -403,10 +442,10 @@ try {
     note("Alex changed a value", { ref: part.ref, was, value });
     result.drcFinal = await runDrc(A, both);
     note("DRC after the edits", result.drcFinal);
-    // The version after the rip-up: the last one before Sam's route
+    // The version after the rip-up: the last one before Riley's route
     const vs = (await (await fetch(`${base}/api/boards/${boardId}/history?limit=50`, { headers: { cookie: alex.cookie } })).json()).versions;
     result.versions = vs.map((v) => ({ seq: v.seq, author: v.author, summary: v.summary ?? v.label ?? null }));
-    const target = rippedSeq; // (the board with the net ripped up: before Sam's undo brought the tracks back and Alex's value)
+    const target = rippedSeq; // (the board with the net ripped up: before Riley's undo brought the tracks back and Alex's value)
     await A.page.click("#history-panel .panel-toggle").catch(() => {});
     await waitIn(A, () => document.querySelectorAll("#history-body .history-row").length >= 2, null, 30000);
     const more = A.page.locator(`#history-body .history-row-menu[aria-label="More actions for version ${target}"]`);
@@ -425,11 +464,11 @@ try {
     await shot(A, "history-compare.png");
     await A.page.click(".history-bar button:has-text('Back to live')");
     await waitIn(A, () => document.querySelector(".history-bar").hidden && !document.getElementById("collab-tools").inert);
-    // Alex undoes his value (the schematic still says the old one: Update PCB below would list it), DRC again
+    // Alex undoes their value (the schematic still says the old one: Update PCB below would list it), DRC again
     await ev(A, () => window.sharedcopper.collab.session.undo());
     await settle(both);
     result.drcAfterUndo = await runDrc(A, both);
-    note("Alex undid his value; DRC", result.drcAfterUndo);
+    note("Alex undid their value; DRC", result.drcAfterUndo);
   }
 
   // ---- (d) Fabrication Outputs: Gerbers generated
@@ -446,7 +485,7 @@ try {
     result.fabDownload = d.suggestedFilename();
   }
 
-  // ---- (b) the schematic: Sam changes a value and stays on the symbol; Alex previews Update PCB from Schematic
+  // ---- (b) the schematic: Riley changes a value and stays on the symbol; Alex previews Update PCB from Schematic
   {
     for (const p of both) await ev(p, () => window.sharedcopper.project.setMode("sch"));
     await A.page.waitForTimeout(800);
@@ -466,7 +505,7 @@ try {
     await A.page.waitForTimeout(500);
     await ev(S, ([k]) => window.sharedcopper.project.setProps(k, { Value: "4.7K" }), [sym.uuid]);
     await settle(both);
-    // Sam selects it and rests his pointer on it: a point near its centre where a hit test finds the symbol
+    // Riley selects it and rests their pointer on it: a point near its centre where a hit test finds the symbol
     const at = await ev(S, async ([x, y, ref]) => {
       const prj = window.sharedcopper.project;
       const r = document.getElementById("sch-canvas").getBoundingClientRect();
@@ -482,21 +521,38 @@ try {
     await S.page.mouse.move(at.x, at.y);
     await S.page.mouse.click(at.x, at.y);
     await S.page.mouse.move(at.x + 40, at.y + 24, { steps: 4 });
-    await waitIn(A, () => [...window.sharedcopper.project.session.peers.values()].some((p) => p.name === "Sam" && p.presence.cursor), null, 10000).catch(() => {});
-    note("Sam changed a value on the schematic", { ref: sym.ref, sheet: sym.path });
+    await waitIn(A, () => [...window.sharedcopper.project.session.peers.values()].some((p) => p.name === "Riley" && p.presence.cursor), null, 10000).catch(() => {});
+    note("Riley changed a value on the schematic", { ref: sym.ref, sheet: sym.path });
     await A.page.locator("#sch-canvas").click({ position: { x: 5, y: 5 } });
     await A.page.keyboard.press("Escape");
     await ev(A, () => window.sharedcopper.project.updatePcb.show());
     await A.page.waitForFunction(() => window.sharedcopper.project.updatePcb.last, null, { timeout: 60000 });
     await ev(A, () => window.sharedcopper.project.updatePcb.preview());
     await A.page.waitForTimeout(600);
-    // Infos hidden (KiCad's "Processing symbol…" lines): the actions and warnings, with Sam's change in view
+    // Infos hidden (KiCad's "Processing symbol…" lines): the actions and warnings, with Riley's change in view
     const infos = A.page.locator('#sch-update-pcb .chip[data-severity="info"]');
     await infos.click();
     await A.page.waitForTimeout(300);
     if (/Processing symbol/.test(await ev(A, () => document.getElementById("sch-update-pcb").innerText))) await infos.click();
     await A.page.waitForTimeout(300);
-    await A.page.locator("#sch-update-pcb").getByText(/value from .* to 4\.7K/).first().scrollIntoViewIfNeeded().catch(() => {});
+    // The list scrolled to start at a whole entry, as far down as keeps Riley's change in view
+    result.updatePcbScroll = await ev(A, () => {
+      const lines = [...document.querySelectorAll("#sch-update-pcb .report-lines li")].filter((li) => li.getClientRects().length);
+      const mine = lines.find((li) => /value from .* to 4\.7K/.test(li.textContent));
+      if (!mine) return { error: "Riley's change is not listed" };
+      let box = mine.parentElement;
+      while (box && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+      if (!box) return { scrolled: false };
+      const view = () => box.getBoundingClientRect().top + box.clientTop;
+      const first = lines.find((li) => mine.getBoundingClientRect().bottom - li.getBoundingClientRect().top <= box.clientHeight) ?? mine;
+      // Riley's change is the list's last entry: scrolled to the end, a list whose height isn't whole entries starts on
+      // a fragment. Its height trimmed (by less than a line) to the entries from the first whole one.
+      const pad = parseFloat(getComputedStyle(box).paddingTop) + parseFloat(getComputedStyle(box).paddingBottom);
+      if (mine === lines.at(-1)) box.style.maxHeight = `${Math.ceil(mine.getBoundingClientRect().bottom - first.getBoundingClientRect().top + pad)}px`;
+      box.scrollTop += first.getBoundingClientRect().top - view();
+      return { scrolled: true, box: box.id || box.className, first: first.textContent.slice(0, 80), last: mine.textContent.slice(0, 80) };
+    });
+    if (result.updatePcbScroll.error) throw new Error(result.updatePcbScroll.error);
     result.updatePcb = (await ev(A, () => window.sharedcopper.project.updatePcb.last?.report ?? [])).filter((l) => l.severity !== "info").map((l) => l.text).slice(0, 12);
     await shot(A, "schematic-update-pcb.png");
     await ev(A, () => window.sharedcopper.project.updatePcb.hide());
