@@ -6,8 +6,9 @@
 // loaders and OCCT, core-harness/src/models_embind.cpp), and the core reads the scenes (core-harness/src/
 // model_scenes.h). The job worker's core has OCCT too (kicad-web-core-mcad), and its 3D model exports (STEP, STL,
 // ...) read the model files themselves. This file finds the files a board names: the project's own from its git
-// tree, KiCad's library models from a ModelLibrary (kicad-packages3D at models.lock's commit, fetched one file at a
-// time and kept), and keeps each scene by its file's SHA-256 so a model is converted once.
+// repository (its KiCad files and the others beside them, B3d: lib/3d/*.step), KiCad's library models from a
+// ModelLibrary (kicad-packages3D at models.lock's commit, fetched one file at a time and kept), and keeps each scene by
+// its file's SHA-256 so a model is converted once.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -185,6 +186,19 @@ export interface PreparedModel {
 }
 
 type BoardFiles = { pcb: Uint8Array; pro: Uint8Array | null; stem: string };
+
+/**
+ * A file of the repository at the commit drawn, by its path (the project folder is the repository's root): the
+ * project's KiCad files and the others beside them (B3d: its own 3D models, lib/3d/*.step); null when the commit has
+ * none there. Throws when it can't be read (too large), which the board's model gives as the reason it's missing.
+ */
+export type RepoFiles = (path: string) => Promise<Uint8Array | null>;
+
+/** A RepoFiles of just @a tree's files. */
+export const repoFilesOf =
+  (tree: Map<string, Uint8Array>): RepoFiles =>
+  async (path) =>
+    tree.get(path) ?? null;
 type Missing = Map<string, { reference: string; model: string; reason: string }>;
 
 /** The files a board's models are in, as found before anything is fetched. */
@@ -203,7 +217,7 @@ const byReference = (a: { reference: string; model: string }, b: { reference: st
 /**
  * The board's 3D views and model files: its models found (here) and given to the job worker, which turns them into
  * scenes for KiCad's raytracer, or reads them itself in KiCad's STEP exporter.
- * @a tree is the project's files by their path in the repository (the project folder is its root).
+ * @a files reads the repository's files at the commit drawn (RepoFiles).
  */
 export class BoardRenderer {
   private readonly jobs: JobRunner;
@@ -218,29 +232,29 @@ export class BoardRenderer {
     this.log = log;
   }
 
-  async render(board: BoardFiles, tree: Map<string, Uint8Array>, views: RenderViews): Promise<RenderedViews> {
-    return (await this.prepare(board, tree, views)).draw();
+  async render(board: BoardFiles, files: RepoFiles, views: RenderViews): Promise<RenderedViews> {
+    return (await this.prepare(board, files, views)).draw();
   }
 
   /** The board's models found once (the library's by path only: fetched when drawn or exported), for its views and
    *  its model files. */
-  async prepareBoard(board: BoardFiles, tree: Map<string, Uint8Array>): Promise<{ views(views: RenderViews): PreparedViews; model(exports: ModelExports): PreparedModel }> {
-    const found = await this.find(board, tree);
+  async prepareBoard(board: BoardFiles, files: RepoFiles): Promise<{ views(views: RenderViews): PreparedViews; model(exports: ModelExports): PreparedModel }> {
+    const found = await this.find(board, files);
     return {
       views: (views) => ({ inputs: this.inputs(found, board, views), draw: () => this.draw(board, views, found) }),
       model: (exports) => ({ inputs: this.inputs(found, board, exports), make: () => this.make(board, exports, found) }),
     };
   }
 
-  async prepare(board: BoardFiles, tree: Map<string, Uint8Array>, views: RenderViews): Promise<PreparedViews> {
-    return (await this.prepareBoard(board, tree)).views(views);
+  async prepare(board: BoardFiles, files: RepoFiles, views: RenderViews): Promise<PreparedViews> {
+    return (await this.prepareBoard(board, files)).views(views);
   }
 
-  async prepareModel(board: BoardFiles, tree: Map<string, Uint8Array>, exports: ModelExports): Promise<PreparedModel> {
-    return (await this.prepareBoard(board, tree)).model(exports);
+  async prepareModel(board: BoardFiles, files: RepoFiles, exports: ModelExports): Promise<PreparedModel> {
+    return (await this.prepareBoard(board, files)).model(exports);
   }
 
-  private async find(board: BoardFiles, tree: Map<string, Uint8Array>): Promise<FoundModels> {
+  private async find(board: BoardFiles, files: RepoFiles): Promise<FoundModels> {
     const listed = await this.jobs.pcbModels(board);
     const projectFiles: Record<string, Uint8Array> = {};
     const libraryWanted = new Map<string, PcbModel[]>();
@@ -264,8 +278,19 @@ export class BoardRenderer {
           ? expanded.slice(listed.projectDir.length)
           : null
         : posix.normalize(expanded);
-      if (rel === null || rel.startsWith("../") || !tree.has(rel)) miss("not in the repository");
-      else projectFiles[rel] = tree.get(rel)!;
+      if (rel === null || rel === ".." || rel.startsWith("../") || rel.startsWith("/")) {
+        miss("not in the repository");
+        continue;
+      }
+      let data: Uint8Array | null;
+      try {
+        data = await files(rel);
+      } catch (e) {
+        miss((e as Error).message);
+        continue;
+      }
+      if (data) projectFiles[rel] = data;
+      else miss("not in the repository");
     }
     return { listed: listed.models, projectFiles, libraryWanted, missing };
   }

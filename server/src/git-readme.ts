@@ -25,8 +25,9 @@ export const RENDER_INDEX = "index.json";
 export const README = "README.md";
 /** Where B3d-2 kept the renders on master: SharedCopper's next commit removes them. */
 export const OLD_RENDER_DIR = ".sharedcopper/renders";
-/** Bump to redraw every project's renders on its next sync (new views or options). */
-export const RENDER_VERSION = 3;
+/** Bump to redraw every project's renders on its next sync (new views or options). 4: the board's own 3D models
+ *  outside the KiCad project's files (B3d: lib/3d/*.step) are read from the commit (RenderIndex.otherFiles). */
+export const RENDER_VERSION = 4;
 export const MARK_START = "<!-- sharedcopper:start -->";
 export const MARK_END = "<!-- sharedcopper:end -->";
 
@@ -94,6 +95,9 @@ export interface RenderIndex {
   /** What a group of files was made from, as a hash (git-source.ts: "3d", the 3D views; "model", the 3D model): a
    *  later state whose group hashes the same keeps those files instead of making them again. */
   inputs?: Record<string, string>;
+  /** The files outside the KiCad project the renders read (B3d: the board's own 3D models) -> their blob in the commit
+   *  drawn (null: it had none there). The renders are drawn again when one changes, though the state is the same. */
+  otherFiles?: Record<string, string | null>;
 }
 
 /** "the STEP file", "the STL file" */

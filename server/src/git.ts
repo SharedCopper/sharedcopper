@@ -84,6 +84,7 @@ import {
   type RenderIndex,
   type RenderSummary,
 } from "./git-readme.ts";
+import type { RepoFiles } from "./models.ts";
 import { isProjectPath } from "./projects.ts";
 
 // ---- The seam
@@ -183,9 +184,10 @@ export interface GitProjectSource {
   dir(project: string): string;
   /** The project's title (a new README.md's heading). */
   title(project: string): string;
-  /** The PCB's and the schematic's renders of a state, from its files (@a tree, as tree() gives them), keeping
-   *  @a previous ones whose inputs are the same. */
-  render(project: string, state: GitState, tree: Map<string, Uint8Array>, previous: PreviousRenders): Promise<GitRenders>;
+  /** The PCB's and the schematic's renders of a state, from its files (@a tree, as tree() gives them, and @a other,
+   *  the files outside the project in the commit drawn: B3d, the board's own 3D models), keeping @a previous ones
+   *  whose inputs are the same. */
+  render(project: string, state: GitState, tree: Map<string, Uint8Array>, other: RepoFiles, previous: PreviousRenders): Promise<GitRenders>;
   state(project: string): Promise<GitState>;
   /** The first commit (the upload) and its state. */
   initial(project: string): Promise<{ state: GitState; plan: CommitPlan }>;
@@ -656,6 +658,27 @@ export class FileGitBridge implements GitBridge {
     return tip;
   }
 
+  /** The blob at @a path in @a rev (a ref or commit id), or null when it has none there (or not a file). */
+  private async blobAt(repo: string, rev: string, path: string): Promise<string | null> {
+    const obj = await this.inRepo(repo, ["rev-parse", "--verify", "--quiet", `${rev}:${path}`], { ok: [0, 1, 128] });
+    if (obj.code) return null;
+    const sha = obj.stdout.toString().trim();
+    return (await this.inRepo(repo, ["cat-file", "-t", sha])).stdout.toString().trim() === "blob" ? sha : null;
+  }
+
+  /** A blob's bytes (@a path, for the error); throws (413) when it is over maxBytes. */
+  private async readBlob(repo: string, sha: string, path: string): Promise<Buffer> {
+    const size = Number((await this.inRepo(repo, ["cat-file", "-s", sha])).stdout.toString().trim());
+    if (size > this.maxBytes) throw Object.assign(new Error(`${path} is larger than ${this.maxBytes >> 20} MB`), { status: 413 });
+    return (await this.inRepo(repo, ["cat-file", "blob", sha])).stdout;
+  }
+
+  /** Whether @a commit has each of @a files (RenderIndex.otherFiles: path -> blob, null for none) as they were. */
+  private async sameOtherFiles(repo: string, commit: string, files: Record<string, string | null> | undefined) {
+    for (const [path, blob] of Object.entries(files ?? {})) if ((await this.blobAt(repo, commit, path)) !== blob) return false;
+    return true;
+  }
+
   /** Every file of a commit (`git ls-tree -r`; @a paths: only these, @a env: a push's quarantine). */
   private async lsTree(repo: string, commit: string, paths: string[] = [], env?: NodeJS.ProcessEnv): Promise<TreeEntry[]> {
     const out = (await this.inRepo(repo, ["ls-tree", "-r", "-z", "--full-tree", commit, ...(paths.length ? ["--", ...paths] : [])], { env })).stdout.toString("utf8");
@@ -763,7 +786,8 @@ export class FileGitBridge implements GitBridge {
 
   /**
    * The renders branch (git-readme.ts RENDERS_REF) for @a tip's state: kept when its index says it shows that
-   * state, else drawn again (GitProjectSource.render, keeping the files whose inputs are the same) into a new
+   * state and the files outside the project it read (the board's own 3D models) are the same in @a tip, else drawn
+   * again (GitProjectSource.render, keeping the files whose inputs are the same) into a new
    * commit with no parent, by SharedCopper at the tip's time, that replaces the branch (unless its files came out
    * the same). Files over MAX_FILE_BYTES are left out, with why. No reflog: a replaced commit is unreachable at
    * once, and the repository drops it (prune). Its commit (null: none), and whether a render asked for a retry.
@@ -778,12 +802,29 @@ export class FileGitBridge implements GitBridge {
     };
     const indexBytes = await file(RENDER_INDEX);
     const index = parseIndex(indexBytes ? Buffer.from(indexBytes).toString("utf8") : null);
-    if (index && index.version === RENDER_VERSION && index.schematic === state.schematic && index.board === state.board && !index.retry) return { commit: current, retry: false };
+    if (
+      index &&
+      index.version === RENDER_VERSION &&
+      index.schematic === state.schematic &&
+      index.board === state.board &&
+      !index.retry &&
+      (await this.sameOtherFiles(repo, tip.sha, index.otherFiles))
+    )
+      return { commit: current, retry: false };
 
     const t0 = performance.now();
     let r: GitRenders;
+    // The files outside the project that the renders read (the board's own 3D models), and their blobs: the renders
+    // are drawn again when one changes, though the state is the same (RenderIndex.otherFiles)
+    const otherFiles: Record<string, string | null> = {};
+    const other: RepoFiles = async (path) => {
+      if (isProjectPath(path)) return null;
+      const blob = await this.blobAt(repo, tip.sha, path);
+      otherFiles[path] = blob;
+      return blob ? new Uint8Array(await this.readBlob(repo, blob, path)) : null;
+    };
     try {
-      r = await this.source.render(project, state, await this.source.tree(project, state), { index, file: async (name) => (index?.files[name] !== undefined ? file(name) : null) });
+      r = await this.source.render(project, state, await this.source.tree(project, state), other, { index, file: async (name) => (index?.files[name] !== undefined ? file(name) : null) });
     } catch (e) {
       if (e instanceof GitError) throw e;
       r = { files: new Map(), summary: { board: null, sheets: 0 }, errors: [`the PCB and schematic: ${(e as Error).message}`], modelErrors: [] };
@@ -806,6 +847,7 @@ export class FileGitBridge implements GitBridge {
       ...(modelErrors.length ? { modelErrors } : {}),
       ...(r.retry ? { retry: true } : {}),
       ...(r.inputs && Object.keys(r.inputs).length ? { inputs: r.inputs } : {}),
+      ...(Object.keys(otherFiles).length ? { otherFiles: Object.fromEntries(Object.entries(otherFiles).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) } : {}),
     };
     files.set(RENDER_INDEX, utf8.encode(formatIndex(next)));
     files.set(README, utf8.encode(detailsReadme(this.readmeInfo(project, state), next)));

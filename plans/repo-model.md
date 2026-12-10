@@ -106,11 +106,14 @@ Task plan and findings: [git-overlay-b3d.md](git-overlay-b3d.md). Code: `server/
   replaced, so the same state draws the same bytes. `index.json` records which state they show (schematic
   and board seqs, a render version), each file's size, the board summary (copper layers, outline size,
   thickness, footprints front and back), and why a render or model file is missing. The branch is drawn
-  again only when the state's seqs differ or the render version is bumped: no churn.
+  again only when the state's seqs differ, a file outside the project the renders read changed (`otherFiles`), or
+  the render version is bumped: no churn.
 - **3D views (B3d-2, [pcb-iso-renders.md](pcb-iso-renders.md)):** `pcb-iso-front.png` and `pcb-iso-back.png`,
   KiCad's `pcb render` (the raytracer) from above each side with the footprints' 3D models: KiCad's library
   models from kicad-packages3D at `models.lock`'s commit, fetched as boards name them and kept under
-  `DATA_DIR/models3d`; the project's own from the state's tree. `index.json`'s summary lists the models the
+  `DATA_DIR/models3d`; the project's own from the commit (its KiCad files from the state, the others, such as
+  `lib/3d/*.step`, from repo.git; `index.json`'s `otherFiles` keeps their blobs, and a commit that changes one draws
+  the renders again though the state is the same). `index.json`'s summary lists the models the
   views go without (not in the library or the repository). If the library can't be reached, the views are
   left out and `index.json` says `retry`: the mirror syncs once more 10 minutes later. `index.json`'s
   `inputs["3d"]` hashes what the views are drawn from (the board, its project file, the project's model files

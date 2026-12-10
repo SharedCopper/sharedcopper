@@ -17,8 +17,10 @@
 //      on sharedcopper/<Pacific date>, the project list says so; the next sync fast-forwards that
 //      branch; a merge on the mirror then comes back in
 //   6. B3d: README prose on the mirror comes in without an import; blocked (a second PCB on the
-//      mirror): nothing imported, the reason in the status, removing it brings the mirror back in; docs
-//      on the mirror while SharedCopper has an import of its own: merged (both parents), not diverged
+//      mirror): nothing imported, the reason in the status, removing it brings the mirror back in; the
+//      board's own 3D model beside the project (${KIPRJMOD}/lib/3d/, only in git) drawn in the 3D views and
+//      exported in the STEP, and drawn again when only it changes; docs on the mirror while SharedCopper has
+//      an import of its own: merged (both parents), not diverged
 //   7. a tag the mirror already has elsewhere: refused, never replaced
 //   8. the GitHub App: the installation token asked for that repository with contents:write, git
 //      authenticated with it; a repository without the App installed is an error that says so
@@ -415,6 +417,61 @@ try {
   st = await syncNow(id);
   sc = refsOf(scUrl);
   check("blocked: removing it brings the mirror back in", st.result === "imported" && sc.get("refs/heads/master") === oneBoard, st);
+  // The board's own 3D model beside the project, as the head board's repository has them now (lib/3d/, outside the
+  // KiCad files, so only in git; named `${KIPRJMOD}/lib/3d/...`): found in the commit, drawn in the 3D views and
+  // exported in the STEP. The file is a library STEP the server fetched for the first renders (its cache), at the path
+  // the board then names for J1's USB-C connector; a commit that changes only it draws them again
+  const ownName = "USB-C_HRO_TYPE-C-31-M-12.step";
+  const ownModel = `lib/3d/${ownName}`;
+  const libSteps = Object.entries(readTree(join(data, "models3d", "packages3D")))
+    .filter(([p, d]) => p.endsWith(".step") && d.length < 3e6)
+    .sort(([, a], [, b]) => b.length - a.length);
+  type Index6 = { otherFiles?: Record<string, string | null>; summary: { models?: { total: number; missing: { model: string }[] } } };
+  const before6 = rendersAt("renders6a");
+  hostGit(m1, ["pull", "-q", "--ff-only"]);
+  const pcbPath = join(m1, "esp-xb2-head.kicad_pcb");
+  const pcbText = readFileSync(pcbPath, "utf8");
+  const outsideRef = `\${KIPRJMOD}/../lib/3d/${ownName}`;
+  check("own 3D model: the board names J1's outside the repository; the server's cache has library STEPs to use", pcbText.includes(`(model "${outsideRef}"`) && libSteps.length >= 2, libSteps.length);
+  writeFileSync(pcbPath, pcbText.replaceAll(`(model "${outsideRef}"`, `(model "\${KIPRJMOD}/${ownModel}"`));
+  mkdirSync(join(m1, "lib/3d"), { recursive: true });
+  writeFileSync(join(m1, ownModel), libSteps[0][1]);
+  hostGit(m1, ["add", "esp-xb2-head.kicad_pcb", ownModel]);
+  hostGit(m1, ["commit", "-qm", "J1's 3D model in the repository"], "Erin");
+  hostGit(m1, ["push", "-q"]);
+  const ownBlob1 = gitOk(m1, ["rev-parse", `HEAD:${ownModel}`]).trim();
+  st = await syncNow(id);
+  const own1 = rendersAt("renders6b");
+  const index6b = JSON.parse(own1.text("index.json")) as Index6;
+  const was6 = (JSON.parse(before6.text("index.json")) as Index6).summary.models!;
+  const m6 = index6b.summary.models!;
+  check(
+    "own 3D model: the PCB imported; the model found in the commit, drawn in the 3D views and exported in the STEP (no longer missing)",
+    st.result === "imported" &&
+      index6b.otherFiles?.[ownModel] === ownBlob1 &&
+      m6.total === was6.total &&
+      m6.missing.length === was6.missing.length - 1 &&
+      !m6.missing.some((m) => m.model.includes(ownName)) &&
+      !own1.file("pcb-iso-front.png").equals(before6.file("pcb-iso-front.png")) &&
+      own1.file("pcb.step").length > before6.file("pcb.step").length + 10_000,
+    { st, index6b, was: was6.missing.length, step: [before6.file("pcb.step").length, own1.file("pcb.step").length] },
+  );
+  hostGit(m1, ["pull", "-q", "--ff-only"]);
+  writeFileSync(join(m1, ownModel), libSteps[1][1]);
+  hostGit(m1, ["commit", "-qam", "J1's 3D model, another"], "Erin");
+  hostGit(m1, ["push", "-q"]);
+  const ownBlob2 = gitOk(m1, ["rev-parse", `HEAD:${ownModel}`]).trim();
+  st = await syncNow(id);
+  const own2 = rendersAt("renders6c");
+  check(
+    "own 3D model changed alone: no import; the 3D views and STEP made again with the new file",
+    st.result === "imported" &&
+      (st.lines ?? []).some((l) => /changes only files outside the KiCad project/.test(l)) &&
+      (JSON.parse(own2.text("index.json")) as Index6).otherFiles?.[ownModel] === ownBlob2 &&
+      !own2.file("pcb-iso-front.png").equals(own1.file("pcb-iso-front.png")) &&
+      !own2.file("pcb.step").equals(own1.file("pcb.step")),
+    st,
+  );
   // docs on the mirror while SharedCopper takes an import of its own: both sides moved
   mkdirSync(join(m1, "docs"), { recursive: true });
   writeFileSync(join(m1, "docs/pinout.md"), "# Pinout\n");

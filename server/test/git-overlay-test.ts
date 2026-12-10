@@ -14,7 +14,8 @@
 // section kept to SharedCopper while the user's prose stays; a README without markers left alone; the
 // renders branch (plans/pcb-3d-export-b3d3.md) made at a mirror sync: one commit with no parent, hidden on
 // SharedCopper, refused to pushes, without a reflog, pushed to the mirror after master and forced there,
-// redrawn only when the state changes, the 3D views and model kept when the board hasn't, a failed render and
+// redrawn only when the state changes (or the board's own 3D model beside the project, read from the commit drawn),
+// the 3D views and model kept when the board hasn't, a failed render and
 // a retry said in its README.md, replaced commits pruned, hidden in an older repository too; a mirror's
 // opaque-only commits imported as a fast-forward and, when both sides moved, merged (a README conflict
 // settled in SharedCopper's section); a mirror whose project files diverged still goes to a dated branch,
@@ -30,6 +31,7 @@ import { parseArgs } from "node:util";
 import { FileGitBridge, type GitCommitRecord, type GitCommitStore, type GitName, type GitProjectSource, type GitRenders, type MirrorRemote, type PreviousRenders, type PushInput, type PushOutcome } from "../src/git.ts";
 import { sameState, timeline, uploadCommit, type GitState, type GitStep, type GitVersion } from "../src/git-plan.ts";
 import { MARK_END, MARK_START, RENDERS_REF } from "../src/git-readme.ts";
+import type { RepoFiles } from "../src/models.ts";
 
 const { values: opt } = parseArgs({ options: { out: { type: "string" }, port: { type: "string", default: "18700" } } });
 if (!opt.out) throw new Error("--out is required");
@@ -48,6 +50,8 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 
 const ISO = ["pcb-iso-front.png", "pcb-iso-back.png"];
 const MODEL = ["pcb.step", "pcb.stl"];
+/** The fake board's own 3D model, beside the project's KiCad files (B3d: outside them, so only in git). */
+const U1_MODEL = "lib/3d/U1.step";
 
 // ---- the fake project: a schematic and a PCB whose files say their version
 const T0 = Date.UTC(2026, 10, 1, 12);
@@ -63,6 +67,10 @@ class FakeSource implements GitProjectSource {
   renderError: string | null = null;
   /** The 3D views' model library out of reach: no 3D views, drawn again on the next sync. */
   renderRetry = false;
+  /** What each render() read of U1_MODEL from the commit (null: none there). */
+  u1: (string | null)[] = [];
+  /** What render() last got asking for a project file as a file outside the project (none: those are tree()'s). */
+  projectFileAsOther: Uint8Array | null | undefined;
   private clock = T0;
 
   live(): GitState {
@@ -106,8 +114,13 @@ class FakeSource implements GitProjectSource {
     t.set("fake.kicad_pcb", Buffer.from(this.pcb.get(s.board!)!));
     return t;
   }
-  async render(_id: string, s: GitState, _tree: Map<string, Uint8Array>, previous: PreviousRenders): Promise<GitRenders> {
+  async render(_id: string, s: GitState, _tree: Map<string, Uint8Array>, other: RepoFiles, previous: PreviousRenders): Promise<GitRenders> {
     this.renders++;
+    // The board's own 3D model (U1: `${KIPRJMOD}/lib/3d/U1.step`) from the commit drawn, as git-source.ts reads it
+    const u1Data = await other(U1_MODEL);
+    const u1 = u1Data ? Buffer.from(u1Data).toString() : null;
+    this.u1.push(u1);
+    this.projectFileAsOther = await other("fake.kicad_pcb");
     const files = new Map<string, Uint8Array>();
     const errors = this.renderError ? [this.renderError] : [];
     if (!this.renderError) files.set("pcb-front.svg", Buffer.from(`<svg>front ${s.board}</svg>\n`));
@@ -126,13 +139,13 @@ class FakeSource implements GitProjectSource {
     };
     if (this.renderRetry) errors.push("the PCB's 3D views: kicad-packages3D 10.0.8 was unreachable; will retry on the next sync");
     else {
-      inputs["3d"] = `board ${s.board}`;
+      inputs["3d"] = `board ${s.board}${u1 === null ? "" : `, U1 ${u1}`}`;
       if (!(await keep("3d", inputs["3d"], ISO))) {
         this.isoDrawn++;
         files.set("pcb-iso-front.png", Buffer.from(`PNG iso front ${s.board}\n`));
         files.set("pcb-iso-back.png", Buffer.from(`PNG iso back ${s.board}\n`));
       }
-      inputs.model = `model of board ${s.board}`;
+      inputs.model = `model of board ${s.board}${u1 === null ? "" : `, U1 ${u1}`}`;
       if (await keep("model", inputs.model, MODEL)) modelErrors.push(...(previous.index!.modelErrors ?? []));
       else {
         this.modelsMade++;
@@ -142,7 +155,9 @@ class FakeSource implements GitProjectSource {
       }
     }
     files.set("schematic.svg", Buffer.from(`<svg>schematic ${s.schematic}</svg>\n`));
-    const models = { total: 3, missing: this.renderRetry ? [] : [{ reference: "J1", model: "${KIPRJMOD}/../lib/3d/J1.step", reason: "not in the repository" }] };
+    const missing = [{ reference: "J1", model: "${KIPRJMOD}/../lib/3d/J1.step", reason: "not in the repository" }];
+    if (u1 === null) missing.push({ reference: "U1", model: `\${KIPRJMOD}/${U1_MODEL}`, reason: "not in the repository" });
+    const models = { total: 3, missing: this.renderRetry ? [] : missing };
     return {
       files,
       summary: { board: { copperLayers: 2, widthMm: 50, heightMm: 30.5, thicknessMm: 1.6, footprints: { front: s.board!, back: 1, total: s.board! + 1 } }, models, sheets: 1 },
@@ -443,7 +458,10 @@ try {
       details10.includes(`2 copper layers · 50 × 30.5 mm · 1.6 mm thick · ${live10.board! + 1} footprints (${live10.board} front, 1 back)`) &&
       details10.includes(`- [pcb.step](pcb.step): STEP 3D model of the board and parts, for mechanical CAD (${`STEP board ${live10.board}\n`.length} bytes)`) &&
       details10.includes("[Open in SharedCopper](https://sc.example/p/p1)") &&
-      details10.includes("1 of 3 3D models is missing from the 3D views and the STEP and STL files:\n\n- J1: `${KIPRJMOD}/../lib/3d/J1.step` (not in the repository)") &&
+      details10.includes(
+        "2 of 3 3D models are missing from the 3D views and the STEP and STL files:\n\n- J1: `${KIPRJMOD}/../lib/3d/J1.step` (not in the repository)\n- U1: `${KIPRJMOD}/lib/3d/U1.step` (not in the repository)\n",
+      ) &&
+      index10.otherFiles?.[U1_MODEL] === null &&
       !details10.includes("## Errors"),
     details10,
   );
@@ -518,6 +536,58 @@ try {
   );
   st = await bridge.syncMirror("p1", remote);
   check("and then nothing: no churn", st.result === "up-to-date" && source.renders === renders10 + 1, { st, renders: source.renders });
+
+  // ---- 10i. the board's own 3D model beside the project (lib/3d/, outside the KiCad files, so only in git): render()
+  // reads it from the commit drawn, and a push that adds or changes only it draws the renders again, though the
+  // project's state is the same; a change to a file they don't read draws nothing
+  const pushModel = async (text: string) => {
+    await gitOk(c1, ["pull", "-q"]);
+    write(c1, U1_MODEL, text);
+    await gitOk(c1, ["add", U1_MODEL]);
+    await gitOk(c1, ["commit", "-q", "-m", "U1's 3D model"]);
+    const p = await git(c1, ["push", "-q", "origin", "HEAD:master"]);
+    if (p.code) throw new Error(`push: ${p.err}`);
+    return (await gitOk(c1, ["rev-parse", `HEAD:${U1_MODEL}`])).trim();
+  };
+  const renders10i = source.renders;
+  const drawn10i = source.isoDrawn;
+  const made10i = source.modelsMade;
+  const state10i = JSON.stringify(source.live());
+  const u1v1 = await pushModel("ISO-10303-21; U1 v1\n");
+  st = await bridge.syncMirror("p1", remote);
+  const r10i = (await ours())!;
+  const index10i = JSON.parse(await show(r10i, "index.json"));
+  const details10i = await show(r10i, "README.md");
+  check(
+    "own 3D model pushed alone: render() reads it from the commit (and no project file through it); the 3D views and model made again; no longer missing",
+    JSON.stringify(source.live()) === state10i &&
+      source.renders === renders10i + 1 &&
+      source.isoDrawn === drawn10i + 1 &&
+      source.modelsMade === made10i + 1 &&
+      source.u1.at(-1) === "ISO-10303-21; U1 v1\n" &&
+      source.projectFileAsOther === null &&
+      index10i.otherFiles?.[U1_MODEL] === u1v1 &&
+      details10i.includes("1 of 3 3D models is missing") &&
+      !details10i.includes("- U1:") &&
+      (await theirs()) === r10i,
+    { renders: source.renders - renders10i, u1: source.u1.at(-1), index10i, details10i },
+  );
+  st = await bridge.syncMirror("p1", remote);
+  check("and then nothing: no churn", st.result === "up-to-date" && source.renders === renders10i + 1, { st, renders: source.renders });
+  const u1v2 = await pushModel("ISO-10303-21; U1 v2\n");
+  st = await bridge.syncMirror("p1", remote);
+  check(
+    "own 3D model changed alone: drawn again with the new file",
+    source.renders === renders10i + 2 && source.u1.at(-1) === "ISO-10303-21; U1 v2\n" && JSON.parse(await show((await ours())!, "index.json")).otherFiles?.[U1_MODEL] === u1v2 && (await theirs()) === (await ours()),
+    { renders: source.renders - renders10i, u1: source.u1.at(-1) },
+  );
+  await gitOk(c1, ["pull", "-q"]);
+  write(c1, "docs/assembly.md", "Solder U1 first.\n");
+  await gitOk(c1, ["add", "docs/assembly.md"]);
+  await gitOk(c1, ["commit", "-q", "-m", "Assembly notes"]);
+  await gitOk(c1, ["push", "-q", "origin", "HEAD:master"]);
+  st = await bridge.syncMirror("p1", remote);
+  check("a file the renders don't read, changed alone: pushed, nothing drawn", st.result === "pushed" && source.renders === renders10i + 2, { st, renders: source.renders - renders10i });
 
   // ---- 12. a README edit on the mirror while SharedCopper has live edits: a fast-forward, then ours on top
   await gitOk(m1, [...adminArgs, "pull", "-q"]);
