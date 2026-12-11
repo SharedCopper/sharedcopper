@@ -419,6 +419,50 @@ test("linking from Settings joins a provider account with a different email, onl
   assert.equal((await sessionOf(jar))?.user.email, "linker@example.com");
 });
 
+test("an org's aliases: owners add, remove and promote them; the API answers by any name; one namespace with slugs", async () => {
+  const owner = await signUp("names@example.com", "Names", "names", true);
+  const other = await signUp("othernames@example.com", "Other", "othernames", true);
+  const jarOf = async (userId: string) => {
+    const j = new Jar();
+    for (const c of (await ctx.test.login({ userId })).headers.get("cookie")!.split("; ")) j.cookies.set(c.slice(0, c.indexOf("=")), c.slice(c.indexOf("=") + 1));
+    return j;
+  };
+  const me = await jarOf(owner.id);
+  const them = await jarOf(other.id);
+  const send = (j: Jar, method: string, path: string, body?: unknown) =>
+    j.fetch(path, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
+
+  let r = await send(me, "POST", "/api/orgs/names/aliases", { slug: "nom" });
+  assert.equal(r.status, 201, await r.clone().text());
+  assert.deepEqual(await r.json(), { slug: "names", aliases: ["nom"] });
+  assert.equal((await send(me, "POST", "/api/orgs/names/aliases", { slug: "othernames" })).status, 409);
+  assert.equal((await send(me, "POST", "/api/orgs/names/aliases", { slug: "api" })).status, 400);
+  // Not an owner: refused; not a member of a personal org: not there
+  assert.equal((await send(them, "POST", "/api/orgs/names/aliases", { slug: "theirs" })).status, 404);
+
+  // Any name finds the org, which answers with its main slug and aliases; a handle's alias finds its user
+  const page = (await (await me.fetch("/api/orgs/nom")).json()) as OrgPage;
+  assert.deepEqual([page.org.slug, page.org.aliases], ["names", ["nom"]]);
+  assert.equal((await accounts.userByHandle("nom"))?.id, owner.id);
+  // Nobody else can make an org by that name
+  r = await send(them, "POST", "/api/orgs", { name: "Nom", slug: "nom" });
+  assert.equal(r.status, 409, await r.clone().text());
+
+  // Promote it: the old main slug is an alias
+  r = await send(me, "POST", "/api/orgs/names/aliases/nom/main");
+  assert.deepEqual(await r.json(), { slug: "nom", aliases: ["names"] });
+  assert.equal((await accounts.personalOrg(owner.id))?.slug, "nom");
+  assert.equal((await send(me, "POST", "/api/orgs/nom/aliases/othernames/main")).status, 400);
+  // Renaming the org to one of its aliases is a promotion's job; to another org's alias, refused
+  r = await send(me, "POST", "/api/auth/organization/update", { organizationId: page.org.id, data: { slug: "names" } });
+  assert.equal(r.status, 400, await r.clone().text());
+
+  r = await send(me, "DELETE", "/api/orgs/nom/aliases/names");
+  assert.deepEqual(await r.json(), { slug: "nom", aliases: [] });
+  assert.equal((await send(me, "DELETE", "/api/orgs/nom/aliases/names")).status, 404);
+  assert.equal(await accounts.orgSlugTaken("names"), false);
+});
+
 test("passkey-first sign-up from an invite, then passkey sign-in; nothing is made without an invite", async () => {
   // Without an invite: the ceremony runs, but no account or passkey is made
   const lone = new Jar();

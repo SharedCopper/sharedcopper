@@ -144,6 +144,16 @@ export const viewStates = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.key] })],
 );
 
+/** An org's other names: /<slug>/... answers as the org's main slug (accounts-db.ts orgAliases). Org slugs and
+ *  aliases are one namespace. */
+export const orgSlugAliases = sqliteTable("org_slug_aliases", {
+  slug: text().primaryKey(),
+  orgId: text("org_id")
+    .notNull()
+    .references(() => organization.id, { onDelete: "cascade" }),
+  createdAt: real("created_at").notNull(),
+}, (t) => [index("org_slug_aliases_org").on(t.orgId)]);
+
 /** Old paths (a rename or a move of a repo or a folder), as GitLab's redirect routes: `<org>[/<folder>...]/<slug>`
  *  redirects (301/308) to the repo or folder now there, and a path under an old folder path to the same path under
  *  its new one (the longest old path a request starts with). */

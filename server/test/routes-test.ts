@@ -50,6 +50,7 @@ import * as t from "../src/db/schema.ts";
 import type { GitBridge } from "../src/git.ts";
 import { cacheHeaders, repoCacheHeaders, sendFile, sendPage } from "../src/http.ts";
 import { rawType, repoRoute, splitRef, type RepoHttp } from "../src/repo-http.ts";
+import { SlugError } from "../src/slugs.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "sc-routes-"));
 const meta = new MetaDb(join(dir, DB_FILE));
@@ -857,4 +858,39 @@ test("the Cloudflare purger: POST /zones/<zone>/purge_cache {tags}, 100 at a tim
   } finally {
     fake.close();
   }
+});
+
+test("an org's alias: 302 / 307 to the main slug after the access check; make main moves the repo redirects", async () => {
+  const bob = (await accounts.orgBySlug("bob"))!;
+  await accounts.addOrgAlias(bob.id, "robert");
+  // One namespace: taken names and reserved ones are refused
+  for (const s of ["alice", "robert", "api", "Not A Slug"]) await assert.rejects(accounts.addOrgAlias(bob.id, s), SlugError, s);
+  assert.equal((await accounts.orgBySlug("robert"))?.id, bob.id);
+  assert.equal(await accounts.orgSlugTaken("robert"), true);
+
+  let r = await get("/robert/secret/-/board?x=1", {}, "u-bob");
+  assert.deepEqual([r.status, r.headers.get("location")], [302, "/bob/secret/-/board?x=1"]);
+  r = await get("/robert/secret.git/git-receive-pack", { method: "POST", body: "x", headers: gitAs("u-bob") }, null);
+  assert.deepEqual([r.status, r.headers.get("location")], [307, "/bob/secret.git/git-receive-pack"]);
+  // Someone who can't read the repo learns nothing from the alias
+  r = await get("/robert/secret", {}, "u-vic");
+  assert.deepEqual([r.status, r.headers.get("location")], [404, null]);
+  const info = (await (await get("/api/repos/robert/secret", {}, "u-bob")).json()) as RepoInfo;
+  assert.equal(info.url, "/bob/secret");
+
+  // A rename's redirect under the old main slug moves with it
+  await accounts.moveRepo(ids.bobs, { slug: "hidden" });
+  await accounts.makeOrgAliasMain(bob.id, "robert");
+  await assert.rejects(accounts.makeOrgAliasMain(bob.id, "alice"), SlugError);
+  assert.deepEqual(await accounts.orgAliases(bob.id), ["bob"]);
+  assert.equal((await get("/robert/hidden", {}, "u-bob")).status, 200);
+  r = await get("/robert/secret", {}, "u-bob");
+  assert.deepEqual([r.status, r.headers.get("location")], [301, "/robert/hidden"]);
+  r = await get("/bob/secret", {}, "u-bob");
+  assert.deepEqual([r.status, r.headers.get("location")], [302, "/robert/hidden"]);
+
+  // A removed alias names nothing
+  assert.equal(await accounts.removeOrgAlias(bob.id, "bob"), true);
+  assert.equal(await accounts.removeOrgAlias(bob.id, "bob"), false);
+  assert.equal((await get("/bob/hidden", {}, "u-bob")).status, 404);
 });

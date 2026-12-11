@@ -183,6 +183,16 @@ A folder's members have roles of their own: a role in a folder reaches everythin
 org role gives (the highest of the org role and each enclosing folder's). Folder members need not be org members: they
 see the org's page with only the folders they can see. `GET /api/me` lists them under `folders`.
 
+An org can have other names (aliases: its owners' **Names** card on `/<org>`, or `POST /api/orgs/<org>/aliases`): their
+URLs answer `302` (`307` for a push) to the main slug. A server admin can manage them too:
+
+```sh
+docker exec sharedcopper node server/src/admin.ts org alias add --org you --alias you-too
+docker exec sharedcopper node server/src/admin.ts org alias main --org you --alias you-too   # you-too main, you an alias
+docker exec sharedcopper node server/src/admin.ts org alias remove --org you-too --alias you
+# {"org":"you-too","aliases":[]}
+```
+
 ### Access and visibility
 
 Every request belongs to a user, authenticated via a session (browser pages) or an API token (scripts and git). API

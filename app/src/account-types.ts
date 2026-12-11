@@ -130,7 +130,8 @@ export interface FolderEntry {
 /** GET /api/orgs/<slug>: the org, the folders and repos at its top level the viewer can see, and for members its
  *  members (owners: its invitations). */
 export interface OrgPage {
-  org: { id: string; slug: string; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility; agentReview: "review" | "live" };
+  /** `slug` is the main one, whichever name was asked for; `aliases`, its other names (their URLs go to it). */
+  org: { id: string; slug: string; aliases: string[]; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility; agentReview: "review" | "live" };
   /** The viewer's role there, or null. */
   role: OrgRole | null;
   folders: FolderEntry[];

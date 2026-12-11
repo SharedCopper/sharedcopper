@@ -56,7 +56,8 @@ address (`/acme-eng`; it is filled in from the name until you type your own), th
 become its owner, and its page opens. Invite people to it as below.
 
 Open any organization page at `/<org>` to view its **Folders**, the **Repositories** at its top level, **Members**
-(members only), **Invite someone** form (owners only), and **Organization settings** (owners only). Clicking **New
+(members only), **Invite someone** form (owners only), **Organization settings** (owners only), and **Names** (owners
+only). Clicking **New
 repository** on an organization page opens `/new?org=<org>` with that organization preselected.
 
 ### Folders
@@ -93,6 +94,15 @@ Owners of the folder (or of a folder above it, or of the organization) add peopl
 folder**, choose **Owner**, **Editor**, or **Viewer**, and click **Add**. They can change a member's role there or
 **Remove** them; a member can **Leave**. Folders someone belongs to this way are listed in `GET /api/me` under
 `folders`, and the organization's page shows them the folders they can see.
+
+### Other names (aliases)
+
+An organization, personal ones included, can have other names: under **Names** on `/<org>`, an owner types one in
+**Alias** and clicks **Add alias**. Links with an alias (`/<alias>`, `/<alias>/<repo>`, Git remotes) go to the
+organization's main name, and nobody else can take it; for a personal organization, the alias works as a handle too.
+**Make main** makes an alias the main name (the old main name becomes an alias, so its links keep working), and
+**Remove** frees the name. An alias only redirects to something you can already open: a private repository behind one
+is still a 404 to anyone who can't read it.
 
 ## Roles and permissions
 

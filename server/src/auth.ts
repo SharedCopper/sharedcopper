@@ -201,7 +201,8 @@ export function signInMethods(s: AuthSettings) {
 
 /** What the server does when better-auth changes something it cares about. */
 export interface AuthHooks {
-  /** An org's settings changed (who may read its repos signed out): purge them from the edge cache. */
+  /** An org's settings (who may read its repos signed out) or names (its slug, its aliases) changed: purge its
+   *  repos from the edge cache. */
   orgChanged?: (orgId: string) => Promise<void>;
   /** Who may read or edit some repos changed (a role, a membership, a session, a ban, a token): their open
    *  documents' connections are checked again (main.ts accessChanged). */
@@ -366,14 +367,22 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
           },
         },
         organizationHooks: {
+          // (better-auth checks a slug against other orgs' slugs; their aliases are the same namespace)
           beforeCreateOrganization: async ({ organization: o }) => {
             const p = o.slug === undefined ? "a slug is required" : slugProblem(o.slug);
             if (p) throw new APIError("BAD_REQUEST", { message: `organization slug: ${p}` });
+            if (o.slug !== undefined && (await need().mainOrgSlug(o.slug)) !== null) throw new APIError("BAD_REQUEST", { message: `organization slug: "${o.slug}" is taken` });
             orgSettingsProblem(o);
           },
-          beforeUpdateOrganization: async ({ organization: o }) => {
+          beforeUpdateOrganization: async ({ organization: o, member }) => {
             const p = o.slug === undefined ? null : slugProblem(o.slug);
             if (p) throw new APIError("BAD_REQUEST", { message: `organization slug: ${p}` });
+            if (o.slug !== undefined) {
+              const main = await need().mainOrgSlug(o.slug);
+              const own = (await need().orgAliases(member.organizationId)).includes(o.slug);
+              if (own) throw new APIError("BAD_REQUEST", { message: `organization slug: "${o.slug}" is this organization's alias: make it the main slug instead` });
+              if (main !== null && main !== o.slug) throw new APIError("BAD_REQUEST", { message: `organization slug: "${o.slug}" is taken` });
+            }
             orgSettingsProblem(o);
           },
           // Who may read the org's repos signed out may have changed: drop them from the edge cache
@@ -479,10 +488,13 @@ export class Auth {
   readonly instance: ReturnType<typeof createAuth>;
   readonly handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
   readonly settings: AuthSettings;
+  /** What the server is told of changes better-auth doesn't make (an org's aliases: accounts-http.ts) too. */
+  readonly hooks: AuthHooks;
   private readonly db: AccountsDb;
 
   constructor(db: AccountsDb, s: AuthSettings, hooks: AuthHooks = {}) {
     this.settings = s;
+    this.hooks = hooks;
     this.db = db;
     this.instance = createAuth(db, s, hooks);
     this.handler = toNodeHandler(this.instance);

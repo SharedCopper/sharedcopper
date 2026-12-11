@@ -15,6 +15,11 @@
 //       Make the user with that email a member of the org with that role (or change their role there). Prints
 //       {"org": <slug>, "user": <id>, "role": <role>}.
 //
+//   node server/src/admin.ts --data <dir> org alias add|remove|main --org <slug> --alias <slug>
+//       The org's other names (accounts-db.ts orgAliases): add one, remove one, or make one the main slug (the
+//       main slug becomes an alias). --org may be any of its names. Prints {"org": <main slug>, "aliases": [...]}.
+//       (The edge cache isn't purged from here: the org's page and API do that.)
+//
 //   node server/src/admin.ts --data <dir> invite create [--uses <n>] [--days <d>] [--note <text>]
 //       A sign-up invite (SIGNUP=invite) for n sign-ups (1) within d days (14). Prints its /join URL when
 //       PUBLIC_URL is set, else its code (open /join/<code> on the server). The code is shown only now.
@@ -44,18 +49,20 @@ const { values, positionals } = parseArgs({
     role: { type: "string" },
     slug: { type: "string" },
     owner: { type: "string" },
+    alias: { type: "string" },
   },
 });
 const usage = [
   "usage: admin.ts --data <dir> user add --email <email> --name <name> [--login <handle>] [--admin]",
   "       admin.ts --data <dir> org create --slug <slug> --name <name> --owner <email>",
   "       admin.ts --data <dir> member add --org <slug> --email <email> --role owner|editor|viewer",
+  "       admin.ts --data <dir> org alias add|remove|main --org <slug> --alias <slug>",
   "       admin.ts --data <dir> invite create [--uses <n>] [--days <d>] [--note <text>]",
 ].join("\n");
 const dataDir = values.data ?? process.env.DATA_DIR;
 if (!dataDir) throw new Error(`--data <dir> (or DATA_DIR) is required\n${usage}`);
 const command = positionals.join(" ");
-if (!["user add", "org create", "member add", "invite create"].includes(command)) throw new Error(usage);
+if (!["user add", "org create", "member add", "org alias add", "org alias remove", "org alias main", "invite create"].includes(command)) throw new Error(usage);
 
 mkdirSync(resolve(dataDir), { recursive: true });
 const meta = new MetaDb(join(resolve(dataDir), DB_FILE));
@@ -92,6 +99,19 @@ ${usage}`);
     if (!user) throw new Error(`no user with the email ${values.email} (admin.ts user add first)`);
     await accounts.setMember(org.id, user, values.role as OrgRole);
     console.log(JSON.stringify({ org: org.slug, user, role: values.role }));
+  } else if (command.startsWith("org alias ")) {
+    if (!values.org || !values.alias) throw new Error(`--org and --alias are required\n${usage}`);
+    const org = await accounts.orgBySlug(values.org);
+    if (!org) throw new Error(`no organization ${values.org}`);
+    let main = org.slug;
+    if (command === "org alias add") await accounts.addOrgAlias(org.id, values.alias);
+    else if (command === "org alias remove") {
+      if (!(await accounts.removeOrgAlias(org.id, values.alias))) throw new Error(`${values.alias} isn't an alias of ${org.slug}`);
+    } else {
+      await accounts.makeOrgAliasMain(org.id, values.alias);
+      main = values.alias;
+    }
+    console.log(JSON.stringify({ org: main, aliases: await accounts.orgAliases(org.id) }));
   } else {
     const uses = values.uses === undefined ? 1 : Number(values.uses);
     const days = values.days === undefined ? 14 : Number(values.days);

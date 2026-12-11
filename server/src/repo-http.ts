@@ -30,6 +30,7 @@
 // anything but GET and HEAD): /<repo path>/<path>?ref=<ref> → /-/tree/<ref>/<path> (the page itself for the
 // default branch), a file's path → /-/blob/<default>/<path>, /<repo path>/info/refs and /git-*-pack →
 // /<repo path>.git/.... The old /p/<id>, /b/<id> and /git/<id> are gone, with no aliases (repo-model.md).
+// An org's alias (org_slug_aliases) answers 302/307 to the same path under its main slug, after the access check.
 //
 // A <ref> is a branch or tag (the longest name in repo_refs the path starts with; the default branch's before
 // git has any) or a commit id (7–40 hex digits; all 40 pin the bytes: class `immutable` once readable).
@@ -208,10 +209,10 @@ export async function repoRoute(d: RepoHttp, req: IncomingMessage, res: ServerRe
   const dotGit = found.rest[0] === ".git";
   const rest = dotGit ? found.rest.slice(1) : found.rest;
   if (found.redirect) {
-    // The same path under the new name (the rest as sent: still encoded)
+    // The same path under the new name or the org's main slug (the rest as sent: still encoded)
     const raw = url.pathname.split("/").filter(Boolean);
     const restRaw = raw.slice(raw.length - rest.length).join("/");
-    moved(req, res, `${base}${dotGit ? ".git" : ""}${rest.length ? `/${restRaw}` : ""}${url.search}`);
+    (found.redirect === "alias" ? alias : moved)(req, res, `${base}${dotGit ? ".git" : ""}${rest.length ? `/${restRaw}` : ""}${url.search}`);
     return true;
   }
 
@@ -247,7 +248,7 @@ async function folderPage(d: RepoHttp, req: IncomingMessage, res: ServerResponse
   if (!(await d.access.canSeeFolder(viewer, found.org.id, found.tree, found.folder.id))) return text(res, 404, `no repo ${parts.join("/")}\n`);
   if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
   const path = `/${encodePath(`${found.org.slug}/${found.tree.path(found.folder.id)}`)}`;
-  if (found.redirect) return moved(req, res, `${path}${url.search}`);
+  if (found.redirect) return (found.redirect === "alias" ? alias : moved)(req, res, `${path}${url.search}`);
   // (A trailing segment the walk didn't take is a 404: resolve says nothing's there)
   if (parts.length !== 1 + found.tree.chain(found.folder.id).length) return text(res, 404, `no repo ${parts.join("/")}\n`);
   if (!d.shell(req, res, "private", "account.html")) text(res, 404, "this server has no web app (APP_DIR)\n");

@@ -29,9 +29,18 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
   }
   const { org, role } = page;
   const owner = role === "owner";
+  // Asked by an alias: the address says the main name
+  if (org.slug !== slug) history.replaceState(history.state, "", `/${encodeURIComponent(org.slug)}${location.search}${location.hash}`);
   document.title = `${org.name} · SharedCopper`;
   main.append(
-    h("header", { className: "page-head" }, h("h1", { text: org.name }), h("span", { className: "muted", text: org.slug }), org.personal ? h("span", { className: "badge", text: "Personal" }) : null),
+    h(
+      "header",
+      { className: "page-head" },
+      h("h1", { text: org.name }),
+      h("span", { className: "muted", text: org.slug }),
+      org.personal ? h("span", { className: "badge", text: "Personal" }) : null,
+      org.aliases.length ? h("span", { className: "muted small", id: "aliases", text: `also ${org.aliases.join(", ")}` }) : null,
+    ),
   );
 
   // ---- Folders and repos
@@ -238,5 +247,67 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
         review.el,
       ),
     );
+    main.append(namesCard(org));
   }
+}
+
+/** Owners: the org's names. The main one is in its URLs; each alias sends its links there. */
+function namesCard(org: OrgPage["org"]) {
+  const status = statusLine();
+  const list = h("ul", { className: "rows", id: "names", "aria-label": "Names" });
+  const base = `/api/orgs/${encodeURIComponent(org.slug)}/aliases`;
+  const render = (aliases: string[]) => {
+    list.replaceChildren(h("li", { className: "row" }, rowMain([h("span", { className: "handle", text: org.slug })], ["Main name: in this organization's links"])));
+    for (const a of aliases) {
+      const main = h("button", { type: "button", className: "link-btn", text: "Make main", "aria-label": `Make ${a} the main name` });
+      const remove = h("button", { type: "button", className: "link-btn danger", text: "Remove", "aria-label": `Remove the alias ${a}` });
+      const li = h("li", { className: "row", "data-alias": a }, rowMain([h("span", { className: "handle", text: a })], [`Alias: /${a} goes to /${org.slug}`]), main, remove);
+      confirmInline(main, {
+        prompt: `Make ${a} the main name? Links change to /${a}, and /${org.slug} keeps working as an alias.`,
+        confirm: `Make ${a} main`,
+        run: async () => {
+          await api(`${base}/${encodeURIComponent(a)}/main`, { method: "POST" });
+          location.replace(`/${encodeURIComponent(a)}`);
+        },
+      });
+      confirmInline(remove, {
+        prompt: `Remove ${a}? Links to /${a} stop working, and someone else may take the name.`,
+        confirm: `Remove ${a}`,
+        run: async () => {
+          const r = await api<{ aliases: string[] }>(`${base}/${encodeURIComponent(a)}`, { method: "DELETE" });
+          render(r.aliases);
+        },
+      });
+      list.append(li);
+    }
+  };
+  render(org.aliases);
+  const name = field("Alias", { id: "alias-slug", maxlength: "39", placeholder: "e.g. another-name" });
+  return card(
+    "Names",
+    h("p", { className: "muted", text: "Other names for this organization: their links go to its main name, and nobody else can take them." }),
+    list,
+    h(
+      "form",
+      {
+        className: "inline-form",
+        onsubmit: async (e: Event) => {
+          e.preventDefault();
+          const slug = name.input.value.trim().toLowerCase();
+          if (!slug) return status.set("Type a name.", true);
+          try {
+            const r = await api<{ aliases: string[] }>(base, { body: { slug } });
+            name.input.value = "";
+            render(r.aliases);
+            status.set(`Added ${slug}.`);
+          } catch (err) {
+            status.set(`Not added: ${(err as Error).message}`, true);
+          }
+        },
+      },
+      name.el,
+      h("button", { type: "submit", className: "primary", id: "add-alias", text: "Add alias" }),
+    ),
+    status.el,
+  );
 }

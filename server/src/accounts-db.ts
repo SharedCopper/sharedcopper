@@ -249,9 +249,9 @@ export class FolderTree {
 
 /** What a path (/<org>/<segments...>) names. `redirect`: an old path (a rename or move), which now names that. */
 export type Resolved =
-  | { kind: "org"; org: Org; redirect: false }
-  | { kind: "folder"; org: Org; folder: Folder; tree: FolderTree; redirect: boolean }
-  | { kind: "repo"; org: Org; repo: Repo; tree: FolderTree; rest: string[]; redirect: boolean };
+  | { kind: "org"; org: Org; redirect: false | "alias" }
+  | { kind: "folder"; org: Org; folder: Folder; tree: FolderTree; redirect: boolean | "alias" }
+  | { kind: "repo"; org: Org; repo: Repo; tree: FolderTree; rest: string[]; redirect: boolean | "alias" };
 
 export class AccountsDb {
   private readonly db: MetaDb;
@@ -265,18 +265,89 @@ export class AccountsDb {
     return this.db.drizzle;
   }
 
+  /** Whether an org has @a slug, as its main slug or an alias (one namespace). */
   async orgSlugTaken(slug: string): Promise<boolean> {
-    const r = await this.db.drizzle.select({ id: t.organization.id }).from(t.organization).where(eq(t.organization.slug, slug)).get();
-    return r !== undefined;
+    return (await this.mainOrgSlug(slug)) !== null;
   }
 
+  /** The main slug of the org @a slug names (itself, or an alias's org's), or null: no org. */
+  async mainOrgSlug(slug: string): Promise<string | null> {
+    const r = await this.db.drizzle.select({ slug: t.organization.slug }).from(t.organization).where(eq(t.organization.slug, slug)).get();
+    if (r) return r.slug;
+    const a = await this.db.drizzle
+      .select({ slug: t.organization.slug })
+      .from(t.orgSlugAliases)
+      .innerJoin(t.organization, eq(t.organization.id, t.orgSlugAliases.orgId))
+      .where(eq(t.orgSlugAliases.slug, slug))
+      .get();
+    return a?.slug ?? null;
+  }
+
+  /** The org @a slug names (its main slug or an alias), or null. */
   async orgBySlug(slug: string): Promise<Org | null> {
+    const main = await this.mainOrgSlug(slug);
+    if (main === null) return null;
     const r = await this.db.drizzle
       .select({ id: t.organization.id, slug: t.organization.slug, name: t.organization.name, personalOf: t.organization.personalOf })
       .from(t.organization)
-      .where(eq(t.organization.slug, slug))
+      .where(eq(t.organization.slug, main))
       .get();
     return r ?? null;
+  }
+
+  // ---- Org aliases: an org's other slugs, sending their URLs to its main one
+
+  /** Org @a orgId's aliases, by name. */
+  async orgAliases(orgId: string): Promise<string[]> {
+    const rows = await this.db.drizzle.select({ slug: t.orgSlugAliases.slug }).from(t.orgSlugAliases).where(eq(t.orgSlugAliases.orgId, orgId)).orderBy(asc(t.orgSlugAliases.slug)).all();
+    return rows.map((r) => r.slug);
+  }
+
+  /** Give org @a orgId the alias @a slug. Throws SlugError when it can't name an org or is taken. */
+  async addOrgAlias(orgId: string, slug: string): Promise<void> {
+    checkSlug(slug);
+    if (await this.orgSlugTaken(slug)) throw new SlugError(`"${slug}" is taken`);
+    await this.db.drizzle.insert(t.orgSlugAliases).values({ slug, orgId, createdAt: Date.now() }).run();
+  }
+
+  /** Remove org @a orgId's alias @a slug (its name is free again); whether it had it. */
+  async removeOrgAlias(orgId: string, slug: string): Promise<boolean> {
+    const r = await this.db.drizzle
+      .delete(t.orgSlugAliases)
+      .where(and(eq(t.orgSlugAliases.orgId, orgId), eq(t.orgSlugAliases.slug, slug)))
+      .returning({ slug: t.orgSlugAliases.slug })
+      .get();
+    return r !== undefined;
+  }
+
+  /** Make org @a orgId's alias @a slug its main slug; the old main slug becomes an alias, and the old paths under it
+   *  (route_redirects) move to the new one. Throws SlugError when it isn't an alias. */
+  async makeOrgAliasMain(orgId: string, slug: string): Promise<void> {
+    const org = await this.db.drizzle.select({ slug: t.organization.slug }).from(t.organization).where(eq(t.organization.id, orgId)).get();
+    if (!org) throw new Error(`no organization ${orgId}`);
+    const own = await this.db.drizzle
+      .select({ slug: t.orgSlugAliases.slug })
+      .from(t.orgSlugAliases)
+      .where(and(eq(t.orgSlugAliases.orgId, orgId), eq(t.orgSlugAliases.slug, slug)))
+      .get();
+    if (!own) throw new SlugError(`"${slug}" isn't an alias of this organization`);
+    const old = org.slug;
+    const now = Date.now();
+    this.db.drizzle.transaction((tx) => {
+      tx.delete(t.orgSlugAliases).where(eq(t.orgSlugAliases.slug, slug)).run();
+      tx.update(t.organization).set({ slug }).where(eq(t.organization.id, orgId)).run();
+      tx.insert(t.orgSlugAliases).values({ slug: old, orgId, createdAt: now }).run();
+      // The old paths under the old main slug (route_redirects: renamed and moved repos and folders) move to the new
+      // one; one left there from an earlier owner of that name gives way to this org's own
+      const under = (p: string) => sql`substr(${t.routeRedirects.path}, 1, ${p.length + 1}) = ${`${p}/`}`;
+      tx.delete(t.routeRedirects)
+        .where(and(under(slug), sql`${`${old}/`} || substr(${t.routeRedirects.path}, ${slug.length + 2}) in (select path from route_redirects)`))
+        .run();
+      tx.update(t.routeRedirects)
+        .set({ path: sql`${slug} || substr(${t.routeRedirects.path}, ${old.length + 1})` })
+        .where(under(old))
+        .run();
+    });
   }
 
   /** @a userId's personal org, or null (a user created outside sign-up, before its hook ran). */
@@ -552,10 +623,18 @@ export class AccountsDb {
    * segments after it in `rest` (a project's path, /-/..., git's paths; a segment `<repo>.git` names the repo, and
    * `rest` then starts with ".git"). Folders are walked from the org down; a repo ends the walk. A path that isn't
    * there now may be an old one (route_redirects, the longest it starts with): it names where that went
-   * (`redirect`: answer with a 301/308 to the current path). Null: nothing. Repos in the trash aren't found.
+   * (`redirect`: answer with a 301/308 to the current path; "alias": the path starts with one of the org's aliases,
+   * a 302/307). Null: nothing. Repos in the trash aren't found.
    */
   async resolve(segs: readonly string[], hops = 0): Promise<Resolved | null> {
     if (!segs.length) return null;
+    // An org's alias: what the path names under its main slug (`redirect` "alias": a 302/307 there, as an alias can
+    // go and its name be taken)
+    const main = await this.mainOrgSlug(segs[0]);
+    if (main !== null && main !== segs[0]) {
+      const via = await this.resolve([main, ...segs.slice(1)], hops);
+      return via ? ({ ...via, redirect: "alias" } as Resolved) : null;
+    }
     const live = await this.walk(segs);
     if (live && (live.found.kind === "repo" || live.matched === segs.length)) return live.found;
     for (let k = segs.length; k >= 1; k--) {
@@ -1018,7 +1097,9 @@ export class AccountsDb {
 
   /** Org @a slug with its settings, or null. */
   async orgWithSettings(slug: string): Promise<(Org & OrgSettings) | null> {
-    const r = await this.db.drizzle.select(orgColumns).from(t.organization).where(eq(t.organization.slug, slug)).get();
+    const main = await this.mainOrgSlug(slug);
+    if (main === null) return null;
+    const r = await this.db.drizzle.select(orgColumns).from(t.organization).where(eq(t.organization.slug, main)).get();
     return r ? orgRow(r) : null;
   }
 
@@ -1038,11 +1119,13 @@ export class AccountsDb {
 
   /** The user whose handle (their personal org's slug) is @a handle, or null. */
   async userByHandle(handle: string): Promise<{ id: string; name: string; email: string } | null> {
+    const main = await this.mainOrgSlug(handle);
+    if (main === null) return null;
     const r = await this.db.drizzle
       .select({ id: t.user.id, name: t.user.name, email: t.user.email })
       .from(t.organization)
       .innerJoin(t.user, eq(t.user.id, t.organization.personalOf))
-      .where(eq(t.organization.slug, handle))
+      .where(eq(t.organization.slug, main))
       .get();
     return r ?? null;
   }

@@ -35,6 +35,12 @@
 //   PUT|DELETE /api/folders/<org>/<folder path>/-/members/<handle>   its owners: {role} adds that user to the
 //                                           folder's own members, or changes their role; DELETE removes them
 //                                           (anyone may remove themselves)
+//   POST /api/orgs/<slug>/aliases           owners: {slug} gives the org another name (an alias: its URLs go to
+//                                           the main slug); 409 when taken. -> 201 {slug, aliases}
+//   DELETE /api/orgs/<slug>/aliases/<alias> owners: the alias goes (its name is free again) -> {slug, aliases}
+//   POST /api/orgs/<slug>/aliases/<alias>/main  owners: the alias becomes the main slug, the main slug an alias
+//                                           -> {slug, aliases}
+//   (<slug> may be any of the org's names; GET /api/orgs/<slug> answers with the main one, and its aliases)
 //
 // The pages change the rest through better-auth itself (/api/auth/organization/*: roles, removals, settings,
 // accepting; /api/auth/passkey/*, /api/auth/api-key/*, linked accounts).
@@ -113,6 +119,10 @@ export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: 
   }
   if (parts[0] === "api" && parts[1] === "orgs" && (parts.length === 3 || (parts.length === 4 && parts[3] === "invitations"))) {
     await org(d, req, res, parts[2], parts[3] ?? null);
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "orgs" && parts[3] === "aliases" && parts.length >= 4 && parts.length <= 6) {
+    await orgAliases(d, req, res, parts[2], parts.slice(4));
     return true;
   }
   return false;
@@ -235,7 +245,16 @@ async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, s
   // An org the viewer has no part in and can see nothing of: as a private repo, it isn't there for them
   if (!role && !viewer?.admin && !readable.length && !folders.length) return json(res, 404, { error: `no organization ${slug}` });
   const body: OrgPage = {
-    org: { id: o.id, slug: o.slug, name: o.name, personal: o.personalOf !== null, allowPublicRepos: o.allowPublicRepos, defaultVisibility: o.defaultVisibility, agentReview: o.agentReview },
+    org: {
+      id: o.id,
+      slug: o.slug,
+      aliases: await d.accounts.orgAliases(o.id),
+      name: o.name,
+      personal: o.personalOf !== null,
+      allowPublicRepos: o.allowPublicRepos,
+      defaultVisibility: o.defaultVisibility,
+      agentReview: o.agentReview,
+    },
     role,
     folders,
     repos: await repoSummaries(d.access, d.accounts, readable),
@@ -244,6 +263,43 @@ async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, s
     publicRepos: d.access.publicRepos,
   };
   json(res, 200, body);
+}
+
+/** /api/orgs/<slug>/aliases[/<alias>[/main]]: an org's other names, changed by its owners (or a server admin). */
+async function orgAliases(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, slug: string, rest: string[]) {
+  const viewer = await d.auth.requestViewer(req);
+  if (!viewer) return json(res, 401, { error: "sign in first (or send a token: Authorization: Bearer scp_...)" });
+  const o = await d.accounts.orgBySlug(slug);
+  const role = o ? await d.accounts.role(viewer.userId, o.id) : null;
+  if (!o || (!role && !viewer.admin)) return json(res, 404, { error: `no organization ${slug}` });
+  if (role !== "owner" && !viewer.admin) return json(res, 403, { error: "only an owner of this organization can change its names" });
+  const [name, action] = rest;
+  const answer = async (status: number, main = o.slug) => {
+    await d.auth.hooks.orgChanged?.(o.id);
+    json(res, status, { slug: main, aliases: await d.accounts.orgAliases(o.id) });
+  };
+  try {
+    if (rest.length === 0) {
+      if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+      const b = await readJson(req);
+      for (const k of Object.keys(b)) if (k !== "slug") return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (slug)` });
+      if (typeof b.slug !== "string") return json(res, 400, { error: "slug is required: the alias" });
+      await d.accounts.addOrgAlias(o.id, b.slug.trim().toLowerCase());
+      return await answer(201);
+    }
+    if (rest.length === 1) {
+      if (req.method !== "DELETE") return json(res, 405, { error: "method not allowed" });
+      if (!(await d.accounts.removeOrgAlias(o.id, name))) return json(res, 404, { error: `${name} isn't an alias of ${o.slug}` });
+      return await answer(200);
+    }
+    if (action !== "main") return json(res, 404, { error: "unknown endpoint" });
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    await d.accounts.makeOrgAliasMain(o.id, name);
+    return await answer(200, name);
+  } catch (e) {
+    if (e instanceof SlugError) return json(res, /taken/.test(e.message) ? 409 : 400, { error: e.message });
+    throw e;
+  }
 }
 
 async function join(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, code: string) {
@@ -421,7 +477,7 @@ async function folderApi(d: AccountsHttp, req: IncomingMessage, res: ServerRespo
   const viewer = await d.auth.requestViewer(req);
   const found = await d.accounts.resolve(path);
   const shown = path.join("/");
-  if (found?.kind !== "folder" || found.redirect || !(await d.access.canSeeFolder(viewer, found.org.id, found.tree, found.folder.id)))
+  if (found?.kind !== "folder" || found.redirect === true || !(await d.access.canSeeFolder(viewer, found.org.id, found.tree, found.folder.id)))
     return json(res, 404, { error: `no folder ${shown}` });
   const { org, tree } = found;
   let folder = found.folder;
