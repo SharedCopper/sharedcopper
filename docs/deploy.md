@@ -574,7 +574,9 @@ Core board and project endpoints (see the feature sections below for exports, au
   another origin is refused). The agent reads what the token's account can read. Read tools: `list_projects`,
   `list_boards`, `board_summary`, `find_items`, `get_item`; checks: `run_drc`, `run_erc` (on a job worker; the report
   also shows in the editor, as anyone's check does); `render_board` (a side as a PNG: KiCad's SVG plot, rasterized
-  with resvg's wasm build). Connect Claude Code with
+  with resvg's wasm build). Edits (an editor's or owner's token): `place_footprints`, `move_items`, `flip_items`,
+  `set_fields`, `set_properties`, `delete_items`; each runs KiCad's edit on a copy of the board and lands as one group
+  in its history by "<token name> · <account name>", live for everyone (`dryRun`: only what would change). Connect Claude Code with
   `claude mcp add --transport http sharedcopper https://<host>/api/mcp --header "Authorization: Bearer scp_..."`.
 
 ## Autoroute

@@ -59,10 +59,10 @@ checks, and edits as a named collaborator that people see live in the editor.
    `list_repos`, `get_project` (files, sheets, boards), `get_board_summary`, `list_items` / `find_items` (by ref,
    net, class), `get_item`, `download_file`
 3. [x] Checks: `run_drc`, `run_erc` (job workers), `render_board` / `render_schematic` (PNG, as MCP image content)
-4. [ ] **(current)** Board edits (server-side capture): `move_items`, `rotate_items`, `set_fields`, `set_properties`,
+4. [x] Board edits (server-side capture): `move_items`, `rotate_items`, `set_fields`, `set_properties`,
    `delete_items`, `add_footprint`, `exchange_footprints`, `fill_zones`, `update_pcb_from_schematic`; agent presence
    in the editor
-5. [ ] Review (per the decision): proposals, the editor's review panel, accept or reject
+5. [ ] **(current)** Review (per the decision): proposals, the editor's review panel, accept or reject
 6. [ ] Schematic edits (`schEdit` requests)
 7. [ ] Tests (server suite with an MCP client, a browser check that an agent's edit shows live), docs
    (`docs/guide/agents.md`, `docs/deploy.md`), Neon review of the guide page
@@ -77,6 +77,12 @@ checks, and edits as a named collaborator that people see live in the editor.
 - The endpoint takes API tokens only (`auth.tokenViewer`), never the session cookie: with cookies, a page on another
   site could POST tool calls as a signed-in user. Browser requests with a foreign `Origin` get 403 as well.
 - Stateless (`sessionIdGenerator: undefined`, `enableJsonResponse`): one McpServer per POST, GET/DELETE answer 405.
+- Agent edits run the core's edit calls (`editMoveExact`, `editFlip`, `editSetProps`, ...) on a copy loaded from the
+  session's save, then `applyServerGroup` the merged captured ops, all without yielding (`DocSession.agentEdit`). No
+  double apply, and the same ops can back a dry run or a review proposal.
+- `editSetFields` takes free fields only (`fields: 'Value' is not a free field`): Reference, Value, Datasheet and
+  Description go through `editSetProps` (KiCad's property system).
+- Not built yet: an agent's presence (cursor, name in the peer list) in the editor; its edits show by author.
 - `DocModel.items()` also lists the `BOARD_SETUP` pseudo items (8 on the ESP-XB2 head board).
 
 ## Progress
@@ -87,3 +93,4 @@ checks, and edits as a named collaborator that people see live in the editor.
   the job as `agent:<name>`); mcp-test 15/15. Renders next.
 - 2026-12-10: Step 3 done: `render_board` (`pcb export svg` → resvg-wasm PNG; MCP clients take raster images only),
   mcp-test 16/16.
+- 2026-12-10: Step 4 done: six edit tools with dryRun, mcp-test 21/21 (live to a watcher, a viewer refused).

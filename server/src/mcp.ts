@@ -7,7 +7,9 @@
 //
 // Tools (read): list_projects, list_boards, board_summary, find_items, get_item; checks: run_drc, run_erc (on a job
 // worker, the result shown to everyone in the editor as anyone's check is); render_board (KiCad's `pcb export svg` of a
-// side, as a PNG: MCP clients show raster images).
+// side, as a PNG: MCP clients show raster images). Edits (an editor's or owner's token): place_footprints, move_items,
+// flip_items, set_fields, set_properties, delete_items, each one group in the board's history by the agent, live for
+// everyone (DocSession.agentEdit), or with dryRun only what it would change.
 
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -18,6 +20,7 @@ import { initWasm, Resvg } from "@resvg/resvg-wasm";
 import { z } from "zod";
 import type { Viewer } from "./access.ts";
 import type { DrcMarker } from "../../app/src/collab/protocol.ts";
+import type { KiCadCore } from "./core.ts";
 import type { DocHost } from "./doc-host.ts";
 import type { ItemRow } from "./model.ts";
 import { SCH_DOC_PREFIX } from "./projects.ts";
@@ -93,6 +96,9 @@ const SIDES = {
 } as const;
 /** KiCad's default board background (the SVG's own background is transparent). */
 const BOARD_BACKGROUND = "#001023";
+
+/** A footprint's own fields (KiCad's mandatory fields), set as its properties; the rest are free fields. */
+const MANDATORY_FIELDS = new Set(["Reference", "Value", "Datasheet", "Description"]);
 
 /** nm to mm, rounded to the nanometre. */
 const mm = (nm: number | undefined) => (nm === undefined ? undefined : Math.round(nm) / 1e6);
@@ -354,6 +360,236 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
             { type: "text" as const, text: `Board ${board}, ${side} side, at seq ${r.seq} (${width} px wide).` },
           ],
         };
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  // ---- Edits
+
+  /** A board the viewer can edit, opened for the call. */
+  async function withEditableBoard<T>(id: string, f: (doc: DocSession) => T | Promise<T>): Promise<T> {
+    const level = await d.docLevel(viewer, id);
+    if (!level) throw new ToolError(`no board ${id} (or your account can't read it): list_boards lists the ones you can`);
+    if (level !== "write") throw new ToolError(`your account can view board ${id} but not change it (an editor or owner of its organization can)`);
+    return withBoard(id, f);
+  }
+
+  /** The KIIDs of @a targets (each a KIID, or a footprint's reference) on @a doc. */
+  function resolve(doc: DocSession, targets: string[]): string[] {
+    const items = doc.items();
+    const kiids = new Set(items.map((i) => i.kiid));
+    const byRef = new Map<string, string[]>();
+    for (const i of items) if (i.class === "FOOTPRINT" && i.ref) byRef.set(i.ref, [...(byRef.get(i.ref) ?? []), i.kiid]);
+    return targets.map((t) => {
+      if (kiids.has(t)) return t;
+      const found = byRef.get(t);
+      if (!found) throw new ToolError(`no item or footprint reference "${t}" on board ${doc.id}`);
+      if (found.length > 1) throw new ToolError(`${found.length} footprints are "${t}" (${found.join(", ")}): name one by its KIID`);
+      return found[0];
+    });
+  }
+
+  const author = agentName(viewer);
+  const targetsSchema = z.array(z.string()).min(1).max(5000).describe("KIIDs, or footprint references (e.g. \"R7\")");
+  const dryRunSchema = z.boolean().default(false).describe("Only say what would change; change nothing");
+
+  /** Run @a steps on @a board as one group (DocSession.agentEdit) and answer with what changed. */
+  async function editBoard(board: string, dryRun: boolean, steps: (doc: DocSession) => ((core: KiCadCore, b: number) => string)[]) {
+    const r = await withEditableBoard(board, (doc) => doc.agentEdit(steps(doc), author, dryRun));
+    if (!r.ok) throw new ToolError(`the edit was refused: ${r.error}`);
+    return result({ applied: !dryRun && r.changed.length > 0, dryRun, seq: r.seq, summary: r.summary, changed: r.changed });
+  }
+
+  const nothing = JSON.stringify({ ok: true, ops: [] });
+  const mmToNm = (v: number) => Math.round(v * 1e6);
+
+  mcp.registerTool(
+    "place_footprints",
+    {
+      title: "Place footprints",
+      description:
+        "Put footprints where you say: each at a position (mm, KiCad's board coordinates, Y down), an orientation (degrees, counter-clockwise), and a side. What you leave out stays as it is. All of it is one change in the board's history, live for everyone with the board open.",
+      inputSchema: z.object({
+        board: z.string().describe("The board's id"),
+        placements: z
+          .array(
+            z.object({
+              footprint: z.string().describe("Its reference (e.g. \"U2\") or KIID"),
+              xMm: z.number().optional(),
+              yMm: z.number().optional(),
+              rotationDeg: z.number().optional().describe("Its orientation, degrees counter-clockwise"),
+              side: z.enum(["front", "back"]).optional(),
+            }),
+          )
+          .min(1)
+          .max(2000),
+        dryRun: dryRunSchema,
+      }),
+      annotations: { destructiveHint: false, idempotentHint: true },
+    },
+    async ({ board, placements, dryRun }) => {
+      try {
+        return await editBoard(board, dryRun, (doc) => {
+          const kiids = resolve(doc, placements.map((p) => p.footprint));
+          return placements.flatMap((p, n) => {
+            const kiid = kiids[n];
+            const info = (core: KiCadCore, b: number) => JSON.parse(core.itemInfo(b, kiid)) as { class: string; x: number; y: number; orientation?: number; layer?: string };
+            const flip = (core: KiCadCore, b: number) => {
+              const i = info(core, b);
+              if (i.class !== "FOOTPRINT") throw new ToolError(`${p.footprint} is a ${i.class}, not a footprint`);
+              const back = i.layer === "B.Cu";
+              return p.side && (p.side === "back") !== back ? core.editFlip(b, JSON.stringify([kiid])) : nothing;
+            };
+            const move = (core: KiCadCore, b: number) => {
+              const i = info(core, b);
+              const dx = p.xMm === undefined ? 0 : mmToNm(p.xMm) - i.x;
+              const dy = p.yMm === undefined ? 0 : mmToNm(p.yMm) - i.y;
+              let rotation = p.rotationDeg === undefined ? 0 : (((p.rotationDeg - (i.orientation ?? 0)) % 360) + 540) % 360 - 180;
+              if (Math.abs(rotation) < 1e-9) rotation = 0;
+              if (!dx && !dy && !rotation) return nothing;
+              return core.editMoveExact(b, JSON.stringify([kiid]), JSON.stringify({ dx, dy, rotation, anchor: "item" }));
+            };
+            return [flip, move];
+          });
+        });
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  mcp.registerTool(
+    "move_items",
+    {
+      title: "Move items",
+      description: "Move items by an offset (mm) and/or rotate each about its own position (degrees, counter-clockwise), as pcbnew's Move Exactly. One change in the board's history.",
+      inputSchema: z.object({
+        board: z.string().describe("The board's id"),
+        items: targetsSchema,
+        dxMm: z.number().default(0),
+        dyMm: z.number().default(0).describe("Y down, as KiCad's board coordinates"),
+        rotationDeg: z.number().default(0),
+        dryRun: dryRunSchema,
+      }),
+      annotations: { destructiveHint: false },
+    },
+    async ({ board, items, dxMm, dyMm, rotationDeg, dryRun }) => {
+      try {
+        return await editBoard(board, dryRun, (doc) => {
+          const kiids = resolve(doc, items);
+          return [(core, b) => core.editMoveExact(b, JSON.stringify(kiids), JSON.stringify({ dx: mmToNm(dxMm), dy: mmToNm(dyMm), rotation: rotationDeg, anchor: "item" }))];
+        });
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  mcp.registerTool(
+    "flip_items",
+    {
+      title: "Flip items",
+      description: "Flip items to the board's other side (footprints change side), as pcbnew's Flip. One change in the board's history.",
+      inputSchema: z.object({ board: z.string().describe("The board's id"), items: targetsSchema, dryRun: dryRunSchema }),
+      annotations: { destructiveHint: false },
+    },
+    async ({ board, items, dryRun }) => {
+      try {
+        return await editBoard(board, dryRun, (doc) => {
+          const kiids = resolve(doc, items);
+          return [(core, b) => core.editFlip(b, JSON.stringify(kiids))];
+        });
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  mcp.registerTool(
+    "set_fields",
+    {
+      title: "Set footprint fields",
+      description:
+        "Set footprints' fields by name: Reference, Value, Datasheet, Description, or any custom field (a custom field that doesn't exist yet is added; null removes one). One change in the board's history.",
+      inputSchema: z.object({
+        board: z.string().describe("The board's id"),
+        changes: z
+          .array(z.object({ footprint: z.string().describe("Its reference or KIID"), fields: z.record(z.string(), z.string().nullable()) }))
+          .min(1)
+          .max(5000),
+        dryRun: dryRunSchema,
+      }),
+      annotations: { destructiveHint: false, idempotentHint: true },
+    },
+    async ({ board, changes, dryRun }) => {
+      try {
+        return await editBoard(board, dryRun, (doc) => {
+          const kiids = resolve(doc, changes.map((c) => c.footprint));
+          // KiCad's own fields are the footprint's properties; the rest are its free fields
+          const steps: ((core: KiCadCore, b: number) => string)[] = [];
+          const free: { kiid: string; fields: Record<string, string | null> }[] = [];
+          changes.forEach((c, n) => {
+            const own: Record<string, string> = {};
+            const rest: Record<string, string | null> = {};
+            for (const [name, value] of Object.entries(c.fields)) {
+              if (!MANDATORY_FIELDS.has(name)) rest[name] = value;
+              else if (value === null) throw new ToolError(`${name} is one of KiCad's own fields: it can't be removed`);
+              else own[name] = value;
+            }
+            if (Object.keys(own).length) steps.push((core, b) => core.editSetProps(b, kiids[n], JSON.stringify(own)));
+            if (Object.keys(rest).length) free.push({ kiid: kiids[n], fields: rest });
+          });
+          if (free.length) steps.push((core, b) => core.editSetFields(b, JSON.stringify(free)));
+          return steps;
+        });
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  mcp.registerTool(
+    "set_properties",
+    {
+      title: "Set properties",
+      description:
+        "Set KiCad properties on items, by the names pcbnew's Properties panel shows (e.g. \"Locked\", \"Track Width\", \"Layer\", \"Net\"), as pcbnew would. Lengths as KiCad's text with units (e.g. \"0.25 mm\"). One change in the board's history.",
+      inputSchema: z.object({
+        board: z.string().describe("The board's id"),
+        items: targetsSchema,
+        values: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+        dryRun: dryRunSchema,
+      }),
+      annotations: { destructiveHint: false, idempotentHint: true },
+    },
+    async ({ board, items, values, dryRun }) => {
+      try {
+        return await editBoard(board, dryRun, (doc) => {
+          const kiids = resolve(doc, items);
+          return [(core, b) => core.boardSetItemProperties(b, JSON.stringify({ kiids, values }))];
+        });
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  mcp.registerTool(
+    "delete_items",
+    {
+      title: "Delete items",
+      description: "Delete items from a board (people can undo it from the board's history). One change in the board's history.",
+      inputSchema: z.object({ board: z.string().describe("The board's id"), items: targetsSchema, dryRun: dryRunSchema }),
+      annotations: { destructiveHint: true },
+    },
+    async ({ board, items, dryRun }) => {
+      try {
+        return await editBoard(board, dryRun, (doc) => {
+          const kiids = resolve(doc, items);
+          return [(core, b) => core.editDelete(b, JSON.stringify(kiids))];
+        });
       } catch (e) {
         return failed(e);
       }

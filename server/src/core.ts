@@ -34,6 +34,14 @@ export interface KiCadCore {
   /** Items of a class ("*": every item an op can name): [{kiid, class, ref?, ...}] JSON. */
   listItems(board: number, cls: string, limit: number): string;
   itemInfo(board: number, kiid: string): string;
+  /** The editor's edits (core-harness/src/embind.cpp; the browsers' core.worker.ts), each a capturing commit:
+   *  `{ok, error?, ops}` JSON. Agents' edits run them on a copy of a board (DocSession.agentEdit). */
+  editDelete(board: number, kiidsJson: string): string;
+  editSetProps(board: number, kiid: string, valuesJson: string): string;
+  editSetFields(board: number, changesJson: string): string;
+  editFlip(board: number, kiidsJson: string): string;
+  editMoveExact(board: number, kiidsJson: string, optsJson: string): string;
+  boardSetItemProperties(board: number, json: string): string;
   /** Fill (or unfill) zones (KIIDs JSON, "[]": all) in a capturing commit: {ok, ops, ms, zones}. */
   zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
   /** The board as a Specctra DSN design (core-harness/src/autoroute.h): {ok, dsn, ignoreClasses,

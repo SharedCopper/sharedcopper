@@ -142,6 +142,37 @@ const canonicalOps = (ops: CapturedOp[]): CanonicalOp[] =>
     ...(o.kind === "add" && o.files ? { files: o.files } : {}),
   }));
 
+/**
+ * Several commits' captured ops as one group's: per item, its first before-state and its last after-state (an item
+ * added and then removed is no change; one removed and added back is a modify).
+ */
+export function mergeCaptured(ops: CapturedOp[]): CapturedOp[] {
+  const byKiid = new Map<string, CapturedOp>();
+  for (const op of ops) {
+    const prev = byKiid.get(op.kiid);
+    if (!prev) {
+      byKiid.set(op.kiid, { ...op });
+      continue;
+    }
+    const kind: CapturedOp["kind"] | null =
+      prev.kind === "add" ? (op.kind === "remove" ? null : "add") : op.kind === "remove" ? "remove" : prev.kind === "remove" && op.kind === "add" ? "modify" : prev.kind;
+    if (!kind) {
+      byKiid.delete(op.kiid);
+      continue;
+    }
+    const props = kind === "modify" && prev.props && op.props ? [...new Set([...prev.props, ...op.props])] : undefined;
+    byKiid.set(op.kiid, {
+      kind,
+      kiid: op.kiid,
+      type: op.type,
+      ...(prev.before ? { before: prev.before } : {}),
+      ...(kind !== "remove" && op.after ? { after: op.after } : {}),
+      ...(props ? { props } : {}),
+    });
+  }
+  return [...byKiid.values()];
+}
+
 export class DocSession {
   readonly id: string;
   readonly name: string;
@@ -1593,6 +1624,45 @@ export class DocSession {
       for (const b of [d.before, d.after]) if (b) bbox = union(bbox, b);
     }
     return { id: randomUUID(), doc: this.id, seq: this.seq, ...rest, counts, bbox, ms: +(performance.now() - t0).toFixed(1) };
+  }
+
+  /**
+   * An agent's edit (mcp.ts): @a steps, each one of the core's edit calls (a capturing commit, `{ok, error?, ops}`
+   * JSON), run in order on a copy of the board as it is now; what they change together is applied as one group by
+   * @a author, journaled and broadcast like any edit (or, @a dryRun, only reported). All of it runs without
+   * yielding, so no other group lands between the copy and the apply.
+   */
+  agentEdit(
+    steps: ((core: KiCadCore, board: number) => string)[],
+    author: string,
+    dryRun: boolean,
+  ): { ok: true; seq: number; summary: string; changed: { kind: string; kiid: string; type: string }[] } | { ok: false; error: string } {
+    if (this.closed) return { ok: false, error: `${this.id} is closed` };
+    if (!(this.model instanceof BoardModel)) return { ok: false, error: "agents edit boards (schematics: not yet)" };
+    const copy = this.model.load(this.model.save(this.h), this.name, this.pro);
+    let merged: CapturedOp[];
+    try {
+      const all: CapturedOp[] = [];
+      for (const step of steps) {
+        const r = JSON.parse(step(this.core, copy)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
+        if (!r.ok) return { ok: false, error: r.error ?? "the edit was refused" };
+        all.push(...(r.ops ?? []));
+      }
+      merged = mergeCaptured(all);
+    } finally {
+      this.model.free(copy);
+    }
+    const changed = merged.map((o) => ({ kind: o.kind, kiid: o.kiid, type: o.type }));
+    if (!merged.length) return { ok: true, seq: this.seq, summary: "nothing changed", changed };
+    const summary = summaryOf(this.id, merged, {});
+    if (dryRun) return { ok: true, seq: this.seq, summary, changed };
+    const ops: ApplyOp[] = merged.map((o): ApplyOp => {
+      if (o.kind === "remove") return { kind: "remove", kiid: o.kiid };
+      if (!o.after) throw new Error(`${o.kind} ${o.kiid} without an after-state`);
+      return o.kind === "add" ? { kind: "add", kiid: o.kiid, state: o.after } : { kind: "modify", kiid: o.kiid, state: o.after };
+    });
+    const r = this.applyServerGroup(`agent-${randomUUID()}`, ops, author);
+    return r.ok ? { ok: true, seq: r.seq, summary: r.summary, changed } : r;
   }
 
   /** Every item an op can name, in the document's order (DocModel.items): what agents list (mcp.ts). */

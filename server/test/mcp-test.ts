@@ -14,6 +14,11 @@
 //   M13 run_drc: KiCad's DRC counts, markers with positions; the editor is told (a watcher's job messages)
 //   M14 run_erc on an uploaded project's schematic: eeschema's counts and violations
 //   M15 render_board: a PNG of each side, the width asked for (saved as <out>/render-<side>.png)
+//   M16 place_footprints, dryRun: what would change, nothing changed
+//   M17 place_footprints: position, orientation and side as asked, one group by the agent, live to a watcher
+//   M18 set_fields, move_items, set_properties: the footprint's value, offset, lock
+//   M19 delete_items by reference: gone; an unknown reference: a tool error, nothing changed
+//   M20 a viewer's agent: edits refused, reads allowed
 //
 //   node server/test/mcp-test.ts --core <dir> [--fonts <dir>] --board <file.kicad_pcb> --project <dir> --out <dir>
 //     [--port 8796]
@@ -102,6 +107,7 @@ try {
   server = await startServer();
   const owner = testAccount(data, { login: "test", name: "Test" });
   const other = testAccount(data, { login: "bob", name: "Bob" });
+  const viewer = testAccount(data, { login: "vera", name: "Vera", role: "viewer" });
 
   // ---- The board, uploaded by its org's owner
   const pcb = resolve(opt.board!);
@@ -135,7 +141,7 @@ try {
   const names = tools.map((t) => t.name).sort();
   check(
     "M6 initialize, tools listed (read-only)",
-    JSON.stringify(names) === JSON.stringify(["board_summary", "find_items", "get_item", "list_boards", "list_projects", "render_board", "run_drc", "run_erc"]) && tools.every((t) => t.annotations?.readOnlyHint === true),
+    JSON.stringify(names) === JSON.stringify(["board_summary", "delete_items", "find_items", "flip_items", "get_item", "list_boards", "list_projects", "move_items", "place_footprints", "render_board", "run_drc", "run_erc", "set_fields", "set_properties"]) && tools.filter((t) => !/^(place|move|flip|set|delete)_/.test(t.name)).every((t) => t.annotations?.readOnlyHint === true),
     { names, server: c.getServerVersion() },
   );
 
@@ -236,6 +242,68 @@ try {
     rendered &&= !r.isError && img?.mimeType === "image/png" && w === 800 && (png?.length ?? 0) > 5000;
   }
   check("M15 render_board: a PNG of each side, 800 px wide", rendered, renders);
+
+  // ---- M16–M19: edits, with a watcher in the editor
+  const ws2 = new WebSocket(`ws://127.0.0.1:${port}/collab`, { headers: { cookie: owner.cookie } });
+  const live: { t: string; author?: string; seq?: number; ops?: { kiid: string }[]; summary?: string }[] = [];
+  ws2.on("message", (m) => live.push(JSON.parse(String(m)) as (typeof live)[number]));
+  await new Promise<void>((ok, fail) => {
+    ws2.once("open", () => ok());
+    ws2.once("error", fail);
+  });
+  ws2.send(JSON.stringify({ t: "hello", doc: board.id, clientId: "watcher-2", name: "Watcher", color: "#123456" }));
+  for (const t0 = Date.now(); !live.some((m) => m.t === "welcome") && Date.now() - t0 < 60000; ) await new Promise((r) => setTimeout(r, 25));
+  const seqNow = async () => ((await call(c2, "board_summary", { board: board.id })).structuredContent as { seq: number }).seq;
+  const itemNow = async (kiid: string) => (await call(c2, "get_item", { board: board.id, kiid })).structuredContent?.item as { x: number; y: number; orientation: number; layer: string; value: string; locked: boolean } | undefined;
+
+  const before = await seqNow();
+  const target = { footprint: ref, xMm: 12.5, yMm: -7.25, rotationDeg: 90, side: "back" as const };
+  const dry = await call(c2, "place_footprints", { board: board.id, placements: [target], dryRun: true });
+  const dryOut = dry.structuredContent as { applied: boolean; changed: { kiid: string }[]; summary: string } | undefined;
+  check("M16 place_footprints dryRun: what would change, nothing changed", !dry.isError && dryOut?.applied === false && dryOut.changed.some((x) => x.kiid === fp?.kiid) && (await seqNow()) === before, {
+    dry: dryOut,
+    error: dry.isError ? text(dry) : undefined,
+  });
+
+  const placed = await call(c2, "place_footprints", { board: board.id, placements: [target] });
+  const placedOut = placed.structuredContent as { applied: boolean; seq: number; summary: string } | undefined;
+  const after = await itemNow(fp!.kiid);
+  for (const t0 = Date.now(); !live.some((m) => m.t === "ops" && m.seq === placedOut?.seq) && Date.now() - t0 < 10000; ) await new Promise((r) => setTimeout(r, 25));
+  const pushed = live.find((m) => m.t === "ops" && m.seq === placedOut?.seq);
+  check(
+    "M17 place_footprints: position, orientation, side; one group by the agent, live to a watcher",
+    !placed.isError && placedOut?.applied === true && placedOut.seq === before + 1 && after?.x === 12_500_000 && after.y === -7_250_000 && Math.round(after.orientation) === 90 && after.layer === "B.Cu" && /^.+ · Test$/.test(pushed?.author ?? "") && !!pushed?.ops?.some((o) => o.kiid === fp?.kiid),
+    { out: placedOut, after, pushed: pushed && { author: pushed.author, summary: pushed.summary, ops: pushed.ops?.length }, error: placed.isError ? text(placed) : undefined },
+  );
+
+  const fields = await call(c2, "set_fields", { board: board.id, changes: [{ footprint: ref, fields: { Value: "2k2", Datasheet: "https://example.com/r.pdf", MPN: "RC0402FR-071K" } }] });
+  const moved = await call(c2, "move_items", { board: board.id, items: [ref], dxMm: 1, dyMm: 2 });
+  const locked = await call(c2, "set_properties", { board: board.id, items: [fp!.kiid], values: { Locked: true } });
+  const after2 = await itemNow(fp!.kiid);
+  check(
+    "M18 set_fields, move_items, set_properties: value, offset, lock",
+    !fields.isError && !moved.isError && !locked.isError && after2?.value === "2k2" && after2.x === 13_500_000 && after2.y === -5_250_000 && after2.locked === true,
+    { after2, errors: [fields, moved, locked].filter((r) => r.isError).map(text) },
+  );
+
+  const seqBefore = await seqNow();
+  const unknown = await call(c2, "delete_items", { board: board.id, items: ["NOPE999"] });
+  const unchanged = (await seqNow()) === seqBefore;
+  const deleted = await call(c2, "delete_items", { board: board.id, items: [ref] });
+  const gone = await call(c2, "get_item", { board: board.id, kiid: fp!.kiid });
+  check("M19 delete_items: gone; an unknown reference: a tool error, nothing changed", !!unknown.isError && unchanged && !deleted.isError && !!gone.isError, {
+    unknown: text(unknown),
+    deleted: deleted.structuredContent,
+    gone: text(gone),
+  });
+  ws2.close();
+
+  // ---- M20: a viewer's agent
+  const v = await client(viewer);
+  const vRead = await call(v, "board_summary", { board: board.id });
+  const vEdit = await call(v, "move_items", { board: board.id, items: [fp!.kiid === "" ? "x" : (s?.footprints[1]?.kiid ?? "")], dxMm: 1 });
+  check("M20 a viewer's agent: reads, but edits refused", !vRead.isError && !!vEdit.isError && /can view board .* but not change it/.test(text(vEdit)), { edit: text(vEdit) });
+  await v.close();
   await c2.close();
 
   // ---- M12: another org's user
