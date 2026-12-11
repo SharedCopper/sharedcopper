@@ -81,8 +81,46 @@ checks, and edits as a named collaborator that people see live in the editor.
    proposals panel.
 7. [ ] Tests (server suite with an MCP client, a browser check that an agent's edit shows live), docs
    (`docs/guide/agents.md`, `docs/deploy.md`), Neon review of the guide page
-8. [ ] OAuth for URL-only clients (phase 2)
+   - [x] `docs/guide/agents.md` (connect, tools, proposals, require review), in the guide index; the Agent proposals
+     panel's heading links it (help topic `proposals`); guide unit test 8/8. Committed locally as 61a990b, **not
+     pushed**: it publishes at /docs on deploy.
+   - [ ] **(current)** Neon review of the page and the proposals panel's copy: Antigravity quota out until about
+     2026-12-12 1:51 PM PST (21:51Z). Then push.
+   - [ ] A browser check that an agent's edit shows live (mcp-test checks a watcher session, not a page).
+8. [ ] OAuth for URL-only clients (phase 2). Design below (**Step 8 design**); waiting on Cameron's yes (open
+   question 1: it adds a consent page).
 9. [ ] Land, deploy, check `/health`, connect Claude Code to app.sharedcopper.com end to end
+
+## Step 8 design (OAuth for MCP clients)
+
+Researched 2026-12-11 (better-auth 1.7 docs: `docs/plugins/mcp`, `docs/plugins/oauth-provider`, the 1.7 release post).
+better-auth 1.7 ships MCP authorization as `@better-auth/mcp` (1.7.30, the same release line as ours; it brings
+`@better-auth/oauth-provider`), for the MCP 2026-07-28 authorization profile. The older `mcp()` in core and
+`oidcProvider` are gone or deprecated: don't use them.
+
+- **Authorization server:** `mcp({ resource: "https://<host>/api/mcp", loginPage: "/login", consentPage:
+  "/oauth/consent", scopes })` plus `jwt({ disableSettingJwtHeader: true })` (signing keys, `/jwks`) and
+  `disabledPaths: ["/token"]`. Not a separate `oauthProvider()`: `mcp()` is the provider.
+- **Client registration:** Client ID Metadata Documents (`@better-auth/cimd`, `metadataProfile: "mcp-2026-07-28"`):
+  the client's id is an HTTPS URL to its metadata, so no open registration endpoint. Dynamic Client Registration
+  stays off (it needs `allowUnauthenticatedClientRegistration`, which lets anyone register).
+- **Discovery:** RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/api/mcp` and RFC 8414
+  at `/.well-known/oauth-authorization-server/api/auth` (`oauthProviderAuthServerMetadata(auth)`): our node:http
+  router mounts both. The 401 on `/api/mcp` gains `resource_metadata=` in `WWW-Authenticate`.
+- **The resource side:** `/api/mcp` keeps API tokens (`scp_`) and also takes an OAuth access token (a JWT, `at+jwt`,
+  checked for issuer, audience = the resource, expiry; `verifyAccessTokenRequest` / `requireMcpAuth`). Its `sub` is
+  the user; the Viewer is that user's, named by the client (`client_name` from its metadata) instead of a token name.
+- **Login and consent:** `/oauth2/authorize` sends a signed-out person to `/login` (which resumes the flow) and then
+  to a consent page: "<client> wants to read and edit what your account can on SharedCopper", **Allow** / **Deny**
+  (`authClient.oauth2.consent`). This is the one new page.
+- **Settings:** connected clients listed on `/settings` beside API tokens (revoke; the agent review switch per
+  client, as per token: `token_settings` keyed by the OAuth client id).
+- **Tables:** `oauthClient`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, `oauthClientAssertion`,
+  `oauthResource`, `oauthClientResource` (better-auth's schema generator, then a drizzle migration as before).
+- **Protocol:** the 2026-07-28 profile is stateless POSTs, as `/api/mcp` already is. Check which protocol versions
+  Claude Code and Claude Desktop negotiate before rejecting older ones.
+- **Tests:** mcp-test drives the whole flow with `@modelcontextprotocol/client`'s OAuth provider (a CIMD document
+  served by the test, a signed-in session approving consent), then calls a tool with the token.
 
 ## Findings
 
@@ -129,3 +167,11 @@ checks, and edits as a named collaborator that people see live in the editor.
   `access-test` not run (its fixture `.cache/testboards/esp-xb2-import` is on no sentinel tree now).
 - 2026-12-11: Deployed: app.sharedcopper.com `/health` revision 95e1726 (contains B5 through 5a); `POST /api/mcp`
   answers 401 with `WWW-Authenticate: Bearer`. Left in step 9: connecting Claude Code with a real token.
+- 2026-12-11: Step 7: the guide page `docs/guide/agents.md` (61a990b, local only until Neon reviews it). Step 8
+  researched; design above, waiting on a yes.
+
+## Open questions
+
+1. Build step 8 (OAuth for MCP clients, so Claude Desktop, claude.ai, and other URL-only clients connect without
+   pasting a token)? It adds one new page, the consent screen (`/oauth/consent`), and a "Connected apps" list on
+   `/settings`. Recommendation: yes, as designed above.
