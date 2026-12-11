@@ -894,10 +894,14 @@ organization's settings for an org-owned App):
 
 - **GitHub App name**: unique on GitHub, e.g. `SharedCopper Sync (<your server>)`; **Homepage URL**: the server's URL
   or `https://github.com/sharedcopper/sharedcopper`.
-- **Callback URL**: none; **Request user authorization (OAuth) during installation**: off; **Webhook**: **Active**
-  unchecked (no webhook yet).
-- **Repository permissions**: **Contents: Read and write** and **Metadata: Read-only** (required). Nothing else: no
-  account or organization permissions, no events.
+- **Callback URL**: `<PUBLIC_URL>/api/auth/callback/github` (the App is also the server's GitHub sign-in:
+  `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`); **Request user authorization (OAuth) during installation**: off;
+  **Webhook**: **Active** unchecked (no webhook yet).
+- **Repository permissions**: **Contents: Read and write** and **Metadata: Read-only** (required).
+- **Account permissions**: **Email addresses: Read-only** (required for sign-in). Without it GitHub refuses the
+  sign-in's `/user/emails`, so no GitHub email counts as verified: linking GitHub in Settings fails with `unable to
+  link account`, and a user whose GitHub email is private can't sign in at all. Nothing else: no organization
+  permissions, no events.
 - **Where can this GitHub App be installed?**: Only on this account.
 - After **Create GitHub App**: note the **App ID**; under **Private keys**, click **Generate a private key** and place
   the downloaded `.pem` on the server as a secret file (never in git); set `GITHUB_APP_ID` and
