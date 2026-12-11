@@ -1,0 +1,78 @@
+# B5: Agents over MCP
+
+## Goal
+
+Cameron (2026-12-10): yes to B5 ([parity.md](parity.md) B5: "an MCP server on the ops API so agents edit as named
+collaborators (the exchange CLI is the seed), scripted edits with review before they land"). An agent (Claude Code,
+Claude Desktop, any MCP client) connects to app.sharedcopper.com, reads repos, projects, boards and schematics, runs
+checks, and edits as a named collaborator that people see live in the editor.
+
+## Environment
+
+- Worktree `.claude/worktrees/ui-overhaul` (branch `ui-overhaul`, rebased on `origin/master`); push to master and
+  deploy without asking (project CLAUDE.md). Browser and server suites run on sentinel through `rbuild`.
+- Production: app.sharedcopper.com on Jackson, deployed by the ops pin (Renovate, `renovate/ghcr.io-apps`).
+
+## What exists (2026-12-10 survey)
+
+- The server holds the authoritative document: one `DocSession` per document over its own in-process wasm core,
+  the same `kicad-web-core.mjs` build the browsers run (`server/src/core.ts`, `server/src/session.ts`).
+- Server-made op groups with an author and a source: `applyServerGroup(gid, ops, author, source)`
+  (`session.ts` ~1002), used by zone fill, imports, and MCAD.
+- Review before landing already exists for MCAD: proposals, `review`, `review/plan`, `review/answer`
+  (`server/src/mcad/api.ts`).
+- High-level edits (`sharedcopper.edit.v1.Move/Rotate/SetProperties/...`, 229 requests) are mapped to Embind calls in
+  the app's `app/src/core.worker.ts`; scripts host that worker in Node (`scripts/exchange/node-core.ts`).
+- API tokens (`scp_`, better-auth api-key plugin) authenticate every API route and `/collab`, with the account's
+  access (org role → read/write/admin); no scopes.
+- No MCP SDK in either `package.json`.
+
+## Decisions
+
+1. **A remote MCP endpoint on the app server**, `POST/GET /mcp`, Streamable HTTP transport, the official
+   `@modelcontextprotocol/sdk` (TypeScript). No local CLI to install: an agent needs the URL and a credential.
+2. **Auth, phase 1:** `Authorization: Bearer scp_…` (existing API tokens, same access as the account).
+   **Phase 2:** MCP's OAuth 2.1 flow (better-auth's MCP / OIDC provider plugin) so clients that only take a URL
+   (claude.ai and Claude Desktop connectors) can sign in.
+3. **Edits run on the server, not in a headless browser peer:** the MCP tools call the same Embind edit functions
+   on the session's authoritative board in a capturing commit (the zone-fill pattern) and land through
+   `applyServerGroup` with a named author and `source: "agent"`. One tool call = one op group = one undo step for
+   people (undo is per author, done from the editor's history).
+4. **Seam:** an `EditBackend` interface (`plan(ops) / apply(ops) / read`) in the MCP layer, with the in-process
+   DocSession backend as the one real implementation. A remote worker backend (sentinel compute, CLAUDE.md's parked
+   option) can slot in later.
+5. **Identity:** an agent shows as "<token name> · <account name>" in presence, history and blame, so people can
+   tell Cameron's agent from Cameron.
+
+6. **Review policy (Cameron, 2026-12-10):** live or review-first is a setting at the org, group, project, and
+   token levels; **the strictest wins** (any level saying review makes the edit wait). Unset levels add nothing;
+   with none set, edits land live.
+
+## Open questions
+
+1. **"Group" = folders?** Groups don't exist yet. The [Org creation and repo folders](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:launch:0306a1d490a3676615fe4d9f15431d67d21547948795d9dc32735e22b2492182)
+   thread is designing folders (repo groups inside an org). Recommend one concept, GitLab-subgroup style: a folder
+   holds repos and can carry members, roles, and settings (this review setting included); no separate teams.
+
+## Steps
+
+1. [ ] **(current)** Plan, survey, and the review decision
+2. [ ] `/mcp` endpoint: SDK, Streamable HTTP, Bearer auth through `viewerOf`, session per MCP client; read tools:
+   `list_repos`, `get_project` (files, sheets, boards), `get_board_summary`, `list_items` / `find_items` (by ref,
+   net, class), `get_item`, `download_file`
+3. [ ] Checks: `run_drc`, `run_erc` (job workers), `render_board` / `render_schematic` (PNG, as MCP image content)
+4. [ ] Board edits (server-side capture): `move_items`, `rotate_items`, `set_fields`, `set_properties`,
+   `delete_items`, `add_footprint`, `exchange_footprints`, `fill_zones`, `update_pcb_from_schematic`; agent presence
+   in the editor
+5. [ ] Review (per the decision): proposals, the editor's review panel, accept or reject
+6. [ ] Schematic edits (`schEdit` requests)
+7. [ ] Tests (server suite with an MCP client, a browser check that an agent's edit shows live), docs
+   (`docs/guide/agents.md`, `docs/deploy.md`), Neon review of the guide page
+8. [ ] OAuth for URL-only clients (phase 2)
+9. [ ] Land, deploy, check `/health`, connect Claude Code to app.sharedcopper.com end to end
+
+## Findings
+
+## Progress
+
+- 2026-12-10: Survey done (above); plan written.
