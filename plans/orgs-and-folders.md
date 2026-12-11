@@ -88,11 +88,11 @@ subgroups.
 ## Progress
 
 - [x] Feature 1: `POST /api/orgs`, token `/api/me`, `admin.ts org create`, Settings page form, tests, docs
-- [ ] Feature 1 shipped (push, CI, deploy, `/health`)
+- [x] Feature 1 shipped (2026-12-10, live in 95e1726)
 - [x] Folder design answered (decisions above)
 - [x] Feature 2 built, tests (repos-test, routes-test, accounts-test, app/test/accounts.mjs A11: 26/26 on sentinel), docs
-- [ ] Feature 2 shipped (push, CI, Renovate pin bump, `/health`)
-- [ ] Report back to the requesting thread (routes for org create, list my orgs, repo in a folder)
+- [x] Feature 2 shipped (2026-12-10, live in 95e1726; a build in between failed on a GNU font mirror's TLS cert, not our code)
+- [x] Reported back to the requesting thread (routes for org create, list my orgs, repo in a folder)
 
 ## Findings
 
