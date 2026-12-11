@@ -356,6 +356,46 @@ export const mcadMessages = sqliteTable(
   (t) => [primaryKey({ columns: [t.peer, t.n] })],
 );
 
+/** Feedback sent from the app's Send feedback dialog (feedback.ts, plans/app-feedback.md): read by the server's
+ *  admins; screenshots and an attached file are blobs (`feedback/<id>/...`). With the sender's opt-in, a copy goes
+ *  to the SharedCopper developers (FEEDBACK_UPSTREAM_URL): the upstream columns are that copy's outbox. */
+export const feedback = sqliteTable(
+  "feedback",
+  {
+    /** UUIDv7 (time-ordered). */
+    id: text().primaryKey(),
+    /** The sender (null: that account was deleted). */
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    kind: text().notNull().$type<"bug" | "idea" | "question" | "other">(),
+    text: text().notNull(),
+    /** The page it was sent from (path and query). */
+    page: text().notNull(),
+    /** What the sender pointed at (feedback.ts FeedbackPick[]). */
+    picks: text({ mode: "json" }).$type<unknown[]>().notNull(),
+    /** The details the sender chose to include, by section (app, browser, graphics, errors, collab). */
+    metadata: text({ mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    /** Each screenshot's blob name (`screenshot-<n>.webp|png`), in order. */
+    screenshots: text({ mode: "json" }).$type<string[]>().notNull(),
+    /** The attached board/schematic file's name and size, if any (blob `feedback/<id>/file/<name>`). */
+    fileName: text("file_name"),
+    fileSize: integer("file_size"),
+    /** ms since the epoch */
+    createdAt: real("created_at").notNull(),
+    status: text().notNull().$type<"new" | "read" | "done">(),
+    /** The copy for the developers: none (not asked for), pending, sent, failed (gave up: upstreamError says why). */
+    upstream: text().notNull().$type<"none" | "pending" | "sent" | "failed">(),
+    /** The sender let the developers reply: their email goes with the copy. */
+    upstreamReply: integer("upstream_reply", { mode: "boolean" }).notNull(),
+    upstreamAttempts: integer("upstream_attempts").notNull(),
+    /** ms since the epoch: when to try again (pending), or when it was sent or given up. */
+    upstreamNext: real("upstream_next"),
+    upstreamError: text("upstream_error"),
+    /** The receiver's id for the copy. */
+    upstreamId: text("upstream_id"),
+  },
+  (t) => [index("feedback_created").on(t.createdAt), index("feedback_upstream").on(t.upstream, t.upstreamNext), index("feedback_user").on(t.userId, t.createdAt)],
+);
+
 /** Deletions (trash.ts): one per folder of <data>/trash. */
 export const trash = sqliteTable("trash", {
   folder: text().primaryKey(),

@@ -78,12 +78,37 @@ to a copy for the SharedCopper developers.
 - `POST /api/app-feedback` in the site's Worker: the same multipart shape; no Origin check or Turnstile (server to
   server), per-IP rate limit, size caps. D1 table `app_feedback`; images and files in an R2 bucket (an ops change).
   Read with wrangler (as `bun run feedback` does).
+- **Contract** (the parent thread's, 2026-12-10; the instance side matches it, `server/src/feedback.ts`
+  `FeedbackUpstream`, `upstreamJson`):
+  - `multipart/form-data`, no auth header, no Origin. Total body at most 16 MB.
+  - `feedback`: a JSON object, at most 64 KB. Required: `id` (the instance's feedback UUIDv7; the receiver dedupes
+    on instance + id, so retries are safe), `instance` (the server's `PUBLIC_URL`, an absolute http(s) URL),
+    `revision` (the app's git revision; `"unknown"` when the server has no `SHAREDCOPPER_REVISION`), `kind` (bug,
+    idea, question, other), `text` (1 to 5,000 characters). Optional: `email` (only when the sender switched on "let
+    the developers reply"). Extra keys, stored as-is, that the instance sends:
+    - `createdAt` (ISO 8601 UTC), `page` (path and query it was sent from)
+    - `screenshots` (how many `screenshot-N` parts follow), `file` (`{name, size}` or null)
+    - `fileOmitted` (a string, only when the attached file is over 10 MB and stays on the instance)
+    - `picks` (the FeedbackPick list, `app/src/feedback-types.ts`: `{kind: "board", type, class, text, uuid, ref?,
+      layer?, net?, bboxMm, doc, seq}`, `{kind: "schematic", type, uuid?, ref?, value?, net?, sheet?, bboxMm?, doc,
+      seq}`, `{kind: "ui", name, role, path, feedbackId?}`)
+    - `metadata` (the sections the sender left on: `app`, `browser`, `graphics`, `errors`, `collab`)
+    - `metadataOmitted` / `picksOmitted` (strings, when those would push the JSON over 64 KB: they stay on the
+      instance)
+  - Files: `screenshot-0` .. `screenshot-2` (`image/webp` or `image/png`, each at most 2 MB; checked by their bytes
+    on the instance), optional `file` (at most 10 MB, `application/octet-stream`, its sanitized name).
+  - Answers: 201 `{"id"}` stored, 200 same for a duplicate (both: `sent`, the id kept as `upstream_id`); 400
+    `{"error"}` and 413: `failed` for good; 429, 5xx, 404 and connection errors: retried. Backoff from 1 minute,
+    doubling, capped at 2 hours apart; given up (`failed`, with the last error) 24 hours after it was sent to the
+    instance or after 20 tries. One send at a time, 15 s apart (the receiver allows 5 a minute per IP).
 
 ## Steps
 
-1. [ ] Plan (this file). **(current)**
-2. [ ] Server: table, migration, `POST /api/feedback`, blobs, admin APIs, unit tests.
-3. [ ] App: button, dialog, details switches, error ring buffer.
+1. [x] Plan (this file).
+2. [x] Server: table, migration, `POST /api/feedback`, blobs, admin APIs, unit tests (`server/src/feedback.ts`,
+       `node --test server/test/feedback-test.ts`: 10/10). The upstream outbox and sender came with it (step 7's
+       instance side).
+3. [ ] App: button, dialog, details switches, error ring buffer. **(current)**
 4. [ ] App: screenshot capture + annotation editor.
 5. [ ] App: point-at-something (board items through the hit-test, UI elements).
 6. [ ] Admin Feedback page.
@@ -93,7 +118,17 @@ to a copy for the SharedCopper developers.
 
 ## Findings / gotchas
 
-(none yet)
+- Blobs: the file goes to `feedback/<id>/file/<name>` (not `feedback/<id>/<name>`), so a file named like a
+  screenshot can't collide. The name is its base name with plain characters only (`safeFileName`).
+- Screenshots are checked by their bytes (RIFF/WEBP or the PNG signature), not the browser's content type; the
+  extension stored follows the bytes. Safari's `toBlob` can't encode WebP and returns PNG: accepted.
+- Without `PUBLIC_URL` a copy can't name its instance (the receiver requires it): upstream is off by default then, and
+  an explicit `FEEDBACK_UPSTREAM_URL` without `PUBLIC_URL` stops the server (`needs PUBLIC_URL`).
+- The server runs on Node's type stripping (`erasableSyntaxOnly`): no constructor parameter properties
+  (`error TS1294: This syntax is not allowed when 'erasableSyntaxOnly' is enabled.`).
+- Rate limit: 10 per user per hour, counted from the table (survives restarts).
+- Admin page path: `/admin/feedback` ("admin" is a reserved slug, so no org can shadow it). Admin APIs answer 401
+  signed out and 404 to non-admins.
 
 ## Things not to do
 

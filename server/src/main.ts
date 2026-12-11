@@ -56,6 +56,9 @@
 //                                              https://github.com; GitHub Enterprise Server's instead)
 //   MIRROR_KEY_FILE                            32 bytes, base64: encrypts mirrors' tokens at rest
 //   SHAREDCOPPER_REVISION                      source commit, reported by /health
+//   FEEDBACK_UPSTREAM_URL (https://sharedcopper.com/api/app-feedback)  where copies of feedback go when the sender
+//                                              asks to send one to the SharedCopper developers (feedback.ts); off:
+//                                              the dialog doesn't offer it. Needs PUBLIC_URL (each copy names its server)
 //   SHAREDCOPPER_SOURCE                        the source repository's URL; with the revision,
 //                                              /source redirects to that commit's tree (the
 //                                              AGPL/GPL source offer every page links to)
@@ -74,6 +77,8 @@
 // (the first account's setup link),
 // /api/invites (server admins: GET, POST {uses?, days?, note?}, DELETE /<id>), GET /api/sign-in-methods,
 // GET /api/me, GET /api/orgs/<org>, POST /api/orgs/<org>/invitations {handle, role} (owners);
+// feedback (feedback.ts): GET|POST /api/feedback (signed in: the Send feedback dialog), /api/admin/feedback[/<id>[/...]]
+// (server admins: read it, set its status), and its page /admin/feedback;
 // POST /api/convert (multipart: file, title?, by?): another tool's board (Altium, Eagle, PADS, ...) converted
 // with KiCad's importers on the server (convert.ts) and added as a board: 201 {id, url, report}, KiCad's
 // refusal a 422 {error, report, messages};
@@ -159,6 +164,7 @@ import { AccountsDb, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
+import { FeedbackDb, feedbackRoute, FeedbackUpstream, upstreamUrlFromEnv, type FeedbackHttp } from "./feedback.ts";
 import { bad, cacheHeaders, isolation, json, readJson, sendFile, sendPage, types } from "./http.ts";
 import { repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import { slugProblem } from "./slugs.ts";
@@ -475,6 +481,22 @@ async function docLevel(viewer: Viewer | null, docId: string): Promise<"read" | 
   const repo = repoId ? await accounts.repo(repoId) : null;
   const level = repo ? await access.level(viewer, repo) : null;
   return level ? (atLeast(level, "write") ? "write" : "read") : null;
+}
+
+// Feedback (feedback.ts), with accounts: kept here, read by the admins; copies for the developers when asked
+let feedbackHttp: FeedbackHttp | null = null;
+if (db && blobs && auth) {
+  const feedback = new FeedbackDb(db);
+  const url = upstreamUrlFromEnv(env.FEEDBACK_UPSTREAM_URL, cfg.publicUrl);
+  const upstream = url
+    ? new FeedbackUpstream({ url, instance: cfg.publicUrl!, revision: cfg.revision, feedback, blobs, log: (line) => console.log(line) })
+    : null;
+  console.log(
+    upstream
+      ? `feedback: copies to the developers, when asked, go to ${url} (FEEDBACK_UPSTREAM_URL)`
+      : `feedback: no copies to the developers (${env.FEEDBACK_UPSTREAM_URL?.trim() === "off" ? "FEEDBACK_UPSTREAM_URL=off" : "PUBLIC_URL is not set"})`,
+  );
+  feedbackHttp = { feedback, blobs, viewer: (req) => auth!.viewer(req), upstream };
 }
 
 // Repos' routes and pages (repo-http.ts), with a data dir
@@ -1477,6 +1499,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
   if (auth && accounts && access && setup && (await accountsRoute({ auth, accounts, access, publicUrl: cfg.publicUrl, setup }, req, res, parts))) return;
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
+  if (feedbackHttp && (await feedbackRoute(feedbackHttp, req, res, parts, url.searchParams))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
   if (parts[0] === "api" && parts[1] === "convert" && parts.length === 2) return convertApi(req, res);
@@ -1519,6 +1542,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       // /api/orgs/<org>, so the shell says nothing of whether it exists), and a new repo (the home page's upload)
       if (parts.length === 1 && (parts[0] === "login" || parts[0] === "settings" || !slugProblem(parts[0])) && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
       if (parts.length === 1 && parts[0] === "new" && sendPage(req, res, appDir, "boards.html", "shell", cfg.publicUrl)) return;
+      // The server admins' feedback page (the page asks /api/admin/feedback, which says who may read it)
+      if (parts.length === 2 && parts[0] === "admin" && parts[1] === "feedback" && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
     }
   }
   res.writeHead(404, isolation);
@@ -1612,6 +1637,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
 
 http.listen(cfg.port, cfg.host, () => console.log(`listening on http://${cfg.host}:${cfg.port}`));
 mirrors?.start();
+feedbackHttp?.upstream?.start();
 
 let stopping = false;
 const stop = async (signal: string) => {
@@ -1624,6 +1650,7 @@ const stop = async (signal: string) => {
   wss.close();
   http.close();
   await mirrors?.stop();
+  feedbackHttp?.upstream?.stop();
   await gitBridge?.close();
   await jobs.close();
   db?.close();
