@@ -71,7 +71,10 @@ const http = createServer((req, res) => {
     if (parts[0] === "api" && parts[1] === "auth") return server.handler(req, res);
     if (await accountsRoute({ auth: server, accounts, access, publicUrl: settings.publicUrl, setup }, req, res, parts)) return;
     res.writeHead(404).end();
-  })();
+  })().catch((e) => {
+    // (As main.ts: a thrown bad() is its status)
+    res.writeHead((e as { status?: number }).status ?? 500, { "content-type": "application/json" }).end(JSON.stringify({ error: (e as Error).message }));
+  });
 });
 let base = "";
 
@@ -480,6 +483,50 @@ test("API keys (git tokens) are prefixed and verify", async () => {
   assert.equal(v.key?.referenceId, u.id);
   const bad = await server.instance.api.verifyApiKey({ body: { key: "scp_nope" } });
   assert.equal(bad.valid, false);
+});
+
+test("shared orgs: POST /api/orgs with a session or a token (its maker the owner); /api/me with a token", async () => {
+  const u = await signUp("maker@example.com", "Mara Maker", "mara");
+  const cookie = (await ctx.test.login({ userId: u.id })).headers.get("cookie")!;
+  const { key } = await server.instance.api.createApiKey({ body: { name: "script", userId: u.id } });
+  const post = (body: unknown, headers: Record<string, string>) =>
+    fetch(`${base}/api/orgs`, { method: "POST", headers: { ...headers, "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
+  const bearer = { authorization: `Bearer ${key}` };
+
+  // Signed out, or a bad token: refused
+  assert.equal((await post({ name: "Acme" }, {})).status, 401);
+  assert.equal((await post({ name: "Acme" }, { authorization: "Bearer scp_nope" })).status, 401);
+  // A session: the slug from the name; the maker its owner; a shared org
+  let r = await post({ name: "Acme Engineering" }, { cookie });
+  assert.equal(r.status, 201, await r.clone().text());
+  const acme = (await r.json()) as { id: string; slug: string; role: string; personal: boolean; url: string };
+  assert.deepEqual([acme.slug, acme.role, acme.personal, acme.url], ["acme-engineering", "owner", false, "/acme-engineering"]);
+  assert.equal(await accounts.role(u.id, acme.id), "owner");
+  assert.equal((await accounts.orgBySlug("acme-engineering"))?.personalOf, null);
+  // A token: the same, with its own slug
+  r = await post({ name: "Acme Labs", slug: "acme-labs" }, bearer);
+  assert.equal(r.status, 201, await r.clone().text());
+  // Taken, reserved, malformed, unknown fields, no name
+  assert.equal((await post({ name: "Again", slug: "acme-labs" }, bearer)).status, 409);
+  assert.equal((await post({ name: "Mara", slug: "mara" }, bearer)).status, 409, "a handle is an org's slug");
+  assert.equal((await post({ name: "X", slug: "api" }, bearer)).status, 400);
+  assert.equal((await post({ name: "X", slug: "Bad Slug" }, bearer)).status, 400);
+  assert.equal((await post({ name: "X", slug: "x-y", personalOf: u.id }, bearer)).status, 400);
+  assert.equal((await post({ name: " " }, bearer)).status, 400);
+  assert.equal((await fetch(`${base}/api/orgs`, { headers: bearer })).status, 405);
+
+  // /api/me with the token: the same answer as with the session
+  const byToken = (await (await fetch(`${base}/api/me`, { headers: bearer })).json()) as Me;
+  const bySession = (await (await fetch(`${base}/api/me`, { headers: { cookie } })).json()) as Me;
+  assert.deepEqual(byToken, bySession);
+  assert.deepEqual(byToken.orgs.map((o) => [o.slug, o.personal, o.role]), [["mara", true, "owner"], ["acme-engineering", false, "owner"], ["acme-labs", false, "owner"]]);
+  assert.equal((await fetch(`${base}/api/me`, { headers: { authorization: "Bearer scp_nope" } })).status, 401);
+  // An org's page with the token
+  const page = (await (await fetch(`${base}/api/orgs/acme-labs`, { headers: bearer })).json()) as OrgPage;
+  assert.equal(page.role, "owner");
+  // Inviting needs a session (better-auth's invitations)
+  const inv = await fetch(`${base}/api/orgs/acme-labs/invitations`, { method: "POST", headers: { ...bearer, "content-type": "application/json" }, body: JSON.stringify({ handle: "olive", role: "viewer" }) });
+  assert.equal(inv.status, 403);
 });
 
 test("the pages' endpoints: sign-in methods, /api/me, an org's page; invitations by handle, accepted through better-auth", async () => {

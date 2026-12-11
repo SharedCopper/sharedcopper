@@ -128,9 +128,16 @@ docker exec sharedcopper node server/src/admin.ts user add --email you@example.c
 # {"user":"...","org":"you"}
 docker exec sharedcopper node server/src/admin.ts invite create --uses 1 --days 7
 # https://app.example.com/join/<code>   (the code alone without PUBLIC_URL)
+docker exec sharedcopper node server/src/admin.ts org create --slug acme-eng --name "Acme Engineering" --owner you@example.com
+# {"org":"acme-eng","id":"...","owner":"..."}
 docker exec sharedcopper node server/src/admin.ts member add --org you --email them@example.com --role editor
 # {"org":"you","user":"...","role":"editor"}
 ```
+
+Any signed-in user can make a shared organization (one not tied to a person), owning it: from `/settings`
+(**Organizations**, **New organization**), or with `POST /api/orgs` `{"name": "Acme Engineering", "slug": "acme-eng"}`
+(a session or a token; the slug is made from the name when left out; `201` with the org, `409` when the slug is taken,
+by an org or a user's handle). `GET /api/me` lists the caller's orgs and their role in each, with a session or a token.
 
 Organization owners invite people who already have an account to their org by handle (from the org's page); invitees
 accept on their home page.
@@ -139,7 +146,8 @@ accept on their home page.
 
 Every request belongs to a user, authenticated via a session (browser pages) or an API token (scripts and git). API
 keys (`scp_...`) are created while signed in with `POST /api/auth/api-key/create` `{"name": "..."}` and sent as
-`Authorization: Bearer <token>` or as git's password. What a user may do in a repo comes from their role in its org:
+`Authorization: Bearer <token>` or as git's password. SharedCopper's own routes (`/api/me`, `/api/orgs`, `/api/repos`,
+`/api/projects`, ...) take either; better-auth's `/api/auth/*` routes take only a session. What a user may do in a repo comes from their role in its org:
 
 - **viewer**: read access (pages, files, downloads, history, exports, and `git fetch`; on the WebSocket, a read-only
   watcher whose edits and jobs are refused).
@@ -546,6 +554,8 @@ Everyone who can write to the repo edits the same live board under their account
 
 Core board and project endpoints (see the feature sections below for exports, autoroute, MCAD, imports, and mirrors):
 
+- `GET /api/me` (who is calling, their orgs and role in each), `POST /api/orgs` `{name, slug}` (a new shared org,
+  the caller its owner), `GET /api/orgs/<org>`
 - `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `dru`, `title`, and `by`)
 - `POST /api/convert` (multipart: `file` for another tool's board, `title`, and `by`: returns `201 {id, url, report}`,
   or `422 {error, report, messages}` when KiCad cannot import it; up to two conversions at once, 10 minutes each)

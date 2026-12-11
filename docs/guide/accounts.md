@@ -46,6 +46,14 @@ When your account is created, SharedCopper automatically creates a personal orga
 with a **Personal** badge on `/<handle>`). You are the owner of your personal organization and can invite other users
 to it.
 
+### Creating a shared organization
+
+To make an organization for a team or a company (not tied to one person), open `/settings` (or choose **New
+organization** from the account menu) and scroll to **Organizations**, which lists the organizations you belong to.
+Under **New organization**, enter its **Name** (for example, `Acme Engineering`) and its **Slug**, which becomes its
+address (`/acme-eng`; it is filled in from the name until you type your own), then click **Create organization**. You
+become its owner, and its page opens. Invite people to it as below.
+
 Open any organization page at `/<org>` to view its **Repositories**, **Members** (members only), **Invite someone**
 form (owners only), and **Organization settings** (owners only). Clicking **New repository** on an organization page
 opens `/new?org=<org>` with that organization preselected.
@@ -121,3 +129,14 @@ carry the same permissions as your account.
 Use the token as your password for Git over HTTPS (with any username), or pass it in an `Authorization: Bearer
 <token>` header (or the `SHAREDCOPPER_TOKEN` environment variable for SharedCopper's CLI scripts). To revoke a token,
 click **Revoke** next to it on `/settings` and confirm with **Revoke token**.
+
+A script can do with a token what your account can: for example, list your organizations with `GET /api/me`, or make
+a new one:
+
+```bash
+curl -H "Authorization: Bearer $SHAREDCOPPER_TOKEN" https://app.example.com/api/me
+curl -H "Authorization: Bearer $SHAREDCOPPER_TOKEN" -H "content-type: application/json" \
+  -d '{"name": "Acme Engineering", "slug": "acme-eng"}' https://app.example.com/api/orgs
+```
+
+Inviting people to an organization still needs the organization's page (a signed-in session).

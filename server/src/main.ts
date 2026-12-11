@@ -413,10 +413,7 @@ const deletedBody = (e: TrashEntry) => ({ deleted: e.deleted, trash: e.folder })
 /** Who sent @a req: a token's owner (Authorization: Bearer, or basic auth as git sends it) or the session's user;
  *  null signed out, and on a server without accounts. A token that isn't valid is a 401. */
 async function viewerOf(req: IncomingMessage): Promise<Viewer | null> {
-  if (!auth) return null;
-  const t = await auth.tokenViewer(req);
-  if (t === "invalid") throw bad(401, "that token isn't valid (unknown, expired or revoked): make a new one in your account's settings");
-  return t ?? (await auth.viewer(req));
+  return auth ? auth.requestViewer(req) : null;
 }
 
 /** The repo document @a docId is in (a board's; a project's schematic, sch:<project>), in the trash or not; null

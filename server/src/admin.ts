@@ -7,6 +7,10 @@
 //       that email already; --admin makes them a server admin (invites). Prints {"user": <id>, "org": <slug>}.
 //       Needs no setup code (the first account's, through the pages: auth.ts SetupCode), and makes it unneeded.
 //
+//   node server/src/admin.ts --data <dir> org create --slug <slug> --name <name> --owner <email>
+//       A shared organization (as the pages' New organization makes one), owned by the user with that email.
+//       Prints {"org": <slug>, "id": <id>, "owner": <user id>}.
+//
 //   node server/src/admin.ts --data <dir> member add --org <slug> --email <email> --role owner|editor|viewer
 //       Make the user with that email a member of the org with that role (or change their role there). Prints
 //       {"org": <slug>, "user": <id>, "role": <role>}.
@@ -18,12 +22,11 @@
 // For a self-hosted server's first account and invites before the pages exist, and for the tests' uploads
 // (an upload names the org it goes into).
 
-import { betterAuth } from "better-auth";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AccountsDb } from "./accounts-db.ts";
-import { authOptions, authSecret, roles, SetupCode, type OrgRole } from "./auth.ts";
+import { Auth, authSecret, roles, SetupCode, type OrgRole } from "./auth.ts";
 import { DB_FILE, MetaDb } from "./db.ts";
 
 const { values, positionals } = parseArgs({
@@ -39,35 +42,31 @@ const { values, positionals } = parseArgs({
     note: { type: "string" },
     org: { type: "string" },
     role: { type: "string" },
+    slug: { type: "string" },
+    owner: { type: "string" },
   },
 });
 const usage = [
   "usage: admin.ts --data <dir> user add --email <email> --name <name> [--login <handle>] [--admin]",
+  "       admin.ts --data <dir> org create --slug <slug> --name <name> --owner <email>",
   "       admin.ts --data <dir> member add --org <slug> --email <email> --role owner|editor|viewer",
   "       admin.ts --data <dir> invite create [--uses <n>] [--days <d>] [--note <text>]",
 ].join("\n");
 const dataDir = values.data ?? process.env.DATA_DIR;
 if (!dataDir) throw new Error(`--data <dir> (or DATA_DIR) is required\n${usage}`);
 const command = positionals.join(" ");
-if (command !== "user add" && command !== "member add" && command !== "invite create") throw new Error(usage);
+if (!["user add", "org create", "member add", "invite create"].includes(command)) throw new Error(usage);
 
 mkdirSync(resolve(dataDir), { recursive: true });
 const meta = new MetaDb(join(resolve(dataDir), DB_FILE));
 try {
   const accounts = new AccountsDb(meta);
+  // better-auth on the server's database, as the server itself (no sign-in methods: nothing here signs in)
+  const auth = () =>
+    new Auth(accounts, { secret: authSecret(resolve(dataDir), process.env.BETTER_AUTH_SECRET), publicUrl: null, github: null, google: null, oidc: [], signup: "invite" });
   if (command === "user add") {
     if (!values.email || !values.name) throw new Error(`--email and --name are required\n${usage}`);
-    const auth = betterAuth(
-      authOptions(accounts, {
-        secret: authSecret(resolve(dataDir), process.env.BETTER_AUTH_SECRET),
-        publicUrl: null,
-        github: null,
-        google: null,
-        oidc: [],
-        signup: "invite",
-      }),
-    );
-    const ctx = await auth.$context;
+    const ctx = await auth().instance.$context;
     let user =
       (await ctx.internalAdapter.findUserByEmail(values.email))?.user ??
       (await ctx.internalAdapter.createUser({ email: values.email, name: values.name, ...(values.login ? { login: values.login } : {}) }, { method: "admin" }));
@@ -77,6 +76,12 @@ try {
     // The server has a user now: its first account's setup code is no longer needed
     new SetupCode(resolve(dataDir)).remove();
     console.log(JSON.stringify({ user: user.id, org: org.slug, admin: (user as { role?: string | null }).role === "admin" }));
+  } else if (command === "org create") {
+    if (!values.slug || !values.name || !values.owner) throw new Error(`--slug, --name and --owner are required\n${usage}`);
+    const owner = await accounts.userByEmail(values.owner);
+    if (!owner) throw new Error(`no user with the email ${values.owner} (admin.ts user add first)`);
+    const org = await auth().createOrg(owner, { name: values.name, slug: values.slug });
+    console.log(JSON.stringify({ org: org.slug, id: org.id, owner }));
   } else if (command === "member add") {
     if (!values.org || !values.email || !values.role) throw new Error(`--org, --email and --role are required
 ${usage}`);

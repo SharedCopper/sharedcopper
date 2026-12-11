@@ -8,7 +8,7 @@
 import type { Me, SignInMethods } from "../account-types";
 import { authClient } from "./auth-client";
 import { loginUrl } from "./menu";
-import { api, card, confirmInline, field, h, reveal, rowMain, segmented, statusLine, time, unwrap } from "./ui";
+import { api, card, confirmInline, field, h, reveal, roleLabel, rowMain, segmented, statusLine, time, toSlug, unwrap } from "./ui";
 
 interface Passkey {
   id: string;
@@ -170,8 +170,63 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   if (linkError) signInStatus.set(`Linking didn't finish (${linkError.replace(/_/g, " ")}).`, true);
   await renderSignIn();
 
+  // ---- Organizations: the user's, and a new shared one (POST /api/orgs: they become its owner)
+  const orgList = h("ul", { className: "rows", id: "orgs", "aria-label": "Your organizations" });
+  for (const o of me.orgs)
+    orgList.append(
+      h(
+        "li",
+        { className: "row" },
+        rowMain([h("a", { href: `/${o.slug}`, text: o.name }), h("span", { className: "handle", text: o.slug })], o.personal ? ["Your personal organization"] : []),
+        h("span", { className: "badge", text: roleLabel[o.role] }),
+      ),
+    );
+  const orgName = field("Name", { id: "org-name", maxlength: "100", placeholder: "Acme Engineering" });
+  const orgSlug = field("Slug", { id: "org-slug", maxlength: "39", placeholder: "acme-eng" });
+  const orgStatus = statusLine();
+  // The slug follows the name until it's typed in itself
+  let slugTyped = false;
+  orgName.input.addEventListener("input", () => {
+    if (!slugTyped) orgSlug.input.value = toSlug(orgName.input.value);
+  });
+  orgSlug.input.addEventListener("input", () => (slugTyped = orgSlug.input.value !== ""));
+  main.append(
+    h(
+      "section",
+      { className: "card", id: "organizations" },
+      h("h2", { text: "Organizations" }),
+      orgList,
+      h("h3", { text: "New organization" }),
+      h("p", { className: "muted", text: "A shared place for repositories, with its own members. You'll be its owner. Its slug is its address: /slug." }),
+      h(
+        "form",
+        {
+          className: "inline-form",
+          id: "new-org",
+          onsubmit: async (e: Event) => {
+            e.preventDefault();
+            const name = orgName.input.value.trim();
+            if (!name) return orgStatus.set("Give it a name.", true);
+            orgStatus.set("Creating…");
+            try {
+              const made = await api<{ url: string }>("/api/orgs", { body: { name, slug: orgSlug.input.value.trim() } });
+              location.href = made.url;
+            } catch (err) {
+              orgStatus.set(`Not created: ${(err as Error).message}`, true);
+            }
+          },
+        },
+        orgName.el,
+        orgSlug.el,
+        h("button", { type: "submit", className: "primary", text: "Create organization" }),
+      ),
+      orgStatus.el,
+    ),
+  );
+  if (location.hash === "#new-org") orgName.input.focus();
+
   // ---- API tokens
-  const tokens = h("ul", { className: "rows", id: "tokens", "aria-label": "API tokens" });
+  const tokens =h("ul", { className: "rows", id: "tokens", "aria-label": "API tokens" });
   const shown = h("div", { id: "new-token", role: "status" });
   const tokenStatus = statusLine();
   const tokenName = field("Name", { id: "token-name", maxlength: "60", placeholder: "laptop git" });

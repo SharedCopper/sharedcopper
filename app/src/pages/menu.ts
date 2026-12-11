@@ -3,7 +3,7 @@
 // Who is signed in (GET /api/me), and the header every page outside the editors shares (boards.html,
 // account.html, docs.html): the brand, the sections (Repositories, Guide: the current one marked), and the
 // account. Signed out, a Sign in button; signed in, a button with their initials that opens the account menu
-// (their page, new repository, settings, sign out: ui.ts menuButton, WAI-ARIA's menu button pattern).
+// (their page, new repository, new organization, settings, sign out: ui.ts menuButton, WAI-ARIA's menu button pattern).
 
 import type { Me } from "../account-types";
 import { caret, h, initials, menuButton } from "./ui";
@@ -62,7 +62,7 @@ export function accountMenu(m: Me | null): HTMLElement {
   const error = h("p", { className: "row-error", role: "alert" });
   const out = h("button", { type: "button", text: "Sign out" });
   out.addEventListener("click", () => void signOut().catch((e) => (error.textContent = (e as Error).message)));
-  const items = [...(u.handle ? [link("Your page", `/${u.handle}`)] : []), link("New repository", "/new"), link("Settings", "/settings"), out];
+  const items = [...(u.handle ? [link("Your page", `/${u.handle}`)] : []), link("New repository", "/new"), link("New organization", "/settings#new-org"), link("Settings", "/settings"), out];
   const menu = menuButton(button, items, [`Signed in as ${u.name}${u.handle ? ` (${u.handle})` : ""}`]);
   menu.menu.classList.add("account-menu");
   menu.menu.id = "account-menu";

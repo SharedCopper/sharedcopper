@@ -12,7 +12,11 @@
 //   /api/invites          server admins only: GET (the invites, without codes), POST {uses?, days?, note?}
 //                         -> 201 {invite, code, url}, DELETE /api/invites/<id>
 //   GET /api/sign-in-methods                what the sign-in page offers (SignInMethods)
-//   GET /api/me                             who is signed in, their orgs and open invitations (Me)
+//   GET /api/me                             who is signed in, their orgs and open invitations (Me): a session or
+//                                           a token (Authorization: Bearer scp_...), as every route here but
+//                                           /api/invites and invitations (better-auth's need a session)
+//   POST /api/orgs                          {name, slug?} -> 201 a new shared org (OrgSummary + url), its maker
+//                                           its owner (the slug from the name when left out; 409 when taken)
 //   GET /api/orgs/<slug>                    an org's page (OrgPage): the repos the viewer can read; for members,
 //                                           its members; for owners, its open invitations. 404 for an org the
 //                                           viewer isn't in and can read nothing of (as a private repo)
@@ -26,7 +30,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { fromNodeHeaders } from "better-auth/node";
-import type { Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts";
+import type { Me, OrgPage, OrgSummary, SignInMethods } from "../../app/src/account-types.ts";
 import type { Access } from "./access.ts";
 import type { AccountsDb } from "./accounts-db.ts";
 import { INVITE_COOKIE, SETUP_COOKIE, type Auth, type OrgRole, type SetupCode } from "./auth.ts";
@@ -66,6 +70,11 @@ export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: 
   if (parts[0] === "api" && parts[1] === "me" && parts.length === 2) {
     if (!reading) json(res, 405, { error: "method not allowed" });
     else await me(d, req, res);
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "orgs" && parts.length === 2) {
+    if (req.method !== "POST") json(res, 405, { error: "method not allowed" });
+    else await createOrg(d, req, res);
     return true;
   }
   if (parts[0] === "api" && parts[1] === "orgs" && (parts.length === 3 || (parts.length === 4 && parts[3] === "invitations"))) {
@@ -108,41 +117,60 @@ async function signInMethods(d: AccountsHttp, req: IncomingMessage, res: ServerR
   json(res, 200, body);
 }
 
+/** Who is signed in (a session, or a token: Authorization: Bearer scp_...), their orgs and open invitations. */
 async function me(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
-  const s = await d.auth.session(req);
-  if (!s) return json(res, 200, { user: null, orgs: [], invitations: [], publicRepos: d.access.publicRepos } satisfies Me);
-  const orgs = await d.accounts.userOrgs(s.user.id);
+  const v = await d.auth.requestViewer(req);
+  if (!v) return json(res, 200, { user: null, orgs: [], invitations: [], publicRepos: d.access.publicRepos } satisfies Me);
+  const orgs = await d.accounts.userOrgs(v.userId);
   const body: Me = {
-    user: {
-      id: s.user.id,
-      name: s.user.name,
-      handle: orgs.find((o) => o.personalOf === s.user.id)?.slug ?? null,
-      admin: (s.user as { role?: string | null }).role === "admin",
-    },
+    user: { id: v.userId, name: v.name, handle: orgs.find((o) => o.personalOf === v.userId)?.slug ?? null, admin: v.admin },
     orgs: orgs.map((o) => ({
       id: o.id,
       slug: o.slug,
       name: o.name,
-      personal: o.personalOf === s.user.id,
+      personal: o.personalOf === v.userId,
       role: o.role,
       allowPublicRepos: o.allowPublicRepos,
       defaultVisibility: o.defaultVisibility,
     })),
-    invitations: await d.accounts.userInvitations(s.user.id),
+    invitations: await d.accounts.userInvitations(v.userId),
     publicRepos: d.access.publicRepos,
   };
   json(res, 200, body);
+}
+
+/** POST /api/orgs {name, slug?}: a new shared org, its maker (a session's user or a token's owner) its owner. */
+async function createOrg(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
+  const v = await d.auth.requestViewer(req);
+  if (!v) return json(res, 401, { error: "sign in first (or send a token: Authorization: Bearer scp_...)" });
+  const b = await readJson(req);
+  for (const k of Object.keys(b)) if (k !== "name" && k !== "slug") return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (name, slug)` });
+  const o = await d.auth.createOrg(v.userId, b);
+  const s = (await d.accounts.orgWithSettings(o.slug))!;
+  const body: OrgSummary & { url: string } = {
+    id: o.id,
+    slug: o.slug,
+    name: o.name,
+    personal: false,
+    role: "owner",
+    allowPublicRepos: s.allowPublicRepos,
+    defaultVisibility: s.defaultVisibility,
+    url: `/${o.slug}`,
+  };
+  json(res, 201, body);
 }
 
 const ROLES: readonly OrgRole[] = ["owner", "editor", "viewer"];
 
 async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, slug: string, what: string | null) {
   const o = await d.accounts.orgWithSettings(slug);
-  const viewer = await d.auth.viewer(req);
+  const viewer = await d.auth.requestViewer(req);
   const role = o && viewer ? await d.accounts.role(viewer.userId, o.id) : null;
   if (what === "invitations") {
     if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
     if (!viewer) return json(res, 401, { error: "sign in first" });
+    // (better-auth's invitations need a session: no token)
+    if (viewer.via !== "session") return json(res, 403, { error: "inviting people needs a signed-in session (the organization's page), not a token" });
     if (!o || !role) return json(res, 404, { error: `no organization ${slug}` });
     if (role !== "owner") return json(res, 403, { error: "only an owner of this organization can invite people" });
     const b = await readJson(req);

@@ -344,6 +344,18 @@ export const initials = (name: string) =>
     .map((w) => w[0]!.toUpperCase())
     .join("") || "?";
 
+/** The slug closest to @a text (as server/src/slugs.ts toSlug, which the server checks it with): a new org's or
+ *  folder's slug from its name. */
+export const toSlug = (text: string) =>
+  text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 39)
+    .replace(/-+$/, "");
+
 export const roleLabel = { owner: "Owner", editor: "Editor", viewer: "Viewer" } as const;
 
 /** A role in a sentence: "an owner", "an editor", "a viewer". */

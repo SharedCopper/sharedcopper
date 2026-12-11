@@ -34,6 +34,7 @@ import { join } from "node:path";
 import * as schema from "./db/schema.ts";
 import type { AccessScope, Viewer } from "./access.ts";
 import type { AccountsDb } from "./accounts-db.ts";
+import { bad } from "./http.ts";
 import { slugProblem, toSlug } from "./slugs.ts";
 
 /** What an org role may do: better-auth's own statements (members, invitations, the org) and repos. */
@@ -489,6 +490,39 @@ export class Auth {
     const s = await this.session(req);
     if (!s) return null;
     return { userId: s.user.id, name: s.user.name, admin: (s.user as { role?: string | null }).role === "admin", via: "session" };
+  }
+
+  /** Who sent @a req: a token's owner (Authorization: Bearer, or basic auth as git sends it) or the session's user;
+   *  null signed out. A token that isn't valid is a 401 (thrown: http.ts bad). */
+  async requestViewer(req: IncomingMessage): Promise<Viewer | null> {
+    const t = await this.tokenViewer(req);
+    if (t === "invalid") throw bad(401, "that token isn't valid (unknown, expired or revoked): make a new one in your account's settings");
+    return t ?? (await this.viewer(req));
+  }
+
+  /**
+   * A new shared organization @a o made by @a userId, who becomes its owner (better-auth's createOrganization as
+   * the server itself: no session needed, so a token's owner and admin.ts make orgs as the pages do). Throws
+   * bad(400) for a name or slug it can't have, bad(409) for a slug that's taken.
+   */
+  async createOrg(userId: string, o: { name?: unknown; slug?: unknown }): Promise<{ id: string; slug: string; name: string }> {
+    const name = typeof o.name === "string" ? o.name.trim() : "";
+    if (!name) throw bad(400, "name is required: the organization's display name");
+    if (name.length > 100) throw bad(400, "name: at most 100 characters");
+    if (o.slug !== undefined && typeof o.slug !== "string") throw bad(400, "slug must be a string");
+    const slug = o.slug === undefined || o.slug === "" ? toSlug(name) : (o.slug as string);
+    const p = slugProblem(slug);
+    if (p) throw bad(400, `slug: ${p}`);
+    if (await this.db.orgSlugTaken(slug)) throw bad(409, `"${slug}" is taken: pick another slug`);
+    try {
+      const made = await this.instance.api.createOrganization({ body: { name, slug, userId, keepCurrentActiveOrganization: true } });
+      return { id: made.id, slug: made.slug, name: made.name };
+    } catch (e) {
+      const err = e as { statusCode?: number; body?: { message?: string; code?: string }; message?: string };
+      if (err.body?.code === "ORGANIZATION_ALREADY_EXISTS") throw bad(409, `"${slug}" is taken: pick another slug`);
+      if (err.statusCode && err.statusCode < 500) throw bad(err.statusCode, err.body?.message ?? err.message ?? "refused");
+      throw e;
+    }
   }
 
   /** @a userId's GitHub access token from their GitHub sign-in (refreshed if it has expired), or null when they
