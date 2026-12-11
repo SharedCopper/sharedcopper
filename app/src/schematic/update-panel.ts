@@ -257,7 +257,9 @@ export class UpdatePcbPanel {
     } else {
       this.status.textContent = `Could not update the PCB: ${r.error ?? "refused"}`;
     }
-    this.report.set("", []);
+    // The symbols at fault (each not annotated, then KiCad's other annotation errors)
+    const faults = (r.annotationErrors ?? []).map((text): ReportLine => ({ severity: "error", text }));
+    this.report.set(faults.length ? "Annotation Errors" : "", faults);
     this.updateButton.disabled = true;
   }
 

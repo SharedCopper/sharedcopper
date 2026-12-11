@@ -67,15 +67,51 @@ std::string SHAREDCOPPER::SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetN
     SCH_REFERENCE_LIST refs;
     sch->Hierarchy().GetSymbols( refs, SYMBOL_FILTER_NON_POWER, true );
 
+    // KiCad's messages, but for the symbols not annotated: its check stops at the first of them
+    // (the frame's Annotate dialog fixes them all), so each is listed here, in the check's order
+    json problems = json::array();
+
     if( refs.GetCount() > 0
-        && refs.CheckAnnotation( []( ERCE_T, const wxString&, SCH_REFERENCE*, SCH_REFERENCE* )
-                                 {
-                                 } ) )
+        && refs.CheckAnnotation(
+                [&]( ERCE_T aCode, const wxString& aMsg, SCH_REFERENCE*, SCH_REFERENCE* )
+                {
+                    if( aCode != ERCE_UNANNOTATED )
+                        problems.push_back( utf8( wxString( aMsg ).Trim() ) );
+                } ) )
     {
+        json unannotated = json::array();
+
+        for( unsigned ii = 0; ii < refs.GetCount(); ii++ )
+        {
+            const SCH_REFERENCE& ref = refs[ii];
+
+            // SCH_REFERENCE::Split(): a reference that ends in '?' or not in a digit is not annotated
+            const wxString written = ref.GetSymbol()->GetBaseRef( &ref.GetSheetPath() );
+
+            if( !written.IsEmpty() && written.Last() != '?' && wxIsdigit( written.Last() ) )
+                continue;
+
+            wxString msg = wxString::Format( wxS( "Item not annotated: %s" ), written );
+
+            if( ref.GetLibPart() && ref.GetLibPart()->GetUnitCount() > 1 && ref.GetUnit() > 0
+                && ref.GetUnit() < 0x7FFFFFFF )
+            {
+                msg << wxString::Format( wxS( " (unit %d)" ), ref.GetUnit() );
+            }
+
+            if( wxString sheet = ref.GetSheetPath().PathHumanReadable(); sheet != wxS( "/" ) )
+                msg << wxString::Format( wxS( " in sheet %s" ), sheet );
+
+            unannotated.push_back( utf8( msg ) );
+        }
+
+        unannotated.insert( unannotated.end(), problems.begin(), problems.end() );
+
         json j = errorReply( utf8( aNotAnnotatedMessage.IsEmpty()
                                            ? _( "Updating PCB requires a fully annotated schematic." )
                                            : aNotAnnotatedMessage ) );
         j["annotation"] = true;
+        j["annotationErrors"] = unannotated;
         return j.dump();
     }
 

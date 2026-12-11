@@ -152,12 +152,18 @@ async function layout() {
 }
 const layoutBefore = await layout();
 
+/** The core's annotation errors (each symbol not annotated, then KiCad's other messages), one per line, the first few. */
+function annotationErrors(errors: string[] = [], shown = 20) {
+  const more = errors.length - shown;
+  return [...errors.slice(0, shown), ...(more > 0 ? [`and ${more} more`] : [])].map(e => `\n  ${e}`).join("");
+}
+
 // ---- the official libraries the symbols name, in the core before the updater asks for them
 const libs = await client.request("sharedcopper.project.v1.FootprintLibs", {});
 if (!libs.ok || !libs.libs)
   fail(
     libs.annotation
-      ? `the schematic is not fully annotated: ${libs.error} Annotate it in KiCad (Tools > Annotate Schematic) and send the files again. A reference counts as annotated only when it ends in a number ("J6" is, "J6_A" and "J?" are not).`
+      ? `the schematic is not fully annotated: ${libs.error} Annotate it in KiCad (Tools > Annotate Schematic) and send the files again. A reference counts as annotated only when it ends in a number ("J6" is, "J6_A" and "J?" are not).${annotationErrors(libs.annotationErrors)}`
       : `the project's footprint libraries: ${libs.error}`,
   );
 for (const l of libs.libs.filter((x) => !x.project && !x.available)) {
@@ -180,7 +186,7 @@ const defaults = await client.request("sharedcopper.project.v1.UpdatePcbDefaults
 const options: Partial<UpdatePcbOptions> = { ...defaults, ...(values.options ? (JSON.parse(values.options) as Partial<UpdatePcbOptions>) : {}) };
 log(`Update PCB from Schematic, options ${JSON.stringify(options)}`);
 const preview = await client.request("sharedcopper.project.v1.UpdatePcb", { options, dryRun: true });
-if (!preview.ok) fail(`Update PCB refused: ${preview.error}${preview.annotation ? " (annotate the schematic first)" : ""}`);
+if (!preview.ok) fail(`Update PCB refused: ${preview.error}${preview.annotation ? ` (annotate the schematic first)${annotationErrors(preview.annotationErrors)}` : ""}`);
 report("Changes to be applied (dry run)", preview.report ?? []);
 const result: Record<string, unknown> = { project: id, boardSeqBefore: welcome.seq, schSeq: schWelcome.seq, options, preview };
 // A footprint KiCad would add for a reference the board already has: the board's footprints are not

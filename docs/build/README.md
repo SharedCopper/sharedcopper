@@ -522,8 +522,10 @@ bash scripts/core-image.sh             # the wasm core from the image's `core` s
                                        # KiCad build: only core-harness/ rebuilds) -> build/wasm/kicad/extra/core-harness
 bash scripts/import-test.sh            # store level (server/test/import-test.ts), the ESP-XB2 flow over HTTP and
                                        # the CLI (scripts/project/flow-test.ts), the CLI on a board with TrueType text
-                                       # (scripts/project/text-test.ts: `text`, KiCad's ecc83 demo), Update Files… on
-                                       # Cairo and WebGPU (app/test/update-files.mjs); all but `text` need
+                                       # (scripts/project/text-test.ts: `text`, KiCad's ecc83 demo), its refusal of a
+                                       # schematic not fully annotated, naming the symbols (`annotation`,
+                                       # scripts/project/annotation-test.ts), Update Files… on Cairo and WebGPU
+                                       # (app/test/update-files.mjs); all but `text` and `annotation` need
                                        # .cache/testboards/esp-xb2-import (live/, new/; not in git) -> build/import/
 node --test scripts/exchange/node-core-test.ts  # the synchronous GET a core in Node fetches fonts with
 bash scripts/compare/b3a-all.sh        # the above, the browser suites around the documents, the image, deploy-test

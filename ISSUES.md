@@ -301,14 +301,3 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   rebuilds the `apikey` table to change the defaults.
 - **Why it matters:** the next schema change through `auth:schema` picks it up unasked, rebuilding `apikey` in an
   unrelated migration. The plugin sets the values on each key, so nothing behaves differently meanwhile.
-
-## Update PCB's "not fully annotated" error doesn't name the symbols (in progress — annotation-references)
-
-- **What:** Update PCB (the page, and `scripts/project/update-pcb.ts`) refuses a schematic that isn't fully
-  annotated with KiCad's one-line "Updating PCB requires a fully annotated schematic." and no list of the
-  references at fault. KiCad's `SCH_REFERENCE_LIST::CheckAnnotation` produces a message per problem, but
-  `core-harness/src/sch_netlist.cpp` passes it an empty callback. A reference that doesn't end in a digit
-  (Altium-style `J6_A`) counts as unannotated (`SCH_REFERENCE::Split`), which isn't obvious.
-- **Repro:** a project whose schematic has a symbol with reference `J6_A` (or `J?`); run
-  `node scripts/project/update-pcb.ts --project <url> --core <dir> --dry-run`, or Update PCB in the page.
-- **Why it matters:** in a large imported schematic, nothing says which of hundreds of references to fix.

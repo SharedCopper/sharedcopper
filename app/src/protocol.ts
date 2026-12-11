@@ -627,6 +627,8 @@ export interface UpdatePcbResult extends EditResult {
   added?: string[];
   /** The schematic is not fully annotated (KiCad opens its Annotate dialog). */
   annotation?: boolean;
+  /** Not fully annotated: each symbol not annotated ("Item not annotated: J6_A"), then KiCad's other annotation errors. */
+  annotationErrors?: string[];
   duplicateSheetNames?: number;
 }
 
@@ -667,6 +669,8 @@ export interface CvpcbSymbols {
   error?: string;
   /** Not fully annotated (KiCad: "Assigning footprints requires a fully annotated schematic."). */
   annotation?: boolean;
+  /** Not fully annotated: each symbol not annotated ("Item not annotated: J6_A"), then KiCad's other annotation errors. */
+  annotationErrors?: string[];
   duplicateSheetNames?: number;
   symbols?: CvpcbSymbol[];
   libraries?: { nickname: string; project: boolean; pinned: boolean }[];
@@ -1867,7 +1871,7 @@ export interface Requests {
   /** pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB on the project's
    *  board and schematic (core-harness/src/project_sync.h). A dry run is the dialog's preview. */
   "sharedcopper.project.v1.UpdatePcbDefaults": [Record<string, never>, UpdatePcbOptions];
-  "sharedcopper.project.v1.FootprintLibs": [Record<string, never>, { ok: boolean; error?: string; annotation?: boolean; libs?: { nickname: string; project: boolean; available: boolean }[] }];
+  "sharedcopper.project.v1.FootprintLibs": [Record<string, never>, { ok: boolean; error?: string; annotation?: boolean; annotationErrors?: string[]; libs?: { nickname: string; project: boolean; available: boolean }[] }];
   "sharedcopper.project.v1.UpdatePcb": [{ options: Partial<UpdatePcbOptions>; dryRun: boolean }, UpdatePcbResult];
   "sharedcopper.project.v1.UpdateSchematicDefaults": [Record<string, never>, UpdateSchematicOptions];
   "sharedcopper.project.v1.UpdateSchematic": [{ options: Partial<UpdateSchematicOptions>; dryRun: boolean }, UpdateSchematicResult];

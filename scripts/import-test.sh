@@ -10,14 +10,16 @@
 #    place and every track and via is unchanged
 #  - text (scripts/project/text-test.ts): update-pcb.ts on a board with TrueType text (KiCad's ecc83 demo and a
 #    FreeSans text), the font fetched synchronously in Node (scripts/exchange/node-core.ts)
+#  - annotation (scripts/project/annotation-test.ts): update-pcb.ts refuses a schematic that isn't fully annotated
+#    (KiCad's ecc83 demo with J6_A, R? and a duplicate R2), the error naming each
 #  - cairo / webgpu (app/test/update-files.mjs, server + two headless Chromium pages): the project
 #    page's Update Files…: drop, the dry run's summary, confirm, both pages converge, the reload and
 #    the prompt to run Update PCB from Schematic, the phone width
 #
-#   scripts/import-test.sh [store] [flow] [text] [cairo] [webgpu]     (default: all)
-# Needs the ESP-XB2 fixture in .cache/testboards/esp-xb2-import (live/ and new/; not in git; all but text), KiCad's
-# demos in build/src/kicad/demos (text), and the wasm core in build/wasm/kicad/extra/core-harness (a build, or
-# scripts/core-image.sh).
+#   scripts/import-test.sh [store] [flow] [text] [annotation] [cairo] [webgpu]     (default: all)
+# Needs the ESP-XB2 fixture in .cache/testboards/esp-xb2-import (live/ and new/; not in git; all but text and
+# annotation), KiCad's demos in build/src/kicad/demos (text, annotation), and the wasm core in
+# build/wasm/kicad/extra/core-harness (a build, or scripts/core-image.sh).
 # Output: build/import/ (store/results.json, flow/, <renderer>/results.json and screenshots)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
@@ -26,7 +28,7 @@ fixture=${IMPORT_FIXTURE:-$ROOT/.cache/testboards/esp-xb2-import}
 core=$BUILD/wasm/kicad/extra/core-harness
 [ -f "$core/kicad-web-core.wasm" ] || die "missing the wasm core in $core"
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(store flow text cairo webgpu)
+[ ${#steps[@]} -gt 0 ] || steps=(store flow text annotation cairo webgpu)
 if [[ " ${steps[*]} " =~ " "(store|flow|cairo|webgpu)" " ]]; then
   [ -d "$fixture/live" ] && [ -d "$fixture/new" ] || die "missing the fixture $fixture (live/ and new/)"
 fi
@@ -62,6 +64,13 @@ for step in "${steps[@]}"; do
       in_image playwright node "$ROOT/scripts/project/text-test.ts" --core "$core" --fonts "$FONTS" \
         --demos "$BUILD/src/kicad/demos" --out "$OUT/text" || status=1
       ;;
+    annotation)
+      rm -rf "$OUT/annotation"
+      [ -d "$BUILD/src/kicad/demos/ecc83" ] || die "missing KiCad's demos in $BUILD/src/kicad/demos"
+      log "update-pcb.ts on a schematic that isn't fully annotated (the error names the symbols)"
+      in_image playwright node "$ROOT/scripts/project/annotation-test.ts" --core "$core" --fonts "$FONTS" \
+        --demos "$BUILD/src/kicad/demos" --out "$OUT/annotation" || status=1
+      ;;
     cairo | webgpu)
       rm -rf "$OUT/$step"
       log "Update Files… in the project page ($step)"
@@ -69,7 +78,7 @@ for step in "${steps[@]}"; do
         --core "$core" --fonts "$FONTS" --fplib "$FPLIB" --app "$ROOT/app/dist" --fixture "$fixture" \
         --out "$OUT/$step" --renderer "$step" || status=1
       ;;
-    *) die "unknown step $step (store, flow, text, cairo, webgpu)" ;;
+    *) die "unknown step $step (store, flow, text, annotation, cairo, webgpu)" ;;
   esac
 done
 exit "$status"

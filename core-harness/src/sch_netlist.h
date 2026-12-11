@@ -19,8 +19,8 @@ namespace SHAREDCOPPER
 {
 /// What eeschema sends the board editor for Update PCB (MAIL_SCH_GET_NETLIST):
 /// NETLIST_EXPORTER_KICAD's netlist (GNL_ALL | GNL_OPT_KICAD), after ReadyToNetlist()'s checks:
-/// {"ok": true, "netlist": text} or {"ok": false, "error", "annotation": true} (not fully
-/// annotated), {"ok": false, "error", "duplicateSheetNames": n} (unless @a aAllowDuplicateSheetNames,
+/// {"ok": true, "netlist": text} or {"ok": false, "error", "annotation": true, "annotationErrors"} (not
+/// fully annotated: each symbol not annotated, then KiCad's CheckAnnotation() messages), {"ok": false, "error", "duplicateSheetNames": n} (unless @a aAllowDuplicateSheetNames,
 /// the answer to KiCad's "Error: duplicate sheet names. Continue?"). @a aNotAnnotatedMessage replaces
 /// Update PCB's message when not annotated (CvPcb's: "Assigning footprints requires ...").
 std::string SchNetlistForPcb( int aSch, bool aAllowDuplicateSheetNames,
