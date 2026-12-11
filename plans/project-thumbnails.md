@@ -64,12 +64,13 @@ Claude's, from the code:
 4. [x] Tests: unit `server/test/thumbnails-test.ts` (4/4); e2e `scripts/thumbnails-test.sh` on sentinel 14/14 (PNGs
        checked by eye: 3D front, PCB top, main part); server unit suites, app unit tests and vite build pass; MCP
        e2e `render_board` passes after the raster.ts move. Docs: deploy.md, guide/projects.md.
-5. [ ] Copy review (Gemini 4 Neon) of the two settings cards and the guide section: blocked, Antigravity quota,
-       resets ~2026-12-12 2 PM PST (22:00Z). Oxford commas fixed meanwhile.
+5. [ ] Copy review (Gemini 4 Neon) of the two settings cards and the guide section, after shipping (user, 2026-12-11:
+       "Ship it"): Antigravity quota resets ~2026-12-12 2 PM PST (22:00Z). Oxford commas fixed meanwhile.
 6. [x] Committed f43f4d8, fix 1a7d05f (the image didn't copy the two app files the server now imports: smoke test
        of run 48838027759 failed, the server never listened). Image run 48844381894 succeeded.
-7. [ ] Deploy (current step): Renovate on the ops repo picks the image up (7 AM–10 PM Pacific runs); live was 95e1726
-       at 2026-12-11 10:30 AM PST (18:30Z). Then check `/health` and the lists on app.sharedcopper.com.
+7. [x] Deployed 2026-12-11 ~11:40 AM PST (19:40Z): ops Renovate run 48859676155 (by hand, `-f dry_run=false`,
+       approved) committed ops 2266a92 (pin 1a7d05f); app.sharedcopper.com `/health` reports 1a7d05f. No public repos
+       there, so no signed-out probe of a thumbnail.
 
 ## Findings / gotchas
 
@@ -79,6 +80,8 @@ Claude's, from the code:
 - Timings (sentinel, pic_programmer): 3D view 2.7 s cold (models fetched), ~0.35 s warm; PCB sides 80–140 ms;
   schematic 0.3–0.45 s.
 - Out of scope, noted: lone boards (no project) get no thumbnail.
+- `gh workflow run renovate.yml` on ops defaults to `dry_run: true` ("DRY-RUN: Would commit files to branch
+  renovate/ghcr.io-apps"): a deploy needs `-f dry_run=false`.
 - The server value-imports app/src files: each one must be COPY'd in the Dockerfile's runtime stage (the smoke test
   only shows `curl: (7) Failed to connect`, not the import error).
 
