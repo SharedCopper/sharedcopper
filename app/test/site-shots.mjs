@@ -3,7 +3,11 @@
 // The document server (data dir) and two signed-in headless Chromium pages, "Alex" and "Riley" (made-up names, no real
 // person, example.com accounts that never show), on one project: KiCad's public pic_programmer demo (board and
 // schematic). Nothing opens on any screen. Desktop viewport 1680×1050 (--viewport) at deviceScaleFactor 2, lossless
-// PNG: at 1440 px the board page's header cuts the project's name short, and the run fails if it does.
+// PNG: at 1440 px the board page's header cuts the project's name short, and the run fails if it does. The schematic
+// shots are 1440×900 (at 1680 the Sheets list in the dock shows a row cut in half).
+// Each site shot has a dark twin (<name>-dark.png), taken right after it in the same state with the system's dark
+// theme (prefers-color-scheme): the site shows those to dark-mode visitors. A dark frame with the light header fails
+// the run.
 //
 //   hero-light.png, hero-dark.png  Alex's board page while Riley routes a connection: Riley's cursor at the router's
 //                    head, their route in progress, both avatars in the header, DRC run on the server just before.
@@ -46,6 +50,7 @@ const { zipSync } = createRequire(serverPath)("fflate");
 const PROJECT = "pic_programmer";
 const [vw, vh] = opt("viewport", "1680x1050").split("x").map(Number);
 const VIEWPORT = { width: vw, height: vh };
+const SCH_VIEWPORT = { width: 1440, height: 900 };
 const SCALE = 2;
 
 await rm(out, { recursive: true, force: true });
@@ -176,6 +181,21 @@ async function shot(p, file, { park = true } = {}) {
   await p.page.screenshot({ path: join(out, file), type: "png" });
   await audit(p, file);
   console.error(`shot ${file}`);
+}
+
+/** @a file's dark twin (<name>-dark.png): the same state with the system's dark theme, then light again. Fails if the
+ *  header's colour doesn't change. */
+async function darkShot(p, file, opts) {
+  const header = () => ev(p, () => getComputedStyle(document.querySelector(".toolbar")).backgroundColor);
+  const light = await header();
+  await p.page.emulateMedia({ colorScheme: "dark" });
+  await p.page.waitForTimeout(300);
+  const dark = await header();
+  (result.chrome ??= {})[file] = { light, dark };
+  if (dark === light) throw new Error(`${file}: the dark frame has the light header (${light})`);
+  await shot(p, file, opts);
+  await p.page.emulateMedia({ colorScheme: "light" });
+  await p.page.waitForTimeout(300);
 }
 
 async function walk(dir) {
@@ -408,20 +428,11 @@ try {
   await A.page.waitForTimeout(500);
   result.heroPresence = await ev(A, () => [...window.sharedcopper.collab.session.peers.values()].map((p) => ({ name: p.name, route: p.presence.route ? { net: p.presence.route.net, tracks: p.presence.route.tracks?.length } : null, cursor: !!p.presence.cursor })));
   result.heroDrcLine = await ev(A, () => document.getElementById("drc-summary").textContent);
-  const chrome = () => ev(A, () => getComputedStyle(document.querySelector(".toolbar")).backgroundColor);
-  result.heroChrome = { light: await chrome() };
   await shot(A, "hero-light.png");
-  await A.page.emulateMedia({ colorScheme: "dark" });
-  await A.page.waitForTimeout(300);
-  result.heroChrome.dark = await chrome();
-  if (result.heroChrome.dark === result.heroChrome.light) throw new Error(`the dark hero has the light chrome (${result.heroChrome.light})`);
-  await shot(A, "hero-dark.png");
-  await A.page.emulateMedia({ colorScheme: "light" });
+  await darkShot(A, "hero-dark.png");
   // Riley's own screen, for comparison (their pointer stays where it is: the router's head follows it)
   await shot(S, "hero-riley-light.png", { park: false });
-  await S.page.emulateMedia({ colorScheme: "dark" });
-  await shot(S, "hero-riley-dark.png", { park: false });
-  await S.page.emulateMedia({ colorScheme: "light" });
+  await darkShot(S, "hero-riley-dark.png", { park: false });
 
   // Riley finishes the route by hand: the last leg to the far pad (End, if the click on the pad left the router open).
   // It is on the front copper, which has no pour: no refill is needed for DRC to stand.
@@ -476,6 +487,7 @@ try {
     await A.page.waitForTimeout(600);
     result.compare = await ev(A, () => ({ bar: document.querySelector(".history-bar").innerText, counts: window.sharedcopper.collab.history.planView.plan.counts }));
     await shot(A, "history-compare.png");
+    await darkShot(A, "history-compare-dark.png");
     await A.page.click(".history-bar button:has-text('Back to live')");
     await waitIn(A, () => document.querySelector(".history-bar").hidden && !document.getElementById("collab-tools").inert);
     // Every staging edit undone, newest first: Alex's value (the schematic still says the old one: Update PCB below
@@ -505,12 +517,15 @@ try {
     await A.page.waitForTimeout(300);
     // (the dialog closes on Generate: the shot is of the choice, then the job runs to check it does)
     await shot(A, "fab-outputs.png");
+    await darkShot(A, "fab-outputs-dark.png");
     const [d] = await Promise.all([A.page.waitForEvent("download", { timeout: 180000 }), A.page.locator("#fab-outputs button[type=submit]").click()]);
     result.fabDownload = d.suggestedFilename();
   }
 
   // ---- (b) the schematic: Riley changes a value and stays on the symbol; Alex previews Update PCB from Schematic
   {
+    // 1440×900 for the schematic (the dock's Sheets list fits whole rows there)
+    for (const p of both) await p.page.setViewportSize(SCH_VIEWPORT);
     for (const p of both) await ev(p, () => window.sharedcopper.project.setMode("sch"));
     await A.page.waitForTimeout(800);
     const root = await ev(A, () => window.sharedcopper.project.current()?.path);
@@ -579,6 +594,7 @@ try {
     if (result.updatePcbScroll.error) throw new Error(result.updatePcbScroll.error);
     result.updatePcb = (await ev(A, () => window.sharedcopper.project.updatePcb.last?.report ?? [])).filter((l) => l.severity !== "info").map((l) => l.text).slice(0, 12);
     await shot(A, "schematic-update-pcb.png");
+    await darkShot(A, "schematic-update-pcb-dark.png");
     await ev(A, () => window.sharedcopper.project.updatePcb.hide());
     await A.page.locator('#sch-draw [data-action="fieldsTable"]').click();
     await A.page.waitForFunction(() => window.sharedcopper.project.fieldsTable.table?.ok, null, { timeout: 90000 });
