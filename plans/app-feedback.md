@@ -112,8 +112,9 @@ to a copy for the SharedCopper developers.
 4. [x] App: screenshot capture + annotation editor (`capture.ts`, `annotate.ts`).
 5. [x] App: point-at-something (board and schematic items through the hit-test, UI elements; `pick.ts`).
 6. [x] Admin Feedback page (`app/src/pages/feedback-admin.ts`, `/admin/feedback`).
-7. [ ] Upstream: [x] outbox + sender, `FEEDBACK_UPSTREAM_URL` (instance side); [ ] sharedcopper.com receiver (contract checked
-       against the outbox; R2 bucket created through ops `b986a65d`; **current: deploying the receiver and D1 migration 0002**).
+7. [x] Upstream: [x] outbox + sender, `FEEDBACK_UPSTREAM_URL` (instance side); [x] sharedcopper.com receiver, live
+       2026-12-10 (its repo's `040bd63`: contract checked against the outbox; R2 bucket through ops `b986a65d`; D1
+       migration 0002 applied; a prod probe stored a row and a screenshot, then was deleted).
 8. [ ] [x] Browser tests (`scripts/feedback-test.sh` on sentinel: server 10/10, browser F1–F6 all pass);
        [x] docs (`docs/guide/feedback.md`, `docs/deploy.md#feedback`); [x] deploy (app.sharedcopper.com runs `95e1726` since 2026-12-10, through ops `2cd8cfc4`; upstream copies left on);
        [ ] Neon review of the copy (pending: Neon's quota is out until 2026-12-12 1:51 PM PST (21:51Z); shipped with
