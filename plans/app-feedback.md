@@ -145,6 +145,10 @@ to a copy for the SharedCopper developers.
   `checked` / `selected` / text content on the clones. Clones may live in another document: no `instanceof`.
 - Sentinel test fixtures (core harness, test boards, fonts, downloads) were copied into this worktree's sentinel
   checkout from another one; a cold checkout needs them built or fetched first, as for the other browser tests.
+- The image copies only the app files the server imports at run time (`Dockerfile`, "The server imports ..."):
+  `server/src/feedback.ts` imports values from `app/src/feedback-types.ts`, so the first image's server didn't start
+  (CI smoke test: `curl: (7) Failed to connect to 127.0.0.1 port 8080`). A new run-time import from `app/` needs
+  its `COPY` line.
 
 ## Things not to do
 
