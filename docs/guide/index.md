@@ -72,8 +72,9 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
   visual diff comparison, and automatic DRC checks.
 - [Git and mirrors](git.md): cloning, pulling, and pushing over HTTPS with API tokens, commit and tag generation,
   two-way mirrors to GitHub or other git hosts, generated README sections, and the `sharedcopper/renders` branch.
-- [AI agents](agents.md): connecting Claude Code or another agent over MCP with an API token, what agents can read,
-  check, and edit, reviewing their proposed edits in the **Agent proposals** panel, and requiring review.
+- [AI agents](agents.md): connecting Claude Code or another agent over MCP (signing in through the browser, or with an
+  API token), what agents can read, check, and edit, reviewing their proposed edits in the **Agent proposals** panel,
+  **Connected apps**, and requiring review.
 - [Keyboard shortcuts](shortcuts.md): complete shortcut tables for global actions, the board editor, and the
   schematic editor.
 - [Sending feedback](feedback.md): the **Feedback** button, screenshots with highlight and black-out boxes, pointing at
