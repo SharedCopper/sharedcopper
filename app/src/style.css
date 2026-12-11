@@ -1195,6 +1195,12 @@ body:not(.collab) .inspector {
   text-align: center;
 }
 
+/* (One grid item: bare text runs and <code> would each get their own row) */
+.placeholder p {
+  margin: 0;
+  max-width: 48ch;
+}
+
 .stage.dragover {
   outline: 3px dashed var(--accent);
   outline-offset: -6px;

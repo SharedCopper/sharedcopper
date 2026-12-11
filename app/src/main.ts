@@ -65,6 +65,9 @@ const pageTarget: Promise<PageTarget | null> = repoPage
       return target;
     })
   : Promise.resolve(docParam ? { kind: "board", id: docParam, project: null } : null);
+/** The board stage's text under the canvas: the open-or-drop hint only on the bare viewer, which opens nothing itself. */
+const placeholder = $("placeholder");
+if (repoPage || docParam || boardParam) placeholder.textContent = "Loading…";
 
 type BoardMeta = { project?: string; name?: string; title?: string; projectFile?: boolean };
 /** A board's page: the board's record, which says whether it belongs to a project. */
@@ -99,7 +102,7 @@ const ready = coreModule()
     return info;
   })
   .catch((e) => {
-    status(`Core failed to start: ${e}`);
+    loadFailed(`Core failed to start: ${e}`);
     throw e;
   });
 
@@ -107,9 +110,15 @@ function status(text: string) {
   statusEl.textContent = text;
 }
 
+/** The page's document didn't open: why, in the status bar and in place of the stage's "Loading…". */
+function loadFailed(text: string) {
+  status(text);
+  placeholder.textContent = text;
+}
+
 /** The page's document is gone ("This board was deleted"): say so, with a link back to the list, for good. */
 function deletedNotice(text: string) {
-  status(text);
+  loadFailed(text);
   $("status-back").hidden = false;
   $<HTMLButtonElement>("doc-menu-btn").hidden = true;
 }
@@ -629,7 +638,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
 function failed(err: unknown, what: string) {
   // (A core that failed to start keeps its own message: that is the cause)
   void ready.then(
-    () => (err instanceof DocumentDeletedError ? deletedNotice(err.message) : status(`${what}: ${err}`)),
+    () => (err instanceof DocumentDeletedError ? deletedNotice(err.message) : loadFailed(`${what}: ${err}`)),
     () => {},
   );
 }
@@ -732,7 +741,7 @@ if (repoPage || docParam) {
     (err) => failed(err, "Failed to open this page"),
   );
 } else if (boardParam) {
-  void openUrl(boardParam).catch((err) => status(String(err)));
+  void openUrl(boardParam).catch((err) => loadFailed(String(err)));
 }
 
 // ---- Send feedback (feedback/): the canvases for screenshots and pointing, the page's details, its file
