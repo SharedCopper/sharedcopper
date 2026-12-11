@@ -9,7 +9,9 @@
 // worker, the result shown to everyone in the editor as anyone's check is); render_board (KiCad's `pcb export svg` of a
 // side, as a PNG: MCP clients show raster images). Edits (an editor's or owner's token): place_footprints, move_items,
 // flip_items, set_fields, set_properties, delete_items, each one group in the board's history by the agent, live for
-// everyone (DocSession.agentEdit), or with dryRun only what it would change.
+// everyone (DocSession.agentEdit), with dryRun only what it would change, or with propose held for a person to accept
+// (list_proposals; the editor's Agent proposals panel). Schematics: schematic_summary, and set_symbol_fields (live or
+// dryRun: the schematic editor has no proposals panel yet).
 
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -117,7 +119,7 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
     {
       instructions: [
         "SharedCopper is a live, collaborative KiCad editor. Projects hold a schematic and a board; boards can also stand alone.",
-        "Start with list_projects or list_boards, then board_summary for a board's footprints and item counts.",
+        "Start with list_projects or list_boards, then board_summary for a board's footprints and item counts, or schematic_summary for a project's symbols.",
         "Lengths are millimetres; item ids are KiCad KIIDs. You act as your API token's account, with its access.",
       ].join(" "),
     },
@@ -368,12 +370,13 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
 
   // ---- Edits
 
-  /** A board the viewer can edit, opened for the call. */
-  async function withEditableBoard<T>(id: string, f: (doc: DocSession) => T | Promise<T>): Promise<T> {
+  /** A document the viewer can edit (a board's id, or sch:<project>), opened for the call. */
+  async function withEditableDoc<T>(id: string, what: string, lister: string, f: (doc: DocSession) => T | Promise<T>): Promise<T> {
+    const shown = id.replace(SCH_DOC_PREFIX, "");
     const level = await d.docLevel(viewer, id);
-    if (!level) throw new ToolError(`no board ${id} (or your account can't read it): list_boards lists the ones you can`);
-    if (level !== "write") throw new ToolError(`your account can view board ${id} but not change it (an editor or owner of its organization can)`);
-    return withBoard(id, f);
+    if (!level) throw new ToolError(`no ${what} ${shown} (or your account can't read it): ${lister} lists the ones you can`);
+    if (level !== "write") throw new ToolError(`your account can view ${what} ${shown} but not change it (an editor or owner of its organization can)`);
+    return withDoc(id, what, lister, f);
   }
 
   /** The KIIDs of @a targets (each a KIID, or a footprint's reference) on @a doc. */
@@ -402,9 +405,12 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
   };
 
   /** Run @a steps on @a board as one group (DocSession.agentEdit) and answer with what changed (or was proposed). */
-  async function editBoard(board: string, o: { dryRun: boolean; propose: boolean; note?: string }, steps: (doc: DocSession) => ((core: KiCadCore, b: number) => string)[]) {
+  const editBoard = (board: string, o: { dryRun: boolean; propose: boolean; note?: string }, steps: (doc: DocSession) => ((core: KiCadCore, b: number) => string)[]) =>
+    editDoc(board, "board", "list_boards", o, steps);
+
+  async function editDoc(id: string, what: string, lister: string, o: { dryRun: boolean; propose?: boolean; note?: string }, steps: (doc: DocSession) => ((core: KiCadCore, h: number) => string)[]) {
     const mode = o.dryRun ? "dryRun" : o.propose ? "propose" : "apply";
-    const r = await withEditableBoard(board, (doc) => doc.agentEdit(steps(doc), author, mode, { userId: viewer.userId, note: o.note ?? null }));
+    const r = await withEditableDoc(id, what, lister, (doc) => doc.agentEdit(steps(doc), author, mode, { userId: viewer.userId, note: o.note ?? null }));
     if (!r.ok) throw new ToolError(`the edit was refused: ${r.error}`);
     return result({
       applied: mode === "apply" && r.changed.length > 0,
@@ -603,6 +609,90 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
         return await editBoard(board, o, (doc) => {
           const kiids = resolve(doc, items);
           return [(core, b) => core.editDelete(b, JSON.stringify(kiids))];
+        });
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  // ---- Schematics (a project's, the document sch:<project>)
+
+  mcp.registerTool(
+    "schematic_summary",
+    {
+      title: "Schematic summary",
+      description:
+        "A project's schematic now: its version (seq), how many items of each class it has, and its symbols (reference, KIID, sheet file, position, and every field: Value, Footprint, Datasheet, custom ones). A symbol with several units is listed once per unit.",
+      inputSchema: z.object({
+        project: z.string().describe("The project's id (list_projects)"),
+        limit: z.number().int().min(1).max(5000).default(1000).describe("At most this many symbols listed"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ project, limit }) => {
+      try {
+        return result(
+          await withDoc(`${SCH_DOC_PREFIX}${project}`, "project", "list_projects", (doc) => {
+            const items = doc.items();
+            const counts: Record<string, number> = {};
+            for (const i of items) counts[i.class] = (counts[i.class] ?? 0) + 1;
+            const symbols = items.filter((i) => i.class === "SCH_SYMBOL");
+            return {
+              project,
+              seq: doc.info().seq,
+              counts,
+              symbols: symbols.slice(0, limit).map((i) => ({
+                reference: i.ref ?? null,
+                kiid: i.kiid,
+                sheet: i.parent ?? null,
+                xMm: mm(i.x),
+                yMm: mm(i.y),
+                fields: Object.fromEntries((doc.schProperties(i.kiid)?.fields ?? []).filter((f) => f.name !== "Reference").map((f) => [f.name, f.text])),
+              })),
+              truncated: symbols.length > limit,
+            };
+          }),
+        );
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  mcp.registerTool(
+    "set_symbol_fields",
+    {
+      title: "Set symbol fields",
+      description:
+        "Set schematic symbols' fields by name: Reference, Value, Footprint (\"Library:Name\"), Datasheet, Description, or any custom field (one that doesn't exist yet is added, hidden). A reference names every unit of its symbol. One change in the schematic's history, live for everyone (dryRun: only what would change).",
+      inputSchema: z.object({
+        project: z.string().describe("The project's id (list_projects)"),
+        changes: z
+          .array(z.object({ symbol: z.string().describe("Its reference (e.g. \"U3\") or a unit's KIID"), fields: z.record(z.string(), z.string()) }))
+          .min(1)
+          .max(5000),
+        dryRun: dryRunSchema,
+        note: landing.note,
+      }),
+      annotations: { destructiveHint: false, idempotentHint: true },
+    },
+    async ({ project, changes, ...o }) => {
+      try {
+        return await editDoc(`${SCH_DOC_PREFIX}${project}`, "project", "list_projects", o, (doc) => {
+          const symbols = doc.items().filter((i) => i.class === "SCH_SYMBOL");
+          const kiids = new Set(symbols.map((i) => i.kiid));
+          // (the units of one symbol share its reference)
+          const byRef = new Map<string, string[]>();
+          for (const i of symbols) if (i.ref) byRef.set(i.ref, [...(byRef.get(i.ref) ?? []), i.kiid]);
+          const steps: ((core: KiCadCore, h: number) => string)[] = [];
+          for (const c of changes) {
+            const units = kiids.has(c.symbol) ? [c.symbol] : byRef.get(c.symbol);
+            if (!units) throw new ToolError(`no symbol "${c.symbol}" in project ${project}'s schematic (schematic_summary lists them)`);
+            for (const kiid of units)
+              for (const [name, text] of Object.entries(c.fields)) steps.push((core, h) => core.schEditSetField(h, kiid, JSON.stringify({ name, text })));
+          }
+          return steps;
         });
       } catch (e) {
         return failed(e);

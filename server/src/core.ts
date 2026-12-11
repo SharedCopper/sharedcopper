@@ -62,6 +62,10 @@ export interface KiCadCore {
   /** The sheets in hierarchy order (projects.ts SheetInfo[] as JSON). */
   schSheets(sch: number): string;
   schFree(sch: number): void;
+  /** An item's properties and fields (core-harness/src/sch_properties.cpp; the app's SchProperties). */
+  schItemProperties(sch: number, kiid: string): string;
+  /** Set (or add) a symbol's or sheet's field {name, text?, visible?}: {ok, ops}. */
+  schEditSetField(sch: number, kiid: string, json: string): string;
   /** Schematic collaboration (core-harness/src/sch_collab.h), as collabApply for a board. */
   schCollabApply(sch: number, opsJson: string, capture: boolean): string;
   schCollabStateOf(sch: number, kiid: string): string;

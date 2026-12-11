@@ -75,7 +75,10 @@ checks, and edits as a named collaborator that people see live in the editor.
      409 when an item it touches changed since; reject discards with an optional reason the agent can read.
    - [x] 5d. The editor: a Proposals badge and panel (author, note, summary, changed items; Preview with History's
      `showExternal`; Accept, Reject inline).
-6. [ ] Schematic edits (`schEdit` requests)
+6. [x] Schematic edits, as far as the core goes without a viewer: `schematic_summary`, `set_symbol_fields`
+   (`schEditSetField`; a reference names every unit). Rotate, mirror, delete and move are selection tools that need
+   a viewer state on the server (`noViewer`): later. No `propose` for schematics until the schematic editor has a
+   proposals panel.
 7. [ ] Tests (server suite with an MCP client, a browser check that an agent's edit shows live), docs
    (`docs/guide/agents.md`, `docs/deploy.md`), Neon review of the guide page
 8. [ ] OAuth for URL-only clients (phase 2)
@@ -113,3 +116,4 @@ checks, and edits as a named collaborator that people see live in the editor.
 - 2026-12-10: Step 5d done: the Agent proposals panel (`app/src/collab/proposals-panel.ts`, toolbar badge, Preview,
   Accept, Reject with a reason), `scripts/proposals-panel-test.sh` 5/5 with desktop and phone screenshots. Its copy
   still needs the Neon review (with the UI overhaul's, when Neon's quota is back).
+- 2026-12-10: Step 6 done (as scoped above): mcp-test 27/27. Next: 5a once the folders schema lands; step 7 docs.

@@ -79,6 +79,16 @@ const RECENT_GROUPS = 2048;
 /** The longest version name. */
 export const MAX_NAME = 100;
 
+/** A schematic item's properties and fields (the core's schItemProperties; the app's SchProperties). */
+export interface SchItemProperties {
+  ok: boolean;
+  kiid: string;
+  class: string;
+  description: string;
+  properties: { name: string; value: unknown }[];
+  fields?: { name: string; text: string; visible: boolean; mandatory: boolean }[];
+}
+
 interface Client {
   ws: WebSocket;
   peer: Peer;
@@ -1644,7 +1654,6 @@ export class DocSession {
     proposal?: { userId: string; note: string | null },
   ): { ok: true; seq: number; summary: string; changed: AgentProposal["changed"]; proposal?: string } | { ok: false; error: string } {
     if (this.closed) return { ok: false, error: `${this.id} is closed` };
-    if (!(this.model instanceof BoardModel)) return { ok: false, error: "agents edit boards (schematics: not yet)" };
     const copy = this.model.load(this.model.save(this.h), this.name, this.pro);
     let merged: CapturedOp[];
     try {
@@ -1665,7 +1674,9 @@ export class DocSession {
     const ops: ApplyOp[] = merged.map((o): ApplyOp => {
       if (o.kind === "remove") return { kind: "remove", kiid: o.kiid };
       if (!o.after) throw new Error(`${o.kind} ${o.kiid} without an after-state`);
-      return o.kind === "add" ? { kind: "add", kiid: o.kiid, state: o.after } : { kind: "modify", kiid: o.kiid, state: o.after };
+      if (o.kind === "modify") return { kind: "modify", kiid: o.kiid, state: o.after };
+      // (a schematic item goes in its sheet file; a new sheet brings its files)
+      return { kind: "add", kiid: o.kiid, state: o.after, ...(o.parent ? { parent: o.parent } : {}), ...(o.files ? { files: o.files } : {}) };
     });
     if (mode === "propose") {
       if (!proposal) throw new Error("a proposal needs its account");
@@ -1753,6 +1764,13 @@ export class DocSession {
   itemDetail(kiid: string): Record<string, unknown> | null {
     if (this.model.kind !== "board") throw new Error("item details are for boards");
     return JSON.parse(this.core.itemInfo(this.h, kiid)) as Record<string, unknown> | null;
+  }
+
+  /** A schematic item's properties and fields (the schematic inspector's), or null if it has none. */
+  schProperties(kiid: string): SchItemProperties | null {
+    if (this.model.kind !== "schematic") throw new Error("schematic properties are for schematics");
+    const r = JSON.parse(this.core.schItemProperties(this.h, kiid)) as SchItemProperties;
+    return r.ok ? r : null;
   }
 
   info() {

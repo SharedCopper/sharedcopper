@@ -23,6 +23,8 @@
 //   M22 the page's preview (a History plan) and accept: one group "<agent> (accepted by Test)", applied
 //   M23 a proposal whose item changed since: accepting is a 409; rejecting with a reason the agent reads
 //   M24 a viewer can't answer a proposal
+//   M25 schematic_summary: the project's symbols, each with its reference and fields
+//   M26 set_symbol_fields: dryRun changes nothing; then Value and a new custom field, one version by the agent
 //
 //   node server/test/mcp-test.ts --core <dir> [--fonts <dir>] --board <file.kicad_pcb> --project <dir> --out <dir>
 //     [--port 8796]
@@ -145,7 +147,7 @@ try {
   const names = tools.map((t) => t.name).sort();
   check(
     "M6 initialize, tools listed (read-only)",
-    JSON.stringify(names) === JSON.stringify(["board_summary", "delete_items", "find_items", "flip_items", "get_item", "list_boards", "list_projects", "list_proposals", "move_items", "place_footprints", "render_board", "run_drc", "run_erc", "set_fields", "set_properties"]) && tools.filter((t) => !/^(place|move|flip|set|delete)_/.test(t.name)).every((t) => t.annotations?.readOnlyHint === true),
+    JSON.stringify(names) === JSON.stringify(["board_summary", "delete_items", "find_items", "flip_items", "get_item", "list_boards", "list_projects", "list_proposals", "move_items", "place_footprints", "render_board", "run_drc", "run_erc", "schematic_summary", "set_fields", "set_properties", "set_symbol_fields"]) && tools.filter((t) => !/^(place|move|flip|set|delete)_/.test(t.name)).every((t) => t.annotations?.readOnlyHint === true),
     { names, server: c.getServerVersion() },
   );
 
@@ -233,6 +235,28 @@ try {
     pres.status === 201 && !!listedProject?.board && !erc.isError && typeof er?.errors === "number" && er.violations.length <= 200 && er.violations.every((v) => !!v.code && !!v.severity),
     { status: pres.status, listedProject, errors: er?.errors, warnings: er?.warnings, first: er?.violations[0], error: erc.isError ? text(erc) : undefined },
   );
+  // ---- M25–M26: the project's schematic
+  type SchSymbol = { reference: string | null; kiid: string; sheet: string | null; fields: Record<string, string> };
+  const schSummary = async () => (await call(c2, "schematic_summary", { project: project.id })).structuredContent as { seq: number; counts: Record<string, number>; symbols: SchSymbol[] } | undefined;
+  const sum0 = await schSummary();
+  const sym = sum0?.symbols.find((x) => x.reference && !x.reference.startsWith("#"));
+  check(
+    "M25 schematic_summary: symbols with references and fields",
+    !!sym && (sum0?.counts.SCH_SYMBOL ?? 0) === sum0?.symbols.length && typeof sym.fields.Value === "string" && !!sym.sheet,
+    { seq: sum0?.seq, counts: sum0?.counts, first: sym },
+  );
+  const schDry = await call(c2, "set_symbol_fields", { project: project.id, changes: [{ symbol: sym!.reference, fields: { Value: "AGENT-1" } }], dryRun: true });
+  const sum1 = await schSummary();
+  const schSet = await call(c2, "set_symbol_fields", { project: project.id, changes: [{ symbol: sym!.reference, fields: { Value: "AGENT-1", MPN: "ABC-123" } }], note: "Parts from the BOM" });
+  const sum2 = await schSummary();
+  const sym2 = sum2?.symbols.find((x) => x.kiid === sym!.kiid);
+  const setOut = schSet.structuredContent as { applied: boolean; summary: string } | undefined;
+  check(
+    "M26 set_symbol_fields: dryRun changes nothing; then Value and a new field, one version",
+    !schDry.isError && sum1?.seq === sum0?.seq && !schSet.isError && setOut?.applied === true && sum2?.seq === (sum0?.seq ?? 0) + 1 && sym2?.fields.Value === "AGENT-1" && sym2.fields.MPN === "ABC-123",
+    { dry: schDry.isError ? text(schDry) : schDry.structuredContent?.summary, set: schSet.isError ? text(schSet) : setOut, after: sym2?.fields, seqs: [sum0?.seq, sum1?.seq, sum2?.seq] },
+  );
+
   // ---- M15: pictures
   const renders: Record<string, unknown> = {};
   let rendered = true;
