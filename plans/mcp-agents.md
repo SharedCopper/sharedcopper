@@ -63,6 +63,16 @@ checks, and edits as a named collaborator that people see live in the editor.
    `delete_items`, `add_footprint`, `exchange_footprints`, `fill_zones`, `update_pcb_from_schematic`; agent presence
    in the editor
 5. [ ] **(current)** Review (per the decision): proposals, the editor's review panel, accept or reject
+   - 5a. Settings: `agentReview` ("live" | "review" | unset) on the org (owner, org page), the repo (admin, repo
+     settings), and the token (its owner, Settings → API tokens); the folder's when folders land. Strictest wins.
+   - 5b. Proposals: an agent edit under review is stored (board, author, account, base seq, the merged ApplyOps, the
+     summary, an optional note from the agent), not applied; persisted with the board's journal; pages are told.
+     The edit tools answer `{proposed: id}`; `list_proposals` / `get_proposal` let the agent follow it.
+   - 5c. Accept or reject (an editor or owner of the repo): accept re-plans against the board now
+     (`DocSession.planOps`, as MCAD review does), applies as one group authored "<agent> (accepted by <name>)";
+     409 when an item it touches changed since; reject discards with an optional reason the agent can read.
+   - 5d. The editor: a Proposals badge and panel (author, note, summary, changed items; Preview with History's
+     `showExternal`; Accept, Reject inline).
 6. [ ] Schematic edits (`schEdit` requests)
 7. [ ] Tests (server suite with an MCP client, a browser check that an agent's edit shows live), docs
    (`docs/guide/agents.md`, `docs/deploy.md`), Neon review of the guide page
