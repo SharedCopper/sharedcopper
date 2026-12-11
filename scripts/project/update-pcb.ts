@@ -22,8 +22,9 @@
 //   the reports and DRC as JSON.
 // Checks: the server accepted every group; footprints that were on the board before keep their
 // position, rotation and side, and every track and via is unchanged, unless a footprint was updated
-// on purpose (its pads may move its tracks' ends: reported, not refused). Exit status 0 only if
-// every check holds.
+// on purpose (its pads may move its tracks' ends: reported, not refused); the server's board, as
+// KiCad reads it, has the same footprints, tracks and vias as this copy (other bytes alone are a
+// note: KiCad's save isn't a fixed point for every board). Exit status 0 only if every check holds.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -153,7 +154,12 @@ const layoutBefore = await layout();
 
 // ---- the official libraries the symbols name, in the core before the updater asks for them
 const libs = await client.request("sharedcopper.project.v1.FootprintLibs", {});
-if (!libs.ok || !libs.libs) fail(`the project's footprint libraries: ${libs.error}`);
+if (!libs.ok || !libs.libs)
+  fail(
+    libs.annotation
+      ? `the schematic is not fully annotated: ${libs.error} Annotate it in KiCad (Tools > Annotate Schematic) and send the files again. A reference counts as annotated only when it ends in a number ("J6" is, "J6_A" and "J?" are not).`
+      : `the project's footprint libraries: ${libs.error}`,
+  );
 for (const l of libs.libs.filter((x) => !x.project && !x.available)) {
   const res = await fetch(new URL(`/fplib/libs/${encodeURIComponent(l.nickname)}.json`, origin), { method: "HEAD" });
   if (!res.ok) {
@@ -242,11 +248,30 @@ if (layoutAfter.tracks.size !== layoutBefore.tracks.size) problems.push(`${layou
 log(`footprints: ${layoutBefore.fps.size} before, ${layoutAfter.fps.size} after (new: ${added.join(", ") || "none"}); tracks and vias: ${layoutAfter.tracks.size}`);
 result.layout = { footprintsBefore: layoutBefore.fps.size, footprintsAfter: layoutAfter.fps.size, added, tracks: layoutAfter.tracks.size };
 
+/** How board @a b's footprints, tracks and vias differ from @a a's (layout()). */
+function layoutDiffers(a: Awaited<ReturnType<typeof layout>>, b: Awaited<ReturnType<typeof layout>>) {
+  const diffs: string[] = [];
+  for (const [kiid, f] of a.fps) {
+    const g = b.fps.get(kiid);
+    if (!g) diffs.push(`footprint ${f.ref} (${kiid}) missing`);
+    else if (f.x !== g.x || f.y !== g.y || JSON.stringify(f.bbox) !== JSON.stringify(g.bbox)) diffs.push(`footprint ${f.ref}: (${f.x}, ${f.y}) ${f.bbox} vs (${g.x}, ${g.y}) ${g.bbox}`);
+  }
+  for (const [kiid, g] of b.fps) if (!a.fps.has(kiid)) diffs.push(`footprint ${g.ref} (${kiid}) extra`);
+  for (const [kiid, t] of a.tracks) if (b.tracks.get(kiid) !== t) diffs.push(`track/via ${kiid}: ${t} vs ${b.tracks.get(kiid) ?? "missing"}`);
+  for (const kiid of b.tracks.keys()) if (!a.tracks.has(kiid)) diffs.push(`track/via ${kiid} extra`);
+  return diffs;
+}
+
+// The server's board against this copy, at the end: the same footprints, tracks and vias as KiCad reads them. Their
+// bytes may differ where the boards don't (KiCad's save isn't a fixed point for every board): a note
+let serverBoard: { seq: number; data: Uint8Array; sameBytes: boolean } | null = null;
 if (!dryRun) {
   if (board.rejected.length) problems.push(`rejected by the server: ${board.rejected.map((r) => r.error).join("; ")}`);
   const server = await board.serverSave();
   const local = new Uint8Array((await client.request("sharedcopper.board.v1.Save", {})).data);
-  if (Buffer.compare(Buffer.from(server.data), Buffer.from(local))) problems.push(`the server's board (seq ${server.seq}) differs from this copy`);
+  const sameBytes = Buffer.compare(Buffer.from(server.data), Buffer.from(local)) === 0;
+  serverBoard = { seq: server.seq, data: new Uint8Array(server.data), sameBytes };
+  if (out && !sameBytes) writeFileSync(join(out, "local.kicad_pcb"), local);
   if (out) writeFileSync(join(out, "after.kicad_pcb"), server.data);
   result.boardSeq = server.seq;
 }
@@ -264,6 +289,21 @@ if (values.drc) {
     for (const [type, n] of [...byType].sort((a, b) => b[1] - a[1])) console.log(`    ${n} ${type}`);
     result.drc = { seq: board.drc.seq, violations: board.drc.violations, unconnected: board.drc.unconnected, byType: Object.fromEntries(byType) };
   }
+}
+
+if (serverBoard) {
+  const s = serverBoard;
+  await board.exclusive(async () => {
+    await client.request("sharedcopper.board.v1.Open", {
+      name: `${welcome.name}.kicad_pcb`,
+      pcb: s.data.slice().buffer,
+      pro: welcome.pro ? fromB64(welcome.pro).slice().buffer : undefined,
+    });
+  });
+  const diffs = layoutDiffers(layoutAfter, await layout());
+  log(`the server's board (seq ${s.seq}) as KiCad reads it: ${diffs.length ? `${diffs.length} difference(s)` : "the same footprints, tracks and vias"}${s.sameBytes ? "" : " (other bytes)"}`);
+  if (diffs.length) problems.push(`the server's board (seq ${s.seq}) differs from this copy: ${diffs.slice(0, 10).join("; ")}${diffs.length > 10 ? `; and ${diffs.length - 10} more` : ""}`);
+  else if (!s.sameBytes) notes.push(`the server's board (seq ${s.seq}) saves to other bytes than this copy (KiCad's save is not a fixed point for this board), with the same footprints, tracks and vias${out ? ": after.kicad_pcb, local.kicad_pcb" : ""}`);
 }
 
 result.problems = problems;

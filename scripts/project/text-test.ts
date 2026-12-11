@@ -6,6 +6,8 @@
 //
 //  1. KiCad's ecc83 demo (ecc83-pp) uploaded as a project, its board given a text in FreeSans
 //  2. update-pcb.ts --dry-run: the board opens (the font fetched), KiCad's report, nothing sent
+//  3. update-pcb.ts for real: applied, and the server's board is this copy's (its bytes, or, where KiCad's save isn't
+//     a fixed point, the same footprints, tracks and vias as KiCad reads them)
 //
 //   node scripts/project/text-test.ts --core <dir> --fonts <dir> --demos <kicad demos dir> --out <dir> [--port 8783]
 // Writes <out>/results.json; exits 1 if a check fails.
@@ -104,28 +106,39 @@ try {
   const font = await fetch(`${base}/fonts/index.tsv`);
   check("the server has the pinned fonts, FreeSans among them", font.ok && /FreeSans/.test(await font.text()), font.status);
 
-  // ---- 2. update-pcb.ts --dry-run, as a collaborator with Test's token (asynchronously: the server's output must
-  // keep draining meanwhile)
-  const r = await new Promise<{ status: number | null; stdout: string; stderr: string }>((done) => {
-    const p = spawn(process.execPath, [join(root, "scripts/project/update-pcb.ts"), "--project", `${base}${created.url}`, "--core", opt.core!, "--threads", "4", "--out", join(out, "update-pcb"), "--dry-run"], {
-      env: { ...process.env, SHAREDCOPPER_TOKEN: testSession().token },
+  // ---- 2, 3. update-pcb.ts, as a collaborator with Test's token (asynchronously: the server's output must keep
+  // draining meanwhile)
+  const cli = async (name: string, extra: string[]) => {
+    const r = await new Promise<{ status: number | null; stdout: string; stderr: string }>((done) => {
+      const p = spawn(process.execPath, [join(root, "scripts/project/update-pcb.ts"), "--project", `${base}${created.url}`, "--core", opt.core!, "--threads", "4", "--out", join(out, name), ...extra], {
+        env: { ...process.env, SHAREDCOPPER_TOKEN: testSession().token },
+      });
+      let stdout = "";
+      let stderr = "";
+      p.stdout.on("data", (d) => (stdout += String(d)));
+      p.stderr.on("data", (d) => (stderr += String(d)));
+      const timer = setTimeout(() => p.kill("SIGTERM"), 600_000);
+      p.on("exit", (code) => {
+        clearTimeout(timer);
+        done({ status: code, stdout, stderr });
+      });
     });
-    let stdout = "";
-    let stderr = "";
-    p.stdout.on("data", (d) => (stdout += String(d)));
-    p.stderr.on("data", (d) => (stderr += String(d)));
-    const timer = setTimeout(() => p.kill("SIGTERM"), 600_000);
-    p.on("exit", (code) => {
-      clearTimeout(timer);
-      done({ status: code, stdout, stderr });
-    });
-  });
-  writeFileSync(join(out, "update-pcb.log"), `${r.stdout}\n${r.stderr}`);
-  const both = `${r.stdout}\n${r.stderr}`;
-  check("update-pcb --dry-run: the board opens and KiCad reports, in Node", r.status === 0 && !/XMLHttpRequest|could not be loaded/.test(both), {
-    status: r.status,
-    tail: both.trim().split("\n").slice(-12),
-  });
+    writeFileSync(join(out, `${name}.log`), `${r.stdout}\n${r.stderr}`);
+    const both = `${r.stdout}\n${r.stderr}`;
+    let summary: Record<string, unknown> = {};
+    try {
+      summary = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as Record<string, unknown>;
+    } catch {
+      summary = { tail: both.trim().split("\n").slice(-12) };
+    }
+    return { status: r.status, both, summary };
+  };
+  const dry = await cli("update-pcb-dry", ["--dry-run"]);
+  check("update-pcb --dry-run: the board opens and KiCad reports, in Node", dry.status === 0 && !/XMLHttpRequest|could not be loaded/.test(dry.both), { status: dry.status, summary: dry.summary });
+  const run = await cli("update-pcb", []);
+  const notes = run.both.split("\n").filter((l) => l.includes("note:"));
+  const compared = run.both.split("\n").find((l) => l.includes("as KiCad reads it"));
+  check("update-pcb: applied, the server's board is this copy's (compared as KiCad reads it)", run.status === 0 && (run.summary as { ok?: boolean }).ok === true && !!compared, { status: run.status, summary: run.summary, compared, notes });
 } catch (e) {
   check("the test ran", false, String((e as Error).stack ?? e));
 } finally {

@@ -794,7 +794,8 @@ node scripts/project/update-pcb.ts --project https://host/<org>/<repo> --core <d
 
 It prints KiCad's report, applies the update as one board group naming the schematic's seq (as the page does), updates
 the named footprints from their library (the project's own libraries first), runs DRC on the server with the board's
-rules, and verifies that every footprint already on the board kept its place and every track and via is unchanged. A
+rules, and verifies that every footprint already on the board kept its place and every track and via is unchanged,
+and that the server's board, as KiCad reads it, matches its own copy. A
 board whose footprints are not linked to the schematic's symbols (which would cause KiCad to add each one again) is
 refused until `--options '{"relink": true}'` (pcbnew's "Re-link footprints to schematic symbols based on their
 reference designators") is passed. TrueType text on the board takes its font's file from the server's `/fonts/` when
