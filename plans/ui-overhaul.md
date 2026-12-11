@@ -55,7 +55,7 @@ only, then out of quota); finished by Claude in branch `ui-overhaul`.
        Download menus, phone layout; `/new` as its own page
 4. [x] Account pages: login, settings, org, repo settings layout and copy fixes
 5. [x] Tests updated (`/new` uploads), typecheck, unit tests, browser tests on sentinel
-6. [ ] **(current)** Screenshots after, land on master, deploy, check `/health`
+6. [x] Screenshots after, land on master, deploy, check `/health`
 
 ## Findings
 
@@ -89,3 +89,8 @@ only, then out of quota); finished by Claude in branch `ui-overhaul`.
 - 2026-12-10 3:36 PM PST (23:36Z): `a174e5d` on master; CI "Build image" run 48669398112 passed. Not live:
   app.sharedcopper.com `/health` still says `c3ddea4`. The ops Renovate runs stalled since 2026-12-09 05:58Z
   (plans/app-docs.md); the deploy waits on Cameron's yes to start ops' `renovate.yml` by hand.
+- 2026-12-10 ~5:15 PM PST (2026-12-11 ~01:15Z): Cameron approved the manual ops Renovate run (48687763511, success;
+  ops#28 `renovate/ghcr.io-apps` merged). app.sharedcopper.com `/health` reports `a174e5d`.
+- The sign-in page's "New server?" card stays (Cameron: keep it while no users exist): it already shows only
+  when `userCount() === 0`; prod reports `firstAccount: false`.
+- Open: Gemini 4 Neon review of the new copy once its quota resets (about 2026-12-12).
