@@ -10,6 +10,9 @@ main one; every alias sends its URLs there. Owners manage aliases on the org's p
 - `/cinderblock` is the user's main slug, `/cameron` an alias (user, 2026-12-10).
 - Any org may have aliases, managed by its owners in the app (a new card on the org page) and by the server admin
   with `admin.ts` (user, 2026-12-10).
+- Restricted (user, 2026-12-11): only server admins add an alias; owners **request** one, and still remove an alias or
+  make one main. Admins see pending requests on a new `/admin/names` page ("Name requests" in the account menu, next
+  to Feedback received) and on the org's Names card.
 
 ## Design
 
@@ -27,6 +30,18 @@ main one; every alias sends its URLs there. Owners manage aliases on the org's p
   `POST /api/orgs/<org>/aliases/<alias>/main`. `GET /api/orgs/<org>` lists `aliases`.
 - `admin.ts org alias add|remove|main --org <slug> --alias <slug>`.
 
+## Alias requests
+
+- Table `org_alias_requests` (org_id → organization cascade, slug, requested_by → user set null, created_at; PK
+  org_id + slug). A request doesn't hold the name: approving one that's been taken since answers 409, and the admin
+  declines it. At most 5 pending per org.
+- API: `POST /api/orgs/<org>/aliases` admins only (and it drops that org's request for the name);
+  `POST /api/orgs/<org>/alias-requests {slug}` owners (409 taken or already asked; 400 bad name or over the cap);
+  `DELETE /api/orgs/<org>/alias-requests/<slug>` owners cancel, admins decline; `GET /api/admin/alias-requests`
+  admins. `GET /api/orgs/<org>` adds `aliasRequests` (owners and admins; null for others).
+- App: Names card for owners and admins: owners' form says **Request**, admins' **Add alias**; pending requests
+  listed (owners: Cancel; admins: Approve, Decline). `/admin/names` lists every pending request.
+
 ## Progress
 
 - [x] Schema, migration, AccountsDb methods
@@ -34,15 +49,22 @@ main one; every alias sends its URLs there. Owners manage aliases on the org's p
 - [x] API, admin.ts
 - [x] App: aliases card on the org page, URL replace
 - [x] Tests, docs (user guide, deploy.md admin commands)
-- [ ] Gemini 4 Neon copy review of the Names card and guide section: after the quota resets (user: ship now, review
+- [ ] Gemini 4 Neon copy review of the Names card, /admin/names, and the guide section: after the quota resets (user: ship now, review
   later, 2026-12-11)
 - [x] Deploy: live in 1a7d05f, checked 2026-12-11 11:54 AM PST (19:54Z)
-- [ ] User sets up (current step) `/cinderblock` main with `/cameron` alias on their org page's Names card
+- [x] Alias requests: owners request, admins approve (tests: accounts, routes, repos 52 pass)
+- [ ] Deploy alias requests (current step): committed 2026-12-11 on top of the usage-quotas thread's two local
+  commits (its schema and migration come first), which wait on an ops change (plans/usage-quotas.md: "Don't push
+  until the ops change is in"). Push once they're on origin; don't push them ahead of that thread.
+- [ ] User sets up `/cinderblock` main with `/cameron` alias on their org page's Names card
 
 ## Findings
 
 - Rebased onto orgs-and-folders (route_redirects replaced repo_slug_redirects): resolve() takes an alias first and
   marks `redirect: "alias"`; make main rewrites route_redirects paths under the old slug.
+- Another thread (terms of service) had uncommitted schema changes (`ai_training`) in the shared tree that broke
+  the tests there ("table organization has no column named ai_training"): the request flow was tested and
+  committed from a throwaway worktree with only this thread's hunks.
 - Gemini 4 Neon review blocked 2026-12-10: "Individual quota reached ... Resets in 42h16m27s" (Antigravity).
 
 ## Open questions

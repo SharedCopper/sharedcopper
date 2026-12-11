@@ -170,6 +170,21 @@ export const orgSlugAliases = sqliteTable("org_slug_aliases", {
   createdAt: real("created_at").notNull(),
 }, (t) => [index("org_slug_aliases_org").on(t.orgId)]);
 
+/** An owner's request for another name for their org, until a server admin approves it (an alias then) or declines
+ *  it. It doesn't hold the name. */
+export const orgAliasRequests = sqliteTable(
+  "org_alias_requests",
+  {
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    slug: text().notNull(),
+    requestedBy: text("requested_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: real("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.slug] })],
+);
+
 /** Old paths (a rename or a move of a repo or a folder), as GitLab's redirect routes: `<org>[/<folder>...]/<slug>`
  *  redirects (301/308) to the repo or folder now there, and a path under an old folder path to the same path under
  *  its new one (the longest old path a request starts with). */

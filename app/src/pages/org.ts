@@ -4,7 +4,8 @@
 // its top level the viewer can read; for its
 // members, who is in it with which role; for its owners, changing roles, removing members, inviting people by
 // handle (they accept on their home page), and the org's settings: whether its repos may be public, and what a
-// new repo starts as; for its members (and server admins), what it uses of its quotas (usage.ts). GET /api/orgs/<org> says what the viewer may see; the changes go through better-auth's
+// new repo starts as; for its members (and server admins), what it uses of its quotas (usage.ts); for its owners and server admins, its names
+// (an owner asks for another, a server admin approves it: names-admin.ts). GET /api/orgs/<org> says what the viewer may see; the changes go through better-auth's
 // organization endpoints (and POST /api/orgs/<org>/invitations, which finds the person by handle).
 
 import type { Me, OrgMember, OrgPage, OrgRole } from "../account-types";
@@ -259,18 +260,22 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
         review.el,
       ),
     );
-    main.append(namesCard(org));
   }
+
+  // ---- Names (owners, server admins)
+  if (owner || me.user?.admin) main.append(namesCard(org, !!me.user?.admin));
 }
 
-/** Owners: the org's names. The main one is in its URLs; each alias sends its links there. */
-function namesCard(org: OrgPage["org"]) {
+/** Owners and server admins: the org's names. The main one is in its URLs; each alias sends its links there. Owners
+ *  ask for a new one, which a server admin approves (here, or on /admin/names); admins add one directly. */
+function namesCard(org: OrgPage["org"], admin: boolean) {
   const status = statusLine();
   const list = h("ul", { className: "rows", id: "names", "aria-label": "Names" });
-  const base = `/api/orgs/${encodeURIComponent(org.slug)}/aliases`;
-  const render = (aliases: string[]) => {
+  const base = `/api/orgs/${encodeURIComponent(org.slug)}`;
+  type Names = { aliases: string[]; aliasRequests: string[] };
+  const render = (n: Names) => {
     list.replaceChildren(h("li", { className: "row" }, rowMain([h("span", { className: "handle", text: org.slug })], ["Main name: in this organization's links"])));
-    for (const a of aliases) {
+    for (const a of n.aliases) {
       const main = h("button", { type: "button", className: "link-btn", text: "Make main", "aria-label": `Make ${a} the main name` });
       const remove = h("button", { type: "button", className: "link-btn danger", text: "Remove", "aria-label": `Remove the alias ${a}` });
       const li = h("li", { className: "row", "data-alias": a }, rowMain([h("span", { className: "handle", text: a })], [`Alias: /${a} goes to /${org.slug}`]), main, remove);
@@ -278,26 +283,53 @@ function namesCard(org: OrgPage["org"]) {
         prompt: `Make ${a} the main name? Links change to /${a}, and /${org.slug} keeps working as an alias.`,
         confirm: `Make ${a} main`,
         run: async () => {
-          await api(`${base}/${encodeURIComponent(a)}/main`, { method: "POST" });
+          await api(`${base}/aliases/${encodeURIComponent(a)}/main`, { method: "POST" });
           location.replace(`/${encodeURIComponent(a)}`);
         },
       });
       confirmInline(remove, {
         prompt: `Remove ${a}? Links to /${a} stop working, and someone else may take the name.`,
         confirm: `Remove ${a}`,
-        run: async () => {
-          const r = await api<{ aliases: string[] }>(`${base}/${encodeURIComponent(a)}`, { method: "DELETE" });
-          render(r.aliases);
-        },
+        run: async () => render(await api<Names>(`${base}/aliases/${encodeURIComponent(a)}`, { method: "DELETE" })),
       });
       list.append(li);
     }
+    for (const a of n.aliasRequests) {
+      const li = h("li", { className: "row", "data-request": a }, rowMain([h("span", { className: "handle", text: a })], ["Asked for: waiting for a server admin"]));
+      if (admin) {
+        const approve = h("button", { type: "button", className: "link-btn", text: "Approve", "aria-label": `Approve ${a}` });
+        approve.addEventListener("click", async () => {
+          approve.disabled = true;
+          try {
+            render(await api<Names>(`${base}/aliases`, { body: { slug: a } }));
+            status.set(`Added ${a}.`);
+          } catch (err) {
+            approve.disabled = false;
+            status.set(`Not approved: ${(err as Error).message}`, true);
+          }
+        });
+        li.append(approve);
+      }
+      const drop = h("button", { type: "button", className: "link-btn danger", text: admin ? "Decline" : "Cancel", "aria-label": `${admin ? "Decline" : "Cancel"} the request for ${a}` });
+      confirmInline(drop, {
+        prompt: admin ? `Decline ${a}?` : `Cancel the request for ${a}?`,
+        confirm: admin ? `Decline ${a}` : "Cancel request",
+        run: async () => render(await api<Names>(`${base}/alias-requests/${encodeURIComponent(a)}`, { method: "DELETE" })),
+      });
+      li.append(drop);
+      list.append(li);
+    }
   };
-  render(org.aliases);
-  const name = field("Alias", { id: "alias-slug", maxlength: "39", placeholder: "e.g. another-name" });
+  render({ aliases: org.aliases, aliasRequests: org.aliasRequests ?? [] });
+  const name = field(admin ? "Alias" : "Another name", { id: "alias-slug", maxlength: "39", placeholder: "e.g. another-name" });
   return card(
     "Names",
-    h("p", { className: "muted", text: "Other names for this organization: their links go to its main name, and nobody else can take them." }),
+    h("p", {
+      className: "muted",
+      text: admin
+        ? "Other names for this organization: their links go to its main name, and nobody else can take them."
+        : "Other names for this organization: their links go to its main name, and nobody else can take them. A server admin approves each new name.",
+    }),
     list,
     h(
       "form",
@@ -308,17 +340,16 @@ function namesCard(org: OrgPage["org"]) {
           const slug = name.input.value.trim().toLowerCase();
           if (!slug) return status.set("Type a name.", true);
           try {
-            const r = await api<{ aliases: string[] }>(base, { body: { slug } });
+            render(await api<Names>(`${base}/${admin ? "aliases" : "alias-requests"}`, { body: { slug } }));
             name.input.value = "";
-            render(r.aliases);
-            status.set(`Added ${slug}.`);
+            status.set(admin ? `Added ${slug}.` : `Asked for ${slug}: a server admin will approve it or decline it.`);
           } catch (err) {
-            status.set(`Not added: ${(err as Error).message}`, true);
+            status.set(`${admin ? "Not added" : "Not asked for"}: ${(err as Error).message}`, true);
           }
         },
       },
       name.el,
-      h("button", { type: "submit", className: "primary", id: "add-alias", text: "Add alias" }),
+      h("button", { type: "submit", className: "primary", id: "add-alias", text: admin ? "Add alias" : "Request" }),
     ),
     status.el,
   );

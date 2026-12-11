@@ -133,8 +133,9 @@ export interface FolderEntry {
 /** GET /api/orgs/<slug>: the org, the folders and repos at its top level the viewer can see, and for members its
  *  members (owners: its invitations). */
 export interface OrgPage {
-  /** `slug` is the main one, whichever name was asked for; `aliases`, its other names (their URLs go to it). */
-  org: { id: string; slug: string; aliases: string[]; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility; agentReview: "review" | "live" };
+  /** `slug` is the main one, whichever name was asked for; `aliases`, its other names (their URLs go to it);
+   *  `aliasRequests`, the names its owners asked for that wait for a server admin (owners and admins; else null). */
+  org: { id: string; slug: string; aliases: string[]; aliasRequests: string[] | null; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility; agentReview: "review" | "live" };
   /** The viewer's role there, or null. */
   role: OrgRole | null;
   folders: FolderEntry[];
@@ -143,6 +144,16 @@ export interface OrgPage {
   invitations: OrgInvitation[] | null;
   /** The server allows public repos (PUBLIC_REPOS=allow). */
   publicRepos: boolean;
+}
+
+/** GET /api/admin/alias-requests: a name an org's owner asked for, waiting for a server admin. `taken`: another org
+ *  has it by now, so approving it fails. */
+export interface AliasRequest {
+  org: { slug: string; name: string };
+  slug: string;
+  requestedBy: { name: string; handle: string | null } | null;
+  createdAt: number;
+  taken: boolean;
 }
 
 /** A folder's own member (their role reaches everything in it). */

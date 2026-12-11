@@ -1693,8 +1693,9 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       // /api/orgs/<org>, so the shell says nothing of whether it exists), and a new repo (the home page's upload)
       if (parts.length === 1 && (parts[0] === "login" || parts[0] === "settings" || !slugProblem(parts[0])) && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
       if (parts.length === 1 && parts[0] === "new" && sendPage(req, res, appDir, "boards.html", "shell", cfg.publicUrl)) return;
-      // The server admins' feedback page (the page asks /api/admin/feedback, which says who may read it)
-      if (parts.length === 2 && parts[0] === "admin" && parts[1] === "feedback" && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
+      // The server admins' pages: feedback, and orgs' name requests (each asks its /api/admin/... API, which says
+      // who may read it)
+      if (parts.length === 2 && parts[0] === "admin" && (parts[1] === "feedback" || parts[1] === "names") && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
       // An app asking to act for the signed-in person (OAuth for agents: auth.ts mcp(), app/src/pages/oauth-consent.ts)
       if (parts.length === 2 && parts[0] === "oauth" && parts[1] === "consent" && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
     }

@@ -38,11 +38,16 @@
 //   PUT|DELETE /api/folders/<org>/<folder path>/-/members/<handle>   its owners: {role} adds that user to the
 //                                           folder's own members, or changes their role; DELETE removes them
 //                                           (anyone may remove themselves)
-//   POST /api/orgs/<slug>/aliases           owners: {slug} gives the org another name (an alias: its URLs go to
-//                                           the main slug); 409 when taken. -> 201 {slug, aliases}
-//   DELETE /api/orgs/<slug>/aliases/<alias> owners: the alias goes (its name is free again) -> {slug, aliases}
+//   POST /api/orgs/<slug>/aliases           server admins: {slug} gives the org another name (an alias: its URLs go
+//                                           to the main slug), answering its owners' request for it if they made
+//                                           one; 409 when taken. -> 201 {slug, aliases, aliasRequests}
+//   DELETE /api/orgs/<slug>/aliases/<alias> owners: the alias goes (its name is free again)
 //   POST /api/orgs/<slug>/aliases/<alias>/main  owners: the alias becomes the main slug, the main slug an alias
-//                                           -> {slug, aliases}
+//   POST /api/orgs/<slug>/alias-requests    owners: {slug} asks the server admins for that name (it isn't held);
+//                                           409 when taken or asked for already -> 201
+//   DELETE /api/orgs/<slug>/alias-requests/<name>  owners cancel a request, server admins decline it
+//                                           (each of these -> {slug, aliases, aliasRequests})
+//   GET /api/admin/alias-requests           server admins: every org's waiting requests (AliasRequest[])
 //   GET /api/orgs/<slug>/usage              members (and server admins): what the org uses of its quotas (OrgUsage,
 //                                           quotas.ts); server admins also see its own limits (`override`)
 //   PUT /api/orgs/<slug>/quota              server admins: {limits: {privateRepos?, storageBytes?, jobMinutes?,
@@ -58,7 +63,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { fromNodeHeaders } from "better-auth/node";
-import type { FolderEntry, FolderPage, Me, OrgPage, OrgSummary, OrgUsage, QuotaLimits, SignInMethods } from "../../app/src/account-types.ts";
+import type { AliasRequest, FolderEntry, FolderPage, Me, OrgPage, OrgSummary, OrgUsage, QuotaLimits, SignInMethods } from "../../app/src/account-types.ts";
 import { atLeast, type Access, type AccessScope, type Viewer } from "./access.ts";
 import { folderSettingChecks, type AccountsDb, type Folder, type FolderTree } from "./accounts-db.ts";
 import { INVITE_COOKIE, SETUP_COOKIE, type Auth, type OrgRole, type SetupCode } from "./auth.ts";
@@ -139,8 +144,12 @@ export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: 
     await org(d, req, res, parts[2], parts[3] ?? null);
     return true;
   }
-  if (parts[0] === "api" && parts[1] === "orgs" && parts[3] === "aliases" && parts.length >= 4 && parts.length <= 6) {
-    await orgAliases(d, req, res, parts[2], parts.slice(4));
+  if (parts[0] === "api" && parts[1] === "orgs" && (parts[3] === "aliases" || parts[3] === "alias-requests") && parts.length >= 4 && parts.length <= 6) {
+    await orgAliases(d, req, res, parts[2], parts[3], parts.slice(4));
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "admin" && parts[2] === "alias-requests" && parts.length === 3) {
+    await aliasRequestsAdmin(d, req, res);
     return true;
   }
   if (parts[0] === "api" && parts[1] === "orgs" && parts.length === 4 && (parts[3] === "usage" || parts[3] === "quota")) {
@@ -271,6 +280,7 @@ async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, s
       id: o.id,
       slug: o.slug,
       aliases: await d.accounts.orgAliases(o.id),
+      aliasRequests: role === "owner" || viewer?.admin ? await d.accounts.orgAliasRequests(o.id) : null,
       name: o.name,
       personal: o.personalOf !== null,
       allowPublicRepos: o.allowPublicRepos,
@@ -314,8 +324,9 @@ async function orgUsage(d: AccountsHttp, req: IncomingMessage, res: ServerRespon
   json(res, 200, usage);
 }
 
-/** /api/orgs/<slug>/aliases[/<alias>[/main]]: an org's other names, changed by its owners (or a server admin). */
-async function orgAliases(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, slug: string, rest: string[]) {
+/** /api/orgs/<slug>/aliases[/<alias>[/main]] and /api/orgs/<slug>/alias-requests[/<name>]: an org's other names.
+ *  A server admin adds one; its owners ask for one, and remove one or make it the main slug. */
+async function orgAliases(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, slug: string, what: "aliases" | "alias-requests", rest: string[]) {
   const viewer = await d.auth.requestViewer(req);
   if (!viewer) return json(res, 401, { error: "sign in first (or send a token: Authorization: Bearer scp_...)" });
   const o = await d.accounts.orgBySlug(slug);
@@ -325,16 +336,25 @@ async function orgAliases(d: AccountsHttp, req: IncomingMessage, res: ServerResp
   const [name, action] = rest;
   const answer = async (status: number, main = o.slug) => {
     await d.auth.hooks.orgChanged?.(o.id);
-    json(res, status, { slug: main, aliases: await d.accounts.orgAliases(o.id) });
+    json(res, status, { slug: main, aliases: await d.accounts.orgAliases(o.id), aliasRequests: await d.accounts.orgAliasRequests(o.id) });
   };
   try {
     if (rest.length === 0) {
       if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+      if (what === "aliases" && !viewer.admin) return json(res, 403, { error: "only a server admin can give an organization another name: ask for it instead (POST /api/orgs/<org>/alias-requests)" });
       const b = await readJson(req);
       for (const k of Object.keys(b)) if (k !== "slug") return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (slug)` });
-      if (typeof b.slug !== "string") return json(res, 400, { error: "slug is required: the alias" });
-      await d.accounts.addOrgAlias(o.id, b.slug.trim().toLowerCase());
+      if (typeof b.slug !== "string") return json(res, 400, { error: `slug is required: the ${what === "aliases" ? "alias" : "name to ask for"}` });
+      const wanted = b.slug.trim().toLowerCase();
+      if (what === "aliases") await d.accounts.addOrgAlias(o.id, wanted);
+      else await d.accounts.requestOrgAlias(o.id, wanted, viewer.userId);
       return await answer(201);
+    }
+    if (what === "alias-requests") {
+      if (rest.length !== 1) return json(res, 404, { error: "unknown endpoint" });
+      if (req.method !== "DELETE") return json(res, 405, { error: "method not allowed" });
+      if (!(await d.accounts.dropOrgAliasRequest(o.id, name))) return json(res, 404, { error: `nobody asked for ${name} for ${o.slug}` });
+      return await answer(200);
     }
     if (rest.length === 1) {
       if (req.method !== "DELETE") return json(res, 405, { error: "method not allowed" });
@@ -346,9 +366,19 @@ async function orgAliases(d: AccountsHttp, req: IncomingMessage, res: ServerResp
     await d.accounts.makeOrgAliasMain(o.id, name);
     return await answer(200, name);
   } catch (e) {
-    if (e instanceof SlugError) return json(res, /taken/.test(e.message) ? 409 : 400, { error: e.message });
+    if (e instanceof SlugError) return json(res, /taken|already/.test(e.message) ? 409 : 400, { error: e.message });
     throw e;
   }
+}
+
+/** GET /api/admin/alias-requests: the names orgs' owners asked for, for the server admins (/admin/names). */
+async function aliasRequestsAdmin(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
+  if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+  const viewer = await d.auth.requestViewer(req);
+  // Anyone else: as if there were nothing here (the feedback admin API answers the same)
+  if (!viewer?.admin) return json(res, 404, { error: "not found" });
+  const body: AliasRequest[] = await d.accounts.allOrgAliasRequests();
+  json(res, 200, body);
 }
 
 async function join(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, code: string) {

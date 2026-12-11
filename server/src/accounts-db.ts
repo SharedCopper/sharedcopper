@@ -18,6 +18,7 @@ import * as t from "./db/schema.ts";
 import type { OrgRole } from "./auth.ts";
 import type { FolderSettings } from "./db/schema.ts";
 import { checkSlug, SlugError, slugProblem, toSlug } from "./slugs.ts";
+import type { AliasRequest } from "../../app/src/account-types.ts";
 
 export interface Org {
   id: string;
@@ -153,6 +154,9 @@ const orgRow = (r: { id: string; slug: string; name: string; personalOf: string 
 
 /** The branch a new repo starts on: master, as SharedCopper's git remote serves (git.ts GIT_BRANCH). */
 export const DEFAULT_BRANCH = "master";
+
+/** How many names an org's owners may have waiting for a server admin at once. */
+export const MAX_ALIAS_REQUESTS = 5;
 
 // ---- Folders (plans/orgs-and-folders.md)
 
@@ -326,11 +330,67 @@ export class AccountsDb {
     return rows.map((r) => r.slug);
   }
 
-  /** Give org @a orgId the alias @a slug. Throws SlugError when it can't name an org or is taken. */
+  /** Give org @a orgId the alias @a slug (a server admin's call; it answers the org's request for it, if any). Throws
+   *  SlugError when it can't name an org or is taken. */
   async addOrgAlias(orgId: string, slug: string): Promise<void> {
     checkSlug(slug);
     if (await this.orgSlugTaken(slug)) throw new SlugError(`"${slug}" is taken`);
-    await this.db.drizzle.insert(t.orgSlugAliases).values({ slug, orgId, createdAt: Date.now() }).run();
+    this.db.drizzle.transaction((tx) => {
+      tx.insert(t.orgSlugAliases).values({ slug, orgId, createdAt: Date.now() }).run();
+      tx.delete(t.orgAliasRequests).where(and(eq(t.orgAliasRequests.orgId, orgId), eq(t.orgAliasRequests.slug, slug))).run();
+    });
+  }
+
+  // ---- Alias requests: an owner asks for another name, a server admin approves it (addOrgAlias) or declines it
+
+  /** The names org @a orgId's owners asked for, waiting. */
+  async orgAliasRequests(orgId: string): Promise<string[]> {
+    const rows = await this.db.drizzle.select({ slug: t.orgAliasRequests.slug }).from(t.orgAliasRequests).where(eq(t.orgAliasRequests.orgId, orgId)).orderBy(asc(t.orgAliasRequests.slug)).all();
+    return rows.map((r) => r.slug);
+  }
+
+  /** User @a userId asks for the name @a slug for org @a orgId. Throws SlugError when it can't name an org, is taken,
+   *  was asked for already, or the org has MAX_ALIAS_REQUESTS waiting. */
+  async requestOrgAlias(orgId: string, slug: string, userId: string): Promise<void> {
+    checkSlug(slug);
+    if (await this.orgSlugTaken(slug)) throw new SlugError(`"${slug}" is taken`);
+    const waiting = await this.orgAliasRequests(orgId);
+    if (waiting.includes(slug)) throw new SlugError(`"${slug}" was asked for already`);
+    if (waiting.length >= MAX_ALIAS_REQUESTS) throw new SlugError(`at most ${MAX_ALIAS_REQUESTS} names can wait for a server admin: cancel one first`);
+    await this.db.drizzle.insert(t.orgAliasRequests).values({ orgId, slug, requestedBy: userId, createdAt: Date.now() }).run();
+  }
+
+  /** Drop org @a orgId's request for @a slug (its owner cancels it, or a server admin declines it); whether it had one. */
+  async dropOrgAliasRequest(orgId: string, slug: string): Promise<boolean> {
+    const r = await this.db.drizzle
+      .delete(t.orgAliasRequests)
+      .where(and(eq(t.orgAliasRequests.orgId, orgId), eq(t.orgAliasRequests.slug, slug)))
+      .returning({ slug: t.orgAliasRequests.slug })
+      .get();
+    return r !== undefined;
+  }
+
+  /** Every org's waiting requests, oldest first (the server admins' /admin/names). */
+  async allOrgAliasRequests(): Promise<AliasRequest[]> {
+    const personal = alias(t.organization, "personal");
+    const rows = await this.db.drizzle
+      .select({ orgSlug: t.organization.slug, orgName: t.organization.name, slug: t.orgAliasRequests.slug, userName: t.user.name, handle: personal.slug, createdAt: t.orgAliasRequests.createdAt })
+      .from(t.orgAliasRequests)
+      .innerJoin(t.organization, eq(t.organization.id, t.orgAliasRequests.orgId))
+      .leftJoin(t.user, eq(t.user.id, t.orgAliasRequests.requestedBy))
+      .leftJoin(personal, eq(personal.personalOf, t.user.id))
+      .orderBy(asc(t.orgAliasRequests.createdAt))
+      .all();
+    const out: AliasRequest[] = [];
+    for (const r of rows)
+      out.push({
+        org: { slug: r.orgSlug, name: r.orgName },
+        slug: r.slug,
+        requestedBy: r.userName === null ? null : { name: r.userName, handle: r.handle },
+        createdAt: r.createdAt,
+        taken: await this.orgSlugTaken(r.slug),
+      });
+    return out;
   }
 
   /** Remove org @a orgId's alias @a slug (its name is free again); whether it had it. */

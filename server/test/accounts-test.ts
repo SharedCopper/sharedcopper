@@ -39,7 +39,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { OAuth2Server } from "oauth2-mock-server";
-import type { FolderEntry, FolderMember, FolderPage, Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts";
+import type { AliasRequest, FolderEntry, FolderMember, FolderPage, Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts";
 import { Access, type AccessScope } from "../src/access.ts";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { accountsRoute } from "../src/accounts-http.ts";
@@ -421,7 +421,7 @@ test("linking from Settings joins a provider account with a different email, onl
   assert.equal((await sessionOf(jar))?.user.email, "linker@example.com");
 });
 
-test("an org's aliases: owners add, remove and promote them; the API answers by any name; one namespace with slugs", async () => {
+test("an org's aliases: owners ask, a server admin adds; owners remove and promote them; the API answers by any name; one namespace with slugs", async () => {
   const owner = await signUp("names@example.com", "Names", "names", true);
   const other = await signUp("othernames@example.com", "Other", "othernames", true);
   const jarOf = async (userId: string) => {
@@ -434,13 +434,44 @@ test("an org's aliases: owners add, remove and promote them; the API answers by 
   const send = (j: Jar, method: string, path: string, body?: unknown) =>
     j.fetch(path, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
 
+  // An owner can't add one, only ask for it: the request doesn't hold the name, and a taken or bad one is refused
   let r = await send(me, "POST", "/api/orgs/names/aliases", { slug: "nom" });
+  assert.equal(r.status, 403, await r.clone().text());
+  r = await send(me, "POST", "/api/orgs/names/alias-requests", { slug: "nom" });
   assert.equal(r.status, 201, await r.clone().text());
-  assert.deepEqual(await r.json(), { slug: "names", aliases: ["nom"] });
-  assert.equal((await send(me, "POST", "/api/orgs/names/aliases", { slug: "othernames" })).status, 409);
-  assert.equal((await send(me, "POST", "/api/orgs/names/aliases", { slug: "api" })).status, 400);
+  assert.deepEqual(await r.json(), { slug: "names", aliases: [], aliasRequests: ["nom"] });
+  assert.equal(await accounts.orgSlugTaken("nom"), false);
+  assert.equal((await send(me, "POST", "/api/orgs/names/alias-requests", { slug: "nom" })).status, 409);
+  assert.equal((await send(me, "POST", "/api/orgs/names/alias-requests", { slug: "othernames" })).status, 409);
+  assert.equal((await send(me, "POST", "/api/orgs/names/alias-requests", { slug: "api" })).status, 400);
+  // At most MAX_ALIAS_REQUESTS wait; an owner cancels one
+  for (const n of ["nom2", "nom3", "nom4", "nom5"]) assert.equal((await send(me, "POST", "/api/orgs/names/alias-requests", { slug: n })).status, 201);
+  r = await send(me, "POST", "/api/orgs/names/alias-requests", { slug: "nom6" });
+  assert.equal(r.status, 400, await r.clone().text());
+  for (const n of ["nom2", "nom3", "nom4"]) assert.equal((await send(me, "DELETE", `/api/orgs/names/alias-requests/${n}`)).status, 200);
+  assert.equal((await send(me, "DELETE", "/api/orgs/names/alias-requests/nom2")).status, 404);
   // Not an owner: refused; not a member of a personal org: not there
-  assert.equal((await send(them, "POST", "/api/orgs/names/aliases", { slug: "theirs" })).status, 404);
+  assert.equal((await send(them, "POST", "/api/orgs/names/alias-requests", { slug: "theirs" })).status, 404);
+  assert.equal((await send(them, "DELETE", "/api/orgs/names/alias-requests/nom")).status, 404);
+
+  // The owner sees the requests on the org's page; a server admin sees every org's, and is the only one who may
+  assert.deepEqual(((await (await me.fetch("/api/orgs/names")).json()) as OrgPage).org.aliasRequests, ["nom", "nom5"]);
+  assert.equal((await me.fetch("/api/admin/alias-requests")).status, 404);
+  const waiting = (await (await adminJar.fetch("/api/admin/alias-requests")).json()) as AliasRequest[];
+  assert.deepEqual(
+    waiting.map((w) => [w.org.slug, w.slug, w.requestedBy?.handle, w.taken]),
+    [
+      ["names", "nom", "names", false],
+      ["names", "nom5", "names", false],
+    ],
+  );
+  // The admin approves one (its request goes) and declines the other
+  r = await send(adminJar, "POST", "/api/orgs/names/aliases", { slug: "nom" });
+  assert.equal(r.status, 201, await r.clone().text());
+  assert.deepEqual(await r.json(), { slug: "names", aliases: ["nom"], aliasRequests: ["nom5"] });
+  assert.equal((await send(adminJar, "DELETE", "/api/orgs/names/alias-requests/nom5")).status, 200);
+  assert.deepEqual(await (await adminJar.fetch("/api/admin/alias-requests")).json(), []);
+  assert.equal((await send(adminJar, "POST", "/api/orgs/names/aliases", { slug: "othernames" })).status, 409);
 
   // Any name finds the org, which answers with its main slug and aliases; a handle's alias finds its user
   const page = (await (await me.fetch("/api/orgs/nom")).json()) as OrgPage;
@@ -452,7 +483,7 @@ test("an org's aliases: owners add, remove and promote them; the API answers by 
 
   // Promote it: the old main slug is an alias
   r = await send(me, "POST", "/api/orgs/names/aliases/nom/main");
-  assert.deepEqual(await r.json(), { slug: "nom", aliases: ["names"] });
+  assert.deepEqual(await r.json(), { slug: "nom", aliases: ["names"], aliasRequests: [] });
   assert.equal((await accounts.personalOrg(owner.id))?.slug, "nom");
   assert.equal((await send(me, "POST", "/api/orgs/nom/aliases/othernames/main")).status, 400);
   // Renaming the org to one of its aliases is a promotion's job; to another org's alias, refused
@@ -460,7 +491,7 @@ test("an org's aliases: owners add, remove and promote them; the API answers by 
   assert.equal(r.status, 400, await r.clone().text());
 
   r = await send(me, "DELETE", "/api/orgs/nom/aliases/names");
-  assert.deepEqual(await r.json(), { slug: "nom", aliases: [] });
+  assert.deepEqual(await r.json(), { slug: "nom", aliases: [], aliasRequests: [] });
   assert.equal((await send(me, "DELETE", "/api/orgs/nom/aliases/names")).status, 404);
   assert.equal(await accounts.orgSlugTaken("names"), false);
 });

@@ -3,8 +3,8 @@
 // Who is signed in (GET /api/me), and the header every page outside the editors shares (boards.html,
 // account.html, docs.html): the brand, the sections (Repositories, Guide: the current one marked), and the
 // account. Signed out, a Sign in button; signed in, the Feedback button (feedback/button.ts) and a button with their
-// initials that opens the account menu (their page, new repository, new organization, settings, the feedback sent
-// here for server admins, sign out: ui.ts menuButton, WAI-ARIA's menu button pattern).
+// initials that opens the account menu (their page, new repository, new organization, settings, for server admins
+// the feedback sent here and the name requests, sign out: ui.ts menuButton, WAI-ARIA's menu button pattern).
 
 import type { Me } from "../account-types";
 import { feedbackButton } from "../feedback/button";
@@ -69,7 +69,7 @@ export function accountMenu(m: Me | null): HTMLElement {
     link("New repository", "/new"),
     link("New organization", "/settings#new-org"),
     link("Settings", "/settings"),
-    ...(u.admin ? [link("Feedback received", "/admin/feedback")] : []),
+    ...(u.admin ? [link("Feedback received", "/admin/feedback"), link("Name requests", "/admin/names")] : []),
     out,
   ];
   const menu = menuButton(button, items, [`Signed in as ${u.name}${u.handle ? ` (${u.handle})` : ""}`]);
