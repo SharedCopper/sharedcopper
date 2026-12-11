@@ -185,7 +185,7 @@ test("admin routes: 401 signed out, 404 for everyone but server admins", async (
 test("admin: the list (newest first, by status, in pages), one in full, its files, its status", async () => {
   const list = (await (await get("/api/admin/feedback", "root")).json()) as { items: FeedbackSummary[]; counts: Record<string, number>; more: boolean };
   assert.equal(list.items.length, 13);
-  assert.equal(list.items[0].text, undefined);
+  assert.equal("text" in list.items[0], false);
   assert.equal(list.items[0].excerpt, "after the hour");
   assert.equal(list.items.at(-1)!.id, first);
   assert.deepEqual(list.items.at(-1)!.user, { id: "u-ada", name: "Ada", handle: "ada" });
