@@ -1576,6 +1576,17 @@ export class DocSession {
     return { id: randomUUID(), doc: this.id, seq: this.seq, ...rest, counts, bbox, ms: +(performance.now() - t0).toFixed(1) };
   }
 
+  /** Every item an op can name, in the document's order (DocModel.items): what agents list (mcp.ts). */
+  items() {
+    return this.model.items(this.h);
+  }
+
+  /** A board item as the core describes it (core-harness/src/collab.cpp ItemInfo), or null if absent. */
+  itemDetail(kiid: string): Record<string, unknown> | null {
+    if (this.model.kind !== "board") throw new Error("item details are for boards");
+    return JSON.parse(this.core.itemInfo(this.h, kiid)) as Record<string, unknown> | null;
+  }
+
   info() {
     const ms = [...this.stats.applyMs].sort((a, b) => a - b);
     return {

@@ -559,6 +559,11 @@ Core board and project endpoints (see the feature sections below for exports, au
   `{seq, files}`)
 - `GET /api/projects/<id>/download?format=kicad10|native[&force=1]`
 - A project's schematic is the collaborative document `sch:<id>` on `/collab`.
+- `POST /api/mcp`: agents over MCP (Streamable HTTP, stateless; `server/src/mcp.ts`, plans/mcp-agents.md). An API
+  token only (`Authorization: Bearer scp_...`; a session cookie is not a sign-in here, and a browser request from
+  another origin is refused). The agent reads what the token's account can read. Read tools: `list_projects`,
+  `list_boards`, `board_summary`, `find_items`, `get_item`. Connect Claude Code with
+  `claude mcp add --transport http sharedcopper https://<host>/api/mcp --header "Authorization: Bearer scp_..."`.
 
 ## Autoroute
 

@@ -48,19 +48,17 @@ checks, and edits as a named collaborator that people see live in the editor.
    token levels; **the strictest wins** (any level saying review makes the edit wait). Unset levels add nothing;
    with none set, edits land live.
 
-## Open questions
-
-1. **"Group" = folders?** Groups don't exist yet. The [Org creation and repo folders](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:launch:0306a1d490a3676615fe4d9f15431d67d21547948795d9dc32735e22b2492182)
-   thread is designing folders (repo groups inside an org). Recommend one concept, GitLab-subgroup style: a folder
-   holds repos and can carry members, roles, and settings (this review setting included); no separate teams.
+7. **Groups are folders (Cameron, 2026-12-10):** one concept, GitLab-subgroup style: a folder holds repos and
+   carries members, roles, and settings; no separate teams. The [Org creation and repo folders](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:launch:0306a1d490a3676615fe4d9f15431d67d21547948795d9dc32735e22b2492182)
+   thread builds folders with a per-folder settings record; B5 adds `agentReview` to it.
 
 ## Steps
 
-1. [ ] **(current)** Plan, survey, and the review decision
-2. [ ] `/mcp` endpoint: SDK, Streamable HTTP, Bearer auth through `viewerOf`, session per MCP client; read tools:
+1. [x] Plan, survey, and the review decision
+2. [x] `/mcp` endpoint (built as `/api/mcp`: a single-segment path is an org's page): SDK, Streamable HTTP, Bearer auth through `viewerOf`, session per MCP client; read tools:
    `list_repos`, `get_project` (files, sheets, boards), `get_board_summary`, `list_items` / `find_items` (by ref,
    net, class), `get_item`, `download_file`
-3. [ ] Checks: `run_drc`, `run_erc` (job workers), `render_board` / `render_schematic` (PNG, as MCP image content)
+3. [ ] **(current)** Checks: `run_drc`, `run_erc` (job workers), `render_board` / `render_schematic` (PNG, as MCP image content)
 4. [ ] Board edits (server-side capture): `move_items`, `rotate_items`, `set_fields`, `set_properties`,
    `delete_items`, `add_footprint`, `exchange_footprints`, `fill_zones`, `update_pcb_from_schematic`; agent presence
    in the editor
@@ -73,6 +71,15 @@ checks, and edits as a named collaborator that people see live in the editor.
 
 ## Findings
 
+- MCP TypeScript SDK v2 is split: `@modelcontextprotocol/server` (McpServer, zod v4 schemas) and
+  `@modelcontextprotocol/node` (`NodeStreamableHTTPServerTransport` for `node:http`); the v1 `@modelcontextprotocol/sdk`
+  is the legacy line. Tests use `@modelcontextprotocol/client`.
+- The endpoint takes API tokens only (`auth.tokenViewer`), never the session cookie: with cookies, a page on another
+  site could POST tool calls as a signed-in user. Browser requests with a foreign `Origin` get 403 as well.
+- Stateless (`sessionIdGenerator: undefined`, `enableJsonResponse`): one McpServer per POST, GET/DELETE answer 405.
+- `DocModel.items()` also lists the `BOARD_SETUP` pseudo items (8 on the ESP-XB2 head board).
+
 ## Progress
 
 - 2026-12-10: Survey done (above); plan written.
+- 2026-12-10: Step 2 built: `/api/mcp`, five read tools, `scripts/mcp-test.sh` 13/13 on sentinel.

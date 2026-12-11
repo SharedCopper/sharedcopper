@@ -521,6 +521,6 @@ export class Auth {
     if (!v?.valid || !v.key) return "invalid";
     const u = await this.db.userInfo(v.key.referenceId);
     if (!u) return "invalid";
-    return { userId: u.id, name: u.name, admin: u.admin, via: "token" };
+    return { userId: u.id, name: u.name, admin: u.admin, via: "token", tokenName: v.key.name ?? null };
   }
 }

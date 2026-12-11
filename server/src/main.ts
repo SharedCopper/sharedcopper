@@ -127,6 +127,7 @@
 // Runs on Node 22.18+ (type stripping); see docs/design/collab-protocol.md for why not Bun.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { mcpRoute, type McpHost } from "./mcp.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -503,6 +504,24 @@ const repoHttp: RepoHttp | null =
           console.log(`repo ${repo.id} (${repo.slug}) deleted${entries.length ? `: trash/${entries.map((e) => e.folder).join(", trash/")}` : " (empty)"}`);
           return { deleted: entries.flatMap((e) => e.deleted), trash: entries.map((e) => e.folder) };
         },
+      }
+    : null;
+
+// Agents over MCP (mcp.ts): tokens only, what the token's account can read
+const mcpHost: McpHost | null =
+  auth && store && projects
+    ? {
+        tokenViewer: async (req) => {
+          const t = await auth!.tokenViewer(req);
+          if (t === "invalid") throw bad(401, "that token isn't valid (unknown, expired or revoked): make a new one in your account's settings");
+          return t;
+        },
+        boards: async (req) => boardsWithUrls(await readable(req, store!.list())),
+        projects: async (req) => projectsWithUrls(await readable(req, projects!.list())),
+        docLevel,
+        host,
+        publicUrl: cfg.publicUrl,
+        revision: cfg.revision,
       }
     : null;
 
@@ -1433,6 +1452,11 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (parts[0] === "api" && parts[1] === "auth") {
     if (!auth) return json(res, 400, { error: "this server has no data dir; accounts are off" });
     return auth.handler(req, res);
+  }
+  // Agents over MCP (mcp.ts): an API token only
+  if (parts[0] === "api" && parts[1] === "mcp" && parts.length === 2) {
+    if (!mcpHost) return json(res, 400, { error: "this server has no data dir; accounts (and agents) are off" });
+    return mcpRoute(mcpHost, req, res);
   }
   // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
   if (auth && accounts && access && setup && (await accountsRoute({ auth, accounts, access, publicUrl: cfg.publicUrl, setup }, req, res, parts))) return;

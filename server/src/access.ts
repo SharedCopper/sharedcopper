@@ -33,6 +33,8 @@ export interface Viewer {
   /** A server admin (better-auth's admin plugin): reads everything. */
   admin: boolean;
   via: "session" | "token";
+  /** The API token's name, signed in with one (what an agent using it is called: mcp.ts). */
+  tokenName?: string | null;
 }
 
 /**
