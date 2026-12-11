@@ -449,7 +449,7 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
     projects: content.projects.map((p) => ({ ...p, ...urls.projects.get(p.id)! })),
     boards: content.boards.map((b) => ({ ...b, url: urls.boards.get(b.id)! })),
     settings: await d.accounts.repoSettings(repo.id),
-    agentReviewInherited: (await d.accounts.agentReview(repo.id, null, null)).filter((r) => r.level !== "repo") as RepoInfo["agentReviewInherited"],
+    agentReviewInherited: (await d.accounts.agentReview(repo.id, null)).filter((r) => r.level !== "repo") as RepoInfo["agentReviewInherited"],
   };
   json(res, 200, info, req.method === "PATCH" ? cacheHeaders("private") : await repoHeaders(d.access, repo));
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The agent review switch (plans/mcp-agents.md step 5a): an org's, a folder's, a repo's, or an API token's. Review
-// anywhere wins: an agent's edit (MCP, with an API token) waits as a proposal for an editor to accept in the board
+// The agent review switch (plans/mcp-agents.md step 5a): an org's, a folder's, a repo's, an API token's, or a
+// connected app's (step 8). Review anywhere wins: an agent's edit (MCP, with an API token or an app) waits as a proposal for an editor to accept in the board
 // editor's Agent proposals panel. The server keeps the setting (an org's column, the others' settings records) and
 // takes a change only from a signed-in session, never a token.
 
@@ -10,7 +10,8 @@ import { h, statusLine, toggle } from "./ui";
 
 export const AGENT_REVIEW_LABEL = "Agents' edits wait for review";
 
-const where = (r: AgentReviewRule) => (r.level === "org" ? `the ${r.name} organization` : r.level === "folder" ? `the ${r.name} folder` : r.level === "repo" ? `the ${r.name} repository` : `the token ${r.name}`);
+const where = (r: AgentReviewRule) =>
+  r.level === "org" ? `the ${r.name} organization` : r.level === "folder" ? `the ${r.name} folder` : r.level === "repo" ? `the ${r.name} repository` : r.level === "app" ? `the app ${r.name}` : `the token ${r.name}`;
 
 /**
  * The switch, its explanation, and where else review is already on (@a inherited, nearest first). @a save sets it

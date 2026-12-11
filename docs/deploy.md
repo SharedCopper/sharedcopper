@@ -631,8 +631,10 @@ Core board and project endpoints (see the feature sections below for exports, au
   the server's job worker and kept in the data dir under `projects/<id>/thumbnails/`
 - A project's schematic is the collaborative document `sch:<id>` on `/collab`.
 - `POST /api/mcp`: agents over MCP (Streamable HTTP, stateless; `server/src/mcp.ts`, plans/mcp-agents.md). An API
-  token only (`Authorization: Bearer scp_...`; a session cookie is not a sign-in here, and a browser request from
-  another origin is refused). The agent reads what the token's account can read. Read tools: `list_projects`,
+  token (`Authorization: Bearer scp_...`) or, with `PUBLIC_URL` set, an app's OAuth access token for `/api/mcp`; a
+  session cookie is not a sign-in here, and a browser request from another origin is refused. Unsigned, the `401`'s
+  `WWW-Authenticate` names the protected resource metadata, where an MCP client starts signing in. The agent reads
+  what its account can read. Read tools: `list_projects`,
   `list_boards`, `board_summary`, `find_items`, `get_item`; checks: `run_drc`, `run_erc` (on a job worker; the report
   also shows in the editor, as anyone's check does); `render_board` (a side as a PNG: KiCad's SVG plot, rasterized
   with resvg's wasm build). Edits (an editor's or owner's token): `place_footprints`, `move_items`, `flip_items`,
@@ -640,7 +642,20 @@ Core board and project endpoints (see the feature sections below for exports, au
   in its history by "<token name> · <account name>", live for everyone (`dryRun`: only what would change; `propose`:
   held for review, with an optional `note`; `list_proposals` follows it). Schematics: `schematic_summary` and
   `set_symbol_fields` (live, or `dryRun`). Connect Claude Code with
-  `claude mcp add --transport http sharedcopper https://<host>/api/mcp --header "Authorization: Bearer scp_..."`.
+  `claude mcp add --transport http sharedcopper https://<host>/api/mcp` (it signs in through the browser), or with
+  `--header "Authorization: Bearer scp_..."` for a token.
+- OAuth for agents (plans/mcp-agents.md step 8; `PUBLIC_URL` turns it on): the server is the authorization server for
+  its own `/api/mcp`, through better-auth's MCP plugin (`server/src/auth.ts`). Discovery:
+  `GET /.well-known/oauth-protected-resource/api/mcp` (RFC 9728) and
+  `GET /.well-known/oauth-authorization-server/api/auth` (RFC 8414; the issuer is `<PUBLIC_URL>/api/auth`). Apps name
+  themselves by the URL of their Client ID Metadata Document, which the server fetches (public addresses only); there
+  is no open registration endpoint. `/api/auth/oauth2/authorize` sends a signed-out person to `/login`, then to
+  `/oauth/consent` (**Allow** or **Deny**); `/api/auth/oauth2/token` gives a JWT access token for `/api/mcp` (an
+  hour, signed with the keys in the `jwks` table) and a refresh token. An app someone disconnects stops at once, its
+  unexpired access tokens included. The reverse proxy must pass `/.well-known/` through to the server.
+- `GET /api/me/apps` (the apps the user lets act for them: `[{clientId, name, uri, icon, since, settings}]`),
+  `PATCH /api/me/apps` `{clientId, settings}` (an app's agent review), `DELETE /api/me/apps` `{clientId}` (disconnect
+  it); changes need a signed-in session.
 - `GET /api/boards/<id>/proposals` (agents' proposed edits), `POST /api/boards/<id>/proposals/<pid>/plan` (a preview),
   `POST /api/boards/<id>/proposals/<pid>/answer` (`{accept, reason?}`; an editor or owner: accept applies it as one
   group by "<agent> (accepted by <name>)", or `409` when an item it changes changed since)

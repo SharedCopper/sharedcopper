@@ -6,6 +6,9 @@
 // ?error=invite_required, a dead invite link with ?error=invite_invalid. The first account on a server (its admin)
 // needs the setup code the server prints in its log instead: /setup/<code> keeps it the same way (?error=
 // setup_required without it, ?error=setup_invalid for a wrong or used one). ?next=<path> is where to go after.
+// An app signing in to act for someone (OAuth for agents: oauth-consent.ts) sends them here with its request,
+// signed (?client_id=...&sig=...): auth-client.ts's OAuth plugin sends it with the sign-in, and the server's
+// answer says where to go on (the consent page).
 
 import type { Me, SignInMethods } from "../account-types";
 import { authClient } from "./auth-client";
@@ -24,9 +27,23 @@ const ERRORS: Record<string, string> = {
   setup_invalid: "That setup link doesn't work: the code is wrong, or this server's first account already exists. Check the server's log for the current link.",
 };
 
+/** An app's sign-in request is in the query (the OAuth provider signs it). */
+const forApp = () => {
+  const q = new URLSearchParams(location.search);
+  return q.has("client_id") && q.has("sig");
+};
+
+/** After signing in: @a next, unless the server said where to go on (an app's request resumed), which
+ *  better-auth's client follows itself (its redirect plugin). */
+function signedIn(answer: unknown, next: string) {
+  const a = answer as { redirect?: boolean; url?: string } | null;
+  if (!(a?.redirect && typeof a.url === "string")) location.href = next;
+}
+
 export async function loginPage(main: HTMLElement, me: Me) {
   const next = nextPath();
-  if (me.user) {
+  // (Signed in already with an app's request: it asked to sign in again)
+  if (me.user && !forApp()) {
     location.replace(next);
     return;
   }
@@ -37,6 +54,7 @@ export async function loginPage(main: HTMLElement, me: Me) {
   main.classList.add("signin");
   main.append(h("header", { className: "page-head" }, h("h1", { text: "Sign in to SharedCopper" })));
   if (code) main.append(h("p", { className: "notice error", role: "alert", text: ERRORS[code] ?? `Sign-in didn't finish (${code.replace(/_/g, " ")}). Try again.` }));
+  if (forApp()) main.append(h("p", { className: "notice", text: "An app wants to connect to your SharedCopper account. Sign in first; then you choose whether to allow it." }));
 
   const none = !m.passkey && !m.github && !m.google && !m.oidc.length;
   if (none) {
@@ -69,8 +87,7 @@ export async function loginPage(main: HTMLElement, me: Me) {
     onclick: async () => {
       status.set("Waiting for your passkey…");
       try {
-        unwrap(await authClient.signIn.passkey());
-        location.href = next;
+        signedIn(unwrap(await authClient.signIn.passkey()), next);
       } catch (e) {
         status.set(`That didn't sign you in: ${(e as Error).message}`, true);
       }
@@ -110,8 +127,7 @@ export async function loginPage(main: HTMLElement, me: Me) {
         create.disabled = true;
         made.set("Waiting for your passkey…");
         try {
-          unwrap(await authClient.passkey.addPasskey({ name: `Passkey added ${new Date().toISOString().slice(0, 16).replace("T", " ")}Z`, context: who, createSession: true }));
-          location.href = next;
+          signedIn(unwrap(await authClient.passkey.addPasskey({ name: `Passkey added ${new Date().toISOString().slice(0, 16).replace("T", " ")}Z`, context: who, createSession: true })), next);
         } catch (e) {
           made.set(`Your account wasn't created: ${(e as Error).message}`, true);
           create.disabled = false;

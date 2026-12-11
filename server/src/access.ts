@@ -34,11 +34,14 @@ export interface Viewer {
   name: string;
   /** A server admin (better-auth's admin plugin): reads everything. */
   admin: boolean;
-  via: "session" | "token";
-  /** The API token's name, signed in with one (what an agent using it is called: mcp.ts). */
+  /** How they signed in: a session (the pages), an API token, or an app's OAuth access token (MCP only: mcp.ts). */
+  via: "session" | "token" | "app";
+  /** The API token's name, or the app's (via "app"): what an agent using it is called (mcp.ts). */
   tokenName?: string | null;
   /** The API token's id (via "token"): its settings (AccountsDb.tokenSettings). */
   tokenId?: string;
+  /** The app's OAuth client id (via "app"): its settings (AccountsDb.appSettings). */
+  appId?: string;
 }
 
 /**

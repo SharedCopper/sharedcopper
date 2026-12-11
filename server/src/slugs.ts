@@ -12,7 +12,7 @@ export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   "api", "assets", "collab", "core", "fonts", "fplib", "symlib", "source", "health", "view",
   // pages, now or planned
   "about", "account", "admin", "dashboard", "docs", "explore", "help", "join", "login", "logout", "new",
-  "notifications", "org", "orgs", "organizations", "pricing", "search", "settings", "signin", "signout",
+  "notifications", "oauth", "org", "orgs", "organizations", "pricing", "search", "settings", "signin", "signout",
   "signup", "status", "support", "terms", "privacy", "security", "user", "users",
   // names that would mislead
   "sharedcopper", "kicad", "root", "www", "mail", "git", "static", "public", "null", "undefined",

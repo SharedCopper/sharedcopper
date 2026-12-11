@@ -17,10 +17,17 @@
 //   A10 times: local, a tap shows UTC; the pages have no title= tooltips, native selects, radios, checkboxes or
 //       password fields
 //   A11 folders: one made on the org's page; /new?org=&folder= uploads into it; moved out in repo settings (redirects)
+//   A12 agent review: the switch on an org, a folder, a repo and an API token saves
+//   A13 an agent's app over OAuth (plans/mcp-agents.md step 8), as Claude Code (its real Client ID Metadata
+//       Document, fetched by the server): signed in, authorize shows the consent page; Allow sends a code back to
+//       the app, traded with PKCE for a token /api/mcp takes; Settings lists it under Connected apps (review switch,
+//       Disconnect confirmed inline; the token refused after). Signed out, authorize goes to /login, a passkey
+//       sign-in resumes on the consent page, and Deny tells the app access_denied
 //   B1–B12 access that changes while a document is open (access-changes.mjs)
 //
 //   node accounts.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb> --out <dir>
 import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -431,6 +438,120 @@ try {
       bad,
     });
     await ctx.close();
+  }
+
+  // ---- A13 an agent's app over OAuth, as Claude Code
+  {
+    const CLIENT = "https://claude.ai/oauth/claude-code-client-metadata";
+    const CALLBACK = "http://localhost:39876/callback";
+    const authorize = () => {
+      const verifier = randomBytes(32).toString("base64url");
+      const q = new URLSearchParams({
+        response_type: "code",
+        client_id: CLIENT,
+        redirect_uri: CALLBACK,
+        state: "a13",
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+        code_challenge_method: "S256",
+        resource: `${base}/api/mcp`,
+      });
+      return { url: `${base}/api/auth/oauth2/authorize?${q}`, verifier };
+    };
+    /** Where the app's callback was sent (nothing listens there: the route answers for it). */
+    const callback = async (page) => {
+      let hit = null;
+      await page.route(`${CALLBACK}**`, (route) => {
+        hit = new URL(route.request().url());
+        return route.fulfill({ status: 200, contentType: "text/plain", body: "the app's callback" });
+      });
+      return () => hit;
+    };
+    const mcp = (token) =>
+      fetch(`${base}/api/mcp`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "a13", version: "1" } } }),
+      });
+
+    // Signed in: the consent page, Allow, the code traded for a token /api/mcp takes
+    const { ctx, page } = await open(testCookie);
+    const hit = await callback(page);
+    const first = authorize();
+    await page.goto(first.url);
+    await page.waitForURL(/\/oauth\/consent\?/);
+    // (What the page says instead, when it can't show the app)
+    const heading = await page
+      .locator("h1")
+      .textContent({ timeout: 10000 })
+      .catch(async () => `no heading: ${await page.locator("#page").innerText()}`);
+    await shot(page, "oauth-consent");
+    await page.getByRole("button", { name: "Allow" }).click();
+    await page.waitForURL(/localhost:39876\/callback/);
+    const code = hit()?.searchParams.get("code");
+    const tokenRes = await fetch(`${base}/api/auth/oauth2/token`, {
+      method: "POST",
+      // (As the app sends it: no cookie, so no Origin needed)
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie: "" },
+      body: new URLSearchParams({ grant_type: "authorization_code", code: code ?? "", redirect_uri: CALLBACK, client_id: CLIENT, code_verifier: first.verifier, resource: `${base}/api/mcp` }),
+    });
+    const tokenBody = await tokenRes.json();
+    const token = tokenBody.access_token;
+    const before = (await mcp(token)).status;
+
+    // Settings: Connected apps lists it; its review switch; Disconnect (confirmed inline), then the token is refused
+    await page.goto(`${base}/settings`);
+    const row = page.locator("#apps .row").filter({ hasText: "Claude Code" });
+    await row.waitFor();
+    await row.getByRole("switch", { name: "Agents' edits wait for review" }).click();
+    await row.getByText("Saved.").waitFor();
+    await page.waitForTimeout(300);
+    await shot(page, "oauth-connected-apps");
+    const listed = await (await fetch(`${base}/api/me/apps`, { headers: { cookie: testCookie } })).json();
+    await row.getByRole("button", { name: "Disconnect Claude Code" }).click();
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await page.locator("#apps").getByText("No apps yet.").waitFor();
+    const after = (await mcp(token)).status;
+    const bad = await forbidden(page);
+    await ctx.close();
+
+    // Signed out: /login says why, a passkey sign-in resumes on the consent page, Deny tells the app
+    const p = pat.page;
+    await p.evaluate(() => fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }));
+    const patHit = await callback(p);
+    await p.goto(authorize().url);
+    await p.waitForURL(/\/login\?/);
+    const notice = await p.locator(".notice").first().textContent();
+    await shot(p, "oauth-login");
+    await p.getByRole("button", { name: "Sign in with a passkey" }).click();
+    await p.waitForURL(/\/oauth\/consent\?/);
+    await p.getByRole("button", { name: "Deny" }).click();
+    await p.waitForURL(/localhost:39876\/callback/);
+    const denied = patHit()?.searchParams.get("error");
+    await p.unroute(`${CALLBACK}**`);
+    step({
+      name: "A13 an app over OAuth: consent, Allow, its token at /api/mcp, Connected apps (review, Disconnect); sign-in resumes, Deny",
+      ok:
+        heading === "Connect Claude Code?" &&
+        !!code &&
+        before === 200 &&
+        listed.length === 1 &&
+        listed[0].clientId === CLIENT &&
+        listed[0].settings.agentReview === "review" &&
+        after === 401 &&
+        /An app wants to connect/.test(notice ?? "") &&
+        denied === "access_denied" &&
+        !bad.length,
+      heading,
+      code: !!code,
+      token: tokenRes.status,
+      tokenError: tokenRes.ok ? undefined : tokenBody,
+      before,
+      listed,
+      after,
+      notice,
+      denied,
+      bad,
+    });
   }
 
   // ---- A10 times and the UI rules on each page

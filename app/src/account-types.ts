@@ -165,8 +165,20 @@ export interface Settings {
 
 /** A level above that makes agents' edits wait for review (the strictest wins): its folder's path, or its org's slug. */
 export interface AgentReviewRule {
-  level: "token" | "repo" | "folder" | "org";
+  level: "token" | "app" | "repo" | "folder" | "org";
   name: string;
+}
+
+/** An app the user lets act for them over OAuth (an MCP client: GET /api/me/apps; server accounts-db.ts). */
+export interface ConnectedApp {
+  /** Its OAuth client id: for most, the URL of its Client ID Metadata Document. */
+  clientId: string;
+  name: string;
+  uri: string | null;
+  icon: string | null;
+  /** When they first allowed it (ms). */
+  since: number;
+  settings: Settings;
 }
 
 export interface FolderPage {

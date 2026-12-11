@@ -18,7 +18,7 @@ import type { DeletedDoc } from "../../../app/src/collab/protocol.ts";
 /** Accounts (auth.ts): better-auth's users, sessions, sign-in accounts, organizations, members, invitations,
  *  passkeys and API keys, generated (`bun run auth:schema`). */
 export * from "./auth-schema.ts";
-import { apikey, organization, user } from "./auth-schema.ts";
+import { apikey, oauthClient, organization, user } from "./auth-schema.ts";
 
 /** A folder's settings (plans/orgs-and-folders.md): one typed record per folder, which features add their own keys
  *  to (B5's agent review: plans/mcp-agents.md). Each key is optional: unset inherits from the folder above. Repos
@@ -80,6 +80,22 @@ export const tokenSettings = sqliteTable("token_settings", {
     .references(() => apikey.id, { onDelete: "cascade" }),
   settings: text({ mode: "json" }).notNull().$type<FolderSettings>(),
 });
+
+/** A person's settings for an app they let act for them over OAuth (an MCP client: Settings -> Connected apps),
+ *  as tokenSettings are a token's. Kept when they disconnect it, so reconnecting doesn't turn its review off. */
+export const appSettings = sqliteTable(
+  "app_settings",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    settings: text({ mode: "json" }).notNull().$type<FolderSettings>(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.clientId] })],
+);
 
 /** Repos (/<org>[/<folder>...]/<repo>): what an org owns, shares and syncs with git. Global rows (accounts-db.ts's
  *  asynchronous repository; D1 when hosted). */

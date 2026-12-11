@@ -17,6 +17,9 @@
 //                                           /api/invites and invitations (better-auth's need a session)
 //   GET /api/me/tokens                      the settings of the viewer's API tokens that have any ({<key id>: Settings})
 //   PATCH /api/me/tokens/<key id>           {settings}: one of their tokens' settings (agentReview); a session only
+//   GET /api/me/apps                        the apps they let act for them over OAuth (ConnectedApp[]: MCP clients)
+//   PATCH /api/me/apps                      {clientId, settings}: one app's settings (agentReview); a session only
+//   DELETE /api/me/apps                     {clientId}: disconnect it (its tokens stop working; a session only)
 //   POST /api/orgs                          {name, slug?} -> 201 a new shared org (OrgSummary + url), its maker
 //                                           its owner (the slug from the name when left out; 409 when taken)
 //   GET /api/orgs/<slug>                    an org's page (OrgPage): the repos the viewer can read; for members,
@@ -104,6 +107,10 @@ export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: 
   }
   if (parts[0] === "api" && parts[1] === "me" && parts[2] === "tokens" && parts.length <= 4) {
     await tokenSettingsRoute(d, req, res, parts[3] ?? null);
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "me" && parts[2] === "apps" && parts.length === 3) {
+    await appsRoute(d, req, res);
     return true;
   }
   if (parts[0] === "api" && parts[1] === "orgs" && parts.length === 2) {
@@ -421,6 +428,28 @@ async function tokenSettingsRoute(d: AccountsHttp, req: IncomingMessage, res: Se
   for (const k of Object.keys(b)) if (k !== "settings") return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (settings)` });
   const done = await d.accounts.updateTokenSettings(viewer.userId, keyId, settingsOf(b.settings, viewer.via));
   if (done === false) return json(res, 404, { error: `you have no token ${keyId}` });
+  json(res, 200, done, cacheHeaders("private"));
+}
+
+/** /api/me/apps: the apps the viewer lets act for them over OAuth (GET), one's settings (PATCH {clientId, settings}),
+ *  or disconnecting one (DELETE {clientId}). Changes need a signed-in session: an agent can't keep itself
+ *  connected or turn its own review off. (The client id is a URL for most apps: it goes in the body.) */
+async function appsRoute(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
+  const viewer = await d.auth.requestViewer(req);
+  if (!viewer) return json(res, 401, { error: "sign in first" });
+  if (req.method === "GET" || req.method === "HEAD") return json(res, 200, await d.accounts.connectedApps(viewer.userId), cacheHeaders("private"));
+  if (req.method !== "PATCH" && req.method !== "DELETE") return json(res, 405, { error: "method not allowed" });
+  if (viewer.via !== "session") return json(res, 403, { error: "connected apps are changed from a signed-in session (Settings), not with a token" });
+  const b = await readJson(req);
+  const allowed = req.method === "PATCH" ? ["clientId", "settings"] : ["clientId"];
+  for (const k of Object.keys(b)) if (!allowed.includes(k)) return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (${allowed.join(", ")})` });
+  if (typeof b.clientId !== "string" || !b.clientId) return json(res, 400, { error: "clientId is required: the app's client id (GET /api/me/apps)" });
+  if (req.method === "DELETE") {
+    if (!(await d.accounts.disconnectApp(viewer.userId, b.clientId))) return json(res, 404, { error: "that app isn't connected to your account" });
+    return json(res, 200, { disconnected: b.clientId });
+  }
+  const done = await d.accounts.updateAppSettings(viewer.userId, b.clientId, settingsOf(b.settings, viewer.via));
+  if (done === false) return json(res, 404, { error: "that app isn't connected to your account" });
   json(res, 200, done, cacheHeaders("private"));
 }
 

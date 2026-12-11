@@ -5,7 +5,7 @@
 // revoked); and for server admins, sign-up invite links. Nothing here may leave the account without a way in:
 // the last passkey or linked method can't be removed.
 
-import type { Me, Settings, SignInMethods } from "../account-types";
+import type { ConnectedApp, Me, Settings, SignInMethods } from "../account-types";
 import { personalKind, setPersonalKind } from "../thumbnail";
 import { PERSONAL_KINDS, THUMBNAIL_HINTS, THUMBNAIL_LABELS, type PersonalKind } from "../thumbnail-kinds";
 import { agentReviewControl } from "./agent-review";
@@ -350,8 +350,57 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   );
   await renderTokens();
 
+  // ---- Connected apps: agents that signed in through the browser (OAuth for MCP: plans/mcp-agents.md step 8)
+  const apps = h("ul", { className: "rows", id: "apps", "aria-label": "Connected apps" });
+  async function renderApps() {
+    const list = await api<ConnectedApp[]>("/api/me/apps");
+    apps.replaceChildren();
+    for (const a of list) {
+      const review = agentReviewControl(
+        a.settings.agentReview === "review",
+        [],
+        async (on) => void (await api("/api/me/apps", { method: "PATCH", body: { clientId: a.clientId, settings: { agentReview: on ? "review" : null } } })),
+        "",
+      );
+      const disconnect = h("button", { type: "button", className: "link-btn danger", text: "Disconnect", "aria-label": `Disconnect ${a.name}` });
+      confirmInline(disconnect, {
+        prompt: `Disconnect ${a.name}? It stops working until you allow it again.`,
+        confirm: "Disconnect",
+        run: async () => {
+          await api("/api/me/apps", { method: "DELETE", body: { clientId: a.clientId } });
+          await renderApps();
+        },
+      });
+      // Its home page, linked only when it's https (it's the app's own claim)
+      const home = httpsUrl(a.uri);
+      const from = home ? h("a", { href: home.href, target: "_blank", rel: "noopener noreferrer", text: home.host }) : h("code", { text: a.clientId });
+      apps.append(h("li", { className: "row" }, rowMain(a.name, [from, h("span", {}, "Allowed ", time(a.since))]), disconnect, review.el));
+    }
+    if (!list.length) apps.append(h("li", { className: "row muted", text: "No apps yet." }));
+  }
+  main.append(
+    card(
+      "Connected apps",
+      h("p", { className: "muted", text: "Agents you let act for you by signing in, such as Claude. Each has the same access as your account." }),
+      h("p", { className: "muted small", text: "With review on, that app's agent can't change a board directly: each change becomes a proposal that an editor accepts or rejects in the board editor." }),
+      apps,
+    ),
+  );
+  await renderApps();
+
   // ---- Server admins: sign-up invites
   if (user.admin) await invitesCard(main);
+}
+
+/** @a s as a URL when it's an https one, else null. */
+function httpsUrl(s: string | null): URL | null {
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" ? u : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A server admin's sign-up invite links (/api/invites): made (the link shown once), listed, deleted. */

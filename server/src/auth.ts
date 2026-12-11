@@ -19,12 +19,16 @@
 // the server reaches these rows only through `Auth` below and AccountsDb.
 
 import { apiKey } from "@better-auth/api-key";
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { mcp, requireMcpAuth } from "@better-auth/mcp";
+import type { ClientMetadataResourceFetch } from "@better-auth/oauth-provider";
 import { passkey } from "@better-auth/passkey";
 import { APIError, betterAuth, generateId, type BetterAuthOptions } from "better-auth";
 import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
-import { admin, genericOAuth, organization } from "better-auth/plugins";
+import { admin, genericOAuth, jwt, organization } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements, ownerAc } from "better-auth/plugins/organization/access";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -143,6 +147,12 @@ export interface OidcProvider extends OAuthClient {
 
 export type SignupPolicy = "invite" | "open";
 
+/** The MCP endpoint (server/src/mcp.ts) as an OAuth protected resource: what agents' access tokens are for. */
+export const mcpResource = (publicUrl: string) => `${publicUrl}/api/mcp`;
+
+/** The page that asks a signed-in person to let an MCP client act for them (app/src/pages/oauth-consent.ts). */
+export const OAUTH_CONSENT_PAGE = "/oauth/consent";
+
 export interface AuthSettings {
   /** Signs and encrypts sessions and tokens (BETTER_AUTH_SECRET, or the data dir's generated one). */
   secret: string;
@@ -152,6 +162,9 @@ export interface AuthSettings {
   google: OAuthClient | null;
   oidc: OidcProvider[];
   signup: SignupPolicy;
+  /** How apps' Client ID Metadata Documents are fetched (OAuth for agents): @better-auth/cimd's, which reaches only
+   *  public addresses, unless a test serves its own. */
+  clientMetadataFetch?: ClientMetadataResourceFetch;
 }
 
 /** SIGNUP: invite (unset) or open; anything else is an error. */
@@ -247,7 +260,9 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
     telemetry: { enabled: false },
     // No passwords: better-auth's email and password sign-in stays off, and its endpoints aren't served
     emailAndPassword: { enabled: false },
-    disabledPaths: PASSWORD_PATHS,
+    // (jwt's /token hands a session's JWT to the page: nothing here uses one, and MCP's access tokens come from
+    // /oauth2/token)
+    disabledPaths: [...PASSWORD_PATHS, "/token"],
     socialProviders: social,
     account: {
       // A sign-in joins an existing account with the same email only when the provider says the email is
@@ -448,6 +463,23 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
       // Tokens for git over HTTPS (and later the API): owned by a user, sent as basic auth's password
       // (better-auth's default limit, 10 requests a day per key, would stop a git client after five fetches)
       apiKey({ defaultPrefix: "scp_", requireName: true, enableMetadata: false, rateLimit: { enabled: true, timeWindow: 3_600_000, maxRequests: 5000 } }),
+      // Agents that sign in through the browser (MCP authorization, plans/mcp-agents.md step 8): this server is
+      // the OAuth authorization server for its own /api/mcp. A client names itself by the URL of its metadata
+      // (Client ID Metadata Documents, as Claude Code and claude.ai do); there's no open registration endpoint.
+      // Access tokens are JWTs for the MCP resource only (mcp.ts mcpViewer), signed with the jwt plugin's keys.
+      ...(s.publicUrl
+        ? [
+            jwt({ disableSettingJwtHeader: true }),
+            mcp({
+              resource: mcpResource(s.publicUrl),
+              loginPage: "/login",
+              consentPage: OAUTH_CONSENT_PAGE,
+              // A refresh token (offline_access) keeps an agent connected past the hour an access token lasts
+              scopes: ["offline_access"],
+            }),
+            cimd({ fetchClientMetadataResource: s.clientMetadataFetch ?? fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
+          ]
+        : []),
     ],
   } satisfies BetterAuthOptions;
 }
@@ -498,6 +530,44 @@ export class Auth {
     this.db = db;
     this.instance = createAuth(db, s, hooks);
     this.handler = toNodeHandler(this.instance);
+    // An MCP request's OAuth access token, checked as better-auth's MCP plugin does (signature, issuer, the MCP
+    // resource as audience, expiry, DPoP when bound): its claims, or the plugin's 401 with RFC 9728's challenge
+    this.mcpBearer = s.publicUrl
+      ? requireMcpAuth(this.instance, (_req, claims) => Response.json(claims), { resource: mcpResource(s.publicUrl) })
+      : null;
+  }
+
+  private readonly mcpBearer: ((req: Request) => Promise<Response>) | null;
+
+  /**
+   * Who sent MCP request @a req: an API token's owner (`scp_...`) or, with OAuth on (PUBLIC_URL), an app's user (an
+   * access token for /api/mcp, from an app they still let act for them). Refused or unsigned: the status, why, and
+   * the WWW-Authenticate challenge, which points an MCP client at the protected resource metadata to sign in.
+   */
+  async mcpViewer(req: IncomingMessage): Promise<{ viewer: Viewer } | { status: number; error: string; challenge: string }> {
+    const base = this.settings.publicUrl;
+    const metadata = base ? `${base}/.well-known/oauth-protected-resource${new URL(mcpResource(base)).pathname}` : null;
+    const challenge = (detail = "") => `Bearer realm="SharedCopper"${metadata ? `, resource_metadata="${metadata}"` : ""}${detail}`;
+    const h = req.headers.authorization ?? "";
+    const bearer = /^(bearer|dpop) /i.test(h) ? h.slice(h.indexOf(" ") + 1).trim() : "";
+    if (!h || bearer.startsWith("scp_") || !this.mcpBearer) {
+      const t = await this.tokenViewer(req);
+      if (t && t !== "invalid") return { viewer: t };
+      if (t === "invalid")
+        return { status: 401, error: "that token isn't valid (unknown, expired or revoked): make a new one in your account's settings", challenge: challenge(', error="invalid_token"') };
+      return { status: 401, error: "sign in: an API token (Authorization: Bearer scp_...) from your account's settings, or OAuth", challenge: challenge() };
+    }
+    const checked = await this.mcpBearer(new Request(`${base}${req.url ?? "/"}`, { method: req.method, headers: fromNodeHeaders(req.headers) }));
+    if (!checked.ok) {
+      const body = (await checked.json().catch(() => null)) as { error?: { message?: string } } | null;
+      return { status: checked.status, error: body?.error?.message ?? "that access token isn't valid", challenge: checked.headers.get("www-authenticate") ?? challenge(', error="invalid_token"') };
+    }
+    const claims = (await checked.json()) as { sub?: string; azp?: string };
+    const refused = { status: 401, error: "that app isn't connected to this account any more: sign in again", challenge: challenge(', error="invalid_token"') };
+    if (!claims.sub || !claims.azp || !(await this.db.appConnected(claims.sub, claims.azp))) return refused;
+    const [u, app] = await Promise.all([this.db.userInfo(claims.sub), this.db.appName(claims.azp)]);
+    if (!u || !app) return refused;
+    return { viewer: { userId: u.id, name: u.name, admin: u.admin, via: "app", tokenName: app, appId: claims.azp } };
   }
 
   /** The signed-in user and session of @a req (its cookie), or null. */

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Agents over MCP (plans/mcp-agents.md, parity B5): POST /api/mcp, MCP's Streamable HTTP transport, one stateless
-// McpServer per request. Only an API token signs in here (Authorization: Bearer scp_...), never a session cookie, so
-// a page on another site can't drive it with a signed-in browser; and a request a browser sends from another origin
-// is refused. The agent reads what the token's account can read (access.ts), with the account's access.
+// McpServer per request. An API token (Authorization: Bearer scp_...) or an app's OAuth access token for this
+// resource (step 8: Auth.mcpViewer; unsigned, the 401 points at the protected resource metadata to sign in) signs in
+// here, never a session cookie, so a page on another site can't drive it with a signed-in browser; and a request a
+// browser sends from another origin is refused. The agent reads what its account can read (access.ts), with the
+// account's access.
 //
 // Tools (read): list_projects, list_boards, board_summary, find_items, get_item; checks: run_drc, run_erc (on a job
 // worker, the result shown to everyone in the editor as anyone's check is); render_board (KiCad's `pcb export svg` of a
@@ -50,8 +52,8 @@ export interface McpProject {
 
 /** What the MCP endpoint needs from the server (main.ts). */
 export interface McpHost {
-  /** The token's owner; null without an Authorization header. Throws a 401 for a token that isn't valid. */
-  tokenViewer(req: IncomingMessage): Promise<Viewer | null>;
+  /** Who sent @a req (an API token's owner, or an OAuth app's user: Auth.mcpViewer), or the 401 to answer. */
+  viewer(req: IncomingMessage): Promise<{ viewer: Viewer } | { status: number; error: string; challenge: string }>;
   /** The boards and projects @a req's viewer can read, with their pages' URLs. */
   boards(req: IncomingMessage): Promise<McpBoard[]>;
   projects(req: IncomingMessage): Promise<McpProject[]>;
@@ -80,7 +82,7 @@ const failed = (e: unknown) => {
   return { content: [{ type: "text" as const, text: String((e as Error).message ?? e) }], isError: true };
 };
 
-/** The agent's name in presence and history: the token's name, then its account's (plans/mcp-agents.md). */
+/** The agent's name in presence and history: its token's or app's name, then its account's (plans/mcp-agents.md). */
 export function agentName(v: Viewer): string {
   return v.tokenName ? `${v.tokenName} · ${v.name}` : `${v.name}'s agent`;
 }
@@ -115,7 +117,7 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
       instructions: [
         "SharedCopper is a live, collaborative KiCad editor. Projects hold a schematic and a board; boards can also stand alone.",
         "Start with list_projects or list_boards, then board_summary for a board's footprints and item counts, or schematic_summary for a project's symbols.",
-        "Lengths are millimetres; item ids are KiCad KIIDs. You act as your API token's account, with its access.",
+        "Lengths are millimetres; item ids are KiCad KIIDs. You act as the account you signed in with, with its access.",
       ].join(" "),
     },
   );
@@ -731,15 +733,9 @@ export async function mcpRoute(d: McpHost, req: IncomingMessage, res: ServerResp
   if (origin && origin !== "null" && new URL(origin).host.toLowerCase() !== String(req.headers.host).toLowerCase()) {
     return json(res, 403, { error: "cross-site request" });
   }
-  let viewer: Viewer | null;
-  try {
-    viewer = await d.tokenViewer(req);
-  } catch (e) {
-    return json(res, (e as { status?: number }).status ?? 401, { error: String((e as Error).message ?? e) }, { "WWW-Authenticate": 'Bearer realm="SharedCopper"' });
-  }
-  if (!viewer) {
-    return json(res, 401, { error: "an API token is needed (Authorization: Bearer scp_...): make one in your account's settings" }, { "WWW-Authenticate": 'Bearer realm="SharedCopper"' });
-  }
+  const who = await d.viewer(req);
+  if (!("viewer" in who)) return json(res, who.status, { error: who.error }, { "WWW-Authenticate": who.challenge });
+  const viewer = who.viewer;
   // Stateless: no sessions to resume, so GET (a server-to-client stream) and DELETE (end a session) have nothing to do
   if (req.method !== "POST") return json(res, 405, { error: "POST MCP messages here (Streamable HTTP, stateless)" }, { Allow: "POST" });
 

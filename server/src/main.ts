@@ -165,7 +165,7 @@ import { splitRules, withRules } from "./rules.ts";
 import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { isProjectPath, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
-import { AccountsDb, type Repo } from "./accounts-db.ts";
+import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
@@ -562,21 +562,17 @@ const repoHttp: RepoHttp | null =
       }
     : null;
 
-// Agents over MCP (mcp.ts): tokens only, what the token's account can read
+// Agents over MCP (mcp.ts): an API token or an app's OAuth token, reading what its account can
 const mcpHost: McpHost | null =
   auth && store && projects
     ? {
-        tokenViewer: async (req) => {
-          const t = await auth!.tokenViewer(req);
-          if (t === "invalid") throw bad(401, "that token isn't valid (unknown, expired or revoked): make a new one in your account's settings");
-          return t;
-        },
+        viewer: (req) => auth!.mcpViewer(req),
         boards: async (req) => boardsWithUrls(await readable(req, store!.list())),
         projects: async (req) => projectsWithUrls(await readable(req, projects!.list())),
         docLevel,
         agentReview: async (viewer, docId) => {
           const repoId = docRepoId(docId);
-          return repoId && accounts ? accounts.agentReview(repoId, viewer.tokenId ?? null, viewer.tokenName ?? null) : [];
+          return repoId && accounts ? accounts.agentReview(repoId, agentIdentity(viewer)) : [];
         },
         host,
         publicUrl: cfg.publicUrl,
@@ -1587,12 +1583,19 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return res.end();
   }
 
-  // Accounts: better-auth's endpoints (sign-in, callbacks, session, organizations, passkeys, API keys)
+  // OAuth discovery for agents (plans/mcp-agents.md step 8): /api/mcp's protected resource metadata (RFC 9728) and
+  // the authorization server's (RFC 8414, for the issuer /api/auth), served by better-auth's MCP plugin
+  if (parts[0] === ".well-known" && (parts[1] === "oauth-protected-resource" || parts[1] === "oauth-authorization-server")) {
+    if (!auth?.settings.publicUrl) return json(res, 404, { error: "OAuth for agents is off here (it needs PUBLIC_URL)" });
+    return auth.handler(req, res);
+  }
+  // Accounts: better-auth's endpoints (sign-in, callbacks, session, organizations, passkeys, API keys, OAuth for
+  // agents)
   if (parts[0] === "api" && parts[1] === "auth") {
     if (!auth) return json(res, 400, { error: "this server has no data dir; accounts are off" });
     return auth.handler(req, res);
   }
-  // Agents over MCP (mcp.ts): an API token only
+  // Agents over MCP (mcp.ts): an API token, or an app's OAuth access token
   if (parts[0] === "api" && parts[1] === "mcp" && parts.length === 2) {
     if (!mcpHost) return json(res, 400, { error: "this server has no data dir; accounts (and agents) are off" });
     return mcpRoute(mcpHost, req, res);
@@ -1645,6 +1648,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       if (parts.length === 1 && parts[0] === "new" && sendPage(req, res, appDir, "boards.html", "shell", cfg.publicUrl)) return;
       // The server admins' feedback page (the page asks /api/admin/feedback, which says who may read it)
       if (parts.length === 2 && parts[0] === "admin" && parts[1] === "feedback" && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
+      // An app asking to act for the signed-in person (OAuth for agents: auth.ts mcp(), app/src/pages/oauth-consent.ts)
+      if (parts.length === 2 && parts[0] === "oauth" && parts[1] === "consent" && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
     }
   }
   res.writeHead(404, isolation);

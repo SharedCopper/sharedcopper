@@ -37,9 +37,32 @@ export interface OrgSettings {
 
 /** Where an agent's edit must wait for review (AccountsDb.agentReview): the levels that say so, nearest first. */
 export interface AgentReviewRule {
-  level: "token" | "repo" | "folder" | "org";
-  /** The token's, repo's, folder's (its path) or org's name, as the agent is told. */
+  level: "token" | "app" | "repo" | "folder" | "org";
+  /** The token's, app's, repo's, folder's (its path) or org's name, as the agent is told. */
   name: string;
+}
+
+/** An app someone let act for them over OAuth (an MCP client), as Settings -> Connected apps lists it. */
+export interface ConnectedApp {
+  /** Its OAuth client id (for a Client ID Metadata Document client, the document's URL). */
+  clientId: string;
+  name: string;
+  /** Its home page and icon, as its metadata gives them. */
+  uri: string | null;
+  icon: string | null;
+  /** When they first allowed it (ms). */
+  since: number;
+  settings: FolderSettings;
+}
+
+/** Who an agent is, for its review settings (AccountsDb.agentReview): the API token or the app it signed in with. */
+export type AgentIdentity = { via: "token"; tokenId: string; name: string } | { via: "app"; userId: string; appId: string; name: string };
+
+/** @a v's agent identity (its token or app), or null for a session. */
+export function agentIdentity(v: { userId: string; via: string; tokenId?: string; appId?: string; tokenName?: string | null }): AgentIdentity | null {
+  if (v.via === "token" && v.tokenId) return { via: "token", tokenId: v.tokenId, name: v.tokenName ?? "this token" };
+  if (v.via === "app" && v.appId) return { via: "app", userId: v.userId, appId: v.appId, name: v.tokenName ?? v.appId };
+  return null;
 }
 
 /** A sign-up invite, without its code. */
@@ -1018,16 +1041,77 @@ export class AccountsDb {
     return next ?? {};
   }
 
+  /** @a userId's settings for app @a clientId ({}: none set). */
+  async appSettings(userId: string, clientId: string): Promise<FolderSettings> {
+    const r = await this.db.drizzle
+      .select({ settings: t.appSettings.settings })
+      .from(t.appSettings)
+      .where(and(eq(t.appSettings.userId, userId), eq(t.appSettings.clientId, clientId)))
+      .get();
+    return r?.settings ?? {};
+  }
+
+  /** The apps @a userId lets act for them (an OAuth consent each), oldest first, with their settings. */
+  async connectedApps(userId: string): Promise<ConnectedApp[]> {
+    const rows = await this.db.drizzle
+      .select({ clientId: t.oauthClient.clientId, name: t.oauthClient.name, uri: t.oauthClient.uri, icon: t.oauthClient.icon, since: t.oauthConsent.createdAt, settings: t.appSettings.settings })
+      .from(t.oauthConsent)
+      .innerJoin(t.oauthClient, eq(t.oauthClient.clientId, t.oauthConsent.clientId))
+      .leftJoin(t.appSettings, and(eq(t.appSettings.userId, t.oauthConsent.userId), eq(t.appSettings.clientId, t.oauthConsent.clientId)))
+      .where(eq(t.oauthConsent.userId, userId))
+      .orderBy(asc(t.oauthConsent.createdAt))
+      .all();
+    return rows.map((r) => ({ clientId: r.clientId, name: r.name ?? r.clientId, uri: r.uri, icon: r.icon, since: r.since.getTime(), settings: r.settings ?? {} }));
+  }
+
+  /** App @a clientId's name, as its metadata gives it (its client id without one); null: no such app. */
+  async appName(clientId: string): Promise<string | null> {
+    const r = await this.db.drizzle.select({ name: t.oauthClient.name }).from(t.oauthClient).where(eq(t.oauthClient.clientId, clientId)).get();
+    return r ? (r.name ?? clientId) : null;
+  }
+
+  /** Whether @a userId lets app @a clientId act for them now (an access token outlives a disconnect otherwise). */
+  async appConnected(userId: string, clientId: string): Promise<boolean> {
+    const r = await this.db.drizzle
+      .select({ id: t.oauthConsent.id })
+      .from(t.oauthConsent)
+      .where(and(eq(t.oauthConsent.userId, userId), eq(t.oauthConsent.clientId, clientId)))
+      .get();
+    return r !== undefined;
+  }
+
+  /** Set @a userId's settings for app @a clientId (@a patch: checked keys); false: they haven't connected it. */
+  async updateAppSettings(userId: string, clientId: string, patch: Record<string, unknown>): Promise<FolderSettings | false> {
+    if (!(await this.appConnected(userId, clientId))) return false;
+    const next = patched(await this.appSettings(userId, clientId), patch);
+    const where = and(eq(t.appSettings.userId, userId), eq(t.appSettings.clientId, clientId));
+    if (next) await this.db.drizzle.insert(t.appSettings).values({ userId, clientId, settings: next }).onConflictDoUpdate({ target: [t.appSettings.userId, t.appSettings.clientId], set: { settings: next } }).run();
+    else await this.db.drizzle.delete(t.appSettings).where(where).run();
+    return next ?? {};
+  }
+
+  /** Disconnect app @a clientId from @a userId: their consent and its tokens go (its settings stay, for a
+   *  reconnect). False: it wasn't connected. */
+  async disconnectApp(userId: string, clientId: string): Promise<boolean> {
+    if (!(await this.appConnected(userId, clientId))) return false;
+    const mine = <T extends typeof t.oauthConsent | typeof t.oauthAccessToken | typeof t.oauthRefreshToken>(x: T) => and(eq(x.userId, userId), eq(x.clientId, clientId));
+    await this.db.drizzle.delete(t.oauthAccessToken).where(mine(t.oauthAccessToken)).run();
+    await this.db.drizzle.delete(t.oauthRefreshToken).where(mine(t.oauthRefreshToken)).run();
+    await this.db.drizzle.delete(t.oauthConsent).where(mine(t.oauthConsent)).run();
+    return true;
+  }
+
   /**
-   * Whether an agent's edit to repo @a repoId (through API token @a keyId, if any) must wait for review: the levels
-   * that say so (the token, the repo, the folders it's in, nearest first, then its org), empty when none do. The
+   * Whether an agent's edit to repo @a repoId (as @a agent, if one) must wait for review: the levels that say so
+   * (its API token or app, the repo, the folders it's in, nearest first, then its org), empty when none do. The
    * strictest wins: any one is enough.
    */
-  async agentReview(repoId: string, keyId: string | null, tokenName: string | null): Promise<AgentReviewRule[]> {
+  async agentReview(repoId: string, agent: AgentIdentity | null): Promise<AgentReviewRule[]> {
     const repo = await this.repo(repoId);
     if (!repo) throw new Error(`no repo ${repoId}`);
     const out: AgentReviewRule[] = [];
-    if (keyId && (await this.tokenSettings(keyId)).agentReview === "review") out.push({ level: "token", name: tokenName ?? "this token" });
+    if (agent?.via === "token" && (await this.tokenSettings(agent.tokenId)).agentReview === "review") out.push({ level: "token", name: agent.name });
+    if (agent?.via === "app" && (await this.appSettings(agent.userId, agent.appId)).agentReview === "review") out.push({ level: "app", name: agent.name });
     if ((await this.repoSettings(repoId)).agentReview === "review") out.push({ level: "repo", name: repo.name });
     const tree = await this.folderTree(repo.orgId);
     for (const f of tree.chain(repo.folderId)) if (f.settings.agentReview === "review") out.push({ level: "folder", name: tree.path(f.id) });

@@ -87,8 +87,17 @@ checks, and edits as a named collaborator that people see live in the editor.
    - [ ] **(current)** Neon review of the page and the proposals panel's copy: Antigravity quota out until about
      2026-12-12 1:51 PM PST (21:51Z). Then push.
    - [ ] A browser check that an agent's edit shows live (mcp-test checks a watcher session, not a page).
-8. [ ] OAuth for URL-only clients (phase 2). Design below (**Step 8 design**); waiting on Cameron's yes (open
-   question 1: it adds a consent page).
+8. [ ] **(current)** OAuth for URL-only clients (phase 2), as in **Step 8 design** below (Cameron, 2026-12-11:
+   "sounds good. Go", consent page and Connected apps included).
+   - [x] Server: `jwt` + `mcp` + `cimd` plugins (with `PUBLIC_URL`), discovery at the root, `Auth.mcpViewer` (API
+     token or OAuth JWT; the app still connected), `/api/me/apps`, `app_settings`, review per app, migration
+     `20261211195917_oauth_mcp`. `server/test/oauth-test.ts` 3/3 (discovery, 401 challenge, Claude Code-shaped
+     CIMD document, login redirect, Deny, Allow, PKCE, refresh, review, disconnect); accounts 20/20, repos 7/7,
+     routes 24/24, mcp-test 31/31 on sentinel.
+   - [x] Pages: `/oauth/consent` (`app/src/pages/oauth-consent.ts`), `/login` resumes an app's request
+     (`oauthProviderClient`), Settings → Connected apps (review switch, Disconnect inline). Browser check A13 in
+     `app/test/accounts.mjs` (Claude Code's real metadata document).
+   - [ ] Deploy; check discovery and the 401 on app.sharedcopper.com; connect Claude Code end to end (step 9).
 9. [ ] Land, deploy, check `/health`, connect Claude Code to app.sharedcopper.com end to end
 
 ## Step 8 design (OAuth for MCP clients)
@@ -140,6 +149,16 @@ better-auth 1.7 ships MCP authorization as `@better-auth/mcp` (1.7.30, the same 
   so an accepted proposal never overwrites a person's later edit.
 - Review is "review" or unset on folders, repos and tokens: with the strictest winning, "live" would decide nothing.
   The org's column keeps "review" | "live" (better-auth's update can't unset an additional field).
+- better-auth 1.7's OAuth provider answers a script (`Sec-Fetch-Mode: cors`, which Node's fetch always sends, or
+  `Accept: application/json`) with `{redirect: true, url}` instead of a 302: tests navigate with `node:http`.
+- `adminCreateOAuthClient` still needs a signed-in session (it owns the client), so there's no admin command for
+  pre-registered clients; CIMD covers Claude Code (`https://claude.ai/oauth/claude-code-client-metadata`: loopback
+  redirects, no `application_type`) and claude.ai.
+- `clientRegistrationDefaultApplicationType` applies to dynamic registration only (off here); CIMD takes Claude
+  Code's document as it is.
+- Deleting a consent (better-auth's own `/oauth2/delete-consent`) leaves the access and refresh tokens:
+  `AccountsDb.disconnectApp` deletes all three, and `/api/mcp` checks the consent on every request, so a disconnect
+  stops an hour-long access token too.
 - Changing agent review needs a signed-in session (`settingsOf`, 403 with a token): otherwise an agent holding an
   owner's token could PATCH its own review off through the REST API.
 - `DocModel.items()` also lists the `BOARD_SETUP` pseudo items (8 on the ESP-XB2 head board).
@@ -172,6 +191,4 @@ better-auth 1.7 ships MCP authorization as `@better-auth/mcp` (1.7.30, the same 
 
 ## Open questions
 
-1. Build step 8 (OAuth for MCP clients, so Claude Desktop, claude.ai, and other URL-only clients connect without
-   pasting a token)? It adds one new page, the consent screen (`/oauth/consent`), and a "Connected apps" list on
-   `/settings`. Recommendation: yes, as designed above.
+None.
