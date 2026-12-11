@@ -18,11 +18,16 @@ import type { DeletedDoc } from "../../../app/src/collab/protocol.ts";
 /** Accounts (auth.ts): better-auth's users, sessions, sign-in accounts, organizations, members, invitations,
  *  passkeys and API keys, generated (`bun run auth:schema`). */
 export * from "./auth-schema.ts";
-import { organization, user } from "./auth-schema.ts";
+import { apikey, organization, user } from "./auth-schema.ts";
 
 /** A folder's settings (plans/orgs-and-folders.md): one typed record per folder, which features add their own keys
- *  to (B5's agent review: plans/mcp-agents.md). Each key is optional: unset inherits from the folder above. */
-export interface FolderSettings {}
+ *  to (B5's agent review: plans/mcp-agents.md). Each key is optional: unset inherits from the folder above. Repos
+ *  (repos.settings) and API tokens (tokenSettings) keep the same record; an org's are its own columns (auth.ts). */
+export interface FolderSettings {
+  /** "review": agents' edits here wait for an editor to accept them (plans/mcp-agents.md step 5a). Strictest wins:
+   *  review at any level (the token, the repo, a folder it's in, the org) makes an agent's edit a proposal. */
+  agentReview?: "review";
+}
 
 /** Folders (plans/orgs-and-folders.md): an org's groups of repos and folders, nested (GitLab's subgroups), in the
  *  path: /<org>/<folder>[/<folder>...]/<repo>. A folder and a repo can't share a slug under the same parent. A
@@ -67,6 +72,15 @@ export const folderMembers = sqliteTable(
   (t) => [primaryKey({ columns: [t.folderId, t.userId] }), index("folder_members_user").on(t.userId), check("folder_members_role", sql`${t.role} in ('owner', 'editor', 'viewer')`)],
 );
 
+/** An API token's settings (its owner's, Settings -> API tokens): FolderSettings for what the token does, e.g. an
+ *  agent's edits always for review. A row only once one is set. */
+export const tokenSettings = sqliteTable("token_settings", {
+  keyId: text("key_id")
+    .primaryKey()
+    .references(() => apikey.id, { onDelete: "cascade" }),
+  settings: text({ mode: "json" }).notNull().$type<FolderSettings>(),
+});
+
 /** Repos (/<org>[/<folder>...]/<repo>): what an org owns, shares and syncs with git. Global rows (accounts-db.ts's
  *  asynchronous repository; D1 when hosted). */
 export const repos = sqliteTable(
@@ -93,6 +107,8 @@ export const repos = sqliteTable(
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     /** The trash folder holding it (null: not deleted). */
     trash: text(),
+    /** FolderSettings for this repo, as written (null: none set). */
+    settings: text({ mode: "json" }).$type<FolderSettings>(),
   },
   (t) => [uniqueIndex("repos_parent_slug").on(t.orgId, sql`coalesce(${t.folderId}, '')`, t.slug)],
 );

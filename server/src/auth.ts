@@ -217,6 +217,8 @@ function orgSettingsProblem(o: Record<string, unknown>) {
     throw new APIError("BAD_REQUEST", { message: "allowPublicRepos must be true or false" });
   if (o.defaultVisibility !== undefined && o.defaultVisibility !== "public" && o.defaultVisibility !== "private")
     throw new APIError("BAD_REQUEST", { message: 'defaultVisibility must be "public" or "private"' });
+  if (o.agentReview !== undefined && o.agentReview !== "review" && o.agentReview !== "live")
+    throw new APIError("BAD_REQUEST", { message: 'agentReview must be "review" or "live"' });
 }
 
 /** better-auth's options for this server: main.ts's instance, admin.ts's and the tests' (with testUtils);
@@ -357,6 +359,9 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
               allowPublicRepos: { type: "boolean", required: false, defaultValue: true, input: true },
               /** The visibility a new repo in this org gets: "private" or "public". */
               defaultVisibility: { type: "string", required: false, defaultValue: "private", input: true },
+              /** "review": agents' edits in this org's repos wait for an editor to accept them (plans/mcp-agents.md
+               *  step 5a; strictest wins with its folders', repos' and tokens'); "live" or unset: they don't. */
+              agentReview: { type: "string", required: false, input: true },
             },
           },
         },
@@ -558,6 +563,6 @@ export class Auth {
     if (!v?.valid || !v.key) return "invalid";
     const u = await this.db.userInfo(v.key.referenceId);
     if (!u) return "invalid";
-    return { userId: u.id, name: u.name, admin: u.admin, via: "token", tokenName: v.key.name ?? null };
+    return { userId: u.id, name: u.name, admin: u.admin, via: "token", tokenName: v.key.name ?? null, tokenId: v.key.id };
   }
 }

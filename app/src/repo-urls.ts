@@ -52,6 +52,10 @@ export interface RepoInfo extends RepoContent {
   gitUrl: string;
   projects: (RepoProjectEntry & { title: string | null; path: string; url: string; boardUrl: string | null })[];
   boards: { id: string; name: string; title: string | null; url: string }[];
+  /** Its own settings (account-types.ts Settings). */
+  settings: { agentReview?: "review" };
+  /** The folders it's in and its org that make agents' edits wait for review, nearest first (AgentReviewRule). */
+  agentReviewInherited: { level: "token" | "repo" | "folder" | "org"; name: string }[];
 }
 
 /** What a page URL opens: a project (schematic and board), or a board (alone, or a project's without its schematic). */

@@ -8,6 +8,7 @@
 // organization endpoints (and POST /api/orgs/<org>/invitations, which finds the person by handle).
 
 import type { Me, OrgMember, OrgPage, OrgRole } from "../account-types";
+import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
 import { folderList, newFolderForm } from "./folder";
 import { repoList } from "./repo-list";
@@ -215,8 +216,27 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
       },
       serverDenies,
     );
+    // Agents (plans/mcp-agents.md step 5a): review here holds every agent's edit in the org's repos for an editor
+    const review = agentReviewControl(
+      org.agentReview === "review",
+      [],
+      async (on) => {
+        // (an additional field of the org's: better-auth's client types don't list it)
+        const data: { agentReview: "review" | "live" } = { agentReview: on ? "review" : "live" };
+        unwrap(await authClient.organization.update({ data, organizationId: org.id }));
+      },
+      "An agent's change (over MCP, with an API token) to any repository here becomes a proposal that an editor accepts or rejects in the board editor.",
+    );
     main.append(
-      h("section", { className: "card", id: "settings" }, h("h2", { text: "Organization settings" }), allow.el, h("div", { className: "field" }, h("span", { text: "New repositories start as" }), visibility.el), saved.el),
+      h(
+        "section",
+        { className: "card", id: "settings" },
+        h("h2", { text: "Organization settings" }),
+        allow.el,
+        h("div", { className: "field" }, h("span", { text: "New repositories start as" }), visibility.el),
+        saved.el,
+        review.el,
+      ),
     );
   }
 }

@@ -21,6 +21,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { initWasm, Resvg } from "@resvg/resvg-wasm";
 import { z } from "zod";
 import type { Viewer } from "./access.ts";
+import type { AgentReviewRule } from "./accounts-db.ts";
 import type { DrcMarker } from "../../app/src/collab/protocol.ts";
 import type { KiCadCore } from "./core.ts";
 import type { DocHost } from "./doc-host.ts";
@@ -58,6 +59,8 @@ export interface McpHost {
   projects(req: IncomingMessage): Promise<McpProject[]>;
   /** What @a viewer may do with document @a docId (a board's id). */
   docLevel(viewer: Viewer, docId: string): Promise<"read" | "write" | null>;
+  /** The levels that make @a viewer's agent edits to @a docId wait for review (strictest wins: any one), or none. */
+  agentReview(viewer: Viewer, docId: string): Promise<AgentReviewRule[]>;
   host: DocHost;
   /** The server's public URL: pages' and downloads' links are absolute (null: the request's host, over http). */
   publicUrl: string | null;
@@ -409,12 +412,18 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
     editDoc(board, "board", "list_boards", o, steps);
 
   async function editDoc(id: string, what: string, lister: string, o: { dryRun: boolean; propose?: boolean; note?: string }, steps: (doc: DocSession) => ((core: KiCadCore, h: number) => string)[]) {
-    const mode = o.dryRun ? "dryRun" : o.propose ? "propose" : "apply";
+    // Review settings (plans/mcp-agents.md step 5a): any level asking for review makes the edit a proposal
+    const review = o.dryRun ? [] : await d.agentReview(viewer, id);
+    const why = review.map((r) => `${r.level} ${r.name}`).join(", ");
+    if (review.length && o.propose === undefined)
+      throw new ToolError(`edits to this ${what} wait for review (set by ${why}), and ${what} proposals aren't supported yet: only dryRun works here`);
+    const mode = o.dryRun ? "dryRun" : o.propose || review.length ? "propose" : "apply";
     const r = await withEditableDoc(id, what, lister, (doc) => doc.agentEdit(steps(doc), author, mode, { userId: viewer.userId, note: o.note ?? null }));
     if (!r.ok) throw new ToolError(`the edit was refused: ${r.error}`);
     return result({
       applied: mode === "apply" && r.changed.length > 0,
       ...(r.proposal ? { proposal: r.proposal, status: "pending" } : {}),
+      ...(review.length && !o.propose ? { reviewRequired: `held for review: ${why} asks for it (list_proposals follows it)` } : {}),
       dryRun: o.dryRun,
       seq: r.seq,
       summary: r.summary,

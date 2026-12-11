@@ -130,7 +130,7 @@ export interface FolderEntry {
 /** GET /api/orgs/<slug>: the org, the folders and repos at its top level the viewer can see, and for members its
  *  members (owners: its invitations). */
 export interface OrgPage {
-  org: { id: string; slug: string; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility };
+  org: { id: string; slug: string; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility; agentReview: "review" | "live" };
   /** The viewer's role there, or null. */
   role: OrgRole | null;
   folders: FolderEntry[];
@@ -153,9 +153,23 @@ export interface FolderMember {
 
 /** GET /api/folders/<org>/<path>: a folder, the folders above it, the folders and repos in it the viewer can see, and
  *  (for who has a role there) its own members. */
+/** A folder's, repo's or API token's settings (server/src/db/schema.ts FolderSettings). */
+export interface Settings {
+  /** Agents' edits here wait for an editor to accept them (plans/mcp-agents.md step 5a). */
+  agentReview?: "review";
+}
+
+/** A level above that makes agents' edits wait for review (the strictest wins): its folder's path, or its org's slug. */
+export interface AgentReviewRule {
+  level: "token" | "repo" | "folder" | "org";
+  name: string;
+}
+
 export interface FolderPage {
   org: { id: string; slug: string; name: string; personal: boolean };
-  folder: FolderEntry & { settings: Record<string, unknown> };
+  folder: FolderEntry & { settings: Settings };
+  /** The folders above it and its org that make agents' edits wait for review, nearest first. */
+  agentReviewInherited: AgentReviewRule[];
   /** The folders above it, the top one first. */
   crumbs: FolderEntry[];
   /** The viewer's role here (their org role, or their role in it or a folder above it: the highest), or null. */

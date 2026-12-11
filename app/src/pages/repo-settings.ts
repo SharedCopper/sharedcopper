@@ -8,6 +8,7 @@
 
 import type { Me, OrgPage } from "../account-types";
 import type { RepoInfo } from "../repo-urls";
+import { agentReviewControl } from "./agent-review";
 import { api, card, confirmInline, crumbs, field, h, segmented, statusLine, time } from "./ui";
 
 interface Access {
@@ -118,6 +119,13 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, repoPath: stri
       }
     },
   );
+  const review = agentReviewControl(
+    repo.settings.agentReview === "review",
+    repo.agentReviewInherited,
+    async (on) => void (await patch({ settings: { agentReview: on ? "review" : null } })),
+    "An agent's change (over MCP, with an API token) to this repository becomes a proposal that an editor accepts or rejects in the board editor.",
+  );
+  main.append(card("Agents", review.el));
   main.append(
     card(
       "Visibility",

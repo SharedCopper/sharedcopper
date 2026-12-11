@@ -9,6 +9,7 @@
 // The org's page (org.ts) shows its top-level folders with folderList and newFolderForm from here.
 
 import type { FolderEntry, FolderMember, FolderPage, Me, OrgRole } from "../account-types";
+import { agentReviewControl } from "./agent-review";
 import { repoList } from "./repo-list";
 import { api, card, cardWithAction, confirmInline, crumbs, field, h, roleArticle, roleLabel, rowMain, segmented, statusLine, time, toSlug } from "./ui";
 
@@ -228,8 +229,14 @@ export async function folderPage(main: HTMLElement, me: Me, segs: string[]) {
         location.href = page.crumbs.at(-1)?.url ?? `/${encodeURIComponent(org.slug)}`;
       },
     });
+    const review = agentReviewControl(
+      folder.settings.agentReview === "review",
+      page.agentReviewInherited,
+      async (on) => void (await api<FolderPage>(here, { method: "PATCH", body: { settings: { agentReview: on ? "review" : null } } })),
+      "An agent's change (over MCP, with an API token) to any repository in this folder becomes a proposal that an editor accepts or rejects in the board editor.",
+    );
     main.append(
-      card("Folder settings", save),
+      card("Folder settings", save, review.el),
       h("section", { className: "card danger-zone" }, h("h2", { text: "Delete" }), h("p", { className: "muted", text: "Only an empty folder can be deleted: move or delete the folders and repositories in it first." }), del),
     );
   }

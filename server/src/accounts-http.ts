@@ -15,6 +15,8 @@
 //   GET /api/me                             who is signed in, their orgs and open invitations (Me): a session or
 //                                           a token (Authorization: Bearer scp_...), as every route here but
 //                                           /api/invites and invitations (better-auth's need a session)
+//   GET /api/me/tokens                      the settings of the viewer's API tokens that have any ({<key id>: Settings})
+//   PATCH /api/me/tokens/<key id>           {settings}: one of their tokens' settings (agentReview); a session only
 //   POST /api/orgs                          {name, slug?} -> 201 a new shared org (OrgSummary + url), its maker
 //                                           its owner (the slug from the name when left out; 409 when taken)
 //   GET /api/orgs/<slug>                    an org's page (OrgPage): the repos the viewer can read; for members,
@@ -90,6 +92,10 @@ export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: 
   if (parts[0] === "api" && parts[1] === "me" && parts.length === 2) {
     if (!reading) json(res, 405, { error: "method not allowed" });
     else await me(d, req, res);
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "me" && parts[2] === "tokens" && parts.length <= 4) {
+    await tokenSettingsRoute(d, req, res, parts[3] ?? null);
     return true;
   }
   if (parts[0] === "api" && parts[1] === "orgs" && parts.length === 2) {
@@ -229,7 +235,7 @@ async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, s
   // An org the viewer has no part in and can see nothing of: as a private repo, it isn't there for them
   if (!role && !viewer?.admin && !readable.length && !folders.length) return json(res, 404, { error: `no organization ${slug}` });
   const body: OrgPage = {
-    org: { id: o.id, slug: o.slug, name: o.name, personal: o.personalOf !== null, allowPublicRepos: o.allowPublicRepos, defaultVisibility: o.defaultVisibility },
+    org: { id: o.id, slug: o.slug, name: o.name, personal: o.personalOf !== null, allowPublicRepos: o.allowPublicRepos, defaultVisibility: o.defaultVisibility, agentReview: o.agentReview },
     role,
     folders,
     repos: await repoSummaries(d.access, d.accounts, readable),
@@ -325,19 +331,39 @@ function roleOf(v: unknown): OrgRole {
   return v as OrgRole;
 }
 
-/** A folder's settings from a PATCH: each key checked (folderSettingChecks); throws a 400 for an unknown key or value. */
-function settingsOf(v: unknown): Record<string, unknown> {
+/** A folder's, repo's or token's settings from a PATCH by a viewer signed in @a via: each key checked
+ *  (folderSettingChecks); throws a 400 for an unknown key or value. Agent review changes only from a signed-in
+ *  session: an agent holding a token must not turn its own review off. */
+export function settingsOf(v: unknown, via: Viewer["via"] | undefined): Record<string, unknown> {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw bad(400, "settings must be an object of the settings to change (null unsets one)");
   const checks = folderSettingChecks as Record<string, (x: unknown) => string | null>;
   const out: Record<string, unknown> = {};
   for (const [k, x] of Object.entries(v)) {
     const check = checks[k];
-    if (!check) throw bad(400, `unknown folder setting ${JSON.stringify(k)}${Object.keys(checks).length ? ` (${Object.keys(checks).join(", ")})` : " (folders have no settings yet)"}`);
+    if (!check) throw bad(400, `unknown setting ${JSON.stringify(k)} (${Object.keys(checks).join(", ")})`);
+    if (k === "agentReview" && via !== "session") throw bad(403, "agent review is changed from a signed-in session (the settings pages), not with a token");
     const p = x === null ? null : check(x);
     if (p) throw bad(400, `${k}: ${p}`);
     out[k] = x === null ? undefined : x;
   }
   return out;
+}
+
+/** GET /api/me/tokens (@a keyId null): the settings of the viewer's tokens that have any; PATCH /api/me/tokens/<key id>
+ *  {settings}: one token's, from a signed-in session. */
+async function tokenSettingsRoute(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, keyId: string | null) {
+  const viewer = await d.auth.requestViewer(req);
+  if (!viewer) return json(res, 401, { error: "sign in first" });
+  if (keyId === null) {
+    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+    return json(res, 200, Object.fromEntries(await d.accounts.userTokenSettings(viewer.userId)), cacheHeaders("private"));
+  }
+  if (req.method !== "PATCH") return json(res, 405, { error: "method not allowed" });
+  const b = await readJson(req);
+  for (const k of Object.keys(b)) if (k !== "settings") return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (settings)` });
+  const done = await d.accounts.updateTokenSettings(viewer.userId, keyId, settingsOf(b.settings, viewer.via));
+  if (done === false) return json(res, 404, { error: `you have no token ${keyId}` });
+  json(res, 200, done, cacheHeaders("private"));
 }
 
 /** The edge and open documents after a folder moved or was renamed (the paths and inherited roles under it changed):
@@ -440,7 +466,7 @@ async function folderApi(d: AccountsHttp, req: IncomingMessage, res: ServerRespo
     for (const k of Object.keys(b)) if (!keys.includes(k)) return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (${keys.join(", ")})` });
     if (b.name !== undefined && (typeof b.name !== "string" || !b.name.trim())) return json(res, 400, { error: "name must be a non-empty string" });
     if (b.slug !== undefined && (typeof b.slug !== "string" || slugProblem(b.slug))) return json(res, 400, { error: `slug: ${typeof b.slug === "string" ? slugProblem(b.slug) : "must be a string"}` });
-    const settings = b.settings === undefined ? undefined : settingsOf(b.settings);
+    const settings = b.settings === undefined ? undefined : settingsOf(b.settings, viewer?.via);
     const move: { slug?: string; parentId?: string | null } = {};
     if (b.slug !== undefined) move.slug = b.slug as string;
     if (b.parent !== undefined) {
@@ -476,7 +502,14 @@ async function folderApi(d: AccountsHttp, req: IncomingMessage, res: ServerRespo
   const role = viewer ? await d.accounts.roleIn(viewer.userId, org.id, folder.id, now) : null;
   const body: FolderPage = {
     org: { id: org.id, slug: org.slug, name: org.name, personal: org.personalOf !== null },
-    folder: { ...folderEntry(org, now, folder), settings: folder.settings as Record<string, unknown> },
+    folder: { ...folderEntry(org, now, folder), settings: folder.settings },
+    agentReviewInherited: [
+      ...now
+        .chain(folder.parentId)
+        .filter((f) => f.settings.agentReview === "review")
+        .map((f) => ({ level: "folder" as const, name: now.path(f.id) })),
+      ...((await d.accounts.orgSettings(org.id))?.agentReview === "review" ? [{ level: "org" as const, name: org.slug }] : []),
+    ],
     crumbs: now
       .chain(folder.parentId)
       .reverse()

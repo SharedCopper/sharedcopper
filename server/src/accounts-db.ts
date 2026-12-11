@@ -31,6 +31,15 @@ export interface Org {
 export interface OrgSettings {
   allowPublicRepos: boolean;
   defaultVisibility: RepoVisibility;
+  /** "review": agents' edits in its repos wait for an editor (plans/mcp-agents.md step 5a). */
+  agentReview: "review" | "live";
+}
+
+/** Where an agent's edit must wait for review (AccountsDb.agentReview): the levels that say so, nearest first. */
+export interface AgentReviewRule {
+  level: "token" | "repo" | "folder" | "org";
+  /** The token's, repo's, folder's (its path) or org's name, as the agent is told. */
+  name: string;
 }
 
 /** A sign-up invite, without its code. */
@@ -105,16 +114,18 @@ const orgColumns = {
   personalOf: t.organization.personalOf,
   allowPublicRepos: t.organization.allowPublicRepos,
   defaultVisibility: t.organization.defaultVisibility,
+  agentReview: t.organization.agentReview,
 };
 
 /** An org row with its settings (rows made before the columns had defaults: public repos allowed, new ones private). */
-const orgRow = (r: { id: string; slug: string; name: string; personalOf: string | null; allowPublicRepos: boolean | null; defaultVisibility: string | null }): Org & OrgSettings => ({
+const orgRow = (r: { id: string; slug: string; name: string; personalOf: string | null; allowPublicRepos: boolean | null; defaultVisibility: string | null; agentReview: string | null }): Org & OrgSettings => ({
   id: r.id,
   slug: r.slug,
   name: r.name,
   personalOf: r.personalOf,
   allowPublicRepos: r.allowPublicRepos ?? true,
   defaultVisibility: r.defaultVisibility === "public" ? "public" : "private",
+  agentReview: r.agentReview === "review" ? "review" : "live",
 });
 
 /** The branch a new repo starts on: master, as SharedCopper's git remote serves (git.ts GIT_BRANCH). */
@@ -141,7 +152,20 @@ export interface Folder {
  * (null unsets one: the folder above it, or the org, decides); a folder's chain (FolderTree.chain) gives the values
  * a repo inherits, nearest first.
  */
-export const folderSettingChecks: { [K in keyof FolderSettings]-?: (value: unknown) => string | null } = {};
+export const folderSettingChecks: { [K in keyof FolderSettings]-?: (value: unknown) => string | null } = {
+  // (strictest wins: "live" would decide nothing, so a level either asks for review or is unset)
+  agentReview: (v) => (v === "review" ? null : 'only "review" (null unsets it)'),
+};
+
+/** @a current with @a patch's keys set (a key set to undefined unset), or null when nothing is left. */
+function patched(current: FolderSettings | null, patch: Record<string, unknown>): FolderSettings | null {
+  const next: Record<string, unknown> = { ...current };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete next[k];
+    else next[k] = v;
+  }
+  return Object.keys(next).length ? (next as FolderSettings) : null;
+}
 
 /** How deep folders nest: a folder has at most this many folders above it and itself. */
 export const MAX_FOLDER_DEPTH = 10;
@@ -285,13 +309,13 @@ export class AccountsDb {
   /** Org @a orgId's visibility settings, or null when there's no such org. */
   async orgSettings(orgId: string): Promise<OrgSettings | null> {
     const r = await this.db.drizzle
-      .select({ allowPublicRepos: t.organization.allowPublicRepos, defaultVisibility: t.organization.defaultVisibility })
+      .select({ allowPublicRepos: t.organization.allowPublicRepos, defaultVisibility: t.organization.defaultVisibility, agentReview: t.organization.agentReview })
       .from(t.organization)
       .where(eq(t.organization.id, orgId))
       .get();
     if (!r) return null;
     // (Rows made before the columns had their defaults: an org allows public repos; new repos are private)
-    return { allowPublicRepos: r.allowPublicRepos ?? true, defaultVisibility: r.defaultVisibility === "public" ? "public" : "private" };
+    return { allowPublicRepos: r.allowPublicRepos ?? true, defaultVisibility: r.defaultVisibility === "public" ? "public" : "private", agentReview: r.agentReview === "review" ? "review" : "live" };
   }
 
   /** Change org @a orgId's visibility settings (the server's own path; owners also change them through
@@ -300,6 +324,7 @@ export class AccountsDb {
     const set: Partial<typeof t.organization.$inferInsert> = {};
     if (s.allowPublicRepos !== undefined) set.allowPublicRepos = s.allowPublicRepos;
     if (s.defaultVisibility !== undefined) set.defaultVisibility = s.defaultVisibility;
+    if (s.agentReview !== undefined) set.agentReview = s.agentReview;
     if (Object.keys(set).length) await this.db.drizzle.update(t.organization).set(set).where(eq(t.organization.id, orgId)).run();
   }
 
@@ -870,6 +895,66 @@ export class AccountsDb {
     const r = await this.repo(id);
     if (!r) throw new Error(`no repo ${id}`);
     return r;
+  }
+
+  // ---- Settings records (FolderSettings) on repos and API tokens; agent review (plans/mcp-agents.md step 5a)
+
+  /** Repo @a id's own settings ({}: none set). */
+  async repoSettings(id: string): Promise<FolderSettings> {
+    const r = await this.db.drizzle.select({ settings: t.repos.settings }).from(t.repos).where(eq(t.repos.id, id)).get();
+    return r?.settings ?? {};
+  }
+
+  /** Set repo @a id's settings (@a patch: checked keys; undefined unsets one). */
+  async updateRepoSettings(id: string, patch: Record<string, unknown>): Promise<FolderSettings> {
+    const next = patched(await this.repoSettings(id), patch);
+    await this.db.drizzle.update(t.repos).set({ settings: next }).where(eq(t.repos.id, id)).run();
+    return next ?? {};
+  }
+
+  /** API token @a keyId's settings ({}: none set). */
+  async tokenSettings(keyId: string): Promise<FolderSettings> {
+    const r = await this.db.drizzle.select({ settings: t.tokenSettings.settings }).from(t.tokenSettings).where(eq(t.tokenSettings.keyId, keyId)).get();
+    return r?.settings ?? {};
+  }
+
+  /** The settings of @a userId's tokens that have any, by key id. */
+  async userTokenSettings(userId: string): Promise<Map<string, FolderSettings>> {
+    const rows = await this.db.drizzle
+      .select({ keyId: t.tokenSettings.keyId, settings: t.tokenSettings.settings })
+      .from(t.tokenSettings)
+      .innerJoin(t.apikey, eq(t.apikey.id, t.tokenSettings.keyId))
+      .where(eq(t.apikey.referenceId, userId))
+      .all();
+    return new Map(rows.map((r) => [r.keyId, r.settings]));
+  }
+
+  /** Set @a userId's token @a keyId's settings (@a patch: checked keys; undefined unsets one); false: not their token. */
+  async updateTokenSettings(userId: string, keyId: string, patch: Record<string, unknown>): Promise<FolderSettings | false> {
+    const key = await this.db.drizzle.select({ owner: t.apikey.referenceId }).from(t.apikey).where(eq(t.apikey.id, keyId)).get();
+    if (!key || key.owner !== userId) return false;
+    const next = patched(await this.tokenSettings(keyId), patch);
+    if (next) await this.db.drizzle.insert(t.tokenSettings).values({ keyId, settings: next }).onConflictDoUpdate({ target: t.tokenSettings.keyId, set: { settings: next } }).run();
+    else await this.db.drizzle.delete(t.tokenSettings).where(eq(t.tokenSettings.keyId, keyId)).run();
+    return next ?? {};
+  }
+
+  /**
+   * Whether an agent's edit to repo @a repoId (through API token @a keyId, if any) must wait for review: the levels
+   * that say so (the token, the repo, the folders it's in, nearest first, then its org), empty when none do. The
+   * strictest wins: any one is enough.
+   */
+  async agentReview(repoId: string, keyId: string | null, tokenName: string | null): Promise<AgentReviewRule[]> {
+    const repo = await this.repo(repoId);
+    if (!repo) throw new Error(`no repo ${repoId}`);
+    const out: AgentReviewRule[] = [];
+    if (keyId && (await this.tokenSettings(keyId)).agentReview === "review") out.push({ level: "token", name: tokenName ?? "this token" });
+    if ((await this.repoSettings(repoId)).agentReview === "review") out.push({ level: "repo", name: repo.name });
+    const tree = await this.folderTree(repo.orgId);
+    for (const f of tree.chain(repo.folderId)) if (f.settings.agentReview === "review") out.push({ level: "folder", name: tree.path(f.id) });
+    const org = await this.orgSettings(repo.orgId);
+    if (org?.agentReview === "review") out.push({ level: "org", name: (await this.orgById(repo.orgId))?.slug ?? repo.orgId });
+    return out;
   }
 
   /** Remove repo @a id for good (an upload KiCad refused, or an empty repo deleted: nothing refers to it). */

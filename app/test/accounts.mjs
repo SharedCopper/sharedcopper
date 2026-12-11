@@ -383,6 +383,56 @@ try {
     await ctx.close();
   }
 
+  // ---- A12 agent review (plans/mcp-agents.md step 5a): the switch on the org's page, a folder's, a repo's settings,
+  // and each API token; the repo's settings say where else it's on
+  {
+    const { ctx, page } = await open(testCookie);
+    const sw = (scope) => page.locator(scope).getByRole("switch", { name: "Agents' edits wait for review" }).first();
+    const flip = async (scope) => {
+      await sw(scope).click();
+      await page.locator(`${scope} .agent-review`).first().getByText("Saved.").waitFor();
+      // (the switch's slide, before a screenshot)
+      await page.waitForTimeout(300);
+      return sw(scope).getAttribute("aria-checked");
+    };
+    const get = async (path) => (await fetch(`${base}${path}`)).json();
+    await page.goto(`${base}/${TEST_ORG}`);
+    const orgChecked = await flip("#settings");
+    const orgOn = (await get(`/api/orgs/${TEST_ORG}`)).org.agentReview;
+    await shot(page, "agent-review-org", "#settings");
+    await page.goto(`${base}/${TEST_ORG}/customer-work`);
+    await flip("#page");
+    const folderOn = (await get(`/api/folders/${TEST_ORG}/customer-work`)).folder.settings.agentReview;
+    await flip("#page");
+    await page.goto(`${base}/${TEST_ORG}/folder-board/-/settings`);
+    const inherited = await page.locator(".agent-review").first().textContent();
+    await flip("#page");
+    const repoOn = (await get(`/api/repos/${TEST_ORG}/folder-board`)).settings.agentReview;
+    await shot(page, "agent-review-repo", ".agent-review");
+    await flip("#page");
+    await page.goto(`${base}/${TEST_ORG}`);
+    await flip("#settings");
+    const orgOff = (await get(`/api/orgs/${TEST_ORG}`)).org.agentReview;
+    await page.goto(`${base}/settings`);
+    await page.waitForSelector("#tokens .row");
+    const tokenChecked = await flip("#tokens");
+    const tokens = await get("/api/me/tokens");
+    await shot(page, "agent-review-token", "#tokens");
+    const bad = await forbidden(page);
+    step({
+      name: "A12 agent review: the org's, a folder's, a repo's (saying the org's is on), a token's switches save",
+      ok: orgChecked === "true" && tokenChecked === "true" && orgOn === "review" && folderOn === "review" && /Already on for the test organization/.test(inherited ?? "") && repoOn === "review" && orgOff === "live" && Object.values(tokens).some((t) => t.agentReview === "review") && !bad.length,
+      orgOn,
+      folderOn,
+      inherited,
+      repoOn,
+      orgOff,
+      tokens,
+      bad,
+    });
+    await ctx.close();
+  }
+
   // ---- A10 times and the UI rules on each page
   {
     const { page } = pat;

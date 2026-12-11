@@ -168,6 +168,12 @@ The API (a session or a token):
 - `PATCH /api/folders/<org>/<path>` `{name?, slug?, parent?, settings?}` (owners): rename or move it (`parent: ""` is
   the top level; not into itself or deeper than 10), or change its settings (a typed record, `FolderSettings` in
   `server/src/db/schema.ts`; an unknown key is `400`). `DELETE` (owners) deletes an empty folder (`409` otherwise).
+- Agent review (`plans/mcp-agents.md` step 5a): `settings: {agentReview: "review"}` (or `null` to unset) on a folder,
+  a repo (`PATCH /api/repos/<repo path>`), or one of your API tokens (`PATCH /api/me/tokens/<key id>`; `GET
+  /api/me/tokens` lists your tokens' settings); an org's is `agentReview: "review" | "live"` through better-auth's
+  organization update (the org page). Review at any of those levels makes an agent's board edit over MCP a proposal
+  for an editor; the strictest wins. Only a signed-in session changes it (`403` with a token), so an agent can't
+  turn its own review off.
 - `PUT /api/folders/<org>/<path>/-/members/<handle>` `{role}` (owners) gives someone a role in the folder;
   `DELETE` removes it (anyone may remove themselves).
 - Uploads (`POST /api/projects`, `/api/boards`, `/api/convert`) take `folder` with `org`: the new repo goes in that
@@ -188,7 +194,7 @@ keys (`scp_...`) are created while signed in with `POST /api/auth/api-key/create
   watcher whose edits and jobs are refused).
 - **editor**: read and write access (edits, imports, uploads into the org, version names, and `git push`).
 - **owner**: read, write, and admin access (repo settings via `PATCH /api/repos/<repo path>` with `{name, description,
-  visibility, slug, folder, org}`, mirrors, deleting, folders and their members, and org settings).
+  visibility, slug, folder, org, settings}`, mirrors, deleting, folders and their members, and org settings).
 
 Server admins can read everything. Per-repo collaborators are still to come. A repo someone cannot read returns `404`
 (the same as one that does not exist); a write they may not make returns `403` (`401` when signed out). Lists show what

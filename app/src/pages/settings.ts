@@ -5,7 +5,8 @@
 // revoked); and for server admins, sign-up invite links. Nothing here may leave the account without a way in:
 // the last passkey or linked method can't be removed.
 
-import type { Me, SignInMethods } from "../account-types";
+import type { Me, Settings, SignInMethods } from "../account-types";
+import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
 import { loginUrl } from "./menu";
 import { api, card, confirmInline, field, h, reveal, roleLabel, rowMain, segmented, statusLine, time, toSlug, unwrap } from "./ui";
@@ -243,8 +244,16 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   );
   async function renderTokens() {
     const r = unwrap(await authClient.apiKey.list()) as unknown as { apiKeys: Token[] };
+    // Each token's settings (agent review: plans/mcp-agents.md step 5a)
+    const settings = await api<Record<string, Settings>>("/api/me/tokens");
     tokens.replaceChildren();
     for (const k of r.apiKeys) {
+      const review = agentReviewControl(
+        settings[k.id]?.agentReview === "review",
+        [],
+        async (on) => void (await api(`/api/me/tokens/${encodeURIComponent(k.id)}`, { method: "PATCH", body: { settings: { agentReview: on ? "review" : null } } })),
+        "",
+      );
       const revoke = h("button", { type: "button", className: "link-btn danger", text: "Revoke", "aria-label": `Revoke ${k.name ?? "token"}` });
       confirmInline(revoke, {
         prompt: `Revoke ${k.name ?? "this token"}? Anything using it stops working.`,
@@ -264,6 +273,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
             h("span", {}, k.lastRequest ? "Last used " : "Not used yet", k.lastRequest ? time(ms(k.lastRequest)) : null),
           ]),
           revoke,
+          review.el,
         ),
       );
     }
@@ -272,7 +282,8 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   main.append(
     card(
       "API tokens",
-      h("p", { className: "muted" }, "For Git over HTTPS (the token is the password) and scripts (", h("code", { text: "Authorization: Bearer <token>" }), "). A token has the same access as your account."),
+      h("p", { className: "muted" }, "For Git over HTTPS (the token is the password), scripts (", h("code", { text: "Authorization: Bearer <token>" }), "), and agents over MCP. A token has the same access as your account."),
+      h("p", { className: "muted small", text: "With review on, an agent using that token can't change a board directly: each change becomes a proposal that an editor accepts or rejects in the board editor." }),
       tokens,
       shown,
       h(

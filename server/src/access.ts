@@ -37,6 +37,8 @@ export interface Viewer {
   via: "session" | "token";
   /** The API token's name, signed in with one (what an agent using it is called: mcp.ts). */
   tokenName?: string | null;
+  /** The API token's id (via "token"): its settings (AccountsDb.tokenSettings). */
+  tokenId?: string;
 }
 
 /**

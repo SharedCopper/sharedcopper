@@ -25,6 +25,10 @@
 //   M24 a viewer can't answer a proposal
 //   M25 schematic_summary: the project's symbols, each with its reference and fields
 //   M26 set_symbol_fields: dryRun changes nothing; then Value and a new custom field, one version by the agent
+//   M27 review on the repo (a session's PATCH; a token's is refused): an edit becomes a proposal, saying why
+//   M28 review on a folder the repo is in, then on the org (better-auth's update): the same
+//   M29 review on the token (Settings' PATCH /api/me/tokens/<id>): the same; GET /api/me/tokens lists it
+//   M30 a schematic under review: set_symbol_fields refused but for dryRun
 //
 //   node server/test/mcp-test.ts --core <dir> [--fonts <dir>] --board <file.kicad_pcb> --project <dir> --out <dir>
 //     [--port 8796]
@@ -373,6 +377,70 @@ try {
   const byViewer = await page(`${thirdId}/answer`, { accept: true }, viewer);
   check("M24 a viewer can't answer a proposal", byViewer.status === 403, { status: byViewer.status, body: await byViewer.text() });
   ws2.close();
+
+  // ---- M27–M30: review settings (plans/mcp-agents.md step 5a)
+  const session = (method: string, path: string, body: unknown, cookie = owner.cookie) =>
+    fetch(`${base}${path}`, { method, headers: { cookie, origin: base, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const repos = ((await (await fetch(`${base}/api/repos`, { headers: { cookie: owner.cookie } })).json()) as { repos: { path: string }[] }).repos;
+  const repoPath = (await Promise.all(repos.map(async (r) => ({ r, info: (await (await fetch(`${base}/api/repos/${r.path}`, { headers: { cookie: owner.cookie } })).json()) as { boards: { id: string }[] } }))))
+    .find((x) => x.info.boards.some((b) => b.id === board.id))!.r.path;
+  const reviewed = s!.footprints.find((f) => f.ref && f.kiid !== fp!.kiid && f.kiid !== other1.kiid && f.kiid !== other2.kiid)!;
+  /** move_items without propose: held (a proposal, nothing changed) or applied. */
+  const tryEdit = async () => {
+    const seq = await seqNow();
+    const r = await call(c2, "move_items", { board: board.id, items: [reviewed.ref], dxMm: 0.5 });
+    const out = r.structuredContent as { applied?: boolean; proposal?: string; reviewRequired?: string } | undefined;
+    return { held: !r.isError && !!out?.proposal && out.applied === false && (await seqNow()) === seq, applied: !!out?.applied, why: out?.reviewRequired, error: r.isError ? text(r) : undefined };
+  };
+  const byToken = await fetch(`${base}/api/repos/${repoPath}`, { method: "PATCH", headers: { authorization: `Bearer ${owner.token}`, "content-type": "application/json" }, body: JSON.stringify({ settings: { agentReview: "review" } }) });
+  const repoOn = await session("PATCH", `/api/repos/${repoPath}`, { settings: { agentReview: "review" } });
+  const heldRepo = await tryEdit();
+  const repoOff = await session("PATCH", `/api/repos/${repoPath}`, { settings: { agentReview: null } });
+  const liveAgain = await tryEdit();
+  check(
+    "M27 review on the repo: a token can't set it; a session can; the edit is held, saying why; unset, live again",
+    byToken.status === 403 && repoOn.status === 200 && heldRepo.held && /repo /.test(heldRepo.why ?? "") && repoOff.status === 200 && liveAgain.applied,
+    { byToken: [byToken.status, await byToken.text()], repoOn: repoOn.status, heldRepo, liveAgain },
+  );
+
+  const made = await session("POST", `/api/orgs/${TEST_ORG}/folders`, { name: "Reviewed", slug: "reviewed" });
+  const movedRepo = await session("PATCH", `/api/repos/${repoPath}`, { folder: "reviewed" });
+  const movedPath = ((await movedRepo.json()) as { path?: string }).path;
+  const folderOn = await session("PATCH", `/api/folders/${TEST_ORG}/reviewed`, { settings: { agentReview: "review" } });
+  const heldFolder = await tryEdit();
+  await session("PATCH", `/api/folders/${TEST_ORG}/reviewed`, { settings: { agentReview: null } });
+  const orgId = ((await (await fetch(`${base}/api/orgs/${TEST_ORG}`, { headers: { cookie: owner.cookie } })).json()) as { org: { id: string } }).org.id;
+  const badOrg = await session("POST", "/api/auth/organization/update", { organizationId: orgId, data: { agentReview: "sometimes" } });
+  const orgOn = await session("POST", "/api/auth/organization/update", { organizationId: orgId, data: { agentReview: "review" } });
+  const orgPage = (await (await fetch(`${base}/api/orgs/${TEST_ORG}`, { headers: { cookie: owner.cookie } })).json()) as { org: { agentReview: string } };
+  const heldOrg = await tryEdit();
+  const repoInfo = (await (await fetch(`${base}/api/repos/${movedPath}`, { headers: { cookie: owner.cookie } })).json()) as { agentReviewInherited?: { level: string }[] };
+  await session("POST", "/api/auth/organization/update", { organizationId: orgId, data: { agentReview: "live" } });
+  check(
+    "M28 review on a folder the repo is in, then on the org: held each time; the repo's page says where",
+    made.status === 201 && movedRepo.status === 200 && folderOn.status === 200 && heldFolder.held && /folder reviewed/.test(heldFolder.why ?? "") && badOrg.status === 400 && orgOn.ok && orgPage.org.agentReview === "review" && heldOrg.held && /org test/.test(heldOrg.why ?? "") && !!repoInfo.agentReviewInherited?.some((r) => r.level === "org"),
+    { made: made.status, movedRepo: movedRepo.status, folderOn: folderOn.status, heldFolder, badOrg: badOrg.status, orgOn: orgOn.status, heldOrg, inherited: repoInfo.agentReviewInherited },
+  );
+
+  const keys = (await (await fetch(`${base}/api/auth/api-key/list`, { headers: { cookie: owner.cookie } })).json()) as { apiKeys?: { id: string; start: string | null }[] } | { id: string; start: string | null }[];
+  const keyList = Array.isArray(keys) ? keys : (keys.apiKeys ?? []);
+  // (the account has a token per sign-in the tests made: the agent's is the one its token starts as)
+  const keyId = keyList.find((k) => !!k.start && owner.token.startsWith(k.start))?.id;
+  const tokenSelf = await fetch(`${base}/api/me/tokens/${keyId}`, { method: "PATCH", headers: { authorization: `Bearer ${owner.token}`, "content-type": "application/json" }, body: JSON.stringify({ settings: { agentReview: null } }) });
+  const tokenOn = await session("PATCH", `/api/me/tokens/${keyId}`, { settings: { agentReview: "review" } });
+  const listedTokens = (await (await fetch(`${base}/api/me/tokens`, { headers: { cookie: owner.cookie } })).json()) as Record<string, { agentReview?: string }>;
+  const heldToken = await tryEdit();
+  const schUnderReview = await call(c2, "set_symbol_fields", { project: project.id, changes: [{ symbol: sym!.reference, fields: { Value: "AGENT-2" } }] });
+  const schDryOk = await call(c2, "set_symbol_fields", { project: project.id, changes: [{ symbol: sym!.reference, fields: { Value: "AGENT-2" } }], dryRun: true });
+  const tokenOff = await session("PATCH", `/api/me/tokens/${keyId}`, { settings: { agentReview: null } });
+  check(
+    "M29 review on the token: a token can't change it; held; GET /api/me/tokens lists it",
+    !!keyId && tokenSelf.status === 403 && tokenOn.status === 200 && listedTokens[keyId!]?.agentReview === "review" && heldToken.held && /token /.test(heldToken.why ?? "") && tokenOff.status === 200,
+    { keys: keyList.length, tokenSelf: tokenSelf.status, tokenOn: tokenOn.status, listedTokens, heldToken },
+  );
+  check("M30 a schematic under review: set_symbol_fields refused, dryRun allowed", !!schUnderReview.isError && /wait for review/.test(text(schUnderReview)) && !schDryOk.isError, {
+    refused: text(schUnderReview),
+  });
 
   // ---- M20: a viewer's agent
   const v = await client(viewer);

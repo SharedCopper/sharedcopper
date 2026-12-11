@@ -46,6 +46,7 @@ import type { RepoDeleted, RepoList, RepoSummary } from "../../app/src/account-t
 import { pageUrls, repoBase, resolvePage, type RepoInfo } from "../../app/src/repo-urls.ts";
 import { atLeast, type Access, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import type { AccountsDb, Repo, RepoRef, RepoVisibility, Resolved } from "./accounts-db.ts";
+import { settingsOf } from "./accounts-http.ts";
 import type { MetaDb } from "./db.ts";
 import type { GitBridge } from "./git.ts";
 import { bad, cacheHeaders, isolation, json, readJson, repoCacheHeaders } from "./http.ts";
@@ -408,7 +409,11 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
   if (req.method === "PATCH") {
     if (!atLeast(level, "admin")) return json(res, 403, { error: "only an owner can change this repo's settings" });
     const was = repo;
-    repo = await updateRepo(d, repo, await readJson(req), viewer);
+    const body = await readJson(req);
+    // (checked before anything changes)
+    const settings = body.settings === undefined ? undefined : settingsOf(body.settings, viewer?.via);
+    repo = await updateRepo(d, repo, body, viewer);
+    if (settings) await d.accounts.updateRepoSettings(repo.id, settings);
     // Who may read or edit it may have changed (its visibility, its org's or folders' members): open pages find out now
     if (was.visibility !== repo.visibility || was.orgId !== repo.orgId || was.folderId !== repo.folderId) await d.accessChanged({ repoId: repo.id });
     // Who may read it signed out, or where its data is, may have changed: drop it from the edge
@@ -437,6 +442,8 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
     gitUrl: urls.gitUrl,
     projects: content.projects.map((p) => ({ ...p, ...urls.projects.get(p.id)! })),
     boards: content.boards.map((b) => ({ ...b, url: urls.boards.get(b.id)! })),
+    settings: await d.accounts.repoSettings(repo.id),
+    agentReviewInherited: (await d.accounts.agentReview(repo.id, null, null)).filter((r) => r.level !== "repo") as RepoInfo["agentReviewInherited"],
   };
   json(res, 200, info, req.method === "PATCH" ? cacheHeaders("private") : await repoHeaders(d.access, repo));
 }
@@ -464,7 +471,7 @@ export async function folderAt(accounts: AccountsDb, orgId: string, path: string
  */
 async function updateRepo(d: RepoHttp, repo: Repo, body: Record<string, unknown>, viewer: Viewer | null): Promise<Repo> {
   const to: { name?: string; description?: string | null; visibility?: RepoVisibility } = {};
-  const keys = ["name", "description", "visibility", "slug", "org", "folder"];
+  const keys = ["name", "description", "visibility", "slug", "org", "folder", "settings"];
   for (const k of Object.keys(body)) if (!keys.includes(k)) throw bad(400, `unknown setting ${JSON.stringify(k)} (${keys.join(", ")})`);
   const move: { slug?: string; orgId?: string; folderId?: string | null } = {};
   if (body.slug !== undefined) {

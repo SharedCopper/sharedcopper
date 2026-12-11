@@ -291,3 +291,13 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `bash scripts/site-shots-test.sh webgpu` with the two `rule_severities` lines in `app/test/site-shots.mjs`
   removed; or upload `pic_programmer` and run DRC on the board page.
 - **Why it matters:** a new user's first DRC on any real board is a wall of warnings that KiCad doesn't show.
+
+## The auth schema is behind the API key plugin's options
+
+- **What:** `bun run auth:schema` now changes `apikey`'s column defaults (`rate_limit_time_window` 86400000 ->
+  3600000, `rate_limit_max` 10 -> 5000): `server/src/auth.ts` configures the plugin's rate limit, and the committed
+  `server/src/db/auth-schema.ts` predates it. B5's 5a migration (`20261211035500_agent_review`) left it out.
+- **Repro:** `cd server && bun run auth:schema && git diff src/db/auth-schema.ts`; then `bunx drizzle-kit generate`
+  rebuilds the `apikey` table to change the defaults.
+- **Why it matters:** the next schema change through `auth:schema` picks it up unasked, rebuilding `apikey` in an
+  unrelated migration. The plugin sets the values on each key, so nothing behaves differently meanwhile.

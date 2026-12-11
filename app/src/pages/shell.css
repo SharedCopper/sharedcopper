@@ -1029,3 +1029,14 @@ button.time:hover:not(:disabled) {
     flex-basis: 100%;
   }
 }
+
+/* The agent review switch (agent-review.ts): under a token's row, the whole row's width */
+.agent-review {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.row > .agent-review {
+  flex-basis: 100%;
+}

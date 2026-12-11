@@ -542,6 +542,10 @@ const mcpHost: McpHost | null =
         boards: async (req) => boardsWithUrls(await readable(req, store!.list())),
         projects: async (req) => projectsWithUrls(await readable(req, projects!.list())),
         docLevel,
+        agentReview: async (viewer, docId) => {
+          const repoId = docRepoId(docId);
+          return repoId && accounts ? accounts.agentReview(repoId, viewer.tokenId ?? null, viewer.tokenName ?? null) : [];
+        },
         host,
         publicUrl: cfg.publicUrl,
         revision: cfg.revision,

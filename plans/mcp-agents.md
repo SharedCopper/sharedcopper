@@ -63,7 +63,7 @@ checks, and edits as a named collaborator that people see live in the editor.
    `delete_items`, `add_footprint`, `exchange_footprints`, `fill_zones`, `update_pcb_from_schematic`; agent presence
    in the editor
 5. [ ] **(current)** Review (per the decision): proposals, the editor's review panel, accept or reject
-   - [ ] **(next, after the folders thread lands its schema)** 5a. Settings: `agentReview` ("live" | "review" | unset) on the org (owner, org page), the repo (admin, repo
+   - [x] 5a. Settings: `agentReview` ("live" | "review" | unset) on the org (owner, org page), the repo (admin, repo
      settings), and the token (its owner, Settings → API tokens); the folder's when folders land. Strictest wins.
    - [x] 5b. Proposals: an agent edit under review is stored (board, author, account, base seq, the merged ApplyOps, the
      summary, an optional note from the agent), not applied; persisted with the board's journal; pages are told.
@@ -100,6 +100,10 @@ checks, and edits as a named collaborator that people see live in the editor.
 - Not built yet: an agent's presence (cursor, name in the peer list) in the editor; its edits show by author.
 - A proposal keeps each touched item's `model.fingerprint` at proposing time; accept refuses (409) if any differs,
   so an accepted proposal never overwrites a person's later edit.
+- Review is "review" or unset on folders, repos and tokens: with the strictest winning, "live" would decide nothing.
+  The org's column keeps "review" | "live" (better-auth's update can't unset an additional field).
+- Changing agent review needs a signed-in session (`settingsOf`, 403 with a token): otherwise an agent holding an
+  owner's token could PATCH its own review off through the REST API.
 - `DocModel.items()` also lists the `BOARD_SETUP` pseudo items (8 on the ESP-XB2 head board).
 
 ## Progress
@@ -117,3 +121,9 @@ checks, and edits as a named collaborator that people see live in the editor.
   Accept, Reject with a reason), `scripts/proposals-panel-test.sh` 5/5 with desktop and phone screenshots. Its copy
   still needs the Neon review (with the UI overhaul's, when Neon's quota is back).
 - 2026-12-10: Step 6 done (as scoped above): mcp-test 27/27. Next: 5a once the folders schema lands; step 7 docs.
+- 2026-12-10: Step 5a done: review on the org (a column, `agentReview` "review" | "live", better-auth's org
+  update), a folder (`FolderSettings.agentReview`), a repo (`repos.settings`), a token (`token_settings`); the
+  switches on the org page, folder page, repo settings and each token row (`app/src/pages/agent-review.ts`). An edit
+  under review becomes a proposal (`reviewRequired` says which level); schematics refuse all but dryRun under
+  review. mcp-test 31/31, accounts browser suite 27/27 (A12), server accounts/repos/routes tests pass;
+  `access-test` not run (its fixture `.cache/testboards/esp-xb2-import` is on no sentinel tree now).

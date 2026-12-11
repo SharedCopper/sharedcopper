@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The agent review switch (plans/mcp-agents.md step 5a): an org's, a folder's, a repo's, or an API token's. Review
+// anywhere wins: an agent's edit (MCP, with an API token) waits as a proposal for an editor to accept in the board
+// editor's Agent proposals panel. The server keeps the setting (an org's column, the others' settings records) and
+// takes a change only from a signed-in session, never a token.
+
+import type { AgentReviewRule } from "../account-types";
+import { h, statusLine, toggle } from "./ui";
+
+export const AGENT_REVIEW_LABEL = "Agents' edits wait for review";
+
+const where = (r: AgentReviewRule) => (r.level === "org" ? `the ${r.name} organization` : r.level === "folder" ? `the ${r.name} folder` : r.level === "repo" ? `the ${r.name} repository` : `the token ${r.name}`);
+
+/**
+ * The switch, its explanation, and where else review is already on (@a inherited, nearest first). @a save sets it
+ * (true: saved); the switch goes back when it fails, saying why.
+ */
+export function agentReviewControl(on: boolean, inherited: AgentReviewRule[], save: (on: boolean) => Promise<void>, hint: string) {
+  const saved = statusLine();
+  const sw = toggle(AGENT_REVIEW_LABEL, on, async (next) => {
+    saved.set("");
+    try {
+      await save(next);
+      saved.set("Saved.");
+    } catch (e) {
+      sw.set(!next);
+      saved.set(`Not saved: ${(e as Error).message}`, true);
+    }
+  });
+  const el = h("div", { className: "agent-review" }, sw.el);
+  if (hint) el.append(h("p", { className: "muted small", text: hint }));
+  if (inherited.length) el.append(h("p", { className: "muted small", text: `Already on for ${inherited.map(where).join(", ")}: agents' edits here wait for review either way.` }));
+  el.append(saved.el);
+  return { el, set: sw.set };
+}
