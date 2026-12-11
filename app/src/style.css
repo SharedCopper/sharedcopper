@@ -1418,11 +1418,14 @@ body:not(.collab) .inspector {
   padding: 3px 10px;
 }
 
+/* Its panels (Properties, Update PCB, ...) scroll within it: in Split it shares the dock with the board's panels, and
+   shrinks to leave them room rather than drawing over them */
 .sheets-panel {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-height: 0;
+  overflow-y: auto;
 }
 
 .sheet-tree {
