@@ -82,8 +82,8 @@ checks, and edits as a named collaborator that people see live in the editor.
 7. [ ] Tests (server suite with an MCP client, a browser check that an agent's edit shows live), docs
    (`docs/guide/agents.md`, `docs/deploy.md`), Neon review of the guide page
    - [x] `docs/guide/agents.md` (connect, tools, proposals, require review), in the guide index; the Agent proposals
-     panel's heading links it (help topic `proposals`); guide unit test 8/8. Committed locally as 61a990b, **not
-     pushed**: it publishes at /docs on deploy.
+     panel's heading links it (help topic `proposals`); guide unit test 8/8. The two "Guide:" commits stay local
+     on top of the branch, **not pushed**, until Neon reviews them: they publish at /docs on deploy.
    - [ ] **(current)** Neon review of the page and the proposals panel's copy: Antigravity quota out until about
      2026-12-12 1:51 PM PST (21:51Z). Then push.
    - [ ] A browser check that an agent's edit shows live (mcp-test checks a watcher session, not a page).
@@ -97,7 +97,8 @@ checks, and edits as a named collaborator that people see live in the editor.
    - [x] Pages: `/oauth/consent` (`app/src/pages/oauth-consent.ts`), `/login` resumes an app's request
      (`oauthProviderClient`), Settings → Connected apps (review switch, Disconnect inline). Browser check A13 in
      `app/test/accounts.mjs` (Claude Code's real metadata document).
-   - [ ] Deploy; check discovery and the 401 on app.sharedcopper.com; connect Claude Code end to end (step 9).
+   - [ ] **(current)** Deploy (image for 6c63acc built: run 48867859442; waiting on the ops Renovate bump); check
+     discovery and the 401 on app.sharedcopper.com; connect Claude Code end to end (step 9).
 9. [ ] Land, deploy, check `/health`, connect Claude Code to app.sharedcopper.com end to end
 
 ## Step 8 design (OAuth for MCP clients)
