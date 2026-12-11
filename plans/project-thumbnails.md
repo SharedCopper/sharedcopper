@@ -61,10 +61,15 @@ Claude's, from the code:
        item rows (`sch_collab.cpp`).
 3. [x] App: `thumbnail.ts` (tile, loader with 503 retry and ETag reuse, personal kind), repo rows, project cards,
        repo settings card (choice + upload), /settings card.
-4. [ ] Tests: unit `server/test/thumbnails-test.ts` [x]; e2e `scripts/thumbnails-test.sh` on sentinel: 12/14 with
-       the old core (T2 schematic-part and T4 fall back: no `pins` yet) ← rerunning with the rebuilt core.
-       Docs [x] (deploy.md, guide/projects.md). Copy review: blocked (Gemini 4 Neon quota, resets ~2026-12-12 6 PM PST).
-5. [ ] Commit, push, deploy, check `/health` and the lists on app.sharedcopper.com.
+4. [x] Tests: unit `server/test/thumbnails-test.ts` (4/4); e2e `scripts/thumbnails-test.sh` on sentinel 14/14 (PNGs
+       checked by eye: 3D front, PCB top, main part); server unit suites, app unit tests and vite build pass; MCP
+       e2e `render_board` passes after the raster.ts move. Docs: deploy.md, guide/projects.md.
+5. [ ] Copy review (Gemini 4 Neon) of the two settings cards and the guide section: blocked, Antigravity quota,
+       resets ~2026-12-12 2 PM PST (22:00Z). Oxford commas fixed meanwhile.
+6. [x] Committed f43f4d8, fix 1a7d05f (the image didn't copy the two app files the server now imports: smoke test
+       of run 48838027759 failed, the server never listened). Image run 48844381894 succeeded.
+7. [ ] Deploy (current step): Renovate on the ops repo picks the image up (7 AM–10 PM Pacific runs); live was 95e1726
+       at 2026-12-11 10:30 AM PST (18:30Z). Then check `/health` and the lists on app.sharedcopper.com.
 
 ## Findings / gotchas
 
@@ -74,6 +79,8 @@ Claude's, from the code:
 - Timings (sentinel, pic_programmer): 3D view 2.7 s cold (models fetched), ~0.35 s warm; PCB sides 80–140 ms;
   schematic 0.3–0.45 s.
 - Out of scope, noted: lone boards (no project) get no thumbnail.
+- The server value-imports app/src files: each one must be COPY'd in the Dockerfile's runtime stage (the smoke test
+  only shows `curl: (7) Failed to connect`, not the import error).
 
 ## Things not to do
 
