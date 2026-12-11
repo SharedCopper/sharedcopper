@@ -118,7 +118,8 @@ higher (see [Folder members](#folder-members); per-repo collaborators are not im
   repositories, deleting repositories, projects, or boards, and managing folders and their members. A folder's owner
   does these for what's inside the folder.
 
-Server admins can read every repository on the server. Any repository you do not have permission to read returns a
+Server admins can read every repository on the server, and their home page lists them all under **All
+repositories**. Any repository you do not have permission to read returns a
 `404` page, the same as one that does not exist.
 
 ### Inviting and managing organization members

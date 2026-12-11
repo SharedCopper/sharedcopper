@@ -194,14 +194,14 @@ async function account() {
   $("sign-in-card").hidden = signedIn;
   $("new-repo").hidden = !can.length;
   const list = (await (await fetch("/api/repos")).json()) as RepoList;
-  const mine = list.scope === "mine";
+  const mine = list.scope !== "public";
   // (Signed out with nothing public to show, the hero is the page)
   if (!mine && !list.repos.length) {
     $("repos-head").hidden = true;
     $("repos-card").hidden = true;
     return;
   }
-  $("repos-title").textContent = mine ? "Your repositories" : "Public repositories";
+  $("repos-title").textContent = { all: "All repositories", mine: "Your repositories", public: "Public repositories" }[list.scope];
   const empty = mine
     ? can.length
       ? h("span", {}, "No repositories yet. ", h("a", { href: "/new", text: "Add a project or board" }), " to make one.")

@@ -18,7 +18,7 @@
 //    git signed out; 404, never 403, for a repo someone can't read, before any redirect), /access, PATCH
 //    (visibility needs the server and the org to allow public repos; a change purges the repo's cache tags,
 //    and a failed purge is a 502 that says the change stands); a public repo's data the same for everyone
-//  - step 6: GET /api/repos (the viewer's orgs' repos, or the public ones), PATCH slug / org (a rename and a
+//  - step 6: GET /api/repos (a server admin: all; the viewer's orgs' repos; or the public ones), PATCH slug / org (a rename and a
 //    transfer: the old names redirect, both purge), DELETE (owners: to the trash; an empty repo for good),
 //    the repo's settings page
 //  - folders (plans/orgs-and-folders.md): /<org>/<folder>/<repo> pages, git remotes and API paths; a folder's page
@@ -588,7 +588,7 @@ test("PATCH /api/repos/<org>/<repo>: owners only; visibility needs the server an
   assert.equal((await get("/alice/multi/main", {}, null)).status, 404);
 });
 
-test("GET /api/repos: signed in, the repos of the viewer's orgs; signed out, the public ones (private either way)", async () => {
+test("GET /api/repos: a server admin, all; signed in, the repos of the viewer's orgs; signed out, the public ones (private either way)", async () => {
   const list = async (as: string | null) => {
     const r = await get("/api/repos", {}, as);
     assert.equal(r.status, 200, String(as));
@@ -607,6 +607,11 @@ test("GET /api/repos: signed in, the repos of the viewer's orgs; signed out, the
   // A member of Alice's org sees them too; Bob, his own
   assert.ok((await list("u-vic")).repos.some((r) => r.slug === "esp-head"));
   assert.deepEqual((await list("u-bob")).repos.map((r) => `${r.org}/${r.slug}`), ["bob/secret"]);
+  // A server admin, everyone's (in no org: they read them all)
+  const root = await list("u-root");
+  assert.equal(root.scope, "all");
+  const all = root.repos.map((r) => `${r.org}/${r.slug}`);
+  for (const s of [...slugs, "bob/secret"]) assert.ok(all.includes(s), s);
   // Signed out: the public ones only
   const out = await list(null);
   assert.equal(out.scope, "public");

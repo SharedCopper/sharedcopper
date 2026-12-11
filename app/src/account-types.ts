@@ -93,9 +93,10 @@ export interface RepoSummary {
   thumbnail: string | null;
 }
 
-/** GET /api/repos: the signed-in user's orgs' repos, or signed out the public ones (none when the server has none). */
+/** GET /api/repos: every repo for a server admin ("all"), the signed-in user's orgs' repos ("mine"), or signed out the
+ *  public ones (none when the server has none). */
 export interface RepoList {
-  scope: "mine" | "public";
+  scope: "all" | "mine" | "public";
   repos: RepoSummary[];
 }
 

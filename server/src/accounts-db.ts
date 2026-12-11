@@ -1058,6 +1058,11 @@ export class AccountsDb {
       .all();
   }
 
+  /** Every repo not in the trash, newest first (a server admin's list: repo-http.ts). */
+  async allRepos(): Promise<Repo[]> {
+    return this.db.drizzle.select(repoColumns).from(t.repos).where(isNull(t.repos.trash)).orderBy(desc(t.repos.createdAt)).all();
+  }
+
   /** Up to @a limit public repos (visibility public, in an org that allows public repos) not in the trash,
    *  newest first. (Whether the server allows them is the caller's: access.ts.) */
   async publicRepos(limit: number): Promise<Repo[]> {

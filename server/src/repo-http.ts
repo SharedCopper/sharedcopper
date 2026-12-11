@@ -18,7 +18,7 @@
 //   /<repo path>.git/...                   git smart HTTP: the repo's KiCad project (git.ts)
 //   /<org>/<folder path>                   a folder's page (the account pages), for who may see it
 //   GET /api/repos/<repo path>[/<project path>]  the repo and its documents' URLs (RepoInfo): the same for everyone
-//   GET /api/repos                          signed in, the viewer's repos; signed out, the public ones
+//   GET /api/repos                          a server admin, every repo; signed in, the viewer's repos; signed out, the public ones
 //   PATCH /api/repos/<repo path>           {name?, description?, visibility?, slug?, org?, folder?}: its owners
 //                                          (level admin); a new slug renames it, an org or folder moves it (the
 //                                          viewer must be able to make repos there); the old path redirects
@@ -370,13 +370,15 @@ async function purgeRepo(d: RepoHttp, repo: Repo): Promise<string | null> {
   }
 }
 
-/** GET /api/repos: signed in, the repos the viewer reaches through their orgs and folders; signed out, the public
- *  ones (none when the server allows none). Per viewer: class private. */
+/** GET /api/repos: a server admin, every repo (they read them all: access.ts); signed in, the repos the viewer
+ *  reaches through their orgs and folders; signed out, the public ones (none when the server allows none). Per
+ *  viewer: class private. */
 async function repoList(d: RepoHttp, req: IncomingMessage, res: ServerResponse) {
   if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
   const viewer = await d.viewer(req);
   let body: RepoList;
-  if (viewer) body = { scope: "mine", repos: await repoSummaries(d.access, d.accounts, await d.accounts.reposOf(viewer.userId), d.thumbnailOf) };
+  if (viewer?.admin) body = { scope: "all", repos: await repoSummaries(d.access, d.accounts, await d.accounts.allRepos(), d.thumbnailOf) };
+  else if (viewer) body = { scope: "mine", repos: await repoSummaries(d.access, d.accounts, await d.accounts.reposOf(viewer.userId), d.thumbnailOf) };
   else body = { scope: "public", repos: d.access.publicRepos ? await repoSummaries(d.access, d.accounts, await d.accounts.publicRepos(PUBLIC_LIST_LIMIT), d.thumbnailOf) : [] };
   json(res, 200, body);
 }
