@@ -573,7 +573,8 @@ Core board and project endpoints (see the feature sections below for exports, au
   token only (`Authorization: Bearer scp_...`; a session cookie is not a sign-in here, and a browser request from
   another origin is refused). The agent reads what the token's account can read. Read tools: `list_projects`,
   `list_boards`, `board_summary`, `find_items`, `get_item`; checks: `run_drc`, `run_erc` (on a job worker; the report
-  also shows in the editor, as anyone's check does). Connect Claude Code with
+  also shows in the editor, as anyone's check does); `render_board` (a side as a PNG: KiCad's SVG plot, rasterized
+  with resvg's wasm build). Connect Claude Code with
   `claude mcp add --transport http sharedcopper https://<host>/api/mcp --header "Authorization: Bearer scp_..."`.
 
 ## Autoroute

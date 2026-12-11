@@ -58,8 +58,8 @@ checks, and edits as a named collaborator that people see live in the editor.
 2. [x] `/mcp` endpoint (built as `/api/mcp`: a single-segment path is an org's page): SDK, Streamable HTTP, Bearer auth through `viewerOf`, session per MCP client; read tools:
    `list_repos`, `get_project` (files, sheets, boards), `get_board_summary`, `list_items` / `find_items` (by ref,
    net, class), `get_item`, `download_file`
-3. [ ] **(current)** Checks: `run_drc`, `run_erc` (job workers), `render_board` / `render_schematic` (PNG, as MCP image content)
-4. [ ] Board edits (server-side capture): `move_items`, `rotate_items`, `set_fields`, `set_properties`,
+3. [x] Checks: `run_drc`, `run_erc` (job workers), `render_board` / `render_schematic` (PNG, as MCP image content)
+4. [ ] **(current)** Board edits (server-side capture): `move_items`, `rotate_items`, `set_fields`, `set_properties`,
    `delete_items`, `add_footprint`, `exchange_footprints`, `fill_zones`, `update_pcb_from_schematic`; agent presence
    in the editor
 5. [ ] Review (per the decision): proposals, the editor's review panel, accept or reject
@@ -85,3 +85,5 @@ checks, and edits as a named collaborator that people see live in the editor.
 - 2026-12-10: Step 2 built: `/api/mcp`, five read tools, `scripts/mcp-test.sh` 13/13 on sentinel.
 - 2026-12-10: Step 3 in part: `run_drc`, `run_erc` (DocSession.drc/erc, callable without a client; the editor shows
   the job as `agent:<name>`); mcp-test 15/15. Renders next.
+- 2026-12-10: Step 3 done: `render_board` (`pcb export svg` → resvg-wasm PNG; MCP clients take raster images only),
+  mcp-test 16/16.

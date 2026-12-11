@@ -6,11 +6,15 @@
 // is refused. The agent reads what the token's account can read (access.ts), with the account's access.
 //
 // Tools (read): list_projects, list_boards, board_summary, find_items, get_item; checks: run_drc, run_erc (on a job
-// worker, the result shown to everyone in the editor as anyone's check is).
+// worker, the result shown to everyone in the editor as anyone's check is); render_board (KiCad's `pcb export svg` of a
+// side, as a PNG: MCP clients show raster images).
 
+import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { createRequire } from "node:module";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { McpServer } from "@modelcontextprotocol/server";
+import { initWasm, Resvg } from "@resvg/resvg-wasm";
 import { z } from "zod";
 import type { Viewer } from "./access.ts";
 import type { DrcMarker } from "../../app/src/collab/protocol.ts";
@@ -77,6 +81,18 @@ export function agentName(v: Viewer): string {
 
 /** Item classes find_items filters by, as the core names them (KiCad's class names). */
 const ITEM_CLASSES = ["FOOTPRINT", "PCB_TRACK", "PCB_ARC", "PCB_VIA", "ZONE", "PCB_SHAPE", "PCB_TEXT", "PCB_TEXTBOX", "PCB_DIMENSION", "PCB_GROUP", "PCB_TARGET"] as const;
+
+/** resvg's wasm, loaded on the first render. */
+let resvgReady: Promise<void> | null = null;
+const resvg = () => (resvgReady ??= readFile(createRequire(import.meta.url).resolve("@resvg/resvg-wasm/index_bg.wasm")).then((wasm) => initWasm(wasm)));
+
+/** A side as render_board draws it: KiCad's layers (`pcb export svg`), the back seen from behind. */
+const SIDES = {
+  top: { layers: "Edge.Cuts,F.SilkS,F.Mask,F.Cu", mirror: false },
+  bottom: { layers: "Edge.Cuts,B.SilkS,B.Mask,B.Cu", mirror: true },
+} as const;
+/** KiCad's default board background (the SVG's own background is transparent). */
+const BOARD_BACKGROUND = "#001023";
 
 /** nm to mm, rounded to the nanometre. */
 const mm = (nm: number | undefined) => (nm === undefined ? undefined : Math.round(nm) / 1e6);
@@ -301,6 +317,43 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
           truncated: shown.length > limit,
           ms: r.ms,
         });
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  mcp.registerTool(
+    "render_board",
+    {
+      title: "Render board",
+      description:
+        "A picture of one side of a board as it is now (PNG): its outline, copper, solder mask and silkscreen, as KiCad plots them, the back seen from behind. Use it to see placement and routing.",
+      inputSchema: z.object({
+        board: z.string().describe("The board's id"),
+        side: z.enum(["top", "bottom"]).default("top"),
+        width: z.number().int().min(200).max(4000).default(1600).describe("The image's width in pixels"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ board, side, width }) => {
+      try {
+        const { layers, mirror } = SIDES[side];
+        const r = await withBoard(board, (doc) =>
+          doc.pcbExport("svg", { layers, "mode-single": true, "fit-page-to-board": true, "exclude-drawing-sheet": true, ...(mirror ? { mirror: true } : {}) }),
+        );
+        if (!r.ok || !r.files.length) {
+          throw new Error(`KiCad's SVG export failed: ${r.error ?? (r.report.filter((l) => l.severity === "error").map((l) => l.text.trim()).join(" ") || "no file")}`);
+        }
+        await resvg();
+        const svg = Buffer.from(r.files[0].data, "base64").toString("utf8");
+        const png = new Resvg(svg, { fitTo: { mode: "width", value: width }, background: BOARD_BACKGROUND }).render().asPng();
+        return {
+          content: [
+            { type: "image" as const, data: Buffer.from(png).toString("base64"), mimeType: "image/png" },
+            { type: "text" as const, text: `Board ${board}, ${side} side, at seq ${r.seq} (${width} px wide).` },
+          ],
+        };
       } catch (e) {
         return failed(e);
       }

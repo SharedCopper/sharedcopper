@@ -13,6 +13,7 @@
 //   M12 another org's user: the board isn't listed, and board_summary on it is a tool error
 //   M13 run_drc: KiCad's DRC counts, markers with positions; the editor is told (a watcher's job messages)
 //   M14 run_erc on an uploaded project's schematic: eeschema's counts and violations
+//   M15 render_board: a PNG of each side, the width asked for (saved as <out>/render-<side>.png)
 //
 //   node server/test/mcp-test.ts --core <dir> [--fonts <dir>] --board <file.kicad_pcb> --project <dir> --out <dir>
 //     [--port 8796]
@@ -134,7 +135,7 @@ try {
   const names = tools.map((t) => t.name).sort();
   check(
     "M6 initialize, tools listed (read-only)",
-    JSON.stringify(names) === JSON.stringify(["board_summary", "find_items", "get_item", "list_boards", "list_projects", "run_drc", "run_erc"]) && tools.every((t) => t.annotations?.readOnlyHint === true),
+    JSON.stringify(names) === JSON.stringify(["board_summary", "find_items", "get_item", "list_boards", "list_projects", "render_board", "run_drc", "run_erc"]) && tools.every((t) => t.annotations?.readOnlyHint === true),
     { names, server: c.getServerVersion() },
   );
 
@@ -222,6 +223,19 @@ try {
     pres.status === 201 && !!listedProject?.board && !erc.isError && typeof er?.errors === "number" && er.violations.length <= 200 && er.violations.every((v) => !!v.code && !!v.severity),
     { status: pres.status, listedProject, errors: er?.errors, warnings: er?.warnings, first: er?.violations[0], error: erc.isError ? text(erc) : undefined },
   );
+  // ---- M15: pictures
+  const renders: Record<string, unknown> = {};
+  let rendered = true;
+  for (const side of ["top", "bottom"]) {
+    const r = (await c2.callTool({ name: "render_board", arguments: { board: board.id, side, width: 800 } })) as { isError?: boolean; content: { type: string; data?: string; mimeType?: string; text?: string }[] };
+    const img = r.content.find((x) => x.type === "image");
+    const png = img?.data ? Buffer.from(img.data, "base64") : null;
+    if (png) writeFileSync(join(out, `render-${side}.png`), png);
+    const w = png && png.subarray(1, 4).toString() === "PNG" ? png.readUInt32BE(16) : null;
+    renders[side] = { error: r.isError ? text(r as ToolResult) : undefined, mimeType: img?.mimeType, width: w, bytes: png?.length };
+    rendered &&= !r.isError && img?.mimeType === "image/png" && w === 800 && (png?.length ?? 0) > 5000;
+  }
+  check("M15 render_board: a PNG of each side, 800 px wide", rendered, renders);
   await c2.close();
 
   // ---- M12: another org's user
