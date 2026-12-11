@@ -38,10 +38,13 @@ quotas and also show users used quotas to them"). The numbers for app.sharedcopp
        (each document's sessions get `jobs.metered(docMeter)`; `POST /api/autoroute` the requester's org), open
        documents (`DocGate.admit`, `DocHost.inUse`).
 3. [x] API: `GET /api/orgs/<slug>/usage` (members, admins), `PUT /api/orgs/<slug>/quota` (server admins).
-4. [ ] App: Usage card on Settings and the org page (current).
+4. [x] App: `app/src/pages/usage.ts` Usage card (id `usage`) on Settings (personal org) and an org's page
+       (members, server admins); accounts.mjs A13 checks it (28/28 on sentinel, 2026-12-11).
 5. [x] Tests: `server/test/quotas-test.ts`, jobs-test J8–J10, a routes-test case; docs/deploy.md "Usage quotas";
        `QUOTAS=off` in README, CI smoke, scripts, and `withTestAccount`.
-6. [ ] Ops: `QUOTAS=...` in jackson's compose (needs the user's yes for that change), deploy, check `/health`.
+6. [ ] **Current.** Ops: `QUOTAS: private-repos=3,storage=500MB,job-minutes=120,open-docs=10` in
+       `ops/servers/jackson/stacks/sharedcopper/compose.yml` (staged, waiting on the user's yes), then push
+       SharedCopper, Renovate deploys, check `/health`.
 7. [ ] Gemini 4 Neon review of the new copy.
 
 ## Findings / gotchas
@@ -51,6 +54,10 @@ quotas and also show users used quotas to them"). The numbers for app.sharedcopp
 - Job time is the worker's own (job-worker.ts `ms`), so a job's wait behind others in the one worker isn't charged.
 
 ## Open questions
+
+1. Open documents at once: 10 per org (my pick; the user chose the other three). Confirmed with the ops change.
+2. An admin control for an org's own limits in the Usage card? Today only `PUT /api/orgs/<org>/quota`.
+   Recommendation: yes, small (admins only), if Cameron's own org needs more than 3 private repos.
 
 ## Things not to do
 

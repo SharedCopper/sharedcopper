@@ -21,6 +21,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { OrgUsage, QuotaKind, QuotaLimits } from "../../app/src/account-types.ts";
+import { formatBytes } from "../../app/src/bytes.ts";
 import type { AccountsDb, Org } from "./accounts-db.ts";
 import type { MetaDb } from "./db.ts";
 import * as t from "./db/schema.ts";
@@ -70,16 +71,6 @@ export function describeLimits(l: QuotaLimits): string {
     one("job minutes a month", l.jobMinutes),
     one("open documents", l.openDocs),
   ].join(", ");
-}
-
-/** @a n bytes in SI units: "12.3 MB". */
-export function formatBytes(n: number): string {
-  if (n < 1000) return `${n} B`;
-  for (const u of ["KB", "MB", "GB", "TB"]) {
-    n /= 1000;
-    if (n < 1000 || u === "TB") return `${n < 10 ? n.toFixed(1) : Math.round(n)} ${u}`;
-  }
-  return `${n} B`;
 }
 
 /** Refused for a quota: a 403 naming it, its use and where the org's usage is shown. */

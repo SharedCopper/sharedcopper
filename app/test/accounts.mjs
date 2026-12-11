@@ -23,6 +23,8 @@
 //       the app, traded with PKCE for a token /api/mcp takes; Settings lists it under Connected apps (review switch,
 //       Disconnect confirmed inline; the token refused after). Signed out, authorize goes to /login, a passkey
 //       sign-in resumes on the consent page, and Deny tells the app access_denied
+//   A14 usage quotas: an admin's limits for the org (PUT /api/orgs/<org>/quota); its Usage card on Settings and on the
+//       org's page (a meter per limit, "no limit" without); making a repo private past the limit refused, naming it
 //   B1–B12 access that changes while a document is open (access-changes.mjs)
 //
 //   node accounts.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb> --out <dir>
@@ -552,6 +554,63 @@ try {
       denied,
       bad,
     });
+  }
+
+  // ---- A14 usage quotas (plans/usage-quotas.md): the server runs with QUOTAS=off; a server admin gives the org limits
+  {
+    const set = (limits) => apiAs(root.cookie, `/api/orgs/${TEST_ORG}/quota`, { method: "PUT", body: JSON.stringify({ limits }), headers: { "content-type": "application/json" } });
+    const before = await (await fetch(`${base}/api/orgs/${TEST_ORG}/usage`)).json();
+    // (Test is the server's first account, so an admin too: an editor of the org isn't)
+    const editor = testAccount(dataDir, { login: "quota-editor", name: "Quota Editor", role: "editor" });
+    const notAdmin = (await apiAs(editor.cookie, `/api/orgs/${TEST_ORG}/quota`, { method: "PUT", body: JSON.stringify({ limits: null }), headers: { "content-type": "application/json" } })).status;
+    const editorSees = (await apiAs(editor.cookie, `/api/orgs/${TEST_ORG}/usage`)).status;
+    const put = await set({ privateRepos: before.privateRepos, storageBytes: 500e6, jobMinutes: 120 });
+    const { ctx, page } = await open(testCookie);
+    const rowsOf = () =>
+      page.locator("#usage .quota").evaluateAll((els) =>
+        els.map((e) => ({ kind: e.dataset.quota, state: e.dataset.state ?? null, amount: e.querySelector(".quota-amount").textContent, meter: e.querySelector("[role=meter]")?.getAttribute("aria-valuetext") ?? null })),
+      );
+    await page.goto(`${base}/settings`);
+    await page.locator("#usage .quota").first().waitFor();
+    const onSettings = await rowsOf();
+    await shot(page, "usage-settings");
+    await page.goto(`${base}/${TEST_ORG}#usage`);
+    await page.locator("#usage .quota").first().waitFor();
+    const onOrg = await rowsOf();
+    await shot(page, "usage-org");
+    // A public repo made private: past the limit, refused with the quota's message; nothing changed
+    const org = await (await fetch(`${base}/api/orgs/${TEST_ORG}`)).json();
+    const open_ = org.repos.find((r) => r.visibility === "public");
+    const refused = open_ ? await fetch(`${base}/api/repos${open_.url}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ visibility: "private" }) }) : null;
+    const refusal = refused ? { status: refused.status, error: (await refused.json()).error } : null;
+    const after = await (await fetch(`${base}/api/orgs/${TEST_ORG}/usage`)).json();
+    const reset = await set(null);
+    const kinds = (rows) => rows.map((r) => r.kind).join();
+    step({
+      name: "A14 usage: an admin's limits; the Usage card on Settings and the org's page; past the private-repo limit refused",
+      ok:
+        notAdmin === 403 &&
+        editorSees === 200 &&
+        put.status === 200 &&
+        reset.status === 200 &&
+        kinds(onSettings) === "privateRepos,storageBytes,jobMinutes,openDocs" &&
+        kinds(onOrg) === kinds(onSettings) &&
+        onSettings[0].state === "full" &&
+        onSettings[0].meter === `${before.privateRepos} of ${before.privateRepos}` &&
+        / of 500 MB$/.test(onSettings[1].amount) &&
+        /^[\d.]+ of 120 minutes$/.test(onSettings[2].amount) &&
+        /^\d+ open now · no limit$/.test(onSettings[3].amount) &&
+        onSettings[3].meter === null &&
+        refusal?.status === 403 &&
+        new RegExp(`^"${TEST_ORG}" has \\d+ of its \\d+ private repos?: make one public or delete one first \\(usage: /${TEST_ORG}#usage\\)$`).test(refusal.error) &&
+        after.privateRepos === before.privateRepos,
+      notAdmin,
+      editorSees,
+      onSettings,
+      onOrg,
+      refusal,
+    });
+    await ctx.close();
   }
 
   // ---- A10 times and the UI rules on each page

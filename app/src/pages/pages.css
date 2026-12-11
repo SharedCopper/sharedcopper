@@ -171,3 +171,62 @@
 #feedback-filter {
   margin-bottom: 10px;
 }
+
+/* ---- Usage (usage.ts): a meter per quota */
+
+.quotas {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+
+.quota-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+.quota-name {
+  font-weight: 550;
+}
+
+.quota-amount {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-bar {
+  display: block;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.quota-fill {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  background: var(--ok);
+}
+
+.quota[data-state="near"] .quota-fill {
+  background: var(--accent);
+}
+
+.quota[data-state="full"] .quota-fill {
+  background: var(--danger);
+}
+
+.quota-note {
+  margin: 6px 0 0;
+}
+
+.quota-note.full {
+  color: var(--danger);
+}

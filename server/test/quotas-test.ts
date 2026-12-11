@@ -21,7 +21,8 @@ import { test } from "node:test";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
-import { FsStorageMeter, formatBytes, monthOf, NO_LIMITS, pickLimits, QuotaError, Quotas, quotasPolicy, type StorageMeter } from "../src/quotas.ts";
+import { formatBytes } from "../../app/src/bytes.ts";
+import { FsStorageMeter, monthOf, NO_LIMITS, pickLimits, QuotaError, Quotas, quotasPolicy, type StorageMeter } from "../src/quotas.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "sc-quotas-"));
 const meta = new MetaDb(join(dir, DB_FILE));

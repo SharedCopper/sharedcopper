@@ -4,7 +4,7 @@
 // its top level the viewer can read; for its
 // members, who is in it with which role; for its owners, changing roles, removing members, inviting people by
 // handle (they accept on their home page), and the org's settings: whether its repos may be public, and what a
-// new repo starts as. GET /api/orgs/<org> says what the viewer may see; the changes go through better-auth's
+// new repo starts as; for its members (and server admins), what it uses of its quotas (usage.ts). GET /api/orgs/<org> says what the viewer may see; the changes go through better-auth's
 // organization endpoints (and POST /api/orgs/<org>/invitations, which finds the person by handle).
 
 import type { Me, OrgMember, OrgPage, OrgRole } from "../account-types";
@@ -12,6 +12,7 @@ import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
 import { folderList, newFolderForm } from "./folder";
 import { repoList } from "./repo-list";
+import { usageCard } from "./usage";
 import { api, card, cardWithAction, confirmInline, field, h, roleArticle, roleLabel, rowMain, segmented, statusLine, time, toggle, unwrap } from "./ui";
 
 const ROLES: OrgRole[] = ["owner", "editor", "viewer"];
@@ -54,6 +55,17 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
       repoList(page.repos, role ? "No repositories yet." : "No repositories you can see.", false),
     ),
   );
+
+  // ---- Usage (members, server admins)
+  if (role || me.user?.admin)
+    main.append(
+      usageCard(
+        org.slug,
+        org.personal
+          ? "What these repos use of this server. Going over a limit never deletes anything: it only stops what would use more."
+          : `What ${org.name}'s repos use of this server, whoever made them. Going over a limit never deletes anything: it only stops what would use more.`,
+      ),
+    );
 
   // ---- Members
   if (page.members) {

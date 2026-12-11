@@ -2,7 +2,7 @@
 //
 // /settings: the signed-in user's account. Their name; passkeys (add, remove); the sign-in methods linked to it
 // (GitHub, Google, the server's OIDC providers: link, unlink); API tokens for git and scripts (made, shown once,
-// revoked); and for server admins, sign-up invite links. Nothing here may leave the account without a way in:
+// revoked); what the account uses of the server's quotas (usage.ts); and for server admins, sign-up invite links. Nothing here may leave the account without a way in:
 // the last passkey or linked method can't be removed.
 
 import type { ConnectedApp, Me, Settings, SignInMethods } from "../account-types";
@@ -12,6 +12,7 @@ import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
 import { loginUrl } from "./menu";
 import { api, card, confirmInline, field, h, reveal, roleLabel, rowMain, segmented, statusLine, time, toSlug, unwrap } from "./ui";
+import { usageCard } from "./usage";
 
 interface Passkey {
   id: string;
@@ -111,6 +112,10 @@ export async function settingsPage(main: HTMLElement, me: Me) {
       thumbStatus.el,
     ),
   );
+
+  // ---- Usage: the quotas of the user's own org (an org's members see its usage on its page)
+  const own = me.orgs.find((o) => o.personal);
+  if (own) main.append(usageCard(own.slug, "What your own repos use of this server. Organizations you're in show theirs on their pages. Going over a limit never deletes anything: it only stops what would use more."));
 
   // ---- Sign-in: passkeys and linked providers, rendered together (the last one can't go)
   const signIn = h("div");
