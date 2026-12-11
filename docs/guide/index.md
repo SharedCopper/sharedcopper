@@ -74,5 +74,7 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
   two-way mirrors to GitHub or other git hosts, generated README sections, and the `sharedcopper/renders` branch.
 - [Keyboard shortcuts](shortcuts.md): complete shortcut tables for global actions, the board editor, and the
   schematic editor.
+- [Sending feedback](feedback.md): the **Feedback** button, screenshots with highlight and black-out boxes, pointing at
+  what you mean, the details you choose to include, and the **Feedback received** page for server admins.
 
 If you are deploying or administering a SharedCopper server, see [Running SharedCopper as a service](../deploy.md).

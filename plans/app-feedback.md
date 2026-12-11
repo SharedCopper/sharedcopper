@@ -108,13 +108,17 @@ to a copy for the SharedCopper developers.
 2. [x] Server: table, migration, `POST /api/feedback`, blobs, admin APIs, unit tests (`server/src/feedback.ts`,
        `node --test server/test/feedback-test.ts`: 10/10). The upstream outbox and sender came with it (step 7's
        instance side).
-3. [ ] App: button, dialog, details switches, error ring buffer. **(current)**
-4. [ ] App: screenshot capture + annotation editor.
-5. [ ] App: point-at-something (board items through the hit-test, UI elements).
-6. [ ] Admin Feedback page.
-7. [ ] Upstream: outbox + sender, `FEEDBACK_UPSTREAM_URL`; sharedcopper.com receiver; ops R2 bucket (needs yes).
-8. [ ] Browser tests (on sentinel via rbuild), Neon review of the copy and UX, docs (user guide + self-hosting
-       env var), deploy.
+3. [x] App: button, dialog, details switches, error ring buffer (`app/src/feedback/`).
+4. [x] App: screenshot capture + annotation editor (`capture.ts`, `annotate.ts`).
+5. [x] App: point-at-something (board and schematic items through the hit-test, UI elements; `pick.ts`).
+6. [x] Admin Feedback page (`app/src/pages/feedback-admin.ts`, `/admin/feedback`).
+7. [ ] Upstream: [x] outbox + sender, `FEEDBACK_UPSTREAM_URL` (instance side); [ ] sharedcopper.com receiver and its
+       R2 bucket (the parent thread's, not this one).
+8. [ ] [x] Browser tests (`scripts/feedback-test.sh` on sentinel: server 10/10, browser F1–F6 all pass);
+       [x] docs (`docs/guide/feedback.md`, `docs/deploy.md#feedback`); [ ] deploy **(current)**;
+       [ ] Neon review of the copy (pending: Neon's quota is out until 2026-12-12 1:51 PM PST (21:51Z); shipped with
+       this thread's copy). To review: the dialog, the annotation editor, the pick banner, the admin page, and the
+       guide page.
 
 ## Findings / gotchas
 
@@ -129,6 +133,18 @@ to a copy for the SharedCopper developers.
 - Rate limit: 10 per user per hour, counted from the table (survives restarts).
 - Admin page path: `/admin/feedback` ("admin" is a reserved slug, so no org can shadow it). Admin APIs answer 401
   signed out and 404 to non-admins.
+
+- Picking: Esc ends pick mode, but the same keydown then reached the reopened `<dialog>` as a close request and
+  closed it (F3: the dialog was gone after picking). The pick handler now `preventDefault()`s Esc and resolves on
+  the next task.
+- The first account on a server is its admin, so the browser test's usual "Test" user sees the admin page; the
+  non-admin checks sign in as Bob.
+- modern-screenshot 4.7 copies only the `value` attribute of form controls into its clone: ticked checkboxes showed
+  unticked (the layer panel), chosen options showed the first, and textareas their markup text. `captureWindow`
+  marks the live state in `data-fb-*` attributes for the capture and `onCloneEachNode` turns them into
+  `checked` / `selected` / text content on the clones. Clones may live in another document: no `instanceof`.
+- Sentinel test fixtures (core harness, test boards, fonts, downloads) were copied into this worktree's sentinel
+  checkout from another one; a cold checkout needs them built or fetched first, as for the other browser tests.
 
 ## Things not to do
 

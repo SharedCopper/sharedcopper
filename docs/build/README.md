@@ -241,6 +241,15 @@ bash scripts/viewstate-test.sh         # each user's view of a board: back after
                                        # nothing over /collab, works without storage
 ```
 
+**In-app feedback** ([plan](../../plans/app-feedback.md)): the Send feedback dialog, screenshots with highlight and
+black-out boxes, pointing at board items and controls, the admin Feedback page, and the copy for the developers:
+
+```bash
+bash scripts/feedback-test.sh          # server unit tests, then server + headless Chromium: the dialog, a marked-up
+                                       # screenshot, picks on the board, the admin page, and the upstream copy
+                                       # received by a mock (build/feedback/)
+```
+
 **Decoupling links** ([plan](../../plans/decoupling-links.md)): the "Decouples" field drawn as a line from each bypass
 capacitor to its part's pin (`core-harness/src/decoupling.h`), and the schematic suggester
 (`app/src/collab/schematic.ts`, `decoupling.ts`):

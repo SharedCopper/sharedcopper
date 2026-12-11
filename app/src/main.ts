@@ -6,6 +6,8 @@
 // ?doc=<id> opens any board by id, as the M2 servers' documents from files); /view and ?board=<url> view
 // a board locally.
 
+// (First: the feedback dialog's recent errors start here)
+import "./feedback/errors";
 import { CoreClient } from "./client";
 import type { FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer } from "./protocol";
 import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
@@ -24,6 +26,11 @@ import { resolveName, startCollab, type CollabPage } from "./collab/ui";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
 import { parseRepoPage, resolvePage, type PageTarget, type RepoInfo } from "./repo-urls";
 import { ShortcutsOverlay, typing } from "./shortcuts-overlay";
+import { setFeedbackPage, type Box, type FeedbackSurface } from "./feedback/hooks";
+import { editorFeedbackButton } from "./feedback/button";
+import type { FeedbackPick } from "./feedback-types";
+import type { CollabSession } from "./collab/session";
+import { loadMe } from "./pages/menu";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -508,6 +515,9 @@ stage.addEventListener("drop", (e) => {
 let project: Awaited<ReturnType<typeof openProject>> | null = null;
 /** The name this page goes by (the history's author of what it does over HTTP). */
 let pageUser = "";
+/** The live board's session, and the page's project (for feedback's details). */
+let boardSession: CollabSession | null = null;
+let feedbackProject: ProjectInfo | null = null;
 
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
@@ -568,6 +578,17 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   collabMode = true;
   document.body.classList.add("collab");
   const api = await startCollab(collabPage, params);
+  boardSession = api.session;
+  // A link to an item (the admins' feedback page: ?focus=<x,y,w,h in mm>[&item=<uuid>]): zoomed to it, selected
+  const focus = params.get("focus")?.split(",").map(Number);
+  if (focus?.length === 4 && focus.every(Number.isFinite)) {
+    const [x, y, w, h] = focus.map((v) => v * 1e6);
+    const r = stage.getBoundingClientRect();
+    const nm = Math.max((w * 4) / r.width, (h * 4) / r.height, 2000);
+    await api.view.setViewport(x + w / 2 - (r.width / 2) * nm, y + h / 2 - (r.height / 2) * nm, nm);
+    const item = params.get("item");
+    if (item) await api.select([item]);
+  }
   fabOutputs = api.fabOutputs;
   textGraphics = api.textGraphics;
   boardSetup = api.boardSetup;
@@ -582,6 +603,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     offerDelete(info ? projectTarget(info) : { kind: "board", id: doc, name: meta.title || meta.name || doc });
   }
   if (!info) return;
+  feedbackProject = info;
   const board: BoardSide = {
     view: api.view,
     select: (kiids) => api.select(kiids),
@@ -679,6 +701,7 @@ docMenuBtn.addEventListener("keydown", (e) => {
 /** A project's page: its schematic, and its board when it has one. */
 async function startProject(id: string) {
   const info = await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(id)}`);
+  feedbackProject = info;
   offerDelete(projectTarget(info));
   updateFilesDialog = new UpdateFilesDialog({
     project: { id: info.id, name: info.title || info.name, hasBoard: !!info.board },
@@ -708,5 +731,112 @@ if (repoPage || docParam) {
 } else if (boardParam) {
   void openUrl(boardParam).catch((err) => status(String(err)));
 }
+
+// ---- Send feedback (feedback/): the canvases for screenshots and pointing, the page's details, its file
+const mm = (nm: number) => Math.round(nm / 1000) / 1000;
+const boardDoc = () => params.get("doc");
+
+/** A world box (nm) on @a v's canvas now, in CSS pixels from its top left. */
+function boxOn(v: BoardView, [x, y, w, h]: number[]): Box | null {
+  const a = v.worldToCss(x, y);
+  const b = v.worldToCss(x + w, y + h);
+  return a && b ? { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) } : null;
+}
+
+function boardSurface(v: BoardView): FeedbackSurface {
+  return {
+    canvas: v.canvas,
+    read: () => client.request("sharedcopper.viewer.v1.Snapshot", { surface: "board" }),
+    async pick(x, y) {
+      const item = await v.hitTest(x, y);
+      if (!item) return null;
+      const pick: FeedbackPick = {
+        kind: "board",
+        type: item.type,
+        class: item.class,
+        text: item.text,
+        uuid: item.uuid,
+        ...(item.ref ? { ref: item.ref } : {}),
+        layer: item.layerName,
+        ...(item.netName ? { net: item.netName } : {}),
+        bboxMm: item.bbox.map(mm) as [number, number, number, number],
+        doc: boardDoc() ?? "",
+        seq: boardSession?.serverSeq ?? null,
+      };
+      return { pick, box: boxOn(v, item.bbox) };
+    },
+    boxOf: (p) => (p.kind === "board" && p.doc === (boardDoc() ?? "") ? boxOn(v, p.bboxMm.map((n) => n * 1e6)) : null),
+  };
+}
+
+function schematicSurface(p: NonNullable<typeof project>): FeedbackSurface {
+  const v = p.pane.view;
+  return {
+    canvas: v.canvas,
+    read: () => p.snapshot(),
+    async pick(x, y) {
+      const hit = await p.hitTest(x, y);
+      if (!hit) return null;
+      const sheet = p.current();
+      const pick: FeedbackPick = {
+        kind: "schematic",
+        type: hit.type || "Net",
+        ...(hit.uuid ? { uuid: hit.uuid } : {}),
+        ...(hit.symbol ? { ref: hit.symbol.ref, value: hit.symbol.value } : {}),
+        ...(hit.net ? { net: hit.net } : {}),
+        ...(sheet ? { sheet: sheet.name || "/" } : {}),
+        ...(hit.bbox ? { bboxMm: hit.bbox.map(mm) as [number, number, number, number] } : {}),
+        doc: feedbackProject?.id ?? "",
+        seq: p.session.serverSeq,
+      };
+      return { pick, box: hit.bbox ? boxOn(v, hit.bbox) : null };
+    },
+    boxOf: (pick) => (pick.kind === "schematic" && pick.bboxMm && pick.sheet === ((p.current()?.name || "/") ?? "") ? boxOn(v, pick.bboxMm.map((n) => n * 1e6)) : null),
+  };
+}
+
+/** A live session's state for feedback: no content, only how it's doing. */
+const sessionState = (s: CollabSession) => ({
+  doc: s.doc,
+  connected: s.connected,
+  seq: s.serverSeq,
+  others: s.peers.size,
+  pending: s.pendingCount,
+  rejected: s.rejected.length,
+  lastError: s.lastError,
+  recentEdits: s.latencies.slice(-50).map((l) => ({ seq: l.seq, by: l.kind === "ack" ? "you" : "someone else", ops: l.ops })),
+});
+
+setFeedbackPage({
+  surfaces: () => [...(view ? [boardSurface(view)] : []), ...(project ? [schematicSurface(project)] : [])],
+  app: () => ({
+    repo: repoPage ? `${repoPage.org}/${repoPage.repo}` : null,
+    project: feedbackProject?.id ?? null,
+    board: boardDoc(),
+    boardSeq: boardSession?.serverSeq ?? null,
+    schematicSeq: project?.session.serverSeq ?? null,
+    view: project?.mode() ?? (view ? "board" : null),
+  }),
+  graphics: () => ({
+    board: view?.rendererInfo ?? null,
+    schematic: project?.pane.view?.rendererInfo ?? null,
+  }),
+  collab: () => {
+    const sessions = { ...(boardSession ? { board: sessionState(boardSession) } : {}), ...(project ? { schematic: sessionState(project.session) } : {}) };
+    return Object.keys(sessions).length ? sessions : null;
+  },
+  file: () => {
+    if (feedbackProject)
+      return { label: "A copy of this project (zip)", url: `/api/projects/${encodeURIComponent(feedbackProject.id)}/download?format=native`, name: `${feedbackProject.name}.zip` };
+    const doc = boardDoc();
+    if (doc && boardSession) return { label: "A copy of this board file", url: `/api/boards/${encodeURIComponent(doc)}/download?format=native`, name: `${$("board-name").textContent || doc}.kicad_pcb` };
+    return null;
+  },
+});
+// The toolbar's Feedback button: signed-in users (a server without accounts has none)
+loadMe().then(
+  (me) => editorFeedbackButton(!!me?.user),
+  (e) => console.error("feedback: who is signed in is unknown:", e),
+);
 
 installTestHooks({ client, ready, openUrl, getView: () => view });

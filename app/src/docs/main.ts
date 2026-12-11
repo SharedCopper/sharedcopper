@@ -3,12 +3,14 @@
 // The user guide (docs.html; plans/app-docs.md) at /docs (index.md) and /docs/<page> (docs/guide/<page>.md, rendered
 // at build time by guide-plugin.ts). The pages' links between each other are /docs/<page> already.
 
+// (First: the feedback dialog's recent errors start here)
+import "../feedback/errors";
 import { accountMenu, loadMe } from "../pages/menu";
 import { h } from "../pages/ui";
 import type { GuidePage } from "./types";
 
 /** The guide's pages in reading order; a page not listed here follows them. */
-const ORDER = ["index", "accounts", "projects", "board-editor", "schematic-editor", "sync", "history", "git", "shortcuts"];
+const ORDER = ["index", "accounts", "projects", "board-editor", "schematic-editor", "sync", "history", "git", "shortcuts", "feedback"];
 
 const modules = import.meta.glob<GuidePage>("../../../docs/guide/*.md", { eager: true, import: "default" });
 const rank = (slug: string) => (ORDER.includes(slug) ? ORDER.indexOf(slug) : ORDER.length);

@@ -200,6 +200,27 @@ a.brand {
   max-width: 260px;
 }
 
+/* Send feedback (feedback/button.ts), beside the account button */
+.feedback-btn {
+  margin-right: 8px;
+  background: transparent;
+}
+
+.feedback-btn .ic {
+  width: 16px;
+  height: 16px;
+}
+
+.feedback-error {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  width: max-content;
+  max-width: 260px;
+  color: var(--danger);
+  font-size: 13px;
+}
+
 .account-button {
   gap: 8px;
   min-height: 34px;
@@ -981,7 +1002,8 @@ button.time:hover:not(:disabled) {
 
   .brand-name,
   .account-name,
-  .account-button .caret {
+  .account-button .caret,
+  .feedback-btn > span {
     display: none;
   }
 

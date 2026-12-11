@@ -99,6 +99,16 @@ All environment variables are optional unless noted; the image sets the bundled 
 | `SYMLIB_DIR` | `/app/symlib` | KiCad's official symbol libraries, bundled at image build (`symlib.lock`: `kicad-symbols` 10.0.8), served at `/symlib/` |
 | `SHAREDCOPPER_SOURCE`, `SHAREDCOPPER_REVISION` | Build args `SOURCE_URL`, `GIT_SHA` (CI sets both) | The source offer: `GET /source` redirects to `<SOURCE>/tree/<REVISION>`, and every page links to it. Without both, it answers `503` and the server logs a warning at startup |
 
+#### Feedback
+
+Signed-in users send feedback from the app's **Feedback** button ([the guide](guide/feedback.md)). It is kept on this
+server (the `feedback` table, and screenshots and attached files under `/data/feedback/<id>/`) and read by server
+admins at `/admin/feedback`. When the sender asks, the server also sends a copy to the SharedCopper developers.
+
+| Variable | Default | Description |
+|---|---|---|
+| `FEEDBACK_UPSTREAM_URL` | `https://sharedcopper.com/api/app-feedback` | Where those copies go: an http(s) URL, or `off` to not offer them (the dialog then has no such switch). A copy holds the message, what the sender included, this server's `PUBLIC_URL` and revision, and their email only if they let the developers reply. Copies are sent one at a time from an outbox and retried with backoff for up to a day; each one's state shows on its admin page. Needs `PUBLIC_URL` (each copy names the server it came from): without it copies are off, and setting this anyway stops the server at startup |
+
 ## Accounts, organizations, and access
 
 ### Organizations and uploads
@@ -582,6 +592,11 @@ Core board and project endpoints (see the feature sections below for exports, au
 - `GET /api/boards/<id>/proposals` (agents' proposed edits), `POST /api/boards/<id>/proposals/<pid>/plan` (a preview),
   `POST /api/boards/<id>/proposals/<pid>/answer` (`{accept, reason?}`; an editor or owner: accept applies it as one
   group by "<agent> (accepted by <name>)", or `409` when an item it changes changed since)
+- `GET /api/feedback` (signed in: `{upstream}`), `POST /api/feedback` (signed in; multipart: `feedback` JSON,
+  `screenshot-0`..`screenshot-2` WebP or PNG images of at most 2 MB, optional `file` of at most 20 MB; 10 an hour per
+  user): `201 {id}`
+- Server admins: `GET /api/admin/feedback?status=new|read|done&before=<id>`, `GET|PATCH /api/admin/feedback/<id>`
+  (`{status}`), `GET /api/admin/feedback/<id>/screenshot/<n>`, `GET /api/admin/feedback/<id>/file`
 
 ## Autoroute
 

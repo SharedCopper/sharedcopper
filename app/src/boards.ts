@@ -6,6 +6,9 @@
 // upload alone: a board or a whole KiCad project (a folder, or its zip), or another tool's board (converted to
 // KiCad in this browser or on the server), into a new repo of one of the user's orgs (chips; ?org=<slug> picks it).
 
+// (First: the feedback dialog's recent errors start here)
+import "./feedback/errors";
+
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
 import { convertedBoard, importFailure, isOtherToolBoard, OTHER_TOOL_EXTENSIONS, type ImportReply } from "./convert-formats";
 import type { ConvertMessage, ConvertRequest } from "./convert.worker";

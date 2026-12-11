@@ -78,3 +78,71 @@
 .state-dot.idle {
   background: var(--muted);
 }
+
+/* ---- Feedback received (feedback-admin.ts) */
+
+.feedback-text {
+  margin: 12px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+
+.feedback-shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.feedback-shots img {
+  display: block;
+  max-width: min(100%, 460px);
+  max-height: 320px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.feedback-picks {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.feedback-picks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.feedback-picks code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.feedback-meta {
+  margin: 0 0 8px;
+}
+
+.feedback-meta summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.feedback-meta pre {
+  max-height: 360px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#feedback-filter {
+  margin-bottom: 10px;
+}
