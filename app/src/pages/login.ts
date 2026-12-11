@@ -5,7 +5,8 @@
 // /join/<code> keeps it in a cookie and comes here; a provider's callback without one comes back with
 // ?error=invite_required, a dead invite link with ?error=invite_invalid. The first account on a server (its admin)
 // needs the setup code the server prints in its log instead: /setup/<code> keeps it the same way (?error=
-// setup_required without it, ?error=setup_invalid for a wrong or used one). ?next=<path> is where to go after.
+// setup_required without it, ?error=setup_invalid for a wrong or used one). ?next=<path> is where to go after (by
+// way of /terms, where the server has terms the account hasn't accepted yet: server/src/terms.ts).
 // An app signing in to act for someone (OAuth for agents: oauth-consent.ts) sends them here with its request,
 // signed (?client_id=...&sig=...): auth-client.ts's OAuth plugin sends it with the sign-in, and the server's
 // answer says where to go on (the consent page).
@@ -110,7 +111,7 @@ export async function loginPage(main: HTMLElement, me: Me) {
     const why = m.firstAccount
       ? card("New server?", h("p", { text: "This server has no accounts yet. The first one is its admin and needs the setup code: open the setup link the server printed in its log, then create your account here." }))
       : card("New here?", h("p", { text: "This server is invite-only. Open your invite link to create an account." }));
-    main.append(signInCard, why);
+    main.append(signInCard, why, ...termsNote(me));
     return;
   }
   const name = field("Your name", { id: "signup-name", maxlength: "100", autocomplete: "name" });
@@ -150,4 +151,11 @@ export async function loginPage(main: HTMLElement, me: Me) {
   // Someone with an invite (or the first person) came to make an account: that comes first
   if (m.invited || m.firstAccount) main.append(createCard, signInCard);
   else main.append(signInCard, createCard);
+  main.append(...termsNote(me));
+}
+
+/** Where the server has terms (server/src/terms.ts): that they apply. They're accepted right after signing in. */
+function termsNote(me: Me): HTMLElement[] {
+  if (!me.terms) return [];
+  return [h("p", { className: "muted small" }, "Using SharedCopper means agreeing to its ", h("a", { href: "/terms", text: "Terms of Service" }), " and ", h("a", { href: "/privacy", text: "Privacy Policy" }), ".")];
 }

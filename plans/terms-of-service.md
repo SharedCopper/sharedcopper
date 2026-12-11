@@ -1,0 +1,60 @@
+# Terms of Service and Privacy Policy, accepted by every user
+
+## Goal
+
+User (2026-12-11): every user must agree, now, that the operator may see their designs and use them to develop
+SharedCopper internally, but won't share anything they make.
+
+## Decisions already made
+
+- **Contracting party:** TWILL Technology Inc., a California corporation (the user is co-owner and on its board; the
+  board approved SharedCopper). California law.
+- **AI training: reserved now, opt-out** (user, 2026-12-11, "Reserve it now"; matches the business plan's opt-out
+  decision of 2026-11-25). Public projects may be used; private projects too unless their organization turns it off.
+  So the opt-out toggle ships with these terms.
+- **Contact addresses:** sharedcopper.com has a catch-all to the user (Cloudflare Email Routing MX). One address per
+  purpose, so we see how people use them: `legal@sharedcopper.com` (terms, notices, takedowns) and
+  `privacy@sharedcopper.com` (data access and deletion).
+- **A self-hosted server has no terms.** The operator supplies them: `TERMS_DIR` (a directory with `terms.md` and
+  `privacy.md`, each with `effective: YYYY-MM-DD` front matter). Unset: no terms, no gate, no training toggle. The image
+  ships the hosted service's documents (from `docs/legal/`); the ops repo sets `TERMS_DIR` for app.sharedcopper.com.
+- **Clickwrap, versioned:** a signed-in user who hasn't accepted the current pair (both effective dates) is sent to
+  `/terms` with an accept panel (an "I agree" switch, off until they turn it on, then Accept; the app uses switches,
+  not checkboxes). Each acceptance is a row (user, both dates, time).
+  A new effective date means everyone accepts again; a wording fix that keeps the date doesn't.
+- **Enforced on the server, not just the app:** every authenticated request (session, API token, git, MCP, collab)
+  from a user who hasn't accepted gets a 403 `terms_required` naming the URL, except what's needed to read and accept
+  (`/api/me`, `/api/legal`, `/api/auth/*`, sign-out).
+
+## Plan
+
+1. [x] Draft `docs/legal/terms.md` and `docs/legal/privacy.md`
+2. [ ] **Blocked:** Gemini 4 Neon review of both, and of the accept panel's and org switch's copy (public-facing-review).
+   2026-12-11 2:30 PM PST: the Antigravity quota was used up ("Resets in 23h28m"), so about 2026-12-12 2:00 PM PST.
+3. [x] Server: `server/src/terms.ts` (`TERMS_DIR`, `/api/legal`, `/api/legal/accept`, the gate before routing and on
+   WebSocket upgrades), `terms_acceptances` + `organization.ai_training` (migration `20261211223120_terms_acceptance`)
+4. [x] App: `/terms`, `/privacy` (`app/src/pages/legal.ts`, accept panel); `loadMe` and `api()` send to `/terms`; the
+   org settings switch; footer links and a note on `/login` where the server has terms
+5. [x] Tests (`server/test/terms-test.ts`; accounts-test updated); `docs/deploy.md` env table and routes
+6. [ ] **Current.** Commit, push, image built; check the image with `TERMS_DIR=/app/legal` on sentinel
+7. [ ] Ops: `TERMS_DIR=/app/legal` for app.sharedcopper.com (needs the user's yes for that exact change). Turn it on
+   only after step 2's changes land, so nobody accepts a version that changes the next day
+8. [ ] Verify on prod: existing account is sent to accept; git with a token gets the message
+9. [ ] Before relying on the terms: a lawyer reads them (the user's call; not a blocker for turning them on)
+
+## Findings
+
+- Org settings are better-auth organization `additionalFields` (`allowPublicRepos`, `defaultVisibility`,
+  `agentReview` in `server/src/auth.ts`); `aiTraining` follows them.
+- Not every route goes through `viewerOf`: accounts-http and MCP call `auth.requestViewer` themselves, and many routes
+  turn thrown errors into `{error}` without extra fields. So the gate runs once in `route()` before any route
+  (`Terms.gate`), and on WebSocket upgrades, not inside `viewerOf`.
+- `TERMS_DIR` is optional, not required like `QUOTAS`: Renovate deploys new images on its own, and a required variable
+  would stop prod until ops set it. The startup log says which (`terms: none (TERMS_DIR is unset)`).
+- `bun run auth:schema` agrees with the hand-added `aiTraining` column. It also rewrites the apikey rate-limit
+  defaults (old 86400000/10 → 3600000/5000): pre-existing drift, left alone (better-auth writes those values itself).
+
+## Not to do
+
+- Don't put business content (pricing, tiers) in the terms or this plan: the repo is public.
+- Don't change the ops repo without the user's yes for the exact change.

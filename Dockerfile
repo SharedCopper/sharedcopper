@@ -211,8 +211,8 @@ COPY server/git-hooks server/git-hooks
 COPY server/scripts server/scripts
 # The server imports the wire protocol's and the account pages' types from the app; Node strips
 # type-only imports, those files are here for readers and tools. It runs the conversion code, the
-# repo URL rules, the feedback kinds and limits, the thumbnail kinds and view-state keys, and how sizes read (quota
-# messages) it shares with the page.
+# repo URL rules, the feedback kinds and limits, the thumbnail kinds and view-state keys, how sizes read (quota
+# messages), and heading anchors (the terms) it shares with the page.
 COPY app/src/collab/protocol.ts app/src/collab/protocol.ts
 COPY app/src/account-types.ts app/src/account-types.ts
 COPY app/src/convert-formats.ts app/src/convert-formats.ts
@@ -221,6 +221,10 @@ COPY app/src/feedback-types.ts app/src/feedback-types.ts
 COPY app/src/thumbnail-kinds.ts app/src/thumbnail-kinds.ts
 COPY app/src/viewstate-keys.ts app/src/viewstate-keys.ts
 COPY app/src/bytes.ts app/src/bytes.ts
+COPY app/src/docs/anchors.ts app/src/docs/anchors.ts
+# The hosted service's Terms of Service and Privacy Policy (app.sharedcopper.com sets TERMS_DIR=/app/legal;
+# server/src/terms.ts). A server without TERMS_DIR has no terms.
+COPY docs/legal legal
 # Assign Footprints' list of the official libraries (fp-info.json): KiCad's reader in this core
 RUN node server/scripts/fp-info.mjs core fplib \
  && node server/scripts/precompress.mjs core fonts web fplib/fp-info.json \

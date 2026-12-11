@@ -9,6 +9,7 @@ upstream
 plans
 docs
 !docs/guide
+!docs/legal
 **/node_modules
 app/dist
 app/public/core

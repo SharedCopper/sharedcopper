@@ -8,9 +8,12 @@
 
 import type { Me } from "../account-types";
 import { feedbackButton } from "../feedback/button";
-import { caret, h, initials, menuButton } from "./ui";
+import { caret, h, initials, menuButton, toTerms } from "./ui";
 
 let me: Promise<Me | null> | null = null;
+
+/** The pages a signed-in user who hasn't accepted the server's terms may still open (server/src/terms.ts OPEN_FIRST). */
+const TERMS_OPEN = new Set(["terms", "privacy", "docs", "login"]);
 
 /** Who is signed in, their orgs and invitations; null on a server without accounts (no data dir). Asked once. */
 export function loadMe(): Promise<Me | null> {
@@ -18,9 +21,23 @@ export function loadMe(): Promise<Me | null> {
     const r = await fetch("/api/me", { headers: { accept: "application/json" } });
     if (r.status === 404) return null;
     if (!r.ok) throw new Error(`the server didn't say who is signed in (${r.status} ${r.statusText})`);
-    return (await r.json()) as Me;
+    const m = (await r.json()) as Me;
+    if (m.terms) legalLinks();
+    // Signed in but the server's terms aren't accepted (server/src/terms.ts): accept them first. Only they, the guide
+    // and sign-in stay open, as on the server
+    if (m.termsAccepted === false && !TERMS_OPEN.has(location.pathname.split("/")[1] ?? "")) {
+      toTerms();
+      return new Promise<never>(() => {});
+    }
+    return m;
   })();
   return me;
+}
+
+/** The server's terms in the page's footer, where it has them. */
+function legalLinks() {
+  const foot = document.querySelector("footer.foot");
+  if (foot) foot.append(" ", h("a", { href: "/terms", text: "Terms" }), " ", h("a", { href: "/privacy", text: "Privacy" }));
 }
 
 /** Sign out (better-auth's endpoint), then go to @a to. */

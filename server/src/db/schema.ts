@@ -576,3 +576,21 @@ export const jobTime = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.orgId, t.month] })],
 );
+
+/** A user's acceptance of the server's terms (terms.ts; TERMS_DIR): one row per pair of documents they accepted, kept
+ *  as the record of it. The pair is named by the documents' effective dates. */
+export const termsAcceptances = sqliteTable(
+  "terms_acceptances",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** The Terms of Service's effective date (YYYY-MM-DD). */
+    terms: text().notNull(),
+    /** The Privacy Policy's effective date (YYYY-MM-DD). */
+    privacy: text().notNull(),
+    /** ms since the epoch */
+    at: real().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.terms, t.privacy] })],
+);

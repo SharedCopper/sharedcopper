@@ -70,6 +70,7 @@ import { INVITE_COOKIE, SETUP_COOKIE, type Auth, type OrgRole, type SetupCode } 
 import { bad, cacheHeaders, isolation, json, readJson } from "./http.ts";
 import { folderAt, repoSummaries } from "./repo-http.ts";
 import { pickLimits, type Quotas } from "./quotas.ts";
+import type { Terms } from "./terms.ts";
 import { SlugError, slugProblem } from "./slugs.ts";
 
 export interface AccountsHttp {
@@ -90,6 +91,8 @@ export interface AccountsHttp {
   accessChanged(scope: AccessScope): Promise<void>;
   /** The usage quotas (quotas.ts). */
   quotas: Quotas;
+  /** The server's terms (terms.ts; TERMS_DIR), or null without them. */
+  terms: Terms | null;
 }
 
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
@@ -195,7 +198,7 @@ async function signInMethods(d: AccountsHttp, req: IncomingMessage, res: ServerR
 /** Who is signed in (a session, or a token: Authorization: Bearer scp_...), their orgs and open invitations. */
 async function me(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
   const v = await d.auth.requestViewer(req);
-  if (!v) return json(res, 200, { user: null, orgs: [], folders: [], invitations: [], publicRepos: d.access.publicRepos } satisfies Me);
+  if (!v) return json(res, 200, { user: null, orgs: [], folders: [], invitations: [], publicRepos: d.access.publicRepos, terms: d.terms !== null, termsAccepted: null } satisfies Me);
   const orgs = await d.accounts.userOrgs(v.userId);
   const body: Me = {
     user: { id: v.userId, name: v.name, handle: orgs.find((o) => o.personalOf === v.userId)?.slug ?? null, admin: v.admin },
@@ -211,6 +214,8 @@ async function me(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
     folders: (await d.accounts.userFolders(v.userId)).map((f) => ({ id: f.id, org: f.org, orgName: f.orgName, path: f.path, name: f.name, role: f.role, url: `/${encodePath(`${f.org}/${f.path}`)}` })),
     invitations: await d.accounts.userInvitations(v.userId),
     publicRepos: d.access.publicRepos,
+    terms: d.terms !== null,
+    termsAccepted: d.terms ? await d.terms.accepted(v.userId) : null,
   };
   json(res, 200, body);
 }
@@ -286,6 +291,7 @@ async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, s
       allowPublicRepos: o.allowPublicRepos,
       defaultVisibility: o.defaultVisibility,
       agentReview: o.agentReview,
+      aiTraining: d.terms ? o.aiTraining : null,
     },
     role,
     folders,

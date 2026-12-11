@@ -22,11 +22,18 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = 
   return el;
 }
 
-/** An answer's error message (the server's {error} or better-auth's {message}), or its status. */
+/** Go to the server's terms to accept them (server/src/terms.ts), and come back here after. */
+export function toTerms() {
+  location.assign(`/terms?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`);
+}
+
+/** An answer's error message (the server's {error} or better-auth's {message}), or its status. A refusal until the
+ *  user accepts the server's terms (code terms_required) also goes to them. */
 async function problem(r: Response): Promise<string> {
   const text = await r.text();
   try {
-    const b = JSON.parse(text) as { error?: string; message?: string };
+    const b = JSON.parse(text) as { error?: string; message?: string; code?: string };
+    if (r.status === 403 && b.code === "terms_required") toTerms();
     return b.error ?? b.message ?? `${r.status} ${r.statusText}`;
   } catch {
     return text.trim() || `${r.status} ${r.statusText}`;

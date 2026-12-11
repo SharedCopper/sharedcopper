@@ -7,6 +7,7 @@
 
 import { Marked, type Token, type Tokens } from "marked";
 import type { Plugin } from "vite";
+import { anchor, plain } from "./src/docs/anchors";
 import type { GuidePage, ShortcutSection } from "./src/docs/types";
 
 /** Where operator docs outside the guide (../deploy.md) are read: the repository on GitHub. */
@@ -14,28 +15,6 @@ const REPO_DOCS = "https://github.com/sharedcopper/sharedcopper/blob/master/docs
 const SECTIONS = ["Everywhere", "Board editor", "Schematic editor"] as const;
 
 const isGuidePage = (id: string) => /[\\/]docs[\\/]guide[\\/][a-z0-9-]+\.md$/.test(id);
-
-/** A heading's anchor as GitHub makes it, unique within the page (@a seen counts the ones so far). */
-function anchor(text: string, seen: Map<string, number>): string {
-  const base = text
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\p{M}_\- ]/gu, "")
-    .replace(/ /g, "-");
-  const n = seen.get(base) ?? 0;
-  seen.set(base, n + 1);
-  return n === 0 ? base : `${base}-${n}`;
-}
-
-/** Text without tags or entities (a heading's rendered HTML, for its anchor). */
-const plain = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, "")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&");
 
 /** A link in a guide page, as the app serves it. */
 function href(target: string, page: string): string {

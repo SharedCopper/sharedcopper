@@ -80,6 +80,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | (none) | Sign in with Google: an OAuth client whose redirect URI is `<PUBLIC_URL>/api/auth/callback/google`. Set both or neither; requires `PUBLIC_URL` |
 | `OIDC_PROVIDERS` | (none) | Sign in with OIDC providers (Authentik, Keycloak, Entra ID, Okta, and others): `<id>[,<id>...]`, lowercase letters, digits, and hyphens. For each provider, `OIDC_<ID>_NAME` (button label), `OIDC_<ID>_DISCOVERY_URL` (its `/.well-known/openid-configuration`), `OIDC_<ID>_CLIENT_ID`, and `OIDC_<ID>_CLIENT_SECRET` are all required (`<ID>`: the id in capitals, hyphens as underscores). Register the redirect URI `<PUBLIC_URL>/api/auth/callback/<id>`. Scopes `openid email profile`, PKCE. Requires `PUBLIC_URL` |
 | `SIGNUP` | `invite` | `invite`: a new account needs an invite created by a server admin (`node server/src/admin.ts --data /data invite create`, or `POST /api/invites`), and the person opens its link, `<PUBLIC_URL>/join/<code>`, before signing up. The first account on a server with no users needs no invite, only the one-time setup code from the server's log ([below](#organizations-and-uploads)), and becomes its admin. `open`: anyone may sign up (the first account still needs the setup code). Anything else stops the server at startup. There are no passwords: accounts sign in with a passkey, GitHub, Google, or an OIDC provider |
+| `TERMS_DIR` | (none: no terms) | A directory with the operator's Terms of Service (`terms.md`) and Privacy Policy (`privacy.md`), Markdown starting with front matter: `title: ...` and `effective: YYYY-MM-DD`. Every signed-in user accepts both at `/terms` before anything else: until they do, the pages send them there and API calls, git, and agents get `403 {"code": "terms_required"}` naming the URL. A new `effective` date asks everyone again; each acceptance is kept (`terms_acceptances`). It also gives each org the owners' switch for AI training on its private repos (on by default). The image holds app.sharedcopper.com's documents at `/app/legal` (`docs/legal/` in this repo); another server writes its own. A missing or malformed file stops the server at startup. `server/src/terms.ts` |
 
 #### Public repos, caching, and mirrors
 
@@ -292,6 +293,8 @@ extensions by default, and public repo data is not cached at the edge.
 - `/login`: sign in with a passkey, GitHub, Google, or an OIDC provider (there are no passwords), or create an account
   with an invite (`/join/<code>`).
 - `/settings`: passkeys, linked sign-ins, API tokens, and (for server admins) invite links.
+- `/terms` and `/privacy`: the server's Terms of Service and Privacy Policy, where it has them (`TERMS_DIR`), and
+  accepting them.
 - `/<org>`: an organization's repos, members, and settings.
 - `/`: your repos (when signed out: public repos) and the upload form.
 - `/docs` and `/docs/<page>`: the user guide (`docs/guide/`, built into the app; no accounts needed). Every page's

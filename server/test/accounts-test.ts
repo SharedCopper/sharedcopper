@@ -76,7 +76,7 @@ const http = createServer((req, res) => {
   const parts = new URL(req.url ?? "/", "http://x").pathname.split("/").filter(Boolean);
   void (async () => {
     if (parts[0] === "api" && parts[1] === "auth") return server.handler(req, res);
-    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async (orgId) => void orgChanges.push(orgId), accessChanged: async (scope) => void accessChanges.push(scope), quotas }, req, res, parts)) return;
+    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async (orgId) => void orgChanges.push(orgId), accessChanged: async (scope) => void accessChanges.push(scope), quotas, terms: null }, req, res, parts)) return;
     res.writeHead(404).end();
   })().catch((e) => {
     // (As main.ts: a thrown bad() is its status)
@@ -656,7 +656,7 @@ test("the pages' endpoints: sign-in methods, /api/me, an org's page; invitations
   assert.equal(m.invited, true);
 
   // /api/me: nobody, then an owner with their personal org first
-  assert.deepEqual((await getJson<Me>("/api/me")).body, { user: null, orgs: [], folders: [], invitations: [], publicRepos: true });
+  assert.deepEqual((await getJson<Me>("/api/me")).body, { user: null, orgs: [], folders: [], invitations: [], publicRepos: true, terms: false, termsAccepted: null });
   const owner = await signUp("owner@example.com", "Olive Owner", "olive");
   const ownerCookie = (await ctx.test.login({ userId: owner.id })).headers.get("cookie")!;
   const team = await server.instance.api.createOrganization({ headers: new Headers({ cookie: ownerCookie }), body: { name: "HW Team", slug: "hw-team" } });

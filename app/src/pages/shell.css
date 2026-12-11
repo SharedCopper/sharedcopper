@@ -675,6 +675,101 @@ input.secret {
   outline-offset: 0;
 }
 
+/* ---- Long-form articles: the user guide (docs.html) and the server's terms (pages/legal.ts) */
+
+.guide {
+  max-width: 76ch;
+  line-height: 1.6;
+}
+
+.guide h1 {
+  font-size: 24px;
+  margin: 16px 0 8px;
+}
+
+.guide h2 {
+  font-size: 18px;
+  margin: 28px 0 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.guide h3 {
+  font-size: 15px;
+  margin: 20px 0 6px;
+}
+
+.guide :is(h2, h3, h4) {
+  scroll-margin-top: 16px;
+}
+
+.guide p,
+.guide ul,
+.guide ol {
+  margin: 0 0 12px;
+}
+
+.guide li + li {
+  margin-top: 4px;
+}
+
+.guide code {
+  font: 0.92em ui-monospace, "Cascadia Mono", Consolas, monospace;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.guide pre {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+
+.guide pre code {
+  border: 0;
+  padding: 0;
+  background: none;
+}
+
+.guide table {
+  border-collapse: collapse;
+  margin: 0 0 16px;
+  display: block;
+  overflow-x: auto;
+}
+
+.guide th,
+.guide td {
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.guide th {
+  background: var(--bg);
+}
+
+.guide blockquote {
+  margin: 0 0 12px;
+  padding: 4px 14px;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
+}
+
+/* The terms' accept panel (pages/legal.ts) */
+.accept-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 8px;
+}
+
 /* ---- Switch (pages/ui.ts toggle) */
 
 .switch-row {

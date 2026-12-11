@@ -50,6 +50,9 @@
 //   QUOTAS / --quotas                          required with a data dir: off (no limits) or each org's limits, e.g.
 //                                              private-repos=3,storage=500MB,job-minutes=120,open-docs=10 (a quota left
 //                                              out has no limit; quotas.ts, docs/deploy.md)
+//   TERMS_DIR                                  the operator's Terms of Service and Privacy Policy (terms.md and
+//                                              privacy.md there; terms.ts): every user accepts them before anything
+//                                              else. Unset: no terms. Needs a data dir
 //   CACHE_PURGE                                required with PUBLIC_REPOS=allow: cloudflare (CLOUDFLARE_ZONE_ID and
 //                                              CLOUDFLARE_API_TOKEN, scoped Zone > Cache Purge) or none (no edge cache):
 //                                              public repos' data is purged by tag when who may read it changes
@@ -177,6 +180,7 @@ import { bad, cacheHeaders, isolation, json, readBytes, readJson, sendFile, send
 import { folderAt, repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import { slugProblem } from "./slugs.ts";
 import { describeLimits, FsStorageMeter, Quotas, quotasPolicy } from "./quotas.ts";
+import { loadLegal, Terms } from "./terms.ts";
 import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
 import { mcadApi, mcadPeerCall } from "./mcad/api.ts";
@@ -305,6 +309,9 @@ let access: Access | null = null;
 let purger: CachePurger | null = null;
 // Usage quotas (quotas.ts), with accounts: per org, the server's limits (QUOTAS) and an admin's per org
 let quotas: Quotas | null = null;
+// The operator's terms (terms.ts; TERMS_DIR), with accounts
+let terms: Terms | null = null;
+if (env.TERMS_DIR && !db) throw new Error("TERMS_DIR needs a data dir: terms are accepted by accounts");
 if (db) {
   const oauth = (prefix: string) => {
     const id = env[`${prefix}_CLIENT_ID`] || null;
@@ -360,6 +367,10 @@ if (db) {
   const methods = signInMethods(settings);
   console.log(`accounts: sign-in with ${methods.on.join(", ") || "nothing"}; sign-up ${settings.signup === "open" ? "open to anyone" : "by invite"} (SIGNUP)`);
   for (const m of methods.off) console.warn(`warning: accounts: no sign-in with ${m}`);
+  if (env.TERMS_DIR) {
+    terms = new Terms({ db, accounts, viewer: viewerOf, publicUrl: cfg.publicUrl }, loadLegal(resolve(env.TERMS_DIR)));
+    console.log(`terms: every user accepts "${terms.terms.title}" (${terms.terms.effective}) and "${terms.privacy.title}" (${terms.privacy.effective}) (TERMS_DIR)`);
+  } else console.log("terms: none (TERMS_DIR is unset)");
 }
 // The projects as git repositories (B3b): git's own http-backend, so git must be installed
 let gitBridge: FileGitBridge | null = null;
@@ -1629,6 +1640,9 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(302, { ...isolation, Location: sourceUrl });
     return res.end();
   }
+  // The operator's terms: a user who hasn't accepted them reaches only them (and sign-in) until they do
+  if (terms && (await terms.gate(req, res, parts, url))) return;
+  if (terms && (await terms.route(req, res, parts))) return;
 
   // OAuth discovery for agents (plans/mcp-agents.md step 8): /api/mcp's protected resource metadata (RFC 9728) and
   // the authorization server's (RFC 8414, for the issuer /api/auth), served by better-auth's MCP plugin
@@ -1648,7 +1662,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return mcpRoute(mcpHost, req, res);
   }
   // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
-  if (auth && accounts && access && setup && quotas && (await accountsRoute({ auth, accounts, access, thumbnailOf, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged, quotas }, req, res, parts))) return;
+  if (auth && accounts && access && setup && quotas && (await accountsRoute({ auth, accounts, access, thumbnailOf, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged, quotas, terms }, req, res, parts))) return;
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
   if (feedbackHttp && (await feedbackRoute(feedbackHttp, req, res, parts, url.searchParams))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
@@ -1692,6 +1706,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       // The account pages (app/src/pages/): sign in, settings, an org's page (/<org>: the page asks
       // /api/orgs/<org>, so the shell says nothing of whether it exists), and a new repo (the home page's upload)
       if (parts.length === 1 && (parts[0] === "login" || parts[0] === "settings" || !slugProblem(parts[0])) && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
+      // The operator's terms (terms.ts), where the server has them
+      if (terms && parts.length === 1 && (parts[0] === "terms" || parts[0] === "privacy") && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
       if (parts.length === 1 && parts[0] === "new" && sendPage(req, res, appDir, "boards.html", "shell", cfg.publicUrl)) return;
       // The server admins' pages: feedback, and orgs' name requests (each asks its /api/admin/... API, which says
       // who may read it)
@@ -1737,13 +1753,13 @@ const wss = new WebSocketServer({
       }
       if (host !== String(req.headers.host).toLowerCase()) return done(false, 403, "cross-site WebSocket");
     }
-    viewerOf(req).then(
-      (v) => {
-        socketViewers.set(req, v);
-        done(true);
-      },
-      (e) => done(false, (e as { status?: number }).status ?? 500, String((e as Error).message ?? e)),
-    );
+    (async () => {
+      const v = await viewerOf(req);
+      // (A user who hasn't accepted the terms: the page is sent to /terms before it connects)
+      if (v && terms && !(await terms.accepted(v.userId))) return done(false, 403, terms.refusal());
+      socketViewers.set(req, v);
+      done(true);
+    })().catch((e) => done(false, (e as { status?: number }).status ?? 500, String((e as Error).message ?? e)));
   },
 });
 

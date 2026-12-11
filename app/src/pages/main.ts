@@ -10,6 +10,7 @@
 //   /<org>/<folder path>          a folder in it (folder.ts; plans/orgs-and-folders.md)
 //   /<repo path>/-/settings       a repo's settings (repo-settings.ts): <org>[/<folder path>]/<repo>
 //   /admin/feedback               server admins: the feedback sent from the app (feedback-admin.ts)
+//   /terms, /privacy              the server's terms, and accepting them (legal.ts; only where it has terms)
 //   /admin/names                  server admins: the other names orgs' owners asked for (names-admin.ts)
 
 // (First: the feedback dialog's recent errors start here)
@@ -29,6 +30,7 @@ async function route() {
   }
   if (segs.length === 1 && segs[0] === "login") return (await import("./login")).loginPage(main, me);
   if (segs.length === 1 && segs[0] === "settings") return (await import("./settings")).settingsPage(main, me);
+  if (segs.length === 1 && (segs[0] === "terms" || segs[0] === "privacy")) return (await import("./legal")).legalPage(main, me, segs[0]);
   if (segs.length === 1) return (await import("./org")).orgPage(main, me, segs[0]);
   if (segs.length === 2 && segs[0] === "oauth" && segs[1] === "consent") return (await import("./oauth-consent")).consentPage(main, me);
   if (segs.length === 2 && segs[0] === "admin" && segs[1] === "feedback") return (await import("./feedback-admin")).feedbackAdminPage(main, me);

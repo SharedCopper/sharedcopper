@@ -118,6 +118,7 @@ export const organization = sqliteTable("organization", {
   ),
   defaultVisibility: text("default_visibility").default("private"),
   agentReview: text("agent_review"),
+  aiTraining: integer("ai_training", { mode: "boolean" }).default(true),
 });
 
 export const member = sqliteTable(

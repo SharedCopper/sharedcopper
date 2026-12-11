@@ -34,6 +34,8 @@ export interface OrgSettings {
   defaultVisibility: RepoVisibility;
   /** "review": agents' edits in its repos wait for an editor (plans/mcp-agents.md step 5a). */
   agentReview: "review" | "live";
+  /** Whether its private repos may be used to train the operator's AI features (terms.ts; plans/terms-of-service.md). */
+  aiTraining: boolean;
 }
 
 /** Where an agent's edit must wait for review (AccountsDb.agentReview): the levels that say so, nearest first. */
@@ -139,10 +141,11 @@ const orgColumns = {
   allowPublicRepos: t.organization.allowPublicRepos,
   defaultVisibility: t.organization.defaultVisibility,
   agentReview: t.organization.agentReview,
+  aiTraining: t.organization.aiTraining,
 };
 
 /** An org row with its settings (rows made before the columns had defaults: public repos allowed, new ones private). */
-const orgRow = (r: { id: string; slug: string; name: string; personalOf: string | null; allowPublicRepos: boolean | null; defaultVisibility: string | null; agentReview: string | null }): Org & OrgSettings => ({
+const orgRow = (r: { id: string; slug: string; name: string; personalOf: string | null; allowPublicRepos: boolean | null; defaultVisibility: string | null; agentReview: string | null; aiTraining: boolean | null }): Org & OrgSettings => ({
   id: r.id,
   slug: r.slug,
   name: r.name,
@@ -150,6 +153,7 @@ const orgRow = (r: { id: string; slug: string; name: string; personalOf: string 
   allowPublicRepos: r.allowPublicRepos ?? true,
   defaultVisibility: r.defaultVisibility === "public" ? "public" : "private",
   agentReview: r.agentReview === "review" ? "review" : "live",
+  aiTraining: r.aiTraining ?? true,
 });
 
 /** The branch a new repo starts on: master, as SharedCopper's git remote serves (git.ts GIT_BRANCH). */
@@ -463,13 +467,13 @@ export class AccountsDb {
   /** Org @a orgId's visibility settings, or null when there's no such org. */
   async orgSettings(orgId: string): Promise<OrgSettings | null> {
     const r = await this.db.drizzle
-      .select({ allowPublicRepos: t.organization.allowPublicRepos, defaultVisibility: t.organization.defaultVisibility, agentReview: t.organization.agentReview })
+      .select({ allowPublicRepos: t.organization.allowPublicRepos, defaultVisibility: t.organization.defaultVisibility, agentReview: t.organization.agentReview, aiTraining: t.organization.aiTraining })
       .from(t.organization)
       .where(eq(t.organization.id, orgId))
       .get();
     if (!r) return null;
     // (Rows made before the columns had their defaults: an org allows public repos; new repos are private)
-    return { allowPublicRepos: r.allowPublicRepos ?? true, defaultVisibility: r.defaultVisibility === "public" ? "public" : "private", agentReview: r.agentReview === "review" ? "review" : "live" };
+    return { allowPublicRepos: r.allowPublicRepos ?? true, defaultVisibility: r.defaultVisibility === "public" ? "public" : "private", agentReview: r.agentReview === "review" ? "review" : "live", aiTraining: r.aiTraining ?? true };
   }
 
   /** Change org @a orgId's visibility settings (the server's own path; owners also change them through
@@ -479,6 +483,7 @@ export class AccountsDb {
     if (s.allowPublicRepos !== undefined) set.allowPublicRepos = s.allowPublicRepos;
     if (s.defaultVisibility !== undefined) set.defaultVisibility = s.defaultVisibility;
     if (s.agentReview !== undefined) set.agentReview = s.agentReview;
+    if (s.aiTraining !== undefined) set.aiTraining = s.aiTraining;
     if (Object.keys(set).length) await this.db.drizzle.update(t.organization).set(set).where(eq(t.organization.id, orgId)).run();
   }
 

@@ -69,6 +69,27 @@ export interface Me {
   invitations: InvitationForMe[];
   /** The server allows public repos (PUBLIC_REPOS=allow). */
   publicRepos: boolean;
+  /** The server has terms that every user accepts (/terms, /privacy; server/src/terms.ts). */
+  terms: boolean;
+  /** Whether the signed-in user accepted the server's current terms: null signed out, or on a server without terms. */
+  termsAccepted: boolean | null;
+}
+
+/** One of a server's legal documents (server/src/terms.ts): its title, effective date (YYYY-MM-DD), and HTML. */
+export interface LegalDoc {
+  title: string;
+  effective: string;
+  html: string;
+}
+
+/** GET /api/legal: the server's Terms of Service and Privacy Policy (404 on a server without them). */
+export interface Legal {
+  terms: LegalDoc;
+  privacy: LegalDoc;
+  /** Whether the signed-in user accepted this pair; null signed out. */
+  accepted: boolean | null;
+  /** Their personal org's AI training setting; null signed out. */
+  aiTraining: boolean | null;
 }
 
 /** A repo in a list (the home page, an org's page). */
@@ -134,8 +155,9 @@ export interface FolderEntry {
  *  members (owners: its invitations). */
 export interface OrgPage {
   /** `slug` is the main one, whichever name was asked for; `aliases`, its other names (their URLs go to it);
-   *  `aliasRequests`, the names its owners asked for that wait for a server admin (owners and admins; else null). */
-  org: { id: string; slug: string; aliases: string[]; aliasRequests: string[] | null; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility; agentReview: "review" | "live" };
+   *  `aliasRequests`, the names its owners asked for that wait for a server admin (owners and admins; else null); `aiTraining`, whether its private repos may train the
+   *  operator's AI features (null on a server without terms: server/src/terms.ts). */
+  org: { id: string; slug: string; aliases: string[]; aliasRequests: string[] | null; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility; agentReview: "review" | "live"; aiTraining: boolean | null };
   /** The viewer's role there, or null. */
   role: OrgRole | null;
   folders: FolderEntry[];

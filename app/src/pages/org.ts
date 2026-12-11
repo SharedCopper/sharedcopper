@@ -203,7 +203,7 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
 
     // Settings: public repos (the server must allow them too), and a new repo's visibility (public only while allowed)
     const saved = statusLine();
-    const update = async (data: { allowPublicRepos?: boolean; defaultVisibility?: "public" | "private" }) => {
+    const update = async (data: { allowPublicRepos?: boolean; defaultVisibility?: "public" | "private"; aiTraining?: boolean }) => {
       saved.set("");
       try {
         unwrap(await authClient.organization.update({ data, organizationId: org.id }));
@@ -256,6 +256,7 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
         h("h2", { text: "Organization settings" }),
         allow.el,
         h("div", { className: "field" }, h("span", { text: "New repositories start as" }), visibility.el),
+        ...aiTrainingControl(org.aiTraining, update),
         saved.el,
         review.el,
       ),
@@ -264,6 +265,22 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
 
   // ---- Names (owners, server admins)
   if (owner || me.user?.admin) main.append(namesCard(org, !!me.user?.admin));
+}
+
+/** AI training on the org's private repos, where the server's terms reserve it (server/src/terms.ts; null: they don't):
+ *  the switch and what it means. */
+function aiTrainingControl(on: boolean | null, update: (data: { aiTraining: boolean }) => Promise<boolean>): HTMLElement[] {
+  if (on === null) return [];
+  const training = toggle("Use private projects to improve SharedCopper's AI", on, async (v) => {
+    if (!(await update({ aiTraining: v }))) training.set(!v);
+  });
+  const about = h(
+    "p",
+    { className: "muted small" },
+    "SharedCopper's AI features may learn from this organization's private repositories while this is on. Public repositories may be used either way. ",
+    h("a", { href: "/terms#ai-and-machine-learning", text: "Terms of Service" }),
+  );
+  return [training.el, about];
 }
 
 /** Owners and server admins: the org's names. The main one is in its URLs; each alias sends its links there. Owners
