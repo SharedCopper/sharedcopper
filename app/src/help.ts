@@ -28,6 +28,7 @@ export const HELP = {
   "update-schematic": "sync#update-schematic-from-pcb",
   "assign-footprints": "sync#assign-footprints",
   decoupling: "sync#decoupling-links-across-schematic-and-board",
+  proposals: "agents#review-an-agents-edits",
 } as const;
 
 export type HelpTopic = keyof typeof HELP;
