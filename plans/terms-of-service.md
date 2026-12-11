@@ -36,9 +36,23 @@ SharedCopper internally, but won't share anything they make.
 4. [x] App: `/terms`, `/privacy` (`app/src/pages/legal.ts`, accept panel); `loadMe` and `api()` send to `/terms`; the
    org settings switch; footer links and a note on `/login` where the server has terms
 5. [x] Tests (`server/test/terms-test.ts`; accounts-test updated); `docs/deploy.md` env table and routes
-6. [ ] **Current.** Commit, push, image built; check the image with `TERMS_DIR=/app/legal` on sentinel
+6. [ ] **Current.** Committed `a79f7f1` on local `master`, **not pushed**: it sits on the usage-quotas thread's
+   unpushed commits (`c0d71b9`, `0f1aeb7`) and the org-aliases one (`eb62e61`), and usage quotas must not reach the
+   remote before ops sets `QUOTAS` (`plans/usage-quotas.md`: the image stops without it). Push once they're pushed,
+   in order. Then check the image with `TERMS_DIR=/app/legal` on sentinel.
+   - When rebasing onto `origin/master`: it has `20261211195917_oauth_mcp` (B5 step 8), made beside this branch's
+     migrations. Regenerate `20261211223120_terms_acceptance` after the others are rebased, so its `snapshot.json`
+     includes the OAuth tables (else the next `db:generate` re-creates them).
 7. [ ] Ops: `TERMS_DIR=/app/legal` for app.sharedcopper.com (needs the user's yes for that exact change). Turn it on
-   only after step 2's changes land, so nobody accepts a version that changes the next day
+   only after step 2's changes land, so nobody accepts a version that changes the next day. Staged (not applied), in
+   `servers/jackson/stacks/sharedcopper/compose.yml` after `CACHE_PURGE`/`PUBLIC_REPOS`:
+
+   ```yaml
+         # Terms of Service and Privacy Policy (TWILL Technology Inc.), in the image
+         # at /app/legal (SharedCopper's docs/legal/): every user accepts them before
+         # anything else, and again when their effective dates change.
+         TERMS_DIR: /app/legal
+   ```
 8. [ ] Verify on prod: existing account is sent to accept; git with a token gets the message
 9. [ ] Before relying on the terms: a lawyer reads them (the user's call; not a blocker for turning them on)
 
