@@ -99,8 +99,8 @@ std::string SchEditSetProps( int aSch, const std::string& aKiid, const std::stri
 int SchReplaceDuplicateKiids( int aSch );
 
 /// The top-level items of a sheet file ("" for all files): [{"kiid","class","parent","x","y","bbox",
-/// "ref"?}] (nm; "ref": a symbol's reference on the first sheet showing it, a sheet's name), at most
-/// @a aLimit (0: all).
+/// "ref"?, "pins"?, "power"?}] (nm; "ref": a symbol's reference on the first sheet showing it, a sheet's name;
+/// "pins": a symbol's unit's pins there; "power": a power symbol), at most @a aLimit (0: all).
 std::string SchListItems( int aSch, const std::string& aFile, int aLimit );
 
 /// Base64 as the op states use it.

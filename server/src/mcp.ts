@@ -13,12 +13,9 @@
 // (list_proposals; the editor's Agent proposals panel). Schematics: schematic_summary, and set_symbol_fields (live or
 // dryRun: the schematic editor has no proposals panel yet).
 
-import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createRequire } from "node:module";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { McpServer } from "@modelcontextprotocol/server";
-import { initWasm, Resvg } from "@resvg/resvg-wasm";
 import { z } from "zod";
 import type { Viewer } from "./access.ts";
 import type { AgentReviewRule } from "./accounts-db.ts";
@@ -27,6 +24,7 @@ import type { KiCadCore } from "./core.ts";
 import type { DocHost } from "./doc-host.ts";
 import type { ItemRow } from "./model.ts";
 import { SCH_DOC_PREFIX } from "./projects.ts";
+import { BOARD_BACKGROUND, svgToPng } from "./raster.ts";
 import type { DocSession } from "./session.ts";
 
 /** A board as the list shows it (main.ts boardsWithUrls). */
@@ -90,17 +88,11 @@ export function agentName(v: Viewer): string {
 /** Item classes find_items filters by, as the core names them (KiCad's class names). */
 const ITEM_CLASSES = ["FOOTPRINT", "PCB_TRACK", "PCB_ARC", "PCB_VIA", "ZONE", "PCB_SHAPE", "PCB_TEXT", "PCB_TEXTBOX", "PCB_DIMENSION", "PCB_GROUP", "PCB_TARGET"] as const;
 
-/** resvg's wasm, loaded on the first render. */
-let resvgReady: Promise<void> | null = null;
-const resvg = () => (resvgReady ??= readFile(createRequire(import.meta.url).resolve("@resvg/resvg-wasm/index_bg.wasm")).then((wasm) => initWasm(wasm)));
-
 /** A side as render_board draws it: KiCad's layers (`pcb export svg`), the back seen from behind. */
 const SIDES = {
   top: { layers: "Edge.Cuts,F.SilkS,F.Mask,F.Cu", mirror: false },
   bottom: { layers: "Edge.Cuts,B.SilkS,B.Mask,B.Cu", mirror: true },
 } as const;
-/** KiCad's default board background (the SVG's own background is transparent). */
-const BOARD_BACKGROUND = "#001023";
 
 /** A footprint's own fields (KiCad's mandatory fields), set as its properties; the rest are free fields. */
 const MANDATORY_FIELDS = new Set(["Reference", "Value", "Datasheet", "Description"]);
@@ -356,9 +348,7 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
         if (!r.ok || !r.files.length) {
           throw new Error(`KiCad's SVG export failed: ${r.error ?? (r.report.filter((l) => l.severity === "error").map((l) => l.text.trim()).join(" ") || "no file")}`);
         }
-        await resvg();
-        const svg = Buffer.from(r.files[0].data, "base64").toString("utf8");
-        const png = new Resvg(svg, { fitTo: { mode: "width", value: width }, background: BOARD_BACKGROUND }).render().asPng();
+        const png = await svgToPng(Buffer.from(r.files[0].data, "base64").toString("utf8"), width, BOARD_BACKGROUND);
         return {
           content: [
             { type: "image" as const, data: Buffer.from(png).toString("base64"), mimeType: "image/png" },

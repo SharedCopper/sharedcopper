@@ -89,6 +89,8 @@ export interface RepoSummary {
   url: string;
   /** ms since the epoch (UTC) */
   createdAt: number;
+  /** Its thumbnail (GET /api/projects/<id>/thumbnail[?kind=]: its project's), null: none (no project). */
+  thumbnail: string | null;
 }
 
 /** GET /api/repos: the signed-in user's orgs' repos, or signed out the public ones (none when the server has none). */

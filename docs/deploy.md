@@ -67,6 +67,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 | `DOC_IDLE_S` | `600` | Close a document (a board, or a project's schematic) once no page, request, or job has used it for this many seconds, with its snapshot written first; it reopens on its next use (pages reconnect as after a restart; from its snapshot, about 0.1 s for the ESP-XB2 head and 1.5 s for 70 MB vme-wren: [results](build/hosting-phase1-results.md)). Keeps memory to the documents in use. `0`: never; a negative or non-numeric value stops the server at startup |
 | `MAX_UPLOAD_MB` | `100` | Largest board or project upload (also applies to an unpacked project zip) |
 | `CORE_THREADS` | `8` | KiCad's worker threads in the server's core (DRC, zone fill) |
+| `THUMBNAIL_QUIET_S` | `60` | Draw a changed project's list thumbnails again once it has had no edit for this many seconds (at most 10 minutes after its first change); `server/src/thumbnails.ts`. Each drawing is a job: a few seconds for a 3D view, under a second for the others. A negative or non-numeric value stops the server at startup |
 
 #### Authentication and sign-up
 
@@ -621,6 +622,12 @@ Core board and project endpoints (see the feature sections below for exports, au
 - `GET /api/projects/<id>/schematic[?seq=N]` (the schematic document's sheet files now, or rebuilt at an earlier seq:
   `{seq, files}`)
 - `GET /api/projects/<id>/download?format=kicad10|native[&force=1]`
+- `GET /api/projects/<id>/thumbnail[?kind=iso-front|iso-back|pcb-top|pcb-bottom|schematic-part|schematic-sheet]`
+  (the project's picture in the lists: the viewer's own kind, else the project's choice; a PNG, or the uploaded
+  image; `ETag`, revalidated each time; `503` with `Retry-After` while it is being drawn the first time),
+  `GET|PUT /api/projects/<id>/thumbnail/settings` (`{kind}`: `auto` or one of the kinds above, or `image`; an owner),
+  `PUT|DELETE /api/projects/<id>/thumbnail/image` (the body: a PNG, JPEG, or WebP of at most 2 MB; an owner). Drawn by
+  the server's job worker and kept in the data dir under `projects/<id>/thumbnails/`
 - A project's schematic is the collaborative document `sch:<id>` on `/collab`.
 - `POST /api/mcp`: agents over MCP (Streamable HTTP, stateless; `server/src/mcp.ts`, plans/mcp-agents.md). An API
   token only (`Authorization: Bearer scp_...`; a session cookie is not a sign-in here, and a browser request from

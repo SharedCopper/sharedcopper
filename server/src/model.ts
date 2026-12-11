@@ -73,6 +73,9 @@ export interface ItemRow {
   x?: number;
   y?: number;
   bbox?: [number, number, number, number];
+  /** A schematic symbol's unit's pins, and whether it's a power symbol (core-harness/src/sch_collab.h SchListItems). */
+  pins?: number;
+  power?: boolean;
 }
 
 /** The pseudo item holding the document's .kicad_pro (core-harness/src/project_file.h). */

@@ -59,6 +59,8 @@ export interface RepoHttp {
   purger: CachePurger;
   db: MetaDb;
   git: GitBridge | null;
+  /** A repo's thumbnail's URL (thumbnails.ts: its project's), or null. */
+  thumbnailOf(repo: string): string | null;
   /** Who sent a request: a token's owner or its session's user (auth.ts), or null; throws a 401 for a bad token. */
   viewer(req: IncomingMessage): Promise<Viewer | null>;
   /** A git client's token (auth.ts Auth.tokenViewer). */
@@ -80,7 +82,7 @@ export async function repoHeaders(access: Access, repo: Repo, immutable = false)
 }
 
 /** @a repos as the lists show them (the home page, an org's page), in the same order. */
-export async function repoSummaries(access: Access, accounts: AccountsDb, repos: readonly Repo[]): Promise<RepoSummary[]> {
+export async function repoSummaries(access: Access, accounts: AccountsDb, repos: readonly Repo[], thumbnailOf: (repo: string) => string | null): Promise<RepoSummary[]> {
   const names = await accounts.repoNames(repos.map((r) => r.id));
   const allows = new Map<string, boolean>();
   const out: RepoSummary[] = [];
@@ -100,6 +102,7 @@ export async function repoSummaries(access: Access, accounts: AccountsDb, repos:
       public: access.publicRepos && r.visibility === "public" && allows.get(r.orgId)!,
       url: repoBase(n.path),
       createdAt: r.createdAt,
+      thumbnail: thumbnailOf(r.id),
     });
   }
   return out;
@@ -373,8 +376,8 @@ async function repoList(d: RepoHttp, req: IncomingMessage, res: ServerResponse) 
   if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
   const viewer = await d.viewer(req);
   let body: RepoList;
-  if (viewer) body = { scope: "mine", repos: await repoSummaries(d.access, d.accounts, await d.accounts.reposOf(viewer.userId)) };
-  else body = { scope: "public", repos: d.access.publicRepos ? await repoSummaries(d.access, d.accounts, await d.accounts.publicRepos(PUBLIC_LIST_LIMIT)) : [] };
+  if (viewer) body = { scope: "mine", repos: await repoSummaries(d.access, d.accounts, await d.accounts.reposOf(viewer.userId), d.thumbnailOf) };
+  else body = { scope: "public", repos: d.access.publicRepos ? await repoSummaries(d.access, d.accounts, await d.accounts.publicRepos(PUBLIC_LIST_LIMIT), d.thumbnailOf) : [] };
   json(res, 200, body);
 }
 

@@ -15,6 +15,7 @@
 
 import { currentAccount } from "./account";
 import type { HighContrastMode, ObjectOpacity, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
+import type { PersonalKind } from "./thumbnail-kinds";
 
 export interface ViewState {
   /** Board layers by KiCad's canonical name ("F.Cu"), object toggles by their name ("Tracks"). */
@@ -37,6 +38,9 @@ export interface ViewState {
   polar?: boolean;
   /** A project's schematic (kept under the project's key, "project:<id>"). */
   schematic?: SchematicView;
+  /** What every list's project thumbnails show for this viewer (kept under LISTS_VIEW_KEY); none: each project's
+   *  own choice. */
+  thumbnail?: PersonalKind;
 }
 
 /** This user's view of a project's schematic. */

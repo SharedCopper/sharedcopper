@@ -231,6 +231,8 @@ export class DocSession {
   readonly startedFrom: number;
   /** When the last group was accepted (ms since the epoch), or 0. */
   lastChange = 0;
+  /** Called after each accepted group (onChange). */
+  private readonly changeListeners: ((seq: number) => void)[] = [];
   /** Closed or deleted: the document is freed; late messages and job results are dropped. */
   private closed = false;
   /** Jobs running on the document now (DRC, ERC, fill, exports), and when the last one ended (ms
@@ -824,6 +826,7 @@ export class DocSession {
     this.seq = entry.seq;
     this.lastGid = entry.gid;
     this.lastChange = entry.at;
+    for (const f of this.changeListeners) f(entry.seq);
     this.recent.push({ seq: entry.seq, gid: entry.gid, clientId: entry.clientId, kiids: canonical.map((o) => o.kiid) });
     if (this.recent.length > RECENT_GROUPS) this.recentFrom = this.recent.shift()!.seq;
     this.stats.groups++;
@@ -1753,6 +1756,11 @@ export class DocSession {
     this.broadcast({ t: "proposals", id: p.id, status: decided.status });
     const { ops: _ops, base: _base, ...out } = decided;
     return out;
+  }
+
+  /** Call @a f with the new seq after each accepted group (journaled, before it is broadcast). */
+  onChange(f: (seq: number) => void) {
+    this.changeListeners.push(f);
   }
 
   /** Every item an op can name, in the document's order (DocModel.items): what agents list (mcp.ts). */

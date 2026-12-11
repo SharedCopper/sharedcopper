@@ -14,6 +14,7 @@ import { copperLayersOf, MODEL_FILES, modelFileName, RENDER_FILES, RENDER_VERSIO
 import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner, PcbExportOptions } from "./jobs.ts";
+import type { ItemRow } from "./model.ts";
 import type { BoardRenderer, ModelExports, RenderViews, RepoFiles } from "./models.ts";
 import { kindOf, SCH_DOC_PREFIX, type ProjectMeta, type ProjectStore } from "./projects.ts";
 import { splitRules } from "./rules.ts";
@@ -31,10 +32,16 @@ const PULL = "Run git pull, then push again.";
 /** The 3D views (kicad-cli's `pcb render`): from above each side, turned to show the board's corner, without
  *  KiCad's floor and post-processing, on a transparent background. Angles are positive: kicad-cli's parser takes
  *  a value starting with "-" for an option ("Unknown argument: -45,0,45"). */
-const ISO_VIEWS: RenderViews = {
+export const ISO_VIEWS: RenderViews = {
   [RENDER_FILES.isoFront]: { side: "top", rotate: "315,0,45", width: 1200, height: 900, quality: "basic", background: "transparent" },
   [RENDER_FILES.isoBack]: { side: "bottom", rotate: "315,0,315", width: 1200, height: 900, quality: "basic", background: "transparent" },
 };
+/** A side of the board as the renders and the project thumbnails (thumbnails.ts) plot it (`pcb export svg`): the
+ *  board's area only, the back seen from behind. */
+export const SIDE_PLOTS = {
+  front: { "mode-single": true, "fit-page-to-board": true, "exclude-drawing-sheet": true, layers: "Edge.Cuts,F.SilkS,F.Mask,F.Cu" },
+  back: { "mode-single": true, "fit-page-to-board": true, "exclude-drawing-sheet": true, layers: "Edge.Cuts,B.SilkS,B.Mask,B.Cu", mirror: true },
+} satisfies Record<string, PcbExportOptions>;
 /** The 3D views' entry in the render index's inputs. */
 const ISO_INPUTS = "3d";
 /** The 3D model files' entry in the render index's inputs. */
@@ -144,11 +151,10 @@ export class ProjectGitSource implements GitProjectSource {
     const coarser: Record<string, CoarserModel> = {};
     const pcb = tree.get(`${meta.name}.kicad_pcb`);
     if (state.board !== null && pcb) {
-      const job = (command: string, options: Record<string, string | boolean>) => this.jobs.pcbExport({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name, command, options });
-      const view = { "mode-single": true, "fit-page-to-board": true, "exclude-drawing-sheet": true };
+      const job = (command: string, options: PcbExportOptions) => this.jobs.pcbExport({ pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name, command, options });
       for (const [name, side, options] of [
-        [RENDER_FILES.front, "front", { ...view, layers: "Edge.Cuts,F.SilkS,F.Mask,F.Cu" }],
-        [RENDER_FILES.back, "back", { ...view, layers: "Edge.Cuts,B.SilkS,B.Mask,B.Cu", mirror: true }],
+        [RENDER_FILES.front, "front", SIDE_PLOTS.front],
+        [RENDER_FILES.back, "back", SIDE_PLOTS.back],
       ] as const) {
         const r = await job("svg", options);
         if (r.ok && r.files.length) files.set(name, svg(r.files[0].data));
@@ -256,6 +262,13 @@ export class ProjectGitSource implements GitProjectSource {
 
   state(id: string) {
     return this.withDocs(id, (d) => this.stateOf(id, d));
+  }
+
+  /** The project now, for its thumbnail (thumbnails.ts): its state, the schematic's symbols at that state (the core's
+   *  item rows of class SCH_SYMBOL), and its files there (tree()). */
+  async snapshot(id: string): Promise<{ state: GitState; symbols: ItemRow[]; tree: Map<string, Uint8Array> }> {
+    const { state, symbols } = await this.withDocs(id, (d) => ({ state: this.stateOf(id, d), symbols: d.sch.items().filter((i) => i.class === "SCH_SYMBOL") }));
+    return { state, symbols, tree: await this.tree(id, state) };
   }
 
   initial(id: string) {

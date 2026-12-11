@@ -137,17 +137,23 @@ export function json(res: ServerResponse, status: number, body: unknown, headers
   res.end(JSON.stringify(body));
 }
 
-/** A small JSON request body (at most @a maxKB, default 64 KB). */
-export async function readJson(req: IncomingMessage, maxKB = 64): Promise<Record<string, unknown>> {
+/** A request body of at most @a maxBytes (more: 413, saying @a limit). */
+export async function readBytes(req: IncomingMessage, maxBytes: number, limit = `${maxBytes} bytes`): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > maxKB * 1024) throw bad(413, `request body larger than ${maxKB} KB`);
+    if (size > maxBytes) throw bad(413, `request body larger than ${limit}`);
     chunks.push(c as Buffer);
   }
+  return Buffer.concat(chunks);
+}
+
+/** A small JSON request body (at most @a maxKB, default 64 KB). */
+export async function readJson(req: IncomingMessage, maxKB = 64): Promise<Record<string, unknown>> {
+  const body = await readBytes(req, maxKB * 1024, `${maxKB} KB`);
   try {
-    const v = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as unknown;
+    const v = JSON.parse(body.toString("utf8") || "{}") as unknown;
     if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not an object");
     return v as Record<string, unknown>;
   } catch (e) {

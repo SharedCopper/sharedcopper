@@ -51,6 +51,8 @@
 //                                              CLOUDFLARE_API_TOKEN, scoped Zone > Cache Purge) or none (no edge cache):
 //                                              public repos' data is purged by tag when who may read it changes
 //   GIT_MIRROR_EVERY_H (24)                  sync each project's mirror (B3c, git-mirror.ts) this often
+//   THUMBNAIL_QUIET_S (60)                     draw a changed project's thumbnails (thumbnails.ts) once it has been
+//                                              this quiet (at most 10 minutes after its first change)
 //   GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_FILE SharedCopper's GitHub App (mirrors on GitHub); both or neither
 //   GITHUB_API_URL, GITHUB_URL                 GitHub's API and web origins (https://api.github.com,
 //                                              https://github.com; GitHub Enterprise Server's instead)
@@ -148,8 +150,11 @@ import { BoardRenderer, modelsBuildId, Packages3D, readModelsLock, SceneCache } 
 import { freeroutingFromEnv } from "./router/freerouting.ts";
 import { autoroute } from "./router/router.ts";
 import { availableParallelism } from "node:os";
-import { checkGit, DbGitCommitStore, FileGitBridge } from "./git.ts";
+import { checkGit, DbGitCommitStore, FileGitBridge, GIT_BRANCH } from "./git.ts";
 import { ProjectGitSource } from "./git-source.ts";
+import { Thumbnails } from "./thumbnails.ts";
+import { LISTS_VIEW_KEY } from "../../app/src/viewstate-keys.ts";
+import { isPersonalKind, isThumbnailKind, THUMBNAIL_IMAGE_MAX_BYTES } from "../../app/src/thumbnail-kinds.ts";
 import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
 import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
 import { CHECKPOINT_REPLAY_MS, DocSession } from "./session.ts";
@@ -159,13 +164,13 @@ import { decodeSheets } from "./model.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
-import { SCH_DOC_PREFIX, selectProject } from "./projects.ts";
+import { isProjectPath, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
 import { FeedbackDb, feedbackRoute, FeedbackUpstream, upstreamUrlFromEnv, type FeedbackHttp } from "./feedback.ts";
-import { bad, cacheHeaders, isolation, json, readJson, sendFile, sendPage, types } from "./http.ts";
+import { bad, cacheHeaders, isolation, json, readBytes, readJson, sendFile, sendPage, types } from "./http.ts";
 import { folderAt, repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import { slugProblem } from "./slugs.ts";
 import type { DocGate } from "./doc-host.ts";
@@ -213,6 +218,7 @@ const cfg = {
   maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024,
   threads: Number(env.CORE_THREADS ?? 8),
   mirrorEveryH: Number(env.GIT_MIRROR_EVERY_H ?? 24),
+  thumbnailQuietS: Number(env.THUMBNAIL_QUIET_S ?? 60),
   githubAppId: env.GITHUB_APP_ID || null,
   githubAppKeyFile: env.GITHUB_APP_PRIVATE_KEY_FILE || null,
   githubApiUrl: env.GITHUB_API_URL || "https://api.github.com",
@@ -232,6 +238,8 @@ if (!Number.isFinite(cfg.checkpointReplayMs) || cfg.checkpointReplayMs < 0)
   throw new Error(`CHECKPOINT_REPLAY_MS must be a number of milliseconds, 0 or more (got ${JSON.stringify(env.CHECKPOINT_REPLAY_MS)})`);
 if (!Number.isFinite(cfg.mirrorEveryH) || cfg.mirrorEveryH <= 0)
   throw new Error(`GIT_MIRROR_EVERY_H must be a number of hours, more than 0 (got ${JSON.stringify(env.GIT_MIRROR_EVERY_H)})`);
+if (!Number.isFinite(cfg.thumbnailQuietS) || cfg.thumbnailQuietS < 0)
+  throw new Error(`THUMBNAIL_QUIET_S must be a number of seconds, 0 or more (got ${JSON.stringify(env.THUMBNAIL_QUIET_S)})`);
 if (!cfg.githubAppId !== !cfg.githubAppKeyFile)
   throw new Error("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_FILE go together: set both (a GitHub App for mirrors) or neither");
 for (const [k, v] of [["GITHUB_API_URL", cfg.githubApiUrl], ["GITHUB_URL", cfg.githubUrl]] as const)
@@ -331,6 +339,8 @@ if (db) {
 }
 // The projects as git repositories (B3b): git's own http-backend, so git must be installed
 let gitBridge: FileGitBridge | null = null;
+// The projects' thumbnails in the lists (thumbnails.ts)
+let thumbnails: Thumbnails | null = null;
 if (projects && db) {
   console.log(`git remote: ${await checkGit()}; README.md links to ${cfg.publicUrl ? `${cfg.publicUrl}/<org>/<repo>` : "nothing (PUBLIC_URL not set)"}`);
   // The renders' 3D views (models.ts), where the core's directory has the models module
@@ -345,8 +355,9 @@ if (projects && db) {
   const meta = db;
   const acc = accounts!;
   const publicUrl = cfg.publicUrl;
+  const source = new ProjectGitSource({ projects, host, jobs, core, renderer });
   gitBridge = new FileGitBridge({
-    source: new ProjectGitSource({ projects, host, jobs, core, renderer }),
+    source,
     commits: new DbGitCommitStore(db),
     maxBytes: cfg.maxUploadBytes,
     // Render files too large for git (B3d-3) go to the blob store
@@ -367,6 +378,20 @@ if (projects && db) {
       if (repo) await acc.setRefs(repo, refs);
     },
   });
+  const git = gitBridge;
+  thumbnails = new Thumbnails({
+    db,
+    blobs,
+    projects,
+    source,
+    jobs,
+    renderer,
+    // The project's own 3D models outside its KiCad files, as its repository has them
+    repoFile: async (id, path) => (isProjectPath(path) ? null : ((await git.file(id, `refs/heads/${GIT_BRANCH}`, path))?.bytes ?? null)),
+    quietMs: cfg.thumbnailQuietS * 1000,
+  });
+  const thumbs = thumbnails;
+  host.onChange((doc) => thumbs.changed(doc));
 }
 // Their mirrors (B3c): the GitHub App and the tokens' key when configured; a mirror that needs one the
 // server lacks stops it here
@@ -503,6 +528,12 @@ if (db && blobs && auth) {
   feedbackHttp = { feedback, blobs, viewer: (req) => auth!.viewer(req), upstream };
 }
 
+/** A repo's thumbnail in the lists (thumbnails.ts): its first project's; null: none. */
+function thumbnailOf(repo: string) {
+  const p = thumbnails && db ? db.repoContent(repo).projects[0] : undefined;
+  return p ? `/api/projects/${encodeURIComponent(p.id)}/thumbnail` : null;
+}
+
 // Repos' routes and pages (repo-http.ts), with a data dir
 const repoHttp: RepoHttp | null =
   accounts && db && access && purger && auth
@@ -512,6 +543,7 @@ const repoHttp: RepoHttp | null =
         purger,
         db,
         git: gitBridge,
+        thumbnailOf,
         // (A token or the session: scripts read repos with a token, as they read the rest of the API)
         viewer: viewerOf,
         tokenViewer: (req) => auth!.tokenViewer(req),
@@ -1245,12 +1277,17 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 
   const id = parts[2] ?? "";
   const what = parts[3] ?? "";
-  // Its repo's access: read for what reads, write for what changes it, admin to delete it or set its mirror
+  // Its repo's access: read for what reads, write for what changes it, admin to delete it or set its mirror or
+  // thumbnail (as its repo's other settings)
   const mutating = req.method !== "GET" && req.method !== "HEAD";
   const need: Level =
-    mutating && (what === "" || (what === "mirror" && parts.length === 4)) ? "admin" : mutating && !(what === "schematic" && parts[4] === "history") ? "write" : "read";
+    mutating && (what === "" || (what === "mirror" && parts.length === 4) || what === "thumbnail")
+      ? "admin"
+      : mutating && !(what === "schematic" && parts[4] === "history")
+        ? "write"
+        : "read";
   const { viewer, repo } = await allowed(req, projects.has(id) ? projects.meta(id).repo : null, need, "project");
-  if (req.method === "DELETE" && !(what === "schematic" && parts[4] === "history") && what !== "mirror") {
+  if (req.method === "DELETE" && !(what === "schematic" && parts[4] === "history") && what !== "mirror" && what !== "thumbnail") {
     if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
     return json(res, 200, deletedBody(projects.remove(id)));
   }
@@ -1350,6 +1387,47 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       // (By its hash: `immutable` when the repo can be read signed out)
       res.writeHead(200, { ...isolation, "Content-Type": "application/octet-stream", "Content-Length": String(data.length), ...(await dataHeaders(repo, true)) });
       return res.end(data);
+    }
+    return json(res, 404, { error: "unknown endpoint" });
+  }
+
+  if (what === "thumbnail") {
+    if (!thumbnails) return json(res, 404, { error: "this server draws no thumbnails" });
+    const by = viewer?.name ?? null;
+    if (parts.length === 4) {
+      // The picture: the viewer's own kind (?kind=), else the project's choice
+      if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+      const kind = query.get("kind");
+      if (kind !== null && !isPersonalKind(kind)) return json(res, 400, { error: `bad kind ${JSON.stringify(kind)}` });
+      const img = await thumbnails.image(id, kind ?? undefined);
+      if (!img) return json(res, 503, { error: "not drawn yet" }, { "Retry-After": "5", "Cache-Control": "no-store" });
+      const etag = `"${img.sha256}"`;
+      // (The latest changes: revalidated each time, a 304 while it's the same; caching per the repo's visibility)
+      const headers = { ...isolation, ...(await dataHeaders(repo)), "Cache-Control": `${repo?.visibility === "public" ? "public" : "private"}, no-cache`, ETag: etag, "X-Content-Type-Options": "nosniff" };
+      if (req.headers["if-none-match"] === etag) {
+        res.writeHead(304, headers);
+        return res.end();
+      }
+      res.writeHead(200, { ...headers, "Content-Type": img.type, "Content-Length": String(img.data.length), "Content-Security-Policy": "default-src 'none'; sandbox" });
+      return res.end(req.method === "HEAD" ? undefined : img.data);
+    }
+    try {
+      if (parts.length === 5 && parts[4] === "settings") {
+        if (req.method === "GET") return json(res, 200, thumbnails.settings(id));
+        if (req.method !== "PUT") return json(res, 405, { error: "method not allowed" });
+        const body = await readJson(req);
+        if (!isThumbnailKind(body.kind)) return json(res, 400, { error: `bad kind ${JSON.stringify(body.kind)}` });
+        return json(res, 200, thumbnails.choose(id, body.kind, by));
+      }
+      if (parts.length === 5 && parts[4] === "image") {
+        if (req.method === "PUT") return json(res, 200, await thumbnails.upload(id, await readBytes(req, THUMBNAIL_IMAGE_MAX_BYTES, `${THUMBNAIL_IMAGE_MAX_BYTES / 1e6} MB`), by));
+        if (req.method === "DELETE") return json(res, 200, await thumbnails.removeImage(id, by));
+        return json(res, 405, { error: "method not allowed" });
+      }
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      if (status) return json(res, status, { error: (e as Error).message });
+      throw e;
     }
     return json(res, 404, { error: "unknown endpoint" });
   }
@@ -1456,8 +1534,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 
 /**
  * GET/PUT /api/viewstate/<key>: the signed-in user's own view of a board (<key>: its id) or a project
- * ("project:<id>"): app/src/viewstate.ts, which keeps it in the browser when signed out. JSON, at most 64 KB; a
- * document they can't read is a 404.
+ * ("project:<id>"), or of every list ("lists": their thumbnails' kind): app/src/viewstate.ts, which keeps it in the
+ * browser when signed out. JSON, at most 64 KB; a document they can't read is a 404.
  */
 async function viewStateApi(req: IncomingMessage, res: ServerResponse, parts: string[]) {
   if (!accounts || !db) return json(res, 400, { error: "this server has no data dir; accounts are off" });
@@ -1466,7 +1544,7 @@ async function viewStateApi(req: IncomingMessage, res: ServerResponse, parts: st
   const docId = key.startsWith("project:") ? `${SCH_DOC_PREFIX}${key.slice("project:".length)}` : key;
   const viewer = await viewerOf(req);
   if (!viewer) return json(res, 401, { error: "sign in to keep your view on the server" });
-  await allowed(req, docRepoId(docId), "read", key.startsWith("project:") ? "project" : "board");
+  if (key !== LISTS_VIEW_KEY) await allowed(req, docRepoId(docId), "read", key.startsWith("project:") ? "project" : "board");
   if (req.method === "GET") return json(res, 200, { state: (await accounts.viewState(viewer.userId, key)) ?? null });
   if (req.method === "PUT") {
     const body = await readJson(req, 64);
@@ -1518,7 +1596,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return mcpRoute(mcpHost, req, res);
   }
   // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
-  if (auth && accounts && access && setup && (await accountsRoute({ auth, accounts, access, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged }, req, res, parts))) return;
+  if (auth && accounts && access && setup && (await accountsRoute({ auth, accounts, access, thumbnailOf, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged }, req, res, parts))) return;
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
   if (feedbackHttp && (await feedbackRoute(feedbackHttp, req, res, parts, url.searchParams))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
@@ -1672,6 +1750,7 @@ const stop = async (signal: string) => {
   http.close();
   await mirrors?.stop();
   feedbackHttp?.upstream?.stop();
+  thumbnails?.close();
   await gitBridge?.close();
   await jobs.close();
   db?.close();

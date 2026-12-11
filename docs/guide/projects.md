@@ -71,6 +71,22 @@ Supported board formats and extensions:
 
 A `.zip` file is always treated as a KiCad project archive, not as another tool's board file.
 
+## Project thumbnails
+
+Each project has a picture in the lists (the home page, an organization's or folder's page). With a PCB it is the
+board in 3D, from above the front, with its parts. A project with only a schematic shows its root sheet, around the
+part with the most pins.
+
+- **For a project**: an owner picks what it shows in the repository's **Settings** > **Thumbnail**: **3D front**,
+  **3D back**, **PCB top**, **PCB bottom**, **Main part**, **Root sheet**, or an uploaded image (PNG, JPEG, or WebP, up
+  to 2 MB). **Automatic** is the default described above. A PCB choice on a project without a PCB shows the automatic
+  one.
+- **For you**: in **Settings** > **Thumbnails**, pick one kind for every project in your lists, or **Each project's
+  choice**.
+
+A thumbnail is drawn again about a minute after the project's last change (at most 10 minutes behind while people keep
+editing). The first time a project is shown, its thumbnail can take a few seconds to appear.
+
 ## Downloading projects and boards
 
 SharedCopper runs a KiCad nightly core internally, and exports files in **KiCad 10.0** format by default using

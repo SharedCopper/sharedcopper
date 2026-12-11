@@ -61,6 +61,8 @@ export interface AccountsHttp {
   auth: Auth;
   accounts: AccountsDb;
   access: Access;
+  /** A repo's thumbnail's URL (thumbnails.ts: its project's), or null. */
+  thumbnailOf(repo: string): string | null;
   /** PUBLIC_URL: invite links, and whether the cookie is Secure. */
   publicUrl: string | null;
   /** The first account's setup code (auth.ts). */
@@ -257,7 +259,7 @@ async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, s
     },
     role,
     folders,
-    repos: await repoSummaries(d.access, d.accounts, readable),
+    repos: await repoSummaries(d.access, d.accounts, readable, d.thumbnailOf),
     members: role || viewer?.admin ? await d.accounts.orgMembers(o.id) : null,
     invitations: role === "owner" ? await d.accounts.orgInvitations(o.id) : null,
     publicRepos: d.access.publicRepos,
@@ -572,7 +574,7 @@ async function folderApi(d: AccountsHttp, req: IncomingMessage, res: ServerRespo
       .map((f) => folderEntry(org, now, f)),
     role,
     folders: await visibleFolders(d, viewer, org, now, folder.id),
-    repos: await repoSummaries(d.access, d.accounts, repos.filter((r) => levels.get(r.id))),
+    repos: await repoSummaries(d.access, d.accounts, repos.filter((r) => levels.get(r.id)), d.thumbnailOf),
     members: role || viewer?.admin ? await d.accounts.folderMembers(folder.id) : null,
     publicRepos: d.access.publicRepos,
   };

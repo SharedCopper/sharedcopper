@@ -4,10 +4,13 @@
 // /api/repos/<repo path>/-/access says who may change them; everyone else sees why not). Its name and
 // description; its visibility, within what the server and its org allow; its URL name (a rename), its folder (a
 // move) and its org (a transfer): the old URLs redirect; its git
-// mirror (the repo's one KiCad project's: /api/projects/<id>/mirror); and deleting it to the server's trash.
+// mirror and its thumbnail in the lists (the repo's one KiCad project's: /api/projects/<id>/mirror and
+// /api/projects/<id>/thumbnail/...); and deleting it to the server's trash.
 
 import type { Me, OrgPage } from "../account-types";
 import type { RepoInfo } from "../repo-urls";
+import { forgetThumbnail, thumbnailTile } from "../thumbnail";
+import { THUMBNAIL_HINTS, THUMBNAIL_IMAGE_MAX_BYTES, THUMBNAIL_IMAGE_TYPES, THUMBNAIL_KINDS, THUMBNAIL_LABELS, type ThumbnailKind, type ThumbnailSettings } from "../thumbnail-kinds";
 import { agentReviewControl } from "./agent-review";
 import { api, card, confirmInline, crumbs, field, h, segmented, statusLine, time } from "./ui";
 
@@ -238,8 +241,11 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, repoPath: stri
     ),
   );
 
-  // ---- Mirror: the repo's one project's (B3c)
-  if (repo.projects.length === 1) await mirrorCard(main, repo.projects[0].id);
+  // ---- Thumbnail and mirror: the repo's one project's
+  if (repo.projects.length === 1) {
+    await thumbnailCard(main, repo.projects[0].id);
+    await mirrorCard(main, repo.projects[0].id);
+  }
 
   // ---- Delete
   const del = h("button", { type: "button", className: "danger-outline", id: "delete-repo", text: "Delete this repository…" });
@@ -252,6 +258,84 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, repoPath: stri
     },
   });
   main.append(h("section", { className: "card danger-zone" }, h("h2", { text: "Delete" }), h("p", { className: "muted", text: "Its projects and boards go to the server's trash, where an admin can restore them." }), del));
+}
+
+/** What the project's thumbnail shows in the lists (server/src/thumbnails.ts): a kind, or an image uploaded. */
+async function thumbnailCard(main: HTMLElement, project: string) {
+  const base = `/api/projects/${encodeURIComponent(project)}/thumbnail`;
+  let settings = await api<ThumbnailSettings>(`${base}/settings`);
+  const status = statusLine();
+  const preview = h("div", { className: "thumb-preview" });
+  const hint = h("p", { className: "muted small" });
+  const show = () => {
+    forgetThumbnail(base);
+    preview.replaceChildren(thumbnailTile(base));
+    const needsBoard = /^(iso|pcb)-/.test(settings.kind);
+    hint.textContent = THUMBNAIL_HINTS[settings.kind] + (needsBoard && !settings.board ? " This project has no PCB yet, so it shows the automatic one." : "");
+  };
+  const noImage = "Upload an image first.";
+  const kinds = segmented<ThumbnailKind>(
+    "Thumbnail",
+    THUMBNAIL_KINDS.map((k) => ({ value: k, label: THUMBNAIL_LABELS[k], disabled: k === "image" && !settings.image ? noImage : undefined })),
+    settings.kind,
+    async (kind) => {
+      try {
+        settings = await api<ThumbnailSettings>(`${base}/settings`, { method: "PUT", body: { kind } });
+        status.set("Saved. A new thumbnail can take a minute to draw.");
+        show();
+      } catch (err) {
+        kinds.set(settings.kind);
+        status.set(`Not saved: ${(err as Error).message}`, true);
+      }
+    },
+  );
+  // The image: a file picker behind a button, and a way to remove it
+  const picker = Object.assign(document.createElement("input"), { type: "file", hidden: true, accept: THUMBNAIL_IMAGE_TYPES.join(",") });
+  const upload = h("button", { type: "button", text: "Upload an image…", onclick: () => picker.click() });
+  const remove = h("button", { type: "button", className: "link-btn danger", text: "Remove the image" });
+  const imageButtons = () => {
+    upload.textContent = settings.image ? "Replace the image…" : "Upload an image…";
+    remove.hidden = !settings.image;
+    kinds.disable("image", settings.image ? undefined : noImage);
+    kinds.set(settings.kind);
+  };
+  picker.addEventListener("change", async () => {
+    const file = picker.files?.[0];
+    picker.value = "";
+    if (!file) return;
+    if (file.size > THUMBNAIL_IMAGE_MAX_BYTES) return status.set(`That image is over ${THUMBNAIL_IMAGE_MAX_BYTES / 1e6} MB.`, true);
+    try {
+      const r = await fetch(`${base}/image`, { method: "PUT", headers: { accept: "application/json", "content-type": file.type || "application/octet-stream" }, body: file });
+      const body = (await r.json()) as ThumbnailSettings & { error?: string };
+      if (!r.ok) throw new Error(body.error ?? `${r.status} ${r.statusText}`);
+      settings = body;
+      status.set("Uploaded: the lists show it now.");
+      imageButtons();
+      show();
+    } catch (err) {
+      status.set(`Not uploaded: ${(err as Error).message}`, true);
+    }
+  });
+  remove.addEventListener("click", async () => {
+    try {
+      settings = await api<ThumbnailSettings>(`${base}/image`, { method: "DELETE" });
+      status.set("Removed.");
+      imageButtons();
+      show();
+    } catch (err) {
+      status.set(`Not removed: ${(err as Error).message}`, true);
+    }
+  });
+  imageButtons();
+  show();
+  main.append(
+    card(
+      "Thumbnail",
+      h("p", { className: "muted", text: "What this project shows in the lists. Anyone can still pick their own in their settings." }),
+      h("div", { className: "thumb-setting" }, preview, h("div", { className: "stack-form" }, kinds.el, hint, h("div", { className: "inline-form thumb-image" }, upload, remove, picker))),
+      status.el,
+    ),
+  );
 }
 
 /** A sync's results that need someone to act (server/src/git-mirror.ts). */

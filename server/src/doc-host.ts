@@ -51,6 +51,8 @@ export interface DocHost {
   recheck(match: (docId: string, user: DocGate["user"]) => boolean | Promise<boolean>): Promise<void>;
   /** Call @a f with a document's id when it is closed for idleness or deleted. */
   onClose(f: (id: string) => void): void;
+  /** Call @a f with a document's id and new seq after each change accepted on it (an edit, an import's group). */
+  onChange(f: (id: string, seq: number) => void): void;
   /** Snapshot every changed document and stop. */
   close(): void;
 }
@@ -128,6 +130,7 @@ export class LocalDocHost implements DocHost {
   private readonly docs = new Map<string, Entry>();
   private readonly opening = new Map<string, Promise<Entry | null>>();
   private readonly closeListeners: ((id: string) => void)[] = [];
+  private readonly changeListeners: ((id: string, seq: number) => void)[] = [];
   private readonly conns = new Set<Conn>();
   /** Counts recheck() calls: a hello that one crossed checks its connection again once joined. */
   private accessGen = 0;
@@ -146,6 +149,13 @@ export class LocalDocHost implements DocHost {
   /** A document that lives in memory for the whole run (the command line's --doc). */
   pin(id: string, doc: DocSession) {
     this.docs.set(id, { doc, leases: 0, lastUsed: Date.now(), snapshotAt: Date.now(), pinned: true });
+    this.watch(id, doc);
+  }
+
+  private watch(id: string, doc: DocSession) {
+    doc.onChange((seq) => {
+      for (const f of this.changeListeners) f(id, seq);
+    });
   }
 
   /** The open documents' ids. */
@@ -177,6 +187,7 @@ export class LocalDocHost implements DocHost {
   private async openEntry(id: string): Promise<Entry | null> {
     const doc = await this.opts.open(id);
     if (!doc) return null;
+    this.watch(id, doc);
     const now = Date.now();
     const e: Entry = { doc, leases: 0, lastUsed: now, snapshotAt: now, pinned: false };
     this.docs.set(id, e);
@@ -332,6 +343,10 @@ export class LocalDocHost implements DocHost {
 
   onClose(f: (id: string) => void) {
     this.closeListeners.push(f);
+  }
+
+  onChange(f: (id: string, seq: number) => void) {
+    this.changeListeners.push(f);
   }
 
   private writeSnapshot(e: Entry) {

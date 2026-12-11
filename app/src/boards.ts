@@ -15,6 +15,7 @@ import type { ConvertMessage, ConvertRequest } from "./convert.worker";
 import type { InvitationForMe, Me, RepoList } from "./account-types";
 import { accountMenu, loadMe, loginUrl } from "./pages/menu";
 import { repoList } from "./pages/repo-list";
+import { thumbnailTile } from "./thumbnail";
 import { caret, h, menuButton, roleArticle, segmented, time } from "./pages/ui";
 
 interface BoardRow {
@@ -356,7 +357,7 @@ function renderProjects(projects: ProjectRow[]) {
   host.replaceChildren(
     ...projects.map((p) => {
       const name = p.title || p.name;
-      const card = h("article", { className: "project", "aria-label": name, "data-project-card": p.id });
+      const card = h("article", { className: "project has-thumb", "aria-label": name, "data-project-card": p.id });
       const actions = h("div", { className: "actions" }, h("a", { className: "btn small primary", href: p.url, text: "Open" }));
       if (p.boardUrl) actions.append(h("a", { className: "btn small", href: p.boardUrl, text: "Board alone", "aria-label": `Open ${name}'s board alone` }));
       const api = `/api/projects/${p.id}/download`;
@@ -386,11 +387,17 @@ function renderProjects(projects: ProjectRow[]) {
       }
       sheets.append(h("summary", { text: `${plural(p.sheets.length, "sheet")}, ${plural(p.sheets.reduce((n, s) => n + s.symbols, 0), "symbol")}` }), list);
       card.append(
-        head,
-        meta(`${p.name}.kicad_pro`, format(p), added(p.createdAt, p.uploadedBy), p.board ? changed(p.seq, p.lastChange, "Board changed ") : "No board"),
-        ...(p.mirror ? [mirrorLine(p.mirror)] : []),
-        peers(p.clients, h("div", { className: "project-peers" })),
-        sheets,
+        // (The picture opens the project too; its title is the link for keyboards and screen readers)
+        h("a", { className: "thumb-link", href: p.url, tabindex: "-1", "aria-hidden": "true" }, thumbnailTile(`/api/projects/${encodeURIComponent(p.id)}/thumbnail`)),
+        h(
+          "div",
+          { className: "project-body" },
+          head,
+          meta(`${p.name}.kicad_pro`, format(p), added(p.createdAt, p.uploadedBy), p.board ? changed(p.seq, p.lastChange, "Board changed ") : "No board"),
+          ...(p.mirror ? [mirrorLine(p.mirror)] : []),
+          peers(p.clients, h("div", { className: "project-peers" })),
+          sheets,
+        ),
       );
       return card;
     }),

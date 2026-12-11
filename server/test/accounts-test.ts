@@ -74,7 +74,7 @@ const http = createServer((req, res) => {
   const parts = new URL(req.url ?? "/", "http://x").pathname.split("/").filter(Boolean);
   void (async () => {
     if (parts[0] === "api" && parts[1] === "auth") return server.handler(req, res);
-    if (await accountsRoute({ auth: server, accounts, access, publicUrl: settings.publicUrl, setup, orgChanged: async (orgId) => void orgChanges.push(orgId), accessChanged: async (scope) => void accessChanges.push(scope) }, req, res, parts)) return;
+    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async (orgId) => void orgChanges.push(orgId), accessChanged: async (scope) => void accessChanges.push(scope) }, req, res, parts)) return;
     res.writeHead(404).end();
   })().catch((e) => {
     // (As main.ts: a thrown bad() is its status)

@@ -2109,9 +2109,16 @@ std::string SHAREDCOPPER::SchListItems( int aSch, const std::string& aFile, int 
                         { "bbox", { (double) bb.GetX() * 100, (double) bb.GetY() * 100,
                                     (double) bb.GetWidth() * 100, (double) bb.GetHeight() * 100 } } };
 
-            // A symbol's reference on the first sheet that shows it (with its unit, as eeschema lists it)
+            // A symbol's reference on the first sheet that shows it (with its unit, as eeschema lists it), its unit's
+            // pins there, and whether it's a power symbol (the project thumbnail's "part with the most pins")
             if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item ); symbol && path )
+            {
                 j["ref"] = utf8( symbol->GetRef( &*path, false ) );
+                j["pins"] = symbol->GetPins( &*path ).size();
+
+                if( symbol->IsPower() )
+                    j["power"] = true;
+            }
             else if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( item ) )
                 j["ref"] = utf8( sheet->GetName() );
 

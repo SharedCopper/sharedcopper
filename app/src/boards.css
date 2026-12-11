@@ -197,6 +197,17 @@
   padding-bottom: 0;
 }
 
+.project.has-thumb {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.project-body {
+  flex: 1;
+  min-width: 0;
+}
+
 .project-head {
   display: flex;
   flex-wrap: wrap;

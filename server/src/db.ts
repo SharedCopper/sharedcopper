@@ -51,6 +51,8 @@ type Row<T extends { $inferSelect: unknown }> = T["$inferSelect"];
 export type MirrorRow = Row<typeof t.gitMirrors>;
 export type McadPeerRow = Row<typeof t.mcadPeers>;
 export type McadMessageRow = Row<typeof t.mcadMessages>;
+export type ThumbnailChoiceRow = Row<typeof t.projectThumbnailChoices>;
+export type ThumbnailRow = Row<typeof t.projectThumbnails>;
 
 /** A row's nullable column as an optional field (absent when null), as the JSON files had it. */
 const opt = <K extends string, V>(k: K, v: V | null): { [P in K]?: V } => (v === null ? {} : ({ [k]: v } as { [P in K]?: V }));
@@ -451,6 +453,36 @@ export class MetaDb {
     if (!c) return void this.d.delete(t.gitPushPending).where(this.onBranch(t.gitPushPending, repo, branch)).run();
     const row = { repoId: repo, branch, sha: c.sha, schematic: c.state.schematic, board: c.state.board, imports: c.state.imports, kind: c.kind, at: c.at };
     this.d.insert(t.gitPushPending).values(row).onConflictDoUpdate({ target: [t.gitPushPending.repoId, t.gitPushPending.branch], set: row }).run();
+  }
+
+  // ---- Thumbnails (thumbnails.ts): per project
+
+  thumbnailChoice(project: string): ThumbnailChoiceRow | undefined {
+    return this.d.select().from(t.projectThumbnailChoices).where(eq(t.projectThumbnailChoices.projectId, project)).get();
+  }
+
+  setThumbnailChoice(row: ThumbnailChoiceRow) {
+    this.d.insert(t.projectThumbnailChoices).values(row).onConflictDoUpdate({ target: t.projectThumbnailChoices.projectId, set: row }).run();
+  }
+
+  thumbnail(project: string, kind: string): ThumbnailRow | undefined {
+    return this.d
+      .select()
+      .from(t.projectThumbnails)
+      .where(and(eq(t.projectThumbnails.projectId, project), eq(t.projectThumbnails.kind, kind)))
+      .get();
+  }
+
+  thumbnails(project: string): ThumbnailRow[] {
+    return this.d.select().from(t.projectThumbnails).where(eq(t.projectThumbnails.projectId, project)).orderBy(asc(t.projectThumbnails.kind)).all();
+  }
+
+  setThumbnail(row: ThumbnailRow) {
+    this.d
+      .insert(t.projectThumbnails)
+      .values(row)
+      .onConflictDoUpdate({ target: [t.projectThumbnails.projectId, t.projectThumbnails.kind], set: row })
+      .run();
   }
 
   // ---- Mirrors (B3c): per repo

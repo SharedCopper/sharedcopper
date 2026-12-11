@@ -339,6 +339,41 @@ export const gitPushPending = sqliteTable(
   (t) => [primaryKey({ columns: [t.repoId, t.branch] })],
 );
 
+/** A project's thumbnail choice (thumbnails.ts, plans/project-thumbnails.md): what its lists show, and the image
+ *  its owners uploaded (blob projects/<id>/thumbnails/upload-<sha256>). No row: the default ("auto"). */
+export const projectThumbnailChoices = sqliteTable("project_thumbnail_choices", {
+  projectId: text("project_id")
+    .primaryKey()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  /** app/src/thumbnail-kinds.ts ThumbnailKind */
+  kind: text().notNull(),
+  imageSha256: text("image_sha256"),
+  imageType: text("image_type"),
+  at: real().notNull(),
+  by: text(),
+});
+
+/** The thumbnails drawn for a project (thumbnails.ts): the latest of each kind asked for, which may show another
+ *  kind (a fallback: `shows`), drawn from the project's state then (`schematic`, `board` seqs). The PNG is the
+ *  blob projects/<id>/thumbnails/<sha256>.png. */
+export const projectThumbnails = sqliteTable(
+  "project_thumbnails",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    kind: text().notNull(),
+    shows: text().notNull(),
+    /** thumbnails.ts THUMBNAIL_VERSION when drawn */
+    version: integer().notNull(),
+    sha256: text().notNull(),
+    schematic: integer().notNull(),
+    board: integer(),
+    at: real().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.kind] })],
+);
+
 /** A repo's mirror on GitHub or another git host (B3c, git-mirror.ts): where, and how its last sync went. */
 export const gitMirrors = sqliteTable("git_mirrors", {
   repoId: text("repo_id")

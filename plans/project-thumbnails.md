@@ -1,0 +1,81 @@
+# Project thumbnails
+
+## Goal
+
+The app's lists show a thumbnail per project (user, 2026-12-11: "default should be 3d iso, not sure if it makes
+sense to show anything default for sch only things... or maybe just "SCH"? or the U1 part number? definitely
+user/project configurable").
+
+- Lists: repo rows (`app/src/pages/repo-list.ts`: home, org, folder pages), project cards and lone-board rows
+  (`app/src/boards.ts`).
+- Default with a PCB: the 3D isometric front view. Schematic-only: open question 1.
+- Configurable: open question 2.
+
+## Environment
+
+- Today's 3D views exist only on the `sharedcopper/renders` branch, drawn at **mirror syncs** (`git.ts`
+  `updateRenders`, called only from the mirror path): a project without a mirror has none. 1200×900, ~175 KB each.
+- The pieces to reuse: `models.ts` `BoardRenderer.prepare(board, files, views)` → `{inputs, draw}` (inputs = a hash
+  of the board, project file, model files, library commit and view options); `git-source.ts` `ISO_VIEWS`.
+  Warm render of ESP-XB2 at 1200×900 ≈ 1.5 s per view on sentinel (pcb-iso-renders.md Findings).
+
+## Decisions
+
+User, 2026-12-11:
+- **Schematic-only default: the root sheet cropped to the symbol with the most pins.**
+- **Configurable per project and per person**: the project's choice (repo settings), and each viewer's own
+  override for every list ("always 2D top for me").
+
+Claude's, from the code:
+- **Own pipeline, not the renders branch**: thumbnails for every project, mirror or not, drawn from the live state
+  (`GitProjectSource.state()/tree()`), 480×360 PNG.
+- **Kinds**: `auto` (board → `iso-front`, else `schematic-part`), `iso-front`, `iso-back` (BoardRenderer,
+  `ISO_VIEWS` angles, small), `pcb-top`, `pcb-bottom` (the renders' SVG plots, rasterized with resvg, already a
+  dependency for MCP's `render_board`), `schematic-part` (root-sheet SVG, viewBox cropped to that symbol's box,
+  padded to 4:3; SVG units are mm, page origin 0,0), `schematic-sheet` (the whole root sheet), `image` (uploaded,
+  project only). A kind that needs a board on a schematic-only project falls back to `auto`; `schematic-part`
+  with no symbols on the root sheet falls back to `schematic-sheet`; no 3D models module → `pcb-top`.
+- **Most pins**: the core's schematic item list (`sch_collab.cpp`) gains `pins` (the placed unit's) and `power`
+  per symbol; bbox is the listed one (with its fields). Ties: bigger box, then reference. Power symbols left out.
+- **Seam**: `ThumbnailStore` (BlobStore backend, `projects/<id>/thumbnails/<sha256>.png`, index row per
+  project + kind in a `project_thumbnails` table) and one `Thumbnails` service with a drawer per kind.
+- **When**: event-driven, not validated on read. A document change (board → board kinds, schematic →
+  schematic kinds, import → all) schedules a redraw of the kinds that project has drawn before, after 60 s
+  quiet (at most 10 min of continuous editing); one draw at a time. A missing kind is drawn on first request.
+  `THUMBNAIL_VERSION` bump → rows of an older version count as missing.
+- **API**: `GET /api/projects/<id>/thumbnail[?kind=<k>]`: the stored one (stale allowed) with ETag and
+  `Cache-Control: no-cache` (revalidates to 304); none yet → drawn then, awaited (queued). Same access headers as
+  the renders route. `RepoSummary.thumbnail`: that URL for the repo's project (null: none).
+- **Personal override**: the viewstate store (`viewstate.ts`: per account on the server signed in, localStorage
+  signed out), key `lists`, `{ thumbnail?: kind }`; set on /settings. Applies to every list.
+- **Lists**: repo rows (`repo-list.ts`), project cards (`boards.ts`). Lone boards: out of scope (asked: projects).
+- **Who sets the project's choice**: repo owners (admin), like the rest of repo settings (the settings page is
+  owners-only).
+
+## Plan / steps
+
+1. [x] Answers to the open questions (user, 2026-12-11).
+2. [x] Server: `thumbnails.ts` (service, kinds, framing), `raster.ts` (resvg, shared with MCP), tables
+       `project_thumbnail_choices` + `project_thumbnails` (migration `20261211171747_project_thumbnails`),
+       `DocHost.onChange`, routes, `RepoSummary.thumbnail`, `THUMBNAIL_QUIET_S`. Core: `pins`/`power` on schematic
+       item rows (`sch_collab.cpp`).
+3. [x] App: `thumbnail.ts` (tile, loader with 503 retry and ETag reuse, personal kind), repo rows, project cards,
+       repo settings card (choice + upload), /settings card.
+4. [ ] Tests: unit `server/test/thumbnails-test.ts` [x]; e2e `scripts/thumbnails-test.sh` on sentinel: 12/14 with
+       the old core (T2 schematic-part and T4 fall back: no `pins` yet) ← rerunning with the rebuilt core.
+       Docs [x] (deploy.md, guide/projects.md). Copy review: blocked (Gemini 4 Neon quota, resets ~2026-12-12 6 PM PST).
+5. [ ] Commit, push, deploy, check `/health` and the lists on app.sharedcopper.com.
+
+## Findings / gotchas
+
+- Sentinel's checkout of this worktree can't `build-kicad-wasm.sh build kicad-web-core`: "error: host protoc
+  missing; run scripts/build-deps-wasm.sh first". `scripts/core-image.sh` (the image's core stage) instead.
+- KiCad's raytracer trims to its block grid: a 480×360 3D view comes out 448×336 (the tile letterboxes it).
+- Timings (sentinel, pic_programmer): 3D view 2.7 s cold (models fetched), ~0.35 s warm; PCB sides 80–140 ms;
+  schematic 0.3–0.45 s.
+- Out of scope, noted: lone boards (no project) get no thumbnail.
+
+## Things not to do
+
+- Don't hang thumbnails off mirror syncs or the renders branch.
+- Don't render per op.

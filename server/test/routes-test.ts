@@ -143,6 +143,7 @@ const deps: RepoHttp = {
   purger,
   db: meta,
   git,
+  thumbnailOf: () => null,
   viewer: (req) => viewerOf(req.headers["x-test-user"] as string | undefined),
   async tokenViewer(req) {
     const h = req.headers.authorization;

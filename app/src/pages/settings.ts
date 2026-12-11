@@ -6,6 +6,8 @@
 // the last passkey or linked method can't be removed.
 
 import type { Me, Settings, SignInMethods } from "../account-types";
+import { personalKind, setPersonalKind } from "../thumbnail";
+import { PERSONAL_KINDS, THUMBNAIL_HINTS, THUMBNAIL_LABELS, type PersonalKind } from "../thumbnail-kinds";
 import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
 import { loginUrl } from "./menu";
@@ -77,6 +79,36 @@ export async function settingsPage(main: HTMLElement, me: Me) {
       ),
       user.handle ? h("p", { className: "muted small" }, "Your handle is ", h("a", { href: `/${user.handle}`, text: user.handle }), ". People invite you to their organizations with it.") : null,
       profileStatus.el,
+    ),
+  );
+
+  // ---- Thumbnails: what the lists' project thumbnails show for this user (thumbnail.ts)
+  const mine = await personalKind();
+  const thumbHint = h("p", { className: "muted small" });
+  const thumbStatus = statusLine();
+  const sayThumb = (k: PersonalKind | null) => (thumbHint.textContent = k ? THUMBNAIL_HINTS[k] : "Each project shows what its repository's owners picked.");
+  sayThumb(mine);
+  main.append(
+    card(
+      "Thumbnails",
+      h("p", { className: "muted", text: "What project thumbnails show in the lists, for you." }),
+      segmented<"project" | PersonalKind>(
+        "Project thumbnails",
+        [{ value: "project", label: "Each project's choice" }, ...PERSONAL_KINDS.map((k) => ({ value: k, label: THUMBNAIL_LABELS[k] }))],
+        mine ?? "project",
+        async (v) => {
+          const k = v === "project" ? null : v;
+          try {
+            await setPersonalKind(k);
+            sayThumb(k);
+            thumbStatus.set("Saved.");
+          } catch (err) {
+            thumbStatus.set(`Not saved: ${(err as Error).message}`, true);
+          }
+        },
+      ).el,
+      thumbHint,
+      thumbStatus.el,
     ),
   );
 
