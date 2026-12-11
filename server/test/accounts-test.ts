@@ -10,7 +10,8 @@
 //  - the invite gate: no invite cookie → refused; /join/<code> → allowed once, the use consumed; used up or
 //    expired → refused, and /join says so; /api/invites is for admins only
 //  - account linking: a sign-in never joins an existing account whose own email isn't verified (pre-hijacking),
-//    and does join a verified one when the provider verified the email
+//    and does join a verified one when the provider verified the email; linking from Settings joins a provider
+//    account at another address, when the provider verified it
 //  - passkey-first sign-up from an invite with a software authenticator (WebAuthn "none" attestation, ES256),
 //    then a passkey sign-in; without an invite, nothing is made; orphaned passkey accounts are swept
 //  - personal orgs (login, email, name; numbered; never reserved), sessions over HTTP, org slugs, API keys
@@ -383,6 +384,35 @@ test("a sign-in never joins an account whose own email isn't verified; it joins 
   const ownerJar = new Jar();
   assert.equal(new URL(await oidcSignIn(ownerJar, { sub: "owner", email: "owner@corp.example", email_verified: true, name: "Owner" }), base).pathname, "/done");
   assert.equal((await sessionOf(ownerJar))?.user.id, owner.id);
+});
+
+test("linking from Settings joins a provider account with a different email, only when the provider verified it", async () => {
+  const u = await signUp("linker@example.com", "Linker", "linker", true);
+  const jar = new Jar();
+  for (const c of (await ctx.test.login({ userId: u.id })).headers.get("cookie")!.split("; ")) jar.cookies.set(c.slice(0, c.indexOf("=")), c.slice(c.indexOf("=") + 1));
+  const link = async (profile: Record<string, unknown>) => {
+    nextProfile = profile;
+    const start = await jar.fetch("/api/auth/link-social", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "mock", callbackURL: "/settings", errorCallbackURL: "/settings" }),
+    });
+    assert.equal(start.status, 200, await start.clone().text());
+    const authorize = await fetch(((await start.json()) as { url: string }).url, { redirect: "manual" });
+    const callback = await jar.fetch(authorize.headers.get("location")!);
+    assert.equal(callback.status, 302, await callback.clone().text());
+    return callback.headers.get("location")!;
+  };
+  const linked = async () => (await ctx.internalAdapter.findAccounts(u.id)).filter((a) => a.providerId === "mock");
+
+  // An unverified provider email: refused
+  assert.match(await link({ sub: "linker-unverified", email: "someone@else.example", email_verified: false, name: "L" }), /error=unable_to_link_account/);
+  assert.equal((await linked()).length, 0);
+
+  // A verified one at another address: linked, and the user's own email stays
+  assert.doesNotMatch(await link({ sub: "linker-gh", email: "linker@personal.example", email_verified: true, name: "L" }), /error=/);
+  assert.deepEqual((await linked()).map((a) => a.accountId), ["linker-gh"]);
+  assert.equal((await sessionOf(jar))?.user.email, "linker@example.com");
 });
 
 test("passkey-first sign-up from an invite, then passkey sign-in; nothing is made without an invite", async () => {

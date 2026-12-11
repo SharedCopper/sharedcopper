@@ -251,8 +251,11 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
       // verified and the account's own email is verified too (better-auth's default since 1.6, which
       // stops a pre-registered unverified account from capturing the real owner's sign-in). No provider is
       // trusted past that check.
+      // Linking from Settings may join a provider account with a different email (a GitHub account's email is often
+      // not the one signed up with): the user is signed in and has just signed in to the provider, which proves
+      // both. The provider's email must still be verified, and the user's own email doesn't change.
       // A user's last linked account may go when they have a passkey: the hook below keeps one way in, whatever kind
-      accountLinking: { enabled: true, allowUnlinkingAll: true },
+      accountLinking: { enabled: true, allowUnlinkingAll: true, allowDifferentEmails: true },
       // Providers' access and refresh tokens are encrypted at rest with the secret (a GitHub token is read back to
       // check a mirror's repository: Auth.githubToken)
       encryptOAuthTokens: true,
