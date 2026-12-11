@@ -125,6 +125,8 @@ function verbOf(op: { kind: string; props?: string[] }, noun: string) {
   }
   const props = op.props ?? [];
   if (props.length && props.every((p) => MOVE_PROPS.has(p))) return "moved";
+  // (a footprint changes side only by flipping, which also mirrors its orientation)
+  if (noun === "footprint" && props.includes("Layer")) return "flipped";
   if (props.includes("Orientation") || props.includes("Angle")) return "rotated";
   return "edited";
 }
