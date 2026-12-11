@@ -489,6 +489,9 @@ frame checked for toasts, banners, and private names. The uploaded copy's `.kica
 ```bash
 bash scripts/site-shots-test.sh webgpu   # hero (live routing, light and dark), Update PCB, Symbol Fields Table,
                                          # a history compare, Fabrication Outputs -> build/site-shots/<renderer>/
+bash scripts/site-shots-test.sh clips    # looping clips of the hero, Update PCB (Split), and the compare, light and
+                                         # dark: frames at 2x, encoded on the host's NVIDIA GPU (av1_nvenc,
+                                         # h264_nvenc; none, no clips) -> build/site-clips/out/
 ```
 
 ### History, imports, git, and hosting (B1, B3a, B3b)
