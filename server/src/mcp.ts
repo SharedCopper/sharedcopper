@@ -5,15 +5,19 @@
 // a page on another site can't drive it with a signed-in browser; and a request a browser sends from another origin
 // is refused. The agent reads what the token's account can read (access.ts), with the account's access.
 //
-// Tools (read): list_projects, list_boards, board_summary, find_items, get_item.
+// Tools (read): list_projects, list_boards, board_summary, find_items, get_item; checks: run_drc, run_erc (on a job
+// worker, the result shown to everyone in the editor as anyone's check is).
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Viewer } from "./access.ts";
+import type { DrcMarker } from "../../app/src/collab/protocol.ts";
 import type { DocHost } from "./doc-host.ts";
 import type { ItemRow } from "./model.ts";
+import { SCH_DOC_PREFIX } from "./projects.ts";
+import type { DocSession } from "./session.ts";
 
 /** A board as the list shows it (main.ts boardsWithUrls). */
 export interface McpBoard {
@@ -99,11 +103,14 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
   const abs = (path: string) => new URL(path, d.publicUrl ?? `http://${req.headers.host}`).href;
 
   /** A board the viewer can read, opened for the call (released after @a f). */
-  async function withBoard<T>(id: string, f: (doc: import("./session.ts").DocSession) => T | Promise<T>): Promise<T> {
+  const withBoard = <T>(id: string, f: (doc: DocSession) => T | Promise<T>) => withDoc(id, "board", "list_boards", f);
+  /** A document (a board's id, or sch:<project>) the viewer can read, opened for the call (released after @a f). */
+  async function withDoc<T>(id: string, what: string, lister: string, f: (doc: DocSession) => T | Promise<T>): Promise<T> {
+    const shown = id.replace(SCH_DOC_PREFIX, "");
     const level = await d.docLevel(viewer, id);
-    if (!level) throw new ToolError(`no board ${id} (or your account can't read it): list_boards lists the ones you can`);
+    if (!level) throw new ToolError(`no ${what} ${shown} (or your account can't read it): ${lister} lists the ones you can`);
     const lease = await d.host.acquire(id);
-    if (!lease) throw new ToolError(`no board ${id}`);
+    if (!lease) throw new ToolError(`no ${what} ${shown}`);
     try {
       return await f(lease.doc);
     } finally {
@@ -228,6 +235,72 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
         const item = await withBoard(board, (doc) => doc.itemDetail(kiid));
         if (!item) throw new ToolError(`board ${board} has no item ${kiid}`);
         return result({ item });
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  const by = `agent:${agentName(viewer)}`;
+  const marker = (m: DrcMarker) => ({ type: m.type, severity: m.severity, description: m.description, xMm: mm(m.x), yMm: mm(m.y), items: m.items });
+
+  mcp.registerTool(
+    "run_drc",
+    {
+      title: "Run DRC",
+      description:
+        "KiCad's design rules check on a board as it is now (on the server; the report also shows in the editor for everyone). Violations and unconnected items, each with its type, severity, description, position (mm) and the KIIDs involved.",
+      inputSchema: z.object({
+        board: z.string().describe("The board's id"),
+        limit: z.number().int().min(1).max(2000).default(200).describe("At most this many violations (and as many unconnected items) listed"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ board, limit }) => {
+      try {
+        const r = await withBoard(board, (doc) => doc.drc(`mcp-${crypto.randomUUID()}`, by));
+        const unconnected = r.unconnectedItems ?? [];
+        return result({
+          seq: r.seq,
+          violations: r.violations,
+          unconnected: r.unconnected,
+          markers: r.markers.slice(0, limit).map(marker),
+          unconnectedItems: unconnected.slice(0, limit).map(marker),
+          truncated: r.markers.length > limit || unconnected.length > limit,
+          ms: r.ms,
+        });
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  mcp.registerTool(
+    "run_erc",
+    {
+      title: "Run ERC",
+      description:
+        "eeschema's electrical rules check on a project's schematic as it is now (on the server; the report also shows in the editor for everyone). Each violation with its code, severity, description, and sheet.",
+      inputSchema: z.object({
+        project: z.string().describe("The project's id (list_projects)"),
+        limit: z.number().int().min(1).max(2000).default(200).describe("At most this many violations listed"),
+        excluded: z.boolean().default(false).describe("Also list the violations the project excludes"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ project, limit, excluded }) => {
+      try {
+        const r = await withDoc(`${SCH_DOC_PREFIX}${project}`, "project", "list_projects", (doc) => doc.erc(`mcp-${crypto.randomUUID()}`, by));
+        const shown = r.violations.filter((v) => excluded || !v.excluded);
+        return result({
+          seq: r.seq,
+          errors: r.errors,
+          warnings: r.warnings,
+          excluded: r.excluded,
+          violations: shown.slice(0, limit),
+          truncated: shown.length > limit,
+          ms: r.ms,
+        });
       } catch (e) {
         return failed(e);
       }

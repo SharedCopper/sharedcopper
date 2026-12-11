@@ -11,17 +11,23 @@
 //   M8 board_summary: footprints with references, item counts    M9 find_items by reference (a regex) and class
 //   M10 get_item: KiCad's description of a footprint            M11 a bad regex, an unknown KIID: tool errors
 //   M12 another org's user: the board isn't listed, and board_summary on it is a tool error
+//   M13 run_drc: KiCad's DRC counts, markers with positions; the editor is told (a watcher's job messages)
+//   M14 run_erc on an uploaded project's schematic: eeschema's counts and violations
 //
-//   node server/test/mcp-test.ts --core <dir> [--fonts <dir>] --board <file.kicad_pcb> --out <dir> [--port 8796]
+//   node server/test/mcp-test.ts --core <dir> [--fonts <dir>] --board <file.kicad_pcb> --project <dir> --out <dir>
+//     [--port 8796]
+// --project: a KiCad project's folder (KiCad's demos/pic_programmer).
 // Writes <out>/results.json; exits 1 if any check fails.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { WebSocket } from "ws";
 import { testAccount, TEST_ORG, withTestAccount, type TestAccount } from "./test-org.ts";
 
 const { values: opt } = parseArgs({
@@ -29,12 +35,14 @@ const { values: opt } = parseArgs({
     core: { type: "string" },
     fonts: { type: "string" },
     board: { type: "string" },
+    project: { type: "string" },
     out: { type: "string" },
     port: { type: "string", default: "8796" },
   },
 });
-for (const k of ["core", "board", "out"] as const) if (!opt[k]) throw new Error(`--${k} is required`);
+for (const k of ["core", "board", "project", "out"] as const) if (!opt[k]) throw new Error(`--${k} is required`);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const { zipSync } = createRequire(join(root, "server/src/main.ts"))("fflate") as typeof import("fflate");
 const out = resolve(opt.out!);
 mkdirSync(out, { recursive: true });
 if (readdirSync(out).length) throw new Error(`${out} is not empty`);
@@ -126,7 +134,7 @@ try {
   const names = tools.map((t) => t.name).sort();
   check(
     "M6 initialize, tools listed (read-only)",
-    JSON.stringify(names) === JSON.stringify(["board_summary", "find_items", "get_item", "list_boards", "list_projects"]) && tools.every((t) => t.annotations?.readOnlyHint === true),
+    JSON.stringify(names) === JSON.stringify(["board_summary", "find_items", "get_item", "list_boards", "list_projects", "run_drc", "run_erc"]) && tools.every((t) => t.annotations?.readOnlyHint === true),
     { names, server: c.getServerVersion() },
   );
 
@@ -167,6 +175,54 @@ try {
   const noItem = await call(c, "get_item", { board: board.id, kiid: "00000000-0000-0000-0000-000000000000" });
   check("M11 a bad regex, an unknown KIID: tool errors", !!badRe.isError && /regular expression/.test(text(badRe)) && !!noItem.isError, { badRe: text(badRe), noItem: text(noItem) });
   await c.close();
+
+  // ---- M13: DRC, with a watcher in the editor
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/collab`, { headers: { cookie: owner.cookie } });
+  const seen: { t: string; kind?: string; status?: string; by?: string }[] = [];
+  ws.on("message", (m) => seen.push(JSON.parse(String(m)) as (typeof seen)[number]));
+  await new Promise<void>((ok, fail) => {
+    ws.once("open", () => ok());
+    ws.once("error", fail);
+  });
+  ws.send(JSON.stringify({ t: "hello", doc: board.id, clientId: "watcher", name: "Watcher", color: "#123456" }));
+  for (const t0 = Date.now(); !seen.some((m) => m.t === "welcome") && Date.now() - t0 < 60000; ) await new Promise((r) => setTimeout(r, 25));
+  const c2 = await client(owner);
+  const drc = await call(c2, "run_drc", { board: board.id, limit: 5 });
+  const dr = drc.structuredContent as { violations: number; unconnected: number; markers: { type: string; xMm: number }[]; truncated: boolean } | undefined;
+  for (const t0 = Date.now(); !seen.some((m) => m.t === "job" && m.status === "done") && Date.now() - t0 < 10000; ) await new Promise((r) => setTimeout(r, 25));
+  const jobs = seen.filter((m) => m.t === "job").map((m) => ({ kind: m.kind, status: m.status, by: m.by }));
+  ws.close();
+  check(
+    "M13 run_drc: counts and markers; the editor told",
+    !drc.isError && typeof dr?.violations === "number" && dr.markers.length <= 5 && dr.markers.every((m) => typeof m.xMm === "number" && !!m.type) && jobs.some((j) => j.kind === "drc" && j.status === "done" && /^agent:.+ · Test$/.test(j.by ?? "")),
+    { violations: dr?.violations, unconnected: dr?.unconnected, first: dr?.markers[0], jobs, error: drc.isError ? text(drc) : undefined },
+  );
+
+  // ---- M14: ERC on a project's schematic
+  const dir = resolve(opt.project!);
+  const files: Record<string, Uint8Array> = {};
+  const walk = (d: string) => {
+    for (const name of readdirSync(d)) {
+      const p = join(d, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else files[`${basename(dir)}/${relative(dir, p).split("\\").join("/")}`] = new Uint8Array(readFileSync(p));
+    }
+  };
+  walk(dir);
+  const pup = new FormData();
+  pup.set("zip", new Blob([zipSync(files)]), `${basename(dir)}.zip`);
+  pup.set("org", TEST_ORG);
+  const pres = await fetch(`${base}/api/projects`, { method: "POST", body: pup, headers: { cookie: owner.cookie } });
+  const project = (await pres.json()) as { id: string };
+  const listedProject = ((await call(c2, "list_projects")).structuredContent?.projects as { id: string; board: string | null }[]).find((p) => p.id === project.id);
+  const erc = await call(c2, "run_erc", { project: project.id });
+  const er = erc.structuredContent as { errors: number; warnings: number; violations: { code: string; severity: string; sheet: string }[] } | undefined;
+  check(
+    "M14 run_erc: eeschema's counts and violations; list_projects lists the project and its board",
+    pres.status === 201 && !!listedProject?.board && !erc.isError && typeof er?.errors === "number" && er.violations.length <= 200 && er.violations.every((v) => !!v.code && !!v.severity),
+    { status: pres.status, listedProject, errors: er?.errors, warnings: er?.warnings, first: er?.violations[0], error: erc.isError ? text(erc) : undefined },
+  );
+  await c2.close();
 
   // ---- M12: another org's user
   const o = await client(other);

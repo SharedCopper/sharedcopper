@@ -83,3 +83,5 @@ checks, and edits as a named collaborator that people see live in the editor.
 
 - 2026-12-10: Survey done (above); plan written.
 - 2026-12-10: Step 2 built: `/api/mcp`, five read tools, `scripts/mcp-test.sh` 13/13 on sentinel.
+- 2026-12-10: Step 3 in part: `run_drc`, `run_erc` (DocSession.drc/erc, callable without a client; the editor shows
+  the job as `agent:<name>`); mcp-test 15/15. Renders next.

@@ -807,16 +807,25 @@ export class DocSession {
 
   /** Full DRC as a job pinned to the current seq, on a job worker; the result goes to everyone. */
   private runJob(c: Client, jid: string) {
+    // (Its failure went to everyone as the job's error)
+    return this.drc(jid, c.peer.clientId).catch(() => {});
+  }
+
+  /** runJob for @a by (a client's id, or an agent's: mcp.ts): resolves with the result, or rejects with the error
+   *  everyone was told. */
+  drc(jid: string, by: string): Promise<DrcResult> {
+    if (!(this.model instanceof BoardModel)) return Promise.reject(new Error("DRC is for boards"));
     return this.job(async () => {
       const seq = this.seq;
-      const by = c.peer.clientId;
       this.broadcast({ t: "job", jid, kind: "drc", status: "running", by, seq });
       try {
         const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq });
         if (!this.lastDrc || result.seq >= this.lastDrc.seq) this.lastDrc = result;
         this.broadcast({ t: "job", jid, kind: "drc", status: "done", by, seq, result });
+        return result;
       } catch (e) {
         this.broadcast({ t: "job", jid, kind: "drc", status: "error", by, seq, error: String(e) });
+        throw e;
       }
     });
   }
@@ -847,17 +856,27 @@ export class DocSession {
   }
 
   /** eeschema's ERC as a job pinned to the current seq, on a job worker; the report goes to everyone. */
-  private runErcJob(c: Client, jid: string, model: SchematicModel) {
+  private runErcJob(c: Client, jid: string, _model: SchematicModel) {
+    // (Its failure went to everyone as the job's error)
+    return this.erc(jid, c.peer.clientId).catch(() => {});
+  }
+
+  /** runErcJob for @a by (a client's id, or an agent's: mcp.ts): resolves with the report, or rejects with the
+   *  error everyone was told. */
+  erc(jid: string, by: string): Promise<ErcResult> {
+    const model = this.model;
+    if (!(model instanceof SchematicModel)) return Promise.reject(new Error("ERC is for schematics"));
     return this.job(async () => {
       const seq = this.seq;
-      const by = c.peer.clientId;
       this.broadcast({ t: "job", jid, kind: "erc", status: "running", by, seq });
       try {
         const erc = await this.jobs.erc({ ...model.jobFiles(this.h), seq });
         if (!this.lastErc || erc.seq >= this.lastErc.seq) this.lastErc = erc;
         this.broadcast({ t: "job", jid, kind: "erc", status: "done", by, seq, erc });
+        return erc;
       } catch (e) {
         this.broadcast({ t: "job", jid, kind: "erc", status: "error", by, seq, error: String(e) });
+        throw e;
       }
     });
   }

@@ -572,7 +572,8 @@ Core board and project endpoints (see the feature sections below for exports, au
 - `POST /api/mcp`: agents over MCP (Streamable HTTP, stateless; `server/src/mcp.ts`, plans/mcp-agents.md). An API
   token only (`Authorization: Bearer scp_...`; a session cookie is not a sign-in here, and a browser request from
   another origin is refused). The agent reads what the token's account can read. Read tools: `list_projects`,
-  `list_boards`, `board_summary`, `find_items`, `get_item`. Connect Claude Code with
+  `list_boards`, `board_summary`, `find_items`, `get_item`; checks: `run_drc`, `run_erc` (on a job worker; the report
+  also shows in the editor, as anyone's check does). Connect Claude Code with
   `claude mcp add --transport http sharedcopper https://<host>/api/mcp --header "Authorization: Bearer scp_..."`.
 
 ## Autoroute
