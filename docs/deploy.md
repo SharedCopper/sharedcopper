@@ -14,6 +14,7 @@ repo); this repo never deploys anything.
   - [Organizations and uploads](#organizations-and-uploads)
   - [Access and visibility](#access-and-visibility)
   - [Caching](#caching)
+  - [Usage quotas](#usage-quotas)
 - [Using SharedCopper](#using-sharedcopper)
   - [Routes, uploads, and downloads](#routes-uploads-and-downloads)
   - [Schematic editor](#schematic-editor)
@@ -85,6 +86,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 | Variable | Default | Description |
 |---|---|---|
 | `PUBLIC_REPOS` | Required with `DATA_DIR` | `allow` or `deny`: whether this server allows public repos readable by anyone signed out ([Access](#access-and-visibility)). Required (a server with a data dir stops at startup without it) |
+| `QUOTAS` | Required with `DATA_DIR` | `off` (no limits), or each org's limits: `private-repos=<n>,storage=<size>,job-minutes=<n>,open-docs=<n>`, any of them (a quota left out has no limit; sizes in SI units, `500MB`, `2GB`). [Usage quotas](#usage-quotas). Required (a server with a data dir stops at startup without it, or with anything it can't read) |
 | `CACHE_PURGE` | Required when `PUBLIC_REPOS=allow` | `cloudflare` or `none`: how a change of who may read a repo signed out reaches the edge cache, which keeps public repos' answers for up to a minute ([Caching](#caching)). `none`: there is no shared cache in front of the server (or you accept a minute of stale public answers) |
 | `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | (none; required with `CACHE_PURGE=cloudflare`) | The zone the server's hostname is in (its 32-character ID on the zone's overview page) and an account API token with the permission Zone › Cache Purge on that zone only: the server purges by `Cache-Tag`. `CLOUDFLARE_API_URL` (default `https://api.cloudflare.com/client/v4`) is for tests |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_API_URL`, `GITHUB_URL`, `MIRROR_KEY_FILE`, `GIT_MIRROR_EVERY_H` | (none) | Projects' mirrors on GitHub or another git host: [Mirrors](#mirrors-github-or-another-git-host-b3c) |
@@ -226,6 +228,28 @@ better-auth's organization update endpoint: `POST /api/auth/organization/update`
 
 The CLI scripts (`scripts/project/update-pcb.ts` and `scripts/exchange/exchange-footprints.ts`) sign in with a token in
 `SHAREDCOPPER_TOKEN`.
+
+### Usage quotas
+
+`QUOTAS` limits what each organization uses of the server (`server/src/quotas.ts`). A user's personal organization is
+the user. Each limit is per organization:
+
+| Quota | Counts | Going over blocks |
+|---|---|---|
+| `private-repos` | Its repos that aren't public, outside the trash | A new private repo (an upload, when the org's default visibility is private), making a repo private, and moving a private repo in |
+| `storage` | The bytes of its repos' documents, files, history, git, and thumbnails, outside the trash (measured from the data dir, again after a change or after 10 minutes) | Uploads, imports, git pushes, and moving a repo in that wouldn't fit. Editing open documents goes on |
+| `job-minutes` | Time its jobs ran on the server this calendar month (UTC): DRC, ERC, exports, 3D renders and models, zone fills, MCAD, and autoroutes (the router's run, not the wait for a slot), charged to the document's repo's org (an autoroute through `POST /api/autoroute`: the requester's own org) | New jobs, until the month resets |
+| `open-docs` | Its documents open in a page at once | Opening one more in a page (a document already open in another page always opens) |
+
+Going over a limit never takes anything away: nothing is deleted or locked, and downloads, git clones and fetches, and
+the server's own work (thumbnails, README renders, mirror syncs) are never counted or refused. A refusal is a 403 whose
+message names the quota, the usage, and `/<org>#usage`, where the org's members see its usage.
+
+- `GET /api/orgs/<org>/usage` (members, and server admins): the org's limits and usage (`OrgUsage` in
+  `app/src/account-types.ts`).
+- `PUT /api/orgs/<org>/quota` (server admins): `{"limits": {"privateRepos": 10, "storageBytes": null}}` sets the org's
+  own limits over the server's (a number, or `null` for no limit; a key left out keeps the server's);
+  `{"limits": null}` removes them.
 
 ### Caching
 

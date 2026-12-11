@@ -5,8 +5,8 @@
 // with a session cookie and a token made by session.ts (better-auth's testUtils beside the server, on its data
 // dir and secret: the server has no test route and no no-auth mode).
 //
-//  - withTestAccount(args): a server's arguments (`--data <dir> --port <n>`), with `--public-repos deny` added
-//    (PUBLIC_REPOS is required with a data dir), after making the user "Test" (test@example.com), owner of its
+//  - withTestAccount(args): a server's arguments (`--data <dir> --port <n>`), with `--public-repos deny` and
+//    `--quotas off` added unless they say otherwise (both are required with a data dir), after making the user "Test" (test@example.com), owner of its
 //    personal org "test" (TEST_ORG), signed in. From then on this process's fetch() to that port carries Test's
 //    session cookie unless the request sends its own cookie or Authorization (a signed-out request: send
 //    `cookie: ""`).
@@ -61,7 +61,8 @@ let current: { dataDir: string; port: string; accounts: Map<string, TestAccount>
 
 const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-/** A server's arguments @a args with `--public-repos deny`, after Test signs in on the data dir they name. */
+/** A server's arguments @a args with `--public-repos deny` and `--quotas off` (unless they set them), after Test signs
+ *  in on the data dir they name. */
 export function withTestAccount<T extends string[]>(args: T): T {
   const arg = (k: string) => {
     const i = args.indexOf(k);
@@ -74,7 +75,7 @@ export function withTestAccount<T extends string[]>(args: T): T {
   if (test.org !== TEST_ORG) throw new Error(`the test user's org is ${test.org}, not ${TEST_ORG} (a data dir used by something else?)`);
   current = { dataDir, port, accounts: new Map([["Test", test]]) };
   installFetch(port, test);
-  return (args.includes("--public-repos") ? args : [...args, "--public-repos", "deny"]) as T;
+  return [...args, ...(args.includes("--public-repos") ? [] : ["--public-repos", "deny"]), ...(args.includes("--quotas") ? [] : ["--quotas", "off"])] as unknown as T;
 }
 
 /** Test's sign-in (withTestAccount), or the account named @a name: an editor of "test", made on first use. */

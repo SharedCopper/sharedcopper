@@ -37,6 +37,8 @@ export interface DocHost {
   acquire(id: string): Promise<DocLease | null>;
   /** The document if it is open now (never opens it). */
   peek(id: string): DocSession | undefined;
+  /** The documents open in a page now (a client connected), for the open-documents quota (quotas.ts). */
+  inUse(): string[];
   /** A client's WebSocket: its hello opens (or finds) the document, if @a gate lets it read it; its messages
    *  go to it. */
   accept(ws: WebSocket, gate: DocGate): void;
@@ -68,6 +70,9 @@ export interface DocGate {
   /** The same, asked again while connected (who the peer is may have changed too: signed out, a session revoked).
    *  No level: @a reason says why, for the page to show. */
   recheck(id: string): Promise<{ level: "read" | "write" | null; reason?: string }>;
+  /** Whether this page may open document @a id now (quotas.ts open documents): null if so, otherwise why not, for the
+   *  page to show. Asked once the peer may read it. */
+  admit?(id: string): Promise<string | null>;
 }
 
 /** What a page is told when it may no longer read a document, if the gate gives no reason. */
@@ -167,6 +172,10 @@ export class LocalDocHost implements DocHost {
     return this.docs.get(id)?.doc;
   }
 
+  inUse() {
+    return [...this.docs].filter(([, e]) => !e.pinned && e.doc.clientCount > 0).map(([id]) => id);
+  }
+
   async acquire(id: string): Promise<DocLease | null> {
     for (;;) {
       const open = this.docs.get(id);
@@ -225,6 +234,8 @@ export class LocalDocHost implements DocHost {
       // (Before opening it: a document they can't read is the same as none, and isn't opened for them)
       const level = await gate.level(docId);
       if (!level) return send({ t: "error", error: `no document ${msg.doc}` });
+      const refused = (await gate.admit?.(docId)) ?? null;
+      if (refused) return send({ t: "error", error: refused });
       let l: DocLease | null;
       try {
         l = await this.acquire(String(msg.doc));

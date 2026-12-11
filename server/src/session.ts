@@ -56,7 +56,7 @@ import type {
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
-import type { JobRunner, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
+import type { Jobs, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
 import { autoroute, AutorouteCancelled, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, type DocModel, type ItemSummary } from "./model.ts";
@@ -220,7 +220,7 @@ export class DocSession {
   /** The gid of the group at seq (null at 0). */
   private lastGid: string | null = null;
   private readonly log: (msg: string) => void;
-  private readonly jobs: JobRunner;
+  private readonly jobs: Jobs;
   lastDrc: DrcResult | undefined;
   /** A schematic: the last ERC job's report. */
   lastErc: ErcResult | undefined;
@@ -254,7 +254,7 @@ export class DocSession {
     /** File stem: the board's name in the core and in downloads. */
     name: string;
     pro: Uint8Array | null;
-    jobs: JobRunner;
+    jobs: Jobs;
     /** The journal, checkpoints (seq 0: the canonical save every rebuild can start from) and names. */
     storage: DocStorage;
     /** A permanent checkpoint at most this many groups after the last one (default 200)... */

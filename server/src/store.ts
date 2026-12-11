@@ -30,7 +30,7 @@ import type { BlobStore } from "./blobs.ts";
 import type { KiCadCore } from "./core.ts";
 import type { MetaDb } from "./db.ts";
 import type { DocHost } from "./doc-host.ts";
-import type { JobRunner } from "./jobs.ts";
+import type { JobRunner, Jobs } from "./jobs.ts";
 import { DbNameStore, fileDocStorage, fileJournalLast, writeFileDocBase } from "./journal.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { DocSession } from "./session.ts";
@@ -91,6 +91,8 @@ export class BoardStore {
   /** The current seq of another document (a project's schematic), for op groups computed from it
    *  (Update PCB from Schematic); set by main.ts once the project store exists. */
   seqOf: (doc: string) => number | undefined = () => undefined;
+  /** The jobs document @a doc runs, counted for its org (quotas.ts; main.ts sets it). Unset: the runner's, uncounted. */
+  jobsFor: ((doc: string) => Jobs) | null = null;
 
   private readonly dir: string;
   private readonly opts: StoreOptions;
@@ -194,7 +196,7 @@ export class BoardStore {
       id,
       name: meta.name,
       pro,
-      jobs: this.opts.jobs,
+      jobs: this.jobsFor?.(id) ?? this.opts.jobs,
       storage: fileDocStorage(d, { ext: ".kicad_pcb", baseFile: BASE, names: new DbNameStore(this.opts.db, id), log }),
       checkpointEvery: this.opts.checkpointEvery,
       checkpointReplayMs: this.opts.checkpointReplayMs,

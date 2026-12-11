@@ -534,3 +534,30 @@ export const trash = sqliteTable("trash", {
   /** The directories moved, relative to the data dir, one per deleted item. */
   dirs: text({ mode: "json" }).$type<string[]>().notNull(),
 });
+
+/** A server admin's quota limits for one org (quotas.ts), over the server's QUOTAS: each key set replaces that quota's
+ *  limit there (a number, or null: no limit); a key left out keeps the server's. */
+export const orgQuotaOverrides = sqliteTable("org_quota_overrides", {
+  orgId: text("org_id")
+    .primaryKey()
+    .references(() => organization.id, { onDelete: "cascade" }),
+  /** app/src/account-types.ts QuotaLimits, partial, as written */
+  limits: text({ mode: "json" }).notNull().$type<Record<string, number | null>>(),
+  /** ms since the epoch */
+  at: real().notNull(),
+  by: text().references(() => user.id, { onDelete: "set null" }),
+});
+
+/** The time an org's jobs ran on the server's workers (quotas.ts job minutes), per calendar month (UTC). */
+export const jobTime = sqliteTable(
+  "job_time",
+  {
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** "YYYY-MM" (UTC) */
+    month: text().notNull(),
+    ms: real().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.month] })],
+);

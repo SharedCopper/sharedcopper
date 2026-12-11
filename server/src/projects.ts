@@ -57,7 +57,7 @@ import {
   type ImportRecord,
   type ImportResult,
 } from "./import.ts";
-import type { JobRunner } from "./jobs.ts";
+import type { JobRunner, Jobs } from "./jobs.ts";
 import { DbNameStore, fileDocStorage, fileJournalLast, hasFileDocBase, writeFileDocBase } from "./journal.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel } from "./model.ts";
@@ -223,6 +223,9 @@ export class ProjectStore {
   private readonly core: KiCadCore;
   private readonly boards: BoardStore;
   private readonly jobs: JobRunner;
+  /** The jobs document @a doc (its schematic) runs, counted for its org (quotas.ts; main.ts sets it). Unset: the
+   *  runner's, uncounted. */
+  jobsFor: ((doc: string) => Jobs) | null = null;
   private readonly db: MetaDb;
   private readonly blobs: BlobStore;
   private readonly host: DocHost;
@@ -492,7 +495,7 @@ export class ProjectStore {
       id: doc,
       name: meta.name,
       pro: null,
-      jobs: this.jobs,
+      jobs: this.jobsFor?.(doc) ?? this.jobs,
       storage: fileDocStorage(d, { ext: ".json", baseFile: "base.json", names: new DbNameStore(this.db, doc), log }),
       checkpointEvery: this.checkpointEvery,
       checkpointReplayMs: this.checkpointReplayMs,

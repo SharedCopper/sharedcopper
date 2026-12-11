@@ -54,7 +54,7 @@ wait_healthy() {
 docker volume create "$vol" >/dev/null
 # --health-interval: the image says 30 s; poll faster here so restarts are measured, not waited for
 docker create --name "$name" -p "127.0.0.1:$port:8080" -v "$vol:/data" \
-  -e ALLOWED_HOSTS=$host -e PUBLIC_REPOS=deny --health-interval=2s "$image" >/dev/null
+  -e ALLOWED_HOSTS=$host -e PUBLIC_REPOS=deny -e QUOTAS=off --health-interval=2s "$image" >/dev/null
 note "image $(docker image inspect -f '{{.Id}}' "$image") ($image)"
 start
 

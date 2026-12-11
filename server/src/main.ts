@@ -47,6 +47,9 @@
 //                                              one-time setup code the log prints while there are no users (/setup/<code>)
 //   PUBLIC_REPOS / --public-repos              required with a data dir: allow (a repo may be public: readable signed
 //                                              out, cached at the edge, when its org allows it too) or deny (access.ts)
+//   QUOTAS / --quotas                          required with a data dir: off (no limits) or each org's limits, e.g.
+//                                              private-repos=3,storage=500MB,job-minutes=120,open-docs=10 (a quota left
+//                                              out has no limit; quotas.ts, docs/deploy.md)
 //   CACHE_PURGE                                required with PUBLIC_REPOS=allow: cloudflare (CLOUDFLARE_ZONE_ID and
 //                                              CLOUDFLARE_API_TOKEN, scoped Zone > Cache Purge) or none (no edge cache):
 //                                              public repos' data is purged by tag when who may read it changes
@@ -173,6 +176,7 @@ import { FeedbackDb, feedbackRoute, FeedbackUpstream, upstreamUrlFromEnv, type F
 import { bad, cacheHeaders, isolation, json, readBytes, readJson, sendFile, sendPage, types } from "./http.ts";
 import { folderAt, repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import { slugProblem } from "./slugs.ts";
+import { describeLimits, FsStorageMeter, Quotas, quotasPolicy } from "./quotas.ts";
 import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
 import { mcadApi, mcadPeerCall } from "./mcad/api.ts";
@@ -191,6 +195,7 @@ const { values } = parseArgs({
     data: { type: "string" },
     "allowed-hosts": { type: "string" },
     "public-repos": { type: "string" },
+    quotas: { type: "string" },
     journal: { type: "string" },
     resume: { type: "boolean", default: false },
     doc: { type: "string", multiple: true, default: [] },
@@ -298,6 +303,8 @@ let accounts: AccountsDb | null = null;
 // Who may do what with a repo (access.ts), and the edge cache's purger
 let access: Access | null = null;
 let purger: CachePurger | null = null;
+// Usage quotas (quotas.ts), with accounts: per org, the server's limits (QUOTAS) and an admin's per org
+let quotas: Quotas | null = null;
 if (db) {
   const oauth = (prefix: string) => {
     const id = env[`${prefix}_CLIENT_ID`] || null;
@@ -316,6 +323,23 @@ if (db) {
   accounts = new AccountsDb(db);
   const publicRepos = publicReposPolicy(values["public-repos"] ?? env.PUBLIC_REPOS);
   access = new Access(accounts, { publicRepos });
+  const q = (quotas = new Quotas({
+    limits: quotasPolicy(values.quotas ?? env.QUOTAS),
+    accounts,
+    db,
+    meter: new FsStorageMeter(resolve(cfg.dataDir!)),
+    inUse: () => host.inUse(),
+    docRepo: docRepoId,
+  }));
+  console.log(`quotas: ${describeLimits(q.server)} per org (QUOTAS)`);
+  // Each document's jobs count for its repo's org; its edits change the repo's size
+  const metered = (doc: string) => jobs.metered(q.docMeter(doc));
+  if (store) store.jobsFor = metered;
+  if (projects) projects.jobsFor = metered;
+  host.onChange((doc) => {
+    const repo = docRepoId(doc);
+    if (repo) q.storageChanged(repo);
+  });
   const edge = cachePurgerFromEnv(env, publicRepos);
   purger = edge;
   console.log(`access: public repos ${publicRepos ? `allowed (PUBLIC_REPOS); edge cache purge: ${edge.name} (CACHE_PURGE)` : "denied (PUBLIC_REPOS): every repo needs a sign-in"}`);
@@ -443,6 +467,14 @@ async function viewerOf(req: IncomingMessage): Promise<Viewer | null> {
   return auth ? auth.requestViewer(req) : null;
 }
 
+/** Before repo @a repoId stores @a bytes more (an import): its org's storage quota (quotas.ts) has room, or this
+ *  throws a QuotaError (a 403). */
+async function checkRepoStorage(repoId: string | undefined, bytes: number) {
+  if (!quotas || !accounts || !repoId) return;
+  const repo = await accounts.repo(repoId);
+  if (repo) await quotas.checkStorage(repo.orgId, bytes);
+}
+
 /** The repo document @a docId is in (a board's; a project's schematic, sch:<project>), in the trash or not; null
  *  for none (a --doc document, or no such document). */
 function docRepoId(docId: string): string | null {
@@ -549,6 +581,7 @@ const repoHttp: RepoHttp | null =
         tokenViewer: (req) => auth!.tokenViewer(req),
         shell: (req, res, cache, page = "index.html") => !!appDir && sendPage(req, res, appDir, page, cache, cfg.publicUrl),
         accessChanged,
+        quotas,
         trashRepo: async (repo) => {
           // Each document as DELETE /api/projects|boards/<id> deletes it (open pages are told), then the repo
           const content = db!.repoContent(repo.id);
@@ -679,13 +712,17 @@ async function uploadFrom(form: FormData) {
   };
 }
 
+/** An upload's size, as its request says (what it adds to its org's storage, roughly: quotas.ts). */
+const uploadBytes = (req: IncomingMessage) => Number(req.headers["content-length"]) || 0;
+
 /**
  * Make a repo named @a name where the upload says (its `org` field: an org's slug, without it the uploader's own; its
  * `folder` field: a folder's path in that org, without it the org's top level) and run @a create in it; an upload
  * KiCad refuses removes the repo again. The uploader must be an editor or owner there (of the org, or of that folder
- * or one above it); an org or folder they can't see is a 404, as one that doesn't exist.
+ * or one above it); an org or folder they can't see is a 404, as one that doesn't exist. The org's quotas must have
+ * room for it: a private repo (its default visibility), and @a bytes more storage.
  */
-async function inNewRepo<T>(viewer: Viewer | null, where: { org?: string; folder?: string }, name: string, create: (repo: string) => Promise<T>): Promise<T> {
+async function inNewRepo<T>(viewer: Viewer | null, where: { org?: string; folder?: string }, name: string, bytes: number, create: (repo: string) => Promise<T>): Promise<T> {
   if (!accounts || !access) throw bad(400, "this server has no data dir; uploads are off");
   if (!viewer) throw bad(401, "sign in to upload");
   const { org, folder } = where;
@@ -705,7 +742,12 @@ async function inNewRepo<T>(viewer: Viewer | null, where: { org?: string; folder
     if (!sees) throw unseen();
     throw bad(403, `you can't add repos to "${shown}" (its editors and owners can)`);
   }
-  const repo = await accounts.createRepo({ orgId: o.id, folderId, name, createdBy: viewer.userId });
+  const visibility = (await accounts.orgSettings(o.id))?.defaultVisibility ?? "private";
+  if (quotas) {
+    if (visibility === "private") await quotas.checkPrivateRepos(o.id);
+    await quotas.checkStorage(o.id, bytes);
+  }
+  const repo = await accounts.createRepo({ orgId: o.id, folderId, name, visibility, createdBy: viewer.userId });
   try {
     return await create(repo.id);
   } catch (e) {
@@ -803,8 +845,11 @@ async function historyApi(
 async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   if (!router) return json(res, 503, { error: "autorouting is not set up on this server" });
-  // (The router's time is the server's: an account's, where there are accounts)
-  if (auth && !(await viewerOf(req))) return json(res, 401, { error: "sign in to autoroute" });
+  // (The router's time is the server's: an account's, where there are accounts, counted for its own org: quotas.ts)
+  const viewer = auth ? await viewerOf(req) : null;
+  if (auth && !viewer) return json(res, 401, { error: "sign in to autoroute" });
+  const own = viewer && accounts && quotas ? await accounts.personalOrg(viewer.userId) : null;
+  const runs = own && quotas ? jobs.metered(quotas.orgMeter(own.id)) : jobs;
   let upload: Awaited<ReturnType<typeof readUpload>>;
   let options: Record<string, unknown> = {};
   try {
@@ -826,8 +871,8 @@ async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
   const board = { pcb: upload.pcb, pro: upload.pro, stem, seq: 0 };
   try {
     line({ progress: { stage: "queued", message: "Waiting for the router" } });
-    const r = await jobs.routeSlot(abort.signal, () =>
-      autoroute(jobs.boardSide, router, () => board, options, (p) => line({ progress: p }), abort.signal, { save: true }),
+    const r = await runs.routeSlot(abort.signal, () =>
+      autoroute(runs.boardSide, router, () => board, options, (p) => line({ progress: p }), abort.signal, { save: true }),
     );
     const { added, removed, kept, skipped, unconnected } = r.imported;
     line({ done: { added, removed, kept, skipped, unconnected, router: router.name, ms: r.route.ms, last: r.route.last }, pcb: Buffer.from(r.imported.pcb!).toString("base64") });
@@ -871,7 +916,7 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
   try {
     const out = convertedBoard(reply);
     const bytes = async (f: File) => new Uint8Array(await f.arrayBuffer());
-    const meta = await inNewRepo(viewer, { org: text("org"), folder: text("folder") }, stemOf(out.pcb.name), async (repo) =>
+    const meta = await inNewRepo(viewer, { org: text("org"), folder: text("folder") }, stemOf(out.pcb.name), uploadBytes(req), async (repo) =>
       store!.create(
         withUploadedRules({
           pcb: await bytes(out.pcb),
@@ -905,7 +950,7 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
       if (!viewer) return json(res, 401, { error: "sign in to upload" });
       const { org, folder, uploadedBy: _by, ...upload } = await readUpload(req);
       try {
-        const meta = await inNewRepo(viewer, { org, folder }, stemOf(upload.fileName), (repo) => store!.create(withUploadedRules({ ...upload, uploadedBy: viewer.name, repo })));
+        const meta = await inNewRepo(viewer, { org, folder }, stemOf(upload.fileName), uploadBytes(req), (repo) => store!.create(withUploadedRules({ ...upload, uploadedBy: viewer.name, repo })));
         return json(res, 201, (await boardsWithUrls([meta]))[0]);
       } catch (e) {
         return uploadError(res, e);
@@ -1262,7 +1307,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       const { org, folder, uploadedBy: _by, ...upload } = await readProjectUpload(req);
       try {
         // (selectProject throws for an upload that isn't one project, before a repo is made)
-        const meta = await inNewRepo(viewer, { org, folder }, selectProject(upload.files).name, (repo) => projects!.create({ ...upload, uploadedBy: viewer.name, repo }));
+        const meta = await inNewRepo(viewer, { org, folder }, selectProject(upload.files).name, uploadBytes(req), (repo) => projects!.create({ ...upload, uploadedBy: viewer.name, repo }));
         return json(res, 201, (await projectsWithUrls([meta]))[0]);
       } catch (e) {
         return uploadError(res, e);
@@ -1366,6 +1411,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     // Import changed files (B3a): POST them; a dry run says what would change
     if (req.method !== "POST") return json(res, 405, { error: "method not allowed (GET a file at /files/<path>)" });
     const input = await readImport(req, query);
+    // (Its org's storage quota: an import adds to it, so none while it's full; a dry run may still look)
+    if (!input.dryRun) await checkRepoStorage(db!.projectRepo(id), uploadBytes(req));
     try {
       return json(res, 200, await projects.importFiles(id, input));
     } catch (e) {
@@ -1601,7 +1648,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return mcpRoute(mcpHost, req, res);
   }
   // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
-  if (auth && accounts && access && setup && (await accountsRoute({ auth, accounts, access, thumbnailOf, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged }, req, res, parts))) return;
+  if (auth && accounts && access && setup && quotas && (await accountsRoute({ auth, accounts, access, thumbnailOf, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged, quotas }, req, res, parts))) return;
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
   if (feedbackHttp && (await feedbackRoute(feedbackHttp, req, res, parts, url.searchParams))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
@@ -1723,6 +1770,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     // Signed in: the account's name; signed out (a public repo's watcher): a guest; no accounts: the hello's
     user: !auth ? null : viewer ? { userId: viewer.userId, name: viewer.name } : { name: "Guest" },
     level: (id) => docLevel(viewer, id),
+    admit: (id) => quotas?.admitDoc(id) ?? Promise.resolve(null),
     recheck: async (id) => {
       // Who the upgrade's cookie or token is now: a session signed out or revoked, or a token revoked, is no one
       let now: Viewer | null;

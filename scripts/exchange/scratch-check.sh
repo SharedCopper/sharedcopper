@@ -38,7 +38,7 @@ trap cleanup EXIT
 # 1. the server
 docker image inspect "$image" >/dev/null 2>&1 || DOCKER_CONFIG=$(mktemp -d) docker pull -q "$image" >/dev/null
 docker volume create "$vol" >/dev/null
-docker run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$vol:/data" -e PUBLIC_REPOS=deny --health-interval=2s "$image" >/dev/null
+docker run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$vol:/data" -e PUBLIC_REPOS=deny -e QUOTAS=off --health-interval=2s "$image" >/dev/null
 t0=$SECONDS
 until [ "$(docker inspect -f '{{.State.Health.Status}}' "$name")" = healthy ]; do
   [ $((SECONDS - t0)) -lt 240 ] || die "container not healthy"

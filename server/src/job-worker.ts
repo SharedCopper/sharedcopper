@@ -320,39 +320,43 @@ type JobMessage = {
 };
 
 parentPort!.on("message", async (msg: JobMessage) => {
+  // Each answer says how long the job ran here (quotas.ts job minutes), from when the core was ready
+  let t0 = performance.now();
+  const post = (reply: object, transfer: ArrayBuffer[] = []) => parentPort!.postMessage({ ...reply, ms: performance.now() - t0 }, transfer);
   try {
     const c = await getCore();
+    t0 = performance.now();
     if (msg.kind === "warm") return;
-    if (msg.kind === "drc") return parentPort!.postMessage({ id: msg.id, ok: true, result: drc(c, msg) });
-    if (msg.kind === "fill") return parentPort!.postMessage({ id: msg.id, ok: true, result: fill(c, msg) });
-    if (msg.kind === "erc") return parentPort!.postMessage({ id: msg.id, ok: true, result: erc(c, msg) });
-    if (msg.kind === "autorouteExport") return parentPort!.postMessage({ id: msg.id, ok: true, result: exportDsnOn(c, msg, msg.routeOptions) });
+    if (msg.kind === "drc") return post({ id: msg.id, ok: true, result: drc(c, msg) });
+    if (msg.kind === "fill") return post({ id: msg.id, ok: true, result: fill(c, msg) });
+    if (msg.kind === "erc") return post({ id: msg.id, ok: true, result: erc(c, msg) });
+    if (msg.kind === "autorouteExport") return post({ id: msg.id, ok: true, result: exportDsnOn(c, msg, msg.routeOptions) });
     if (msg.kind === "autorouteImport") {
       const result = importSesOn(c, msg, msg.ses, msg.routeOptions);
-      return parentPort!.postMessage({ id: msg.id, ok: true, result }, result.pcb ? [result.pcb.buffer as ArrayBuffer] : []);
+      return post({ id: msg.id, ok: true, result }, result.pcb ? [result.pcb.buffer as ArrayBuffer] : []);
     }
-    if (msg.kind === "mcadExport") return parentPort!.postMessage({ id: msg.id, ok: true, result: mcadExportOn(c, msg, msg.mcadOptions) });
-    if (msg.kind === "mcadApply") return parentPort!.postMessage({ id: msg.id, ok: true, result: mcadApplyOn(c, msg, msg.changes) });
+    if (msg.kind === "mcadExport") return post({ id: msg.id, ok: true, result: mcadExportOn(c, msg, msg.mcadOptions) });
+    if (msg.kind === "mcadApply") return post({ id: msg.id, ok: true, result: mcadApplyOn(c, msg, msg.changes) });
     if (msg.kind === "schExport")
-      return parentPort!.postMessage({ id: msg.id, ok: true, result: schExport(c, { ...msg, kind: msg.exportKind }) });
-    if (msg.kind === "pcbModels") return parentPort!.postMessage({ id: msg.id, ok: true, result: pcbModels(c, msg) });
+      return post({ id: msg.id, ok: true, result: schExport(c, { ...msg, kind: msg.exportKind }) });
+    if (msg.kind === "pcbModels") return post({ id: msg.id, ok: true, result: pcbModels(c, msg) });
     if (msg.kind === "pcbRender") {
       // The models module loads before the job touches the core: another job may run on it while this one waits
       const m = await getModels();
-      return parentPort!.postMessage({ id: msg.id, ok: true, result: pcbRender(c, m, msg as unknown as PcbRenderJob) });
+      return post({ id: msg.id, ok: true, result: pcbRender(c, m, msg as unknown as PcbRenderJob) });
     }
-    if (msg.kind === "pcbExport") return parentPort!.postMessage({ id: msg.id, ok: true, result: pcbExport(c, msg) });
+    if (msg.kind === "pcbExport") return post({ id: msg.id, ok: true, result: pcbExport(c, msg) });
     if (msg.kind === "pcbModel") {
       const result = pcbModel(c, msg as unknown as PcbModelJob);
       const transfer = Object.values(result.files).flatMap((f) => (f.data ? [f.data.buffer as ArrayBuffer] : []));
-      return parentPort!.postMessage({ id: msg.id, ok: true, result }, transfer);
+      return post({ id: msg.id, ok: true, result }, transfer);
     }
     if (msg.kind === "export") {
       const result = exportOlder(c, msg);
-      return parentPort!.postMessage({ id: msg.id, ok: true, result }, result.data ? [result.data.buffer as ArrayBuffer] : []);
+      return post({ id: msg.id, ok: true, result }, result.data ? [result.data.buffer as ArrayBuffer] : []);
     }
     throw new Error(`unknown job kind ${msg.kind}`);
   } catch (e) {
-    parentPort!.postMessage(jobFailure(msg.id, e));
+    post(jobFailure(msg.id, e));
   }
 });

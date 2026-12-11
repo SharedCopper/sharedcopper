@@ -49,6 +49,7 @@ import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
 import type { GitBridge } from "../src/git.ts";
 import { cacheHeaders, repoCacheHeaders, sendFile, sendPage } from "../src/http.ts";
+import { NO_LIMITS, Quotas } from "../src/quotas.ts";
 import { rawType, repoRoute, splitRef, type RepoHttp } from "../src/repo-http.ts";
 import { SlugError } from "../src/slugs.ts";
 
@@ -140,6 +141,7 @@ const access = new Access(accounts, { publicRepos: true });
 const deps: RepoHttp = {
   accounts,
   access,
+  quotas: null,
   purger,
   db: meta,
   git,
@@ -899,4 +901,40 @@ test("an org's alias: 302 / 307 to the main slug after the access check; make ma
   assert.equal(await accounts.removeOrgAlias(bob.id, "bob"), true);
   assert.equal(await accounts.removeOrgAlias(bob.id, "bob"), false);
   assert.equal((await get("/bob/hidden", {}, "u-bob")).status, 404);
+});
+
+test("quotas: making a repo private, or moving one into an org, needs room there (a 403 naming the quota)", async () => {
+  const q = new Quotas({ limits: { ...NO_LIMITS, privateRepos: 1 }, accounts, db: meta, meter: { bytes: async () => 400 }, inUse: () => [], docRepo: () => null });
+  deps.quotas = q;
+  try {
+    const owner = await org("quota-a");
+    const other = await org("quota-b");
+    await accounts.setMember(other.id, "u-quota-a", "editor");
+    await accounts.createRepo({ orgId: owner.id, name: "kept", visibility: "private" });
+    const open = await accounts.createRepo({ orgId: owner.id, name: "open", visibility: "public" });
+    addProject("p-quota-open", open.id, { name: "open" });
+    const patch = (body: unknown, path = "/api/repos/quota-a/open") =>
+      get(path, { method: "PATCH", body: JSON.stringify(body), headers: { "content-type": "application/json" } }, "u-quota-a");
+    let r = await patch({ visibility: "private" });
+    assert.equal(r.status, 403);
+    assert.equal(((await r.json()) as { error: string }).error, '"quota-a" has 1 of its 1 private repo: make one public or delete one first (usage: /quota-a#usage)');
+    assert.equal((await accounts.repo(open.id))?.visibility, "public", "nothing changed");
+    // A server admin's limit for the org lets it
+    await q.setOverride(owner.id, { privateRepos: 2 }, null);
+    assert.equal((await patch({ visibility: "private" })).status, 200);
+    // Into the other org: its storage must hold the repo's 400 bytes
+    await q.setOverride(other.id, { privateRepos: 5, storageBytes: 300 }, null);
+    r = await patch({ org: "quota-b" });
+    assert.equal(r.status, 403);
+    assert.match(((await r.json()) as { error: string }).error, /^"quota-b" uses 0 B of its 300 B of storage and this needs 400 B: delete something to make room/);
+    assert.equal((await accounts.repo(open.id))?.orgId, owner.id, "it stays");
+    await q.setOverride(other.id, { privateRepos: 0, storageBytes: null }, null);
+    r = await patch({ org: "quota-b" });
+    assert.equal(r.status, 403, "a private repo needs a private repo's room there too");
+    assert.match(((await r.json()) as { error: string }).error, /^"quota-b" has 0 of its 0 private repos/);
+    await q.setOverride(other.id, null, null);
+    assert.equal((await patch({ org: "quota-b" })).status, 200);
+  } finally {
+    deps.quotas = null;
+  }
 });

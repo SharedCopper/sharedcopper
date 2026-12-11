@@ -50,6 +50,7 @@ import type { AccountsDb, Repo, RepoRef, RepoVisibility, Resolved } from "./acco
 import { settingsOf } from "./accounts-http.ts";
 import type { MetaDb } from "./db.ts";
 import type { GitBridge } from "./git.ts";
+import { QuotaError, type Quotas } from "./quotas.ts";
 import { bad, cacheHeaders, isolation, json, readJson, repoCacheHeaders } from "./http.ts";
 import { SlugError, slugProblem } from "./slugs.ts";
 
@@ -73,6 +74,8 @@ export interface RepoHttp {
   trashRepo(repo: Repo): Promise<RepoDeleted>;
   /** Who may read or edit some repos changed: their open documents' connections are checked again (main.ts). */
   accessChanged(scope: AccessScope): Promise<void>;
+  /** The usage quotas (quotas.ts), with accounts. */
+  quotas: Quotas | null;
 }
 
 /** The caching headers of repo @a repo's data (@a immutable: its URL pins the bytes): `public` / `immutable`
@@ -354,9 +357,19 @@ async function gitRequest(d: RepoHttp, req: IncomingMessage, res: ServerResponse
     }
     const r = await d.accounts.repo(repo.id);
     const may = r && !r.trash && now?.userId === viewer?.userId ? await d.access.level(now, r) : null;
-    return atLeast(may, "write") ? null : "You can no longer push to this repo: your access changed while the push uploaded.";
+    if (!atLeast(may, "write")) return "You can no longer push to this repo: your access changed while the push uploaded.";
+    // Its org's storage (quotas.ts): a push adds to it, so none while it's full
+    try {
+      await d.quotas?.checkStorage(r!.orgId);
+    } catch (e) {
+      if (e instanceof QuotaError) return e.message;
+      throw e;
+    }
+    return null;
   };
-  return d.git!.handle(req, res, project.id, rest, url.searchParams, push ? authorize : undefined);
+  await d.git!.handle(req, res, project.id, rest, url.searchParams, push ? authorize : undefined);
+  // (A push's objects, imported or not, are measured again)
+  if (push) d.quotas?.storageChanged(repo.id);
 }
 
 /** Drop repo @a repo's data from the edge (who may read it, or where, changed): null, or the 502 to answer when the
@@ -530,6 +543,12 @@ async function updateRepo(d: RepoHttp, repo: Repo, body: Record<string, unknown>
       if (!orgAllowsPublic) throw bad(400, "this repo's organization doesn't allow public repos (an owner can change that in its settings)");
     }
     to.visibility = body.visibility;
+  }
+  // Usage quotas (quotas.ts): the org it ends up in needs room for it
+  if (d.quotas) {
+    const into = orgId !== repo.orgId;
+    if ((to.visibility ?? repo.visibility) === "private" && (into || repo.visibility !== "private")) await d.quotas.checkPrivateRepos(orgId);
+    if (into) await d.quotas.checkStorage(orgId, await d.quotas.repoBytes(repo.id));
   }
   if (move.slug !== undefined || move.orgId !== undefined || move.folderId !== undefined) {
     try {

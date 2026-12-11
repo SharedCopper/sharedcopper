@@ -43,6 +43,12 @@
 //   DELETE /api/orgs/<slug>/aliases/<alias> owners: the alias goes (its name is free again) -> {slug, aliases}
 //   POST /api/orgs/<slug>/aliases/<alias>/main  owners: the alias becomes the main slug, the main slug an alias
 //                                           -> {slug, aliases}
+//   GET /api/orgs/<slug>/usage              members (and server admins): what the org uses of its quotas (OrgUsage,
+//                                           quotas.ts); server admins also see its own limits (`override`)
+//   PUT /api/orgs/<slug>/quota              server admins: {limits: {privateRepos?, storageBytes?, jobMinutes?,
+//                                           openDocs?}} sets the org's own limits over the server's QUOTAS (a number,
+//                                           or null: no limit; a key left out: the server's), {limits: null} removes
+//                                           them -> OrgUsage
 //   (<slug> may be any of the org's names; GET /api/orgs/<slug> answers with the main one, and its aliases)
 //
 // The pages change the rest through better-auth itself (/api/auth/organization/*: roles, removals, settings,
@@ -52,12 +58,13 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { fromNodeHeaders } from "better-auth/node";
-import type { FolderEntry, FolderPage, Me, OrgPage, OrgSummary, SignInMethods } from "../../app/src/account-types.ts";
+import type { FolderEntry, FolderPage, Me, OrgPage, OrgSummary, OrgUsage, QuotaLimits, SignInMethods } from "../../app/src/account-types.ts";
 import { atLeast, type Access, type AccessScope, type Viewer } from "./access.ts";
 import { folderSettingChecks, type AccountsDb, type Folder, type FolderTree } from "./accounts-db.ts";
 import { INVITE_COOKIE, SETUP_COOKIE, type Auth, type OrgRole, type SetupCode } from "./auth.ts";
 import { bad, cacheHeaders, isolation, json, readJson } from "./http.ts";
 import { folderAt, repoSummaries } from "./repo-http.ts";
+import { pickLimits, type Quotas } from "./quotas.ts";
 import { SlugError, slugProblem } from "./slugs.ts";
 
 export interface AccountsHttp {
@@ -76,6 +83,8 @@ export interface AccountsHttp {
   /** Who may read or edit some repos changed (a folder's members): their open documents' connections are checked
    *  again (main.ts accessChanged). */
   accessChanged(scope: AccessScope): Promise<void>;
+  /** The usage quotas (quotas.ts). */
+  quotas: Quotas;
 }
 
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
@@ -132,6 +141,10 @@ export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: 
   }
   if (parts[0] === "api" && parts[1] === "orgs" && parts[3] === "aliases" && parts.length >= 4 && parts.length <= 6) {
     await orgAliases(d, req, res, parts[2], parts.slice(4));
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "orgs" && parts.length === 4 && (parts[3] === "usage" || parts[3] === "quota")) {
+    await orgUsage(d, req, res, parts[2], parts[3]);
     return true;
   }
   return false;
@@ -272,6 +285,33 @@ async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, s
     publicRepos: d.access.publicRepos,
   };
   json(res, 200, body);
+}
+
+/** GET /api/orgs/<slug>/usage (its members, server admins) and PUT /api/orgs/<slug>/quota (server admins): an org's
+ *  quotas, what it uses of them, and an admin's limits for it. */
+async function orgUsage(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, slug: string, what: "usage" | "quota") {
+  const viewer = await d.auth.requestViewer(req);
+  if (!viewer) return json(res, 401, { error: "sign in first (or send a token: Authorization: Bearer scp_...)" });
+  const o = await d.accounts.orgBySlug(slug);
+  const role = o ? await d.accounts.role(viewer.userId, o.id) : null;
+  if (!o || (!role && !viewer.admin)) return json(res, 404, { error: `no organization ${slug}` });
+  if (what === "usage" && req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+  if (what === "quota") {
+    if (req.method !== "PUT") return json(res, 405, { error: "method not allowed" });
+    if (!viewer.admin) return json(res, 403, { error: "only a server admin can change an organization's limits" });
+    const b = await readJson(req);
+    for (const k of Object.keys(b)) if (k !== "limits") return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (limits)` });
+    let limits: Partial<QuotaLimits> | null;
+    try {
+      limits = b.limits === null ? null : pickLimits(b.limits);
+    } catch (e) {
+      return json(res, 400, { error: (e as Error).message });
+    }
+    await d.quotas.setOverride(o.id, limits, viewer.userId);
+  }
+  const usage: OrgUsage = await d.quotas.usage(o.id);
+  if (viewer.admin) usage.override = await d.quotas.override(o.id);
+  json(res, 200, usage);
 }
 
 /** /api/orgs/<slug>/aliases[/<alias>[/main]]: an org's other names, changed by its owners (or a server admin). */

@@ -46,11 +46,13 @@ import { accountsRoute } from "../src/accounts-http.ts";
 import { Auth, authOptions, authSecret, INVITE_COOKIE, INVITE_REQUIRED, LAST_SIGN_IN_METHOD, oidcProviders, PASSKEY_EMAIL_DOMAIN, SETUP_REQUIRED, SetupCode, signupPolicy, type AuthSettings } from "../src/auth.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
+import { FsStorageMeter, NO_LIMITS, Quotas } from "../src/quotas.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "sc-accounts-"));
 const meta = new MetaDb(join(dir, DB_FILE));
 const accounts = new AccountsDb(meta);
 const access = new Access(accounts, { publicRepos: true });
+const quotas = new Quotas({ limits: { ...NO_LIMITS }, accounts, db: meta, meter: new FsStorageMeter(dir), inUse: () => [], docRepo: () => null });
 
 // The mock OIDC issuer: each sign-in's claims come from `nextProfile`
 const issuer = new OAuth2Server();
@@ -74,7 +76,7 @@ const http = createServer((req, res) => {
   const parts = new URL(req.url ?? "/", "http://x").pathname.split("/").filter(Boolean);
   void (async () => {
     if (parts[0] === "api" && parts[1] === "auth") return server.handler(req, res);
-    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async (orgId) => void orgChanges.push(orgId), accessChanged: async (scope) => void accessChanges.push(scope) }, req, res, parts)) return;
+    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async (orgId) => void orgChanges.push(orgId), accessChanged: async (scope) => void accessChanges.push(scope), quotas }, req, res, parts)) return;
     res.writeHead(404).end();
   })().catch((e) => {
     // (As main.ts: a thrown bad() is its status)

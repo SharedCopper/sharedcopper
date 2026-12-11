@@ -194,7 +194,7 @@ in the app), or press `?` in either editor for keyboard shortcuts.
 ```bash
 docker run -d -p 127.0.0.1:9083:8080 -v sharedcopper_data:/data \
   -e ALLOWED_HOSTS=sharedcopper.example.com -e PUBLIC_URL=https://sharedcopper.example.com \
-  -e PUBLIC_REPOS=deny ghcr.io/sharedcopper/sharedcopper:latest
+  -e PUBLIC_REPOS=deny -e QUOTAS=off ghcr.io/sharedcopper/sharedcopper:latest
 ```
 
 Run the container behind a TLS reverse proxy that passes WebSockets. The first account (created with a passkey; GitHub,

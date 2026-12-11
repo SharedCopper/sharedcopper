@@ -203,3 +203,30 @@ export interface RepoDeleted {
   deleted: { kind: "board" | "project"; id: string; name: string; title: string | null }[];
   trash: string[];
 }
+
+/** An org's quota limits (server/src/quotas.ts): null is no limit. */
+export interface QuotaLimits {
+  /** Repos that aren't public, outside the trash. */
+  privateRepos: number | null;
+  /** Bytes of its repos' files, history and git, outside the trash. */
+  storageBytes: number | null;
+  /** Minutes its jobs (DRC, ERC, exports, renders, fills, autoroutes) ran on the server this calendar month (UTC). */
+  jobMinutes: number | null;
+  /** Its documents open in a page at once. */
+  openDocs: number | null;
+}
+
+export type QuotaKind = keyof QuotaLimits;
+
+/** GET /api/orgs/<slug>/usage (its members): what the org uses of each quota. */
+export interface OrgUsage {
+  limits: QuotaLimits;
+  privateRepos: number;
+  storageBytes: number;
+  jobMinutes: number;
+  /** The month the job minutes count (UTC): ms since the epoch of its start and of the next month's. */
+  month: { start: number; resets: number };
+  openDocs: number;
+  /** For server admins: the org's own limits over the server's (PUT /api/orgs/<slug>/quota), or null. */
+  override?: Partial<QuotaLimits> | null;
+}

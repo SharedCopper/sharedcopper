@@ -171,8 +171,22 @@ export interface ExportResult {
   data: Uint8Array | null;
 }
 
-/** A job's answer; "fatal": the worker's core can't run another job (a wasm abort or trap: job-worker.ts). */
-type Reply = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string; fatal?: boolean };
+/** A job's answer; "fatal": the worker's core can't run another job (a wasm abort or trap: job-worker.ts). "ms": how
+ *  long the worker ran it (not its wait in the queue). */
+type Reply = ({ id: number; ok: true; result: unknown } | { id: number; ok: false; error: string; fatal?: boolean }) & { ms?: number };
+
+/** Who a job's time counts for (quotas.ts): admit() before it runs (rejects when it may not: a QuotaError), then
+ *  charge() with the ms it ran. */
+export interface JobMeter {
+  admit(): Promise<void>;
+  charge(ms: number): void;
+}
+
+/** The jobs a document (or a request) runs: JobRunner's, or a view of them counted for someone (JobRunner.metered). */
+export type Jobs = Pick<
+  JobRunner,
+  "router" | "boardSide" | "mcad" | "routeSlot" | "drc" | "erc" | "schExport" | "pcbExport" | "pcbModels" | "pcbRender" | "pcbModel" | "fill" | "exportOlder"
+>;
 
 /** The global the core runs on (the server's lib has no WebAssembly types). */
 declare const WebAssembly: { RuntimeError: new (message?: string) => Error };
@@ -188,6 +202,16 @@ interface Pending {
   message: object;
   worker: Worker;
   done: (r: Reply) => void;
+}
+
+/** Run @a f, then charge @a meter with how long it took (wall time: an autoroute's router run). */
+async function timed<T>(meter: JobMeter, f: () => Promise<T>): Promise<T> {
+  const t0 = performance.now();
+  try {
+    return await f();
+  } finally {
+    meter.charge(performance.now() - t0);
+  }
 }
 
 export class JobRunner {
@@ -341,12 +365,48 @@ export class JobRunner {
     return this.run<ExportResult>("export", job);
   }
 
-  private run<T>(kind: string, job: object): Promise<T> {
+  /**
+   * These jobs, each admitted by @a meter first and its time charged to it. Not charged on their own: a download in
+   * an older format (exportOlder: getting one's data out is never refused), and the autorouter's board side, which
+   * runs inside routeSlot (charged for the whole run, not its wait for a slot).
+   */
+  metered(meter: JobMeter): Jobs {
+    const run = <T>(kind: string, job: object) => this.run<T>(kind, job, meter);
+    return {
+      router: this.router,
+      boardSide: this.boardSide,
+      mcad: {
+        export: (board: BoardSnapshot, options: McadExportOptions = {}) => run<McadModel>("mcadExport", { ...board, mcadOptions: options }),
+        apply: (board: BoardSnapshot, changes: McadChange[]) => run<McadApplyResult>("mcadApply", { ...board, changes }),
+      },
+      routeSlot: async <T>(signal: AbortSignal, f: () => Promise<T>) => {
+        await meter.admit();
+        return this.routeSlot(signal, () => timed(meter, f));
+      },
+      drc: (job) => run<DrcResult>("drc", job),
+      erc: (job) => run<ErcResult>("erc", job),
+      schExport: (job) => run<SchExportResult>("schExport", job),
+      pcbExport: (job) => run<PcbExportResult>("pcbExport", job),
+      pcbModels: (job) => run<PcbModelsResult>("pcbModels", job),
+      pcbRender: (job) => run<PcbRenderResult>("pcbRender", job),
+      pcbModel: (job) => run<PcbModelResult>("pcbModel", job),
+      fill: (job) => run<FillResult>("fill", job),
+      exportOlder: (job) => this.exportOlder(job),
+    };
+  }
+
+  private async run<T>(kind: string, job: object, meter?: JobMeter): Promise<T> {
+    if (meter) await meter.admit();
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const message = { id, kind, ...job };
       const worker = this.ensure();
-      this.pending.set(id, { message, worker, done: (r) => (r.ok ? resolve(r.result as T) : reject(new Error(r.error))) });
+      const done = (r: Reply) => {
+        if (meter && r.ms !== undefined) meter.charge(r.ms);
+        if (r.ok) resolve(r.result as T);
+        else reject(new Error(r.error));
+      };
+      this.pending.set(id, { message, worker, done });
       worker.postMessage(message);
     });
   }

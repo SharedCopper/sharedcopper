@@ -16,7 +16,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 port=${GIT_IMAGE_PORT:-8795}
 name=sharedcopper-git-image-test-$$
-docker run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$name:/data" -e PUBLIC_REPOS=deny "$image" >/dev/null
+docker run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$name:/data" -e PUBLIC_REPOS=deny -e QUOTAS=off "$image" >/dev/null
 cleanup() {
   docker logs "$name" >"$OUT/container.log" 2>&1 || true
   docker rm -f "$name" >/dev/null 2>&1 || true
