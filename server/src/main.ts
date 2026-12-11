@@ -889,6 +889,25 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
 
   if (what === "compat") return json(res, 200, doc.compatibility(query.get("target") ?? "10.0"));
 
+  // Agents' proposals (B5 review; mcp.ts): GET lists them; POST .../<pid>/plan previews one (a History plan),
+  // POST .../<pid>/answer {accept, reason?} accepts (one group) or rejects it
+  if (what === "proposals") {
+    if (parts.length === 4) {
+      if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+      return json(res, 200, doc.proposals());
+    }
+    const pid = parts[4] ?? "";
+    const action = parts[5] ?? "";
+    if (parts.length !== 6 || (action !== "plan" && action !== "answer")) return json(res, 404, { error: "unknown endpoint" });
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    if (!who.write) throw who.viewer ? bad(403, "you can view this board but not answer its proposals") : bad(401, "sign in to answer proposals");
+    if (action === "plan") return json(res, 200, doc.planProposal(pid));
+    const body = (await readJson(req, 64)) as { accept?: unknown; reason?: unknown };
+    if (typeof body.accept !== "boolean") return json(res, 400, { error: "expected {accept: true|false, reason?}" });
+    const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim().slice(0, 2000) : undefined;
+    return json(res, 200, doc.answerProposal(pid, body.accept, who.viewer?.name ?? "Guest", reason));
+  }
+
   if (what === "history") {
     const meta = store?.has(id) ? store.meta(id) : null;
     const project = meta?.project ?? null;

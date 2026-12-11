@@ -576,8 +576,12 @@ Core board and project endpoints (see the feature sections below for exports, au
   also shows in the editor, as anyone's check does); `render_board` (a side as a PNG: KiCad's SVG plot, rasterized
   with resvg's wasm build). Edits (an editor's or owner's token): `place_footprints`, `move_items`, `flip_items`,
   `set_fields`, `set_properties`, `delete_items`; each runs KiCad's edit on a copy of the board and lands as one group
-  in its history by "<token name> · <account name>", live for everyone (`dryRun`: only what would change). Connect Claude Code with
+  in its history by "<token name> · <account name>", live for everyone (`dryRun`: only what would change; `propose`:
+  held for review, with an optional `note`; `list_proposals` follows it). Connect Claude Code with
   `claude mcp add --transport http sharedcopper https://<host>/api/mcp --header "Authorization: Bearer scp_..."`.
+- `GET /api/boards/<id>/proposals` (agents' proposed edits), `POST /api/boards/<id>/proposals/<pid>/plan` (a preview),
+  `POST /api/boards/<id>/proposals/<pid>/answer` (`{accept, reason?}`; an editor or owner: accept applies it as one
+  group by "<agent> (accepted by <name>)", or `409` when an item it changes changed since)
 
 ## Autoroute
 

@@ -63,15 +63,17 @@ checks, and edits as a named collaborator that people see live in the editor.
    `delete_items`, `add_footprint`, `exchange_footprints`, `fill_zones`, `update_pcb_from_schematic`; agent presence
    in the editor
 5. [ ] **(current)** Review (per the decision): proposals, the editor's review panel, accept or reject
-   - 5a. Settings: `agentReview` ("live" | "review" | unset) on the org (owner, org page), the repo (admin, repo
+   - [ ] 5a. Settings: `agentReview` ("live" | "review" | unset) on the org (owner, org page), the repo (admin, repo
      settings), and the token (its owner, Settings → API tokens); the folder's when folders land. Strictest wins.
-   - 5b. Proposals: an agent edit under review is stored (board, author, account, base seq, the merged ApplyOps, the
+   - [x] 5b. Proposals: an agent edit under review is stored (board, author, account, base seq, the merged ApplyOps, the
      summary, an optional note from the agent), not applied; persisted with the board's journal; pages are told.
-     The edit tools answer `{proposed: id}`; `list_proposals` / `get_proposal` let the agent follow it.
-   - 5c. Accept or reject (an editor or owner of the repo): accept re-plans against the board now
+     The edit tools take `propose: true` (and a `note`) and answer `{proposal: id, status}`; `list_proposals` lets
+     the agent follow it. Stored in the board's `proposals.json`; the page API is `/api/boards/<id>/proposals`
+     (GET, `POST <pid>/plan`, `POST <pid>/answer {accept, reason?}`).
+   - [x] 5c. Accept or reject (an editor or owner of the repo): accept re-plans against the board now
      (`DocSession.planOps`, as MCAD review does), applies as one group authored "<agent> (accepted by <name>)";
      409 when an item it touches changed since; reject discards with an optional reason the agent can read.
-   - 5d. The editor: a Proposals badge and panel (author, note, summary, changed items; Preview with History's
+   - [ ] **(next)** 5d. The editor: a Proposals badge and panel (author, note, summary, changed items; Preview with History's
      `showExternal`; Accept, Reject inline).
 6. [ ] Schematic edits (`schEdit` requests)
 7. [ ] Tests (server suite with an MCP client, a browser check that an agent's edit shows live), docs
@@ -93,6 +95,8 @@ checks, and edits as a named collaborator that people see live in the editor.
 - `editSetFields` takes free fields only (`fields: 'Value' is not a free field`): Reference, Value, Datasheet and
   Description go through `editSetProps` (KiCad's property system).
 - Not built yet: an agent's presence (cursor, name in the peer list) in the editor; its edits show by author.
+- A proposal keeps each touched item's `model.fingerprint` at proposing time; accept refuses (409) if any differs,
+  so an accepted proposal never overwrites a person's later edit.
 - `DocModel.items()` also lists the `BOARD_SETUP` pseudo items (8 on the ESP-XB2 head board).
 
 ## Progress
@@ -104,3 +108,5 @@ checks, and edits as a named collaborator that people see live in the editor.
 - 2026-12-10: Step 3 done: `render_board` (`pcb export svg` → resvg-wasm PNG; MCP clients take raster images only),
   mcp-test 16/16.
 - 2026-12-10: Step 4 done: six edit tools with dryRun, mcp-test 21/21 (live to a watcher, a viewer refused).
+- 2026-12-10: Steps 5b and 5c done: proposals stored, accepted as one group or rejected with a reason;
+  mcp-test 25/25. Next 5d (the editor panel), then 5a (settings, after the folders thread lands its schema).

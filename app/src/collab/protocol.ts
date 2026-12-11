@@ -143,6 +143,26 @@ export interface ErcResult {
   ms: number;
 }
 
+/**
+ * An agent's edit waiting for a person (plans/mcp-agents.md step 5; server/src/mcp.ts): what it would change, made
+ * against the board at `baseSeq`; accepting applies it as one group if nothing it touches changed since.
+ */
+export interface AgentProposal {
+  id: string;
+  /** The agent: "<token name> · <account name>". */
+  author: string;
+  userId: string;
+  /** What the agent said it's for (optional). */
+  note: string | null;
+  baseSeq: number;
+  summary: string;
+  changed: { kind: "add" | "modify" | "remove"; kiid: string; type: string }[];
+  at: number;
+  status: "pending" | "accepted" | "rejected";
+  /** Who accepted or rejected it, when, why (a rejection's reason), and the seq it became (accepted). */
+  decided?: { by: string; at: number; reason?: string; seq?: number };
+}
+
 /** A version someone named (B1). */
 export interface VersionName {
   seq: number;
@@ -554,6 +574,8 @@ export type ServerMessage =
   | { t: "files"; import: number; files: string[]; by: string }
   /** An MCAD tool's proposal arrived or was answered, or the board's linked tools changed. */
   | ({ t: "mcad" } & McadNotice)
+  /** An agent's proposal arrived or was answered (B5 review): pages list them again (GET .../proposals). */
+  | { t: "proposals"; id: string; status: AgentProposal["status"] }
   | { t: "pong"; rid: string; sentAt: number; seq: number }
   /**
    * The document was deleted (now, or before this hello): `what` is the board, or the project that

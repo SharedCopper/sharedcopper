@@ -19,6 +19,10 @@
 //   M18 set_fields, move_items, set_properties: the footprint's value, offset, lock
 //   M19 delete_items by reference: gone; an unknown reference: a tool error, nothing changed
 //   M20 a viewer's agent: edits refused, reads allowed
+//   M21 propose: nothing changes; the page is told; list_proposals has it pending, with the agent's note
+//   M22 the page's preview (a History plan) and accept: one group "<agent> (accepted by Test)", applied
+//   M23 a proposal whose item changed since: accepting is a 409; rejecting with a reason the agent reads
+//   M24 a viewer can't answer a proposal
 //
 //   node server/test/mcp-test.ts --core <dir> [--fonts <dir>] --board <file.kicad_pcb> --project <dir> --out <dir>
 //     [--port 8796]
@@ -141,7 +145,7 @@ try {
   const names = tools.map((t) => t.name).sort();
   check(
     "M6 initialize, tools listed (read-only)",
-    JSON.stringify(names) === JSON.stringify(["board_summary", "delete_items", "find_items", "flip_items", "get_item", "list_boards", "list_projects", "move_items", "place_footprints", "render_board", "run_drc", "run_erc", "set_fields", "set_properties"]) && tools.filter((t) => !/^(place|move|flip|set|delete)_/.test(t.name)).every((t) => t.annotations?.readOnlyHint === true),
+    JSON.stringify(names) === JSON.stringify(["board_summary", "delete_items", "find_items", "flip_items", "get_item", "list_boards", "list_projects", "list_proposals", "move_items", "place_footprints", "render_board", "run_drc", "run_erc", "set_fields", "set_properties"]) && tools.filter((t) => !/^(place|move|flip|set|delete)_/.test(t.name)).every((t) => t.annotations?.readOnlyHint === true),
     { names, server: c.getServerVersion() },
   );
 
@@ -296,6 +300,54 @@ try {
     deleted: deleted.structuredContent,
     gone: text(gone),
   });
+  // ---- M21–M24: proposals
+  const other1 = s!.footprints.find((f) => f.kiid !== fp!.kiid && f.ref)!;
+  const other2 = s!.footprints.find((f) => f.kiid !== fp!.kiid && f.kiid !== other1.kiid && f.ref)!;
+  const p0 = await seqNow();
+  const proposed = await call(c2, "move_items", { board: board.id, items: [other1.ref], dxMm: 3, propose: true, note: "Room for the connector" });
+  const pOut = proposed.structuredContent as { proposal?: string; status?: string; applied: boolean } | undefined;
+  for (const t0 = Date.now(); !live.some((m) => m.t === "proposals") && Date.now() - t0 < 10000; ) await new Promise((r) => setTimeout(r, 25));
+  const listed1 = ((await call(c2, "list_proposals", { board: board.id, status: "pending" })).structuredContent?.proposals as { id: string; note: string; author: string; changed: { kiid: string }[] }[]) ?? [];
+  const mine = listed1.find((x) => x.id === pOut?.proposal);
+  check(
+    "M21 propose: nothing changes, the page told, pending with its note",
+    !proposed.isError && !!pOut?.proposal && pOut.applied === false && (await seqNow()) === p0 && live.some((m) => m.t === "proposals") && mine?.note === "Room for the connector" && !!mine.changed.some((x) => x.kiid === other1.kiid),
+    { out: pOut, mine, error: proposed.isError ? text(proposed) : undefined },
+  );
+
+  const page = (path: string, body: unknown, who = owner) =>
+    fetch(`${base}/api/boards/${board.id}/proposals/${path}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", cookie: who.cookie } });
+  const before1 = await itemNow(other1.kiid);
+  const plan = await page(`${pOut?.proposal}/plan`, {});
+  const planBody = (await plan.json()) as { id?: string; diff?: unknown[] };
+  const accept = await page(`${pOut?.proposal}/answer`, { accept: true });
+  const accepted = (await accept.json()) as { status?: string; decided?: { by: string; seq?: number } };
+  const after1 = await itemNow(other1.kiid);
+  for (const t0 = Date.now(); !live.some((m) => m.t === "ops" && m.seq === accepted.decided?.seq) && Date.now() - t0 < 10000; ) await new Promise((r) => setTimeout(r, 25));
+  const acceptedGroup = live.find((m) => m.t === "ops" && m.seq === accepted.decided?.seq);
+  check(
+    "M22 preview and accept: one group by the agent, accepted by Test",
+    plan.status === 200 && !!planBody.id && accept.status === 200 && accepted.status === "accepted" && accepted.decided?.seq === p0 + 1 && after1!.x - before1!.x === 3_000_000 && / \(accepted by Test\)$/.test(acceptedGroup?.author ?? ""),
+    { plan: plan.status, accepted, moved: after1 && before1 && after1.x - before1.x, author: acceptedGroup?.author },
+  );
+
+  const stale = await call(c2, "move_items", { board: board.id, items: [other2.ref], dxMm: 1, propose: true });
+  const staleId = (stale.structuredContent as { proposal?: string } | undefined)?.proposal;
+  await call(c2, "move_items", { board: board.id, items: [other2.ref], dyMm: 1 });
+  const staleAccept = await page(`${staleId}/answer`, { accept: true });
+  const reject = await page(`${staleId}/answer`, { accept: false, reason: "Moved it myself" });
+  const listed2 = ((await call(c2, "list_proposals", { board: board.id })).structuredContent?.proposals as { id: string; status: string; decided?: { reason?: string; by: string } }[]) ?? [];
+  const rejected = listed2.find((x) => x.id === staleId);
+  check(
+    "M23 changed since: accepting is a 409; rejected with a reason the agent reads",
+    staleAccept.status === 409 && reject.status === 200 && rejected?.status === "rejected" && rejected.decided?.reason === "Moved it myself" && rejected.decided.by === "Test",
+    { staleAccept: [staleAccept.status, await staleAccept.text()], rejected },
+  );
+
+  const third = await call(c2, "flip_items", { board: board.id, items: [other2.ref], propose: true });
+  const thirdId = (third.structuredContent as { proposal?: string } | undefined)?.proposal;
+  const byViewer = await page(`${thirdId}/answer`, { accept: true }, viewer);
+  check("M24 a viewer can't answer a proposal", byViewer.status === 403, { status: byViewer.status, body: await byViewer.text() });
   ws2.close();
 
   // ---- M20: a viewer's agent

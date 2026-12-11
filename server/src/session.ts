@@ -43,6 +43,7 @@ import type {
   DrcResult,
   ErcResult,
   HistoryPlan,
+  AgentProposal,
   McadNotice,
   NetChange,
   OpSource,
@@ -57,7 +58,7 @@ import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { JobRunner, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
 import { autoroute, AutorouteCancelled, type SesImport } from "./router/router.ts";
-import { checkpointAtOrBelow, MemoryProjectFileStore, type DocStorage, type JournalEntry, type ProjectFileStore, type VersionName } from "./journal.ts";
+import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
 
@@ -194,6 +195,8 @@ export class DocSession {
    *  (save(seq)) and the version names. Loading a save is deterministic (every item has a KIID);
    *  loading the original file may not be (items without UUIDs get random ones). */
   private readonly storage: DocStorage;
+  /** Agents' proposals (B5 review). */
+  private readonly proposalStore: ProposalStore;
   /** A permanent checkpoint at most this many groups after the last one... */
   readonly checkpointEvery: number;
   /** ...and once the groups since the last one cost this long to replay (ms; 0: groups only). */
@@ -260,6 +263,7 @@ export class DocSession {
     this.jobs = opts.jobs;
     this.uploadPro = this.proNow = opts.pro;
     this.storage = opts.storage;
+    this.proposalStore = opts.storage.proposals ?? new MemoryProposalStore();
     this.projectFiles = opts.storage.projectFiles ?? new MemoryProjectFileStore();
     this.checkpointEvery = Math.max(1, Math.floor(opts.checkpointEvery ?? 200));
     this.checkpointReplayMs = opts.checkpointReplayMs ?? CHECKPOINT_REPLAY_MS;
@@ -1629,14 +1633,16 @@ export class DocSession {
   /**
    * An agent's edit (mcp.ts): @a steps, each one of the core's edit calls (a capturing commit, `{ok, error?, ops}`
    * JSON), run in order on a copy of the board as it is now; what they change together is applied as one group by
-   * @a author, journaled and broadcast like any edit (or, @a dryRun, only reported). All of it runs without
-   * yielding, so no other group lands between the copy and the apply.
+   * @a author, journaled and broadcast like any edit; or only reported ("dryRun"); or kept for a person to accept
+   * ("propose": @a proposal, the agent's account and note). All of it runs without yielding, so no other group lands
+   * between the copy and the apply.
    */
   agentEdit(
     steps: ((core: KiCadCore, board: number) => string)[],
     author: string,
-    dryRun: boolean,
-  ): { ok: true; seq: number; summary: string; changed: { kind: string; kiid: string; type: string }[] } | { ok: false; error: string } {
+    mode: "apply" | "dryRun" | "propose",
+    proposal?: { userId: string; note: string | null },
+  ): { ok: true; seq: number; summary: string; changed: AgentProposal["changed"]; proposal?: string } | { ok: false; error: string } {
     if (this.closed) return { ok: false, error: `${this.id} is closed` };
     if (!(this.model instanceof BoardModel)) return { ok: false, error: "agents edit boards (schematics: not yet)" };
     const copy = this.model.load(this.model.save(this.h), this.name, this.pro);
@@ -1655,14 +1661,87 @@ export class DocSession {
     const changed = merged.map((o) => ({ kind: o.kind, kiid: o.kiid, type: o.type }));
     if (!merged.length) return { ok: true, seq: this.seq, summary: "nothing changed", changed };
     const summary = summaryOf(this.id, merged, {});
-    if (dryRun) return { ok: true, seq: this.seq, summary, changed };
+    if (mode === "dryRun") return { ok: true, seq: this.seq, summary, changed };
     const ops: ApplyOp[] = merged.map((o): ApplyOp => {
       if (o.kind === "remove") return { kind: "remove", kiid: o.kiid };
       if (!o.after) throw new Error(`${o.kind} ${o.kiid} without an after-state`);
       return o.kind === "add" ? { kind: "add", kiid: o.kiid, state: o.after } : { kind: "modify", kiid: o.kiid, state: o.after };
     });
+    if (mode === "propose") {
+      if (!proposal) throw new Error("a proposal needs its account");
+      const p: StoredProposal = {
+        id: randomUUID(),
+        author,
+        userId: proposal.userId,
+        note: proposal.note,
+        baseSeq: this.seq,
+        summary,
+        changed,
+        at: Date.now(),
+        status: "pending",
+        ops,
+        base: Object.fromEntries(ops.map((o) => [o.kiid, this.model.fingerprint(this.h, o.kiid)])),
+      };
+      this.proposalStore.put(p);
+      this.broadcast({ t: "proposals", id: p.id, status: p.status });
+      return { ok: true, seq: this.seq, summary, changed, proposal: p.id };
+    }
     const r = this.applyServerGroup(`agent-${randomUUID()}`, ops, author);
     return r.ok ? { ok: true, seq: r.seq, summary: r.summary, changed } : r;
+  }
+
+  /** Agents' proposals, newest first, without their ops (what pages and agents list). */
+  proposals(): AgentProposal[] {
+    return this.proposalStore
+      .list()
+      .map(({ ops: _ops, base: _base, ...p }) => p)
+      .reverse();
+  }
+
+  /** Proposal @a id's items that changed since it was made (each a KIID; none: it still applies as made). */
+  private proposalChanged(p: StoredProposal): string[] {
+    return Object.entries(p.base)
+      .filter(([kiid, fp]) => this.model.fingerprint(this.h, kiid) !== fp)
+      .map(([kiid]) => kiid);
+  }
+
+  private pendingProposal(id: string): StoredProposal {
+    const p = this.proposalStore.list().find((x) => x.id === id);
+    if (!p) throw Object.assign(new Error(`no proposal ${id}`), { status: 404 });
+    if (p.status !== "pending") throw Object.assign(new Error(`proposal ${id} was already ${p.status}`), { status: 409 });
+    return p;
+  }
+
+  /** What accepting proposal @a id would do now, as History's plans say it (its preview: planOps). 409: items it
+   *  touches changed since it was made. */
+  planProposal(id: string): HistoryPlan {
+    const p = this.pendingProposal(id);
+    const stale = this.proposalChanged(p);
+    if (stale.length) throw Object.assign(new Error(`${stale.length} of the items it changes changed since it was made: the agent can propose it again`), { status: 409, stale });
+    const plan = this.planOps(this.seq, p.ops, { doc: this.id, seq: p.baseSeq, what: `Proposal by ${p.author}` }, []);
+    if (!plan) throw new Error("the board moved on while planning");
+    return plan;
+  }
+
+  /**
+   * Accept (one group, authored "<agent> (accepted by <by>)") or reject proposal @a id. 409 when it was answered
+   * already, or (accepting) items it touches changed since it was made.
+   */
+  answerProposal(id: string, accept: boolean, by: string, reason?: string): AgentProposal {
+    const p = this.pendingProposal(id);
+    let seq: number | undefined;
+    if (accept) {
+      const stale = this.proposalChanged(p);
+      if (stale.length) throw Object.assign(new Error(`${stale.length} of the items it changes changed since it was made: the agent can propose it again`), { status: 409, stale });
+      const r = this.applyServerGroup(`proposal-${p.id}`, p.ops, `${p.author} (accepted by ${by})`);
+      if (!r.ok) throw Object.assign(new Error(`the proposal didn't apply: ${r.error}`), { status: 409 });
+      seq = r.seq;
+    }
+    const decided: StoredProposal = { ...p, status: accept ? "accepted" : "rejected", decided: { by, at: Date.now(), ...(reason ? { reason } : {}), ...(seq !== undefined ? { seq } : {}) } };
+    this.proposalStore.put(decided);
+    this.broadcast({ t: "proposals", id: p.id, status: decided.status });
+    const { ops: _ops, base: _base, ...out } = decided;
+    return out;
   }
 
   /** Every item an op can name, in the document's order (DocModel.items): what agents list (mcp.ts). */

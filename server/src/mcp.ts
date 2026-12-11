@@ -394,12 +394,26 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
   const author = agentName(viewer);
   const targetsSchema = z.array(z.string()).min(1).max(5000).describe("KIIDs, or footprint references (e.g. \"R7\")");
   const dryRunSchema = z.boolean().default(false).describe("Only say what would change; change nothing");
+  /** Every edit tool's way to land: live, a dry run, or a proposal for a person to accept. */
+  const landing = {
+    dryRun: dryRunSchema,
+    propose: z.boolean().default(false).describe("Don't change the board: propose the change, for someone with the board open to accept or reject (list_proposals follows it)"),
+    note: z.string().max(2000).optional().describe("What the change is for, shown with it in the board's history or proposal"),
+  };
 
-  /** Run @a steps on @a board as one group (DocSession.agentEdit) and answer with what changed. */
-  async function editBoard(board: string, dryRun: boolean, steps: (doc: DocSession) => ((core: KiCadCore, b: number) => string)[]) {
-    const r = await withEditableBoard(board, (doc) => doc.agentEdit(steps(doc), author, dryRun));
+  /** Run @a steps on @a board as one group (DocSession.agentEdit) and answer with what changed (or was proposed). */
+  async function editBoard(board: string, o: { dryRun: boolean; propose: boolean; note?: string }, steps: (doc: DocSession) => ((core: KiCadCore, b: number) => string)[]) {
+    const mode = o.dryRun ? "dryRun" : o.propose ? "propose" : "apply";
+    const r = await withEditableBoard(board, (doc) => doc.agentEdit(steps(doc), author, mode, { userId: viewer.userId, note: o.note ?? null }));
     if (!r.ok) throw new ToolError(`the edit was refused: ${r.error}`);
-    return result({ applied: !dryRun && r.changed.length > 0, dryRun, seq: r.seq, summary: r.summary, changed: r.changed });
+    return result({
+      applied: mode === "apply" && r.changed.length > 0,
+      ...(r.proposal ? { proposal: r.proposal, status: "pending" } : {}),
+      dryRun: o.dryRun,
+      seq: r.seq,
+      summary: r.summary,
+      changed: r.changed,
+    });
   }
 
   const nothing = JSON.stringify({ ok: true, ops: [] });
@@ -425,13 +439,13 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
           )
           .min(1)
           .max(2000),
-        dryRun: dryRunSchema,
+        ...landing,
       }),
       annotations: { destructiveHint: false, idempotentHint: true },
     },
-    async ({ board, placements, dryRun }) => {
+    async ({ board, placements, ...o }) => {
       try {
-        return await editBoard(board, dryRun, (doc) => {
+        return await editBoard(board, o, (doc) => {
           const kiids = resolve(doc, placements.map((p) => p.footprint));
           return placements.flatMap((p, n) => {
             const kiid = kiids[n];
@@ -471,13 +485,13 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
         dxMm: z.number().default(0),
         dyMm: z.number().default(0).describe("Y down, as KiCad's board coordinates"),
         rotationDeg: z.number().default(0),
-        dryRun: dryRunSchema,
+        ...landing,
       }),
       annotations: { destructiveHint: false },
     },
-    async ({ board, items, dxMm, dyMm, rotationDeg, dryRun }) => {
+    async ({ board, items, dxMm, dyMm, rotationDeg, ...o }) => {
       try {
-        return await editBoard(board, dryRun, (doc) => {
+        return await editBoard(board, o, (doc) => {
           const kiids = resolve(doc, items);
           return [(core, b) => core.editMoveExact(b, JSON.stringify(kiids), JSON.stringify({ dx: mmToNm(dxMm), dy: mmToNm(dyMm), rotation: rotationDeg, anchor: "item" }))];
         });
@@ -492,12 +506,12 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
     {
       title: "Flip items",
       description: "Flip items to the board's other side (footprints change side), as pcbnew's Flip. One change in the board's history.",
-      inputSchema: z.object({ board: z.string().describe("The board's id"), items: targetsSchema, dryRun: dryRunSchema }),
+      inputSchema: z.object({ board: z.string().describe("The board's id"), items: targetsSchema, ...landing }),
       annotations: { destructiveHint: false },
     },
-    async ({ board, items, dryRun }) => {
+    async ({ board, items, ...o }) => {
       try {
-        return await editBoard(board, dryRun, (doc) => {
+        return await editBoard(board, o, (doc) => {
           const kiids = resolve(doc, items);
           return [(core, b) => core.editFlip(b, JSON.stringify(kiids))];
         });
@@ -519,13 +533,13 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
           .array(z.object({ footprint: z.string().describe("Its reference or KIID"), fields: z.record(z.string(), z.string().nullable()) }))
           .min(1)
           .max(5000),
-        dryRun: dryRunSchema,
+        ...landing,
       }),
       annotations: { destructiveHint: false, idempotentHint: true },
     },
-    async ({ board, changes, dryRun }) => {
+    async ({ board, changes, ...o }) => {
       try {
-        return await editBoard(board, dryRun, (doc) => {
+        return await editBoard(board, o, (doc) => {
           const kiids = resolve(doc, changes.map((c) => c.footprint));
           // KiCad's own fields are the footprint's properties; the rest are its free fields
           const steps: ((core: KiCadCore, b: number) => string)[] = [];
@@ -560,13 +574,13 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
         board: z.string().describe("The board's id"),
         items: targetsSchema,
         values: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
-        dryRun: dryRunSchema,
+        ...landing,
       }),
       annotations: { destructiveHint: false, idempotentHint: true },
     },
-    async ({ board, items, values, dryRun }) => {
+    async ({ board, items, values, ...o }) => {
       try {
-        return await editBoard(board, dryRun, (doc) => {
+        return await editBoard(board, o, (doc) => {
           const kiids = resolve(doc, items);
           return [(core, b) => core.boardSetItemProperties(b, JSON.stringify({ kiids, values }))];
         });
@@ -581,15 +595,36 @@ function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
     {
       title: "Delete items",
       description: "Delete items from a board (people can undo it from the board's history). One change in the board's history.",
-      inputSchema: z.object({ board: z.string().describe("The board's id"), items: targetsSchema, dryRun: dryRunSchema }),
+      inputSchema: z.object({ board: z.string().describe("The board's id"), items: targetsSchema, ...landing }),
       annotations: { destructiveHint: true },
     },
-    async ({ board, items, dryRun }) => {
+    async ({ board, items, ...o }) => {
       try {
-        return await editBoard(board, dryRun, (doc) => {
+        return await editBoard(board, o, (doc) => {
           const kiids = resolve(doc, items);
           return [(core, b) => core.editDelete(b, JSON.stringify(kiids))];
         });
+      } catch (e) {
+        return failed(e);
+      }
+    },
+  );
+
+  mcp.registerTool(
+    "list_proposals",
+    {
+      title: "List proposals",
+      description:
+        "A board's proposals (edits made with propose: true), newest first: waiting, accepted (with the version it became), or rejected (with why). Each with its author, note, summary, and the items it changes.",
+      inputSchema: z.object({
+        board: z.string().describe("The board's id"),
+        status: z.enum(["pending", "accepted", "rejected"]).optional().describe("Only these"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ board, status }) => {
+      try {
+        return result({ proposals: await withBoard(board, (doc) => doc.proposals().filter((p) => !status || p.status === status)) });
       } catch (e) {
         return failed(e);
       }

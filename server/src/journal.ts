@@ -45,7 +45,7 @@
 import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { ApplyOp, OpSource, VersionName } from "../../app/src/collab/protocol.ts";
+import type { AgentProposal, ApplyOp, OpSource, VersionName } from "../../app/src/collab/protocol.ts";
 import type { MetaDb } from "./db.ts";
 
 /** One accepted op group, as journaled (one line of journal.jsonl). */
@@ -123,11 +123,27 @@ export interface ProjectFileStore {
   remove(seq: number): void;
 }
 
+/** An agent's proposal as kept (AgentProposal, with what it applies and what it was made against). */
+export interface StoredProposal extends AgentProposal {
+  ops: ApplyOp[];
+  /** Each item it touches as it was when proposed (model.fingerprint; "" absent): accepting needs them unchanged. */
+  base: Record<string, string>;
+}
+
+/** A document's agent proposals (B5 review), newest last. */
+export interface ProposalStore {
+  list(): StoredProposal[];
+  /** Add or replace (by id). */
+  put(p: StoredProposal): void;
+}
+
 /** Everything the session keeps of a document besides the document itself. */
 export interface DocStorage {
   journal: JournalStore;
   checkpoints: CheckpointStore;
   names: VersionNameStore;
+  /** Agents' proposals (absent: a store in memory). */
+  proposals?: ProposalStore;
   /** A board's project files by seq (absent: a store in memory). */
   projectFiles?: ProjectFileStore;
 }
@@ -605,7 +621,46 @@ export function fileDocStorage(dir: string, opts: { ext: string; baseFile: strin
     checkpoints: new FileCheckpointStore(dir, opts),
     names: opts.names,
     projectFiles: new FileProjectFileStore(join(dir, "project-files")),
+    proposals: new FileProposalStore(join(dir, "proposals.json")),
   };
+}
+
+/** Proposals answered more than this long ago are dropped (their result is in the history). */
+const KEEP_ANSWERED_MS = 30 * 24 * 3600 * 1000;
+
+/** A document directory's proposals: one JSON file, rewritten atomically. */
+export class FileProposalStore implements ProposalStore {
+  private readonly path: string;
+  private items: StoredProposal[] | null = null;
+
+  constructor(path: string) {
+    this.path = path;
+  }
+
+  list() {
+    this.items ??= existsSync(this.path) ? (JSON.parse(readFileSync(this.path, "utf8")) as StoredProposal[]) : [];
+    return this.items;
+  }
+
+  put(p: StoredProposal) {
+    const now = Date.now();
+    const items = this.list().filter((x) => x.id !== p.id && !(x.decided && now - x.decided.at > KEEP_ANSWERED_MS));
+    items.push(p);
+    this.items = items;
+    writeAtomic(this.path, JSON.stringify(items));
+  }
+}
+
+export class MemoryProposalStore implements ProposalStore {
+  private items: StoredProposal[] = [];
+
+  list() {
+    return this.items;
+  }
+
+  put(p: StoredProposal) {
+    this.items = [...this.items.filter((x) => x.id !== p.id), p];
+  }
 }
 
 /** Write a new document's seq-0 base (its checkpoint 0) into its directory. */
