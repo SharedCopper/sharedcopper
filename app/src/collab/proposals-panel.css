@@ -1,0 +1,120 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Agents' proposals (right dock, under MCAD; proposals-panel.ts, plans/mcp-agents.md step 5d). */
+
+.proposals-panel {
+  /* (the toolbar badge scrolls the dock to the section: a little room over its heading) */
+  scroll-margin-top: 6px;
+}
+
+.proposals-panel:not(.collapsed) {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 45%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* It is the board's: on a project page, shown with the board (as History) */
+body.project:not(.showing-board) #proposals-panel {
+  display: none;
+}
+
+.proposals-count,
+#proposals .drc-badge {
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  color: var(--accent-strong);
+}
+
+.proposals-count {
+  margin-left: 4px;
+}
+
+.proposals-body {
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.proposals-body p {
+  margin: 0;
+}
+
+.proposal-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+
+.proposal-head {
+  font-size: 12px;
+}
+
+.proposal-author {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.proposal-note {
+  margin: 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-subtle);
+  color: var(--muted);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.proposal-why {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.proposal-actions {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.proposal-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.proposal-row > .proposal-accept {
+  flex: 1 1 auto;
+}
+
+.proposal-preview[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.proposal-question {
+  font-weight: 600;
+}
+
+.proposal-reason {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Phone: the dock is a short scrolling sheet under the canvas; the section grows with its cards */
+@media (max-width: 640px) {
+  .proposals-panel:not(.collapsed) {
+    flex: 0 0 auto;
+    max-height: none;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .proposals-body {
+    overflow: visible;
+  }
+}

@@ -63,7 +63,7 @@ checks, and edits as a named collaborator that people see live in the editor.
    `delete_items`, `add_footprint`, `exchange_footprints`, `fill_zones`, `update_pcb_from_schematic`; agent presence
    in the editor
 5. [ ] **(current)** Review (per the decision): proposals, the editor's review panel, accept or reject
-   - [ ] 5a. Settings: `agentReview` ("live" | "review" | unset) on the org (owner, org page), the repo (admin, repo
+   - [ ] **(next, after the folders thread lands its schema)** 5a. Settings: `agentReview` ("live" | "review" | unset) on the org (owner, org page), the repo (admin, repo
      settings), and the token (its owner, Settings → API tokens); the folder's when folders land. Strictest wins.
    - [x] 5b. Proposals: an agent edit under review is stored (board, author, account, base seq, the merged ApplyOps, the
      summary, an optional note from the agent), not applied; persisted with the board's journal; pages are told.
@@ -73,7 +73,7 @@ checks, and edits as a named collaborator that people see live in the editor.
    - [x] 5c. Accept or reject (an editor or owner of the repo): accept re-plans against the board now
      (`DocSession.planOps`, as MCAD review does), applies as one group authored "<agent> (accepted by <name>)";
      409 when an item it touches changed since; reject discards with an optional reason the agent can read.
-   - [ ] **(next)** 5d. The editor: a Proposals badge and panel (author, note, summary, changed items; Preview with History's
+   - [x] 5d. The editor: a Proposals badge and panel (author, note, summary, changed items; Preview with History's
      `showExternal`; Accept, Reject inline).
 6. [ ] Schematic edits (`schEdit` requests)
 7. [ ] Tests (server suite with an MCP client, a browser check that an agent's edit shows live), docs
@@ -110,3 +110,6 @@ checks, and edits as a named collaborator that people see live in the editor.
 - 2026-12-10: Step 4 done: six edit tools with dryRun, mcp-test 21/21 (live to a watcher, a viewer refused).
 - 2026-12-10: Steps 5b and 5c done: proposals stored, accepted as one group or rejected with a reason;
   mcp-test 25/25. Next 5d (the editor panel), then 5a (settings, after the folders thread lands its schema).
+- 2026-12-10: Step 5d done: the Agent proposals panel (`app/src/collab/proposals-panel.ts`, toolbar badge, Preview,
+  Accept, Reject with a reason), `scripts/proposals-panel-test.sh` 5/5 with desktop and phone screenshots. Its copy
+  still needs the Neon review (with the UI overhaul's, when Neon's quota is back).

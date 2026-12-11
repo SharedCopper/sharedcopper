@@ -34,6 +34,7 @@ import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
 import { HistoryPanel } from "./history-panel";
 import { McadPanel } from "./mcad-panel";
+import { ProposalsPanel } from "./proposals-panel";
 import { PropertiesInspector } from "./inspector";
 import { ItemProperties } from "./item-properties";
 import { PopupMenu } from "./menu";
@@ -1102,6 +1103,22 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
   });
 
+  // ---- Agents' proposals (plans/mcp-agents.md step 5d): edits an agent sent for review, under MCAD; the preview
+  // is History's
+  const proposals = new ProposalsPanel({
+    session,
+    history,
+    section: $("proposals-panel"),
+    root: $("proposals-body"),
+    badge: $<HTMLButtonElement>("proposals"),
+    doc,
+    status: page.status,
+    reveal() {
+      panels.set("proposals-panel", false);
+      viewState.patch({ collapsed: { ...viewState.state.collapsed, "proposals-panel": false } });
+    },
+  });
+
   followViewOnly(session, (on) => {
     watchOnly = on;
     applyReadOnly();
@@ -1231,11 +1248,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const display = new DisplayPanel(page.client, $("display-options"), saved, (s) => viewState.patch(s));
   await display.init();
   const panels = new CollapsiblePanels(
-    ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel", "history-panel", "mcad-panel"].map((id) => $(id)),
+    ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel", "history-panel", "mcad-panel", "proposals-panel"].map((id) => $(id)),
     (id, collapsed) => {
       viewState.patch({ collapsed: { ...viewState.state.collapsed, [id]: collapsed } });
       if (id === "history-panel" && !collapsed) void history.open();
       if (id === "mcad-panel" && !collapsed) void mcad.load();
+      if (id === "proposals-panel" && !collapsed) void proposals.load();
     },
   );
   // The Display and History panels start collapsed (the layer list needs the room) until the user
@@ -1244,6 +1262,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   panels.apply(collapsed);
   // (its heading's count goes in the disclosure button made just now)
   mcad.render();
+  proposals.render();
   if (!collapsed["history-panel"]) void history.open();
   if (saved.layers) await page.applyLayerVisibility(saved.layers);
   page.setLayersListener(() => viewState.patch({ layers: page.layerVisibility() }));

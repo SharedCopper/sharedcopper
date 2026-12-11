@@ -33,6 +33,7 @@ import type { CoreClient } from "../client";
 import type { EditResult, OpSource } from "../protocol";
 import type {
   ApplyOp,
+  AgentProposal,
   CanonicalOp,
   CapturedOp,
   ClientMessage,
@@ -233,6 +234,7 @@ export class CollabSession {
   names: VersionName[] = [];
   private readonly versionListeners = new Set<(v: VersionInfo) => void>();
   private readonly mcadListeners = new Set<(n: McadNotice) => void>();
+  private readonly proposalListeners = new Set<(id: string, status: AgentProposal["status"]) => void>();
   /** Server groups this client asked for (their gids), to take onto its undo stack when they arrive. */
   private readonly adopted = new Set<string>();
   private readonly projectFileListeners = new Set<Listener>();
@@ -486,6 +488,12 @@ export class CollabSession {
   onMcad(l: (n: McadNotice) => void) {
     this.mcadListeners.add(l);
     return () => this.mcadListeners.delete(l);
+  }
+
+  /** An agent proposed an edit, or someone answered one (B5 review): the Proposals panel. */
+  onProposals(l: (id: string, status: AgentProposal["status"]) => void) {
+    this.proposalListeners.add(l);
+    return () => this.proposalListeners.delete(l);
   }
 
   /**
@@ -890,6 +898,9 @@ export class CollabSession {
         for (const l of this.mcadListeners) l(notice);
         return;
       }
+      case "proposals":
+        for (const l of this.proposalListeners) l(msg.id, msg.status);
+        return;
       case "files":
         // Libraries and settings this page's core read when it opened (B3a): reload them
         this.filesChange = { import: msg.import, files: msg.files, by: msg.by };
