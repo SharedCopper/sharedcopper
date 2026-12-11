@@ -797,7 +797,8 @@ the named footprints from their library (the project's own libraries first), run
 rules, and verifies that every footprint already on the board kept its place and every track and via is unchanged. A
 board whose footprints are not linked to the schematic's symbols (which would cause KiCad to add each one again) is
 refused until `--options '{"relink": true}'` (pcbnew's "Re-link footprints to schematic symbols based on their
-reference designators") is passed.
+reference designators") is passed. TrueType text on the board takes its font's file from the server's `/fonts/` when
+the board opens, as a page does (in Node, from a helper thread: `scripts/exchange/node-core.ts`).
 
 ## Git: clone, pull, and push a project (B3b)
 

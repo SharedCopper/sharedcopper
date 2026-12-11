@@ -25,26 +25,38 @@ export function installFontIndex(core: FontHost, index: string): number {
   return index.split("\n").filter(Boolean).length;
 }
 
+/** A synchronous GET of @a url: the body on a 200; otherwise null with the status (0: no response) or the error. */
+export type SyncGet = (url: URL) => { status: number; body: Uint8Array | null; error?: string };
+
+/** A browser worker's: XMLHttpRequest may block there. */
+const xhrGet: SyncGet = (url) => {
+  const xhr = new XMLHttpRequest();
+  xhr.open("GET", url, false);
+  xhr.responseType = "arraybuffer";
+  try {
+    xhr.send();
+  } catch (e) {
+    return { status: 0, body: null, error: String(e) };
+  }
+  return { status: xhr.status, body: xhr.status === 200 ? new Uint8Array(xhr.response as ArrayBuffer) : null };
+};
+
+let syncGet: SyncGet = xhrGet;
+
+/** How fonts are fetched where there's no XMLHttpRequest (Node: scripts/exchange/node-core.ts), before the core's init. */
+export function setFontSyncGet(get: SyncGet) {
+  syncGet = get;
+}
+
 /** The module option that lets the core fetch the files under @a fontsUrl. A worker may block on a
  *  synchronous request; the HTTP cache keeps the files between visits. */
 export function fontFetcher(fontsUrl: string | URL) {
   return {
     sharedCopperFetchFont(name: string): Uint8Array | null {
-      const url = new URL(name, fontsUrl);
-      const xhr = new XMLHttpRequest();
-      xhr.open("GET", url, false);
-      xhr.responseType = "arraybuffer";
-      try {
-        xhr.send();
-      } catch (e) {
-        console.error(`the font ${name} could not be loaded: ${String(e)}`);
-        return null;
-      }
-      if (xhr.status !== 200) {
-        console.error(`the font ${name} could not be loaded (HTTP ${xhr.status})`);
-        return null;
-      }
-      return new Uint8Array(xhr.response as ArrayBuffer);
+      const r = syncGet(new URL(name, fontsUrl));
+      if (r.body) return r.body;
+      console.error(`the font ${name} could not be loaded${r.error ? `: ${r.error}` : ` (HTTP ${r.status})`}`);
+      return null;
     },
   };
 }

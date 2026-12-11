@@ -8,23 +8,28 @@
 #    import over HTTP, then Update PCB from Schematic (dry run, then one group), Update Footprints on
 #    J2 from the project's library, DRC with the new rules; every footprint that was there keeps its
 #    place and every track and via is unchanged
+#  - text (scripts/project/text-test.ts): update-pcb.ts on a board with TrueType text (KiCad's ecc83 demo and a
+#    FreeSans text), the font fetched synchronously in Node (scripts/exchange/node-core.ts)
 #  - cairo / webgpu (app/test/update-files.mjs, server + two headless Chromium pages): the project
 #    page's Update Files…: drop, the dry run's summary, confirm, both pages converge, the reload and
 #    the prompt to run Update PCB from Schematic, the phone width
 #
-#   scripts/import-test.sh [store] [flow] [cairo] [webgpu]     (default: all)
-# Needs the ESP-XB2 fixture in .cache/testboards/esp-xb2-import (live/ and new/; not in git) and the
-# wasm core in build/wasm/kicad/extra/core-harness (a build, or scripts/core-image.sh).
+#   scripts/import-test.sh [store] [flow] [text] [cairo] [webgpu]     (default: all)
+# Needs the ESP-XB2 fixture in .cache/testboards/esp-xb2-import (live/ and new/; not in git; all but text), KiCad's
+# demos in build/src/kicad/demos (text), and the wasm core in build/wasm/kicad/extra/core-harness (a build, or
+# scripts/core-image.sh).
 # Output: build/import/ (store/results.json, flow/, <renderer>/results.json and screenshots)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 
 fixture=${IMPORT_FIXTURE:-$ROOT/.cache/testboards/esp-xb2-import}
-[ -d "$fixture/live" ] && [ -d "$fixture/new" ] || die "missing the fixture $fixture (live/ and new/)"
 core=$BUILD/wasm/kicad/extra/core-harness
 [ -f "$core/kicad-web-core.wasm" ] || die "missing the wasm core in $core"
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(store flow cairo webgpu)
+[ ${#steps[@]} -gt 0 ] || steps=(store flow text cairo webgpu)
+if [[ " ${steps[*]} " =~ " "(store|flow|cairo|webgpu)" " ]]; then
+  [ -d "$fixture/live" ] && [ -d "$fixture/new" ] || die "missing the fixture $fixture (live/ and new/)"
+fi
 OUT=$BUILD/import
 mkdir -p "$OUT"
 
@@ -50,6 +55,13 @@ for step in "${steps[@]}"; do
       log "the ESP-XB2 flow: import over HTTP, Update PCB, Update Footprints, DRC"
       in_image playwright node "$ROOT/scripts/project/flow-test.ts" --core "$core" --fonts "$FONTS" --fplib "$FPLIB"         --fixture "$fixture" --out "$OUT/flow" || status=1
       ;;
+    text)
+      rm -rf "$OUT/text"
+      [ -d "$BUILD/src/kicad/demos/ecc83" ] || die "missing KiCad's demos in $BUILD/src/kicad/demos"
+      log "update-pcb.ts on a board with TrueType text (the font fetched in Node)"
+      in_image playwright node "$ROOT/scripts/project/text-test.ts" --core "$core" --fonts "$FONTS" \
+        --demos "$BUILD/src/kicad/demos" --out "$OUT/text" || status=1
+      ;;
     cairo | webgpu)
       rm -rf "$OUT/$step"
       log "Update Files… in the project page ($step)"
@@ -57,7 +69,7 @@ for step in "${steps[@]}"; do
         --core "$core" --fonts "$FONTS" --fplib "$FPLIB" --app "$ROOT/app/dist" --fixture "$fixture" \
         --out "$OUT/$step" --renderer "$step" || status=1
       ;;
-    *) die "unknown step $step (store, flow, cairo, webgpu)" ;;
+    *) die "unknown step $step (store, flow, text, cairo, webgpu)" ;;
   esac
 done
 exit "$status"
