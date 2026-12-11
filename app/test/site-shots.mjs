@@ -2,25 +2,27 @@
 // Screenshots for the public website (sharedcopper.com), staged on purpose rather than taken from the test suites.
 // The document server (data dir) and two signed-in headless Chromium pages, "Alex" and "Riley" (made-up names, no real
 // person, example.com accounts that never show), on one project: KiCad's public pic_programmer demo (board and
-// schematic). Nothing opens on any screen. Desktop viewport 1440×900 at deviceScaleFactor 2, lossless PNG.
+// schematic). Nothing opens on any screen. Desktop viewport 1680×1050 (--viewport) at deviceScaleFactor 2, lossless
+// PNG: at 1440 px the board page's header cuts the project's name short, and the run fails if it does.
 //
 //   hero-light.png, hero-dark.png  Alex's board page while Riley routes a connection: Riley's cursor at the router's
 //                    head, their route in progress, both avatars in the header, DRC run on the server just before.
 //                    (Staging: Riley rips up one two-pad net's tracks on the front copper, across open board; DRC
 //                    runs, then Riley re-routes it along the old path by mouse and stops three quarters along the
-//                    last leg. Afterwards they abandon it and undoes the rip-up. The light and dark frames must
-//                    differ in the header's colour, or the run fails.)
+//                    last leg; then finishes it. The light and dark frames must differ in the header's colour, or
+//                    the run fails.)
 //   schematic-update-pcb.png       the schematic with Riley's cursor and selection on a symbol whose value they changed,
 //                    Alex's Update PCB from Schematic panel listing the change (previewed, not applied)
 //   schematic-fields-table.png     the same sheet with the Symbol Fields Table open
-//   history-compare.png            the ripped-up version compared with the live board: the net's tracks (added) and Alex's new
-//                    value on a part (changed), zoomed to the changes; DRC run again first (0 and 0)
+//   history-compare.png            the ripped-up version compared with the live board: Riley's hand-routed tracks (added)
+//                    and Alex's new value on R20 (changed), zoomed to the changes, Riley's pointer off the board; DRC
+//                    run again first (0 and 0). Then every staging edit is undone, and DRC is 0 and 0 again.
 //   fab-outputs.png                Fabrication Outputs with Gerbers chosen (then generated: the zip downloads)
 // Every frame is checked for text that must not ship (the old product name, hosts, emails, error banners): the
 // findings go to results.json, and any of them fails the run.
 //
 //   node site-shots.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
-//                       --app <dist> --demos <kicad demos dir> --out <dir> [--renderer webgpu|cairo]
+//                       --app <dist> --demos <kicad demos dir> --out <dir> [--renderer webgpu|cairo] [--viewport WxH]
 import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -42,7 +44,8 @@ const port = Number(opt("port", "8791"));
 const serverPath = opt("server");
 const { zipSync } = createRequire(serverPath)("fflate");
 const PROJECT = "pic_programmer";
-const VIEWPORT = { width: 1440, height: 900 };
+const [vw, vh] = opt("viewport", "1680x1050").split("x").map(Number);
+const VIEWPORT = { width: vw, height: vh };
 const SCALE = 2;
 
 await rm(out, { recursive: true, force: true });
@@ -337,6 +340,9 @@ try {
   S = await open(riley);
   const both = [A, S];
   for (const p of both) await ev(p, () => window.sharedcopper.project.setMode("board"));
+  // The project's name in the header whole (an ellipsis at narrower viewports)
+  result.headerName = await ev(A, () => [...document.querySelectorAll("#board-name, #project-name")].filter((e) => e.textContent).map((e) => ({ id: e.id, text: e.textContent, cut: e.scrollWidth > e.clientWidth })));
+  if (result.headerName.some((n) => n.cut)) throw new Error(`the header cuts the name short at ${vw}×${vh}: ${JSON.stringify(result.headerName)}`);
   result.drawnWith = { Alex: await ev(A, () => window.sharedcopper.rendererInfo()), Riley: await ev(S, () => window.sharedcopper.rendererInfo()) };
 
   // DRC on the demo as uploaded (what the hero's badge will say, but for the connection ripped up below)
@@ -417,35 +423,43 @@ try {
   await shot(S, "hero-riley-dark.png", { park: false });
   await S.page.emulateMedia({ colorScheme: "light" });
 
-  // The route abandoned (Esc) and Riley's rip-up undone (Ctrl+Z): the board is back to the demo's own routing, to the
-  // micron. (A route finished by hand is not the old one exactly, and the ground pour keeps the old route's gap until
-  // a refill; a refill is a change to the whole pour, which a compare then shows across the board.)
-  await S.page.keyboard.press("Escape");
+  // Riley finishes the route by hand: the last leg to the far pad (End, if the click on the pad left the router open).
+  // It is on the front copper, which has no pour: no refill is needed for DRC to stand.
+  const end = verts.at(-1);
+  await glide(head, end, 4);
+  await S.page.mouse.click(end.x, end.y);
+  await waitIn(S, () => !window.sharedcopper.collab.route.routing, null, 8000).catch(() => {});
+  if (await ev(S, () => window.sharedcopper.collab.route.routing)) await S.page.keyboard.press("End");
   await waitIn(S, () => !window.sharedcopper.collab.route.routing, null, 8000);
   await S.page.keyboard.press("Escape");
-  await S.page.keyboard.press("Control+z");
-  await S.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, rippedSeq, { timeout: 30000 });
   await settle(both);
   const unrouted = (await ev(A, () => window.sharedcopper.collab.ratsnest())).length;
-  note("Riley abandoned the route and undid the rip-up", { unrouted });
-  if (unrouted) throw new Error(`${unrouted} unrouted after the undo`);
+  note("Riley finished the route by hand", { unrouted });
+  if (unrouted) throw new Error(`${unrouted} unrouted after Riley's route`);
+  // Riley's pointer off the board: their cursor leaves Alex's canvas
+  await S.page.mouse.move(2, 2);
+  await waitIn(A, () => ![...window.sharedcopper.collab.session.peers.values()].some((p) => p.name === "Riley" && p.presence.cursor), null, 10000);
 
-  // ---- (c) history: Alex changes a part's value, DRC again, then the ripped-up version compared with live
+  // ---- (c) history: Alex changes a part's value, DRC again, then the ripped-up version compared with live: Riley's
+  // hand-routed tracks (added) and Alex's value (changed)
   {
     const fps = (await ev(A, () => window.sharedcopper.collab.list("FOOTPRINT"))).map((f) => ({ ...f, ref: f.ref ?? f.reference })).filter((f) => !f.locked && f.ref && !f.ref.startsWith("#"));
-    // The resistor nearest the route gets a new value (a change that moves nothing: every connection stays routed)
-    const part = fps.filter((f) => /^R\d+$/.test(f.ref)).sort((p, q) => Math.hypot(p.x - rc[0], p.y - rc[1]) - Math.hypot(q.x - rc[0], q.y - rc[1]))[0];
+    // R20: near the route, and its value's text stands clear of other text (a changed value is drawn where the old
+    // one was: on a part whose value text overlaps another's, such as R13 beside R12, the two run together)
+    const part = fps.find((f) => f.ref === "R20");
+    if (!part) throw new Error("no R20 on the board");
     const was = (await ev(A, (k) => window.sharedcopper.collab.info(k), part.kiid)).value;
-    const value = was === "68K" ? "56K" : "68K";
+    const value = was === "3.3K" ? "2.7K" : "3.3K";
     await ev(A, ([k, v]) => window.sharedcopper.collab.setProps(k, { Value: v }), [part.kiid, value]);
     await settle(both);
     note("Alex changed a value", { ref: part.ref, was, value });
     result.drcFinal = await runDrc(A, both);
     note("DRC after the edits", result.drcFinal);
+    if (result.drcFinal.violations || result.drcFinal.unconnected) throw new Error(`DRC after the edits: ${JSON.stringify(result.drcFinal)}`);
     // The version after the rip-up: the last one before Riley's route
     const vs = (await (await fetch(`${base}/api/boards/${boardId}/history?limit=50`, { headers: { cookie: alex.cookie } })).json()).versions;
     result.versions = vs.map((v) => ({ seq: v.seq, author: v.author, summary: v.summary ?? v.label ?? null }));
-    const target = rippedSeq; // (the board with the net ripped up: before Riley's undo brought the tracks back and Alex's value)
+    const target = rippedSeq; // (the board with the net ripped up: before Riley's route and Alex's value)
     await A.page.click("#history-panel .panel-toggle").catch(() => {});
     await waitIn(A, () => document.querySelectorAll("#history-body .history-row").length >= 2, null, 30000);
     const more = A.page.locator(`#history-body .history-row-menu[aria-label="More actions for version ${target}"]`);
@@ -464,11 +478,21 @@ try {
     await shot(A, "history-compare.png");
     await A.page.click(".history-bar button:has-text('Back to live')");
     await waitIn(A, () => document.querySelector(".history-bar").hidden && !document.getElementById("collab-tools").inert);
-    // Alex undoes their value (the schematic still says the old one: Update PCB below would list it), DRC again
+    // Every staging edit undone, newest first: Alex's value (the schematic still says the old one: Update PCB below
+    // would list it), then Riley's route and rip-up. The board is the demo's own again, to the micron; DRC again
     await ev(A, () => window.sharedcopper.collab.session.undo());
     await settle(both);
+    for (let i = 0; i < 2; i++) {
+      await ev(S, () => window.sharedcopper.collab.session.undo());
+      await settle(both);
+    }
+    const back = await ev(A, () => window.sharedcopper.collab.boardText());
+    const missing = pick.kiids.filter((k) => !back.includes(k));
+    const now = segments(back).filter((x) => x.net === pick.net).length;
+    if (missing.length || now !== pick.kiids.length) throw new Error(`after the undos, the net has ${now} tracks (${pick.kiids.length} before), ${missing.length} of them missing`);
     result.drcAfterUndo = await runDrc(A, both);
-    note("Alex undid their value; DRC", result.drcAfterUndo);
+    note("Every staging edit undone; DRC", result.drcAfterUndo);
+    if (result.drcAfterUndo.violations || result.drcAfterUndo.unconnected) throw new Error(`DRC after the undos: ${JSON.stringify(result.drcAfterUndo)}`);
   }
 
   // ---- (d) Fabrication Outputs: Gerbers generated

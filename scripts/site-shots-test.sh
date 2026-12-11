@@ -2,7 +2,7 @@
 # Screenshots for the public website (app/test/site-shots.mjs): the document server (data dir) and two signed-in
 # headless Chromium pages ("Alex" and "Riley") in the Playwright image, staged on KiCad's public pic_programmer demo:
 # the hero (live routing, light and dark), the schematic with Update PCB and the Symbol Fields Table, a history
-# compare, and Fabrication Outputs. 1440×900 at deviceScaleFactor 2, PNG. Nothing opens on any screen.
+# compare, and Fabrication Outputs. 1680×1050 at deviceScaleFactor 2, PNG. Nothing opens on any screen.
 #
 #   scripts/site-shots-test.sh [webgpu|cairo]    (default: webgpu)
 # Output: build/site-shots/<renderer>/ (the PNGs, results.json with the frame audit, the data dir)
