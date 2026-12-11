@@ -64,8 +64,8 @@ to a copy for the SharedCopper developers.
   status (new, read, done), upstream (none, pending, sent, failed + error, attempts). Blobs at
   `feedback/<id>/screenshot-<n>.webp` and `feedback/<id>/<file name>` through `BlobStore`.
 - Upstream: an outbox; a sender loop POSTs pending rows to `FEEDBACK_UPSTREAM_URL` (default
-  `https://sharedcopper.com/api/app-feedback`; `off` disables it; app.sharedcopper.com sets `off`, since it is the
-  developers' instance) with backoff, and marks them sent. It sends the instance's `PUBLIC_URL`, the app revision,
+  `https://sharedcopper.com/api/app-feedback`; `off` disables it; app.sharedcopper.com keeps it on: it is the
+  production instance and its users' copies should reach the developers too (owner, 2026-12-10)) with backoff, and marks them sent. It sends the instance's `PUBLIC_URL`, the app revision,
   and the reporter's email only when that switch was on.
 - `GET /api/admin/feedback`, `GET /api/admin/feedback/<id>`, `PATCH` (status), screenshot/file downloads: server
   admins only.
@@ -112,10 +112,10 @@ to a copy for the SharedCopper developers.
 4. [x] App: screenshot capture + annotation editor (`capture.ts`, `annotate.ts`).
 5. [x] App: point-at-something (board and schematic items through the hit-test, UI elements; `pick.ts`).
 6. [x] Admin Feedback page (`app/src/pages/feedback-admin.ts`, `/admin/feedback`).
-7. [ ] Upstream: [x] outbox + sender, `FEEDBACK_UPSTREAM_URL` (instance side); [ ] sharedcopper.com receiver and its
-       R2 bucket (the parent thread's, not this one).
+7. [ ] Upstream: [x] outbox + sender, `FEEDBACK_UPSTREAM_URL` (instance side); [ ] sharedcopper.com receiver (contract checked
+       against the outbox; R2 bucket created through ops `b986a65d`; **current: deploying the receiver and D1 migration 0002**).
 8. [ ] [x] Browser tests (`scripts/feedback-test.sh` on sentinel: server 10/10, browser F1–F6 all pass);
-       [x] docs (`docs/guide/feedback.md`, `docs/deploy.md#feedback`); [ ] deploy **(current: the image for `95e1726` built green; app.sharedcopper.com waits on the ops pin bump, and on `FEEDBACK_UPSTREAM_URL=off` there, both the owner's yes)**;
+       [x] docs (`docs/guide/feedback.md`, `docs/deploy.md#feedback`); [x] deploy (app.sharedcopper.com runs `95e1726` since 2026-12-10, through ops `2cd8cfc4`; upstream copies left on);
        [ ] Neon review of the copy (pending: Neon's quota is out until 2026-12-12 1:51 PM PST (21:51Z); shipped with
        this thread's copy). To review: the dialog, the annotation editor, the pick banner, the admin page, and the
        guide page.
