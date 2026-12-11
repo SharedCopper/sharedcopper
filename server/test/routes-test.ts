@@ -11,7 +11,7 @@
 //    with a safe type, a sandboxing CSP and an ETag (304)
 //  - git: /<org>/<repo>.git goes to the repo's project; a board alone has no git remote
 //  - the old /p/<id>, /b/<id> and /git/<id> are gone
-//  - caching headers per class: immutable, shared, shell (sendFile); public and immutable for a repo
+//  - caching headers per class: immutable, shared, shell (sendPage: og:image made absolute, an ETag); public and immutable for a repo
 //    readable signed out (tagged with the repo and org); private for every other repo's responses
 //  - access (step 5, access.ts) on these routes: the signed out, a viewer, an editor, an owner, another org's
 //    owner and a server admin × pages, files, the API, git fetch and push (401 with WWW-Authenticate for
@@ -45,7 +45,7 @@ import { AccountsDb } from "../src/accounts-db.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
 import type { GitBridge } from "../src/git.ts";
-import { cacheHeaders, repoCacheHeaders, sendFile } from "../src/http.ts";
+import { cacheHeaders, repoCacheHeaders, sendFile, sendPage } from "../src/http.ts";
 import { rawType, repoRoute, splitRef, type RepoHttp } from "../src/repo-http.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "sc-routes-"));
@@ -100,7 +100,10 @@ const git: GitBridge = {
   async close() {},
 };
 
-const SHELL = "<!doctype html><title>SharedCopper</title>";
+const SHELL = '<!doctype html><title>SharedCopper</title><meta property="og:image" content="/og.png" />';
+const ORIGIN = "https://copper.example";
+// (The shell as served: its og:image made absolute with the server's PUBLIC_URL)
+const SERVED = SHELL.replace('content="/og.png"', `content="${ORIGIN}/og.png"`);
 const appDir = join(dir, "app");
 mkdirSync(join(appDir, "assets"), { recursive: true });
 writeFileSync(join(appDir, "index.html"), SHELL);
@@ -144,7 +147,7 @@ const deps: RepoHttp = {
     const m = /^token-(.+)$/.exec(password);
     return (m && (await viewerOf(m[1]))) || "invalid";
   },
-  shell: (req, res, cache, page = "index.html") => sendFile(req, res, appDir, page, cache),
+  shell: (req, res, cache, page = "index.html") => sendPage(req, res, appDir, page, cache, ORIGIN),
   accessChanged: async (scope) => void accessChanges.push(scope),
   // (As main.ts, without the files: the documents' trash rows, then the repo's)
   async trashRepo(repo) {
@@ -274,7 +277,7 @@ test("pages: a project, its board alone, a board uploaded alone, each the app's 
   for (const path of ["/alice/esp-head", "/alice/esp-head/-/board", "/alice/multi/main", "/alice/multi/boards/rev1", "/alice/multi/-/board/main", "/alice/lonely-board"]) {
     const r = await get(path);
     assert.equal(r.status, 200, path);
-    assert.equal(await r.text(), SHELL, path);
+    assert.equal(await r.text(), SERVED, path);
     // (A private repo's page is the shell only for who may read it: no shared cache keeps it)
     assert.equal(r.headers.get("cache-control"), PRIVATE, `${path}: a private repo's page`);
   }
@@ -419,7 +422,10 @@ test("caching classes: each response's headers", async () => {
   assert.equal(r.headers.get("cache-control"), "public, no-cache");
   const etag = r.headers.get("etag")!;
   assert.equal((await get("/shared", { headers: { "If-None-Match": etag } })).status, 304);
-  // shell: tested with the pages above; private: everything repo-scoped above
+  // shell: the pages above, revalidated by ETag; private: everything repo-scoped above
+  r = await get("/alice/open-hw", {}, null);
+  assert.equal(await r.text(), SERVED);
+  assert.equal((await get("/alice/open-hw", { headers: { "If-None-Match": r.headers.get("etag")! } }, null)).status, 304);
   assert.deepEqual(cacheHeaders("shell"), { "Cache-Control": "no-cache" });
   assert.deepEqual(cacheHeaders("private"), { "Cache-Control": PRIVATE });
   // public: only with tags (a visibility change must be able to purge it)

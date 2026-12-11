@@ -15,7 +15,8 @@
 //              revalidating, and drops it when the repo's visibility changes (Cache-Tag purge)
 //   private    anything per-user, private, or about the session: never stored anywhere
 
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
 
@@ -63,13 +64,36 @@ export function repoCacheHeaders(r: { repoId: string; orgId: string; readableSig
 export const types: Record<string, string> = {
   ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".html": "text/html; charset=utf-8",
   ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
-  ".ttf": "font/ttf", ".otf": "font/otf", ".kicad_pcb": "application/octet-stream",
+  ".webmanifest": "application/manifest+json", ".ttf": "font/ttf", ".otf": "font/otf", ".kicad_pcb": "application/octet-stream",
   // The libraries' licence (fplib/ and symlib/LICENSE.md): shown in the browser as text, not downloaded
   ".md": "text/plain; charset=utf-8",
 };
 
 /** An error with an HTTP status (route() answers with it). */
 export const bad = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+/**
+ * Serve one of the app's HTML pages (class `shell`, or `private` for a private repo's), its og:image made absolute
+ * with @a origin (PUBLIC_URL): link previews need an absolute image URL. Without an origin it stays relative.
+ */
+export function sendPage(req: IncomingMessage, res: ServerResponse, root: string, page: string, cache: "shell" | "private", origin: string | null) {
+  const file = normalize(join(root, page));
+  if (!(file + sep).startsWith(normalize(root + sep)) || !existsSync(file) || !statSync(file).isFile()) return false;
+  let html = readFileSync(file, "utf8");
+  if (origin) html = html.replace(/(<meta property="og:image" content=")\//g, `$1${origin}/`);
+  const body = Buffer.from(html);
+  const etag = `"${createHash("sha256").update(body).digest("base64url").slice(0, 22)}"`;
+  const headers: Record<string, string> = { ...isolation, "Content-Type": types[".html"], ...cacheHeaders(cache), ETag: etag };
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return true;
+  }
+  headers["Content-Length"] = String(body.length);
+  res.writeHead(200, headers);
+  res.end(req.method === "HEAD" ? undefined : body);
+  return true;
+}
 
 /** Serve a file under root, preferring a precompressed .br/.gz sibling the client accepts. */
 export function sendFile(req: IncomingMessage, res: ServerResponse, root: string, rel: string, cache: "immutable" | "shared" | "shell" | "private") {

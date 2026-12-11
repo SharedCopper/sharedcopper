@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#111418"/>
+  <!-- Copper traces running off the right edge: decoration, clear of the text -->
+  <g fill="none" stroke="#b4531c" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" opacity="0.55">
+    <path d="M1010 130h60l50-50h100"/>
+    <path d="M1010 200h100l30 30h80"/>
+    <path d="M1060 340v-30l40-40h120"/>
+    <path d="M1010 420h70l60-60h80"/>
+    <path d="M1060 520v-30l50-50h110"/>
+  </g>
+  <g fill="#b4531c" opacity="0.55">
+    <circle cx="1010" cy="130" r="16"/>
+    <circle cx="1010" cy="200" r="16"/>
+    <circle cx="1060" cy="340" r="16"/>
+    <circle cx="1010" cy="420" r="16"/>
+    <circle cx="1060" cy="520" r="16"/>
+  </g>
+  <g fill="#111418">
+    <circle cx="1010" cy="130" r="6"/>
+    <circle cx="1010" cy="200" r="6"/>
+    <circle cx="1060" cy="340" r="6"/>
+    <circle cx="1010" cy="420" r="6"/>
+    <circle cx="1060" cy="520" r="6"/>
+  </g>
+  <!-- The brand mark (mark.svg) and the name -->
+  <g transform="translate(80 76) scale(3)">
+    <rect x="1" y="1" width="22" height="22" rx="6" fill="#b4531c"/>
+    <path d="M7 16.5h4.2l5.3-5.3V7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="7" cy="16.5" r="2.3" fill="#fff"/>
+    <circle cx="16.5" cy="7" r="2.3" fill="#fff"/>
+  </g>
+  <g font-family="Segoe UI, Inter, Roboto, Helvetica, Arial, sans-serif" fill="#ffffff">
+    <text x="174" y="129" font-size="44" font-weight="700">SharedCopper</text>
+    <text x="80" y="310" font-size="84" font-weight="700">Edit KiCad projects</text>
+    <text x="80" y="408" font-size="84" font-weight="700">together, live.</text>
+    <text x="80" y="500" font-size="32" fill="#aab3c0">Boards and schematics in your browser. Nothing to install.</text>
+  </g>
+</svg>

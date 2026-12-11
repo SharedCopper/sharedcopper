@@ -158,7 +158,7 @@ import { AccountsDb, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
-import { bad, cacheHeaders, isolation, json, readJson, sendFile, types } from "./http.ts";
+import { bad, cacheHeaders, isolation, json, readJson, sendFile, sendPage, types } from "./http.ts";
 import { repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import { slugProblem } from "./slugs.ts";
 import type { DocGate } from "./doc-host.ts";
@@ -491,7 +491,7 @@ const repoHttp: RepoHttp | null =
         // (A token or the session: scripts read repos with a token, as they read the rest of the API)
         viewer: viewerOf,
         tokenViewer: (req) => auth!.tokenViewer(req),
-        shell: (req, res, cache, page = "index.html") => !!appDir && sendFile(req, res, appDir, page, cache),
+        shell: (req, res, cache, page = "index.html") => !!appDir && sendPage(req, res, appDir, page, cache, cfg.publicUrl),
         accessChanged,
         trashRepo: async (repo) => {
           // Each document as DELETE /api/projects|boards/<id> deletes it (open pages are told), then the repo
@@ -1467,18 +1467,18 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     // repo's pages: repoRoute)
     if (parts.length === 0) {
       const page = store && !url.searchParams.has("doc") && !url.searchParams.has("board") ? "boards.html" : "index.html";
-      if (sendFile(req, res, appDir, page, "shell")) return;
+      if (sendPage(req, res, appDir, page, "shell", cfg.publicUrl)) return;
     }
-    if (parts[0] === "view" && parts.length === 1 && sendFile(req, res, appDir, "index.html", "shell")) return;
+    if (parts[0] === "view" && parts.length === 1 && sendPage(req, res, appDir, "index.html", "shell", cfg.publicUrl)) return;
     // The user guide: /docs and /docs/<page> (the app's docs.html; plans/app-docs.md)
-    if (parts[0] === "docs" && parts.length <= 2 && sendFile(req, res, appDir, "docs.html", "shell")) return;
+    if (parts[0] === "docs" && parts.length <= 2 && sendPage(req, res, appDir, "docs.html", "shell", cfg.publicUrl)) return;
     if (parts[0] === "assets" && sendFile(req, res, appDir, parts.join("/"), "immutable")) return;
     if (sendFile(req, res, appDir, parts.join("/"), "shared")) return;
     if (accounts) {
       // The account pages (app/src/pages/): sign in, settings, an org's page (/<org>: the page asks
       // /api/orgs/<org>, so the shell says nothing of whether it exists), and a new repo (the home page's upload)
-      if (parts.length === 1 && (parts[0] === "login" || parts[0] === "settings" || !slugProblem(parts[0])) && sendFile(req, res, appDir, "account.html", "shell")) return;
-      if (parts.length === 1 && parts[0] === "new" && sendFile(req, res, appDir, "boards.html", "shell")) return;
+      if (parts.length === 1 && (parts[0] === "login" || parts[0] === "settings" || !slugProblem(parts[0])) && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
+      if (parts.length === 1 && parts[0] === "new" && sendPage(req, res, appDir, "boards.html", "shell", cfg.publicUrl)) return;
     }
   }
   res.writeHead(404, isolation);
