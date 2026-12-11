@@ -36,7 +36,9 @@ main one; every alias sends its URLs there. Owners manage aliases on the org's p
 - [x] Tests, docs (user guide, deploy.md admin commands)
 - [ ] Gemini 4 Neon copy review of the Names card and guide section: after the quota resets (user: ship now, review
   later, 2026-12-11)
-- [ ] Deploy; set up `/cinderblock` main with `/cameron` alias (current step)
+- [ ] Deploy (current step): image for 357ff60 built 2026-12-11; live is still 95e1726 at 5:18 AM PST (13:18Z).
+  Renovate deploys app images on its runs between 7 AM and 10 PM Pacific (ops renovate.json), often hours late.
+- [ ] User sets up `/cinderblock` main with `/cameron` alias on their org page's Names card
 
 ## Findings
 
