@@ -1033,6 +1033,58 @@ button.time:hover:not(:disabled) {
   object-fit: contain;
 }
 
+/* Being drawn: a note and a bar sweeping under it; none: the note alone */
+.thumb.drawing,
+.thumb.none {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  vertical-align: top;
+}
+
+.thumb-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.thumb-bar {
+  position: relative;
+  width: 70%;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 25%, transparent);
+  overflow: hidden;
+}
+
+.thumb-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: thumb-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes thumb-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thumb-bar::after {
+    animation-duration: 4s;
+  }
+}
+
 .thumb-setting {
   display: flex;
   flex-wrap: wrap;

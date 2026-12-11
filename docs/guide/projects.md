@@ -85,7 +85,8 @@ part with the most pins.
   choice**.
 
 A thumbnail is drawn again about a minute after the project's last change (at most 10 minutes behind while people keep
-editing). The first time a project is shown, its thumbnail can take a few seconds to appear.
+editing). The first time a project is shown, its thumbnail says **Generating** while the server draws it: a few
+seconds each, one project at a time. A thumbnail the server couldn't draw says **No preview**.
 
 ## Downloading projects and boards
 

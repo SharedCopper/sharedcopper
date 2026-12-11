@@ -39,7 +39,7 @@ export const THUMBNAIL_VERSION = 1;
 const QUIET_MS = 60_000;
 /** ...or this long after the first change not drawn yet, whichever comes first. */
 const MAX_WAIT_MS = 10 * 60_000;
-/** A 3D view the model library couldn't be reached for is tried again this much later. */
+/** A drawing that failed (or a 3D view the model library couldn't be reached for) is tried again this much later. */
 const RETRY_MS = 5 * 60_000;
 /** A request for a thumbnail not drawn yet waits at most this long for it. */
 const REQUEST_WAIT_MS = 15_000;
@@ -51,6 +51,9 @@ type Part = "board" | "schematic";
 
 const BOARD_KINDS = new Set<Drawn>(["iso-front", "iso-back", "pcb-top", "pcb-bottom"]);
 const partOf = (k: Drawn): Part => (BOARD_KINDS.has(k) ? "board" : "schematic");
+
+/** A thumbnail being drawn (asked for again soon), or one that couldn't be (asked for again RETRY_MS later). */
+export type ThumbnailPending = "drawing" | "failed";
 
 /** A thumbnail as served: PNG (drawn) or the uploaded image's type. */
 export interface ThumbnailImage {
@@ -134,11 +137,14 @@ export class Thumbnails {
   private readonly repoFile: (project: string, path: string) => Promise<Uint8Array | null>;
   private readonly quietMs: number;
   private readonly maxWaitMs: number;
+  private readonly requestWaitMs: number;
   private readonly log: (line: string) => void;
   /** Projects changed since they were drawn: which parts, the first and last change. */
   private readonly dirty = new Map<string, { parts: Set<Part>; first: number; last: number }>();
   /** Drawings asked for or under way, by "<project> <kind>". */
   private readonly inflight = new Map<string, Promise<ThumbnailRow | null>>();
+  /** Drawings that failed, when, by "<project> <kind>": not tried again on request until RETRY_MS later. */
+  private readonly failed = new Map<string, number>();
   /** The last drawing, so they go one at a time. */
   private tail: Promise<unknown> = Promise.resolve();
   /** A board's project (null: a board alone), found when it first changes. */
@@ -158,6 +164,7 @@ export class Thumbnails {
     repoFile?: (project: string, path: string) => Promise<Uint8Array | null>;
     quietMs?: number;
     maxWaitMs?: number;
+    requestWaitMs?: number;
     log?: (line: string) => void;
   }) {
     this.db = opts.db;
@@ -169,6 +176,7 @@ export class Thumbnails {
     this.repoFile = opts.repoFile ?? (async () => null);
     this.quietMs = opts.quietMs ?? QUIET_MS;
     this.maxWaitMs = opts.maxWaitMs ?? MAX_WAIT_MS;
+    this.requestWaitMs = opts.requestWaitMs ?? REQUEST_WAIT_MS;
     this.log = opts.log ?? console.log;
   }
 
@@ -216,9 +224,10 @@ export class Thumbnails {
 
   /**
    * The thumbnail of @a project: @a kind (the viewer's own), else the project's choice. The one drawn last, even if
-   * the project changed since (it is drawn again soon); none yet: drawn now, waited for a while. Null: none (yet).
+   * the project changed since (it is drawn again soon); none yet: drawn now, waited for a while, else "drawing";
+   * "failed": it couldn't be drawn (tried again on request RETRY_MS later, or when the project changes).
    */
-  async image(project: string, kind?: ThumbnailKind): Promise<ThumbnailImage | null> {
+  async image(project: string, kind?: ThumbnailKind): Promise<ThumbnailImage | ThumbnailPending> {
     const c = this.db.thumbnailChoice(project);
     const want: ThumbnailKind = kind ?? (c && isThumbnailKind(c.kind) ? c.kind : "auto");
     if (want === "image" && c?.imageSha256 && c.imageType) {
@@ -229,12 +238,20 @@ export class Thumbnails {
     let row: ThumbnailRow | null = this.db.thumbnail(project, asked) ?? null;
     if (row && row.version !== THUMBNAIL_VERSION) void this.draw(project, asked).catch(() => undefined);
     else if (!row) {
-      const drawing = this.draw(project, asked);
-      row = await Promise.race([drawing.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), REQUEST_WAIT_MS).unref())]);
+      const key = `${project} ${asked}`;
+      const at = this.failed.get(key);
+      if (at !== undefined && Date.now() - at < RETRY_MS) return "failed";
+      const drawing = this.draw(project, asked).then(
+        (r) => r ?? ("failed" as const),
+        () => "failed" as const,
+      );
+      const got = await Promise.race([drawing, new Promise<"drawing">((r) => setTimeout(() => r("drawing"), this.requestWaitMs).unref())]);
+      if (typeof got === "string") return got;
+      row = got;
     }
-    if (!row) return null;
     const data = await this.blobs.get(this.drawnKey(project, row.sha256));
-    return data && { data, type: "image/png", sha256: row.sha256 };
+    if (!data) throw new Error(`thumbnail ${project} ${asked}: its drawing ${row.sha256} is missing from the blob store`);
+    return { data, type: "image/png", sha256: row.sha256 };
   }
 
   // ---- Changes
@@ -251,6 +268,8 @@ export class Thumbnails {
       part = "board";
     }
     if (!project || !this.projects.has(project)) return;
+    // (A drawing that failed is tried again at the next request)
+    for (const key of this.failed.keys()) if (key.startsWith(`${project} `)) this.failed.delete(key);
     // (Nothing drawn yet: nothing to draw again; the first request draws it)
     if (!this.db.thumbnails(project).length) return;
     const now = Date.now();
@@ -317,7 +336,12 @@ export class Thumbnails {
     const p = this.tail.then(() => this.drawNow(project, kind));
     this.tail = p.catch(() => undefined);
     this.inflight.set(key, p);
-    void p.finally(() => this.inflight.delete(key)).catch(() => undefined);
+    void p
+      .then(
+        (row) => (row ? this.failed.delete(key) : this.failed.set(key, Date.now())),
+        () => this.failed.set(key, Date.now()),
+      )
+      .finally(() => this.inflight.delete(key));
     return p;
   }
 

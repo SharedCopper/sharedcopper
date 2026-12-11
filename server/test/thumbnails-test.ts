@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Project thumbnails (server/src/thumbnails.ts, plans/project-thumbnails.md), the parts that need no core: which
-// symbol is the project's main part, the 4:3 framing of KiCad's SVG plots, rasterizing one, and what an uploaded
-// image is. The drawings themselves: scripts/thumbnails-test.sh.
+// symbol is the project's main part, the 4:3 framing of KiCad's SVG plots, rasterizing one, what an uploaded image
+// is, and a thumbnail being drawn or failing. The drawings themselves: scripts/thumbnails-test.sh.
 //
 //   node --test server/test/thumbnails-test.ts
 
@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH } from "../../app/src/thumbnail-kinds.ts";
 import type { ItemRow } from "../src/model.ts";
 import { svgToPng } from "../src/raster.ts";
-import { frameBox, framedSvg, imageTypeOf, mainPart, partFrame, viewBoxOf } from "../src/thumbnails.ts";
+import { frameBox, framedSvg, imageTypeOf, mainPart, partFrame, Thumbnails, viewBoxOf } from "../src/thumbnails.ts";
 
 const sym = (ref: string, pins: number, bbox: [number, number, number, number], more: Partial<ItemRow> = {}): ItemRow => ({
   kiid: ref,
@@ -78,4 +78,45 @@ test("imageTypeOf: PNG, JPEG and WebP by their bytes; anything else isn't one", 
   assert.equal(imageTypeOf(new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50])), "image/webp");
   assert.equal(imageTypeOf(new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>")), null);
   assert.equal(imageTypeOf(new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x41, 0x56, 0x49, 0x20])), null);
+});
+
+test("image: \"drawing\" while it takes a while, \"failed\" when it can't be drawn, not tried again until the project changes", async () => {
+  let snapshots = 0;
+  let finish: (() => void) | null = null;
+  const lines: string[] = [];
+  const thumbs = new Thumbnails({
+    db: { thumbnailChoice: () => null, thumbnail: () => undefined, thumbnails: () => [] } as never,
+    blobs: {} as never,
+    projects: { has: () => true, meta: () => ({ name: "P", board: null }), list: () => [] } as never,
+    source: {
+      snapshot: async () => {
+        snapshots++;
+        await new Promise<void>((r) => (finish = r));
+        throw new Error("no such commit");
+      },
+    } as never,
+    jobs: {} as never,
+    renderer: null,
+    requestWaitMs: 200,
+    log: (line) => lines.push(line),
+  });
+  try {
+    assert.equal(await thumbs.image("p"), "drawing");
+    // (Asked again while it's drawn: the same drawing)
+    assert.equal(await thumbs.image("p"), "drawing");
+    assert.equal(snapshots, 1);
+    finish!();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(await thumbs.image("p"), "failed");
+    assert.equal(snapshots, 1, "a failed drawing isn't tried again at each request");
+    // A change to the project: tried again
+    thumbs.changed("sch:p");
+    const again = thumbs.image("p");
+    await new Promise((r) => setTimeout(r, 20));
+    finish!();
+    assert.equal(await again, "failed");
+    assert.equal(snapshots, 2);
+  } finally {
+    thumbs.close();
+  }
 });

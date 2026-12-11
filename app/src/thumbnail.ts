@@ -2,9 +2,11 @@
 //
 // A project's thumbnail in the lists (server/src/thumbnails.ts, plans/project-thumbnails.md): the viewer's own kind
 // for every list (/settings, kept as view state under LISTS_VIEW_KEY), else the project's choice. A thumbnail the
-// server hasn't drawn yet (503 with Retry-After) is asked for again; until then the tile stays empty.
+// server is still drawing (503 with Retry-After) is asked for again, the tile saying so meanwhile; one it couldn't
+// draw (500) says there's none.
 
 import { currentAccount } from "./account";
+import { h } from "./pages/ui";
 import type { PersonalKind } from "./thumbnail-kinds";
 import { viewStateStore, type ViewStateKey } from "./viewstate";
 import { LISTS_VIEW_KEY } from "./viewstate-keys";
@@ -33,18 +35,34 @@ export async function setPersonalKind(kind: PersonalKind | null) {
   loaded.clear();
 }
 
-/** Each thumbnail's picture as loaded this page (lists redraw often: no flicker): its object URL and ETag, and when
- *  it was asked for. Once a minute old, the next draw shows it and asks again (a 304 while it's the same). */
-const loaded = new Map<string, { at: number; src: Promise<{ url: string; etag: string | null } | null> }>();
+/** Each thumbnail's picture as loaded this page (lists redraw often: no flicker): its object URL and ETag, when it
+ *  was asked for, and whether the server is drawing it (and who's waiting to hear so). Once a minute old, the next
+ *  draw shows it and asks again (a 304 while it's the same). */
+interface Loading {
+  at: number;
+  src: Promise<{ url: string; etag: string | null } | null>;
+  drawing: boolean;
+  onDrawing: Set<() => void>;
+}
+const loaded = new Map<string, Loading>();
 const FRESH_MS = 60_000;
+/** How long a thumbnail is waited for while the server draws it (it draws one at a time, a few seconds each). */
+const DRAWING_MAX_MS = 10 * 60_000;
 
-/** @a url's picture as an object URL, asked for again while the server is still drawing it; null: none. */
-function load(url: string): Promise<string | null> {
+/** @a url's picture as an object URL, asked for again while the server is still drawing it (@a onDrawing called
+ *  once it's known to be); null: none. */
+function load(url: string, onDrawing: () => void): Promise<string | null> {
   const had = loaded.get(url);
-  if (had && Date.now() - had.at < FRESH_MS) return had.src.then((s) => s?.url ?? null);
-  const src = (async () => {
+  if (had && Date.now() - had.at < FRESH_MS) {
+    if (had.drawing) onDrawing();
+    else had.onDrawing.add(onDrawing);
+    return had.src.then((s) => s?.url ?? null);
+  }
+  const entry: Loading = { at: Date.now(), src: null!, drawing: false, onDrawing: new Set(had ? [] : [onDrawing]) };
+  entry.src = (async () => {
     const before = await had?.src;
-    for (let tries = 0; tries < 12; tries++) {
+    const until = Date.now() + DRAWING_MAX_MS;
+    while (Date.now() < until) {
       const r = await fetch(url);
       if (r.ok) {
         const etag = r.headers.get("ETag");
@@ -54,13 +72,18 @@ function load(url: string): Promise<string | null> {
         return { url: URL.createObjectURL(await r.blob()), etag };
       }
       if (r.status !== 503) return null;
+      if (!entry.drawing) {
+        entry.drawing = true;
+        for (const f of entry.onDrawing) f();
+        entry.onDrawing.clear();
+      }
       const wait = Number(r.headers.get("Retry-After")) || 5;
       await new Promise((resolve) => setTimeout(resolve, wait * 1000));
     }
     return null;
   })().catch(() => null);
-  loaded.set(url, { at: Date.now(), src });
-  return (had ? had.src : src).then((s) => s?.url ?? null);
+  loaded.set(url, entry);
+  return (had ? had.src : entry.src).then((s) => s?.url ?? null);
 }
 
 /** Ask the server for @a url's picture again at the next draw (the project's choice changed). */
@@ -68,8 +91,8 @@ export function forgetThumbnail(url: string) {
   loaded.delete(url);
 }
 
-/** A thumbnail tile for @a url (a project's GET .../thumbnail; null: an empty tile). Decorative: the list names the
- *  project next to it. */
+/** A thumbnail tile for @a url (a project's GET .../thumbnail; null: an empty tile): the picture; while the server
+ *  draws it, a bar saying so; none: says so. Decorative: the list names the project next to it. */
 export function thumbnailTile(url: string | null): HTMLElement {
   const tile = document.createElement("span");
   tile.className = "thumb";
@@ -77,8 +100,17 @@ export function thumbnailTile(url: string | null): HTMLElement {
   if (!url) return tile;
   void (async () => {
     const kind = await personalKind();
-    const src = await load(kind ? `${url}?kind=${encodeURIComponent(kind)}` : url);
-    if (!src) return;
+    const src = await load(kind ? `${url}?kind=${encodeURIComponent(kind)}` : url, () => {
+      tile.classList.add("drawing");
+      tile.replaceChildren(h("span", { className: "thumb-note" }, "Generating"), h("span", { className: "thumb-bar" }));
+    });
+    tile.classList.remove("drawing");
+    tile.replaceChildren();
+    if (!src) {
+      tile.classList.add("none");
+      tile.append(h("span", { className: "thumb-note" }, "No preview"));
+      return;
+    }
     const img = document.createElement("img");
     img.alt = "";
     img.src = src;

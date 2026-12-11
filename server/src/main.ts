@@ -116,7 +116,7 @@
 // DELETE /api/projects/<id> (with its board). A delete moves the files to <data>/trash (trash.ts) and
 // answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
 // Repos (repo-http.ts): /<org>/<repo>[/<project path>] and /<org>/<repo>/-/board[/<project path>] (pages),
-// /<org>/<repo>/-/tree|blob|raw/<ref>/<path>, GET /api/repos (the viewer's, or the public ones),
+// /<org>/<repo>/-/tree|blob|raw/<ref>/<path>, GET /api/repos (a server admin's: all; the viewer's; or the public ones),
 // GET|PATCH|DELETE /api/repos/<repo path> (<org>/<folders…>/<repo>; PATCH renames or moves too; DELETE: to the trash),
 // GET /api/repos/<repo path>/-/access; a renamed or moved repo's old path redirects.
 // Git (B3b, git.ts): /<org>/<repo>.git is the repo's project as a git repository over smart HTTP (clone, fetch,
@@ -1400,7 +1400,9 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       const kind = query.get("kind");
       if (kind !== null && !isPersonalKind(kind)) return json(res, 400, { error: `bad kind ${JSON.stringify(kind)}` });
       const img = await thumbnails.image(id, kind ?? undefined);
-      if (!img) return json(res, 503, { error: "not drawn yet" }, { "Retry-After": "5", "Cache-Control": "no-store" });
+      // (Being drawn: asked for again; couldn't be: the log says why, and it's tried again a while later)
+      if (img === "drawing") return json(res, 503, { error: "being drawn" }, { "Retry-After": "5", "Cache-Control": "no-store" });
+      if (img === "failed") return json(res, 500, { error: "couldn't draw this thumbnail" }, { "Cache-Control": "no-store" });
       const etag = `"${img.sha256}"`;
       // (The latest changes: revalidated each time, a 304 while it's the same; caching per the repo's visibility)
       const headers = { ...isolation, ...(await dataHeaders(repo)), "Cache-Control": `${repo?.visibility === "public" ? "public" : "private"}, no-cache`, ETag: etag, "X-Content-Type-Options": "nosniff" };

@@ -624,7 +624,8 @@ Core board and project endpoints (see the feature sections below for exports, au
 - `GET /api/projects/<id>/download?format=kicad10|native[&force=1]`
 - `GET /api/projects/<id>/thumbnail[?kind=iso-front|iso-back|pcb-top|pcb-bottom|schematic-part|schematic-sheet]`
   (the project's picture in the lists: the viewer's own kind, else the project's choice; a PNG, or the uploaded
-  image; `ETag`, revalidated each time; `503` with `Retry-After` while it is being drawn the first time),
+  image; `ETag`, revalidated each time; `503` with `Retry-After` while it is being drawn the first time; `500` when it couldn't be drawn, tried again five
+  minutes later or when the project changes),
   `GET|PUT /api/projects/<id>/thumbnail/settings` (`{kind}`: `auto` or one of the kinds above, or `image`; an owner),
   `PUT|DELETE /api/projects/<id>/thumbnail/image` (the body: a PNG, JPEG, or WebP of at most 2 MB; an owner). Drawn by
   the server's job worker and kept in the data dir under `projects/<id>/thumbnails/`
