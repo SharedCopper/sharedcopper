@@ -6,7 +6,8 @@
 //   /login                        sign in, or make an account (login.ts)
 //   /settings                     the signed-in user's account (settings.ts)
 //   /<org>                        an organization, or a user's page (org.ts)
-//   /<org>/<repo>/-/settings      a repo's settings (repo-settings.ts)
+//   /<org>/<folder path>          a folder in it (folder.ts; plans/orgs-and-folders.md)
+//   /<repo path>/-/settings       a repo's settings (repo-settings.ts): <org>[/<folder path>]/<repo>
 //   /admin/feedback               server admins: the feedback sent from the app (feedback-admin.ts)
 
 // (First: the feedback dialog's recent errors start here)
@@ -28,7 +29,8 @@ async function route() {
   if (segs.length === 1 && segs[0] === "settings") return (await import("./settings")).settingsPage(main, me);
   if (segs.length === 1) return (await import("./org")).orgPage(main, me, segs[0]);
   if (segs.length === 2 && segs[0] === "admin" && segs[1] === "feedback") return (await import("./feedback-admin")).feedbackAdminPage(main, me);
-  if (segs.length === 4 && segs[2] === "-" && segs[3] === "settings") return (await import("./repo-settings")).repoSettingsPage(main, me, segs[0], segs[1]);
+  if (segs.length >= 4 && segs.at(-2) === "-" && segs.at(-1) === "settings") return (await import("./repo-settings")).repoSettingsPage(main, me, segs.slice(0, -2).join("/"));
+  if (segs.length >= 2 && !segs.includes("-")) return (await import("./folder")).folderPage(main, me, segs);
   main.append(h("h1", { text: "Not found" }));
 }
 

@@ -152,22 +152,47 @@ by an org or a user's handle). `GET /api/me` lists the caller's orgs and their r
 Organization owners invite people who already have an account to their org by handle (from the org's page); invitees
 accept on their home page.
 
+**Folders** (GitLab-style subgroups, `plans/orgs-and-folders.md`) group an org's repos and nest up to 10 deep, in
+shared and personal orgs. A folder's path is part of its repos' addresses: `/<org>/<folder>/<subfolder>/<repo>`, its
+git remote that plus `.git`, and the folder's own page `/<org>/<folder path>`. A path is walked from the org: folders
+until a repo, then the repo's own path (`-/settings`, a project's path, ...). A folder and a repo can't share a name
+in the same place. Renaming or moving a repo or a folder leaves its old path redirecting (`route_redirects`: the
+longest old prefix wins, so everything under a moved folder follows it), until something new takes the old name.
+The API (a session or a token):
+
+- `POST /api/orgs/<org>/folders` `{name, slug?, parent?}`: a new folder (`parent`: the path of the folder it goes in;
+  left out, the org's top level). Editors and owners of where it goes; `201` with `{id, slug, name, path, url}`, `409`
+  when the name is taken there.
+- `GET /api/folders/<org>/<path>`: the folder, the folders above it (`crumbs`), the folders and repos in it the caller
+  can see, the caller's `role` there, and (for who has one) its own `members`. `404` for who can see nothing in it.
+- `PATCH /api/folders/<org>/<path>` `{name?, slug?, parent?, settings?}` (owners): rename or move it (`parent: ""` is
+  the top level; not into itself or deeper than 10), or change its settings (a typed record, `FolderSettings` in
+  `server/src/db/schema.ts`; an unknown key is `400`). `DELETE` (owners) deletes an empty folder (`409` otherwise).
+- `PUT /api/folders/<org>/<path>/-/members/<handle>` `{role}` (owners) gives someone a role in the folder;
+  `DELETE` removes it (anyone may remove themselves).
+- Uploads (`POST /api/projects`, `/api/boards`, `/api/convert`) take `folder` with `org`: the new repo goes in that
+  folder. `PATCH /api/repos/<repo path>` `{folder}` moves a repo between folders (`""`: the top level).
+
+A folder's members have roles of their own: a role in a folder reaches everything inside it and only raises what the
+org role gives (the highest of the org role and each enclosing folder's). Folder members need not be org members: they
+see the org's page with only the folders they can see. `GET /api/me` lists them under `folders`.
+
 ### Access and visibility
 
 Every request belongs to a user, authenticated via a session (browser pages) or an API token (scripts and git). API
 keys (`scp_...`) are created while signed in with `POST /api/auth/api-key/create` `{"name": "..."}` and sent as
-`Authorization: Bearer <token>` or as git's password. SharedCopper's own routes (`/api/me`, `/api/orgs`, `/api/repos`,
-`/api/projects`, ...) take either; better-auth's `/api/auth/*` routes take only a session. What a user may do in a repo comes from their role in its org:
+`Authorization: Bearer <token>` or as git's password. SharedCopper's own routes (`/api/me`, `/api/orgs`, `/api/folders`, `/api/repos`,
+`/api/projects`, ...) take either; better-auth's `/api/auth/*` routes take only a session. What a user may do in a repo comes from their role in its org, or in a folder it's in (the highest):
 
 - **viewer**: read access (pages, files, downloads, history, exports, and `git fetch`; on the WebSocket, a read-only
   watcher whose edits and jobs are refused).
 - **editor**: read and write access (edits, imports, uploads into the org, version names, and `git push`).
-- **owner**: read, write, and admin access (repo settings via `PATCH /api/repos/<org>/<repo>` with `{name, description,
-  visibility}`, mirrors, deleting, and org settings).
+- **owner**: read, write, and admin access (repo settings via `PATCH /api/repos/<repo path>` with `{name, description,
+  visibility, slug, folder, org}`, mirrors, deleting, folders and their members, and org settings).
 
 Server admins can read everything. Per-repo collaborators are still to come. A repo someone cannot read returns `404`
 (the same as one that does not exist); a write they may not make returns `403` (`401` when signed out). Lists show what
-the user can read, and `GET /api/repos/<org>/<repo>/access` returns what they may do there. Each user's view of a
+the user can read, and `GET /api/repos/<repo path>/-/access` returns what they may do there. Each user's view of a
 document (zoom, layers, and grid) is stored on the server (`/api/viewstate/<key>`); when signed out, it is stored in
 the browser.
 
@@ -191,7 +216,7 @@ Each response specifies how caches may keep it (`server/src/http.ts`): the app's
 libraries revalidated, and per-user or private data never (`private, no-store`). A public repo's data (its info, files,
 raw files, and imports) is identical for everyone: `public, max-age=0, s-maxage=60, stale-while-revalidate=300` with
 `Cache-Tag: repo-<id>,org-<id>` and no cookie, so a CDN in front of the server (Cloudflare) can keep it for a minute; a
-file fetched by its hash is `immutable`. Anything per user comes from its own request (`/access`,
+file fetched by its hash is `immutable`. Anything per user comes from its own request (`/-/access`,
 `/api/auth/get-session`).
 
 When who may read a repo changes (its visibility or its org's settings), the server purges those tags (`CACHE_PURGE`).
@@ -564,8 +589,10 @@ Everyone who can write to the repo edits the same live board under their account
 
 Core board and project endpoints (see the feature sections below for exports, autoroute, MCAD, imports, and mirrors):
 
-- `GET /api/me` (who is calling, their orgs and role in each), `POST /api/orgs` `{name, slug}` (a new shared org,
-  the caller its owner), `GET /api/orgs/<org>`
+- `GET /api/me` (who is calling, their orgs and role in each, and folders they're a member of), `POST /api/orgs`
+  `{name, slug}` (a new shared org, the caller its owner), `GET /api/orgs/<org>`, `POST /api/orgs/<org>/folders`,
+  `GET|PATCH|DELETE /api/folders/<org>/<path>` (see [Access and visibility](#access-and-visibility))
+- `GET|PATCH|DELETE /api/repos/<repo path>` (`<org>[/<folder path>]/<repo>`), `GET /api/repos/<repo path>/-/access`
 - `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `dru`, `title`, and `by`)
 - `POST /api/convert` (multipart: `file` for another tool's board, `title`, and `by`: returns `201 {id, url, report}`,
   or `422 {error, report, messages}` when KiCad cannot import it; up to two conversions at once, 10 minutes each)

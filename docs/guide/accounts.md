@@ -40,7 +40,8 @@ Open `/settings` (or choose **Settings** from the account menu in the top-right 
 
 ## Organizations and personal organizations
 
-Every repository in SharedCopper belongs to an organization and lives at `/<org>/<repo>`.
+Every repository in SharedCopper belongs to an organization and lives at `/<org>/<repo>`, or inside a folder at
+`/<org>/<folder>/<repo>` (see [Folders](#folders)).
 
 When your account is created, SharedCopper automatically creates a personal organization matching your handle (marked
 with a **Personal** badge on `/<handle>`). You are the owner of your personal organization and can invite other users
@@ -54,22 +55,58 @@ Under **New organization**, enter its **Name** (for example, `Acme Engineering`)
 address (`/acme-eng`; it is filled in from the name until you type your own), then click **Create organization**. You
 become its owner, and its page opens. Invite people to it as below.
 
-Open any organization page at `/<org>` to view its **Repositories**, **Members** (members only), **Invite someone**
-form (owners only), and **Organization settings** (owners only). Clicking **New repository** on an organization page
-opens `/new?org=<org>` with that organization preselected.
+Open any organization page at `/<org>` to view its **Folders**, the **Repositories** at its top level, **Members**
+(members only), **Invite someone** form (owners only), and **Organization settings** (owners only). Clicking **New
+repository** on an organization page opens `/new?org=<org>` with that organization preselected.
+
+### Folders
+
+Folders group an organization's repositories, for example one folder per customer or product line. A folder can hold
+repositories and other folders (up to 10 levels deep), in shared and personal organizations alike. Its name is part of
+the address of everything inside it: a repository `board` in the folder `customer` of `acme-eng` lives at
+`/acme-eng/customer/board`, and its Git remote is `https://<host>/acme-eng/customer/board.git`. A folder's own page is
+`/acme-eng/customer`.
+
+- **Make a folder**: on the organization's page (or inside another folder's page), under **Folders**, enter a **Name**
+  (its **URL name** is filled in from it until you type your own) and click **New folder**. Editors and owners can make
+  folders.
+- **Add a repository to a folder**: click **New repository** on the folder's page. It opens `/new` with the folder
+  chosen.
+- **Move a repository into or out of a folder**: on its settings page, under **Folder**, enter the folder's path in
+  the organization (for example `customer/rev-b`), or leave it empty for the top level, and click **Move**.
+- **Rename, move, or delete a folder**: on its page, owners edit **Folder settings** (**Display name**, **URL name**,
+  and **Inside folder**, the path of the folder it sits in) and click **Save**. Only an empty folder can be deleted
+  (**Delete this folder…**).
+
+Renaming or moving a repository or a folder changes the addresses of everything inside it. The old web links and Git
+remotes keep redirecting to the new place.
+
+#### Folder members
+
+A folder can have members of its own. A role given in a folder reaches every folder and repository inside it. It only
+adds to what someone's role in the organization already gives them: an organization editor stays an editor
+everywhere, and a viewer of the organization made an owner of `customer` is an owner there. Folder members don't need
+to be members of the organization, so a folder is the way to share one customer's repositories with that customer
+without showing them anything else.
+
+Owners of the folder (or of a folder above it, or of the organization) add people by handle under **Members of this
+folder**, choose **Owner**, **Editor**, or **Viewer**, and click **Add**. They can change a member's role there or
+**Remove** them; a member can **Leave**. Folders someone belongs to this way are listed in `GET /api/me` under
+`folders`, and the organization's page shows them the folders they can see.
 
 ## Roles and permissions
 
-What you can do in a repository comes from your role in its organization (per-repo collaborators are not implemented
-yet):
+What you can do in a repository comes from your role in its organization, or in a folder it's in, whichever is
+higher (see [Folder members](#folder-members); per-repo collaborators are not implemented yet):
 
 - **Viewer**: read access. Open boards and schematics in read-only mode (edits and server jobs are disabled), browse
   history, download files, run exports, and `git fetch` or `git clone`.
 - **Editor**: read and write access. Edit live boards and schematics, run DRC and autoroute, upload new repositories
   into the organization, import files with **Update Files…**, name versions, and `git push`.
 - **Owner**: everything an editor can do, plus managing organization members and roles, changing organization
-  settings, editing repository settings (`/<org>/<repo>/-/settings`), configuring Git mirrors, transferring
-  repositories, and deleting repositories, projects, or boards.
+  settings, editing repository settings (`/<org>/<repo>/-/settings`), configuring Git mirrors, moving and transferring
+  repositories, deleting repositories, projects, or boards, and managing folders and their members. A folder's owner
+  does these for what's inside the folder.
 
 Server admins can read every repository on the server. Any repository you do not have permission to read returns a
 `404` page, the same as one that does not exist.
@@ -91,15 +128,17 @@ someone else to **Owner** before changing your own role or leaving.
 
 ## Repositories and visibility
 
-Each upload on `/` or `/new` creates a repository at `/<org>/<repo>`, which opens the project or standalone board
+Each upload on `/` or `/new` creates a repository at `/<org>/<repo>` (or `/<org>/<folder>/<repo>` when a folder is
+chosen), which opens the project or standalone board
 directly. A project's board can also be opened on its own, without the schematic, at `/<org>/<repo>/-/board`. Raw Git
 files are served at `/<org>/<repo>/-/raw/<branch, tag or commit>/<path>`.
 
 Organization owners can open `/<org>/<repo>/-/settings` to edit a repository's **Display name** and **Description**,
-change its **Visibility**, rename its **URL name** (**Rename**), **Transfer** it to another organization where you
+change its **Visibility**, rename its **URL name** (**Rename**), move it into or out of a **Folder** (**Move**),
+**Transfer** it to another organization where you
 are an editor or owner (pick the organization, then **Transfer…** and confirm), configure a Git **Mirror** (for repositories holding a KiCad project; standalone board
-repositories have no **Mirror** card and no Git access), or delete it (**Delete this repository…**). Renaming or
-transferring a repository keeps old web links and Git remote URLs redirecting to the new location.
+repositories have no **Mirror** card and no Git access), or delete it (**Delete this repository…**). Renaming,
+moving, or transferring a repository keeps old web links and Git remote URLs redirecting to the new location.
 
 ### Public versus private repositories
 
@@ -137,6 +176,16 @@ a new one:
 curl -H "Authorization: Bearer $SHAREDCOPPER_TOKEN" https://app.example.com/api/me
 curl -H "Authorization: Bearer $SHAREDCOPPER_TOKEN" -H "content-type: application/json" \
   -d '{"name": "Acme Engineering", "slug": "acme-eng"}' https://app.example.com/api/orgs
+```
+
+Folders work the same way. Make one, then upload a project into it (`folder` is the folder's path in the
+organization):
+
+```bash
+curl -H "Authorization: Bearer $SHAREDCOPPER_TOKEN" -H "content-type: application/json" \
+  -d '{"name": "Customer"}' https://app.example.com/api/orgs/acme-eng/folders
+curl -H "Authorization: Bearer $SHAREDCOPPER_TOKEN" -F org=acme-eng -F folder=customer \
+  -F zip=@board.zip https://app.example.com/api/projects
 ```
 
 Inviting people to an organization still needs the organization's page (a signed-in session).

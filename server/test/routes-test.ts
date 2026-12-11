@@ -21,6 +21,9 @@
 //  - step 6: GET /api/repos (the viewer's orgs' repos, or the public ones), PATCH slug / org (a rename and a
 //    transfer: the old names redirect, both purge), DELETE (owners: to the trash; an empty repo for good),
 //    the repo's settings page
+//  - folders (plans/orgs-and-folders.md): /<org>/<folder>/<repo> pages, git remotes and API paths; a folder's page
+//    (the account shell, or the 404 of nothing there); a folder's member reaches what's in it, nothing else; PATCH
+//    {folder} moves a repo (its old paths redirect, git's too); a renamed folder's paths redirect
 //  - the CachePurger seam: Cloudflare's purge by tag against a fake API (chunks of 100, Bearer token, 429
 //    retried after Retry-After, a refusal thrown), CACHE_PURGE / PUBLIC_REPOS config
 //
@@ -454,8 +457,8 @@ test("access: a private repo is a 404 to the signed out and to other orgs, even 
       assert.equal(r.status, 404, who);
       assert.equal(r.headers.get("location"), null, `${who}: no redirect says it exists`);
       assert.equal(r.headers.get("cache-control"), PRIVATE, who);
-      const s = path.split("/");
-      assert.equal(await r.text(), path.startsWith("/api") ? JSON.stringify({ error: `no repo ${s[3]}/${s[4]}` }) : `no repo alice/${s[2]}\n`, `${who}: the same answer as for no repo`);
+      // (The whole path: where a repo's name ends in it only the server knows, so the answer says no more than was asked)
+      assert.equal(await r.text(), path.startsWith("/api") ? JSON.stringify({ error: `no repo ${path.slice("/api/repos/".length)}` }) : `no repo ${path.slice(1)}\n`, `${who}: the same answer as for no repo`);
     }
   assert.equal((await get("/alice/no-such-repo", {}, null)).status, 404);
   for (const as of ["u-vic", "u-ed", "u-alice", "u-root"]) {
@@ -467,14 +470,14 @@ test("access: a private repo is a 404 to the signed out and to other orgs, even 
   assert.equal((await get("/bob/secret", {}, "u-bob")).status, 200);
 });
 
-test("access: /access says what each may do (per user: private)", async () => {
+test("access: /-/access says what each may do (per user: private)", async () => {
   const expect: [string | null, string, unknown][] = [
-    [null, "/api/repos/alice/open-hw/access", { signedIn: false, level: "read", read: true, write: false, admin: false }],
-    ["u-bob", "/api/repos/alice/open-hw/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
-    ["u-vic", "/api/repos/alice/esp-head/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
-    ["u-ed", "/api/repos/alice/esp-head/access", { signedIn: true, level: "write", read: true, write: true, admin: false }],
-    ["u-alice", "/api/repos/alice/esp-head/access", { signedIn: true, level: "admin", read: true, write: true, admin: true }],
-    ["u-root", "/api/repos/alice/esp-head/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
+    [null, "/api/repos/alice/open-hw/-/access", { signedIn: false, level: "read", read: true, write: false, admin: false }],
+    ["u-bob", "/api/repos/alice/open-hw/-/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
+    ["u-vic", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
+    ["u-ed", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "write", read: true, write: true, admin: false }],
+    ["u-alice", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "admin", read: true, write: true, admin: true }],
+    ["u-root", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
   ];
   for (const [as, path, body] of expect) {
     const r = await get(path, {}, as);
@@ -482,8 +485,8 @@ test("access: /access says what each may do (per user: private)", async () => {
     assert.deepEqual(await r.json(), body, `${as} ${path}`);
     assert.equal(r.headers.get("cache-control"), PRIVATE);
   }
-  assert.equal((await get("/api/repos/alice/esp-head/access", {}, null)).status, 404);
-  assert.equal((await get("/api/repos/alice/esp-head/access", {}, "u-bob")).status, 404);
+  assert.equal((await get("/api/repos/alice/esp-head/-/access", {}, null)).status, 404);
+  assert.equal((await get("/api/repos/alice/esp-head/-/access", {}, "u-bob")).status, 404);
 });
 
 test("access: git fetch needs read, push needs write; signed out git is asked for credentials", async () => {
@@ -661,7 +664,7 @@ test("DELETE /api/repos/<org>/<repo>: owners only; its documents and the repo go
   assert.equal((await accounts.repo(doomed.id))?.trash, gone.trash[0]);
   assert.equal((await get("/api/repos/alice/doomed")).status, 404);
   assert.equal((await get("/alice/doomed")).status, 404);
-  assert.equal(await accounts.freeRepoSlug(ids.aliceOrg, "doomed"), "doomed-2", "its name stays taken while it's in the trash");
+  assert.equal(await accounts.freeSlug(ids.aliceOrg, null, "doomed"), "doomed-2", "its name stays taken while it's in the trash");
 
   const empty = await accounts.createRepo({ orgId: ids.aliceOrg, name: "empty" });
   r = await del("/api/repos/alice/empty");
@@ -695,6 +698,104 @@ test("a server that denies public repos: no repo is public, whatever its setting
   assert.equal(publicReposPolicy("allow"), true);
   assert.equal(publicReposPolicy("deny"), false);
   assert.throws(() => publicReposPolicy(undefined), /PUBLIC_REPOS must be/);
+});
+
+test("folders: /<org>/<folder>/<repo> pages, git and the API; a folder's page; folder members; moves redirect", async () => {
+  const acme = await org("acme-eng");
+  await org("cust");
+  const customer = await accounts.createFolder({ orgId: acme.id, name: "Customer" });
+  const rev = await accounts.createFolder({ orgId: acme.id, parentId: customer.id, name: "Rev B", slug: "rev-b" });
+  const mb = await accounts.createRepo({ orgId: acme.id, folderId: rev.id, name: "main board" });
+  addProject("p-mb", mb.id, { name: "main-board", board: "b-mb" });
+  // Someone outside the org, a viewer of the customer's folder: they reach what's in it, and nothing else
+  await accounts.setFolderMember(customer.id, "u-cust", "viewer");
+  const page = "/acme-eng/customer/rev-b/main-board";
+
+  for (const as of ["u-acme-eng", "u-cust"]) {
+    const r = await get(page, {}, as);
+    assert.equal(r.status, 200, as);
+    assert.equal(await r.text(), SERVED);
+    assert.equal(r.headers.get("cache-control"), PRIVATE);
+  }
+  for (const as of [null, "u-bob"]) {
+    const r = await get(page, {}, as);
+    assert.equal(r.status, 404, `${as}`);
+    assert.equal(await r.text(), `no repo ${page.slice(1)}\n`);
+  }
+  assert.equal((await get("/acme-eng/tools", {}, "u-cust")).status, 404, "the org's other repos aren't theirs");
+
+  // A folder's page: the account pages' shell for who may see it; else the same 404 as nothing there
+  for (const [as, path, status] of [
+    ["u-cust", "/acme-eng/customer", 200],
+    ["u-cust", "/acme-eng/customer/rev-b", 200],
+    ["u-acme-eng", "/acme-eng/customer", 200],
+    ["u-bob", "/acme-eng/customer", 404],
+    [null, "/acme-eng/customer", 404],
+    ["u-acme-eng", "/acme-eng/nothing-here", 404],
+    ["u-acme-eng", "/acme-eng/customer/nothing", 404],
+  ] as const) {
+    const r = await get(path, {}, as);
+    assert.equal(r.status, status, `${as} ${path}`);
+    assert.equal(await r.text(), status === 200 ? ACCOUNT_SHELL : `no repo ${path.slice(1)}\n`, `${as} ${path}`);
+  }
+
+  // git: the remote is the repo's path + .git; a folder viewer fetches, doesn't push
+  const info = `${page}.git/info/refs?service=git-upload-pack`;
+  assert.equal((await get(info, { headers: gitAs("u-cust") }, null)).status, 200);
+  assert.deepEqual(gitCalls.at(-1), { project: "p-mb", rest: "info/refs", method: "GET" });
+  assert.equal((await get(`${page}.git/git-receive-pack`, { method: "POST", headers: gitAs("u-cust") }, null)).status, 403);
+  assert.equal((await get(`${page}.git/git-receive-pack`, { method: "POST", headers: gitAs("u-acme-eng") }, null)).status, 200);
+  assert.equal((await get(info, {}, null)).status, 401, "signed out: git asks for a token");
+
+  // The API: the repo by its path; a project path after it comes back as `rest`; /-/access
+  let r = await get(`/api/repos${page}`, {}, "u-cust");
+  assert.equal(r.status, 200);
+  const repoInfo = (await r.json()) as RepoInfo;
+  assert.deepEqual([repoInfo.org, repoInfo.folder, repoInfo.slug, repoInfo.path, repoInfo.url, repoInfo.gitUrl, repoInfo.rest], ["acme-eng", "customer/rev-b", "main-board", "acme-eng/customer/rev-b/main-board", page, `${page}.git`, ""]);
+  assert.equal(((await (await get(`/api/repos${page}/hw/pcb`, {}, "u-cust")).json()) as RepoInfo).rest, "hw/pcb");
+  assert.equal(((await (await get(`/api/repos${page}/-/access`, {}, "u-cust")).json()) as { level: string }).level, "read");
+  assert.equal((await get(`/api/repos${page}/-/access`, {}, "u-bob")).status, 404);
+  const list = (await (await get("/api/repos", {}, "u-cust")).json()) as RepoList;
+  assert.deepEqual(list.repos.map((x) => [x.path, x.folder, x.url]), [["acme-eng/customer/rev-b/main-board", "customer/rev-b", page]]);
+
+  // Moving the repo: PATCH {folder} (owners; somewhere they can make repos); its old paths redirect, git's too
+  assert.equal((await get(`/api/repos${page}`, { method: "PATCH", body: JSON.stringify({ folder: "" }) }, "u-cust")).status, 403);
+  assert.equal((await get(`/api/repos${page}`, { method: "PATCH", body: JSON.stringify({ folder: "no/such" }) }, "u-acme-eng")).status, 403);
+  assert.equal((await get(`/api/repos${page}`, { method: "PATCH", body: JSON.stringify({ folder: 7 }) }, "u-acme-eng")).status, 400);
+  purges.length = 0;
+  accessChanges.length = 0;
+  r = await get(`/api/repos${page}`, { method: "PATCH", body: JSON.stringify({ folder: "customer" }) }, "u-acme-eng");
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.equal(((await r.json()) as RepoInfo).url, "/acme-eng/customer/main-board");
+  assert.deepEqual(purges.splice(0), [[`repo-${mb.id}`, `org-${acme.id}`]]);
+  assert.deepEqual(accessChanges.splice(0), [{ repoId: mb.id }], "inherited roles may differ there: its open connections are checked again");
+  r = await get(`${page}/-/board?x=1`, {}, "u-acme-eng");
+  assert.equal(r.status, 301);
+  assert.equal(r.headers.get("location"), "/acme-eng/customer/main-board/-/board?x=1");
+  r = await get(`${page}.git/git-receive-pack`, { method: "POST", headers: gitAs("u-acme-eng") }, null);
+  assert.equal(r.status, 308);
+  assert.equal(r.headers.get("location"), "/acme-eng/customer/main-board.git/git-receive-pack");
+  // Out of the customer's folder: no longer theirs, at either path
+  assert.equal((await get(`/api/repos/acme-eng/customer/main-board`, { method: "PATCH", body: JSON.stringify({ folder: null }) }, "u-acme-eng")).status, 200);
+  assert.equal((await get("/acme-eng/main-board", {}, "u-cust")).status, 404);
+  assert.equal((await get(page, {}, "u-cust")).status, 404, "an old path is a 404 to who can't read the repo, before any redirect");
+  // A folder's editor may move repos into it, not out of the org's top level they can't reach
+  await accounts.setFolderMember(rev.id, "u-cust", "editor");
+  await accounts.setMember(acme.id, "u-cust", "viewer");
+  assert.equal((await get(`/api/repos/acme-eng/main-board`, { method: "PATCH", body: JSON.stringify({ folder: "customer/rev-b" }) }, "u-cust")).status, 403, "moving needs the repo's admin level");
+  assert.equal((await get(`/api/repos/acme-eng/main-board`, { method: "PATCH", body: JSON.stringify({ folder: "customer/rev-b" }) }, "u-acme-eng")).status, 200);
+
+  // Renaming a folder: every path under it redirects to the same path under the new name
+  await accounts.moveFolder(customer.id, { slug: "cust-a" });
+  r = await get(`${page}/-/settings`, {}, "u-acme-eng");
+  assert.equal(r.status, 301);
+  assert.equal(r.headers.get("location"), "/acme-eng/cust-a/rev-b/main-board/-/settings");
+  r = await get("/acme-eng/customer/rev-b?tab=x", {}, "u-cust");
+  assert.equal(r.status, 301);
+  assert.equal(r.headers.get("location"), "/acme-eng/cust-a/rev-b?tab=x");
+  assert.equal((await get("/acme-eng/customer", {}, "u-bob")).status, 404, "an old folder path is a 404 to who can't see it");
+  purges.length = 0;
+  accessChanges.length = 0;
 });
 
 test("CACHE_PURGE: required with public repos; cloudflare needs a zone and a token", () => {

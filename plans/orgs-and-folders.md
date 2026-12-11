@@ -45,7 +45,7 @@ subgroups.
   the account menu's "New organization" links to `/settings#new-org`), and goes to `/<slug>` when made.
 - Invitations stay session-only (better-auth's `createInvitation` needs a session): a token gets a 403 saying so.
 
-## Feature 2 design: folders (proposed; questions below)
+## Feature 2 design: folders (as built)
 
 - **Model:** table `folders` (`id`, `orgId`, `parentId` null = top level, `slug`, `name`, `createdAt`,
   `createdBy`); `repos.folderId` (null: directly in the org). Slugs: slugs.ts rules. One namespace per parent:
@@ -55,15 +55,21 @@ subgroups.
   The server resolves a path by walking segments from the org: folder → descend, repo → stop (the rest is the
   in-repo path). The editor shell can't split a path without a lookup, so `parseRepoPage` gives the raw segments
   and the app asks the server (`/api/repos/<full path>` answers with the repo and the rest).
-- **APIs:** `/api/repos/<org>/<folder…>/<repo>` (same walk); `POST /api/orgs/<org>/folders {name, slug, parent?}`;
-  `GET /api/orgs/<org>` lists folders and the top-level repos; `GET /api/orgs/<org>/folders/<path>`;
-  `PATCH`/`DELETE` a folder (rename, move, delete only when empty). Uploads (`POST /api/projects`,
-  `/api/boards`) take `folder` beside `org` (a path like `acme` or `acme/rev-b`).
+- **APIs:** `/api/repos/<org>/<folder…>/<repo>` (same walk; its access moved to `/-/access` so a project path
+  can't collide); `POST /api/orgs/<org>/folders {name, slug?, parent?}`; `GET /api/orgs/<org>` lists folders and
+  the top-level repos; `GET|PATCH|DELETE /api/folders/<org>/<path>` (rename, move, settings; delete only when
+  empty); `PUT|DELETE /api/folders/<org>/<path>/-/members/<handle>`. Uploads (`POST /api/projects`,
+  `/api/boards`, `/api/convert`) take `folder` beside `org` (the folder's path in the org: `customer/rev-b`).
 - **Transfers / renames:** `PATCH /api/repos/…` gains `folder` (path in the target org, or null). Redirects move
   from `(orgSlug, repoSlug)` to full paths: `route_redirects(oldPath → repoId | folderId)`, resolved by longest
   prefix, so moving or renaming a folder keeps every repo under it (and its `.git` remote) redirecting (301/308),
   as GitLab's `redirect_routes`.
-- **Permissions:** see question 2.
+- **Permissions:** a viewer's role at a repo is the highest of their org role and their role in each folder
+  above it (`AccountsDb.roleIn`, `FolderTree.chain`). Making repos/folders somewhere needs editor there; changing a
+  folder or its members needs owner there. Folder members outside the org see the org's page with only the folders
+  they can see (`Access.canSeeFolder`); everyone else gets the same 404 as nothing.
+- **Pages:** `/<org>` lists folders (and a New folder form for editors); `/<org>/<folder…>` is `app/src/pages/folder.ts`
+  (folders, repos, New repository → `/new?org=&folder=`, members, settings, delete); repo settings gain **Folder**.
 - **Edge cache:** a folder's move or rename purges `repo-<id>` of every repo under it.
 
 ## Decisions already made
@@ -84,10 +90,26 @@ subgroups.
 - [x] Feature 1: `POST /api/orgs`, token `/api/me`, `admin.ts org create`, Settings page form, tests, docs
 - [ ] Feature 1 shipped (push, CI, deploy, `/health`)
 - [x] Folder design answered (decisions above)
-- [ ] Feature 2 built, tests, docs
-- [ ] Feature 2 shipped
+- [x] Feature 2 built, tests (repos-test, routes-test, accounts-test, app/test/accounts.mjs A11: 26/26 on sentinel), docs
+- [ ] Feature 2 shipped (push, CI, Renovate pin bump, `/health`)
+- [ ] Report back to the requesting thread (routes for org create, list my orgs, repo in a folder)
 
 ## Findings
+
+- **B5: the folder settings schema has landed.** `folders.settings` is a JSON column typed `FolderSettings` (an empty
+  interface in `server/src/db/schema.ts`): add `agentReview?: ...` there, and its validator in
+  `folderSettingChecks` (`server/src/accounts-db.ts`: one check per key, typed so a new key without a check fails
+  to compile; an unknown key is a 400). It's set with `PATCH /api/folders/<org>/<path>` `{settings: {key: value}}`
+  (owners; a `null`/`undefined` value unsets it) and read in `GET /api/folders/...` (`folder.settings`). For
+  "strictest wins" up the tree, `AccountsDb.folderTree(orgId).chain(repo.folderId)` lists a repo's folders nearest
+  first.
+- better-auth `createOrganization` with `body.userId` and no headers is a system action (with headers and no session:
+  401). Its `createInvitation` needs a session, so invitations stay session-only.
+- SQLite NULLs are distinct in unique indexes: the per-parent unique slug indexes use `coalesce(parent_id, '')`.
+- A moved folder's old path that itself pointed at an older path needs `resolve` to follow redirects recursively
+  (`hops`, capped at 4).
+- `app/test/accounts.mjs` on sentinel needs `.cache/testboards/esp-xb2-head` and `build/wasm/kicad/extra/core-harness`
+  in the rbuild directory (not sent by rbuild): copied from another SharedCopper build dir there.
 
 ## Things not to do
 

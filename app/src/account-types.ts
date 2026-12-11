@@ -48,10 +48,24 @@ export interface InvitationForMe {
   expiresAt: number;
 }
 
-/** GET /api/me: who is signed in (user null: nobody), their orgs and invitations. */
+/** A folder the signed-in user is a member of themselves (plans/orgs-and-folders.md). */
+export interface FolderSummary {
+  id: string;
+  org: string;
+  orgName: string;
+  /** Its path in the org ("customer/rev-b"). */
+  path: string;
+  name: string;
+  role: OrgRole;
+  /** Its page, /<org>/<path> */
+  url: string;
+}
+
+/** GET /api/me: who is signed in (user null: nobody), their orgs, the folders they're a member of, and invitations. */
 export interface Me {
   user: { id: string; name: string; handle: string | null; admin: boolean } | null;
   orgs: OrgSummary[];
+  folders: FolderSummary[];
   invitations: InvitationForMe[];
   /** The server allows public repos (PUBLIC_REPOS=allow). */
   publicRepos: boolean;
@@ -61,13 +75,17 @@ export interface Me {
 export interface RepoSummary {
   id: string;
   org: string;
+  /** Its folder's path in the org ("": the top level). */
+  folder: string;
   slug: string;
+  /** "<org>[/<folder>]/<slug>" */
+  path: string;
   name: string;
   description: string | null;
   visibility: RepoVisibility;
   /** Readable signed out (the server, its org and the repo allow it). */
   public: boolean;
-  /** Its page, /<org>/<repo> */
+  /** Its page, /<org>[/<folder>]/<repo> */
   url: string;
   /** ms since the epoch (UTC) */
   createdAt: number;
@@ -98,11 +116,24 @@ export interface OrgInvitation {
   expiresAt: number;
 }
 
-/** GET /api/orgs/<slug>: the org, the repos the viewer can read, and for members its members (owners: its invitations). */
+/** A folder in a list (an org's or a folder's page). */
+export interface FolderEntry {
+  id: string;
+  slug: string;
+  name: string;
+  /** Its path in the org ("customer/rev-b"). */
+  path: string;
+  /** Its page, /<org>/<path> */
+  url: string;
+}
+
+/** GET /api/orgs/<slug>: the org, the folders and repos at its top level the viewer can see, and for members its
+ *  members (owners: its invitations). */
 export interface OrgPage {
   org: { id: string; slug: string; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility };
   /** The viewer's role there, or null. */
   role: OrgRole | null;
+  folders: FolderEntry[];
   repos: RepoSummary[];
   members: OrgMember[] | null;
   invitations: OrgInvitation[] | null;
@@ -110,7 +141,33 @@ export interface OrgPage {
   publicRepos: boolean;
 }
 
-/** DELETE /api/repos/<org>/<repo>: what went to the trash (the folders in <data>/trash; none for an empty repo). */
+/** A folder's own member (their role reaches everything in it). */
+export interface FolderMember {
+  userId: string;
+  name: string;
+  handle: string | null;
+  role: OrgRole;
+  /** ms since the epoch (UTC) */
+  since: number;
+}
+
+/** GET /api/folders/<org>/<path>: a folder, the folders above it, the folders and repos in it the viewer can see, and
+ *  (for who has a role there) its own members. */
+export interface FolderPage {
+  org: { id: string; slug: string; name: string; personal: boolean };
+  folder: FolderEntry & { settings: Record<string, unknown> };
+  /** The folders above it, the top one first. */
+  crumbs: FolderEntry[];
+  /** The viewer's role here (their org role, or their role in it or a folder above it: the highest), or null. */
+  role: OrgRole | null;
+  folders: FolderEntry[];
+  repos: RepoSummary[];
+  members: FolderMember[] | null;
+  /** The server allows public repos (PUBLIC_REPOS=allow). */
+  publicRepos: boolean;
+}
+
+/** DELETE /api/repos/<repo path>: what went to the trash (the folders in <data>/trash; none for an empty repo). */
 export interface RepoDeleted {
   /** (collab/protocol.ts DeletedDoc) */
   deleted: { kind: "board" | "project"; id: string; name: string; title: string | null }[];

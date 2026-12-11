@@ -16,6 +16,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { MetaDb } from "./db.ts";
 import * as t from "./db/schema.ts";
 import type { OrgRole } from "./auth.ts";
+import type { FolderSettings } from "./db/schema.ts";
 import { checkSlug, SlugError, slugProblem, toSlug } from "./slugs.ts";
 
 export interface Org {
@@ -50,6 +51,8 @@ export type MirrorMergePolicy = "auto-disjoint" | "ff-only";
 export interface Repo {
   id: string;
   orgId: string;
+  /** The folder it's in, or null: the org's top level. */
+  folderId: string | null;
   slug: string;
   name: string;
   description: string | null;
@@ -62,6 +65,17 @@ export interface Repo {
   trash: string | null;
 }
 
+/** A repo's current names (repoNames). */
+export interface RepoName {
+  org: string;
+  orgId: string;
+  /** Its folder's path in the org ("": the top level). */
+  folder: string;
+  repo: string;
+  /** "<org>[/<folder>]/<repo>": /<path> is its page. */
+  path: string;
+}
+
 export interface RepoRef {
   /** e.g. refs/heads/master */
   refName: string;
@@ -72,6 +86,7 @@ export interface RepoRef {
 const repoColumns = {
   id: t.repos.id,
   orgId: t.repos.orgId,
+  folderId: t.repos.folderId,
   slug: t.repos.slug,
   name: t.repos.name,
   description: t.repos.description,
@@ -104,6 +119,115 @@ const orgRow = (r: { id: string; slug: string; name: string; personalOf: string 
 
 /** The branch a new repo starts on: master, as SharedCopper's git remote serves (git.ts GIT_BRANCH). */
 export const DEFAULT_BRANCH = "master";
+
+// ---- Folders (plans/orgs-and-folders.md)
+
+/** An org's folder: /<org>/<its path>; its repos and folders are under it. */
+export interface Folder {
+  id: string;
+  orgId: string;
+  /** The folder it's in, or null: the org's top level. */
+  parentId: string | null;
+  slug: string;
+  name: string;
+  settings: FolderSettings;
+  createdAt: number;
+  createdBy: string | null;
+}
+
+/**
+ * How each folder setting (FolderSettings) is checked when it's set: why a value can't be it, or null. A feature that
+ * adds a setting adds its check here (the type makes it). PATCH /api/folders/... {settings: {key: value}} sets them
+ * (null unsets one: the folder above it, or the org, decides); a folder's chain (FolderTree.chain) gives the values
+ * a repo inherits, nearest first.
+ */
+export const folderSettingChecks: { [K in keyof FolderSettings]-?: (value: unknown) => string | null } = {};
+
+/** How deep folders nest: a folder has at most this many folders above it and itself. */
+export const MAX_FOLDER_DEPTH = 10;
+
+const folderColumns = {
+  id: t.folders.id,
+  orgId: t.folders.orgId,
+  parentId: t.folders.parentId,
+  slug: t.folders.slug,
+  name: t.folders.name,
+  settings: t.folders.settings,
+  createdAt: t.folders.createdAt,
+  createdBy: t.folders.createdBy,
+};
+const folderRow = (r: Omit<Folder, "settings"> & { settings: FolderSettings | null }): Folder => ({ ...r, settings: r.settings ?? {} });
+
+const ROLE_RANK: Record<OrgRole, number> = { viewer: 1, editor: 2, owner: 3 };
+/** The higher of two roles (null: none). */
+export const maxRole = (a: OrgRole | null, b: OrgRole | null): OrgRole | null => (!a ? b : !b ? a : ROLE_RANK[a] >= ROLE_RANK[b] ? a : b);
+
+/** An org's folders, for paths and what's inherited down them. */
+export class FolderTree {
+  readonly byId: Map<string, Folder>;
+  private readonly kids = new Map<string, Folder[]>();
+
+  constructor(folders: readonly Folder[]) {
+    this.byId = new Map(folders.map((f) => [f.id, f]));
+    for (const f of folders) {
+      const k = f.parentId ?? "";
+      if (!this.kids.has(k)) this.kids.set(k, []);
+      this.kids.get(k)!.push(f);
+    }
+    for (const list of this.kids.values()) list.sort((a, b) => a.slug.localeCompare(b.slug));
+  }
+
+  /** Folder @a id and the folders above it, nearest first (none for null: the top level). */
+  chain(id: string | null): Folder[] {
+    const out: Folder[] = [];
+    for (let f = id ? this.byId.get(id) : undefined; f; f = f.parentId ? this.byId.get(f.parentId) : undefined) {
+      out.push(f);
+      if (out.length > MAX_FOLDER_DEPTH + 1) throw new Error(`folder ${id} is in a cycle`);
+    }
+    return out;
+  }
+
+  /** Folder @a id's path in its org ("" for null: the top level), e.g. "customer/rev-b". */
+  path(id: string | null): string {
+    return this.chain(id)
+      .reverse()
+      .map((f) => f.slug)
+      .join("/");
+  }
+
+  /** The folders directly in @a parentId (null: the top level), by slug. */
+  children(parentId: string | null): Folder[] {
+    return this.kids.get(parentId ?? "") ?? [];
+  }
+
+  child(parentId: string | null, slug: string): Folder | undefined {
+    return this.children(parentId).find((f) => f.slug === slug);
+  }
+
+  /** The folders under @a id, at any depth (not itself). */
+  descendants(id: string): Folder[] {
+    const out: Folder[] = [];
+    const walk = (p: string) => {
+      for (const f of this.children(p)) {
+        out.push(f);
+        walk(f.id);
+      }
+    };
+    walk(id);
+    return out;
+  }
+
+  /** How many folder levels @a id's subtree has (1: no folders under it). */
+  height(id: string): number {
+    return 1 + Math.max(0, ...this.children(id).map((f) => this.height(f.id)));
+  }
+}
+
+/** What a path (/<org>/<segments...>) names. `redirect`: an old path (a rename or move), which now names that. */
+export type Resolved =
+  | { kind: "org"; org: Org; redirect: false }
+  | { kind: "folder"; org: Org; folder: Folder; tree: FolderTree; redirect: boolean }
+  | { kind: "repo"; org: Org; repo: Repo; tree: FolderTree; rest: string[]; redirect: boolean };
 
 export class AccountsDb {
   private readonly db: MetaDb;
@@ -307,42 +431,72 @@ export class AccountsDb {
 
   // ---- Repos
 
-  /** @a slug if no repo of org @a orgId has it (nor had it: a redirect), else the first of slug-2, slug-3... free. */
-  async freeRepoSlug(orgId: string, slug: string): Promise<string> {
-    const org = await this.db.drizzle.select({ slug: t.organization.slug }).from(t.organization).where(eq(t.organization.id, orgId)).get();
+  /** The path of @a slug under folder @a folderId of org @a orgId ("<org>[/<folders>]/<slug>"). */
+  private async childPath(orgId: string, folderId: string | null, slug: string, tree?: FolderTree): Promise<string> {
+    const org = await this.orgById(orgId);
     if (!org) throw new Error(`no organization ${orgId}`);
-    const taken = async (s: string) =>
-      (await this.db.drizzle.select({ id: t.repos.id }).from(t.repos).where(and(eq(t.repos.orgId, orgId), eq(t.repos.slug, s))).get()) !== undefined ||
-      (await this.db.drizzle
-        .select({ id: t.repoSlugRedirects.repoId })
-        .from(t.repoSlugRedirects)
-        .where(and(eq(t.repoSlugRedirects.orgSlug, org.slug), eq(t.repoSlugRedirects.repoSlug, s)))
-        .get()) !== undefined;
+    const folder = (tree ?? (await this.folderTree(orgId))).path(folderId);
+    return [org.slug, folder, slug].filter(Boolean).join("/");
+  }
+
+  /**
+   * Whether @a slug is taken under folder @a folderId (null: the top level) of org @a orgId: by a folder or a repo
+   * there (in the trash too: a restore gets its name back), or by an old path that redirects somewhere (unless to
+   * @a except: a repo or folder taking its own old name back).
+   */
+  async slugTaken(orgId: string, folderId: string | null, slug: string, except?: { repoId?: string; folderId?: string }): Promise<boolean> {
+    const repo = await this.db.drizzle
+      .select({ id: t.repos.id })
+      .from(t.repos)
+      .where(and(eq(t.repos.orgId, orgId), folderId === null ? isNull(t.repos.folderId) : eq(t.repos.folderId, folderId), eq(t.repos.slug, slug)))
+      .get();
+    if (repo && repo.id !== except?.repoId) return true;
+    const folder = await this.db.drizzle
+      .select({ id: t.folders.id })
+      .from(t.folders)
+      .where(and(eq(t.folders.orgId, orgId), folderId === null ? isNull(t.folders.parentId) : eq(t.folders.parentId, folderId), eq(t.folders.slug, slug)))
+      .get();
+    if (folder && folder.id !== except?.folderId) return true;
+    const old = await this.db.drizzle
+      .select({ repoId: t.routeRedirects.repoId, folderId: t.routeRedirects.folderId })
+      .from(t.routeRedirects)
+      .where(eq(t.routeRedirects.path, await this.childPath(orgId, folderId, slug)))
+      .get();
+    return !!old && !((old.repoId && old.repoId === except?.repoId) || (old.folderId && old.folderId === except?.folderId));
+  }
+
+  /** @a slug if it's free under folder @a folderId of org @a orgId (slugTaken), else the first of slug-2, slug-3... free. */
+  async freeSlug(orgId: string, folderId: string | null, slug: string): Promise<string> {
     let s = slug;
-    for (let n = 2; slugProblem(s) || (await taken(s)); n++) s = `${slug.slice(0, 39 - String(n).length - 1).replace(/-+$/, "")}-${n}`;
+    for (let n = 2; slugProblem(s) || (await this.slugTaken(orgId, folderId, s)); n++) s = `${slug.slice(0, 39 - String(n).length - 1).replace(/-+$/, "")}-${n}`;
     return s;
   }
 
   /**
-   * A new repo in org @a o.orgId. Its slug is @a o.slug, or one made from its name, numbered when taken.
-   * Throws SlugError for an explicit slug that can't name a repo, and when it's taken.
+   * A new repo in org @a o.orgId, in folder @a o.folderId (none: the top level). Its slug is @a o.slug, or one made
+   * from its name, numbered when taken. Throws SlugError for an explicit slug that can't name a repo, and when it's
+   * taken (by a repo or a folder there).
    */
   async createRepo(o: {
     orgId: string;
+    folderId?: string | null;
     name: string;
     slug?: string;
     description?: string | null;
     visibility?: RepoVisibility;
     createdBy?: string | null;
   }): Promise<Repo> {
+    const folderId = o.folderId ?? null;
+    if (folderId && (await this.folder(folderId))?.orgId !== o.orgId) throw new Error(`folder ${folderId} isn't in organization ${o.orgId}`);
     let slug: string;
     if (o.slug !== undefined) {
       slug = checkSlug(o.slug);
-      if ((await this.freeRepoSlug(o.orgId, slug)) !== slug) throw new SlugError(`"${slug}" is taken in this organization`);
-    } else slug = await this.freeRepoSlug(o.orgId, toSlug(o.name) || "repo");
+      if (await this.slugTaken(o.orgId, folderId, slug)) throw new SlugError(`"${slug}" is taken here`);
+    } else slug = await this.freeSlug(o.orgId, folderId, toSlug(o.name) || "repo");
     const repo: Repo = {
       id: generateId(),
       orgId: o.orgId,
+      folderId,
       slug,
       name: o.name.trim().slice(0, 200) || slug,
       description: o.description ?? null,
@@ -368,36 +522,93 @@ export class AccountsDb {
     return new Map(rows.map((r) => [r.id, r]));
   }
 
-  /** The repo /<orgSlug>/<repoSlug> names now, or the one it named before a rename or transfer
-   *  (`redirect`: answer with a 301/308 to its current name). Null: none. Repos in the trash aren't found. */
-  async repoByPath(orgSlug: string, repoSlug: string): Promise<{ repo: Repo; redirect: boolean } | null> {
-    const now = await this.db.drizzle
-      .select(repoColumns)
-      .from(t.repos)
-      .innerJoin(t.organization, eq(t.organization.id, t.repos.orgId))
-      .where(and(eq(t.organization.slug, orgSlug), eq(t.repos.slug, repoSlug), isNull(t.repos.trash)))
-      .get();
-    if (now) return { repo: now, redirect: false };
-    const old = await this.db.drizzle
-      .select({ repoId: t.repoSlugRedirects.repoId })
-      .from(t.repoSlugRedirects)
-      .where(and(eq(t.repoSlugRedirects.orgSlug, orgSlug), eq(t.repoSlugRedirects.repoSlug, repoSlug)))
-      .get();
-    const r = old && (await this.repo(old.repoId));
-    return r && !r.trash ? { repo: r, redirect: true } : null;
+  /**
+   * What /<segs...> names (decoded path segments, the org's slug first): the org, a folder in it, or a repo, with the
+   * segments after it in `rest` (a project's path, /-/..., git's paths; a segment `<repo>.git` names the repo, and
+   * `rest` then starts with ".git"). Folders are walked from the org down; a repo ends the walk. A path that isn't
+   * there now may be an old one (route_redirects, the longest it starts with): it names where that went
+   * (`redirect`: answer with a 301/308 to the current path). Null: nothing. Repos in the trash aren't found.
+   */
+  async resolve(segs: readonly string[], hops = 0): Promise<Resolved | null> {
+    if (!segs.length) return null;
+    const live = await this.walk(segs);
+    if (live && (live.found.kind === "repo" || live.matched === segs.length)) return live.found;
+    for (let k = segs.length; k >= 1; k--) {
+      // (git's /<old repo path>.git/...: the old path is the repo's, without .git)
+      const last = segs[k - 1];
+      const tries = /^.+\.git$/.test(last) ? [{ path: [...segs.slice(0, k - 1), last.slice(0, -4)], git: true }] : [];
+      tries.push({ path: segs.slice(0, k), git: false });
+      for (const tryIt of tries) {
+        const old = await this.db.drizzle
+          .select({ repoId: t.routeRedirects.repoId, folderId: t.routeRedirects.folderId })
+          .from(t.routeRedirects)
+          .where(eq(t.routeRedirects.path, tryIt.path.join("/")))
+          .get();
+        if (!old) continue;
+        const rest = [...(tryIt.git ? [".git"] : []), ...segs.slice(k)];
+        if (old.repoId) {
+          const repo = await this.repo(old.repoId);
+          const org = repo && !repo.trash ? await this.orgById(repo.orgId) : null;
+          return repo && org ? { kind: "repo", org, repo, tree: await this.folderTree(repo.orgId), rest, redirect: true } : null;
+        }
+        if (tryIt.git) continue;
+        const folder = old.folderId ? await this.folder(old.folderId) : null;
+        const org = folder ? await this.orgById(folder.orgId) : null;
+        if (!folder || !org) return null;
+        // The same path under the folder's current one (which may itself have moved since: resolved again, a few hops)
+        const tree = await this.folderTree(folder.orgId);
+        const there = hops < 4 ? await this.resolve([org.slug, ...tree.path(folder.id).split("/"), ...rest], hops + 1) : null;
+        return there ? ({ ...there, redirect: true } as Resolved) : null;
+      }
+    }
+    return null;
   }
 
-  /** The current /<org>/<repo> names of repos @a ids (a repo that's gone is left out). */
-  async repoNames(ids: readonly string[]): Promise<Map<string, { org: string; repo: string; orgId: string }>> {
-    const out = new Map<string, { org: string; repo: string; orgId: string }>();
+  /** resolve()'s walk of the current paths: what @a segs reach, and how many of them it took. */
+  private async walk(segs: readonly string[]): Promise<{ matched: number; found: Resolved } | null> {
+    const org = await this.orgBySlug(segs[0]);
+    if (!org) return null;
+    const tree = await this.folderTree(org.id);
+    let at: Folder | null = null;
+    let i = 1;
+    for (; i < segs.length; i++) {
+      const sub = tree.child(at?.id ?? null, segs[i]);
+      if (sub) {
+        at = sub;
+        continue;
+      }
+      // A repo here ends the walk
+      const dotGit = /^(.+)\.git$/.exec(segs[i]);
+      const slug = dotGit ? dotGit[1] : segs[i];
+      const repo = await this.db.drizzle
+        .select(repoColumns)
+        .from(t.repos)
+        .where(and(eq(t.repos.orgId, org.id), at ? eq(t.repos.folderId, at.id) : isNull(t.repos.folderId), eq(t.repos.slug, slug), isNull(t.repos.trash)))
+        .get();
+      if (repo) return { matched: i + 1, found: { kind: "repo", org, repo, tree, rest: [...(dotGit ? [".git"] : []), ...segs.slice(i + 1)], redirect: false } };
+      break;
+    }
+    return { matched: i, found: at ? { kind: "folder", org, folder: at, tree, redirect: false } : { kind: "org", org, redirect: false } };
+  }
+
+  /**
+   * The current names of repos @a ids (a repo that's gone is left out): its org's slug, its folder's path in the org
+   * ("" at the top level), its own slug, and the whole path ("<org>[/<folder>]/<repo>": /<path> is its page).
+   */
+  async repoNames(ids: readonly string[]): Promise<Map<string, RepoName>> {
+    const out = new Map<string, RepoName>();
     if (!ids.length) return out;
     const rows = await this.db.drizzle
-      .select({ id: t.repos.id, repo: t.repos.slug, org: t.organization.slug, orgId: t.organization.id })
+      .select({ id: t.repos.id, repo: t.repos.slug, folderId: t.repos.folderId, org: t.organization.slug, orgId: t.organization.id })
       .from(t.repos)
       .innerJoin(t.organization, eq(t.organization.id, t.repos.orgId))
       .where(inArray(t.repos.id, [...new Set(ids)]))
       .all();
-    for (const r of rows) out.set(r.id, { org: r.org, repo: r.repo, orgId: r.orgId });
+    const trees = await this.folderTrees(rows.filter((r) => r.folderId).map((r) => r.orgId));
+    for (const r of rows) {
+      const folder = r.folderId ? trees.get(r.orgId)!.path(r.folderId) : "";
+      out.set(r.id, { org: r.org, orgId: r.orgId, folder, repo: r.repo, path: [r.org, folder, r.repo].filter(Boolean).join("/") });
+    }
     return out;
   }
 
@@ -406,31 +617,247 @@ export class AccountsDb {
     return this.db.drizzle.select(repoColumns).from(t.repos).where(and(eq(t.repos.orgId, orgId), isNull(t.repos.trash))).orderBy(asc(t.repos.slug)).all();
   }
 
-  /** Rename repo @a id to @a slug, or move it to org @a orgId: its old /<org>/<repo> keeps redirecting to it. */
-  async moveRepo(id: string, to: { slug?: string; orgId?: string }): Promise<Repo> {
+  /**
+   * Rename repo @a id to @a slug, or move it to folder @a folderId (null: the top level) or to org @a orgId (its top
+   * level, unless @a folderId names a folder there): its old path keeps redirecting to it.
+   */
+  async moveRepo(id: string, to: { slug?: string; orgId?: string; folderId?: string | null }): Promise<Repo> {
     const r = await this.repo(id);
     if (!r) throw new Error(`no repo ${id}`);
     const orgId = to.orgId ?? r.orgId;
+    const folderId = to.folderId !== undefined ? to.folderId : orgId === r.orgId ? r.folderId : null;
     const slug = to.slug === undefined ? r.slug : checkSlug(to.slug);
-    if (orgId === r.orgId && slug === r.slug) return r;
-    const oldOrg = await this.db.drizzle.select({ slug: t.organization.slug }).from(t.organization).where(eq(t.organization.id, r.orgId)).get();
-    const newOrg = await this.db.drizzle.select({ slug: t.organization.slug }).from(t.organization).where(eq(t.organization.id, orgId)).get();
-    if (!oldOrg || !newOrg) throw new Error(`no organization ${!oldOrg ? r.orgId : orgId}`);
-    // The new name may be one this repo had before (its own redirect, dropped); anything else must be free
-    const ownOld = await this.db.drizzle
-      .select({ repoId: t.repoSlugRedirects.repoId })
-      .from(t.repoSlugRedirects)
-      .where(and(eq(t.repoSlugRedirects.orgSlug, newOrg.slug), eq(t.repoSlugRedirects.repoSlug, slug)))
-      .get();
-    if (!(ownOld?.repoId === id) && (await this.freeRepoSlug(orgId, slug)) !== slug) throw new SlugError(`"${slug}" is taken in this organization`);
+    if (orgId === r.orgId && folderId === r.folderId && slug === r.slug) return r;
+    if (folderId && (await this.folder(folderId))?.orgId !== orgId) throw new Error(`folder ${folderId} isn't in organization ${orgId}`);
+    // The new path may be one this repo had before (its own redirect, dropped); anything else must be free
+    if (await this.slugTaken(orgId, folderId, slug, { repoId: id })) throw new SlugError(`"${slug}" is taken there`);
+    const oldPath = await this.childPath(r.orgId, r.folderId, r.slug);
+    const newPath = await this.childPath(orgId, folderId, slug);
     const now = Date.now();
     // One transaction (on D1: one batch)
     this.db.drizzle.transaction((tx) => {
-      tx.delete(t.repoSlugRedirects).where(and(eq(t.repoSlugRedirects.orgSlug, newOrg.slug), eq(t.repoSlugRedirects.repoSlug, slug))).run();
-      tx.insert(t.repoSlugRedirects).values({ orgSlug: oldOrg.slug, repoSlug: r.slug, repoId: id, createdAt: now }).run();
-      tx.update(t.repos).set({ orgId, slug }).where(eq(t.repos.id, id)).run();
+      tx.delete(t.routeRedirects).where(eq(t.routeRedirects.path, newPath)).run();
+      tx.insert(t.routeRedirects)
+        .values({ path: oldPath, repoId: id, folderId: null, createdAt: now })
+        .onConflictDoUpdate({ target: t.routeRedirects.path, set: { repoId: id, folderId: null, createdAt: now } })
+        .run();
+      tx.update(t.repos).set({ orgId, folderId, slug }).where(eq(t.repos.id, id)).run();
     });
-    return { ...r, orgId, slug };
+    return { ...r, orgId, folderId, slug };
+  }
+
+  // ---- Folders
+
+  async folder(id: string): Promise<Folder | null> {
+    const r = await this.db.drizzle.select(folderColumns).from(t.folders).where(eq(t.folders.id, id)).get();
+    return r ? folderRow(r) : null;
+  }
+
+  /** Org @a orgId's folders. */
+  async folderTree(orgId: string): Promise<FolderTree> {
+    return new FolderTree((await this.db.drizzle.select(folderColumns).from(t.folders).where(eq(t.folders.orgId, orgId)).all()).map(folderRow));
+  }
+
+  /** The folders of orgs @a orgIds, by org. */
+  async folderTrees(orgIds: readonly string[]): Promise<Map<string, FolderTree>> {
+    const ids = [...new Set(orgIds)];
+    const out = new Map(ids.map((id) => [id, new FolderTree([])]));
+    if (!ids.length) return out;
+    const rows = (await this.db.drizzle.select(folderColumns).from(t.folders).where(inArray(t.folders.orgId, ids)).all()).map(folderRow);
+    for (const id of ids) out.set(id, new FolderTree(rows.filter((f) => f.orgId === id)));
+    return out;
+  }
+
+  /**
+   * A new folder in org @a o.orgId, in folder @a o.parentId (none: the top level). Its slug is @a o.slug, or one made
+   * from its name, numbered when taken. Throws SlugError for an explicit slug that can't be one or is taken (by a
+   * folder or a repo there), and for a folder deeper than MAX_FOLDER_DEPTH.
+   */
+  async createFolder(o: { orgId: string; parentId?: string | null; name: string; slug?: string; createdBy?: string | null }): Promise<Folder> {
+    const parentId = o.parentId ?? null;
+    const tree = await this.folderTree(o.orgId);
+    if (parentId && !tree.byId.has(parentId)) throw new Error(`folder ${parentId} isn't in organization ${o.orgId}`);
+    if (tree.chain(parentId).length + 1 > MAX_FOLDER_DEPTH) throw new SlugError(`folders nest at most ${MAX_FOLDER_DEPTH} deep`);
+    let slug: string;
+    if (o.slug !== undefined) {
+      slug = checkSlug(o.slug);
+      if (await this.slugTaken(o.orgId, parentId, slug)) throw new SlugError(`"${slug}" is taken here`);
+    } else slug = await this.freeSlug(o.orgId, parentId, toSlug(o.name) || "folder");
+    const f: Folder = { id: generateId(), orgId: o.orgId, parentId, slug, name: o.name.trim().slice(0, 100) || slug, settings: {}, createdAt: Date.now(), createdBy: o.createdBy ?? null };
+    await this.db.drizzle.insert(t.folders).values({ ...f, settings: null }).run();
+    return f;
+  }
+
+  /**
+   * Rename folder @a id to @a slug, or move it into folder @a parentId (null: the top level) of the same org. Its old
+   * path keeps redirecting, and so does every path under it (resolve). Throws SlugError for a slug that's taken
+   * there, a move into itself or a folder inside it, and one that would nest too deep.
+   */
+  async moveFolder(id: string, to: { slug?: string; parentId?: string | null }): Promise<Folder> {
+    const f = await this.folder(id);
+    if (!f) throw new Error(`no folder ${id}`);
+    const tree = await this.folderTree(f.orgId);
+    const parentId = to.parentId === undefined ? f.parentId : to.parentId;
+    const slug = to.slug === undefined ? f.slug : checkSlug(to.slug);
+    if (parentId === f.parentId && slug === f.slug) return f;
+    if (parentId && !tree.byId.has(parentId)) throw new Error(`folder ${parentId} isn't in this folder's organization`);
+    if (parentId && tree.chain(parentId).some((x) => x.id === id)) throw new SlugError("a folder can't move into itself or a folder inside it");
+    if (tree.chain(parentId).length + tree.height(id) > MAX_FOLDER_DEPTH) throw new SlugError(`folders nest at most ${MAX_FOLDER_DEPTH} deep`);
+    if (await this.slugTaken(f.orgId, parentId, slug, { folderId: id })) throw new SlugError(`"${slug}" is taken there`);
+    const oldPath = await this.childPath(f.orgId, f.parentId, f.slug, tree);
+    const newPath = await this.childPath(f.orgId, parentId, slug, tree);
+    const now = Date.now();
+    // One transaction (on D1: one batch)
+    this.db.drizzle.transaction((tx) => {
+      tx.delete(t.routeRedirects).where(eq(t.routeRedirects.path, newPath)).run();
+      tx.insert(t.routeRedirects)
+        .values({ path: oldPath, repoId: null, folderId: id, createdAt: now })
+        .onConflictDoUpdate({ target: t.routeRedirects.path, set: { folderId: id, repoId: null, createdAt: now } })
+        .run();
+      tx.update(t.folders).set({ parentId, slug }).where(eq(t.folders.id, id)).run();
+    });
+    return { ...f, parentId, slug };
+  }
+
+  /** Change folder @a id's name, or its settings (@a settings: the keys to set; a key set to undefined is unset). */
+  async updateFolder(id: string, to: { name?: string; settings?: Record<string, unknown> }): Promise<Folder> {
+    const f = await this.folder(id);
+    if (!f) throw new Error(`no folder ${id}`);
+    const set: Partial<typeof t.folders.$inferInsert> = {};
+    if (to.name !== undefined) set.name = to.name.trim().slice(0, 100) || f.slug;
+    if (to.settings !== undefined) {
+      const next: Record<string, unknown> = { ...f.settings };
+      for (const [k, v] of Object.entries(to.settings)) {
+        if (v === undefined) delete next[k];
+        else next[k] = v;
+      }
+      set.settings = Object.keys(next).length ? (next as FolderSettings) : null;
+    }
+    if (Object.keys(set).length) await this.db.drizzle.update(t.folders).set(set).where(eq(t.folders.id, id)).run();
+    return (await this.folder(id))!;
+  }
+
+  /**
+   * Delete folder @a id, which must be empty: no folders in it, and no repos but in the trash (those move up to its
+   * parent, where a restore puts them). Throws SlugError (a 409's message) when it isn't.
+   */
+  async deleteFolder(id: string): Promise<void> {
+    const f = await this.folder(id);
+    if (!f) throw new Error(`no folder ${id}`);
+    const sub = await this.db.drizzle.select({ id: t.folders.id }).from(t.folders).where(eq(t.folders.parentId, id)).get();
+    const live = await this.db.drizzle.select({ id: t.repos.id }).from(t.repos).where(and(eq(t.repos.folderId, id), isNull(t.repos.trash))).get();
+    if (sub || live) throw new SlugError("only an empty folder can be deleted: move or delete what's in it first");
+    // One transaction (on D1: one batch)
+    this.db.drizzle.transaction((tx) => {
+      tx.update(t.repos).set({ folderId: f.parentId }).where(eq(t.repos.folderId, id)).run();
+      tx.delete(t.folders).where(eq(t.folders.id, id)).run();
+    });
+  }
+
+  /** The repos directly in folder @a folderId (null: org @a orgId's top level), not in the trash, by slug. */
+  async reposInFolder(orgId: string, folderId: string | null): Promise<Repo[]> {
+    return this.db.drizzle
+      .select(repoColumns)
+      .from(t.repos)
+      .where(and(eq(t.repos.orgId, orgId), folderId ? eq(t.repos.folderId, folderId) : isNull(t.repos.folderId), isNull(t.repos.trash)))
+      .orderBy(asc(t.repos.slug))
+      .all();
+  }
+
+  /** The repos in folders @a folderIds of org @a orgId (each folder's own, not what's below it), not in the trash. */
+  async reposInFolders(orgId: string, folderIds: readonly string[]): Promise<Repo[]> {
+    if (!folderIds.length) return [];
+    return this.db.drizzle
+      .select(repoColumns)
+      .from(t.repos)
+      .where(and(eq(t.repos.orgId, orgId), inArray(t.repos.folderId, [...new Set(folderIds)]), isNull(t.repos.trash)))
+      .all();
+  }
+
+  // ---- Folder members (their roles reach the folder and everything in it: access.ts)
+
+  /** @a userId's own roles in folders (not what they inherit), by folder. */
+  async folderMemberships(userId: string): Promise<Map<string, OrgRole>> {
+    const rows = await this.db.drizzle.select({ folderId: t.folderMembers.folderId, role: t.folderMembers.role }).from(t.folderMembers).where(eq(t.folderMembers.userId, userId)).all();
+    return new Map(rows.map((r) => [r.folderId, r.role]));
+  }
+
+  /** @a userId's role at folder @a folderId of org @a orgId (null: its top level): the highest of their org role and
+   *  their roles in that folder and the folders above it (null: none). */
+  async roleIn(userId: string, orgId: string, folderId: string | null, tree?: FolderTree): Promise<OrgRole | null> {
+    let role = await this.role(userId, orgId);
+    if (role === "owner" || !folderId) return role;
+    const chain = (tree ?? (await this.folderTree(orgId))).chain(folderId).map((f) => f.id);
+    const rows = await this.db.drizzle
+      .select({ role: t.folderMembers.role })
+      .from(t.folderMembers)
+      .where(and(eq(t.folderMembers.userId, userId), inArray(t.folderMembers.folderId, chain)))
+      .all();
+    for (const r of rows) role = maxRole(role, r.role);
+    return role;
+  }
+
+  /** Folder @a folderId's own members, by name (each one's handle: their personal org's slug). */
+  async folderMembers(folderId: string): Promise<{ userId: string; name: string; handle: string | null; role: OrgRole; since: number }[]> {
+    const personal = alias(t.organization, "personal");
+    return this.db.drizzle
+      .select({ userId: t.user.id, name: t.user.name, handle: personal.slug, role: t.folderMembers.role, since: t.folderMembers.createdAt })
+      .from(t.folderMembers)
+      .innerJoin(t.user, eq(t.user.id, t.folderMembers.userId))
+      .leftJoin(personal, eq(personal.personalOf, t.user.id))
+      .where(eq(t.folderMembers.folderId, folderId))
+      .orderBy(asc(t.user.name))
+      .all();
+  }
+
+  /** Make @a userId a member of folder @a folderId with @a role, or change their role there. */
+  async setFolderMember(folderId: string, userId: string, role: OrgRole): Promise<void> {
+    await this.db.drizzle
+      .insert(t.folderMembers)
+      .values({ folderId, userId, role, createdAt: Date.now() })
+      .onConflictDoUpdate({ target: [t.folderMembers.folderId, t.folderMembers.userId], set: { role } })
+      .run();
+  }
+
+  /** Remove @a userId from folder @a folderId's own members; whether they were one. */
+  async removeFolderMember(folderId: string, userId: string): Promise<boolean> {
+    const gone = await this.db.drizzle
+      .delete(t.folderMembers)
+      .where(and(eq(t.folderMembers.folderId, folderId), eq(t.folderMembers.userId, userId)))
+      .returning({ userId: t.folderMembers.userId })
+      .all();
+    return gone.length > 0;
+  }
+
+  /** The folders @a userId is a member of themselves, with their org and path, by path. */
+  async userFolders(userId: string): Promise<{ id: string; orgId: string; org: string; orgName: string; path: string; name: string; role: OrgRole }[]> {
+    const rows = await this.db.drizzle
+      .select({ id: t.folders.id, orgId: t.folders.orgId, org: t.organization.slug, orgName: t.organization.name, name: t.folders.name, role: t.folderMembers.role })
+      .from(t.folderMembers)
+      .innerJoin(t.folders, eq(t.folders.id, t.folderMembers.folderId))
+      .innerJoin(t.organization, eq(t.organization.id, t.folders.orgId))
+      .where(eq(t.folderMembers.userId, userId))
+      .all();
+    const trees = await this.folderTrees(rows.map((r) => r.orgId));
+    return rows.map((r) => ({ ...r, path: trees.get(r.orgId)!.path(r.id) })).sort((a, b) => `${a.org}/${a.path}`.localeCompare(`${b.org}/${b.path}`));
+  }
+
+  /** The repos @a userId reaches through their orgs and their folders (at any depth under them), not in the trash,
+   *  newest first. */
+  async reposOf(userId: string): Promise<Repo[]> {
+    const orgs = new Set((await this.memberships(userId)).keys());
+    const mine = (await this.userFolders(userId)).filter((f) => !orgs.has(f.orgId));
+    const trees = await this.folderTrees(mine.map((f) => f.orgId));
+    const folderIds = new Set<string>();
+    for (const f of mine) for (const x of [{ id: f.id }, ...trees.get(f.orgId)!.descendants(f.id)]) folderIds.add(x.id);
+    const byOrg = await this.reposIn([...orgs]);
+    if (!folderIds.size) return byOrg;
+    const byFolder = await this.db.drizzle
+      .select(repoColumns)
+      .from(t.repos)
+      .where(and(inArray(t.repos.folderId, [...folderIds]), isNull(t.repos.trash)))
+      .all();
+    return [...byOrg, ...byFolder].sort((a, b) => b.createdAt - a.createdAt);
   }
 
   /** Change repo @a id's name, description or visibility (not its slug: moveRepo). */
@@ -451,7 +878,7 @@ export class AccountsDb {
   }
 
   /** Put repo @a id in trash folder @a folder (its documents' deletion: trash.ts), or take it out (null). Its
-   *  name stays taken meanwhile (freeRepoSlug), so a restore gets it back. */
+   *  name stays taken meanwhile (freeSlug), so a restore gets it back. */
   async trashRepo(id: string, folder: string | null): Promise<void> {
     await this.db.drizzle.update(t.repos).set({ trash: folder }).where(eq(t.repos.id, id)).run();
   }
@@ -493,6 +920,15 @@ export class AccountsDb {
       .all();
     const orgs = rows.map((r) => ({ ...orgRow(r), role: r.role as OrgRole }));
     return [...orgs.filter((o) => o.personalOf === userId), ...orgs.filter((o) => o.personalOf !== userId)];
+  }
+
+  async orgById(id: string): Promise<Org | null> {
+    const r = await this.db.drizzle
+      .select({ id: t.organization.id, slug: t.organization.slug, name: t.organization.name, personalOf: t.organization.personalOf })
+      .from(t.organization)
+      .where(eq(t.organization.id, id))
+      .get();
+    return r ?? null;
   }
 
   /** Org @a slug with its settings, or null. */

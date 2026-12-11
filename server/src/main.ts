@@ -115,8 +115,8 @@
 // answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
 // Repos (repo-http.ts): /<org>/<repo>[/<project path>] and /<org>/<repo>/-/board[/<project path>] (pages),
 // /<org>/<repo>/-/tree|blob|raw/<ref>/<path>, GET /api/repos (the viewer's, or the public ones),
-// GET|PATCH|DELETE /api/repos/<org>/<repo> (PATCH renames or transfers too; DELETE: to the trash),
-// GET /api/repos/<org>/<repo>/access; a renamed repo's old name redirects.
+// GET|PATCH|DELETE /api/repos/<repo path> (<org>/<folders…>/<repo>; PATCH renames or moves too; DELETE: to the trash),
+// GET /api/repos/<repo path>/-/access; a renamed or moved repo's old path redirects.
 // Git (B3b, git.ts): /<org>/<repo>.git is the repo's project as a git repository over smart HTTP (clone, fetch,
 // pull; push of a fast-forward of the live tip, imported as with POST .../files); named versions are tags.
 // Mirrors (B3c, git-mirror.ts): GET/PUT/DELETE /api/projects/<id>/mirror (JSON {kind: "github-app", repo}
@@ -166,7 +166,7 @@ import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy
 import { accountsRoute } from "./accounts-http.ts";
 import { FeedbackDb, feedbackRoute, FeedbackUpstream, upstreamUrlFromEnv, type FeedbackHttp } from "./feedback.ts";
 import { bad, cacheHeaders, isolation, json, readJson, sendFile, sendPage, types } from "./http.ts";
-import { repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
+import { folderAt, repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import { slugProblem } from "./slugs.ts";
 import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
@@ -322,11 +322,7 @@ if (db) {
   } else setup.remove();
   auth = new Auth(accounts, settings, {
     setup,
-    // An org's settings changed (allowPublicRepos among them): who may read its repos signed out may have too
-    orgChanged: async (orgId) => {
-      await edge.purge([`org-${orgId}`]);
-      await accessChanged({ orgId });
-    },
+    orgChanged,
     accessChanged,
   });
   const methods = signInMethods(settings);
@@ -461,6 +457,14 @@ async function readable<T extends { repo: string }>(req: IncomingMessage, list: 
  * documents' connections it covers are checked again, and made watch-only or closed (DocHost.recheck). Every
  * change to who may read or edit a repo calls this, from better-auth's hooks (auth.ts) and the repo routes.
  */
+/** An org's settings changed (allowPublicRepos among them), or its folders moved (its repos' paths and inherited
+ *  roles): who may read its repos signed out, and where, may have too. Purge them from the edge (throws when that
+ *  fails) and check their open documents' connections again. */
+async function orgChanged(orgId: string): Promise<void> {
+  await purger!.purge([`org-${orgId}`]);
+  await accessChanged({ orgId });
+}
+
 async function accessChanged(scope: AccessScope): Promise<void> {
   await host.recheck(async (docId, user) => {
     if ("all" in scope) return true;
@@ -639,24 +643,37 @@ async function uploadFrom(form: FormData) {
     title: text("title"),
     uploadedBy: text("by"),
     org: text("org"),
+    folder: text("folder"),
   };
 }
 
 /**
- * Make a repo named @a name in the upload's organization (its `org` field: an org's slug; without it, the
- * uploader's own) and run @a create in it; an upload KiCad refuses removes the repo again. The uploader must be
- * an editor or owner there (an org they can't see is a 404, as one that doesn't exist).
+ * Make a repo named @a name where the upload says (its `org` field: an org's slug, without it the uploader's own; its
+ * `folder` field: a folder's path in that org, without it the org's top level) and run @a create in it; an upload
+ * KiCad refuses removes the repo again. The uploader must be an editor or owner there (of the org, or of that folder
+ * or one above it); an org or folder they can't see is a 404, as one that doesn't exist.
  */
-async function inNewRepo<T>(viewer: Viewer | null, org: string | undefined, name: string, create: (repo: string) => Promise<T>): Promise<T> {
+async function inNewRepo<T>(viewer: Viewer | null, where: { org?: string; folder?: string }, name: string, create: (repo: string) => Promise<T>): Promise<T> {
   if (!accounts || !access) throw bad(400, "this server has no data dir; uploads are off");
   if (!viewer) throw bad(401, "sign in to upload");
+  const { org, folder } = where;
   const o = org ? await accounts.orgBySlug(org) : await accounts.personalOrg(viewer.userId);
   if (!o) throw bad(404, org ? `no organization "${org}"` : "you have no organization of your own: name one in the org field");
-  if (!(await access.canCreateIn(viewer, o.id))) {
-    if (!(await accounts.role(viewer.userId, o.id))) throw bad(404, `no organization "${org}"`);
-    throw bad(403, `you can't add repos to "${o.slug}" (its editors and owners can)`);
+  const shown = [o.slug, folder].filter(Boolean).join("/");
+  const unseen = () => bad(404, folder ? `no folder "${shown}"` : `no organization "${shown}"`);
+  let folderId: string | null;
+  try {
+    folderId = await folderAt(accounts, o.id, folder ?? "", shown);
+  } catch {
+    throw unseen();
   }
-  const repo = await accounts.createRepo({ orgId: o.id, name, createdBy: viewer.userId });
+  if (!(await access.canCreateIn(viewer, o.id, folderId))) {
+    const tree = await accounts.folderTree(o.id);
+    const sees = (await accounts.roleIn(viewer.userId, o.id, folderId, tree)) !== null || (folderId !== null && (await access.canSeeFolder(viewer, o.id, tree, folderId)));
+    if (!sees) throw unseen();
+    throw bad(403, `you can't add repos to "${shown}" (its editors and owners can)`);
+  }
+  const repo = await accounts.createRepo({ orgId: o.id, folderId, name, createdBy: viewer.userId });
   try {
     return await create(repo.id);
   } catch (e) {
@@ -822,7 +839,7 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
   try {
     const out = convertedBoard(reply);
     const bytes = async (f: File) => new Uint8Array(await f.arrayBuffer());
-    const meta = await inNewRepo(viewer, text("org"), stemOf(out.pcb.name), async (repo) =>
+    const meta = await inNewRepo(viewer, { org: text("org"), folder: text("folder") }, stemOf(out.pcb.name), async (repo) =>
       store!.create(
         withUploadedRules({
           pcb: await bytes(out.pcb),
@@ -854,9 +871,9 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
       if (!store) return json(res, 400, { error: "this server has no data dir; uploads are off" });
       const viewer = await viewerOf(req);
       if (!viewer) return json(res, 401, { error: "sign in to upload" });
-      const { org, uploadedBy: _by, ...upload } = await readUpload(req);
+      const { org, folder, uploadedBy: _by, ...upload } = await readUpload(req);
       try {
-        const meta = await inNewRepo(viewer, org, stemOf(upload.fileName), (repo) => store!.create(withUploadedRules({ ...upload, uploadedBy: viewer.name, repo })));
+        const meta = await inNewRepo(viewer, { org, folder }, stemOf(upload.fileName), (repo) => store!.create(withUploadedRules({ ...upload, uploadedBy: viewer.name, repo })));
         return json(res, 201, (await boardsWithUrls([meta]))[0]);
       } catch (e) {
         return uploadError(res, e);
@@ -1089,7 +1106,7 @@ async function readProjectUpload(req: IncomingMessage) {
   };
   const files = await readFormFiles(form, false);
   if (!files.size) throw bad(400, "the upload has no files");
-  return { files, title: text("title"), uploadedBy: text("by"), org: text("org") };
+  return { files, title: text("title"), uploadedBy: text("by"), org: text("org"), folder: text("folder") };
 }
 
 /**
@@ -1210,10 +1227,10 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     if (req.method === "POST") {
       const viewer = await viewerOf(req);
       if (!viewer) return json(res, 401, { error: "sign in to upload" });
-      const { org, uploadedBy: _by, ...upload } = await readProjectUpload(req);
+      const { org, folder, uploadedBy: _by, ...upload } = await readProjectUpload(req);
       try {
         // (selectProject throws for an upload that isn't one project, before a repo is made)
-        const meta = await inNewRepo(viewer, org, selectProject(upload.files).name, (repo) => projects!.create({ ...upload, uploadedBy: viewer.name, repo }));
+        const meta = await inNewRepo(viewer, { org, folder }, selectProject(upload.files).name, (repo) => projects!.create({ ...upload, uploadedBy: viewer.name, repo }));
         return json(res, 201, (await projectsWithUrls([meta]))[0]);
       } catch (e) {
         return uploadError(res, e);
@@ -1497,7 +1514,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return mcpRoute(mcpHost, req, res);
   }
   // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
-  if (auth && accounts && access && setup && (await accountsRoute({ auth, accounts, access, publicUrl: cfg.publicUrl, setup }, req, res, parts))) return;
+  if (auth && accounts && access && setup && (await accountsRoute({ auth, accounts, access, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged }, req, res, parts))) return;
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
   if (feedbackHttp && (await feedbackRoute(feedbackHttp, req, res, parts, url.searchParams))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
@@ -1510,7 +1527,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (parts[1] === "doc" && parts[3] === "info") return boardsApi(req, res, ["api", "boards", parts[2] ?? ""], url.searchParams);
     return boardsApi(req, res, ["api", "boards", ...parts.slice(2)], url.searchParams);
   }
-  // Repos (repo-http.ts): /api/repos/<org>/<repo>, /<org>/<repo>/..., /<org>/<repo>.git/...
+  // Repos (repo-http.ts): /api/repos/<repo path>, /<repo path>/..., /<repo path>.git/..., /<org>/<folder path>
   if (repoHttp && (await repoRoute(repoHttp, req, res, parts, url))) return;
   if (parts[0] === "api") return json(res, 404, { error: "unknown endpoint" });
 

@@ -24,7 +24,7 @@ import { UpdateFilesDialog } from "./collab/update-files";
 import { IC } from "./collab/context-menu";
 import { resolveName, startCollab, type CollabPage } from "./collab/ui";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
-import { parseRepoPage, resolvePage, type PageTarget, type RepoInfo } from "./repo-urls";
+import { pageTargetOf, parseRepoPage, type PageTarget, type RepoInfo } from "./repo-urls";
 import { ShortcutsOverlay, typing } from "./shortcuts-overlay";
 import { setFeedbackPage, type Box, type FeedbackSurface } from "./feedback/hooks";
 import { editorFeedbackButton } from "./feedback/button";
@@ -55,9 +55,12 @@ const boardParam = params.get("board");
 /** A repo's page (repo-urls.ts): what it opens, as the repo's record says. */
 const repoPage = parseRepoPage(location.pathname);
 const docParam = params.get("doc");
+/** The repo's whole path (<org>[/<folder path>]/<repo>), once its record has said (for feedback reports). */
+let repoPath: string | null = null;
 const pageTarget: Promise<PageTarget | null> = repoPage
-  ? fetchJson<RepoInfo>(`/api/repos/${encodeURIComponent(repoPage.org)}/${encodeURIComponent(repoPage.repo)}`).then((info) => {
-      const target = resolvePage(info, repoPage.rest, repoPage.board);
+  ? fetchJson<RepoInfo>(`/api/repos/${repoPage.path.split("/").map(encodeURIComponent).join("/")}`).then((info) => {
+      repoPath = info.path;
+      const target = pageTargetOf(repoPage, info);
       if (!target) throw new Error("this repo has nothing to open at this address");
       return target;
     })
@@ -810,7 +813,7 @@ const sessionState = (s: CollabSession) => ({
 setFeedbackPage({
   surfaces: () => [...(view ? [boardSurface(view)] : []), ...(project ? [schematicSurface(project)] : [])],
   app: () => ({
-    repo: repoPage ? `${repoPage.org}/${repoPage.repo}` : null,
+    repo: repoPath,
     project: feedbackProject?.id ?? null,
     board: boardDoc(),
     boardSeq: boardSession?.serverSeq ?? null,

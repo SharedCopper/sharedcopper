@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// /<org>/<repo>/-/settings: a repo's settings, for its org's owners (GET /api/repos/<org>/<repo>/access says who
-// may change them; everyone else sees why not). Its name and description; its visibility, within what the
-// server and its org allow; its URL name (a rename) and its org (a transfer): the old URLs redirect; its git
+// /<repo path>/-/settings: a repo's settings, for its owners (of its org or a folder it's in; GET
+// /api/repos/<repo path>/-/access says who may change them; everyone else sees why not). Its name and
+// description; its visibility, within what the server and its org allow; its URL name (a rename), its folder (a
+// move) and its org (a transfer): the old URLs redirect; its git
 // mirror (the repo's one KiCad project's: /api/projects/<id>/mirror); and deleting it to the server's trash.
 
 import type { Me, OrgPage } from "../account-types";
@@ -22,29 +23,37 @@ interface MirrorInfo {
   status: { at: number; result: string; message: string } | null;
 }
 
-export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, slug: string) {
-  const path = `/api/repos/${encodeURIComponent(org)}/${encodeURIComponent(slug)}`;
+const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+
+/** The settings of the repo at @a repoPath (<org>[/<folder path>]/<repo>). */
+export async function repoSettingsPage(main: HTMLElement, me: Me, repoPath: string) {
+  const path = `/api/repos/${encodePath(repoPath)}`;
   let repo: RepoInfo;
   try {
     repo = await api<RepoInfo>(path);
   } catch (e) {
     if ((e as { status?: number }).status !== 404) throw e;
-    main.append(h("h1", { text: "Not found" }), h("p", { text: `There's no repository ${org}/${slug}, or you can't see it.` }));
+    main.append(h("h1", { text: "Not found" }), h("p", { text: `There's no repository ${repoPath}, or you can't see it.` }));
     return;
   }
-  // (A renamed repo found by its old name: its settings are at the new one)
-  if (repo.org !== org || repo.slug !== slug) {
+  // (A renamed or moved repo found by its old path: its settings are at the new one)
+  if (repo.path !== repoPath) {
     location.replace(`${repo.url}/-/settings`);
     return;
   }
-  document.title = `Settings · ${repo.org}/${repo.slug} · SharedCopper`;
-  const access = await api<Access>(`${path}/access`);
+  document.title = `Settings · ${repo.path} · SharedCopper`;
+  const access = await api<Access>(`${path}/-/access`);
   main.append(
-    crumbs([{ text: repo.org, href: `/${encodeURIComponent(repo.org)}` }, { text: repo.slug, href: repo.url }, { text: "Settings" }]),
+    crumbs([
+      { text: repo.org, href: `/${encodeURIComponent(repo.org)}` },
+      ...(repo.folder ? repo.folder.split("/") : []).map((f, i, all) => ({ text: f, href: `/${encodePath([repo.org, ...all.slice(0, i + 1)].join("/"))}` })),
+      { text: repo.slug, href: repo.url },
+      { text: "Settings" },
+    ]),
     h("header", { className: "page-head" }, h("h1", { text: "Repository settings" }), h("div", { className: "page-head-actions" }, h("a", { className: "btn", href: repo.url, text: "Open the repository" }))),
   );
   if (!access.admin) {
-    main.append(card("Settings", h("p", { text: access.signedIn ? `Only owners of ${repo.org} can change this repository's settings.` : "Sign in as an owner of its organization to change this repository's settings." })));
+    main.append(card("Settings", h("p", { text: access.signedIn ? `Only owners of ${repo.org} (or of a folder it's in) can change this repository's settings.` : "Sign in as an owner of its organization or folder to change this repository's settings." })));
     return;
   }
   const orgPage = await api<OrgPage>(`/api/orgs/${encodeURIComponent(repo.org)}`);
@@ -122,6 +131,8 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, s
   // ---- Rename and transfer: the old URLs (pages and git) keep redirecting
   const slugField = field("URL name", { id: "repo-slug", value: repo.slug, maxlength: "39" });
   const renamed = statusLine();
+  const folderField = field(`Folder in ${repo.org}`, { id: "repo-folder", value: repo.folder, maxlength: "400", placeholder: "(top level)" });
+  const refiled = statusLine();
   const targets = me.orgs.filter((o) => o.slug !== repo.org && (o.role === "owner" || o.role === "editor"));
   // (No destination until one is picked: a transfer is never one click away from a default)
   let target = "";
@@ -132,7 +143,7 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, s
     const to = targets.find((o) => o.slug === target);
     const editorThere = to?.role !== "owner";
     return (
-      `Transfer ${repo.org}/${repo.slug} to ${target}? Members of ${target} will get access instead of ${repo.org}'s. Old links and Git remotes redirect to the new place.` +
+      `Transfer ${repo.path} to ${target}? Members of ${target} will get access instead of ${repo.org}'s. Old links and Git remotes redirect to the new place.` +
       (editorThere ? ` You're an editor of ${target}, not an owner, so you won't be able to change these settings afterward.` : "")
     );
   };
@@ -170,6 +181,28 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, s
       ),
       h("p", { className: "muted small", text: "Lowercase letters, digits, and hyphens. Old links and Git remotes keep working." }),
       renamed.el,
+      h("h3", { text: "Folder" }),
+      h(
+        "form",
+        {
+          className: "inline-form",
+          onsubmit: async (e: Event) => {
+            e.preventDefault();
+            const to = folderField.input.value.trim().replace(/^\/+|\/+$/g, "");
+            if (to === repo.folder) return;
+            try {
+              repo = await patch({ folder: to });
+              location.href = `${repo.url}/-/settings`;
+            } catch (err) {
+              refiled.set(`Not moved: ${(err as Error).message}`, true);
+            }
+          },
+        },
+        folderField.el,
+        h("button", { type: "submit", id: "move-folder", text: "Move" }),
+      ),
+      h("p", { className: "muted small", text: `A folder's path in ${repo.org}, like customer/rev-b (you need to be an editor or owner there), or empty for its top level. Old links and Git remotes keep working.` }),
+      refiled.el,
       h("h3", { text: "Transfer" }),
       targets.length ? h("p", { className: "muted small", text: "Move it to another organization you belong to. Its members get access instead of this one's." }) : null,
       targets.length
@@ -203,11 +236,11 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, org: string, s
   // ---- Delete
   const del = h("button", { type: "button", className: "danger-outline", id: "delete-repo", text: "Delete this repository…" });
   confirmInline(del, {
-    prompt: `Delete ${repo.org}/${repo.slug}? Its projects and boards go to the server's trash (an admin can restore them), and it's gone for everyone.`,
+    prompt: `Delete ${repo.path}? Its projects and boards go to the server's trash (an admin can restore them), and it's gone for everyone.`,
     confirm: `Delete ${repo.slug}`,
     run: async () => {
       await api(path, { method: "DELETE" });
-      location.href = `/${encodeURIComponent(repo.org)}`;
+      location.href = `/${encodePath(repo.folder ? `${repo.org}/${repo.folder}` : repo.org)}`;
     },
   });
   main.append(h("section", { className: "card danger-zone" }, h("h2", { text: "Delete" }), h("p", { className: "muted", text: "Its projects and boards go to the server's trash, where an admin can restore them." }), del));

@@ -270,8 +270,8 @@ try {
   check("public: signed out, a guest watcher on the WebSocket (read only)", anon.welcome?.readOnly === true && anon.welcome.you.name === "Guest" && anon.welcome.you.userId === undefined, anon.welcome?.you);
   check("public: a write signed out asks for a sign-in (401)", (await as(null, `/api/projects/${id}/schematic/history/names/0`, { method: "PUT", body: JSON.stringify({ name: "x" }) })).status === 401);
   check("public: git fetch signed out works; push asks for credentials", (await gitRefs(null, created.gitUrl, "git-upload-pack")).status === 200 && (await gitRefs(null, created.gitUrl, "git-receive-pack")).status === 401);
-  const access = (await (await as(null, `/api/repos/${TEST_ORG}/${slug}/access`)).json()) as { level: string; write: boolean };
-  check("public: /access for the signed out says read only", access.level === "read" && access.write === false, access);
+  const access = (await (await as(null, `/api/repos/${TEST_ORG}/${slug}/-/access`)).json()) as { level: string; write: boolean };
+  check("public: /-/access for the signed out says read only", access.level === "read" && access.write === false, access);
 
   // ---- The org's owner turns public repos off (better-auth's organization update: the org's tag purged)
   purges.length = 0;

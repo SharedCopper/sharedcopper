@@ -22,6 +22,17 @@
 //                                           viewer isn't in and can read nothing of (as a private repo)
 //   POST /api/orgs/<slug>/invitations       owners: {handle, role} invites that user (better-auth's invitation,
 //                                           to their account's email; they accept it from their home page)
+//   POST /api/orgs/<slug>/folders           {name, slug?, parent?} -> 201 a new folder (FolderEntry), in folder
+//                                           `parent` (its path in the org; none: the top level), for who can make
+//                                           repos there (plans/orgs-and-folders.md)
+//   GET /api/folders/<org>/<folder path>    a folder's page (FolderPage): the folders and repos in it the viewer may
+//                                           see, its own members (for who has a role there). 404 as for an org
+//   PATCH /api/folders/<org>/<folder path>  its owners: {name?, slug?, parent?, settings?}: a new slug or parent
+//                                           moves it (in its org), and its old paths redirect
+//   DELETE /api/folders/<org>/<folder path> its owners: an empty folder (its trashed repos go up to its parent)
+//   PUT|DELETE /api/folders/<org>/<folder path>/-/members/<handle>   its owners: {role} adds that user to the
+//                                           folder's own members, or changes their role; DELETE removes them
+//                                           (anyone may remove themselves)
 //
 // The pages change the rest through better-auth itself (/api/auth/organization/*: roles, removals, settings,
 // accepting; /api/auth/passkey/*, /api/auth/api-key/*, linked accounts).
@@ -30,12 +41,13 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { fromNodeHeaders } from "better-auth/node";
-import type { Me, OrgPage, OrgSummary, SignInMethods } from "../../app/src/account-types.ts";
-import type { Access } from "./access.ts";
-import type { AccountsDb } from "./accounts-db.ts";
+import type { FolderEntry, FolderPage, Me, OrgPage, OrgSummary, SignInMethods } from "../../app/src/account-types.ts";
+import { atLeast, type Access, type AccessScope, type Viewer } from "./access.ts";
+import { folderSettingChecks, type AccountsDb, type Folder, type FolderTree } from "./accounts-db.ts";
 import { INVITE_COOKIE, SETUP_COOKIE, type Auth, type OrgRole, type SetupCode } from "./auth.ts";
-import { cacheHeaders, isolation, json, readJson } from "./http.ts";
-import { repoSummaries } from "./repo-http.ts";
+import { bad, cacheHeaders, isolation, json, readJson } from "./http.ts";
+import { folderAt, repoSummaries } from "./repo-http.ts";
+import { SlugError, slugProblem } from "./slugs.ts";
 
 export interface AccountsHttp {
   auth: Auth;
@@ -45,7 +57,15 @@ export interface AccountsHttp {
   publicUrl: string | null;
   /** The first account's setup code (auth.ts). */
   setup: SetupCode;
+  /** An org's paths or inherited roles changed (a folder moved or renamed): purge its repos from the edge, and check
+   *  its open documents' connections again (main.ts; may throw when the purge fails). */
+  orgChanged(orgId: string): Promise<void>;
+  /** Who may read or edit some repos changed (a folder's members): their open documents' connections are checked
+   *  again (main.ts accessChanged). */
+  accessChanged(scope: AccessScope): Promise<void>;
 }
+
+const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
 /** Answer @a req if it is one of these routes (@a parts: its path's segments); whether it was. */
 export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, parts: string[]): Promise<boolean> {
@@ -75,6 +95,14 @@ export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: 
   if (parts[0] === "api" && parts[1] === "orgs" && parts.length === 2) {
     if (req.method !== "POST") json(res, 405, { error: "method not allowed" });
     else await createOrg(d, req, res);
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "orgs" && parts.length === 4 && parts[3] === "folders") {
+    await createFolder(d, req, res, parts[2]);
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "folders" && parts.length >= 4) {
+    await folderApi(d, req, res, parts.slice(2));
     return true;
   }
   if (parts[0] === "api" && parts[1] === "orgs" && (parts.length === 3 || (parts.length === 4 && parts[3] === "invitations"))) {
@@ -120,7 +148,7 @@ async function signInMethods(d: AccountsHttp, req: IncomingMessage, res: ServerR
 /** Who is signed in (a session, or a token: Authorization: Bearer scp_...), their orgs and open invitations. */
 async function me(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
   const v = await d.auth.requestViewer(req);
-  if (!v) return json(res, 200, { user: null, orgs: [], invitations: [], publicRepos: d.access.publicRepos } satisfies Me);
+  if (!v) return json(res, 200, { user: null, orgs: [], folders: [], invitations: [], publicRepos: d.access.publicRepos } satisfies Me);
   const orgs = await d.accounts.userOrgs(v.userId);
   const body: Me = {
     user: { id: v.userId, name: v.name, handle: orgs.find((o) => o.personalOf === v.userId)?.slug ?? null, admin: v.admin },
@@ -133,6 +161,7 @@ async function me(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
       allowPublicRepos: o.allowPublicRepos,
       defaultVisibility: o.defaultVisibility,
     })),
+    folders: (await d.accounts.userFolders(v.userId)).map((f) => ({ id: f.id, org: f.org, orgName: f.orgName, path: f.path, name: f.name, role: f.role, url: `/${encodePath(`${f.org}/${f.path}`)}` })),
     invitations: await d.accounts.userInvitations(v.userId),
     publicRepos: d.access.publicRepos,
   };
@@ -192,14 +221,17 @@ async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, s
   if (what !== null) return json(res, 404, { error: "unknown endpoint" });
   if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
   if (!o) return json(res, 404, { error: `no organization ${slug}` });
-  const all = await d.accounts.reposIn([o.id]);
-  const levels = await d.access.levels(viewer, all);
-  const readable = all.filter((r) => levels.get(r.id) !== null);
-  // An org the viewer has no part in and can read nothing of: as a private repo, it isn't there for them
-  if (!role && !viewer?.admin && !readable.length) return json(res, 404, { error: `no organization ${slug}` });
+  // Its top level: the repos and folders there the viewer may see (what's in a folder is on the folder's page)
+  const top = await d.accounts.reposInFolder(o.id, null);
+  const levels = await d.access.levels(viewer, top);
+  const readable = top.filter((r) => levels.get(r.id) !== null);
+  const folders = await visibleFolders(d, viewer, o, await d.accounts.folderTree(o.id), null);
+  // An org the viewer has no part in and can see nothing of: as a private repo, it isn't there for them
+  if (!role && !viewer?.admin && !readable.length && !folders.length) return json(res, 404, { error: `no organization ${slug}` });
   const body: OrgPage = {
     org: { id: o.id, slug: o.slug, name: o.name, personal: o.personalOf !== null, allowPublicRepos: o.allowPublicRepos, defaultVisibility: o.defaultVisibility },
     role,
+    folders,
     repos: await repoSummaries(d.access, d.accounts, readable),
     members: role || viewer?.admin ? await d.accounts.orgMembers(o.id) : null,
     invitations: role === "owner" ? await d.accounts.orgInvitations(o.id) : null,
@@ -270,4 +302,190 @@ async function invites(d: AccountsHttp, req: IncomingMessage, res: ServerRespons
   if (parts.length === 3 && req.method === "DELETE")
     return (await d.accounts.deleteInvite(parts[2])) ? json(res, 200, { deleted: parts[2] }) : json(res, 404, { error: "no such invite" });
   return json(res, 405, { error: "method not allowed" });
+}
+
+// ---- Folders (plans/orgs-and-folders.md)
+
+/** A folder as the lists show it. */
+function folderEntry(org: { slug: string }, tree: FolderTree, f: Folder): FolderEntry {
+  const path = tree.path(f.id);
+  return { id: f.id, slug: f.slug, name: f.name, path, url: `/${encodePath(`${org.slug}/${path}`)}` };
+}
+
+/** The folders directly in @a parentId (null: the org's top level) that @a viewer may see (access.ts canSeeFolder). */
+async function visibleFolders(d: AccountsHttp, viewer: Viewer | null, org: { id: string; slug: string }, tree: FolderTree, parentId: string | null) {
+  const out: FolderEntry[] = [];
+  for (const f of tree.children(parentId)) if (await d.access.canSeeFolder(viewer, org.id, tree, f.id)) out.push(folderEntry(org, tree, f));
+  return out;
+}
+
+/** A role from a request's body: owner, editor or viewer; throws a 400 for anything else. */
+function roleOf(v: unknown): OrgRole {
+  if (!ROLES.includes(v as OrgRole)) throw bad(400, 'role must be "owner", "editor" or "viewer"');
+  return v as OrgRole;
+}
+
+/** A folder's settings from a PATCH: each key checked (folderSettingChecks); throws a 400 for an unknown key or value. */
+function settingsOf(v: unknown): Record<string, unknown> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw bad(400, "settings must be an object of the settings to change (null unsets one)");
+  const checks = folderSettingChecks as Record<string, (x: unknown) => string | null>;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) {
+    const check = checks[k];
+    if (!check) throw bad(400, `unknown folder setting ${JSON.stringify(k)}${Object.keys(checks).length ? ` (${Object.keys(checks).join(", ")})` : " (folders have no settings yet)"}`);
+    const p = x === null ? null : check(x);
+    if (p) throw bad(400, `${k}: ${p}`);
+    out[k] = x === null ? undefined : x;
+  }
+  return out;
+}
+
+/** The edge and open documents after a folder moved or was renamed (the paths and inherited roles under it changed):
+ *  null, or the 502 to answer when the edge purge failed (the change stands). */
+async function folderMoved(d: AccountsHttp, orgId: string): Promise<string | null> {
+  try {
+    await d.orgChanged(orgId);
+    return null;
+  } catch (e) {
+    return `saved, but the edge cache wasn't purged: it may serve the old paths' answers for a while (a minute). ${(e as Error).message}`;
+  }
+}
+
+/** POST /api/orgs/<org>/folders {name, slug?, parent?}: a new folder (in folder `parent`, a path in the org; none: the
+ *  top level), for who can make repos there. */
+async function createFolder(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, orgSlug: string) {
+  if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+  const viewer = await d.auth.requestViewer(req);
+  if (!viewer) return json(res, 401, { error: "sign in first (or send a token: Authorization: Bearer scp_...)" });
+  const o = await d.accounts.orgBySlug(orgSlug);
+  const b = await readJson(req);
+  for (const k of Object.keys(b)) if (!["name", "slug", "parent"].includes(k)) return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (name, slug, parent)` });
+  if (b.parent !== undefined && b.parent !== null && typeof b.parent !== "string") return json(res, 400, { error: 'parent must be a folder\'s path in the organization ("a/b"), or "" for its top level' });
+  const parentPath = typeof b.parent === "string" ? b.parent : "";
+  const where = [orgSlug, parentPath].filter(Boolean).join("/");
+  // (An org or folder the viewer can't make anything in, whether it exists or not: the same answer)
+  const refused = () => json(res, 403, { error: `you can't make folders in ${where}: you need to be an editor or owner there` });
+  if (!o) return refused();
+  let parentId: string | null;
+  try {
+    parentId = await folderAt(d.accounts, o.id, parentPath, where);
+  } catch {
+    return refused();
+  }
+  if (!(await d.access.canCreateIn(viewer, o.id, parentId))) return refused();
+  const name = typeof b.name === "string" ? b.name.trim() : "";
+  if (!name) return json(res, 400, { error: "name is required: the folder's display name" });
+  if (name.length > 100) return json(res, 400, { error: "name: at most 100 characters" });
+  if (b.slug !== undefined && (typeof b.slug !== "string" || slugProblem(b.slug))) return json(res, 400, { error: `slug: ${typeof b.slug === "string" ? slugProblem(b.slug) : "must be a string"}` });
+  let f: Folder;
+  try {
+    f = await d.accounts.createFolder({ orgId: o.id, parentId, name, slug: b.slug as string | undefined, createdBy: viewer.userId });
+  } catch (e) {
+    if (e instanceof SlugError) return json(res, 409, { error: e.message });
+    throw e;
+  }
+  json(res, 201, folderEntry(o, await d.accounts.folderTree(o.id), f));
+}
+
+/** /api/folders/<org>/<folder path>[/-/members/<handle>]: a folder's page, its changes, its own members. */
+async function folderApi(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, segs: string[]) {
+  const dash = segs.indexOf("-");
+  const path = dash < 0 ? segs : segs.slice(0, dash);
+  const extra = dash < 0 ? [] : segs.slice(dash + 1);
+  const viewer = await d.auth.requestViewer(req);
+  const found = await d.accounts.resolve(path);
+  const shown = path.join("/");
+  if (found?.kind !== "folder" || found.redirect || !(await d.access.canSeeFolder(viewer, found.org.id, found.tree, found.folder.id)))
+    return json(res, 404, { error: `no folder ${shown}` });
+  const { org, tree } = found;
+  let folder = found.folder;
+  const level = await d.access.folderLevel(viewer, org.id, folder.id, tree);
+  const admin = atLeast(level, "admin");
+
+  if (extra[0] === "members" && extra.length === 2) {
+    if (req.method !== "PUT" && req.method !== "DELETE") return json(res, 405, { error: "method not allowed" });
+    if (!viewer) return json(res, 401, { error: "sign in first" });
+    const handle = extra[1].trim().replace(/^@/, "").toLowerCase();
+    const who = await d.accounts.userByHandle(handle);
+    // Anyone may leave a folder they're a member of; the rest is its owners' (of it, a folder above, or the org)
+    const self = who?.id === viewer.userId;
+    if (!admin && !(self && req.method === "DELETE")) return json(res, 403, { error: "only an owner of this folder (or a folder above it, or its organization) can change its members" });
+    if (!who) return json(res, 404, { error: `nobody has the handle ${handle} here: they need an account first` });
+    if (req.method === "DELETE") {
+      if (!(await d.accounts.removeFolderMember(folder.id, who.id))) return json(res, 404, { error: `${handle} isn't a member of this folder (an organization's members are managed on its page)` });
+    } else {
+      const b = await readJson(req);
+      await d.accounts.setFolderMember(folder.id, who.id, roleOf(b.role));
+    }
+    await d.accessChanged({ userId: who.id });
+    return json(res, 200, { members: await d.accounts.folderMembers(folder.id) });
+  }
+  if (extra.length) return json(res, 404, { error: "unknown endpoint" });
+
+  if (req.method === "DELETE") {
+    if (!admin) return json(res, 403, { error: "only an owner can delete this folder" });
+    try {
+      await d.accounts.deleteFolder(folder.id);
+    } catch (e) {
+      if (e instanceof SlugError) return json(res, 409, { error: e.message });
+      throw e;
+    }
+    await d.accessChanged({ orgId: org.id });
+    return json(res, 200, { deleted: shown });
+  }
+  if (req.method === "PATCH") {
+    if (!admin) return json(res, 403, { error: "only an owner can change this folder" });
+    const b = await readJson(req);
+    const keys = ["name", "slug", "parent", "settings"];
+    for (const k of Object.keys(b)) if (!keys.includes(k)) return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (${keys.join(", ")})` });
+    if (b.name !== undefined && (typeof b.name !== "string" || !b.name.trim())) return json(res, 400, { error: "name must be a non-empty string" });
+    if (b.slug !== undefined && (typeof b.slug !== "string" || slugProblem(b.slug))) return json(res, 400, { error: `slug: ${typeof b.slug === "string" ? slugProblem(b.slug) : "must be a string"}` });
+    const settings = b.settings === undefined ? undefined : settingsOf(b.settings);
+    const move: { slug?: string; parentId?: string | null } = {};
+    if (b.slug !== undefined) move.slug = b.slug as string;
+    if (b.parent !== undefined) {
+      if (b.parent !== null && typeof b.parent !== "string") return json(res, 400, { error: 'parent must be a folder\'s path in the organization ("a/b"), or "" or null for its top level' });
+      const where = [org.slug, b.parent ?? ""].filter(Boolean).join("/");
+      let parentId: string | null;
+      try {
+        parentId = await folderAt(d.accounts, org.id, (b.parent as string | null) ?? "", where);
+      } catch {
+        return json(res, 403, { error: `you can't move folders into ${where}: you need to be an editor or owner there` });
+      }
+      if (parentId !== folder.parentId && !(await d.access.canCreateIn(viewer, org.id, parentId)))
+        return json(res, 403, { error: `you can't move folders into ${where}: you need to be an editor or owner there` });
+      move.parentId = parentId;
+    }
+    const was = folder;
+    try {
+      if (move.slug !== undefined || move.parentId !== undefined) folder = await d.accounts.moveFolder(folder.id, move);
+    } catch (e) {
+      if (e instanceof SlugError) return json(res, 409, { error: e.message });
+      throw e;
+    }
+    if (b.name !== undefined || settings !== undefined) folder = await d.accounts.updateFolder(folder.id, { name: b.name as string | undefined, settings });
+    if (was.slug !== folder.slug || was.parentId !== folder.parentId) {
+      const failed = await folderMoved(d, org.id);
+      if (failed) return json(res, 502, { error: failed });
+    }
+  } else if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+
+  const now = await d.accounts.folderTree(org.id);
+  const repos = await d.accounts.reposInFolder(org.id, folder.id);
+  const levels = await d.access.levels(viewer, repos);
+  const role = viewer ? await d.accounts.roleIn(viewer.userId, org.id, folder.id, now) : null;
+  const body: FolderPage = {
+    org: { id: org.id, slug: org.slug, name: org.name, personal: org.personalOf !== null },
+    folder: { ...folderEntry(org, now, folder), settings: folder.settings as Record<string, unknown> },
+    crumbs: now
+      .chain(folder.parentId)
+      .reverse()
+      .map((f) => folderEntry(org, now, f)),
+    role,
+    folders: await visibleFolders(d, viewer, org, now, folder.id),
+    repos: await repoSummaries(d.access, d.accounts, repos.filter((r) => levels.get(r.id))),
+    members: role || viewer?.admin ? await d.accounts.folderMembers(folder.id) : null,
+    publicRepos: d.access.publicRepos,
+  };
+  json(res, 200, body);
 }

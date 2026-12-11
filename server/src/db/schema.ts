@@ -11,7 +11,8 @@
 // Times are milliseconds since the epoch (UTC), except the trash's `at` (an ISO string) and better-auth's
 // columns (its own). JSON columns hold what the server wrote, as written.
 
-import { foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import type { DeletedDoc } from "../../../app/src/collab/protocol.ts";
 
 /** Accounts (auth.ts): better-auth's users, sessions, sign-in accounts, organizations, members, invitations,
@@ -19,7 +20,54 @@ import type { DeletedDoc } from "../../../app/src/collab/protocol.ts";
 export * from "./auth-schema.ts";
 import { organization, user } from "./auth-schema.ts";
 
-/** Repos (/<org>/<repo>): what an org owns, shares and syncs with git. Global rows (accounts-db.ts's
+/** A folder's settings (plans/orgs-and-folders.md): one typed record per folder, which features add their own keys
+ *  to (B5's agent review: plans/mcp-agents.md). Each key is optional: unset inherits from the folder above. */
+export interface FolderSettings {}
+
+/** Folders (plans/orgs-and-folders.md): an org's groups of repos and folders, nested (GitLab's subgroups), in the
+ *  path: /<org>/<folder>[/<folder>...]/<repo>. A folder and a repo can't share a slug under the same parent. A
+ *  folder may have members of its own (folderMembers), whose roles reach everything inside it. Global rows. */
+export const folders = sqliteTable(
+  "folders",
+  {
+    id: text().primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** The folder it's in (null: the org's top level). A folder is deleted only empty. */
+    parentId: text("parent_id").references((): AnySQLiteColumn => folders.id, { onDelete: "restrict" }),
+    /** Its path segment (slugs.ts), unique under its parent among folders and repos. */
+    slug: text().notNull(),
+    name: text().notNull(),
+    /** FolderSettings, as written (null: none set). */
+    settings: text({ mode: "json" }).$type<FolderSettings>(),
+    /** ms since the epoch */
+    createdAt: real("created_at").notNull(),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+  },
+  // (NULL parents are distinct in a unique index: the top level's slugs are kept unique by the empty string)
+  (t) => [uniqueIndex("folders_parent_slug").on(t.orgId, sql`coalesce(${t.parentId}, '')`, t.slug)],
+);
+
+/** A folder's own members: their role reaches the folder and everything inside it, and only ever raises what
+ *  their org role (if any) gives (access.ts). Someone outside the org may be a folder's member. */
+export const folderMembers = sqliteTable(
+  "folder_members",
+  {
+    folderId: text("folder_id")
+      .notNull()
+      .references(() => folders.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    role: text().notNull().$type<"owner" | "editor" | "viewer">(),
+    /** ms since the epoch */
+    createdAt: real("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.folderId, t.userId] }), index("folder_members_user").on(t.userId), check("folder_members_role", sql`${t.role} in ('owner', 'editor', 'viewer')`)],
+);
+
+/** Repos (/<org>[/<folder>...]/<repo>): what an org owns, shares and syncs with git. Global rows (accounts-db.ts's
  *  asynchronous repository; D1 when hosted). */
 export const repos = sqliteTable(
   "repos",
@@ -28,7 +76,9 @@ export const repos = sqliteTable(
     orgId: text("org_id")
       .notNull()
       .references(() => organization.id, { onDelete: "restrict" }),
-    /** /<org>/<slug> (slugs.ts), unique in its org. */
+    /** The folder it's in (null: the org's top level). */
+    folderId: text("folder_id").references(() => folders.id, { onDelete: "restrict" }),
+    /** Its path segment (slugs.ts), unique under its parent among folders and repos. */
     slug: text().notNull(),
     name: text().notNull(),
     description: text(),
@@ -44,7 +94,7 @@ export const repos = sqliteTable(
     /** The trash folder holding it (null: not deleted). */
     trash: text(),
   },
-  (t) => [uniqueIndex("repos_org_slug").on(t.orgId, t.slug)],
+  (t) => [uniqueIndex("repos_parent_slug").on(t.orgId, sql`coalesce(${t.folderId}, '')`, t.slug)],
 );
 
 /** Sign-up invites (SIGNUP=invite, auth.ts): a code opens /join/<code>, and a sign-up through an HTTP endpoint
@@ -78,18 +128,19 @@ export const viewStates = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.key] })],
 );
 
-/** An org's or repo's old names (a rename or transfer): /<orgSlug>/<repoSlug> redirects (301/308) to the repo. */
-export const repoSlugRedirects = sqliteTable(
-  "repo_slug_redirects",
+/** Old paths (a rename or a move of a repo or a folder), as GitLab's redirect routes: `<org>[/<folder>...]/<slug>`
+ *  redirects (301/308) to the repo or folder now there, and a path under an old folder path to the same path under
+ *  its new one (the longest old path a request starts with). */
+export const routeRedirects = sqliteTable(
+  "route_redirects",
   {
-    orgSlug: text("org_slug").notNull(),
-    repoSlug: text("repo_slug").notNull(),
-    repoId: text("repo_id")
-      .notNull()
-      .references(() => repos.id, { onDelete: "cascade" }),
+    /** The old path, without slashes at either end. */
+    path: text().primaryKey(),
+    repoId: text("repo_id").references(() => repos.id, { onDelete: "cascade" }),
+    folderId: text("folder_id").references(() => folders.id, { onDelete: "cascade" }),
     createdAt: real("created_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.orgSlug, t.repoSlug] })],
+  (t) => [check("route_redirects_one_target", sql`(${t.repoId} is null) <> (${t.folderId} is null)`)],
 );
 
 /** A repo's branches and tags as git last had them: URL routing reads refs here, not from git. */

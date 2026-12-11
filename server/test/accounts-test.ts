@@ -17,6 +17,8 @@
 //  - personal orgs (login, email, name; numbered; never reserved), sessions over HTTP, org slugs, API keys
 //  - the pages' endpoints (step 6): /api/sign-in-methods, /api/me, /api/orgs/<org> (what each viewer sees),
 //    org invitations by handle (owners only), accepted through better-auth
+//  - shared orgs (POST /api/orgs, a session or a token) and /api/me with a token; folders (plans/orgs-and-folders.md):
+//    made, listed, renamed, moved, deleted, and their own members (someone outside the org too)
 //  - access changes (step 7b): roles, membership, leaving, sign-out, bans, tokens and org deletion are reported to
 //    the server (AuthHooks.accessChanged), which checks the open documents' connections again (app/test/access-changes.mjs
 //    checks what those connections are told)
@@ -37,7 +39,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { OAuth2Server } from "oauth2-mock-server";
-import type { Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts";
+import type { FolderEntry, FolderMember, FolderPage, Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts";
 import { Access, type AccessScope } from "../src/access.ts";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { accountsRoute } from "../src/accounts-http.ts";
@@ -62,6 +64,8 @@ issuer.service.on("beforeUserinfo", (r: { body: Record<string, unknown> }) => {
 let server: Auth;
 /** What the server was told about access changes (AuthHooks.accessChanged). */
 const accessChanges: AccessScope[] = [];
+/** The orgs whose folders moved (AccountsHttp.orgChanged: their edge cache purged, their connections checked). */
+const orgChanges: string[] = [];
 let settings: AuthSettings;
 /** The first account's setup code, as main.ts makes it on a server with no users. */
 const setup = new SetupCode(dir);
@@ -70,7 +74,7 @@ const http = createServer((req, res) => {
   const parts = new URL(req.url ?? "/", "http://x").pathname.split("/").filter(Boolean);
   void (async () => {
     if (parts[0] === "api" && parts[1] === "auth") return server.handler(req, res);
-    if (await accountsRoute({ auth: server, accounts, access, publicUrl: settings.publicUrl, setup }, req, res, parts)) return;
+    if (await accountsRoute({ auth: server, accounts, access, publicUrl: settings.publicUrl, setup, orgChanged: async (orgId) => void orgChanges.push(orgId), accessChanged: async (scope) => void accessChanges.push(scope) }, req, res, parts)) return;
     res.writeHead(404).end();
   })().catch((e) => {
     // (As main.ts: a thrown bad() is its status)
@@ -575,7 +579,7 @@ test("the pages' endpoints: sign-in methods, /api/me, an org's page; invitations
   assert.equal(m.invited, true);
 
   // /api/me: nobody, then an owner with their personal org first
-  assert.deepEqual((await getJson<Me>("/api/me")).body, { user: null, orgs: [], invitations: [], publicRepos: true });
+  assert.deepEqual((await getJson<Me>("/api/me")).body, { user: null, orgs: [], folders: [], invitations: [], publicRepos: true });
   const owner = await signUp("owner@example.com", "Olive Owner", "olive");
   const ownerCookie = (await ctx.test.login({ userId: owner.id })).headers.get("cookie")!;
   const team = await server.instance.api.createOrganization({ headers: new Headers({ cookie: ownerCookie }), body: { name: "HW Team", slug: "hw-team" } });
@@ -631,6 +635,93 @@ test("the pages' endpoints: sign-in methods, /api/me, an org's page; invitations
   assert.equal(out.body.role, null);
   page = (await getJson<OrgPage>("/api/orgs/hw-team", memberCookie)).body;
   assert.deepEqual(page.repos.map((r) => r.slug).sort(), ["open-board", "secret-board"]);
+});
+
+test("folders: made, listed, renamed, moved, deleted; their own members (someone outside the org too)", async () => {
+  const owner = await signUp("fo@example.com", "Fay Owner", "fay");
+  const ownerCookie = (await ctx.test.login({ userId: owner.id })).headers.get("cookie")!;
+  const outsider = await signUp("cu@example.com", "Cy Customer", "cy");
+  const outsiderCookie = (await ctx.test.login({ userId: outsider.id })).headers.get("cookie")!;
+  const stranger = await signUp("st@example.com", "Stan Stranger", "stan");
+  const strangerCookie = (await ctx.test.login({ userId: stranger.id })).headers.get("cookie")!;
+  const { key } = await server.instance.api.createApiKey({ body: { name: "script", userId: owner.id } });
+  const org = await server.createOrg(owner.id, { name: "Acme Co", slug: "acme-co" });
+  const call = async <T>(method: string, path: string, headers: Record<string, string>, body?: unknown) => {
+    const r = await fetch(`${base}${path}`, { method, headers: { ...headers, "content-type": "application/json", origin: base }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: r.status, body: (await r.json()) as T };
+  };
+  const as = (cookie: string) => ({ cookie });
+
+  // Made by an editor or owner of where it goes (a session or a token); nested by `parent`
+  let r = await call<FolderEntry>("POST", "/api/orgs/acme-co/folders", as(ownerCookie), { name: "Customer" });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.deepEqual([r.body.slug, r.body.path, r.body.url], ["customer", "customer", "/acme-co/customer"]);
+  r = await call<FolderEntry>("POST", "/api/orgs/acme-co/folders", { authorization: `Bearer ${key}` }, { name: "Rev B", slug: "rev-b", parent: "customer" });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.url, "/acme-co/customer/rev-b");
+  assert.equal((await call("POST", "/api/orgs/acme-co/folders", as(ownerCookie), { name: "x", slug: "customer" })).status, 409);
+  assert.equal((await call("POST", "/api/orgs/acme-co/folders", as(ownerCookie), { name: "x", parent: "nope" })).status, 403);
+  assert.equal((await call("POST", "/api/orgs/acme-co/folders", as(ownerCookie), { name: "x", color: "red" })).status, 400);
+  assert.equal((await call("POST", "/api/orgs/acme-co/folders", as(ownerCookie), { name: "" })).status, 400);
+  assert.equal((await call("POST", "/api/orgs/acme-co/folders", as(strangerCookie), { name: "x" })).status, 403);
+  assert.equal((await call("POST", "/api/orgs/no-such-org/folders", as(strangerCookie), { name: "x" })).status, 403, "the same answer as an org they can't make folders in");
+  assert.equal((await call("POST", "/api/orgs/acme-co/folders", {}, { name: "x" })).status, 401);
+  const customer = (await accounts.folderTree(org.id)).child(null, "customer")!;
+  await accounts.createRepo({ orgId: org.id, folderId: customer.id, name: "main board" });
+
+  // The org's page: its top-level folders; a folder's page: what's in it, the folders above it, its members
+  let o = await call<OrgPage>("GET", "/api/orgs/acme-co", as(ownerCookie));
+  assert.deepEqual(o.body.folders.map((f) => f.url), ["/acme-co/customer"]);
+  assert.deepEqual(o.body.repos, [], "what's in a folder is on its page");
+  let f = await call<FolderPage>("GET", "/api/folders/acme-co/customer/rev-b", as(ownerCookie));
+  assert.equal(f.status, 200);
+  assert.deepEqual([f.body.folder.path, f.body.crumbs.map((c) => c.path), f.body.role, f.body.members], ["customer/rev-b", ["customer"], "owner", []]);
+  f = await call<FolderPage>("GET", "/api/folders/acme-co/customer", as(ownerCookie));
+  assert.deepEqual([f.body.folders.map((x) => x.slug), f.body.repos.map((x) => x.url)], [["rev-b"], ["/acme-co/customer/main-board"]]);
+  // Someone with no part in it: the same 404 as no folder
+  for (const path of ["/api/folders/acme-co/customer", "/api/folders/acme-co/nothing", "/api/orgs/acme-co"]) assert.equal((await call("GET", path, as(strangerCookie))).status, 404, path);
+
+  // Members of its own: its owners add them by handle (someone outside the org too); their role reaches inside
+  accessChanges.length = 0;
+  assert.equal((await call("PUT", "/api/folders/acme-co/customer/-/members/cy", as(strangerCookie), { role: "viewer" })).status, 404, "a folder they can't see");
+  assert.equal((await call("PUT", "/api/folders/acme-co/customer/-/members/nobody", as(ownerCookie), { role: "viewer" })).status, 404);
+  assert.equal((await call("PUT", "/api/folders/acme-co/customer/-/members/cy", as(ownerCookie), { role: "admin" })).status, 400);
+  const added = await call<{ members: FolderMember[] }>("PUT", "/api/folders/acme-co/customer/-/members/@Cy", as(ownerCookie), { role: "viewer" });
+  assert.equal(added.status, 200, JSON.stringify(added.body));
+  assert.deepEqual(added.body.members.map((m) => [m.handle, m.role]), [["cy", "viewer"]]);
+  assert.deepEqual(accessChanges.splice(0), [{ userId: outsider.id }]);
+  const me = (await call<Me>("GET", "/api/me", as(outsiderCookie))).body;
+  assert.deepEqual(me.folders.map((x) => [x.org, x.path, x.role, x.url]), [["acme-co", "customer", "viewer", "/acme-co/customer"]]);
+  o = await call<OrgPage>("GET", "/api/orgs/acme-co", as(outsiderCookie));
+  assert.deepEqual([o.status, o.body.role, o.body.members, o.body.folders.map((x) => x.slug)], [200, null, null, ["customer"]]);
+  f = await call<FolderPage>("GET", "/api/folders/acme-co/customer/rev-b", as(outsiderCookie));
+  assert.deepEqual([f.status, f.body.role], [200, "viewer"]);
+  // A viewer changes nothing
+  assert.equal((await call("PATCH", "/api/folders/acme-co/customer", as(outsiderCookie), { name: "Mine" })).status, 403);
+  assert.equal((await call("PUT", "/api/folders/acme-co/customer/-/members/stan", as(outsiderCookie), { role: "viewer" })).status, 403);
+  assert.equal((await call("POST", "/api/orgs/acme-co/folders", as(outsiderCookie), { name: "x", parent: "customer" })).status, 403);
+
+  // Renamed and moved by its owners (its old paths redirect: repos-test.ts, routes-test.ts); settings are checked
+  orgChanges.length = 0;
+  let p = await call<FolderPage>("PATCH", "/api/folders/acme-co/customer", as(ownerCookie), { slug: "cust", name: "Customer A" });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  assert.deepEqual([p.body.folder.url, p.body.folder.name], ["/acme-co/cust", "Customer A"]);
+  assert.deepEqual(orgChanges.splice(0), [org.id], "the org's paths changed: its edge cache purged, its connections checked");
+  assert.equal((await call("PATCH", "/api/folders/acme-co/cust", as(ownerCookie), { parent: "cust/rev-b" })).status, 409);
+  assert.equal((await call("PATCH", "/api/folders/acme-co/cust", as(ownerCookie), { parent: "nope" })).status, 403);
+  assert.equal((await call("PATCH", "/api/folders/acme-co/cust", as(ownerCookie), { settings: { colour: "red" } })).status, 400);
+  assert.equal((await call("PATCH", "/api/folders/acme-co/cust", as(ownerCookie), { owner: "x" })).status, 400);
+  p = await call<FolderPage>("PATCH", "/api/folders/acme-co/cust/rev-b", as(ownerCookie), { parent: "" });
+  assert.equal(p.body.folder.url, "/acme-co/rev-b");
+  assert.equal((await call("GET", "/api/folders/acme-co/cust/rev-b", as(ownerCookie))).status, 404, "the API names folders by their current path");
+
+  // Deleted only empty; anyone may leave a folder
+  assert.equal((await call("DELETE", "/api/folders/acme-co/cust", as(ownerCookie))).status, 409);
+  assert.equal((await call("DELETE", "/api/folders/acme-co/rev-b", as(outsiderCookie))).status, 404, "out of the folder they can see");
+  assert.equal((await call("DELETE", "/api/folders/acme-co/rev-b", as(ownerCookie))).status, 200);
+  assert.equal((await call("DELETE", "/api/folders/acme-co/cust/-/members/cy", as(outsiderCookie))).status, 200);
+  assert.equal((await call("GET", "/api/folders/acme-co/cust", as(outsiderCookie))).status, 404, "gone with the membership");
+  assert.deepEqual((await call<Me>("GET", "/api/me", as(outsiderCookie))).body.folders, []);
 });
 
 test("access changes are reported: roles, membership, leaving, sign-out, tokens, bans, users and orgs deleted", async () => {

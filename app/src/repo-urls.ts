@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // A repo's page URLs (plans/repo-model.md "URL scheme and canonicalization"; accounts-phase2.md step 4),
-// shared by the server (its routes, and the URLs its APIs give) and the pages and tools that open them:
+// shared by the server (its routes, and the URLs its APIs give) and the pages and tools that open them. <repo> here is
+// the repo's whole path: its org, the folders it's in, and its own slug (/<org>[/<folder>...]/<slug>:
+// plans/orgs-and-folders.md), which only the server can take apart (GET /api/repos/<page path> answers with the repo
+// and the rest):
 //
 //   /<org>/<repo>                           the repo's KiCad project when it has one, or the board uploaded alone
 //   /<org>/<repo>/<project path>            one of its projects: its directory; `<dir>/<stem>` when several share
@@ -29,12 +32,17 @@ export interface RepoContent {
   boards: { id: string }[];
 }
 
-/** GET /api/repos/<org>/<repo>: the repo, and each document's canonical URL. */
+/** GET /api/repos/<repo path>[/<project path>]: the repo, and each document's canonical URL. */
 export interface RepoInfo extends RepoContent {
   id: string;
-  /** The org's slug and the repo's (their current names, after a rename or transfer). */
+  /** The org's slug, the folder's path in it ("": none), the repo's slug, and its whole path "<org>[/<folder>]/<slug>"
+   *  (their current names, after a rename or move). */
   org: string;
+  folder: string;
   slug: string;
+  path: string;
+  /** The project path the request named after the repo's ("" for the repo itself). */
+  rest: string;
   name: string;
   description: string | null;
   visibility: "public" | "private";
@@ -49,10 +57,10 @@ export interface RepoInfo extends RepoContent {
 /** What a page URL opens: a project (schematic and board), or a board (alone, or a project's without its schematic). */
 export type PageTarget = { kind: "project"; id: string } | { kind: "board"; id: string; project: string | null };
 
-/** /<org>/<repo> */
-export const repoBase = (org: string, repo: string) => `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
-
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+
+/** /<org>[/<folder>]/<repo>, from the repo's whole path */
+export const repoBase = (path: string) => `/${encodePath(path)}`;
 
 /** Each project's path under its repo (see the top of the file): "" for the only project at the root. */
 export function projectPaths(projects: readonly Pick<RepoProjectEntry, "id" | "dirPath" | "name">[]): Map<string, string> {
@@ -81,14 +89,17 @@ export function pageUrls(base: string, content: RepoContent) {
   return { base, gitUrl: `${base}.git`, projects, boards };
 }
 
-/** A repo page's URL, taken apart (no lookup: the server checked the repo before serving the page). */
+/**
+ * A repo page's URL, taken apart as far as it can be without a lookup: where the repo's own path ends inside `path`
+ * only the server knows (folders), so `path` goes to GET /api/repos/<path>, whose `rest` is the project path.
+ */
 export interface RepoPageUrl {
-  org: string;
-  repo: string;
-  /** The project path ("": the repo's own page). */
-  rest: string;
+  /** The segments before /-/ (the repo's path, then a project's path on a project's page), joined by "/". */
+  path: string;
   /** /-/board: the board alone. */
   board: boolean;
+  /** /-/board/<project path>: the project path ("" for the repo's own). */
+  boardRest: string;
 }
 
 export function parseRepoPage(pathname: string): RepoPageUrl | null {
@@ -98,10 +109,19 @@ export function parseRepoPage(pathname: string): RepoPageUrl | null {
   } catch {
     return null;
   }
-  const [org, repo, ...more] = parts;
-  if (!org || !repo || !/^[a-z0-9-]+$/.test(org) || !/^[a-z0-9-]+$/.test(repo)) return null;
-  if (more[0] !== "-") return { org, repo, rest: more.join("/"), board: false };
-  return more[1] === "board" ? { org, repo, rest: more.slice(2).join("/"), board: true } : null;
+  const dash = parts.indexOf("-");
+  const before = dash < 0 ? parts : parts.slice(0, dash);
+  if (before.length < 2 || !/^[a-z0-9-]+$/.test(before[0])) return null;
+  const path = before.join("/");
+  if (dash < 0) return { path, board: false, boardRest: "" };
+  return parts[dash + 1] === "board" ? { path, board: true, boardRest: parts.slice(dash + 2).join("/") } : null;
+}
+
+/** What a repo page opens, from its URL (parseRepoPage) and the repo's record (GET /api/repos/<page.path>). */
+export function pageTargetOf(page: RepoPageUrl, info: RepoInfo): PageTarget | null {
+  // (/-/board: the repo's path alone before it)
+  if (page.board) return info.rest === "" ? resolvePage(info, page.boardRest, true) : null;
+  return resolvePage(info, info.rest, false);
 }
 
 /** What the page at @a rest (with @a board: /-/board) of a repo holding @a content opens, or null: nothing there. */
@@ -133,9 +153,9 @@ export async function documentAt(url: URL, getJson: <T>(path: string) => Promise
   const doc = url.searchParams.get("doc");
   if (url.pathname === "/" && doc) return { kind: "board", id: doc, project: null };
   const page = parseRepoPage(url.pathname);
-  if (!page) throw new Error(`not a SharedCopper page (https://host/<org>/<repo>[/<path>], or /?doc=<id>): ${url.href}`);
-  const info = await getJson<RepoInfo>(`/api/repos/${encodeURIComponent(page.org)}/${encodeURIComponent(page.repo)}`);
-  const target = resolvePage(info, page.rest, page.board);
+  if (!page) throw new Error(`not a SharedCopper page (https://host/<org>[/<folder>]/<repo>[/<path>], or /?doc=<id>): ${url.href}`);
+  const info = await getJson<RepoInfo>(`/api/repos/${encodePath(page.path)}`);
+  const target = pageTargetOf(page, info);
   if (!target) throw new Error(`no KiCad project or board at ${url.href}`);
   return target;
 }

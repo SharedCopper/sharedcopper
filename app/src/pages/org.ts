@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// /<org>: an organization (a user's personal one is their handle's page). Its repos the viewer can read; for its
+// /<org>: an organization (a user's personal one is their handle's page). Its folders (folder.ts) and the repos at
+// its top level the viewer can read; for its
 // members, who is in it with which role; for its owners, changing roles, removing members, inviting people by
 // handle (they accept on their home page), and the org's settings: whether its repos may be public, and what a
 // new repo starts as. GET /api/orgs/<org> says what the viewer may see; the changes go through better-auth's
@@ -8,6 +9,7 @@
 
 import type { Me, OrgMember, OrgPage, OrgRole } from "../account-types";
 import { authClient } from "./auth-client";
+import { folderList, newFolderForm } from "./folder";
 import { repoList } from "./repo-list";
 import { api, card, cardWithAction, confirmInline, field, h, roleArticle, roleLabel, rowMain, segmented, statusLine, time, toggle, unwrap } from "./ui";
 
@@ -31,8 +33,10 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
     h("header", { className: "page-head" }, h("h1", { text: org.name }), h("span", { className: "muted", text: org.slug }), org.personal ? h("span", { className: "badge", text: "Personal" }) : null),
   );
 
-  // ---- Repos
+  // ---- Folders and repos
   const canCreate = role === "owner" || role === "editor";
+  if (page.folders.length || canCreate)
+    main.append(card("Folders", folderList(page.folders, canCreate ? null : "No folders you can see."), canCreate ? newFolderForm(org.slug, "") : null));
   main.append(
     cardWithAction(
       "Repositories",

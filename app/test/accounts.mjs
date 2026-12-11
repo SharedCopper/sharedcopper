@@ -16,6 +16,7 @@
 //   A9  repo settings: public (then listed signed out), renamed (the old URL redirects), deleted (confirmed inline)
 //   A10 times: local, a tap shows UTC; the pages have no title= tooltips, native selects, radios, checkboxes or
 //       password fields
+//   A11 folders: one made on the org's page; /new?org=&folder= uploads into it; moved out in repo settings (redirects)
 //   B1–B12 access that changes while a document is open (access-changes.mjs)
 //
 //   node accounts.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb> --out <dir>
@@ -333,6 +334,50 @@ try {
       listed,
       old: [old.status, old.headers.get("location")],
       gone,
+      bad,
+    });
+    await ctx.close();
+  }
+
+  // ---- A11 folders (plans/orgs-and-folders.md): made on the org's page, a repo uploaded into one, moved out
+  {
+    const { ctx, page } = await open(testCookie);
+    await page.goto(`${base}/${TEST_ORG}`);
+    await page.waitForSelector("#new-folder");
+    await page.fill("#folder-name", "Customer Work");
+    const slug = await page.inputValue("#folder-slug");
+    await Promise.all([page.waitForURL(`${base}/${TEST_ORG}/customer-work`), page.click('#new-folder button[type="submit"]')]);
+    await page.waitForSelector("h1:has-text('Customer Work')");
+    await shot(page, "folder");
+    const newHref = await page.getAttribute('#page a.btn:has-text("New repository")', "href");
+    await page.goto(`${base}${newHref}`);
+    await page.waitForSelector(`#into [data-org="${TEST_ORG}/customer-work"][aria-checked="true"]`);
+    await page.setInputFiles("#files", [board]);
+    await page.fill("#title", "Folder board");
+    await Promise.all([page.waitForURL((u) => u.pathname.startsWith(`/${TEST_ORG}/customer-work/`), { timeout: 120000 }), page.click("#submit")]);
+    const inFolder = new URL(page.url()).pathname;
+    const repoSlug = inFolder.split("/")[3];
+    await page.goto(`${base}/${TEST_ORG}/customer-work`);
+    await page.waitForSelector(`[data-repo="${TEST_ORG}/customer-work/${repoSlug}"]`);
+    await page.goto(`${base}/${TEST_ORG}/customer-work/${repoSlug}/-/settings`);
+    await page.waitForSelector("#repo-folder");
+    const folderValue = await page.inputValue("#repo-folder");
+    // (Renamed in the folder first: the setup's repo has its name at the top level)
+    await page.fill("#repo-slug", "folder-board");
+    await Promise.all([page.waitForURL(`${base}/${TEST_ORG}/customer-work/folder-board/-/settings`), page.click("#rename")]);
+    await page.waitForSelector("#repo-folder");
+    await page.fill("#repo-folder", "");
+    await Promise.all([page.waitForURL(`${base}/${TEST_ORG}/folder-board/-/settings`), page.click("#move-folder")]);
+    const old = await fetch(`${base}/${TEST_ORG}/customer-work/${repoSlug}`, { redirect: "manual" });
+    const bad = await forbidden(page);
+    step({
+      name: "A11 folders: made on the org's page, a repo uploaded into one (/new?folder=), renamed and moved out (the old URL redirects)",
+      ok: slug === "customer-work" && newHref === `/new?org=${TEST_ORG}&folder=customer-work` && folderValue === "customer-work" && old.status === 301 && old.headers.get("location") === `/${TEST_ORG}/folder-board` && !bad.length,
+      slug,
+      newHref,
+      inFolder,
+      folderValue,
+      old: [old.status, old.headers.get("location")],
       bad,
     });
     await ctx.close();

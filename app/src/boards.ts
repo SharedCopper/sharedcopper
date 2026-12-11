@@ -4,7 +4,7 @@
 // /<org>/<repo>: app/src/repo-urls.ts), see a project's sheet hierarchy, download a board or a project (a
 // Download menu), delete one (confirmed inline in its row; a project's board goes with its project). /new is the
 // upload alone: a board or a whole KiCad project (a folder, or its zip), or another tool's board (converted to
-// KiCad in this browser or on the server), into a new repo of one of the user's orgs (chips; ?org=<slug> picks it).
+// KiCad in this browser or on the server), into a new repo in one of the user's orgs or folders (chips; ?org=<slug>[&folder=<path>] picks it).
 
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
@@ -12,7 +12,7 @@ import "./feedback/errors";
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
 import { convertedBoard, importFailure, isOtherToolBoard, OTHER_TOOL_EXTENSIONS, type ImportReply } from "./convert-formats";
 import type { ConvertMessage, ConvertRequest } from "./convert.worker";
-import type { InvitationForMe, OrgSummary, RepoList } from "./account-types";
+import type { InvitationForMe, Me, RepoList } from "./account-types";
 import { accountMenu, loadMe, loginUrl } from "./pages/menu";
 import { repoList } from "./pages/repo-list";
 import { caret, h, menuButton, roleArticle, segmented, time } from "./pages/ui";
@@ -77,9 +77,9 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 // ---- the account (plans/accounts-phase2.md step 6): the menu, invitations, the repo list, where uploads go
 
-/** /new: the upload alone (a new repository), into ?org=<slug> if given. */
+/** /new: the upload alone (a new repository), into ?org=<slug> (and ?folder=<its path>) if given. */
 const newRepoPage = location.pathname === "/new";
-/** The organization uploads go into (its slug), remembered in this browser. */
+/** Where uploads go: "<org>[/<folder path>]", remembered in this browser. */
 const INTO_KEY = "sharedcopper.org";
 let into = "";
 
@@ -91,16 +91,38 @@ function readInto() {
   }
 }
 
-/** The orgs the user can make repos in. */
-const canCreateIn = (orgs: OrgSummary[]) => orgs.filter((o) => o.role === "owner" || o.role === "editor");
+interface Target {
+  value: string;
+  label: string;
+  personal: boolean;
+}
 
-/** The orgs the user can make repos in, as chips: ?org=, else the last one used, else their own. */
-function intoChips(can: OrgSummary[]) {
-  const asked = new URLSearchParams(location.search).get("org") ?? readInto();
-  into = can.find((o) => o.slug === asked)?.slug ?? can.find((o) => o.personal)?.slug ?? can[0]?.slug ?? "";
+/** Where the user can make repos: the orgs they're an editor or owner of, the folders they are themselves
+ *  (plans/orgs-and-folders.md), and ?org= with ?folder= in one of those (the server checks it again). */
+function intoTargets(me: Me): Target[] {
+  const orgs = me.orgs.filter((o) => o.role === "owner" || o.role === "editor");
+  const folders = me.folders.filter((f) => f.role === "owner" || f.role === "editor");
+  const t: Target[] = [
+    ...orgs.map((o) => ({ value: o.slug, label: o.personal ? `${o.slug} (you)` : o.slug, personal: o.personal })),
+    ...folders.map((f) => ({ value: `${f.org}/${f.path}`, label: `${f.org}/${f.path}`, personal: false })),
+  ];
+  const q = new URLSearchParams(location.search);
+  const org = q.get("org");
+  const folder = q.get("folder")?.replace(/^\/+|\/+$/g, "");
+  const asked = org && folder ? `${org}/${folder}` : null;
+  const inside = (f: (typeof folders)[number]) => f.org === org && (folder === f.path || folder?.startsWith(`${f.path}/`));
+  if (asked && !t.some((x) => x.value === asked) && (orgs.some((o) => o.slug === org) || folders.some(inside))) t.push({ value: asked, label: asked, personal: false });
+  return t;
+}
+
+/** Where the new repo goes, as chips: ?org= (with ?folder=), else the last one used, else their own org. */
+function intoChips(can: Target[]) {
+  const q = new URLSearchParams(location.search);
+  const asked = q.get("org") ? [q.get("org"), q.get("folder")?.replace(/^\/+|\/+$/g, "")].filter(Boolean).join("/") : readInto();
+  into = can.find((o) => o.value === asked)?.value ?? can.find((o) => o.personal)?.value ?? can[0]?.value ?? "";
   const chips = segmented(
-    "Organization",
-    can.map((o) => ({ value: o.slug, label: o.personal ? `${o.slug} (you)` : o.slug })),
+    "Organization or folder",
+    can.map((o) => ({ value: o.value, label: o.label })),
     into,
     (v) => {
       into = v;
@@ -114,6 +136,7 @@ function intoChips(can: OrgSummary[]) {
   for (const b of chips.el.querySelectorAll<HTMLButtonElement>("button")) b.dataset.org = b.dataset.value;
   $("into").replaceWith(Object.assign(chips.el, { id: "into" }));
   $("into").setAttribute("aria-labelledby", "into-label");
+  if (can.some((o) => o.value.includes("/"))) $("into-label").textContent = "Organization or folder";
 }
 
 /** Invitations to join an org: accept or decline here. */
@@ -150,7 +173,7 @@ async function account() {
   const me = await loadMe();
   $("account-slot").replaceWith(accountMenu(me));
   const signedIn = !!me?.user;
-  const can = me?.user ? canCreateIn(me.orgs) : [];
+  const can = me?.user ? intoTargets(me) : [];
   if (me?.user) invitations(me.invitations);
   if (newRepoPage) {
     if (!signedIn) return location.replace(loginUrl());
@@ -162,7 +185,7 @@ async function account() {
       $("upload-card").hidden = false;
     } else {
       $("repos-card").hidden = false;
-      $("repos").replaceChildren(h("p", { className: "muted", text: "You're not an editor or owner of any organization, so you can't add repositories yet. Ask an organization's owner to invite you." }));
+      $("repos").replaceChildren(h("p", { className: "muted", text: "You're not an editor or owner of any organization or folder, so you can't add repositories yet. Ask an organization's owner to invite you." }));
     }
     return;
   }
@@ -644,7 +667,10 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   if (k.kind === "none") return;
   const form = new FormData();
   form.append("title", $<HTMLInputElement>("title").value);
-  form.append("org", into);
+  // ("<org>[/<folder path>]": POST /api/projects takes them apart)
+  const [org, ...folder] = into.split("/");
+  form.append("org", org);
+  if (folder.length) form.append("folder", folder.join("/"));
   submit.disabled = true;
   if (k.kind === "convert") {
     try {
