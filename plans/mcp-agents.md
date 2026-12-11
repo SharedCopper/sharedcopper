@@ -127,3 +127,5 @@ checks, and edits as a named collaborator that people see live in the editor.
   under review becomes a proposal (`reviewRequired` says which level); schematics refuse all but dryRun under
   review. mcp-test 31/31, accounts browser suite 27/27 (A12), server accounts/repos/routes tests pass;
   `access-test` not run (its fixture `.cache/testboards/esp-xb2-import` is on no sentinel tree now).
+- 2026-12-11: Deployed: app.sharedcopper.com `/health` revision 95e1726 (contains B5 through 5a); `POST /api/mcp`
+  answers 401 with `WWW-Authenticate: Bearer`. Left in step 9: connecting Claude Code with a real token.
