@@ -7,8 +7,7 @@
 //  - the gate: a signed-in user who hasn't accepted gets a 403 terms_required (an API call, git) or is sent to
 //    /terms?next=<path> (a page load); signed-out requests, and the terms, sign-in and shared files, pass
 //  - accepting: GET /api/legal says whether they have; POST /api/legal/accept takes the dates they read (an old pair is
-//    a 409), from a session only, records it once, and sets their personal org's AI training setting; new effective
-//    dates ask again
+//    a 409), from a session only, and records it once; new effective dates ask again
 //
 //   node --test server/test/terms-test.ts
 
@@ -140,11 +139,10 @@ test("the gate: refused until accepted; signed out and open paths pass", async (
   for (const path of ["/terms", "/api/me", "/api/auth/get-session"]) assert.equal(await (await call(path, { user: "ada", page: path === "/terms" })).text(), "routed", path);
 });
 
-test("accepting: the dates read, from a session, once; the personal org's AI training setting", async () => {
+test("accepting: the dates read, from a session, once", async () => {
   const legal = (await (await call("/api/legal", { user: "ada" })).json()) as Legal;
   assert.equal(legal.terms.title, "Terms");
   assert.equal(legal.accepted, false);
-  assert.equal(legal.aiTraining, true);
   assert.equal(((await (await call("/api/legal")).json()) as Legal).accepted, null);
 
   const dates = { terms: "2026-12-11", privacy: "2026-12-10" };
@@ -153,18 +151,16 @@ test("accepting: the dates read, from a session, once; the personal org's AI tra
   // A page loaded before the documents changed accepts nothing
   assert.equal((await call("/api/legal/accept", { user: "ada", body: { ...dates, terms: "2026-01-01" } })).status, 409);
   assert.equal((await call("/api/legal/accept", { user: "ada", body: { ...dates, other: 1 } })).status, 400);
-  assert.equal((await call("/api/legal/accept", { user: "ada", body: { ...dates, aiTraining: "no" } })).status, 400);
+  // (The AI training setting isn't the user's to choose here: a server admin's, accounts-test)
+  assert.equal((await call("/api/legal/accept", { user: "ada", body: { ...dates, aiTraining: false } })).status, 400);
   assert.equal(await terms.accepted("ada"), false);
 
-  assert.equal((await call("/api/legal/accept", { user: "ada", body: { ...dates, aiTraining: false } })).status, 204);
+  assert.equal((await call("/api/legal/accept", { user: "ada", body: dates })).status, 204);
   assert.equal((await call("/api/legal/accept", { user: "ada", body: dates })).status, 204);
   assert.equal(await terms.accepted("ada"), true);
   const rows = meta.drizzle.select().from(t.termsAcceptances).all();
   assert.deepEqual(rows.map((r) => [r.userId, r.terms, r.privacy]), [["ada", "2026-12-11", "2026-12-10"]]);
-  const org = (await accounts.personalOrg("ada"))!;
-  assert.equal((await accounts.orgSettings(org.id))?.aiTraining, false);
-  // Bob's own setting is untouched, and he's still asked
-  assert.equal((await accounts.orgSettings((await accounts.personalOrg("bob"))!.id))?.aiTraining, true);
+  // Bob's still asked
   assert.equal((await call("/api/projects", { user: "bob" })).status, 403);
 
   // Accepted: through the gate, and /api/legal says so

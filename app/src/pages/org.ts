@@ -203,7 +203,7 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
 
     // Settings: public repos (the server must allow them too), and a new repo's visibility (public only while allowed)
     const saved = statusLine();
-    const update = async (data: { allowPublicRepos?: boolean; defaultVisibility?: "public" | "private"; aiTraining?: boolean }) => {
+    const update = async (data: { allowPublicRepos?: boolean; defaultVisibility?: "public" | "private" }) => {
       saved.set("");
       try {
         unwrap(await authClient.organization.update({ data, organizationId: org.id }));
@@ -256,7 +256,6 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
         h("h2", { text: "Organization settings" }),
         allow.el,
         h("div", { className: "field" }, h("span", { text: "New repositories start as" }), visibility.el),
-        ...aiTrainingControl(org.aiTraining, update),
         saved.el,
         review.el,
       ),
@@ -265,22 +264,41 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
 
   // ---- Names (owners, server admins)
   if (owner || me.user?.admin) main.append(namesCard(org, !!me.user?.admin));
+
+  // ---- AI training (owners, server admins), where the server's terms reserve it
+  if (org.aiTraining !== null && (owner || me.user?.admin)) main.append(aiTrainingCard(org.slug, org.aiTraining, !!me.user?.admin));
 }
 
-/** AI training on the org's private repos, where the server's terms reserve it (server/src/terms.ts; null: they don't):
- *  the switch and what it means. */
-function aiTrainingControl(on: boolean | null, update: (data: { aiTraining: boolean }) => Promise<boolean>): HTMLElement[] {
-  if (on === null) return [];
-  const training = toggle("Use private projects to improve SharedCopper's AI", on, async (v) => {
-    if (!(await update({ aiTraining: v }))) training.set(!v);
-  });
-  const about = h(
-    "p",
-    { className: "muted small" },
-    "SharedCopper's AI features may learn from this organization's private repositories while this is on. Public repositories may be used either way. ",
-    h("a", { href: "/terms#ai-and-machine-learning", text: "Terms of Service" }),
+/** Whether the org's private repos may train SharedCopper's AI (server/src/terms.ts). Owners see it; a server admin
+ *  changes it (off for a paid plan, or by agreement: PUT /api/orgs/<slug>/ai-training). */
+function aiTrainingCard(slug: string, on: boolean, admin: boolean) {
+  const label = "Use private projects to improve SharedCopper's AI";
+  const status = statusLine();
+  const state = h("p", { text: on ? "On: this organization's private repositories may be used." : "Off: this organization's private repositories aren't used." });
+  const save = async (v: boolean) => {
+    status.set("");
+    try {
+      await api(`/api/orgs/${encodeURIComponent(slug)}/ai-training`, { method: "PUT", body: { aiTraining: v } });
+      status.set("Saved.");
+    } catch (e) {
+      status.set(`Not saved: ${(e as Error).message}`, true);
+      control?.set(!v);
+    }
+  };
+  const control = admin ? toggle(label, on, (v) => void save(v)) : null;
+  const section = card(
+    "AI training",
+    control ? control.el : state,
+    h(
+      "p",
+      { className: "muted small" },
+      "Public repositories may be used either way. We turn this off for paid plans that include it, or by agreement. ",
+      h("a", { href: "/terms#ai-and-machine-learning", text: "Terms of Service" }),
+    ),
+    status.el,
   );
-  return [training.el, about];
+  section.id = "ai-training";
+  return section;
 }
 
 /** Owners and server admins: the org's names. The main one is in its URLs; each alias sends its links there. Owners

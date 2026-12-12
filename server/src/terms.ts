@@ -9,7 +9,7 @@
 //   GET  /api/legal          anyone: the documents (Legal), and whether the signed-in user accepted them; 404 without
 //                            terms
 //   POST /api/legal/accept   a signed-in session: {terms, privacy} (the effective dates the user read: a pair that's no
-//                            longer current is a 409), aiTraining? (their personal org's setting); 204
+//                            longer current is a 409); 204
 //
 // The gate (Terms.gate, before main.ts routes a request): a signed-in user (a session, or a token: git, scripts, agents)
 // who hasn't accepted gets a 403 {error, code: "terms_required", url}, and a page load is sent to /terms?next=<path>,
@@ -184,7 +184,6 @@ export class Terms {
         terms: this.terms,
         privacy: this.privacy,
         accepted: v ? await this.accepted(v.userId) : null,
-        aiTraining: v ? ((await this.personalSettings(v.userId))?.aiTraining ?? null) : null,
       };
       json(res, 200, body);
       return true;
@@ -195,23 +194,13 @@ export class Terms {
     if (!v) throw bad(401, "sign in first");
     if (v.via !== "session") throw bad(403, "accept the terms from a signed-in browser, not with a token");
     const b = await readJson(req);
-    for (const k of Object.keys(b)) if (!["terms", "privacy", "aiTraining"].includes(k)) throw bad(400, `unknown field ${JSON.stringify(k)} (terms, privacy, aiTraining)`);
-    if (b.aiTraining !== undefined && typeof b.aiTraining !== "boolean") throw bad(400, "aiTraining must be true or false");
+    for (const k of Object.keys(b)) if (!["terms", "privacy"].includes(k)) throw bad(400, `unknown field ${JSON.stringify(k)} (terms, privacy)`);
     // (What the user read: a page left open across a change of the documents accepts nothing)
     if (b.terms !== this.terms.effective || b.privacy !== this.privacy.effective)
       throw bad(409, "the terms changed since this page loaded: reload it, read them, and accept again");
-    if (b.aiTraining !== undefined) {
-      const org = await this.d.accounts.personalOrg(v.userId);
-      if (org) await this.d.accounts.setOrgSettings(org.id, { aiTraining: b.aiTraining });
-    }
     await this.accept(v.userId);
     res.writeHead(204, { ...isolation, "Cache-Control": "private, no-store" });
     res.end();
     return true;
-  }
-
-  private async personalSettings(userId: string) {
-    const org = await this.d.accounts.personalOrg(userId);
-    return org ? this.d.accounts.orgSettings(org.id) : null;
   }
 }

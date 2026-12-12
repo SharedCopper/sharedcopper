@@ -57,10 +57,10 @@ We may use your content to train and improve SharedCopper's AI and machine learn
 suggestions, design review, and routing.
 
 - **Public projects** may always be used for this.
-- **Private projects** may be used unless their organization turns this off. An organization's owners can change
-  **Use private projects to improve SharedCopper's AI** in the organization's settings at any time. It's on by
-  default, and you can review it when you accept these terms.
-- If you turn it off, we stop using that organization's private projects for training from then on. Models that are
+- **Private projects** may be used too, unless we've turned this off for their organization. We do that for
+  organizations on a paid plan that includes it, or by agreement with us; ask at legal@sharedcopper.com. An
+  organization's settings show whether its private projects may be used.
+- Once it's off, we stop using that organization's private projects for training from then on. Models that are
   already trained aren't retrained.
 - We don't build features to reproduce your private designs for other users.
 - When an AI feature sends your content to an outside model provider, we use providers whose terms prohibit

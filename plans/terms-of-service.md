@@ -10,8 +10,12 @@ SharedCopper internally, but won't share anything they make.
 - **Contracting party:** TWILL Technology Inc., a California corporation (the user is co-owner and on its board; the
   board approved SharedCopper). California law.
 - **AI training: reserved now, opt-out** (user, 2026-12-11, "Reserve it now"; matches the business plan's opt-out
-  decision of 2026-11-25). Public projects may be used; private projects too unless their organization turns it off.
-  So the opt-out toggle ships with these terms.
+  decision of 2026-11-25). Public projects may be used; private projects too unless it's off for their organization.
+- **Only a paid plan, or an admin, turns AI training off** (user, 2026-12-12: "only if paid or admin controlled org").
+  Owners see the setting; a server admin changes it (`PUT /api/orgs/<slug>/ai-training`, the org page's AI training
+  card). No paid plans exist yet: when they do, the plans that include it turn it off. The accept panel has no switch.
+- **Email addresses are noted in ops** (user, 2026-12-12): commented under `email:` in ops'
+  `cloudflare/config/projects/sharedcopper.yaml`, so it's clear which need a recipient later.
 - **Contact addresses:** sharedcopper.com has a catch-all to the user (Cloudflare Email Routing MX). One address per
   purpose, so we see how people use them: `legal@sharedcopper.com` (terms, notices, takedowns) and
   `privacy@sharedcopper.com` (data access and deletion).
@@ -29,17 +33,17 @@ SharedCopper internally, but won't share anything they make.
 ## Plan
 
 1. [x] Draft `docs/legal/terms.md` and `docs/legal/privacy.md`
-2. [ ] **Blocked:** Gemini 4 Neon review of both, and of the accept panel's and org switch's copy (public-facing-review).
-   2026-12-11 2:30 PM PST: the Antigravity quota was used up ("Resets in 23h28m"), so about 2026-12-12 2:00 PM PST.
+2. [ ] **Blocked:** Gemini 4 Neon review of both, and of the accept panel's and org AI training card's copy
+   (public-facing-review). 2026-12-11 2:30 PM PST: the Antigravity quota was used up ("Resets in 23h28m"), so about
+   2026-12-12 2:00 PM PST. The user (2026-12-12): wait for it before going live.
 3. [x] Server: `server/src/terms.ts` (`TERMS_DIR`, `/api/legal`, `/api/legal/accept`, the gate before routing and on
    WebSocket upgrades), `terms_acceptances` + `organization.ai_training` (migration `20261211223120_terms_acceptance`)
 4. [x] App: `/terms`, `/privacy` (`app/src/pages/legal.ts`, accept panel); `loadMe` and `api()` send to `/terms`; the
    org settings switch; footer links and a note on `/login` where the server has terms
 5. [x] Tests (`server/test/terms-test.ts`; accounts-test updated); `docs/deploy.md` env table and routes
-6. [ ] **Current.** Committed `a79f7f1` on local `master`, **not pushed**: it sits on the usage-quotas thread's
-   unpushed commits (`c0d71b9`, `0f1aeb7`) and the org-aliases one (`eb62e61`), and usage quotas must not reach the
-   remote before ops sets `QUOTAS` (`plans/usage-quotas.md`: the image stops without it). Push once they're pushed,
-   in order. Then check the image with `TERMS_DIR=/app/legal` on sentinel.
+6. [x] Pushed 2026-12-12 as `c999e3f` by the "Work Through Outstanding Plan Items" thread, with the quotas and aliases
+   commits. Inert on app.sharedcopper.com until ops sets `TERMS_DIR`. The paid/admin-only AI training change follows
+   it. Still to do: check the image with `TERMS_DIR=/app/legal` on sentinel.
    - When rebasing onto `origin/master`: it has `20261211195917_oauth_mcp` (B5 step 8), made beside this branch's
      migrations. Regenerate `20261211223120_terms_acceptance` after the others are rebased, so its `snapshot.json`
      includes the OAuth tables (else the next `db:generate` re-creates them). Done 2026-12-12: now

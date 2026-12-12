@@ -233,8 +233,8 @@ function orgSettingsProblem(o: Record<string, unknown>) {
     throw new APIError("BAD_REQUEST", { message: 'defaultVisibility must be "public" or "private"' });
   if (o.agentReview !== undefined && o.agentReview !== "review" && o.agentReview !== "live")
     throw new APIError("BAD_REQUEST", { message: 'agentReview must be "review" or "live"' });
-  if (o.aiTraining !== undefined && typeof o.aiTraining !== "boolean")
-    throw new APIError("BAD_REQUEST", { message: "aiTraining must be true or false" });
+  if (o.aiTraining !== undefined)
+    throw new APIError("FORBIDDEN", { message: "aiTraining: only a server admin changes it (PUT /api/orgs/<slug>/ai-training)" });
 }
 
 /** better-auth's options for this server: main.ts's instance, admin.ts's and the tests' (with testUtils);
@@ -381,7 +381,9 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
                *  step 5a; strictest wins with its folders', repos' and tokens'); "live" or unset: they don't. */
               agentReview: { type: "string", required: false, input: true },
               /** Whether this org's private repos may be used to train the operator's AI features, where the
-               *  server's terms (TERMS_DIR: terms.ts) reserve that; owners change it. Public repos may be either way. */
+               *  server's terms (TERMS_DIR: terms.ts) reserve that; a server admin turns it off (accounts-http.ts
+               *  PUT /api/orgs/<slug>/ai-training: a paid plan's, or by agreement), never its owners. Public repos may be
+               *  either way. */
               aiTraining: { type: "boolean", required: false, defaultValue: true, input: true },
             },
           },

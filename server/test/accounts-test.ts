@@ -37,6 +37,7 @@ import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import { OAuth2Server } from "oauth2-mock-server";
 import type { AliasRequest, FolderEntry, FolderMember, FolderPage, Me, OrgPage, SignInMethods } from "../../app/src/account-types.ts";
@@ -47,6 +48,10 @@ import { Auth, authOptions, authSecret, INVITE_COOKIE, INVITE_REQUIRED, LAST_SIG
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
 import { FsStorageMeter, NO_LIMITS, Quotas } from "../src/quotas.ts";
+import { loadLegal, Terms } from "../src/terms.ts";
+
+/** The hosted service's own terms (docs/legal/). */
+const LEGAL = fileURLToPath(new URL("../../docs/legal", import.meta.url));
 
 const dir = mkdtempSync(join(tmpdir(), "sc-accounts-"));
 const meta = new MetaDb(join(dir, DB_FILE));
@@ -68,6 +73,8 @@ let server: Auth;
 const accessChanges: AccessScope[] = [];
 /** The orgs whose folders moved (AccountsHttp.orgChanged: their edge cache purged, their connections checked). */
 const orgChanges: string[] = [];
+/** The server's terms (TERMS_DIR): none, except in the test that sets them. */
+let terms: Terms | null = null;
 let settings: AuthSettings;
 /** The first account's setup code, as main.ts makes it on a server with no users. */
 const setup = new SetupCode(dir);
@@ -76,7 +83,7 @@ const http = createServer((req, res) => {
   const parts = new URL(req.url ?? "/", "http://x").pathname.split("/").filter(Boolean);
   void (async () => {
     if (parts[0] === "api" && parts[1] === "auth") return server.handler(req, res);
-    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async (orgId) => void orgChanges.push(orgId), accessChanged: async (scope) => void accessChanges.push(scope), quotas, terms: null }, req, res, parts)) return;
+    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async (orgId) => void orgChanges.push(orgId), accessChanged: async (scope) => void accessChanges.push(scope), quotas, terms }, req, res, parts)) return;
     res.writeHead(404).end();
   })().catch((e) => {
     // (As main.ts: a thrown bad() is its status)
@@ -494,6 +501,39 @@ test("an org's aliases: owners ask, a server admin adds; owners remove and promo
   assert.deepEqual(await r.json(), { slug: "nom", aliases: [], aliasRequests: [] });
   assert.equal((await send(me, "DELETE", "/api/orgs/nom/aliases/names")).status, 404);
   assert.equal(await accounts.orgSlugTaken("names"), false);
+});
+
+test("AI training on an org's private repos: shown where the server has terms; only a server admin changes it", async () => {
+  const owner = await signUp("trains@example.com", "Trains", "trains", true);
+  const j = new Jar();
+  for (const c of (await ctx.test.login({ userId: owner.id })).headers.get("cookie")!.split("; ")) j.cookies.set(c.slice(0, c.indexOf("=")), c.slice(c.indexOf("=") + 1));
+  const send = (jar: Jar, method: string, path: string, body?: unknown) =>
+    jar.fetch(path, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
+  const org = (await accounts.personalOrg(owner.id))!;
+
+  // No terms: no setting
+  assert.equal(((await (await j.fetch("/api/orgs/trains")).json()) as OrgPage).org.aiTraining, null);
+  assert.equal((await send(adminJar, "PUT", "/api/orgs/trains/ai-training", { aiTraining: false })).status, 404);
+
+  terms = new Terms({ db: meta, accounts, viewer: (req) => server.requestViewer(req), publicUrl: settings.publicUrl }, loadLegal(LEGAL));
+  try {
+    assert.equal(((await (await j.fetch("/api/orgs/trains")).json()) as OrgPage).org.aiTraining, true);
+    // Its owner can't turn it off, here or through better-auth
+    let r = await send(j, "PUT", "/api/orgs/trains/ai-training", { aiTraining: false });
+    assert.equal(r.status, 403, await r.clone().text());
+    r = await send(j, "POST", "/api/auth/organization/update", { organizationId: org.id, data: { aiTraining: false } });
+    assert.equal(r.status, 403, await r.clone().text());
+    assert.equal((await accounts.orgSettings(org.id))?.aiTraining, true);
+    // A server admin can
+    assert.equal((await send(adminJar, "PUT", "/api/orgs/trains/ai-training", { aiTraining: "no" })).status, 400);
+    assert.equal((await send(adminJar, "PUT", "/api/orgs/trains/ai-training", { aiTraining: false, other: 1 })).status, 400);
+    assert.equal((await send(adminJar, "GET", "/api/orgs/trains/ai-training")).status, 405);
+    r = await send(adminJar, "PUT", "/api/orgs/trains/ai-training", { aiTraining: false });
+    assert.deepEqual(await r.json(), { aiTraining: false });
+    assert.equal(((await (await j.fetch("/api/orgs/trains")).json()) as OrgPage).org.aiTraining, false);
+  } finally {
+    terms = null;
+  }
 });
 
 test("passkey-first sign-up from an invite, then passkey sign-in; nothing is made without an invite", async () => {

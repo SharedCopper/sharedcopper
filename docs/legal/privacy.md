@@ -32,8 +32,8 @@ or analytics trackers.
 - To keep the Service secure and prevent abuse.
 - To support you and answer your messages.
 - To develop and improve SharedCopper, including viewing your content internally and training AI features, as
-  described in the [Terms of Service](/terms#your-content-belongs-to-you). Organization owners can turn off AI training
-  on private projects in their organization's settings.
+  described in the [Terms of Service](/terms#your-content-belongs-to-you). We turn off AI training on an
+  organization's private projects for paid plans that include it, or by agreement.
 - To send you important messages about your account or the Service. We don't send marketing email.
 
 ## Who we share it with
@@ -65,7 +65,8 @@ processed in the United States.
 
 - **See and export your content:** open it in the Service, or clone a project with Git.
 - **Correct your details:** update them with your sign-in provider, or in your account settings.
-- **Turn off AI training** on an organization's private projects in its settings.
+- **Ask about AI training** on an organization's private projects at
+  [legal@sharedcopper.com](mailto:legal@sharedcopper.com). Its settings show whether they may be used.
 - **Delete your account and content:** email [privacy@sharedcopper.com](mailto:privacy@sharedcopper.com).
 - **Ask what we hold about you**, or ask any other privacy question, at the same address.
 

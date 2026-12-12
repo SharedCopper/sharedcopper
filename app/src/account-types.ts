@@ -88,8 +88,6 @@ export interface Legal {
   privacy: LegalDoc;
   /** Whether the signed-in user accepted this pair; null signed out. */
   accepted: boolean | null;
-  /** Their personal org's AI training setting; null signed out. */
-  aiTraining: boolean | null;
 }
 
 /** A repo in a list (the home page, an org's page). */

@@ -55,6 +55,9 @@
 //                                           openDocs?}} sets the org's own limits over the server's QUOTAS (a number,
 //                                           or null: no limit; a key left out: the server's), {limits: null} removes
 //                                           them -> OrgUsage
+//   PUT /api/orgs/<slug>/ai-training        server admins, on a server with terms (TERMS_DIR): {aiTraining} whether
+//                                           the org's private repos may train the operator's AI (off: a paid plan's,
+//                                           or by agreement; its owners can't change it) -> {aiTraining}
 //   (<slug> may be any of the org's names; GET /api/orgs/<slug> answers with the main one, and its aliases)
 //
 // The pages change the rest through better-auth itself (/api/auth/organization/*: roles, removals, settings,
@@ -158,6 +161,10 @@ export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: 
   }
   if (parts[0] === "api" && parts[1] === "orgs" && parts.length === 4 && (parts[3] === "usage" || parts[3] === "quota")) {
     await orgUsage(d, req, res, parts[2], parts[3]);
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "orgs" && parts.length === 4 && parts[3] === "ai-training") {
+    await orgAiTraining(d, req, res, parts[2]);
     return true;
   }
   return false;
@@ -332,6 +339,24 @@ async function orgUsage(d: AccountsHttp, req: IncomingMessage, res: ServerRespon
     usage.override = await d.quotas.override(o.id);
   }
   json(res, 200, usage);
+}
+
+/** PUT /api/orgs/<slug>/ai-training (server admins): whether the org's private repos may train the operator's AI, where
+ *  the server's terms reserve that (terms.ts). Its owners don't change it: it's off for a paid plan, or by agreement. */
+async function orgAiTraining(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, slug: string) {
+  if (!d.terms) return json(res, 404, { error: "this server has no terms, so no AI training setting" });
+  if (req.method !== "PUT") return json(res, 405, { error: "method not allowed" });
+  const viewer = await d.auth.requestViewer(req);
+  if (!viewer) return json(res, 401, { error: "sign in first (or send a token: Authorization: Bearer scp_...)" });
+  const o = await d.accounts.orgBySlug(slug);
+  const role = o ? await d.accounts.role(viewer.userId, o.id) : null;
+  if (!o || (!role && !viewer.admin)) return json(res, 404, { error: `no organization ${slug}` });
+  if (!viewer.admin) return json(res, 403, { error: "only a server admin can change an organization's AI training setting" });
+  const b = await readJson(req);
+  for (const k of Object.keys(b)) if (k !== "aiTraining") return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (aiTraining)` });
+  if (typeof b.aiTraining !== "boolean") return json(res, 400, { error: "aiTraining must be true or false" });
+  await d.accounts.setOrgSettings(o.id, { aiTraining: b.aiTraining });
+  json(res, 200, { aiTraining: b.aiTraining });
 }
 
 /** /api/orgs/<slug>/aliases[/<alias>[/main]] and /api/orgs/<slug>/alias-requests[/<name>]: an org's other names.
