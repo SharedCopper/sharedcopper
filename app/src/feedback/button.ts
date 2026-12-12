@@ -25,7 +25,7 @@ function wire(b: HTMLButtonElement) {
           note.setAttribute("role", "alert");
           b.after(note);
         }
-        note.textContent = `Feedback isn't available: ${(e as Error).message ?? e}`;
+        note.textContent = `Couldn't open feedback: ${(e as Error).message ?? e}`;
       })
       .finally(() => (b.disabled = false));
   });

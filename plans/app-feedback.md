@@ -115,11 +115,17 @@ to a copy for the SharedCopper developers.
 7. [x] Upstream: [x] outbox + sender, `FEEDBACK_UPSTREAM_URL` (instance side); [x] sharedcopper.com receiver, live
        2026-12-10 (its repo's `040bd63`: contract checked against the outbox; R2 bucket through ops `b986a65d`; D1
        migration 0002 applied; a prod probe stored a row and a screenshot, then was deleted).
-8. [ ] [x] Browser tests (`scripts/feedback-test.sh` on sentinel: server 10/10, browser F1–F6 all pass);
+8. [x] [x] Browser tests (`scripts/feedback-test.sh` on sentinel: server 10/10, browser F1–F6 all pass);
        [x] docs (`docs/guide/feedback.md`, `docs/deploy.md#feedback`); [x] deploy (app.sharedcopper.com runs `95e1726` since 2026-12-10, through ops `2cd8cfc4`; upstream copies left on);
-       [ ] Neon review of the copy (pending: Neon's quota is out until 2026-12-12 1:51 PM PST (21:51Z); shipped with
-       this thread's copy). To review: the dialog, the annotation editor, the pick banner, the admin page, and the
-       guide page.
+       [x] Neon review of the copy (2026-12-12): the dialog says the admins get your name, email, and page, and what
+       the developers' copy holds (no name; email only with replies; a file over 10 MB stays); **App and page** no
+       longer claims the address (always sent); live session and graphics described as sent; IDs; the counter is
+       described by the textarea, not announced per keystroke; each **Show what's sent** names its section; **Point at
+       something (n of 10)**; "Feedback sent"; admin page: section names as the dialog's, "pointed at", developer
+       copy states, a filter name, link names per pick, a space before the handle; guide fixed to match (schematic
+       picks, the file has no preview, **All**, only a new one is marked read). Kept: the server's lowercase errors
+       (every API's style). A longer pick banner covered the top nav (F2 failed), so it stays short: "Click what you
+       mean, then Done (or Esc)." `scripts/feedback-test.sh` on sentinel: server 10/10, browser F1-F6.
 
 ## Findings / gotchas
 

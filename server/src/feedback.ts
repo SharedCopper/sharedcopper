@@ -173,12 +173,12 @@ async function submitOrConfig(d: FeedbackHttp, req: IncomingMessage, res: Server
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   const now = (d.now ?? Date.now)();
   if ((await d.feedback.sentSince(viewer.userId, now - 3_600_000)) >= FEEDBACK_LIMITS.perHour)
-    return json(res, 429, { error: `you've sent ${FEEDBACK_LIMITS.perHour} in the last hour: try again later` });
+    return json(res, 429, { error: `you've sent ${FEEDBACK_LIMITS.perHour} feedback reports in the last hour: try again later` });
 
   const form = await readLimitedForm(req, FEEDBACK_LIMITS.screenshots * FEEDBACK_LIMITS.screenshotBytes + FEEDBACK_LIMITS.fileBytes + FEEDBACK_LIMITS.json + 256 * 1024);
   const raw = form.get("feedback");
   if (typeof raw !== "string") throw bad(400, "missing the feedback field (JSON)");
-  if (Buffer.byteLength(raw) > FEEDBACK_LIMITS.json) throw bad(413, `the feedback field is larger than ${FEEDBACK_LIMITS.json >> 10} KB`);
+  if (Buffer.byteLength(raw) > FEEDBACK_LIMITS.json) throw bad(413, `your message and details are larger than ${FEEDBACK_LIMITS.json >> 10} KB: turn off some details and try again`);
   const s = checkSubmit(raw);
   if (s.upstream && !d.upstream) throw bad(400, "this server doesn't send copies to the SharedCopper developers");
 
@@ -248,7 +248,7 @@ function checkSubmit(raw: string): FeedbackSubmit {
   if (!page.startsWith("/")) throw bad(400, "page must be the page's path");
   if (!Array.isArray(o.picks) || o.picks.length > FEEDBACK_LIMITS.picks) throw bad(400, `picks must be a list of at most ${FEEDBACK_LIMITS.picks}`);
   for (const p of o.picks)
-    if (!p || typeof p !== "object" || !["board", "schematic", "ui"].includes((p as { kind?: string }).kind ?? "")) throw bad(400, "each pick is a board, schematic or ui pick");
+    if (!p || typeof p !== "object" || !["board", "schematic", "ui"].includes((p as { kind?: string }).kind ?? "")) throw bad(400, "each pick is a board, schematic, or UI pick");
   if (!o.metadata || typeof o.metadata !== "object" || Array.isArray(o.metadata)) throw bad(400, "metadata must be an object");
   return {
     kind: o.kind as FeedbackKind,

@@ -145,7 +145,7 @@ export function drawMarkers(canvas: HTMLCanvasElement, scale: number, marks: { n
 }
 
 const toBlob = (c: HTMLCanvasElement, type: string, quality?: number) =>
-  new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error("the browser couldn't encode the screenshot"))), type, quality));
+  new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error("Your browser couldn't encode the screenshot."))), type, quality));
 
 /** @a c at @a k times its size. */
 function scaled(c: HTMLCanvasElement, k: number) {
@@ -175,5 +175,5 @@ export async function encode(c: HTMLCanvasElement, max: number = FEEDBACK_LIMITS
     }
     canvas = scaled(canvas, 0.75);
   }
-  throw new Error("the screenshot is too large to send, even made smaller");
+  throw new Error("The screenshot is too large to send, even after shrinking it.");
 }

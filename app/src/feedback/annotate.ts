@@ -44,14 +44,14 @@ export function annotate(base: HTMLCanvasElement): Promise<HTMLCanvasElement | n
   return new Promise((resolve) => {
     const marks: Mark[] = [];
     let mode: Mode = "highlight";
-    const canvas = h("canvas", { className: "fb-annotate-canvas", role: "img", "aria-label": "The screenshot. Drag on it to draw a box." });
+    const canvas = h("canvas", { className: "fb-annotate-canvas", role: "img", "aria-label": "Screenshot. Drag to draw a box." });
     canvas.width = base.width;
     canvas.height = base.height;
     const ctx = canvas.getContext("2d")!;
     const undo = h("button", { type: "button", className: "fb-btn", disabled: true, text: "Undo" });
     const cancel = h("button", { type: "button", className: "fb-btn", text: "Cancel" });
     const done = h("button", { type: "button", className: "fb-btn fb-primary", id: "fb-annotate-done", text: "Add screenshot" });
-    const tools = segmented<Mode>("Box", [{ value: "highlight", label: "Highlight" }, { value: "blackout", label: "Black out" }], mode, (v) => (mode = v));
+    const tools = segmented<Mode>("Markup tool", [{ value: "highlight", label: "Highlight" }, { value: "blackout", label: "Black out" }], mode, (v) => (mode = v));
     tools.el.id = "fb-annotate-mode";
     const count = h("p", { className: "fb-annotate-count", role: "status" });
     const dialog = h(

@@ -122,7 +122,7 @@ export function pickThings(o: { surfaces: FeedbackSurface[]; count: () => number
     const banner = h(
       "div",
       { className: "fb fb-pick-banner", "data-feedback-ui": true, role: "region", "aria-label": "Point at something" },
-      h("span", { text: "Click the thing you mean. Esc to finish." }),
+      h("span", { text: "Click what you mean, then Done (or Esc)." }),
       status,
       finish,
     );

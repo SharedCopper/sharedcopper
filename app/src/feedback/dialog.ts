@@ -94,7 +94,7 @@ class FeedbackDialog {
       {
         key: "app",
         label: "App and page",
-        about: "SharedCopper's version, this page's address, and the open document's ids.",
+        about: "SharedCopper's version, the page's title, and the open document's IDs.",
         on: true,
         value: () => ({ revision: cfg.revision, page: location.pathname + location.search, title: document.title, ...(page?.app() ?? {}) }),
       },
@@ -118,7 +118,7 @@ class FeedbackDialog {
       {
         key: "graphics",
         label: "Graphics",
-        about: "The renderer drawing the board, and your GPU.",
+        about: "Whether WebGPU works, the renderer in use, and your GPU.",
         on: true,
         value: () => ({ webgpu: "gpu" in navigator, ...(page?.graphics() ?? {}) }),
       },
@@ -134,7 +134,7 @@ class FeedbackDialog {
             {
               key: "collab",
               label: "Live session",
-              about: "The connection, how many others are here, and your recent edits' kinds and sizes (not what they changed).",
+              about: "The connection, how many people are here, and the sizes of recent edits (not what they changed).",
               on: true,
               value: () => page.collab(),
             },
@@ -148,7 +148,8 @@ class FeedbackDialog {
     });
     kinds.el.id = "fb-kind";
     this.text = h("textarea", { id: "fb-text", rows: 5, maxlength: FEEDBACK_LIMITS.text, required: true, placeholder: KINDS[0].placeholder, spellcheck: "true" });
-    this.counter = h("span", { className: "fb-counter", "aria-live": "polite" });
+    this.counter = h("span", { className: "fb-counter", id: "fb-counter" });
+    this.text.setAttribute("aria-describedby", "fb-counter");
     this.text.addEventListener("input", () => this.count());
     this.addShot = h("button", { type: "button", className: "fb-btn", id: "fb-add-shot", text: "Add screenshot" });
     this.point = h("button", { type: "button", className: "fb-btn", id: "fb-point", text: "Point at something" });
@@ -216,7 +217,7 @@ class FeedbackDialog {
   }
 
   private count() {
-    this.counter.textContent = `${this.text.value.length} / ${FEEDBACK_LIMITS.text}`;
+    this.counter.textContent = `${this.text.value.length.toLocaleString("en-US")} / ${FEEDBACK_LIMITS.text.toLocaleString("en-US")} characters`;
   }
 
   private renderDetails() {
@@ -226,7 +227,7 @@ class FeedbackDialog {
     const rows = this.details.map((d) => this.detailRow(d.label + (d.key === "errors" ? ` (${recentErrors().length})` : ""), d.about, d.on, (on) => (d.on = on), () => JSON.stringify(d.value(), null, 2), d.key));
     if (file)
       rows.push(
-        this.detailRow(file.label, `${file.name}, as it is now. Off unless you turn it on.`, this.fileOn, (on) => (this.fileOn = on), null, "file"),
+        this.detailRow(file.label, `${file.name}, as it is now. Off by default.`, this.fileOn, (on) => (this.fileOn = on), null, "file"),
       );
     this.detailBox.replaceChildren(...rows);
   }
@@ -239,13 +240,14 @@ class FeedbackDialog {
     const row = h("div", { className: "fb-detail" }, sw.el, h("p", { className: "fb-hint", text: about }));
     if (show) {
       const pre = h("pre", { className: "fb-pre", id: `fb-show-${key}`, hidden: true, tabindex: 0 });
-      const b = h("button", { type: "button", className: "fb-link", "aria-expanded": "false", "aria-controls": pre.id, text: "Show what's sent" });
+      const b = h("button", { type: "button", className: "fb-link", "aria-expanded": "false", "aria-controls": pre.id, "aria-label": `Show what's sent for ${label}`, text: "Show what's sent" });
       b.addEventListener("click", () => {
         const open = pre.hidden;
         if (open) pre.textContent = show();
         pre.hidden = !open;
         b.setAttribute("aria-expanded", String(open));
         b.textContent = open ? "Hide" : "Show what's sent";
+        b.setAttribute("aria-label", `${open ? "Hide" : "Show"} what's sent for ${label}`);
       });
       row.append(b, pre);
     }
@@ -255,7 +257,7 @@ class FeedbackDialog {
   private renderUpstream() {
     if (!this.cfg.feedback.upstream) {
       this.upstreamBox.replaceChildren();
-      this.note.textContent = "Your feedback goes to this server's admins.";
+      this.renderNote();
       return;
     }
     const reply = toggle("Let the developers reply to me (sends my email)", this.reply, (on) => (this.reply = on));
@@ -273,12 +275,13 @@ class FeedbackDialog {
     });
     up.el.classList.add("fb-switch");
     up.el.querySelector("button")!.id = "fb-upstream";
-    this.upstreamBox.replaceChildren(up.el, h("p", { className: "fb-hint", text: "The copy goes to sharedcopper.com with your message and what you include above. Your name and email aren't in it unless you let them reply." }), reply.el);
+    this.upstreamBox.replaceChildren(up.el, h("p", { className: "fb-hint", text: "The copy goes to sharedcopper.com with your message, what you include above (a file over 10 MB stays here), and this server's and page's addresses. Your name isn't in it, and your email is only if you let them reply." }), reply.el);
     this.renderNote();
   }
 
   private renderNote() {
-    this.note.textContent = this.upstream ? "Your feedback goes to this server's admins, and a copy to the SharedCopper developers." : "Your feedback goes to this server's admins.";
+    const admins = "Your feedback goes to this server's admins, with your name, email, and this page's address";
+    this.note.textContent = this.upstream ? `${admins}, and a copy goes to the SharedCopper developers.` : `${admins}.`;
   }
 
   private renderAttachments() {
@@ -296,7 +299,7 @@ class FeedbackDialog {
     );
     this.pickList.replaceChildren(
       ...this.picks.map((p, i) => {
-        const remove = iconButton(`Remove ${i + 1}: ${pickLabel(p.pick)}`);
+        const remove = iconButton(`Remove item ${i + 1}: ${pickLabel(p.pick)}`);
         remove.addEventListener("click", () => {
           this.picks.splice(i, 1);
           this.renderAttachments();
@@ -308,6 +311,7 @@ class FeedbackDialog {
     this.addShot.disabled = this.shots.length >= FEEDBACK_LIMITS.screenshots;
     this.addShot.textContent = this.shots.length ? `Add screenshot (${this.shots.length} of ${FEEDBACK_LIMITS.screenshots})` : "Add screenshot";
     this.point.disabled = this.picks.length >= FEEDBACK_LIMITS.picks;
+    this.point.textContent = this.picks.length ? `Point at something (${this.picks.length} of ${FEEDBACK_LIMITS.picks})` : "Point at something";
   }
 
   /** The dialog steps aside for @a f (a capture, picking), then comes back. */
@@ -388,7 +392,7 @@ class FeedbackDialog {
         if (!r.ok) throw new Error(`Couldn't get a copy of ${file.name} (${r.status} ${r.statusText}).`);
         const blob = await r.blob();
         if (blob.size > FEEDBACK_LIMITS.fileBytes)
-          throw new Error(`${file.name} is larger than ${FEEDBACK_LIMITS.fileBytes >> 20} MB: turn off “${file.label}” to send the rest.`);
+          throw new Error(`${file.name} is larger than ${FEEDBACK_LIMITS.fileBytes >> 20} MB. Turn off “${file.label}” to send the rest.`);
         form.set("file", blob, file.name);
       }
       const r = await fetch("/api/feedback", { method: "POST", body: form, headers: { accept: "application/json" } });
@@ -416,8 +420,8 @@ class FeedbackDialog {
     const panel = h(
       "div",
       { className: "fb-thanks", role: "status" },
-      h("h2", { id: "fb-thanks-title", text: "Thanks!" }),
-      h("p", {}, "We got your feedback. Its reference is ", h("code", { id: "fb-thanks-id", text: id }), "."),
+      h("h2", { id: "fb-thanks-title", text: "Feedback sent" }),
+      h("p", {}, "Thanks. Its reference is ", h("code", { id: "fb-thanks-id", text: id }), "."),
       h("div", { className: "fb-actions" }, done),
     );
     this.form.hidden = true;

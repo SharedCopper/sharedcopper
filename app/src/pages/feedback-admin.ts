@@ -14,6 +14,10 @@ import { api, card, crumbs, h, rowMain, segmented, statusLine, time } from "./ui
 
 const KIND: Record<FeedbackKind, string> = { bug: "Bug", idea: "Idea", question: "Question", other: "Other" };
 const STATUS: Record<FeedbackStatus, string> = { new: "New", read: "Read", done: "Done" };
+/** The dialog's names for the details a sender included (feedback/dialog.ts). */
+const DETAILS: Record<string, string> = { app: "App and page", browser: "Browser and device", graphics: "Graphics", errors: "Recent errors", collab: "Live session" };
+/** The developers' copy, in the list. */
+const COPY: Record<string, string> = { pending: "developer copy pending", sent: "sent to developers", failed: "developer copy failed" };
 
 type Filter = FeedbackStatus | "all";
 interface ListAnswer {
@@ -53,7 +57,7 @@ async function listPage(main: HTMLElement) {
   const more = h("button", { type: "button", className: "quiet-btn", text: "Show older" });
   const status = statusLine();
   const filters = segmented<Filter>(
-    "Show",
+    "Filter by status",
     [
       { value: "new", label: `New (${first.counts.new})` },
       { value: "read", label: `Read (${first.counts.read})` },
@@ -79,13 +83,13 @@ async function listPage(main: HTMLElement) {
         rowMain(
           [h("span", { className: "badge", text: KIND[f.kind] }), " ", h("a", { href, text: first.length > 120 ? `${first.slice(0, 119)}…` : first || "(no text)" })],
           [
-            f.user ? `${f.user.name}${f.user.handle ? ` (${f.user.handle})` : ""}` : "a deleted account",
+            f.user ? `${f.user.name}${f.user.handle ? ` (${f.user.handle})` : ""}` : "Deleted account",
             time(f.createdAt),
             f.page,
             f.screenshots ? plural(f.screenshots, "screenshot") : null,
-            f.picks ? plural(f.picks, "pointer") : null,
+            f.picks ? `${f.picks} pointed at` : null,
             f.hasFile ? "file" : null,
-            f.upstream !== "none" ? `copy ${f.upstream}` : null,
+            f.upstream !== "none" ? COPY[f.upstream] : null,
             filter === "all" ? STATUS[f.status] : null,
           ],
         ),
@@ -102,7 +106,7 @@ async function listPage(main: HTMLElement) {
     try {
       show(await api<ListAnswer>(query()), false);
     } catch (e) {
-      status.set(`Couldn't load the feedback: ${(e as Error).message}`, true);
+      status.set(`Couldn't load feedback: ${(e as Error).message}`, true);
     }
   };
   more.addEventListener("click", async () => {
@@ -110,7 +114,7 @@ async function listPage(main: HTMLElement) {
     try {
       show(await api<ListAnswer>(query(more.dataset.before)), true);
     } catch (e) {
-      status.set(`Couldn't load more: ${(e as Error).message}`, true);
+      status.set(`Couldn't load older feedback: ${(e as Error).message}`, true);
     } finally {
       more.disabled = false;
     }
@@ -118,7 +122,7 @@ async function listPage(main: HTMLElement) {
   show(first, false);
   main.replaceChildren(
     h("header", { className: "page-head" }, h("h1", { text: "Feedback received" })),
-    h("p", { className: "muted", text: "What people sent with Send feedback on this server. Only server admins see this page." }),
+    h("p", { className: "muted", text: "What people sent with the Feedback button on this server. Only server admins can see this page." }),
     h("section", { className: "card" }, filters.el, list, more, status.el),
   );
 }
@@ -139,7 +143,7 @@ async function detailPage(main: HTMLElement, id: string) {
       await api(base, { method: "PATCH", body: { status: v } });
       status.set(`Marked ${STATUS[v].toLowerCase()}.`);
     } catch (e) {
-      status.set(`Couldn't change it: ${(e as Error).message}`, true);
+      status.set(`Couldn't update the status: ${(e as Error).message}`, true);
     }
   });
   statusControl.el.id = "feedback-status";
@@ -150,8 +154,8 @@ async function detailPage(main: HTMLElement, id: string) {
   }
 
   const who = f.user
-    ? h("span", {}, f.user.name, f.user.handle ? h("span", { className: "handle", text: f.user.handle }) : null, " · ", h("a", { href: `mailto:${f.user.email}`, text: f.user.email }))
-    : h("span", { className: "muted", text: "an account that was deleted" });
+    ? h("span", {}, f.user.name, f.user.handle ? " " : null, f.user.handle ? h("span", { className: "handle", text: f.user.handle }) : null, " · ", h("a", { href: `mailto:${f.user.email}`, text: f.user.email }))
+    : h("span", { className: "muted", text: "Deleted account" });
 
   const shots = f.screenshots
     ? card(
@@ -177,7 +181,7 @@ async function detailPage(main: HTMLElement, id: string) {
               "li",
               {},
               h("span", { text: pickLabel(p) }),
-              p.kind === "board" ? h("a", { href: pickHref(p), text: "Show on the board" }) : null,
+              p.kind === "board" ? h("a", { href: pickHref(p), "aria-label": `Show ${pickLabel(p)} on the board`, text: "Show on the board" }) : null,
               p.kind === "board" || p.kind === "schematic" ? h("span", { className: "muted small", text: [p.kind === "schematic" && p.sheet ? `sheet ${p.sheet}` : null, p.uuid ? `uuid ${p.uuid}` : null, p.seq !== null ? `seq ${p.seq}` : null].filter(Boolean).join(" · ") }) : null,
               p.kind === "ui" ? h("code", { text: p.path + (p.feedbackId ? ` [data-feedback-id=${p.feedbackId}]` : "") }) : null,
             ),
@@ -189,18 +193,18 @@ async function detailPage(main: HTMLElement, id: string) {
   const details = Object.keys(f.metadata).length
     ? card(
         "Details included",
-        ...Object.entries(f.metadata).map(([k, v]) => h("details", { className: "feedback-meta" }, h("summary", { text: k }), h("pre", { text: JSON.stringify(v, null, 2) }))),
+        ...Object.entries(f.metadata).map(([k, v]) => h("details", { className: "feedback-meta" }, h("summary", { text: DETAILS[k] ?? k }), h("pre", { text: JSON.stringify(v, null, 2) }))),
       )
     : null;
 
   const upstream =
     f.upstream === "none"
-      ? "The sender didn't ask for a copy to go to the SharedCopper developers."
+      ? "No copy went to the SharedCopper developers."
       : f.upstream === "sent"
-        ? `A copy went to the SharedCopper developers${f.upstreamReply ? ", with the sender's email" : ""}${f.upstreamId ? ` (their reference ${f.upstreamId})` : ""}.`
+        ? `A copy went to the SharedCopper developers${f.upstreamReply ? ", with the sender's email" : ""}${f.upstreamId ? ` (their reference: ${f.upstreamId})` : ""}.`
         : f.upstream === "pending"
-          ? `A copy for the SharedCopper developers is waiting to be sent${f.upstreamAttempts ? ` (${plural(f.upstreamAttempts, "try", "tries")} so far: ${f.upstreamError ?? "no answer"})` : ""}.`
-          : `The copy for the SharedCopper developers couldn't be sent after ${plural(f.upstreamAttempts, "try", "tries")}: ${f.upstreamError ?? "no reason given"}.`;
+          ? `A copy for the SharedCopper developers is waiting to be sent${f.upstreamAttempts ? ` (${plural(f.upstreamAttempts, "try", "tries")} so far: ${f.upstreamError ?? "no response"})` : ""}.`
+          : `The copy for the SharedCopper developers couldn't be sent after ${plural(f.upstreamAttempts, "try", "tries")}: ${f.upstreamError ?? "no error details"}.`;
 
   main.replaceChildren(
     crumbs([{ text: "Feedback received", href: "/admin/feedback" }, { text: `${KIND[f.kind]} from ${f.user?.name ?? "a deleted account"}` }]),

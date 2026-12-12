@@ -208,7 +208,7 @@ try {
         s.switches[4][1] === "false" &&
         s.replyHidden &&
         JSON.parse(appJson).page === "/" &&
-        /^\d+ \/ 5000$/.test(s.counter),
+        /^[\d,]+ \/ 5,000 characters$/.test(s.counter),
       ...s,
       appJson,
     });
