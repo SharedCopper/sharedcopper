@@ -8,6 +8,7 @@ import { join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import type { DrcMarker, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
+import { coreModuleArgs } from "./core-log.ts";
 import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from "./core.ts";
 import {
   jobFailure,
@@ -58,7 +59,7 @@ const getModels = () =>
     const mod = (await import(pathToFileURL(join((workerData as CoreOptions).coreDir, "kicad-web-models.mjs")).href)) as {
       default: (arg?: object) => Promise<KiCadModels>;
     };
-    return mod.default(process.env.SHAREDCOPPER_CORE_LOG ? {} : { printErr: () => {} });
+    return mod.default(coreModuleArgs("kicad-web-models"));
   })());
 
 function drc(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; seq: number }): DrcResult {

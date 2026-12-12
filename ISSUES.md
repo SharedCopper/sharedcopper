@@ -3,14 +3,19 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
-## The server exited silently once during the git remote test on Windows (in progress — issues-sweep)
+## The server exited silently once during the git remote test on Windows
 
 - **What:** 2026-11-27 (hosting phase 1 branch, core with the virtual-filesystem fix), noook: one run of
   `server/test/git-test.ts` of six failed with `TypeError: fetch failed` at step 5: the server process had ended
   with nothing in its stdout or stderr (the core's own log was off), right after the import's commit was made.
   The other five runs (four with `SHAREDCOPPER_CORE_LOG=1`) and every run on sentinel passed.
-- **Repro:** run `node server/test/git-test.ts --core <dir> --fonts <dir> --fixture .cache/testboards/esp-xb2-import
-  --out <dir>` on Windows repeatedly, with `SHAREDCOPPER_CORE_LOG=1`, and keep the server's exit code.
+- **Not reproduced since** (issues-sweep, 2026-12-12): six more Windows runs and one on sentinel, 46 of 46 each. It
+  now can't end without a word: a core's abort or exit() is always logged (`server/src/core-log.ts`), the server logs
+  an exit it wasn't asked for with its code, and git-test fails with the server's exit code and signal (on Windows an
+  NTSTATUS such as 0xc0000005 means node.exe itself crashed). The next occurrence says which it was.
+- **Repro:** `bash scripts/testboards/esp-xb2-import.sh <ESP-XB2 checkout>` makes the fixture, then
+  `node server/test/git-test.ts --core <dir> --fonts <dir> --fixture .cache/testboards/esp-xb2-import --out <dir>` on
+  Windows repeatedly.
 - **Why it matters:** a server that ends without a word loses every open page's connection and says nothing about why.
 
 ## Image build fails when snapshot.ubuntu.com is unavailable, in the toolchain stage

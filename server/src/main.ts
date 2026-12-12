@@ -141,7 +141,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mcpRoute, type McpHost } from "./mcp.ts";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -1830,3 +1830,8 @@ const stop = async (signal: string) => {
 };
 process.on("SIGTERM", () => void stop("SIGTERM"));
 process.on("SIGINT", () => void stop("SIGINT"));
+// An end the server didn't ask for says so, whatever the parent (a test, a supervisor) keeps of its exit code.
+// Written synchronously: nothing asynchronous runs after an exit handler.
+process.on("exit", (code) => {
+  if (!stopping) writeSync(2, `server: exiting with code ${code}, not stopped by a signal\n`);
+});

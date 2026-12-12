@@ -173,9 +173,20 @@ async function startServer(dataDir: string, p = port) {
     s.on("exit", (code) => fail(new Error(`server exited ${code}: ${lines.join("")}`)));
     setTimeout(() => fail(new Error("the server did not start")), 90000);
   });
+  // A server that ends before the test stops it: its exit code and signal (a crash of node itself prints nothing)
+  s.on("exit", (code, signal) => {
+    if (stopped.has(s)) return;
+    // (Windows: an NTSTATUS such as 0xc0000005, an access violation, or 0xc00000fd, a stack overflow)
+    const what = { code, signal, ...(code !== null && (code < 0 || code > 255) ? { hex: `0x${(code >>> 0).toString(16)}` } : {}) };
+    log(`the server ended unasked: ${JSON.stringify(what)}`);
+    ((results.serverExits ??= []) as unknown[]).push(what);
+  });
   return s;
 }
+const stopped = new WeakSet<ChildProcess>();
 async function stopServer(s: ChildProcess) {
+  stopped.add(s);
+  if (s.exitCode !== null || s.signalCode !== null) return;
   const exited = new Promise((r) => s.once("exit", r));
   s.kill("SIGTERM");
   await exited;
@@ -612,6 +623,7 @@ cause: ${String((cause as Error).stack ?? cause)}` : ""}`);
   if (server) await stopServer(server).catch(() => undefined);
   writeFileSync(join(out, "git.log"), gitLog.join("\n"));
   writeFileSync(join(out, "server.log"), serverLog.join(""));
+  if (results.serverExits) check("the server ended only when the test stopped it", false, results.serverExits);
   const failed = checks.filter((c) => !c.ok);
   results.summary = `${checks.length - failed.length} of ${checks.length} checks pass`;
   writeFileSync(join(out, "results.json"), JSON.stringify(results, null, 1));

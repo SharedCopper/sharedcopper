@@ -36,8 +36,9 @@ removed or marked fixed in its fix commit:
 
 - [x] 0. Claim all six entries (`7030ff4`).
 - [x] 1. KIPRJMOD (`52f4f43`): `project_uri.h`; `scripts/project-libs-test.sh` 6/6 missing before, 6/6 found after.
-- [ ] 2. Silent server exit: diagnostics (core onAbort/onExit always logged, server's unasked exit logged, git-test
-      records the exit code); Linux 46/46; Windows repeat runs (current).
+- [x] 2. Silent server exit: not reproduced (Windows 6/6, Linux 1/1, 46/46 each). Diagnostics committed (core
+      onAbort/onExit always logged, server's unasked exit logged, git-test records the exit code), fixture script
+      `scripts/testboards/esp-xb2-import.sh`; ISSUES entry kept open, unclaimed, with what the next run will say.
 - [x] 3. Build inputs: mirror (`scripts/inputs/`), base images (`docker/base/`, `scripts/bases.sh`), CI steps. Image
       built on sentinel with local bases and smoke-run (health, git 2.47.3, 84 fonts). ftp.gnu.org entry removed; the
       snapshot entry narrowed to the toolchain/deps stages and unclaimed. Push and watch CI (mirror + base push steps).

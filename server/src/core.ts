@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { coreModuleArgs } from "./core-log.ts";
 import { LIBRARY_MODEL_VARS, LIBRARY_MODELS_DIR, MODEL_SCENES_DIR } from "./models.ts";
 
 /** The Embind surface of kicad-web-core.mjs the server uses (core-harness/src/embind.cpp). */
@@ -132,9 +133,8 @@ export async function loadCore(opts: CoreOptions): Promise<KiCadCore> {
   const mod = (await import(pathToFileURL(join(opts.coreDir, `${opts.build ?? "kicad-web-core"}.mjs`)).href)) as {
     default: (arg?: object) => Promise<KiCadCore>;
   };
-  // KiCad's own asserts and wx log lines go to stderr; keep them out of the server's log unless asked.
-  const quiet = !process.env.SHAREDCOPPER_CORE_LOG;
-  const core = await mod.default(quiet ? { printErr: () => {} } : {});
+  // KiCad's own asserts and wx log lines go to stderr; kept out of the server's log unless asked (core-log.ts)
+  const core = await mod.default(coreModuleArgs(opts.build ?? "kicad-web-core"));
 
   const cfg = "/home/web_user/.config/kicad";
   for (const dir of [cfg, `${cfg}/10.99`]) {

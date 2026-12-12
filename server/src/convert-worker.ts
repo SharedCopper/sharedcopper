@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
+import { coreModuleArgs } from "./core-log.ts";
 import { convertWith, type ImporterModule } from "../../app/src/convert-formats.ts";
 
 const { module, fontsDir, threads, name, data } = workerData as {
@@ -18,8 +19,8 @@ const { module, fontsDir, threads, name, data } = workerData as {
 
 try {
   const create = ((await import(pathToFileURL(module).href)) as { default: (arg?: object) => Promise<ImporterModule> }).default;
-  // KiCad's asserts and log lines stay out of the server's log unless asked
-  const importer = await create(process.env.SHAREDCOPPER_CORE_LOG ? {} : { printErr: () => {} });
+  // KiCad's asserts and log lines stay out of the server's log unless asked (core-log.ts)
+  const importer = await create(coreModuleArgs("kicad-web-import"));
   const fonts =
     fontsDir && existsSync(fontsDir)
       ? readdirSync(fontsDir)
