@@ -3,7 +3,7 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
-## A project's own footprint libraries may resolve against the wrong project in the page
+## A project's own footprint libraries may resolve against the wrong project in the page (in progress — issues-sweep)
 
 - **What:** in the browser, a project's `sym-lib-table` row `${KIPRJMOD}/complex_hierarchy.kicad_sym` was
   not found by Update Symbols from Library (M10 g's first browser run: every symbol "*** symbol not
@@ -18,7 +18,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** project footprint libraries could be missing in Update PCB and Assign Footprints in
   the page while the CLI tests pass.
 
-## The server exited silently once during the git remote test on Windows
+## The server exited silently once during the git remote test on Windows (in progress — issues-sweep)
 
 - **What:** 2026-11-27 (hosting phase 1 branch, core with the virtual-filesystem fix), noook: one run of
   `server/test/git-test.ts` of six failed with `TypeError: fetch failed` at step 5: the server process had ended
@@ -28,7 +28,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   --out <dir>` on Windows repeatedly, with `SHAREDCOPPER_CORE_LOG=1`, and keep the server's exit code.
 - **Why it matters:** a server that ends without a word loses every open page's connection and says nothing about why.
 
-## Image build fails when ftp.gnu.org is unreachable
+## Image build fails when ftp.gnu.org is unreachable (in progress — issues-sweep)
 
 - **What:** CI "Build image" run 45523352347 (`c587b4b`, 2026-11-24 5:52 PM PST (01:52Z)) failed in
   the `fonts` stage: `curl: (28) Failed to connect to ftp.gnu.org port 443 after 132774 ms`, four
@@ -38,7 +38,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `scripts/fonts.sh` while ftp.gnu.org is down or slow.
 - **Why it matters:** every deploy depends on one host that isn't ours being up.
 
-## Image build fails when snapshot.ubuntu.com is unavailable
+## Image build fails when snapshot.ubuntu.com is unavailable (in progress — issues-sweep)
 
 - **What:** `apt-get update --snapshot` fails with `503 Service Unavailable` from snapshot.ubuntu.com.
   Seen 2026-12-08 (sentinel image tests) and 2026-12-09 in CI run 48269841871 (`8798107`, the
@@ -48,7 +48,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** like ftp.gnu.org above, every image build and deploy depends on a host that
   isn't ours being up.
 
-## DRC marker position differs between wasm and native on two boards
+## DRC marker position differs between wasm and native on two boards (in progress — issues-sweep)
 
 - **What:** violation *counts* match, but on `api_kitchen_sink` (1 marker) and `tinytapeout-demo`
   (10 silkscreen markers) the wasm build reports the same violation at a different collision
@@ -60,11 +60,11 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** remote compute (report §3.4b) requires the same answer wherever a job runs;
   marker positions are user-visible and shared between collaborators.
 
-## vme-wren: one DRC violation lists its two items in the opposite order from kicad-cli
+## vme-wren: one DRC violation lists its two items in the opposite order from kicad-cli (in progress — issues-sweep)
 
 - Native and wasm agree with each other; only stock `kicad-cli` differs. Low priority, cosmetic.
 
-## Protobuf round trip: a few footprint details don't survive (collaboration ops)
+## Protobuf round trip: a few footprint details don't survive (collaboration ops) (in progress — issues-sweep)
 
 - **What:** M2 ops carry items as KiCad's IPC-API protobuf. After patch 0022, 52,081 of 52,136
   corpus items round-trip identically in KiCad's file format. The rest:
