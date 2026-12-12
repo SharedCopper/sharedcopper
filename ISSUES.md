@@ -201,16 +201,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** one aborting job could fail every later job (DRC, fills, exports, autoroute's board side) until
   the server restarts.
 
-## The history suite can't run as written: old server code is fetched without auth
-
-- **What:** `scripts/history-test.sh` (`bench`) fetches an earlier commit's server code from
-  `codeload.github.com` without credentials, which answers 404 for this private repository
-  (`curl: (22) The requested URL returned error: 404`, exit 2). With the old code put in place by hand
-  (`git archive <rev> server` into `build/history/legacy-<rev>/`), it passes. (`hosting-test.sh` had the same
-  problem in its `migrate` step, which went with the repo model's clean slate, accounts phase 2.)
-- **Repro:** `bash scripts/history-test.sh bench` on sentinel in a fresh checkout.
-- **Why it matters:** the B1 history benchmark of the server's storage is silently out of reach of any gate.
-
 ## Project-sync's two-browser test can fail U4 and U5 on WebGPU
 
 - **What:** `app/test/project-sync.mjs` on WebGPU (M11 e3b's gate, 2026-11-29): U4 ("a duplicated symbol: Update PCB
