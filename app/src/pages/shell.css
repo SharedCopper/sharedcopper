@@ -598,13 +598,15 @@ input[readonly] {
 .notice {
   margin: 0;
   padding: 10px 14px;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-left: 3px solid var(--accent);
   border-radius: var(--radius);
-  background: var(--panel);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
 }
 
 .notice.error {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-left-color: var(--danger);
   background: var(--danger-soft);
 }
 

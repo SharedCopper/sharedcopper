@@ -1,13 +1,14 @@
 # AI agents
 
 Connect an AI agent, such as Claude Code, to SharedCopper over the Model Context Protocol (MCP). The agent can read
-your boards and schematics, run checks, and make edits that land live for everyone, or wait for an editor to accept
-them.
+your boards and schematics, run DRC and ERC, and make edits. Its edits either land live for everyone or wait as
+proposals for an editor to accept.
 
 ## Connect an agent
 
 An agent acts as you: it can read what you can read, and edit where you're an editor or owner. It connects to
-SharedCopper's MCP address, `https://<host>/api/mcp`, and signs in one of two ways.
+SharedCopper's MCP address, `https://app.sharedcopper.com/api/mcp` (on your own server, its address followed by
+`/api/mcp`), and signs in one of two ways.
 
 ### Sign in through the browser
 
@@ -16,18 +17,18 @@ Most agents, including Claude Code and Claude's custom connectors, sign in by op
 1. Add SharedCopper to the agent as an MCP server over HTTP, with just the address. For Claude Code:
 
    ```bash
-   claude mcp add --transport http sharedcopper https://app.example.com/api/mcp
+   claude mcp add --transport http sharedcopper https://app.sharedcopper.com/api/mcp
    ```
 
    In Claude (the app or claude.ai), add a custom connector with the same address.
 2. When the agent connects, your browser opens SharedCopper. Sign in if you aren't already.
-3. The **Connect** page names the agent and asks whether to let it act for you. Choose **Allow**, and the browser goes
-   back to the agent. **Deny** tells the agent no.
+3. The **Connect** page shows the agent's name, its website, and where the browser returns to. Check them, then choose
+   **Allow** to go back to the agent connected, or **Deny** to refuse.
 4. Ask the agent something to check it's connected, such as "list my SharedCopper projects".
 
-The agent is now listed on `/settings` under **Connected apps**, with when you allowed it. Changes it makes show its
-name and yours, such as `Claude Code · Ada`. To cut it off, choose **Disconnect** next to it and confirm: it stops
-working at once, until you allow it again.
+The agent is now listed on `/settings` under **Connected apps**, with the time you allowed it. Changes it makes show
+its name and yours, such as `Claude Code · Ada`. To revoke its access, choose **Disconnect** next to it and confirm:
+it stops working at once, until you allow it again.
 
 ### Use an API token
 
@@ -40,7 +41,7 @@ setups.
 2. Add SharedCopper to the agent with the token in an `Authorization: Bearer <token>` header. For Claude Code:
 
    ```bash
-   claude mcp add --transport http sharedcopper https://app.example.com/api/mcp \
+   claude mcp add --transport http sharedcopper https://app.sharedcopper.com/api/mcp \
      --header "Authorization: Bearer scp_..."
    ```
 
@@ -52,20 +53,20 @@ setups.
      "mcpServers": {
        "sharedcopper": {
          "type": "http",
-         "url": "https://app.example.com/api/mcp",
+         "url": "https://app.sharedcopper.com/api/mcp",
          "headers": { "Authorization": "Bearer ${SHAREDCOPPER_TOKEN}" }
        }
      }
    }
    ```
 
-To cut the agent off, revoke its token.
+To revoke the agent's access, revoke its token on `/settings`.
 
 ## What an agent can do
 
 **Read:**
 
-- `list_projects` and `list_boards`: what your account can read, with each one's id and page.
+- `list_projects` and `list_boards`: the projects and boards your account can read, with each one's ID and link.
 - `board_summary`: a board's version, who has it open, its item counts, and every footprint.
 - `find_items` and `get_item`: a board's items by KiCad class or reference, and one item in full.
 - `schematic_summary`: a project's schematic, with every symbol and its fields.
@@ -76,23 +77,24 @@ To cut the agent off, revoke its token.
 - `run_erc`: the electrical rules check on a project's schematic. The report also shows in the schematic editor.
 - `render_board`: a picture of one side of the board.
 
-**Edit** (with a token for an editor or owner):
+**Edit** (where your account is an editor or owner):
 
 - Boards: `place_footprints`, `move_items` (move and rotate), `flip_items`, `set_fields` (a footprint's reference,
   value, and other fields), `set_properties`, and `delete_items`.
 - Schematics: `set_symbol_fields` (a symbol's reference, value, footprint, and other fields).
 
-Each edit runs KiCad's own edit and lands as one change in the [history](history.md), by the agent's name (its
-app's or its token's) and yours (for example, `claude laptop · Ada`). Everyone with the board open sees it as it
+Each edit runs through KiCad and lands as one change in the [history](history.md), by the agent's name (its app's
+or its token's) and yours (for example, `claude laptop · Ada`). Everyone with the board open sees it as it
 happens, and anyone with edit access can undo it from the history. An agent can try any edit with `dryRun` first to
 see what would change without changing anything.
 
 ## Review an agent's edits
 
-An agent can hold a board edit for review instead of making it live: it asks with `propose`, and it can add a `note`
-saying why. Agents' edits are always held when review is turned on for them (see [Require review](#require-review)).
+You can ask an agent to propose a board edit for review instead of making it live: it passes `propose`, and can add
+a `note` saying why. Agents' edits are always held when review is turned on for them (see
+[Require review](#require-review)).
 
-When a proposal is waiting, the board editor shows an **Agent proposals** button in its toolbar with the number
+When a proposal is waiting, the board editor shows a **Proposals** button in its toolbar with the number
 waiting. It opens the **Agent proposals** panel, with a card for each proposal: who made it, its note, what it changes,
 and when.
 
@@ -102,7 +104,7 @@ and when.
 - **Accept** applies it for everyone, as one change in the history by the agent, accepted by you (for example,
   `claude laptop · Ada (accepted by Grace)`). If someone changed one of the same items after the agent proposed it,
   SharedCopper says so and leaves the board alone; the agent can propose it again.
-- **Reject…** asks why (optional). Type a reason and press **Reject**, or **Keep** to leave the proposal waiting. The
+- **Reject…** asks why (optional). Type a reason and press **Reject**, or **Cancel** to leave the proposal waiting. The
   agent reads your reason with `list_proposals`, so a reason helps it try again.
 
 Only editors and owners can accept or reject. Everyone who can see the board sees the proposals.
@@ -115,10 +117,11 @@ You can turn it on for:
 - **An organization**: on `/<org>`, under **Organization settings** (owners).
 - **A folder**: on the folder's page, under **Folder settings** (owners).
 - **A repository**: on `/<org>/<repo>/-/settings`, under **Agents** (owners of its organization or folder).
-- **One agent**: on `/settings`, next to it under **Connected apps**, or next to its token under **API tokens**.
+- **One agent**: on `/settings`, with **Edits from this app wait for review** under **Connected apps**, or **Edits
+  using this token wait for review** under **API tokens**.
 
 If review is on at any of these levels, it applies: a repository can't turn off what its organization or folder turned
-on. Each switch says when review is already on above it. An agent can't change these settings, even with its owner's
-token; only a signed-in person can.
+on. A folder's and a repository's switches say when review is already on above them. An agent can't change these
+settings, however it's connected; only a person signed in through the browser can.
 
 Schematic edits can't be held for review yet: with review on, an agent can only try schematic edits with `dryRun`.

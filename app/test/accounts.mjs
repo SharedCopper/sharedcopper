@@ -397,13 +397,13 @@ try {
   // and each API token; the repo's settings say where else it's on
   {
     const { ctx, page } = await open(testCookie);
-    const sw = (scope) => page.locator(scope).getByRole("switch", { name: "Agents' edits wait for review" }).first();
-    const flip = async (scope) => {
-      await sw(scope).click();
+    const sw = (scope, name = "Agents' edits wait for review") => page.locator(scope).getByRole("switch", { name }).first();
+    const flip = async (scope, name) => {
+      await sw(scope, name).click();
       await page.locator(`${scope} .agent-review`).first().getByText("Saved.").waitFor();
       // (the switch's slide, before a screenshot)
       await page.waitForTimeout(300);
-      return sw(scope).getAttribute("aria-checked");
+      return sw(scope, name).getAttribute("aria-checked");
     };
     const get = async (path) => (await fetch(`${base}${path}`)).json();
     await page.goto(`${base}/${TEST_ORG}`);
@@ -425,7 +425,7 @@ try {
     const orgOff = (await get(`/api/orgs/${TEST_ORG}`)).org.agentReview;
     await page.goto(`${base}/settings`);
     await page.waitForSelector("#tokens .row");
-    const tokenChecked = await flip("#tokens");
+    const tokenChecked = await flip("#tokens", "Edits using this token wait for review");
     const tokens = await get("/api/me/tokens");
     await shot(page, "agent-review-token", "#tokens");
     const bad = await forbidden(page);
@@ -505,14 +505,14 @@ try {
     await page.goto(`${base}/settings`);
     const row = page.locator("#apps .row").filter({ hasText: "Claude Code" });
     await row.waitFor();
-    await row.getByRole("switch", { name: "Agents' edits wait for review" }).click();
+    await row.getByRole("switch", { name: "Edits from this app wait for review" }).click();
     await row.getByText("Saved.").waitFor();
     await page.waitForTimeout(300);
     await shot(page, "oauth-connected-apps");
     const listed = await (await fetch(`${base}/api/me/apps`, { headers: { cookie: testCookie } })).json();
     await row.getByRole("button", { name: "Disconnect Claude Code" }).click();
-    await page.getByRole("button", { name: "Disconnect", exact: true }).click();
-    await page.locator("#apps").getByText("No apps yet.").waitFor();
+    await page.getByRole("button", { name: "Disconnect app", exact: true }).click();
+    await page.locator("#apps").getByText("No apps connected yet.").waitFor();
     const after = (await mcp(token)).status;
     const bad = await forbidden(page);
     await ctx.close();

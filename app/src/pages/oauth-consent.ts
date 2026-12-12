@@ -51,9 +51,15 @@ export async function consentPage(main: HTMLElement, me: Me) {
   const app = (await r.json()) as PublicClient;
   const name = app.client_name?.trim() || httpsUrl(clientId)?.host || clientId;
   const home = httpsUrl(app.client_uri);
+  // Where its details come from (a metadata document's address: the one part the app can't just claim), shown when
+  // it isn't on the app's own website
+  const source = httpsUrl(clientId);
+  const showId = !home || source?.host !== home.host;
+  // Where the browser goes after: scheme and host (http://localhost for an agent on this computer)
   let back: string | null = null;
   try {
-    back = new URL(query.get("redirect_uri") ?? "").host;
+    const u = new URL(query.get("redirect_uri") ?? "");
+    back = u.host ? `${u.protocol}//${u.host}` : `${u.protocol}${u.pathname}`;
   } catch {
     back = null;
   }
@@ -82,18 +88,25 @@ export async function consentPage(main: HTMLElement, me: Me) {
   main.append(
     h("header", { className: "page-head" }, h("h1", { text: `Connect ${name}?` })),
     card(
-      `${name} wants to act for you`,
-      h("p", {}, "If you allow it, ", h("strong", { text: name }), " can read and change everything your account (", h("strong", { text: me.user.name }), ") can on SharedCopper, as you, through its agent."),
+      "What allowing it means",
+      h(
+        "p",
+        {},
+        "It can read and edit your boards, schematics, and projects over MCP, with the same access as ",
+        h("strong", { text: me.user.name }),
+        me.user.handle ? ` (${me.user.handle})` : "",
+        ". Only allow it if you just started connecting it yourself.",
+      ),
       h(
         "ul",
         { className: "consent-facts" },
-        h("li", {}, "App: ", home ? h("a", { href: home.href, target: "_blank", rel: "noopener noreferrer", text: home.host }) : h("code", { text: clientId })),
-        back ? h("li", {}, "Then you go back to: ", h("code", { text: back })) : null,
-        h("li", {}, "You can disconnect it, or make its edits wait for review, in ", h("a", { href: "/settings#apps", target: "_blank", rel: "noopener", text: "Settings" }), "."),
+        home ? h("li", {}, "App website: ", h("a", { href: home.href, target: "_blank", rel: "noopener noreferrer", text: home.host })) : null,
+        showId ? h("li", {}, "App ID: ", h("code", { text: clientId })) : null,
+        back ? h("li", {}, "Returns to: ", h("code", { text: back })) : null,
+        h("li", {}, "Afterwards you can make its edits wait for review, or disconnect it, in ", h("a", { href: "/settings#apps", target: "_blank", rel: "noopener", text: "Settings" }), "."),
       ),
       h("div", { className: "consent-actions" }, allow, deny),
       status.el,
     ),
   );
-  allow.focus();
 }

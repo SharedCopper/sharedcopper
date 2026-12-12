@@ -293,6 +293,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
         [],
         async (on) => void (await api(`/api/me/tokens/${encodeURIComponent(k.id)}`, { method: "PATCH", body: { settings: { agentReview: on ? "review" : null } } })),
         "",
+        "Edits using this token wait for review",
       );
       const revoke = h("button", { type: "button", className: "link-btn danger", text: "Revoke", "aria-label": `Revoke ${k.name ?? "token"}` });
       confirmInline(revoke, {
@@ -359,7 +360,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   await renderTokens();
 
   // ---- Connected apps: agents that signed in through the browser (OAuth for MCP: plans/mcp-agents.md step 8)
-  const apps = h("ul", { className: "rows", id: "apps", "aria-label": "Connected apps" });
+  const apps = h("ul", { className: "rows", "aria-label": "Connected apps" });
   async function renderApps() {
     const list = await api<ConnectedApp[]>("/api/me/apps");
     apps.replaceChildren();
@@ -369,11 +370,12 @@ export async function settingsPage(main: HTMLElement, me: Me) {
         [],
         async (on) => void (await api("/api/me/apps", { method: "PATCH", body: { clientId: a.clientId, settings: { agentReview: on ? "review" : null } } })),
         "",
+        "Edits from this app wait for review",
       );
       const disconnect = h("button", { type: "button", className: "link-btn danger", text: "Disconnect", "aria-label": `Disconnect ${a.name}` });
       confirmInline(disconnect, {
-        prompt: `Disconnect ${a.name}? It stops working until you allow it again.`,
-        confirm: "Disconnect",
+        prompt: `Disconnect ${a.name}? Its access ends at once, until you allow it again.`,
+        confirm: "Disconnect app",
         run: async () => {
           await api("/api/me/apps", { method: "DELETE", body: { clientId: a.clientId } });
           await renderApps();
@@ -384,17 +386,19 @@ export async function settingsPage(main: HTMLElement, me: Me) {
       const from = home ? h("a", { href: home.href, target: "_blank", rel: "noopener noreferrer", text: home.host }) : h("code", { text: a.clientId });
       apps.append(h("li", { className: "row" }, rowMain(a.name, [from, h("span", {}, "Allowed ", time(a.since))]), disconnect, review.el));
     }
-    if (!list.length) apps.append(h("li", { className: "row muted", text: "No apps yet." }));
+    if (!list.length) apps.append(h("li", { className: "row muted" }, "No apps connected yet. ", h("a", { href: "/docs/agents#connect-an-agent", text: "Connect an agent" }), "."));
   }
-  main.append(
-    card(
-      "Connected apps",
-      h("p", { className: "muted", text: "Agents you let act for you by signing in, such as Claude. Each has the same access as your account." }),
-      h("p", { className: "muted small", text: "With review on, that app's agent can't change a board directly: each change becomes a proposal that an editor accepts or rejects in the board editor." }),
-      apps,
-    ),
+  const appsCard = card(
+    "Connected apps",
+    h("p", { className: "muted", text: "Agents you connected by signing in through the browser, such as Claude Code. Each has the same access as your account." }),
+    h("p", { className: "muted small", text: "With review on, an app's board edits become proposals for an editor to accept or reject, and its schematic edits are refused. Review turned on for an organization, folder, or repository still applies when this switch is off." }),
+    apps,
   );
+  appsCard.id = "apps";
+  main.append(appsCard);
   await renderApps();
+  // Opened at /settings#apps (the consent page's link): bring it into view once it has its height
+  if (location.hash === "#apps") appsCard.scrollIntoView({ block: "start" });
 
   // ---- Server admins: sign-up invites
   if (user.admin) await invitesCard(main);

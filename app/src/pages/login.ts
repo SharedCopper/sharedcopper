@@ -55,7 +55,7 @@ export async function loginPage(main: HTMLElement, me: Me) {
   main.classList.add("signin");
   main.append(h("header", { className: "page-head" }, h("h1", { text: "Sign in to SharedCopper" })));
   if (code) main.append(h("p", { className: "notice error", role: "alert", text: ERRORS[code] ?? `Sign-in didn't finish (${code.replace(/_/g, " ")}). Try again.` }));
-  if (forApp()) main.append(h("p", { className: "notice", text: "An app wants to connect to your SharedCopper account. Sign in first; then you choose whether to allow it." }));
+  if (forApp()) main.append(h("p", { className: "notice", text: "An app wants to connect to your SharedCopper account. Sign in, then allow or deny it." }));
 
   const none = !m.passkey && !m.github && !m.google && !m.oidc.length;
   if (none) {

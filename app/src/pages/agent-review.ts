@@ -15,11 +15,11 @@ const where = (r: AgentReviewRule) =>
 
 /**
  * The switch, its explanation, and where else review is already on (@a inherited, nearest first). @a save sets it
- * (true: saved); the switch goes back when it fails, saying why.
+ * (true: saved); the switch goes back when it fails, saying why. @a label names it (one app's or token's row says so).
  */
-export function agentReviewControl(on: boolean, inherited: AgentReviewRule[], save: (on: boolean) => Promise<void>, hint: string) {
+export function agentReviewControl(on: boolean, inherited: AgentReviewRule[], save: (on: boolean) => Promise<void>, hint: string, label = AGENT_REVIEW_LABEL) {
   const saved = statusLine();
-  const sw = toggle(AGENT_REVIEW_LABEL, on, async (next) => {
+  const sw = toggle(label, on, async (next) => {
     saved.set("");
     try {
       await save(next);

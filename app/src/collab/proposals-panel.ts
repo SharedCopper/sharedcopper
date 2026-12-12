@@ -124,7 +124,7 @@ export class ProposalsPanel {
     } catch (e) {
       if (token !== this.loadToken) return;
       this.loaded = true;
-      this.deps.root.replaceChildren(el("p", { className: "empty-note" }, `Couldn't load the agents' proposals: ${e instanceof Error ? e.message : e}`));
+      this.deps.root.replaceChildren(el("p", { className: "empty-note" }, `Couldn't load agent proposals: ${e instanceof Error ? e.message : e}`));
     }
   }
 
@@ -173,7 +173,7 @@ export class ProposalsPanel {
     b.hidden = !n;
     const badge = b.querySelector<HTMLElement>(".drc-badge");
     if (badge) badge.textContent = String(n);
-    b.setAttribute("aria-label", `Agent proposals: ${plural(n, "proposal")} waiting`);
+    b.setAttribute("aria-label", `Agent proposals, ${n} waiting`);
   }
 
   private button(label: string, onClick: () => void, cls: string, focus: string, disabled = false) {
@@ -216,7 +216,7 @@ export class ProposalsPanel {
     preview.setAttribute("aria-pressed", String(previewing));
     actions.append(preview);
     if (this.readOnly) {
-      actions.append(el("p", { className: "proposal-why" }, "An editor of this board can accept or reject it."));
+      actions.append(el("p", { className: "proposal-why" }, "You can view this board only. An editor or owner can accept or reject the proposal."));
     } else if (this.rejecting?.id === p.id) {
       const q = el("p", { className: "proposal-question" }, `Reject the proposal from ${p.author}?`);
       // (a native text input: the one control the browser has for it)
@@ -224,9 +224,9 @@ export class ProposalsPanel {
       reason.type = "text";
       reason.className = "proposal-reason";
       reason.value = this.rejecting.reason;
-      reason.placeholder = "Why (optional; the agent reads it)";
+      reason.placeholder = "Reason for the agent (optional)";
       reason.dataset.focus = `reason-${p.id}`;
-      reason.setAttribute("aria-label", "Why you're rejecting it (optional; the agent reads it)");
+      reason.setAttribute("aria-label", "Reason for rejecting (optional; sent to the agent)");
       reason.maxLength = 2000;
       reason.addEventListener("input", () => {
         if (this.rejecting) this.rejecting.reason = reason.value;
@@ -243,7 +243,7 @@ export class ProposalsPanel {
           "div",
           { className: "proposal-row" },
           this.button("Reject", () => void this.answer(p, false), "danger-btn", `reject-yes-${p.id}`, busy),
-          this.button("Keep", () => this.setRejecting(null), "", `reject-no-${p.id}`, busy),
+          this.button("Cancel", () => this.setRejecting(null), "", `reject-no-${p.id}`, busy),
         ),
       );
     } else {
@@ -271,7 +271,7 @@ export class ProposalsPanel {
       this.previewing = p.id;
       await this.deps.history.showExternal(plan, {
         title: `Previewing ${p.author}'s proposal`,
-        apply: { label: this.readOnly ? "Back to the board" : "Accept for everyone", run: () => void (this.readOnly ? this.exitPreview() : this.answer(p, true)) },
+        apply: { label: this.readOnly ? "Exit preview" : "Accept for everyone", run: () => void (this.readOnly ? this.exitPreview() : this.answer(p, true)) },
       });
     } catch (e) {
       this.deps.status(`Couldn't preview the proposal: ${e instanceof Error ? e.message : e}`);
@@ -301,7 +301,7 @@ export class ProposalsPanel {
       this.deps.status(accept ? `Accepted the proposal from ${p.author}.` : `Rejected the proposal from ${p.author}.`);
     } catch (e) {
       this.answeredHere.delete(p.id);
-      this.deps.status(e instanceof HttpError && e.status === 409 ? `Couldn't accept it: ${e.message}.` : `Couldn't answer the proposal: ${e instanceof Error ? e.message : e}`);
+      this.deps.status(e instanceof HttpError && e.status === 409 ? `Couldn't accept the proposal: ${e.message}` : `Couldn't ${accept ? "accept" : "reject"} the proposal: ${e instanceof Error ? e.message : e}`);
     }
     this.busy = null;
     await this.load();
