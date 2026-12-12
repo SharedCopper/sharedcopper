@@ -1,0 +1,247 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 12 Dec 2026 05:19:39 -0800
+Subject: [PATCH] pcbnew: API: a tuning pattern's base lines, targets and last
+ regeneration survive a round trip
+
+A tuning pattern came back without the track it was drawn on (its base line, and a diff pair's
+coupled one), so it could not be regenerated or edited; without the width, gap and net its last
+regeneration saw, so the next one could not tell they had changed; and with only the target of
+its current mode, while the file keeps every mode's. An unconstrained target length (1 km) does
+not fit MinOptMax's 32 bits and came back negative. TuningPattern now carries every target in
+64 bits (target_length and target_skew leave out a value they can't hold), the base lines, the
+last regeneration's values, and the pattern's name.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ api/proto/board/board_types.proto        |  39 +++++++
+ pcbnew/generators/pcb_tuning_pattern.cpp | 123 +++++++++++++++++++++--
+ 2 files changed, 156 insertions(+), 6 deletions(-)
+
+diff --git a/api/proto/board/board_types.proto b/api/proto/board/board_types.proto
+index 4e7b59546fff9fe48a2675307c00508e575aac66..07c5a751532dc73d6a421c99123bb2571f286590 100644
+--- a/api/proto/board/board_types.proto
++++ b/api/proto/board/board_types.proto
+@@ -1947,6 +1947,45 @@ message TuningPattern
+ 
+   // Optional custom user properties for this pattern
+   repeated kiapi.common.types.CustomProperty custom_properties = 17;
++
++  // The track (or a diff pair's first track) the pattern was drawn on, as it was before tuning:
++  // regenerating the pattern starts from it.  Absent until the pattern is first generated
++  kiapi.common.types.PolyLine base_line = 18;
++
++  // A diff pair pattern's other track before tuning
++  kiapi.common.types.PolyLine base_line_coupled = 19;
++
++  // The base track's width, its diff pair gap and its net at the last regeneration: when one of
++  // them changes, the pattern is regenerated
++  kiapi.common.types.Distance last_track_width = 20;
++  kiapi.common.types.Distance last_diff_pair_gap = 21;
++  string last_net_name = 22;
++
++  // The pattern's name (empty keeps the pattern's own)
++  string name = 23;
++
++  // Every mode's and domain's targets, as the file keeps them: the pattern uses the one in target
++  // above (which wins over the same one here); the others are its targets again when it is switched
++  // to their mode or domain
++  TuningPatternTargets targets = 24;
++}
++
++// A tuning pattern's targets for each mode and domain.  Absent fields are unconstrained.
++message TuningPatternTargets
++{
++  TuningPatternLengthRange length = 1;
++  TimeRange delay = 2;
++  TuningPatternLengthRange skew = 3;
++  TimeRange skew_delay = 4;
++}
++
++// A length range in nanometers, wider than MinOptMax: a pattern's targets can exceed its range (an
++// unconstrained length is 1 km), which target_length and target_skew then leave out
++message TuningPatternLengthRange
++{
++  optional int64 min_nm = 1;
++  optional int64 opt_nm = 2;
++  optional int64 max_nm = 3;
+ }
+ 
+ // A grid cell index (column, row) used by via stitching patterns.  Unitless.
+diff --git a/pcbnew/generators/pcb_tuning_pattern.cpp b/pcbnew/generators/pcb_tuning_pattern.cpp
+index 54d05f53f6605f1a474443d909845f5cde612b7b..c6012f85b91ee84b1f559a29423d4cd63c23b65c 100644
+--- a/pcbnew/generators/pcb_tuning_pattern.cpp
++++ b/pcbnew/generators/pcb_tuning_pattern.cpp
+@@ -2112,6 +2112,14 @@ void PCB_TUNING_PATTERN::Serialize( google::protobuf::Any& aContainer ) const
+ 
+     pattern.set_override_custom_rules( m_settings.m_overrideCustomRules );
+ 
++    // (MinOptMax is 32-bit: a value it can't hold is left out, and targets below carries it)
++    auto fitsInt32 =
++            []( long long aValue )
++            {
++                return aValue >= std::numeric_limits<int32_t>::min()
++                       && aValue <= std::numeric_limits<int32_t>::max();
++            };
++
+     if( m_tuningMode == LENGTH_TUNING_MODE::DIFF_PAIR_SKEW )
+     {
+         if( m_settings.m_isTimeDomain )
+@@ -2131,13 +2139,13 @@ void PCB_TUNING_PATTERN::Serialize( google::protobuf::Any& aContainer ) const
+         {
+             kiapi::common::types::MinOptMax* range = pattern.mutable_target_skew();
+ 
+-            if( m_settings.m_targetSkew.HasMin() )
++            if( m_settings.m_targetSkew.HasMin() && fitsInt32( m_settings.m_targetSkew.Min() ) )
+                 range->set_min( m_settings.m_targetSkew.Min() );
+ 
+-            if( m_settings.m_targetSkew.HasOpt() )
++            if( m_settings.m_targetSkew.HasOpt() && fitsInt32( m_settings.m_targetSkew.Opt() ) )
+                 range->set_opt( m_settings.m_targetSkew.Opt() );
+ 
+-            if( m_settings.m_targetSkew.HasMax() )
++            if( m_settings.m_targetSkew.HasMax() && fitsInt32( m_settings.m_targetSkew.Max() ) )
+                 range->set_max( m_settings.m_targetSkew.Max() );
+         }
+     }
+@@ -2158,13 +2166,13 @@ void PCB_TUNING_PATTERN::Serialize( google::protobuf::Any& aContainer ) const
+     {
+         kiapi::common::types::MinOptMax* range = pattern.mutable_target_length();
+ 
+-        if( m_settings.m_targetLength.HasMin() )
++        if( m_settings.m_targetLength.HasMin() && fitsInt32( m_settings.m_targetLength.Min() ) )
+             range->set_min( m_settings.m_targetLength.Min() );
+ 
+-        if( m_settings.m_targetLength.HasOpt() )
++        if( m_settings.m_targetLength.HasOpt() && fitsInt32( m_settings.m_targetLength.Opt() ) )
+             range->set_opt( m_settings.m_targetLength.Opt() );
+ 
+-        if( m_settings.m_targetLength.HasMax() )
++        if( m_settings.m_targetLength.HasMax() && fitsInt32( m_settings.m_targetLength.Max() ) )
+             range->set_max( m_settings.m_targetLength.Max() );
+     }
+ 
+@@ -2184,6 +2192,50 @@ void PCB_TUNING_PATTERN::Serialize( google::protobuf::Any& aContainer ) const
+ 
+     kiapi::common::PackCustomProperties( pattern.mutable_custom_properties(), *this );
+ 
++    if( m_baseLine )
++        kiapi::common::PackPolyLine( *pattern.mutable_base_line(), *m_baseLine );
++
++    if( m_baseLineCoupled )
++        kiapi::common::PackPolyLine( *pattern.mutable_base_line_coupled(), *m_baseLineCoupled );
++
++    pattern.mutable_last_track_width()->set_value_nm( pcbIUScale.IUToNm( m_trackWidth ) );
++    pattern.mutable_last_diff_pair_gap()->set_value_nm( pcbIUScale.IUToNm( m_diffPairGap ) );
++    pattern.set_last_net_name( m_lastNetName.ToUTF8() );
++    pattern.set_name( GetName().ToUTF8() );
++
++    // (pcbnew's unit is the nanometre; IUToNm() would cut these to 32 bits)
++    auto packLength =
++            []( TuningPatternLengthRange* aOut, const auto& aRange )
++            {
++                if( aRange.HasMin() )
++                    aOut->set_min_nm( aRange.Min() );
++
++                if( aRange.HasOpt() )
++                    aOut->set_opt_nm( aRange.Opt() );
++
++                if( aRange.HasMax() )
++                    aOut->set_max_nm( aRange.Max() );
++            };
++
++    auto packTime =
++            []( TimeRange* aOut, const auto& aRange )
++            {
++                if( aRange.HasMin() )
++                    aOut->set_min_as( aRange.Min() );
++
++                if( aRange.HasOpt() )
++                    aOut->set_opt_as( aRange.Opt() );
++
++                if( aRange.HasMax() )
++                    aOut->set_max_as( aRange.Max() );
++            };
++
++    TuningPatternTargets* targets = pattern.mutable_targets();
++    packLength( targets->mutable_length(), m_settings.m_targetLength );
++    packTime( targets->mutable_delay(), m_settings.m_targetLengthDelay );
++    packLength( targets->mutable_skew(), m_settings.m_targetSkew );
++    packTime( targets->mutable_skew_delay(), m_settings.m_targetSkewDelay );
++
+     if( !aContainer.PackFrom( pattern ) )
+         wxFAIL_MSG( wxT( "Failed to pack PCB_TUNING_PATTERN" ) );
+ }
+@@ -2220,6 +2272,48 @@ bool PCB_TUNING_PATTERN::Deserialize( const google::protobuf::Any& aContainer )
+     m_settings.m_spacing = pcbIUScale.NmToIU( settings.min_spacing().value_nm() );
+     m_settings.m_overrideCustomRules = pattern.override_custom_rules();
+ 
++    // Every mode's targets first: the one the pattern uses (below) wins
++    if( pattern.has_targets() )
++    {
++        const TuningPatternTargets& targets = pattern.targets();
++
++        if( targets.length().has_opt_nm() )
++            m_settings.SetTargetLength( targets.length().opt_nm() );
++
++        if( targets.length().has_min_nm() )
++            m_settings.m_targetLength.SetMin( targets.length().min_nm() );
++
++        if( targets.length().has_max_nm() )
++            m_settings.m_targetLength.SetMax( targets.length().max_nm() );
++
++        if( targets.delay().has_opt_as() )
++            m_settings.SetTargetLengthDelay( targets.delay().opt_as() );
++
++        if( targets.delay().has_min_as() )
++            m_settings.m_targetLengthDelay.SetMin( targets.delay().min_as() );
++
++        if( targets.delay().has_max_as() )
++            m_settings.m_targetLengthDelay.SetMax( targets.delay().max_as() );
++
++        if( targets.skew().has_opt_nm() )
++            m_settings.SetTargetSkew( targets.skew().opt_nm() );
++
++        if( targets.skew().has_min_nm() )
++            m_settings.m_targetSkew.SetMin( targets.skew().min_nm() );
++
++        if( targets.skew().has_max_nm() )
++            m_settings.m_targetSkew.SetMax( targets.skew().max_nm() );
++
++        if( targets.skew_delay().has_opt_as() )
++            m_settings.SetTargetSkewDelay( targets.skew_delay().opt_as() );
++
++        if( targets.skew_delay().has_min_as() )
++            m_settings.m_targetSkewDelay.SetMin( targets.skew_delay().min_as() );
++
++        if( targets.skew_delay().has_max_as() )
++            m_settings.m_targetSkewDelay.SetMax( targets.skew_delay().max_as() );
++    }
++
+     switch( pattern.target_case() )
+     {
+     case TuningPattern::kTargetLength:
+@@ -2307,6 +2401,23 @@ bool PCB_TUNING_PATTERN::Deserialize( const google::protobuf::Any& aContainer )
+     SetLocked( pattern.locked() == LockedState::LS_LOCKED );
+     kiapi::common::UnpackCustomProperties( pattern.custom_properties(), *this );
+ 
++    if( pattern.has_base_line() )
++        m_baseLine = kiapi::common::UnpackPolyLine( pattern.base_line() );
++    else
++        m_baseLine.reset();
++
++    if( pattern.has_base_line_coupled() )
++        m_baseLineCoupled = kiapi::common::UnpackPolyLine( pattern.base_line_coupled() );
++    else
++        m_baseLineCoupled.reset();
++
++    m_trackWidth = pcbIUScale.NmToIU( pattern.last_track_width().value_nm() );
++    m_diffPairGap = pcbIUScale.NmToIU( pattern.last_diff_pair_gap().value_nm() );
++    m_lastNetName = wxString::FromUTF8( pattern.last_net_name() );
++
++    if( !pattern.name().empty() )
++        SetName( wxString::FromUTF8( pattern.name() ) );
++
+     m_items.clear();
+     m_deserializedItems.clear();
+ 

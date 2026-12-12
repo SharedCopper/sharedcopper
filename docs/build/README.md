@@ -203,6 +203,8 @@ Spike tools from before the device existed: `scripts/webgpu/wgsl-spike.sh`, `wgs
 bash scripts/collab/smoke.sh           # core-level: 3 copies of a board as server + 2 clients, all op
                                        # kinds and conflicts, saves compared; protobuf round-trip
                                        # fidelity report on the corpus
+bash scripts/collab/groups-smoke.sh    # core-level: groups and tuning patterns (CM5_MINIMA_3, vme-wren) as ops:
+                                       # a member deleted, the whole deleted, both undone; the board as loaded
 bash scripts/collab-test.sh            # server + two headless Chromium clients: demo, conflicts,
                                        # convergence, latency, kicad-cli re-save of the final board
 ```

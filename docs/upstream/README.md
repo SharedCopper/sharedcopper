@@ -47,6 +47,10 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   writer), the footprint's groups, constraints and dimensions are dropped, a net-tie group's text is respaced
   (`"1,2"` becomes `"1, 2"`), and a rule area's copper settings (such as its thermal gap) are lost. 0107 adds
   two proto fields.
+- **0108** IPC API: a tuning pattern comes back without its base lines (the track it was drawn on, so it can't
+  be regenerated or edited), the width, gap and net of its last regeneration, the targets of its other modes
+  (the file keeps them all), and its name; an unconstrained target length (1 km) overflows `MinOptMax`'s 32
+  bits and comes back negative. Adds seven `TuningPattern` fields.
 - **0023** Board files list tracks by net code, but a reload renumbers nets, so saves churn in git
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find

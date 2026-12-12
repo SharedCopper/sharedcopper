@@ -54,14 +54,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** a revert now reports a refilled zone as a conflict with whoever's edit last refilled it, and
   the suite fails on it.
 
-## Groups and generators are not collaboration ops yet
-
-- **What:** `CollabApply` refuses group/generator states ("groups and generators are not supported
-  by the prototype's ops"); deleting a group member changes the group's membership outside the
-  captured ops.
-- **Why it matters:** boards with groups (StickHub, tinytapeout, vme-wren, CM5_MINIMA_3) can
-  diverge in group membership after deletes. Needs `DeserializeGroup` with the commit, as the API.
-
 ## Saved track order can still differ for a late joiner in one edge case
 
 - **What:** patch 0023 writes tracks in the order a reload numbers their nets. Nets that first

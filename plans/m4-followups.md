@@ -78,12 +78,28 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
         always opens it). project-libs smoke (six demos, catalog and preview) and project-sync test U9, sentinel
         2026-12-12.
 12. [ ] Length tuning (single, diff pair, skew): tuning patterns are `PCB_GENERATOR`s, which aren't collaboration ops
-    yet (ISSUES.md "Groups and generators"): that comes first.
+    yet (ISSUES.md "Groups and generators"): that comes first. In two commits:
+    - [x] 12a groups and generators as ops: `collabApply` creates them (generators by type, as the API), sets their
+      members after the op group's other items are staged (members added by the same group are found in the commit),
+      never regenerates (what a generator made arrives as its own ops); a freed group's members are unlinked; Delete
+      takes a group's contents and a generator's members (pcbnew's DeleteItems). A modify's property probe skips them
+      (a copy shares the live members, and a generator's Net and Width setters rewrote every member's net). KiCad
+      patch 0108: a tuning pattern's base lines, every target (64-bit) and last regeneration through the API.
+      `scripts/collab/groups-smoke.sh` 22 of 22, router, zones and basics smokes green, sentinel 2026-12-12.
+    - [ ] 12b the tuning tools (pcbnew's Tune Length / Diff Pair Length / Skew, GENERATOR_TOOL) in the router.
 13. [x] Router on WebGPU: `RENDERER=webgpu scripts/layout-test.sh` 2026-12-12, R1–R8 green (B3 the known
     flake), recorded in `m4-results.md`.
 
 ## Findings / gotchas
 
+- A cloned PCB_GROUP / PCB_GENERATOR shares the live members: property setters on the clone change them
+  (the tuning pattern's Net set every diff pair member to the first one's net: "/DDR4-PS.CK_P" tracks saved as
+  "/DDR4-PS.CK_N" on the server only).
+- vme-wren loads with new UUIDs for duplicate ones on every load: copies of it compared in a test must all be
+  loaded from one save (as pages load the server's).
+- `pcbIUScale.IUToNm()` takes an `int`: a 64-bit length through it wraps (1 km came back as -727.38 mm).
+- The KiCad checkout here (`upstream/kicad`, branch m4-web) is rebuilt from `patches/kicad` with `git am`; a new
+  patch is exported alone with `format-patch --start-number` (`web` is checked out in the main checkout).
 - The worktree's files are CRLF (`core.autocrlf`): scratch substitution scripts must match `\r\n`
   (scratchpad `sub.py` converts). A `cat >>` append adds LF lines: normalize after.
 - ESP-XB2 head has 7 zones, board-wide pours on several layers: every footprint meets some zone, and the head

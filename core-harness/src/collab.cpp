@@ -369,8 +369,8 @@ BOARD_ITEM* resolveEditable( BOARD* aBoard, const std::string& aKiid )
 
 
 /// Create a detached item (parent: the board, not added) from a serialized state, as the API's
-/// CreateItems handler does. Groups and generators are not supported yet (they need the commit to
-/// resolve their members).
+/// CreateItems handler does. A group or generator names its members, looked up on the board here (not
+/// added to it: KiCad's two-pass group deserialization); setGroupState() makes them its members.
 std::unique_ptr<BOARD_ITEM> createFromState( BOARD* aBoard, const std::string& aState, std::string* aError )
 {
     google::protobuf::Any any;
@@ -410,13 +410,31 @@ std::unique_ptr<BOARD_ITEM> createFromState( BOARD* aBoard, const std::string& a
         }
     }
 
-    if( *type == PCB_GROUP_T || *type == PCB_GENERATOR_T )
-    {
-        *aError = "groups and generators are not supported by the prototype's ops";
-        return nullptr;
-    }
+    std::unique_ptr<BOARD_ITEM> item;
 
-    std::unique_ptr<BOARD_ITEM> item = CreateItemForType( *type, aBoard );
+    if( *type == PCB_GENERATOR_T )
+    {
+        // (as the API: the generator's own type from its message)
+        std::optional<wxString> generatorType = kiapi::common::GeneratorTypeFromAny( any );
+
+        if( !generatorType )
+        {
+            *aError = "could not decode a generator from " + any.type_url();
+            return nullptr;
+        }
+
+        item = CreateGeneratorForType( *generatorType, aBoard );
+
+        if( !item )
+        {
+            *aError = "generator type " + utf8( *generatorType ) + " is not registered";
+            return nullptr;
+        }
+    }
+    else
+    {
+        item = CreateItemForType( *type, aBoard );
+    }
 
     if( !item )
     {
@@ -431,6 +449,83 @@ std::unique_ptr<BOARD_ITEM> createFromState( BOARD* aBoard, const std::string& a
     }
 
     return item;
+}
+
+
+bool isGrouping( KICAD_T aType )
+{
+    return aType == PCB_GROUP_T || aType == PCB_GENERATOR_T;
+}
+
+
+/// The members a group's or generator's state names (Group.items; each generator's members).
+std::vector<KIID> memberIds( const google::protobuf::Any& aAny )
+{
+    using namespace kiapi::board::types;
+    std::vector<KIID> ids;
+
+    auto take = [&]( const auto& aList )
+    {
+        for( const kiapi::common::types::KIID& id : aList )
+            ids.emplace_back( id.value() );
+    };
+
+    Group         group;
+    TuningPattern tuning;
+    ViaStitchArea stitch;
+    ViaStack      stack;
+
+    if( aAny.UnpackTo( &group ) )
+        take( group.items() );
+    else if( aAny.UnpackTo( &tuning ) )
+        take( tuning.members() );
+    else if( aAny.UnpackTo( &stitch ) )
+        take( stitch.members() );
+    else if( aAny.UnpackTo( &stack ) )
+        take( stack.members() );
+
+    return ids;
+}
+
+
+/// Set a group's or generator's state, its members included, as the API's UpdateItems does
+/// (Deserialize, then FinalizeGroupDeserialization()), except that members still staged in @a aCommit
+/// (added by the same op group) are found too, and the generator is not regenerated: what it made
+/// arrives as the group's own ops. Its old members leave it first.
+bool setGroupState( BOARD* aBoard, PCB_GROUP* aGroup, const std::string& aState, BOARD_COMMIT& aCommit,
+                    std::string* aError )
+{
+    google::protobuf::Any any;
+
+    if( !any.ParseFromString( b64decode( aState ) ) )
+    {
+        *aError = "state is not a serialized protobuf Any";
+        return false;
+    }
+
+    aGroup->RemoveAll();
+
+    if( !aGroup->Deserialize( any ) )
+    {
+        *aError = "could not deserialize " + utf8( aGroup->GetClass() );
+        return false;
+    }
+
+    aGroup->FinalizeGroupDeserialization();
+
+    // (COMMIT::ResolveItem() takes a non-const KIID)
+    for( KIID& id : memberIds( any ) )
+    {
+        EDA_ITEM* member = aBoard->ResolveItem( id, true );
+
+        if( !member )
+            member = aCommit.ResolveItem( id );
+
+        if( member && member != aGroup && member->GetParentGroup() != aGroup )
+            aGroup->AddItem( member );
+    }
+
+    return true;
 }
 
 
@@ -614,7 +709,14 @@ private:
         for( BOARD_ITEM* item : removed )
         {
             if( board->ResolveItem( item->m_Uuid, true ) != item )
+            {
+                // A group's members that stay must not point at it once it is freed (pcbnew keeps the
+                // group alive in its undo list; the members' ops never name their group)
+                if( EDA_GROUP* group = dynamic_cast<EDA_GROUP*>( item ) )
+                    group->RemoveAll();
+
                 m_orphans.push_back( item );
+            }
         }
 
         for( REC& rec : m_recs )
@@ -705,8 +807,9 @@ private:
                     }
 
                     // (An item replaced by one of another type has no property list: the whole
-                    // state is the change)
-                    if( c.before && c.before->Type() == live->Type() )
+                    // state is the change. Nor has a group or generator: its copy shares the live
+                    // members, which its setters change, a generator's Net and Width on every one)
+                    if( c.before && c.before->Type() == live->Type() && !isGrouping( live->Type() ) )
                     {
                         // Which properties changed, and whether they say everything that changed:
                         // setting them on the old item must reproduce the new one exactly.
@@ -1227,6 +1330,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         std::unique_ptr<BOARD_ITEM> item;
         std::vector<wxString>       props;
         bool                        replace = false;   ///< a modify that changes the item's type
+        std::string                 state;             ///< a group's or generator's (set after the rest)
     };
 
     std::vector<PREPARED>      prepared;
@@ -1328,6 +1432,9 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             if( clash )
                 return errorJson( "add: a child KIID of " + kiid + " is already in use", i );
 
+            if( isGrouping( p.item->Type() ) )
+                p.state = op.value( "state", "" );
+
             seenAdds.insert( kiid );
         }
         else if( p.kind == "modify" || p.kind == "props" || p.kind == "remove" )
@@ -1337,6 +1444,10 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 
             if( !isSyncable( existing ) )
                 return errorJson( p.kind + ": " + kiid + " is not a top-level board item", i );
+
+            // (their ops carry whole states: setting a generator's properties changes its members)
+            if( p.kind == "props" && isGrouping( existing->Type() ) )
+                return errorJson( "props: " + kiid + " is a group or generator, set as a whole", i );
 
             p.target = existing;
 
@@ -1354,11 +1465,14 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
                 // of another kind): the item is replaced. A property merge needs the same type.
                 if( p.item->Type() != existing->Type() )
                 {
-                    if( p.kind == "props" )
+                    if( p.kind == "props" || isGrouping( p.item->Type() ) || isGrouping( existing->Type() ) )
                         return errorJson( p.kind + ": state is of another type", i );
 
                     p.replace = true;
                 }
+
+                if( p.kind == "modify" && isGrouping( existing->Type() ) )
+                    p.state = op.value( "state", "" );
             }
 
             if( p.kind == "props" )
@@ -1542,6 +1656,10 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 
     for( PREPARED& p : prepared )
     {
+        // Groups and generators after everything else: their members may be among the items added
+        if( !p.state.empty() )
+            continue;
+
         if( p.kind == "add" )
         {
             commit.Add( p.item.release() );
@@ -1583,6 +1701,27 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             if( size_t failed = applyProps( p.target, p.item.get(), p.props ) )
                 wxLogTrace( wxS( "SHAREDCOPPER_COLLAB" ), wxS( "%zu properties failed to apply" ), failed );
         }
+    }
+
+    for( PREPARED& p : prepared )
+    {
+        if( p.state.empty() )
+            continue;
+
+        PCB_GROUP*  group = static_cast<PCB_GROUP*>( p.kind == "add" ? p.item.get() : p.target );
+        std::string err;
+
+        if( p.kind == "modify" )
+            commit.Modify( p.target );
+
+        if( !setGroupState( board, group, p.state, commit, &err ) )
+        {
+            commit.Revert();
+            return errorJson( p.kind + ": " + err );
+        }
+
+        if( p.kind == "add" )
+            commit.Add( p.item.release() );
     }
 
     // What is left on layers the pieces disabled goes (items the group does not name: someone's
@@ -2282,6 +2421,23 @@ std::string SHAREDCOPPER::EditDelete( int aBoard, const std::string& aKiidsJson 
 
                     continue;
                 }
+            }
+
+            // EDIT_TOOL::DeleteItems(): a group goes with everything in it; a generator with its
+            // members (pcbnew's path for a generator among other items)
+            if( item->Type() == PCB_GROUP_T )
+            {
+                item->RunOnChildren(
+                        [&]( BOARD_ITEM* aChild )
+                        {
+                            commit.Remove( aChild );
+                        },
+                        RECURSE_MODE::RECURSE );
+            }
+            else if( item->Type() == PCB_GENERATOR_T )
+            {
+                for( EDA_ITEM* member : static_cast<PCB_GENERATOR*>( item )->GetItems() )
+                    commit.Remove( member );
             }
 
             commit.Remove( item );
