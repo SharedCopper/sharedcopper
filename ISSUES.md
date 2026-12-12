@@ -5,6 +5,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 
 ## The server exited silently once during the git remote test on Windows
 
+- **Priority:** low. Production is Linux; Windows stays supported, but with little time spent on it (Cameron,
+  2026-12-12). Act on it only if it happens again.
 - **What:** 2026-11-27 (hosting phase 1 branch, core with the virtual-filesystem fix), noook: one run of
   `server/test/git-test.ts` of six failed with `TypeError: fetch failed` at step 5: the server process had ended
   with nothing in its stdout or stderr (the core's own log was off), right after the import's commit was made.
@@ -19,6 +21,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** a server that ends without a word loses every open page's connection and says nothing about why.
 
 ## Image build fails when snapshot.ubuntu.com is unavailable, in the toolchain stage
+
+in progress — issues-sweep
 
 - **What:** `apt-get update --snapshot` fails with `503 Service Unavailable` from snapshot.ubuntu.com.
   Seen 2026-12-08 (sentinel image tests) and 2026-12-09 in CI (the "Build the dependencies and KiCad's
@@ -216,6 +220,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   converted board carries those glyphs.
 
 ## The toolchain images install from the live apt archive, not their dated snapshot
+
+in progress — issues-sweep
 
 - **What:** the Dockerfile's `toolchain` stage, `docker/emsdk.Dockerfile` and `docker/native.Dockerfile` run
   `apt-get update --snapshot` but `apt-get install` without it, so the install takes the live archive's
