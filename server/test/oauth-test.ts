@@ -31,10 +31,12 @@ import { accountsRoute } from "../src/accounts-http.ts";
 import { Auth, authOptions, authSecret, OAUTH_CONSENT_PAGE, SetupCode, type AuthSettings } from "../src/auth.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import { json } from "../src/http.ts";
+import { FsStorageMeter, NO_LIMITS, Quotas } from "../src/quotas.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "sc-oauth-"));
 const meta = new MetaDb(join(dir, DB_FILE));
 const accounts = new AccountsDb(meta);
+const quotas = new Quotas({ limits: { ...NO_LIMITS }, accounts, db: meta, meter: new FsStorageMeter(dir), inUse: () => [], docRepo: () => null });
 const access = new Access(accounts, { publicRepos: true });
 const setup = new SetupCode(dir);
 
@@ -52,7 +54,7 @@ const http = createServer((req, res) => {
       if (!("viewer" in who)) return json(res, who.status, { error: who.error }, { "WWW-Authenticate": who.challenge });
       return json(res, 200, who.viewer);
     }
-    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async () => {}, accessChanged: async () => {} }, req, res, parts)) return;
+    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async () => {}, accessChanged: async () => {}, quotas, terms: null }, req, res, parts)) return;
     res.writeHead(404).end();
   })().catch((e) => {
     res.writeHead((e as { status?: number }).status ?? 500, { "content-type": "application/json" }).end(JSON.stringify({ error: (e as Error).message }));
