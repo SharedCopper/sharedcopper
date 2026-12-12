@@ -23,7 +23,7 @@ export class SlugError extends Error {}
 /** Why @a slug can't name an org or repo, or null when it can. */
 export function slugProblem(slug: string): string | null {
   if (!SLUG.test(slug))
-    return "use 1–39 lowercase letters, digits and single hyphens, starting and ending with a letter or digit";
+    return "use 1–39 lowercase letters, digits, and single hyphens, starting and ending with a letter or digit";
   if (RESERVED_SLUGS.has(slug)) return `"${slug}" is reserved`;
   return null;
 }

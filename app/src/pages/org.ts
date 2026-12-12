@@ -309,11 +309,11 @@ function namesCard(org: OrgPage["org"], admin: boolean) {
   const base = `/api/orgs/${encodeURIComponent(org.slug)}`;
   type Names = { aliases: string[]; aliasRequests: string[] };
   const render = (n: Names) => {
-    list.replaceChildren(h("li", { className: "row" }, rowMain([h("span", { className: "handle", text: org.slug })], ["Main name: in this organization's links"])));
+    list.replaceChildren(h("li", { className: "row" }, rowMain([h("span", { className: "handle", text: org.slug })], ["Main name: used in this organization's links"])));
     for (const a of n.aliases) {
       const main = h("button", { type: "button", className: "link-btn", text: "Make main", "aria-label": `Make ${a} the main name` });
       const remove = h("button", { type: "button", className: "link-btn danger", text: "Remove", "aria-label": `Remove the alias ${a}` });
-      const li = h("li", { className: "row", "data-alias": a }, rowMain([h("span", { className: "handle", text: a })], [`Alias: /${a} goes to /${org.slug}`]), main, remove);
+      const li = h("li", { className: "row", "data-alias": a }, rowMain([h("span", { className: "handle", text: a })], [`Alias: /${a} redirects to /${org.slug}`]), main, remove);
       confirmInline(main, {
         prompt: `Make ${a} the main name? Links change to /${a}, and /${org.slug} keeps working as an alias.`,
         confirm: `Make ${a} main`,
@@ -323,21 +323,21 @@ function namesCard(org: OrgPage["org"], admin: boolean) {
         },
       });
       confirmInline(remove, {
-        prompt: `Remove ${a}? Links to /${a} stop working, and someone else may take the name.`,
+        prompt: `Remove ${a}? Links to /${a} stop working, and someone else can take the name.`,
         confirm: `Remove ${a}`,
         run: async () => render(await api<Names>(`${base}/aliases/${encodeURIComponent(a)}`, { method: "DELETE" })),
       });
       list.append(li);
     }
     for (const a of n.aliasRequests) {
-      const li = h("li", { className: "row", "data-request": a }, rowMain([h("span", { className: "handle", text: a })], ["Asked for: waiting for a server admin"]));
+      const li = h("li", { className: "row", "data-request": a }, rowMain([h("span", { className: "handle", text: a })], ["Requested: waiting for a server admin"]));
       if (admin) {
         const approve = h("button", { type: "button", className: "link-btn", text: "Approve", "aria-label": `Approve ${a}` });
         approve.addEventListener("click", async () => {
           approve.disabled = true;
           try {
             render(await api<Names>(`${base}/aliases`, { body: { slug: a } }));
-            status.set(`Added ${a}.`);
+            status.set(`Approved ${a}.`);
           } catch (err) {
             approve.disabled = false;
             status.set(`Not approved: ${(err as Error).message}`, true);
@@ -345,10 +345,10 @@ function namesCard(org: OrgPage["org"], admin: boolean) {
         });
         li.append(approve);
       }
-      const drop = h("button", { type: "button", className: "link-btn danger", text: admin ? "Decline" : "Cancel", "aria-label": `${admin ? "Decline" : "Cancel"} the request for ${a}` });
+      const drop = h("button", { type: "button", className: "link-btn danger", text: admin ? "Decline" : "Withdraw", "aria-label": `${admin ? "Decline" : "Withdraw"} the request for ${a}` });
       confirmInline(drop, {
-        prompt: admin ? `Decline ${a}?` : `Cancel the request for ${a}?`,
-        confirm: admin ? `Decline ${a}` : "Cancel request",
+        prompt: admin ? `Decline the request for ${a}?` : `Withdraw the request for ${a}?`,
+        confirm: admin ? `Decline ${a}` : "Withdraw request",
         run: async () => render(await api<Names>(`${base}/alias-requests/${encodeURIComponent(a)}`, { method: "DELETE" })),
       });
       li.append(drop);
@@ -356,14 +356,14 @@ function namesCard(org: OrgPage["org"], admin: boolean) {
     }
   };
   render({ aliases: org.aliases, aliasRequests: org.aliasRequests ?? [] });
-  const name = field(admin ? "Alias" : "Another name", { id: "alias-slug", maxlength: "39", placeholder: "e.g. another-name" });
+  const name = field("Another name", { id: "alias-slug", maxlength: "39", placeholder: "e.g. acme-labs" });
   return card(
     "Names",
     h("p", {
       className: "muted",
       text: admin
-        ? "Other names for this organization: their links go to its main name, and nobody else can take them."
-        : "Other names for this organization: their links go to its main name, and nobody else can take them. A server admin approves each new name.",
+        ? "Other names (aliases) for this organization. Links using an alias redirect to the main name, and nobody else can take it."
+        : "Other names (aliases) for this organization. Links using an alias redirect to the main name, and nobody else can take it. A server admin approves each new name.",
     }),
     list,
     h(
@@ -377,14 +377,14 @@ function namesCard(org: OrgPage["org"], admin: boolean) {
           try {
             render(await api<Names>(`${base}/${admin ? "aliases" : "alias-requests"}`, { body: { slug } }));
             name.input.value = "";
-            status.set(admin ? `Added ${slug}.` : `Asked for ${slug}: a server admin will approve it or decline it.`);
+            status.set(admin ? `Added ${slug}.` : `Requested ${slug}. A server admin will approve or decline it.`);
           } catch (err) {
-            status.set(`${admin ? "Not added" : "Not asked for"}: ${(err as Error).message}`, true);
+            status.set(`${admin ? "Not added" : "Not requested"}: ${(err as Error).message}`, true);
           }
         },
       },
       name.el,
-      h("button", { type: "submit", className: "primary", id: "add-alias", text: admin ? "Add alias" : "Request" }),
+      h("button", { type: "submit", className: "primary", id: "add-alias", text: admin ? "Add alias" : "Request name" }),
     ),
     status.el,
   );

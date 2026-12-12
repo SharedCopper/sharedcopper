@@ -359,8 +359,8 @@ export class AccountsDb {
     checkSlug(slug);
     if (await this.orgSlugTaken(slug)) throw new SlugError(`"${slug}" is taken`);
     const waiting = await this.orgAliasRequests(orgId);
-    if (waiting.includes(slug)) throw new SlugError(`"${slug}" was asked for already`);
-    if (waiting.length >= MAX_ALIAS_REQUESTS) throw new SlugError(`at most ${MAX_ALIAS_REQUESTS} names can wait for a server admin: cancel one first`);
+    if (waiting.includes(slug)) throw new SlugError(`"${slug}" has already been requested`);
+    if (waiting.length >= MAX_ALIAS_REQUESTS) throw new SlugError(`at most ${MAX_ALIAS_REQUESTS} name requests can be pending at once: withdraw one first`);
     await this.db.drizzle.insert(t.orgAliasRequests).values({ orgId, slug, requestedBy: userId, createdAt: Date.now() }).run();
   }
 
@@ -417,7 +417,7 @@ export class AccountsDb {
       .from(t.orgSlugAliases)
       .where(and(eq(t.orgSlugAliases.orgId, orgId), eq(t.orgSlugAliases.slug, slug)))
       .get();
-    if (!own) throw new SlugError(`"${slug}" isn't an alias of this organization`);
+    if (!own) throw new SlugError(`"${slug}" isn't an alias for this organization`);
     const old = org.slug;
     const now = Date.now();
     this.db.drizzle.transaction((tx) => {

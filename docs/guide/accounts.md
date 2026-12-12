@@ -55,9 +55,9 @@ Under **New organization**, enter its **Name** (for example, `Acme Engineering`)
 address (`/acme-eng`; it is filled in from the name until you type your own), then click **Create organization**. You
 become its owner, and its page opens. Invite people to it as below.
 
-Open any organization page at `/<org>` to view its **Folders**, the **Repositories** at its top level, **Members**
-(members only), **Invite someone** form (owners only), **Organization settings** (owners only), and **Names** (owners and
-server admins). Clicking **New repository** on an organization page opens `/new?org=<org>` with that organization preselected.
+Open any organization page at `/<org>` to view its **Folders**, top-level **Repositories**, **Members**
+(members and server admins), **Invite someone** (owners only), **Organization settings** (owners only), and **Names**
+(owners and server admins). Clicking **New repository** on an organization page opens `/new?org=<org>` with that organization preselected.
 
 ### Folders
 
@@ -96,15 +96,19 @@ folder**, choose **Owner**, **Editor**, or **Viewer**, and click **Add**. They c
 
 ### Other names (aliases)
 
-An organization, personal ones included, can have other names. Under **Names** on `/<org>`, an owner types one in
-**Another name** and clicks **Request**; a server admin approves it or declines it (on **Name requests** in their
-account menu, or on the organization's page, where they can also add one directly). Asking doesn't hold the name:
-if someone takes it first, the request can only be declined. Up to five requests can wait at once, and an owner can
-**Cancel** one. Links with an alias (`/<alias>`, `/<alias>/<repo>`, Git remotes) go to the
-organization's main name, and nobody else can take it; for a personal organization, the alias works as a handle too.
-**Make main** makes an alias the main name (the old main name becomes an alias, so its links keep working), and
-**Remove** frees the name. An alias only redirects to something you can already open: a private repository behind one
-is still a 404 to anyone who can't read it.
+Any organization, including a personal one, can have other names (aliases). Links using an alias (`/<alias>`,
+`/<alias>/<repo>`, and Git remotes) redirect to the organization's main name, and nobody else can take the alias. For
+a personal organization, an alias works as a handle too.
+
+Under **Names** on `/<org>`, an owner types a name in **Another name** and clicks **Request name**. A server admin
+clicks **Approve** or **Decline**, on **Name requests** in their account menu or on the organization's page, where they
+can also add an alias directly with **Add alias**. Requesting a name doesn't reserve it: if someone else takes it
+first, the request can only be declined. An organization can have up to five pending requests, and an owner can
+**Withdraw** one.
+
+**Make main** makes an alias the main name (the old main name becomes an alias, so its links keep working; for a
+personal organization, your handle changes too), and **Remove** frees the name. An alias never grants access: a
+private repository at an alias link is still a 404 to anyone who can't read it.
 
 ## Roles and permissions
 

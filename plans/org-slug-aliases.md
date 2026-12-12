@@ -49,11 +49,14 @@ main one; every alias sends its URLs there. Owners manage aliases on the org's p
 - [x] API, admin.ts
 - [x] App: aliases card on the org page, URL replace
 - [x] Tests, docs (user guide, deploy.md admin commands)
-- [ ] Gemini 4 Neon copy review of the Names card, /admin/names, and the guide section: after the quota resets (user: ship now, review
-  later, 2026-12-11)
+- [x] Gemini 4 Neon copy review of the Names card, /admin/names, and the guide section (2026-12-12): "request"
+  everywhere (not "ask for"), **Withdraw** (not Cancel, which the inline confirm already uses), **Request name**, one
+  field label, the card defines "alias", "Taken since it was requested", **Pending requests**, server errors without
+  API paths, an owner-or-admin 403 that says so, Oxford comma in the slug rule, guide restructured. Skipped: the
+  401's token hint (shared by every API route).
 - [x] Deploy: live in 1a7d05f, checked 2026-12-11 11:54 AM PST (19:54Z)
 - [x] Alias requests: owners request, admins approve (tests: accounts, routes, repos 52 pass)
-- [ ] Deploy alias requests (current step): committed 2026-12-11 on top of the usage-quotas thread's two local
+- [x] Deploy alias requests (pushed with the quotas chain, 2026-12-12): committed 2026-12-11 on top of the usage-quotas thread's two local
   commits (its schema and migration come first), which wait on an ops change (plans/usage-quotas.md: "Don't push
   until the ops change is in"). Push once they're on origin; don't push them ahead of that thread.
 - [x] User set up `/cinderblock` main, aliases `cameron` and `cinderblock63` (checked live 2026-12-11)

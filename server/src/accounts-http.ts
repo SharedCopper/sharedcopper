@@ -367,7 +367,7 @@ async function orgAliases(d: AccountsHttp, req: IncomingMessage, res: ServerResp
   const o = await d.accounts.orgBySlug(slug);
   const role = o ? await d.accounts.role(viewer.userId, o.id) : null;
   if (!o || (!role && !viewer.admin)) return json(res, 404, { error: `no organization ${slug}` });
-  if (role !== "owner" && !viewer.admin) return json(res, 403, { error: "only an owner of this organization can change its names" });
+  if (role !== "owner" && !viewer.admin) return json(res, 403, { error: "only an owner of this organization or a server admin can change its names" });
   const [name, action] = rest;
   const answer = async (status: number, main = o.slug) => {
     await d.auth.hooks.orgChanged?.(o.id);
@@ -376,10 +376,10 @@ async function orgAliases(d: AccountsHttp, req: IncomingMessage, res: ServerResp
   try {
     if (rest.length === 0) {
       if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
-      if (what === "aliases" && !viewer.admin) return json(res, 403, { error: "only a server admin can give an organization another name: ask for it instead (POST /api/orgs/<org>/alias-requests)" });
+      if (what === "aliases" && !viewer.admin) return json(res, 403, { error: "only a server admin can add a name directly: request it instead" });
       const b = await readJson(req);
       for (const k of Object.keys(b)) if (k !== "slug") return json(res, 400, { error: `unknown field ${JSON.stringify(k)} (slug)` });
-      if (typeof b.slug !== "string") return json(res, 400, { error: `slug is required: the ${what === "aliases" ? "alias" : "name to ask for"}` });
+      if (typeof b.slug !== "string") return json(res, 400, { error: `slug is required: the ${what === "aliases" ? "alias" : "name to request"}` });
       const wanted = b.slug.trim().toLowerCase();
       if (what === "aliases") await d.accounts.addOrgAlias(o.id, wanted);
       else await d.accounts.requestOrgAlias(o.id, wanted, viewer.userId);
@@ -388,12 +388,12 @@ async function orgAliases(d: AccountsHttp, req: IncomingMessage, res: ServerResp
     if (what === "alias-requests") {
       if (rest.length !== 1) return json(res, 404, { error: "unknown endpoint" });
       if (req.method !== "DELETE") return json(res, 405, { error: "method not allowed" });
-      if (!(await d.accounts.dropOrgAliasRequest(o.id, name))) return json(res, 404, { error: `nobody asked for ${name} for ${o.slug}` });
+      if (!(await d.accounts.dropOrgAliasRequest(o.id, name))) return json(res, 404, { error: `no pending request for "${name}" on ${o.slug}` });
       return await answer(200);
     }
     if (rest.length === 1) {
       if (req.method !== "DELETE") return json(res, 405, { error: "method not allowed" });
-      if (!(await d.accounts.removeOrgAlias(o.id, name))) return json(res, 404, { error: `${name} isn't an alias of ${o.slug}` });
+      if (!(await d.accounts.removeOrgAlias(o.id, name))) return json(res, 404, { error: `"${name}" isn't an alias for ${o.slug}` });
       return await answer(200);
     }
     if (action !== "main") return json(res, 404, { error: "unknown endpoint" });

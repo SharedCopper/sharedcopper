@@ -22,7 +22,7 @@ export async function namesAdminPage(main: HTMLElement, me: Me) {
   const status = statusLine();
   const list = h("ul", { className: "rows", id: "name-requests", "aria-label": "Name requests" });
   const empty = () => {
-    if (!list.children.length) list.append(h("li", { className: "row empty muted", text: "No names waiting." }));
+    if (!list.children.length) list.append(h("li", { className: "row empty muted", text: "No pending name requests." }));
   };
   for (const r of requests) {
     const base = `/api/orgs/${encodeURIComponent(r.org.slug)}`;
@@ -32,9 +32,9 @@ export async function namesAdminPage(main: HTMLElement, me: Me) {
       rowMain(
         [h("span", { className: "handle", text: r.slug }), " for ", h("a", { href: `/${encodeURIComponent(r.org.slug)}`, text: r.org.name })],
         [
-          r.requestedBy ? `asked by ${r.requestedBy.name}${r.requestedBy.handle ? ` (${r.requestedBy.handle})` : ""}` : "asked by a deleted account",
+          r.requestedBy ? `Requested by ${r.requestedBy.name}${r.requestedBy.handle ? ` (${r.requestedBy.handle})` : ""}` : "Requested by a deleted account",
           time(r.createdAt),
-          r.taken ? h("span", { className: "row-error", text: "taken since" }) : null,
+          r.taken ? h("span", { className: "row-error", text: "Taken since it was requested" }) : null,
         ],
       ),
     );
@@ -49,7 +49,7 @@ export async function namesAdminPage(main: HTMLElement, me: Me) {
         approve.disabled = true;
         try {
           await api(`${base}/aliases`, { body: { slug: r.slug } });
-          gone(`${r.slug} is now a name of ${r.org.name}.`);
+          gone(`Approved ${r.slug} as an alias for ${r.org.name}.`);
         } catch (e) {
           approve.disabled = false;
           status.set(`Not approved: ${(e as Error).message}`, true);
@@ -59,7 +59,7 @@ export async function namesAdminPage(main: HTMLElement, me: Me) {
     }
     const decline = h("button", { type: "button", className: "link-btn danger", text: "Decline", "aria-label": `Decline ${r.slug} for ${r.org.name}` });
     confirmInline(decline, {
-      prompt: `Decline ${r.slug} for ${r.org.name}?`,
+      prompt: `Decline the request for ${r.slug} for ${r.org.name}?`,
       confirm: "Decline",
       run: async () => {
         await api(`${base}/alias-requests/${encodeURIComponent(r.slug)}`, { method: "DELETE" });
@@ -73,8 +73,8 @@ export async function namesAdminPage(main: HTMLElement, me: Me) {
   main.replaceChildren(
     h("header", { className: "page-head" }, h("h1", { text: "Name requests" })),
     card(
-      "Waiting",
-      h("p", { className: "muted", text: "Other names organizations' owners asked for. Approving one makes it an alias: its links go to the organization, and nobody else can take it." }),
+      "Pending requests",
+      h("p", { className: "muted", text: "Other names that organization owners requested. Approving one makes it an alias: links using it redirect to the organization, and nobody else can take it." }),
       list,
       status.el,
     ),
