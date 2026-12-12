@@ -1,0 +1,71 @@
+<#
+.SYNOPSIS
+  Register the SharedCopper add-in with SolidWorks.
+.DESCRIPTION
+  Per user, no admin:
+    - COM class in HKCU\Software\Classes (RegAsm /regfile output, redirected
+      from HKEY_CLASSES_ROOT; RegAsm writes a file, not the registry);
+    - load-at-startup flag in HKCU\Software\SolidWorks\AddInsStartup.
+  Machine-wide, admin, once per machine (-Machine, from an elevated shell):
+    - HKLM\SOFTWARE\SolidWorks\AddIns\{clsid}. SolidWorks only loads add-ins
+      listed there; it has no per-user list (checked on SolidWorks 2026 SP4.1).
+      The entry holds only a title and description, so it can stay when the
+      DLL moves or a user unregisters.
+.EXAMPLE
+  tools\register.ps1                  # this user: COM class + load at startup
+  tools\register.ps1 -NoStartup       # this user, load only from Tools > Add-Ins
+  tools\register.ps1 -Machine         # elevated, once: list the add-in in SolidWorks
+  tools\register.ps1 -Unregister      # remove this user's keys
+  tools\register.ps1 -Unregister -Machine   # elevated: also remove the machine entry
+#>
+param(
+  [string] $Dll = (Join-Path $PSScriptRoot '..\bin\Debug\SharedCopper.SolidWorks.dll'),
+  [switch] $NoStartup,
+  [switch] $Machine,
+  [switch] $Unregister
+)
+$ErrorActionPreference = 'Stop'
+
+$clsid = '{E5585E12-E2B2-4AEB-9C42-34F49A88D881}'
+$progId = 'SharedCopper.SolidWorks.AddIn'
+$machineKey = "HKLM:\SOFTWARE\SolidWorks\AddIns\$clsid"
+$startupKey = "HKCU:\Software\SolidWorks\AddInsStartup\$clsid"
+
+if ($Machine) {
+  $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
+  if (-not $admin) { throw '-Machine needs an elevated (Run as administrator) shell' }
+  if ($Unregister) {
+    if (Test-Path $machineKey) { Remove-Item $machineKey -Recurse -Force; "removed $machineKey" }
+  } else {
+    New-Item $machineKey -Force | Out-Null
+    Set-ItemProperty $machineKey '(default)' 0 -Type DWord
+    Set-ItemProperty $machineKey 'Title' 'SharedCopper'
+    Set-ItemProperty $machineKey 'Description' 'Two-way ECAD-MCAD sync with SharedCopper over IDX 4.5'
+    "listed in $machineKey"
+  }
+}
+
+if ($Unregister) {
+  foreach ($k in "HKCU:\Software\Classes\CLSID\$clsid", "HKCU:\Software\Classes\$progId", $startupKey) {
+    if (Test-Path $k) { Remove-Item $k -Recurse -Force; "removed $k" }
+  }
+  return
+}
+
+$Dll = (Resolve-Path $Dll).Path
+$regasm = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\RegAsm.exe"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "sharedcopper-addin-$PID.reg"
+# /codebase on an unsigned assembly warns (RA0000); harmless for a per-user add-in.
+& $regasm /nologo /codebase "/regfile:$tmp" $Dll 2>&1 | Out-Null
+if ($LASTEXITCODE) { throw "RegAsm failed ($LASTEXITCODE)" }
+(Get-Content $tmp -Raw) -replace '\[HKEY_CLASSES_ROOT\\', '[HKEY_CURRENT_USER\Software\Classes\' | Set-Content $tmp -Encoding Unicode
+reg.exe import $tmp 2>&1 | Out-Null
+if ($LASTEXITCODE) { throw "reg import failed ($LASTEXITCODE)" }
+Remove-Item $tmp
+
+New-Item $startupKey -Force | Out-Null
+Set-ItemProperty $startupKey '(default)' ([int](-not $NoStartup)) -Type DWord
+"registered $Dll for $env:USERNAME"
+if (-not (Test-Path $machineKey)) {
+  Write-Warning "SolidWorks will not load the add-in until it is listed machine-wide: run 'tools\register.ps1 -Machine' once from an elevated shell."
+}

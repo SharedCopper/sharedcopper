@@ -1,0 +1,45 @@
+<Project>
+  <!--
+    Shared settings for the SolidWorks add-in and its test harness.
+    Builds with plain MSBuild 17 (VS Build Tools): no .NET SDK and no installed
+    .NET Framework 4.8 targeting pack. tools/restore.py fetches the reference
+    assemblies and xCAD.NET into packages/.
+  -->
+  <PropertyGroup>
+    <ScRoot>$(MSBuildThisFileDirectory)</ScRoot>
+    <ScPackages>$(ScRoot)packages\</ScPackages>
+    <XCadVersion>0.8.3</XCadVersion>
+    <WebView2Version>1.0.4370.26</WebView2Version>
+
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <TargetFrameworkRootPath Condition="!Exists('$(MSBuildProgramFiles32)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8')">$(ScPackages)microsoft.netframework.referenceassemblies.net48\1.0.3\build\</TargetFrameworkRootPath>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <Deterministic>true</Deterministic>
+    <Nullable>disable</Nullable>
+    <!-- CS1762: xCAD's API exposes its own interop types, so the add-in also references xCAD's interop copy, which ships next to it. -->
+    <NoWarn>$(NoWarn);CS1762</NoWarn>
+
+    <!-- SolidWorks API interop DLLs from the local install (api\redist). Override with /p:SwApiRedist=... -->
+    <SwApiRedist Condition="'$(SwApiRedist)' == ''">$(ProgramW6432)\SOLIDWORKS Corp\SOLIDWORKS\api\redist\</SwApiRedist>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      Our code embeds the interop types it uses (No-PIA), so it binds to no
+      particular SolidWorks version: the same build runs on this year's and
+      last year's SolidWorks. xCAD.NET ships and loads its own interop copies.
+    -->
+    <Reference Include="SolidWorks.Interop.sldworks">
+      <HintPath>$(SwApiRedist)SolidWorks.Interop.sldworks.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SolidWorks.Interop.swconst">
+      <HintPath>$(SwApiRedist)SolidWorks.Interop.swconst.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <ProjectGuid>{6C1D3A0E-58F4-4B0C-9E0B-2C5E7B8E4A11}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <RootNamespace>SharedCopper.SolidWorks</RootNamespace>
+    <AssemblyName>SharedCopper.SolidWorks</AssemblyName>
+    <OutputPath>..\bin\$(Configuration)\</OutputPath>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+    <Optimize Condition=" '$(Configuration)' == 'Release' ">true</Optimize>
+    <DefineConstants Condition=" '$(Configuration)' == 'Debug' ">DEBUG;TRACE</DefineConstants>
+    <DefineConstants Condition=" '$(Configuration)' == 'Release' ">TRACE</DefineConstants>
+    <ErrorReport>none</ErrorReport>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Xml" />
+    <Reference Include="System.Xml.Linq" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="Xarial.XCad">
+      <HintPath>$(ScPackages)xarial.xcad\$(XCadVersion)\lib\net461\Xarial.XCad.dll</HintPath>
+    </Reference>
+    <Reference Include="Xarial.XCad.Toolkit">
+      <HintPath>$(ScPackages)xarial.xcad.toolkit\$(XCadVersion)\lib\net461\Xarial.XCad.Toolkit.dll</HintPath>
+    </Reference>
+    <Reference Include="Xarial.XCad.SolidWorks">
+      <HintPath>$(ScPackages)xarial.xcad.solidworks\$(XCadVersion)\lib\net461\Xarial.XCad.SolidWorks.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- xCAD's own interop copies, which it binds to at runtime. -->
+    <None Include="$(ScPackages)xarial.xcad.solidworks\$(XCadVersion)\lib\net461\SolidWorks.Interop.*.dll">
+      <Link>%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Visible>false</Visible>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="**\*.cs" Exclude="obj\**;bin\**" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
