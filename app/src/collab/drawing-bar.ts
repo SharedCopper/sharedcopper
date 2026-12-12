@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The board's drawing tools in the page: the toolbar's Draw menu (pcbnew's drawing toolbar, with each
-// tool's key) and, while a tool runs, a hint card over the canvas: what a click does now, the active
-// layer and the line width (pcbnew's layer selection and Ctrl++ / Ctrl+-), the arc mode, and the
-// tool's keys as buttons (Delete Last Point, Close Outline, Finish, Cancel). The phone's way to them.
+// tool's key, then the length tuning tools) and, while a tool runs, a hint card over the canvas: what a
+// click does now, the active layer and the line width (pcbnew's layer selection and Ctrl++ / Ctrl+-),
+// the arc mode, and the tool's keys as buttons (Delete Last Point, Close Outline, Finish, Cancel). The
+// phone's way to them. A tuning tool's card shows the net, its length against the target and whether
+// it is tuned (pcbnew's tuning status), with the spacing and amplitude steps and the settings.
 
-import type { LayerInfo, PcbArcMode, PcbDrawResult, PcbDrawToolName } from "../protocol";
-import { drawableLayers, PCB_ARC_MODES, PCB_DRAW_TOOLS, type PcbDrawingTool } from "./drawing";
+import type { LayerInfo, PcbArcMode, PcbDrawResult, PcbDrawToolName, PcbTuningState } from "../protocol";
+import { drawableLayers, isTuneTool, PCB_ARC_MODES, PCB_DRAW_TOOLS, PCB_TUNE_TOOLS, type PcbDrawingTool } from "./drawing";
 import { PopupMenu, type MenuItem } from "./menu";
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -32,16 +34,36 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   ellipseArc: ["Click a corner of the bounding box", "Click the opposite corner, then set the start and end angles"],
   bezier: ["Click the start", "Click the first control point, the end, and then the second control point"],
   polygon: ["Click the first corner", "Click the next corner; double-click or click the first corner to close"],
+  tuneSingle: ["Click a track where the pattern starts", "Click where the pattern ends"],
+  tuneDiffPair: ["Click a track of a differential pair where the pattern starts", "Click where the pattern ends"],
+  tuneSkew: ["Click the track of a differential pair to lengthen, where the pattern starts", "Click where the pattern ends"],
 };
 
+/** The Draw menu: the drawing tools, then the length tuning tools. */
 export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
-  return PCB_DRAW_TOOLS.map((t) => ({
+  const item = (t: { tool: string; label: string; key: string; icon: string }): MenuItem => ({
     id: t.tool,
     label: t.label + (t.tool === active ? " ✓" : ""),
     key: t.key ? shownKey(t.key) : undefined,
     accel: "",
     icon: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">${t.icon}</svg>`,
-  }));
+  });
+  return [...PCB_DRAW_TOOLS.map(item), "separator", ...PCB_TUNE_TOOLS.map(item)];
+}
+
+const STATUS: Record<NonNullable<PcbTuningState["status"]>, string> = { short: "too short", long: "too long", tuned: "tuned" };
+
+/** The tuning status as pcbnew's status item reads: the net, the length (or skew), the target, too short / too long / tuned. */
+export function tuningStatus(t: PcbTuningState | undefined) {
+  if (!t?.net) return "";
+  if (!t.placing) return t.net;
+  const fmt = (v: number) => (t.timeDomain ? `${+v.toFixed(2)} ps` : formatMm(v));
+  const value = t.mode === "skew" ? t.skew : t.length;
+  const parts = [t.net];
+  if (value !== undefined) parts.push(`${t.mode === "skew" ? "skew " : ""}${fmt(value)}`);
+  parts.push(t.target ? `target ${fmt(t.target.opt)} (${fmt(t.target.min)} to ${fmt(t.target.max)})${t.ruleTarget ? " from the rules" : ""}` : "no target");
+  if (t.status) parts.push(STATUS[t.status]);
+  return parts.join(" · ");
 }
 
 export class DrawingHint {
@@ -56,6 +78,10 @@ export class DrawingHint {
   private readonly close: HTMLButtonElement;
   private readonly finish: HTMLButtonElement;
   private readonly cancel: HTMLButtonElement;
+  private readonly widthGroup: HTMLSpanElement;
+  private readonly status: HTMLSpanElement;
+  private readonly tuneSteps: HTMLSpanElement;
+  private readonly tuneSettings: HTMLButtonElement;
   private readonly menu: PopupMenu;
   private layers: LayerInfo[] = [];
 
@@ -63,6 +89,7 @@ export class DrawingHint {
     private readonly drawing: PcbDrawingTool,
     host: HTMLElement,
     private readonly layerList: () => LayerInfo[],
+    openTuningSettings: () => void = () => undefined,
   ) {
     this.el = document.createElement("div");
     this.el.className = "sch-draw-hint board-draw-hint";
@@ -92,14 +119,32 @@ export class DrawingHint {
     width.setAttribute("role", "group");
     width.setAttribute("aria-label", "Line width");
     width.append(this.narrower, this.widthText, this.wider);
+    this.widthGroup = width;
+    // The tuning tools: the status line, the spacing and amplitude steps (1 / 2, 3 / 4), the settings (Ctrl+L)
+    this.status = document.createElement("span");
+    this.status.className = "draw-hint-status";
+    this.tuneSteps = document.createElement("span");
+    this.tuneSteps.className = "draw-hint-group";
+    this.tuneSteps.setAttribute("role", "group");
+    this.tuneSteps.setAttribute("aria-label", "Meanders");
+    const stepLabel = (text: string) => Object.assign(document.createElement("span"), { className: "draw-hint-width", textContent: text });
+    this.tuneSteps.append(
+      button("−", () => void drawing.action("spacingDecrease"), "Decrease Spacing"),
+      stepLabel("Spacing"),
+      button("+", () => void drawing.action("spacingIncrease"), "Increase Spacing"),
+      button("−", () => void drawing.action("amplDecrease"), "Decrease Amplitude"),
+      stepLabel("Amplitude"),
+      button("+", () => void drawing.action("amplIncrease"), "Increase Amplitude"),
+    );
+    this.tuneSettings = button("Settings…", openTuningSettings, "Length Tuning Settings");
     this.arcModeBtn = button("", () => this.openArcModes());
     this.arcModeBtn.setAttribute("aria-haspopup", "menu");
     this.undoPoint = button("Delete Last Point", () => void drawing.action("deleteLastPoint"));
     this.close = button("Close Outline", () => void drawing.action("closeOutline"));
     this.finish = button("Finish", () => void drawing.action("finish"));
     this.cancel = button("Cancel", () => void drawing.action("cancel"));
-    actions.append(this.layerBtn, width, this.arcModeBtn, this.undoPoint, this.close, this.finish, this.cancel);
-    this.el.append(this.text, actions);
+    actions.append(this.layerBtn, width, this.arcModeBtn, this.tuneSteps, this.tuneSettings, this.undoPoint, this.close, this.finish, this.cancel);
+    this.el.append(this.text, this.status, actions);
     host.append(this.el);
   }
 
@@ -111,15 +156,24 @@ export class DrawingHint {
       return;
     }
     const busy = !!s.inProgress;
-    const label = PCB_DRAW_TOOLS.find((t) => t.tool === s.tool)?.label ?? "";
+    const tuning = isTuneTool(s.tool);
+    const label = [...PCB_DRAW_TOOLS, ...PCB_TUNE_TOOLS].find((t) => t.tool === s.tool)?.label ?? "";
     const hint =
       s.tool === "arc" ? `${ARC_HINTS[s.arcMode ?? "center"]}${busy ? "; / switches direction" : ""}` : HINTS[s.tool][busy ? 1 : 0];
     this.text.textContent = `${label}: ${hint}`;
+    this.status.textContent = tuning ? tuningStatus(s.tuning) : "";
+    this.status.hidden = !this.status.textContent;
+    this.status.dataset.status = s.tuning?.placing ? (s.tuning.status ?? "") : "";
+    // (a pattern goes on its track's layer, with its width)
+    this.layerBtn.hidden = tuning;
+    this.widthGroup.hidden = tuning;
+    this.tuneSteps.hidden = !(tuning && busy);
+    this.tuneSettings.hidden = !tuning;
     this.layerBtn.textContent = `Layer: ${s.layerName ?? ""}`;
     this.widthText.textContent = s.width !== undefined ? formatMm(s.width) : "";
     this.arcModeBtn.hidden = s.tool !== "arc";
     this.arcModeBtn.textContent = `Mode: ${PCB_ARC_MODES.find((m) => m.mode === s.arcMode)?.label ?? ""}`;
-    this.undoPoint.hidden = !busy;
+    this.undoPoint.hidden = !busy || tuning;
     this.close.hidden = !(busy && s.tool === "polygon");
     this.finish.hidden = !(busy && (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier"));
     this.cancel.textContent = busy ? "Cancel" : "Done";

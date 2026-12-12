@@ -13,9 +13,15 @@
 // While a shape is in progress others' edits wait (the session's drag), as during a move: the shape
 // being drawn and the items it snaps to stay put. A line pushed mid-chain goes out at once, and
 // Backspace after it takes it back (pcbnew pops it from the undo list).
+//
+// The length tuning tools run here too (pcbnew's PlaceTuningPattern(), a DRAWING_TOOL mode): Tune Length
+// of a Single Track (7), of a Differential Pair (8), Tune Skew of a Differential Pair (9). The track under
+// the pointer is picked, a click starts the pattern there, the pointer stretches it along the track, a
+// second click commits it; 1 / 2 step the spacing, 3 / 4 the amplitude, Ctrl+L opens the settings
+// (the target length or skew). Collaborators see the tuned path as a route in progress.
 
 import type { CoreClient } from "../client";
-import type { LayerInfo, PcbArcMode, PcbDrawAction, PcbDrawResult, PcbDrawToolName } from "../protocol";
+import type { LayerInfo, PcbArcMode, PcbDrawAction, PcbDrawResult, PcbDrawToolName, PcbTuneToolName, PcbTuningSettings } from "../protocol";
 import type { ToolHandler } from "../view";
 import { PopupMenu, type MenuItem } from "./menu";
 import { modsOf, MoveQueue } from "./route";
@@ -35,6 +41,15 @@ export const PCB_DRAW_TOOLS: { tool: Exclude<PcbDrawToolName, "">; label: string
   { tool: "ellipseArc", label: "Draw Elliptical Arcs", key: "", icon: `<path d="M2 8a6 3.8 0 0 1 12 0"/>` },
 ];
 
+/** pcbnew's length tuning tools and their keys (pcb_actions.cpp). */
+export const PCB_TUNE_TOOLS: { tool: PcbTuneToolName; label: string; key: string; icon: string }[] = [
+  { tool: "tuneSingle", label: "Tune Length of a Single Track", key: "7", icon: `<path d="M1.5 11h3V5h3v6h3V5h3v6h1"/>` },
+  { tool: "tuneDiffPair", label: "Tune Length of a Differential Pair", key: "8", icon: `<path d="M1.5 9.5h3v-5h3v5h3v-5h3v5h1M1.5 13h14"/>` },
+  { tool: "tuneSkew", label: "Tune Skew of a Differential Pair", key: "9", icon: `<path d="M1.5 9.5h3v-5h3v5h3v-5h3v5h1M1.5 13h14M1.5 2.5h14"/>` },
+];
+
+export const isTuneTool = (tool: PcbDrawToolName): tool is PcbTuneToolName => tool.startsWith("tune");
+
 /** pcbnew's arc modes (the Draw Arc actions' names). */
 export const PCB_ARC_MODES: { mode: PcbArcMode; label: string }[] = [
   { mode: "center", label: "Center, Start, End" },
@@ -50,6 +65,8 @@ export interface PcbDrawingEvents {
   onMessage?(text: string): void;
   /** pcbnew selects what it drew. */
   onSelection?(kiids: string[]): void;
+  /** Ctrl+L, or the context menu's Length Tuning Settings: the tuning tool's settings dialog. */
+  onTuningSettings?(): void;
 }
 
 export class PcbDrawingTool implements ToolHandler {
@@ -105,7 +122,18 @@ export class PcbDrawingTool implements ToolHandler {
         }),
       );
       if (tool && !r.ok) this.events.onMessage?.(r.error ?? "The tool did not start.");
+      // A tuning tool from its key picks the track under the pointer at once
+      else if (r.ok && opts.at && isTuneTool(tool)) this.motions.push({ ...opts.at, mods: 0 });
       return r;
+    });
+  }
+
+  /** The tuning tool's settings dialog's OK: for the pattern being placed and the next ones. */
+  tuningSettings(settings: Partial<Omit<PcbTuningSettings, "timeDomain">>) {
+    return this.serial(async () => {
+      this.motions.clear();
+      await this.motions.flush();
+      return this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "tuning", settings }));
     });
   }
 
@@ -153,6 +181,28 @@ export class PcbDrawingTool implements ToolHandler {
   contextMenu(_world: Point, css: Point) {
     const s = this.state;
     const items: MenuItem[] = [{ id: "cancel", label: "Cancel", key: "Esc" }, "separator"];
+    if (isTuneTool(s.tool)) {
+      // DRAWING_TOOL's tuning menu: the spacing and amplitude steps, the settings
+      const placing = !!s.tuning?.placing;
+      items.push(
+        { id: "spacingIncrease", label: "Increase Spacing", key: "1", disabled: !placing },
+        { id: "spacingDecrease", label: "Decrease Spacing", key: "2", disabled: !placing },
+        { id: "amplIncrease", label: "Increase Amplitude", key: "3", disabled: !placing },
+        { id: "amplDecrease", label: "Decrease Amplitude", key: "4", disabled: !placing },
+        "separator",
+        { id: "settings", label: "Length Tuning Settings…", key: "Ctrl+L" },
+      );
+      this.menu.open({
+        at: css,
+        label: "Length Tuning",
+        items,
+        onChoose: (id) => {
+          if (id === "settings") this.events.onTuningSettings?.();
+          else void this.action(id as PcbDrawAction);
+        },
+      });
+      return;
+    }
     if (s.tool === "polygon") items.push({ id: "closeOutline", label: "Close Outline", disabled: !s.inProgress });
     items.push({ id: "deleteLastPoint", label: "Delete Last Point", key: "Backspace", disabled: !s.inProgress });
     if (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier") items.push({ id: "finish", label: "Finish", key: "End", disabled: !s.inProgress });
@@ -178,6 +228,20 @@ export class PcbDrawingTool implements ToolHandler {
     if (!this.active) return false;
     const mod = e.ctrlKey || e.metaKey;
     let action: PcbDrawAction | null = null;
+    if (isTuneTool(this.state.tool)) {
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        this.events.onTuningSettings?.();
+        return true;
+      }
+      const steps: Record<string, PcbDrawAction> = { "1": "spacingIncrease", "2": "spacingDecrease", "3": "amplIncrease", "4": "amplDecrease" };
+      if (e.key === "Escape") action = "cancel";
+      else if (!mod && !e.altKey && steps[e.key]) action = steps[e.key];
+      if (!action) return false;
+      e.preventDefault();
+      void this.action(action);
+      return true;
+    }
     if (e.key === "Escape") action = "cancel";
     else if (e.key === "End") action = "finish";
     else if (e.key === "Backspace" || e.key === "Delete") action = "deleteLastPoint";
@@ -255,6 +319,7 @@ export class PcbDrawingTool implements ToolHandler {
     this.publish(r);
     if (r.selection && r.ops?.length) this.events.onSelection?.(r.selection);
     if (!r.ok && r.error && r.tool) this.events.onMessage?.(r.error);
+    if (r.message) this.events.onMessage?.(r.message);
     return r;
   }
 
@@ -263,9 +328,12 @@ export class PcbDrawingTool implements ToolHandler {
     this.events.onState?.(this.state);
     const now = performance.now();
     const shape = r.inProgress && r.preview ? { layerName: r.layerName ?? "", lines: r.preview.lines } : null;
-    if (!shape || now - this.lastPresence > 30) {
+    // A tuning pattern being placed: its tuned path, as a route in progress
+    const tuned = r.inProgress && r.tuning?.tracks?.length ? r.tuning : null;
+    const route = tuned ? { net: tuned.net ?? "", layerName: r.layerName ?? "", tracks: tuned.tracks!, vias: [] } : null;
+    if ((!shape && !route) || now - this.lastPresence > 30) {
       this.lastPresence = now;
-      this.session.presence({ shape });
+      this.session.presence({ shape, route });
     }
   }
 

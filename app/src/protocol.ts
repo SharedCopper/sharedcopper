@@ -1040,7 +1040,63 @@ export interface ZoneDrawState {
 }
 
 /** pcbnew's drawing tools (core-harness/src/pcb_drawing.h). */
-export type PcbDrawToolName = "" | "line" | "rectangle" | "circle" | "ellipse" | "arc" | "ellipseArc" | "bezier" | "polygon";
+export type PcbDrawToolName =
+  | ""
+  | "line"
+  | "rectangle"
+  | "circle"
+  | "ellipse"
+  | "arc"
+  | "ellipseArc"
+  | "bezier"
+  | "polygon"
+  | PcbTuneToolName;
+
+/** pcbnew's length tuning tools: Tune Length of a Single Track (7), of a Differential Pair (8), Tune Skew (9). */
+export type PcbTuneToolName = "tuneSingle" | "tuneDiffPair" | "tuneSkew";
+
+export interface PcbTuningRange {
+  min: number;
+  opt: number;
+  max: number;
+}
+
+/** The tuning tool's settings (pcbnew's Length Tuning Settings dialog); lengths in nm, a target null when unconstrained. */
+export interface PcbTuningSettings {
+  targetLength: PcbTuningRange | null;
+  targetSkew: PcbTuningRange | null;
+  spacing: number;
+  minAmplitude: number;
+  maxAmplitude: number;
+  cornerStyle: "round" | "chamfer";
+  /** % */
+  cornerRadius: number;
+  singleSided: boolean;
+  /** The targets here win over the board's length and skew rules. */
+  overrideRules: boolean;
+  timeDomain: boolean;
+}
+
+/** A tuning tool's state: the track it would tune, or the pattern being placed with its tuning. */
+export interface PcbTuningState {
+  mode: "single" | "diffPair" | "skew";
+  /** The track under the pointer (before the first click). */
+  picked?: string;
+  net?: string;
+  settings?: PcbTuningSettings;
+  /** The first click is made: the pattern follows the pointer. */
+  placing?: boolean;
+  /** The tuned length (nm, or ps in the time domain); the skew instead for Tune Skew. */
+  length?: number;
+  skew?: number;
+  target?: PcbTuningRange;
+  status?: "short" | "long" | "tuned";
+  timeDomain?: boolean;
+  /** The target is a length or skew rule's. */
+  ruleTarget?: boolean;
+  /** The tuned path, as the router's preview tracks. */
+  tracks?: { layer: number; width: number; pts: number[] }[];
+}
 
 /** The Draw Arc actions' modes. */
 export type PcbArcMode = "center" | "startEndMid" | "startEndCenter" | "tangent" | "startDirEnd";
@@ -1054,11 +1110,17 @@ export type PcbDrawAction =
   | "cycleArcMode"
   | "arcMode"
   | "incWidth"
-  | "decWidth";
+  | "decWidth"
+  | "spacingIncrease"
+  | "spacingDecrease"
+  | "amplIncrease"
+  | "amplDecrease";
 
 export type PcbDrawEvent =
   | { type: "motion" | "click" | "double"; x: number; y: number; mods?: number }
-  | { type: "action"; action: PcbDrawAction; arcMode?: PcbArcMode };
+  | { type: "action"; action: PcbDrawAction; arcMode?: PcbArcMode }
+  /** The tuning tool's settings dialog's OK. */
+  | { type: "tuning"; settings: Partial<Omit<PcbTuningSettings, "timeDomain">> };
 
 export interface PcbDrawResult {
   ok: boolean;
@@ -1078,6 +1140,9 @@ export interface PcbDrawResult {
   /** The ops undo this person's last group (pcbnew's Backspace after a committed line). */
   retract?: boolean;
   selection?: string[];
+  /** pcbnew's info bar warning (the tuning tools: a track inside another pattern, no meanders needed). */
+  message?: string;
+  tuning?: PcbTuningState;
 }
 
 /** pcbnew's point editor on the selected graphic shapes (core-harness/src/point_edit.h). */

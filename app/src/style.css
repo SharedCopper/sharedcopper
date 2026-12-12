@@ -1407,6 +1407,25 @@ body:not(.collab) .inspector {
   display: none;
 }
 
+/* A tuning tool's status: the net, its length against the target, too short / too long / tuned */
+.draw-hint-status {
+  flex: 1 1 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.draw-hint-status[hidden] {
+  display: none;
+}
+
+.draw-hint-status[data-status="tuned"] {
+  color: var(--ok);
+}
+
+.draw-hint-status[data-status="short"],
+.draw-hint-status[data-status="long"] {
+  color: var(--warn);
+}
+
 .tooltip {
   position: absolute;
   z-index: 30;

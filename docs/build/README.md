@@ -205,6 +205,9 @@ bash scripts/collab/smoke.sh           # core-level: 3 copies of a board as serv
                                        # fidelity report on the corpus
 bash scripts/collab/groups-smoke.sh    # core-level: groups and tuning patterns (CM5_MINIMA_3, vme-wren) as ops:
                                        # a member deleted, the whole deleted, both undone; the board as loaded
+bash scripts/collab/tuning-smoke.sh    # core-level: the length tuning tools (single, diff pair, skew) on vme-wren:
+                                       # picked, tuned to a target, committed, a target set in the properties
+                                       # regenerates it; shared with the server and a peer, undone
 bash scripts/collab-test.sh            # server + two headless Chromium clients: demo, conflicts,
                                        # convergence, latency, kicad-cli re-save of the final board
 ```

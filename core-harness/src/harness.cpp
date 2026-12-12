@@ -46,6 +46,7 @@
 #include <settings/settings_manager.h>
 #include <string_utils.h>
 #include <tool/tool_manager.h>
+#include <tools/generator_tool.h>
 #include <tools/zone_filler_tool.h>
 #include <wildcards_and_files_ext.h>
 #include <zone.h>
@@ -76,6 +77,10 @@ struct SESSION
     std::unique_ptr<TOOL_MANAGER>                tools;
     KIGFX::VIEW*                                 view = nullptr;
     std::map<std::string, double>      timings;
+
+    /// What the generator tool's router was set up for (GetGeneratorTool())
+    BOARD*       generatorBoard = nullptr;
+    KIGFX::VIEW* generatorView = nullptr;
 };
 
 std::map<int, std::unique_ptr<SESSION>> g_sessions;
@@ -616,6 +621,14 @@ void SHAREDCOPPER::SetSessionView( int aHandle, KIGFX::VIEW* aView )
         PointEditViewChanged( aHandle );
         SelectionViewDetach( aHandle );
 
+        // (after the drawing tool, which may have a tuning pattern of the generator tool's router in
+        // progress)
+        if( s->tools )
+        {
+            if( GENERATOR_TOOL* generators = s->tools->GetTool<GENERATOR_TOOL>() )
+                generators->Reset( TOOL_BASE::SHUTDOWN );
+        }
+
         s->view = aView;
         s->controls.reset( aView ? new WEB_VIEW_CONTROLS( aView ) : nullptr );
 
@@ -625,6 +638,34 @@ void SHAREDCOPPER::SetSessionView( int aHandle, KIGFX::VIEW* aView )
         if( aView )
             SelectionViewAttach( aHandle );
     }
+}
+
+
+GENERATOR_TOOL* SHAREDCOPPER::GetGeneratorTool( int aHandle )
+{
+    SESSION* s = session( aHandle );
+
+    if( !s )
+        return nullptr;
+
+    TOOL_MANAGER*   tools = toolManager( *s );
+    GENERATOR_TOOL* tool = tools->GetTool<GENERATOR_TOOL>();
+
+    if( !tool )
+    {
+        tool = new GENERATOR_TOOL;
+        tools->RegisterTool( tool );
+    }
+
+    // Its router and the router's interface are made for a board and a view (Reset())
+    if( !tool->Router() || s->generatorBoard != s->board.get() || s->generatorView != s->view )
+    {
+        tool->Reset( TOOL_BASE::MODEL_RELOAD );
+        s->generatorBoard = s->board.get();
+        s->generatorView = s->view;
+    }
+
+    return tool;
 }
 
 

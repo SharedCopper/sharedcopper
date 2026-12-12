@@ -17,7 +17,9 @@
 #include <board.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
+#include <eda_units.h>
 #include <gal/painter.h>
+#include <generators/pcb_tuning_pattern.h>
 #include <geometry/shape_arc.h>
 #include <geometry/shape_circle.h>
 #include <geometry/shape_line_chain.h>
@@ -27,17 +29,28 @@
 #include <pcb_shape.h>
 #include <pcbnew_settings.h>
 #include <preview_items/polygon_geom_manager.h>
+#include <router/pns_arc.h>
+#include <router/pns_itemset.h>
+#include <router/pns_kicad_iface.h>
+#include <router/pns_line.h>
+#include <router/pns_meander.h>
+#include <router/pns_meander_placer_base.h>
+#include <router/pns_meander_skew_placer.h>
+#include <router/pns_router.h>
+#include <router/pns_segment.h>
 #include <settings/settings_manager.h>
 #include <pgm_base.h>
 #include <tool/actions.h>
 #include <tool/tool_manager.h>
 #include <tools/drawing_tool.h>
+#include <tools/generator_tool.h>
 #include <tools/pcb_actions.h>
 #include <tools/pcb_selection_tool.h>
 #include <view/view.h>
 
 #include <nlohmann/json.hpp>
 
+#include <limits>
 #include <map>
 #include <memory>
 
@@ -58,8 +71,24 @@ const std::map<std::string, const TOOL_ACTION*>& toolActions()
         { "ellipseArc", &PCB_ACTIONS::drawEllipseArc },
         { "bezier", &PCB_ACTIONS::drawBezier },
         { "polygon", &PCB_ACTIONS::drawPolygon },
+        { "tuneSingle", &PCB_ACTIONS::tuneSingleTrack },
+        { "tuneDiffPair", &PCB_ACTIONS::tuneDiffPair },
+        { "tuneSkew", &PCB_ACTIONS::tuneSkew },
     };
     return actions;
+}
+
+
+/// The length tuning tools' names and their modes' (pcbnew's Tune Length of a Single Track, of a
+/// Differential Pair, Tune Skew of a Differential Pair)
+const std::map<std::string, std::string>& tuningModes()
+{
+    static const std::map<std::string, std::string> modes = {
+        { "tuneSingle", "single" },
+        { "tuneDiffPair", "diffPair" },
+        { "tuneSkew", "skew" },
+    };
+    return modes;
 }
 
 
@@ -270,6 +299,298 @@ json linesOf( const PCB_SHAPE& aShape )
 }
 
 
+json minOptMax( long long aMin, long long aOpt, long long aMax )
+{
+    return { { "min", aMin }, { "opt", aOpt }, { "max", aMax } };
+}
+
+
+/// The tuning tool's settings (its dialog's): lengths in nm; a target is null when unconstrained.
+json tuningSettingsJson( const PNS::MEANDER_SETTINGS& aSettings )
+{
+    json s;
+    const MINOPTMAX<long long>& length = aSettings.m_targetLength;
+    const MINOPTMAX<int>&       skew = aSettings.m_targetSkew;
+
+    s["targetLength"] = length.Opt() == PNS::MEANDER_SETTINGS::LENGTH_UNCONSTRAINED
+                                ? json()
+                                : minOptMax( length.Min(), length.Opt(), length.Max() );
+    s["targetSkew"] = skew.Opt() == PNS::MEANDER_SETTINGS::SKEW_UNCONSTRAINED
+                              ? json()
+                              : minOptMax( skew.Min(), skew.Opt(), skew.Max() );
+    s["spacing"] = aSettings.m_spacing;
+    s["minAmplitude"] = aSettings.m_minAmplitude;
+    s["maxAmplitude"] = aSettings.m_maxAmplitude;
+    s["cornerStyle"] = aSettings.m_cornerStyle == PNS::MEANDER_STYLE_CHAMFER ? "chamfer" : "round";
+    s["cornerRadius"] = aSettings.m_cornerRadiusPercentage;
+    s["singleSided"] = aSettings.m_singleSided;
+    s["overrideRules"] = aSettings.m_overrideCustomRules;
+    s["timeDomain"] = aSettings.m_isTimeDomain;
+    return s;
+}
+
+
+/// @a aSettings with what @a aIn sets (tuningSettingsJson()'s fields, each optional); an error, or "".
+std::string applyTuningSettings( const json& aIn, PNS::MEANDER_SETTINGS& aSettings )
+{
+    if( !aIn.is_object() )
+        return "the settings are not an object";
+
+    auto range = [&]( const char* aKey, auto aSet, long long aUnconstrained ) -> std::string
+    {
+        if( !aIn.contains( aKey ) )
+            return "";
+
+        const json& r = aIn[aKey];
+
+        if( r.is_null() )
+        {
+            aSet( aUnconstrained, aUnconstrained, aUnconstrained );
+            return "";
+        }
+
+        if( !r.is_object() || !r.value( "opt", json() ).is_number_integer() )
+            return std::string( aKey ) + " needs min, opt and max (nm)";
+
+        long long opt = r["opt"].get<long long>();
+        long long min = r.value( "min", opt );
+        long long max = r.value( "max", opt );
+
+        if( min < 0 || min > opt || opt > max )
+            return std::string( aKey ) + ": min <= opt <= max";
+
+        aSet( min, opt, max );
+        return "";
+    };
+
+    std::string err = range(
+            "targetLength",
+            [&]( long long aMin, long long aOpt, long long aMax )
+            {
+                aSettings.m_targetLength.SetMin( aMin );
+                aSettings.m_targetLength.SetOpt( aOpt );
+                aSettings.m_targetLength.SetMax( aMax );
+            },
+            PNS::MEANDER_SETTINGS::LENGTH_UNCONSTRAINED );
+
+    if( err.empty() )
+    {
+        err = range(
+                "targetSkew",
+                [&]( long long aMin, long long aOpt, long long aMax )
+                {
+                    aSettings.m_targetSkew.SetMin( (int) aMin );
+                    aSettings.m_targetSkew.SetOpt( (int) aOpt );
+                    aSettings.m_targetSkew.SetMax( (int) aMax );
+                },
+                PNS::MEANDER_SETTINGS::SKEW_UNCONSTRAINED );
+    }
+
+    if( !err.empty() )
+        return err;
+
+    auto distance = [&]( const char* aKey, int& aField ) -> bool
+    {
+        if( !aIn.contains( aKey ) )
+            return true;
+
+        if( !aIn[aKey].is_number_integer() || aIn[aKey].get<long long>() < 0
+            || aIn[aKey].get<long long>() > std::numeric_limits<int>::max() )
+        {
+            return false;
+        }
+
+        aField = aIn[aKey].get<int>();
+        return true;
+    };
+
+    if( !distance( "spacing", aSettings.m_spacing ) || !distance( "minAmplitude", aSettings.m_minAmplitude )
+        || !distance( "maxAmplitude", aSettings.m_maxAmplitude )
+        || !distance( "cornerRadius", aSettings.m_cornerRadiusPercentage ) )
+    {
+        return "spacing, the amplitudes and the corner radius are non-negative integers";
+    }
+
+    if( aSettings.m_cornerRadiusPercentage > 100 )
+        return "the corner radius is a percentage (0 to 100)";
+
+    if( aSettings.m_maxAmplitude < aSettings.m_minAmplitude )
+        return "the maximum amplitude is below the minimum";
+
+    if( aIn.contains( "cornerStyle" ) )
+    {
+        const std::string style = aIn.value( "cornerStyle", "" );
+
+        if( style != "round" && style != "chamfer" )
+            return "cornerStyle is round or chamfer";
+
+        aSettings.m_cornerStyle = style == "chamfer" ? PNS::MEANDER_STYLE_CHAMFER : PNS::MEANDER_STYLE_ROUND;
+    }
+
+    for( auto [key, field] : { std::pair<const char*, bool*>{ "singleSided", &aSettings.m_singleSided },
+                               std::pair<const char*, bool*>{ "overrideRules", &aSettings.m_overrideCustomRules } } )
+    {
+        if( !aIn.contains( key ) )
+            continue;
+
+        if( !aIn[key].is_boolean() )
+            return std::string( key ) + " is true or false";
+
+        *field = aIn[key].get<bool>();
+    }
+
+    return "";
+}
+
+
+/// The tuned path (the meander placer's) as the router's preview tracks: {"layer", "width",
+/// "pts": [x0, y0, x1, y1, ...]}
+json tunedTracks( GENERATOR_TOOL& aGenerators, PNS::MEANDER_PLACER_BASE& aPlacer )
+{
+    json             tracks = json::array();
+    PNS_KICAD_IFACE* iface = aGenerators.GetInterface();
+
+    auto pts = []( const SHAPE_LINE_CHAIN& aChain )
+    {
+        json p = json::array();
+
+        for( int i = 0; i < aChain.PointCount(); i++ )
+        {
+            p.push_back( aChain.CPoint( i ).x );
+            p.push_back( aChain.CPoint( i ).y );
+        }
+
+        return p;
+    };
+
+    PNS::ITEM_SET path = aPlacer.TunedPath();
+
+    for( PNS::ITEM* item : path )
+    {
+        switch( item->Kind() )
+        {
+        case PNS::ITEM::LINE_T:
+        {
+            const PNS::LINE* line = static_cast<const PNS::LINE*>( item );
+
+            if( line->PointCount() > 1 )
+            {
+                tracks.push_back( { { "layer", (int) iface->GetBoardLayerFromPNSLayer( line->Layer() ) },
+                                    { "width", line->Width() },
+                                    { "pts", pts( line->CLine() ) } } );
+            }
+
+            break;
+        }
+
+        case PNS::ITEM::SEGMENT_T:
+        {
+            const PNS::SEGMENT* seg = static_cast<const PNS::SEGMENT*>( item );
+            tracks.push_back( { { "layer", (int) iface->GetBoardLayerFromPNSLayer( seg->Layer() ) },
+                                { "width", seg->Width() },
+                                { "pts", { seg->Seg().A.x, seg->Seg().A.y, seg->Seg().B.x, seg->Seg().B.y } } } );
+            break;
+        }
+
+        case PNS::ITEM::ARC_T:
+        {
+            const PNS::ARC* arc = static_cast<const PNS::ARC*>( item );
+            tracks.push_back( { { "layer", (int) iface->GetBoardLayerFromPNSLayer( arc->Layer() ) },
+                                { "width", arc->Width() },
+                                { "pts", pts( static_cast<const SHAPE_ARC*>( arc->Shape( -1 ) )->ConvertToPolyline() ) } } );
+            break;
+        }
+
+        default: break;
+        }
+    }
+
+    return tracks;
+}
+
+
+/// The tuning tool's state: the track it would tune, or the pattern being placed with its tuning
+json tuningJson( TOOL_MANAGER* aTools, DRAWING_TOOL& aTool, const std::string& aMode )
+{
+    json t;
+    t["mode"] = aMode;
+
+    if( const BOARD_CONNECTED_ITEM* picked = aTool.HostTuningPicked() )
+    {
+        t["picked"] = utf8( picked->m_Uuid.AsString() );
+        t["net"] = utf8( picked->GetNetname() );
+    }
+
+    PNS::MEANDER_SETTINGS settings;
+
+    if( aTool.HostTuningSettings( &settings ) )
+        t["settings"] = tuningSettingsJson( settings );
+
+    const PCB_TUNING_PATTERN* pattern = aTool.HostTuningPattern();
+    GENERATOR_TOOL*           generators = aTools ? aTools->GetTool<GENERATOR_TOOL>() : nullptr;
+    PNS::ROUTER*              router = generators ? generators->Router() : nullptr;
+    t["placing"] = pattern != nullptr;
+
+    if( !pattern || !router || !router->RoutingInProgress() )
+        return t;
+
+    auto* placer = dynamic_cast<PNS::MEANDER_PLACER_BASE*>( router->Placer() );
+
+    if( !placer )
+        return t;
+
+    const PNS::MEANDER_SETTINGS& tuned = pattern->GetSettings();
+    const bool                   timeDomain = tuned.m_isTimeDomain;
+
+    // Lengths in nm, delays (time domain) in ps
+    auto ps = []( long long aValue )
+    {
+        return EDA_UNIT_UTILS::UI::ToUserUnit( pcbIUScale, EDA_UNITS::PS, (double) aValue );
+    };
+
+    if( auto* skew = dynamic_cast<PNS::MEANDER_SKEW_PLACER*>( placer ) )
+    {
+        t["skew"] = timeDomain ? ps( skew->CurrentSkew() ) : (double) skew->CurrentSkew();
+        const MINOPTMAX<int>& target = timeDomain ? tuned.m_targetSkewDelay : tuned.m_targetSkew;
+
+        if( target.Opt() != PNS::MEANDER_SETTINGS::SKEW_UNCONSTRAINED )
+        {
+            t["target"] = timeDomain ? json{ { "min", ps( target.Min() ) }, { "opt", ps( target.Opt() ) },
+                                             { "max", ps( target.Max() ) } }
+                                     : minOptMax( target.Min(), target.Opt(), target.Max() );
+        }
+    }
+    else
+    {
+        t["length"] = timeDomain ? ps( placer->TuningDelayResult() ) : (double) placer->TuningLengthResult();
+        const MINOPTMAX<long long>& target = timeDomain ? tuned.m_targetLengthDelay : tuned.m_targetLength;
+        const long long unconstrained = timeDomain ? PNS::MEANDER_SETTINGS::DELAY_UNCONSTRAINED
+                                                   : PNS::MEANDER_SETTINGS::LENGTH_UNCONSTRAINED;
+
+        if( target.Opt() != unconstrained )
+        {
+            t["target"] = timeDomain ? json{ { "min", ps( target.Min() ) }, { "opt", ps( target.Opt() ) },
+                                             { "max", ps( target.Max() ) } }
+                                     : minOptMax( target.Min(), target.Opt(), target.Max() );
+        }
+    }
+
+    t["timeDomain"] = timeDomain;
+    t["ruleTarget"] = pattern->HasRuleTarget();
+    t["net"] = utf8( pattern->GetLastNetName() );
+
+    switch( placer->TuningStatus() )
+    {
+    case PNS::MEANDER_PLACER_BASE::TOO_SHORT: t["status"] = "short"; break;
+    case PNS::MEANDER_PLACER_BASE::TOO_LONG: t["status"] = "long"; break;
+    case PNS::MEANDER_PLACER_BASE::TUNED: t["status"] = "tuned"; break;
+    }
+
+    t["tracks"] = tunedTracks( *generators, *placer );
+    return t;
+}
+
+
 json stateJson( int aBoard, STATE& st )
 {
     BOARD*        board = SHAREDCOPPER::GetBoard( aBoard );
@@ -319,6 +640,16 @@ json stateJson( int aBoard, STATE& st )
 
             j["preview"] = { { "lines", lines } };
         }
+    }
+
+    if( tool && tool->HostRunning() )
+    {
+        if( auto mode = tuningModes().find( st.name ); mode != tuningModes().end() )
+            j["tuning"] = tuningJson( tools, *tool, mode->second );
+
+        // pcbnew's info bar
+        if( wxString message = tool->HostTakeMessage(); !message.IsEmpty() )
+            j["message"] = utf8( message );
     }
 
     json sel = json::parse( SHAREDCOPPER::SelectionGet( aBoard ) );
@@ -411,6 +742,10 @@ std::string SHAREDCOPPER::PcbDrawTool( int aBoard, const std::string& aJson )
 
         const TOOL_ACTION* action = it->second;
 
+        // The tuning tools lay their patterns out with the generator tool's router
+        if( tuningModes().count( name ) && !SHAREDCOPPER::GetGeneratorTool( aBoard ) )
+            return json{ { "ok", false }, { "error", "the board has no generator tool" }, { "tool", "" } }.dump();
+
         if( name == "arc" && req.contains( "arcMode" ) )
         {
             auto m = arcModes().find( req.value( "arcMode", "" ) );
@@ -501,6 +836,10 @@ std::string SHAREDCOPPER::PcbDrawEvent( int aBoard, const std::string& aJson )
             { "cycleArcMode", &ACTIONS::cycleArcDrawMode },
             { "incWidth", &PCB_ACTIONS::incWidth },
             { "decWidth", &PCB_ACTIONS::decWidth },
+            { "spacingIncrease", &PCB_ACTIONS::spacingIncrease },
+            { "spacingDecrease", &PCB_ACTIONS::spacingDecrease },
+            { "amplIncrease", &PCB_ACTIONS::amplIncrease },
+            { "amplDecrease", &PCB_ACTIONS::amplDecrease },
         };
 
         const std::string  name = req.value( "action", "" );
@@ -525,13 +864,41 @@ std::string SHAREDCOPPER::PcbDrawEvent( int aBoard, const std::string& aJson )
         evt = action->MakeEvent();
         evt.SetMousePosition( st.pointer );
     }
+    else if( type == "tuning" )
+    {
+        // The tuning tool's settings dialog's OK
+        PNS::MEANDER_SETTINGS settings;
+
+        if( !tool->HostTuningSettings( &settings ) )
+            return json{ { "ok", false }, { "error", "no tuning tool is running" }, { "tool", st.name } }.dump();
+
+        if( std::string why = applyTuningSettings( req.value( "settings", json() ), settings ); !why.empty() )
+            return json{ { "ok", false }, { "error", why }, { "tool", st.name } }.dump();
+
+        tool->HostSetTuningSettings( settings );
+
+        json j = stateJson( aBoard, st );
+        collect( aBoard, st, j );
+        return j.dump();
+    }
     else
     {
         return json{ { "ok", false }, { "error", "unknown event " + type }, { "tool", st.name } }.dump();
     }
 
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
+    PCB_LAYER_ID  layerBefore = tools->GetView()->GetPainter()->GetSettings()->GetActiveLayer();
+
     if( !tool->HostEvent( evt ) )
         st.name.clear();
+
+    // The tuning tool's first click makes the track's layer the active one (the frame's
+    // SetActiveLayer()): the viewer's too
+    if( PCB_LAYER_ID layer = tools->GetView()->GetPainter()->GetSettings()->GetActiveLayer(); layer != layerBefore )
+    {
+        if( int v = SHAREDCOPPER::ViewerOfBoard( aBoard ) )
+            SHAREDCOPPER::ViewerSetActiveLayer( v, layer );
+    }
 
     json j = stateJson( aBoard, st );
     collect( aBoard, st, j );

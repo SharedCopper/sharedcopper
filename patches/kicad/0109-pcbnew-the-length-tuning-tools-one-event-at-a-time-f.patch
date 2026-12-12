@@ -1,0 +1,1123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 12 Dec 2026 06:35:13 -0800
+Subject: [PATCH] pcbnew: the length tuning tools one event at a time for a
+ host; generator listeners need a commit
+
+PlaceTuningPattern()'s loop is now tuningBegin(), tuningEvent() and tuningEnd(), as the shape and
+zone tools' loops are, so a host with no frame and no event loop (the SharedCopper core) drives it
+through HostStart() and HostEvent() like the other drawing tools: the track under the pointer, the
+first click, the pattern stretched by the pointer, the second click that commits it (on the host's
+commit), the spacing and amplitude steps, and the settings dialog's values and OK
+(HostTuningSettings(), HostSetTuningSettings()). Without a frame the info bar's warnings are the
+host's message (HostTakeMessage()), the active layer is the view's, and the preview items (without
+the status item, whose text is the frame's units) go on the tool manager's view. A host that
+stops the tool between the clicks drops the pattern as a cancel does, and a click picks the
+track again first (the board may have changed since the last motion).
+
+GENERATOR_TOOL's property listeners staged on the managed commit without checking there was one: a
+property set outside the properties panel (the merge applier, a host's own sets) on a generated
+item's Locked crashed. They now act only with a managed commit, and only on their own tool's
+board (a host with several boards has a generator tool for each). The web core, which has no
+dialogs, builds the tool without the generators manager dialog.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/generators/pcb_tuning_pattern.cpp | 682 ++++++++++++++---------
+ pcbnew/tools/drawing_tool.cpp            |  77 +++
+ pcbnew/tools/drawing_tool.h              |  45 +-
+ pcbnew/tools/generator_tool.cpp          |  19 +-
+ 4 files changed, 547 insertions(+), 276 deletions(-)
+
+diff --git a/pcbnew/generators/pcb_tuning_pattern.cpp b/pcbnew/generators/pcb_tuning_pattern.cpp
+index c6012f85b91ee84b1f559a29423d4cd63c23b65c..7e52db068d7e6045668efa7e47dd209d0b470153 100644
+--- a/pcbnew/generators/pcb_tuning_pattern.cpp
++++ b/pcbnew/generators/pcb_tuning_pattern.cpp
+@@ -2511,7 +2511,7 @@ std::vector<EDA_ITEM*> PCB_TUNING_PATTERN::GetPreviewItems( GENERATOR_TOOL* aToo
+                                                             bool aStatusItemsOnly )
+ {
+     std::vector<EDA_ITEM*> previewItems;
+-    KIGFX::VIEW*           view = aFrame->GetCanvas()->GetView();
++    KIGFX::VIEW*           view = aTool->GetManager()->GetView();
+ 
+     if( PNS::MEANDER_PLACER_BASE* placer = dynamic_cast<PNS::MEANDER_PLACER_BASE*>( aTool->Router()->Placer() ) )
+     {
+@@ -2526,6 +2526,11 @@ std::vector<EDA_ITEM*> PCB_TUNING_PATTERN::GetPreviewItems( GENERATOR_TOOL* aToo
+             }
+         }
+ 
++        // The status (lengths and targets in the frame's units) is the frame's; a host without one
++        // shows its own
++        if( !aFrame )
++            return previewItems;
++
+         TUNING_STATUS_VIEW_ITEM* statusItem = new TUNING_STATUS_VIEW_ITEM( aFrame );
+ 
+         // The unit type must be known before any value text is formatted
+@@ -3014,6 +3019,24 @@ using SCOPED_DRAW_MODE = SCOPED_SET_RESET<DRAWING_TOOL::MODE>;
+ #define HITTEST_THRESHOLD_PIXELS 5
+ 
+ 
++/// PlaceTuningPattern()'s loop state: tuningBegin() .. tuningEnd().
++struct DRAWING_TOOL::TUNING_LOOP
++{
++    TUNING_LOOP( const GENERAL_COLLECTORS_GUIDE& aGuide ) :
++            guide( aGuide )
++    {
++    }
++
++    GENERATOR_TOOL*          generatorTool = nullptr;
++    PNS::ROUTER*             router = nullptr;
++    PNS::ROUTER_MODE         routerMode = PNS::PNS_MODE_TUNE_SINGLE;
++    LENGTH_TUNING_MODE       mode = LENGTH_TUNING_MODE::SINGLE;
++    PNS::MEANDER_SETTINGS    meanderSettings;
++    PCB_SELECTION_TOOL*      selectionTool = nullptr;
++    GENERAL_COLLECTORS_GUIDE guide;
++};
++
++
+ int DRAWING_TOOL::PlaceTuningPattern( const TOOL_EVENT& aEvent )
+ {
+     if( m_isFootprintEditor )
+@@ -3029,388 +3052,501 @@ int DRAWING_TOOL::PlaceTuningPattern( const TOOL_EVENT& aEvent )
+     SCOPED_TOOL_PUSHER raii( m_frame, aEvent );
+     Activate();
+ 
+-    BOARD*                       board = m_frame->GetBoard();
+-    BOARD_DESIGN_SETTINGS&       bds = board->GetDesignSettings();
+-    std::shared_ptr<DRC_ENGINE>& drcEngine = bds.m_DRCEngine;
+-    GENERATOR_TOOL*              generatorTool = m_toolMgr->GetTool<GENERATOR_TOOL>();
+-    PNS::ROUTER*                 router = generatorTool->Router();
+-    PNS::ROUTER_MODE             routerMode = aEvent.Parameter<PNS::ROUTER_MODE>();
+-    LENGTH_TUNING_MODE           mode = fromPNSMode( routerMode );
+-    PNS::MEANDER_SETTINGS        meanderSettings = PCB_TUNING_PATTERN::DefaultSettings( bds, mode );
++    SCOPED_DRAW_MODE scopedDrawMode( m_mode, MODE::TUNING );
++    TUNING_LOOP*     loop = tuningBegin( aEvent );
+ 
+-    KIGFX::VIEW_CONTROLS*    controls = getViewControls();
+-    PCB_SELECTION_TOOL*      selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+-    GENERAL_COLLECTORS_GUIDE guide = m_frame->GetCollectorsGuide();
+-    SCOPED_DRAW_MODE         scopedDrawMode( m_mode, MODE::TUNING );
++    if( !loop )
++        return 0;
+ 
+-    m_pickerItem = nullptr;
+-    m_tuningPattern = nullptr;
++    while( TOOL_EVENT* evt = Wait() )
++    {
++        if( !tuningEvent( *loop, evt ) )
++            break;
++    }
+ 
+-    // Add a VIEW_GROUP that serves as a preview for the new item
+-    m_preview.Clear();
+-    m_view->Add( &m_preview );
++    tuningEnd( loop );
++    return 0;
++}
+ 
+-    auto applyCommonSettings = [&]( PCB_TUNING_PATTERN* aPattern )
+-    {
+-        aPattern->ApplyToolSettings( meanderSettings );
+-    };
+ 
+-    auto updateHoverStatus =
+-            [&]()
+-            {
+-                std::unique_ptr<PCB_TUNING_PATTERN> dummyPattern;
++DRAWING_TOOL::TUNING_LOOP* DRAWING_TOOL::tuningBegin( const TOOL_EVENT& aEvent )
++{
++    GENERATOR_TOOL* generatorTool = m_toolMgr->GetTool<GENERATOR_TOOL>();
+ 
+-                if( m_pickerItem )
+-                {
+-                    dummyPattern.reset( PCB_TUNING_PATTERN::CreateNew( generatorTool, m_frame, m_pickerItem, mode ) );
+-                    dummyPattern->SetPosition( m_pickerItem->GetFocusPosition() );
+-                    dummyPattern->SetEnd( m_pickerItem->GetFocusPosition() );
+-                }
++    // The patterns are laid out by the generator tool's router
++    if( !generatorTool || !generatorTool->Router() )
++        return nullptr;
+ 
+-                if( dummyPattern )
+-                {
+-                    applyCommonSettings( dummyPattern.get() );
++    BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+ 
+-                    dummyPattern->EditStart( generatorTool, m_board, nullptr );
+-                    dummyPattern->Update( generatorTool, m_board, nullptr );
++    // Without a frame: the board's visible layers, the active layer preferred
++    TUNING_LOOP* loop = new TUNING_LOOP( m_frame ? m_frame->GetCollectorsGuide()
++                                                 : GENERAL_COLLECTORS_GUIDE( m_board->GetVisibleLayers(),
++                                                                             activeLayer(), m_view ) );
+ 
+-                    m_preview.FreeItems();
++    loop->generatorTool = generatorTool;
++    loop->router = generatorTool->Router();
++    loop->routerMode = aEvent.Parameter<PNS::ROUTER_MODE>();
++    loop->mode = fromPNSMode( loop->routerMode );
++    loop->meanderSettings = PCB_TUNING_PATTERN::DefaultSettings( bds, loop->mode );
++    loop->selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+ 
+-                    for( EDA_ITEM* item : dummyPattern->GetPreviewItems( generatorTool, m_frame ) )
+-                        m_preview.Add( item );
++    m_pickerItem = nullptr;
++    m_tuningPattern = nullptr;
+ 
+-                    generatorTool->Router()->StopRouting();
++    // Add a VIEW_GROUP that serves as a preview for the new item
++    m_preview.Clear();
++    m_view->Add( &m_preview );
+ 
+-                    m_view->Update( &m_preview );
+-                }
+-                else
+-                {
++    return loop;
++}
+ 
+-                    m_preview.FreeItems();
+-                    m_view->Update( &m_preview );
+-                }
+-            };
+ 
+-    auto updateTuningPattern =
+-            [&]()
+-            {
+-                if( m_tuningPattern && m_tuningPattern->GetPosition() != m_tuningPattern->GetEnd() )
+-                {
+-                    m_tuningPattern->EditStart( generatorTool, m_board, nullptr );
+-                    m_tuningPattern->Update( generatorTool, m_board, nullptr );
++void DRAWING_TOOL::tuningPick( TUNING_LOOP& aLoop, const VECTOR2D& cursorPos )
++{
++    GENERAL_COLLECTORS_GUIDE& guide = aLoop.guide;
+ 
+-                    m_preview.FreeItems();
++    GENERAL_COLLECTOR collector;
++    collector.m_Threshold = KiROUND( getView()->ToWorld( HITTEST_THRESHOLD_PIXELS ) );
+ 
+-                    for( EDA_ITEM* item : m_tuningPattern->GetPreviewItems( generatorTool, m_frame, true ) )
+-                        m_preview.Add( item );
++    if( m_frame && m_frame->GetDisplayOptions().m_ContrastModeDisplay != HIGH_CONTRAST_MODE::NORMAL )
++        guide.SetIncludeSecondary( false );
++    else
++        guide.SetIncludeSecondary( true );
+ 
+-                    m_view->Update( &m_preview );
+-                }
+-            };
++    guide.SetPreferredLayer( activeLayer() );
+ 
+-    while( TOOL_EVENT* evt = Wait() )
++    collector.Collect( m_board, { PCB_TRACE_T, PCB_ARC_T }, cursorPos, guide );
++
++    if( collector.GetCount() > 1 )
++        aLoop.selectionTool->GuessSelectionCandidates( collector, cursorPos );
++
++    m_pickerItem = nullptr;
++
++    if( collector.GetCount() > 0 )
+     {
+-        VECTOR2D cursorPos = controls->GetMousePosition();
++        double min_dist_sq = std::numeric_limits<double>::max();
+ 
+-        if( evt->IsCancelInteractive() || evt->IsActivate()
+-            || ( m_tuningPattern && evt->IsAction( &ACTIONS::undo ) ) )
++        for( EDA_ITEM* candidate : collector )
+         {
+-            if( m_tuningPattern )
+-            {
+-                // First click already made; clean up tuning pattern preview
+-                m_tuningPattern->EditCancel( generatorTool, m_board, nullptr );
++            VECTOR2I candidatePos;
+ 
+-                delete m_tuningPattern;
+-                m_tuningPattern = nullptr;
++            if( candidate->Type() == PCB_TRACE_T )
++            {
++                candidatePos = static_cast<PCB_TRACK*>( candidate )->GetCenter();
+             }
+-            else
++            else if( candidate->Type() == PCB_ARC_T )
+             {
+-                break;
++                candidatePos = static_cast<PCB_ARC*>( candidate )->GetMid();
+             }
+-        }
+-        else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
+-        {
+-            if( !m_tuningPattern )
++
++            double dist_sq = ( cursorPos - candidatePos ).SquaredEuclideanNorm();
++
++            if( dist_sq < min_dist_sq )
+             {
+-                // First click not yet made; we're in highlight-net-under-cursor mode
++                min_dist_sq = dist_sq;
++                m_pickerItem = static_cast<BOARD_CONNECTED_ITEM*>( candidate );
++            }
++        }
++    }
++}
+ 
+-                GENERAL_COLLECTOR collector;
+-                collector.m_Threshold = KiROUND( getView()->ToWorld( HITTEST_THRESHOLD_PIXELS ) );
+ 
+-                if( m_frame->GetDisplayOptions().m_ContrastModeDisplay != HIGH_CONTRAST_MODE::NORMAL )
+-                    guide.SetIncludeSecondary( false );
+-                else
+-                    guide.SetIncludeSecondary( true );
++void DRAWING_TOOL::tuningHover( TUNING_LOOP& aLoop )
++{
++    GENERATOR_TOOL*                     generatorTool = aLoop.generatorTool;
++    std::unique_ptr<PCB_TUNING_PATTERN> dummyPattern;
+ 
+-                guide.SetPreferredLayer( m_frame->GetActiveLayer() );
++    if( m_pickerItem )
++    {
++        dummyPattern.reset( PCB_TUNING_PATTERN::CreateNew( generatorTool, m_frame, m_pickerItem, aLoop.mode ) );
++        dummyPattern->SetPosition( m_pickerItem->GetFocusPosition() );
++        dummyPattern->SetEnd( m_pickerItem->GetFocusPosition() );
++    }
+ 
+-                collector.Collect( board, { PCB_TRACE_T, PCB_ARC_T }, cursorPos, guide );
++    if( dummyPattern )
++    {
++        dummyPattern->ApplyToolSettings( aLoop.meanderSettings );
+ 
+-                if( collector.GetCount() > 1 )
+-                    selectionTool->GuessSelectionCandidates( collector, cursorPos );
++        dummyPattern->EditStart( generatorTool, m_board, nullptr );
++        dummyPattern->Update( generatorTool, m_board, nullptr );
+ 
+-                m_pickerItem = nullptr;
++        m_preview.FreeItems();
+ 
+-                if( collector.GetCount() > 0 )
+-                {
+-                    double min_dist_sq = std::numeric_limits<double>::max();
++        for( EDA_ITEM* item : dummyPattern->GetPreviewItems( generatorTool, m_frame ) )
++            m_preview.Add( item );
+ 
+-                    for( EDA_ITEM* candidate : collector )
+-                    {
+-                        VECTOR2I candidatePos;
++        generatorTool->Router()->StopRouting();
+ 
+-                        if( candidate->Type() == PCB_TRACE_T )
+-                        {
+-                            candidatePos = static_cast<PCB_TRACK*>( candidate )->GetCenter();
+-                        }
+-                        else if( candidate->Type() == PCB_ARC_T )
+-                        {
+-                            candidatePos = static_cast<PCB_ARC*>( candidate )->GetMid();
+-                        }
++        m_view->Update( &m_preview );
++    }
++    else
++    {
+ 
+-                        double dist_sq = ( cursorPos - candidatePos ).SquaredEuclideanNorm();
++        m_preview.FreeItems();
++        m_view->Update( &m_preview );
++    }
++}
+ 
+-                        if( dist_sq < min_dist_sq )
+-                        {
+-                            min_dist_sq = dist_sq;
+-                            m_pickerItem = static_cast<BOARD_CONNECTED_ITEM*>( candidate );
+-                        }
+-                    }
+-                }
+ 
+-                updateHoverStatus();
+-            }
+-            else
+-            {
+-                // First click already made; we're in preview-tuning-pattern mode
++void DRAWING_TOOL::tuningUpdate( TUNING_LOOP& aLoop )
++{
++    if( m_tuningPattern && m_tuningPattern->GetPosition() != m_tuningPattern->GetEnd() )
++    {
++        m_tuningPattern->EditStart( aLoop.generatorTool, m_board, nullptr );
++        m_tuningPattern->Update( aLoop.generatorTool, m_board, nullptr );
+ 
+-                m_tuningPattern->SetEnd( cursorPos );
+-                m_tuningPattern->UpdateSideFromEnd();
++        m_preview.FreeItems();
+ 
+-                updateTuningPattern();
+-            }
+-        }
+-        else if( evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick ) )
+-        {
+-            if( m_pickerItem && !m_tuningPattern )
+-            {
+-                // First click; create a tuning pattern
++        for( EDA_ITEM* item : m_tuningPattern->GetPreviewItems( aLoop.generatorTool, m_frame, true ) )
++            m_preview.Add( item );
+ 
+-                if( dynamic_cast<PCB_TUNING_PATTERN*>( m_pickerItem->GetParentGroup() ) )
+-                {
+-                    m_frame->ShowInfoBarWarning( _( "Unable to tune segments inside other tuning patterns." ) );
+-                }
+-                else
+-                {
+-                    m_preview.FreeItems();
++        m_view->Update( &m_preview );
++    }
++}
+ 
+-                    m_frame->SetActiveLayer( m_pickerItem->GetLayer() );
+-                    m_tuningPattern = PCB_TUNING_PATTERN::CreateNew( generatorTool, m_frame, m_pickerItem, mode );
+ 
+-                    m_tuningPattern->GetSettings().m_signalExtraLength = 0;
+-                    m_tuningPattern->GetSettings().m_signalExtraDelay = 0;
++void DRAWING_TOOL::tuningWarning( const wxString& aMessage )
++{
++    if( m_frame )
++        m_frame->ShowInfoBarWarning( aMessage );
++    else
++        m_hostMessage = aMessage;
++}
++
+ 
+-                    applyCommonSettings( m_tuningPattern );
++PNS::MEANDER_SETTINGS DRAWING_TOOL::tuningDialogSettings( const TUNING_LOOP& aLoop ) const
++{
++    const bool ruleDriven = m_tuningPattern && m_tuningPattern->HasRuleTarget();
+ 
+-                    int      dummyDist;
+-                    int      dummyClearance = std::numeric_limits<int>::max() / 2;
+-                    VECTOR2I closestPt;
++    // Show the rule's target rather than a stored manual one unless the rules are overridden
++    PNS::MEANDER_SETTINGS dlgSettings = aLoop.meanderSettings;
+ 
+-                    // With an artificially-large clearance this can't *not* collide, but the
+-                    // if stmt keeps Coverity happy....
+-                    if( m_pickerItem->GetEffectiveShape()->Collide( cursorPos, dummyClearance, &dummyDist,
+-                                                                    &closestPt ) )
+-                    {
+-                        m_tuningPattern->SetPosition( closestPt );
+-                        m_tuningPattern->SetEnd( closestPt );
+-                    }
++    if( ruleDriven && !dlgSettings.m_overrideCustomRules )
++    {
++        const PNS::MEANDER_SETTINGS& ruleSettings = m_tuningPattern->GetSettings();
+ 
+-                    m_preview.Add( m_tuningPattern->Clone() );
+-                }
+-            }
+-            else if( m_pickerItem && m_tuningPattern )
+-            {
+-                // Second click; we're done
+-                BOARD_COMMIT commit( m_frame );
++        dlgSettings.m_targetLength = ruleSettings.m_targetLength;
++        dlgSettings.m_targetLengthDelay = ruleSettings.m_targetLengthDelay;
++        dlgSettings.m_targetSkew = ruleSettings.m_targetSkew;
++        dlgSettings.m_targetSkewDelay = ruleSettings.m_targetSkewDelay;
++    }
+ 
+-                m_tuningPattern->EditStart( generatorTool, m_board, &commit );
++    return dlgSettings;
++}
+ 
+-                bool updated = m_tuningPattern->Update( generatorTool, m_board, &commit );
+-                auto* placer = static_cast<PNS::MEANDER_PLACER_BASE*>( router->Placer() );
+ 
+-                if( updated && placer && !placer->HasMeanders() )
+-                {
+-                    // A pattern without meanders would be an invisible group around a plain track
+-                    PNS::MEANDER_PLACER_BASE::TUNING_STATUS status = placer->TuningStatus();
++void DRAWING_TOOL::tuningApplySettings( TUNING_LOOP& aLoop, const PNS::MEANDER_SETTINGS& aSettings )
++{
++    const PNS::MEANDER_SETTINGS priorSettings = aLoop.meanderSettings;
++    const bool                  ruleDriven = m_tuningPattern && m_tuningPattern->HasRuleTarget();
++
++    aLoop.meanderSettings = aSettings;
++
++    // The dialog echoes a rule's value into the targets unless the user overrode the rule
++    const bool manualTargets = !ruleDriven || aLoop.meanderSettings.m_overrideCustomRules;
+ 
+-                    m_tuningPattern->EditCancel( generatorTool, m_board, &commit );
+-                    commit.Revert();
+-                    router->SyncWorld();
++    if( !manualTargets )
++    {
++        aLoop.meanderSettings.m_targetLength = priorSettings.m_targetLength;
++        aLoop.meanderSettings.m_targetLengthDelay = priorSettings.m_targetLengthDelay;
++        aLoop.meanderSettings.m_targetSkew = priorSettings.m_targetSkew;
++        aLoop.meanderSettings.m_targetSkewDelay = priorSettings.m_targetSkewDelay;
++    }
+ 
+-                    std::set<BOARD_ITEM*> routerItems;
++    PCB_TUNING_PATTERN::StoreDefaults( m_board->GetDesignSettings(), aLoop.mode, aLoop.meanderSettings,
++                                       manualTargets );
+ 
+-                    // Router-created copper never reaches the commit, so nothing else frees it
+-                    for( const GENERATOR_PNS_CHANGES& changes : generatorTool->GetRouterChanges() )
+-                        routerItems.insert( changes.addedItems.begin(), changes.addedItems.end() );
++    if( m_tuningPattern )
++        m_tuningPattern->ApplyToolSettings( aLoop.meanderSettings );
+ 
+-                    generatorTool->ClearRouterChanges();
++    tuningUpdate( aLoop );
++}
+ 
+-                    for( BOARD_ITEM* item : routerItems )
+-                        delete item;
+ 
+-                    m_preview.FreeItems();
+-                    m_view->Update( &m_preview );
++bool DRAWING_TOOL::tuningEvent( TUNING_LOOP& aLoop, TOOL_EVENT* evt )
++{
++    BOARD*                    board = m_board;
++    BOARD_DESIGN_SETTINGS&    bds = board->GetDesignSettings();
++    std::shared_ptr<DRC_ENGINE>& drcEngine = bds.m_DRCEngine;
++    GENERATOR_TOOL*           generatorTool = aLoop.generatorTool;
++    PNS::ROUTER*              router = aLoop.router;
++    PNS::ROUTER_MODE          routerMode = aLoop.routerMode;
++    LENGTH_TUNING_MODE        mode = aLoop.mode;
++    PNS::MEANDER_SETTINGS&    meanderSettings = aLoop.meanderSettings;
++    KIGFX::VIEW_CONTROLS*     controls = getViewControls();
++    VECTOR2D                  cursorPos = controls->GetMousePosition();
+ 
+-                    m_frame->ShowInfoBarWarning( wxString::Format( _( "No tuning pattern added: no meanders were "
+-                                                                      "needed or would fit (%s)." ),
+-                                                                   PCB_TUNING_PATTERN::StatusMessage( status ) ) );
+-                }
+-                else
+-                {
+-                    m_tuningPattern->EditFinish( generatorTool, m_board, &commit );
+-                    commit.Push( _( "Tune" ) );
+-                }
++    if( evt->IsCancelInteractive() || evt->IsActivate()
++        || ( m_tuningPattern && evt->IsAction( &ACTIONS::undo ) ) )
++    {
++        if( m_tuningPattern )
++        {
++            // First click already made; clean up tuning pattern preview
++            m_tuningPattern->EditCancel( generatorTool, m_board, nullptr );
+ 
+-                m_tuningPattern = nullptr;
+-                m_pickerItem = nullptr;
+-            }
++            delete m_tuningPattern;
++            m_tuningPattern = nullptr;
+         }
+-        else if( evt->IsClick( BUT_RIGHT ) )
++        else
+         {
+-            PCB_SELECTION dummy;
+-            m_menu->ShowContextMenu( dummy );
++            return false;
+         }
+-        else if( evt->IsAction( &PCB_ACTIONS::spacingIncrease )
+-                 || evt->IsAction( &PCB_ACTIONS::spacingDecrease ) )
++    }
++    else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
++    {
++        if( !m_tuningPattern )
+         {
+-            if( m_tuningPattern )
+-            {
+-                auto* placer = static_cast<PNS::MEANDER_PLACER_BASE*>( router->Placer() );
++            // First click not yet made; we're in highlight-net-under-cursor mode
++            tuningPick( aLoop, cursorPos );
++            tuningHover( aLoop );
++        }
++        else
++        {
++            // First click already made; we're in preview-tuning-pattern mode
+ 
+-                if( placer )
+-                {
+-                    placer->SpacingStep( evt->IsAction( &PCB_ACTIONS::spacingIncrease ) ? 1 : -1 );
+-                    m_tuningPattern->SetSpacing( placer->MeanderSettings().m_spacing );
+-                    meanderSettings.m_spacing = placer->MeanderSettings().m_spacing;
+-                    PCB_TUNING_PATTERN::StoreDefaults( bds, mode, meanderSettings, false );
++            m_tuningPattern->SetEnd( cursorPos );
++            m_tuningPattern->UpdateSideFromEnd();
+ 
+-                    updateTuningPattern();
+-                }
++            tuningUpdate( aLoop );
++        }
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick ) )
++    {
++        // A host's board may have changed since the last motion (others' edits): pick again
++        if( !m_frame && !m_tuningPattern )
++            tuningPick( aLoop, cursorPos );
++
++        if( m_pickerItem && !m_tuningPattern )
++        {
++            // First click; create a tuning pattern
++
++            if( dynamic_cast<PCB_TUNING_PATTERN*>( m_pickerItem->GetParentGroup() ) )
++            {
++                tuningWarning( _( "Unable to tune segments inside other tuning patterns." ) );
+             }
+             else
+             {
+-                m_frame->ShowInfoBarWarning( _( "Select a track to tune first." ) );
++                m_preview.FreeItems();
++
++                if( m_frame )
++                    m_frame->SetActiveLayer( m_pickerItem->GetLayer() );
++                else
++                    getView()->GetPainter()->GetSettings()->SetActiveLayer( m_pickerItem->GetLayer() );
++
++                m_tuningPattern = PCB_TUNING_PATTERN::CreateNew( generatorTool, m_frame, m_pickerItem, mode );
++
++                m_tuningPattern->GetSettings().m_signalExtraLength = 0;
++                m_tuningPattern->GetSettings().m_signalExtraDelay = 0;
++
++                m_tuningPattern->ApplyToolSettings( meanderSettings );
++
++                int      dummyDist;
++                int      dummyClearance = std::numeric_limits<int>::max() / 2;
++                VECTOR2I closestPt;
++
++                // With an artificially-large clearance this can't *not* collide, but the
++                // if stmt keeps Coverity happy....
++                if( m_pickerItem->GetEffectiveShape()->Collide( cursorPos, dummyClearance, &dummyDist,
++                                                                &closestPt ) )
++                {
++                    m_tuningPattern->SetPosition( closestPt );
++                    m_tuningPattern->SetEnd( closestPt );
++                }
++
++                m_preview.Add( m_tuningPattern->Clone() );
+             }
+         }
+-        else if( evt->IsAction( &PCB_ACTIONS::amplIncrease )
+-                 || evt->IsAction( &PCB_ACTIONS::amplDecrease ) )
++        else if( m_pickerItem && m_tuningPattern )
+         {
+-            if( m_tuningPattern )
++            // Second click; we're done
++            std::unique_ptr<BOARD_COMMIT> commit = makeCommit();
++
++            m_tuningPattern->EditStart( generatorTool, m_board, commit.get() );
++
++            bool updated = m_tuningPattern->Update( generatorTool, m_board, commit.get() );
++            auto* placer = static_cast<PNS::MEANDER_PLACER_BASE*>( router->Placer() );
++
++            if( updated && placer && !placer->HasMeanders() )
+             {
+-                auto* placer = static_cast<PNS::MEANDER_PLACER_BASE*>( router->Placer() );
++                // A pattern without meanders would be an invisible group around a plain track
++                PNS::MEANDER_PLACER_BASE::TUNING_STATUS status = placer->TuningStatus();
+ 
+-                if( placer )
+-                {
+-                    placer->AmplitudeStep( evt->IsAction( &PCB_ACTIONS::amplIncrease ) ? 1 : -1 );
+-                    m_tuningPattern->SetMaxAmplitude( placer->MeanderSettings().m_maxAmplitude );
+-                    meanderSettings.m_maxAmplitude = placer->MeanderSettings().m_maxAmplitude;
+-                    PCB_TUNING_PATTERN::StoreDefaults( bds, mode, meanderSettings, false );
++                m_tuningPattern->EditCancel( generatorTool, m_board, commit.get() );
++                commit->Revert();
++                router->SyncWorld();
+ 
+-                    updateTuningPattern();
+-                }
++                std::set<BOARD_ITEM*> routerItems;
++
++                // Router-created copper never reaches the commit, so nothing else frees it
++                for( const GENERATOR_PNS_CHANGES& changes : generatorTool->GetRouterChanges() )
++                    routerItems.insert( changes.addedItems.begin(), changes.addedItems.end() );
++
++                generatorTool->ClearRouterChanges();
++
++                for( BOARD_ITEM* item : routerItems )
++                    delete item;
++
++                m_preview.FreeItems();
++                m_view->Update( &m_preview );
++
++                tuningWarning( wxString::Format( _( "No tuning pattern added: no meanders were "
++                                                    "needed or would fit (%s)." ),
++                                                 PCB_TUNING_PATTERN::StatusMessage( status ) ) );
+             }
+             else
+             {
+-                m_frame->ShowInfoBarWarning( _( "Select a track to tune first." ) );
++                m_tuningPattern->EditFinish( generatorTool, m_board, commit.get() );
++                commit->Push( _( "Tune" ) );
+             }
++
++            m_tuningPattern = nullptr;
++            m_pickerItem = nullptr;
+         }
+-        else if( evt->IsAction( &PCB_ACTIONS::properties )
+-                 || evt->IsAction( &PCB_ACTIONS::lengthTunerSettings ) )
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        PCB_SELECTION dummy;
++        m_menu->ShowContextMenu( dummy );
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::spacingIncrease )
++             || evt->IsAction( &PCB_ACTIONS::spacingDecrease ) )
++    {
++        if( m_tuningPattern )
+         {
+-            DRC_CONSTRAINT constraint;
++            auto* placer = static_cast<PNS::MEANDER_PLACER_BASE*>( router->Placer() );
+ 
+-            if( m_tuningPattern )
++            if( placer )
+             {
+-                if( !m_tuningPattern->GetItems().empty() )
+-                {
+-                    BOARD_ITEM* startItem = *m_tuningPattern->GetBoardItems().begin();
++                placer->SpacingStep( evt->IsAction( &PCB_ACTIONS::spacingIncrease ) ? 1 : -1 );
++                m_tuningPattern->SetSpacing( placer->MeanderSettings().m_spacing );
++                meanderSettings.m_spacing = placer->MeanderSettings().m_spacing;
++                PCB_TUNING_PATTERN::StoreDefaults( bds, mode, meanderSettings, false );
+ 
+-                    constraint = drcEngine->EvalRules( LENGTH_CONSTRAINT, startItem, nullptr,
+-                                                       startItem->GetLayer() );
+-                }
++                tuningUpdate( aLoop );
+             }
++        }
++        else
++        {
++            tuningWarning( _( "Select a track to tune first." ) );
++        }
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::amplIncrease )
++             || evt->IsAction( &PCB_ACTIONS::amplDecrease ) )
++    {
++        if( m_tuningPattern )
++        {
++            auto* placer = static_cast<PNS::MEANDER_PLACER_BASE*>( router->Placer() );
+ 
+-            const PNS::MEANDER_SETTINGS priorSettings = meanderSettings;
+-            const bool                  ruleDriven = m_tuningPattern && m_tuningPattern->HasRuleTarget();
++            if( placer )
++            {
++                placer->AmplitudeStep( evt->IsAction( &PCB_ACTIONS::amplIncrease ) ? 1 : -1 );
++                m_tuningPattern->SetMaxAmplitude( placer->MeanderSettings().m_maxAmplitude );
++                meanderSettings.m_maxAmplitude = placer->MeanderSettings().m_maxAmplitude;
++                PCB_TUNING_PATTERN::StoreDefaults( bds, mode, meanderSettings, false );
+ 
+-            // Show the rule's target rather than a stored manual one unless the rules are overridden
+-            PNS::MEANDER_SETTINGS dlgSettings = meanderSettings;
++                tuningUpdate( aLoop );
++            }
++        }
++        else
++        {
++            tuningWarning( _( "Select a track to tune first." ) );
++        }
++    }
++    else if( m_frame && ( evt->IsAction( &PCB_ACTIONS::properties )
++                          || evt->IsAction( &PCB_ACTIONS::lengthTunerSettings ) ) )
++    {
++        DRC_CONSTRAINT constraint;
+ 
+-            if( ruleDriven && !dlgSettings.m_overrideCustomRules )
++        if( m_tuningPattern )
++        {
++            if( !m_tuningPattern->GetItems().empty() )
+             {
+-                const PNS::MEANDER_SETTINGS& ruleSettings = m_tuningPattern->GetSettings();
++                BOARD_ITEM* startItem = *m_tuningPattern->GetBoardItems().begin();
+ 
+-                dlgSettings.m_targetLength = ruleSettings.m_targetLength;
+-                dlgSettings.m_targetLengthDelay = ruleSettings.m_targetLengthDelay;
+-                dlgSettings.m_targetSkew = ruleSettings.m_targetSkew;
+-                dlgSettings.m_targetSkewDelay = ruleSettings.m_targetSkewDelay;
++                constraint = drcEngine->EvalRules( LENGTH_CONSTRAINT, startItem, nullptr,
++                                                   startItem->GetLayer() );
+             }
++        }
+ 
+-            DIALOG_TUNING_PATTERN_PROPERTIES dlg( m_frame, dlgSettings, routerMode, constraint );
++        PNS::MEANDER_SETTINGS dlgSettings = tuningDialogSettings( aLoop );
+ 
+-            if( dlg.ShowModal() == wxID_OK )
+-            {
+-                meanderSettings = dlgSettings;
++        DIALOG_TUNING_PATTERN_PROPERTIES dlg( m_frame, dlgSettings, routerMode, constraint );
+ 
+-                // The dialog echoes a rule's value into the targets unless the user overrode the rule
+-                const bool manualTargets = !ruleDriven || meanderSettings.m_overrideCustomRules;
++        if( dlg.ShowModal() == wxID_OK )
++            tuningApplySettings( aLoop, dlgSettings );
++    }
++    // TODO: It'd be nice to be able to say "don't allow any non-trivial editing actions",
++    // but we don't at present have that, so we just knock out some of the egregious ones.
++    else if( ZONE_FILLER_TOOL::IsZoneFillAction( evt ) )
++    {
++        wxBell();
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
+ 
+-                if( !manualTargets )
+-                {
+-                    meanderSettings.m_targetLength = priorSettings.m_targetLength;
+-                    meanderSettings.m_targetLengthDelay = priorSettings.m_targetLengthDelay;
+-                    meanderSettings.m_targetSkew = priorSettings.m_targetSkew;
+-                    meanderSettings.m_targetSkewDelay = priorSettings.m_targetSkewDelay;
+-                }
++    controls->CaptureCursor( m_tuningPattern != nullptr );
++    controls->SetAutoPan( m_tuningPattern != nullptr );
++    return true;
++}
+ 
+-                PCB_TUNING_PATTERN::StoreDefaults( bds, mode, meanderSettings, manualTargets );
+ 
+-                if( m_tuningPattern )
+-                    applyCommonSettings( m_tuningPattern );
++void DRAWING_TOOL::tuningEnd( TUNING_LOOP* aLoop )
++{
++    KIGFX::VIEW_CONTROLS* controls = getViewControls();
+ 
+-                updateTuningPattern();
+-            }
+-        }
+-        // TODO: It'd be nice to be able to say "don't allow any non-trivial editing actions",
+-        // but we don't at present have that, so we just knock out some of the egregious ones.
+-        else if( ZONE_FILLER_TOOL::IsZoneFillAction( evt ) )
+-        {
+-            wxBell();
+-        }
+-        else
+-        {
+-            evt->SetPassEvent();
+-        }
++    // A host stopping the tool between the clicks drops the pattern, as a cancel does
++    if( !m_frame && m_tuningPattern )
++    {
++        m_tuningPattern->EditCancel( aLoop->generatorTool, m_board, nullptr );
+ 
+-        controls->CaptureCursor( m_tuningPattern != nullptr );
+-        controls->SetAutoPan( m_tuningPattern != nullptr );
++        delete m_tuningPattern;
++        m_tuningPattern = nullptr;
+     }
+ 
+     controls->CaptureCursor( false );
+     controls->SetAutoPan( false );
+     controls->ForceCursorPosition( false );
+     controls->ShowCursor( false );
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++    setCursor( KICURSOR::ARROW );
+ 
+     m_preview.FreeItems();
+     m_view->Remove( &m_preview );
+ 
+-    m_frame->GetCanvas()->Refresh();
++    if( m_frame )
++        m_frame->GetCanvas()->Refresh();
+ 
+     if( m_tuningPattern )
+-        selectionTool->AddItemToSel( m_tuningPattern );
++        aLoop->selectionTool->AddItemToSel( m_tuningPattern );
+ 
+-    return 0;
++    m_pickerItem = nullptr;
++    delete aLoop;
++}
++
++
++bool DRAWING_TOOL::HostTuningSettings( PNS::MEANDER_SETTINGS* aSettings ) const
++{
++    const TUNING_LOOP* loop = hostTuningLoop();
++
++    if( !loop )
++        return false;
++
++    *aSettings = tuningDialogSettings( *loop );
++    return true;
++}
++
++
++bool DRAWING_TOOL::HostSetTuningSettings( const PNS::MEANDER_SETTINGS& aSettings )
++{
++    TUNING_LOOP* loop = hostTuningLoop();
++
++    if( !loop )
++        return false;
++
++    tuningApplySettings( *loop, aSettings );
++    return true;
+ }
+ 
+ 
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index d926624e6da936c403a5ec5d43d07bfae5137638..381ecfc372d38b076dc4498ea3b51a1ba5d6c779 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -1132,6 +1132,52 @@ private:
+ };
+ 
+ 
++/// The length tuning tools (PlaceTuningPattern()): one loop, its patterns placed one after another.
++class DRAWING_TOOL::TUNING_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    TUNING_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            RUN( aTool, aEvent, MODE::TUNING )
++    {
++    }
++
++    ~TUNING_RUN() override
++    {
++        if( m_loop )
++            m_tool.tuningEnd( m_loop );
++    }
++
++    bool Prepare() override
++    {
++        m_tool.clearSelection();
++        m_loop = m_tool.tuningBegin( m_event );
++        return m_loop != nullptr;
++    }
++
++    void Begin() override {}
++
++    bool Event( TOOL_EVENT& aEvent ) override
++    {
++        return m_tool.tuningEvent( *m_loop, &aEvent );
++    }
++
++    bool End( bool aShutdown ) override
++    {
++        m_tool.tuningEnd( m_loop );
++        m_loop = nullptr;
++        return false;
++    }
++
++    bool                    InProgress() const override { return m_tool.m_tuningPattern != nullptr; }
++    std::optional<VECTOR2D> Primed() const override { return std::nullopt; }
++
++    TUNING_LOOP* Loop() const { return m_loop; }
++
++private:
++    TUNING_LOOP* m_loop = nullptr;
++};
++
++
+ void DRAWING_TOOL::runShapes( RUN& aRun )
+ {
+     aRun.Begin();
+@@ -1181,6 +1227,12 @@ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEve
+     if( aEvent.IsAction( &PCB_ACTIONS::drawBezier ) )
+         return std::make_unique<BEZIER_RUN>( *this, aEvent );
+ 
++    if( aEvent.IsAction( &PCB_ACTIONS::tuneSingleTrack ) || aEvent.IsAction( &PCB_ACTIONS::tuneDiffPair )
++        || aEvent.IsAction( &PCB_ACTIONS::tuneSkew ) )
++    {
++        return std::make_unique<TUNING_RUN>( *this, aEvent );
++    }
++
+     MODE zoneDrawMode = MODE::ZONE;
+ 
+     if( aEvent.IsAction( &PCB_ACTIONS::drawRuleArea ) )
+@@ -1385,6 +1437,31 @@ const POLYGON_GEOM_MANAGER* DRAWING_TOOL::HostPolygon() const
+ }
+ 
+ 
++DRAWING_TOOL::TUNING_LOOP* DRAWING_TOOL::hostTuningLoop() const
++{
++    TUNING_RUN* run = dynamic_cast<TUNING_RUN*>( m_hostRun.get() );
++    return run ? run->Loop() : nullptr;
++}
++
++
++const BOARD_CONNECTED_ITEM* DRAWING_TOOL::HostTuningPicked() const
++{
++    return hostTuningLoop() ? m_pickerItem : nullptr;
++}
++
++
++const PCB_TUNING_PATTERN* DRAWING_TOOL::HostTuningPattern() const
++{
++    return hostTuningLoop() ? m_tuningPattern : nullptr;
++}
++
++
++wxString DRAWING_TOOL::HostTakeMessage()
++{
++    return std::exchange( m_hostMessage, wxString() );
++}
++
++
+ std::unique_ptr<BOARD_COMMIT> DRAWING_TOOL::makeCommit()
+ {
+     if( m_hostCommits )
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index 660a191b8f7474a480a1893e4f1896f76206c049..acbc99fb34721112f27a75da9d3cb9bfe1bb3e80 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -58,6 +58,11 @@ class BOARD_ITEM_CONTAINER;
+ class APP_SETTINGS_BASE;
+ class PCB_CONSTRAINT;
+ struct MAGNETIC_SETTINGS;
++
++namespace PNS
++{
++class MEANDER_SETTINGS;
++}
+ enum class KICURSOR;
+ 
+ 
+@@ -290,7 +295,8 @@ public:
+     /*
+      * The shape tools one event at a time, for a host with no frame and no event loop (the
+      * SharedCopper core): lines, rectangles, circles, ellipses, arcs (in each arc mode), elliptical
+-     * arcs, Bezier curves and graphic polygons. HostStart() takes the tool's action event (with a
++     * arcs, Bezier curves and graphic polygons, and the length tuning tools (PlaceTuningPattern(),
++     * with the generator tool's router). HostStart() takes the tool's action event (with a
+      * position when it comes from a hotkey at the pointer), HostEvent() each event the tool's loop
+      * would wait for: mouse motion and clicks (the pointer is the view controls' mouse position
+      * too) and the tool's actions (cancelInteractive, finishInteractive, deleteLastPoint,
+@@ -323,10 +329,27 @@ public:
+     /// The polygon being drawn (the graphic polygon tool), or nullptr.
+     const POLYGON_GEOM_MANAGER* HostPolygon() const;
+ 
++    /// The tuning tools (tuneSingleTrack, tuneDiffPair, tuneSkew): the track under the pointer
++    /// (before the first click) and the pattern being placed (after it), or nullptr.
++    const BOARD_CONNECTED_ITEM* HostTuningPicked() const;
++    const PCB_TUNING_PATTERN*   HostTuningPattern() const;
++
++    /// The tuning tool's settings as its dialog shows them (a rule's targets unless the rules are
++    /// overridden); false if no tuning tool runs.
++    bool HostTuningSettings( PNS::MEANDER_SETTINGS* aSettings ) const;
++
++    /// The dialog's OK: @a aSettings for the pattern being placed and the next ones (the stored
++    /// defaults); false if no tuning tool runs.
++    bool HostSetTuningSettings( const PNS::MEANDER_SETTINGS& aSettings );
++
++    /// The warning the tool last gave (pcbnew's info bar), cleared.
++    wxString HostTakeMessage();
++
+ private:
+     struct SHAPE_LOOP;
+     struct MANAGED_LOOP;
+     struct ZONE_LOOP;
++    struct TUNING_LOOP;
+     class  RUN;
+     class  SHAPE_RUN;
+     class  LINE_RUN;
+@@ -337,6 +360,7 @@ private:
+     class  ELLIPSE_ARC_RUN;
+     class  BEZIER_RUN;
+     class  ZONE_RUN;
++    class  TUNING_RUN;
+ 
+     /// The tool's shapes one after another: what each Draw*() loop does, one event at a time.
+     void runShapes( RUN& aRun );
+@@ -407,6 +431,24 @@ private:
+     bool drawZoneEvent( ZONE_LOOP& aLoop, TOOL_EVENT* evt );
+     void drawZoneEnd( ZONE_LOOP& aLoop );
+ 
++    /// PlaceTuningPattern()'s loop: set up (nullptr: no generator tool to tune with), one event
++    /// (false when it ends), the end (which frees the loop).
++    TUNING_LOOP* tuningBegin( const TOOL_EVENT& aEvent );
++    bool         tuningEvent( TUNING_LOOP& aLoop, TOOL_EVENT* evt );
++    void         tuningEnd( TUNING_LOOP* aLoop );
++
++    /// The track under the pointer; the hover preview; the pattern's preview; a warning (the info
++    /// bar, or the host's message); the settings dialog's values and its OK.
++    void                  tuningPick( TUNING_LOOP& aLoop, const VECTOR2D& cursorPos );
++    void                  tuningHover( TUNING_LOOP& aLoop );
++    void                  tuningUpdate( TUNING_LOOP& aLoop );
++    void                  tuningWarning( const wxString& aMessage );
++    PNS::MEANDER_SETTINGS tuningDialogSettings( const TUNING_LOOP& aLoop ) const;
++    void                  tuningApplySettings( TUNING_LOOP& aLoop, const PNS::MEANDER_SETTINGS& aSettings );
++
++    /// The host's running tuning tool's loop, or nullptr.
++    TUNING_LOOP* hostTuningLoop() const;
++
+     /// Without a frame: the host's commit, the view's active layer, pcbnew's settings, the selection
+     /// tool called directly (no event loop runs the actions).
+     std::unique_ptr<BOARD_COMMIT> makeCommit();
+@@ -530,6 +572,7 @@ private:
+     std::unique_ptr<RUN>      m_hostRun;
+     HOST_COMMIT_FACTORY       m_hostCommits;
+     std::function<void()>     m_hostUndo;
++    wxString                  m_hostMessage;
+ 
+     static const unsigned int WIDTH_STEP;          // Amount of width change for one -/+ key press
+     static const unsigned int COORDS_PADDING;      // Padding from coordinates limits for this tool
+diff --git a/pcbnew/tools/generator_tool.cpp b/pcbnew/tools/generator_tool.cpp
+index ab40795c7ddb54807a83bc0fc8c8bd2da2ac32d4..b80a960cec7909c9d6a0493ed3ec783d435de1b9 100644
+--- a/pcbnew/tools/generator_tool.cpp
++++ b/pcbnew/tools/generator_tool.cpp
+@@ -28,7 +28,9 @@
+ #include <tools/pcb_actions.h>
+ #include <router/router_tool.h>
+ 
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs
+ #include <dialog_generators.h>
++#endif
+ #include <properties/property.h>
+ #include <properties/property_mgr.h>
+ 
+@@ -45,7 +47,13 @@ GENERATOR_TOOL::GENERATOR_TOOL() :
+ 
+                 BOARD_ITEM* item = dynamic_cast<BOARD_ITEM*>( aItem );
+ 
+-                if( item && aProperty->Name() == _HKI( "Locked" ) )
++                // Only a property set through a managed commit (the properties panel), on this
++                // tool's board: a set without one (the merge applier) has nothing to stage on, and
++                // a host with several boards has a tool for each
++                if( !aCommit || !item || item->GetBoard() != board() )
++                    return;
++
++                if( aProperty->Name() == _HKI( "Locked" ) )
+                 {
+                     if( PCB_GENERATOR* generator = dynamic_cast<PCB_GENERATOR*>( item->GetParentGroup() ) )
+                     {
+@@ -66,7 +74,10 @@ GENERATOR_TOOL::GENERATOR_TOOL() :
+             {
+                 // Special case: regenerate generators when their properties change
+ 
+-                if( PCB_GENERATOR* generator = dynamic_cast<PCB_GENERATOR*>( aItem ) )
++                PCB_GENERATOR* generator = dynamic_cast<PCB_GENERATOR*>( aItem );
++
++                // As above: a managed commit, this tool's board
++                if( aCommit && generator && generator->GetBoard() == board() )
+                 {
+                     BOARD_COMMIT* commit = static_cast<BOARD_COMMIT*>( aCommit );
+ 
+@@ -142,11 +153,13 @@ bool GENERATOR_TOOL::Init()
+ 
+ void GENERATOR_TOOL::DestroyManagerDialog()
+ {
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs
+     if( m_mgrDialog )
+     {
+         m_mgrDialog->Destroy();
+         m_mgrDialog = nullptr;
+     }
++#endif
+ }
+ 
+ 
+@@ -157,6 +170,7 @@ int GENERATOR_TOOL::ShowGeneratorsManager( const TOOL_EVENT& aEvent )
+     if( !pcbFrame )
+         return 0;
+ 
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs
+     if( !m_mgrDialog )
+     {
+         m_mgrDialog = new DIALOG_GENERATORS( pcbFrame, pcbFrame );
+@@ -167,6 +181,7 @@ int GENERATOR_TOOL::ShowGeneratorsManager( const TOOL_EVENT& aEvent )
+     }
+ 
+     m_mgrDialog->Show( true );
++#endif
+ 
+     return 0;
+ }

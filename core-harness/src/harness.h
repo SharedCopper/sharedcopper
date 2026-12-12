@@ -14,6 +14,7 @@
 #include <wx/utils.h>
 
 class BOARD;
+class GENERATOR_TOOL;
 class TOOL_MANAGER;
 
 namespace KIGFX
@@ -95,6 +96,12 @@ TOOL_MANAGER* GetToolManager( int aHandle );
 
 /// Attach (or detach, with nullptr) the view that commits on this board update.
 void SetSessionView( int aHandle, KIGFX::VIEW* aView );
+
+/// The board's GENERATOR_TOOL, registered on first use and set up for the board and its view: the
+/// tuning tools lay their patterns out with its router, and its property listeners regenerate a
+/// generator whose properties change in a managed commit (PROPERTY_COMMIT_HANDLER), as pcbnew's
+/// properties panel does.
+GENERATOR_TOOL* GetGeneratorTool( int aHandle );
 
 class WEB_VIEW_CONTROLS;
 

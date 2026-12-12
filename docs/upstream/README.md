@@ -51,6 +51,13 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   be regenerated or edited), the width, gap and net of its last regeneration, the targets of its other modes
   (the file keeps them all), and its name; an unconstrained target length (1 km) overflows `MinOptMax`'s 32
   bits and comes back negative. Adds seven `TuningPattern` fields.
+- **0109** (its `generator_tool.cpp` part) `GENERATOR_TOOL`'s property listeners stage on the managed commit
+  without checking there is one: a property set outside the properties panel (the merge applier) on a generated
+  item's Locked dereferences null. They now need a managed commit, and act only on their own tool's board.
+- **0110** Router (a master regression since the diff pair rework of 2026-09-08; 10.0 is fine): a pair
+  assembled from existing tracks has no gap constraint, so `DIFF_PAIR::CoupledSegmentPairs()` counts only
+  segments within 10 µm of touching as coupled. Tune Length of a Differential Pair never meanders (too short,
+  the length unchanged) and `CoupledLength()` is 0. The pair's own gap is the constraint's opt again.
 - **0023** Board files list tracks by net code, but a reload renumbers nets, so saves churn in git
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find
@@ -98,7 +105,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   `pcb export` commands against a board it has), 0097 (`pcb render`'s 3D render job joins them in
   `PCB_EXPORT_JOBS`, so a host renders a board it has with KiCad's raytracer), 0099 (the 3D model export job,
   STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
-  OpenCASCADE leaves all of it out).
+  OpenCASCADE leaves all of it out), 0109 (the length tuning tools' loop as begin / event / end steps, as the
+  drawing tools', so a host drives Tune Length, Diff Pair Length and Skew one event at a time; their info bar
+  warnings, settings dialog values and preview items without a frame).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

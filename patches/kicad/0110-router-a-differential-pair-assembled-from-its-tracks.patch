@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 12 Dec 2026 07:14:06 -0800
+Subject: [PATCH] router: a differential pair assembled from its tracks is
+ coupled again
+
+DIFF_PAIR::CoupledSegmentPairs() takes the pair's gap constraint by default, and a pair assembled
+from existing tracks (TOPOLOGY::AssembleDiffPair(), as the length tuners do) has none: the
+constraint's opt fell to 0, so only segments within 10 um of touching counted as coupled, the
+differential pair length tuner found no coupled segments and never meandered (status too short,
+the length unchanged), and CoupledLength() was 0. Before DP_DIMENSIONS, DIFF_PAIR's gap constraint
+was its gap within 10 um; without a constraint the pair's own gap is that opt again.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/router/pns_diff_pair.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/pcbnew/router/pns_diff_pair.cpp b/pcbnew/router/pns_diff_pair.cpp
+index c3291cbf90d85d8f2bf16ceee4635b4ec84508ec..3a8dd3d8beceebf92fd565aba23174a1f3d0df55 100644
+--- a/pcbnew/router/pns_diff_pair.cpp
++++ b/pcbnew/router/pns_diff_pair.cpp
+@@ -1240,7 +1240,9 @@ void DIFF_PAIR::CoupledSegmentPairs( COUPLED_SEGMENTS_VEC& aPairs,
+     else if( aUseGapConstraint )
+         gapConstraint = m_dims.GapConstraint();
+     
+-    double opt = gapConstraint.Opt();
++    // A pair assembled from existing tracks (the length tuners') has no gap constraint: its own gap,
++    // within 10 um, as DIFF_PAIR's gap constraint was before DP_DIMENSIONS
++    double opt = gapConstraint.HasOpt() || gapConstraint.HasMin() ? gapConstraint.Opt() : m_dims.Gap();
+ 
+     if( !gapConstraint.HasMax() )
+     {

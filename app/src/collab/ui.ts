@@ -30,6 +30,7 @@ import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
 import { PointEditor } from "./point-edit";
 import { DrawingHint, toolMenuItems } from "./drawing-bar";
+import { TuningSettingsDialog } from "./tuning-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, matchCount, matchOptions, PlaceTool } from "./footprints";
 import { HistoryPanel } from "./history-panel";
@@ -875,8 +876,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     onMessage: (text) => page.status(text),
     onSelection: () => void tool.refresh(),
+    onTuningSettings: () => tuningDialog.open(drawing.state.tuning),
   });
-  const drawHint = new DrawingHint(drawing, page.stage, () => view.layers);
+  const tuningDialog = new TuningSettingsDialog(drawing, (text) => page.status(text));
+  const drawHint = new DrawingHint(drawing, page.stage, () => view.layers, () => tuningDialog.open(drawing.state.tuning));
   const drawBtn = $<HTMLButtonElement>("tool-draw");
   const drawMenu = new PopupMenu(document.body);
   /** Start a drawing tool: from the menu, or from its key with the pointer @a at (its first point). */
@@ -1439,6 +1442,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     } else if (k === "6" && !mod && !e.altKey) {
       setTool("route");
       void setRouteType("diffPair");
+    } else if ((k === "7" || k === "8" || k === "9") && !mod && !e.altKey) {
+      // pcbnew's Tune Length of a Single Track (7), of a Differential Pair (8), Tune Skew (9)
+      startDrawing(k === "7" ? "tuneSingle" : k === "8" ? "tuneDiffPair" : "tuneSkew", page.coords.last ?? tool.pointer);
     } else if (k === "z" && !mod && !e.shiftKey) {
       setTool("zone");
     } else if (k === "b" && !e.shiftKey) {

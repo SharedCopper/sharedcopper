@@ -111,6 +111,28 @@ without holding the button: tracks and vias drag 45°, and a footprint moves wit
 (pushing others aside in shove mode). Click to drop it, or press `Esc` to put it back. `D` on anything else moves it as
 `M` does. Hold `Ctrl` while clicking to commit a drag that breaks the rules.
 
+### Length tuning
+
+KiCad's tuning patterns (meanders) lengthen a track to a target: press `7` for **Tune Length of a Single Track**, `8`
+for **Tune Length of a Differential Pair**, or `9` for **Tune Skew of a Differential Pair** (or pick them at the end of
+the **Draw** menu).
+
+1. Point at a track: the card at the bottom of the canvas names its net.
+2. Click where the pattern starts, then move the pointer along the track: the meanders follow it, on the side of the
+   track the pointer is on. The card shows the length (or the pair's skew) against the target, and whether it is too
+   short, too long, or tuned.
+3. Click where the pattern ends. The tool stays on for the next pattern; `Esc` cancels a pattern, then the tool.
+
+While placing, `1` / `2` widen or narrow the meanders' spacing and `3` / `4` raise or lower their amplitude (also on the
+card and in the right-click menu). The target comes from the board's length and skew rules; `Ctrl+L` (or **Settings…**
+on the card) opens **Length Tuning Settings**: the target's minimum, optimum, and maximum (or no target, for as many
+meanders as fit), the spacing, the amplitudes, rounded or chamfered corners, single-sided meanders, and **Override
+custom rules** to use these targets over the rules'. They apply to the pattern being placed and the next ones.
+
+A placed pattern is one item: select it to see its properties in the Inspector, where changing its target length,
+spacing, or amplitude lays it out again. Deleting it deletes its meanders. Everyone connected sees the pattern as you
+place it, and each pattern is one undoable change.
+
 ## Copper zones
 
 1. Click **Zone** in the toolbar or press `Z`.

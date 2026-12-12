@@ -30,6 +30,9 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+Shift+C` | Draw circles starting at pointer |
 | `Ctrl+Shift+P` | Draw polygons starting at pointer |
 | `Ctrl+Shift+B` | Draw Bézier curves starting at pointer |
+| `7` | Tune the length of a single track |
+| `8` | Tune the length of a differential pair |
+| `9` | Tune the skew of a differential pair |
 
 ### Selection and editing
 
@@ -83,6 +86,15 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `End` | Close and fill zone while drawing |
 | `Ctrl+Shift+K` | Draw a rule area (keepout) |
 | `Shift+C` | Add a cutout to the selected zone |
+
+### Length tuning
+
+| Keys | Action |
+|---|---|
+| `1` / `2` | Increase / decrease the meanders' spacing while placing a pattern |
+| `3` / `4` | Increase / decrease the meanders' amplitude while placing a pattern |
+| `Ctrl+L` | Length Tuning Settings (the target length or skew) |
+| `Esc` | Cancel the pattern, then the tool |
 
 ### Drawing shapes
 

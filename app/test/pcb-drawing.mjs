@@ -13,6 +13,9 @@
 //   M11 c2 (pcbnew's point editor, app/src/collab/point-edit.ts; core-harness/src/point_edit.h):
 //   D8 a drawn line, clicked, shows its handles; its end dragged with the mouse is one group, as Bob sees it
 //   D9 Esc during a handle drag puts the handle back (no group)
+//   D10 pcbnew's Tune Length of a Single Track (7 with the pointer on a track): the card names its net; a click and
+//      the pointer along the track show the length; Length Tuning Settings (Ctrl+L) sets a target 2 mm longer, and
+//      the card reads tuned; the second click commits one tuning pattern, in Bob's save; undo removes it
 //
 //   node pcb-drawing.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                        --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -379,6 +382,102 @@ try {
       ...checked({ none: (await seqOf(alice)) === s1, back: near(back?.bbox?.[0] ?? 0, pt(20, -6).x) }),
       bbox: back?.bbox,
       a0,
+    });
+  }
+
+  // D10 length tuning: the longest straight track on Alice's canvas with room beside its second half (no other
+  // net's track within 1.2 mm on its layer) for meanders
+  {
+    const seg = await ev(alice, async () => {
+      const v = window.sharedcopper.collab.view;
+      const r = v.canvas.getBoundingClientRect();
+      const inView = (x, y) => {
+        const c = v.worldToCss(x, y);
+        return c && c.x > 40 && c.y > 40 && c.x < r.width - 40 && c.y < r.height - 120;
+      };
+      {
+        const text = await window.sharedcopper.collab.boardText();
+        const all = [];
+        for (const m of text.matchAll(/\n\t\(segment\n([\s\S]*?)\n\t\)/g)) {
+          const s = /\(start ([-\d.]+) ([-\d.]+)\)/.exec(m[1]), e = /\(end ([-\d.]+) ([-\d.]+)\)/.exec(m[1]);
+          const layer = /\(layer "([^"]+)"\)/.exec(m[1])?.[1], net = /\(net ([^)]+)\)/.exec(m[1])?.[1];
+          if (!s || !e) continue;
+          const a = { x: +s[1] * 1e6, y: +s[2] * 1e6 }, z = { x: +e[1] * 1e6, y: +e[2] * 1e6 };
+          all.push({ a, z, len: Math.hypot(z.x - a.x, z.y - a.y), layer, net });
+        }
+        const distPtSeg = (p, a, z) => {
+          const dx = z.x - a.x, dy = z.y - a.y, l2 = dx * dx + dy * dy;
+          const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+          return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+        };
+        const along = (g, t) => ({ x: g.a.x + (g.z.x - g.a.x) * t, y: g.a.y + (g.z.y - g.a.y) * t });
+        const roomy = (g) => {
+          const p = along(g, 0.45), q = along(g, 0.97);
+          return all.every((o) => o.layer !== g.layer || o.net === g.net ||
+            Math.min(distPtSeg(p, o.a, o.z), distPtSeg(q, o.a, o.z), distPtSeg(o.a, p, q), distPtSeg(o.z, p, q)) > 1.2e6);
+        };
+        return all.filter((g) => inView(g.a.x, g.a.y) && inView(g.z.x, g.z.y) && roomy(g)).sort((p, q) => q.len - p.len)[0] ?? null;
+      }
+    });
+    const along = (t, side = 0) => {
+      const dx = (seg.z.x - seg.a.x) / seg.len, dy = (seg.z.y - seg.a.y) / seg.len;
+      return { x: seg.a.x + dx * seg.len * t - dy * side, y: seg.a.y + dy * seg.len * t + dx * side };
+    };
+    const patterns = async (p) => ((await ev(p, () => window.sharedcopper.collab.boardText())).match(/\(type "?tuning_pattern"?\)/g) ?? []).length;
+    const n0 = await patterns(bob);
+    // 7 with the pointer on the track (at its middle: pcbnew picks the candidate whose center is nearest)
+    let q = await at(alice, along(0.5));
+    await alice.page.mouse.move(q.x, q.y);
+    await key(alice, "7");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tuning?.picked, null, { timeout: 30000 });
+    const picked = await alice.page.locator(".board-draw-hint .draw-hint-status").textContent();
+    await alice.page.mouse.click(q.x, q.y);
+    // (the app holds a click until it is not a double click: the pointer moves on once the pattern is started)
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tuning?.placing, null, { timeout: 30000 });
+    q = await at(alice, along(0.6));
+    await alice.page.mouse.move(q.x, q.y);
+    await idle(alice);
+    await alice.page.waitForFunction(() => typeof window.sharedcopper.collab.drawing.state.tuning?.length === "number", null, { timeout: 30000 });
+    const length = await ev(alice, () => window.sharedcopper.collab.drawing.state.tuning.length);
+    // Length Tuning Settings: a target 2 mm longer, the rules overridden
+    await key(alice, "Control+l");
+    const dialog = alice.page.locator("#tuning-settings-dialog");
+    await dialog.waitFor({ state: "visible", timeout: 30000 });
+    const mm = (nm) => String(+(nm / 1e6).toFixed(4));
+    if ((await dialog.locator('[role="switch"]', { hasText: "No target" }).getAttribute("aria-checked")) === "true")
+      await dialog.locator('[role="switch"]', { hasText: "No target" }).click();
+    await dialog.getByLabel("Minimum", { exact: true }).fill(mm(length + 1.6e6));
+    await dialog.getByLabel("Optimum", { exact: true }).fill(mm(length + 2e6));
+    await dialog.getByLabel("Maximum", { exact: true }).fill(mm(length + 2.4e6));
+    if ((await dialog.locator('[role="switch"]', { hasText: "Override custom rules" }).getAttribute("aria-checked")) !== "true")
+      await dialog.locator('[role="switch"]', { hasText: "Override custom rules" }).click();
+    await dialog.locator("button[type=submit]").click();
+    await dialog.waitFor({ state: "hidden", timeout: 30000 });
+    q = await at(alice, along(0.95, 0.3e6));
+    await alice.page.mouse.move(q.x, q.y, { steps: 4 });
+    await idle(alice);
+    const tuned = await alice.page
+      .waitForFunction(() => window.sharedcopper.collab.drawing.state.tuning?.status === "tuned", null, { timeout: 30000 })
+      .then(() => true, () => false);
+    const status = await alice.page.locator(".board-draw-hint .draw-hint-status").textContent();
+    await alice.page.screenshot({ path: join(out, "tuning.png") });
+    await alice.page.mouse.click(q.x, q.y);
+    await idle(alice);
+    await settled([alice, bob]);
+    const n1 = await patterns(bob);
+    await key(alice, "Escape");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await settled([alice, bob]);
+    const n2 = await patterns(bob);
+    step({
+      name: "D10 Tune Length (7): picked, a target 2 mm longer from Length Tuning Settings, tuned; one pattern for Bob; undo removes it",
+      ...checked({ seg: !!seg && seg.len > 4e6, picked: !!picked, tuned, status: /tuned/.test(status ?? ""), added: n1 - n0 === 1, undone: n2 === n0 }),
+      seg,
+      length,
+      picked,
+      status,
+      n: [n0, n1, n2],
     });
   }
 

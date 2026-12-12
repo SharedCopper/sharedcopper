@@ -9,6 +9,7 @@ export const HELP = {
   "fab-outputs": "board-editor#fabrication-outputs",
   "pad-properties": "board-editor#pad-properties",
   placement: "board-editor#placement-tools",
+  tuning: "board-editor#length-tuning",
   "text-graphics": "board-editor#edit-text-and-graphics-properties",
   "board-setup": "board-editor#board-setup",
   mcad: "board-editor#mcad-sync",

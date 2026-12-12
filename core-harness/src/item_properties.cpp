@@ -626,11 +626,25 @@ std::string SHAREDCOPPER::BoardSetItemProperties( int aBoard, const std::string&
         }
     }
 
+    // A generator, or an item of one: the generator tool's listeners regenerate a generator whose
+    // properties change (a tuning pattern's target length, its spacing) and lock a generator with
+    // its items, as in pcbnew
+    auto inGenerator = []( BOARD_ITEM* aItem )
+    {
+        EDA_GROUP* group = aItem->GetParentGroup();
+        return aItem->Type() == PCB_GENERATOR_T || ( group && group->AsEdaItem()->Type() == PCB_GENERATOR_T );
+    };
+
+    if( std::any_of( items.begin(), items.end(), inGenerator ) && !GetGeneratorTool( aBoard ) )
+        return err( "the board has no generator tool" );
+
     std::string failed;
     json        result = SHAREDCOPPER::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& aCommit )
             {
+                // pcbnew's properties panel sets in a managed commit, which property listeners stage on
+                PROPERTY_COMMIT_HANDLER handler( &aCommit );
                 std::set<BOARD_ITEM*> staged;
 
                 auto stage = [&]( BOARD_ITEM* aItem )

@@ -77,7 +77,7 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
         already did. The `${KIPRJMOD}` entry was fixed by 52f4f43. Needs the project's schematic open (a project page
         always opens it). project-libs smoke (six demos, catalog and preview) and project-sync test U9, sentinel
         2026-12-12.
-12. [ ] Length tuning (single, diff pair, skew): tuning patterns are `PCB_GENERATOR`s, which aren't collaboration ops
+12. [x] Length tuning (single, diff pair, skew): tuning patterns are `PCB_GENERATOR`s, which aren't collaboration ops
     yet (ISSUES.md "Groups and generators"): that comes first. In two commits:
     - [x] 12a groups and generators as ops: `collabApply` creates them (generators by type, as the API), sets their
       members after the op group's other items are staged (members added by the same group are found in the commit),
@@ -86,7 +86,18 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
       (a copy shares the live members, and a generator's Net and Width setters rewrote every member's net). KiCad
       patch 0108: a tuning pattern's base lines, every target (64-bit) and last regeneration through the API.
       `scripts/collab/groups-smoke.sh` 22 of 22, router, zones and basics smokes green, sentinel 2026-12-12.
-    - [ ] 12b the tuning tools (pcbnew's Tune Length / Diff Pair Length / Skew, GENERATOR_TOOL) in the router.
+    - [x] 12b the tuning tools (pcbnew's Tune Length / Diff Pair Length / Skew, GENERATOR_TOOL) in the router.
+      KiCad patch 0109 makes PlaceTuningPattern() a host run (tuningBegin/Event/End, as the shape and
+      zone tools since 0094) and guards GENERATOR_TOOL's listeners (a managed commit, their own board). The core
+      registers a GENERATOR_TOOL per board (`GetGeneratorTool()`, reset when the board or view changes), adds
+      `tuneSingle` / `tuneDiffPair` / `tuneSkew` to pcb_drawing with a `tuning` state (length or skew, target,
+      status, tuned path) and a `tuning` settings event; item properties set in a managed commit so a pattern's
+      Target Length regenerates it. App: keys 7 / 8 / 9 (and the Draw menu), 1–4 spacing / amplitude, Ctrl+L
+      Length Tuning Settings dialog, the status on the hint card, the tuned path as route presence. Tests:
+      `scripts/collab/tuning-smoke.sh` (vme-wren) 38 of 38, `scripts/pcb-drawing-test.sh` 10 of 10 (D10 new),
+      router, zones, basics, groups smokes and item-properties test green, sentinel 2026-12-12. Patch 0110 fixes
+      KiCad master's diff pair coupling (see Findings). Not done: dragging a placed pattern's ends (the core's
+      point editor handles graphic shapes only); its properties (Target Length etc.) edit and regenerate it.
 13. [x] Router on WebGPU: `RENDERER=webgpu scripts/layout-test.sh` 2026-12-12, R1–R8 green (B3 the known
     flake), recorded in `m4-results.md`.
 
@@ -121,5 +132,27 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
   footprints at 0° on the head board have no tracks the component drag carries.
 - `core-image.sh` failures don't stop an `rbuild` chain that greps its output: the smoke then runs the old core
   (embind ignores the extra argument). Check the build's exit before trusting a smoke.
+- `rbuild -- '…' | tail` reports tail's exit, not the build's: a failed core build looked like success and the
+  smoke ran the old core ("unknown tool tuneSingle"). Don't pipe a build through `tail`; check a new string is in
+  the wasm (`grep -c -a <string> kicad-web-core.wasm`).
+- pcbnew's tuning loop uses the info bar, the frame's collector guide and SetActiveLayer, and GetPreviewItems
+  takes the canvas's view from the frame: without a frame they are the host's message, a guide from the board's
+  visible layers, the painter's active layer, and the tool manager's view (0109).
+- GENERATOR_TOOL's property listeners run for every INSPECTABLE::Set with notify (the default), with the
+  managed commit or nullptr: collab's merge applier sets "Locked" on generated items without one.
+- pcbnew's tuning pick takes the candidate whose *center* is nearest the pointer: on a long track, a short
+  crossing one wins unless the pointer is near the long one's middle. The smoke picks at the middle.
+- vme-wren is dense: most long tracks have ~0.2 mm beside them and no meander fits ("No tuning pattern added:
+  … too short"). The smoke picks segments with 1 mm of room (other nets' tracks, vias, pads on the layer).
+- Diff pair tuning never meandered on any pair (status short, gain 0): KiCad master's
+  `DIFF_PAIR::CoupledSegmentPairs()` used an unset gap constraint (opt 0 ± 10 µm) for pairs assembled from
+  tracks, so nothing was coupled (debug: `coupled: 0`, gap 125000). Regression of the 2026-09-08 router diff
+  pair rework; 10.0 used the gap ± 10 µm. Patch 0110.
+- Skew tuning on vme-wren failed with copies loaded without the project: the net classes fell back to 0.2 mm
+  clearance, more than the pairs' 0.125 mm gap, so the tuned track already collides with its partner and no
+  meander fits. Load every copy with the `.kicad_pro`.
+- The app holds a click until it can't be a double click: a test that moves the pointer right after a click
+  sends the move first. Wait for the click's state (D10 waits for `tuning.placing`).
+- `scripts/collab/smoke.sh` needs `build/compare/runs` (the comparison corpus), not on this sentinel tree.
 
 ## Progress
