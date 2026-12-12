@@ -1,15 +1,63 @@
 # SharedCopper for SolidWorks
 
 A SolidWorks add-in for two-way ECAD-MCAD sync with SharedCopper over IDX 4.5.
-See `plans/mcad-sync.md` for the goal and `docs/design/idx-reference.md` for the dialect.
+See `plans/mcad-sync.md` for the goal and `docs/design/idx-reference.md` for the dialect;
+`server/src/mcad/idx.ts` is the other side of every message.
 
-Built on .NET Framework 4.8, COM and [xCAD.NET](https://xcad.net) 0.8.3 (MIT).
+Built on .NET Framework 4.8, COM and [xCAD.NET](https://xcad.net) 0.8.3 (MIT), with a
+WebView2 task pane.
+
+## What it does
+
+- **Import** a board from an IDX baseline (a file, or the server over HTTPS): an
+  assembly holding the board part and one component per footprint.
+  - Board part: the outline sketch extruded to the board's thickness; drilled holes
+    as one cut; one body per copper item and keepout, each on its own sketch, from
+    its IDX z range (copper drawn 1–2 µm proud so it doesn't flicker against the
+    board; the sidecar keeps the exact range).
+  - Copper areas (zone outlines, filled copper shapes) and keepouts are editable;
+    tracks, pads and zone fills are read-only appearance bodies.
+  - Footprints: a part per package (its outline extruded to its height, 1 mm when
+    SharedCopper doesn't know it), or the SolidWorks part named like the IDX 3D
+    model when one is found beside the baseline. Top side up at z = thickness;
+    bottom side upside down at z = 0, R(θ)·diag(1, −1, −1) for IDX's R(θ)·diag(1, −1).
+- **Send** SolidWorks' changes as an IDX proposal: footprints moved, rotated or
+  flipped; the board outline; copper areas and keepouts changed, added or removed.
+  One transaction per object; an edit is the object's next sequence with its old
+  state as predecessor; a new copper area gets the add-in's own SystemScope
+  (`SHAREDCOPPER_SOLIDWORKS`) and Sequence 0.
+- **Apply** SharedCopper's proposals, each transaction whole or refused, and answer
+  them (header times copied, per IDX §5.3); **take** SharedCopper's answers:
+  accepted states become agreed, a refused change is put back in SolidWorks.
+- Beside the assembly, `<assembly>.sharedcopper.xml` keeps each object's last
+  agreed state and identifier and where it lives (feature id or component name).
+  Link codes are kept per Windows user, encrypted with DPAPI, in
+  `%APPDATA%\SharedCopper\SolidWorks\links.xml`: never beside the files people share.
+
+The board's frame is the part's model frame: X right, Y up, Z out of the board's
+top, z = 0 at its bottom face, mm in IDX (metres in SolidWorks). Sketch planes are
+found by their transform, not their name (templates differ).
+
+## Task pane
+
+"SharedCopper" in the task pane (a WebView2 page, user data in
+`%LOCALAPPDATA%\SharedCopper\SolidWorks\WebView2`):
+
+- **Link and import…**: the link and code from the board page (board menu, *Link
+  MCAD tool…*), then a folder for the SolidWorks files.
+- **Get board changes**, **Send my changes** (with a note for the reviewers),
+  **Check answers**.
+- **Make a copper area from the selected sketch** (one closed outline, holes
+  allowed; a layer and a net the board has).
+- Files, offline: **Import a baseline**, **Write my changes**, **Open a change or
+  answer**.
 
 ## Supported SolidWorks
 
 The add-in embeds the interop types it uses (from `api\redist` of the local
 install), so one build serves several SolidWorks versions. Target: this year's
-and last year's release. Tested on SolidWorks 2026 SP4.1 (revision 34.4.1).
+and last year's release. Tested on SolidWorks 2026 SP4.1 (revision 34.4.1); 2025
+wasn't installed to test.
 
 ## Build
 
@@ -40,15 +88,42 @@ no per-user list. So registration has two parts:
 Unregister: `tools\register.ps1 -Unregister` (this user), plus `-Machine` from an
 elevated shell to remove the machine-wide entry.
 
-## Test in a hidden SolidWorks
+## Tests
+
+All in a hidden SolidWorks started through COM: no window, no focus. The harness
+refuses to run while SolidWorks is open (COM would attach to that session), keeps
+every document hidden for the whole session (`DocumentVisible`: otherwise
+`OpenDoc6` brings SolidWorks' main window up), hides SolidWorks' notification
+balloons the moment they show, and kills SolidWorks by PID if any other window
+appears. The add-in's code runs out of process, as the task pane calls it.
+
+From `mcad/solidworks` (node: the server's own IDX code, `server/node_modules` needs
+`fast-xml-parser`):
 
 ```powershell
-bin\harness\Debug\SwHarness.exe smoke bin\Debug\SharedCopper.SolidWorks.dll
+node ..\..\server\test\mcad-idx-test.ts --out <dir>                       # the server's test files
+bin\harness\Debug\SwHarness.exe import <dir>\sharedcopper-idx-4.5_baseline_00.idx <work> rt <work>\import.png
+#   the baseline as an assembly; it must read back unchanged
+bin\harness\Debug\SwHarness.exe edit <work>\rt.SLDASM <work>\proposal.idx  # SolidWorks edits, then their proposal
+node test\roundtrip.ts proposal <work>\proposal.idx <work>\server-answer.idx  # the server's readProposal of it
+bin\harness\Debug\SwHarness.exe apply <work>\rt.SLDASM <work>\server-answer.idx  # take the server's answer
+bin\harness\Debug\SwHarness.exe import <dir>\sharedcopper-idx-4.5_baseline_00.idx <work2> rt
+bin\harness\Debug\SwHarness.exe apply <work2>\rt.SLDASM <dir>\sharedcopper-idx-4.5_change_01.idx <work2>\answer.idx
+node test\roundtrip.ts answer <work2>\answer.idx <dir>\sharedcopper-idx-4.5_change_01.idx  # the server's readAnswer
+node test\link-test.ts <work3>        # the server link over HTTP, against test\mock-server.ts
 ```
 
-Starts SolidWorks through COM (no window), loads the add-in, calls it, unloads
-it and exits SolidWorks. It refuses to run while SolidWorks is open, since COM
-would attach to that session. A COM-started SolidWorks loads no startup add-ins,
-so the harness loads it explicitly.
+The bottom-side check (required): `test\bottom-side\README.md`.
+
+`SwHarness smoke bin\Debug\SharedCopper.SolidWorks.dll` loads the add-in itself
+(needs the machine-wide entry above), calls it and unloads it.
 
 Log: `%LOCALAPPDATA%\SharedCopper\SolidWorks\addin.log`.
+
+## Not yet
+
+- 3D models: only a SolidWorks part named like the model is used; STEP import
+  shows a dialog in a hidden SolidWorks, so STEP models aren't imported yet.
+- In-place updates keep feature ids but redraw a changed sketch whole, so mates on
+  its edges may need repair.
+- Board thickness and stackup changes from SharedCopper are logged, not rebuilt.

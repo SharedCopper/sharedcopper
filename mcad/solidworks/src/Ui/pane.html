@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>SharedCopper</title>
+<style>
+  :root { color-scheme: light dark; font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
+  body { margin: 0; padding: 12px; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; margin: 16px 0 6px; }
+  label { display: block; margin: 6px 0 2px; }
+  input, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 4px 6px; }
+  textarea { min-height: 3em; resize: vertical; }
+  button { font: inherit; padding: 5px 10px; margin: 6px 6px 0 0; cursor: pointer; }
+  .row { display: flex; flex-wrap: wrap; }
+  #status { white-space: pre-wrap; padding: 8px; border-radius: 4px; background: rgba(127,127,127,.12); }
+  #out { white-space: pre-wrap; margin-top: 8px; }
+  .err { color: #c62828; }
+  .mono { font-family: Consolas, monospace; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>SharedCopper</h1>
+<div id="status" role="status" aria-live="polite">Looking at the active document…</div>
+
+<section id="linked" hidden>
+  <h2>Sync</h2>
+  <div class="row">
+    <button id="pull">Get board changes</button>
+    <button id="answers">Check answers</button>
+  </div>
+  <label for="comment">Note for the board's reviewers (optional)</label>
+  <textarea id="comment" placeholder="Shifted U3 to clear the boss"></textarea>
+  <div class="row"><button id="send">Send my changes</button></div>
+</section>
+
+<section id="board" hidden>
+  <h2>Copper drawn in SolidWorks</h2>
+  <label for="layer">Layer</label>
+  <input id="layer" class="mono" value="F.Cu" spellcheck="false">
+  <label for="net">Net (one the board already has)</label>
+  <input id="net" class="mono" spellcheck="false">
+  <div class="row"><button id="copper">Make a copper area from the selected sketch</button></div>
+  <h2>Files</h2>
+  <div class="row">
+    <button id="writeProposal">Write my changes (.idx)…</button>
+    <button id="applyFile">Open a change or answer (.idx)…</button>
+  </div>
+</section>
+
+<section id="start">
+  <h2>Link a board</h2>
+  <p>On the board page: board menu, <b>Link MCAD tool…</b>, then paste the link and code here.</p>
+  <label for="link">Link</label>
+  <input id="link" class="mono" spellcheck="false" placeholder="https://app.sharedcopper.com/api/boards/…/mcad/…">
+  <label for="code">Code</label>
+  <input id="code" class="mono" type="password" spellcheck="false" autocomplete="off">
+  <div class="row"><button id="linkBtn">Link and import…</button></div>
+  <h2>Or from a file</h2>
+  <div class="row"><button id="importFile">Import a baseline (.idx)…</button></div>
+</section>
+
+<div id="out" role="log" aria-live="polite"></div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const send = (cmd, args = {}) => {
+    $("out").textContent = "Working…";
+    $("out").className = "";
+    document.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    window.chrome.webview.postMessage(JSON.stringify({ cmd, ...args }));
+  };
+  window.chrome.webview.addEventListener("message", (e) => {
+    const m = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+    document.querySelectorAll("button").forEach((b) => (b.disabled = false));
+    if (m.status) {
+      $("status").textContent = m.status.text;
+      $("linked").hidden = !m.status.linked;
+      $("board").hidden = !m.status.board;
+      $("start").hidden = m.status.board;
+    }
+    if (m.say !== undefined) {
+      $("out").textContent = m.say;
+      $("out").className = m.error ? "err" : "";
+    }
+  });
+  $("pull").onclick = () => send("pull");
+  $("answers").onclick = () => send("answers");
+  $("send").onclick = () => send("send", { comment: $("comment").value });
+  $("copper").onclick = () => send("copper", { layer: $("layer").value, net: $("net").value });
+  $("writeProposal").onclick = () => send("writeProposal", { comment: $("comment").value });
+  $("applyFile").onclick = () => send("applyFile");
+  $("linkBtn").onclick = () => send("link", { link: $("link").value, code: $("code").value });
+  $("importFile").onclick = () => send("importFile");
+  send("status");
+</script>
+</body>
+</html>

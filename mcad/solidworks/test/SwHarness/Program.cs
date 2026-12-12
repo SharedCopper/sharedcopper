@@ -44,7 +44,13 @@ namespace SharedCopper.SolidWorks.Harness
                     case "dump": return Dump(args[1]);
                     case "import": return Import(args[1], args[2], args.Length > 3 ? args[3] : null, args.Length > 4 ? args[4] : null);
                     case "apply": return ApplyFile(args[1], args[2], args.Length > 3 ? args[3] : null);
-                    case "edit": return Edit(args[1], args[2]);
+                    case "edit": return Edit(args[1], args.Length > 2 ? args[2] : null);
+                    case "link-ping": return LinkPing(args[1], args[2]);
+                    case "link-import": return LinkImport(args[1], args[2], args[3], args[4]);
+                    case "link-pull": return Linked(args[1], b => Session.Pull(b, "SwHarness"));
+                    case "link-send": return Linked(args[1], b => Session.Send(b, "SwHarness", args.Length > 2 ? args[2] : null), null);
+                    case "link-answers": return Linked(args[1], b => Session.TakeAnswers(b), "answers");
+                    case "link-forget": SharedCopper.SolidWorks.Net.LinkCodes.Forget(args[1]); return 0;
                     case "propose": return Propose(args[1], args[2]);
                     case "render": return Render(args[1], args[2], args.Length > 3 ? args[3] : "iso");
                     case "step": return Step(args[1], args[2]);
@@ -182,13 +188,66 @@ namespace SharedCopper.SolidWorks.Harness
                 });
                 b.AddCopperArea("F.Cu", "VCC", new Region { Outer = square });
                 b.Delete(b.EntryOf("keepout:k1"));
-                var text = b.Propose("SwHarness", "Moved U1 and U2 to clear the bosses", out var id);
-                File.WriteAllText(outPath, text);
-                Console.WriteLine($"proposal {id}: {outPath}");
+                if (outPath != null)
+                {
+                    var text = b.Propose("SwHarness", "Moved U1 and U2 to clear the bosses", out var id);
+                    File.WriteAllText(outPath, text);
+                    Console.WriteLine($"proposal {id}: {outPath}");
+                }
                 foreach (var l in b.Log) Console.WriteLine("log: " + l);
                 b.Save();
                 b.Close();
                 return 0;
+            }
+        }
+
+        /// <summary>A call that needs the link code and no baseline (pull answers 409 without one): checks the code.</summary>
+        static int LinkPing(string link, string code)
+        {
+            using (var server = new SharedCopper.SolidWorks.Net.ServerLink(link, code))
+            {
+                try
+                {
+                    server.Pull("SwHarness").GetAwaiter().GetResult();
+                    Console.WriteLine("link code accepted");
+                    return 0;
+                }
+                catch (SharedCopper.SolidWorks.Net.ServerError e) when (e.Status == 409)
+                {
+                    Console.WriteLine("link code accepted (" + e.Message + ")");
+                    return 0;
+                }
+                catch (SharedCopper.SolidWorks.Net.ServerError e)
+                {
+                    Console.WriteLine($"refused ({e.Status}): {e.Message}");
+                    return 1;
+                }
+            }
+        }
+
+        static int LinkImport(string link, string code, string dir, string name)
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = Session.LinkAndImport(sw.Sw, link, code, dir, name, "SwHarness");
+                Console.WriteLine(b.Summary());
+                var ok = CheckClean(b, "import");
+                b.Close();
+                return ok ? 0 : 1;
+            }
+        }
+
+        static int Linked(string asm, Func<SwBoard, string> step, string what = "linked")
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = SwBoard.Open(sw.Sw, asm);
+                Console.WriteLine(step(b));
+                foreach (var l in b.Log) Console.WriteLine("log: " + l);
+                // Until the board answers, what was sent differs from the agreed state: nothing to check then
+                var ok = what == null || CheckClean(b, what);
+                b.Close();
+                return ok ? 0 : 1;
             }
         }
 

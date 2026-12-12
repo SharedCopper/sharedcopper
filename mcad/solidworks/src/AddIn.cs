@@ -45,13 +45,40 @@ namespace SharedCopper.SolidWorks
             Log.Info($"created in {System.Diagnostics.Process.GetCurrentProcess().ProcessName}");
         }
 
+        private object _view;
+        private Ui.TaskPane _pane;
+
         public override void OnConnect()
         {
             Log.Info($"connect: SolidWorks {Application.Sw.RevisionNumber()}, add-in {Version}");
+            try
+            {
+                // The task pane: a WinForms control hosting WebView2, shown in a SolidWorks task pane view by its window
+                var view = Application.Sw.CreateTaskpaneView2("", "SharedCopper");
+                _pane = new Ui.TaskPane(Application.Sw);
+                _pane.CreateControl();
+                view.DisplayWindowFromHandlex64(_pane.Handle.ToInt64());
+                _view = view;
+            }
+            catch (Exception ex)
+            {
+                Log.Info("connect: no task pane: " + ex);
+            }
         }
 
         public override void OnDisconnect()
         {
+            try
+            {
+                (_view as dynamic)?.DeleteView();
+                _pane?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Log.Info("disconnect: " + ex.Message);
+            }
+            _view = null;
+            _pane = null;
             Log.Info("disconnect");
         }
 

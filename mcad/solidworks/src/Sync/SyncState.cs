@@ -71,6 +71,8 @@ namespace SharedCopper.SolidWorks.Sync
     public sealed class Pending
     {
         [XmlAttribute] public string Id;
+        /// <summary>The server's number for it (linked boards): where its answer is looked for.</summary>
+        [XmlAttribute] public int ServerN;
         public List<PendingChange> Changes = new List<PendingChange>();
     }
 
