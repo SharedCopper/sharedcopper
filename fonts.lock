@@ -1,0 +1,8 @@
+# The pinned font archives scripts/fonts.sh unpacks (shell syntax: KEY=value, no spaces). Each is also in our
+# build-input mirror by its sha256 (scripts/inputs/fetch.sh).
+# GNU FreeFont 20120503 (GPL-3.0+ with font exception): FreeMono, FreeSans, FreeSerif.
+FREEFONT_URL=https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip
+FREEFONT_SHA256=7c85baf1bf82a1a1845d1322112bc6ca982221b484e3b3925022e25b5cae89af
+# Liberation 2.1.5 (OFL-1.1): Liberation Mono, Sans, Serif.
+LIBERATION_URL=https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz
+LIBERATION_SHA256=7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0

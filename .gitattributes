@@ -6,3 +6,5 @@
 server/git-hooks/* text eol=lf
 # Drizzle migrations: the migrator hashes their bytes
 server/drizzle/** text eol=lf
+# Dockerfiles: a sha256 of their bytes names their images (scripts/lib/common.sh image_tag, scripts/bases.sh)
+docker/**/*.Dockerfile text eol=lf

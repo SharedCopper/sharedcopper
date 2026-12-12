@@ -4,25 +4,13 @@
 #   scripts/fplib/fetch.sh            -> build/fplib/<version>/ (prints the directory)
 set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"
+. "$ROOT/scripts/inputs/fetch.sh"
 . "$ROOT/fplib.lock"
 
 dl=$CACHE/downloads/kicad-footprints-$FPLIB_VERSION.tar.gz
 out=$BUILD/fplib
 mkdir -p "$CACHE/downloads" "$out"
-if [ ! -f "$dl" ]; then
-  log "downloading kicad-footprints $FPLIB_VERSION"
-  if command -v curl >/dev/null; then
-    curl -fsSL --retry 3 -o "$dl.part" "$FPLIB_URL"
-  else # the image's Node stage has no curl
-    node "$ROOT/scripts/fplib/download.mjs" "$FPLIB_URL" "$dl.part"
-  fi
-  mv "$dl.part" "$dl"
-fi
-sum=$(sha256sum "$dl" | cut -d' ' -f1)
-if [ -n "$FPLIB_SHA256" ] && [ "$sum" != "$FPLIB_SHA256" ]; then
-  die "kicad-footprints $FPLIB_VERSION: sha256 $sum, expected $FPLIB_SHA256"
-fi
-[ -n "$FPLIB_SHA256" ] || log "note: pin FPLIB_SHA256=$sum in fplib.lock"
+fetch_input "$FPLIB_SHA256" "$dl" "$FPLIB_URL"
 
 if [ ! -f "$out/$FPLIB_VERSION/index.json" ] || [ "$dl" -nt "$out/$FPLIB_VERSION/index.json" ]; then
   src=$out/src-$FPLIB_VERSION

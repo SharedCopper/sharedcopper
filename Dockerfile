@@ -17,6 +17,11 @@
 #   freerouting the autorouter: the stock Freerouting release jar (freerouting.lock), sha256-checked
 #   jre         Eclipse Temurin 25 (LTS), the JRE Freerouting runs on, by digest (freerouting.lock)
 #   runtime     Node (slim) running server/src/main.ts as a non-root user
+# The fonts, freerouting and runtime stages build FROM base images with their apt packages (docker/base/, pushed to
+# ghcr.io by CI: scripts/bases.sh), and every sha256-pinned download comes from our build-input mirror first
+# (scripts/inputs/fetch.sh), so a build needs neither the apt snapshots nor those downloads' upstream hosts. Not yet
+# the toolchain and deps stages (cached in CI; ISSUES.md): moving them rebuilds KiCad, so it waits for a change that
+# rebuilds them anyway.
 # Configuration and volume: see README.md "Run it" and server/src/main.ts.
 
 # The autorouter's versions, as freerouting.lock has them (CI checks they match)
@@ -85,29 +90,17 @@ RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad
       cp build/wasm/kicad/extra/core-harness/$m.mjs build/wasm/kicad/extra/core-harness/$m.wasm /out/core/ || exit 1; \
     done
 
-# ---- jre: the Java runtime Freerouting runs on (copied into the runtime below). Its CA bundle is also
-# what the stages below verify snapshot.ubuntu.com / snapshot.debian.org with until their own
-# ca-certificates is installed: their bases have none, and apt would otherwise skip the dated snapshot
-# (TLS failure) and install from the live archive.
+# ---- jre: the Java runtime Freerouting runs on (copied into the runtime below)
 FROM ${TEMURIN_IMAGE} AS jre
 
-# ---- fonts: GNU FreeFont, Liberation (sha256-pinned downloads) and Noto Sans (dated snapshot)
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS fonts
-ARG APT_SNAPSHOT=20261115T000000Z
-COPY --from=jre /etc/ssl/certs/ca-certificates.crt /etc/apt/snapshot-ca.crt
-RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::Retries "5";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
-      "$APT_SNAPSHOT" >/etc/apt/apt.conf.d/50snapshot \
- && for try in 1 2 3 4 5; do \
-      apt-get update \
-      && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-           ca-certificates curl unzip fonts-noto-core \
-      && break; \
-      [ "$try" = 5 ] && exit 1; echo "apt failed, try $try of 5: again in 60 s"; sleep 60; \
-    done \
- && rm -rf /var/lib/apt/lists/* && rm /etc/apt/apt.conf.d/50snapshot /etc/apt/snapshot-ca.crt
+# ---- fonts: GNU FreeFont and Liberation (fonts.lock: sha256-pinned, from our build-input mirror first,
+# scripts/inputs/fetch.sh) and Noto Sans (the base's, from the dated snapshot: docker/base/tools.Dockerfile)
+FROM ghcr.io/sharedcopper/sharedcopper:base-tools-39cfba98d105 AS fonts
 ENV ROOT=/src
 WORKDIR /src
 COPY scripts/lib scripts/lib
+COPY scripts/inputs/fetch.sh scripts/inputs/fetch.sh
+COPY fonts.lock fonts.lock
 COPY scripts/fonts.sh scripts/fonts.sh
 RUN NOTO_DIR=/usr/share/fonts/truetype/noto bash scripts/fonts.sh \
  && mkdir -p /out/fonts && cp build/fonts/*.ttf /out/fonts/
@@ -119,6 +112,7 @@ ENV ROOT=/src
 WORKDIR /src
 COPY fplib.lock fplib.lock
 COPY scripts/lib scripts/lib
+COPY scripts/inputs scripts/inputs
 COPY scripts/fplib scripts/fplib
 COPY server/scripts/precompress.mjs server/scripts/precompress.mjs
 RUN bash scripts/fplib/fetch.sh >/tmp/fplib-dir \
@@ -131,7 +125,7 @@ ENV ROOT=/src
 WORKDIR /src
 COPY symlib.lock symlib.lock
 COPY scripts/lib scripts/lib
-COPY scripts/fplib/download.mjs scripts/fplib/download.mjs
+COPY scripts/inputs scripts/inputs
 COPY scripts/symlib scripts/symlib
 COPY server/scripts/precompress.mjs server/scripts/precompress.mjs
 RUN bash scripts/symlib/fetch.sh >/tmp/symlib-dir  && mv "$(tail -1 /tmp/symlib-dir)" /out-symlib && rm -rf build .cache /tmp/symlib-dir  && node server/scripts/precompress.mjs /out-symlib
@@ -156,43 +150,20 @@ COPY server/package.json server/bun.lock ./
 RUN bun install --frozen-lockfile --production
 
 # ---- freerouting: the autorouter (plans/autoroute.md), unmodified, run by the server as a separate
-# process; GPL-3.0-or-later. Fetched by the same script and lock as the tests use.
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS freerouting
-ARG APT_SNAPSHOT=20261115T000000Z
-COPY --from=jre /etc/ssl/certs/ca-certificates.crt /etc/apt/snapshot-ca.crt
-RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::Retries "5";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
-      "$APT_SNAPSHOT" >/etc/apt/apt.conf.d/50snapshot \
- && for try in 1 2 3 4 5; do \
-      apt-get update \
-      && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl \
-      && break; \
-      [ "$try" = 5 ] && exit 1; echo "apt failed, try $try of 5: again in 60 s"; sleep 60; \
-    done \
- && rm -rf /var/lib/apt/lists/* && rm /etc/apt/apt.conf.d/50snapshot /etc/apt/snapshot-ca.crt
+# process; GPL-3.0-or-later. Fetched by the same script and lock as the tests use (our build-input mirror first).
+FROM ghcr.io/sharedcopper/sharedcopper:base-tools-39cfba98d105 AS freerouting
 ENV ROOT=/src
 WORKDIR /src
 COPY scripts/lib scripts/lib
+COPY scripts/inputs/fetch.sh scripts/inputs/fetch.sh
 COPY freerouting.lock freerouting.lock
 COPY scripts/autoroute/fetch-freerouting.sh scripts/autoroute/fetch-freerouting.sh
 RUN mkdir -p /out/freerouting && cp "$(bash scripts/autoroute/fetch-freerouting.sh | tail -1)" /out/freerouting/
 
-# ---- runtime
-FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS runtime
+# ---- runtime: Node (slim) with git and ca-certificates (the base's, from the dated snapshot:
+# docker/base/runtime.Dockerfile)
+FROM ghcr.io/sharedcopper/sharedcopper:base-runtime-024a52dfd54b AS runtime
 ARG FREEROUTING_VERSION
-# git: the projects' git remote (B3b) is git's own http-backend over a bare repository per project
-# ca-certificates: git's HTTPS to mirrors (B3c); --no-install-recommends leaves it out, and git then fails
-# with "Problem with the SSL CA cert" (Node has its own roots, so the App's token call still works)
-ARG APT_SNAPSHOT=20261115T000000Z
-COPY --from=jre /etc/ssl/certs/ca-certificates.crt /etc/apt/snapshot-ca.crt
-RUN printf 'APT::Snapshot "%s";\nAcquire::Check-Valid-Until "false";\nAcquire::Retries "5";\nAcquire::https::CaInfo "/etc/apt/snapshot-ca.crt";\n' \
-      "$APT_SNAPSHOT" >/etc/apt/apt.conf.d/50snapshot \
- && for try in 1 2 3 4 5; do \
-      apt-get update \
-      && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
-      && break; \
-      [ "$try" = 5 ] && exit 1; echo "apt failed, try $try of 5: again in 60 s"; sleep 60; \
-    done \
- && rm -rf /var/lib/apt/lists/* && rm /etc/apt/apt.conf.d/50snapshot /etc/apt/snapshot-ca.crt
 WORKDIR /app
 COPY --from=core /out/core core
 COPY --from=fonts /out/fonts fonts

@@ -6,25 +6,13 @@
 #   scripts/symlib/fetch.sh           -> build/symlib/<version>/ (prints the directory)
 set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"
+. "$ROOT/scripts/inputs/fetch.sh"
 . "$ROOT/symlib.lock"
 
 dl=$CACHE/downloads/kicad-symbols-$SYMLIB_VERSION.tar.gz
 out=$BUILD/symlib
 mkdir -p "$CACHE/downloads" "$out"
-if [ ! -f "$dl" ]; then
-  log "downloading kicad-symbols $SYMLIB_VERSION"
-  if command -v curl >/dev/null; then
-    curl -fsSL --retry 3 -o "$dl.part" "$SYMLIB_URL"
-  else # the image's Node stage has no curl
-    node "$ROOT/scripts/fplib/download.mjs" "$SYMLIB_URL" "$dl.part"
-  fi
-  mv "$dl.part" "$dl"
-fi
-sum=$(sha256sum "$dl" | cut -d' ' -f1)
-if [ -n "$SYMLIB_SHA256" ] && [ "$sum" != "$SYMLIB_SHA256" ]; then
-  die "kicad-symbols $SYMLIB_VERSION: sha256 $sum, expected $SYMLIB_SHA256"
-fi
-[ -n "$SYMLIB_SHA256" ] || log "note: pin SYMLIB_SHA256=$sum in symlib.lock"
+fetch_input "$SYMLIB_SHA256" "$dl" "$SYMLIB_URL"
 
 index=$out/$SYMLIB_VERSION/index.json
 if [ ! -f "$index" ] || [ "$dl" -nt "$index" ] || [ "$ROOT/scripts/symlib/bundle.mjs" -nt "$index" ]; then

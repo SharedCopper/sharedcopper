@@ -13,25 +13,17 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   --out <dir>` on Windows repeatedly, with `SHAREDCOPPER_CORE_LOG=1`, and keep the server's exit code.
 - **Why it matters:** a server that ends without a word loses every open page's connection and says nothing about why.
 
-## Image build fails when ftp.gnu.org is unreachable (in progress — issues-sweep)
-
-- **What:** CI "Build image" run 45523352347 (`c587b4b`, 2026-11-24 5:52 PM PST (01:52Z)) failed in
-  the `fonts` stage: `curl: (28) Failed to connect to ftp.gnu.org port 443 after 132774 ms`, four
-  tries, then `error: freefont-ttf-20120503.zip: sha256 mismatch ()`. The next run (`cd9d0ca`) passed.
-  Again in run 48527194446 (`8e519fa`, 2026-12-10 3:07 AM PST (11:07Z)), now from the mirror the script uses:
-  `curl: (28) Failed to connect to ftpmirror.gnu.org port 443 after 134006 ms`, four tries, the same mismatch.
-- **Repro:** `scripts/fonts.sh` while ftp.gnu.org is down or slow.
-- **Why it matters:** every deploy depends on one host that isn't ours being up.
-
-## Image build fails when snapshot.ubuntu.com is unavailable (in progress — issues-sweep)
+## Image build fails when snapshot.ubuntu.com is unavailable, in the toolchain stage
 
 - **What:** `apt-get update --snapshot` fails with `503 Service Unavailable` from snapshot.ubuntu.com.
-  Seen 2026-12-08 (sentinel image tests) and 2026-12-09 in CI run 48269841871 (`8798107`, the
-  "Build the dependencies and KiCad's libraries" step); a direct probe returned HTTP 500 for over
-  an hour afterwards.
-- **Repro:** build the image (`docker build .`) while snapshot.ubuntu.com is down.
-- **Why it matters:** like ftp.gnu.org above, every image build and deploy depends on a host that
-  isn't ours being up.
+  Seen 2026-12-08 (sentinel image tests) and 2026-12-09 in CI (the "Build the dependencies and KiCad's
+  libraries" step); a direct probe returned HTTP 500 for over an hour afterwards. The `fonts`, `freerouting` and
+  `runtime` stages no longer reach it (base images in our ghcr package, and the build-input mirror for the pinned
+  downloads: issues-sweep). The `toolchain` stage still does whenever it rebuilds, and `deps` still downloads its
+  tarballs from upstream (the mirror holds them; `scripts/wasm/deps.sh` doesn't read it yet). Moving either rebuilds
+  KiCad's libraries in CI for hours, so it waits for a change that rebuilds them anyway (with the toolchain entry below).
+- **Repro:** change the `toolchain` stage and build the image while snapshot.ubuntu.com is down.
+- **Why it matters:** the next toolchain change can't deploy while a host that isn't ours is down.
 
 ## DRC marker position differs between wasm and native on two boards (in progress — issues-sweep)
 

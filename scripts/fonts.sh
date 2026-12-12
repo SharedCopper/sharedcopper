@@ -6,39 +6,28 @@
 #   scripts/fonts.sh      -> build/fonts (idempotent; prints the directory)
 #
 # Contents: the faces the comparison corpus names (GNU FreeFont, Liberation) and Noto Sans as
-# the default. Archives are sha256-pinned like the wasm dependencies.
+# the default. Archives are sha256-pinned in fonts.lock, and fetched from our build-input mirror first
+# (scripts/inputs/fetch.sh).
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
+. "$ROOT/scripts/inputs/fetch.sh"
+. "$ROOT/fonts.lock"
 
 F=$BUILD/fonts
 DL=$CACHE/downloads
 mkdir -p "$F" "$DL"
 
-fetch() { # url sha256 file
-  local url=$1 sha=$2 file=$DL/$3 got
-  if [ ! -f "$file" ]; then
-    curl -fsSL --retry 3 -o "$file.part" "$url"
-    mv "$file.part" "$file"
-  fi
-  got=$(sha256sum "$file" | cut -d' ' -f1)
-  if [ -z "$sha" ]; then
-    echo "TOFU: $3 sha256=$got (record it in scripts/fonts.sh)" >&2
-  elif [ "$got" != "$sha" ]; then
-    rm -f "$file"; die "$3: sha256 mismatch ($got)"
-  fi
-  printf '%s' "$file"
+fetch() { # url sha256 -> the archive
+  fetch_input "$2" "$DL/$(basename "$1")" "$1"
+  printf '%s' "$DL/$(basename "$1")"
 }
 
 stamp=$F/.set-v1
 if [ ! -f "$stamp" ]; then
   rm -rf "${F:?}"/*
-  # GNU FreeFont 20120503 (GPL-3.0+ with font exception): FreeMono, FreeSans, FreeSerif.
-  ff=$(fetch https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip \
-    7c85baf1bf82a1a1845d1322112bc6ca982221b484e3b3925022e25b5cae89af freefont-ttf-20120503.zip)
+  ff=$(fetch "$FREEFONT_URL" "$FREEFONT_SHA256")
   t=$(mktemp -d); unzip -q "$ff" -d "$t"; cp "$t"/freefont-*/*.ttf "$F/"; rm -rf "$t"
-  # Liberation 2.1.5 (OFL-1.1): Liberation Mono, Sans, Serif.
-  lf=$(fetch https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz \
-    7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0 liberation-fonts-ttf-2.1.5.tar.gz)
+  lf=$(fetch "$LIBERATION_URL" "$LIBERATION_SHA256")
   t=$(mktemp -d); tar -xf "$lf" -C "$t"; cp "$t"/liberation-fonts-ttf-*/*.ttf "$F/"; rm -rf "$t"
   # Noto Sans (OFL-1.1) from the native image's dated Ubuntu snapshot, as the default face.
   # NOTO_DIR: where those files already are (the image build's fonts stage installs the same

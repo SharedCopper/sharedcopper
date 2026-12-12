@@ -146,6 +146,15 @@ bash scripts/deploy-test.sh sharedcopper:dev   # container + two browsers: uploa
                                        # KiCad 10 download, restart and SIGKILL recovery, kicad-cli 10
 ```
 
+The image builds without hosts that aren't ours. Every sha256-pinned download (fonts, footprint and symbol libraries,
+Freerouting, the dependency tarballs: `bash scripts/inputs/list.sh`) is fetched by `scripts/inputs/fetch.sh` from our
+mirror first, one OCI artifact in the image's own public package (`ghcr.io/sharedcopper/sharedcopper:inputs-<hash>`,
+pushed by CI with `scripts/inputs/mirror.sh`), and from its upstream URL only when the mirror lacks it. The stages that
+installed apt packages build `FROM` base images in the same package (`docker/base/*.Dockerfile`, tagged by the hash of
+their Dockerfile, pushed by CI with `bash scripts/bases.sh push` only when missing; `bash scripts/bases.sh build` makes
+them locally). A changed base Dockerfile means a new tag in the `Dockerfile`'s `FROM` (`bash scripts/bases.sh check`
+says which). The `toolchain` stage still installs from the Ubuntu snapshot.
+
 Export for KiCad 10.0 (KiCad's "Export for Older KiCad Version", Embind `exportOlder`), checked against a real KiCad
 10.0.8 `kicad-cli` (`docker/kicad10.Dockerfile`, the official image by digest):
 

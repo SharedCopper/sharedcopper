@@ -43,7 +43,10 @@ jobs:
         run: |
           . ./freerouting.lock
           grep -qx "ARG FREEROUTING_VERSION=$FREEROUTING_VERSION" Dockerfile
-          grep -qx "ARG TEMURIN_IMAGE=$TEMURIN_IMAGE" Dockerfile
+          for f in Dockerfile docker/base/*.Dockerfile; do grep -qx "ARG TEMURIN_IMAGE=$TEMURIN_IMAGE" "$f"; done
+
+      - name: The Dockerfile builds FROM the current base images (docker/base/)
+        run: bash scripts/bases.sh check
 
       - name: Free disk space (the KiCad build tree and its layers need ~15 GB)
         run: |
@@ -58,6 +61,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+
+      # Every sha256-pinned download as a blob of ghcr.io/sharedcopper/sharedcopper:inputs-<hash>, which the builds
+      # fetch first (scripts/inputs/fetch.sh). Pushed once per set of pins. A failure here (an upstream down while a
+      # new pin is first mirrored) doesn't stop this build: its stages fall back to the upstream URLs, and the next
+      # run mirrors again. It shows as this step's error in the run.
+      - name: Our mirror of the pinned build inputs
+        continue-on-error: true
+        run: bash scripts/inputs/mirror.sh
+
+      # Built from the apt snapshots only when their files change
+      - name: The base images the Dockerfile builds FROM
+        run: bash scripts/bases.sh push
 
       - name: Build the dependencies and KiCad's libraries (cached on their own)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
