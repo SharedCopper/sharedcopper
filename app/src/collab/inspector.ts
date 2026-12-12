@@ -305,7 +305,7 @@ export class PropertiesInspector {
 
   private renderZoneBanner(info: ItemInfo) {
     $("zone-props-type").textContent = `Zone${info.net ? ` · ${info.net}` : ""}`;
-    this.setLayerChip($("zone-layer-chip"), info.layer);
+    this.setLayerChip($("zone-layer-chip"), info.layers?.length ? info.layers : [info.layer]);
     this.setLockButton(this.zoneLockBtn, info.locked);
   }
 
@@ -374,13 +374,16 @@ export class PropertiesInspector {
     changeBtn.textContent = `Change ${fps.length} footprint${fps.length === 1 ? "" : "s"}…`;
   }
 
-  private setLayerChip(el: HTMLElement, layerName: string) {
+  /** The layer's colour dot and name (a zone on several layers: each of them). */
+  private setLayerChip(el: HTMLElement, layerName: string | string[]) {
     el.textContent = "";
-    const dot = document.createElement("span");
-    dot.className = "layer-chip-dot";
-    const color = this.deps.layerColor(layerName);
-    if (color) dot.style.background = color;
-    el.append(dot, document.createTextNode(layerName));
+    for (const name of Array.isArray(layerName) ? layerName : [layerName]) {
+      const dot = document.createElement("span");
+      dot.className = "layer-chip-dot";
+      const color = this.deps.layerColor(name);
+      if (color) dot.style.background = color;
+      el.append(dot, document.createTextNode(name));
+    }
   }
 
   private setLockButton(btn: HTMLButtonElement, locked: boolean) {

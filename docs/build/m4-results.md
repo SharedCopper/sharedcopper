@@ -126,6 +126,7 @@ Two-browser steps (same test, after the routing steps; all converge):
 | Step | Result |
 |---|---|
 | Z1 Alice presses Z, picks GND and B.Cu in the panel, clicks 4 corners and the first again | Bob sees the outline as it's drawn, then the filled zone (net, layer, 4 corners) |
+| Z1m Alice selects the zone and turns F.Cu on too in the panel's layer chips (M4 follow-up) | Bob has the zone on F.Cu and B.Cu, filled; its banner shows both layers; turned back to B.Cu, the last layer can't be turned off |
 | Z2 Alice selects the zone and drags a corner handle | new outline and fill at Bob |
 | Z3 Alice sets the clearance to 0.5 mm in the panel | at Bob, refilled |
 | Z4 Bob clicks "Fill on server" | job done at the seq it filled (7 zones, 149 ms), fills reach everyone |

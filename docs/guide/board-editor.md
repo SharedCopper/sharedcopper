@@ -114,8 +114,8 @@ without holding the button: tracks and vias drag 45°, and a footprint moves wit
 ## Copper zones
 
 1. Click **Zone** in the toolbar or press `Z`.
-2. In the **Copper Zones** card (left sidebar), **New zone settings** opens so you can configure **Net**, **Layer**,
-   **Priority**, **Clearance**, **Min width**, **Pads** (**Thermal reliefs**, **Solid**, **Thermal for PTH**, **None**,
+2. In the **Copper Zones** card (left sidebar), **New zone settings** opens so you can configure **Net**, **Layers**
+   (click the copper layers the zone is on: one or more, as in pcbnew's zone dialog), **Priority**, **Clearance**, **Min width**, **Pads** (**Thermal reliefs**, **Solid**, **Thermal for PTH**, **None**,
    **Inherited**), **Relief gap**, **Spoke width**, **Fill** (**Solid** or **Hatched**), and **Name**.
 3. Click each corner of the outline (`/` or `Shift+Space` toggles 45° or free angle; `Backspace` removes the last
    corner). Double-click, press `End`, or click the first corner to close and fill the zone.

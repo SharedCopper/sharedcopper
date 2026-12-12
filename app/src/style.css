@@ -878,6 +878,16 @@ body:not(.collab) .inspector {
   font-size: 12px;
 }
 
+/* A zone's copper layers (pcbnew's zone dialog's layer list): one or more */
+.zone-layers-row {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  align-items: start;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .zone-buttons {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

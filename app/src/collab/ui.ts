@@ -464,19 +464,48 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   zf<HTMLSelectElement>("net").replaceChildren(
     ...nets.map((n) => Object.assign(document.createElement("option"), { value: n.name, textContent: n.name || "<no net>" })),
   );
-  const fillZoneLayers = () => {
-    const select = zf<HTMLSelectElement>("layer");
-    const now = select.value;
-    select.replaceChildren(
-      ...(route.info?.copperLayers ?? []).map((l) => Object.assign(document.createElement("option"), { value: String(l.id), textContent: l.name })),
+  // The zone's copper layers: chips, one or more on (pcbnew's zone dialog's layer list)
+  const zoneLayersEl = $("zone-layers");
+  let zoneLayers: number[] = [];
+  const copperOrder = () => (route.info?.copperLayers ?? []).map((l) => l.id);
+  const renderZoneLayers = () => {
+    zoneLayersEl.replaceChildren(
+      ...(route.info?.copperLayers ?? []).map((l) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip";
+        b.setAttribute("role", "checkbox");
+        b.setAttribute("aria-checked", String(zoneLayers.includes(l.id)));
+        b.dataset.layer = String(l.id);
+        b.textContent = l.name;
+        b.addEventListener("click", () => {
+          const on = zoneLayers.includes(l.id);
+          if (on && zoneLayers.length === 1) {
+            page.status("A zone needs at least one layer");
+            return;
+          }
+          const order = copperOrder();
+          zoneLayers = (on ? zoneLayers.filter((x) => x !== l.id) : [...zoneLayers, l.id]).sort((p, q) => order.indexOf(p) - order.indexOf(q));
+          renderZoneLayers();
+          applyZoneSettings();
+        });
+        return b;
+      }),
     );
-    if ([...select.options].some((o) => o.value === now)) select.value = now;
+  };
+  // Board Setup may have removed a layer: the zone keeps the ones still there (or the active layer)
+  const fillZoneLayers = () => {
+    const order = copperOrder();
+    zoneLayers = zoneLayers.filter((id) => order.includes(id));
+    if (!zoneLayers.length) zoneLayers = [route.activeLayer];
+    renderZoneLayers();
   };
   fillZoneLayers();
 
   const showZoneSettings = (s: ZoneSettings) => {
     zf<HTMLSelectElement>("net").value = s.net ?? "";
-    zf<HTMLSelectElement>("layer").value = String(s.layers?.[0] ?? route.activeLayer);
+    zoneLayers = s.layers?.length ? [...s.layers] : [route.activeLayer];
+    renderZoneLayers();
     zf<HTMLInputElement>("priority").value = String(s.priority ?? 0);
     zf<HTMLInputElement>("clearance").value = mmField(s.clearance);
     zf<HTMLInputElement>("minWidth").value = mmField(s.minWidth);
@@ -488,7 +517,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
   const readZoneSettings = (): ZoneSettings => ({
     net: zf<HTMLSelectElement>("net").value,
-    layers: [Number(zf<HTMLSelectElement>("layer").value)],
+    layers: [...zoneLayers],
     priority: Number(zf<HTMLInputElement>("priority").value) || 0,
     clearance: nm(zf<HTMLInputElement>("clearance").value),
     minWidth: nm(zf<HTMLInputElement>("minWidth").value),
@@ -554,7 +583,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
   zoneSelectedHook = zoneSelected;
 
-  zoneForm.addEventListener("change", () => {
+  // A change to the selected zone's settings applies at once (refilled); with none selected, the next zone's
+  function applyZoneSettings() {
     if (!selectedZone) return;
     const kiid = selectedZone;
     void session
@@ -562,7 +592,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         refill: [kiid],
       })
       .then((r) => page.status(r.ok ? "Zone updated and refilled" : `Zone update refused: ${r.error}`));
-  });
+  }
+  zoneForm.addEventListener("change", applyZoneSettings);
   zoneForm.addEventListener("submit", (e) => e.preventDefault());
 
   const fillAll = async (unfill = false) => {

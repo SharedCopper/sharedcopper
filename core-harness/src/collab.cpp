@@ -2380,6 +2380,17 @@ std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
     j["layer"] = utf8( board->GetLayerName( item->GetLayer() ) );
     j["locked"] = item->IsLocked();
 
+    // A zone may be on several layers (pcbnew's zone dialog's layer list)
+    if( ZONE* zone = dynamic_cast<ZONE*>( item ) )
+    {
+        json names = json::array();
+
+        for( PCB_LAYER_ID layer : zone->GetLayerSet().Seq() )
+            names.push_back( utf8( board->GetLayerName( layer ) ) );
+
+        j["layers"] = names;
+    }
+
     BOX2I bb = item->GetBoundingBox();
     j["bbox"] = { bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight() };
 

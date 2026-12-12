@@ -414,6 +414,8 @@ export interface ItemInfo {
   x: number;
   y: number;
   layer: string;
+  /** A zone: all its layers (a zone may be on several). */
+  layers?: string[];
   locked: boolean;
   bbox: [number, number, number, number];
   reference?: string;

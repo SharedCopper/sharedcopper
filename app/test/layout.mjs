@@ -172,6 +172,16 @@ const ratsnest = (c) => ev(c, () => window.sharedcopper.collab.ratsnest());
 const routing = (c) => ev(c, () => window.sharedcopper.collab.route.routing);
 const peerRoute = (c) => ev(c, () => [...window.sharedcopper.collab.session.peers.values()].map((p) => p.presence.route).find(Boolean) ?? null);
 
+/** The zone panel's layer chips: exactly these layer ids on (a click on each one to change). */
+async function setZoneLayers(c, ids) {
+  for (const id of ids) {
+    if ((await c.page.getAttribute(`#zone-layers [data-layer="${id}"]`, "aria-checked")) !== "true") await c.page.click(`#zone-layers [data-layer="${id}"]`);
+  }
+  for (const el of await c.page.$$('#zone-layers [aria-checked="true"]')) {
+    if (!ids.includes(Number(await el.getAttribute("data-layer")))) await el.click();
+  }
+}
+
 /** Zoom Alice's and Bob's views onto a region (world nm) so pads are big enough to click. */
 async function zoomTo(c, x, y, mmAcross) {
   await ev(c, async ([x, y, w]) => {
@@ -753,7 +763,7 @@ try {
     await A.page.keyboard.press("Escape");
     await A.page.keyboard.press("z");
     await A.page.selectOption('#zone-form select[name="net"]', "GND");
-    await A.page.selectOption('#zone-form select[name="layer"]', "2");
+    await setZoneLayers(A, [2]);
     const zonesBefore = await count(B, "ZONE");
     let polygonSeen = 0;
     for (const [i, [x, y]] of [...corners, corners[0]].entries()) {
@@ -782,6 +792,33 @@ try {
     step({ name: "Z1 Alice draws a GND zone on B.Cu with the zone tool; Bob saw the outline, then the filled zone",
       ok: polygonSeen > 0 && info.settings.net === "GND" && info.filled, polygonSeen, settings: info.settings,
       corners: info.outline.length, ...(await converged("Z1")) });
+  }
+
+  // ---- Z1m: a zone on several layers (pcbnew's zone dialog's layer list): Alice selects Z and turns F.Cu on too in
+  //      the panel's layer chips; Bob has Z on F.Cu and B.Cu, filled; its banner shows both; then back to B.Cu
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Escape");
+    await waitIn(A, () => document.getElementById("tool-select").getAttribute("aria-pressed") === "true");
+    await ev(A, (k) => window.sharedcopper.collab.selectZone(k), Z);
+    await waitIn(A, () => document.querySelector('#zone-layers [data-layer="2"]')?.getAttribute("aria-checked") === "true", null, 5000).catch(() => {});
+    await A.page.click('#zone-layers [data-layer="0"]');
+    await waitIn(B, (k) => window.sharedcopper.collab.zoneInfo(k).then((i) => i.settings.layers.length === 2), Z, 8000).catch(() => {});
+    await settle();
+    const both = await ev(B, (k) => window.sharedcopper.collab.zoneInfo(k), Z);
+    const banner = await ev(A, () => document.getElementById("zone-layer-chip")?.textContent ?? "");
+    await shot(A, "z1m-two-layers");
+    // The last layer can't go: a click on B.Cu after F.Cu is off again leaves it on
+    await A.page.click('#zone-layers [data-layer="0"]');
+    await waitIn(B, (k) => window.sharedcopper.collab.zoneInfo(k).then((i) => i.settings.layers.length === 1), Z, 8000).catch(() => {});
+    await A.page.click('#zone-layers [data-layer="2"]');
+    await A.page.waitForTimeout(200);
+    await settle();
+    const back = await ev(B, (k) => window.sharedcopper.collab.zoneInfo(k), Z);
+    step({ name: "Z1m Alice puts Z on F.Cu and B.Cu with the layer chips: Bob has both, filled; the banner shows both; back to B.Cu, which can't go",
+      ok: JSON.stringify(both.settings.layers) === "[0,2]" && both.filled && banner.includes("F.Cu") && banner.includes("B.Cu") &&
+        JSON.stringify(back.settings.layers) === "[2]",
+      layers: both.settings.layers, filled: both.filled, banner, back: back.settings.layers, ...(await converged("Z1m")) });
   }
 
   // ---- Z2: Alice drags a corner of the zone (select tool, corner handles)
@@ -855,7 +892,7 @@ try {
       [...document.querySelectorAll('#zone-form select[name="net"] option')].map((o) => o.value).find((v) => v && v !== "GND"),
     );
     await A.page.selectOption('#zone-form select[name="net"]', otherNet);
-    await A.page.selectOption('#zone-form select[name="layer"]', "2");
+    await setZoneLayers(A, [2]);
     await A.page.fill('#zone-form input[name="priority"]', "9");
     const zonesBefore = await count(B, "ZONE");
     const undoDepth = await ev(A, () => window.sharedcopper.collab.session.undoStack.length);

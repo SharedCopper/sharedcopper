@@ -423,7 +423,10 @@
               <summary id="zone-title">Zone settings</summary>
               <form id="zone-form" class="zone-form compact-form">
                 <label>Net <select name="net"></select></label>
-                <label>Layer <select name="layer"></select></label>
+                <div class="zone-layers-row">
+                  <span id="zone-layers-label">Layers</span>
+                  <div id="zone-layers" class="chips" role="group" aria-labelledby="zone-layers-label"></div>
+                </div>
                 <label>Priority <input name="priority" type="number" min="0" step="1" /></label>
                 <label>Clearance <input name="clearance" type="number" min="0" step="0.01" title="mm" /></label>
                 <label>Min width <input name="minWidth" type="number" min="0.001" step="0.01" title="mm" /></label>

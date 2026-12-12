@@ -63,7 +63,9 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
        anchors read again each step, visited ones remembered); attempt-finish routes in a row come back as one op
        group before a route the user takes (pcbnew's undo grouping), Esc ends it, Cancel Current Item skips. Router
        smoke step 10, layout test R10, sentinel 2026-12-12.
-9. [ ] Multi-layer zones (UI only; the core takes `layers`).
+9. [x] Multi-layer zones: the zone panel's Layer select became layer chips (one or more on, the last can't go), for new
+       zones and the selected one; the zone banner shows all its layers (item info's `layers`). Layout test Z1m,
+       sentinel 2026-12-12.
 10. [ ] Zone cutouts and rule areas (keepouts) drawn in the app.
 11. [ ] Project libraries in the footprint chooser and Change Footprint (plus the `${KIPRJMOD}` ISSUES.md entry).
 12. [ ] Length tuning (single, diff pair, skew): tuning patterns are `PCB_GENERATOR`s, which aren't collaboration ops
