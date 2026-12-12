@@ -19,46 +19,78 @@ namespace SharedCopper.SolidWorks.Ui
     /// data folder (%LOCALAPPDATA%\SharedCopper\SolidWorks\WebView2): its default is beside the host exe, under Program
     /// Files, where it can't write. Commands run on SolidWorks' thread, on the active document.
     /// </summary>
+    /// <remarks>
+    /// SolidWorks finds an add-in's class by loading the DLL on its own and listing its types, before any of the
+    /// add-in's code runs, so no type here may need WebView2 to load (a WebView2 field, or an async method's state
+    /// machine over WebView2 types, would make that listing fail and SolidWorks skip the add-in). WebView2 appears
+    /// only inside method bodies; the control is held as a Control.
+    /// </remarks>
     internal sealed class TaskPane : UserControl
     {
         readonly ISldWorks _sw;
-        readonly WebView2 _web = new WebView2 { Dock = DockStyle.Fill };
         readonly JavaScriptSerializer _json = new JavaScriptSerializer();
+        Control _web;
 
         public static string UserDataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SharedCopper", "SolidWorks", "WebView2");
 
         public TaskPane(object sw)
         {
             _sw = (ISldWorks)sw;
-            Controls.Add(_web);
-            _ = Start();
+            try { StartWeb(); }
+            catch (Exception ex) { Failed(ex); }
         }
 
-        async System.Threading.Tasks.Task Start()
+        void Failed(Exception ex)
         {
-            try
-            {
-                Directory.CreateDirectory(UserDataFolder);
-                var env = await CoreWebView2Environment.CreateAsync(null, UserDataFolder);
-                await _web.EnsureCoreWebView2Async(env);
-                var s = _web.CoreWebView2.Settings;
-                s.AreDevToolsEnabled = false;
-                s.AreDefaultContextMenusEnabled = false;
-                s.IsStatusBarEnabled = false;
-                _web.CoreWebView2.WebMessageReceived += (o, e) => OnMessage(e.TryGetWebMessageAsString());
-                // Nothing leaves the page: links open nowhere
-                _web.CoreWebView2.NewWindowRequested += (o, e) => e.Handled = true;
-                using (var r = new StreamReader(typeof(TaskPane).Assembly.GetManifestResourceStream("SharedCopper.SolidWorks.Ui.pane.html")))
-                    _web.CoreWebView2.NavigateToString(r.ReadToEnd());
-            }
-            catch (Exception ex)
-            {
-                Log.Info("task pane: WebView2 didn't start: " + ex);
-                Controls.Add(new Label { Dock = DockStyle.Fill, Text = "SharedCopper's pane needs the Microsoft Edge WebView2 Runtime: " + ex.Message });
-            }
+            Log.Info("task pane: WebView2 didn't start: " + ex);
+            Controls.Clear();
+            Controls.Add(new Label { Dock = DockStyle.Fill, Text = "SharedCopper's pane needs the Microsoft Edge WebView2 Runtime: " + ex.Message });
         }
 
-        void Post(object o) => _web.CoreWebView2?.PostWebMessageAsJson(_json.Serialize(o));
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void StartWeb()
+        {
+            var web = new WebView2 { Dock = DockStyle.Fill };
+            _web = web;
+            Controls.Add(web);
+            Directory.CreateDirectory(UserDataFolder);
+            var ui = System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext();
+            CoreWebView2Environment.CreateAsync(null, UserDataFolder).ContinueWith(t =>
+            {
+                if (t.Exception != null) { Failed(t.Exception.GetBaseException()); return; }
+                EnsureCore(t.Result, ui);
+            }, ui);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void EnsureCore(object env, System.Threading.Tasks.TaskScheduler ui)
+        {
+            ((WebView2)_web).EnsureCoreWebView2Async((CoreWebView2Environment)env).ContinueWith(t =>
+            {
+                if (t.Exception != null) Failed(t.Exception.GetBaseException());
+                else Ready();
+            }, ui);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void Ready()
+        {
+            var core = ((WebView2)_web).CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.WebMessageReceived += OnWebMessage;
+            // Nothing leaves the page: links open nowhere
+            core.NewWindowRequested += OnNewWindow;
+            using (var r = new StreamReader(typeof(TaskPane).Assembly.GetManifestResourceStream("SharedCopper.SolidWorks.Ui.pane.html")))
+                core.NavigateToString(r.ReadToEnd());
+        }
+
+        void OnWebMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e) => OnMessage(e.TryGetWebMessageAsString());
+        void OnNewWindow(object sender, CoreWebView2NewWindowRequestedEventArgs e) => e.Handled = true;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void Post(object o) => ((WebView2)_web)?.CoreWebView2?.PostWebMessageAsJson(_json.Serialize(o));
 
         void OnMessage(string text)
         {

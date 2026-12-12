@@ -81,9 +81,25 @@ no per-user list. So registration has two parts:
 | Who | What | Command |
 | --- | --- | --- |
 | Admin, once per machine | List the add-in (title and description only) | `tools\register.ps1 -Machine` (elevated) |
-| Each user, no admin | COM class in `HKCU\Software\Classes`, load-at-startup flag | `tools\register.ps1` |
+| Each user, no admin | The build copied to `%LOCALAPPDATA%\SharedCopper\SolidWorks\addin`, COM class in `HKCU\Software\Classes`, load-at-startup flag | `tools\register.ps1` |
 
 `-NoStartup` registers without loading at startup (turn it on in Tools > Add-Ins).
+`-InPlace` registers the build where it is instead of copying it; SolidWorks 2026
+didn't load the add-in from a deep build folder under a dot folder
+(`C:\Users\...\.t3\scratch\...`), so install it somewhere plain.
+
+How SolidWorks loads it (found on 2026 SP4.1; `src/AddIn.cs`):
+
+- It loads the DLL on its own and lists its types to find the `ISwAddin` class,
+  before any add-in code runs. Every type must load without the add-in's
+  dependencies, so WebView2 and xCAD appear only inside method bodies.
+- It keeps its own SolidWorks interop beside `SLDWORKS.exe` (34.4), with no GAC
+  entry or publisher policy, so xCAD 0.8.3 (built against 34.1) can't bind to it.
+  So `AddIn` implements `ISwAddin` itself rather than deriving from xCAD's
+  `SwAddInEx`, and its static constructor resolves SolidWorks interop to the copy
+  SolidWorks has and other dependencies from the add-in's folder; xCAD wraps
+  SolidWorks after that (`SwApplicationFactory.FromPointer`).
+- `GetAddInObject` returns the add-in only after `SetAddinCallbackInfo2`.
 
 Unregister: `tools\register.ps1 -Unregister` (this user), plus `-Machine` from an
 elevated shell to remove the machine-wide entry.
@@ -115,8 +131,10 @@ node test\link-test.ts <work3>        # the server link over HTTP, against test\
 
 The bottom-side check (required): `test\bottom-side\README.md`.
 
-`SwHarness smoke bin\Debug\SharedCopper.SolidWorks.dll` loads the add-in itself
-(needs the machine-wide entry above), calls it and unloads it.
+`SwHarness smoke %LOCALAPPDATA%\SharedCopper\SolidWorks\addin\SharedCopper.SolidWorks.dll`
+loads the installed add-in (registered as above), calls it and unloads it.
+2026-12-10, SolidWorks 2026 SP4.1: loads, answers `Ping`, unloads, and SolidWorks
+exits cleanly.
 
 Log: `%LOCALAPPDATA%\SharedCopper\SolidWorks\addin.log`.
 

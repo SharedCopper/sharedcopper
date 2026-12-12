@@ -3,6 +3,9 @@
   Register the SharedCopper add-in with SolidWorks.
 .DESCRIPTION
   Per user, no admin:
+    - the build copied to %LOCALAPPDATA%\SharedCopper\SolidWorks\addin (SolidWorks
+      didn't load the add-in from a deep build folder under a dot folder,
+      C:\Users\...\.t3\scratch\...; from a plain folder it does);
     - COM class in HKCU\Software\Classes (RegAsm /regfile output, redirected
       from HKEY_CLASSES_ROOT; RegAsm writes a file, not the registry);
     - load-at-startup flag in HKCU\Software\SolidWorks\AddInsStartup.
@@ -12,7 +15,8 @@
       The entry holds only a title and description, so it can stay when the
       DLL moves or a user unregisters.
 .EXAMPLE
-  tools\register.ps1                  # this user: COM class + load at startup
+  tools\register.ps1                  # this user: install, COM class, load at startup
+  tools\register.ps1 -InPlace         # register the build where it is (not copied)
   tools\register.ps1 -NoStartup       # this user, load only from Tools > Add-Ins
   tools\register.ps1 -Machine         # elevated, once: list the add-in in SolidWorks
   tools\register.ps1 -Unregister      # remove this user's keys
@@ -20,6 +24,8 @@
 #>
 param(
   [string] $Dll = (Join-Path $PSScriptRoot '..\bin\Debug\SharedCopper.SolidWorks.dll'),
+  [string] $InstallDir = (Join-Path $env:LOCALAPPDATA 'SharedCopper\SolidWorks\addin'),
+  [switch] $InPlace,
   [switch] $NoStartup,
   [switch] $Machine,
   [switch] $Unregister
@@ -53,6 +59,12 @@ if ($Unregister) {
 }
 
 $Dll = (Resolve-Path $Dll).Path
+if (-not $InPlace) {
+  # The add-in and what it loads beside it (xCAD, WebView2 and its native loader)
+  New-Item $InstallDir -ItemType Directory -Force | Out-Null
+  Get-ChildItem (Split-Path $Dll) -File | Where-Object { $_.Extension -in '.dll', '.pdb', '.xml' } | Copy-Item -Destination $InstallDir -Force
+  $Dll = Join-Path $InstallDir (Split-Path $Dll -Leaf)
+}
 $regasm = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\RegAsm.exe"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "sharedcopper-addin-$PID.reg"
 # /codebase on an unsigned assembly warns (RA0000); harmless for a per-user add-in.

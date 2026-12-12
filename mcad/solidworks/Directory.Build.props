@@ -36,6 +36,11 @@
       <EmbedInteropTypes>true</EmbedInteropTypes>
       <Private>false</Private>
     </Reference>
+    <Reference Include="SolidWorks.Interop.swpublished">
+      <HintPath>$(SwApiRedist)SolidWorks.Interop.swpublished.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="SolidWorks.Interop.swconst">
       <HintPath>$(SwApiRedist)SolidWorks.Interop.swconst.dll</HintPath>
       <EmbedInteropTypes>true</EmbedInteropTypes>

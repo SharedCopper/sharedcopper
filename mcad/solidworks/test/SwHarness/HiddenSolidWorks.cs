@@ -14,7 +14,8 @@ namespace SharedCopper.SolidWorks.Harness
     /// Refuses to run when SolidWorks is already open: COM would attach to that
     /// session, which may be someone else's.
     ///
-    /// SolidWorks still shows notification balloons (class swBalloonTip) when hidden;
+    /// SolidWorks still shows notification balloons (class swBalloonTip), and a notification
+    /// pop-up at exit after an add-in unloads, when hidden;
     /// turning them off is a SolidWorks setting, which a test must not change. So a
     /// WinEvent hook hides a balloon the moment it is shown (it takes no focus),
     /// with a 250 ms poll as a backstop. Any other window kills the instance by PID:
@@ -83,11 +84,13 @@ namespace SharedCopper.SolidWorks.Harness
             GetWindowThreadProcessId(h, out var owner);
             if (owner != ProcessId) return;
             var d = Describe(h, out var cls);
-            if (IsBalloon(cls))
+            // SolidWorks' notification pop-up (shown at exit after an add-in unloads; its template's placeholder
+            // texts) is a notification like the balloons, not a question
+            if (IsBalloon(cls) || (cls == "#32770" && d.Contains("Hyperlink Text 1")))
             {
                 ShowWindow(h, SwHide);
                 lock (_hidden) _hidden.Add(d);
-                Console.Error.WriteLine($"watchdog: hid a SolidWorks balloon ({d})");
+                Console.Error.WriteLine($"watchdog: hid a SolidWorks notification ({d})");
                 return;
             }
             _killedFor = d;
@@ -136,7 +139,17 @@ namespace SharedCopper.SolidWorks.Harness
             GetClassName(h, c, c.Capacity);
             cls = c.ToString();
             GetWindowRect(h, out var r);
-            return $"{(title.Length > 0 ? title.ToString() : "untitled")} [{cls}] 0x{h.ToInt64():X} at {r.Left},{r.Top} {r.Right - r.Left}x{r.Bottom - r.Top}";
+            // A dialog's text, so a report says what it asked
+            var texts = new List<string>();
+            EnumChildWindows(h, (c, _) =>
+            {
+                var t = new StringBuilder(512);
+                GetWindowText(c, t, t.Capacity);
+                if (t.Length > 0) texts.Add(t.ToString());
+                return true;
+            }, IntPtr.Zero);
+            return $"{(title.Length > 0 ? title.ToString() : "untitled")} [{cls}] 0x{h.ToInt64():X} at {r.Left},{r.Top} {r.Right - r.Left}x{r.Bottom - r.Top}" +
+                   (texts.Count > 0 ? $" \"{string.Join(" | ", texts)}\"" : "");
         }
 
         private const uint EventObjectShow = 0x8002, WinEventOutOfContext = 0, WmQuit = 0x0012, GaRoot = 2;
@@ -148,6 +161,7 @@ namespace SharedCopper.SolidWorks.Harness
         [StructLayout(LayoutKind.Sequential)] private struct Msg { public IntPtr Hwnd; public uint Message; public IntPtr WParam, LParam; public uint Time; public int X, Y; }
 
         [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc f, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumProc f, IntPtr lParam);
         [DllImport("user32.dll")] private static extern int GetWindowThreadProcessId(IntPtr hwnd, out int pid);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);

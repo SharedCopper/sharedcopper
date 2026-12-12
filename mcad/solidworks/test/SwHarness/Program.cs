@@ -35,8 +35,8 @@ namespace SharedCopper.SolidWorks.Harness
             {
                 switch (args.Length > 0 ? args[0] : "")
                 {
-                    case "smoke": return Smoke(Path.GetFullPath(args[1]));
-                    case "tryload": return TryLoad(Path.GetFullPath(args[1]), args[2]);
+                    case "smoke": return Smoke(args[1].StartsWith("{") ? args[1] : Path.GetFullPath(args[1]));
+                    case "tryload": return TryLoad(args[1].StartsWith("{") ? args[1] : Path.GetFullPath(args[1]), args[2]);
                     case "chiral":
                         using (var sw = new HiddenSolidWorks()) Fixtures.ChiralPart(sw.Sw, args[1], args.Length > 2 ? args[2] : null);
                         Console.WriteLine("wrote " + args[1]);
@@ -297,6 +297,14 @@ namespace SharedCopper.SolidWorks.Harness
                 var load = sw.Sw.LoadAddIn(dll);
                 dynamic addIn = sw.Sw.GetAddInObject(AddInId);
                 Console.WriteLine($"LoadAddIn: {load}, loaded={addIn != null}");
+                try
+                {
+                    var mods = System.Diagnostics.Process.GetProcessById(sw.ProcessId).Modules.Cast<System.Diagnostics.ProcessModule>()
+                        .Where(m => m.ModuleName.IndexOf("SharedCopper", StringComparison.OrdinalIgnoreCase) >= 0 || m.ModuleName.IndexOf("Xarial", StringComparison.OrdinalIgnoreCase) >= 0 || m.ModuleName.StartsWith("clr", StringComparison.OrdinalIgnoreCase) || m.ModuleName.StartsWith("mscoree", StringComparison.OrdinalIgnoreCase))
+                        .Select(m => m.FileName);
+                    Console.WriteLine("SolidWorks has loaded: " + string.Join(", ", mods));
+                }
+                catch (Exception ex) { Console.WriteLine("modules: " + ex.Message); }
                 if (addIn == null)
                 {
                     Console.WriteLine("not loaded: is HKLM\\SOFTWARE\\SolidWorks\\AddIns\\" + AddInId + " present? (see README)");
