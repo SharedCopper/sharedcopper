@@ -641,6 +641,8 @@ try {
   {
     const { page } = pat;
     await page.goto(`${base}/${TEST_ORG}`);
+    // (The Usage card loads after the page, its reset time a button too: once it's in, the first one stays first)
+    await page.locator("#usage .quota").first().waitFor();
     const t = page.locator("button.time").first();
     const local = await t.textContent();
     await t.click();

@@ -224,7 +224,12 @@ export async function accessChanges(t) {
     const vera = editor("vera", "Vera Page");
     const { ctx, page } = await open(vera.cookie);
     await page.goto(`${base}${page2.url}`);
-    await page.waitForFunction(() => /^Connected/.test(document.getElementById("collab-status")?.textContent ?? ""), null, { timeout: 120000 });
+    await page.waitForFunction(() => /^Connected/.test(document.getElementById("collab-status")?.textContent ?? ""), null, { timeout: 120000 }).catch(async (e) => {
+      // (What the page shows instead, in the failure)
+      await shot(page, "access-not-connected");
+      const status = await page.evaluate(() => document.getElementById("collab-status")?.textContent ?? `no #collab-status at ${location.pathname}`);
+      throw new Error(`B12: not connected (${status}): ${e.message}`);
+    });
     const before = await page.evaluate(() => ({ badge: !document.getElementById("view-only").hidden, tools: document.getElementById("collab-tools").inert }));
     const orgId = (await orgPage()).org.id;
     const m = await memberOf(vera.userId);
