@@ -591,6 +591,17 @@ export const termsAcceptances = sqliteTable(
     privacy: text().notNull(),
     /** ms since the epoch */
     at: real().notNull(),
+    /** Where it came from: the client's address (X-Forwarded-For's first, as better-auth's sessions; else the
+     *  socket's) and its User-Agent. Null in rows from before they were kept. */
+    ip: text(),
+    userAgent: text("user_agent"),
+    /** Signed with a passkey (terms.ts): its credential id, the statement whose SHA-256 was the challenge
+     *  ({accept: {terms, privacy}, user, at, nonce}), and the authenticator's response (WebAuthn
+     *  AuthenticationResponseJSON: authenticatorData, clientDataJSON, signature), which the passkey's public key
+     *  verifies. Null when accepted without one. */
+    passkey: text(),
+    statement: text(),
+    assertion: text(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.terms, t.privacy] })],
 );

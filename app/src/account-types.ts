@@ -88,6 +88,8 @@ export interface Legal {
   privacy: LegalDoc;
   /** Whether the signed-in user accepted this pair; null signed out. */
   accepted: boolean | null;
+  /** Whether they have a passkey to sign their acceptance with (POST /api/legal/challenge); null signed out. */
+  passkey: boolean | null;
 }
 
 /** A repo in a list (the home page, an org's page). */

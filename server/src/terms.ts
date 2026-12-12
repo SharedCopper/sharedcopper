@@ -6,16 +6,23 @@
 // setting on its orgs. With it, every signed-in user accepts the current pair (both effective dates) before anything
 // else, and again when either date changes; each acceptance is a row of terms_acceptances, kept as its record.
 //
-//   GET  /api/legal          anyone: the documents (Legal), and whether the signed-in user accepted them; 404 without
-//                            terms
+//   GET  /api/legal          anyone: the documents (Legal), whether the signed-in user accepted them, and whether they
+//                            have a passkey to sign with; 404 without terms
+//   POST /api/legal/challenge  a signed-in session with a passkey: {terms, privacy} -> {options} (WebAuthn request
+//                            options: their passkeys, and a challenge that's the SHA-256 of a statement naming the
+//                            user and both dates; good for 5 minutes)
 //   POST /api/legal/accept   a signed-in session: {terms, privacy} (the effective dates the user read: a pair that's no
-//                            longer current is a 409); 204
+//                            longer current is a 409), passkey? (the authenticator's response to the challenge: the
+//                            acceptance is signed); 204. Each row keeps the client's IP and User-Agent, and a signed
+//                            one the statement and response, which the passkey's public key verifies.
 //
 // The gate (Terms.gate, before main.ts routes a request): a signed-in user (a session, or a token: git, scripts, agents)
 // who hasn't accepted gets a 403 {error, code: "terms_required", url}, and a page load is sent to /terms?next=<path>,
 // except for what reading and accepting the terms needs (OPEN).
 
+import { generateAuthenticationOptions, verifyAuthenticationResponse, type AuthenticationResponseJSON, type AuthenticatorTransportFuture } from "@simplewebauthn/server";
 import { and, eq } from "drizzle-orm";
+import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -93,6 +100,27 @@ export function safeNext(next: string | null): string | null {
   return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : null;
 }
 
+/** How long a passkey challenge is good for. */
+const CHALLENGE_MS = 5 * 60_000;
+
+/** A passkey's signature on an acceptance, as its row keeps it (schema.ts termsAcceptances). */
+interface Signed {
+  passkey: string;
+  statement: string;
+  assertion: string;
+}
+
+/** A stored passkey's transports (better-auth keeps them comma-separated). */
+const transports = (s: string | null) => (s ? (s.split(",") as AuthenticatorTransportFuture[]) : undefined);
+
+/** The client's address, as better-auth records a session's: X-Forwarded-For's first (the deploy's proxy sets it to
+ *  the visitor's), else the socket's. */
+function clientIp(req: IncomingMessage): string | null {
+  const f = req.headers["x-forwarded-for"];
+  const first = (Array.isArray(f) ? f[0] : f)?.split(",")[0]?.trim();
+  return first || req.socket.remoteAddress || null;
+}
+
 export interface TermsDeps {
   db: MetaDb;
   accounts: AccountsDb;
@@ -109,6 +137,8 @@ export class Terms {
   private readonly d: TermsDeps;
   /** Users known to have accepted the current pair (a row, once seen, stays). */
   private readonly ok = new Set<string>();
+  /** Each user's latest passkey challenge (POST /api/legal/challenge): the statement it hashes, and when it lapses. */
+  private readonly challenges = new Map<string, { statement: string; challenge: string; expires: number }>();
 
   constructor(d: TermsDeps, docs: { terms: LegalDoc; privacy: LegalDoc }) {
     this.d = d;
@@ -128,14 +158,69 @@ export class Terms {
     return !!row;
   }
 
-  /** Record that @a userId accepted the current pair (again is a no-op). */
-  async accept(userId: string, at = Date.now()): Promise<void> {
+  /** Record that @a userId accepted the current pair, from @a from, signed with a passkey or not (again is a no-op). */
+  async accept(userId: string, from: { ip: string | null; userAgent: string | null }, signed: Signed | null = null, at = Date.now()): Promise<void> {
     await this.d.db.drizzle
       .insert(t.termsAcceptances)
-      .values({ userId, terms: this.terms.effective, privacy: this.privacy.effective, at })
+      .values({ userId, terms: this.terms.effective, privacy: this.privacy.effective, at, ...from, ...(signed ?? {}) })
       .onConflictDoNothing()
       .run();
     this.ok.add(userId);
+  }
+
+  /** The user's passkeys. */
+  private async passkeys(userId: string) {
+    return this.d.db.drizzle.select().from(t.passkey).where(eq(t.passkey.userId, userId)).all();
+  }
+
+  /** The relying party a passkey signs for: PUBLIC_URL's (auth.ts's passkey plugin uses the same). */
+  private rp() {
+    if (!this.d.publicUrl) throw bad(400, "this server has no PUBLIC_URL, so no passkeys");
+    const u = new URL(this.d.publicUrl);
+    return { id: u.hostname, origin: u.origin };
+  }
+
+  /** A challenge for @a userId's passkeys: the SHA-256 of a statement that they accept the current pair. */
+  private async challenge(userId: string) {
+    const keys = await this.passkeys(userId);
+    if (!keys.length) throw bad(400, "no passkey to sign with: add one, or accept without one");
+    const rp = this.rp();
+    const statement = JSON.stringify({ accept: { terms: this.terms.effective, privacy: this.privacy.effective }, user: userId, at: new Date().toISOString(), nonce: randomBytes(16).toString("base64url") });
+    const options = await generateAuthenticationOptions({
+      rpID: rp.id,
+      challenge: createHash("sha256").update(statement).digest(),
+      allowCredentials: keys.map((k) => ({ id: k.credentialID, transports: transports(k.transports) })),
+      userVerification: "required",
+      timeout: CHALLENGE_MS,
+    });
+    this.challenges.set(userId, { statement, challenge: options.challenge, expires: Date.now() + CHALLENGE_MS });
+    return options;
+  }
+
+  /** @a userId's passkey's response to their challenge, checked: what the row keeps. A bad one is a 400. */
+  private async verify(userId: string, response: AuthenticationResponseJSON): Promise<Signed> {
+    const c = this.challenges.get(userId);
+    if (!c || c.expires < Date.now()) throw bad(400, "the passkey challenge expired: try again");
+    const key = (await this.passkeys(userId)).find((k) => k.credentialID === response.id);
+    if (!key) throw bad(400, "that passkey isn't one of yours");
+    const rp = this.rp();
+    let v: Awaited<ReturnType<typeof verifyAuthenticationResponse>>;
+    try {
+      v = await verifyAuthenticationResponse({
+        response,
+        expectedChallenge: c.challenge,
+        expectedOrigin: rp.origin,
+        expectedRPID: rp.id,
+        credential: { id: key.credentialID, publicKey: Buffer.from(key.publicKey, "base64"), counter: key.counter, transports: transports(key.transports) },
+        requireUserVerification: true,
+      });
+    } catch (e) {
+      throw bad(400, `the passkey's signature didn't verify: ${(e as Error).message}`);
+    }
+    if (!v.verified) throw bad(400, "the passkey's signature didn't verify");
+    this.challenges.delete(userId);
+    await this.d.db.drizzle.update(t.passkey).set({ counter: v.authenticationInfo.newCounter }).where(eq(t.passkey.id, key.id)).run();
+    return { passkey: key.credentialID, statement: c.statement, assertion: JSON.stringify(response) };
   }
 
   /** Where to accept (a page load is sent there; a refusal names it). */
@@ -184,21 +269,30 @@ export class Terms {
         terms: this.terms,
         privacy: this.privacy,
         accepted: v ? await this.accepted(v.userId) : null,
+        passkey: v ? (await this.passkeys(v.userId)).length > 0 : null,
       };
       json(res, 200, body);
       return true;
     }
-    if (parts[2] !== "accept") throw bad(404, "unknown endpoint");
+    if (parts[2] !== "accept" && parts[2] !== "challenge") throw bad(404, "unknown endpoint");
     if (req.method !== "POST") throw bad(405, "method not allowed");
     const v = await this.d.viewer(req);
     if (!v) throw bad(401, "sign in first");
     if (v.via !== "session") throw bad(403, "accept the terms from a signed-in browser, not with a token");
     const b = await readJson(req);
-    for (const k of Object.keys(b)) if (!["terms", "privacy"].includes(k)) throw bad(400, `unknown field ${JSON.stringify(k)} (terms, privacy)`);
+    const fields = parts[2] === "accept" ? ["terms", "privacy", "passkey"] : ["terms", "privacy"];
+    for (const k of Object.keys(b)) if (!fields.includes(k)) throw bad(400, `unknown field ${JSON.stringify(k)} (${fields.join(", ")})`);
     // (What the user read: a page left open across a change of the documents accepts nothing)
     if (b.terms !== this.terms.effective || b.privacy !== this.privacy.effective)
       throw bad(409, "the terms changed since this page loaded: reload it, read them, and accept again");
-    await this.accept(v.userId);
+    if (parts[2] === "challenge") {
+      json(res, 200, { options: await this.challenge(v.userId) });
+      return true;
+    }
+    if (b.passkey !== undefined && (typeof b.passkey !== "object" || b.passkey === null || typeof (b.passkey as { id?: unknown }).id !== "string"))
+      throw bad(400, "passkey must be the authenticator's response");
+    const signed = b.passkey === undefined ? null : await this.verify(v.userId, b.passkey as AuthenticationResponseJSON);
+    await this.accept(v.userId, { ip: clientIp(req), userAgent: req.headers["user-agent"] ?? null }, signed);
     res.writeHead(204, { ...isolation, "Cache-Control": "private, no-store" });
     res.end();
     return true;

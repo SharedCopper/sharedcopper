@@ -7,7 +7,11 @@
 //  - the gate: a signed-in user who hasn't accepted gets a 403 terms_required (an API call, git) or is sent to
 //    /terms?next=<path> (a page load); signed-out requests, and the terms, sign-in and shared files, pass
 //  - accepting: GET /api/legal says whether they have; POST /api/legal/accept takes the dates they read (an old pair is
-//    a 409), from a session only, and records it once; new effective dates ask again
+//    a 409), from a session only, and records it once with the client's IP and User-Agent; new effective dates ask
+//    again
+//  - signing: a user with a passkey signs their acceptance (POST /api/legal/challenge, then the authenticator's
+//    response): the row keeps the statement and the response, which the passkey's public key verifies; a bad or
+//    replayed one is refused; without a passkey, accepting unsigned
 //
 //   node --test server/test/terms-test.ts
 
@@ -24,6 +28,7 @@ import { AccountsDb } from "../src/accounts-db.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
 import { loadLegal, openWithoutTerms, renderLegalDoc, Terms, TERMS_REQUIRED } from "../src/terms.ts";
+import { Authenticator, b64u, sha256 } from "./webauthn.ts";
 
 const LEGAL = fileURLToPath(new URL("../../docs/legal", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "sc-terms-"));
@@ -54,8 +59,8 @@ const http = createServer((req, res) => {
 let base = "";
 
 /** A request as user @a user (signed in: a session cookie; @a token: an API key) or signed out. */
-function call(path: string, o: { user?: string; token?: boolean; method?: string; body?: unknown; page?: boolean } = {}) {
-  const headers: Record<string, string> = { accept: o.page ? "text/html,application/xhtml+xml" : "application/json" };
+function call(path: string, o: { user?: string; token?: boolean; method?: string; body?: unknown; page?: boolean; headers?: Record<string, string> } = {}) {
+  const headers: Record<string, string> = { accept: o.page ? "text/html,application/xhtml+xml" : "application/json", ...o.headers };
   if (o.user) {
     headers["x-user"] = o.user;
     if (o.token) {
@@ -174,4 +179,65 @@ test("accepting: the dates read, from a session, once", async () => {
   assert.equal(((await again.json()) as { url: string }).url, "/terms");
   assert.equal((await call("/api/legal/accept", { user: "ada", body: { terms: "2026-12-11", privacy: "2027-01-15" } })).status, 204);
   assert.equal(meta.drizzle.select().from(t.termsAcceptances).all().length, 2);
+});
+
+test("signing: a passkey signs the acceptance; a bad or replayed signature is refused; no passkey, unsigned", async () => {
+  const site = "https://app.example.com";
+  terms = new Terms({ db: meta, accounts, viewer, publicUrl: site }, { terms: terms.terms, privacy: terms.privacy });
+  const dates = { terms: terms.terms.effective, privacy: terms.privacy.effective };
+  await user("cy");
+  await user("dee");
+  const key = new Authenticator(site);
+  meta.drizzle
+    .insert(t.passkey)
+    .values({ id: "pk-cy", name: "Cy's", publicKey: key.coseKey().toString("base64"), userId: "cy", credentialID: b64u(key.credentialId), counter: 0, deviceType: "singleDevice", backedUp: false, transports: "internal", createdAt: new Date() })
+    .run();
+  const legalOf = async (u: string) => (await (await call("/api/legal", { user: u })).json()) as Legal;
+  assert.equal((await legalOf("cy")).passkey, true);
+  assert.equal((await legalOf("dee")).passkey, false);
+  assert.equal(((await (await call("/api/legal")).json()) as Legal).passkey, null);
+
+  // No passkey: no challenge, and accepting unsigned keeps where it came from
+  assert.equal((await call("/api/legal/challenge", { user: "dee", body: dates })).status, 400);
+  const from = { "x-forwarded-for": "203.0.113.9, 10.0.0.1", "user-agent": "TestBrowser/1.0" };
+  assert.equal((await call("/api/legal/accept", { user: "dee", body: dates, headers: from })).status, 204);
+  const row = (u: string) => meta.drizzle.select().from(t.termsAcceptances).all().find((r) => r.userId === u && r.terms === dates.terms && r.privacy === dates.privacy);
+  assert.deepEqual(
+    (({ ip, userAgent, passkey, statement, assertion }) => ({ ip, userAgent, passkey, statement, assertion }))(row("dee")!),
+    { ip: "203.0.113.9", userAgent: "TestBrowser/1.0", passkey: null, statement: null, assertion: null },
+  );
+
+  // The challenge: old dates or a token get none
+  assert.equal((await call("/api/legal/challenge", { user: "cy", body: { ...dates, terms: "2026-01-01" } })).status, 409);
+  assert.equal((await call("/api/legal/challenge", { user: "cy", token: true, body: dates })).status, 403);
+  const r = await call("/api/legal/challenge", { user: "cy", body: dates });
+  assert.equal(r.status, 200, await r.clone().text());
+  const { options } = (await r.json()) as { options: { challenge: string; rpId: string; allowCredentials: { id: string }[]; userVerification: string } };
+  assert.equal(options.rpId, "app.example.com");
+  assert.deepEqual(options.allowCredentials.map((c) => c.id), [b64u(key.credentialId)]);
+  assert.equal(options.userVerification, "required");
+
+  // A signature that doesn't verify, or another authenticator's, accepts nothing
+  const good = key.get(options, "app.example.com");
+  const forged = { ...good, response: { ...good.response, signature: b64u(Buffer.alloc(70, 1)) } };
+  assert.equal((await call("/api/legal/accept", { user: "cy", body: { ...dates, passkey: forged } })).status, 400);
+  const other = new Authenticator(site).get(options, "app.example.com");
+  assert.equal((await call("/api/legal/accept", { user: "cy", body: { ...dates, passkey: other } })).status, 400);
+  assert.equal((await call("/api/legal/accept", { user: "cy", body: { ...dates, passkey: "yes" } })).status, 400);
+  assert.equal(await terms.accepted("cy"), false);
+
+  // Signed: the row's statement is what the challenge hashed, and its response is the passkey's
+  const ok = await call("/api/legal/accept", { user: "cy", body: { ...dates, passkey: good }, headers: from });
+  assert.equal(ok.status, 204, await ok.clone().text());
+  assert.equal(await terms.accepted("cy"), true);
+  const signed = row("cy")!;
+  assert.equal(signed.passkey, b64u(key.credentialId));
+  assert.equal(signed.ip, "203.0.113.9");
+  assert.equal(b64u(sha256(signed.statement!)), options.challenge);
+  const statement = JSON.parse(signed.statement!) as { accept: typeof dates; user: string };
+  assert.deepEqual([statement.accept, statement.user], [dates, "cy"]);
+  assert.deepEqual(JSON.parse(signed.assertion!), good);
+  assert.equal(meta.drizzle.select().from(t.passkey).all().find((p) => p.id === "pk-cy")?.counter, 1);
+  // The challenge is used up: the same response again is refused
+  assert.equal((await call("/api/legal/accept", { user: "cy", body: { ...dates, passkey: good } })).status, 400);
 });

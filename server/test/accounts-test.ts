@@ -32,7 +32,6 @@ import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -49,6 +48,7 @@ import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
 import { FsStorageMeter, NO_LIMITS, Quotas } from "../src/quotas.ts";
 import { loadLegal, Terms } from "../src/terms.ts";
+import { Authenticator } from "./webauthn.ts";
 
 /** The hosted service's own terms (docs/legal/). */
 const LEGAL = fileURLToPath(new URL("../../docs/legal", import.meta.url));
@@ -173,66 +173,7 @@ async function sessionOf(jar: Jar) {
 
 const userByEmail = async (email: string) => (await ctx.internalAdapter.findUserByEmail(email))?.user ?? null;
 
-// ---- WebAuthn: a software authenticator (ES256, "none" attestation)
-
-/** CBOR (RFC 8949) for the few types WebAuthn needs: maps, text and byte strings, integers. */
-function cbor(v: unknown): Buffer {
-  const head = (major: number, n: number) => {
-    if (n < 24) return Buffer.from([(major << 5) | n]);
-    if (n < 256) return Buffer.from([(major << 5) | 24, n]);
-    if (n < 65536) return Buffer.from([(major << 5) | 25, n >> 8, n & 255]);
-    throw new Error("cbor: too long");
-  };
-  if (typeof v === "number") return v >= 0 ? head(0, v) : head(1, -1 - v);
-  if (typeof v === "string") return Buffer.concat([head(3, Buffer.byteLength(v)), Buffer.from(v)]);
-  if (Buffer.isBuffer(v)) return Buffer.concat([head(2, v.length), v]);
-  if (v instanceof Map) return Buffer.concat([head(5, v.size), ...[...v].flatMap(([k, x]) => [cbor(k), cbor(x)])]);
-  throw new Error(`cbor: ${typeof v}`);
-}
-
-const b64u = (b: Buffer) => b.toString("base64url");
-const sha256 = (b: Buffer | string) => createHash("sha256").update(b).digest();
-
-class Authenticator {
-  readonly keys = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  readonly credentialId = randomBytes(16);
-  counter = 0;
-
-  /** navigator.credentials.create() for @a options (better-auth's registration options). */
-  create(options: { challenge: string; rp: { id: string } }) {
-    const jwk = this.keys.publicKey.export({ format: "jwk" });
-    const cose = cbor(new Map<number, unknown>([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x!, "base64url")], [-3, Buffer.from(jwk.y!, "base64url")]]));
-    const idLen = Buffer.from([this.credentialId.length >> 8, this.credentialId.length & 255]);
-    const authData = Buffer.concat([sha256(options.rp.id), Buffer.from([0x45]), Buffer.alloc(4), Buffer.alloc(16), idLen, this.credentialId, cose]);
-    const clientData = Buffer.from(JSON.stringify({ type: "webauthn.create", challenge: options.challenge, origin: base, crossOrigin: false }));
-    return {
-      id: b64u(this.credentialId),
-      rawId: b64u(this.credentialId),
-      type: "public-key",
-      response: {
-        clientDataJSON: b64u(clientData),
-        attestationObject: b64u(cbor(new Map<string, unknown>([["fmt", "none"], ["attStmt", new Map()], ["authData", authData]]))),
-        transports: ["internal"],
-      },
-      clientExtensionResults: {},
-    };
-  }
-
-  /** navigator.credentials.get() for @a options. */
-  get(options: { challenge: string; rpId?: string }, rpId: string) {
-    this.counter++;
-    const authData = Buffer.concat([sha256(options.rpId ?? rpId), Buffer.from([0x05]), Buffer.from([0, 0, 0, this.counter])]);
-    const clientData = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: options.challenge, origin: base, crossOrigin: false }));
-    const signature = sign("sha256", Buffer.concat([authData, sha256(clientData)]), this.keys.privateKey);
-    return {
-      id: b64u(this.credentialId),
-      rawId: b64u(this.credentialId),
-      type: "public-key",
-      response: { authenticatorData: b64u(authData), clientDataJSON: b64u(clientData), signature: b64u(signature) },
-      clientExtensionResults: {},
-    };
-  }
-}
+// ---- WebAuthn: a software authenticator (test/webauthn.ts)
 
 /** A passkey sign-up as the page does it: the options, the authenticator, the verification (with a session). */
 async function passkeySignUp(jar: Jar, a: Authenticator, name: string) {
@@ -540,7 +481,7 @@ test("passkey-first sign-up from an invite, then passkey sign-in; nothing is mad
   // Without an invite: the ceremony runs, but no account or passkey is made
   const lone = new Jar();
   const usersBefore = await accounts.userCount();
-  const refused = await passkeySignUp(lone, new Authenticator(), "Lone Wolf");
+  const refused = await passkeySignUp(lone, new Authenticator(base), "Lone Wolf");
   assert.equal(refused.status, 403, await refused.clone().text());
   assert.equal(((await refused.json()) as { code: string }).code, INVITE_REQUIRED);
   assert.equal(await accounts.userCount(), usersBefore, "no account made");
@@ -550,7 +491,7 @@ test("passkey-first sign-up from an invite, then passkey sign-in; nothing is mad
   const { code } = await accounts.createInvite({ createdBy: null, uses: 1, days: 1 });
   const jar = new Jar();
   await jar.fetch(`/join/${code}`);
-  const key = new Authenticator();
+  const key = new Authenticator(base);
   const r = await passkeySignUp(jar, key, "Pat Keys");
   assert.equal(r.status, 200, await r.clone().text());
   const s = await sessionOf(jar);

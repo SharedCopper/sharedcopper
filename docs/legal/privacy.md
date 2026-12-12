@@ -13,6 +13,8 @@ into the Service.
 - **Account details**, from the sign-in provider you choose (GitHub, Google, or another provider): your name, email
   address, profile picture, and username there. For a passkey, we store only its public key.
 - **Sign-in sessions:** the IP address and browser (user agent) of each session.
+- **Your acceptance of these terms:** when you accepted, the IP address and browser you accepted from, and, if
+  you sign with a passkey, its signature.
 - **Your content:** the designs, files, and projects you upload or create, their history, and who made each change.
 - **How you use the Service:** your saved view settings, the work the server does for you (such as conversions and
   autoroutes) and how long it takes, and your storage use, to enforce usage limits.

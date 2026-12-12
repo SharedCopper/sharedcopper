@@ -14,6 +14,12 @@ SharedCopper internally, but won't share anything they make.
 - **Only a paid plan, or an admin, turns AI training off** (user, 2026-12-12: "only if paid or admin controlled org").
   Owners see the setting; a server admin changes it (`PUT /api/orgs/<slug>/ai-training`, the org page's AI training
   card). No paid plans exist yet: when they do, the plans that include it turn it off. The accept panel has no switch.
+- **Signed with a passkey where there is one** (user, 2026-12-12: "if they have a passkey, use it to sign. also
+  record IP. if they don't have a passkey, ask them to add one, but don't require it"). The challenge is the SHA-256
+  of a statement (user, both dates, time, nonce); the row keeps the statement, the WebAuthn response and the
+  credential id, so the passkey's public key verifies it later. Every row keeps IP and User-Agent. After a passkey
+  fails or is cancelled the panel offers "Accept without a passkey" (its owner may be away from it, and Settings,
+  where passkeys are managed, is past the gate).
 - **Email addresses are noted in ops** (user, 2026-12-12): commented under `email:` in ops'
   `cloudflare/config/projects/sharedcopper.yaml`, so it's clear which need a recipient later.
 - **Contact addresses:** sharedcopper.com has a catch-all to the user (Cloudflare Email Routing MX). One address per
