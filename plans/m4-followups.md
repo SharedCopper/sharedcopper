@@ -98,10 +98,10 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
       router, zones, basics, groups smokes and item-properties test green, sentinel 2026-12-12. Patch 0110 fixes
       KiCad master's diff pair coupling (see Findings). Not done: dragging a placed pattern's ends (the core's
       point editor handles graphic shapes only); its properties (Target Length etc.) edit and regenerate it.
-      Commit 1e23efe, CI build 48995739229 green. Not on app.sharedcopper.com yet: it runs d828a58. ops#28
-      merged; the next bump, cinderblock/ops#29 (176f229), fails ops' App image check: the image exits at boot
-      with "QUOTAS must be "off" … it is not set" because the pins' `smoke.env` (and sentinel's compose) lack
-      QUOTAS. The ops fix is staged for Cameron's approval.
+      Commit 1e23efe, CI build 48995739229 green. Live on app.sharedcopper.com 2026-12-12 1:55 PM PST (21:55Z),
+      revision 93778cd, via cinderblock/ops#29. That bump first failed ops' App image check (the image exits at
+      boot without QUOTAS); ops cc77fb25 added QUOTAS to the pins' `smoke.env` and sentinel's compose. A manual
+      Renovate run is a dry run unless `dry_run=false`.
 13. [x] Router on WebGPU: `RENDERER=webgpu scripts/layout-test.sh` 2026-12-12, R1–R8 green (B3 the known
     flake), recorded in `m4-results.md`.
 
