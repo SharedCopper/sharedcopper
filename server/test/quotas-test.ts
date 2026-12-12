@@ -18,6 +18,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { eq } from "drizzle-orm";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
@@ -111,6 +112,19 @@ test("private repos: counted per org outside the trash, refused past the limit",
   await q.setOverride(o, null, null);
   assert.equal(await q.override(o), null);
   assert.equal((await q.limits(o)).privateRepos, 2);
+});
+
+test("a server admin's personal org: none of the server's limits, its own still apply", async () => {
+  const o = await org("quota-admin");
+  meta.drizzle.update(t.user).set({ role: "admin" }).where(eq(t.user.id, "user-quota-admin")).run();
+  const q = quotas({ limits: { privateRepos: 0, storageBytes: 1, jobMinutes: 0, openDocs: 0 } });
+  assert.deepEqual(await q.limits(o), NO_LIMITS);
+  await q.checkPrivateRepos(o);
+  await q.setOverride(o, { privateRepos: 2 }, null);
+  assert.deepEqual(await q.limits(o), { ...NO_LIMITS, privateRepos: 2 });
+  // Not an admin: the server's
+  const other = await org("quota-member");
+  assert.deepEqual(await q.limits(other), { privateRepos: 0, storageBytes: 1, jobMinutes: 0, openDocs: 0 });
 });
 
 test("storage: summed per org, measured again after a change, refused when full or too big", async () => {

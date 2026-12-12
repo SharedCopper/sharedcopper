@@ -235,7 +235,8 @@ The CLI scripts (`scripts/project/update-pcb.ts` and `scripts/exchange/exchange-
 ### Usage quotas
 
 `QUOTAS` limits what each organization uses of the server (`server/src/quotas.ts`). A user's personal organization is
-the user. Each limit is per organization:
+the user. Each limit is per organization; a server admin's personal organization has none of them (only its own,
+below):
 
 | Quota | Counts | Going over blocks |
 |---|---|---|

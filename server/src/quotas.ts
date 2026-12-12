@@ -10,7 +10,8 @@
 //   open-docs      its documents open in a page at once (a WebSocket client on them)
 //
 // The limits are the server's (QUOTAS: "off", or e.g. "private-repos=3,storage=500MB,job-minutes=120,open-docs=10";
-// a quota left out has no limit), and a server admin may set an org's own over them (org_quota_overrides). That is
+// a quota left out has no limit; a server admin's personal org has none of them), and a server admin may set an
+// org's own over them (org_quota_overrides). That is
 // the seam for plans later: limits(orgId) is the one place that says what an org may use.
 //
 // Going over never takes anything away, and never stops anyone getting their data out: a quota blocks only what
@@ -179,9 +180,16 @@ export class Quotas {
     await d.insert(t.orgQuotaOverrides).values(row).onConflictDoUpdate({ target: t.orgQuotaOverrides.orgId, set: { limits: row.limits, at: row.at, by } }).run();
   }
 
-  /** What org @a orgId may use: the server's limits, with its own over them. */
+  /** What org @a orgId may use: the server's limits, with its own over them. A server admin's personal org has none
+   *  of the server's (Cameron, 2026-12-12: "i'm admin"); its own, if an admin sets them, still apply. */
   async limits(orgId: string): Promise<QuotaLimits> {
-    return { ...this.server, ...(await this.override(orgId)) };
+    return { ...((await this.adminsOwn(orgId)) ? NO_LIMITS : this.server), ...(await this.override(orgId)) };
+  }
+
+  /** Whether org @a orgId is a server admin's personal org. */
+  private async adminsOwn(orgId: string): Promise<boolean> {
+    const personalOf = (await this.opts.accounts.orgById(orgId))?.personalOf;
+    return personalOf ? ((await this.opts.accounts.userInfo(personalOf))?.admin ?? false) : false;
   }
 
   /** Org @a orgId's private repos outside the trash. */
