@@ -917,7 +917,7 @@ test("quotas: making a repo private, or moving one into an org, needs room there
       get(path, { method: "PATCH", body: JSON.stringify(body), headers: { "content-type": "application/json" } }, "u-quota-a");
     let r = await patch({ visibility: "private" });
     assert.equal(r.status, 403);
-    assert.equal(((await r.json()) as { error: string }).error, '"quota-a" has 1 of its 1 private repo: make one public or delete one first (usage: /quota-a#usage)');
+    assert.equal(((await r.json()) as { error: string }).error, '"quota-a" has 1 private repo (limit 1): make one public or delete one first (usage: /quota-a#usage)');
     assert.equal((await accounts.repo(open.id))?.visibility, "public", "nothing changed");
     // A server admin's limit for the org lets it
     await q.setOverride(owner.id, { privateRepos: 2 }, null);
@@ -926,12 +926,12 @@ test("quotas: making a repo private, or moving one into an org, needs room there
     await q.setOverride(other.id, { privateRepos: 5, storageBytes: 300 }, null);
     r = await patch({ org: "quota-b" });
     assert.equal(r.status, 403);
-    assert.match(((await r.json()) as { error: string }).error, /^"quota-b" uses 0 B of its 300 B of storage and this needs 400 B: delete something to make room/);
+    assert.match(((await r.json()) as { error: string }).error, /^"quota-b" uses 0 B of 300 B of storage, and this needs 400 B: delete something to make room/);
     assert.equal((await accounts.repo(open.id))?.orgId, owner.id, "it stays");
     await q.setOverride(other.id, { privateRepos: 0, storageBytes: null }, null);
     r = await patch({ org: "quota-b" });
     assert.equal(r.status, 403, "a private repo needs a private repo's room there too");
-    assert.match(((await r.json()) as { error: string }).error, /^"quota-b" has 0 of its 0 private repos/);
+    assert.match(((await r.json()) as { error: string }).error, /^"quota-b" has 0 private repos \(limit 0\)/);
     await q.setOverride(other.id, null, null);
     assert.equal((await patch({ org: "quota-b" })).status, 200);
   } finally {

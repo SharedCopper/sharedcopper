@@ -115,7 +115,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
 
   // ---- Usage: the quotas of the user's own org (an org's members see its usage on its page)
   const own = me.orgs.find((o) => o.personal);
-  if (own) main.append(usageCard(own.slug, "What your own repos use of this server. Organizations you're in show theirs on their pages. Going over a limit never deletes anything: it only stops what would use more."));
+  if (own) main.append(usageCard(own.slug, "What your personal repos use on this server. Your organizations show theirs on their own pages. Reaching a limit never deletes or locks anything, and downloads always work."));
 
   // ---- Sign-in: passkeys and linked providers, rendered together (the last one can't go)
   const signIn = h("div");

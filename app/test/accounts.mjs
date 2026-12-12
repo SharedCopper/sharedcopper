@@ -616,10 +616,10 @@ try {
         onSettings[0].meter === `${before.privateRepos} of ${before.privateRepos}` &&
         / of 500 MB$/.test(onSettings[1].amount) &&
         /^[\d.]+ of 120 minutes$/.test(onSettings[2].amount) &&
-        /^\d+ open now · no limit$/.test(onSettings[3].amount) &&
+        /^\d+ · no limit$/.test(onSettings[3].amount) &&
         onSettings[3].meter === null &&
         refusal?.status === 403 &&
-        new RegExp(`^"${TEST_ORG}" has \\d+ of its \\d+ private repos?: make one public or delete one first \\(usage: /${TEST_ORG}#usage\\)$`).test(refusal.error) &&
+        new RegExp(`^"${TEST_ORG}" has \\d+ private repos? \\(limit \\d+\\): make one public or delete one first \\(usage: /${TEST_ORG}#usage\\)$`).test(refusal.error) &&
         after.privateRepos === before.privateRepos &&
         modes.join() === "own,own,own,server" &&
         JSON.stringify(saved.override) === JSON.stringify({ privateRepos: before.privateRepos + 5, jobMinutes: 120 }) &&

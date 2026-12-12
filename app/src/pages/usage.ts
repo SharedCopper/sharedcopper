@@ -4,7 +4,7 @@
 // repos, storage, job minutes this month, open documents), each "used of limit" or "no limit". On Settings (the
 // user's own org) and on an org's page for its members, with the id "usage" (the server's refusals point at
 // /<org>#usage). GET /api/orgs/<org>/usage. A server admin also sets the org's own limits there (PUT
-// /api/orgs/<org>/quota): each one the server's, none, or a number.
+// /api/orgs/<org>/quota): each one the default (the server's), none, or a number.
 
 import type { OrgUsage, QuotaKind, QuotaLimits } from "../account-types";
 import { formatBytes } from "../bytes";
@@ -36,6 +36,8 @@ function quotaRow(r: Row) {
     const state = share >= 1 ? "full" : share >= 0.8 ? "near" : "ok";
     const fill = h("span", { className: "quota-fill" });
     fill.style.width = `${(share * 100).toFixed(1)}%`;
+    // (Nothing used, nothing drawn: the sliver a little use gets would read as some)
+    if (r.used <= 0) fill.hidden = true;
     li.dataset.state = state;
     li.append(
       h(
@@ -53,9 +55,9 @@ function quotaRow(r: Row) {
 /** What a full quota stops, said where it's full. */
 const FULL: Record<QuotaKind, string> = {
   privateRepos: "At the limit: make a repo public or delete one to add another private one.",
-  storageBytes: "Full: uploads, imports and pushes wait until something is deleted. Editing goes on.",
-  jobMinutes: "Used up: DRC, ERC, exports, renders and autoroutes wait for next month. Downloads still work.",
-  openDocs: "At the limit: close a document in another tab to open one more.",
+  storageBytes: "Full: uploads, imports, and pushes stop until something is deleted. Editing and downloads still work.",
+  jobMinutes: "Used up: DRC, ERC, exports, renders, zone fills, and autoroutes stop until it resets. Downloads still work.",
+  openDocs: "At the limit: one must close, yours or a teammate's, before another opens.",
 };
 
 /** The rows of usage @a u. */
@@ -69,17 +71,17 @@ const rows = (u: OrgUsage) => [
     limit: u.limits.jobMinutes,
     show: minutes,
     unit: "minutes",
-    note: h("span", {}, "DRC, ERC, exports, renders, zone fills and autoroutes. Counts again from ", time(u.month.resets), "."),
+    note: h("span", {}, "DRC, ERC, exports, renders, zone fills, and autoroutes. Resets ", time(u.month.resets), "."),
   }),
-  quotaRow({ kind: "openDocs", label: "Documents open", used: u.openDocs, limit: u.limits.openDocs, show: String, unit: "open now" }),
+  quotaRow({ kind: "openDocs", label: "Open documents", used: u.openDocs, limit: u.limits.openDocs, show: String }),
 ];
 
 /** How each limit is set in the admin's form: its label, and its unit in the box (storage in MB). */
 const LIMITS: { kind: QuotaKind; label: string; unit: string; scale: number; show: (n: number) => string }[] = [
   { kind: "privateRepos", label: "Private repos", unit: "repos", scale: 1, show: String },
   { kind: "storageBytes", label: "Storage", unit: "MB", scale: 1e6, show: formatBytes },
-  { kind: "jobMinutes", label: "Server job minutes a month", unit: "minutes", scale: 1, show: String },
-  { kind: "openDocs", label: "Documents open at once", unit: "documents", scale: 1, show: String },
+  { kind: "jobMinutes", label: "Server job minutes per month", unit: "minutes", scale: 1, show: String },
+  { kind: "openDocs", label: "Open documents at once", unit: "documents", scale: 1, show: String },
 ];
 
 type Mode = "server" | "none" | "own";
@@ -96,7 +98,7 @@ function limitsForm(slug: string, u: OrgUsage & { base: QuotaLimits }, done: (u:
     const pick = segmented<Mode>(
       l.label,
       [
-        { value: "server", label: base === null ? "Server's: no limit" : `Server's: ${l.show(base)}` },
+        { value: "server", label: base === null ? "Default: no limit" : `Default: ${l.show(base)}` },
         { value: "none", label: "No limit" },
         { value: "own", label: "Set" },
       ],
@@ -119,7 +121,7 @@ function limitsForm(slug: string, u: OrgUsage & { base: QuotaLimits }, done: (u:
       const n = Number(box.input.value.trim());
       if (!box.input.value.trim() || !Number.isFinite(n) || n < 0) {
         box.input.focus();
-        return status.set(`${l.label}: type a number, 0 or more.`, true);
+        return status.set(`${l.label}: enter a number, 0 or more.`, true);
       }
       limits[l.kind] = Math.round(n * l.scale);
     }
@@ -129,14 +131,14 @@ function limitsForm(slug: string, u: OrgUsage & { base: QuotaLimits }, done: (u:
       done(fresh);
       status.set("Saved.");
     } catch (err) {
-      status.set(`Not saved: ${(err as Error).message}`, true);
+      status.set(`Couldn't save limits: ${(err as Error).message}`, true);
     }
   };
   return h(
     "form",
     { className: "quota-limits", id: "quota-limits", "aria-label": "This organization's limits", onsubmit: save },
-    h("h3", { text: "This organization's limits" }),
-    h("p", { className: "muted small", text: "Server admins only. Lowering one never takes anything away: it only stops what would use more." }),
+    h("h3", { text: "Limits (server admins only)" }),
+    h("p", { className: "muted small", text: "Default follows the server's setting. Lowering a limit never deletes anything: it only stops what would go over it." }),
     ...controls.map((c) => c.el),
     h("button", { type: "submit", className: "primary", id: "save-limits", text: "Save limits" }),
     status.el,
@@ -159,7 +161,7 @@ export function usageCard(slug: string, intro: string) {
       if (location.hash === "#usage") el.scrollIntoView({ block: "start" });
     },
     (e: Error) => {
-      status.textContent = `Usage couldn't load: ${e.message}`;
+      status.textContent = `Couldn't load usage: ${e.message}`;
       status.classList.add("error");
     },
   );

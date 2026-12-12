@@ -63,8 +63,8 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
       usageCard(
         org.slug,
         org.personal
-          ? "What these repos use of this server. Going over a limit never deletes anything: it only stops what would use more."
-          : `What ${org.name}'s repos use of this server, whoever made them. Going over a limit never deletes anything: it only stops what would use more.`,
+          ? `What ${org.name}'s repos use on this server. Reaching a limit never deletes or locks anything, and downloads always work.`
+          : `Shared by all of ${org.name}'s repos and members. Reaching a limit never deletes or locks anything, and downloads always work.`,
       ),
     );
 

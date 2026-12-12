@@ -46,7 +46,9 @@ quotas and also show users used quotas to them"). The numbers for app.sharedcopp
        compose (ops d58b377e, user's yes 2026-12-12); SharedCopper master pushed. The deploy follows on its own.
 7. [x] An admin's form in the Usage card (user, 2026-12-12: yes): each limit the server's, none, or a number;
        `OrgUsage.base` (admins) says what the server's is. accounts.mjs A14 drives it (29/29 on sentinel, 2026-12-12).
-8. [ ] **Current.** Gemini 4 Neon review of the new copy (Usage card, limits form, refusal messages).
+8. [x] Gemini 4 Neon review of the new copy (2026-12-12): job lists agree (zone fills), "Resets", Oxford commas, intros
+       say nothing locks and downloads work, "Open documents", "Default: N" in the form (ruled off), refusals as
+       "has N (limit M)" and the reset with its time. Kept the status line under Save (as every other form).
 
 ## Findings / gotchas
 

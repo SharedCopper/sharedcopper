@@ -289,7 +289,7 @@ export class Quotas {
       const org = await this.org(orgId);
       throw new QuotaError(
         "privateRepos",
-        `${org.label} has ${n} of its ${limit} private ${limit === 1 ? "repo" : "repos"}: make one public or delete one first (${org.usage})`,
+        `${org.label} has ${n} private ${n === 1 ? "repo" : "repos"} (limit ${limit}): make one public or delete one first (${org.usage})`,
       );
     }
   }
@@ -301,8 +301,8 @@ export class Quotas {
     const used = await this.storage(orgId);
     if (used >= limit || used + adding > limit) {
       const org = await this.org(orgId);
-      const what = adding > 0 && used < limit ? ` and this needs ${formatBytes(adding)}` : "";
-      throw new QuotaError("storageBytes", `${org.label} uses ${formatBytes(used)} of its ${formatBytes(limit)} of storage${what}: delete something to make room (${org.usage})`);
+      const what = adding > 0 && used < limit ? `, and this needs ${formatBytes(adding)}` : "";
+      throw new QuotaError("storageBytes", `${org.label} uses ${formatBytes(used)} of ${formatBytes(limit)} of storage${what}: delete something to make room (${org.usage})`);
     }
   }
 
@@ -313,7 +313,7 @@ export class Quotas {
     if ((await this.jobMs(orgId)) >= limit * 60_000) {
       const org = await this.org(orgId);
       const resets = new Date(monthOf(this.now()).resets).toISOString().slice(0, 10);
-      throw new QuotaError("jobMinutes", `${org.label} has used its ${limit} job minutes this month; they reset on ${resets} (UTC) (${org.usage})`);
+      throw new QuotaError("jobMinutes", `${org.label} has used all ${limit} of its server job minutes this month; they reset ${resets} 00:00 UTC (${org.usage})`);
     }
   }
 
@@ -328,7 +328,7 @@ export class Quotas {
     const n = await this.openDocs(orgId, docId);
     if (n < limit) return null;
     const org = await this.org(orgId);
-    return `${org.label} has ${n} documents open in pages, its limit: close one to open this one (${org.usage})`;
+    return `${org.label} has ${n} documents open (limit ${limit}): one must close, in any tab or a teammate's, before this one opens (${org.usage})`;
   }
 
   /** Charges the jobs on document @a docId to its org (its repo's org when each job starts: a repo may move). */

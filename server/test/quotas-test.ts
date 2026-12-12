@@ -98,14 +98,14 @@ test("private repos: counted per org outside the trash, refused past the limit",
   assert.equal(await q.privateRepos(o), 1);
   await q.checkPrivateRepos(o);
   const b = await accounts.createRepo({ orgId: o, name: "b", visibility: "private" });
-  await assert.rejects(q.checkPrivateRepos(o), refused("privateRepos", /^"repos" has 2 of its 2 private repos: make one public or delete one first \(usage: \/repos#usage\)$/));
+  await assert.rejects(q.checkPrivateRepos(o), refused("privateRepos", /^"repos" has 2 private repos \(limit 2\): make one public or delete one first \(usage: \/repos#usage\)$/));
   // (Adding none: making a private repo private again)
   await q.checkPrivateRepos(o, 0);
   await accounts.trashRepo(b.id, "trash-folder");
   await q.checkPrivateRepos(o);
   // An admin's limit for the org replaces the server's; null is none
   await q.setOverride(o, { privateRepos: 1 }, null);
-  await assert.rejects(q.checkPrivateRepos(o), refused("privateRepos", /1 of its 1 private repo:/));
+  await assert.rejects(q.checkPrivateRepos(o), refused("privateRepos", /has 1 private repo \(limit 1\):/));
   await q.setOverride(o, { privateRepos: null }, null);
   await q.checkPrivateRepos(o, 50);
   assert.deepEqual(await q.override(o), { privateRepos: null });
@@ -145,7 +145,7 @@ test("storage: summed per org, measured again after a change, refused when full 
   assert.equal(await q.storage(o), 750);
   await q.checkStorage(o);
   await q.checkStorage(o, 250);
-  await assert.rejects(q.checkStorage(o, 251), refused("storageBytes", /^"storage" uses 750 B of its 1.0 KB of storage and this needs 251 B: delete something/));
+  await assert.rejects(q.checkStorage(o, 251), refused("storageBytes", /^"storage" uses 750 B of 1.0 KB of storage, and this needs 251 B: delete something/));
   now += 11 * 60_000;
   assert.equal(await q.storage(o), 900);
   meter.each = 500;
@@ -154,7 +154,7 @@ test("storage: summed per org, measured again after a change, refused when full 
   meter.each = 550;
   q.storageChanged(a.id);
   // Full: anything more is refused, even of unknown size
-  await assert.rejects(q.checkStorage(o), refused("storageBytes", /uses 1.0 KB of its 1.0 KB of storage: delete something to make room \(usage: \/storage#usage\)$/));
+  await assert.rejects(q.checkStorage(o), refused("storageBytes", /uses 1.0 KB of 1.0 KB of storage: delete something to make room \(usage: \/storage#usage\)$/));
 });
 
 test("FsStorageMeter: the bytes under the data dir's paths, missing ones 0", async () => {
@@ -178,7 +178,7 @@ test("job minutes: per org and month, refused once used up", async () => {
   assert.equal(await q.jobMs(o), 90_000);
   await q.checkJobs(o);
   await q.charge(o, 30_000);
-  await assert.rejects(q.checkJobs(o), refused("jobMinutes", /^"jobs" has used its 2 job minutes this month; they reset on 2027-01-01 \(UTC\) \(usage: \/jobs#usage\)$/));
+  await assert.rejects(q.checkJobs(o), refused("jobMinutes", /^"jobs" has used all 2 of its server job minutes this month; they reset 2027-01-01 00:00 UTC \(usage: \/jobs#usage\)$/));
   // The next month starts again
   now = Date.UTC(2027, 0, 1, 0, 1);
   assert.equal(await q.jobMs(o), 0);
@@ -201,7 +201,7 @@ test("a document's jobs are admitted and charged to its repo's org", async () =>
   await meter.admit();
   meter.charge(15_000);
   await new Promise((r) => setTimeout(r, 50));
-  await assert.rejects(meter.admit(), refused("jobMinutes", /"docjobs" has used its 1 job minutes/));
+  await assert.rejects(meter.admit(), refused("jobMinutes", /"docjobs" has used all 1 of its server job minutes/));
   // A document with no repo (a --doc one) counts for no one
   const none = q.docMeter("nowhere");
   await none.admit();
@@ -217,7 +217,7 @@ test("open documents: one more until the limit, an open one again any time", asy
   const q = quotas({ limits: { openDocs: 2 }, inUse, docs: { d1: r.id, "sch:p1": r.id, d3: r.id, x1: s.id, x2: s.id } });
   assert.equal(await q.openDocs(o), 2);
   assert.equal(await q.admitDoc("d1"), null);
-  assert.match((await q.admitDoc("d3"))!, /^"docs" has 2 documents open in pages, its limit: close one to open this one \(usage: \/docs#usage\)$/);
+  assert.match((await q.admitDoc("d3"))!, /^"docs" has 2 documents open \(limit 2\): one must close, in any tab or a teammate's, before this one opens \(usage: \/docs#usage\)$/);
   assert.equal(await q.admitDoc("x2"), null);
   inUse.splice(0, 1);
   assert.equal(await q.admitDoc("d3"), null);

@@ -231,12 +231,15 @@
   color: var(--danger);
 }
 
-/* A server admin's form for the org's own limits: a choice per quota, a box beside it when it's a number */
+/* A server admin's form for the org's own limits: a choice per quota, a box beside it when it's a number. Ruled off
+   from the usage every member sees */
 .quota-limits {
   display: grid;
   gap: 12px;
   justify-items: start;
   margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 
 .quota-limits h3,
