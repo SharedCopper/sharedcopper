@@ -68,7 +68,8 @@
  *
  * Assign Footprints (cvpcb.h; CvPcb's model): footprintInfoRows(libDir), cvpcbSetFootprintInfo(json),
  *   cvpcbSymbols(sch, libRoot, allowDuplicateSheetNames), cvpcbFootprints(sch, requestJson),
- *   cvpcbAssign(sch, requestJson) -> ops on the schematic, cvpcbLibraryDir(sch, libRoot, nickname)
+ *   cvpcbAssign(sch, requestJson) -> ops on the schematic, cvpcbLibraryDir(sch, libRoot, nickname),
+ *   projectFootprintCatalog(sch, libRoot) (the board's footprint chooser and Change Footprint)
  *
  * Symbol Fields Table and BOM (sch_fields_table.h; the dialog's model, kicad-cli's BOM jobs):
  *   schFieldsTableOpen(sch, requestJson), schFieldsTableView(sch), schFieldsTableDo(sch, actionsJson)
@@ -352,6 +353,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "cvpcbFootprints", &SHAREDCOPPER::CvpcbFootprints );
     emscripten::function( "cvpcbAssign", &SHAREDCOPPER::CvpcbAssign );
     emscripten::function( "cvpcbLibraryDir", &SHAREDCOPPER::CvpcbLibraryDir );
+    emscripten::function( "projectFootprintCatalog", &SHAREDCOPPER::ProjectFootprintCatalog );
     // Symbol Fields Table and BOM (sch_fields_table.h)
     emscripten::function( "schFieldsTableOpen", &SHAREDCOPPER::SchFieldsTableOpen );
     emscripten::function( "schFieldsTableView", &SHAREDCOPPER::SchFieldsTableView );

@@ -147,19 +147,21 @@ Use the buttons in **Copper Zones** (or the right-click menu) to refill by hand:
 
 ### Adding footprints from libraries
 
-Click **Add part** in the toolbar or press `A` to open the **Add Footprint** dialog over KiCad's official footprint
-libraries (bundled at a pinned release and fetched one library at a time on demand). Search by library, name,
+Click **Add part** in the toolbar or press `A` to open the **Add Footprint** dialog over the project's own footprint
+libraries (the ones its `fp-lib-table` names, such as `${KIPRJMOD}/<name>.pretty`, marked **project** in the list)
+and KiCad's official footprint libraries (bundled at a pinned release and fetched one library at a time on demand).
+As in KiCad, a project library hides the official library with the same name. Search by library, name,
 description, or keywords, preview the footprint, and click **Place** (or double-click a result). Move the footprint
 with the pointer (`R` / `Shift+R` rotates, `F` flips to the back side), then click to place it.
 
 ### Updating and changing footprints
 
 - **Update**: select a footprint and click **Update** under **Library Footprint** in the **Inspector** (or right-click
-  and choose **Update from Library**) to refresh it from KiCad's official libraries.
+  and choose **Update from Library**) to refresh it from its library (the project's own, or KiCad's official one).
 - **Change Footprint**: select one or more footprints and click **Change…** (or **Change footprints…** for a
   multi-selection, or right-click and choose **Change Footprint…**). In the **Change Footprint** dialog, choose the
   scope under **Apply to** (the single footprint, all footprints with the same library ID, all with the same value, or
-  all selected footprints), search for the replacement, set **Keep existing Reference/Value text layers, sizes &
+  all selected footprints), search for the replacement (from the project's libraries or the official ones), set **Keep existing Reference/Value text layers, sizes &
   positions** and **Match pad positions when origin shifts**, and click **Change Footprint**. The exchange applies as
   one undoable edit.
 

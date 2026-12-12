@@ -31,7 +31,7 @@ import { PcbDrawingTool } from "./drawing";
 import { PointEditor } from "./point-edit";
 import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { ChangeFootprintDialog } from "./exchange-dialog";
-import { drawPreview, FootprintLibrary, PlaceTool } from "./footprints";
+import { drawPreview, FootprintLibrary, matchCount, matchOptions, PlaceTool } from "./footprints";
 import { HistoryPanel } from "./history-panel";
 import { McadPanel } from "./mcad-panel";
 import { ProposalsPanel } from "./proposals-panel";
@@ -761,8 +761,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const updateFootprintById = async (kiid: string) => {
     const { id } = await page.client.request("sharedcopper.edit.v1.FootprintLibId", { kiid });
     await fplib.load().catch(() => null);
+    await fplib.loadProject();
     if (!id || !fplib.has(id.lib)) {
-      page.status(`${id ? `${id.lib}:${id.name}` : "This footprint"}: not in KiCad's official libraries`);
+      page.status(`${id ? `${id.lib}:${id.name}` : "This footprint"}: not in the project's libraries or KiCad's official ones`);
       return;
     }
     await fplib.ensure(id.lib);
@@ -799,16 +800,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   let previewed: Awaited<ReturnType<typeof fplib.preview>> | null = null;
   const fillResults = () => {
     const found = fplib.search(fpSearch.value);
-    fpResults.replaceChildren(
-      ...found.map((f) =>
-        Object.assign(document.createElement("option"), {
-          value: `${f.lib}:${f.name}`,
-          textContent: `${f.lib}:${f.name}`,
-          title: `${f.descr}\n${f.tags}\n${f.pads} pads ${f.kind}`,
-        }),
-      ),
-    );
-    $("fp-count").textContent = `${found.length}${found.length === 200 ? "+" : ""} of ${fplib.index?.footprints.length ?? 0}`;
+    fpResults.replaceChildren(...matchOptions(found));
+    $("fp-count").textContent = matchCount(fplib, found);
   };
   const showPreview = async () => {
     const [lib, fpName] = fpResults.value.split(":");
@@ -839,6 +832,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         textContent: "CC-BY-SA 4.0 with the KiCad libraries exception",
       });
       $("fp-license").append(a, document.createTextNode(", "), license);
+      const missing = await fplib.loadProject();
+      if (missing.length) page.status(missing.join(" "));
     } catch (e) {
       page.status(String(e));
       return;

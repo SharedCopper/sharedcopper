@@ -30,6 +30,7 @@ import type {
   EditResult,
   Envelope,
   Events,
+  FootprintPreview,
   FrameStats,
   LayerInfo,
   OnSurface,
@@ -54,6 +55,7 @@ import type {
   TextAndGraphicsInfo,
   PadProperties,
   PointEditResult,
+  ProjectFootprintCatalog,
   BoardRemovals,
   BoardSetup,
   FieldsTable,
@@ -188,6 +190,7 @@ interface KiCadCore {
   cvpcbFootprints(sch: number, requestJson: string): string;
   cvpcbAssign(sch: number, requestJson: string): string;
   cvpcbLibraryDir(sch: number, libRoot: string, nickname: string): string;
+  projectFootprintCatalog(sch: number, libRoot: string): string;
   schFieldsTableOpen(sch: number, requestJson: string): string;
   schFieldsTableView(sch: number): string;
   schFieldsTableDo(sch: number, actionsJson: string): string;
@@ -330,6 +333,9 @@ const FPLIB_ROOT = "/fplib";
 /** Footprints of the official libraries' info the core has (Assign Footprints), once loaded. */
 let fpInfoCount: number | null = null;
 const libDir = (lib: string) => `${FPLIB_ROOT}/${lib}.pretty`;
+/** A footprint library's folder for the board: with the project's schematic open, its own table first
+ * (a project library hides the official one of the same nickname, as pcbnew's project table does). */
+const fpDir = (c: KiCadCore, lib: string) => (sch ? c.cvpcbLibraryDir(sch, FPLIB_ROOT, lib) : libDir(lib));
 
 let core: KiCadCore | null = null;
 let board = 0;
@@ -1262,11 +1268,19 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.schedit.v1.SetField"({ kiid, field }) {
     return schEdit((c, s) => c.schEditSetField(s, kiid, JSON.stringify(field)));
   },
+  "sharedcopper.fplib.v1.Project"() {
+    // No schematic open: no project, so no project libraries (the official ones only)
+    if (!sch) return { ok: true, libs: [] };
+    return JSON.parse(need().projectFootprintCatalog(sch, FPLIB_ROOT)) as ProjectFootprintCatalog;
+  },
   "sharedcopper.fplib.v1.Preview"({ lib, name }) {
-    return { preview: JSON.parse(need().footprintPreview(libDir(lib), name)) };
+    const c = need();
+    const preview = JSON.parse(c.footprintPreview(fpDir(c, lib), name)) as FootprintPreview;
+    // (the core names the library by its folder; a project library's nickname can differ)
+    return { preview: preview.ok ? { ...preview, lib } : preview };
   },
   "sharedcopper.edit.v1.AddFootprint"({ lib, name, x, y, rotation, side }) {
-    return edit((c, b) => c.editAddFootprint(b, libDir(lib), name, x, y, JSON.stringify({ lib, rotation: rotation ?? 0, side: side ?? "front" })));
+    return edit((c, b) => c.editAddFootprint(b, fpDir(c, lib), name, x, y, JSON.stringify({ lib, rotation: rotation ?? 0, side: side ?? "front" })));
   },
   // With the project's schematic open, its footprint library table is searched first (the project's
   // own libraries, as pcbnew's project table)

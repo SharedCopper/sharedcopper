@@ -52,6 +52,13 @@ std::string CvpcbAssign( int aSch, const std::string& aRequestJson );
 
 /// The library folder of a footprint library for this schematic's project (its own table first).
 std::string CvpcbLibraryDir( int aSch, const std::string& aLibRoot, const std::string& aNickname );
+
+/// The project's own footprint libraries, for the board's footprint chooser and Change Footprint
+/// (pcbnew's project table): {"ok", "libs": [{"nickname", "uri" (as the table writes it), "error"?
+/// (missing or unreadable), "footprints": [[name, description, keywords, numberedPadCount, kind
+/// ("smd" | "tht" | "mixed" | "")], ...]}]}, in the table's nickname order. Each hides the official
+/// library of the same nickname, as KiCad's project table hides a global row.
+std::string ProjectFootprintCatalog( int aSch, const std::string& aLibRoot );
 } // namespace SHAREDCOPPER
 
 #endif

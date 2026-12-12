@@ -14,6 +14,8 @@
 //       as one op group on the schematic; Alice's schematic has it
 //   U7  "Delete footprints with no symbols" and the report's severity chips
 //   U8  phone width (390 px): the panel from the edit actions fits the screen; a tap updates the PCB
+//   U9  the project's own footprint library on the board: the footprint chooser lists it first (marked),
+//       places from it; Change Footprint to one of its footprints; Bob has both; both undone
 // Then the project downloaded for KiCad 10.0 (board and schematic) is written to <out>/kicad10/ for
 // scripts/compare/sch-v10-check.sh and scripts/compare/v10-check.sh.
 //
@@ -356,6 +358,66 @@ try {
       ...c,
     });
     await phone.ctx.close();
+  }
+
+  // U9 the project's own footprint library (complex_hierarchy.pretty, ${KIPRJMOD} in its fp-lib-table) on the board:
+  // the chooser lists it first, marked, previews and places from it; Change Footprint picks from it. Both undone.
+  {
+    const PROJ_FP = "complex_hierarchy:DIP-8_W7.62mm_LongPads";
+    const fpsBefore = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).length;
+    await ev(alice, () => document.getElementById("add-footprint").click());
+    await alice.page.waitForFunction(() => document.getElementById("fp-chooser").open, null, { timeout: 30000 });
+    await alice.page.fill("#fp-search", "DIP-8_W7.62mm_LongPads");
+    // (the search runs after a short pause in typing: wait for its list, not the one before it)
+    await alice.page.waitForFunction(() => { const o = [...document.getElementById("fp-results").options]; return o.length > 0 && o.every((x) => x.value.includes("DIP-8_W7.62mm_LongPads")); }, null, { timeout: 5000 });
+    const listed = await ev(alice, () => [...document.getElementById("fp-results").options].map((o) => ({ value: o.value, text: o.textContent })));
+    await alice.page.selectOption("#fp-results", PROJ_FP);
+    await alice.page.waitForFunction(() => document.getElementById("fp-info").textContent.includes("pads"), null, { timeout: 30000 });
+    await alice.page.click("#fp-place");
+    await alice.page.waitForFunction(() => !!window.sharedcopper.collab.placeTool.pending);
+    const pending = await ev(alice, () => ({ lib: window.sharedcopper.collab.placeTool.pending.lib, name: window.sharedcopper.collab.placeTool.pending.name }));
+    const placedR = await ev(alice, () => window.sharedcopper.collab.placeTool.placeAt({ x: 250e6, y: 40e6 }).then((r) => ({ ok: r?.ok, error: r?.error })));
+    const c1 = await converge([alice, bob]);
+    const added = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).filter((f) => f.ref === "REF**");
+    const addedInfo = added.length === 1 ? await ev(bob, (k) => window.sharedcopper.collab.footprintInfo(k), "REF**") : null;
+    const fpsAfter = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).length;
+
+    // Change Footprint on a resistor to another of the project's footprints
+    const ref = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).map((x) => x.ref).filter((r) => /^R\d/.test(r)).sort()[0];
+    const before = await fp(alice, ref);
+    const TO = "complex_hierarchy:D_DO-35_SOD27_P7.62mm_Horizontal";
+    await ev(alice, (k) => window.sharedcopper.collab.info(k).then((i) => window.sharedcopper.collab.exchangeDialog.open(i)), before.kiid);
+    await alice.page.waitForFunction(() => document.getElementById("fp-exchange-dialog").open, null, { timeout: 30000 });
+    await alice.page.fill("#fpx-search", "D_DO-35_SOD27");
+    await alice.page.waitForFunction((id) => [...document.getElementById("fpx-results").options].some((o) => o.value === id), TO, { timeout: 5000 });
+    await alice.page.selectOption("#fpx-results", TO);
+    await alice.page.waitForFunction(() => !document.getElementById("fpx-apply").disabled, null, { timeout: 30000 });
+    const seq0 = await boardSeq();
+    await alice.page.click("#fpx-apply");
+    const t0 = Date.now();
+    while ((await boardSeq()) === seq0 && Date.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 200));
+    const c2 = await converge([alice, bob]);
+    const changed = await fp(bob, ref);
+
+    // Both undone (the download below is the project as U8 left it)
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    const c3 = await converge([alice, bob]);
+    const restored = await fp(bob, ref);
+    const fpsUndone = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).length;
+    step({
+      name: "U9 the project's own library on the board: the chooser lists it first (marked), places from it; Change Footprint to one of its footprints; Bob has both; undone",
+      ok: listed[0]?.value === PROJ_FP && /· project$/.test(listed[0]?.text ?? "") && listed.some((o) => o.value === "Package_DIP:DIP-8_W7.62mm_LongPads") &&
+        pending.lib === "complex_hierarchy" && placedR.ok && c1.converged && fpsAfter === fpsBefore + 1 && addedInfo?.libId === PROJ_FP &&
+        c2.converged && changed?.libId === TO && before.libId !== TO &&
+        c3.converged && restored?.libId === before.libId && fpsUndone === fpsBefore,
+      listed: listed.slice(0, 4),
+      pending,
+      placedR,
+      added: addedInfo && { libId: addedInfo.libId },
+      change: { ref, from: before.libId, to: changed?.libId, restored: restored?.libId },
+      counts: [fpsBefore, fpsAfter, fpsUndone],
+    });
   }
 
   // The project for KiCad 10.0 (board and sheets), for the round trips

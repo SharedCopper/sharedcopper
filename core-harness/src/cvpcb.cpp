@@ -14,6 +14,7 @@
 #include <footprint_info.h>
 #include <lib_id.h>
 #include <netlist_reader/pcb_netlist.h>
+#include <pad.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <project.h>
 #include <project/project_file.h>
@@ -146,8 +147,25 @@ std::optional<json> readCvpcbNetlist( int aSch, bool aAllowDuplicateSheetNames, 
 }
 
 
-/// FOOTPRINT_INFO_IMPL::load() on every footprint of a library folder, one reader for the folder.
-json footprintInfoRows( const std::string& aLibDir, std::string* aError )
+/// The pad kinds a footprint has, as the official libraries' index names them (scripts/fplib/bundle.mjs):
+/// "smd", "tht", "mixed" or "".
+const char* padKind( const FOOTPRINT& aFp )
+{
+    bool smd = false, tht = false;
+
+    for( const PAD* pad : aFp.Pads() )
+    {
+        smd |= pad->GetAttribute() == PAD_ATTRIB::SMD;
+        tht |= pad->GetAttribute() == PAD_ATTRIB::PTH;
+    }
+
+    return smd ? ( tht ? "mixed" : "smd" ) : tht ? "tht" : "";
+}
+
+
+/// FOOTPRINT_INFO_IMPL::load() on every footprint of a library folder, one reader for the folder
+/// (@a aKind: each row also has the footprint's padKind()).
+json footprintInfoRows( const std::string& aLibDir, std::string* aError, bool aKind = false )
 {
     json rows = json::array();
 
@@ -174,11 +192,18 @@ json footprintInfoRows( const std::string& aLibDir, std::string* aError )
             if( !fp ) // FOOTPRINT_INFO_IMPL::load(): a malformed footprint has no pads
             {
                 rows.push_back( { utf8( name ), "", "", 0 } );
+
+                if( aKind )
+                    rows.back().push_back( "" );
+
                 continue;
             }
 
             rows.push_back( { utf8( name ), utf8( fp->GetLibDescription() ), utf8( fp->GetKeywords() ),
                               fp->GetNumberedPadCount() } );
+
+            if( aKind )
+                rows.back().push_back( padKind( *fp ) );
         }
     }
     catch( const IO_ERROR& e )
@@ -467,4 +492,46 @@ std::string SHAREDCOPPER::CvpcbLibraryDir( int aSch, const std::string& aLibRoot
 {
     LIBRARY_SOURCE source( SchProject( aSch ), aLibRoot );
     return source.Dir( wx( aNickname ) );
+}
+
+
+std::string SHAREDCOPPER::ProjectFootprintCatalog( int aSch, const std::string& aLibRoot )
+{
+    PROJECT* project = SchProject( aSch );
+
+    if( !project )
+        return errorReply( "bad schematic handle" ).dump();
+
+    // Read again on each call: the project's libraries are its files, which change under the page
+    LIBRARY_SOURCE source( project, aLibRoot );
+    json           libs = json::array();
+
+    for( const auto& [nickname, dir] : source.ProjectRows() )
+    {
+        json lib = { { "nickname", utf8( nickname ) }, { "uri", source.ProjectUri( nickname ) } };
+
+        if( !source.Available( nickname ) )
+        {
+            // (KiCad's own message, as Assign Footprints gives it)
+            lib["error"] = utf8( wxString::Format( _( "Footprint library '%s' not found." ),
+                                                   wx( source.ProjectUri( nickname ) ) ) );
+            lib["footprints"] = json::array();
+            libs.push_back( lib );
+            continue;
+        }
+
+        std::string err;
+        json        rows = footprintInfoRows( dir, &err, true );
+
+        if( rows.is_null() )
+        {
+            lib["error"] = err;
+            rows = json::array();
+        }
+
+        lib["footprints"] = rows;
+        libs.push_back( lib );
+    }
+
+    return json( { { "ok", true }, { "libs", libs } } ).dump();
 }

@@ -4,7 +4,8 @@
 // another folder, with the project's library tables and .pretty folders). KiCad expands ${KIPRJMOD} from the
 // process environment, which names the first board's folder; every project library its fp-lib-table names
 // through ${KIPRJMOD} (or $(KIPRJMOD)) and its schematic uses must still be found in the schematic's own folder
-// (projectFootprintLibs: Update PCB's and Assign Footprints' libraries, core-harness/src/project_uri.h).
+// (projectFootprintLibs: Update PCB's and Assign Footprints' libraries, core-harness/src/project_uri.h), and
+// projectFootprintCatalog must list each with its footprints (the board's footprint chooser and Change Footprint).
 //
 //   node project-libs-smoke.mjs <kicad-web-core.mjs> <project dir>[:<stem>]...
 // (<stem>: the project's file name when it isn't its folder's: <stem>.kicad_pcb, .kicad_pro, .kicad_sch)
@@ -57,8 +58,18 @@ for (const arg of projects) {
   const r = JSON.parse(core.projectFootprintLibs(sch, "/fplib"));
   const checked = (r.libs ?? []).filter((l) => own.includes(l.nickname));
   const missing = checked.filter((l) => !l.project || !l.available).map((l) => l.nickname);
-  const pass = r.ok === true && checked.length > 0 && missing.length === 0;
+  // The board's footprint chooser and Change Footprint: every own library listed with its footprints, and the
+  // first footprint of each previews from the project's folder
+  const cat = JSON.parse(core.projectFootprintCatalog(sch, "/fplib"));
+  const catalog = own.map((nick) => {
+    const lib = (cat.libs ?? []).find((l) => l.nickname === nick);
+    const first = lib?.footprints[0];
+    const preview = first ? JSON.parse(core.footprintPreview(core.cvpcbLibraryDir(sch, "/fplib", nick), first[0])) : null;
+    return { nick, footprints: lib?.footprints.length ?? 0, error: lib?.error, kinds: [...new Set(lib?.footprints.map((f) => f[4]))], preview: !!preview?.ok };
+  });
+  const catalogOk = cat.ok === true && catalog.every((c) => c.footprints > 0 && !c.error && c.preview && c.kinds.some(Boolean));
+  const pass = r.ok === true && checked.length > 0 && missing.length === 0 && catalogOk;
   ok &&= pass;
-  console.log(JSON.stringify({ project: stem, ok: pass, own, checked: checked.map((l) => l.nickname), missing, error: r.error }));
+  console.log(JSON.stringify({ project: stem, ok: pass, own, checked: checked.map((l) => l.nickname), missing, catalog, error: r.error ?? cat.error }));
 }
 process.exit(ok ? 0 : 1);

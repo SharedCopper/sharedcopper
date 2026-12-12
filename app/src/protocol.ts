@@ -1549,6 +1549,21 @@ export interface FpIndex {
   footprints: [string, string, string, string, number, string][];
 }
 
+/** The project's own footprint libraries (core-harness/src/cvpcb.h ProjectFootprintCatalog). */
+export interface ProjectFootprintCatalog {
+  ok: boolean;
+  error?: string;
+  libs: {
+    nickname: string;
+    /** As the project's fp-lib-table writes it. */
+    uri: string;
+    /** Missing or unreadable. */
+    error?: string;
+    /** [footprint, description, keywords, pad count, "smd" | "tht" | "mixed" | ""] */
+    footprints: [string, string, string, number, string][];
+  }[];
+}
+
 /** A library footprint's shapes for the chooser's preview (core-harness/src/footprints.h), nm. */
 export interface FootprintPreview {
   ok: boolean;
@@ -2099,6 +2114,9 @@ export interface Requests {
   "sharedcopper.symlib.v1.Preview": [{ lib: string; name: string; unit?: number; bodyStyle?: number }, { preview: SymbolPreview }];
   "sharedcopper.schprops.v1.Get": [{ kiid: string }, SchProperties];
   "sharedcopper.schedit.v1.SetField": [{ kiid: string; field: { name: string; text?: string; visible?: boolean } }, EditResult];
+  /** The project's own footprint libraries (its fp-lib-table, read again on each call; none without the schematic). */
+  "sharedcopper.fplib.v1.Project": [Record<string, never>, ProjectFootprintCatalog];
+  /** A footprint's preview; with the project's schematic open, a project library of that nickname first. */
   "sharedcopper.fplib.v1.Preview": [{ lib: string; name: string }, { preview: FootprintPreview }];
   "sharedcopper.edit.v1.AddFootprint": [
     { lib: string; name: string; x: number; y: number; rotation?: number; side?: "front" | "back" },

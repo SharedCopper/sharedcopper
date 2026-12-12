@@ -71,7 +71,12 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
         remove + add of a copy with the same KIID); Ctrl+Shift+K draws rule areas, with the zone panel's Kind and Keep
         out chips (settings `ruleArea`, `keepout`). Entering the zone tool clears the selection (pcbnew's DrawZone).
         Zones smoke steps 7 and 8, layout tests Z7 and Z8, sentinel 2026-12-12.
-11. [ ] Project libraries in the footprint chooser and Change Footprint (plus the `${KIPRJMOD}` ISSUES.md entry).
+11. [x] Project libraries in the footprint chooser and Change Footprint: the core's `projectFootprintCatalog` (the
+        project's fp-lib-table, read again on each open) lists them first, marked "project"; a project library hides the
+        official one of its nickname; preview and placement use the project table first (`cvpcbLibraryDir`), exchange
+        already did. The `${KIPRJMOD}` entry was fixed by 52f4f43. Needs the project's schematic open (a project page
+        always opens it). project-libs smoke (six demos, catalog and preview) and project-sync test U9, sentinel
+        2026-12-12.
 12. [ ] Length tuning (single, diff pair, skew): tuning patterns are `PCB_GENERATOR`s, which aren't collaboration ops
     yet (ISSUES.md "Groups and generators"): that comes first.
 13. [x] Router on WebGPU: `RENDERER=webgpu scripts/layout-test.sh` 2026-12-12, R1–R8 green (B3 the known

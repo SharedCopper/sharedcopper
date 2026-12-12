@@ -36,8 +36,8 @@ in the app), or press `?` in either editor for keyboard shortcuts.
   click, box, and drag selection, modifiers, the clarification menu, and the selection filter behave as in pcbnew.
 - **Routing, zones, and footprints** (M4, in progress, [results](docs/build/m4-results.md)): Route with KiCad's
   push-and-shove router and draw zones with KiCad's filler (fills are shared as data); everyone sees routes and
-  outlines as they are drawn. Place footprints from KiCad's official libraries (pinned release, fetched one library at
-  a time).
+  outlines as they are drawn. Place footprints from the project's own libraries and KiCad's official libraries
+  (pinned release, fetched one library at a time).
 - **Placement** (M6, [results](docs/build/m6-results.md)): pcbnew's Align/Distribute, Move Exactly, Position Relative
   To, and Create Array run KiCad's own code, with polar entry, the local origin, and polar coordinates in the status
   bar.

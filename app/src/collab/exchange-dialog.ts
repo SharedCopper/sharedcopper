@@ -7,7 +7,7 @@
 
 import type { CoreClient } from "../client";
 import type { FootprintExchangeRequest, FootprintExchangeResult, FootprintPreview, ItemInfo } from "../protocol";
-import { drawPreview, type FootprintLibrary } from "./footprints";
+import { drawPreview, matchCount, matchOptions, type FootprintLibrary } from "./footprints";
 import type { CollabSession } from "./session";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -50,6 +50,8 @@ export class ChangeFootprintDialog {
 
     try {
       await this.deps.fplib.load();
+      const missing = await this.deps.fplib.loadProject();
+      if (missing.length) this.deps.status(missing.join(" "));
     } catch (e) {
       this.deps.status(String(e));
       return;
@@ -102,16 +104,8 @@ export class ChangeFootprintDialog {
 
   private fillResults() {
     const found = this.deps.fplib.search(this.searchInput.value);
-    this.resultsSelect.replaceChildren(
-      ...found.map((f) =>
-        Object.assign(document.createElement("option"), {
-          value: `${f.lib}:${f.name}`,
-          textContent: `${f.lib}:${f.name}`,
-          title: `${f.descr}\n${f.tags}\n${f.pads} pads ${f.kind}`,
-        }),
-      ),
-    );
-    this.countEl.textContent = `${found.length}${found.length === 200 ? "+" : ""} of ${this.deps.fplib.index?.footprints.length ?? 0}`;
+    this.resultsSelect.replaceChildren(...matchOptions(found));
+    this.countEl.textContent = matchCount(this.deps.fplib, found);
   }
 
   private async showPreview() {
