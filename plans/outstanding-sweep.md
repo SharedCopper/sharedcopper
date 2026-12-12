@@ -50,6 +50,13 @@ Thumbnails cards and guide; org Names card, /admin/names, guide; Usage card and 
 panel, org AI-training switch; agents guide page (`ui-overhaul` branch `a9c9173`, `0fac83e`, unpushed) and the
 proposals panel; in-app feedback dialog, annotation editor, pick banner, admin page, guide.
 
+Run 2026-12-12 2:10 PM PST (22:10Z) by the scheduled thread (branch `t3/gemini-copy-reviews`):
+
+- [ ] Thumbnails, names, terms, feedback: four Neon reviews in flight.
+- [x] Usage card and limit errors: already done (`d7709fc`).
+- Agents guide and proposals panel: the Host App on sharedcopper.com thread (owner of `ui-overhaul`) took it at
+  2:03 PM PST and is applying Neon's fixes in that worktree; left to it.
+
 ### D. Cameron's manual steps
 
 - Connect Claude Code to app.sharedcopper.com over OAuth (`mcp-agents.md` step 9).
