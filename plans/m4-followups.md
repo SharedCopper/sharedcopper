@@ -48,7 +48,12 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
 5. [x] Paste follows the pointer until the click (Ctrl+V and Ctrl+D, as pcbnew's paste + move in one commit): the core
        holds the paste's ops in the drag (`EditPasteDrag`), the drop merges the move in (one add per item), Esc
        removes the copy and nothing is sent. Basics smoke, layout test B4, sentinel 2026-12-12.
-6. [ ] Auto-pan while routing and dragging near the canvas edge.
+6. [x] Auto-pan while routing and dragging near the canvas edge: tools say when an interactive edit runs
+       (`ToolHandler.autoPan()`: route, move/router drag/box/point drag, zone and shape drawing, placement); the view
+       pans while the pointer is in the edge margin and replays the pointer to the tool each frame
+       (`WX_VIEW_CONTROLS::handleAutoPanning`). The pointer is tracked on the host, not the canvas: a pan's
+       CSS transform moves the canvas out from under an edge pointer until its frame lands (pointerleave after one
+       step). Layout test B1p, sentinel 2026-12-12.
 7. [ ] Continue from end of track (pcbnew Ctrl+E).
 8. [ ] Route selected (pcbnew "Route Selected": walk the selection's unrouted connections).
 9. [ ] Multi-layer zones (UI only; the core takes `layers`).

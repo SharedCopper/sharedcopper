@@ -132,6 +132,11 @@ export class PlaceTool implements ToolHandler {
 
   dragEnd() {}
 
+  /** A footprint following the pointer to its place: the view auto-pans. */
+  autoPan() {
+    return !!this.pending;
+  }
+
   hover(world: Point) {
     this.at = this.snap(world);
     this.redraw();

@@ -65,6 +65,10 @@ export class ZoneDrawTool implements ToolHandler {
     return !!this.state?.drawing;
   }
 
+  autoPan() {
+    return this.drawing;
+  }
+
   press() {
     return Promise.resolve(false);
   }

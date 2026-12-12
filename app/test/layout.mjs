@@ -1066,6 +1066,52 @@ try {
     await A.page.keyboard.press("Escape");
   }
 
+  // ---- B1p: auto-pan (KiCad's): while M moves a footprint, the pointer held near the canvas's right edge pans
+  //      the view and the footprint keeps following it onto the board brought into view; Esc puts it back and
+  //      the panning stops. The pointer at the edge with nothing in progress pans nothing.
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Escape");
+    const i = await ev(A, (k) => window.sharedcopper.collab.info(k), placed);
+    await zoomTo(A, i.x, i.y, 15);
+    const st = await ev(A, () => {
+      const r = document.getElementById("stage").getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, width: r.width };
+    });
+    const nmPerPx = 15e6 / st.width;
+    const edgeX = st.right - 4;
+    const p = await toClient(A, i.x, i.y);
+    await A.page.mouse.move(edgeX, p.y);
+    await A.page.waitForTimeout(400);
+    const idle = await toClient(A, i.x, i.y);
+    const start = await converged("B1p start");
+    await ev(A, (k) => window.sharedcopper.collab.select([k]), placed);
+    await A.page.mouse.move(p.x, p.y);
+    await A.page.keyboard.press("m");
+    await waitIn(A, () => !!window.sharedcopper.collab.tool.keyboardDragging, null, 5000).catch(() => {});
+    for (let s = 1; s <= 10; s++) await A.page.mouse.move(p.x + ((edgeX - p.x) * s) / 10, p.y);
+    await A.page.waitForTimeout(800);
+    const panned = await toClient(A, i.x, i.y);
+    // Without the pan the footprint could go no further right than the edge, (edgeX - p.x) px
+    const reach = (edgeX - p.x) * nmPerPx;
+    await waitIn(A, ([k, x]) => window.sharedcopper.collab.info(k).then((n) => n.x > x), [placed, i.x + reach + 1e6], 5000).catch(() => {});
+    const moved = await ev(A, (k) => window.sharedcopper.collab.info(k), placed);
+    await shot(A, "b1p-panned");
+    await A.page.keyboard.press("Escape");
+    await waitIn(A, () => !window.sharedcopper.collab.tool.keyboardDragging, null, 5000).catch(() => {});
+    const stopped = await toClient(A, i.x, i.y);
+    await A.page.waitForTimeout(300);
+    const after = await toClient(A, i.x, i.y);
+    await settle();
+    const back = await converged("B1p Esc");
+    step({ name: "B1p auto-pan: M near the canvas's edge pans the view, the footprint follows past the old edge; Esc stops it",
+      ok: Math.abs(idle.x - p.x) < 1 && p.x - panned.x > 100 && moved.x - i.x > reach + 1e6 && Math.abs(after.x - stopped.x) < 0.5 &&
+        back.hash === start.hash,
+      idleShiftPx: idle.x - p.x, panPx: p.x - panned.x, footprintDx: moved.x - i.x, reachWithoutPan: Math.round(reach),
+      driftAfterEscPx: after.x - stopped.x, ...back });
+    await A.page.keyboard.press("Escape");
+  }
+
   // ---- B2: R rotates, F flips the selected footprint (KiCad's keys)
   {
     await A.page.evaluate(() => document.activeElement?.blur());

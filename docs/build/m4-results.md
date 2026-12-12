@@ -207,6 +207,7 @@ Two-browser steps (same test, after footprints; all converge):
 | B1 grid 0.5 mm, Alice drags a footprint | it moves by multiples of 0.5 mm |
 | B2r rotation angle 45° in the Selection Filter panel (M4 follow-up) | R turns the footprint 45°, Shift+R back; remembered in the browser; the inspector's buttons say ±45° |
 | B4 Ctrl+V follows the pointer (M4 follow-up) | the copy follows the pointer, Bob doesn't have it yet; Esc takes it away; a click drops it as one add; Bob has it |
+| B1p auto-pan (M4 follow-up) | the pointer at the canvas's edge pans nothing by itself; with M running it pans the view, the footprint follows past the old edge; Esc stops the panning and puts it back |
 | B1k M, D from the keyboard (M4 follow-up) | M: the footprint follows the pointer, Esc puts it back, a click drops it (one undo step); D: the router's component drag, the tracks on its pads follow in the same op group, Ctrl+Z takes back both |
 | B2 R, then F on the selected footprint | rotated 90°, then on B.Cu, at Bob |
 | B3 a box drag from outside the board | selects what is inside |

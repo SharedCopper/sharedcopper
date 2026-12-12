@@ -433,6 +433,19 @@ export class SelectMoveTool implements ToolHandler {
     return this.kbd;
   }
 
+  /** A move, a router drag, a selection box or an edit point being dragged: the view auto-pans. */
+  autoPan() {
+    return !!(
+      this.drag ||
+      this.rdrag ||
+      this.kbd ||
+      this.box ||
+      this.handleDrag ||
+      this.zoneEditor?.dragging ||
+      this.pointEditor?.dragging
+    );
+  }
+
   /**
    * M: pcbnew's interactive Move. What EDIT_TOOL's move takes (the selection, or the item under the
    * pointer) follows the pointer from here; a click drops it, R / F turn and flip it on the way, Esc

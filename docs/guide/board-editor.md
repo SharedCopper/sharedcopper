@@ -49,7 +49,8 @@ KiCad's own pcbnew selection tool runs in your browser:
 - **Move, rotate, flip, lock, and delete**: drag a selected footprint to move it (its ratsnest redraws live and its
   nets highlight until dropped); press `R` / `Shift+R` to rotate or `F` to flip either in place or while dragging.
   Press `M` to move the selection (or the item under the pointer) without holding the button: it follows the pointer
-  until you click, and `Esc` puts it back.
+  until you click, and `Esc` puts it back. While you move, drag, route, draw, or place, holding the pointer near the
+  canvas's edge pans the view that way (pcbnew's auto-pan), faster the nearer the edge.
 - **Rotation angle**: what `R` and `Shift+R` (and the rotate commands in menus and the inspector) turn by, 90° unless
   you pick 45°, 15°, 5°, or 1° under **Rotation angle** in the **Selection Filter** panel (pcbnew's Editing Options
   setting). This browser remembers it.

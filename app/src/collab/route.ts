@@ -112,6 +112,11 @@ export class RouteTool implements ToolHandler {
   }
 
   /** The active layer: where the next route starts (unless its start item is elsewhere). */
+  /** A route in progress: the view auto-pans, as ROUTER_TOOL turns it on while routing. */
+  autoPan() {
+    return this.routing;
+  }
+
   get activeLayer() {
     return this.info?.activeLayer ?? 0;
   }

@@ -84,6 +84,11 @@ export class PcbDrawingTool implements ToolHandler {
     return !!this.state.inProgress;
   }
 
+  /** A shape being drawn: the view auto-pans, as DRAWING_TOOL does between its clicks. */
+  autoPan() {
+    return this.inProgress;
+  }
+
   /**
    * Start @a tool (""; none): from the toolbar, or with @a at from its hotkey with the pointer there
    * (pcbnew takes that as the first point). What was in progress is dropped.

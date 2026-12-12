@@ -86,7 +86,22 @@ export interface ToolHandler {
   boxEnd?(from: Point, to: Point, e: PointerEvent): void;
   /** Right click without a drag (a right drag pans the view). */
   contextMenu?(world: Point, css: Point, e: PointerEvent): void;
+  /**
+   * An interactive edit is in progress (a route, a drag, a shape or zone being drawn, a footprint
+   * being placed, a selection box): the view pans while the pointer is near the canvas's edge,
+   * as KiCad's tools turn on auto-pan (VIEW_CONTROLS::SetAutoPan).
+   */
+  autoPan?(): boolean;
 }
+
+/**
+ * KiCad's auto-pan (WX_VIEW_CONTROLS::handleAutoPanning): within this many CSS pixels of the canvas's
+ * edge (or a fraction of its size, whichever is larger) the view pans toward that edge, faster the
+ * nearer the pointer, at most AUTO_PAN_MAX pixels a frame.
+ */
+const AUTO_PAN_MARGIN = 24;
+const AUTO_PAN_FRACTION = 0.03;
+const AUTO_PAN_MAX = 14;
 
 export class BoardView {
   readonly canvas: HTMLCanvasElement;
@@ -429,6 +444,9 @@ export class BoardView {
       released?: PointerEvent;
     };
     let drag: Drag | null = null;
+    // Auto-pan: the last pointer position over (or, captured, beyond) the canvas, and the frame loop
+    let pointer: PointerEvent | null = null;
+    let panFrame = 0;
     const local = (e: { clientX: number; clientY: number }) => {
       const r = this.host.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -472,6 +490,37 @@ export class BoardView {
       } else if (d.mode === "box" && d.last) {
         this.tool?.boxMove?.(d.startWorld, worldOf(d.last));
       }
+    };
+
+    /** How far into the auto-pan margin @a e is, per axis (negative: the left or top edge). */
+    const panDepth = (e: { clientX: number; clientY: number }) => {
+      const r = this.host.getBoundingClientRect();
+      const m = Math.max(AUTO_PAN_MARGIN, AUTO_PAN_FRACTION * Math.min(r.width, r.height));
+      const p = local(e);
+      const axis = (v: number, size: number) => (v < m ? -Math.min(m, m - v) : v > size - m ? Math.min(m, v - (size - m)) : 0);
+      return { x: axis(p.x, r.width), y: axis(p.y, r.height), m };
+    };
+    /** The tool sees the pointer again where it is, the board having moved under it. */
+    const replay = (e: PointerEvent) => {
+      const world = worldOf(e);
+      this.callbacks.onCursor?.(world);
+      if (drag?.mode === "item") this.tool?.dragMove(world);
+      else if (drag?.mode === "box") this.tool?.boxMove?.(drag.startWorld, world);
+      else if (!drag || drag.mode === "undecided") this.tool?.hover?.(world, e);
+    };
+    const autoPan = () => {
+      if (panFrame || !pointer || !this.tool?.autoPan?.()) return;
+      const step = () => {
+        panFrame = 0;
+        if (!pointer || drag?.mode === "pan" || !this.tool?.autoPan?.()) return;
+        const d = panDepth(pointer);
+        if (!d.x && !d.y) return;
+        const speed = (v: number) => (Math.sign(v) * AUTO_PAN_MAX * Math.abs(v)) / d.m;
+        this.pan(-speed(d.x), -speed(d.y));
+        replay(pointer);
+        panFrame = requestAnimationFrame(step);
+      };
+      panFrame = requestAnimationFrame(step);
     };
 
     c.addEventListener("pointerdown", (e) => {
@@ -520,6 +569,7 @@ export class BoardView {
     });
     const end = (e: PointerEvent) => {
       if (!drag || drag.id !== e.pointerId) return;
+      if (!this.host.matches(":hover")) pointer = null;
       const d = drag;
       drag = null;
       if (d.starting) {
@@ -546,6 +596,16 @@ export class BoardView {
       drag = null;
     });
     c.addEventListener("pointerleave", () => this.callbacks.onCursor?.(null));
+    // Auto-pan follows the pointer over the host, not the canvas: a pan's CSS transform moves the canvas
+    // until its frame lands, which would take it from under a pointer at the edge. A captured drag keeps
+    // panning beyond the host's edge; a hover stops at it.
+    this.host.addEventListener("pointermove", (e) => {
+      pointer = e;
+      autoPan();
+    });
+    this.host.addEventListener("pointerleave", () => {
+      if (!drag) pointer = null;
+    });
     c.addEventListener("contextmenu", (e) => e.preventDefault());
     c.addEventListener("dblclick", (e) => {
       if (e.button === 0) this.tool?.doubleClick?.(worldOf(e), e);
