@@ -79,13 +79,19 @@ checks, and edits as a named collaborator that people see live in the editor.
    (`schEditSetField`; a reference names every unit). Rotate, mirror, delete and move are selection tools that need
    a viewer state on the server (`noViewer`): later. No `propose` for schematics until the schematic editor has a
    proposals panel.
-7. [ ] Tests (server suite with an MCP client, a browser check that an agent's edit shows live), docs
+7. [x] Tests (server suite with an MCP client, a browser check that an agent's edit shows live), docs
    (`docs/guide/agents.md`, `docs/deploy.md`), Neon review of the guide page
    - [x] `docs/guide/agents.md` (connect, tools, proposals, require review), in the guide index; the Agent proposals
      panel's heading links it (help topic `proposals`); guide unit test 8/8. The two "Guide:" commits stay local
      on top of the branch, **not pushed**, until Neon reviews them: they publish at /docs on deploy.
-   - [ ] **(current)** Neon review of the page and the proposals panel's copy: Antigravity quota out until about
-     2026-12-12 1:51 PM PST (21:51Z). Then push.
+   - [x] Neon review (2026-12-12) of the page, the proposals panel, the consent page, Connected apps, and the /login
+     notice. Applied: no focus on Allow; consent says what it can do (boards, schematics, projects over MCP, same
+     access as you, handle shown), shows the return address with its scheme and the app ID when it isn't on the app's
+     website; `/settings#apps` targets the card and scrolls to it; per-row switch labels ("Edits from this app / using
+     this token wait for review"); Disconnect app; reject's Keep → Cancel; clearer panel errors; guide uses
+     app.sharedcopper.com, fixes "with a token" (apps edit too), the Proposals button name, and which switches show
+     inherited review; tinted `.notice`. Rejected: a review checkbox on the consent page (new UI surface).
+     accounts browser suite rerun (A12, A13).
    - [x] A browser check that an agent's edit shows live (mcp-test checks a watcher session, not a page):
      `scripts/mcp-live-test.sh` (`app/test/mcp-live.mjs`): MCP's own client, a page with History open; a live move
      and a live field change, then a proposal accepted in the page's Proposals panel; the page's board, History rows
