@@ -14,6 +14,17 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** Cloudflare is the only allowed third party besides GitHub, which hosts the repo, CI and our
   ghcr mirror (Cameron, 2026-12-12). Any of these being down stops a build that needs it.
 
+## sentinel's saved ghcr.io login is refused, so builds there can't pull the base images
+
+- **What:** on sentinel, `docker manifest inspect ghcr.io/sharedcopper/sharedcopper:base-toolchain-d6c5e6cb9b31`
+  answers `denied: denied`; `scripts/core-image.sh` fails with `failed to fetch oauth token: denied: denied`. The
+  same image pulls anonymously (`curl https://ghcr.io/token?scope=repository:sharedcopper/sharedcopper:pull` gives a
+  token), and `~/.docker/config.json` there has a ghcr.io entry.
+- **Reproduce:** `rbuild -- 'bash scripts/core-image.sh'`. Works with `DOCKER_CONFIG` set to a directory holding only
+  `{}` and links to `~/.docker/cli-plugins` and `~/.docker/buildx`.
+- **Why it matters:** every docker build on sentinel that starts from a ghcr.io base fails until the login is fixed
+  or removed (a change on sentinel: Cameron's call).
+
 ## The server exited silently once during the git remote test on Windows
 
 - **Priority:** low. Production is Linux; Windows stays supported, but with little time spent on it (Cameron,
