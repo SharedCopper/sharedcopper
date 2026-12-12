@@ -7,6 +7,7 @@ namespace SharedCopper.SolidWorks.Harness
     /// Drives add-ins in a hidden SolidWorks.
     ///   SwHarness smoke &lt;add-in dll&gt;             load ours, ping it, unload
     ///   SwHarness tryload &lt;dll&gt; &lt;{clsid}&gt;      load any add-in, report whether it appeared
+    ///   SwHarness chiral &lt;out.step&gt;             the bottom-side check's L-shaped part
     /// A SolidWorks started through COM loads no startup add-ins, so these load explicitly.
     /// </summary>
     internal static class Program
@@ -21,6 +22,10 @@ namespace SharedCopper.SolidWorks.Harness
                 {
                     case "smoke": return Smoke(Path.GetFullPath(args[1]));
                     case "tryload": return TryLoad(Path.GetFullPath(args[1]), args[2]);
+                    case "chiral":
+                        using (var sw = new HiddenSolidWorks()) Fixtures.ChiralPart(sw.Sw, args[1]);
+                        Console.WriteLine("wrote " + args[1]);
+                        return 0;
                     default:
                         Console.Error.WriteLine("usage: SwHarness smoke <add-in dll> | tryload <dll> <{clsid}>");
                         return 2;
