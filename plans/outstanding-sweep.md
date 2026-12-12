@@ -36,7 +36,8 @@ regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (bac
          and `93778cd` is following #29.
 3. [x] Cameron's own org: no override (Cameron: "no, i'm admin"). Admins weren't exempt in code, so `7ff8fe8`
        makes a server admin's personal org free of the server's limits (quotas 10/10, accounts browser 29/29).
-4. [ ] After Neon (C): `TERMS_DIR=/app/legal` in jackson's compose (`terms-of-service.md` step 7), its own yes.
+4. [ ] **(next)** Neon (C) is done for the terms (`94f2291`, effective 2026-12-12): `TERMS_DIR=/app/legal` in
+       jackson's compose (`terms-of-service.md` step 7), its own yes.
 
 ### B. Infra, each change needs Cameron's yes
 
@@ -52,7 +53,10 @@ proposals panel; in-app feedback dialog, annotation editor, pick banner, admin p
 
 Run 2026-12-12 2:10 PM PST (22:10Z) by the scheduled thread (branch `t3/gemini-copy-reviews`):
 
-- [ ] Thumbnails, names, terms, feedback: four Neon reviews in flight.
+- [x] Names (`a2b696c`), thumbnails (`cf6eafa`), terms and privacy (`94f2291`), feedback (`a24c46c`): reviewed,
+      fixes applied, each plan updated. Checks: app typecheck, unit 22/22; sentinel: server typecheck, accounts and
+      routes 46/46, thumbnails 5/5, terms and accounts 27/27, feedback server 10/10 and browser F1-F6, accounts
+      browser 29/29. Pushed to `master`.
 - [x] Usage card and limit errors: already done (`d7709fc`).
 - Agents guide and proposals panel: the Host App on sharedcopper.com thread (owner of `ui-overhaul`) took it at
   2:03 PM PST and is applying Neon's fixes in that worktree; left to it.
