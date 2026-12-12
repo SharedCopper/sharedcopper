@@ -4,7 +4,8 @@
 # install from the dated Ubuntu and Debian snapshots, so an image build needs no apt mirror; a base is built (from
 # the snapshot) only when its file changes.
 #
-#   scripts/bases.sh check     the Dockerfile builds FROM every base's current tag (CI)
+#   scripts/bases.sh check     the Dockerfile builds FROM every base's current tag, and docker/*.Dockerfile names no
+#                              other tag of one (CI)
 #   scripts/bases.sh push      build and push each base whose tag isn't in ghcr.io (CI, logged in with write access)
 #   scripts/bases.sh build     build each missing base locally under its tag (a changed base, before CI has pushed it)
 set -euo pipefail
@@ -26,6 +27,10 @@ for f in "$ROOT"/docker/base/*.Dockerfile; do
     check)
       if grep -q "^FROM $ref AS " "$ROOT/Dockerfile" || grep -q "^FROM $ref\$" "$ROOT/Dockerfile"; then
         echo "ok: $ref"
+        for other in $(grep -l "^FROM $REPO:base-$(basename "$f" .Dockerfile)-" "$ROOT"/docker/*.Dockerfile || true); do
+          tr -d '\r' <"$other" | grep -q "^FROM $ref\( \|\$\)" ||
+            { echo "error: $(basename "$other") doesn't build FROM $ref (update the tag there)" >&2; status=1; }
+        done
       else
         echo "error: the Dockerfile doesn't build FROM $ref ($(basename "$f") changed: update the tag there)" >&2
         status=1

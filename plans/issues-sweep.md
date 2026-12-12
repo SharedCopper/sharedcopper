@@ -58,6 +58,18 @@ removed or marked fixed in its fix commit:
       passing raw. The one failure (B1b revert skips the GND zone too) comes from `a8344e6`'s automatic refill:
       logged in ISSUES, not ours. Pushed `a5c31a2` (#4/#5), `f9f0c4e` (#6), `8821691`; CI run 48976012708
       (`b5fdba6`, includes them, KiCad libraries rebuilt) success. Deploy waits on Renovate's ops bump.
+- [x] 8. Follow-up (Cameron, 2026-12-12: "Windows: keep it working, don't spend much time on it"): #2's entry marked
+      low priority, act only if it recurs (`55618db`).
+- [x] 9. Finish #3 (Cameron asked "how is it missing?"; the deferral reason was weak: CI is free and 0104-0107 had
+      already rebuilt KiCad). `docker/base/toolchain.Dockerfile` (emsdk + apt from the snapshot for every call +
+      naga + emdawnwebgpu); the Dockerfile's toolchain stage and `docker/emsdk.Dockerfile` build FROM it (the naga
+      stage and the kicad-libs emdawnwebgpu step are gone); `deps.sh` fetches through `fetch_input` (mirror first);
+      `native.Dockerfile` uses APT::Snapshot for every call; `bases.sh check` covers docker/*.Dockerfile; CI's
+      toolchain-diff step removed. Fixes the two toolchain ISSUES entries; new entry for the hosts still used
+      (GitLab, GitHub git, Docker Hub, npm). Sentinel: base built (installs from the snapshot), emsdk image has
+      naga 30.0.2, emdawnwebgpu and ninja 1.11.1 (`apt-cache policy` lists only the snapshot), native image builds
+      (gcc 13.3, wx 3.2.4), the Dockerfile's deps stage builds with 0 downloads from upstream. **Current:** push, CI
+      rebuilds KiCad's libraries.
 
 ## Findings / gotchas
 
@@ -84,4 +96,3 @@ removed or marked fixed in its fix commit:
 ## Things not to do
 
 - No ops/infra change (Cloudflare, R2 buckets, DNS, compose) without Cameron's yes for that change.
-- Don't touch `scripts/lib`, `scripts/wasm/*` or the toolchain/deps/kicad-libs stages for #3 (CI KiCad rebuild).

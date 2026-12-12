@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Every build input pinned by sha256, one per line: "<sha256> <file name> <url>..." (sorted), for the mirror
 # (scripts/inputs/mirror.sh). The pins stay where their fetchers read them: fonts.lock, fplib.lock, symlib.lock,
-# freerouting.lock, scripts/wasm/versions.sh (the wasm dependencies' sources: mirrored ahead of the dependency
-# stage fetching them from it too, which waits for the next change that rebuilds that stage anyway).
+# freerouting.lock, scripts/wasm/versions.sh (the wasm dependencies' sources).
 #
 #   scripts/inputs/list.sh
 set -euo pipefail

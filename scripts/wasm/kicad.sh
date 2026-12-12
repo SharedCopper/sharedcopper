@@ -20,7 +20,7 @@ SRC=$BUILD/src/kicad
 B=$BUILD/wasm/kicad
 EMC=$(em-config CACHE)/sysroot
 EXTRA_SUBDIRS=${KICAD_EXTRA_SUBDIRS-$ROOT/core-harness}
-# WebGPU bindings for the RHI's WebGPU device: the local copy in the image (docker/emsdk.Dockerfile),
+# WebGPU bindings for the RHI's WebGPU device: the local copy in the image (docker/base/toolchain.Dockerfile),
 # so the link never downloads the port
 EMDAWNWEBGPU_PORT=/opt/emdawnwebgpu/emdawnwebgpu_pkg/emdawnwebgpu.port.py
 [ -f "$EMDAWNWEBGPU_PORT" ] || die "emdawnwebgpu missing at $EMDAWNWEBGPU_PORT (rebuild the emsdk image)"

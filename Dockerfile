@@ -4,12 +4,9 @@
 #   docker run -p 127.0.0.1:9083:8080 -v sharedcopper_data:/data -e ALLOWED_HOSTS=example.com sharedcopper
 #
 # Stages, ordered so a change rebuilds as little as possible (each is a cache layer in CI):
-#   toolchain   pinned emsdk + host tools (same as docker/emsdk.Dockerfile; CI checks they match)
+#   toolchain   pinned emsdk + host tools, naga and the WebGPU bindings (base image, as docker/emsdk.Dockerfile)
 #   deps        wasm32 dependencies (scripts/wasm/deps.sh)                 ~7 min at 24 threads
-#   naga        naga-cli, which translates the RHI shaders to WGSL (as docker/emsdk.Dockerfile)
-#   kicad-libs  KiCad at kicad.lock + patches/kicad, every library, no harness   the long one;
-#               adds naga and the WebGPU bindings (emdawnwebgpu) as docker/emsdk.Dockerfile does,
-#               after deps so they do not rebuild the dependencies
+#   kicad-libs  KiCad at kicad.lock + patches/kicad, every library, no harness   the long one
 #   core        + core-harness: kicad-web-core, kicad-web-board and kicad-web-import (.mjs/.wasm), precompressed
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
@@ -17,28 +14,19 @@
 #   freerouting the autorouter: the stock Freerouting release jar (freerouting.lock), sha256-checked
 #   jre         Eclipse Temurin 25 (LTS), the JRE Freerouting runs on, by digest (freerouting.lock)
 #   runtime     Node (slim) running server/src/main.ts as a non-root user
-# The fonts, freerouting and runtime stages build FROM base images with their apt packages (docker/base/, pushed to
-# ghcr.io by CI: scripts/bases.sh), and every sha256-pinned download comes from our build-input mirror first
-# (scripts/inputs/fetch.sh), so a build needs neither the apt snapshots nor those downloads' upstream hosts. Not yet
-# the toolchain and deps stages (cached in CI; ISSUES.md): moving them rebuilds KiCad, so it waits for a change that
-# rebuilds them anyway.
+# The toolchain, fonts, freerouting and runtime stages build FROM base images with their apt packages and tools
+# (docker/base/, pushed to ghcr.io by CI: scripts/bases.sh), and every sha256-pinned download comes from our
+# build-input mirror first (scripts/inputs/fetch.sh), so a build needs neither the apt snapshots nor those
+# downloads' upstream hosts.
 # Configuration and volume: see README.md "Run it" and server/src/main.ts.
 
 # The autorouter's versions, as freerouting.lock has them (CI checks they match)
 ARG FREEROUTING_VERSION=2.6.0
 ARG TEMURIN_IMAGE=eclipse-temurin:25-jre@sha256:4ed132f6832e9804b123e89a849a7b4502756ae64a4ee08ebab939d9d5d0a9fa
 
-# ---- toolchain (keep the FROM and RUN identical to docker/emsdk.Dockerfile)
-FROM emscripten/emsdk:6.0.13@sha256:fb7864e398acfda863dfcea78b8bc8adad359fa60c6a0bbeb845931de64aa68a AS toolchain
-
-ARG APT_SNAPSHOT=20261115T000000Z
-RUN apt-get update --snapshot "$APT_SNAPSHOT" \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      autoconf automake autotools-dev libtool m4 pkg-config \
-      ninja-build meson ccache \
-      bzip2 unzip file patch \
-      glslang-tools spirv-tools \
- && rm -rf /var/lib/apt/lists/*
+# ---- toolchain: emsdk, the host tools, naga and emdawnwebgpu (docker/base/toolchain.Dockerfile; the build host's
+# docker/emsdk.Dockerfile builds FROM it too)
+FROM ghcr.io/sharedcopper/sharedcopper:base-toolchain-d6c5e6cb9b31 AS toolchain
 
 # The scripts' layout (scripts/lib/common.sh): sources and outputs under $ROOT/build
 ENV ROOT=/src CCACHE_DISABLE=1
@@ -47,28 +35,15 @@ WORKDIR /src
 # ---- deps
 FROM toolchain AS deps
 COPY scripts/lib scripts/lib
+COPY scripts/inputs/fetch.sh scripts/inputs/fetch.sh
 COPY scripts/wasm/deps.sh scripts/wasm/versions.sh scripts/wasm/flags.sh scripts/wasm/config-shell.sh scripts/wasm/
 COPY web/stubs web/stubs
 COPY web/include web/include
 RUN bash scripts/wasm/deps.sh \
  && rm -rf build/wasm/obj build/src .cache
 
-# ---- naga: SPIR-V -> WGSL for KiCad's RHI shaders (KiCad patch 0026); naga-cli 30.0.2
-FROM rust@sha256:8514999d4786ef12efe89239e86b3d0a021b94b9d35108c8efe6c79ca7dc1a65 AS naga
-ARG NAGA_VERSION=30.0.2
-RUN cargo install naga-cli --version "${NAGA_VERSION}" --locked && rm -rf /usr/local/cargo/registry
-
 # ---- kicad-libs: everything but the harness, so harness edits keep this layer
 FROM deps AS kicad-libs
-COPY --from=naga /usr/local/cargo/bin/naga /usr/local/bin/naga
-# WebGPU bindings for the RHI's WebGPU device: the release emsdk 6.0.13's own port file pins, by
-# SHA-512, as a local port, so the link never downloads one (same as docker/emsdk.Dockerfile)
-ARG EMDAWNWEBGPU_VERSION=v20260423.175430
-ARG EMDAWNWEBGPU_SHA512=42784f70b67197c614322f9fabb0f1dc64228a0de10e88f99941fa9d29bee9ad6683f4651d4eefd5a7a9fbd1f976eb522b190b683219ed1793e9b531c602ffa6
-RUN mkdir -p /opt/emdawnwebgpu && cd /opt/emdawnwebgpu \
- && curl -fsSL -o pkg.zip "https://github.com/google/dawn/releases/download/${EMDAWNWEBGPU_VERSION}/emdawnwebgpu_pkg-${EMDAWNWEBGPU_VERSION}.zip" \
- && echo "${EMDAWNWEBGPU_SHA512}  pkg.zip" | sha512sum -c - \
- && unzip -q pkg.zip && rm pkg.zip && chmod -R a+rX /opt/emdawnwebgpu
 COPY kicad.lock kicad.lock
 COPY patches/kicad patches/kicad
 COPY scripts/fetch-kicad.sh scripts/fetch-kicad.sh

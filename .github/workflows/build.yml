@@ -34,18 +34,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: The Dockerfile's toolchain stage matches docker/emsdk.Dockerfile
-        run: |
-          stage() { sed -n '/^FROM emscripten/,/rm -rf \/var\/lib\/apt\/lists/p' "$1" | sed 's/ AS toolchain$//'; }
-          diff <(stage docker/emsdk.Dockerfile) <(stage Dockerfile)
-
       - name: The Dockerfile's autorouter versions match freerouting.lock
         run: |
           . ./freerouting.lock
           grep -qx "ARG FREEROUTING_VERSION=$FREEROUTING_VERSION" Dockerfile
           for f in Dockerfile docker/base/*.Dockerfile; do grep -qx "ARG TEMURIN_IMAGE=$TEMURIN_IMAGE" "$f"; done
 
-      - name: The Dockerfile builds FROM the current base images (docker/base/)
+      - name: The Dockerfile and docker/emsdk.Dockerfile build FROM the current base images (docker/base/)
         run: bash scripts/bases.sh check
 
       - name: Free disk space (the KiCad build tree and its layers need ~15 GB)

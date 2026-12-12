@@ -4,8 +4,8 @@
 # The mirror is the image's own public package, ghcr.io/sharedcopper/sharedcopper: every input that
 # scripts/inputs/list.sh names is a blob of the OCI artifact :inputs-<hash of that list>, pushed by CI before each
 # image build (scripts/inputs/mirror.sh, .github/workflows/build.yml). A blob's digest is the file's sha256, so a
-# pin alone finds its file there, whichever upstream (ftp.gnu.org, GitHub, GitLab, ...) is down or gone. Kept out
-# of scripts/lib: the dependency stage copies that folder, and a change there rebuilds KiCad in CI.
+# pin alone finds its file there, whichever upstream (ftp.gnu.org, GitHub, GitLab, ...) is down or gone. The image's
+# dependency stage copies this file (scripts/wasm/deps.sh), so a change here rebuilds KiCad in CI.
 
 INPUTS_REPO=sharedcopper/sharedcopper
 

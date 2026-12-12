@@ -147,14 +147,16 @@ bash scripts/deploy-test.sh sharedcopper:dev   # container + two browsers: uploa
                                        # KiCad 10 download, restart and SIGKILL recovery, kicad-cli 10
 ```
 
-The image builds without hosts that aren't ours. Every sha256-pinned download (fonts, footprint and symbol libraries,
+The image builds without the apt snapshots or the pinned downloads' upstream hosts. Every sha256-pinned download (fonts, footprint and symbol libraries,
 Freerouting, the dependency tarballs: `bash scripts/inputs/list.sh`) is fetched by `scripts/inputs/fetch.sh` from our
 mirror first, one OCI artifact in the image's own public package (`ghcr.io/sharedcopper/sharedcopper:inputs-<hash>`,
 pushed by CI with `scripts/inputs/mirror.sh`), and from its upstream URL only when the mirror lacks it. The stages that
 installed apt packages build `FROM` base images in the same package (`docker/base/*.Dockerfile`, tagged by the hash of
 their Dockerfile, pushed by CI with `bash scripts/bases.sh push` only when missing; `bash scripts/bases.sh build` makes
 them locally). A changed base Dockerfile means a new tag in the `Dockerfile`'s `FROM` (`bash scripts/bases.sh check`
-says which). The `toolchain` stage still installs from the Ubuntu snapshot.
+says which). The `toolchain` base is also the build host's emsdk image (`docker/emsdk.Dockerfile` builds `FROM` it).
+Still fetched from others' hosts: KiCad's source (GitLab), wxWidgets (GitHub), the Node and Bun base images (Docker
+Hub), and the web app's npm packages (ISSUES.md).
 
 Export for KiCad 10.0 (KiCad's "Export for Older KiCad Version", Embind `exportOlder`), checked against a real KiCad
 10.0.8 `kicad-cli` (`docker/kicad10.Dockerfile`, the official image by digest):
@@ -597,7 +599,7 @@ Each helper script documents its purpose at the top:
 | `scripts/fetch-kicad.sh` | Fetches that commit into `build/src/kicad` and applies `patches/kicad/*.patch` on branch `web` (no-op when already applied) |
 | `patches/kicad/` | Our KiCad patch series (GPL, `git format-patch` files) |
 | `scripts/export-kicad-patches.sh` | Regenerates the series from a checkout's `web` branch (we edit in `upstream/kicad`) |
-| `docker/emsdk.Dockerfile` | emsdk 6.0.13 image (by digest) + autotools, meson, ninja, ccache, and glslang |
+| `docker/emsdk.Dockerfile` | The wasm toolchain image: `FROM` the toolchain base (`docker/base/toolchain.Dockerfile`: emsdk 6.0.13 by digest + autotools, meson, ninja, ccache, glslang, naga, and emdawnwebgpu) |
 | `docker/native.Dockerfile` | Ubuntu 24.04 (by digest) with KiCad's build deps, for the native oracle |
 | `docker/playwright.Dockerfile`, `docker/naga.Dockerfile` | Headless browsers for tests; naga for the WGSL spike |
 | `scripts/wasm/versions.sh` | Dependency versions, URLs, and sha256 pins |

@@ -10,6 +10,7 @@ set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"
 . "$ROOT/scripts/wasm/versions.sh"
 . "$ROOT/scripts/wasm/flags.sh"
+. "$ROOT/scripts/inputs/fetch.sh"
 
 SYSROOT=$BUILD/wasm/sysroot
 OBJ=$BUILD/wasm/obj
@@ -28,38 +29,17 @@ ALL=(zlib libpng zstd protobuf boost freetype harfbuzz pixman cairo glm curl_hea
 
 # --- helpers -------------------------------------------------------------------------------
 
-# fetch NAME: download NAME_URL (first mirror that works) to .cache/downloads and verify
-# NAME_SHA256. An empty pin prints the hash and continues (TOFU); record it in versions.sh.
+# fetch NAME: NAME's archive in .cache/downloads, verified against NAME_SHA256: from our build-input mirror first,
+# then NAME_URL's mirrors in order (scripts/inputs/fetch.sh). A new dependency needs its pin in versions.sh first.
 fetch() {
-  local var=$1 urls sha file url got
+  local var=$1 urls sha file
   urls=${var}_URL; urls=${!urls}
   sha=${var}_SHA256; sha=${!sha:-}
   file=$(basename "${urls%% *}")
   [ "$file" = download ] && file=$(basename "$(dirname "${urls%% *}")")
   file=$(echo "$var" | tr A-Z a-z)-$file
-  if [ ! -f "$DL/$file" ]; then
-    for url in $urls; do
-      echo "  downloading $url" >&2
-      curl -fsSL --retry 3 --connect-timeout 20 -o "$DL/$file.part" "$url" || continue
-      # (a mirror that serves something else is skipped: CI once got another file from zlib.net)
-      got=$(sha256sum "$DL/$file.part" | cut -d' ' -f1)
-      if [ -n "$sha" ] && [ "$got" != "$sha" ]; then
-        echo "  $url: sha256 mismatch (got $got, want $sha); trying the next mirror" >&2
-        rm -f "$DL/$file.part"
-        continue
-      fi
-      mv "$DL/$file.part" "$DL/$file"
-      break
-    done
-    [ -f "$DL/$file" ] || die "could not download $var (no mirror gave sha256 ${sha:-anything})"
-  fi
-  got=$(sha256sum "$DL/$file" | cut -d' ' -f1)
-  if [ -z "$sha" ]; then
-    echo "  TOFU: ${var}_SHA256=$got  (record it in scripts/wasm/versions.sh)" >&2
-  elif [ "$got" != "$sha" ]; then
-    rm -f "$DL/$file"
-    die "$var sha256 mismatch: got $got, want $sha"
-  fi
+  # shellcheck disable=SC2086 # (urls: one or more, space-separated)
+  fetch_input "$sha" "$DL/$file" $urls
   printf '%s' "$DL/$file"
 }
 

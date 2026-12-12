@@ -3,6 +3,17 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
+## The image build still fetches from hosts that aren't ours
+
+- **What:** after the issues sweep (2026-12-12) the image builds without the apt snapshots or the pinned downloads'
+  upstream hosts, but a build without cache still fetches KiCad's source from GitLab (`scripts/fetch-kicad.sh`),
+  wxWidgets by git from GitHub (`scripts/wasm/deps.sh`), the `node`, `oven/bun` and Temurin images from Docker Hub
+  (Dockerfile), and the web app's and server's packages from npm (`bun install` in the `web` and `server-deps`
+  stages). A changed base (`docker/base/`) also fetches from Docker Hub, crates.io (naga) and GitHub (emdawnwebgpu).
+- **Repro:** `grep -n '^FROM\|bun install' Dockerfile`; `cat kicad.lock`; `grep _REPO scripts/wasm/versions.sh`.
+- **Why it matters:** Cloudflare is the only allowed third party besides GitHub, which hosts the repo, CI and our
+  ghcr mirror (Cameron, 2026-12-12). Any of these being down stops a build that needs it.
+
 ## The server exited silently once during the git remote test on Windows
 
 - **Priority:** low. Production is Linux; Windows stays supported, but with little time spent on it (Cameron,
@@ -19,20 +30,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   `node server/test/git-test.ts --core <dir> --fonts <dir> --fixture .cache/testboards/esp-xb2-import --out <dir>` on
   Windows repeatedly.
 - **Why it matters:** a server that ends without a word loses every open page's connection and says nothing about why.
-
-## Image build fails when snapshot.ubuntu.com is unavailable, in the toolchain stage
-
-in progress — issues-sweep
-
-- **What:** `apt-get update --snapshot` fails with `503 Service Unavailable` from snapshot.ubuntu.com.
-  Seen 2026-12-08 (sentinel image tests) and 2026-12-09 in CI (the "Build the dependencies and KiCad's
-  libraries" step); a direct probe returned HTTP 500 for over an hour afterwards. The `fonts`, `freerouting` and
-  `runtime` stages no longer reach it (base images in our ghcr package, and the build-input mirror for the pinned
-  downloads: issues-sweep). The `toolchain` stage still does whenever it rebuilds, and `deps` still downloads its
-  tarballs from upstream (the mirror holds them; `scripts/wasm/deps.sh` doesn't read it yet). Moving either rebuilds
-  KiCad's libraries in CI for hours, so it waits for a change that rebuilds them anyway (with the toolchain entry below).
-- **Repro:** change the `toolchain` stage and build the image while snapshot.ubuntu.com is down.
-- **Why it matters:** the next toolchain change can't deploy while a host that isn't ours is down.
 
 ## vme-wren: the wasm core's DRC varies run to run and differs from native
 
@@ -218,20 +215,6 @@ in progress — issues-sweep
   (`scripts/convert/suite.sh` leaves render caches out of that comparison).
 - **Why it matters:** text widths and looks differ from desktop KiCad wherever a font is missing, and a
   converted board carries those glyphs.
-
-## The toolchain images install from the live apt archive, not their dated snapshot
-
-in progress — issues-sweep
-
-- **What:** the Dockerfile's `toolchain` stage, `docker/emsdk.Dockerfile` and `docker/native.Dockerfile` run
-  `apt-get update --snapshot` but `apt-get install` without it, so the install takes the live archive's
-  lists (`apt-cache policy` shows only `archive.ubuntu.com`). The image's `fonts`, `freerouting` and
-  `runtime` stages were fixed (APT::Snapshot for every apt call, a bootstrap CA bundle: the commit after
-  `d797ef9`); these were left because changing the `toolchain` stage rebuilds the cached dependency
-  build (`deps`, `kicad-libs`), and the two images must stay identical to it.
-- **Repro:** in the emsdk image, `apt-get update --snapshot 20261115T000000Z && apt-cache policy ninja-build`.
-- **Why it matters:** a rebuild of those stages without cache isn't the dated package set, and fails
-  when the Ubuntu mirror is down. Fix it with the next change that rebuilds the toolchain anyway.
 
 ## The server's DRC flags every official-library footprint as a library problem
 
