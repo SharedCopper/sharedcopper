@@ -38,7 +38,7 @@ jobs:
         run: |
           . ./freerouting.lock
           grep -qx "ARG FREEROUTING_VERSION=$FREEROUTING_VERSION" Dockerfile
-          for f in Dockerfile docker/base/*.Dockerfile; do grep -qx "ARG TEMURIN_IMAGE=$TEMURIN_IMAGE" "$f"; done
+          for f in Dockerfile $(grep -l TEMURIN_IMAGE docker/base/*.Dockerfile); do grep -qx "ARG TEMURIN_IMAGE=$TEMURIN_IMAGE" "$f"; done
 
       - name: The Dockerfile and docker/emsdk.Dockerfile build FROM the current base images (docker/base/)
         run: bash scripts/bases.sh check
