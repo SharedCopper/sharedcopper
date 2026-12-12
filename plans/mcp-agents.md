@@ -86,7 +86,10 @@ checks, and edits as a named collaborator that people see live in the editor.
      on top of the branch, **not pushed**, until Neon reviews them: they publish at /docs on deploy.
    - [ ] **(current)** Neon review of the page and the proposals panel's copy: Antigravity quota out until about
      2026-12-12 1:51 PM PST (21:51Z). Then push.
-   - [ ] A browser check that an agent's edit shows live (mcp-test checks a watcher session, not a page).
+   - [x] A browser check that an agent's edit shows live (mcp-test checks a watcher session, not a page):
+     `scripts/mcp-live-test.sh` (`app/test/mcp-live.mjs`): MCP's own client, a page with History open; a live move
+     and a live field change, then a proposal accepted in the page's Proposals panel; the page's board, History rows
+     (the agent's, "(accepted by Alice)") and panel show each. 4/4 on sentinel; in the page within 76–181 ms.
 8. [ ] **(current)** OAuth for URL-only clients (phase 2), as in **Step 8 design** below (Cameron, 2026-12-11:
    "sounds good. Go", consent page and Connected apps included).
    - [x] Server: `jwt` + `mcp` + `cimd` plugins (with `PUBLIC_URL`), discovery at the root, `Auth.mcpViewer` (API
@@ -191,6 +194,8 @@ better-auth 1.7 ships MCP authorization as `@better-auth/mcp` (1.7.30, the same 
   answers 401 with `WWW-Authenticate: Bearer`. Left in step 9: connecting Claude Code with a real token.
 - 2026-12-11: Step 7: the guide page `docs/guide/agents.md` (61a990b, local only until Neon reviews it). Step 8
   researched; design above, waiting on a yes.
+- 2026-12-12: Step 7: the page check, `scripts/mcp-live-test.sh` 4/4 on sentinel (a live move and field change, a
+  proposal accepted in the panel, each shown in the page).
 
 ## Open questions
 
