@@ -20,9 +20,11 @@ regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (bac
 `backup/master-pre-rebase-2026-12-12`; delete once pushed). Checks on sentinel: server and app typecheck, app unit
 22/22, server accounts 20, repos 7, routes 25, quotas 9, terms 5, oauth 3, jobs 1, feedback 10, thumbnails 5.
 
-1. [ ] Cameron's yes for ops: `QUOTAS` in jackson's compose (`usage-quotas.md` step 6). The image stops without it.
-2. [ ] Apply ops change, push SharedCopper `master`, CI image, Renovate bump (ops), check `/health` revision.
-3. [ ] Override for Cameron's own org if it needs more than 3 private repos (`PUT /api/orgs/<org>/quota`).
+1. [x] Cameron's yes for ops `QUOTAS` (2026-12-12): ops `d58b377e`, Server Deploys run 48960532597 success.
+2. [ ] **(current)** SharedCopper `master` pushed (`7ff8fe8`), image run 48960705452; then the ops Renovate run
+       (`dry_run=false`, Cameron said yes 2026-12-12) and the `/health` revision check.
+3. [x] Cameron's own org: no override (Cameron: "no, i'm admin"). Admins weren't exempt in code, so `7ff8fe8`
+       makes a server admin's personal org free of the server's limits (quotas 10/10, accounts browser 29/29).
 4. [ ] After Neon (C): `TERMS_DIR=/app/legal` in jackson's compose (`terms-of-service.md` step 7), its own yes.
 
 ### B. Infra, each change needs Cameron's yes
@@ -48,7 +50,14 @@ proposals panel; in-app feedback dialog, annotation editor, pick banner, admin p
 - `prototype.md` M5 item 5: Cameron's specifics of what feels clunky (asked 2026-11-22).
 - `prototype.md` Safari/Firefox WebGPU, a discrete or Apple GPU: no such browser or GPU on the build host.
 
-### F. Unstarted feature work (needs Cameron's pick before a thread starts)
+### F. Feature work: threads started 2026-12-12, low priority (Cameron: "all sound reasonable. these can be low priority")
+
+- [SharedCopper: M4 editor follow-ups](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:launch:a2a503cc6a2c49ffbcc4e599228ee7729997dbf6505878772cfe326ff29b1d85)
+- [SharedCopper: browser check that an agent's edit shows live](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:launch:c591e19bb0e0b5e0e8de18e506a93cc0ce64e23a6f453c07622b1344c6dacd4d)
+- [SharedCopper: fix ISSUES.md entries](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:launch:e284e0779aca1f43afa5597b536db4366608de338d39e151a840ade860fc5b7b)
+- [SharedCopper: SolidWorks MCAD add-in](t3-thread://v2/35f7f37f-3b51-41f3-a593-17e73d49c301/mcp:launch:dfc698bacabe26df96893039a24a8f0b5a13ace661d13719ad272628620c6e09) (on Quasar)
+
+What they cover:
 
 - `prototype.md` M4 follow-ups: routing (diff pairs, length tuning, ...), zones (cutouts, rule areas, refill),
   footprints (project libraries, change footprint), basics (paste follows pointer, rotation angle, M/D keys).
@@ -64,5 +73,4 @@ proposals panel; in-app feedback dialog, annotation editor, pick banner, admin p
 
 ## Things not to do
 
-- Don't push `master` before ops has `QUOTAS`.
 - Don't touch ops, sentinel or GitHub settings without Cameron's yes for that exact change.
