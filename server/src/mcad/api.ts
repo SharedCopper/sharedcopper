@@ -31,6 +31,7 @@
 //   POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (body: the format's message)
 //   POST   /mcad/<peer>/proposals             the peer's proposal (body: the format's message) -> {n, summary}; the
 //                                             peer fetches our answer with GET /messages/<n>
+//   GET    /mcad/<peer>/messages[/<n>]        as above, with its link code instead of an account
 //
 // A file peer ("file", no link code) has no program of its own: people download its baseline and changes and
 // upload its files on the board's page, so its calls come from the page.
@@ -98,10 +99,17 @@ function bearer(req: IncomingMessage) {
   return m ? m[1] : null;
 }
 
-/** Whether @a rest (the path after `mcad`) with @a method is one of a peer's own calls (baseline, pull, answer,
- *  its proposals), which an "api" peer authorizes with its link code. */
-export function mcadPeerCall(method: string | undefined, rest: string[]) {
-  return method === "POST" && rest.length === 2 && ["baseline", "pull", "answer", "proposals"].includes(rest[1]);
+/**
+ * Whether @a req, for @a rest (the path after `mcad`) of @a board, is an "api" peer's own call, which its link code
+ * authorizes instead of an account: baseline, pull, answer and its proposals (POST; the code is checked in mcadApi,
+ * so a missing or wrong one is 401 or 403), and reading its messages (GET, which is how it fetches the board's
+ * answers) when it sends its code. A GET without the peer's code is the page's, under the board's access.
+ */
+export function mcadPeerCall(exchange: McadExchange, req: IncomingMessage, board: string, rest: string[]) {
+  const peer = rest[0] ?? "";
+  if (req.method === "POST")
+    return rest.length === 2 && ["baseline", "pull", "answer", "proposals"].includes(rest[1]) && exchange.hasLinkCode(board, peer);
+  return req.method === "GET" && rest[1] === "messages" && rest.length <= 3 && exchange.isLinkCode(board, peer, bearer(req));
 }
 
 /** /api/boards/<board>/mcad/...: @a rest is the path after `mcad`; @a account, the signed-in author (null: none). */

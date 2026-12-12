@@ -773,6 +773,8 @@ POST   /mcad/<peer>/baseline?by=          the whole board (the peer takes it as 
 POST   /mcad/<peer>/pull?by=              what changed since the peer's model, as a proposal (204: nothing)
 POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (IDX response)
 POST   /mcad/<peer>/proposals             the peer's proposal (IDX) -> {n, summary: per change, does it apply}
+GET    /mcad/<peer>/messages[/<n>]        as above, with its link code instead of an account (how it fetches
+                                          the board's answers to its proposals on a private board)
 ```
 
 ## Importing files into a project (B3a)

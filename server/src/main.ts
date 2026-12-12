@@ -974,9 +974,9 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
   if (fileDocs.has(id) && req.method === "DELETE" && parts[3] !== "history")
     return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
   // Its repo's access: deleting needs admin, MCAD's changes write, changing the board write (boardApi), the rest read
-  // An MCAD tool's own call (baseline, pull, answer, proposals) on an "api" peer: its link code is its credential,
-  // checked by the exchange (authorize); it has no account, and its Bearer code is not an API key
-  if (parts[3] === "mcad" && mcad && mcadPeerCall(req.method, parts.slice(4)) && mcad.hasLinkCode(id, parts[4]))
+  // An MCAD tool's own call (baseline, pull, answer, proposals, reading its messages) on an "api" peer: its link code
+  // is its credential, checked by the exchange (mcadPeerCall); it has no account, and its Bearer code is not an API key
+  if (parts[3] === "mcad" && mcad && mcadPeerCall(mcad, req, id, parts.slice(4)))
     return mcadApi(mcad, json, req, res, id, parts.slice(4), query, null);
   const deleting = req.method === "DELETE" && parts[3] !== "history" && parts[3] !== "mcad";
   const mutating = req.method !== "GET" && req.method !== "HEAD";

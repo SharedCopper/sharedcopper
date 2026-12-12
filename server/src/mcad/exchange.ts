@@ -107,6 +107,12 @@ interface Entry {
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest();
+/** Whether @a token hashes to @a hash (a peer's stored link code), in constant time. */
+function codeMatches(hash: string, token: string) {
+  const want = Buffer.from(hash, "hex");
+  const got = sha256(token);
+  return want.length === got.length && timingSafeEqual(want, got);
+}
 
 export class McadExchange {
   private readonly db: MetaDb;
@@ -186,10 +192,14 @@ export class McadExchange {
     const p = this.peer(board, id);
     if (!p.tokenHash) return p;
     if (!token) throw new McadError(401, "this MCAD tool must send its link code (Authorization: Bearer <code>)");
-    const want = Buffer.from(p.tokenHash, "hex");
-    const got = sha256(token);
-    if (want.length !== got.length || !timingSafeEqual(want, got)) throw new McadError(403, "wrong link code for this MCAD tool");
+    if (!codeMatches(p.tokenHash, token)) throw new McadError(403, "wrong link code for this MCAD tool");
     return p;
+  }
+
+  /** Whether @a token is peer @a id's link code (false for a file peer, an unknown peer, or no token). */
+  isLinkCode(board: string, id: string, token: string | null): boolean {
+    const p = this.db.mcadPeer(id);
+    return !!p && p.board === board && !!p.tokenHash && !!token && codeMatches(p.tokenHash, token);
   }
 
   rename(board: string, id: string, name: string) {

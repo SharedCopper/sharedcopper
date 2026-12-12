@@ -24,6 +24,7 @@
 
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { ApplyOp, CapturedOp, McadNotice } from "../../app/src/collab/protocol.ts";
@@ -31,6 +32,7 @@ import { loadCore } from "../src/core.ts";
 import { openData } from "../src/data.ts";
 import { withDoc } from "../src/doc-host.ts";
 import { JobRunner } from "../src/jobs.ts";
+import { mcadPeerCall } from "../src/mcad/api.ts";
 import { diffModels } from "../src/mcad/diff.ts";
 import { McadError, McadExchange } from "../src/mcad/exchange.ts";
 import { formatOf } from "../src/mcad/format.ts";
@@ -186,6 +188,14 @@ try {
     (await status(() => s.exchange.authorize(board, peer.id, null))) === 401 &&
       (await status(() => s.exchange.authorize(board, peer.id, "nope"))) === 403 &&
       (await status(() => s.exchange.authorize(board, peer.id, peer.token!))) === 200,
+  );
+  const req = (method: string, code?: string) => ({ method, headers: code ? { authorization: `Bearer ${code}` } : {} }) as IncomingMessage;
+  const route = (method: string, rest: string[], code?: string) => mcadPeerCall(s.exchange, req(method, code), board, [peer.id, ...rest]);
+  check(
+    "link code: routes the add-in's own calls (POSTs always, reading its messages only with its code)",
+    route("POST", ["pull"]) && route("POST", ["proposals"]) && !route("POST", ["review", "answer"]) &&
+      route("GET", ["messages"], peer.token!) && route("GET", ["messages", "3"], peer.token!) &&
+      !route("GET", ["messages"]) && !route("GET", ["messages"], "nope") && !route("GET", ["review"], peer.token!),
   );
   const filePeer = s.exchange.addPeer(board, "CircuitWorks", "idx-3.0", "Alice");
   check("link: a file peer has no code; the page's calls go through", !filePeer.token && filePeer.link === "file" && (await status(() => s.exchange.authorize(board, filePeer.id, null))) === 200);
