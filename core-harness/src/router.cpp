@@ -349,6 +349,55 @@ public:
         return result();
     }
 
+    /// Ctrl+E (pcbnew's Route From Other End, ROUTER_TOOL's routerContinueFromEnd): commit what is
+    /// placed, then route on from the net's nearest unrouted end back to where the route was. The
+    /// commits join the route's one op group.
+    json ContinueFromEnd()
+    {
+        if( !m_router->RoutingInProgress() )
+            return error( "not routing" );
+
+        PNS::ITEM* start = nullptr;
+
+        if( m_router->ContinueFromEnd( &start ) )
+        {
+            m_startItem = start;
+            setActiveLayer( m_iface->GetBoardLayerFromPNSLayer( m_router->GetCurrentLayer() ) );
+            m_startSnapPoint = m_router->Placer()->CurrentStart();
+            warpTo( m_router->Placer()->CurrentEnd() );
+            return result();
+        }
+
+        wxString    why = m_router->FailureReason();
+        std::string message = why.IsEmpty() ? std::string( "No unrouted end of this net to route from" ) : utf8( why );
+
+        if( m_router->RoutingInProgress() )
+            return error( message );
+
+        // What was placed is committed, but routing could not start again from the other end
+        json r = finishRoute( false );
+        r["state"]["failure"] = message;
+        return r;
+    }
+
+    /// F (pcbnew's Attempt Finish, ROUTER_TOOL's routerAttemptFinish): route on to the net's nearest
+    /// unrouted end and finish there; if the router can't get there, the route stays as far as it got.
+    json AttemptFinish()
+    {
+        if( !m_router->RoutingInProgress() )
+            return error( "not routing" );
+
+        if( m_router->Finish() )
+            return finishRoute( true );
+
+        if( m_router->Placer() )
+            warpTo( m_router->Placer()->CurrentEnd() );
+
+        json r = result();
+        r["state"]["failure"] = "Could not finish the route to the nearest unrouted end";
+        return r;
+    }
+
     json FlipPosture()
     {
         if( m_router->RoutingInProgress() )
@@ -688,6 +737,14 @@ public:
     }
 
     void SetActiveLayerFromUi( PCB_LAYER_ID aLayer ) { setActiveLayer( aLayer ); }
+
+    /// The pointer is where the route got to (pcbnew warps the mouse there); its next move takes it on.
+    void warpTo( const VECTOR2I& aPos )
+    {
+        static_cast<SHAREDCOPPER::WEB_VIEW_CONTROLS*>( controls() )->SetMouse( aPos );
+        TOOL_EVENT evt = Motion( aPos.x, aPos.y, 0 );
+        updateEndItem( evt );
+    }
 
     bool m_inCall = false;
 
@@ -1522,6 +1579,18 @@ std::string SHAREDCOPPER::RouterCancel( int aBoard )
 std::string SHAREDCOPPER::RouterUndoSegment( int aBoard )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.UndoSegment(); } );
+}
+
+
+std::string SHAREDCOPPER::RouterContinueFromEnd( int aBoard )
+{
+    return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.ContinueFromEnd(); } );
+}
+
+
+std::string SHAREDCOPPER::RouterAttemptFinish( int aBoard )
+{
+    return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.AttemptFinish(); } );
 }
 
 

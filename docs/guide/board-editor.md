@@ -76,14 +76,19 @@ push-and-shove router (PNS) directly in your browser.
 2. In the **Routing & Grid** card, set **Grid**, **Layer**, **Width** (`Netclass width` or board presets), **Via**,
    and **Mode** (**Walk around**, **Shove**, or **Highlight collisions**).
 3. Click a pad or existing track to start routing. Move the pointer to route and click to fix segments.
-4. While routing, use these keys (the right-click menu offers **Finish Route**, **Undo Last Segment**, **Place
-   Through Via**, **Flip Track Posture**, **Switch Layer**, and **Cancel Route**):
+4. While routing, use these keys (the right-click menu offers **Finish Route**, **Undo Last Segment**, **Route From
+   Other End**, **Attempt Finish**, **Place Through Via**, **Flip Track Posture**, **Switch Layer**, and **Cancel
+   Route**):
    - `V`: place a through via (when not routing, switches between the top and bottom layers of the active pair).
    - `Ctrl+V`: place a microvia; `Alt+Shift+V`: place a blind/buried via.
    - `/`: flip track posture.
    - `W` / `Shift+W`: cycle track width forward or backward.
    - `+` (or `=`) / `-`: next or previous copper layer; `PageUp` switches to `F.Cu`, `PageDown` to `B.Cu`.
    - `Backspace`: undo the last routed segment.
+   - `F`: Attempt Finish: the router routes on to the net's nearest unrouted end and finishes there (if it can't get
+     there, the route stays as far as it got).
+   - `Ctrl+E`: Route From Other End: what you have placed (click first to fix it) stays, and the route goes on from
+     the net's nearest unrouted end back to the pointer. Click there to finish; it is all one undoable change.
    - Double-click or press `End`: finish the route; `Esc`: cancel.
 
 **Differential pairs**: press `6` (or pick **Diff pair** in **Routing & Grid**) and start on a pad or track of one net

@@ -596,6 +596,75 @@ try {
     }
   }
 
+  // ---- R9: pcbnew's Attempt Finish (F) and Route From Other End (Ctrl+E), on nets with one unrouted connection
+  //      left (so the nearest unrouted end is the far pad). Each route is one change at Bob, one undo step
+  {
+    const now = await ratsnest(A);
+    const perNet = new Map();
+    for (const e of now) perNet.set(e.net, (perNet.get(e.net) ?? 0) + 1);
+    const pair = (x) => [x.aItem, x.bItem].sort().join();
+    const lone = now
+      .filter((e) => e.aType === "PAD" && e.bType === "PAD" && e.length > 2_000_000 && e.length < 10_000_000 && perNet.get(e.net) === 1)
+      .sort((p, q) => p.length - q.length);
+    const routedAtBob = (e) => waitIn(B, (k) => window.sharedcopper.collab.ratsnest().then((l) => !l.some((x) => [x.aItem, x.bItem].sort().join() === k)), pair(e), 8000)
+      .then(() => true, () => false);
+    const depth = () => ev(A, () => window.sharedcopper.collab.session.undoStack.length);
+    if (lone.length < 2) {
+      step({ name: "R9 F and Ctrl+E", ok: false, note: `need 2 lone pad-to-pad connections, have ${lone.length}` });
+    } else {
+      await A.page.keyboard.press("x");
+      // F from a third of the way: the router finishes on the far pad
+      {
+        const e = lone[0];
+        for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+        const d0 = await depth();
+        const from = await toClient(A, e.a[0], e.a[1]);
+        const to = await toClient(A, e.b[0], e.b[1]);
+        await A.page.mouse.move(from.x, from.y);
+        await A.page.mouse.click(from.x, from.y);
+        await waitIn(A, () => window.sharedcopper.collab.route.routing, null, 5000).catch(() => {});
+        for (let i = 1; i <= 4; i++) await A.page.mouse.move(from.x + ((to.x - from.x) * i) / 12, from.y + ((to.y - from.y) * i) / 12);
+        await A.page.waitForTimeout(100);
+        await A.page.keyboard.press("f");
+        await waitIn(A, () => !window.sharedcopper.collab.route.routing, null, 8000).catch(() => {});
+        const finished = !(await routing(A));
+        if (!finished) await A.page.keyboard.press("Escape");
+        const routed = await routedAtBob(e);
+        await shot(A, "r9-attempt-finish");
+        step({ name: "R9 F (Attempt Finish) from a third of the way: the route ends on the far pad; Bob has it, one undo step",
+          ok: finished && routed && (await depth()) === d0 + 1, net: e.netName, finished, routed, ...(await converged("R9 F")) });
+      }
+      // Ctrl+E half way: the first half stays, the route goes on from the far pad back to the pointer; a click there finishes
+      {
+        const e = lone[1];
+        for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+        const d0 = await depth();
+        const from = await toClient(A, e.a[0], e.a[1]);
+        const to = await toClient(A, e.b[0], e.b[1]);
+        const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+        await A.page.mouse.move(from.x, from.y);
+        await A.page.mouse.click(from.x, from.y);
+        await waitIn(A, () => window.sharedcopper.collab.route.routing, null, 5000).catch(() => {});
+        for (let i = 1; i <= 6; i++) await A.page.mouse.move(from.x + ((mid.x - from.x) * i) / 6, from.y + ((mid.y - from.y) * i) / 6);
+        await A.page.mouse.click(mid.x, mid.y);
+        await A.page.waitForTimeout(100);
+        await A.page.keyboard.press("Control+e");
+        await A.page.waitForTimeout(300);
+        const still = await routing(A);
+        const tracksBob = await count(B, "PCB_TRACK");
+        await shot(A, "r9-other-end");
+        await A.page.mouse.click(mid.x, mid.y);
+        await waitIn(A, () => !window.sharedcopper.collab.route.routing, null, 8000).catch(() => {});
+        if (await routing(A)) await A.page.keyboard.press("End");
+        await waitIn(A, () => !window.sharedcopper.collab.route.routing, null, 8000).catch(() => {});
+        const routed = await routedAtBob(e);
+        step({ name: "R9 Ctrl+E (Route From Other End) half way: still routing, from the far pad; a click finishes; Bob has it, one undo step",
+          ok: still && routed && (await depth()) === d0 + 1, net: e.netName, stillRouting: still, bobTracksMidway: tracksBob, routed,
+          ...(await converged("R9 Ctrl+E")) });
+      }
+    }
+  }
+
   // ---- Z1: Alice draws a zone with the zone tool (Z): net and layer from the panel, 4 corners, a
   //      click on the first closes it; Bob sees the outline being drawn, then the filled zone
   let Z = null;

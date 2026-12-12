@@ -2029,6 +2029,10 @@ export interface Requests {
   "sharedcopper.router.v1.Finish": [Record<string, never>, RouterResult];
   "sharedcopper.router.v1.Cancel": [Record<string, never>, RouterResult];
   "sharedcopper.router.v1.UndoSegment": [Record<string, never>, RouterResult];
+  /** Ctrl+E, pcbnew's Route From Other End: commit, then route on from the net's nearest unrouted end. */
+  "sharedcopper.router.v1.ContinueFromEnd": [Record<string, never>, RouterResult];
+  /** F, pcbnew's Attempt Finish: route on to the net's nearest unrouted end and finish there. */
+  "sharedcopper.router.v1.AttemptFinish": [Record<string, never>, RouterResult];
   /** layer: a board layer id, -2 next or -3 previous copper layer. */
   "sharedcopper.router.v1.SwitchLayer": [{ layer: number }, RouterResult];
   /** type: 0 through, 1 blind/buried, 2 micro. */

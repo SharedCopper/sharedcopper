@@ -57,6 +57,7 @@ the boards of Alice, Bob and the server are byte-identical (KiCad's formatter).
 | R5 Bob moves a footprint while Alice routes | held at Alice until her route commits, then both land |
 | R6 Alice drags a track in the select tool | KiCad's drag 45° (the router re-creates the dragged segments) |
 | R7 Alice: Ctrl+Z (the drag), Ctrl+Z (a route), Ctrl+Shift+Z | the board after the first undo equals the board before the drag; Bob follows each |
+| R9 F (Attempt Finish) and Ctrl+E (Route From Other End) on nets with one unrouted connection (M4 follow-up) | F from a third of the way ends on the far pad; Ctrl+E half way keeps routing from the far pad and a click at the pointer finishes; each is one change at Bob and one undo step |
 | R8 Alice presses 6 and routes a differential pair pad to pad (M4 follow-up) | both nets at the pair's width and gap, fewer unrouted on each; Bob has both; X goes back to single tracks |
 
 **Differential pairs** (M4 follow-up, 2026-12-12, `plans/m4-followups.md`): the router's diff pair mode

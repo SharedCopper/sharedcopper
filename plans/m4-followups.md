@@ -54,7 +54,10 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
        (`WX_VIEW_CONTROLS::handleAutoPanning`). The pointer is tracked on the host, not the canvas: a pan's
        CSS transform moves the canvas out from under an edge pointer until its frame lands (pointerleave after one
        step). Layout test B1p, sentinel 2026-12-12.
-7. [ ] Continue from end of track (pcbnew Ctrl+E).
+7. [x] Continue from end of track (pcbnew's Route From Other End, Ctrl+E), with Attempt Finish (F) beside it (the
+       router's `ContinueFromEnd` / `Finish`; what route selected, item 8, runs per connection). Both in the
+       routing context menu. The route's commits merge into one op group as before. Router smoke step 9, layout
+       test R9, sentinel 2026-12-12.
 8. [ ] Route selected (pcbnew "Route Selected": walk the selection's unrouted connections).
 9. [ ] Multi-layer zones (UI only; the core takes `layers`).
 10. [ ] Zone cutouts and rule areas (keepouts) drawn in the app.

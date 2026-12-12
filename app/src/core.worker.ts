@@ -139,6 +139,8 @@ interface KiCadCore {
   routerFinish(board: number): string;
   routerCancel(board: number): string;
   routerUndoSegment(board: number): string;
+  routerContinueFromEnd(board: number): string;
+  routerAttemptFinish(board: number): string;
   routerSwitchLayer(board: number, layer: number): string;
   routerPlaceVia(board: number, type: number): string;
   routerFlipPosture(board: number): string;
@@ -1177,6 +1179,12 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.router.v1.UndoSegment"() {
     return edit((c, b) => c.routerUndoSegment(b));
+  },
+  "sharedcopper.router.v1.ContinueFromEnd"() {
+    return edit((c, b) => c.routerContinueFromEnd(b));
+  },
+  "sharedcopper.router.v1.AttemptFinish"() {
+    return edit((c, b) => c.routerAttemptFinish(b));
   },
   "sharedcopper.router.v1.SwitchLayer"({ layer }) {
     return edit((c, b) => c.routerSwitchLayer(b, layer));

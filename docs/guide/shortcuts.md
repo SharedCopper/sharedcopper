@@ -66,6 +66,8 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `PageDown` | Switch active copper layer to B.Cu |
 | `Backspace` | Undo last routed segment |
 | `End` | Finish current route |
+| `F` | Attempt Finish: route on to the net's nearest unrouted end and finish there |
+| `Ctrl+E` | Route From Other End: keep what is placed, route on from the net's nearest unrouted end |
 
 ### Zones
 

@@ -23,6 +23,8 @@ type RouterCall =
   | "sharedcopper.router.v1.Finish"
   | "sharedcopper.router.v1.Cancel"
   | "sharedcopper.router.v1.UndoSegment"
+  | "sharedcopper.router.v1.ContinueFromEnd"
+  | "sharedcopper.router.v1.AttemptFinish"
   | "sharedcopper.router.v1.SwitchLayer"
   | "sharedcopper.router.v1.PlaceVia"
   | "sharedcopper.router.v1.FlipPosture"
@@ -201,6 +203,24 @@ export class RouteTool implements ToolHandler {
     return this.step("sharedcopper.router.v1.UndoSegment", {});
   }
 
+  /** Ctrl+E (pcbnew's Route From Other End): what is placed stays, the route goes on from the other end. */
+  continueFromEnd() {
+    return this.serial(async () => {
+      if (!this.routing) return null;
+      await this.moves.flush();
+      return this.afterStep(await this.call("sharedcopper.router.v1.ContinueFromEnd", {}));
+    });
+  }
+
+  /** F (pcbnew's Attempt Finish): the route goes on to the nearest unrouted end and finishes there. */
+  attemptFinish() {
+    return this.serial(async () => {
+      if (!this.routing) return null;
+      await this.moves.flush();
+      return this.afterStep(await this.call("sharedcopper.router.v1.AttemptFinish", {}));
+    });
+  }
+
   placeVia(type = 0) {
     return this.step("sharedcopper.router.v1.PlaceVia", { type });
   }
@@ -241,6 +261,10 @@ export class RouteTool implements ToolHandler {
       void this.undoSegment();
     } else if (k === "End" && this.routing) {
       void this.finish();
+    } else if (k.toLowerCase() === "e" && mod && !e.altKey && !e.shiftKey && this.routing) {
+      void this.continueFromEnd();
+    } else if (k.toLowerCase() === "f" && !mod && !e.altKey && !e.shiftKey && this.routing) {
+      void this.attemptFinish();
     } else if ((k.toLowerCase() === "v" || e.code === "KeyV") && !mod && e.altKey && e.shiftKey) {
       // (by e.code too: macOS's Option changes e.key)
       void this.placeVia(1);

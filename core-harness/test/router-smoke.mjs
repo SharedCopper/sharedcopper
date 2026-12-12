@@ -180,6 +180,59 @@ function route(edge, { mode = "walkaround", steps = 12, via = false } = {}) {
   check("cancel: board unchanged", converged().same);
 }
 
+// 9. pcbnew's Attempt Finish (F) and Route From Other End (Ctrl+E), on nets with one unrouted connection
+//    left, so the nearest unrouted end is the far pad
+{
+  const now = ratsnest();
+  const perNet = new Map();
+  for (const e of now) perNet.set(e.net, (perNet.get(e.net) ?? 0) + 1);
+  const pair = (x) => [x.aItem, x.bItem].sort().join();
+  const lone = now
+    .filter((e) => e.aType === "PAD" && e.bType === "PAD" && e.length > 2_000_000 && e.length < 15_000_000 && perNet.get(e.net) === 1)
+    .sort((x, y) => x.length - y.length);
+  check("found lone pad-to-pad connections", lone.length >= 2, { n: lone.length });
+  const gone = (e) => !ratsnest().some((x) => pair(x) === pair(e));
+
+  // F: from a third of the way, the router finishes on the far pad by itself
+  {
+    const e = lone[0];
+    J(core.routerConfigure(A, JSON.stringify({ mode: "walkaround" })));
+    const s = J(core.routerStart(A, e.a[0], e.a[1], e.aLayer ?? 0, 0));
+    J(core.routerMove(A, e.a[0] + (e.b[0] - e.a[0]) / 3, e.a[1] + (e.b[1] - e.a[1]) / 3, 0));
+    const f = timed("attemptFinish", () => J(core.routerAttemptFinish(A)));
+    const ops = f.ops ?? [];
+    check("attempt finish: the route ends on the far pad, one op group", s.ok && f.ok && !f.state.routing && ops.length > 0 && gone(e),
+      { start: s.ok ? "ok" : s.error, ok: f.ok, error: f.error, failure: f.state?.failure, routing: f.state?.routing, ops: ops.length, commits: f.commits });
+    if (ops.length) share("attempt finish", ops);
+    else if (f.state?.routing) J(core.routerCancel(A));
+  }
+
+  // Ctrl+E: half way, a click fixes the first half; Ctrl+E commits it and routes from the far pad back to
+  // it; a click there finishes. Both halves come as one op group (one undo)
+  {
+    const e = lone[1];
+    const mid = [(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2];
+    const s = J(core.routerStart(A, e.a[0], e.a[1], e.aLayer ?? 0, 0));
+    for (let i = 1; i <= 6; i++) J(core.routerMove(A, e.a[0] + ((mid[0] - e.a[0]) * i) / 6, e.a[1] + ((mid[1] - e.a[1]) * i) / 6, 0));
+    const fix = J(core.routerClick(A, mid[0], mid[1], 0));
+    const c = timed("continueFromEnd", () => J(core.routerContinueFromEnd(A)));
+    const preview = c.state?.preview?.tracks?.length ?? 0;
+    check("route from other end: still routing, from the far end, with a preview", fix.ok && c.ok && c.state.routing && preview > 0 && !c.ops,
+      { start: s.ok ? "ok" : s.error, fix: fix.ok ? "ok" : fix.error, ok: c.ok, error: c.error, failure: c.state?.failure, routing: c.state?.routing, preview });
+    let r = J(core.routerClick(A, mid[0], mid[1], 0));
+    if (r.ok && !r.ops) r = J(core.routerFinish(A));
+    const ops = r.ops ?? [];
+    check("route from other end: the click finishes; both halves in one op group, the connection routed",
+      r.ok && ops.length > 0 && (r.commits ?? 0) >= 2 && gone(e),
+      { ok: r.ok, error: r.error, ops: ops.length, commits: r.commits, routed: gone(e) });
+    if (ops.length) share("route from other end", ops);
+  }
+
+  // Not routing: both refuse
+  const idle = [J(core.routerAttemptFinish(A)), J(core.routerContinueFromEnd(A))];
+  check("attempt finish / other end refuse when not routing", idle.every((x) => !x.ok), idle.map((x) => x.error));
+}
+
 // 5. Drag a track with the router (drag 45)
 {
   const tracks = J(core.listItems(A, "PCB_TRACK", 0)).filter((t) => !t.locked);

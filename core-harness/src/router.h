@@ -47,6 +47,13 @@ std::string RouterCancel( int aBoard );
 /// Undo the last fixed segment (Backspace).
 std::string RouterUndoSegment( int aBoard );
 
+/// Route From Other End (Ctrl+E): commit what is placed and route on from the net's nearest
+/// unrouted end, back to where the route was.
+std::string RouterContinueFromEnd( int aBoard );
+
+/// Attempt Finish (F): route on to the net's nearest unrouted end and finish there.
+std::string RouterAttemptFinish( int aBoard );
+
 /// Switch the route to another copper layer (a via goes in when routing has started), or, idle,
 /// make it the active layer. @a aLayer: a board layer id, or -2 next / -3 previous copper layer.
 std::string RouterSwitchLayer( int aBoard, int aLayer );

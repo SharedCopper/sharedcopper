@@ -85,7 +85,8 @@
  *
  * Interactive router (router.h; every call returns JSON {ok, error?, state, ops?}):
  *   routerStart(h, x, y, layer, mods), routerMove(h, x, y, mods), routerClick(h, x, y, mods),
- *   routerFinish(h), routerCancel(h), routerUndoSegment(h), routerSwitchLayer(h, layer),
+ *   routerFinish(h), routerCancel(h), routerUndoSegment(h), routerContinueFromEnd(h),
+ *   routerAttemptFinish(h), routerSwitchLayer(h, layer),
  *   routerPlaceVia(h, type), routerFlipPosture(h), routerConfigure(h, json), routerInfo(h),
  *   routerDragBegin(h, x, y, freeAngle, mods, kiidsJson), routerDragMove(h, x, y, mods),
  *   routerDragEnd(h, x, y, mods), routerDragCancel(h)
@@ -571,6 +572,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "routerFinish", &SHAREDCOPPER::RouterFinish );
     emscripten::function( "routerCancel", &SHAREDCOPPER::RouterCancel );
     emscripten::function( "routerUndoSegment", &SHAREDCOPPER::RouterUndoSegment );
+    emscripten::function( "routerContinueFromEnd", &SHAREDCOPPER::RouterContinueFromEnd );
+    emscripten::function( "routerAttemptFinish", &SHAREDCOPPER::RouterAttemptFinish );
     emscripten::function( "routerSwitchLayer", &SHAREDCOPPER::RouterSwitchLayer );
     emscripten::function( "routerPlaceVia", &SHAREDCOPPER::RouterPlaceVia );
     emscripten::function( "routerFlipPosture", &SHAREDCOPPER::RouterFlipPosture );
