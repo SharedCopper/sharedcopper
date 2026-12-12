@@ -386,7 +386,8 @@ subclass registered in the board's tool manager), UI events from TypeScript. (a)
    - core `basics.{h,cpp}` (rotate, flip, box, copy/paste via `CLIPBOARD_IO`), `ItemInfo` width/via
      sizes; app: box drag, R/F/Ctrl+C/V/D, track panel, moves on the grid select, Home fits (F flips)
    - layout test B1–B5 green
-5. [ ] M4 follow-ups (not started; none blocks layout on the XB2 boards):
+5. [x] M4 follow-ups, done 2026-12-12 (`plans/m4-followups.md`; the LAN instance dropped: app.sharedcopper.com
+   is the only instance):
    - routing: differential pairs, length tuning, route-selected, continue from end; auto-pan; the
      router with the WebGPU canvas (verified on Cairo only); footprint drag with the router
    - zones: cutouts/holes and rule areas, multi-layer zones, automatic refill after edits that touch
@@ -394,7 +395,7 @@ subclass registered in the board's tool manager), UI events from TypeScript. (a)
    - footprints: project/user libraries (only the official set is on the server), change footprint
    - basics: paste follows the pointer before the click (today it lands at the pointer at once),
      rotation angle setting, M (move) / D (drag) keys
-   - deploy: the LAN instance (ops change staged in D1) to get M4 to the user
+   - ~~deploy: the LAN instance~~ (the sentinel instance is retired, `plans/retire-sentinel-instance.md`)
 
 Findings (M4):
 - A `PNS::TOOL_BASE` subclass must override `createInterface()` (patch 0028) or `Reset()` builds a plain

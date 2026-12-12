@@ -98,6 +98,8 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
       router, zones, basics, groups smokes and item-properties test green, sentinel 2026-12-12. Patch 0110 fixes
       KiCad master's diff pair coupling (see Findings). Not done: dragging a placed pattern's ends (the core's
       point editor handles graphic shapes only); its properties (Target Length etc.) edit and regenerate it.
+      Commit 1e23efe, CI build 48995739229 green. Not on app.sharedcopper.com yet: it runs d828a58, and ops'
+      Renovate image PR (cinderblock/ops#28, automerge) has not moved since 2026-12-10.
 13. [x] Router on WebGPU: `RENDERER=webgpu scripts/layout-test.sh` 2026-12-12, R1–R8 green (B3 the known
     flake), recorded in `m4-results.md`.
 
