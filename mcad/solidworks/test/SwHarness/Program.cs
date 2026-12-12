@@ -1,14 +1,27 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using SharedCopper.SolidWorks.Idx;
+using SharedCopper.SolidWorks.Sync;
 
 namespace SharedCopper.SolidWorks.Harness
 {
     /// <summary>
-    /// Drives add-ins in a hidden SolidWorks.
-    ///   SwHarness smoke &lt;add-in dll&gt;             load ours, ping it, unload
-    ///   SwHarness tryload &lt;dll&gt; &lt;{clsid}&gt;      load any add-in, report whether it appeared
-    ///   SwHarness chiral &lt;out.step&gt;             the bottom-side check's L-shaped part
-    /// A SolidWorks started through COM loads no startup add-ins, so these load explicitly.
+    /// Drives the add-in's code in a hidden SolidWorks (no window, no focus; HiddenSolidWorks kills it if one shows).
+    ///   SwHarness smoke &lt;add-in dll&gt;                load the add-in, ping it, unload (needs the HKLM entry, README)
+    ///   SwHarness tryload &lt;dll&gt; &lt;{clsid}&gt;         load any add-in, report whether it appeared
+    ///   SwHarness chiral &lt;out.step&gt; [out.SLDPRT]    the bottom-side check's L-shaped part
+    ///   SwHarness dump &lt;file.idx&gt;                   what the add-in reads from an IDX file (no SolidWorks)
+    ///   SwHarness import &lt;baseline.idx&gt; &lt;dir&gt; [name] [png]   a new board assembly from a baseline
+    ///   SwHarness apply &lt;assembly&gt; &lt;file.idx&gt; [answer.idx]  a baseline, SharedCopper's proposal (writes our
+    ///                                               answer) or SharedCopper's answer to ours
+    ///   SwHarness edit &lt;assembly&gt; &lt;proposal.idx&gt;      the round-trip test's edits (mcad-idx-test's model A to
+    ///                                               B), then the proposal of them
+    ///   SwHarness propose &lt;assembly&gt; &lt;proposal.idx&gt;   the proposal of whatever changed
+    ///   SwHarness render &lt;assembly&gt; &lt;png&gt; [view]    an off-screen picture (iso, top, bottom)
+    ///   SwHarness step &lt;assembly&gt; &lt;out.step&gt;        the assembly as STEP
+    /// The add-in's code runs here, out of process: the same calls the task pane makes in SolidWorks.
     /// </summary>
     internal static class Program
     {
@@ -16,6 +29,8 @@ namespace SharedCopper.SolidWorks.Harness
 
         private static int Main(string[] args)
         {
+            var t0 = DateTime.Now;
+            SwBoard.Trace = m => Console.Error.WriteLine($"[{(DateTime.Now - t0).TotalSeconds,6:F1}s] {m}");
             try
             {
                 switch (args.Length > 0 ? args[0] : "")
@@ -23,11 +38,20 @@ namespace SharedCopper.SolidWorks.Harness
                     case "smoke": return Smoke(Path.GetFullPath(args[1]));
                     case "tryload": return TryLoad(Path.GetFullPath(args[1]), args[2]);
                     case "chiral":
-                        using (var sw = new HiddenSolidWorks()) Fixtures.ChiralPart(sw.Sw, args[1]);
+                        using (var sw = new HiddenSolidWorks()) Fixtures.ChiralPart(sw.Sw, args[1], args.Length > 2 ? args[2] : null);
                         Console.WriteLine("wrote " + args[1]);
                         return 0;
+                    case "dump": return Dump(args[1]);
+                    case "import": return Import(args[1], args[2], args.Length > 3 ? args[3] : null, args.Length > 4 ? args[4] : null);
+                    case "apply": return ApplyFile(args[1], args[2], args.Length > 3 ? args[3] : null);
+                    case "edit": return Edit(args[1], args[2]);
+                    case "propose": return Propose(args[1], args[2]);
+                    case "render": return Render(args[1], args[2], args.Length > 3 ? args[3] : "iso");
+                    case "step": return Step(args[1], args[2]);
+                    case "bottom": return BottomSide.Run(args.Skip(1).ToArray());
+                    case "probe": return Probe.Run(args[1]);
                     default:
-                        Console.Error.WriteLine("usage: SwHarness smoke <add-in dll> | tryload <dll> <{clsid}>");
+                        Console.Error.WriteLine("usage: see Program.cs");
                         return 2;
                 }
             }
@@ -35,6 +59,160 @@ namespace SharedCopper.SolidWorks.Harness
             {
                 Console.Error.WriteLine(ex);
                 return 1;
+            }
+        }
+
+        static int Dump(string path)
+        {
+            var m = IdxReader.ReadFile(path);
+            Console.WriteLine($"{m.Kind}: {m.Description} (IDX {m.IdxVersion}, created {m.Created}, modified {m.Modified})");
+            foreach (var o in m.Objects)
+            {
+                var extra = o switch
+                {
+                    BoardObj b => $"{b.Outline.Count} region(s), {b.Outline.Sum(r => r.Holes.Count)} cutout(s), {Geo.Fmt(b.Thickness)} mm, layers {string.Join(" ", b.Layers.Select(l => $"{l.Name}[{Geo.Fmt(l.Lower)}..{Geo.Fmt(l.Upper)}]"))}",
+                    ComponentObj c => $"{(c.Bottom ? "bottom" : "top")} {Geo.Fmt(c.Placement.AngleDeg)}° at ({Geo.Fmt(c.Placement.Tx)}, {Geo.Fmt(c.Placement.Ty)}), {c.PackageName}, h {Geo.Fmt(c.Height)}, model {c.Model?.Identifier}",
+                    HoleObj h => $"{(h.Via ? "via" : h.Plated ? "PTH" : "NPTH")} {h.Padstack} at ({Geo.Fmt(h.Placement.Tx)}, {Geo.Fmt(h.Placement.Ty)})",
+                    CopperObj c => $"{c.GeometryType} {c.Layer} net {c.Net} {(c.Editable ? "editable" : "read-only")} z {Geo.Fmt(c.Lower)}..{Geo.Fmt(c.Upper)}, {c.Regions.Count} region(s), {c.Strokes.Count} stroke(s)",
+                    KeepoutObj k => $"{string.Join("+", k.Purposes)} layers {k.Layers} side {k.Side} z {k.Lower}..{k.Upper}",
+                    _ => "",
+                };
+                Console.WriteLine($"  {o.Kind,-9} {o.Id} key {o.Key}: {extra}");
+            }
+            foreach (var t in m.Transactions)
+                Console.WriteLine($"  transaction: {string.Join("; ", t.Changes.Select(c => $"{c.NewItem} <- {c.Predecessor?.ToString() ?? "new"}{(c.Deleted.Count > 0 ? " deletes " + string.Join(",", c.Deleted) : "")}{(m.Accepts.TryGetValue(IdxMessage.StateKey(c.NewItem), out var a) ? $" accept={a}" : "")}"))}");
+            return 0;
+        }
+
+        /// <summary>No difference between SolidWorks and the agreed states: what was built reads back as what was sent.</summary>
+        internal static bool CheckClean(SwBoard b, string when)
+        {
+            var warnings = new List<string>();
+            var diffs = b.Changes(warnings);
+            foreach (var w in warnings) Console.WriteLine("warning: " + w);
+            Console.WriteLine(diffs.Count == 0 ? $"ok   {when}: SolidWorks reads back as the agreed state" : $"FAIL {when}: SolidWorks differs from the agreed state: {string.Join(", ", diffs.Select(d => (d.Now ?? d.Before).Label))}");
+            return diffs.Count == 0;
+        }
+
+        static int Import(string idx, string dir, string name, string png)
+        {
+            var msg = IdxReader.ReadFile(idx);
+            name = name ?? Path.GetFileNameWithoutExtension(idx);
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = SwBoard.Create(sw.Sw, dir, name, msg);
+                b.ModelFolders.Add(Path.GetDirectoryName(Path.GetFullPath(idx)));
+                b.Save();
+                foreach (var l in b.Log) Console.WriteLine("log: " + l);
+                Console.WriteLine(b.Summary());
+                var ok = CheckClean(b, "import");
+                if (png != null) Renderer.Png(sw.Sw, b.AssemblyDoc, png, "iso");
+                b.Close();
+                Console.WriteLine("wrote " + b.AssemblyPath);
+                return ok ? 0 : 1;
+            }
+        }
+
+        static int ApplyFile(string asm, string idx, string answerOut)
+        {
+            var msg = IdxReader.ReadFile(idx);
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = SwBoard.Open(sw.Sw, asm);
+                b.ModelFolders.Add(Path.GetDirectoryName(Path.GetFullPath(idx)));
+                var ok = true;
+                if (msg.Kind == "changes" && msg.Accepts.Count > 0 && msg.Accepts.Values.All(v => v.HasValue) && b.State.Pending.Count > 0)
+                {
+                    var (yes, no) = b.TakeAnswer(msg);
+                    Console.WriteLine($"answer: {yes} accepted, {no} rejected");
+                }
+                else
+                {
+                    var answer = b.Apply(msg, "SwHarness");
+                    if (answer != null)
+                    {
+                        var a = IdxReader.Read(answer);
+                        Console.WriteLine($"applied SharedCopper's proposal: {a.Accepts.Values.Count(v => v == true)} item(s) accepted, {a.Accepts.Values.Count(v => v == false)} refused");
+                        ok = a.Accepts.Values.All(v => v == true);
+                        if (answerOut != null) File.WriteAllText(answerOut, answer);
+                    }
+                }
+                foreach (var l in b.Log) Console.WriteLine("log: " + l);
+                b.Save();
+                ok &= CheckClean(b, "apply");
+                Console.WriteLine(b.Summary());
+                b.Close();
+                return ok ? 0 : 1;
+            }
+        }
+
+        static int Propose(string asm, string outPath)
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = SwBoard.Open(sw.Sw, asm);
+                var text = b.Propose("SwHarness", null, out var id);
+                if (text == null) Console.WriteLine("nothing changed");
+                else { File.WriteAllText(outPath, text); Console.WriteLine($"proposal {id}: {outPath}"); }
+                b.Save();
+                b.Close();
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// The MCAD side of the round trip: mcad-idx-test.ts's model A becomes its model B where MCAD may change it
+        /// (KiCad frame there; IDX here is y negated): U1 to (32.5, 47.25) at 45°, U2 to (72, 55.5) at 120° on the
+        /// bottom, the board's corner (100, 100) to (100, 98), the zone's corner (45, 95) to (48, 95), a new copper area
+        /// on F.Cu (VCC) at (60..70, 70..80), and keepout k1 removed.
+        /// </summary>
+        static int Edit(string asm, string outPath)
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = SwBoard.Open(sw.Sw, asm);
+                b.SetPlacement(b.EntryOf("U1"), Affine.Placement(45, false, 32.5, -47.25));
+                b.SetPlacement(b.EntryOf("U2"), Affine.Placement(120, true, 72, -55.5));
+                var n1 = b.DragCorner(b.EntryOf("board"), new Pt(100, -100), new Pt(100, -98));
+                var n2 = b.DragCorner(b.EntryOf("copper:z1@F.Cu"), new Pt(45, -95), new Pt(48, -95));
+                Console.WriteLine($"dragged corners: board {n1} point(s), zone {n2} point(s)");
+                var square = Loop.Of(new[]
+                {
+                    new Seg(new Pt(60, -80), new Pt(70, -80)), new Seg(new Pt(70, -80), new Pt(70, -70)),
+                    new Seg(new Pt(70, -70), new Pt(60, -70)), new Seg(new Pt(60, -70), new Pt(60, -80)),
+                });
+                b.AddCopperArea("F.Cu", "VCC", new Region { Outer = square });
+                b.Delete(b.EntryOf("keepout:k1"));
+                var text = b.Propose("SwHarness", "Moved U1 and U2 to clear the bosses", out var id);
+                File.WriteAllText(outPath, text);
+                Console.WriteLine($"proposal {id}: {outPath}");
+                foreach (var l in b.Log) Console.WriteLine("log: " + l);
+                b.Save();
+                b.Close();
+                return 0;
+            }
+        }
+
+        static int Render(string asm, string png, string view)
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = SwBoard.Open(sw.Sw, asm);
+                Renderer.Png(sw.Sw, b.AssemblyDoc, png, view);
+                b.Close();
+                return 0;
+            }
+        }
+
+        static int Step(string asm, string outPath)
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = SwBoard.Open(sw.Sw, asm);
+                Renderer.SaveAs(b.AssemblyDoc, outPath);
+                b.Close();
+                Console.WriteLine("wrote " + outPath);
+                return 0;
             }
         }
 

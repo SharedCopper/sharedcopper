@@ -25,7 +25,7 @@ namespace SharedCopper.SolidWorks.Harness
             new[] { 1.0, -1.5 }, new[] { 2.0, -1.5 }, new[] { 2.0, -0.5 }, new[] { 1.0, -0.5 },
         };
 
-        public static void ChiralPart(ISldWorks sw, string stepPath)
+        public static void ChiralPart(ISldWorks sw, string stepPath, string partPath = null)
         {
             var template = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
             var doc = (IModelDoc2)sw.NewDocument(template, 0, 0, 0)
@@ -38,6 +38,9 @@ namespace SharedCopper.SolidWorks.Harness
                 if (!doc.Extension.SaveAs3(Path.GetFullPath(stepPath), (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
                         (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref err, ref warn))
                     throw new InvalidOperationException($"STEP export failed: error {err}, warning {warn}");
+                if (partPath != null && !doc.Extension.SaveAs3(Path.GetFullPath(partPath), (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+                        (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref err, ref warn))
+                    throw new InvalidOperationException($"part save failed: error {err}, warning {warn}");
             }
             finally
             {

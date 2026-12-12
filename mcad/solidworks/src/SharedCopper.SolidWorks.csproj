@@ -24,6 +24,8 @@
     <Reference Include="System.Xml" />
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Security" />
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="Xarial.XCad">
       <HintPath>$(ScPackages)xarial.xcad\$(XCadVersion)\lib\net461\Xarial.XCad.dll</HintPath>

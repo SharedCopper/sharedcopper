@@ -12,11 +12,22 @@
     <DebugType>portable</DebugType>
     <DebugSymbols>true</DebugSymbols>
     <ErrorReport>none</ErrorReport>
+    <!-- No binding redirects: the harness embeds the SolidWorks interop types, and xCAD (loaded only by the add-in)
+         binds to its own interop copies -->
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>false</GenerateBindingRedirectsOutputType>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3276</MSBuildWarningsAsMessages>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="Microsoft.CSharp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SharedCopper.SolidWorks.csproj">
+      <Project>{6C1D3A0E-58F4-4B0C-9E0B-2C5E7B8E4A11}</Project>
+      <Name>SharedCopper.SolidWorks</Name>
+    </ProjectReference>
   </ItemGroup>
   <ItemGroup>
     <Compile Include="**\*.cs" Exclude="obj\**;bin\**" />
