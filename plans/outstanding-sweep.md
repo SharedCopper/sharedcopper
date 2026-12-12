@@ -29,6 +29,11 @@ regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (bac
          image after d828a58 stops without `QUOTAS`, so the bump would fail its check (as PUBLIC_REPOS did, ops
          `7008d975`). Needs ops `servers/jackson/stacks/sharedcopper/pin.json` `smoke.env` + `"QUOTAS": "off"`:
          Cameron's yes for that change, before 7 AM.
+       - Fixed by another thread first: ops `cc77fb25` (2026-12-12 12:53 PM PST) puts jackson's prod `QUOTAS` value
+         in `smoke.env` (and `off` on sentinel). Renovate's bump is ops PR https://github.com/cinderblock/ops/pull/29
+         (image `176f229`); its App image check failed at 11:56 AM PST (19:56Z), before that fix ("QUOTAS must be
+         ... it is not set"), so it needs a rebase onto ops `master` and a re-run. The thread that wrote `bf85721`
+         and `93778cd` is following #29.
 3. [x] Cameron's own org: no override (Cameron: "no, i'm admin"). Admins weren't exempt in code, so `7ff8fe8`
        makes a server admin's personal org free of the server's limits (quotas 10/10, accounts browser 29/29).
 4. [ ] After Neon (C): `TERMS_DIR=/app/legal` in jackson's compose (`terms-of-service.md` step 7), its own yes.
@@ -37,6 +42,7 @@ regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (bac
 
 - `retire-sentinel-instance.md` steps 1 (archive the volume to P:), 4 (ops deletions), 5 (compose down), 6 (GitHub
   secret and App); then step 7 (docs, no yes needed).
+  - Step 1 done 2026-12-12 12:59 PM PST (Cameron: "yes"). Step 4 staged next for its own yes.
 
 ### C. Neon reviews (scheduled thread, 2026-12-12 2:05 PM PST (22:05Z))
 

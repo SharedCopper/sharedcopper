@@ -23,8 +23,11 @@ retiring the instance doesn't wait for it.
 
 ## Steps (each needs Cameron's yes for that change; none given yet)
 
-1. [ ] Archive: stream the volume to `P:\Projects\Archive\Personal\SharedCopper\sentinel-data-2026-12-10.tar.gz`
+1. [x] Archive: stream the volume to `P:\Projects\Archive\Personal\SharedCopper\sentinel-data-2026-12-10.tar.gz`
        (read-only on sentinel: `docker run --rm -v sharedcopper_data:/d:ro alpine tar cz -C /d .`).
+       Done 2026-12-12 12:59 PM PST (20:59Z), Cameron: "yes". 20 MB, 909 entries, `gzip -t` clean; `tar tzf` shows
+       `projects/{3282fb38ec,506620dc87,c8d170030a}`, `boards/{d805329c64,378cb7a2b1,d2d27ad3c9}`, `trash/`
+       and `models3d/`. Indexed in `P:\Projects\Archive\README.md`.
 2. [x] ESP-XB2 head moves to app.sharedcopper.com: Cameron, 2026-12-10: "have the XB2 thread get its data and
        migrate to the new shared copper". Handed 2026-12-10 3:58 PM PST to [XB2 head board: finish routing, crystal
        corner, JLC outputs](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/thread:mcp:46e27b19-7527-4745-9143-210c1bf0f67a:ed3ba9f8-cbc0-47f6-9420-9b842f2ae8b2:3):
