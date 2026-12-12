@@ -1,0 +1,1062 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<foundation:EDMDDataSet xmlns:foundation="http://www.prostep.org/ecad-mcad/edmd/4.0/foundation" xmlns:pdm="http://www.prostep.org/ecad-mcad/edmd/4.0/pdm" xmlns:d2="http://www.prostep.org/ecad-mcad/edmd/4.0/geometry.d2" xmlns:property="http://www.prostep.org/ecad-mcad/edmd/4.0/property" xmlns:computational="http://www.prostep.org/ecad-mcad/edmd/4.0/computational" xmlns:administration="http://www.prostep.org/ecad-mcad/edmd/4.0/administration" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <foundation:Header xsi:type="foundation:EDMDHeader">
+    <foundation:Description>Moves for the enclosure</foundation:Description>
+    <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+      <property:Key xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+        <foundation:ObjectName>IDX_VERSION</foundation:ObjectName>
+      </property:Key>
+      <property:Value>4.5</property:Value>
+    </foundation:UserProperty>
+    <foundation:CreatorName>Mech E</foundation:CreatorName>
+    <foundation:CreatorCompany />
+    <foundation:CreatorSystem>SOLIDWORKS 2026 SP2.1</foundation:CreatorSystem>
+    <foundation:PostProcessor>SharedCopper for SOLIDWORKS</foundation:PostProcessor>
+    <foundation:PostProcessorVersion>0.1.0.0</foundation:PostProcessorVersion>
+    <foundation:System>SOLIDWORKS</foundation:System>
+    <foundation:Creator>P1</foundation:Creator>
+    <foundation:CreationDateTime>2026-11-01T09:30:00.000Z</foundation:CreationDateTime>
+    <foundation:ModifiedDateTime>2026-12-12T18:00:00.250Z</foundation:ModifiedDateTime>
+    <foundation:GlobalUnitLength>UNIT_MM</foundation:GlobalUnitLength>
+    <foundation:IsSelfContained>true</foundation:IsSelfContained>
+  </foundation:Header>
+  <foundation:Body xsi:type="foundation:EDMDDataSetBody">
+    <foundation:System id="SOLIDWORKS" xsi:type="foundation:EDMDSystem">
+      <foundation:GlobalName>SOLIDWORKS</foundation:GlobalName>
+    </foundation:System>
+    <foundation:System id="SHAREDCOPPER" xsi:type="foundation:EDMDSystem">
+      <foundation:GlobalName>SharedCopper</foundation:GlobalName>
+    </foundation:System>
+    <foundation:Person id="P1" xsi:type="administration:EDMDPerson">
+      <administration:SurName>Mech E</administration:SurName>
+    </foundation:Person>
+    <foundation:UnitLength id="UNIT_MM" xsi:type="property:EDMDUnitLength">
+      <property:Fundamental>mm</property:Fundamental>
+    </foundation:UnitLength>
+    <foundation:CartesianPoint id="PT_1" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>-3.7</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-1.7</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_2" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>-2.7</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-2.7</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_3" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>3.7</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-2.7</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_4" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>3.7</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>2.7</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_5" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>-3.7</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>2.7</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:PolyLine id="PL_1" xsi:type="d2:EDMDPolyLine">
+      <d2:Point>PT_1</d2:Point>
+      <d2:Point>PT_2</d2:Point>
+      <d2:Point>PT_3</d2:Point>
+      <d2:Point>PT_4</d2:Point>
+      <d2:Point>PT_5</d2:Point>
+      <d2:Point>PT_1</d2:Point>
+    </foundation:PolyLine>
+    <foundation:CompositeCurve id="CMP_1" xsi:type="d2:EDMDCompositeCurve">
+      <d2:Curve>PL_1</d2:Curve>
+    </foundation:CompositeCurve>
+    <foundation:CurveSet2d id="CS_1" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1</property:Value>
+      </d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CMP_1</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE_1" xsi:type="pdm:EDMDShapeElement">
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>false</pdm:Inverted>
+      <pdm:DefiningShape>CS_1</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:AssemblyComponent id="AC_1" xsi:type="pdm:EDMDAssemblyComponent">
+      <pdm:ShapeElement>SE_1</pdm:ShapeElement>
+      <pdm:AssemblyComponentType>Physical</pdm:AssemblyComponentType>
+    </foundation:AssemblyComponent>
+    <foundation:Item id="IT_1" xsi:type="pdm:EDMDItem">
+      <foundation:Name>Package_SO:SOIC-8_3.9x4.9mm_P1.27mm</foundation:Name>
+      <foundation:Description>ELECTRIC COMPONENT GEOMETRY</foundation:Description>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+          <foundation:ObjectName>HEIGHT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>1</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>package:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm:87b0196d3423</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:PackageName xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:ObjectName>Package_SO:SOIC-8_3.9x4.9mm_P1.27mm</foundation:ObjectName>
+      </pdm:PackageName>
+      <pdm:Shape>AC_1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="IT_2" xsi:type="pdm:EDMDItem" geometryType="COMPONENT" IsAttributeChanged="true">
+      <foundation:Name>U1</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>component:c1</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:c1</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>U1</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>REFDES</foundation:ObjectName>
+          </property:Key>
+          <property:Value>U1</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>VALUE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>LM358</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>PKGNAME</foundation:ObjectName>
+          </property:Key>
+          <property:Value>Package_SO:SOIC-8_3.9x4.9mm_P1.27mm</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>TOP</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>Placed</foundation:ObjectName>
+          </property:Key>
+          <property:Value>false</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>U1</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>0</pdm:xx>
+          <pdm:xy>-1</pdm:xy>
+          <pdm:yx>1</pdm:yx>
+          <pdm:yy>0</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty">
+            <property:Value>35</property:Value>
+          </pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty">
+            <property:Value>-45</property:Value>
+          </pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>IT_1</pdm:Item>
+      </pdm:ItemInstance>
+    </foundation:Item>
+    <foundation:Item id="IT_3" xsi:type="pdm:EDMDItem" geometryType="COMPONENT" IsAttributeChanged="true">
+      <foundation:Name>U2</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>component:c2</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:c2</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>U2</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>REFDES</foundation:ObjectName>
+          </property:Key>
+          <property:Value>U2</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>VALUE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>LM358</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>PKGNAME</foundation:ObjectName>
+          </property:Key>
+          <property:Value>Package_SO:SOIC-8_3.9x4.9mm_P1.27mm</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>BOTTOM</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>Placed</foundation:ObjectName>
+          </property:Key>
+          <property:Value>false</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>U2</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>1</pdm:xx>
+          <pdm:xy>0</pdm:xy>
+          <pdm:yx>0</pdm:yx>
+          <pdm:yy>-1</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty">
+            <property:Value>70</property:Value>
+          </pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty">
+            <property:Value>-50</property:Value>
+          </pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>IT_1</pdm:Item>
+      </pdm:ItemInstance>
+    </foundation:Item>
+    <foundation:CartesianPoint id="PT_6" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-100</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_7" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>105</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-100</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_8" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>105</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-30</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_9" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>90</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-20</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_10" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-20</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:PolyLine id="PL_2" xsi:type="d2:EDMDPolyLine">
+      <d2:Point>PT_6</d2:Point>
+      <d2:Point>PT_7</d2:Point>
+      <d2:Point>PT_8</d2:Point>
+    </foundation:PolyLine>
+    <foundation:Arc id="ARC_1" xsi:type="d2:EDMDArc">
+      <d2:StartPoint>PT_8</d2:StartPoint>
+      <d2:EndPoint>PT_9</d2:EndPoint>
+      <d2:IncludeAngle>
+        <property:Value>90.000007361</property:Value>
+      </d2:IncludeAngle>
+    </foundation:Arc>
+    <foundation:PolyLine id="PL_3" xsi:type="d2:EDMDPolyLine">
+      <d2:Point>PT_9</d2:Point>
+      <d2:Point>PT_10</d2:Point>
+      <d2:Point>PT_6</d2:Point>
+    </foundation:PolyLine>
+    <foundation:CompositeCurve id="CMP_2" xsi:type="d2:EDMDCompositeCurve">
+      <d2:Curve>PL_2</d2:Curve>
+      <d2:Curve>ARC_1</d2:Curve>
+      <d2:Curve>PL_3</d2:Curve>
+    </foundation:CompositeCurve>
+    <foundation:CurveSet2d id="CS_2" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.6</property:Value>
+      </d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CMP_2</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE_2" xsi:type="pdm:EDMDShapeElement">
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>false</pdm:Inverted>
+      <pdm:DefiningShape>CS_2</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:CartesianPoint id="PT_11" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>10</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-40</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_12" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>20</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-40</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_13" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>20</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-50</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_14" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>10</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-50</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:PolyLine id="PL_4" xsi:type="d2:EDMDPolyLine">
+      <d2:Point>PT_11</d2:Point>
+      <d2:Point>PT_12</d2:Point>
+      <d2:Point>PT_13</d2:Point>
+      <d2:Point>PT_14</d2:Point>
+      <d2:Point>PT_11</d2:Point>
+    </foundation:PolyLine>
+    <foundation:CompositeCurve id="CMP_3" xsi:type="d2:EDMDCompositeCurve">
+      <d2:Curve>PL_4</d2:Curve>
+    </foundation:CompositeCurve>
+    <foundation:CurveSet2d id="CS_3" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.6</property:Value>
+      </d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CMP_3</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE_3" xsi:type="pdm:EDMDShapeElement">
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>true</pdm:Inverted>
+      <pdm:DefiningShape>CS_3</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:CartesianPoint id="PT_15" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>50</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-60</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CircleCenter id="CC_1" xsi:type="d2:EDMDCircleCenter">
+      <d2:Center>PT_15</d2:Center>
+      <d2:Diameter xsi:type="property:EDMDLengthProperty">
+        <property:Value>6</property:Value>
+      </d2:Diameter>
+    </foundation:CircleCenter>
+    <foundation:CurveSet2d id="CS_4" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.6</property:Value>
+      </d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CC_1</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE_4" xsi:type="pdm:EDMDShapeElement">
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>true</pdm:Inverted>
+      <pdm:DefiningShape>CS_4</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:Stratum id="ST_1" xsi:type="pdm:EDMDStratum">
+      <pdm:ShapeElement>SE_2</pdm:ShapeElement>
+      <pdm:ShapeElement>SE_3</pdm:ShapeElement>
+      <pdm:ShapeElement>SE_4</pdm:ShapeElement>
+      <pdm:StratumType>DesignLayerStratum</pdm:StratumType>
+      <pdm:StratumSurfaceDesignation>PrimarySurface</pdm:StratumSurfaceDesignation>
+    </foundation:Stratum>
+    <foundation:Item id="IT_4" xsi:type="pdm:EDMDItem">
+      <foundation:Name>PCB</foundation:Name>
+      <foundation:Description>BOARD GEOMETRY</foundation:Description>
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>board/shape</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>ST_1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="IT_5" xsi:type="pdm:EDMDItem" geometryType="BOARD_OUTLINE" IsAttributeChanged="true">
+      <foundation:Name>PCB</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>board</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>board</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>PCB</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>TYPE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>BOARDOUTLINE</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>THICKNESS</foundation:ObjectName>
+          </property:Key>
+          <property:Value>1.6</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>BoardOutline</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Item>IT_4</pdm:Item>
+      </pdm:ItemInstance>
+    </foundation:Item>
+    <foundation:CartesianPoint id="PT_16" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>5</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-95</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_17" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>45</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-95</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_18" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>45</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-60</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_19" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>5</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-60</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:PolyLine id="PL_5" xsi:type="d2:EDMDPolyLine">
+      <d2:Point>PT_16</d2:Point>
+      <d2:Point>PT_17</d2:Point>
+      <d2:Point>PT_18</d2:Point>
+      <d2:Point>PT_19</d2:Point>
+      <d2:Point>PT_16</d2:Point>
+    </foundation:PolyLine>
+    <foundation:CompositeCurve id="CMP_4" xsi:type="d2:EDMDCompositeCurve">
+      <d2:Curve>PL_5</d2:Curve>
+    </foundation:CompositeCurve>
+    <foundation:CurveSet2d id="CS_5" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.565</property:Value>
+      </d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.6</property:Value>
+      </d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CMP_4</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE_5" xsi:type="pdm:EDMDShapeElement">
+      <foundation:Description>NET=(GND)</foundation:Description>
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>false</pdm:Inverted>
+      <pdm:DefiningShape>CS_5</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:CartesianPoint id="PT_20" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>15</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-70</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_21" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>25</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-70</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_22" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>25</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-80</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_23" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>15</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-80</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:PolyLine id="PL_6" xsi:type="d2:EDMDPolyLine">
+      <d2:Point>PT_20</d2:Point>
+      <d2:Point>PT_21</d2:Point>
+      <d2:Point>PT_22</d2:Point>
+      <d2:Point>PT_23</d2:Point>
+      <d2:Point>PT_20</d2:Point>
+    </foundation:PolyLine>
+    <foundation:CompositeCurve id="CMP_5" xsi:type="d2:EDMDCompositeCurve">
+      <d2:Curve>PL_6</d2:Curve>
+    </foundation:CompositeCurve>
+    <foundation:CurveSet2d id="CS_6" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.565</property:Value>
+      </d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.6</property:Value>
+      </d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CMP_5</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE_6" xsi:type="pdm:EDMDShapeElement">
+      <foundation:Description>NET=(GND)</foundation:Description>
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>true</pdm:Inverted>
+      <pdm:DefiningShape>CS_6</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:StratumTechnology id="STT_1" xsi:type="pdm:EDMDStratumTechnology">
+      <pdm:TechnologyType>Design</pdm:TechnologyType>
+      <pdm:LayerPurpose>PowerOrGround</pdm:LayerPurpose>
+      <pdm:LayerPositionType>Primary</pdm:LayerPositionType>
+    </foundation:StratumTechnology>
+    <foundation:Stratum id="ST_2" xsi:type="pdm:EDMDStratum">
+      <pdm:ShapeElement>SE_5</pdm:ShapeElement>
+      <pdm:ShapeElement>SE_6</pdm:ShapeElement>
+      <pdm:StratumTechnology>STT_1</pdm:StratumTechnology>
+      <pdm:StratumType>DesignLayerStratum</pdm:StratumType>
+      <pdm:StratumSurfaceDesignation>PrimarySurface</pdm:StratumSurfaceDesignation>
+    </foundation:Stratum>
+    <foundation:Item id="IT_6" xsi:type="pdm:EDMDItem">
+      <foundation:Description>COPPER AREA GEOMETRY</foundation:Description>
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>copper:z1@F.Cu/shape</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>ST_2</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="IT_7" xsi:type="pdm:EDMDItem" geometryType="COPPER_AREA" IsAttributeChanged="true">
+      <foundation:Name>Copper Area</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>copper:z1@F.Cu</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>copper:z1@F.Cu</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>Copper Area</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>TOP</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>MAPPED_LAYER</foundation:ObjectName>
+          </property:Key>
+          <property:Value>ETCH_TOP</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>KICAD_LAYER</foundation:ObjectName>
+          </property:Key>
+          <property:Value>F.Cu</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>NET</foundation:ObjectName>
+          </property:Key>
+          <property:Value>GND</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>copper:z1@F.Cu</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Item>IT_6</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:AssembleToName xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:ObjectName>F.Cu</foundation:ObjectName>
+      </pdm:AssembleToName>
+    </foundation:Item>
+    <foundation:Item id="IT_8" xsi:type="pdm:EDMDItem" IsAttributeChanged="true">
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>keepout:k1</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>keepout:k1</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+    </foundation:Item>
+    <foundation:CartesianPoint id="PT_24" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>20</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-85</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CircleCenter id="CC_2" xsi:type="d2:EDMDCircleCenter">
+      <d2:Center>PT_24</d2:Center>
+      <d2:Diameter xsi:type="property:EDMDLengthProperty">
+        <property:Value>8</property:Value>
+      </d2:Diameter>
+    </foundation:CircleCenter>
+    <foundation:CurveSet2d id="CS_7" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>0.035</property:Value>
+      </d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CC_2</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE_7" xsi:type="pdm:EDMDShapeElement">
+      <foundation:Description>NET=(GND)</foundation:Description>
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>false</pdm:Inverted>
+      <pdm:DefiningShape>CS_7</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:StratumTechnology id="STT_2" xsi:type="pdm:EDMDStratumTechnology">
+      <pdm:TechnologyType>Design</pdm:TechnologyType>
+      <pdm:LayerPurpose>PowerOrGround</pdm:LayerPurpose>
+      <pdm:LayerPositionType>Secondary</pdm:LayerPositionType>
+    </foundation:StratumTechnology>
+    <foundation:Stratum id="ST_3" xsi:type="pdm:EDMDStratum">
+      <pdm:ShapeElement>SE_7</pdm:ShapeElement>
+      <pdm:StratumTechnology>STT_2</pdm:StratumTechnology>
+      <pdm:StratumType>DesignLayerStratum</pdm:StratumType>
+      <pdm:StratumSurfaceDesignation>SecondarySurface</pdm:StratumSurfaceDesignation>
+    </foundation:Stratum>
+    <foundation:Item id="IT_9" xsi:type="pdm:EDMDItem">
+      <foundation:Description>COPPER AREA GEOMETRY</foundation:Description>
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+        <foundation:Number>sw:0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0/shape</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>ST_3</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="IT_10" xsi:type="pdm:EDMDItem" geometryType="COPPER_AREA" IsAttributeChanged="true">
+      <foundation:Name>Copper Area</foundation:Name>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+        <foundation:Number>sw:0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>Copper Area</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>BOTTOM</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>MAPPED_LAYER</foundation:ObjectName>
+          </property:Key>
+          <property:Value>ETCH_BOTTOM</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>KICAD_LAYER</foundation:ObjectName>
+          </property:Key>
+          <property:Value>B.Cu</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>NET</foundation:ObjectName>
+          </property:Key>
+          <property:Value>GND</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+          <foundation:ObjectName>sw:0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Item>IT_9</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:AssembleToName xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+        <foundation:ObjectName>B.Cu</foundation:ObjectName>
+      </pdm:AssembleToName>
+    </foundation:Item>
+    <foundation:CartesianPoint id="PT_25" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>2</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-22</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_26" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>2</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-28</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_27" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>8</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-28</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_28" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>8</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-22</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:PolyLine id="PL_7" xsi:type="d2:EDMDPolyLine">
+      <d2:Point>PT_25</d2:Point>
+      <d2:Point>PT_26</d2:Point>
+      <d2:Point>PT_27</d2:Point>
+      <d2:Point>PT_28</d2:Point>
+      <d2:Point>PT_25</d2:Point>
+    </foundation:PolyLine>
+    <foundation:CompositeCurve id="CMP_6" xsi:type="d2:EDMDCompositeCurve">
+      <d2:Curve>PL_7</d2:Curve>
+    </foundation:CompositeCurve>
+    <foundation:CurveSet2d id="CS_8" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.6</property:Value>
+      </d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.6</property:Value>
+      </d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CMP_6</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE_8" xsi:type="pdm:EDMDShapeElement">
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>false</pdm:Inverted>
+      <pdm:DefiningShape>CS_8</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:KeepOut id="KO_1" xsi:type="pdm:EDMDKeepOut">
+      <pdm:ShapeElement>SE_8</pdm:ShapeElement>
+      <pdm:Purpose>ComponentPlacement</pdm:Purpose>
+      <pdm:Purpose>Route</pdm:Purpose>
+    </foundation:KeepOut>
+    <foundation:Item id="IT_11" xsi:type="pdm:EDMDItem">
+      <foundation:Description>PLACE OBSTRUCT GEOMETRY</foundation:Description>
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+        <foundation:Number>sw:1a2b3c4d-5e6f-7081-92a3-b4c5d6e7f809/shape</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>KO_1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="IT_12" xsi:type="pdm:EDMDItem" geometryType="KEEPOUT_AREA_COMPONENT" IsAttributeChanged="true">
+      <foundation:Name>Standoff</foundation:Name>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+        <foundation:Number>sw:1a2b3c4d-5e6f-7081-92a3-b4c5d6e7f809</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>Standoff</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>TYPE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>PLACE OBSTRUCT</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>TOP</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>KICAD_LAYERS</foundation:ObjectName>
+          </property:Key>
+          <property:Value>F.Cu</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+            <foundation:ObjectName>KICAD_NAME</foundation:ObjectName>
+          </property:Key>
+          <property:Value>Standoff</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+          <foundation:ObjectName>sw:1a2b3c4d-5e6f-7081-92a3-b4c5d6e7f809</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Item>IT_11</pdm:Item>
+      </pdm:ItemInstance>
+    </foundation:Item>
+  </foundation:Body>
+  <foundation:ProcessInstruction xsi:type="computational:EDMDProcessInstructionSendChanges">
+    <computational:Actor>P1</computational:Actor>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>component:c1</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>component:c1</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>component:c2</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>component:c2</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>board</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>board</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>copper:z1@F.Cu</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>copper:z1@F.Cu</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>keepout:k1</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>keepout:k1</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+        <computational:DeletedInstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>keepout:k1</foundation:ObjectName>
+        </computational:DeletedInstanceName>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+          <foundation:Number>sw:0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:NewItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SOLIDWORKS</foundation:SystemScope>
+          <foundation:Number>sw:1a2b3c4d-5e6f-7081-92a3-b4c5d6e7f809</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:NewItem>
+      </computational:Change>
+    </computational:Changes>
+  </foundation:ProcessInstruction>
+</foundation:EDMDDataSet>

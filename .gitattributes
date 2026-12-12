@@ -6,3 +6,5 @@
 server/git-hooks/* text eol=lf
 # Drizzle migrations: the migrator hashes their bytes
 server/drizzle/** text eol=lf
+# MCAD fixtures: the exact bytes the server and the add-in write (both write LF)
+mcad/solidworks/tests/fixtures/** text eol=lf

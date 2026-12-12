@@ -1,0 +1,315 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<foundation:EDMDDataSet xmlns:foundation="http://www.prostep.org/ecad-mcad/edmd/3.0/foundation" xmlns:pdm="http://www.prostep.org/ecad-mcad/edmd/3.0/pdm" xmlns:d2="http://www.prostep.org/ecad-mcad/edmd/3.0/geometry.d2" xmlns:property="http://www.prostep.org/ecad-mcad/edmd/3.0/property" xmlns:computational="http://www.prostep.org/ecad-mcad/edmd/3.0/computational" xmlns:administration="http://www.prostep.org/ecad-mcad/edmd/3.0/administration" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <foundation:Header xsi:type="foundation:EDMDHeader">
+    <foundation:Description>Test board (SharedCopper response)</foundation:Description>
+    <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+      <property:Key xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:ObjectName>IDX_VERSION</foundation:ObjectName>
+      </property:Key>
+      <property:Value>3.0</property:Value>
+    </foundation:UserProperty>
+    <foundation:CreatorName>Test User</foundation:CreatorName>
+    <foundation:CreatorCompany/>
+    <foundation:CreatorSystem>SharedCopper</foundation:CreatorSystem>
+    <foundation:PostProcessor>SharedCopper</foundation:PostProcessor>
+    <foundation:PostProcessorVersion>1</foundation:PostProcessorVersion>
+    <foundation:System>SHAREDCOPPER</foundation:System>
+    <foundation:Creator>P1</foundation:Creator>
+    <foundation:CreationDateTime>2026-11-01T09:30:00.000Z</foundation:CreationDateTime>
+    <foundation:ModifiedDateTime>2026-12-08T22:00:00.123Z</foundation:ModifiedDateTime>
+    <foundation:GlobalUnitLength>UNIT_MM</foundation:GlobalUnitLength>
+    <foundation:IsSelfContained>false</foundation:IsSelfContained>
+  </foundation:Header>
+  <foundation:Body xsi:type="foundation:EDMDDataSetBody">
+    <foundation:System id="SHAREDCOPPER" xsi:type="foundation:EDMDSystem">
+      <foundation:GlobalName>SharedCopper</foundation:GlobalName>
+    </foundation:System>
+    <foundation:Person id="P1" xsi:type="administration:EDMDPerson">
+      <administration:SurName>Test User</administration:SurName>
+    </foundation:Person>
+    <foundation:UnitLength id="UNIT_MM" xsi:type="property:EDMDUnitLength">
+      <property:Fundamental>mm</property:Fundamental>
+    </foundation:UnitLength>
+    <foundation:Item id="IT_1" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>board</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Accept>
+        <property:Value>false</property:Value>
+      </pdm:Accept>
+    </foundation:Item>
+    <foundation:Item id="IT_2" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:c1</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Accept>
+        <property:Value>true</property:Value>
+      </pdm:Accept>
+    </foundation:Item>
+    <foundation:Item id="IT_3" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:c2</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Accept>
+        <property:Value>true</property:Value>
+      </pdm:Accept>
+    </foundation:Item>
+    <foundation:Item id="IT_4" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:c3</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Accept>
+        <property:Value>false</property:Value>
+      </pdm:Accept>
+    </foundation:Item>
+    <foundation:Item id="IT_5" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>copper:z1@F.Cu</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Accept>
+        <property:Value>true</property:Value>
+      </pdm:Accept>
+    </foundation:Item>
+    <foundation:Item id="IT_6" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>copper:t1@F.Cu</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Accept>
+        <property:Value>false</property:Value>
+      </pdm:Accept>
+    </foundation:Item>
+    <foundation:Item id="IT_7" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>copper:r2@F.Cu</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Accept>
+        <property:Value>true</property:Value>
+      </pdm:Accept>
+    </foundation:Item>
+    <foundation:Item id="IT_8" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>keepout:k1#Route</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Accept>
+        <property:Value>true</property:Value>
+      </pdm:Accept>
+    </foundation:Item>
+    <foundation:Item id="IT_9" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>keepout:k1#Via</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>1</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Accept>
+        <property:Value>true</property:Value>
+      </pdm:Accept>
+    </foundation:Item>
+  </foundation:Body>
+  <foundation:ProcessInstruction xsi:type="computational:EDMDProcessInstructionSendChanges">
+    <computational:Actor>P1</computational:Actor>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <foundation:Description>conflicts with the enclosure</foundation:Description>
+      <computational:Change>
+        <foundation:Description>conflicts with the enclosure</foundation:Description>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>board</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>board</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>component:c1</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>component:c1</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>component:c2</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>component:c2</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <foundation:Description>components come from the schematic: add or remove them in SharedCopper</foundation:Description>
+      <computational:Change>
+        <foundation:Description>components come from the schematic: add or remove them in SharedCopper</foundation:Description>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>component:c3</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:NewItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>copper:z1@F.Cu</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>copper:z1@F.Cu</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <foundation:Description>tracks, pads, vias and zone fills are read-only in MCAD</foundation:Description>
+      <computational:Change>
+        <foundation:Description>tracks, pads, vias and zone fills are read-only in MCAD</foundation:Description>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>copper:t1@F.Cu</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>copper:t1@F.Cu</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>copper:r2@F.Cu</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:NewItem>
+      </computational:Change>
+    </computational:Changes>
+    <computational:Changes xsi:type="computational:EDMDTransaction">
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>keepout:k1#Route</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>keepout:k1#Route</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+        <computational:DeletedInstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>keepout:k1#Route</foundation:ObjectName>
+        </computational:DeletedInstanceName>
+      </computational:Change>
+      <computational:Change>
+        <computational:NewItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>keepout:k1#Via</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>1</foundation:Sequence>
+        </computational:NewItem>
+        <computational:PredecessorItem xsi:type="foundation:EDMDIdentifier">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:Number>keepout:k1#Via</foundation:Number>
+          <foundation:Version>1</foundation:Version>
+          <foundation:Revision>0</foundation:Revision>
+          <foundation:Sequence>0</foundation:Sequence>
+        </computational:PredecessorItem>
+        <computational:DeletedInstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>keepout:k1#Via</foundation:ObjectName>
+        </computational:DeletedInstanceName>
+      </computational:Change>
+    </computational:Changes>
+  </foundation:ProcessInstruction>
+</foundation:EDMDDataSet>

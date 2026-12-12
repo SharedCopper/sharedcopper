@@ -85,11 +85,56 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        reject 1, the other page's notice, Ctrl+Z, Reject all, sync log, Unlink, phone width).
        Neon's review of the build: all 12 fixes and the copy applied (toolbar no longer collides at
        1280px; the test checks it).
-4. [ ] SolidWorks add-in on Quasar: project skeleton, connect, pull a baseline into a new assembly, push
-       placement and outline changes, then copper and keepouts, then in-place updates that keep mates.
+4. [~] SolidWorks add-in on Quasar (branch `mcad-solidworks`, checkout `C:\Users\camer\git\SharedCopper` on
+       Quasar; user, 2026-12-12: low priority). Design in "Step 4: the add-in" below.
+   - [x] 4a. Skeleton: `mcad/solidworks/` solution, core library (IDX reader and writer, design model, diff, HTTP
+         client, sync state), its tests against the server's own messages, and the server's reader on the add-in's
+         proposals (`server/test/mcad-addin-test.ts`). 2026-12-12: core tests 19 pass (with the ProSTEP samples,
+         including the SolidWorks one: C1 at 51.43°, U1 on the bottom); the server reads the add-in's proposal and
+         answer as meant (16 pass).
+   - [~] 4b. Server: an "api" peer reads its own messages (`GET /mcad/<peer>/messages[/<n>]` with its link code), to
+         fetch the answers to its proposals. Done, typechecked; the panel test's new step ("the peer reads the
+         answer with its link code") not yet run on sentinel.
+   - [ ] 4c. Add-in: connect (server URL, board, peer, link code), pull a baseline into a new assembly (board part,
+         one part per package, placed), headless test harness on SolidWorks 2026 and 2025.
+   - [ ] 4d. Push placement and outline changes; take ECAD proposals (review, apply, answer).
+   - [ ] 4e. Copper areas and keepouts both ways; read-only copper as one part per layer.
+   - [ ] 4f. In-place updates that keep mates (outline sketch edited, not redrawn; components moved, not replaced).
+   - [ ] 4g. Bottom-side check with an asymmetric part at 0, 90 and 30 degrees (required, decision above).
+   - [ ] 4h. A real round trip against app.sharedcopper.com with a test project.
 5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.
 
+## Step 4: the add-in (Claude, 2026-12-12; not yet reviewed by the user)
+
+- **Two projects and a seam.** `SharedCopper.Mcad` (netstandard2.0): IDX in and out, a neutral MCAD-side design
+  model (IDX frame: mm, Y up, z = 0 the board's bottom face), the diff that turns the CAD's state into changes, the
+  HTTP client, and the sync state. Nothing in it knows SolidWorks. `SharedCopper.SolidWorks` (net48, xCAD.NET): the
+  `ICadBoard` seam's one backend, which builds the design into documents and reads it back, plus the commands and
+  task pane. Another MCAD tool would be a second backend of the same seam.
+- **Frame.** The board lies on the Top Plane: SolidWorks (X, Y, Z) = IDX (x, z, -y), a proper rotation, so a top
+  view shows the board as SharedCopper does. A sketch on the Top Plane has sketch (x, y) = IDX (x, y).
+- **Documents.** `<board>.SLDASM` holds `PCB.SLDPRT` (outline extrude, cutouts, drilled holes as one cut),
+  one part per package (its STEP model when found, else its outline extruded to its height), `Copper.SLDPRT`
+  (a feature per copper area: a sketch and a thin extrude at its layer's z), `Keepouts.SLDPRT` (a feature per
+  keepout). Components are inserted fixed-free (no mates of ours) so the ME can drag or mate them.
+- **Identity.** Each object's IDX key and tuple live in the sync state; the SolidWorks object (component,
+  feature) is found by its persistent reference id, so renames and reorders keep the link. The sync state (server,
+  board, peer, what the peer last accepted) is stored in the assembly (third-party storage); the link code is not:
+  it goes in the user's profile, encrypted with DPAPI.
+- **Reading back.** Placement from each component's transform (it must stay flat on a face: a tilt is refused
+  in the add-in, not sent). The outline from the board body's top face (so fillets and cuts the ME adds count),
+  minus the loops that are drilled holes. Copper areas and keepouts from their features' sketches.
+- **Wire.** Proposals as the server writes them: one transaction per object, NewItem = the known tuple at
+  Sequence+1 with PredecessorItem, full items, traditional hierarchy plus `geometryType`. New copper areas and
+  keepouts get the add-in's own SystemScope (`SOLIDWORKS`) and a GUID Number.
+
 ## Findings / gotchas
+
+- (add-in) The release's samples aren't well-formed namespaced XML: the layers sample declares `xmlns:3dpart` (a
+  prefix may not start with a digit) and the copper samples use `xsi:` undeclared. The add-in's reader strips
+  prefixes and declarations from tags before parsing (`IdxDocument.LocalNames`), as the server's parser ignores them.
+- (add-in) .NET 10+ SDKs refuse VSTest for xUnit v3: `global.json` opts into Microsoft.Testing.Platform, and tests
+  run with `dotnet test --project <dir>`.
 
 - IDX 4.5 (2020-09-01) is current; XSD namespace still `http://www.prostep.org/ecad-mcad/edmd/4.0/...`.
   Identifiers are SystemScope + Number + Version + Revision + Sequence; SystemScope is the creating system's and

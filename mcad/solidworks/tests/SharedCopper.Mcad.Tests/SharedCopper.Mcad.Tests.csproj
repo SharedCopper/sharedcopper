@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The core's tests: IDX against the server's own messages (tests/fixtures/server, made by
+       scripts/mcad/addin-fixtures.sh), and the proposals and answers the add-in writes (tests/fixtures/addin, which
+       server/test/mcad-addin-test.ts reads with the server's reader). -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SharedCopper.Mcad\SharedCopper.Mcad.csproj" />
+  </ItemGroup>
+</Project>
