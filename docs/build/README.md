@@ -382,6 +382,9 @@ bash scripts/cvpcb/smoke.sh            # fp-info.json from the wasm core == `cor
                                        # undo, Update PCB after), native == wasm -> build/cvpcb/summary.txt
 bash scripts/cvpcb-test.sh cairo webgpu   # two browsers: the panel, filters, preview, Apply, undo, phone
                                        # width, and the KiCad 10.0.8 round trip of the sheets (ERC)
+bash scripts/project-libs-test.sh      # wasm core in Node, six demos loaded as a page loads them (board, then
+                                       # schematic, in their own folders): each project's ${KIPRJMOD}
+                                       # footprint libraries are found in its own folder
 ```
 
 **Symbol Fields Table and BOM export** (M10 c; KiCad patches 0067–0068): eeschema's

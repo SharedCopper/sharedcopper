@@ -8,10 +8,10 @@
 
 #include "project_libs.h"
 #include "footprints.h"
+#include "project_uri.h"
 
 #include <env_vars.h>
 #include <footprint.h>
-#include <libraries/library_manager.h>
 #include <libraries/library_table.h>
 #include <lib_id.h>
 #include <netlist_reader/pcb_netlist_utils.h>
@@ -67,7 +67,8 @@ SHAREDCOPPER::LIBRARY_SOURCE::LIBRARY_SOURCE( PROJECT* aProject, const std::stri
             uri = wxString::FromUTF8( m_libRoot ) + rest;
         }
 
-        m_project_rows[row.Nickname()] = utf8( LIBRARY_MANAGER::ExpandURI( uri, *aProject ) );
+        // ${KIPRJMOD} as this project's folder, not the active project's (project_uri.h)
+        m_project_rows[row.Nickname()] = utf8( ExpandProjectUri( uri, *aProject ) );
         m_project_uris[row.Nickname()] = utf8( row.URI() );
     }
 }
