@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The SOLIDWORKS backend against a real SOLIDWORKS, started hidden: build the server's baseline, read it back,
+       move and revert, take the server's proposal in place. Not part of `dotnet test`: it needs SOLIDWORKS (run it
+       on Quasar, README). -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <XCadRegDll>false</XCadRegDll>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SharedCopper.SolidWorks\SharedCopper.SolidWorks.csproj" />
+  </ItemGroup>
+</Project>

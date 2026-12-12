@@ -95,12 +95,21 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
    - [~] 4b. Server: an "api" peer reads its own messages (`GET /mcad/<peer>/messages[/<n>]` with its link code), to
          fetch the answers to its proposals. Done, typechecked; the panel test's new step ("the peer reads the
          answer with its link code") not yet run on sentinel.
-   - [ ] 4c. Add-in: connect (server URL, board, peer, link code), pull a baseline into a new assembly (board part,
+   - [~] 4c. Add-in: connect (server URL, board, peer, link code), pull a baseline into a new assembly (board part,
          one part per package, placed), headless test harness on SolidWorks 2026 and 2025.
+         - [x] Backend `SwBoard` (`ICadBoard`): build, read back, update and revert in place.
+               `tests/SharedCopper.SolidWorks.Check` runs it against a real SolidWorks on a hidden desktop:
+               2026-12-12 SolidWorks 2026 (34.2.1): 29 pass. SolidWorks 2025 (33.5) on Quasar isn't activated: it
+               stops at "SOLIDWORKS Product Activation" (`swactwiz`), so it's untested (open question 1).
+         - [ ] The add-in itself (xCAD): commands (link, get baseline, send changes, check answers, review
+               SharedCopper's proposals), task pane, sync state in the assembly, link code under DPAPI.
    - [ ] 4d. Push placement and outline changes; take ECAD proposals (review, apply, answer).
    - [ ] 4e. Copper areas and keepouts both ways; read-only copper as one part per layer.
    - [ ] 4f. In-place updates that keep mates (outline sketch edited, not redrawn; components moved, not replaced).
-   - [ ] 4g. Bottom-side check with an asymmetric part at 0, 90 and 30 degrees (required, decision above).
+   - [x] 4g. Bottom-side check with an asymmetric part at 0, 90 and 30 degrees (required, decision above). The
+         check moves every component to 0, 90 and 30 degrees on each side and requires each corner of the
+         (asymmetric, chamfered) package outline, placed by IDX's matrix, to be a corner of the body as SolidWorks
+         places it (its own MathPoint × Transform2): passes on 2026.
    - [ ] 4h. A real round trip against app.sharedcopper.com with a test project.
 5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.
 
@@ -113,8 +122,9 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
   task pane. Another MCAD tool would be a second backend of the same seam.
 - **Frame.** The board lies on the Top Plane: SolidWorks (X, Y, Z) = IDX (x, z, -y), a proper rotation, so a top
   view shows the board as SharedCopper does. A sketch on the Top Plane has sketch (x, y) = IDX (x, y).
-- **Documents.** `<board>.SLDASM` holds `PCB.SLDPRT` (outline extrude, cutouts, drilled holes as one cut),
-  one part per package (its STEP model when found, else its outline extruded to its height), `Copper.SLDPRT`
+- **Documents.** `<board>.SLDASM` holds `PCB.SLDPRT` (one Top Plane sketch, "Board outline": the outline,
+  its cutouts and the drilled holes that aren't vias, extruded as "Board"), `Packages/<name>.SLDPRT`, one part per
+  package (its STEP model when found: not yet; else its outline extruded to its height), `Copper.SLDPRT`
   (a feature per copper area: a sketch and a thin extrude at its layer's z), `Keepouts.SLDPRT` (a feature per
   keepout). Components are inserted fixed-free (no mates of ours) so the ME can drag or mate them.
 - **Identity.** Each object's IDX key and tuple live in the sync state; the SolidWorks object (component,
@@ -129,6 +139,17 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
   keepouts get the add-in's own SystemScope (`SOLIDWORKS`) and a GUID Number.
 
 ## Findings / gotchas
+
+- (add-in) SolidWorks sketches only on the active document: on a new document made invisible
+  (`DocumentVisible(false, …)`) `InsertSketch` opens nothing ("no sketch opened"). `SwModel.Activate` makes each
+  document active; `ActivateDoc3` error 2 is `swDocNeedsRebuildWarning`, a warning.
+- (add-in) An edge's `GetCurveParams3` U range isn't in the curve's parameters: `ICurve.Evaluate2` at its middle
+  gave a point 7.65 mm off the arc. `SwModel.MidPoint` takes the two points of the circle halfway between the
+  ends and keeps the one `IEdge.GetClosestPointOn` puts on the edge.
+- (add-in) Tests keep SolidWorks off the screen by running on a hidden desktop (`--hidden`, `HiddenDesktop.cs`):
+  SolidWorks started by the check (xCAD `Hidden | Silent`) inherits it, whatever windows it would show.
+  `Process.GetProcessById(...).ExitCode` throws for a process this one didn't start: wait on the
+  `CreateProcess` handle.
 
 - (add-in) The release's samples aren't well-formed namespaced XML: the layers sample declares `xmlns:3dpart` (a
   prefix may not start with a digit) and the copper samples use `xsi:` undeclared. The add-in's reader strips
@@ -179,7 +200,11 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
 
 ## Open questions
 
-(none open; 1 and 2 answered above)
+(earlier 1 and 2 answered above)
+
+1. SolidWorks 2025 on Quasar isn't activated, so the backend is tested on 2026 only. Recommendation: activate
+   2025 (Help > Licenses > Activate) if the add-in should support it, else support 2026 and later and drop
+   2025 from 4c.
 
 ## Things not to do
 
