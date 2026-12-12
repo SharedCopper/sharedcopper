@@ -86,7 +86,8 @@
  * Interactive router (router.h; every call returns JSON {ok, error?, state, ops?}):
  *   routerStart(h, x, y, layer, mods), routerMove(h, x, y, mods), routerClick(h, x, y, mods),
  *   routerFinish(h), routerCancel(h), routerUndoSegment(h), routerContinueFromEnd(h),
- *   routerAttemptFinish(h), routerSwitchLayer(h, layer),
+ *   routerAttemptFinish(h), routerRouteSelected(h, kiidsJson, kind), routerRouteSelectedNext(h),
+ *   routerRouteSelectedSkip(h), routerSwitchLayer(h, layer),
  *   routerPlaceVia(h, type), routerFlipPosture(h), routerConfigure(h, json), routerInfo(h),
  *   routerDragBegin(h, x, y, freeAngle, mods, kiidsJson), routerDragMove(h, x, y, mods),
  *   routerDragEnd(h, x, y, mods), routerDragCancel(h)
@@ -574,6 +575,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "routerUndoSegment", &SHAREDCOPPER::RouterUndoSegment );
     emscripten::function( "routerContinueFromEnd", &SHAREDCOPPER::RouterContinueFromEnd );
     emscripten::function( "routerAttemptFinish", &SHAREDCOPPER::RouterAttemptFinish );
+    emscripten::function( "routerRouteSelected", &SHAREDCOPPER::RouterRouteSelected );
+    emscripten::function( "routerRouteSelectedNext", &SHAREDCOPPER::RouterRouteSelectedNext );
+    emscripten::function( "routerRouteSelectedSkip", &SHAREDCOPPER::RouterRouteSelectedSkip );
     emscripten::function( "routerSwitchLayer", &SHAREDCOPPER::RouterSwitchLayer );
     emscripten::function( "routerPlaceVia", &SHAREDCOPPER::RouterPlaceVia );
     emscripten::function( "routerFlipPosture", &SHAREDCOPPER::RouterFlipPosture );

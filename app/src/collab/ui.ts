@@ -329,6 +329,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       }
     },
     onContextMenu: (world, css) => contextMenu.openRoute(world, css),
+    // pcbnew goes back to the selection tool when Route Selected is over
+    onRouteSelectedEnd: () => {
+      if (toolName === "route") setTool("select");
+    },
   });
 
   const updateUnrouted = async () => {
@@ -1271,6 +1275,23 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (k === "a" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       void openChooser();
+      return;
+    }
+    // pcbnew's Route Selected (Shift+X), Route Selected From Other End (Shift+E) and Attempt Finish Selected
+    // (Shift+F): the selection's unrouted connections, one after another, in the route tool
+    if (toolName === "select" && e.shiftKey && !mod && !e.altKey && (k === "x" || k === "e" || k === "f")) {
+      e.preventDefault();
+      const kiids = [...tool.selection];
+      if (!kiids.length) {
+        page.status("Select pads, footprints, tracks or vias to route");
+        return;
+      }
+      const kind = k === "x" ? "route" : k === "e" ? "otherEnd" : "autoroute";
+      void tool.select([]);
+      setTool("route");
+      void route.routeSelected(kiids, kind).then((r) => {
+        if (r && !r.ok) page.status(`Route Selected: ${r.error}`);
+      });
       return;
     }
     if (k === "e" && !mod && !e.shiftKey && toolName === "select") {

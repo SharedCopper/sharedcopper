@@ -68,6 +68,9 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `End` | Finish current route |
 | `F` | Attempt Finish: route on to the net's nearest unrouted end and finish there |
 | `Ctrl+E` | Route From Other End: keep what is placed, route on from the net's nearest unrouted end |
+| `Shift+X` | Route Selected: route the selection's unrouted connections one after another (Select tool) |
+| `Shift+E` | Route Selected From Other End (Select tool) |
+| `Shift+F` | Attempt Finish Selected: the router finishes the selection's unrouted connections (Select tool) |
 
 ### Zones
 

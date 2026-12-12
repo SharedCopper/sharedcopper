@@ -91,6 +91,12 @@ push-and-shove router (PNS) directly in your browser.
      the net's nearest unrouted end back to the pointer. Click there to finish; it is all one undoable change.
    - Double-click or press `End`: finish the route; `Esc`: cancel.
 
+**Route Selected**: select pads, footprints, tracks, or vias and press `Shift+X` (pcbnew's Route Selected). The route
+tool starts on each of their unrouted connections in turn: route it as usual, and when it ends the next one starts.
+`Shift+E` starts each from the connection's other end; `Shift+F` (Attempt Finish Selected) has the router finish each by
+itself, leaving to you only the ones it can't. **Cancel Current Item** in the right-click menu skips one; `Esc` stops.
+Routes the router finishes in a row are one undoable change; each of yours is its own. Then the Select tool is back.
+
 **Differential pairs**: press `6` (or pick **Diff pair** in **Routing & Grid**) and start on a pad or track of one net
 of a pair. KiCad pairs nets by their names' endings (`+`/`-`, `P`/`N`, `_P`/`_N`, as in `USB_DP` and `USB_DN`) and the
 router lays both tracks together at the pair's width and gap: the net class's (Board Setup > Net Classes), or a preset

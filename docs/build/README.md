@@ -211,6 +211,7 @@ bash scripts/collab-test.sh            # server + two headless Chromium clients:
 ```bash
 bash scripts/router/smoke.sh           # core-level: KiCad's router on the ESP-XB2 head test copy, routes,
                                        # via, shove, cancel, Attempt Finish (F), Route From Other End (Ctrl+E),
+                                       # Route Selected (Shift+X, Esc) and Attempt Finish Selected (Shift+F),
                                        # drag 45°, a footprint dragged with its tracks (D), a differential
                                        # pair; a project-file op (net class, presets) routed on
                                        # at once; 3 copies converge; router timings

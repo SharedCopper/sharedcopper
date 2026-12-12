@@ -54,6 +54,18 @@ std::string RouterContinueFromEnd( int aBoard );
 /// Attempt Finish (F): route on to the net's nearest unrouted end and finish there.
 std::string RouterAttemptFinish( int aBoard );
 
+/// Route Selected (pcbnew's Shift+X, Shift+E from the other end, Shift+F attempt finish): the
+/// unrouted anchors of the items in @a aKiidsJson (footprints: their pads), one after another.
+/// @a aKind 0 route, 1 from the other end, 2 attempt finish. Answers with the first route the user
+/// takes (routing), or ops (finished routes; state.routeSelected: more to come), as Next does.
+std::string RouterRouteSelected( int aBoard, const std::string& aKiidsJson, int aKind );
+
+/// Route Selected's next anchor, after a route ended (or after ops were answered).
+std::string RouterRouteSelectedNext( int aBoard );
+
+/// Cancel Current Item: end this route as Esc would, the sequence goes on.
+std::string RouterRouteSelectedSkip( int aBoard );
+
 /// Switch the route to another copper layer (a via goes in when routing has started), or, idle,
 /// make it the active layer. @a aLayer: a board layer id, or -2 next / -3 previous copper layer.
 std::string RouterSwitchLayer( int aBoard, int aLayer );

@@ -373,6 +373,7 @@ export class BoardContextMenu {
           { id: "undo-seg", label: "Undo Last Segment", key: "Bksp", accel: "", icon: IC.undo },
           { id: "other-end", label: "Route From Other End", key: "Ctrl+E", accel: "", icon: IC.route },
           { id: "attempt-finish", label: "Attempt Finish", key: "F", icon: IC.check },
+          ...(route.state?.routeSelected ? [{ id: "skip", label: "Cancel Current Item", icon: IC.cancel }] : []),
           "separator",
           { id: "via", label: "Place Through Via", key: "V", icon: IC.via },
           { id: "posture", label: "Flip Track Posture", key: "/", icon: IC.swap },
@@ -398,6 +399,7 @@ export class BoardContextMenu {
         else if (id === "undo-seg") void route.undoSegment();
         else if (id === "other-end") void route.continueFromEnd();
         else if (id === "attempt-finish") void route.attemptFinish();
+        else if (id === "skip") void route.skipCurrent();
         else if (id === "via") void route.placeVia(0);
         else if (id === "posture") void route.flipPosture();
         else if (id === "next-layer") void route.switchLayer(-2);

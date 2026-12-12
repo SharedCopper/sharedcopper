@@ -141,6 +141,9 @@ interface KiCadCore {
   routerUndoSegment(board: number): string;
   routerContinueFromEnd(board: number): string;
   routerAttemptFinish(board: number): string;
+  routerRouteSelected(board: number, kiidsJson: string, kind: number): string;
+  routerRouteSelectedNext(board: number): string;
+  routerRouteSelectedSkip(board: number): string;
   routerSwitchLayer(board: number, layer: number): string;
   routerPlaceVia(board: number, type: number): string;
   routerFlipPosture(board: number): string;
@@ -1185,6 +1188,16 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.router.v1.AttemptFinish"() {
     return edit((c, b) => c.routerAttemptFinish(b));
+  },
+  "sharedcopper.router.v1.RouteSelected"({ kiids, kind }) {
+    const k = { route: 0, otherEnd: 1, autoroute: 2 }[kind];
+    return edit((c, b) => c.routerRouteSelected(b, JSON.stringify(kiids), k));
+  },
+  "sharedcopper.router.v1.RouteSelectedNext"() {
+    return edit((c, b) => c.routerRouteSelectedNext(b));
+  },
+  "sharedcopper.router.v1.RouteSelectedSkip"() {
+    return edit((c, b) => c.routerRouteSelectedSkip(b));
   },
   "sharedcopper.router.v1.SwitchLayer"({ layer }) {
     return edit((c, b) => c.routerSwitchLayer(b, layer));

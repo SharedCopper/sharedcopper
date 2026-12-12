@@ -25,6 +25,9 @@ type RouterCall =
   | "sharedcopper.router.v1.UndoSegment"
   | "sharedcopper.router.v1.ContinueFromEnd"
   | "sharedcopper.router.v1.AttemptFinish"
+  | "sharedcopper.router.v1.RouteSelected"
+  | "sharedcopper.router.v1.RouteSelectedNext"
+  | "sharedcopper.router.v1.RouteSelectedSkip"
   | "sharedcopper.router.v1.SwitchLayer"
   | "sharedcopper.router.v1.PlaceVia"
   | "sharedcopper.router.v1.FlipPosture"
@@ -84,6 +87,8 @@ export function routePresence(state: RouterState | undefined) {
 export interface RouteCallbacks {
   onState?(state: RouterState | null, message?: string): void;
   onContextMenu?(world: Point, css: Point, e: PointerEvent): void;
+  /** A Route Selected sequence is over (done, or Esc). */
+  onRouteSelectedEnd?(): void;
 }
 
 export class RouteTool implements ToolHandler {
@@ -212,6 +217,69 @@ export class RouteTool implements ToolHandler {
     });
   }
 
+  /**
+   * pcbnew's Route Selected (Shift+X), Route Selected From Other End (Shift+E) and Attempt Finish Selected
+   * (Shift+F): the selection's unrouted anchors one after another. Finished routes become changes as they
+   * come (Shift+F's in a row as one); a route the router can't finish is the user's, and when it ends
+   * the next one starts. Esc ends the sequence, Cancel Current Item skips one.
+   */
+  routeSelected(kiids: string[], kind: "route" | "otherEnd" | "autoroute") {
+    return this.serial(async () => {
+      if (this.routing) return null;
+      this.selecting = true;
+      return this.runSelected(() => this.call("sharedcopper.router.v1.RouteSelected", { kiids, kind }));
+    });
+  }
+
+  /** pcbnew's Cancel Current Item (Route Selected): this route ends as Esc would, the next one starts. */
+  skipCurrent() {
+    return this.serial(async () => {
+      if (!this.routing || !this.state?.routeSelected) return null;
+      this.moves.clear();
+      await this.moves.flush();
+      return this.afterStep(await this.call("sharedcopper.router.v1.RouteSelectedSkip", {}));
+    });
+  }
+
+  /** A Route Selected sequence is on (this page's). */
+  private selecting = false;
+
+  private endSelected() {
+    if (!this.selecting) return;
+    this.selecting = false;
+    this.callbacks.onRouteSelectedEnd?.();
+  }
+
+  /** Steps a Route Selected sequence until a route is the user's, or it is over. */
+  private async runSelected(first: () => Promise<RouterResult>): Promise<RouterResult> {
+    let next = first;
+    for (;;) {
+      let r: RouterResult = { ok: false };
+      await this.session.beginDrag(async () => {
+        r = await next();
+        return { ok: r.ok, error: r.error };
+      });
+      if (!r.ok) {
+        this.update(r);
+        this.endSelected();
+        return r;
+      }
+      if (r.state?.routing) {
+        this.routing = true;
+        this.update(r);
+        return r;
+      }
+      const ops = r.ops ?? [];
+      await this.session.endDrag(async (): Promise<EditResult | Record<string, never>> => (ops.length ? { ok: true, ops } : {}));
+      this.update(r);
+      if (!r.state?.routeSelected) {
+        this.endSelected();
+        return r;
+      }
+      next = () => this.call("sharedcopper.router.v1.RouteSelectedNext", {});
+    }
+  }
+
   /** F (pcbnew's Attempt Finish): the route goes on to the nearest unrouted end and finishes there. */
   attemptFinish() {
     return this.serial(async () => {
@@ -328,6 +396,11 @@ export class RouteTool implements ToolHandler {
         ops.length ? { ok: true, ops } : {},
       );
       this.sendPresence(null, true);
+      this.update(r);
+      // Route Selected: the next anchor
+      if (r.state?.routeSelected) return this.runSelected(() => this.call("sharedcopper.router.v1.RouteSelectedNext", {}));
+      this.endSelected();
+      return r;
     }
     this.update(r);
     return r;

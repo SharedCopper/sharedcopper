@@ -233,6 +233,83 @@ function route(edge, { mode = "walkaround", steps = 12, via = false } = {}) {
   check("attempt finish / other end refuse when not routing", idle.every((x) => !x.ok), idle.map((x) => x.error));
 }
 
+// 10. pcbnew's Route Selected (Shift+X: each anchor by hand, Esc ends it) and Attempt Finish Selected
+//     (Shift+F: each anchor finished by the router, the ones it can't left to the user, here skipped)
+{
+  const now = ratsnest();
+  const perNet = new Map();
+  for (const e of now) perNet.set(e.net, (perNet.get(e.net) ?? 0) + 1);
+  const pair = (x) => [x.aItem, x.bItem].sort().join();
+  const gone = (e) => !ratsnest().some((x) => pair(x) === pair(e));
+  const lone = now
+    .filter((e) => e.aType === "PAD" && e.bType === "PAD" && e.length > 2_000_000 && e.length < 15_000_000 && perNet.get(e.net) === 1)
+    .sort((x, y) => x.length - y.length);
+  check("route selected: lone pad-to-pad connections", lone.length >= 2, { n: lone.length });
+
+  // Shift+X on a pad: routing starts on its anchor; a click on the far pad finishes; Next: nothing left
+  {
+    const e = lone[0];
+    const s = J(core.routerRouteSelected(A, JSON.stringify([e.aItem]), 0));
+    const startOk = s.ok && s.state.routing && s.state.routeSelected && Math.hypot(s.state.start[0] - e.a[0], s.state.start[1] - e.a[1]) < 1000;
+    for (let i = 1; i <= 8; i++) J(core.routerMove(A, e.a[0] + ((e.b[0] - e.a[0]) * i) / 8, e.a[1] + ((e.b[1] - e.a[1]) * i) / 8, 0));
+    let r = J(core.routerClick(A, e.b[0], e.b[1], 0));
+    if (r.ok && !r.ops) r = J(core.routerFinish(A));
+    const ops = r.ops ?? [];
+    check("route selected (Shift+X): starts on the pad's anchor; the click finishes, the sequence still on",
+      startOk && r.ok && ops.length > 0 && r.state.routeSelected === true && gone(e),
+      { start: s.ok ? s.state.start : s.error, routing: s.state?.routing, ops: ops.length, routeSelected: r.state?.routeSelected });
+    if (ops.length) share("route selected", ops);
+    const n = J(core.routerRouteSelectedNext(A));
+    check("route selected: nothing left, the sequence ends", n.ok && !n.state.routing && !n.state.routeSelected && !(n.ops ?? []).length,
+      { ok: n.ok, error: n.error, routing: n.state?.routing, routeSelected: n.state?.routeSelected, ops: (n.ops ?? []).length });
+  }
+
+  // Shift+X, then Esc: the sequence ends, nothing changes
+  {
+    const e = lone[1];
+    const s = J(core.routerRouteSelected(A, JSON.stringify([e.aItem]), 0));
+    const c = J(core.routerCancel(A));
+    check("route selected: Esc ends the sequence, no change", s.ok && s.state.routing && c.ok && !c.state.routing && !c.state.routeSelected && !(c.ops ?? []).length && converged().same,
+      { start: s.ok, routeSelected: c.state?.routeSelected, ops: (c.ops ?? []).length });
+  }
+
+  // Shift+F on a footprint: what the router finishes comes as ops in a row; one it can't is the user's (skipped)
+  {
+    const fps = J(core.listItems(A, "FOOTPRINT", 0));
+    const unroutedOn = (fp) => ratsnest().filter((e) => e.aTop === fp.kiid || e.bTop === fp.kiid).length;
+    const fp = fps.filter((f) => !f.locked && f.bbox[2] < 8e6 && f.bbox[3] < 8e6).map((f) => ({ f, n: unroutedOn(f) })).filter((x) => x.n >= 2).sort((a, b) => b.n - a.n)[0];
+    if (!fp) {
+      check("attempt finish selected: a footprint with unrouted pads", false);
+    } else {
+      const before = unroutedOn(fp.f);
+      let r = J(core.routerRouteSelected(A, JSON.stringify([fp.f.kiid]), 2));
+      const groups = [];
+      let skipped = 0, guard = 0;
+      while (r.ok && guard++ < 40) {
+        if ((r.ops ?? []).length) groups.push(r.ops);
+        if (r.state.routing) {
+          skipped++;
+          r = J(core.routerRouteSelectedSkip(A));
+          if ((r.ops ?? []).length) groups.push(r.ops);
+        }
+        if (!r.state.routeSelected) break;
+        r = J(core.routerRouteSelectedNext(A));
+      }
+      // (a's copy has them all already: the others converge once they have the last)
+      for (const [i, g] of groups.entries()) {
+        const s = serverApply(g);
+        check(`attempt finish selected group ${i + 1}: server accepts the ops`, s.ok, s);
+      }
+      const c = converged();
+      check("attempt finish selected: server, a and b converge", c.same, c);
+      const after = unroutedOn(fp.f);
+      check("attempt finish selected (Shift+F): routes finished on the footprint's pads, the sequence ends",
+        r.ok && !r.state.routeSelected && !r.state.routing && groups.length > 0 && after < before,
+        { footprint: fp.f.ref, before, after, groups: groups.map((g) => g.length), skipped, error: r.error });
+    }
+  }
+}
+
 // 5. Drag a track with the router (drag 45)
 {
   const tracks = J(core.listItems(A, "PCB_TRACK", 0)).filter((t) => !t.locked);

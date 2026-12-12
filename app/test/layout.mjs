@@ -665,6 +665,80 @@ try {
     }
   }
 
+  // ---- R10: pcbnew's Route Selected (Shift+X) and Attempt Finish Selected (Shift+F) on a selected pad: the route
+  //      tool takes the selection's unrouted connection, then hands back to the Select tool; one undo step each
+  {
+    const now = await ratsnest(A);
+    const perNet = new Map();
+    for (const e of now) perNet.set(e.net, (perNet.get(e.net) ?? 0) + 1);
+    const pair = (x) => [x.aItem, x.bItem].sort().join();
+    const lone = now
+      .filter((e) => e.aType === "PAD" && e.bType === "PAD" && e.length > 2_000_000 && e.length < 10_000_000 && perNet.get(e.net) === 1)
+      .sort((p, q) => p.length - q.length);
+    const routedAtBob = (e) => waitIn(B, (k) => window.sharedcopper.collab.ratsnest().then((l) => !l.some((x) => [x.aItem, x.bItem].sort().join() === k)), pair(e), 8000)
+      .then(() => true, () => false);
+    const depth = () => ev(A, () => window.sharedcopper.collab.session.undoStack.length);
+    const selectTool = () => ev(A, () => document.getElementById("tool-select").getAttribute("aria-pressed") === "true");
+    if (lone.length < 2) {
+      step({ name: "R10 Shift+X and Shift+F", ok: false, note: `need 2 lone pad-to-pad connections, have ${lone.length}` });
+    } else {
+      await A.page.keyboard.press("Escape");
+      await waitIn(A, () => document.getElementById("tool-select").getAttribute("aria-pressed") === "true", null, 5000).catch(() => {});
+      // Shift+X: routing starts on the pad's unrouted end; a click on the far pad finishes, the Select tool is back
+      {
+        const e = lone[0];
+        for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+        const d0 = await depth();
+        await ev(A, (k) => window.sharedcopper.collab.select([k]), e.aItem);
+        await waitIn(A, (k) => window.sharedcopper.collab.tool.selection.includes(k), e.aItem, 5000).catch(() => {});
+        await A.page.keyboard.press("Shift+X");
+        await waitIn(A, () => window.sharedcopper.collab.route.routing, null, 5000).catch(() => {});
+        const started = await ev(A, () => ({ routing: window.sharedcopper.collab.route.routing, start: window.sharedcopper.collab.route.state?.start ?? null }));
+        const from = await toClient(A, e.a[0], e.a[1]);
+        const to = await toClient(A, e.b[0], e.b[1]);
+        for (let i = 1; i <= 8; i++) await A.page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+        await A.page.waitForTimeout(100);
+        await A.page.mouse.click(to.x, to.y);
+        await waitIn(A, () => !window.sharedcopper.collab.route.routing && document.getElementById("tool-select").getAttribute("aria-pressed") === "true", null, 8000).catch(() => {});
+        const routed = await routedAtBob(e);
+        const atStart = !!started.start && Math.hypot(started.start[0] - e.a[0], started.start[1] - e.a[1]) < 1000;
+        await shot(A, "r10-route-selected");
+        step({ name: "R10 Shift+X on a pad: routing starts on its unrouted end; a click finishes; Select tool back; Bob has it, one undo step",
+          ok: started.routing && atStart && routed && (await selectTool()) && (await depth()) === d0 + 1,
+          net: e.netName, started, routed, selectTool: await selectTool(), ...(await converged("R10 Shift+X")) });
+      }
+      // Shift+F: the router finishes the pad's connection by itself. One it can't is left to the user (as in
+      // pcbnew): Esc ends that without a change, and the next candidate is tried
+      {
+        const tried = [];
+        let done = null;
+        for (const e of lone.slice(1, 6)) {
+          for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+          const d0 = await depth();
+          await ev(A, (k) => window.sharedcopper.collab.select([k]), e.aItem);
+          await waitIn(A, (k) => window.sharedcopper.collab.tool.selection.includes(k), e.aItem, 5000).catch(() => {});
+          await A.page.keyboard.press("Shift+F");
+          await waitIn(A, () => window.sharedcopper.collab.route.routing ||
+            (document.getElementById("tool-select").getAttribute("aria-pressed") === "true" && window.sharedcopper.collab.session.undoStack.length > 0), null, 8000).catch(() => {});
+          await A.page.waitForTimeout(200);
+          const leftToUser = await routing(A);
+          if (leftToUser) {
+            await A.page.keyboard.press("Escape");
+            await waitIn(A, () => !window.sharedcopper.collab.route.routing, null, 5000).catch(() => {});
+            await settle();
+            tried.push({ net: e.netName, leftToUser, unchanged: (await depth()) === d0, selectTool: await selectTool() });
+            continue;
+          }
+          done = { net: e.netName, routed: await routedAtBob(e), oneUndo: (await depth()) === d0 + 1, selectTool: await selectTool() };
+          break;
+        }
+        step({ name: "R10 Shift+F on a pad: the router finishes its connection; Select tool back; Bob has it, one undo step",
+          ok: !!done && done.routed && done.oneUndo && done.selectTool && tried.every((t) => t.unchanged && t.selectTool),
+          done, leftToUserThenEsc: tried, ...(await converged("R10 Shift+F")) });
+      }
+    }
+  }
+
   // ---- Z1: Alice draws a zone with the zone tool (Z): net and layer from the panel, 4 corners, a
   //      click on the first closes it; Bob sees the outline being drawn, then the filled zone
   let Z = null;

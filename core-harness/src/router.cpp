@@ -25,6 +25,7 @@
 #include <pad.h>
 #include <pcb_track.h>
 #include <pcbnew_settings.h>
+#include <ratsnest/ratsnest_data.h>
 #include <router/pns_arc.h>
 #include <router/pns_drag_algo.h>
 #include <router/pns_itemset.h>
@@ -51,7 +52,9 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
+#include <tuple>
 
 using json = nlohmann::json;
 
@@ -153,6 +156,8 @@ public:
 
     void Reset( RESET_REASON aReason ) override
     {
+        m_routeSelected.reset();
+
         if( m_router && m_router->RoutingInProgress() )
             m_router->StopRouting();
 
@@ -225,7 +230,13 @@ public:
 
         TOOL_EVENT evt = Motion( aX, aY, aMods );
         updateStartItem( evt );
+        return beginRoute( VECTOR2D( aX, aY ) );
+    }
 
+    /// ROUTER_TOOL::prepareInteractive: start routing from m_startItem / m_startSnapPoint (@a aStartPos:
+    /// where the sizes' rules are looked up).
+    json beginRoute( const VECTOR2D& aStartPos )
+    {
         PCB_LAYER_ID pcbLayer = startLayer();
 
         if( !IsCopperLayer( pcbLayer ) )
@@ -236,7 +247,7 @@ public:
         PNS::SIZES_SETTINGS sizes( m_router->Sizes() );
         m_iface->SetStartLayerFromPCBNew( pcbLayer );
         board()->GetDesignSettings().m_TempOverrideTrackWidth = false;
-        m_iface->ImportSizes( sizes, m_startItem, nullptr, VECTOR2D( aX, aY ) );
+        m_iface->ImportSizes( sizes, m_startItem, nullptr, aStartPos );
         sizes.AddLayerPair( pns( m_pairTop ), pns( m_pairBottom ) );
         m_router->UpdateSizes( sizes );
 
@@ -321,6 +332,8 @@ public:
 
     json Cancel()
     {
+        m_routeSelected.reset();
+
         if( m_router->RoutingInProgress() )
         {
             m_router->AbortPlacement();
@@ -396,6 +409,138 @@ public:
         json r = result();
         r["state"]["failure"] = "Could not finish the route to the nearest unrouted end";
         return r;
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Route Selected (ROUTER_TOOL::RouteSelected): the selection's unrouted ratsnest anchors, one
+    // after another. Shift+X routes each by hand, Shift+E each from its other end, Shift+F attempts
+    // to finish each (the ones that can't be finished are left to the user). Esc ends the sequence;
+    // a route finished or skipped goes on to the next anchor.
+
+    /// Begin: @a aKind 0 route, 1 from the other end, 2 attempt finish (autoroute).
+    json RouteSelected( const json& aKiids, int aKind )
+    {
+        if( m_router->RoutingInProgress() )
+            return error( "already routing" );
+
+        ROUTE_SELECTED rs;
+        rs.kind = aKind;
+        rs.layer = m_activeLayer;
+
+        if( aKiids.is_array() )
+        {
+            for( const json& k : aKiids )
+            {
+                BOARD_ITEM* item = k.is_string() ? board()->ResolveItem( KIID( k.get<std::string>() ), true ) : nullptr;
+
+                if( item && item->Type() == PCB_FOOTPRINT_T )
+                {
+                    for( PAD* pad : static_cast<FOOTPRINT*>( item )->Pads() )
+                        rs.items.push_back( pad->m_Uuid );
+                }
+                else if( dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+                {
+                    rs.items.push_back( item->m_Uuid );
+                }
+            }
+        }
+
+        if( rs.items.empty() )
+            return error( "Nothing to route: select pads, footprints, tracks or vias" );
+
+        m_routeSelected = std::move( rs );
+        return RouteSelectedNext();
+    }
+
+    /// The next unrouted anchor. Attempt-finish routes are committed as they succeed; the call
+    /// returns when one needs the user (routing), or the auto-routed ones so far are ready as one
+    /// change (ops, the sequence still on: the next call starts the user's), or nothing is left.
+    json RouteSelectedNext()
+    {
+        if( !m_routeSelected )
+            return error( "not routing selected items" );
+
+        if( m_router->RoutingInProgress() )
+            return error( "already routing" );
+
+        WEB_PNS_IFACE*        iface = static_cast<WEB_PNS_IFACE*>( m_iface );
+        BOARD_CONNECTED_ITEM* item = nullptr;
+        VECTOR2I              pos;
+
+        while( nextAnchor( item, pos ) )
+        {
+            setActiveLayer( m_routeSelected->layer );
+            m_router->ClearViewDecorations();
+            m_startItem = m_router->GetWorld()->FindItemByParent( item );
+            m_startSnapPoint = pos;
+
+            if( !beginRoute( m_startSnapPoint ).value( "ok", false ) )
+            {
+                m_routeSelected->visited.insert( anchorKey( item, pos ) );
+                continue;
+            }
+
+            if( m_routeSelected->kind == 2 && m_router->Finish() )
+            {
+                m_router->CommitRouting();
+                highlightNets( false );
+                m_routeSelected->visited.insert( anchorKey( item, pos ) );
+                continue;
+            }
+
+            if( !iface->m_groups.empty() )
+            {
+                // The routes finished so far are one change before the user's own (pcbnew's undo
+                // grouping): this one starts again on the next call
+                m_router->StopRouting();
+                json r = endInteraction();
+                r["state"]["routeSelected"] = true;
+                return r;
+            }
+
+            m_routeSelected->visited.insert( anchorKey( item, pos ) );
+
+            if( m_routeSelected->kind == 1 )
+            {
+                PNS::ITEM* start = nullptr;
+
+                if( m_router->ContinueFromEnd( &start ) )
+                {
+                    m_startItem = start;
+                    setActiveLayer( m_iface->GetBoardLayerFromPNSLayer( m_router->GetCurrentLayer() ) );
+                    m_startSnapPoint = m_router->Placer()->CurrentStart();
+                    warpTo( m_router->Placer()->CurrentEnd() );
+                }
+                else if( !m_router->RoutingInProgress() )
+                {
+                    continue;
+                }
+            }
+            else if( m_routeSelected->kind == 2 && m_router->Placer() )
+            {
+                // As far as the router got: the user takes it from there
+                warpTo( m_router->Placer()->CurrentEnd() );
+            }
+
+            return result();
+        }
+
+        m_routeSelected.reset();
+        return endInteraction();
+    }
+
+    /// Cancel Current Item (pcbnew's, in Route Selected): this route ends as Esc would end it, the
+    /// sequence goes on with the next anchor.
+    json RouteSelectedSkip()
+    {
+        if( !m_routeSelected )
+            return error( "not routing selected items" );
+
+        if( !m_router->RoutingInProgress() )
+            return result();
+
+        m_router->AbortPlacement();
+        return finishRoute( true );
     }
 
     json FlipPosture()
@@ -737,6 +882,48 @@ public:
     }
 
     void SetActiveLayerFromUi( PCB_LAYER_ID aLayer ) { setActiveLayer( aLayer ); }
+
+    using ANCHOR_KEY = std::tuple<KIID, int, int>;
+
+    static ANCHOR_KEY anchorKey( const BOARD_ITEM* aItem, const VECTOR2I& aPos ) { return { aItem->m_Uuid, aPos.x, aPos.y }; }
+
+    /// The first ratsnest anchor on one of the selected items not yet routed or tried (RouteSelected's
+    /// per-item anchors, read again each time: a route just committed takes its anchor away).
+    bool nextAnchor( BOARD_CONNECTED_ITEM*& aItem, VECTOR2I& aPos )
+    {
+        std::shared_ptr<CONNECTIVITY_DATA> connectivity = board()->GetConnectivity();
+
+        for( const KIID& id : m_routeSelected->items )
+        {
+            auto* item = dynamic_cast<BOARD_CONNECTED_ITEM*>( board()->ResolveItem( id, true ) );
+            RN_NET* net = item ? connectivity->GetRatsnestForNet( item->GetNetCode() ) : nullptr;
+
+            if( !net )
+                continue;
+
+            for( const CN_EDGE& edge : net->GetEdges() )
+            {
+                std::shared_ptr<const CN_ANCHOR> target = edge.GetTargetNode();
+                std::shared_ptr<const CN_ANCHOR> source = edge.GetSourceNode();
+
+                if( !source || source->Dirty() || !target || target->Dirty() )
+                    continue;
+
+                std::shared_ptr<const CN_ANCHOR> anchor = source->Parent() == item   ? source
+                                                          : target->Parent() == item ? target
+                                                                                     : nullptr;
+
+                if( !anchor || !anchor->Valid() || m_routeSelected->visited.count( anchorKey( item, anchor->Pos() ) ) )
+                    continue;
+
+                aItem = item;
+                aPos = anchor->Pos();
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// The pointer is where the route got to (pcbnew warps the mouse there); its next move takes it on.
     void warpTo( const VECTOR2I& aPos )
@@ -1433,6 +1620,8 @@ private:
         if( !m_router->FailureReason().IsEmpty() )
             s["failure"] = utf8( m_router->FailureReason() );
 
+        s["routeSelected"] = m_routeSelected.has_value();
+
         if( busy )
         {
             std::vector<PNS::ITEM*> removed, added, heads;
@@ -1466,6 +1655,16 @@ private:
     PCB_LAYER_ID m_pairBottom = B_Cu;
     /// What the next route is: one track, or a differential pair (pcbnew's X and 6)
     PNS::ROUTER_MODE m_routeMode = PNS::PNS_MODE_ROUTE_SINGLE;
+    /// A Route Selected sequence: the items (a footprint's pads), its kind, the layer it started on
+    /// (each route starts there again), the anchors routed or tried
+    struct ROUTE_SELECTED
+    {
+        std::vector<KIID>    items;
+        int                  kind = 0;
+        PCB_LAYER_ID         layer = F_Cu;
+        std::set<ANCHOR_KEY> visited;
+    };
+    std::optional<ROUTE_SELECTED> m_routeSelected;
     /// A footprint the router drags (its component drag), the drag's start and its offset so far
     FOOTPRINT*       m_dragFootprint = nullptr;
     VECTOR2I         m_dragOrigin;
@@ -1591,6 +1790,25 @@ std::string SHAREDCOPPER::RouterContinueFromEnd( int aBoard )
 std::string SHAREDCOPPER::RouterAttemptFinish( int aBoard )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.AttemptFinish(); } );
+}
+
+
+std::string SHAREDCOPPER::RouterRouteSelected( int aBoard, const std::string& aKiidsJson, int aKind )
+{
+    json kiids = json::parse( aKiidsJson, nullptr, false );
+    return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.RouteSelected( kiids, aKind ); } );
+}
+
+
+std::string SHAREDCOPPER::RouterRouteSelectedNext( int aBoard )
+{
+    return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.RouteSelectedNext(); } );
+}
+
+
+std::string SHAREDCOPPER::RouterRouteSelectedSkip( int aBoard )
+{
+    return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.RouteSelectedSkip(); } );
 }
 
 

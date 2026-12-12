@@ -844,6 +844,8 @@ export interface RouterState {
   diffPair?: { width: number; gap: number; viaGap: number; widthSource: string; gapSource: string };
   /** A footprint the router drags (D): how far it has come from where it was, nm. */
   footprint?: { kiid: string; dx: number; dy: number };
+  /** A Route Selected sequence is on (Shift+X / Shift+E / Shift+F): more of the selection to route. */
+  routeSelected?: boolean;
 }
 
 export interface RouterResult {
@@ -2033,6 +2035,16 @@ export interface Requests {
   "sharedcopper.router.v1.ContinueFromEnd": [Record<string, never>, RouterResult];
   /** F, pcbnew's Attempt Finish: route on to the net's nearest unrouted end and finish there. */
   "sharedcopper.router.v1.AttemptFinish": [Record<string, never>, RouterResult];
+  /**
+   * pcbnew's Route Selected (kind route, Shift+X), from the other end (otherEnd, Shift+E) or Attempt Finish
+   * Selected (autoroute, Shift+F): the items' unrouted anchors (a footprint's pads), one after another. Answers
+   * with a route for the user (state.routing), or finished routes' ops (state.routeSelected: more to come).
+   */
+  "sharedcopper.router.v1.RouteSelected": [{ kiids: string[]; kind: "route" | "otherEnd" | "autoroute" }, RouterResult];
+  /** Route Selected's next anchor, after a route ended or ops were answered. */
+  "sharedcopper.router.v1.RouteSelectedNext": [Record<string, never>, RouterResult];
+  /** Cancel Current Item: this route ends as Esc would end it, the sequence goes on. */
+  "sharedcopper.router.v1.RouteSelectedSkip": [Record<string, never>, RouterResult];
   /** layer: a board layer id, -2 next or -3 previous copper layer. */
   "sharedcopper.router.v1.SwitchLayer": [{ layer: number }, RouterResult];
   /** type: 0 through, 1 blind/buried, 2 micro. */

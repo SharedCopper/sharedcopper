@@ -58,7 +58,11 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
        router's `ContinueFromEnd` / `Finish`; what route selected, item 8, runs per connection). Both in the
        routing context menu. The route's commits merge into one op group as before. Router smoke step 9, layout
        test R9, sentinel 2026-12-12.
-8. [ ] Route selected (pcbnew "Route Selected": walk the selection's unrouted connections).
+8. [x] Route selected: pcbnew's Route Selected (Shift+X), From Other End (Shift+E), and Attempt Finish Selected
+       (Shift+F). The core runs the sequence (`RouteSelected` / `Next` / `Skip`, ROUTER_TOOL::RouteSelected's
+       anchors read again each step, visited ones remembered); attempt-finish routes in a row come back as one op
+       group before a route the user takes (pcbnew's undo grouping), Esc ends it, Cancel Current Item skips. Router
+       smoke step 10, layout test R10, sentinel 2026-12-12.
 9. [ ] Multi-layer zones (UI only; the core takes `layers`).
 10. [ ] Zone cutouts and rule areas (keepouts) drawn in the app.
 11. [ ] Project libraries in the footprint chooser and Change Footprint (plus the `${KIPRJMOD}` ISSUES.md entry).
