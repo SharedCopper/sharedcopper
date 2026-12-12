@@ -85,8 +85,14 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        reject 1, the other page's notice, Ctrl+Z, Reject all, sync log, Unlink, phone width).
        Neon's review of the build: all 12 fixes and the copy applied (toolbar no longer collides at
        1280px; the test checks it).
-4. [ ] SolidWorks add-in on Quasar: project skeleton, connect, pull a baseline into a new assembly, push
-       placement and outline changes, then copper and keepouts, then in-place updates that keep mates.
+4. [x] SolidWorks add-in (`mcad/solidworks/`, built on BlackHole while Quasar slept; README there):
+       skeleton loads, pings and unloads in a hidden SolidWorks 2026 SP4.1; baseline import (board part,
+       components, copper per layer and net, read-only copper, keepouts, holes); proposals pass the server's
+       `readProposal` (12 checks) and the server's proposal applies (16 items); server link 10/10 against a
+       stand-in using the server's IDX code. **Bottom-side check passes** at 0°, 30° and 90° against KiCad's
+       STEP export (`mcad/solidworks/test/bottom-side/`).
+       Left: the task pane on screen, a run against a real server, STEP models for components, SolidWorks
+       2025, and in-place updates that keep mates.
 5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.
 
 ## Findings / gotchas
@@ -131,6 +137,12 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
   scrolling body shrinks to its heading there (the card measured 0 high). On phones the section is `flex: 0 0 auto`
   and the dock scrolls.
 - A peer change's id in IDX is JSON with ":" in it: review keys `"<n>:<id>"` split at the first colon only.
+- The add-in fetches the board's answers with `GET /mcad/<peer>/messages[/<n>]`, so its link code authorizes those
+  too (with the code only; without it the GET is the page's, under the board's access).
+- SolidWorks won't create an add-in registered from a folder with dots in its path (the T3 scratch path):
+  `register.ps1` copies the build to `%LOCALAPPDATA%\SharedCopper\SolidWorks\addin` first. Per-user COM
+  registration is enough; xCAD must not be the COM class's base (SolidWorks' own newer interop wins), and
+  WebView2 types stay out of the add-in class's signatures.
 
 ## Open questions
 

@@ -156,6 +156,9 @@ in the app), or press `?` in either editor for keyboard shortcuts.
   tools, sending the board's outline, holes, placements, copper, and keepouts. It takes their placement, outline,
   copper area, and keepout changes back, each accepted or rejected in the board page's MCAD panel as one undoable
   change.
+- **SolidWorks add-in** (in progress, [mcad/solidworks](mcad/solidworks/README.md)): Imports a board into SolidWorks
+  and sends placement, outline, copper area, and keepout edits back as IDX proposals, from files or over a board's
+  link code.
 
 ### Fabrication outputs
 
