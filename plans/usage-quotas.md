@@ -42,22 +42,24 @@ quotas and also show users used quotas to them"). The numbers for app.sharedcopp
        (members, server admins); accounts.mjs A14 checks it (A13 until the rebase onto the OAuth work, 2026-12-12) (28/28 on sentinel, 2026-12-11).
 5. [x] Tests: `server/test/quotas-test.ts`, jobs-test J8–J10, a routes-test case; docs/deploy.md "Usage quotas";
        `QUOTAS=off` in README, CI smoke, scripts, and `withTestAccount`.
-6. [ ] **Current.** Ops: `QUOTAS: private-repos=3,storage=500MB,job-minutes=120,open-docs=10` in
-       `ops/servers/jackson/stacks/sharedcopper/compose.yml` (staged, waiting on the user's yes), then push
-       SharedCopper, Renovate deploys, check `/health`.
-7. [ ] Gemini 4 Neon review of the new copy.
+6. [x] Ops: `QUOTAS: private-repos=3,storage=500MB,job-minutes=120,open-docs=10` in jackson's sharedcopper
+       compose (ops d58b377e, user's yes 2026-12-12); SharedCopper master pushed. The deploy follows on its own.
+7. [x] An admin's form in the Usage card (user, 2026-12-12: yes): each limit the server's, none, or a number;
+       `OrgUsage.base` (admins) says what the server's is. accounts.mjs A14 drives it (29/29 on sentinel, 2026-12-12).
+8. [ ] **Current.** Gemini 4 Neon review of the new copy (Usage card, limits form, refusal messages).
 
 ## Findings / gotchas
 
 - `QUOTAS` is required (as `PUBLIC_REPOS`): an image with this change stops at startup on a server without it, so
   jackson's compose must have `QUOTAS` before Renovate deploys the image. Don't push until the ops change is in.
 - Job time is the worker's own (job-worker.ts `ms`), so a job's wait behind others in the one worker isn't charged.
+- accounts-test.sh uses the sentinel checkout's prebuilt core (`build/wasm/kicad/extra/core-harness`); after new KiCad
+  patches it goes stale and B12's page fails ("Collaboration failed: TypeError: Cannot read properties of undefined
+  (reading 'length')"). `rbuild -- bash scripts/core-image.sh` refreshes it.
 
 ## Open questions
 
-1. Open documents at once: 10 per org (my pick; the user chose the other three). Confirmed with the ops change.
-2. An admin control for an org's own limits in the Usage card? Today only `PUT /api/orgs/<org>/quota`.
-   Recommendation: yes, small (admins only), if Cameron's own org needs more than 3 private repos.
+(None: open documents at 10 and the admin form were both confirmed, 2026-12-12.)
 
 ## Things not to do
 
