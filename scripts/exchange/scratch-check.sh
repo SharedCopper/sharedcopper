@@ -112,9 +112,7 @@ KICAD_CONFIG_HOME=$OUT/native/cfg KICAD_WEB_FONT_DIRS=$FONTS LC_ALL=C TZ=UTC in_
   || { tail -5 "$OUT/native/log.txt"; die "native exchange failed"; }
 python3 - "$OUT/native/after.kicad_pcb" "$OUT/after.kicad_pcb" "$OUT/native/result.json" "$OUT/cli/result.json" <<'EOF' | tee -a "$summary"
 import collections, json, re, sys
-# The board files: the server's copy received each footprint as an op (protobuf), which writes the
-# corners of rectangles in rotated footprints in another order (same geometry; ISSUES.md), and KiCad
-# gives library items it could not match to the old footprint's random UUIDs
+# The board files: KiCad gives library items it could not match to the old footprint's random UUIDs
 a = open(sys.argv[1], encoding="utf-8").read().splitlines()
 b = open(sys.argv[2], encoding="utf-8").read().splitlines()
 kinds = collections.Counter()
@@ -124,8 +122,6 @@ for x, y in zip(a, b):
         continue
     if re.sub(r'"[0-9a-f-]{36}"', "U", x) == re.sub(r'"[0-9a-f-]{36}"', "U", y):
         kinds["UUID only"] += 1
-    elif x.strip().startswith(("(start", "(end")):
-        kinds["rectangle corner order"] += 1
     else:
         other.append((x.strip(), y.strip()))
 print(f"native vs server board: {len(a)} vs {len(b)} lines; differing: {dict(kinds)}, other {len(other)}" + (f", e.g. {other[0]}" if other else ""))

@@ -43,11 +43,7 @@ for name in names:
             sev = {}
             for line in report:
                 sev[line["severity"]] = sev.get(line["severity"], 0) + 1
-            if s.get("rectOrderOnly"):
-                extra_rect = " (boards equal but for rectangle corner order, ISSUES.md)"
-            else:
-                extra_rect = ""
-            flag = extra_rect if s.get("ok") and s.get("converged") else "  <-- " + json.dumps({k: s.get(k) for k in ("error", "exception") if s.get(k)} or {"converged": s.get("converged")})[:300]
+            flag = "" if s.get("ok") and s.get("converged") else "  <-- " + json.dumps({k: s.get(k) for k in ("error", "exception") if s.get(k)} or {"converged": s.get("converged")})[:300]
             extra = ""
             if s.get("do") == "sch":
                 sch = s.get("sch", {})

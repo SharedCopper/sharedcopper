@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 12 Dec 2026 02:34:52 -0800
+Subject: [PATCH] pcbnew: API: a footprint's rectangle keeps the library's
+ corner order
+
+A footprint rectangle is held as the box it covers on the board, so its serialized
+corners were that box's, and a footprint rotated by 90, 180 or 270 degrees came back with
+its library corners swapped: the same geometry, but a different file. Serialize the
+library's corners placed on the board, and rebake the board box from them on the way in,
+as a file load does.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/pcb_shape.cpp | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/pcbnew/pcb_shape.cpp b/pcbnew/pcb_shape.cpp
+index 1d1a0c78a2fe51c46afdec2f667bf5e770d44eca..a822207da6db939e8c64cda350e1d32545189e9f 100644
+--- a/pcbnew/pcb_shape.cpp
++++ b/pcbnew/pcb_shape.cpp
+@@ -297,6 +297,19 @@ void PCB_SHAPE::Serialize( google::protobuf::Any &aContainer ) const
+ 
+     EDA_SHAPE::Serialize( *msg.mutable_shape(), pcbIUScale );
+ 
++    // A footprint's rectangle is held as the box it covers on the board, whose corners don't say which
++    // corner the library put first. Send the library's corners, placed on the board, so a rotated
++    // footprint's rectangle comes back as the library wrote it.
++    if( const FOOTPRINT* fp = transformFp();
++            fp && m_shape == SHAPE_T::RECTANGLE && m_libShape == SHAPE_T::RECTANGLE )
++    {
++        const TRANSFORM_TRS& xform = fp->GetTransform();
++        types::GraphicRectangleAttributes* rect = msg.mutable_shape()->mutable_rectangle();
++
++        PackVector2( *rect->mutable_top_left(), xform.Apply( m_libStart ), pcbIUScale );
++        PackVector2( *rect->mutable_bottom_right(), xform.Apply( m_libEnd ), pcbIUScale );
++    }
++
+     if( IsProxyItem() )
+     {
+         PadCustomShapeOptions* options = msg.mutable_pad_custom_shape_options();
+@@ -360,6 +373,11 @@ bool PCB_SHAPE::Deserialize( const google::protobuf::Any &aContainer )
+ 
+     EDA_SHAPE::Deserialize( msg.shape(), pcbIUScale );
+ 
++    // The corners set above are the library's, in its order (see Serialize); hold the board box as a
++    // file load does
++    if( transformFp() && m_libShape == SHAPE_T::RECTANGLE )
++        RebakeFromLib();
++
+     if( msg.has_pad_custom_shape_options() )
+     {
+         switch( msg.pad_custom_shape_options().role_case() )

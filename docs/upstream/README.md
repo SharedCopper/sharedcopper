@@ -42,6 +42,11 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0104** `PACKED_RTREE`'s Hilbert bulk load sorts with `std::sort` and no tie-break, so items with equal Hilbert
   values are visited in an order that depends on the standard library: DRC places a marker on a different
   colliding piece on Linux (libstdc++) than with libc++ (macOS, wasm).
+- **0105, 0106, 0107** IPC API: footprint details lost through Serialize/Deserialize (an API client that moves
+  a footprint rewrites them in the file): a rotated footprint's rectangle corners swap (as 0024 fixed in the
+  writer), the footprint's groups, constraints and dimensions are dropped, a net-tie group's text is respaced
+  (`"1,2"` becomes `"1, 2"`), and a rule area's copper settings (such as its thermal gap) are lost. 0107 adds
+  two proto fields.
 - **0023** Board files list tracks by net code, but a reload renumbers nets, so saves churn in git
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find

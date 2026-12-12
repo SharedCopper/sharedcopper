@@ -44,32 +44,15 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** remote compute needs the same answer wherever a job runs, and a report that changes between
   two runs of the same board looks like a change to collaborators.
 
-## Protobuf round trip: a few footprint details don't survive (collaboration ops) (in progress — issues-sweep)
+## History browser test: B1b revert skips a zone too since zones refill automatically
 
-- **What:** M2 ops carry items as KiCad's IPC-API protobuf. After patch 0022, 52,081 of 52,136
-  corpus items round-trip identically in KiCad's file format. The rest:
-  - `fp_rect` start/end come back swapped in footprints rotated by 90/180/270° (40 footprints;
-    same geometry): `PCB_SHAPE` serializes the board-frame rectangle, which KiCad normalises to
-    a box, so the library-frame corner order is lost.
-  - Footprint-internal groups, constraints and dimensions are not serialized at all
-    (`FOOTPRINT::SerializeDefinition` has no case for them): lost when a collaborator moves such a
-    footprint (api_kitchen_sink, tinytapeout, CM5_MINIMA_3: one footprint each).
-  - Net-tie pad groups `"1,2"` come back as `"1, 2"`; one zone in CM5_MINIMA_3 loses a
-    `thermal_gap` value.
-- **Repro:** `bash scripts/collab/smoke.sh` (fidelity section; per-board counts and examples).
-- **Why it matters:** an edit by a collaborator silently rewrites these details in the saved file.
-  Fixes belong upstream in the KiCad API serializers (same kind as patch 0022).
-- **Seen in KiCad 10.0 downloads too** (2026-11-21, `scripts/deploy-test.sh` on the ESP-XB2 head
-  board): after Bob set R41's Value, the downloaded file (re-saved by KiCad 10.0.8, diffed against
-  the original) also swaps the two `fp_rect` corner pairs in R41. Same geometry and identical DRC,
-  but a git diff of the user's board shows 8 extra lines per such footprint touched. The unedited
-  round trip is clean (KiCad patch 0024 fixed the same swap in the KiCad 10 writer).
-- **Update PCB from Schematic makes it common** (M10, 2026-11-25): the update touches most footprints
-  of a board, so every rotated footprint with a rectangle is written with swapped corners by the server
-  and the other pages, while the page that ran the update keeps the library's order until it reloads
-  (its own echo is not applied: the protobuf states are equal). Same board, different bytes;
-  `scripts/project-sync/smoke.sh` and `app/test/project-sync.mjs` compare boards with the corners
-  normalized and report it (`rectOrderOnly`).
+- **What:** `app/test/history.mjs` (cairo, 2026-12-12 on sentinel, after `a8344e6` "Zones refill automatically"):
+  "B1b revert: the item a later version changed is flagged and skipped" fails: the plan skips 2 items, not 1. The
+  second is the GND zone on the bottom layer, "changed later in version 17 by Bob": the edits that make versions 16
+  and 17 now carry the zone's refill. The other 38 browser steps pass, as do the bench (26/26) and ops (39/39) steps.
+- **Repro:** `bash scripts/history-test.sh bench ops cairo` on sentinel.
+- **Why it matters:** a revert now reports a refilled zone as a conflict with whoever's edit last refilled it, and
+  the suite fails on it.
 
 ## Groups and generators are not collaboration ops yet
 

@@ -29,10 +29,9 @@ edit of its footprint (as KiCad's own undo stack treats it).
 ```
 
 - **Payload**: the item's KiCad IPC-API protobuf (the `SERIALIZABLE` path). It round-trips
-  52,081 of 52,136 items of the 10-board corpus byte-identically in KiCad's own file format
-  after KiCad patch 0022; the rest are listed in `ISSUES.md` (rectangle corner order in rotated
-  footprints, footprint-internal groups/constraints/dimensions, board-level groups which the
-  prototype refuses).
+  52,125 of 52,136 items of the 10-board corpus byte-identically in KiCad's own file format
+  after KiCad patches 0022 and 0105–0107; the other 11 are board-level groups, which the
+  prototype refuses (`ISSUES.md`).
 - **Property list**: `KICAD_DIFF::DiffItemProperties` (KiCad's merge engine) between the commit's
   pre-edit copy and the item after. A move gives `["Position X", "Position Y"]`, a reference
   edit `["Reference"]`. `complete` is checked, not assumed: the core applies the properties to a

@@ -88,51 +88,6 @@ std::string boardFingerprint( int aBoard, std::string* aText = nullptr )
 }
 
 
-/// A rectangle's corners in one order (smaller first): a rotated footprint's fp_rect whose state
-/// went through the protobuf comes back with its corners swapped (same geometry; ISSUES.md "Protobuf
-/// round trip"), so the copy that made an edit and the copies that applied it write them differently.
-std::string normalizeRects( const std::string& aText )
-{
-    std::istringstream       in( aText );
-    std::vector<std::string> lines;
-
-    for( std::string line; std::getline( in, line ); )
-        lines.push_back( line );
-
-    auto coords = []( const std::string& aLine, const char* aTag, double* aX, double* aY ) -> bool
-    {
-        size_t p = aLine.find( aTag );
-        return p != std::string::npos && std::sscanf( aLine.c_str() + p + std::strlen( aTag ), "%lf %lf", aX, aY ) == 2;
-    };
-
-    for( size_t i = 0; i + 2 < lines.size(); i++ )
-    {
-        if( lines[i].find( "(fp_rect" ) == std::string::npos )
-            continue;
-
-        double x0, y0, x1, y1;
-
-        if( !coords( lines[i + 1], "(start ", &x0, &y0 ) || !coords( lines[i + 2], "(end ", &x1, &y1 ) )
-            continue;
-
-        std::string indent1 = lines[i + 1].substr( 0, lines[i + 1].find( '(' ) );
-        std::string indent2 = lines[i + 2].substr( 0, lines[i + 2].find( '(' ) );
-        char        buf[128];
-        std::snprintf( buf, sizeof( buf ), "(start %g %g)", std::min( x0, x1 ), std::min( y0, y1 ) );
-        lines[i + 1] = indent1 + buf;
-        std::snprintf( buf, sizeof( buf ), "(end %g %g)", std::max( x0, x1 ), std::max( y0, y1 ) );
-        lines[i + 2] = indent2 + buf;
-    }
-
-    std::string out;
-
-    for( const std::string& line : lines )
-        out += line + "\n";
-
-    return out;
-}
-
-
 /// Where two saves differ: the lines between their common head and tail (a few of each).
 json lineDiff( const std::string& aA, const std::string& aB )
 {
@@ -1531,19 +1486,9 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
 
         if( !boardsSame )
         {
-            // Only the known rectangle corner order (ISSUES.md)? Then the boards are the same board.
-            std::string n0 = normalizeRects( texts[0] ), n1 = normalizeRects( texts[1] ), n2 = normalizeRects( texts[2] );
-
-            if( n0 == n1 && n1 == n2 )
-            {
-                out["rectOrderOnly"] = true;
-                boardsSame = true;
-            }
-            else
-            {
-                out["boardDiff"] = lineDiff( n0 == n1 ? n1 : n0, n0 == n1 ? n2 : n1 );
-                out["boardDiff"]["copies"] = n0 == n1 ? "s vs b" : "a vs s";
-            }
+            bool sb = boards[0] == boards[1];
+            out["boardDiff"] = lineDiff( sb ? texts[1] : texts[0], sb ? texts[2] : texts[1] );
+            out["boardDiff"]["copies"] = sb ? "s vs b" : "a vs s";
         }
 
         out["converged"] = boardsSame && schsSame;

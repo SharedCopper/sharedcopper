@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 12 Dec 2026 02:35:04 -0800
+Subject: [PATCH] pcbnew: API: a footprint's groups, constraints and dimensions
+ survive a round trip
+
+FOOTPRINT::SerializeDefinition left out the footprint's groups and constraints, and
+DeserializeDefinition dropped its dimensions: a Dimension message names PCB_DIMENSION_T,
+which CreateItemForType can't make. kiapi::board::ItemTypeFromAny resolves a dimension to
+its style's type (the board handler's own switch, moved), and groups are made once every
+item is in, resolving their members among the footprint's own items, which a footprint
+still being built hasn't given the board yet.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/api/api_handler_board.cpp | 25 +----------------
+ pcbnew/api/api_pcb_utils.cpp     | 26 ++++++++++++++++++
+ pcbnew/api/api_pcb_utils.h       |  9 +++++++
+ pcbnew/footprint.cpp             | 46 +++++++++++++++++++++++++++++++-
+ pcbnew/pcb_group.cpp             | 26 +++++++++++++++---
+ 5 files changed, 103 insertions(+), 29 deletions(-)
+
+diff --git a/pcbnew/api/api_handler_board.cpp b/pcbnew/api/api_handler_board.cpp
+index 5d1e08afbd42b989c09740ccf8b46af48716819a..92429d9dd426d2b2bf9987353284c4a1766b5b6a 100644
+--- a/pcbnew/api/api_handler_board.cpp
++++ b/pcbnew/api/api_handler_board.cpp
+@@ -410,7 +410,7 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
+     for( const google::protobuf::Any& anyItem : aItems )
+     {
+         ItemStatus status;
+-        std::optional<KICAD_T> type = TypeNameFromAny( anyItem );
++        std::optional<KICAD_T> type = board::ItemTypeFromAny( anyItem );
+ 
+         if( !type )
+         {
+@@ -420,29 +420,6 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
+             continue;
+         }
+ 
+-        if( type == PCB_DIMENSION_T )
+-        {
+-            board::types::Dimension dimension;
+-
+-            if( !anyItem.UnpackTo( &dimension ) )
+-            {
+-                status.set_code( ItemStatusCode::ISC_INVALID_TYPE );
+-                status.set_error_message( "Failed to unpack dimension" );
+-                aItemHandler( status, anyItem );
+-                continue;
+-            }
+-
+-            switch( dimension.dimension_style_case() )
+-            {
+-            case board::types::Dimension::kAligned:                type = PCB_DIM_ALIGNED_T;    break;
+-            case board::types::Dimension::kOrthogonal:             type = PCB_DIM_ORTHOGONAL_T; break;
+-            case board::types::Dimension::kRadial:                 type = PCB_DIM_RADIAL_T;     break;
+-            case board::types::Dimension::kLeader:                 type = PCB_DIM_LEADER_T;     break;
+-            case board::types::Dimension::kCenter:                 type = PCB_DIM_CENTER_T;     break;
+-            case board::types::Dimension::DIMENSION_STYLE_NOT_SET:                              break;
+-            }
+-        }
+-
+         if( *type == PCB_SHAPE_T )
+         {
+             board::types::BoardGraphicShape shape;
+diff --git a/pcbnew/api/api_pcb_utils.cpp b/pcbnew/api/api_pcb_utils.cpp
+index dfd3fac5465e4baf195e7de08d4a436f242fe292..f32397c4d9f829391c5329a14580467f49502e1b 100644
+--- a/pcbnew/api/api_pcb_utils.cpp
++++ b/pcbnew/api/api_pcb_utils.cpp
+@@ -155,6 +155,32 @@ std::unique_ptr<BOARD_ITEM> CreateItemForType( KICAD_T aType, BOARD_ITEM_CONTAIN
+ namespace kiapi::board
+ {
+ 
++std::optional<KICAD_T> ItemTypeFromAny( const google::protobuf::Any& aMessage )
++{
++    std::optional<KICAD_T> type = kiapi::common::TypeNameFromAny( aMessage );
++
++    if( type != PCB_DIMENSION_T )
++        return type;
++
++    types::Dimension dimension;
++
++    if( !aMessage.UnpackTo( &dimension ) )
++        return std::nullopt;
++
++    switch( dimension.dimension_style_case() )
++    {
++    case types::Dimension::kAligned:                return PCB_DIM_ALIGNED_T;
++    case types::Dimension::kOrthogonal:             return PCB_DIM_ORTHOGONAL_T;
++    case types::Dimension::kRadial:                 return PCB_DIM_RADIAL_T;
++    case types::Dimension::kLeader:                 return PCB_DIM_LEADER_T;
++    case types::Dimension::kCenter:                 return PCB_DIM_CENTER_T;
++    case types::Dimension::DIMENSION_STYLE_NOT_SET: return std::nullopt;
++    }
++
++    return std::nullopt;
++}
++
++
+ void PackLayerSet( google::protobuf::RepeatedField<int>& aOutput, const LSET& aLayerSet )
+ {
+     for( const PCB_LAYER_ID& layer : aLayerSet.Seq() )
+diff --git a/pcbnew/api/api_pcb_utils.h b/pcbnew/api/api_pcb_utils.h
+index 0ade761dbb440737d56962e1f38c4229e262d480..a5aa89d8eb2aad4514d905c2ab5079eb48d0e771 100644
+--- a/pcbnew/api/api_pcb_utils.h
++++ b/pcbnew/api/api_pcb_utils.h
+@@ -23,6 +23,7 @@
+ 
+ #include <map>
+ #include <memory>
++#include <optional>
+ #include <vector>
+ #include <core/typeinfo.h>
+ #include <import_export.h>
+@@ -48,6 +49,14 @@ namespace kiapi::board
+ 
+ class BoardStackup;
+ 
++/**
++ * The item type a message holds, as kiapi::common::TypeNameFromAny gives it, with a Dimension
++ * resolved to the type of its style: PCB_DIMENSION_T names no item CreateItemForType can make.
++ *
++ * @return nothing if the message holds no known type, or a Dimension with no style.
++ */
++std::optional<KICAD_T> ItemTypeFromAny( const google::protobuf::Any& aMessage );
++
+ void PackLayerSet( google::protobuf::RepeatedField<int>& aOutput, const LSET& aLayerSet );
+ 
+ LSET UnpackLayerSet( const google::protobuf::RepeatedField<int>& aInput );
+diff --git a/pcbnew/footprint.cpp b/pcbnew/footprint.cpp
+index b1dd738fc540b5b9e5261ee66d8dd0ae8150b6c8..9e78e25a26407ddb51b8a1b085272303c8ba6fd1 100644
+--- a/pcbnew/footprint.cpp
++++ b/pcbnew/footprint.cpp
+@@ -681,6 +681,19 @@ void FOOTPRINT::SerializeDefinition( kiapi::board::types::Footprint* aOutput ) c
+         }
+     }
+ 
++    for( const PCB_CONSTRAINT* item : Constraints() )
++    {
++        google::protobuf::Any* itemMsg = aOutput->add_items();
++        item->Serialize( *itemMsg );
++    }
++
++    // After every item a group can hold; DeserializeDefinition resolves members once all are in
++    for( const PCB_GROUP* item : Groups() )
++    {
++        google::protobuf::Any* itemMsg = aOutput->add_items();
++        item->Serialize( *itemMsg );
++    }
++
+     for( const FP_3DMODEL& model : Models() )
+     {
+         google::protobuf::Any* itemMsg = aOutput->add_items();
+@@ -783,9 +796,18 @@ bool FOOTPRINT::DeserializeDefinition( const kiapi::board::types::Footprint& aIn
+     while( !m_bodies.empty() )
+         Remove( m_bodies.back() );
+ 
++    // A group names its members, which may be other groups, so groups are made once every item is in
++    std::vector<const google::protobuf::Any*> groupMsgs;
++
+     for( const google::protobuf::Any& itemMsg : aInput.items() )
+     {
+-        std::optional<KICAD_T> type = kiapi::common::TypeNameFromAny( itemMsg );
++        std::optional<KICAD_T> type = ItemTypeFromAny( itemMsg );
++
++        if( type == PCB_GROUP_T )
++        {
++            groupMsgs.push_back( &itemMsg );
++            continue;
++        }
+ 
+         if( !type )
+         {
+@@ -825,6 +847,28 @@ bool FOOTPRINT::DeserializeDefinition( const kiapi::board::types::Footprint& aIn
+             Add( item.release(), ADD_MODE::APPEND );
+     }
+ 
++    // Every group is in before any resolves its members, so a group can hold a group sent after it
++    std::vector<std::pair<PCB_GROUP*, const google::protobuf::Any*>> groups;
++
++    for( const google::protobuf::Any* groupMsg : groupMsgs )
++    {
++        types::Group groupProto;
++
++        if( !groupMsg->UnpackTo( &groupProto ) )
++            continue;
++
++        PCB_GROUP* group = new PCB_GROUP( this );
++        group->SetUuidDirect( KIID( groupProto.id().value() ) );
++        Add( group, ADD_MODE::APPEND );
++        groups.emplace_back( group, groupMsg );
++    }
++
++    for( auto& [group, groupMsg] : groups )
++    {
++        if( group->Deserialize( *groupMsg ) )
++            group->FinalizeGroupDeserialization();
++    }
++
+     return true;
+ }
+ 
+diff --git a/pcbnew/pcb_group.cpp b/pcbnew/pcb_group.cpp
+index 14bc42e9fe0c3a038f757d59b30bebbcd857389f..80b2daeac85b43965afaa853e79bb3b1467ea0a6 100644
+--- a/pcbnew/pcb_group.cpp
++++ b/pcbnew/pcb_group.cpp
+@@ -103,15 +103,33 @@ bool PCB_GROUP::DeserializeGroup( const google::protobuf::Any& aContainer, COMMI
+     m_items.clear();
+     m_deserializedItems.clear();
+ 
+-    BOARD* board = GetBoard();
++    BOARD*     board = GetBoard();
++    FOOTPRINT* footprint = GetParentFootprint();
+ 
+-    if( !board )
++    if( !board && !footprint )
+         return false;
+ 
+     for( const kiapi::common::types::KIID& itemId : group.items() )
+     {
+-        KIID id( itemId.value() );
+-        EDA_ITEM* item = board->ResolveItem( id, true );
++        KIID      id( itemId.value() );
++        EDA_ITEM* item = nullptr;
++
++        // A footprint's group holds only the footprint's own items, which a footprint still being
++        // built (or not on a board) hasn't given the board yet
++        if( footprint )
++        {
++            footprint->RunOnChildren(
++                    [&]( BOARD_ITEM* aChild )
++                    {
++                        if( aChild != this && aChild->m_Uuid == id )
++                            item = aChild;
++                    },
++                    RECURSE_MODE::NO_RECURSE );
++        }
++        else
++        {
++            item = board->ResolveItem( id, true );
++        }
+ 
+         if( !item && aCommit )
+             item = aCommit->ResolveItem( id );

@@ -1,0 +1,348 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 12 Dec 2026 02:35:05 -0800
+Subject: [PATCH] pcbnew: API: net-tie group text and a rule area's copper
+ settings survive a round trip
+
+A net-tie group came back as its pad numbers joined by ", ", so a footprint's "1,2"
+became "1, 2": NetTieDefinition now carries the group's own text too, used when it names
+the same pads. A rule area keeps its copper settings (the file holds them, and they are
+the zone's again if it stops being one), which the API dropped: RuleAreaSettings now
+carries them as CopperZoneSettings.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ api/proto/board/board_types.proto |  10 ++
+ pcbnew/footprint.cpp              |  20 +++
+ pcbnew/zone.cpp                   | 225 ++++++++++++++++--------------
+ 3 files changed, 151 insertions(+), 104 deletions(-)
+
+diff --git a/api/proto/board/board_types.proto b/api/proto/board/board_types.proto
+index 1c93cdc5371cae4ec3f59b07d3d9ce183a2a9601..4e7b59546fff9fe48a2675307c00508e575aac66 100644
+--- a/api/proto/board/board_types.proto
++++ b/api/proto/board/board_types.proto
+@@ -990,6 +990,11 @@ message RuleAreaSettings
+   bool placement_enabled = 6;
+   PlacementRuleSourceType placement_source_type = 7;
+   string placement_source = 8;
++
++  // The copper settings a rule area keeps: its file holds them, and they are the zone's again if it
++  // stops being a rule area. Absent: left as they were.
++  // Since: 11.0
++  CopperZoneSettings copper_settings = 9;
+ }
+ 
+ enum ZoneBorderStyle
+@@ -1457,6 +1462,11 @@ message FootprintUnitInfo
+ message NetTieDefinition
+ {
+   repeated string pad_number = 1;
++
++  // The group as the footprint holds it (pad numbers separated by commas, with its own spacing).
++  // Used only when it names the same pads as pad_number.
++  // Since: 11.0
++  string text = 2;
+ }
+ 
+ message FootprintDesignRuleOverrides
+diff --git a/pcbnew/footprint.cpp b/pcbnew/footprint.cpp
+index 9e78e25a26407ddb51b8a1b085272303c8ba6fd1..222cbcd3e09b1bd163c644cf72436c3cf5d976f8 100644
+--- a/pcbnew/footprint.cpp
++++ b/pcbnew/footprint.cpp
+@@ -620,6 +620,8 @@ void FOOTPRINT::SerializeDefinition( kiapi::board::types::Footprint* aOutput ) c
+ 
+         for( const wxString& padNumber : parseNetTiePadGroup( group ) )
+             netTie->add_pad_number( padNumber.ToUTF8() );
++
++        netTie->set_text( group.ToUTF8() );
+     }
+ 
+     for( PCB_LAYER_ID layer : GetPrivateLayers().Seq() )
+@@ -728,6 +730,24 @@ bool FOOTPRINT::DeserializeDefinition( const kiapi::board::types::Footprint& aIn
+     {
+         wxString group;
+ 
++        // The footprint's own text ("1,2" or "1, 2") when it names the same pads
++        if( !netTieMsg.text().empty() )
++        {
++            wxString              text = wxString::FromUTF8( netTieMsg.text() );
++            std::vector<wxString> textPads = parseNetTiePadGroup( text );
++            const auto&           msgPads = netTieMsg.pad_number();
++
++            if( std::equal( textPads.begin(), textPads.end(), msgPads.begin(), msgPads.end(),
++                            []( const wxString& aText, const std::string& aMsg )
++                            {
++                                return aText == wxString::FromUTF8( aMsg );
++                            } ) )
++            {
++                AddNetTiePadGroup( text );
++                continue;
++            }
++        }
++
+         for( const std::string& pad : netTieMsg.pad_number() )
+         {
+             wxString escaped = wxString::FromUTF8( pad );
+diff --git a/pcbnew/zone.cpp b/pcbnew/zone.cpp
+index 5583237d2a199fbcf69ae1136e4542f89bfd6806..afdf827d9ec1c8a300c016806a2656bb88fe0597 100644
+--- a/pcbnew/zone.cpp
++++ b/pcbnew/zone.cpp
+@@ -310,6 +310,60 @@ void ZONE::Serialize( google::protobuf::Any& aContainer ) const
+     else if( const BOARD* board = GetBoard() )
+         zone.mutable_parent()->set_value( board->m_Uuid.AsStdString() );
+ 
++    // A rule area keeps its copper settings too (its file holds them, and they are the zone's again if
++    // it stops being a rule area)
++    auto packCopper =
++            [&]( types::CopperZoneSettings* cu )
++            {
++                cu->mutable_connection()->set_zone_connection(
++                        ToProtoEnum<ZONE_CONNECTION, types::ZoneConnectionStyle>( m_PadConnection ) );
++
++                types::ThermalSpokeSettings* thermals = cu->mutable_connection()->mutable_thermal_spokes();
++                thermals->mutable_width()->set_value_nm( m_thermalReliefSpokeWidth );
++                thermals->mutable_gap()->set_value_nm( m_thermalReliefGap );
++                // n.b. zones don't currently have an overall thermal angle override
++
++                cu->mutable_clearance()->set_value_nm( m_ZoneClearance );
++                cu->mutable_min_thickness()->set_value_nm( m_ZoneMinThickness );
++                cu->set_island_mode(
++                        ToProtoEnum<ISLAND_REMOVAL_MODE, types::IslandRemovalMode>( m_islandRemovalMode ) );
++                cu->set_min_island_area( m_minIslandArea );
++                cu->set_fill_mode( ToProtoEnum<ZONE_FILL_MODE, types::ZoneFillMode>( m_fillMode ) );
++
++                cu->set_corner_smoothing(
++                        ToProtoEnum<ZONE_SETTINGS::CORNER_SMOOTHING, types::ZoneCornerSmoothingMode>( m_cornerSmoothingType ) );
++
++                if( m_cornerRadius != 0 )
++                    cu->mutable_corner_radius()->set_value_nm( m_cornerRadius );
++
++                types::HatchFillSettings* hatch = cu->mutable_hatch_settings();
++                hatch->mutable_thickness()->set_value_nm( m_hatchThickness );
++                hatch->mutable_gap()->set_value_nm( m_hatchGap );
++                hatch->mutable_orientation()->set_value_degrees( m_hatchOrientation.GetAngle().AsDegrees() );
++                hatch->set_hatch_smoothing_ratio( m_hatchSmoothingValue );
++                hatch->set_hatch_hole_min_area_ratio( m_hatchHoleMinArea );
++
++                switch( m_hatchBorderAlgorithm )
++                {
++                default:
++                case 0: hatch->set_border_mode( types::ZHFBM_USE_MIN_ZONE_THICKNESS ); break;
++                case 1: hatch->set_border_mode( types::ZHFBM_USE_HATCH_THICKNESS );    break;
++                }
++
++                PackNet( cu->mutable_net() );
++                cu->mutable_teardrop()->set_type(
++                        ToProtoEnum<TEARDROP_TYPE, types::ZoneTeardropType>( m_teardropType ) );
++
++                types::ThievingFillSettings* thieving = cu->mutable_thieving_settings();
++                thieving->set_pattern(
++                        ToProtoEnum<THIEVING_PATTERN, types::ThievingPattern>( m_thievingSettings.pattern ) );
++                thieving->mutable_element_size()->set_value_nm( m_thievingSettings.element_size );
++                thieving->mutable_gap()->set_value_nm( m_thievingSettings.gap );
++                thieving->mutable_line_width()->set_value_nm( m_thievingSettings.line_width );
++                thieving->set_stagger( m_thievingSettings.stagger );
++                thieving->mutable_orientation()->set_value_degrees( m_thievingSettings.orientation.GetAngle().AsDegrees() );
++            };
++
+     if( m_isRuleArea )
+     {
+         types::RuleAreaSettings* ra = zone.mutable_rule_area_settings();
+@@ -323,57 +377,12 @@ void ZONE::Serialize( google::protobuf::Any& aContainer ) const
+         ra->set_placement_source( m_placementAreaSource.ToUTF8() );
+         ra->set_placement_source_type( ToProtoEnum<PLACEMENT_SOURCE_T,
+                                                    types::PlacementRuleSourceType>( m_placementAreaSourceType ) );
++
++        packCopper( ra->mutable_copper_settings() );
+     }
+     else
+     {
+-        types::CopperZoneSettings* cu = zone.mutable_copper_settings();
+-        cu->mutable_connection()->set_zone_connection(
+-                ToProtoEnum<ZONE_CONNECTION, types::ZoneConnectionStyle>( m_PadConnection ) );
+-
+-        types::ThermalSpokeSettings* thermals = cu->mutable_connection()->mutable_thermal_spokes();
+-        thermals->mutable_width()->set_value_nm( m_thermalReliefSpokeWidth );
+-        thermals->mutable_gap()->set_value_nm( m_thermalReliefGap );
+-        // n.b. zones don't currently have an overall thermal angle override
+-
+-        cu->mutable_clearance()->set_value_nm( m_ZoneClearance );
+-        cu->mutable_min_thickness()->set_value_nm( m_ZoneMinThickness );
+-        cu->set_island_mode(
+-                ToProtoEnum<ISLAND_REMOVAL_MODE, types::IslandRemovalMode>( m_islandRemovalMode ) );
+-        cu->set_min_island_area( m_minIslandArea );
+-        cu->set_fill_mode( ToProtoEnum<ZONE_FILL_MODE, types::ZoneFillMode>( m_fillMode ) );
+-
+-        cu->set_corner_smoothing(
+-                ToProtoEnum<ZONE_SETTINGS::CORNER_SMOOTHING, types::ZoneCornerSmoothingMode>( m_cornerSmoothingType ) );
+-
+-        if( m_cornerRadius != 0 )
+-            cu->mutable_corner_radius()->set_value_nm( m_cornerRadius );
+-
+-        types::HatchFillSettings* hatch = cu->mutable_hatch_settings();
+-        hatch->mutable_thickness()->set_value_nm( m_hatchThickness );
+-        hatch->mutable_gap()->set_value_nm( m_hatchGap );
+-        hatch->mutable_orientation()->set_value_degrees( m_hatchOrientation.GetAngle().AsDegrees() );
+-        hatch->set_hatch_smoothing_ratio( m_hatchSmoothingValue );
+-        hatch->set_hatch_hole_min_area_ratio( m_hatchHoleMinArea );
+-
+-        switch( m_hatchBorderAlgorithm )
+-        {
+-        default:
+-        case 0: hatch->set_border_mode( types::ZHFBM_USE_MIN_ZONE_THICKNESS ); break;
+-        case 1: hatch->set_border_mode( types::ZHFBM_USE_HATCH_THICKNESS );    break;
+-        }
+-
+-        PackNet( cu->mutable_net() );
+-        cu->mutable_teardrop()->set_type(
+-                ToProtoEnum<TEARDROP_TYPE, types::ZoneTeardropType>( m_teardropType ) );
+-
+-        types::ThievingFillSettings* thieving = cu->mutable_thieving_settings();
+-        thieving->set_pattern(
+-                ToProtoEnum<THIEVING_PATTERN, types::ThievingPattern>( m_thievingSettings.pattern ) );
+-        thieving->mutable_element_size()->set_value_nm( m_thievingSettings.element_size );
+-        thieving->mutable_gap()->set_value_nm( m_thievingSettings.gap );
+-        thieving->mutable_line_width()->set_value_nm( m_thievingSettings.line_width );
+-        thieving->set_stagger( m_thievingSettings.stagger );
+-        thieving->mutable_orientation()->set_value_degrees( m_thievingSettings.orientation.GetAngle().AsDegrees() );
++        packCopper( zone.mutable_copper_settings() );
+     }
+ 
+     for( const auto& [layer, shape] : m_FilledPolysList )
+@@ -433,6 +442,66 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
+     if( m_Poly->OutlineCount() == 0 )
+         return false;
+ 
++    auto unpackCopper =
++            [&]( const types::CopperZoneSettings& cu )
++            {
++                m_PadConnection = FromProtoEnum<ZONE_CONNECTION>( cu.connection().zone_connection() );
++                m_thermalReliefSpokeWidth = cu.connection().thermal_spokes().width().value_nm();
++                m_thermalReliefGap = cu.connection().thermal_spokes().gap().value_nm();
++                m_ZoneClearance = cu.clearance().value_nm();
++                m_ZoneMinThickness = cu.min_thickness().value_nm();
++                m_islandRemovalMode = FromProtoEnum<ISLAND_REMOVAL_MODE>( cu.island_mode() );
++                m_minIslandArea = cu.min_island_area();
++                // Route through SetFillMode so the thieving single-layer / net-less invariants
++                // are enforced on protobuf imports — a direct m_fillMode assignment would leave
++                // the multi-layer set unpacked at line 355 in place for ZFM_COPPER_THIEVING.
++                SetFillMode( FromProtoEnum<ZONE_FILL_MODE>( cu.fill_mode() ) );
++
++                m_cornerSmoothingType = FromProtoEnum<ZONE_SETTINGS::CORNER_SMOOTHING>( cu.corner_smoothing() );
++
++                if( cu.has_corner_radius() )
++                    SetCornerRadius( cu.corner_radius().value_nm() );
++                else
++                    SetCornerRadius( 0 );
++
++                m_hatchThickness = cu.hatch_settings().thickness().value_nm();
++                m_hatchGap = cu.hatch_settings().gap().value_nm();
++                m_hatchOrientation = EDA_ANGLE( cu.hatch_settings().orientation().value_degrees(), DEGREES_T );
++                m_hatchSmoothingValue = cu.hatch_settings().hatch_smoothing_ratio();
++                m_hatchHoleMinArea = cu.hatch_settings().hatch_hole_min_area_ratio();
++
++                switch( cu.hatch_settings().border_mode() )
++                {
++                default:
++                case types::ZHFBM_USE_MIN_ZONE_THICKNESS: m_hatchBorderAlgorithm = 0; break;
++                case types::ZHFBM_USE_HATCH_THICKNESS:    m_hatchBorderAlgorithm = 1; break;
++                }
++
++                UnpackNet( cu.net() );
++                m_teardropType = FromProtoEnum<TEARDROP_TYPE>( cu.teardrop().type() );
++
++                if( cu.has_thieving_settings() )
++                {
++                    const types::ThievingFillSettings& thieving = cu.thieving_settings();
++                    m_thievingSettings.pattern =
++                            FromProtoEnum<THIEVING_PATTERN>( thieving.pattern() );
++
++                    auto assignIfPositive = []( int aProtoValue, int& aTarget )
++                    {
++                        if( aProtoValue > 0 )
++                            aTarget = aProtoValue;
++                    };
++
++                    assignIfPositive( thieving.element_size().value_nm(), m_thievingSettings.element_size );
++                    assignIfPositive( thieving.gap().value_nm(),          m_thievingSettings.gap );
++                    assignIfPositive( thieving.line_width().value_nm(),   m_thievingSettings.line_width );
++
++                    m_thievingSettings.stagger = thieving.stagger();
++                    m_thievingSettings.orientation =
++                            EDA_ANGLE( thieving.orientation().value_degrees(), DEGREES_T );
++                }
++            };
++
+     if( m_isRuleArea )
+     {
+         const types::RuleAreaSettings& ra = zone.rule_area_settings();
+@@ -445,65 +514,13 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
+         m_placementAreaEnabled = ra.placement_enabled();
+         m_placementAreaSource = wxString::FromUTF8( ra.placement_source() );
+         m_placementAreaSourceType = FromProtoEnum<PLACEMENT_SOURCE_T>( ra.placement_source_type() );
++
++        if( ra.has_copper_settings() )
++            unpackCopper( ra.copper_settings() );
+     }
+     else
+     {
+-        const types::CopperZoneSettings& cu = zone.copper_settings();
+-        m_PadConnection = FromProtoEnum<ZONE_CONNECTION>( cu.connection().zone_connection() );
+-        m_thermalReliefSpokeWidth = cu.connection().thermal_spokes().width().value_nm();
+-        m_thermalReliefGap = cu.connection().thermal_spokes().gap().value_nm();
+-        m_ZoneClearance = cu.clearance().value_nm();
+-        m_ZoneMinThickness = cu.min_thickness().value_nm();
+-        m_islandRemovalMode = FromProtoEnum<ISLAND_REMOVAL_MODE>( cu.island_mode() );
+-        m_minIslandArea = cu.min_island_area();
+-        // Route through SetFillMode so the thieving single-layer / net-less invariants
+-        // are enforced on protobuf imports — a direct m_fillMode assignment would leave
+-        // the multi-layer set unpacked at line 355 in place for ZFM_COPPER_THIEVING.
+-        SetFillMode( FromProtoEnum<ZONE_FILL_MODE>( cu.fill_mode() ) );
+-
+-        m_cornerSmoothingType = FromProtoEnum<ZONE_SETTINGS::CORNER_SMOOTHING>( cu.corner_smoothing() );
+-
+-        if( cu.has_corner_radius() )
+-            SetCornerRadius( cu.corner_radius().value_nm() );
+-        else
+-            SetCornerRadius( 0 );
+-
+-        m_hatchThickness = cu.hatch_settings().thickness().value_nm();
+-        m_hatchGap = cu.hatch_settings().gap().value_nm();
+-        m_hatchOrientation = EDA_ANGLE( cu.hatch_settings().orientation().value_degrees(), DEGREES_T );
+-        m_hatchSmoothingValue = cu.hatch_settings().hatch_smoothing_ratio();
+-        m_hatchHoleMinArea = cu.hatch_settings().hatch_hole_min_area_ratio();
+-
+-        switch( cu.hatch_settings().border_mode() )
+-        {
+-        default:
+-        case types::ZHFBM_USE_MIN_ZONE_THICKNESS: m_hatchBorderAlgorithm = 0; break;
+-        case types::ZHFBM_USE_HATCH_THICKNESS:    m_hatchBorderAlgorithm = 1; break;
+-        }
+-
+-        UnpackNet( cu.net() );
+-        m_teardropType = FromProtoEnum<TEARDROP_TYPE>( cu.teardrop().type() );
+-
+-        if( cu.has_thieving_settings() )
+-        {
+-            const types::ThievingFillSettings& thieving = cu.thieving_settings();
+-            m_thievingSettings.pattern =
+-                    FromProtoEnum<THIEVING_PATTERN>( thieving.pattern() );
+-
+-            auto assignIfPositive = []( int aProtoValue, int& aTarget )
+-            {
+-                if( aProtoValue > 0 )
+-                    aTarget = aProtoValue;
+-            };
+-
+-            assignIfPositive( thieving.element_size().value_nm(), m_thievingSettings.element_size );
+-            assignIfPositive( thieving.gap().value_nm(),          m_thievingSettings.gap );
+-            assignIfPositive( thieving.line_width().value_nm(),   m_thievingSettings.line_width );
+-
+-            m_thievingSettings.stagger = thieving.stagger();
+-            m_thievingSettings.orientation =
+-                    EDA_ANGLE( thieving.orientation().value_degrees(), DEGREES_T );
+-        }
++        unpackCopper( zone.copper_settings() );
+ 
+         for( const auto& properties : zone.layer_properties() )
+         {

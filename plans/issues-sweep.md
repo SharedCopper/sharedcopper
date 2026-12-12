@@ -41,13 +41,22 @@ removed or marked fixed in its fix commit:
       `scripts/testboards/esp-xb2-import.sh`; ISSUES entry kept open, unclaimed, with what the next run will say.
 - [x] 3. Build inputs: mirror (`scripts/inputs/`), base images (`docker/base/`, `scripts/bases.sh`), CI steps. Image
       built on sentinel with local bases and smoke-run (health, git 2.47.3, 84 fonts). ftp.gnu.org entry removed; the
-      snapshot entry narrowed to the toolchain/deps stages and unclaimed. Push and watch CI (mirror + base push steps).
-- [ ] 4. DRC marker positions wasm vs native (needs native oracle + harness and the wasm build in the sentinel tree).
-- [ ] 5. vme-wren DRC item order (same builds).
-- [ ] 6. Protobuf round-trip gaps (KiCad API patches; collab smoke). Written on `issues-sweep-web`, uncommitted:
-      footprint rect corners in library order (`PCB_SHAPE::Serialize`, rebake on Deserialize), footprint constraints
-      and groups serialized (groups resolve members among the footprint's own items), dimensions resolved to their
-      style (`kiapi::board::ItemTypeFromAny`). Left: net-tie text, zone thermal_gap; build and collab smoke.
+      snapshot entry narrowed to the toolchain/deps stages and unclaimed. Pushed (`a2711cc`, `95b4fb5`); CI run
+      48963837431 success, mirror `inputs-7b8d1bb1fdeb` and both bases in ghcr; a fetch with a dead upstream URL
+      came from the mirror. jackson still on `d828a58` until Renovate bumps ops (not ours to push).
+- [x] 4. DRC markers: patch 0104 (PACKED_RTREE tie-break). m0 suite: tinytapeout and api_kitchen_sink native == wasm
+      == oracle-det (0104 added to oracle-det's set).
+- [x] 5. vme-wren: native now equals stock kicad-cli (DRC); but the wasm core's vme-wren DRC varies run to run at 8
+      threads and differs from native at 1 thread (drc-repeat): new ISSUES entry, old one removed.
+- [x] 6. Protobuf round trip: patches 0105 (rect corners), 0106 (footprint groups, constraints, dimensions), 0107
+      (net-tie text, rule area copper settings; two proto fields). Collab smoke fidelity: 52,125/52,136 identical, the
+      rest board-level groups (own ISSUES entry). Project-sync smoke: no rectOrderOnly; the corner-normalizing
+      workarounds removed from project_sync_script.cpp, summary.py, mcad-smoke and the cvpcb, fields-table,
+      project-sync and history browser tests.
+- [x] 7. Workaround removal verified on sentinel: project-sync smoke PASS (native == wasm), mcad 38/0, project-sync,
+      cvpcb and fields-table browser tests pass; history bench 26/26, ops 39/39, cairo 38/39 with the restore checks
+      passing raw. The one failure (B1b revert skips the GND zone too) comes from `a8344e6`'s automatic refill:
+      logged in ISSUES, not ours. #4/#5 committed `32adbb3`; #6 in the next commit; pushed.
 
 ## Findings / gotchas
 
@@ -59,6 +68,13 @@ removed or marked fixed in its fix commit:
   it; on Windows an NTSTATUS like 0xc0000005).
 - #3: anonymous ghcr blob GETs work for the public package (`/token?scope=repository:sharedcopper/sharedcopper:pull`,
   then `/v2/.../blobs/sha256:<pin>`), so a pin alone fetches its file.
+- #4: `scripts/core-image.sh` exported only the page modules; the comparisons need the wasm CLI (`core-harness.js`):
+  `WITH_CLI=1` builds it in the core stage's tree. No sentinel tree has a wasm sysroot (deps) any more.
+- #6: the lost thermal_gap was on a keepout: `ZONE::Serialize` sends copper settings only for copper zones, but a rule
+  area's file holds them too. Groups inside a footprint can't use `board->ResolveItem` (a footprint being built
+  hasn't given the board its items), so they resolve among the footprint's own children.
+- The history suite's bench step works again now that the repo is public (codeload answers); its ISSUES entry
+  ("old server code is fetched without auth") removed in its own commit.
 - Two ISSUES run ids were checked: 48269841871 was a run Cameron cancelled after 20 s (the snapshot failure is real
   but that id is not the failed run).
 

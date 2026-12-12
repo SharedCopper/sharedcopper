@@ -116,29 +116,10 @@ async function converged(label) {
 }
 const sha = async (buf) => Buffer.from(await crypto.subtle.digest("SHA-256", buf)).toString("hex");
 const fileAt = async (seq) => Buffer.from(await (await fetch(`${base}/api/boards/${id}/download?format=native${seq === undefined ? "" : `&seq=${seq}`}`)).arrayBuffer());
-/**
- * A rectangle's corners in one order (as app/test/project-sync.mjs): a rotated footprint's rectangles
- * come back from an op with their corners swapped, same geometry (ISSUES.md, "Protobuf round trip").
- */
-function normalizeRects(text) {
-  const lines = text.split("\n");
-  for (let i = 0; i + 2 < lines.length; i++) {
-    if (!lines[i].includes("(fp_rect")) continue;
-    const s = /^(\s*)\(start (\S+) (\S+)\)/.exec(lines[i + 1]);
-    const e = /^(\s*)\(end (\S+) (\S+)\)/.exec(lines[i + 2]);
-    if (!s || !e) continue;
-    const [x0, y0, x1, y1] = [s[2], s[3], e[2], e[3]].map(Number);
-    lines[i + 1] = `${s[1]}(start ${Math.min(x0, x1)} ${Math.min(y0, y1)})`;
-    lines[i + 2] = `${e[1]}(end ${Math.max(x0, x1)} ${Math.max(y0, y1)})`;
-  }
-  return lines.join("\n");
-}
-
-/** The board's top-level items, sorted (a restored item may sit elsewhere in KiCad's lists), with
- *  rectangle corners normalized. */
+/** The board's top-level items, sorted (a restored item may sit elsewhere in KiCad's lists). */
 const topItems = (buf) => {
   const list = [];
-  for (const line of normalizeRects(buf.toString("utf8")).split("\n").slice(1)) {
+  for (const line of buf.toString("utf8").split("\n").slice(1)) {
     if (/^\t\(/.test(line) || !list.length) list.push(line);
     else list[list.length - 1] += `\n${line}`;
   }
@@ -289,15 +270,9 @@ try {
     };
     const onlyV = a.filter((x) => !b.includes(x)).map((x) => diffLines(x, b));
     const onlyNow = b.filter((x) => !a.includes(x)).map((x) => diffLines(x, a));
-    const rawSame = (x, y) => {
-      const p = x.toString("utf8").split("\n").slice(1).sort();
-      const q = y.toString("utf8").split("\n").slice(1).sort();
-      return p.length === q.length && p.every((l, i) => l === q[i]);
-    };
     step({
-      name: "restore: the board holds exactly version V's items (rectangle corner order aside)",
+      name: "restore: the board holds exactly version V's items",
       ok: !onlyV.length && !onlyNow.length,
-      rectOrderOnly: !rawSame(fileV, fileRestored),
       ...(onlyV.length || onlyNow.length ? { onlyV, onlyNow } : {}),
     });
   }
@@ -361,8 +336,7 @@ async function asAt(seq, kiids) {
 }
 /**
  * A footprint's place as the page's core sees it (position, orientation, side, box, value): what a restore
- * brings back. Its fingerprint is not compared: a rotated footprint's rectangles come back from an op
- * with their corners in another order (ISSUES.md, "Protobuf round trip"), same geometry.
+ * brings back.
  */
 async function placeOf(kiids) {
   return JSON.stringify(

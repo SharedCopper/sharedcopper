@@ -49,29 +49,12 @@ function serverApply(ops) {
   const rb = J(core.collabApply(B, JSON.stringify(canonical), false));
   return { ok: rb.ok, error: rb.error };
 }
-/** A rectangle's corners in one order (as app/test/project-sync.mjs): a rotated footprint's fp_rect comes back from
- *  an op with its corners swapped, same geometry (ISSUES.md "Protobuf round trip"). */
 const lines = (u8) => (typeof u8 === "string" ? u8 : new TextDecoder().decode(u8)).split(/\r?\n/);
-function normalizeRects(l) {
-  l = [...l];
-  for (let i = 0; i + 2 < l.length; i++) {
-    if (!l[i].includes("(fp_rect")) continue;
-    const s = /^(\s*)\(start (\S+) (\S+)\)/.exec(l[i + 1]);
-    const e = /^(\s*)\(end (\S+) (\S+)\)/.exec(l[i + 2]);
-    if (!s || !e) continue;
-    const [x0, y0, x1, y1] = [s[2], s[3], e[2], e[3]].map(Number);
-    l[i + 1] = `${s[1]}(start ${Math.min(x0, x1)} ${Math.min(y0, y1)})`;
-    l[i + 2] = `${e[1]}(end ${Math.max(x0, x1)} ${Math.max(y0, y1)})`;
-  }
-  return l;
-}
 const converged = () => {
   const saves = [S, A, B].map((x) => core.collabSave(x));
   const h = saves.map(sha);
   if (new Set(h).size === 1) return { same: true };
-  const [sl, al, bl] = saves.map((x) => normalizeRects(lines(x)));
-  const [s, a, b] = [sl, al, bl].map((l) => l.join("\n"));
-  if (s === a && a === b) return { same: true, rectOrderOnly: true };
+  const [sl, al] = saves.map(lines);
   // Where a and the server first differ, with a little context
   const i = sl.findIndex((l, k) => l !== al[k]);
   return { same: false, hashes: h, line: i, server: sl.slice(Math.max(0, i - 3), i + 3), a: al.slice(Math.max(0, i - 3), i + 3) };

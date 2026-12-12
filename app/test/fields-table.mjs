@@ -112,21 +112,6 @@ const journal = async () =>
     .filter(Boolean)
     .map((l) => JSON.parse(l));
 
-/** A rectangle's corners in one order, as core-harness/src/project_sync_script.cpp normalizes them. */
-function normalizeRects(text) {
-  const lines = text.split("\n");
-  for (let i = 0; i + 2 < lines.length; i++) {
-    if (!lines[i].includes("(fp_rect")) continue;
-    const s = /^(\s*)\(start (\S+) (\S+)\)/.exec(lines[i + 1]);
-    const e = /^(\s*)\(end (\S+) (\S+)\)/.exec(lines[i + 2]);
-    if (!s || !e) continue;
-    const [x0, y0, x1, y1] = [s[2], s[3], e[2], e[3]].map(Number);
-    lines[i + 1] = `${s[1]}(start ${Math.min(x0, x1)} ${Math.min(y0, y1)})`;
-    lines[i + 2] = `${e[1]}(end ${Math.max(x0, x1)} ${Math.max(y0, y1)})`;
-  }
-  return lines.join("\n");
-}
-
 /** Every page applied the server's latest groups (board and schematic) and agrees with it. */
 async function converge(pages) {
   const t = Date.now();
@@ -141,23 +126,8 @@ async function converge(pages) {
       const boards = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.boardHash())));
       const serverBoard = await ev(pages[0], () => window.sharedcopper.collab.serverHash());
       const schAgree = sheets.every((f) => JSON.stringify(f) === JSON.stringify(srv.files));
-      let boardAgree = boards.every((h) => JSON.stringify(h.hash ?? h) === JSON.stringify(serverBoard.hash ?? serverBoard));
-      let rectOrderOnly = false;
-      if (!boardAgree) {
-        // A rotated footprint's rectangles come back from an op with their corners swapped (same
-        // geometry; ISSUES.md "Protobuf round trip"): the page that made the update writes them in
-        // the library's order until it reloads. Equal but for that is the same board.
-        const texts = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.boardText())));
-        const serverText = new TextDecoder().decode(Uint8Array.from(atob(await ev(pages[0], async () => {
-          const { data } = await window.sharedcopper.collab.session.serverSave();
-          let s = "";
-          for (const b of data) s += String.fromCharCode(b);
-          return btoa(s);
-        })), (c) => c.charCodeAt(0)));
-        const want = normalizeRects(serverText);
-        rectOrderOnly = boardAgree = texts.every((t) => normalizeRects(t) === want);
-      }
-      last = { schSeq: srv.seq, boardSeq: bseq, schAgree, boardAgree, rectOrderOnly };
+      const boardAgree = boards.every((h) => JSON.stringify(h.hash ?? h) === JSON.stringify(serverBoard.hash ?? serverBoard));
+      last = { schSeq: srv.seq, boardSeq: bseq, schAgree, boardAgree };
       if (schAgree && boardAgree) return { converged: true, ...last };
     } else last = { schSeq: srv.seq, boardSeq: bseq, seqs };
     await new Promise((r) => setTimeout(r, 200));
