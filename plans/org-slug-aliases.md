@@ -56,7 +56,7 @@ main one; every alias sends its URLs there. Owners manage aliases on the org's p
 - [ ] Deploy alias requests (current step): committed 2026-12-11 on top of the usage-quotas thread's two local
   commits (its schema and migration come first), which wait on an ops change (plans/usage-quotas.md: "Don't push
   until the ops change is in"). Push once they're on origin; don't push them ahead of that thread.
-- [ ] User sets up `/cinderblock` main with `/cameron` alias on their org page's Names card
+- [x] User set up `/cinderblock` main, aliases `cameron` and `cinderblock63` (checked live 2026-12-11)
 
 ## Findings
 
