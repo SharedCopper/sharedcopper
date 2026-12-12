@@ -1,0 +1,68 @@
+# Outstanding plan items: sweep (2026-12-12)
+
+## Goal
+
+Work through every open item across `plans/` (user, 2026-12-12: "let's work through the plans. start extra threads if
+needed"). This file tracks the sweep; each item's detail stays in its own plan.
+
+## Decisions already made (don't re-ask)
+
+- Quota values, terms content and alias flow: decided in their own plans.
+- Neon reviews run after the Antigravity quota resets, 2026-12-12 1:51 PM PST (21:51Z): one scheduled thread
+  does all of them (below).
+
+## Buckets
+
+### A. Push chain, blocked on one ops change (current)
+
+Local `master` = `origin/master` + usage quotas (2), org alias requests, terms, plan commits, the terms migration
+regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (backup ref
+`backup/master-pre-rebase-2026-12-12`; delete once pushed). Checks on sentinel: server and app typecheck, app unit
+22/22, server accounts 20, repos 7, routes 25, quotas 9, terms 5, oauth 3, jobs 1, feedback 10, thumbnails 5.
+
+1. [ ] Cameron's yes for ops: `QUOTAS` in jackson's compose (`usage-quotas.md` step 6). The image stops without it.
+2. [ ] Apply ops change, push SharedCopper `master`, CI image, Renovate bump (ops), check `/health` revision.
+3. [ ] Override for Cameron's own org if it needs more than 3 private repos (`PUT /api/orgs/<org>/quota`).
+4. [ ] After Neon (C): `TERMS_DIR=/app/legal` in jackson's compose (`terms-of-service.md` step 7), its own yes.
+
+### B. Infra, each change needs Cameron's yes
+
+- `retire-sentinel-instance.md` steps 1 (archive the volume to P:), 4 (ops deletions), 5 (compose down), 6 (GitHub
+  secret and App); then step 7 (docs, no yes needed).
+
+### C. Neon reviews (scheduled thread, 2026-12-12 2:05 PM PST (22:05Z))
+
+Thumbnails cards and guide; org Names card, /admin/names, guide; Usage card and limit errors; Terms, Privacy, accept
+panel, org AI-training switch; agents guide page (`ui-overhaul` branch `a9c9173`, `0fac83e`, unpushed) and the
+proposals panel; in-app feedback dialog, annotation editor, pick banner, admin page, guide.
+
+### D. Cameron's manual steps
+
+- Connect Claude Code to app.sharedcopper.com over OAuth (`mcp-agents.md` step 9).
+- XB2 head mirror: owned by the XB2 thread.
+
+### E. Waiting on an answer or a precondition
+
+- `accounts-hosting-parts.md` step 4 parts DB: Q4 (which account applies for the JLCPCB/LCSC APIs).
+- `autoroute.md`: route esp-xb2-prog once it is placed.
+- `prototype.md` M5 item 5: Cameron's specifics of what feels clunky (asked 2026-11-22).
+- `prototype.md` Safari/Firefox WebGPU, a discrete or Apple GPU: no such browser or GPU on the build host.
+
+### F. Unstarted feature work (needs Cameron's pick before a thread starts)
+
+- `prototype.md` M4 follow-ups: routing (diff pairs, length tuning, ...), zones (cutouts, rule areas, refill),
+  footprints (project libraries, change footprint), basics (paste follows pointer, rotation angle, M/D keys).
+- `mcp-agents.md` step 7: a browser check that an agent's edit shows live in a page.
+- `mcad-sync.md` step 4: SolidWorks add-in (Quasar only).
+- ISSUES.md entries (DRC marker ties, protobuf round-trip gaps, KIPRJMOD footprint libs, image-build mirrors).
+
+## Stale items, cleared 2026-12-12 (`5bae3d5`)
+
+`pcb-iso-renders.md` 8, `project-thumbnails.md` 8, `mcp-agents.md` 8 deploy, `retire-sentinel-instance.md` 2,
+`app-docs.md` sentinel crash-loop. `kicad-web-feasibility.md`, and the "Launch on Jackson" steps in
+`accounts-phase2.md` / `accounts-hosting-parts.md`, are historical (app.sharedcopper.com is live).
+
+## Things not to do
+
+- Don't push `master` before ops has `QUOTAS`.
+- Don't touch ops, sentinel or GitHub settings without Cameron's yes for that exact change.
