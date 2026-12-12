@@ -183,7 +183,7 @@ export class Terms {
   /** A challenge for @a userId's passkeys: the SHA-256 of a statement that they accept the current pair. */
   private async challenge(userId: string) {
     const keys = await this.passkeys(userId);
-    if (!keys.length) throw bad(400, "no passkey to sign with: add one, or accept without one");
+    if (!keys.length) throw bad(400, "no passkey to sign with; add one, or accept without a passkey");
     const rp = this.rp();
     const statement = JSON.stringify({ accept: { terms: this.terms.effective, privacy: this.privacy.effective }, user: userId, at: new Date().toISOString(), nonce: randomBytes(16).toString("base64url") });
     const options = await generateAuthenticationOptions({
@@ -200,9 +200,9 @@ export class Terms {
   /** @a userId's passkey's response to their challenge, checked: what the row keeps. A bad one is a 400. */
   private async verify(userId: string, response: AuthenticationResponseJSON): Promise<Signed> {
     const c = this.challenges.get(userId);
-    if (!c || c.expires < Date.now()) throw bad(400, "the passkey challenge expired: try again");
+    if (!c || c.expires < Date.now()) throw bad(400, "the passkey request timed out; try again");
     const key = (await this.passkeys(userId)).find((k) => k.credentialID === response.id);
-    if (!key) throw bad(400, "that passkey isn't one of yours");
+    if (!key) throw bad(400, "that passkey isn't registered to your account");
     const rp = this.rp();
     let v: Awaited<ReturnType<typeof verifyAuthenticationResponse>>;
     try {
@@ -215,9 +215,9 @@ export class Terms {
         requireUserVerification: true,
       });
     } catch (e) {
-      throw bad(400, `the passkey's signature didn't verify: ${(e as Error).message}`);
+      throw bad(400, `couldn't verify the passkey's signature (${(e as Error).message})`);
     }
-    if (!v.verified) throw bad(400, "the passkey's signature didn't verify");
+    if (!v.verified) throw bad(400, "couldn't verify the passkey's signature");
     this.challenges.delete(userId);
     await this.d.db.drizzle.update(t.passkey).set({ counter: v.authenticationInfo.newCounter }).where(eq(t.passkey.id, key.id)).run();
     return { passkey: key.credentialID, statement: c.statement, assertion: JSON.stringify(response) };
@@ -278,13 +278,13 @@ export class Terms {
     if (req.method !== "POST") throw bad(405, "method not allowed");
     const v = await this.d.viewer(req);
     if (!v) throw bad(401, "sign in first");
-    if (v.via !== "session") throw bad(403, "accept the terms from a signed-in browser, not with a token");
+    if (v.via !== "session") throw bad(403, "accept the Terms of Service and Privacy Policy in a browser while signed in, not with an API token");
     const b = await readJson(req);
     const fields = parts[2] === "accept" ? ["terms", "privacy", "passkey"] : ["terms", "privacy"];
     for (const k of Object.keys(b)) if (!fields.includes(k)) throw bad(400, `unknown field ${JSON.stringify(k)} (${fields.join(", ")})`);
     // (What the user read: a page left open across a change of the documents accepts nothing)
     if (b.terms !== this.terms.effective || b.privacy !== this.privacy.effective)
-      throw bad(409, "the terms changed since this page loaded: reload it, read them, and accept again");
+      throw bad(409, "the Terms of Service or Privacy Policy changed since this page loaded; reload the page to read and accept them");
     if (parts[2] === "challenge") {
       json(res, 200, { options: await this.challenge(v.userId) });
       return true;

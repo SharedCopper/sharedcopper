@@ -1,12 +1,12 @@
 ---
 title: Terms of Service
-effective: 2026-12-11
+effective: 2026-12-12
 ---
 
 These terms are an agreement between you and **TWILL Technology Inc.**, a California corporation ("TWILL", "we", "us"),
 which runs the SharedCopper service at [app.sharedcopper.com](https://app.sharedcopper.com) (the "Service"). By
 creating an account or using the Service, you agree to these terms and to our [Privacy Policy](/privacy). If you use
-the Service for an organization, you agree for it, and you confirm you're authorized to do so.
+the Service for an organization, you agree on its behalf and confirm you're authorized to do so.
 
 The SharedCopper software is open source under the GNU Affero General Public License (AGPL-3.0). That license covers
 the software. These terms cover the Service we run.
@@ -20,51 +20,53 @@ the software. These terms cover the Service we run.
 ## Your content belongs to you
 
 "Your content" means everything you put into the Service: designs, schematics, boards, libraries, files, projects,
-history, comments, and feedback. **You keep ownership of all of it.** These terms don't give us ownership of anything
-you make.
+repositories, history, and comments. **You keep ownership of all of it.** These terms don't give us ownership of
+anything you make.
 
-To run the Service, you give us a worldwide, non-exclusive, royalty-free license to use your content as follows:
+You give us a worldwide, non-exclusive, royalty-free license to use your content only as follows:
 
 1. **To provide the Service.** We may host, store, copy, process, render, and transmit your content, and show it to
    the people you give access to.
 2. **To develop the Service internally.** Our employees and contractors may open, view, run, and analyze your
    content, including private projects, to build, test, debug, secure, support, and improve SharedCopper. Everyone
    who does this works under a duty of confidentiality.
-3. **To train AI features**, as described in [AI and machine learning](#ai-and-machine-learning).
+3. **To train AI models**, as described in [AI and machine learning](#ai-and-machine-learning).
 
-This license ends when you delete your content or your account, except for copies in backups, which we remove as we
-replace them. It also covers anything you send us as feedback or suggestions, which we may use freely.
+This license ends when your content is permanently deleted from the Service, except for copies in backups, which we
+remove as we replace them, and AI models already trained on it. Separately, you let us use any feedback or suggestions
+you send us freely, even after you delete your account.
 
 ## We don't share your content
 
 **We never sell, publish, or give your private content to others.** It leaves the Service only in these cases:
 
-- **When you ask it to.** For example, when you make a project public, invite collaborators, mirror a repository to
-  GitHub or another host, send feedback, or use a feature that sends your content to a third party (such as an AI
-  feature).
+- **When you ask it to.** For example, when you make a repository public, invite collaborators, mirror a repository to
+  GitHub or another Git host, connect an app, AI agent, or CAD tool, send feedback, or use an AI feature that calls an
+  outside model provider.
 - **To our service providers**, such as hosting and network providers. They may use your content only to run the
-  Service for us, and must keep it confidential.
+  Service for us and must keep it confidential.
 - **When the law requires it**, such as a valid court order. If the law allows, we'll tell you first.
 - **To protect people or the Service** from imminent harm, fraud, or abuse.
 - **If TWILL or SharedCopper is sold or merged.** The new owner must honor these terms for content that's already
   here.
 
-Public projects are visible to anyone. You decide what to make public.
+Public repositories are visible to anyone. You decide what to make public.
 
 ## AI and machine learning
 
-We may use your content to train and improve SharedCopper's AI and machine learning models, such as part
+We may use your content to train and improve SharedCopper's AI and machine learning models, for features such as part
 suggestions, design review, and routing.
 
-- **Public projects** may always be used for this.
-- **Private projects** may be used too, unless we've turned this off for their organization. We do that for
-  organizations on a paid plan that includes it, or by agreement with us; ask at legal@sharedcopper.com. An
-  organization's settings show whether its private projects may be used.
-- Once it's off, we stop using that organization's private projects for training from then on. Models that are
-  already trained aren't retrained.
+- **Public repositories** may always be used for this.
+- **Private repositories** may be used too, unless we've turned AI training off for their organization (personal
+  organizations included). We do that for organizations on a paid plan that includes it, or by agreement with us; ask
+  at [legal@sharedcopper.com](mailto:legal@sharedcopper.com). An organization's owners can see on its page whether its
+  private repositories may be used.
+- Once it's off, we stop using that organization's private repositories for future training. Models that are already
+  trained aren't retrained.
 - We don't build features to reproduce your private designs for other users.
 - When an AI feature sends your content to an outside model provider, we use providers whose terms prohibit
-  training their models on it.
+  them from training their models on it.
 
 ## Acceptable use
 
@@ -82,7 +84,8 @@ We may remove content or suspend accounts that break these rules.
 ## Your designs are your responsibility
 
 SharedCopper helps you design hardware, but **you're responsible for checking your designs before you build them.**
-Design rule checks, electrical rule checks, autorouting, part data, previews, and exports may contain mistakes. Don't
+Design rule checks, electrical rule checks, autorouting, AI suggestions, part data, previews, and exports may contain
+mistakes. Don't
 rely on the Service alone where a defect could cause injury, death, or major loss.
 
 ## Fees and limits
@@ -102,8 +105,9 @@ tell you first. We'll never charge you without your agreement.
 ## Disclaimers
 
 THE SERVICE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTIES OF ANY KIND, WHETHER EXPRESS OR IMPLIED,
-INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. WE DON'T PROMISE THE
-SERVICE WILL BE UNINTERRUPTED, ERROR-FREE, OR THAT IT WILL NEVER LOSE DATA. KEEP YOUR OWN COPIES OF IMPORTANT WORK.
+INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. WE DON'T PROMISE THAT
+THE SERVICE WILL BE UNINTERRUPTED OR ERROR-FREE, OR THAT IT WILL NEVER LOSE DATA. KEEP YOUR OWN COPIES OF IMPORTANT
+WORK.
 
 ## Limitation of liability
 
@@ -118,9 +122,10 @@ resulting costs, including reasonable legal fees.
 
 ## Changes to these terms
 
-We may update these terms. The effective date at the top shows when they last changed in a way you must accept. The
-next time you sign in after such a change, we'll ask you to accept the new terms before you continue. If you don't
-accept them, you can stop using the Service and ask us to delete your account.
+We may update these terms. The effective date at the top shows when they last changed in a way you must accept. After
+such a change, you'll need to accept the new terms in your browser before you use the Service again; until you do,
+Git, API tokens, and connected apps stop working for your account. If you don't accept them, you can stop using the
+Service and ask us to delete your account.
 
 ## Law and disputes
 

@@ -45,10 +45,10 @@ function acceptPanel(legal: Legal): HTMLElement {
   const addKey = h("button", { type: "button", id: "add-passkey", text: "Add a passkey" });
   const keyNote = h("p", { className: "muted small" });
   const draw = () => {
-    accept.textContent = hasPasskey ? "Sign with your passkey and continue" : "Accept and continue";
+    accept.textContent = hasPasskey ? "Sign with your passkey and accept" : "Accept and continue";
     keyNote.textContent = hasPasskey
-      ? "Your passkey signs your acceptance: a record that it was you."
-      : "Add a passkey to sign your acceptance with it, and to sign in with it next time. It's optional.";
+      ? "Your passkey signs your acceptance, to record that it was you."
+      : "You can add a passkey to sign your acceptance and to sign in faster next time. It's optional.";
     addKey.hidden = hasPasskey;
   };
   draw();
@@ -86,9 +86,9 @@ function acceptPanel(legal: Legal): HTMLElement {
       unwrap(await authClient.passkey.addPasskey({ name: `Passkey added ${new Date().toISOString().slice(0, 16).replace("T", " ")}Z` }));
       hasPasskey = true;
       draw();
-      status.set("Passkey added: it signs your acceptance.");
+      status.set("Passkey added. Your acceptance will be signed with it.");
     } catch (e) {
-      status.set(`No passkey added: ${(e as Error).message}`, true);
+      status.set(`No passkey was added: ${(e as Error).message}`, true);
     } finally {
       addKey.disabled = false;
     }
@@ -105,7 +105,7 @@ function acceptPanel(legal: Legal): HTMLElement {
     h(
       "p",
       { className: "muted small" },
-      "Your projects may be used to improve SharedCopper's AI, private ones included. ",
+      "Your repositories, private ones included, may be used to train and improve SharedCopper's AI, unless AI training is off for their organization. ",
       h("a", { href: "#ai-and-machine-learning", text: "What this means" }),
     ),
     agree.el,

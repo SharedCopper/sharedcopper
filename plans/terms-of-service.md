@@ -39,9 +39,14 @@ SharedCopper internally, but won't share anything they make.
 ## Plan
 
 1. [x] Draft `docs/legal/terms.md` and `docs/legal/privacy.md`
-2. [ ] **Blocked:** Gemini 4 Neon review of both, and of the accept panel's and org AI training card's copy
-   (public-facing-review). 2026-12-11 2:30 PM PST: the Antigravity quota was used up ("Resets in 23h28m"), so about
-   2026-12-12 2:00 PM PST. The user (2026-12-12): wait for it before going live.
+2. [x] Gemini 4 Neon review of both, and of the accept panel's and org AI training card's copy (2026-12-12; no
+   business content found). Applied: the license ends at permanent deletion except backups and trained models, and
+   feedback is licensed separately; changes are accepted before the next use (the gate refuses Git, tokens, and apps,
+   not just the next sign-in); "repositories" for visibility and AI training everywhere; the panel says "train" and
+   that an org can have it off; what an acceptance stores; passkey-only accounts; mirrors to any Git host; services
+   you connect apart from our providers; feedback's page and chosen details; plainer passkey errors. Both effective
+   dates moved to 2026-12-12 (nobody has accepted yet: `TERMS_DIR` is unset on prod). Skipped: the export-control
+   rewrite (meaning, not wording). Its legal-gap notes are under step 9.
 3. [x] Server: `server/src/terms.ts` (`TERMS_DIR`, `/api/legal`, `/api/legal/accept`, the gate before routing and on
    WebSocket upgrades), `terms_acceptances` + `organization.ai_training` (migration `20261211223120_terms_acceptance`)
 4. [x] App: `/terms`, `/privacy` (`app/src/pages/legal.ts`, accept panel); `loadMe` and `api()` send to `/terms`; the
@@ -65,7 +70,12 @@ SharedCopper internally, but won't share anything they make.
          TERMS_DIR: /app/legal
    ```
 8. [ ] Verify on prod: existing account is sent to accept; git with a token gets the message
-9. [ ] Before relying on the terms: a lawyer reads them (the user's call; not a blocker for turning them on)
+9. [ ] Before relying on the terms: a lawyer reads them (the user's call; not a blocker for turning them on). Neon's
+   notes for that read (2026-12-12): minimum age 13 vs EU/UK consent ages and minors contracting; the disclaimer has
+   no "to the extent the law allows"; venue names no county or district; no DMCA agent or takedown procedure; no
+   survival, severability, or no-waiver clauses; the privacy policy has no mailing address, GDPR legal bases,
+   transfer mechanism, or complaint right, and doesn't say whether acceptance records outlive an account
+   (`terms_acceptances` cascades on user delete).
 
 ## Findings
 

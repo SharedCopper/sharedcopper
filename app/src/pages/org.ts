@@ -272,9 +272,9 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
 /** Whether the org's private repos may train SharedCopper's AI (server/src/terms.ts). Owners see it; a server admin
  *  changes it (off for a paid plan, or by agreement: PUT /api/orgs/<slug>/ai-training). */
 function aiTrainingCard(slug: string, on: boolean, admin: boolean) {
-  const label = "Use private projects to improve SharedCopper's AI";
+  const label = "Use private repositories to train and improve SharedCopper's AI";
   const status = statusLine();
-  const state = h("p", { text: on ? "On: this organization's private repositories may be used." : "Off: this organization's private repositories aren't used." });
+  const state = h("p", { text: on ? "On: this organization's private repositories may be used to train SharedCopper's AI." : "Off: this organization's private repositories aren't used for AI training." });
   const save = async (v: boolean) => {
     status.set("");
     try {
@@ -292,8 +292,9 @@ function aiTrainingCard(slug: string, on: boolean, admin: boolean) {
     h(
       "p",
       { className: "muted small" },
-      "Public repositories may be used either way. We turn this off for paid plans that include it, or by agreement. ",
+      "Public repositories may always be used. We turn this off for private repositories on paid plans that include it, or by agreement. See the ",
       h("a", { href: "/terms#ai-and-machine-learning", text: "Terms of Service" }),
+      ".",
     ),
     status.el,
   );

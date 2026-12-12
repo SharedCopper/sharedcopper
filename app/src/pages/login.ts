@@ -157,5 +157,5 @@ export async function loginPage(main: HTMLElement, me: Me) {
 /** Where the server has terms (server/src/terms.ts): that they apply. They're accepted right after signing in. */
 function termsNote(me: Me): HTMLElement[] {
   if (!me.terms) return [];
-  return [h("p", { className: "muted small" }, "Using SharedCopper means agreeing to its ", h("a", { href: "/terms", text: "Terms of Service" }), " and ", h("a", { href: "/privacy", text: "Privacy Policy" }), ".")];
+  return [h("p", { className: "muted small" }, "By using SharedCopper, you agree to the ", h("a", { href: "/terms", text: "Terms of Service" }), " and ", h("a", { href: "/privacy", text: "Privacy Policy" }), ".")];
 }
