@@ -14,8 +14,10 @@
       listed there; it has no per-user list (checked on SolidWorks 2026 SP4.1).
       The entry holds only a title and description, so it can stay when the
       DLL moves or a user unregisters.
+  Works in Windows PowerShell 5.1 and PowerShell 7.
 .EXAMPLE
-  tools\register.ps1                  # this user: install, COM class, load at startup
+  tools\register.ps1                  # this user: install the Release build, COM class, load at startup
+  tools\register.ps1 -Configuration Debug   # install the Debug build instead
   tools\register.ps1 -InPlace         # register the build where it is (not copied)
   tools\register.ps1 -NoStartup       # this user, load only from Tools > Add-Ins
   tools\register.ps1 -Machine         # elevated, once: list the add-in in SolidWorks
@@ -23,7 +25,8 @@
   tools\register.ps1 -Unregister -Machine   # elevated: also remove the machine entry
 #>
 param(
-  [string] $Dll = (Join-Path $PSScriptRoot '..\bin\Debug\SharedCopper.SolidWorks.dll'),
+  [ValidateSet('Release', 'Debug')] [string] $Configuration = 'Release',
+  [string] $Dll = (Join-Path $PSScriptRoot "..\bin\$Configuration\SharedCopper.SolidWorks.dll"),
   [string] $InstallDir = (Join-Path $env:LOCALAPPDATA 'SharedCopper\SolidWorks\addin'),
   [switch] $InPlace,
   [switch] $NoStartup,
@@ -58,6 +61,7 @@ if ($Unregister) {
   return
 }
 
+if (-not (Test-Path $Dll)) { throw "no add-in build at ${Dll}: build it first (.\build.ps1 $Configuration), or pass -Dll" }
 $Dll = (Resolve-Path $Dll).Path
 if (-not $InPlace) {
   # The add-in and what it loads beside it (xCAD, WebView2 and its native loader)
@@ -67,12 +71,19 @@ if (-not $InPlace) {
 }
 $regasm = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\RegAsm.exe"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "sharedcopper-addin-$PID.reg"
+
+# Run a native tool; its exit code decides. Windows PowerShell 5.1 turns a native tool's stderr into an error
+# record under 'Stop' (RegAsm warns on stderr, reg.exe reports success there), so 'Stop' is off around the call.
+function Invoke-Native([string] $what, [scriptblock] $call) {
+  $ErrorActionPreference = 'Continue'
+  $out = & $call 2>&1 | ForEach-Object { "$_" }
+  if ($LASTEXITCODE) { throw "$what failed ($LASTEXITCODE): $($out -join "`n")" }
+}
+
 # /codebase on an unsigned assembly warns (RA0000); harmless for a per-user add-in.
-& $regasm /nologo /codebase "/regfile:$tmp" $Dll 2>&1 | Out-Null
-if ($LASTEXITCODE) { throw "RegAsm failed ($LASTEXITCODE)" }
+Invoke-Native 'RegAsm' { & $regasm /nologo /codebase "/regfile:$tmp" $Dll }
 (Get-Content $tmp -Raw) -replace '\[HKEY_CLASSES_ROOT\\', '[HKEY_CURRENT_USER\Software\Classes\' | Set-Content $tmp -Encoding Unicode
-reg.exe import $tmp 2>&1 | Out-Null
-if ($LASTEXITCODE) { throw "reg import failed ($LASTEXITCODE)" }
+Invoke-Native 'reg import' { reg.exe import $tmp }
 Remove-Item $tmp
 
 New-Item $startupKey -Force | Out-Null

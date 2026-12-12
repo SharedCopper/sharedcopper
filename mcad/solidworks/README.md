@@ -83,6 +83,8 @@ no per-user list. So registration has two parts:
 | Admin, once per machine | List the add-in (title and description only) | `tools\register.ps1 -Machine` (elevated) |
 | Each user, no admin | The build copied to `%LOCALAPPDATA%\SharedCopper\SolidWorks\addin`, COM class in `HKCU\Software\Classes`, load-at-startup flag | `tools\register.ps1` |
 
+It installs the Release build (`.\build.ps1 Release` first; `-Configuration Debug` for the Debug one), in Windows
+PowerShell 5.1 or PowerShell 7.
 `-NoStartup` registers without loading at startup (turn it on in Tools > Add-Ins).
 `-InPlace` registers the build where it is instead of copying it; SolidWorks 2026
 didn't load the add-in from a deep build folder under a dot folder
