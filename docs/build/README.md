@@ -44,7 +44,8 @@ Every step is safe to re-run:
 - Build logs land in `build/logs/` (`dep-<name>.log`, `kicad-<action>.log`), and wall times go to
   `build/logs/timings.log`.
 - To pull a prebuilt wasm core from the image's `core` stage in a checkout without its own KiCad build (only
-  `core-harness/` rebuilds), run `bash scripts/core-image.sh` (outputs to `build/wasm/kicad/extra/core-harness`).
+  `core-harness/` rebuilds), run `bash scripts/core-image.sh` (outputs to `build/wasm/kicad/extra/core-harness`;
+  `WITH_CLI=1` also builds the command-line harness the comparisons run, `core-harness.js`).
 
 ### Native oracle and M0 comparison
 

@@ -30,21 +30,19 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** change the `toolchain` stage and build the image while snapshot.ubuntu.com is down.
 - **Why it matters:** the next toolchain change can't deploy while a host that isn't ours is down.
 
-## DRC marker position differs between wasm and native on two boards (in progress — issues-sweep)
+## vme-wren: the wasm core's DRC varies run to run and differs from native
 
-- **What:** violation *counts* match, but on `api_kitchen_sink` (1 marker) and `tinytapeout-demo`
-  (10 silkscreen markers) the wasm build reports the same violation at a different collision
-  point than the native build. Deterministic, thread-independent; not libm, not the compiler.
-  A `std::stable_sort` in the segment-collision code did not change it.
-- **Likely:** another libc++ vs libstdc++ tie-ordering difference (like the Clipper2 one fixed by
-  `patches/kicad/0020-…`), probably in which sub-shape pair the silk/collision checks visit first.
-- **Repro:** `scripts/compare/m0-suite.sh` (see `docs/build/m0-results.md`).
-- **Why it matters:** remote compute (report §3.4b) requires the same answer wherever a job runs;
-  marker positions are user-visible and shared between collaborators.
-
-## vme-wren: one DRC violation lists its two items in the opposite order from kicad-cli (in progress — issues-sweep)
-
-- Native and wasm agree with each other; only stock `kicad-cli` differs. Low priority, cosmetic.
+- **What:** with `MaximumThreads=8` the wasm core gave two distinct DRC reports for vme-wren in three runs (native:
+  one, equal to `kicad-cli` with the determinism patches). At one thread wasm is stable but still differs from
+  native: four track-length violations name a via instead of a track as their second item, one net's length differs
+  (17.6744 vs 17.6987 mm), a connection-width violation lists its two vias in the other order, and two
+  diff-pair-uncoupled violations name other items. Counts match. Found by the issues sweep (2026-12-12), after patch
+  0104 made the other boards' markers agree; the old "lists its two items in the opposite order from kicad-cli"
+  entry was likely the same thing seen from the native side, which now matches kicad-cli.
+- **Repro:** `bash scripts/compare/drc-repeat.sh vme-wren 3 8` and `... vme-wren 2 1` on sentinel after the builds
+  in `docs/build/README.md` (`WITH_CLI=1 scripts/core-image.sh` gives the wasm CLI); reports in `build/drc-repeat/`.
+- **Why it matters:** remote compute needs the same answer wherever a job runs, and a report that changes between
+  two runs of the same board looks like a change to collaborators.
 
 ## Protobuf round trip: a few footprint details don't survive (collaboration ops) (in progress — issues-sweep)
 

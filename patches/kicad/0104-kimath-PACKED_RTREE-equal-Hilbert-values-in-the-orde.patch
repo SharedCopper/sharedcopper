@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sat, 12 Dec 2026 02:26:00 -0800
+Subject: [PATCH] kimath: PACKED_RTREE: equal Hilbert values in the order the
+ items were added
+
+std::sort leaves items with equal Hilbert values (the same bounding box
+center, as the pieces of one compound shape often have) in an order
+that depends on the standard library. The leaves' order is the order
+queries visit items, so DRC reported a violation between two items at
+a different colliding piece, and so a different marker position, with
+libc++ (WebAssembly) than with libstdc++. Break ties by insertion
+order.
+
+Assisted-by: Claude Code
+---
+ libs/kimath/include/geometry/rtree/packed_rtree.h | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/libs/kimath/include/geometry/rtree/packed_rtree.h b/libs/kimath/include/geometry/rtree/packed_rtree.h
+index ba9c63b29de4072874f099235b27fa916d0c825e..225a93dbb6455cab77eb0cfec928141bb9be43ed 100644
+--- a/libs/kimath/include/geometry/rtree/packed_rtree.h
++++ b/libs/kimath/include/geometry/rtree/packed_rtree.h
+@@ -255,7 +255,10 @@ public:
+                 hilbertValues[i] = HilbertND2D<NUMDIMS>( 32, coords );
+             }
+ 
+-            // Sort items by Hilbert value
++            // Sort items by Hilbert value, items with the same value (the same center: the pieces of
++            // one compound shape often share it) in the order they were added. std::sort leaves ties
++            // in an order that differs between standard libraries, and the order of the leaves is
++            // the order queries visit them: which colliding piece a DRC marker is placed on.
+             std::vector<size_t> indices( n );
+ 
+             for( size_t i = 0; i < n; ++i )
+@@ -264,7 +267,10 @@ public:
+             std::sort( indices.begin(), indices.end(),
+                        [&hilbertValues]( size_t a, size_t b )
+                        {
+-                           return hilbertValues[a] < hilbertValues[b];
++                           if( hilbertValues[a] != hilbertValues[b] )
++                               return hilbertValues[a] < hilbertValues[b];
++
++                           return a < b;
+                        } );
+ 
+             // Store sorted data

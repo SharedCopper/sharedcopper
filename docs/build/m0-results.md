@@ -61,16 +61,26 @@ fingerprints (KiCad patch 0019, `SHAREDCOPPER_FILL_TRACE`) located the first dif
 
 ## DRC reports (JSON minus date/version/source)
 
-| Board | oracle (viol./unconn.) | native vs oracle | wasm vs native |
-|---|---|---|---|
-| pic_programmer, complex_hierarchy, StickHub, CM5_MINIMA_3, video, intersectingzones, issue23339 | | equal | equal |
-| tinytapeout (669/1, 665/1 with fill) | | equal | **10 silk markers at other collision points** |
-| api_kitchen_sink (24/0, 21/0) | | equal | **1 silk marker at another collision point** |
-| vme-wren (598/0, 433/0) | | 1 violation lists its 2 items in the other order | equal |
+Updated 2026-12-12 3:50 AM PST (11:50Z), patches 0001–0107 (issues-sweep). **oracle-det** is `kicad-cli` from the
+pristine commit plus only the determinism patches (`build-native.sh oracle-det`: 0020, 0042–0044, 0088, 0089, 0104).
 
-Counts match everywhere. The two wasm-vs-native marker differences are deterministic and
-thread-independent, and not caused by libm or the compiler (same tests as above); most likely
-another standard-library tie in which sub-shape pair is reported first. Open.
+| Board | oracle (viol./unconn.) | native vs oracle | native vs oracle-det | wasm vs native |
+|---|---|---|---|---|
+| pic_programmer, complex_hierarchy, StickHub, CM5_MINIMA_3, video, intersectingzones, issue23339 | | equal | | equal |
+| tinytapeout (669/1, 665/1 with fill) | | 12 silk-over-copper markers at other collision points | equal | equal |
+| api_kitchen_sink (24/0, 21/0) | | equal | equal | equal |
+| vme-wren (598/0, 433/0) | | equal (DRC), differs after fill | equal | **differs, and varies run to run** |
+
+Counts match everywhere. The marker differences were `PACKED_RTREE`'s Hilbert bulk load (patch 0104): it sorted
+with `std::sort` and no tie-break, so items with equal Hilbert values came out of a query in an order that depends
+on the standard library (libc++ in wasm, libstdc++ natively), and DRC placed a silk marker on whichever colliding
+piece it met first. With equal values kept in the order the items were added, native, wasm and oracle-det agree;
+stock kicad-cli places 12 of tinytapeout's markers the old libstdc++ way.
+
+vme-wren's wasm DRC is not deterministic with `MaximumThreads=8` (`scripts/compare/drc-repeat.sh vme-wren 3 8`: two
+distinct reports in three runs; native: one), and at one thread it is stable but differs from native: track-length
+violations name a via instead of a track as their second item, one length differs (17.6744 vs 17.6987 mm), and a
+connection-width violation lists its two vias in the other order (ISSUES.md).
 
 ## Browser Worker (headless, Playwright 1.64.1 in a container)
 

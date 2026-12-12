@@ -39,6 +39,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   fractured (a `gr_poly` holds one outline), so one drawn or imported with arcs saves with corners instead.
 - **0103** 3D export's mesh formats (GLB, PLY, STL) tessellate at a fixed 0.14 mm and 30° ("We could make this a
   tunable parameter"); `--mesh-deflection` and `--mesh-angle` make a file smaller when it must fit a limit.
+- **0104** `PACKED_RTREE`'s Hilbert bulk load sorts with `std::sort` and no tie-break, so items with equal Hilbert
+  values are visited in an order that depends on the standard library: DRC places a marker on a different
+  colliding piece on Linux (libstdc++) than with libc++ (macOS, wasm).
 - **0023** Board files list tracks by net code, but a reload renumbers nets, so saves churn in git
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find
