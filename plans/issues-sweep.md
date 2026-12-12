@@ -68,8 +68,10 @@ removed or marked fixed in its fix commit:
       toolchain-diff step removed. Fixes the two toolchain ISSUES entries; new entry for the hosts still used
       (GitLab, GitHub git, Docker Hub, npm). Sentinel: base built (installs from the snapshot), emsdk image has
       naga 30.0.2, emdawnwebgpu and ninja 1.11.1 (`apt-cache policy` lists only the snapshot), native image builds
-      (gcc 13.3, wx 3.2.4), the Dockerfile's deps stage builds with 0 downloads from upstream. **Current:** push, CI
-      rebuilds KiCad's libraries.
+      (gcc 13.3, wx 3.2.4), the Dockerfile's deps stage builds with 0 downloads from upstream. Pushed `168e1ed`; its run failed
+      the Temurin-pin check (it expected the pin in every base) and `cb03425` fixed it: CI run 49024930983 success,
+      2026-12-12 12:53–2:30 PM PST (20:53–22:30Z), KiCad's libraries rebuilt on the new toolchain;
+      `base-toolchain-d6c5e6cb9b31` is in ghcr.
 
 ## Findings / gotchas
 
