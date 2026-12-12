@@ -38,8 +38,8 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `E` | Focus Inspector properties, or open Pad Properties for one selected pad |
 | `M` | Move selection or item under pointer: it follows the pointer until you click (`Esc` puts it back) |
 | `D` | Drag with the router: tracks and vias drag 45°, a footprint's tracks follow it; anything else moves as with `M` |
-| `R` | Rotate 90° counter-clockwise (in place, while dragging, or while placing a footprint) |
-| `Shift+R` | Rotate 90° clockwise (in place, while dragging, or while placing a footprint) |
+| `R` | Rotate counter-clockwise by the rotation angle, 90° unless changed (in place, while dragging, or while placing a footprint) |
+| `Shift+R` | Rotate clockwise by the rotation angle (in place, while dragging, or while placing a footprint) |
 | `F` | Flip to opposite side (in place, while dragging, or while placing a footprint) |
 | `L` | Lock or unlock selected top-level items |
 | `Delete` or `Backspace` | Delete hovered zone corner, selected items, or item under pointer |

@@ -50,6 +50,9 @@ KiCad's own pcbnew selection tool runs in your browser:
   nets highlight until dropped); press `R` / `Shift+R` to rotate or `F` to flip either in place or while dragging.
   Press `M` to move the selection (or the item under the pointer) without holding the button: it follows the pointer
   until you click, and `Esc` puts it back.
+- **Rotation angle**: what `R` and `Shift+R` (and the rotate commands in menus and the inspector) turn by, 90° unless
+  you pick 45°, 15°, 5°, or 1° under **Rotation angle** in the **Selection Filter** panel (pcbnew's Editing Options
+  setting). This browser remembers it.
   Press `L` to lock or unlock selected top-level items (locked items cannot move). Press `Delete` or `Backspace` to
   delete (deleting a selected pad promotes the selection to its footprint first; press `Delete` again to delete the
   footprint).

@@ -8,6 +8,7 @@
 import type { CoreClient } from "../client";
 import type { DecouplingLink, FootprintDetails, ItemInfo } from "../protocol";
 import { DECOUPLES_FIELD } from "./decoupling-dialog";
+import { onRotationAngle, rotationAngle } from "./rotation";
 import type { CollabSession } from "./session";
 import type { SelectMoveTool } from "./tools";
 
@@ -450,10 +451,10 @@ export class PropertiesInspector {
       if (e.key === "Enter") this.fpAngleInput.blur();
     });
     $("prop-rot-ccw").addEventListener("click", () => {
-      if (this.current) void this.deps.tool.rotateItems([this.current.kiid], 90);
+      if (this.current) void this.deps.tool.rotateItems([this.current.kiid], rotationAngle());
     });
     $("prop-rot-cw").addEventListener("click", () => {
-      if (this.current) void this.deps.tool.rotateItems([this.current.kiid], -90);
+      if (this.current) void this.deps.tool.rotateItems([this.current.kiid], -rotationAngle());
     });
     this.fpSideFront.addEventListener("click", () => {
       if (this.current?.class === "FOOTPRINT" && this.current.layer === "B.Cu") void this.deps.tool.flipItems([this.current.kiid]);
@@ -494,13 +495,25 @@ export class PropertiesInspector {
     this.itemNetBtn.addEventListener("click", () => {
       if (this.current?.net) void this.deps.highlightNetByName(this.current.net);
     });
-    $("item-rot-ccw").addEventListener("click", () => void this.deps.tool.rotateSelection(90));
+    $("item-rot-ccw").addEventListener("click", () => void this.deps.tool.rotateSelection(rotationAngle()));
     $("item-flip").addEventListener("click", () => void this.deps.tool.flipSelection());
     $("item-delete").addEventListener("click", () => void this.deps.tool.deleteSelection());
 
     // Multi-selection
-    $("multi-rot-ccw").addEventListener("click", () => void this.deps.tool.rotateSelection(90));
-    $("multi-rot-cw").addEventListener("click", () => void this.deps.tool.rotateSelection(-90));
+    $("multi-rot-ccw").addEventListener("click", () => void this.deps.tool.rotateSelection(rotationAngle()));
+    $("multi-rot-cw").addEventListener("click", () => void this.deps.tool.rotateSelection(-rotationAngle()));
+    // The buttons say the angle they turn by
+    onRotationAngle((a) => {
+      $("prop-rot-ccw").textContent = `+${a}°`;
+      $("prop-rot-ccw").title = `Rotate ${a}° CCW (R)`;
+      $("prop-rot-cw").textContent = `−${a}°`;
+      $("prop-rot-cw").title = `Rotate ${a}° CW (Shift+R)`;
+      $("item-rot-ccw").title = `Rotate ${a}° (R)`;
+      $("multi-rot-ccw").textContent = `Rot +${a}°`;
+      $("multi-rot-ccw").title = `Rotate ${a}° CCW (R)`;
+      $("multi-rot-cw").textContent = `Rot −${a}°`;
+      $("multi-rot-cw").title = `Rotate ${a}° CW (Shift+R)`;
+    });
     $("multi-flip").addEventListener("click", () => void this.deps.tool.flipSelection());
     $("multi-change-fp").addEventListener("click", () => {
       const fps = this.allItems.filter((i) => i.class === "FOOTPRINT");

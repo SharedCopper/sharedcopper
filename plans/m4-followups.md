@@ -42,7 +42,9 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
        (one pair pad to pad), layout test R8 on Cairo and WebGPU, sentinel 2026-12-12.
 3. [x] D (drag with the router, footprints included: `DM_COMPONENT`) and M (move) keys. Router smoke (footprint drag:
        Esc, drop with tracks following; tracks by kiid), layout test B1k, sentinel 2026-12-12.
-4. [ ] Rotation angle setting (pcbnew's per-board `m_RotationAngle`? check) used by R everywhere.
+4. [x] Rotation angle setting: pcbnew's is a user preference (`PCBNEW_SETTINGS::m_RotationAngle`, Editing Options), so
+       per browser (localStorage), chips 90/45/15/5/1° under Left drag; R / Shift+R, menus, inspector, placement.
+       Layout test B2r, sentinel 2026-12-12.
 5. [ ] Paste follows the pointer until the click.
 6. [ ] Auto-pan while routing and dragging near the canvas edge.
 7. [ ] Continue from end of track (pcbnew Ctrl+E).

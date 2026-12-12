@@ -9,6 +9,7 @@ import type { HitItem, ItemInfo } from "../protocol";
 import type { BoardView } from "../view";
 import type { PlaceTool } from "./footprints";
 import { PopupMenu, type MenuItem } from "./menu";
+import { rotationAngle } from "./rotation";
 import { alignMenuItems, PLACEMENT_ICONS, type PlacementActions, positionMenuItems } from "./placement";
 import type { RouteTool } from "./route";
 import type { SelectMoveTool } from "./tools";
@@ -191,8 +192,8 @@ export class BoardContextMenu {
     if (canEdit) {
       items.push(
         "separator",
-        { id: "rot-ccw", label: "Rotate 90° CCW", key: "R", icon: IC.rotCCW, disabled: item.locked },
-        { id: "rot-cw", label: "Rotate 90° CW", key: "Shift+R", accel: "", icon: IC.rotCW, disabled: item.locked },
+        { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: IC.rotCCW, disabled: item.locked },
+        { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: IC.rotCW, disabled: item.locked },
         { id: "flip", label: "Flip / Change Side", key: "F", icon: IC.flip, disabled: item.locked },
       );
     }
@@ -275,8 +276,8 @@ export class BoardContextMenu {
     const top = selected.filter((i) => !i.parent);
     const anyUnlocked = top.some((i) => !i.locked);
     const items: MenuItem[] = [
-      { id: "rot-ccw", label: "Rotate 90° CCW", key: "R", icon: IC.rotCCW },
-      { id: "rot-cw", label: "Rotate 90° CW", key: "Shift+R", accel: "", icon: IC.rotCW },
+      { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: IC.rotCCW },
+      { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: IC.rotCW },
       { id: "flip", label: "Flip / Change Side", key: "F", icon: IC.flip },
     ];
     if (top.length) {
@@ -450,16 +451,16 @@ export class BoardContextMenu {
       label: "Footprint placement",
       header: `Place ${p.name}`,
       items: [
-        { id: "rot-ccw", label: "Rotate 90° CCW", key: "R", icon: IC.rotCCW },
-        { id: "rot-cw", label: "Rotate 90° CW", key: "Shift+R", accel: "", icon: IC.rotCW },
+        { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: IC.rotCCW },
+        { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: IC.rotCW },
         { id: "flip", label: p.back ? "Move to Front (F.Cu)" : "Move to Back (B.Cu)", key: "F", icon: IC.flip },
         "separator",
         { id: "cancel", label: "Cancel Placement", key: "Esc", accel: "", danger: true, icon: IC.cancel },
       ],
       onChoose: (id) => {
         if (!placeTool.pending) return;
-        if (id === "rot-ccw") placeTool.pending.rotation = (placeTool.pending.rotation + 90) % 360;
-        else if (id === "rot-cw") placeTool.pending.rotation = (placeTool.pending.rotation + 270) % 360;
+        if (id === "rot-ccw") placeTool.pending.rotation = (placeTool.pending.rotation + rotationAngle()) % 360;
+        else if (id === "rot-cw") placeTool.pending.rotation = (placeTool.pending.rotation + 360 - rotationAngle()) % 360;
         else if (id === "flip") placeTool.pending.back = !placeTool.pending.back;
         else if (id === "cancel") placeTool.cancel();
       },
@@ -497,10 +498,10 @@ export class BoardContextMenu {
         if (target && !Array.isArray(target) && target.parent) await tool.select([target.parent]);
         return;
       case "rot-ccw":
-        await tool.rotateSelection(90);
+        await tool.rotateSelection(rotationAngle());
         return;
       case "rot-cw":
-        await tool.rotateSelection(-90);
+        await tool.rotateSelection(-rotationAngle());
         return;
       case "flip":
         await tool.flipSelection();

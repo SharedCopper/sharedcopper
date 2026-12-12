@@ -17,6 +17,7 @@ import type { FootprintPreview, FpIndex } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
 import type { CollabSession } from "./session";
 import { modsOf } from "./route";
+import { rotationAngle } from "./rotation";
 
 type Point = { x: number; y: number };
 
@@ -180,7 +181,7 @@ export class PlaceTool implements ToolHandler {
   key(e: KeyboardEvent): boolean {
     if (!this.pending) return false;
     if (e.key === "Escape") this.cancel();
-    else if (e.key.toLowerCase() === "r" && !e.ctrlKey) this.pending.rotation = (this.pending.rotation + (e.shiftKey ? -90 : 90) + 360) % 360;
+    else if (e.key.toLowerCase() === "r" && !e.ctrlKey) this.pending.rotation = (this.pending.rotation + (e.shiftKey ? -1 : 1) * rotationAngle() + 360) % 360;
     else if (e.key.toLowerCase() === "f" && !e.ctrlKey) this.pending.back = !this.pending.back;
     else return false;
     e.preventDefault();

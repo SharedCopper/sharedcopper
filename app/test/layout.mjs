@@ -1079,6 +1079,28 @@ try {
       orientation: [o0, o1], ...(await converged("B2")) });
   }
 
+  // ---- B2r: the rotation angle (pcbnew's Editing Options): 45° in the Selection Filter panel, R turns by it,
+  //      Shift+R back; remembered in the browser
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await ev(A, (k) => window.sharedcopper.collab.select([k]), placed);
+    const o0 = (await ev(B, (k) => window.sharedcopper.collab.info(k), placed)).orientation;
+    await A.page.click('#rotation-angle [data-angle="45"]');
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("r");
+    await waitIn(B, ([k, o]) => window.sharedcopper.collab.info(k).then((i) => i.orientation !== o), [placed, o0]);
+    const o1 = (await ev(B, (k) => window.sharedcopper.collab.info(k), placed)).orientation;
+    const stored = await ev(A, () => localStorage.getItem("sharedcopper.rotationAngle"));
+    const label = await ev(A, () => document.getElementById("prop-rot-ccw").textContent);
+    await A.page.keyboard.press("Shift+R");
+    await waitIn(B, ([k, o]) => window.sharedcopper.collab.info(k).then((i) => i.orientation === o), [placed, o0]);
+    await A.page.click('#rotation-angle [data-angle="90"]');
+    const turned = (o1 - o0 + 360) % 360;
+    step({ name: "B2r rotation angle 45°: R turns the footprint 45°, Shift+R back; remembered; Bob has it",
+      ok: (turned === 45 || turned === 315) && stored === "45" && label === "+45°", orientation: [o0, o1], stored, label,
+      ...(await converged("B2r")) });
+  }
+
   // ---- B3 + B4: a box drag (left to right) selects; Ctrl+C, then Ctrl+V pastes at the pointer
   {
     const fps = await ev(A, () => window.sharedcopper.collab.list("FOOTPRINT"));

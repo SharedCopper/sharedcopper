@@ -46,6 +46,7 @@ import { CollapsiblePanels } from "./panels";
 import { alignMenuItems, PLACEMENT_ICONS, PlacementActions, positionMenuItems } from "./placement";
 import { CreateArrayDialog, MoveExactDialog, PositionRelativeDialog, type Picked } from "./placement-dialogs";
 import { RouteTool } from "./route";
+import { mountRotationAngle, rotationAngle } from "./rotation";
 import { SelectionPanel } from "./selection-panel";
 import { CollabSession } from "./session";
 import { followViewOnly } from "./view-only";
@@ -262,6 +263,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
 
   // Selection filter + left drag preference (right dock)
+  mountRotationAngle($("rotation-angle"));
   const selectionPanel = new SelectionPanel(page.client, $("selection-filter"), $("drag-action"), (filter) =>
     viewState.patch({ selectionFilter: filter }),
   );
@@ -1250,7 +1252,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         void tool.cancel();
       } else if (k === "r" && !mod) {
         e.preventDefault();
-        void tool.rotateSelection(e.shiftKey ? -90 : 90);
+        void tool.rotateSelection((e.shiftKey ? -1 : 1) * rotationAngle());
       } else if (k === "f" && !mod) {
         e.preventDefault();
         void tool.flipSelection();
@@ -1297,7 +1299,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       route.key(e);
     } else if (toolName === "select" && k === "r" && !mod) {
       e.preventDefault();
-      void tool.rotateSelection(e.shiftKey ? -90 : 90);
+      void tool.rotateSelection((e.shiftKey ? -1 : 1) * rotationAngle());
     } else if (toolName === "select" && k === "f" && !mod) {
       e.preventDefault();
       void tool.flipSelection();
