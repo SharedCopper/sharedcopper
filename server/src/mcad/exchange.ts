@@ -192,6 +192,17 @@ export class McadExchange {
     return p;
   }
 
+  /** Whether @a token is peer @a id's link code (a request that only might be the peer's own: its messages). */
+  isLinkCode(board: string, id: string, token: string | null): boolean {
+    try {
+      this.authorize(board, id, token);
+      return !!token;
+    } catch (e) {
+      if (e instanceof McadError) return false;
+      throw e;
+    }
+  }
+
   rename(board: string, id: string, name: string) {
     const p = this.peer(board, id);
     this.db.setMcadPeer(p.id, { name });

@@ -183,7 +183,7 @@ import { describeLimits, FsStorageMeter, Quotas, quotasPolicy } from "./quotas.t
 import { loadLegal, Terms } from "./terms.ts";
 import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
-import { mcadApi, mcadPeerCall } from "./mcad/api.ts";
+import { linkCodeOf, mcadApi, mcadPeerCall } from "./mcad/api.ts";
 import { McadExchange } from "./mcad/exchange.ts";
 import "./mcad/idx.ts"; // registers the IDX formats (format.ts)
 
@@ -975,9 +975,16 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
     return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
   // Its repo's access: deleting needs admin, MCAD's changes write, changing the board write (boardApi), the rest read
   // An MCAD tool's own call (baseline, pull, answer, proposals) on an "api" peer: its link code is its credential,
-  // checked by the exchange (authorize); it has no account, and its Bearer code is not an API key
-  if (parts[3] === "mcad" && mcad && mcadPeerCall(req.method, parts.slice(4)) && mcad.hasLinkCode(id, parts[4]))
-    return mcadApi(mcad, json, req, res, id, parts.slice(4), query, null);
+  // checked by the exchange (authorize); it has no account, and its Bearer code is not an API key. Reading its
+  // messages is the board's pages' too: by link code only when the request carries that peer's code
+  if (
+    parts[3] === "mcad" &&
+    mcad &&
+    mcadPeerCall(req.method, parts.slice(4)) &&
+    mcad.hasLinkCode(id, parts[4]) &&
+    (req.method !== "GET" || mcad.isLinkCode(id, parts[4], linkCodeOf(req)))
+  )
+    return mcadApi(mcad, json, req, res, id, parts.slice(4), query, null, true);
   const deleting = req.method === "DELETE" && parts[3] !== "history" && parts[3] !== "mcad";
   const mutating = req.method !== "GET" && req.method !== "HEAD";
   const need: Level = deleting ? "admin" : parts[3] === "mcad" && mutating ? "write" : "read";

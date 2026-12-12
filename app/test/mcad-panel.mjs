@@ -388,6 +388,11 @@ try {
   const msgs = await (await fetch(`${link}/messages`)).json();
   const answered = msgs.filter((m) => m.direction === "in" && m.kind === "proposal").every((m) => m.status === "answered");
   step({ name: "Reject all: answered no, the badge goes on both pages", ok: answered && msgs.some((m) => m.direction === "out" && m.kind === "response" && m.answers === p3.n), note: `${msgs.length} messages` });
+  // The add-in finds the answer to its proposal with its link code: the response that answers it, then its IDX
+  const own = await call("/messages", { method: "GET" });
+  const reply = own.ok ? (await own.json()).find((m) => m.direction === "out" && m.kind === "response" && m.answers === p3.n) : undefined;
+  const replyText = reply ? await (await call(`/messages/${reply.n}`, { method: "GET" })).text() : "";
+  step({ name: "the peer reads the answer with its link code", ok: own.status === 200 && !!reply && /<pdm:Accept>\s*<property:Value>false</.test(replyText), note: `${own.status} ${reply?.n}` });
 
   // ---- 9. the sync log and unlink (inline confirm)
   await A.page.locator("#mcad-body .mcad-peer .history-row-menu").click();

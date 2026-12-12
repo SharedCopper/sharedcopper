@@ -30,7 +30,9 @@
 //   POST   /mcad/<peer>/pull?by=              the board's changes since the peer's model, as a proposal (204: none)
 //   POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (body: the format's message)
 //   POST   /mcad/<peer>/proposals             the peer's proposal (body: the format's message) -> {n, summary}; the
-//                                             peer fetches our answer with GET /messages/<n>
+//                                             peer finds our answer in GET /messages (a response whose `answers`
+//                                             is n) and fetches it with GET /messages/<n>
+//   GET    /mcad/<peer>/messages[/<n>]        as above: with its link code, a peer reads its own messages
 //
 // A file peer ("file", no link code) has no program of its own: people download its baseline and changes and
 // upload its files on the board's page, so its calls come from the page.
@@ -92,22 +94,25 @@ function nameOf(v: unknown) {
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
 const numbers = (v: unknown) => (Array.isArray(v) && v.every((x) => Number.isInteger(x)) ? (v as number[]) : null);
 
-/** The link code an "api" peer sends (Authorization: Bearer <code>). */
-function bearer(req: IncomingMessage) {
+/** The link code an "api" peer sends (Authorization: Bearer <code>), if any. */
+export function linkCodeOf(req: IncomingMessage) {
   const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? "");
   return m ? m[1] : null;
 }
 
 /** Whether @a rest (the path after `mcad`) with @a method is one of a peer's own calls (baseline, pull, answer,
- *  its proposals), which an "api" peer authorizes with its link code. */
+ *  its proposals, reading its messages), which an "api" peer authorizes with its link code. */
 export function mcadPeerCall(method: string | undefined, rest: string[]) {
+  if (method === "GET") return rest[1] === "messages" && (rest.length === 2 || rest.length === 3);
   return method === "POST" && rest.length === 2 && ["baseline", "pull", "answer", "proposals"].includes(rest[1]);
 }
 
-/** /api/boards/<board>/mcad/...: @a rest is the path after `mcad`; @a account, the signed-in author (null: none). */
-export async function mcadApi(exchange: McadExchange, json: Json, req: IncomingMessage, res: ServerResponse, board: string, rest: string[], query: URLSearchParams, account: string | null = null) {
+/** /api/boards/<board>/mcad/...: @a rest is the path after `mcad`; @a account, the signed-in author (null: none);
+ *  @a linked: the call is one of a peer's own (mcadPeerCall), authorized by its link code instead of an account. */
+export async function mcadApi(exchange: McadExchange, json: Json, req: IncomingMessage, res: ServerResponse, board: string, rest: string[], query: URLSearchParams, account: string | null = null, linked = false) {
   try {
     const method = req.method ?? "GET";
+    if (linked) exchange.authorize(board, rest[0], linkCodeOf(req));
     const by = account ?? query.get("by") ?? "MCAD";
     const author = (b: Record<string, unknown>) => account ?? (typeof b.by === "string" && b.by.trim() ? b.by.trim() : by);
     if (rest.length === 0) {
@@ -171,7 +176,7 @@ export async function mcadApi(exchange: McadExchange, json: Json, req: IncomingM
       return json(res, 200, { n: r.n, seq: r.seq, accepted: r.accepted });
     }
     // The peer's own calls
-    exchange.authorize(board, peer, bearer(req));
+    exchange.authorize(board, peer, linkCodeOf(req));
     if (what === "baseline") {
       const r = await exchange.baseline(board, peer, by);
       return message(res, r.n, r.seq, r.mime, r.text);
