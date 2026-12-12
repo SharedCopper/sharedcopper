@@ -56,10 +56,10 @@ Run 2026-12-12 2:10 PM PST (22:10Z) by the scheduled thread (branch `t3/gemini-c
 - [x] Names (`a2b696c`), thumbnails (`cf6eafa`), terms and privacy (`94f2291`), feedback (`a24c46c`): reviewed,
       fixes applied, each plan updated. Checks: app typecheck, unit 22/22; sentinel: server typecheck, accounts and
       routes 46/46, thumbnails 5/5, terms and accounts 27/27, feedback server 10/10 and browser F1-F6, accounts
-      browser 29/29. Pushed to `master`.
+      browser 29/29. Pushed to `master` (`016568d`); Build image run 49033933256 succeeded.
 - [x] Usage card and limit errors: already done (`d7709fc`).
-- Agents guide and proposals panel: the Host App on sharedcopper.com thread (owner of `ui-overhaul`) took it at
-  2:03 PM PST and is applying Neon's fixes in that worktree; left to it.
+- [x] Agents guide and proposals panel: done by the Host App on sharedcopper.com thread (owner of `ui-overhaul`),
+  on `master` as `808eeef` with the guide commits.
 
 ### D. Cameron's manual steps
 
