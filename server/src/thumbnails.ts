@@ -197,9 +197,9 @@ export class Thumbnails {
 
   /** Upload the project's own image (PNG, JPEG, or WebP; THUMBNAIL_IMAGE_MAX_BYTES at most) and show it. */
   async upload(project: string, data: Uint8Array, by: string | null) {
-    if (data.length > THUMBNAIL_IMAGE_MAX_BYTES) throw Object.assign(new Error(`the image is over ${THUMBNAIL_IMAGE_MAX_BYTES / 1e6} MB`), { status: 413 });
+    if (data.length > THUMBNAIL_IMAGE_MAX_BYTES) throw Object.assign(new Error(`the image must be ${THUMBNAIL_IMAGE_MAX_BYTES / 1e6} MB or smaller`), { status: 413 });
     const type = imageTypeOf(data);
-    if (!type) throw Object.assign(new Error("the image must be a PNG, JPEG, or WebP"), { status: 415 });
+    if (!type) throw Object.assign(new Error("the image must be a PNG, JPEG, or WebP file"), { status: 415 });
     const sha = sha256(data);
     const old = this.db.thumbnailChoice(project);
     await this.blobs.put(this.uploadKey(project, sha), data);

@@ -64,8 +64,12 @@ Claude's, from the code:
 4. [x] Tests: unit `server/test/thumbnails-test.ts` (4/4); e2e `scripts/thumbnails-test.sh` on sentinel 14/14 (PNGs
        checked by eye: 3D front, PCB top, main part); server unit suites, app unit tests and vite build pass; MCP
        e2e `render_board` passes after the raster.ts move. Docs: deploy.md, guide/projects.md.
-5. [ ] Copy review (Gemini 4 Neon) of the two settings cards and the guide section, after shipping (user, 2026-12-11:
-       "Ship it"): Antigravity quota resets ~2026-12-12 2 PM PST (22:00Z). Oxford commas fixed meanwhile.
+5. [x] Copy review (Gemini 4 Neon) of the two settings cards and the guide section (2026-12-12): "generate" (as the
+       **Generating** tile) not "draw", parallel hints (zoomed to, top/bottom, flat view, 2 MB), shorter image buttons,
+       "Image uploaded and selected", a removed shown image says it's back to Automatic, the guide names **Repository
+       settings**, **Uploaded image**, the no-PCB fallback for both scopes, and when **Generating** shows. Found by it
+       and fixed: the repository settings' preview showed the owner's own view, not the project's choice
+       (`thumbnailTile(..., { projectChoice: true })`). Kept: the disabled option's reason string (the control's API).
 6. [x] Committed f43f4d8, fix 1a7d05f (the image didn't copy the two app files the server now imports: smoke test
        of run 48838027759 failed, the server never listened). Image run 48844381894 succeeded.
 7. [x] Deployed 2026-12-11 ~11:40 AM PST (19:40Z): ops Renovate run 48859676155 (by hand, `-f dry_run=false`,

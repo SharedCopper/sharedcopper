@@ -1446,7 +1446,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   }
 
   if (what === "thumbnail") {
-    if (!thumbnails) return json(res, 404, { error: "this server draws no thumbnails" });
+    if (!thumbnails) return json(res, 404, { error: "thumbnails are turned off on this server" });
     const by = viewer?.name ?? null;
     if (parts.length === 4) {
       // The picture: the viewer's own kind (?kind=), else the project's choice
@@ -1455,8 +1455,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       if (kind !== null && !isPersonalKind(kind)) return json(res, 400, { error: `bad kind ${JSON.stringify(kind)}` });
       const img = await thumbnails.image(id, kind ?? undefined);
       // (Being drawn: asked for again; couldn't be: the log says why, and it's tried again a while later)
-      if (img === "drawing") return json(res, 503, { error: "being drawn" }, { "Retry-After": "5", "Cache-Control": "no-store" });
-      if (img === "failed") return json(res, 500, { error: "couldn't draw this thumbnail" }, { "Cache-Control": "no-store" });
+      if (img === "drawing") return json(res, 503, { error: "generating the thumbnail" }, { "Retry-After": "5", "Cache-Control": "no-store" });
+      if (img === "failed") return json(res, 500, { error: "couldn't generate this thumbnail" }, { "Cache-Control": "no-store" });
       const etag = `"${img.sha256}"`;
       // (The latest changes: revalidated each time, a 304 while it's the same; caching per the repo's visibility)
       const headers = { ...isolation, ...(await dataHeaders(repo)), "Cache-Control": `${repo?.visibility === "public" ? "public" : "private"}, no-cache`, ETag: etag, "X-Content-Type-Options": "nosniff" };

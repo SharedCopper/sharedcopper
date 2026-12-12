@@ -269,9 +269,9 @@ async function thumbnailCard(main: HTMLElement, project: string) {
   const hint = h("p", { className: "muted small" });
   const show = () => {
     forgetThumbnail(base);
-    preview.replaceChildren(thumbnailTile(base));
+    preview.replaceChildren(thumbnailTile(base, { projectChoice: true }));
     const needsBoard = /^(iso|pcb)-/.test(settings.kind);
-    hint.textContent = THUMBNAIL_HINTS[settings.kind] + (needsBoard && !settings.board ? " This project has no PCB yet, so it shows the automatic one." : "");
+    hint.textContent = THUMBNAIL_HINTS[settings.kind] + (needsBoard && !settings.board ? " This project has no PCB yet, so it shows Automatic." : "");
   };
   const noImage = "Upload an image first.";
   const kinds = segmented<ThumbnailKind>(
@@ -281,7 +281,7 @@ async function thumbnailCard(main: HTMLElement, project: string) {
     async (kind) => {
       try {
         settings = await api<ThumbnailSettings>(`${base}/settings`, { method: "PUT", body: { kind } });
-        status.set("Saved. A new thumbnail can take a minute to draw.");
+        status.set(kind === "image" ? "Saved." : "Saved. A new thumbnail can take a minute to generate.");
         show();
       } catch (err) {
         kinds.set(settings.kind);
@@ -291,10 +291,10 @@ async function thumbnailCard(main: HTMLElement, project: string) {
   );
   // The image: a file picker behind a button, and a way to remove it
   const picker = Object.assign(document.createElement("input"), { type: "file", hidden: true, accept: THUMBNAIL_IMAGE_TYPES.join(",") });
-  const upload = h("button", { type: "button", text: "Upload an image…", onclick: () => picker.click() });
-  const remove = h("button", { type: "button", className: "link-btn danger", text: "Remove the image" });
+  const upload = h("button", { type: "button", text: "Upload image…", onclick: () => picker.click() });
+  const remove = h("button", { type: "button", className: "link-btn danger", text: "Remove image" });
   const imageButtons = () => {
-    upload.textContent = settings.image ? "Replace the image…" : "Upload an image…";
+    upload.textContent = settings.image ? "Replace image…" : "Upload image…";
     remove.hidden = !settings.image;
     kinds.disable("image", settings.image ? undefined : noImage);
     kinds.set(settings.kind);
@@ -303,13 +303,13 @@ async function thumbnailCard(main: HTMLElement, project: string) {
     const file = picker.files?.[0];
     picker.value = "";
     if (!file) return;
-    if (file.size > THUMBNAIL_IMAGE_MAX_BYTES) return status.set(`That image is over ${THUMBNAIL_IMAGE_MAX_BYTES / 1e6} MB.`, true);
+    if (file.size > THUMBNAIL_IMAGE_MAX_BYTES) return status.set(`Not uploaded: the image must be ${THUMBNAIL_IMAGE_MAX_BYTES / 1e6} MB or smaller.`, true);
     try {
       const r = await fetch(`${base}/image`, { method: "PUT", headers: { accept: "application/json", "content-type": file.type || "application/octet-stream" }, body: file });
       const body = (await r.json()) as ThumbnailSettings & { error?: string };
       if (!r.ok) throw new Error(body.error ?? `${r.status} ${r.statusText}`);
       settings = body;
-      status.set("Uploaded: the lists show it now.");
+      status.set("Image uploaded and selected.");
       imageButtons();
       show();
     } catch (err) {
@@ -318,8 +318,9 @@ async function thumbnailCard(main: HTMLElement, project: string) {
   });
   remove.addEventListener("click", async () => {
     try {
+      const wasShown = settings.kind === "image";
       settings = await api<ThumbnailSettings>(`${base}/image`, { method: "DELETE" });
-      status.set("Removed.");
+      status.set(wasShown ? "Image removed. The thumbnail is back to Automatic." : "Image removed.");
       imageButtons();
       show();
     } catch (err) {
@@ -331,7 +332,7 @@ async function thumbnailCard(main: HTMLElement, project: string) {
   main.append(
     card(
       "Thumbnail",
-      h("p", { className: "muted", text: "What this project shows in the lists. Anyone can still pick their own in their settings." }),
+      h("p", { className: "muted", text: "This project's thumbnail in project lists. Signed-in users can pick their own view in Settings." }),
       h("div", { className: "thumb-setting" }, preview, h("div", { className: "stack-form" }, kinds.el, hint, h("div", { className: "inline-form thumb-image" }, upload, remove, picker))),
       status.el,
     ),

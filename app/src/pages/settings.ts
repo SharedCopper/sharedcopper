@@ -87,12 +87,15 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   const mine = await personalKind();
   const thumbHint = h("p", { className: "muted small" });
   const thumbStatus = statusLine();
-  const sayThumb = (k: PersonalKind | null) => (thumbHint.textContent = k ? THUMBNAIL_HINTS[k] : "Each project shows what its repository's owners picked.");
+  const sayThumb = (k: PersonalKind | null) =>
+    (thumbHint.textContent = k
+      ? THUMBNAIL_HINTS[k] + (/^(iso|pcb)-/.test(k) ? " Projects without a PCB show Automatic." : "")
+      : "Each project shows the thumbnail chosen in its repository settings (Automatic by default).");
   sayThumb(mine);
   main.append(
     card(
       "Thumbnails",
-      h("p", { className: "muted", text: "What project thumbnails show in the lists, for you." }),
+      h("p", { className: "muted", text: "What project thumbnails show for you in project lists. Picking a view overrides each project's choice." }),
       segmented<"project" | PersonalKind>(
         "Project thumbnails",
         [{ value: "project", label: "Each project's choice" }, ...PERSONAL_KINDS.map((k) => ({ value: k, label: THUMBNAIL_LABELS[k] }))],

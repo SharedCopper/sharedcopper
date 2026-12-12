@@ -73,20 +73,20 @@ A `.zip` file is always treated as a KiCad project archive, not as another tool'
 
 ## Project thumbnails
 
-Each project has a picture in the lists (the home page, an organization's or folder's page). With a PCB it is the
-board in 3D, from above the front, with its parts. A project with only a schematic shows its root sheet, around the
-part with the most pins.
+Each KiCad project has a thumbnail in project lists (the home page, organization pages, and folder pages). With a
+PCB, it shows a 3D view of the board's front, with its components. A project with only a schematic shows its root
+sheet, zoomed to the part with the most pins. This default is **Automatic**.
 
-- **For a project**: an owner picks what it shows in the repository's **Settings** > **Thumbnail**: **3D front**,
-  **3D back**, **PCB top**, **PCB bottom**, **Main part**, **Root sheet**, or an uploaded image (PNG, JPEG, or WebP, up
-  to 2 MB). **Automatic** is the default described above. A PCB choice on a project without a PCB shows the automatic
-  one.
-- **For you**: in **Settings** > **Thumbnails**, pick one kind for every project in your lists, or **Each project's
-  choice**.
+- **For a project**: an owner picks its thumbnail in **Repository settings** (`/<org>/<repo>/-/settings`) under
+  **Thumbnail**: **Automatic**, **3D front**, **3D back**, **PCB top**, **PCB bottom**, **Main part**, **Root sheet**,
+  or **Uploaded image** (PNG, JPEG, or WebP, up to 2 MB).
+- **For you**: in **Settings** (`/settings`) under **Thumbnails**, pick one view for every project in your lists,
+  uploaded images included, or keep **Each project's choice**.
 
-A thumbnail is drawn again about a minute after the project's last change (at most 10 minutes behind while people keep
-editing). The first time a project is shown, its thumbnail says **Generating** while the server draws it: a few
-seconds each, one project at a time. A thumbnail the server couldn't draw says **No preview**.
+A PCB view of a project without a PCB shows **Automatic** instead. Generated thumbnails update about a minute after
+the project's last change (at most 10 minutes behind while people keep editing); an uploaded image stays as it is. The
+server generates one thumbnail at a time: a tile shows **Generating** while its thumbnail takes more than a few
+seconds, and **No preview** if it couldn't be generated.
 
 ## Downloading projects and boards
 

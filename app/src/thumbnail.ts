@@ -92,14 +92,15 @@ export function forgetThumbnail(url: string) {
 }
 
 /** A thumbnail tile for @a url (a project's GET .../thumbnail; null: an empty tile): the picture; while the server
- *  draws it, a bar saying so; none: says so. Decorative: the list names the project next to it. */
-export function thumbnailTile(url: string | null): HTMLElement {
+ *  draws it, a bar saying so; none: says so. Decorative: the list names the project next to it. The viewer's own kind
+ *  wins, unless @a opts.projectChoice (the repository settings' preview of the project's choice). */
+export function thumbnailTile(url: string | null, opts: { projectChoice?: boolean } = {}): HTMLElement {
   const tile = document.createElement("span");
   tile.className = "thumb";
   tile.setAttribute("aria-hidden", "true");
   if (!url) return tile;
   void (async () => {
-    const kind = await personalKind();
+    const kind = opts.projectChoice ? null : await personalKind();
     const src = await load(kind ? `${url}?kind=${encodeURIComponent(kind)}` : url, () => {
       tile.classList.add("drawing");
       tile.replaceChildren(h("span", { className: "thumb-note" }, "Generating"), h("span", { className: "thumb-bar" }));

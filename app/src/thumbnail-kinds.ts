@@ -25,14 +25,14 @@ export const THUMBNAIL_LABELS: Record<ThumbnailKind, string> = {
 };
 
 export const THUMBNAIL_HINTS: Record<ThumbnailKind, string> = {
-  auto: "The 3D front view when there's a PCB; otherwise the root sheet around its part with the most pins.",
-  "iso-front": "The PCB in 3D from above the front, with its parts.",
-  "iso-back": "The PCB in 3D from below the back, with its parts.",
-  "pcb-top": "The PCB's front copper, solder mask, and silkscreen, flat.",
-  "pcb-bottom": "The PCB's back, flat, seen from behind.",
-  "schematic-part": "The root sheet, around its part with the most pins.",
+  auto: "3D front when there's a PCB; otherwise Main part.",
+  "iso-front": "A 3D view of the PCB's front, with its components.",
+  "iso-back": "A 3D view of the PCB's back, with its components.",
+  "pcb-top": "A flat view of the PCB's top copper, solder mask, and silkscreen.",
+  "pcb-bottom": "A flat view of the PCB's bottom copper, solder mask, and silkscreen, seen from below.",
+  "schematic-part": "The root sheet, zoomed to the part with the most pins.",
   "schematic-sheet": "The whole root sheet.",
-  image: "An image you upload (PNG, JPEG, or WebP).",
+  image: "An image you upload (PNG, JPEG, or WebP, up to 2 MB).",
 };
 
 /** Thumbnails' pixel size (4:3). */
