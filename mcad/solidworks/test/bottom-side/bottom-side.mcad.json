@@ -1,0 +1,445 @@
+{
+ "board": {
+  "thickness": 1600000,
+  "outline": [
+   {
+    "outer": [
+     [
+      40000000,
+      30000000
+     ],
+     [
+      0,
+      30000000
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      40000000,
+      0
+     ]
+    ],
+    "holes": []
+   }
+  ],
+  "valid": true,
+  "edgeItems": []
+ },
+ "stackup": [
+  {
+   "name": "F.Cu",
+   "type": "copper",
+   "layer": "F.Cu",
+   "thickness": 35000
+  },
+  {
+   "name": "dielectric 1",
+   "type": "dielectric",
+   "thickness": 1530000,
+   "material": "FR4"
+  },
+  {
+   "name": "B.Cu",
+   "type": "copper",
+   "layer": "B.Cu",
+   "thickness": 35000
+  }
+ ],
+ "components": [
+  {
+   "kiid": "65e6320b-e6e6-4803-840f-7c5fc911505e",
+   "ref": "U5",
+   "value": "SC_CHIRAL_L",
+   "fpid": "SharedCopperTest:SC_CHIRAL_L",
+   "x": 20000000,
+   "y": 22000000,
+   "rot": 30.0,
+   "side": "top",
+   "locked": false,
+   "dnp": false,
+   "outline": [
+    {
+     "outer": [
+      [
+       19382145,
+       22939843
+      ],
+      [
+       21980220,
+       21439842
+      ],
+      [
+       22475221,
+       22297207
+      ],
+      [
+       19019779,
+       24292208
+      ],
+      [
+       17524778,
+       21702792
+      ],
+      [
+       18382144,
+       21207791
+      ]
+     ],
+     "holes": []
+    }
+   ],
+   "models": [
+    {
+     "file": "${KIPRJMOD}/SC_CHIRAL_L.step",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rot": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "scale": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "show": true
+    }
+   ],
+   "fp": ""
+  },
+  {
+   "kiid": "aa944e14-0ac9-4905-9c76-47143e846440",
+   "ref": "U4",
+   "value": "SC_CHIRAL_L",
+   "fpid": "SharedCopperTest:SC_CHIRAL_L",
+   "x": 10000000,
+   "y": 22000000,
+   "rot": 0.0,
+   "side": "top",
+   "locked": false,
+   "dnp": false,
+   "outline": [
+    {
+     "outer": [
+      [
+       8995000,
+       20505000
+      ],
+      [
+       8995000,
+       22505000
+      ],
+      [
+       11995000,
+       22505000
+      ],
+      [
+       11995000,
+       23495000
+      ],
+      [
+       8005000,
+       23495000
+      ],
+      [
+       8005000,
+       20505000
+      ]
+     ],
+     "holes": []
+    }
+   ],
+   "models": [
+    {
+     "file": "${KIPRJMOD}/SC_CHIRAL_L.step",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rot": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "scale": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "show": true
+    }
+   ],
+   "fp": ""
+  },
+  {
+   "kiid": "b45a6b3a-67d9-4dcd-a597-939ebd60220d",
+   "ref": "U6",
+   "value": "SC_CHIRAL_L",
+   "fpid": "SharedCopperTest:SC_CHIRAL_L",
+   "x": 30000000,
+   "y": 22000000,
+   "rot": 90.0,
+   "side": "top",
+   "locked": false,
+   "dnp": false,
+   "outline": [
+    {
+     "outer": [
+      [
+       31495000,
+       20005000
+      ],
+      [
+       31495000,
+       23995000
+      ],
+      [
+       28505000,
+       23995000
+      ],
+      [
+       28505000,
+       23005000
+      ],
+      [
+       30505000,
+       23005000
+      ],
+      [
+       30505000,
+       20005000
+      ]
+     ],
+     "holes": []
+    }
+   ],
+   "models": [
+    {
+     "file": "${KIPRJMOD}/SC_CHIRAL_L.step",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rot": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "scale": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "show": true
+    }
+   ],
+   "fp": ""
+  },
+  {
+   "kiid": "449aba4a-4a97-43a7-ae16-d3d495cba3dc",
+   "ref": "U2",
+   "value": "SC_CHIRAL_L",
+   "fpid": "SharedCopperTest:SC_CHIRAL_L",
+   "x": 20000000,
+   "y": 10000000,
+   "rot": 30.0,
+   "side": "bottom",
+   "locked": false,
+   "dnp": false,
+   "outline": [
+    {
+     "outer": [
+      [
+       21475221,
+       8565156
+      ],
+      [
+       18877145,
+       10065157
+      ],
+      [
+       19877145,
+       11797207
+      ],
+      [
+       19019779,
+       12292208
+      ],
+      [
+       17524778,
+       9702792
+      ],
+      [
+       20980220,
+       7707791
+      ]
+     ],
+     "holes": []
+    }
+   ],
+   "models": [
+    {
+     "file": "${KIPRJMOD}/SC_CHIRAL_L.step",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rot": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "scale": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "show": true
+    }
+   ],
+   "fp": ""
+  },
+  {
+   "kiid": "f1cd78eb-82aa-449a-9bcb-5f28239e3e0f",
+   "ref": "U3",
+   "value": "SC_CHIRAL_L",
+   "fpid": "SharedCopperTest:SC_CHIRAL_L",
+   "x": 30000000,
+   "y": 10000000,
+   "rot": 90.0,
+   "side": "bottom",
+   "locked": false,
+   "dnp": false,
+   "outline": [
+    {
+     "outer": [
+      [
+       29495000,
+       8005000
+      ],
+      [
+       29495000,
+       11005000
+      ],
+      [
+       31495000,
+       11005000
+      ],
+      [
+       31495000,
+       11995000
+      ],
+      [
+       28505000,
+       11995000
+      ],
+      [
+       28505000,
+       8005000
+      ]
+     ],
+     "holes": []
+    }
+   ],
+   "models": [
+    {
+     "file": "${KIPRJMOD}/SC_CHIRAL_L.step",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rot": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "scale": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "show": true
+    }
+   ],
+   "fp": ""
+  },
+  {
+   "kiid": "fd79c162-0e8c-4676-b4c5-d729accdf402",
+   "ref": "U1",
+   "value": "SC_CHIRAL_L",
+   "fpid": "SharedCopperTest:SC_CHIRAL_L",
+   "x": 10000000,
+   "y": 10000000,
+   "rot": 0.0,
+   "side": "bottom",
+   "locked": false,
+   "dnp": false,
+   "outline": [
+    {
+     "outer": [
+      [
+       11995000,
+       8505000
+      ],
+      [
+       11995000,
+       9495000
+      ],
+      [
+       8995000,
+       9495000
+      ],
+      [
+       8995000,
+       11495000
+      ],
+      [
+       8005000,
+       11495000
+      ],
+      [
+       8005000,
+       8505000
+      ]
+     ],
+     "holes": []
+    }
+   ],
+   "models": [
+    {
+     "file": "${KIPRJMOD}/SC_CHIRAL_L.step",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rot": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "scale": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "show": true
+    }
+   ],
+   "fp": ""
+  }
+ ],
+ "holes": [],
+ "copper": [],
+ "keepouts": []
+}

@@ -1,0 +1,1036 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<foundation:EDMDDataSet xmlns:foundation="http://www.prostep.org/ecad-mcad/edmd/4.0/foundation" xmlns:pdm="http://www.prostep.org/ecad-mcad/edmd/4.0/pdm" xmlns:d2="http://www.prostep.org/ecad-mcad/edmd/4.0/geometry.d2" xmlns:property="http://www.prostep.org/ecad-mcad/edmd/4.0/property" xmlns:computational="http://www.prostep.org/ecad-mcad/edmd/4.0/computational" xmlns:administration="http://www.prostep.org/ecad-mcad/edmd/4.0/administration" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <foundation:Header xsi:type="foundation:EDMDHeader">
+    <foundation:Description>bottom-side (SharedCopper baseline)</foundation:Description>
+    <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+      <property:Key xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:ObjectName>IDX_VERSION</foundation:ObjectName>
+      </property:Key>
+      <property:Value>4.5</property:Value>
+    </foundation:UserProperty>
+    <foundation:CreatorName>bottom-side check</foundation:CreatorName>
+    <foundation:CreatorCompany/>
+    <foundation:CreatorSystem>SharedCopper</foundation:CreatorSystem>
+    <foundation:PostProcessor>SharedCopper</foundation:PostProcessor>
+    <foundation:PostProcessorVersion>1</foundation:PostProcessorVersion>
+    <foundation:System>SHAREDCOPPER</foundation:System>
+    <foundation:Creator>P1</foundation:Creator>
+    <foundation:CreationDateTime>2026-12-10T12:00:00.000Z</foundation:CreationDateTime>
+    <foundation:ModifiedDateTime>2026-12-10T12:00:00.000Z</foundation:ModifiedDateTime>
+    <foundation:GlobalUnitLength>UNIT_MM</foundation:GlobalUnitLength>
+    <foundation:IsSelfContained>true</foundation:IsSelfContained>
+  </foundation:Header>
+  <foundation:Body xsi:type="foundation:EDMDDataSetBody">
+    <foundation:System id="SHAREDCOPPER" xsi:type="foundation:EDMDSystem">
+      <foundation:GlobalName>SharedCopper</foundation:GlobalName>
+    </foundation:System>
+    <foundation:Person id="P1" xsi:type="administration:EDMDPerson">
+      <administration:SurName>bottom-side check</administration:SurName>
+    </foundation:Person>
+    <foundation:UnitLength id="UNIT_MM" xsi:type="property:EDMDUnitLength">
+      <property:Fundamental>mm</property:Fundamental>
+    </foundation:UnitLength>
+    <foundation:CartesianPoint id="PT_1" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>40</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-30</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_2" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>40</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_3" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_4" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-30</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:PolyLine id="PL_1" xsi:type="d2:EDMDPolyLine">
+      <d2:Point>PT_1</d2:Point>
+      <d2:Point>PT_2</d2:Point>
+      <d2:Point>PT_3</d2:Point>
+      <d2:Point>PT_4</d2:Point>
+      <d2:Point>PT_1</d2:Point>
+    </foundation:PolyLine>
+    <foundation:CompositeCurve id="CMP_1" xsi:type="d2:EDMDCompositeCurve">
+      <d2:Curve>PL_1</d2:Curve>
+    </foundation:CompositeCurve>
+    <foundation:CurveSet2d id="CS_1" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.6</property:Value>
+      </d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CMP_1</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE_1" xsi:type="pdm:EDMDShapeElement">
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>false</pdm:Inverted>
+      <pdm:DefiningShape>CS_1</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:Stratum id="ST_1" xsi:type="pdm:EDMDStratum">
+      <pdm:ShapeElement>SE_1</pdm:ShapeElement>
+      <pdm:StratumType>DesignLayerStratum</pdm:StratumType>
+      <pdm:StratumSurfaceDesignation>PrimarySurface</pdm:StratumSurfaceDesignation>
+    </foundation:Stratum>
+    <foundation:Item id="IT_1" xsi:type="pdm:EDMDItem">
+      <foundation:Name>PCB</foundation:Name>
+      <foundation:Description>BOARD GEOMETRY</foundation:Description>
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>board/shape</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>ST_1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="IT_2" xsi:type="pdm:EDMDItem" geometryType="BOARD_OUTLINE">
+      <foundation:Name>PCB</foundation:Name>
+      <foundation:Description>BOARD ASSEMBLY</foundation:Description>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>board</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>board</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>PCB</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>TYPE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>BOARDOUTLINE</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>THICKNESS</foundation:ObjectName>
+          </property:Key>
+          <property:Value>1.6</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>BoardOutline</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Item>IT_1</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+      <pdm:ReferenceName xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:ObjectName>PCB</foundation:ObjectName>
+      </pdm:ReferenceName>
+    </foundation:Item>
+    <foundation:Item id="IT_3" xsi:type="pdm:EDMDItem" geometryType="LAYER_OTHERSIGNAL">
+      <foundation:Name>F.Cu</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>LayerType</foundation:ObjectName>
+        </property:Key>
+        <property:Value>OtherSignal</property:Value>
+      </foundation:UserProperty>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>LowerBound</foundation:ObjectName>
+        </property:Key>
+        <property:Value>1.565</property:Value>
+      </foundation:UserProperty>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>UpperBound</foundation:ObjectName>
+        </property:Key>
+        <property:Value>1.6</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>layer:F.Cu</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+      <pdm:ReferenceName xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:ObjectName>F.Cu</foundation:ObjectName>
+      </pdm:ReferenceName>
+    </foundation:Item>
+    <foundation:Item id="IT_4" xsi:type="pdm:EDMDItem" geometryType="LAYER_DIELECTRIC">
+      <foundation:Name>dielectric 1</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>LayerType</foundation:ObjectName>
+        </property:Key>
+        <property:Value>Dielectric</property:Value>
+      </foundation:UserProperty>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>LowerBound</foundation:ObjectName>
+        </property:Key>
+        <property:Value>0.035</property:Value>
+      </foundation:UserProperty>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>UpperBound</foundation:ObjectName>
+        </property:Key>
+        <property:Value>1.565</property:Value>
+      </foundation:UserProperty>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>MATERIAL</foundation:ObjectName>
+        </property:Key>
+        <property:Value>FR4</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>layer:dielectric 1</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+      <pdm:ReferenceName xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:ObjectName>dielectric 1</foundation:ObjectName>
+      </pdm:ReferenceName>
+    </foundation:Item>
+    <foundation:Item id="IT_5" xsi:type="pdm:EDMDItem" geometryType="LAYER_OTHERSIGNAL">
+      <foundation:Name>B.Cu</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>LayerType</foundation:ObjectName>
+        </property:Key>
+        <property:Value>OtherSignal</property:Value>
+      </foundation:UserProperty>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>LowerBound</foundation:ObjectName>
+        </property:Key>
+        <property:Value>0</property:Value>
+      </foundation:UserProperty>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>UpperBound</foundation:ObjectName>
+        </property:Key>
+        <property:Value>0.035</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>layer:B.Cu</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+      <pdm:ReferenceName xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:ObjectName>B.Cu</foundation:ObjectName>
+      </pdm:ReferenceName>
+    </foundation:Item>
+    <foundation:Item id="IT_6" xsi:type="pdm:EDMDItem" geometryType="LAYER_STACKUP">
+      <foundation:Name>PCB</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>board</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>stackup</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>F.Cu</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>LayerType</foundation:ObjectName>
+          </property:Key>
+          <property:Value>OtherSignal</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>LowerBound</foundation:ObjectName>
+          </property:Key>
+          <property:Value>1.565</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>UpperBound</foundation:ObjectName>
+          </property:Key>
+          <property:Value>1.6</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>F.Cu</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Item>IT_3</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>dielectric 1</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>LayerType</foundation:ObjectName>
+          </property:Key>
+          <property:Value>Dielectric</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>LowerBound</foundation:ObjectName>
+          </property:Key>
+          <property:Value>0.035</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>UpperBound</foundation:ObjectName>
+          </property:Key>
+          <property:Value>1.565</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>dielectric 1</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Item>IT_4</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>B.Cu</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>LayerType</foundation:ObjectName>
+          </property:Key>
+          <property:Value>OtherSignal</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>LowerBound</foundation:ObjectName>
+          </property:Key>
+          <property:Value>0</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>UpperBound</foundation:ObjectName>
+          </property:Key>
+          <property:Value>0.035</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>B.Cu</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Item>IT_5</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+      <pdm:ReferenceName xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:ObjectName>PCB_STACKUP</foundation:ObjectName>
+      </pdm:ReferenceName>
+    </foundation:Item>
+    <foundation:CartesianPoint id="PT_5" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>-1.995</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-1.495</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_6" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.995</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-1.495</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_7" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.995</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-0.505</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_8" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>-1.005</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>-0.505</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_9" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>-1.005</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.495</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="PT_10" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty">
+        <property:Value>-1.995</property:Value>
+      </d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty">
+        <property:Value>1.495</property:Value>
+      </d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:PolyLine id="PL_2" xsi:type="d2:EDMDPolyLine">
+      <d2:Point>PT_5</d2:Point>
+      <d2:Point>PT_6</d2:Point>
+      <d2:Point>PT_7</d2:Point>
+      <d2:Point>PT_8</d2:Point>
+      <d2:Point>PT_9</d2:Point>
+      <d2:Point>PT_10</d2:Point>
+      <d2:Point>PT_5</d2:Point>
+    </foundation:PolyLine>
+    <foundation:CompositeCurve id="CMP_2" xsi:type="d2:EDMDCompositeCurve">
+      <d2:Curve>PL_2</d2:Curve>
+    </foundation:CompositeCurve>
+    <foundation:CurveSet2d id="CS_2" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>0</property:Value>
+      </d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty">
+        <property:Value>1</property:Value>
+      </d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CMP_2</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE_2" xsi:type="pdm:EDMDShapeElement">
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>false</pdm:Inverted>
+      <pdm:DefiningShape>CS_2</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:AssemblyComponent id="AC_1" xsi:type="pdm:EDMDAssemblyComponent">
+      <pdm:ShapeElement>SE_2</pdm:ShapeElement>
+      <pdm:AssemblyComponentType>Physical</pdm:AssemblyComponentType>
+    </foundation:AssemblyComponent>
+    <foundation:Model3D id="M3D_1" xsi:type="pdm:EDMD3DModel">
+      <pdm:ModelIdentifier>SC_CHIRAL_L.step</pdm:ModelIdentifier>
+      <pdm:ModelLocation>${KIPRJMOD}/</pdm:ModelLocation>
+      <pdm:MCADFormat>STEP</pdm:MCADFormat>
+      <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+        <pdm:TransformationType>d3</pdm:TransformationType>
+        <pdm:xx>1</pdm:xx>
+        <pdm:xy>0</pdm:xy>
+        <pdm:xz>0</pdm:xz>
+        <pdm:yx>0</pdm:yx>
+        <pdm:yy>1</pdm:yy>
+        <pdm:yz>0</pdm:yz>
+        <pdm:zx>0</pdm:zx>
+        <pdm:zy>0</pdm:zy>
+        <pdm:zz>1</pdm:zz>
+        <pdm:tx xsi:type="property:EDMDLengthProperty">
+          <property:Value>0</property:Value>
+        </pdm:tx>
+        <pdm:ty xsi:type="property:EDMDLengthProperty">
+          <property:Value>0</property:Value>
+        </pdm:ty>
+        <pdm:tz xsi:type="property:EDMDLengthProperty">
+          <property:Value>0</property:Value>
+        </pdm:tz>
+      </pdm:Transformation>
+    </foundation:Model3D>
+    <foundation:Item id="IT_7" xsi:type="pdm:EDMDItem">
+      <foundation:Name>SharedCopperTest:SC_CHIRAL_L</foundation:Name>
+      <foundation:Description>ELECTRIC COMPONENT GEOMETRY</foundation:Description>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>HEIGHT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>1</property:Value>
+      </foundation:UserProperty>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_HEIGHT_SOURCE</foundation:ObjectName>
+        </property:Key>
+        <property:Value>default</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>package:SharedCopperTest:SC_CHIRAL_L:470174e1b4ab</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:PackageName xsi:type="foundation:EDMDName">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:ObjectName>SharedCopperTest:SC_CHIRAL_L</foundation:ObjectName>
+      </pdm:PackageName>
+      <pdm:Shape>AC_1</pdm:Shape>
+      <pdm:EDMD3DModel>M3D_1</pdm:EDMD3DModel>
+    </foundation:Item>
+    <foundation:Item id="IT_8" xsi:type="pdm:EDMDItem" geometryType="COMPONENT">
+      <foundation:Name>U5</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>component:65e6320b-e6e6-4803-840f-7c5fc911505e</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:65e6320b-e6e6-4803-840f-7c5fc911505e</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>U5</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>REFDES</foundation:ObjectName>
+          </property:Key>
+          <property:Value>U5</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>VALUE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>PKGNAME</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SharedCopperTest:SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>KIID</foundation:ObjectName>
+          </property:Key>
+          <property:Value>65e6320b-e6e6-4803-840f-7c5fc911505e</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>TOP</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>Placed</foundation:ObjectName>
+          </property:Key>
+          <property:Value>false</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>U5</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>0.866025403784</pdm:xx>
+          <pdm:xy>-0.5</pdm:xy>
+          <pdm:yx>0.5</pdm:yx>
+          <pdm:yy>0.866025403784</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty">
+            <property:Value>20</property:Value>
+          </pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty">
+            <property:Value>-22</property:Value>
+          </pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>IT_7</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+    </foundation:Item>
+    <foundation:Item id="IT_9" xsi:type="pdm:EDMDItem" geometryType="COMPONENT">
+      <foundation:Name>U4</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>component:aa944e14-0ac9-4905-9c76-47143e846440</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:aa944e14-0ac9-4905-9c76-47143e846440</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>U4</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>REFDES</foundation:ObjectName>
+          </property:Key>
+          <property:Value>U4</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>VALUE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>PKGNAME</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SharedCopperTest:SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>KIID</foundation:ObjectName>
+          </property:Key>
+          <property:Value>aa944e14-0ac9-4905-9c76-47143e846440</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>TOP</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>Placed</foundation:ObjectName>
+          </property:Key>
+          <property:Value>false</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>U4</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>1</pdm:xx>
+          <pdm:xy>0</pdm:xy>
+          <pdm:yx>0</pdm:yx>
+          <pdm:yy>1</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty">
+            <property:Value>10</property:Value>
+          </pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty">
+            <property:Value>-22</property:Value>
+          </pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>IT_7</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+    </foundation:Item>
+    <foundation:Item id="IT_10" xsi:type="pdm:EDMDItem" geometryType="COMPONENT">
+      <foundation:Name>U6</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>component:b45a6b3a-67d9-4dcd-a597-939ebd60220d</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:b45a6b3a-67d9-4dcd-a597-939ebd60220d</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>U6</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>REFDES</foundation:ObjectName>
+          </property:Key>
+          <property:Value>U6</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>VALUE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>PKGNAME</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SharedCopperTest:SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>KIID</foundation:ObjectName>
+          </property:Key>
+          <property:Value>b45a6b3a-67d9-4dcd-a597-939ebd60220d</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>TOP</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>Placed</foundation:ObjectName>
+          </property:Key>
+          <property:Value>false</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>U6</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>0</pdm:xx>
+          <pdm:xy>-1</pdm:xy>
+          <pdm:yx>1</pdm:yx>
+          <pdm:yy>0</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty">
+            <property:Value>30</property:Value>
+          </pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty">
+            <property:Value>-22</property:Value>
+          </pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>IT_7</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+    </foundation:Item>
+    <foundation:Item id="IT_11" xsi:type="pdm:EDMDItem" geometryType="COMPONENT">
+      <foundation:Name>U2</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>component:449aba4a-4a97-43a7-ae16-d3d495cba3dc</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:449aba4a-4a97-43a7-ae16-d3d495cba3dc</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>U2</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>REFDES</foundation:ObjectName>
+          </property:Key>
+          <property:Value>U2</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>VALUE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>PKGNAME</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SharedCopperTest:SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>KIID</foundation:ObjectName>
+          </property:Key>
+          <property:Value>449aba4a-4a97-43a7-ae16-d3d495cba3dc</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>BOTTOM</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>Placed</foundation:ObjectName>
+          </property:Key>
+          <property:Value>false</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>U2</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>0.866025403784</pdm:xx>
+          <pdm:xy>0.5</pdm:xy>
+          <pdm:yx>0.5</pdm:yx>
+          <pdm:yy>-0.866025403784</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty">
+            <property:Value>20</property:Value>
+          </pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty">
+            <property:Value>-10</property:Value>
+          </pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>IT_7</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+    </foundation:Item>
+    <foundation:Item id="IT_12" xsi:type="pdm:EDMDItem" geometryType="COMPONENT">
+      <foundation:Name>U3</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>component:f1cd78eb-82aa-449a-9bcb-5f28239e3e0f</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:f1cd78eb-82aa-449a-9bcb-5f28239e3e0f</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>U3</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>REFDES</foundation:ObjectName>
+          </property:Key>
+          <property:Value>U3</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>VALUE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>PKGNAME</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SharedCopperTest:SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>KIID</foundation:ObjectName>
+          </property:Key>
+          <property:Value>f1cd78eb-82aa-449a-9bcb-5f28239e3e0f</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>BOTTOM</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>Placed</foundation:ObjectName>
+          </property:Key>
+          <property:Value>false</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>U3</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>0</pdm:xx>
+          <pdm:xy>1</pdm:xy>
+          <pdm:yx>1</pdm:yx>
+          <pdm:yy>0</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty">
+            <property:Value>30</property:Value>
+          </pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty">
+            <property:Value>-10</property:Value>
+          </pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>IT_7</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+    </foundation:Item>
+    <foundation:Item id="IT_13" xsi:type="pdm:EDMDItem" geometryType="COMPONENT">
+      <foundation:Name>U1</foundation:Name>
+      <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+        <property:Key xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>KICAD_OBJECT</foundation:ObjectName>
+        </property:Key>
+        <property:Value>component:fd79c162-0e8c-4676-b4c5-d729accdf402</property:Value>
+      </foundation:UserProperty>
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+        <foundation:Number>component:fd79c162-0e8c-4676-b4c5-d729accdf402</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance xsi:type="pdm:EDMDItemInstance">
+        <foundation:Name>U1</foundation:Name>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>REFDES</foundation:ObjectName>
+          </property:Key>
+          <property:Value>U1</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>VALUE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>PKGNAME</foundation:ObjectName>
+          </property:Key>
+          <property:Value>SharedCopperTest:SC_CHIRAL_L</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>KIID</foundation:ObjectName>
+          </property:Key>
+          <property:Value>fd79c162-0e8c-4676-b4c5-d729accdf402</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>SIDE</foundation:ObjectName>
+          </property:Key>
+          <property:Value>BOTTOM</property:Value>
+        </foundation:UserProperty>
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName">
+            <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+            <foundation:ObjectName>Placed</foundation:ObjectName>
+          </property:Key>
+          <property:Value>false</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName">
+          <foundation:SystemScope>SHAREDCOPPER</foundation:SystemScope>
+          <foundation:ObjectName>U1</foundation:ObjectName>
+        </pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>1</pdm:xx>
+          <pdm:xy>0</pdm:xy>
+          <pdm:yx>0</pdm:yx>
+          <pdm:yy>-1</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty">
+            <property:Value>10</property:Value>
+          </pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty">
+            <property:Value>-10</property:Value>
+          </pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>IT_7</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:BaseLine>
+        <property:Value>true</property:Value>
+      </pdm:BaseLine>
+    </foundation:Item>
+  </foundation:Body>
+  <foundation:ProcessInstruction xsi:type="computational:EDMDProcessInstructionSendInformation"/>
+</foundation:EDMDDataSet>

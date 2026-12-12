@@ -100,8 +100,7 @@ namespace SharedCopper.SolidWorks.Harness
             name = name ?? Path.GetFileNameWithoutExtension(idx);
             using (var sw = new HiddenSolidWorks())
             {
-                var b = SwBoard.Create(sw.Sw, dir, name, msg);
-                b.ModelFolders.Add(Path.GetDirectoryName(Path.GetFullPath(idx)));
+                var b = SwBoard.Create(sw.Sw, dir, name, msg, new[] { Path.GetDirectoryName(Path.GetFullPath(idx)) });
                 b.Save();
                 foreach (var l in b.Log) Console.WriteLine("log: " + l);
                 Console.WriteLine(b.Summary());

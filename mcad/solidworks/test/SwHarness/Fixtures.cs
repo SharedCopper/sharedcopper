@@ -32,15 +32,20 @@ namespace SharedCopper.SolidWorks.Harness
                 ?? throw new InvalidOperationException("could not create a part from " + template);
             try
             {
+                // Documents are hidden (HiddenSolidWorks): a new one isn't active, and an untitled one can't be
+                // activated by name, so save it first
+                int e0 = 0, w0 = 0, a0 = 0;
+                var first = partPath ?? Path.ChangeExtension(stepPath, ".SLDPRT");
+                if (!doc.Extension.SaveAs3(Path.GetFullPath(first), (int)swSaveAsVersion_e.swSaveAsCurrentVersion, (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref e0, ref w0))
+                    throw new InvalidOperationException($"part save failed: error {e0}");
+                sw.ActivateDoc3(doc.GetTitle(), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref a0);
                 Extrude(doc, LOutline, 1.0);
                 Extrude(doc, TabOutline, 2.0);
                 int err = 0, warn = 0;
                 if (!doc.Extension.SaveAs3(Path.GetFullPath(stepPath), (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
                         (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref err, ref warn))
                     throw new InvalidOperationException($"STEP export failed: error {err}, warning {warn}");
-                if (partPath != null && !doc.Extension.SaveAs3(Path.GetFullPath(partPath), (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
-                        (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref err, ref warn))
-                    throw new InvalidOperationException($"part save failed: error {err}, warning {warn}");
+                doc.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref err, ref warn);
             }
             finally
             {

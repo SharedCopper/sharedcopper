@@ -92,11 +92,13 @@ namespace SharedCopper.SolidWorks.Sync
         }
 
         /// <summary>A new board: an empty assembly and board part in @folder, then the baseline.</summary>
-        public static SwBoard Create(object sw, string folder, string name, IdxMessage baseline)
+        /// <param name="modelFolders">Where to look for SolidWorks parts named like the IDX 3D models.</param>
+        public static SwBoard Create(object sw, string folder, string name, IdxMessage baseline, IEnumerable<string> modelFolders = null)
         {
             folder = Path.GetFullPath(folder);
             Directory.CreateDirectory(folder);
             var b = new SwBoard(sw) { AssemblyPath = Path.Combine(Path.GetFullPath(folder), name + ".SLDASM"), State = new SyncState { Board = name } };
+            if (modelFolders != null) b.ModelFolders.AddRange(modelFolders.Select(Path.GetFullPath));
             if (File.Exists(b.AssemblyPath)) throw new InvalidOperationException($"{b.AssemblyPath} exists");
             Trace("new board part");
             b._part = b.NewDoc(swUserPreferenceStringValue_e.swDefaultTemplatePart);
@@ -540,6 +542,13 @@ namespace SharedCopper.SolidWorks.Sync
             // Projected onto the board: the angle of the local X axis; upside down when the local Z axis points down
             var angle = Math.Atan2(m[4], m[0]) * 180 / Math.PI;
             return Affine.Placement(Geo.Normalize180(angle), m[10] < 0, Math.Round(m[3], 6), Math.Round(m[7], 6));
+        }
+
+        /// <summary>Where SolidWorks has a component's part: its 4x4 in the assembly (row-major, mm, column vectors).</summary>
+        public double[] ComponentMatrix(Entry e)
+        {
+            var comp = ((IAssemblyDoc)_asm).GetComponentByName(e.Component);
+            return comp == null ? null : FromSw(comp.Transform2);
         }
 
         public void SetPlacement(Entry e, Affine p)
