@@ -120,6 +120,37 @@ async function converged(label) {
   const s = await ev(A, () => window.sharedcopper.collab.serverHash());
   return { label, converged: a === b && b === s.hash, seq: s.seq, hash: s.hash.slice(0, 16), alice: a.slice(0, 16), bob: b.slice(0, 16) };
 }
+/** A board's text with every fp_rect's corners in one order (as app/test/project-sync.mjs). */
+function normalizeRects(text) {
+  const lines = text.split("\n");
+  for (let i = 0; i + 2 < lines.length; i++) {
+    if (!lines[i].includes("(fp_rect")) continue;
+    const s = /^(\s*)\(start (\S+) (\S+)\)/.exec(lines[i + 1]);
+    const e = /^(\s*)\(end (\S+) (\S+)\)/.exec(lines[i + 2]);
+    if (!s || !e) continue;
+    const [x0, y0, x1, y1] = [s[2], s[3], e[2], e[3]].map(Number);
+    lines[i + 1] = `${s[1]}(start ${Math.min(x0, x1)} ${Math.min(y0, y1)})`;
+    lines[i + 2] = `${e[1]}(end ${Math.max(x0, x1)} ${Math.max(y0, y1)})`;
+  }
+  return lines.join("\n");
+}
+/**
+ * converged(), where a moved footprint that is rotated or flipped may differ only in its rectangles'
+ * corner order: the page that moved it keeps the library's order, the others get them swapped from the
+ * op (same geometry; ISSUES.md "Protobuf round trip"). That counts as converged (rectOrderOnly).
+ */
+async function convergedRects(label) {
+  const c = await converged(label);
+  if (c.converged) return c;
+  const [a, b, s] = await Promise.all([
+    ev(A, () => window.sharedcopper.collab.boardText()),
+    ev(B, () => window.sharedcopper.collab.boardText()),
+    ev(A, async () => new TextDecoder().decode((await window.sharedcopper.collab.session.serverSave()).data)),
+  ]);
+  const want = normalizeRects(s);
+  const rectOrderOnly = normalizeRects(a) === want && normalizeRects(b) === want;
+  return { ...c, converged: rectOrderOnly, rectOrderOnly };
+}
 const shot = (c, name) => c.page.screenshot({ path: join(out, `${name}-${c.name}.png`) });
 const step = (s) => {
   const ok = s.ok !== false && s.converged !== false;
@@ -946,6 +977,92 @@ try {
         footprint: fp, ref: before.reference, moving, rotated, flipped, orientation: [o0, rotated.orientation, atBob.orientation],
         undoneToStart: undone.hash === start.hash, log, ...undone });
     }
+  }
+
+  // ---- B1k: pcbnew's M and D from the keyboard: the footprint follows the pointer with no button held,
+  //      a click drops it, Esc puts it back; D drags a footprint with the router, its tracks following
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Escape");
+    const kbdMove = async (key, k, px, end) => {
+      const i = await ev(A, (k) => window.sharedcopper.collab.info(k), k);
+      await zoomTo(A, i.x, i.y, 15);
+      await ev(A, (k) => window.sharedcopper.collab.select([k]), k);
+      const p = await toClient(A, i.x, i.y);
+      await A.page.mouse.move(p.x, p.y);
+      await A.page.keyboard.press(key);
+      await waitIn(A, () => !!window.sharedcopper.collab.tool.keyboardDragging, null, 5000).catch(() => {});
+      const during = await ev(A, () => window.sharedcopper.collab.tool.keyboardDragging);
+      for (let s = 1; s <= 10; s++) await A.page.mouse.move(p.x + (s * px) / 10, p.y + s * 2);
+      await A.page.waitForTimeout(300);
+      if (end === "click") await A.page.mouse.click(p.x + px, p.y + 20);
+      else if (end === "force") {
+        await A.page.keyboard.down("Control");
+        await A.page.mouse.click(p.x + px, p.y + 20);
+        await A.page.keyboard.up("Control");
+      } else await A.page.keyboard.press("Escape");
+      await waitIn(A, () => !window.sharedcopper.collab.tool.keyboardDragging, null, 5000).catch(() => {});
+      await settle();
+      return { before: i, during };
+    };
+
+    // M, then Esc: nothing changes
+    const start = await converged("B1k start");
+    const esc = await kbdMove("m", placed, 60, "esc");
+    const escBack = await converged("B1k M Esc");
+    step({ name: "B1k M: the footprint follows the pointer; Esc puts it back", ok: esc.during === "move" && escBack.hash === start.hash,
+      during: esc.during, ...escBack });
+
+    // M, then a click: it lands there, one undo step; Bob has it
+    const depth = await ev(A, () => window.sharedcopper.collab.session.undoStack.length);
+    const m = await kbdMove("m", placed, 60, "click");
+    await waitIn(B, ([k, x]) => window.sharedcopper.collab.info(k).then((i) => i.x !== x), [placed, m.before.x]);
+    const mAfter = await ev(B, (k) => window.sharedcopper.collab.info(k), placed);
+    const mDx = mAfter.x - m.before.x;
+    step({ name: "B1k M, then a click: the footprint lands at the pointer (one undo step); Bob has it",
+      ok: mDx > 0 && mDx % 500000 === 0 && (await ev(A, () => window.sharedcopper.collab.session.undoStack.length)) === depth + 1,
+      dx: mDx, dy: mAfter.y - m.before.y, ...(await converged("B1k M")) });
+
+    // D on a footprint with tracks on its pads: the router's component drag, its tracks follow. Candidates
+    // have a track's box corner inside theirs (most first); one with no track on a pad is undone, the next tried
+    const tracks = (await ev(A, () => window.sharedcopper.collab.list("PCB_TRACK"))).filter((t) => !t.locked);
+    const inside = (b, x, y) => x >= b[0] && y >= b[1] && x <= b[0] + b[2] && y <= b[1] + b[3];
+    const corners = (b) => [[b[0], b[1]], [b[0] + b[2], b[1] + b[3]], [b[0] + b[2], b[1]], [b[0], b[1] + b[3]]];
+    const hits = (f) => tracks.filter((t) => corners(t.bbox).some(([x, y]) => inside(f.bbox, x, y))).length;
+    const fps = (await ev(A, () => window.sharedcopper.collab.list("FOOTPRINT")))
+      .filter((f) => !f.locked && f.bbox[2] < 8e6 && f.bbox[3] < 8e6 && hits(f) > 0)
+      .sort((a, b) => hits(b) - hits(a));
+    let found = null;
+    const tried = [];
+    for (const fp of fps.slice(0, 6)) {
+      const d = await kbdMove("d", fp.kiid, 40, "force");
+      await waitIn(B, ([k, x]) => window.sharedcopper.collab.info(k).then((i) => i.x !== x), [fp.kiid, d.before.x], 8000).catch(() => {});
+      const dAfter = await ev(B, (k) => window.sharedcopper.collab.info(k), fp.kiid);
+      const group = await ev(A, () => window.sharedcopper.collab.session.lastOps.map((o) => ({ kind: o.kind, type: o.type, kiid: o.kiid })));
+      const moved = dAfter.x !== d.before.x && group.some((o) => o.kiid === fp.kiid && o.kind === "modify");
+      const followed = moved ? group.filter((o) => /PCB_TRACK|PCB_ARC|PCB_VIA/.test(o.type)).length : 0;
+      tried.push({ ref: fp.reference, during: d.during, moved, followed });
+      if (moved && followed) {
+        found = { fp, d, dAfter, group, followed };
+        break;
+      }
+      if (moved) {
+        await A.page.keyboard.press("Control+z");
+        await waitIn(B, ([k, x]) => window.sharedcopper.collab.info(k).then((i) => i.x === x), [fp.kiid, d.before.x], 8000).catch(() => {});
+      }
+    }
+    if (!found) step({ name: "B1k D drags a footprint with the router, its tracks following", ok: false, tried });
+    else {
+      const { fp, d, dAfter, group, followed } = found;
+      step({ name: "B1k D: the router drags the footprint, the tracks on its pads follow (one op group); Bob has it",
+        ok: d.during === "drag", ref: fp.reference, dx: dAfter.x - d.before.x, followed, ops: group.length, tried,
+        ...(await convergedRects("B1k D")) });
+      await A.page.keyboard.press("Control+z");
+      await waitIn(B, ([k, x]) => window.sharedcopper.collab.info(k).then((i) => i.x === x), [fp.kiid, d.before.x], 8000).catch(() => {});
+      const undone = await convergedRects("B1k D undo");
+      step({ name: "B1k Ctrl+Z takes back the footprint drag and its tracks", ok: (await ev(B, (k) => window.sharedcopper.collab.info(k), fp.kiid)).x === d.before.x, ...undone });
+    }
+    await A.page.keyboard.press("Escape");
   }
 
   // ---- B2: R rotates, F flips the selected footprint (KiCad's keys)

@@ -48,6 +48,8 @@ KiCad's own pcbnew selection tool runs in your browser:
   **Drag selected** (default), or **Drag any**.
 - **Move, rotate, flip, lock, and delete**: drag a selected footprint to move it (its ratsnest redraws live and its
   nets highlight until dropped); press `R` / `Shift+R` to rotate or `F` to flip either in place or while dragging.
+  Press `M` to move the selection (or the item under the pointer) without holding the button: it follows the pointer
+  until you click, and `Esc` puts it back.
   Press `L` to lock or unlock selected top-level items (locked items cannot move). Press `Delete` or `Backspace` to
   delete (deleting a selected pad promotes the selection to its footprint first; press `Delete` again to delete the
   footprint).
@@ -86,6 +88,11 @@ tracks.
 
 Dragging a selected track or via in the **Select** tool drags it with KiCad's 45° router drag. Everyone connected sees
 your route preview as you draw, and finishing commits the route as one undoable edit.
+
+Press `D` (pcbnew's Drag) on a selected track, via, or footprint, or with the pointer over one, to drag it with the router
+without holding the button: tracks and vias drag 45°, and a footprint moves with the tracks on its pads following
+(pushing others aside in shove mode). Click to drop it, or press `Esc` to put it back. `D` on anything else moves it as
+`M` does. Hold `Ctrl` while clicking to commit a drag that breaks the rules.
 
 ## Copper zones
 

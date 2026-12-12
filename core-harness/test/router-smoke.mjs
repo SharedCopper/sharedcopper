@@ -29,6 +29,23 @@ const J = JSON.parse;
 const pro = boardPath.replace(/\.kicad_pcb$/, ".kicad_pro");
 const load = () => core.loadBoard(readFileSync(boardPath), existsSync(pro) ? readFileSync(pro) : null);
 const sha = (u8) => createHash("sha256").update(u8).digest("hex").slice(0, 16);
+/**
+ * A board's text with every fp_rect's corners in one order: a moved footprint that is rotated or flipped
+ * comes back with them swapped on the other copies (ISSUES.md "Protobuf round trip"; app/test/cvpcb.mjs).
+ */
+function normalizeRects(u8) {
+  const lines = new TextDecoder().decode(u8).split("\n");
+  for (let i = 0; i + 2 < lines.length; i++) {
+    if (!lines[i].includes("(fp_rect")) continue;
+    const s = /^(\s*)\(start (\S+) (\S+)\)/.exec(lines[i + 1]);
+    const e = /^(\s*)\(end (\S+) (\S+)\)/.exec(lines[i + 2]);
+    if (!s || !e) continue;
+    const [x0, y0, x1, y1] = [s[2], s[3], e[2], e[3]].map(Number);
+    lines[i + 1] = `${s[1]}(start ${Math.min(x0, x1)} ${Math.min(y0, y1)})`;
+    lines[i + 2] = `${e[1]}(end ${Math.max(x0, x1)} ${Math.max(y0, y1)})`;
+  }
+  return lines.join("\n");
+}
 const out = { board: boardPath.split("/").pop(), checks: [], timings: {}, routes: [] };
 const strip = (v) => JSON.parse(JSON.stringify(v ?? {}, (k, x) => (typeof x === "string" && x.length > 160 ? `<${x.length} chars>` : x)));
 const check = (name, ok, extra) => {
@@ -68,7 +85,7 @@ function serverApply(ops) {
   return { ok: rb.ok, error: rb.error, seq };
 }
 const converged = () => {
-  const h = [S, A, B].map((x) => sha(core.collabSave(x)));
+  const h = [S, A, B].map((x) => sha(normalizeRects(core.collabSave(x))));
   return { same: new Set(h).size === 1, hashes: h };
 };
 const share = (name, ops) => {
@@ -171,7 +188,7 @@ function route(edge, { mode = "walkaround", steps = 12, via = false } = {}) {
     const [x, y, w, h] = t.bbox;
     if (Math.max(w, h) < 2_000_000) continue;
     const cx = x + w / 2, cy = y + h / 2;
-    const b = J(core.routerDragBegin(A, cx, cy, false, 0));
+    const b = J(core.routerDragBegin(A, cx, cy, false, 0, ""));
     if (!b.ok) continue;
     let m;
     for (let i = 1; i <= 8; i++) m = timed("drag-move", () => J(core.routerDragMove(A, cx + i * 40_000, cy + i * 40_000, 0)));
@@ -183,6 +200,58 @@ function route(edge, { mode = "walkaround", steps = 12, via = false } = {}) {
     break;
   }
   check("drag: found a draggable track", done);
+}
+
+// 5b. Drag a footprint with the router (pcbnew's D on a footprint, the component drag): Esc puts it
+//     back; a drop moves it and its tracks follow, in one op group
+{
+  // Footprints with a track ending on them (a corner of the track's box inside the footprint's)
+  const trackBoxes = J(core.listItems(A, "PCB_TRACK", 0)).map((t) => t.bbox);
+  const inside = (b, x, y) => x >= b[0] && y >= b[1] && x <= b[0] + b[2] && y <= b[1] + b[3];
+  const fps = J(core.listItems(A, "FOOTPRINT", 0)).filter((f) => !f.locked
+    && trackBoxes.some(([x, y, w, h]) => [[x, y], [x + w, y + h], [x + w, y], [x, y + h]].some(([px, py]) => inside(f.bbox, px, py))));
+  let done = false;
+  for (const f of fps.slice(0, 40)) {
+    const [x, y, w, h] = f.bbox;
+    const cx = x + w / 2, cy = y + h / 2;
+    const ids = JSON.stringify([f.kiid]);
+    const b = J(core.routerDragBegin(A, cx, cy, false, 0, ids));
+    if (!b.ok) continue;
+    const m = J(core.routerDragMove(A, cx + 500_000, cy, 0));
+    const c = J(core.routerDragCancel(A));
+    const cancelled = c.ok && (c.ops ?? []).length === 0 && converged().same;
+    const b2 = J(core.routerDragBegin(A, cx, cy, false, 0, ids));
+    let m2;
+    for (let i = 1; i <= 8; i++) m2 = timed("fp-drag-move", () => J(core.routerDragMove(A, cx + i * 100_000, cy, 0)));
+    const r = J(core.routerDragEnd(A, cx + 800_000, cy, 2));
+    const ops = r.ops ?? [];
+    const moved = ops.some((o) => o.kiid === f.kiid && o.kind === "modify");
+    const tracks = ops.filter((o) => /PCB_TRACK|PCB_ARC|PCB_VIA/.test(o.type)).length;
+    if (!moved || !tracks) {
+      // A footprint with no tracks on it: keep the move (shared to all three copies), try another
+      if (ops.length) share("footprint drag (no tracks)", ops);
+      continue;
+    }
+    const after = J(core.listItems(A, "FOOTPRINT", 0)).find((x) => x.kiid === f.kiid);
+    out.footprintDrag = { kiid: f.kiid, state: b.state?.dragging, offset: m.state?.footprint, last: m2.state?.footprint,
+      ops: ops.length, tracks, dx: after.bbox[0] - x, dy: after.bbox[1] - y };
+    check("footprint drag: the router's component drag, its offset reported", b.ok && b.state.dragging && b2.ok
+      && m.state?.footprint?.kiid === f.kiid && m.state.footprint.dx > 0, out.footprintDrag);
+    check("footprint drag: Esc puts it back, no ops", cancelled, { c: c.ops?.length });
+    check("footprint drag: the footprint moved and its tracks followed, one group", moved && tracks > 0
+      && Math.abs(out.footprintDrag.dx - 800_000) <= 100_000 && Math.abs(out.footprintDrag.dy) <= 100_000, out.footprintDrag);
+    share("footprint drag", ops);
+    done = true;
+    break;
+  }
+  check("footprint drag: found a footprint with tracks to drag", done, { candidates: fps.length });
+  // Tracks and vias by kiid (D on a selection): the drag starts on the one nearest the pointer
+  const t = J(core.listItems(A, "PCB_TRACK", 0)).find((x) => !x.locked && Math.max(x.bbox[2], x.bbox[3]) > 2_000_000);
+  const [tx, ty, tw, th] = t.bbox;
+  const b = J(core.routerDragBegin(A, tx + tw / 2 + 3_000_000, ty + th / 2, false, 0, JSON.stringify([t.kiid])));
+  const c = J(core.routerDragCancel(A));
+  check("track drag by kiid: starts away from the track, Esc changes nothing", b.ok && b.state.dragging && c.ok
+    && (c.ops ?? []).length === 0 && converged().same, { b: b.error, c: c.ops?.length });
 }
 
 // 8. Differential pair (pcbnew's Route Differential Pair, 6): a pair's nets by KiCad's suffixes

@@ -70,7 +70,7 @@ std::string RouterInfo( int aBoard );
 /// Drag existing tracks and vias with the router (KiCad's drag 45° / free angle): begin on the
 /// track or via under the point, follow the pointer, end (commit, Ctrl: even with violations in
 /// highlight mode) or cancel.
-std::string RouterDragBegin( int aBoard, double aX, double aY, bool aFreeAngle, int aMods );
+std::string RouterDragBegin( int aBoard, double aX, double aY, bool aFreeAngle, int aMods, const std::string& aKiidsJson );
 std::string RouterDragMove( int aBoard, double aX, double aY, int aMods );
 std::string RouterDragEnd( int aBoard, double aX, double aY, int aMods );
 std::string RouterDragCancel( int aBoard );

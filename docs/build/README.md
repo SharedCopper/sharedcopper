@@ -210,8 +210,9 @@ bash scripts/collab-test.sh            # server + two headless Chromium clients:
 
 ```bash
 bash scripts/router/smoke.sh           # core-level: KiCad's router on the ESP-XB2 head test copy, routes,
-                                       # via, shove, cancel, drag 45°; a project-file op (net class, presets)
-                                       # routed on at once; 3 copies converge; router timings
+                                       # via, shove, cancel, drag 45°, a footprint dragged with its tracks (D),
+                                       # a differential pair; a project-file op (net class, presets) routed on
+                                       # at once; 3 copies converge; router timings
 bash scripts/zones/smoke.sh            # core-level: draw a zone, settings, corners, fills, a fill job, automatic
                                        # refill of the zones an edit leaves stale; converge
 bash scripts/basics/smoke.sh           # core-level: rotate, flip, box selection, copy/paste (KiCad's format)

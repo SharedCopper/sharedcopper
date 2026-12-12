@@ -87,7 +87,7 @@
  *   routerStart(h, x, y, layer, mods), routerMove(h, x, y, mods), routerClick(h, x, y, mods),
  *   routerFinish(h), routerCancel(h), routerUndoSegment(h), routerSwitchLayer(h, layer),
  *   routerPlaceVia(h, type), routerFlipPosture(h), routerConfigure(h, json), routerInfo(h),
- *   routerDragBegin(h, x, y, freeAngle, mods), routerDragMove(h, x, y, mods),
+ *   routerDragBegin(h, x, y, freeAngle, mods, kiidsJson), routerDragMove(h, x, y, mods),
  *   routerDragEnd(h, x, y, mods), routerDragCancel(h)
  *
  * Drawing tools (pcb_drawing.h; every call returns JSON {ok, tool, inProgress, layer, preview?, ops?, ...}):

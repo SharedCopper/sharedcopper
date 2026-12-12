@@ -16,10 +16,13 @@
 #include <board.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
+#include <connectivity/connectivity_algo.h>
+#include <connectivity/connectivity_data.h>
 #include <drc/drc_engine.h>
 #include <footprint.h>
 #include <layer_ids.h>
 #include <lset.h>
+#include <pad.h>
 #include <pcb_track.h>
 #include <pcbnew_settings.h>
 #include <router/pns_arc.h>
@@ -32,13 +35,16 @@
 #include <router/pns_router.h>
 #include <router/pns_routing_settings.h>
 #include <router/pns_segment.h>
+#include <router/pns_solid.h>
 #include <router/pns_sizes_settings.h>
 #include <router/pns_tool_base.h>
 #include <router/pns_via.h>
+#include <settings/settings_manager.h>
 #include <tool/tool_event.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_grid_helper.h>
 #include <view/view.h>
+#include <zone.h>
 
 #include <nlohmann/json.hpp>
 
@@ -595,13 +601,19 @@ public:
     // -----------------------------------------------------------------------------------------
     // Dragging (ROUTER_TOOL::performDragging, drag 45 / free angle)
 
-    json DragBegin( double aX, double aY, bool aFreeAngle, int aMods )
+    /// @a aKiids: the items to drag (pcbnew's D on a selection, ROUTER_TOOL::InlineDrag); empty: what
+    /// is under the pointer (a press on a track in the select tool).
+    json DragBegin( double aX, double aY, bool aFreeAngle, int aMods, const json& aKiids )
     {
         if( m_router->RoutingInProgress() )
             return error( "already routing" );
 
         m_router->ClearViewDecorations();
         TOOL_EVENT evt = Motion( aX, aY, aMods );
+
+        if( aKiids.is_array() && !aKiids.empty() )
+            return dragItems( aKiids, VECTOR2I( KiROUND( aX ), KiROUND( aY ) ), aFreeAngle );
+
         updateStartItem( evt, true );
 
         if( !m_startItem || !m_startItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T ) )
@@ -637,6 +649,10 @@ public:
         TOOL_EVENT evt = Motion( aX, aY, aMods );
         updateEndItem( evt );
         m_router->Move( m_endSnapPoint, m_endItem );
+
+        if( m_dragFootprint )
+            footprintDragFeedback( m_endSnapPoint - m_dragOrigin );
+
         return result();
     }
 
@@ -676,6 +692,237 @@ public:
     bool m_inCall = false;
 
 private:
+    /// ROUTER_TOOL::InlineDrag for given items: one footprint (the router's component drag: its
+    /// pads, zones and copper or edge shapes as solids, the tracks on them following), or tracks
+    /// and vias (the segment or multi-segment dragger). The drag starts on the dragged item
+    /// nearest @a aPointer.
+    json dragItems( const json& aKiids, const VECTOR2I& aPointer, bool aFreeAngle )
+    {
+        std::vector<BOARD_ITEM*> items;
+
+        for( const json& id : aKiids )
+        {
+            BOARD_ITEM* item = id.is_string() ? board()->ResolveItem( KIID( id.get<std::string>() ), true ) : nullptr;
+
+            if( !item )
+                return error( "drag: no item " + id.dump() );
+
+            if( item->IsLocked() )
+                return error( "The selected item is locked." );
+
+            items.push_back( item );
+        }
+
+        // The world may be stale after a move (InlineDrag syncs it too)
+        m_router->SyncWorld();
+        PNS::NODE*    world = m_router->GetWorld();
+        PNS::ITEM_SET itemsToDrag;
+        FOOTPRINT*    footprint = nullptr;
+
+        if( items.size() == 1 && items[0]->Type() == PCB_FOOTPRINT_T )
+        {
+            footprint = static_cast<FOOTPRINT*>( items[0] );
+
+            for( PAD* pad : footprint->Pads() )
+            {
+                // A padstack with per-layer geometry is more than one router solid
+                for( PNS::ITEM* solid : world->FindItemsByParent( pad ) )
+                    itemsToDrag.Add( solid );
+            }
+
+            // A footprint with no copper the router can see cannot be dragged
+            if( !itemsToDrag.Count( PNS::ITEM::SOLID_T ) )
+                return error( "this footprint has no pads the router can drag" );
+
+            for( ZONE* zone : footprint->Zones() )
+            {
+                for( PNS::ITEM* solid : world->FindItemsByParent( zone ) )
+                    itemsToDrag.Add( solid );
+            }
+
+            for( BOARD_ITEM* shape : footprint->GraphicalItems() )
+            {
+                if( shape->GetLayer() == Edge_Cuts || shape->GetLayer() == Margin || IsCopperLayer( shape->GetLayer() ) )
+                {
+                    for( PNS::ITEM* solid : world->FindItemsByParent( shape ) )
+                        itemsToDrag.Add( solid );
+                }
+            }
+        }
+        else
+        {
+            for( BOARD_ITEM* item : items )
+            {
+                PNS::ITEM* pnsItem = world->FindItemByParent( item );
+
+                if( !pnsItem || !pnsItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T | PNS::ITEM::VIA_T ) )
+                    return error( "the router drags tracks, vias and one footprint" );
+
+                itemsToDrag.Add( pnsItem );
+            }
+        }
+
+        // Start on the dragged item nearest the pointer
+        int         layer = pns( m_activeLayer );
+        PNS::ITEM*  closest = nullptr;
+        SEG::ecoord closestDistSq = std::numeric_limits<SEG::ecoord>::max();
+
+        for( PNS::ITEM* item : itemsToDrag.Items() )
+        {
+            const SHAPE* shape = item->Shape( layer );
+
+            if( !shape )
+                continue;
+
+            SEG::ecoord distSq = shape->SquaredDistance( aPointer, 0 );
+
+            if( distSq < closestDistSq )
+            {
+                closestDistSq = distSq;
+                closest = item;
+            }
+        }
+
+        VECTOR2I p = aPointer;
+        m_startItem = closest;
+
+        if( closest )
+            p = snapToItem( closest, aPointer );
+
+        // A footprint moves by whole grid steps from the pointer, as InlineDrag's cursor
+        if( footprint )
+            p = KiROUND( controls()->GetCursorPosition( true ) );
+
+        int mode = PNS::DM_ANY | ( aFreeAngle && !footprint ? PNS::DM_FREE_ANGLE : 0 );
+
+        if( !m_router->StartDragging( p, itemsToDrag, mode ) )
+        {
+            m_startItem = nullptr;
+            wxString why = m_router->FailureReason();
+            return error( why.IsEmpty() ? std::string( "cannot drag this" ) : utf8( why ) );
+        }
+
+        if( closest && closest->Net() )
+            highlightNets( true, { closest->Net() } );
+
+        m_gridHelper->SetAuxAxes( true, p );
+        m_startSnapPoint = p;
+        m_endSnapPoint = p;
+
+        if( footprint )
+        {
+            m_dragFootprint = footprint;
+            m_dragOrigin = p;
+            m_dragOffset = VECTOR2I( 0, 0 );
+            startFootprintRatsnest();
+            view()->ClearPreview();
+            view()->InitPreview();
+        }
+
+        // Prime the collision detection (InlineDrag)
+        m_router->Move( p, nullptr );
+
+        if( m_dragFootprint )
+            footprintDragFeedback( VECTOR2I( 0, 0 ) );
+
+        return result();
+    }
+
+    /// The footprint's pads whose ratsnest follows it (InlineDrag's dynamicItems).
+    void startFootprintRatsnest()
+    {
+        PCBNEW_SETTINGS*                   cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
+        const bool                         showAll = cfg && cfg->m_Display.m_ShowModuleRatsnest;
+        std::shared_ptr<CONNECTIVITY_DATA> connectivity = board()->GetConnectivity();
+
+        m_dragRatsnest.clear();
+
+        for( PAD* pad : m_dragFootprint->Pads() )
+        {
+            if( ( pad->GetLocalRatsnestVisible() || showAll ) && !connectivity->GetRatsnestForPad( pad ).empty() )
+                m_dragRatsnest.push_back( pad );
+        }
+
+        if( m_dragRatsnest.empty() )
+            return;
+
+        m_dragDynamic = std::make_unique<CONNECTIVITY_DATA>( connectivity, m_dragRatsnest, true );
+        connectivity->BlockRatsnestItems( m_dragRatsnest );
+    }
+
+    /// What InlineDrag draws while a footprint follows the pointer: the router shows its pads (and
+    /// the tracks it pushes), the preview the rest of the footprint moved by @a aOffset, the
+    /// footprint itself hidden, its ratsnest from where it would land.
+    void footprintDragFeedback( const VECTOR2I& aOffset )
+    {
+        FOOTPRINT* footprint = m_dragFootprint;
+        view()->ClearPreview();
+
+        auto preview = [&]( BOARD_ITEM* aItem )
+        {
+            BOARD_ITEM* copy = static_cast<BOARD_ITEM*>( aItem->Clone() );
+            copy->Move( aOffset );
+            view()->AddToPreview( copy );
+        };
+
+        for( BOARD_ITEM* drawing : footprint->GraphicalItems() )
+        {
+            preview( drawing );
+            view()->Hide( drawing, true );
+        }
+
+        for( PAD* pad : footprint->Pads() )
+        {
+            // Pads with copper or holes are the router's
+            if( ( pad->GetLayerSet() & LSET::AllCuMask() ).none() && pad->GetDrillSize().x == 0 )
+                preview( pad );
+
+            view()->Hide( pad, true );
+        }
+
+        preview( &footprint->Reference() );
+        view()->Hide( &footprint->Reference(), true );
+        preview( &footprint->Value() );
+        view()->Hide( &footprint->Value(), true );
+
+        if( m_dragDynamic )
+        {
+            m_dragDynamic->Move( aOffset - m_dragOffset );
+            board()->GetConnectivity()->ComputeLocalRatsnest( m_dragRatsnest, m_dragDynamic.get(), aOffset );
+            SHAREDCOPPER::ViewerLocalRatsnestChanged( m_boardHandle );
+        }
+
+        m_dragOffset = aOffset;
+    }
+
+    /// The footprint drag is over: the footprint shown again, the preview and its ratsnest gone.
+    void endFootprintDrag()
+    {
+        FOOTPRINT* footprint = m_dragFootprint;
+        m_dragFootprint = nullptr;
+
+        for( BOARD_ITEM* drawing : footprint->GraphicalItems() )
+            view()->Hide( drawing, false );
+
+        view()->Hide( &footprint->Reference(), false );
+        view()->Hide( &footprint->Value(), false );
+
+        for( PAD* pad : footprint->Pads() )
+            view()->Hide( pad, false );
+
+        view()->ClearPreview();
+        view()->ShowPreview( false );
+
+        if( m_dragDynamic )
+        {
+            board()->GetConnectivity()->ClearLocalRatsnest();
+            m_dragDynamic.reset();
+            SHAREDCOPPER::ViewerLocalRatsnestChanged( m_boardHandle );
+        }
+
+        m_dragRatsnest.clear();
+    }
+
     int pns( PCB_LAYER_ID aLayer ) const { return m_iface->GetPNSLayerFromBoardLayer( aLayer ); }
 
     PCB_LAYER_ID startLayer()
@@ -945,6 +1192,9 @@ private:
 
     json endInteraction()
     {
+        if( m_dragFootprint )
+            endFootprintDrag();
+
         m_router->StopRouting();
         m_router->ClearViewDecorations();
         m_startItem = nullptr;
@@ -1076,7 +1326,15 @@ private:
 
         json s;
         s["routing"] = busy && state == PNS::ROUTER::ROUTE_TRACK;
-        s["dragging"] = busy && state == PNS::ROUTER::DRAG_SEGMENT;
+        s["dragging"] = busy && ( state == PNS::ROUTER::DRAG_SEGMENT || state == PNS::ROUTER::DRAG_COMPONENT );
+
+        // A footprint the router drags: how far it has come (presence)
+        if( busy && m_dragFootprint )
+        {
+            s["footprint"] = { { "kiid", m_dragFootprint->m_Uuid.AsStdString() },
+                               { "dx", m_dragOffset.x },
+                               { "dy", m_dragOffset.y } };
+        }
 
         switch( m_router->Settings().Mode() )
         {
@@ -1151,6 +1409,12 @@ private:
     PCB_LAYER_ID m_pairBottom = B_Cu;
     /// What the next route is: one track, or a differential pair (pcbnew's X and 6)
     PNS::ROUTER_MODE m_routeMode = PNS::PNS_MODE_ROUTE_SINGLE;
+    /// A footprint the router drags (its component drag), the drag's start and its offset so far
+    FOOTPRINT*       m_dragFootprint = nullptr;
+    VECTOR2I         m_dragOrigin;
+    VECTOR2I         m_dragOffset;
+    std::vector<BOARD_ITEM*>           m_dragRatsnest;
+    std::unique_ptr<CONNECTIVITY_DATA> m_dragDynamic;
     bool         m_ready = false;
     bool         m_dirty = false;
     BOARD*       m_watched = nullptr;
@@ -1296,9 +1560,11 @@ std::string SHAREDCOPPER::RouterInfo( int aBoard )
 }
 
 
-std::string SHAREDCOPPER::RouterDragBegin( int aBoard, double aX, double aY, bool aFreeAngle, int aMods )
+std::string SHAREDCOPPER::RouterDragBegin( int aBoard, double aX, double aY, bool aFreeAngle, int aMods,
+                                           const std::string& aKiidsJson )
 {
-    return call( aBoard, aX, aY, [&]( WEB_ROUTER_TOOL& t ) { return t.DragBegin( aX, aY, aFreeAngle, aMods ); } );
+    json kiids = aKiidsJson.empty() ? json() : json::parse( aKiidsJson, nullptr, false );
+    return call( aBoard, aX, aY, [&]( WEB_ROUTER_TOOL& t ) { return t.DragBegin( aX, aY, aFreeAngle, aMods, kiids ); } );
 }
 
 

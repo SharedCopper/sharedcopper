@@ -127,6 +127,13 @@ export class SelectMoveTool implements ToolHandler {
   private pointDrag = false;
   private drag: MoveDrag | null = null;
   private rdrag: { began: Promise<boolean>; moves: MoveQueue; hover: boolean } | null = null;
+  /**
+   * A move or drag started from the keyboard (pcbnew's M and D): the items follow the pointer with
+   * no button held, a click drops them, Esc puts them back.
+   */
+  private kbd: "move" | "drag" | null = null;
+  /** The click that dropped a keyboard move is not a selection click. */
+  private swallowClick = false;
   private areaMoves: MoveQueue | null = null;
   private lastPresence = 0;
   /** The page's panels have the latest selection (setSelection() publishes asynchronously). */
@@ -155,6 +162,12 @@ export class SelectMoveTool implements ToolHandler {
     this.heldMods = modsOf(e);
     this.lastArea = null;
     this.stopLongPress();
+    if (this.kbd) {
+      // pcbnew: the click that ends an interactive move drops the items there
+      this.swallowClick = true;
+      void this.dropKeyboardDrag(world);
+      return Promise.resolve(false);
+    }
     this.handleDrag = this.zoneEditor?.handleAt(css) ?? null;
     // The second press of a double click is not a click of its own (wx reports a double click)
     this.pressAt = { world, css, consumed: false, second: e.detail >= 2 };
@@ -175,6 +188,10 @@ export class SelectMoveTool implements ToolHandler {
   hover(world: Point, e: PointerEvent) {
     this.pointer = world;
     this.heldMods = modsOf(e);
+    if (this.kbd) {
+      this.dragMove(world);
+      return;
+    }
     this.pointEditor?.hover(world, this.heldMods);
     if (!this.zoneEditor?.zone) return;
     // Relative to the stage (worldToCss's frame), not the canvas, which moves with pending zooms and pans
@@ -191,6 +208,10 @@ export class SelectMoveTool implements ToolHandler {
     this.stopLongPress();
     const at = this.pressAt;
     this.pressAt = null;
+    if (this.swallowClick) {
+      this.swallowClick = false;
+      return;
+    }
     if (this.handleDrag) {
       this.handleDrag = null;
       return;
@@ -211,6 +232,7 @@ export class SelectMoveTool implements ToolHandler {
   pressEnded() {
     this.stopLongPress();
     this.pressAt = null;
+    this.swallowClick = false;
   }
 
   doubleClick(world: Point, e: MouseEvent) {
@@ -323,17 +345,19 @@ export class SelectMoveTool implements ToolHandler {
     }
     if (this.rdrag) {
       const rd = this.rdrag;
+      // Ctrl at the drop commits a drag that breaks the rules: read now, the key may be up by the time it lands
+      const mods = this.heldMods;
       this.rdrag = null;
       rd.moves.clear();
       await rd.moves.flush();
       this.routerDragState = null;
       if (await rd.began) {
         await this.session.endDrag(async () => {
-          const r = await this.core.request("sharedcopper.router.v1.DragEnd", { x: world.x, y: world.y });
+          const r = await this.core.request("sharedcopper.router.v1.DragEnd", { x: world.x, y: world.y, mods });
           if (r.error) this.callbacks.onMessage?.(r.error);
           return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
         });
-        this.session.presence({ route: null });
+        this.session.presence({ route: null, drag: null });
       }
       await this.endAction(rd.hover);
       return;
@@ -375,9 +399,10 @@ export class SelectMoveTool implements ToolHandler {
 
   // ---- Keyboard and panel actions
 
-  /** Esc: the selection, else the net highlight (pcbnew's default). */
+  /** Esc: a keyboard move or drag goes back, else the selection, else the net highlight (pcbnew's default). */
   async cancel() {
     this.menu.cancel();
+    if (this.kbd) return this.cancelKeyboardDrag();
     // Esc during a handle drag: the handle goes back (pcbnew reverts the drag)
     if (this.pointDrag) {
       this.pointDrag = false;
@@ -401,6 +426,83 @@ export class SelectMoveTool implements ToolHandler {
     const { items } = await this.core.request("sharedcopper.select.v1.Candidates", { x: this.pointer.x, y: this.pointer.y });
     const hit = items.find((i: HitItem) => i.net > 0);
     await this.view.highlightNet(hit && hit.net !== this.view.highlightedNet ? hit.net : 0);
+  }
+
+  /** A keyboard move or drag in progress (M, D, a paste that follows the pointer). */
+  get keyboardDragging() {
+    return this.kbd;
+  }
+
+  /**
+   * M: pcbnew's interactive Move. What EDIT_TOOL's move takes (the selection, or the item under the
+   * pointer) follows the pointer from here; a click drops it, R / F turn and flip it on the way, Esc
+   * puts it back. One change, as a mouse drag.
+   */
+  async moveFromKeyboard() {
+    if (this.drag || this.rdrag || this.kbd) return null;
+    const a = await this.forAction("move");
+    if (!a?.items?.length) return null;
+    this.kbd = "move";
+    this.startMove(this.pointer, a.items, !!a.hover);
+    return a;
+  }
+
+  /**
+   * D: pcbnew's Drag (EDIT_TOOL::Drag): tracks and vias with the router's drag 45°, a footprint with
+   * its tracks following (the router's component drag); anything else moves as with M.
+   */
+  async dragFromKeyboard() {
+    if (this.drag || this.rdrag || this.kbd) return null;
+    const a = await this.forAction("drag");
+    if (!a?.items?.length) return null;
+    const infos = await Promise.all(a.items.map((kiid) => this.core.request("sharedcopper.edit.v1.ItemInfo", { kiid }).then((x) => x.info)));
+    const classes = infos.map((i) => i?.class);
+    const routable = classes.every((c) => c === "PCB_TRACK" || c === "PCB_ARC" || c === "PCB_VIA");
+    const footprint = classes.length === 1 && classes[0] === "FOOTPRINT";
+    if (!routable && !footprint) {
+      this.kbd = "move";
+      this.startMove(this.pointer, a.items, !!a.hover);
+      return a;
+    }
+    this.kbd = "drag";
+    this.startRouterDrag(this.pointer, false, !!a.hover, a.items);
+    return a;
+  }
+
+  private async dropKeyboardDrag(world: Point) {
+    this.kbd = null;
+    await this.dragEnd(world);
+  }
+
+  private async cancelKeyboardDrag() {
+    this.kbd = null;
+    const d = this.drag;
+    if (d) {
+      this.drag = null;
+      this.session.presence({ drag: null });
+      if (await d.began) {
+        await this.session.endDrag(async () => {
+          await this.core.request("sharedcopper.edit.v1.DragCancel", {});
+          return {};
+        });
+      }
+      await this.endAction(d.hover);
+    }
+    const rd = this.rdrag;
+    if (rd) {
+      this.rdrag = null;
+      rd.moves.clear();
+      await rd.moves.flush();
+      this.routerDragState = null;
+      if (await rd.began) {
+        await this.session.endDrag(async () => {
+          await this.core.request("sharedcopper.router.v1.DragCancel", {});
+          return {};
+        });
+        this.session.presence({ route: null, drag: null });
+      }
+      await this.endAction(rd.hover);
+    }
   }
 
   /** What the core's EDIT_TOOL action takes (the selection, or the item under the pointer). */
@@ -676,9 +778,14 @@ export class SelectMoveTool implements ToolHandler {
     return r;
   }
 
-  /** Drag tracks and vias with KiCad's router: their neighbours follow (drag 45° or free angle). */
-  private startRouterDrag(start: Point, freeAngle: boolean, hover: boolean) {
+  /**
+   * Drag tracks and vias with KiCad's router: their neighbours follow (drag 45° or free angle). @a
+   * kiids: the items to drag (a footprint: the router's component drag); else what is under @a start.
+   */
+  private startRouterDrag(start: Point, freeAngle: boolean, hover: boolean, kiids?: string[]) {
     let began: Promise<boolean> = Promise.resolve(false);
+    // A footprint the router drags shows to collaborators as a move does (its box at the offset)
+    let box: Promise<Box> | null = null;
     const moves = new MoveQueue(async (p) => {
       if (!(await began)) return;
       const r = await this.core.request("sharedcopper.router.v1.DragMove", p);
@@ -686,12 +793,15 @@ export class SelectMoveTool implements ToolHandler {
       const now = performance.now();
       if (now - this.lastPresence > 30) {
         this.lastPresence = now;
-        this.session.presence({ route: routePresence(r.state) });
+        const fp = r.state?.footprint;
+        if (fp) box ??= this.boxOf([fp.kiid]);
+        const drag = fp && box ? { kiids: [fp.kiid], bbox: await box, dx: fp.dx, dy: fp.dy } : null;
+        this.session.presence({ route: routePresence(r.state), drag });
       }
     });
     began = this.session
       .beginDrag(async () => {
-        const r = await this.core.request("sharedcopper.router.v1.DragBegin", { x: start.x, y: start.y, freeAngle });
+        const r = await this.core.request("sharedcopper.router.v1.DragBegin", { x: start.x, y: start.y, freeAngle, kiids });
         if (!r.ok) this.callbacks.onMessage?.(`Can't drag: ${r.error}`);
         return { ok: r.ok, error: r.error };
       })

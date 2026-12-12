@@ -842,6 +842,8 @@ export interface RouterState {
   /** A pair: both its nets (routing), its width and gaps from the rules or the chosen preset. */
   nets?: string[];
   diffPair?: { width: number; gap: number; viaGap: number; widthSource: string; gapSource: string };
+  /** A footprint the router drags (D): how far it has come from where it was, nm. */
+  footprint?: { kiid: string; dx: number; dy: number };
 }
 
 export interface RouterResult {
@@ -2032,7 +2034,8 @@ export interface Requests {
   "sharedcopper.router.v1.FlipPosture": [Record<string, never>, RouterResult];
   "sharedcopper.router.v1.Configure": [RouterConfig, RouterResult];
   "sharedcopper.router.v1.Info": [Record<string, never>, RouterInfo];
-  "sharedcopper.router.v1.DragBegin": [RouterPoint & { freeAngle?: boolean }, RouterResult];
+  /** kiids: the items to drag (D on a selection: tracks and vias, or one footprint); else what is at the point. */
+  "sharedcopper.router.v1.DragBegin": [RouterPoint & { freeAngle?: boolean; kiids?: string[] }, RouterResult];
   "sharedcopper.router.v1.DragMove": [RouterPoint, RouterResult];
   "sharedcopper.router.v1.DragEnd": [RouterPoint, RouterResult];
   "sharedcopper.router.v1.DragCancel": [Record<string, never>, RouterResult];

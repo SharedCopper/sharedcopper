@@ -144,7 +144,7 @@ interface KiCadCore {
   routerFlipPosture(board: number): string;
   routerConfigure(board: number, json: string): string;
   routerInfo(board: number): string;
-  routerDragBegin(board: number, x: number, y: number, freeAngle: boolean, mods: number): string;
+  routerDragBegin(board: number, x: number, y: number, freeAngle: boolean, mods: number, kiidsJson: string): string;
   routerDragMove(board: number, x: number, y: number, mods: number): string;
   routerDragEnd(board: number, x: number, y: number, mods: number): string;
   routerDragCancel(board: number): string;
@@ -1189,8 +1189,8 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.router.v1.Info"() {
     return edit((c, b) => c.routerInfo(b));
   },
-  "sharedcopper.router.v1.DragBegin"({ x, y, mods, freeAngle }) {
-    return edit((c, b) => c.routerDragBegin(b, x, y, !!freeAngle, mods ?? 0));
+  "sharedcopper.router.v1.DragBegin"({ x, y, mods, freeAngle, kiids }) {
+    return edit((c, b) => c.routerDragBegin(b, x, y, !!freeAngle, mods ?? 0, kiids?.length ? JSON.stringify(kiids) : ""));
   },
   "sharedcopper.router.v1.DragMove"({ x, y, mods }) {
     return edit((c, b) => c.routerDragMove(b, x, y, mods ?? 0));

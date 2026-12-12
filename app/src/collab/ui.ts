@@ -1243,6 +1243,29 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void createArray.open();
       return;
     }
+    // A move or drag from M / D in progress: R and F turn and flip it, Esc puts it back, a click drops it
+    if (toolName === "select" && tool.keyboardDragging) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        void tool.cancel();
+      } else if (k === "r" && !mod) {
+        e.preventDefault();
+        void tool.rotateSelection(e.shiftKey ? -90 : 90);
+      } else if (k === "f" && !mod) {
+        e.preventDefault();
+        void tool.flipSelection();
+      }
+      return;
+    }
+    // pcbnew's Move (M) and Drag (D): the selection, or the item under the pointer, follows the pointer
+    if (toolName === "select" && (k === "m" || k === "d") && !mod && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      const verb = k === "m" ? "move" : "drag";
+      void (k === "m" ? tool.moveFromKeyboard() : tool.dragFromKeyboard()).then((a) => {
+        if (!a) page.status(`Nothing to ${verb} here`);
+      });
+      return;
+    }
     if (k === "a" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       void openChooser();

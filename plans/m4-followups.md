@@ -40,7 +40,8 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
        the refilled zone; undo byte for byte) on sentinel 2026-12-12.
 2. [x] Differential pairs (PNS diff pair mode, key 6, width/gap from the net class / board setup). Router smoke
        (one pair pad to pad), layout test R8 on Cairo and WebGPU, sentinel 2026-12-12.
-3. [ ] D (drag with the router, footprints included: `DM_COMPONENT`) and M (move) keys.
+3. [x] D (drag with the router, footprints included: `DM_COMPONENT`) and M (move) keys. Router smoke (footprint drag:
+       Esc, drop with tracks following; tracks by kiid), layout test B1k, sentinel 2026-12-12.
 4. [ ] Rotation angle setting (pcbnew's per-board `m_RotationAngle`? check) used by R everywhere.
 5. [ ] Paste follows the pointer until the click.
 6. [ ] Auto-pan while routing and dragging near the canvas edge.
@@ -70,5 +71,12 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
   R6 hides the Zones view layer for its shots (`setViewLayer` in `stage-pixels.mjs`).
 - Layout test steps run in Node: `document` only exists inside `ev()` callbacks (`ReferenceError: document is
   not defined`).
+- Moving any rotated or flipped footprint (mouse move too, not just the router's) leaves the mover's copy with the
+  library's `fp_rect` corner order and the others swapped (`(start -0.91 0.46)` vs `(start -0.91 -0.46)`): the known
+  ISSUES.md "Protobuf round trip" entry (owned by issues-sweep). The op is "Position X" only, "complete". Router
+  smoke and layout B1k compare boards with rect corners normalized, as `cvpcb.mjs` / `project-sync.mjs` do. Front
+  footprints at 0° on the head board have no tracks the component drag carries.
+- `core-image.sh` failures don't stop an `rbuild` chain that greps its output: the smoke then runs the old core
+  (embind ignores the extra argument). Check the build's exit before trusting a smoke.
 
 ## Progress

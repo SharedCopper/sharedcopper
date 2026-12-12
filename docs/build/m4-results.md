@@ -205,6 +205,7 @@ Two-browser steps (same test, after footprints; all converge):
 | Step | Result |
 |---|---|
 | B1 grid 0.5 mm, Alice drags a footprint | it moves by multiples of 0.5 mm |
+| B1k M, D from the keyboard (M4 follow-up) | M: the footprint follows the pointer, Esc puts it back, a click drops it (one undo step); D: the router's component drag, the tracks on its pads follow in the same op group, Ctrl+Z takes back both |
 | B2 R, then F on the selected footprint | rotated 90°, then on B.Cu, at Bob |
 | B3 a box drag from outside the board | selects what is inside |
 | B4 Ctrl+C, pointer elsewhere, Ctrl+V; Ctrl+Z | a copy at the pointer at Bob; gone again after the undo |
