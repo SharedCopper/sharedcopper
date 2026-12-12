@@ -294,21 +294,31 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const widthSelect = $<HTMLSelectElement>("route-width");
   const viaSelect = $<HTMLSelectElement>("route-via");
   const modeSelect = $<HTMLSelectElement>("route-mode");
+  const routeTypeSwitch = $("route-type");
+  const dpSelect = $<HTMLSelectElement>("route-dp");
   const gridSelect = $<HTMLSelectElement>("grid");
   const unroutedLine = $("unrouted");
 
   const describeRoute = (s: RouterState | null, message?: string) => {
     if (!s) return "";
+    const pair = s.routeType === "diffPair" && s.diffPair;
+    const sizes = pair ? `${mmText(s.diffPair!.width)}, gap ${mmText(s.diffPair!.gap)}` : mmText(s.width);
     if (s.routing) {
-      return `Routing ${s.net || "track"} on ${s.layerName}${s.placingVia ? " · click to place via" : ""}${message ? ` · ${message}` : ""}`;
+      const what = pair ? `pair ${(s.nets ?? []).join(" / ")}` : s.net || "track";
+      return `Routing ${what} on ${s.layerName} · ${sizes}${s.placingVia ? " · click to place via" : ""}${message ? ` · ${message}` : ""}`;
     }
     if (s.dragging) return `Dragging ${s.net || "track"}${message ? ` · ${message}` : ""}`;
-    return `${s.layerName} · ${mmText(s.width)}${message ? ` · ${message}` : ""}`;
+    return `${pair ? "Diff pair · " : ""}${s.layerName} · ${sizes}${message ? ` · ${message}` : ""}`;
+  };
+  const syncRouteType = (type: RouterState["routeType"]) => {
+    for (const b of routeTypeSwitch.querySelectorAll<HTMLButtonElement>("button")) b.setAttribute("aria-checked", String(b.dataset.type === type));
+    $("route-dp-row").hidden = type !== "diffPair";
   };
 
   const route = new RouteTool(page.client, session, {
     onState(s, message) {
       routeStatus.textContent = describeRoute(s, message);
+      if (s) syncRouteType(s.routeType);
       if (s) {
         page.markActiveLayer(s.layer);
         if (document.activeElement !== layerSelect) layerSelect.value = String(s.layer);
@@ -352,8 +362,32 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       ),
     );
     viaSelect.value = String(Math.max(0, info.viaSizeIndex));
+    const pairs = info.diffPairs.length ? info.diffPairs : [{ width: 0, gap: 0, viaGap: 0 }];
+    dpSelect.replaceChildren(
+      ...pairs.map((d, i) =>
+        Object.assign(document.createElement("option"), {
+          value: String(i),
+          textContent: i === 0 ? "Netclass pair" : `${mmText(d.width)}, gap ${mmText(d.gap)}`,
+        }),
+      ),
+    );
+    dpSelect.value = String(Math.max(0, info.diffPairIndex));
     modeSelect.value = info.state?.mode ?? "walkaround";
+    syncRouteType(info.state?.routeType ?? "single");
   };
+  /** pcbnew's Route Single Track (X) and Route Differential Pair (6): what the next route is. */
+  const setRouteType = async (type: RouterState["routeType"]) => {
+    const r = await route.configure({ routeType: type });
+    if (!r.ok) page.status(`Route type unchanged: ${r.error}`);
+    syncRouteType(route.state?.routeType ?? "single");
+  };
+  for (const b of routeTypeSwitch.querySelectorAll<HTMLButtonElement>("button")) {
+    b.addEventListener("click", () => {
+      setTool("route");
+      void setRouteType(b.dataset.type as RouterState["routeType"]);
+    });
+  }
+  dpSelect.addEventListener("change", () => void route.configure({ diffPairIndex: Number(dpSelect.value) }));
 
   const setGrid = async (nmVal: number) => {
     setMoveGrid(nmVal);
@@ -1225,6 +1259,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void tool.toggleLock();
     } else if (k === "x" && !mod) {
       setTool("route");
+      void setRouteType("single");
+    } else if (k === "6" && !mod && !e.altKey) {
+      setTool("route");
+      void setRouteType("diffPair");
     } else if (k === "z" && !mod && !e.shiftKey) {
       setTool("zone");
     } else if (k === "b" && !e.shiftKey) {

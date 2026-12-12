@@ -38,7 +38,8 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
 1. [x] Automatic refill after edits that touch pours: every local edit, one op group, toggle in Copper Zones.
        Zones smoke, layout test (Z6 new; all green, KiCad 10.0.8 round trip), autoroute test (its group carries
        the refilled zone; undo byte for byte) on sentinel 2026-12-12.
-2. [ ] Differential pairs (PNS diff pair mode, key 6, width/gap from the net class / board setup).
+2. [x] Differential pairs (PNS diff pair mode, key 6, width/gap from the net class / board setup). Router smoke
+       (one pair pad to pad), layout test R8 on Cairo and WebGPU, sentinel 2026-12-12.
 3. [ ] D (drag with the router, footprints included: `DM_COMPONENT`) and M (move) keys.
 4. [ ] Rotation angle setting (pcbnew's per-board `m_RotationAngle`? check) used by R everywhere.
 5. [ ] Paste follows the pointer until the click.
@@ -50,7 +51,8 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
 11. [ ] Project libraries in the footprint chooser and Change Footprint (plus the `${KIPRJMOD}` ISSUES.md entry).
 12. [ ] Length tuning (single, diff pair, skew): tuning patterns are `PCB_GENERATOR`s, which aren't collaboration ops
     yet (ISSUES.md "Groups and generators"): that comes first.
-13. [ ] Router on WebGPU: run `RENDERER=webgpu scripts/layout-test.sh` once more and record it in `m4-results.md`.
+13. [x] Router on WebGPU: `RENDERER=webgpu scripts/layout-test.sh` 2026-12-12, R1–R8 green (B3 the known
+    flake), recorded in `m4-results.md`.
 
 ## Findings / gotchas
 
@@ -63,5 +65,10 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
   zone of the same net drawn over Z doesn't change Z's fill. The smoke draws the second zone on another net at a
   higher priority so Z's fill really changes.
 - `core-image.sh` on a fresh sentinel tree is fully cached (Docker), ~5 min after a core-harness change.
+- Automatic refill changes pixel baselines: R6's "track stays drawn" shot compares the board under the track
+  before and after a drop, and the drop now refills the pour around the moved track (drawn 40/108 < 0.4).
+  R6 hides the Zones view layer for its shots (`setViewLayer` in `stage-pixels.mjs`).
+- Layout test steps run in Node: `document` only exists inside `ev()` callbacks (`ReferenceError: document is
+  not defined`).
 
 ## Progress

@@ -40,7 +40,7 @@ import { mkdir, writeFile, copyFile } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { createRequire } from "node:module";
 
-import { drawnOver, shown, stageShot, stageShotWithout } from "./stage-pixels.mjs";
+import { drawnOver, setViewLayer, shown, stageShot, stageShotWithout } from "./stage-pixels.mjs";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -448,6 +448,10 @@ try {
       const before = await converged("before R6");
       // pcbnew's default left drag ("drag selected"): click the track first, then drag it
       await A.page.mouse.move(p.x, p.y);
+      // Zone fills hidden while measuring: the drop refills the pours around the track (automatic
+      // refill), which would change the board under it between the shots
+      await setViewLayer(A.page, "Zones", false);
+      await A.page.waitForTimeout(300);
       const under = await stageShotWithout(A.page, "Tracks");
       await A.page.mouse.click(p.x, p.y);
       await waitIn(A, (k) => window.sharedcopper.collab.tool.selection.includes(k), t.kiid, 5000);
@@ -467,6 +471,7 @@ try {
       await settle();
       await A.page.waitForTimeout(300);
       const shotAfter = await stageShot(A.page);
+      await setViewLayer(A.page, "Zones", true);
       const after = await converged("R6");
       draggedTrack = t.kiid;
       const log = (await ev(A, () => window.sharedcopper.collab.session.log)).slice(-2);
@@ -502,6 +507,61 @@ try {
       afterUndoDrag: c1.hash, expected: beforeR6, ...c2 });
     await A.page.keyboard.press("Control+Shift+z");
     step({ name: "R7 redo the route", ...(await converged("R7 redo")) });
+  }
+
+  // ---- R8: a differential pair (6): Alice starts on a pad of one net of a pair; the router lays both
+  //      nets at the pair's width and gap, one op group; X goes back to single tracks
+  {
+    const partner = (n) => {
+      const m = /^(.*?)(\+|-|P|N)$/.exec(n ?? "");
+      return m ? m[1] + { "+": "-", "-": "+", P: "N", N: "P" }[m[2]] : null;
+    };
+    const all = (await ratsnest(A)).filter((x) => x.aType === "PAD" && x.bType === "PAD" && x.netName);
+    const names = new Set(all.map((x) => x.netName));
+    const e = all.filter((x) => names.has(partner(x.netName))).sort((p, q) => p.length - q.length)[0];
+    if (!e) step({ name: "R8 the board has an unrouted differential pair", ok: false });
+    else {
+      const unroutedOn = async (n) => (await ratsnest(B)).filter((x) => x.netName === n).length;
+      const before = [await unroutedOn(e.netName), await unroutedOn(partner(e.netName))];
+      for (const c of [A, B]) await zoomTo(c, (e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, Math.max(6, (e.length / 1e6) * 3));
+      await A.page.evaluate(() => document.activeElement?.blur());
+      await A.page.keyboard.press("Escape");
+      await A.page.keyboard.press("6");
+      await waitIn(A, () => window.sharedcopper.collab.route.state?.routeType === "diffPair", null, 5000).catch(() => {});
+      const switched = await ev(A, () => document.querySelector('#route-type [data-type="diffPair"]').getAttribute("aria-checked"));
+      const from = await toClient(A, e.a[0], e.a[1]);
+      const to = await toClient(A, e.b[0], e.b[1]);
+      await A.page.mouse.move(from.x, from.y);
+      await A.page.mouse.click(from.x, from.y);
+      await waitIn(A, () => window.sharedcopper.collab.route.routing, null, 5000).catch(() => {});
+      let mid = null;
+      for (let i = 1; i <= 10; i++) {
+        await A.page.mouse.move(from.x + ((to.x - from.x) * i) / 10, from.y + ((to.y - from.y) * i) / 10);
+        await A.page.waitForTimeout(16);
+        if (i === 7) {
+          await A.page.waitForTimeout(120);
+          mid = await ev(A, () => {
+            const s = window.sharedcopper.collab.route.state;
+            return { routing: s?.routing, nets: s?.nets, diffPair: s?.diffPair, tracks: s?.preview?.tracks?.length ?? 0,
+              status: document.getElementById("route-status").textContent };
+          });
+          await shot(A, "r8-routing");
+        }
+      }
+      await A.page.mouse.click(to.x, to.y);
+      await waitIn(A, () => !window.sharedcopper.collab.route.routing, null, 8000).catch(() => {});
+      if (await routing(A)) await A.page.keyboard.press("End");
+      await waitIn(A, () => !window.sharedcopper.collab.route.routing, null, 8000);
+      const c = await converged("R8");
+      const after = [await unroutedOn(e.netName), await unroutedOn(partner(e.netName))];
+      await shot(B, "r8-done");
+      step({ name: "R8 Alice routes a differential pair (6): both nets at the pair's width and gap; Bob has both",
+        ok: switched === "true" && mid?.routing && mid.nets?.length === 2 && mid.diffPair?.gap > 0 && after[0] < before[0] && after[1] < before[1],
+        net: e.netName, partner: partner(e.netName), mid, before, after, ...c });
+      await A.page.keyboard.press("x");
+      await waitIn(A, () => window.sharedcopper.collab.route.state?.routeType === "single", null, 5000).catch(() => {});
+      step({ name: "R8 X goes back to single tracks", ok: (await ev(A, () => window.sharedcopper.collab.route.state?.routeType)) === "single" });
+    }
   }
 
   // ---- Z1: Alice draws a zone with the zone tool (Z): net and layer from the panel, 4 corners, a

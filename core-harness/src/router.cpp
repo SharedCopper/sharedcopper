@@ -158,7 +158,7 @@ public:
 
         if( m_ready )
         {
-            m_router->SetMode( PNS::PNS_MODE_ROUTE_SINGLE );
+            m_router->SetMode( m_routeMode );
             m_watched = board();
             m_watched->AddListener( &m_watch );
             m_dirty = false;
@@ -234,8 +234,21 @@ public:
         sizes.AddLayerPair( pns( m_pairTop ), pns( m_pairBottom ) );
         m_router->UpdateSizes( sizes );
 
+        m_router->SetMode( m_routeMode );
+
         if( m_startItem && m_startItem->Net() )
-            highlightNets( true, { m_startItem->Net() } );
+        {
+            // (ROUTER_TOOL::prepareInteractive: a pair highlights both of its nets)
+            if( m_routeMode == PNS::PNS_MODE_ROUTE_DIFF_PAIR )
+            {
+                if( PNS::NET_HANDLE coupled = m_router->GetRuleResolver()->DpCoupledNet( m_startItem->Net() ) )
+                    highlightNets( true, { m_startItem->Net(), coupled } );
+            }
+            else
+            {
+                highlightNets( true, { m_startItem->Net() } );
+            }
+        }
 
         if( !m_router->StartRouting( m_startSnapPoint, m_startItem, pns( pcbLayer ) ) )
         {
@@ -449,6 +462,38 @@ public:
         if( aCfg.contains( "freeAngle" ) && aCfg["freeAngle"].is_boolean() )
             rs.SetFreeAngleMode( aCfg["freeAngle"].get<bool>() );
 
+        // pcbnew's Route Single Track (X) / Route Differential Pair (6): what the next route is
+        if( aCfg.contains( "routeType" ) && aCfg["routeType"].is_string() )
+        {
+            std::string      type = aCfg["routeType"];
+            PNS::ROUTER_MODE mode;
+
+            if( type == "single" )
+                mode = PNS::PNS_MODE_ROUTE_SINGLE;
+            else if( type == "diffPair" )
+                mode = PNS::PNS_MODE_ROUTE_DIFF_PAIR;
+            else
+                return error( "routeType must be single or diffPair" );
+
+            if( mode != m_routeMode && m_router->RoutingInProgress() )
+                return error( "finish or abandon the route first" );
+
+            m_routeMode = mode;
+            m_router->SetMode( mode );
+        }
+
+        if( aCfg.contains( "diffPairIndex" ) && aCfg["diffPairIndex"].is_number_integer() )
+        {
+            int i = aCfg["diffPairIndex"];
+
+            if( i < 0 || i >= (int) bds.m_DiffPairDimensionsList.size() )
+                return error( "no such differential pair size" );
+
+            bds.SetDiffPairIndex( i );
+            bds.UseCustomDiffPairDimensions( false );
+            sizesChanged = true;
+        }
+
         if( aCfg.contains( "trackWidthIndex" ) && aCfg["trackWidthIndex"].is_number_integer() )
         {
             int i = aCfg["trackWidthIndex"];
@@ -534,6 +579,13 @@ public:
         j["trackWidthIndex"] = bds.GetTrackWidthIndex();
         j["viaSizes"] = vias;
         j["viaSizeIndex"] = bds.GetViaSizeIndex();
+        json pairs = json::array();
+
+        for( const DIFF_PAIR_DIMENSION& d : bds.m_DiffPairDimensionsList )
+            pairs.push_back( { { "width", d.m_Width }, { "gap", d.m_Gap }, { "viaGap", d.m_ViaGap } } );
+
+        j["diffPairs"] = pairs;
+        j["diffPairIndex"] = bds.GetDiffPairIndex();
         j["layerPair"] = { (int) m_pairTop, (int) m_pairBottom };
         j["copperLayers"] = layers;
         j["activeLayer"] = (int) m_activeLayer;
@@ -711,6 +763,49 @@ private:
                     sizes.SetWidthSource( _( "board minimum track width" ) );
                 else
                     sizes.SetWidthSource( _( "existing track" ) );
+            }
+        }
+
+        // A pair's width and gap from the rules for its two nets
+        if( nets.size() >= 2 && ( bds.UseNetClassDiffPair() || !sizes.TrackWidthIsExplicit() ) )
+        {
+            PCB_TRACK dummyTrackB( board() );
+            dummyTrackB.SetFlags( ROUTER_TRANSIENT );
+            dummyTrackB.SetLayer( targetLayer );
+            dummyTrackB.SetNet( static_cast<NETINFO_ITEM*>( nets[1] ) );
+            dummyTrackB.SetStart( aPos );
+            dummyTrackB.SetEnd( dummyTrackB.GetStart() );
+
+            constraint = drcEngine->EvalRules( TRACK_WIDTH_CONSTRAINT, &dummyTrack, &dummyTrackB, targetLayer );
+
+            if( !constraint.IsNull() )
+            {
+                if( bds.UseNetClassDiffPair() || sizes.DiffPairWidth() < bds.m_TrackMinWidth
+                    || sizes.DiffPairWidth() < constraint.m_Value.Min() || sizes.DiffPairWidth() > constraint.m_Value.Max() )
+                {
+                    sizes.SetDiffPairWidth( std::max( bds.m_TrackMinWidth, constraint.m_Value.PinnedOpt() ) );
+                }
+
+                if( sizes.DiffPairWidth() == constraint.m_Value.PinnedOpt() )
+                    sizes.SetDiffPairWidthSource( constraint.GetName() );
+                else
+                    sizes.SetDiffPairWidthSource( _( "board minimum track width" ) );
+            }
+
+            constraint = drcEngine->EvalRules( DIFF_PAIR_GAP_CONSTRAINT, &dummyTrack, &dummyTrackB, targetLayer );
+
+            if( !constraint.IsNull() )
+            {
+                if( bds.UseNetClassDiffPair() || sizes.DiffPairGap() < bds.m_MinClearance
+                    || sizes.DiffPairGap() < constraint.m_Value.Min() || sizes.DiffPairGap() > constraint.m_Value.Max() )
+                {
+                    sizes.SetDiffPairGap( std::max( bds.m_MinClearance, constraint.m_Value.PinnedOpt() ) );
+                }
+
+                if( sizes.DiffPairGap() == constraint.m_Value.PinnedOpt() )
+                    sizes.SetDiffPairGapSource( constraint.GetName() );
+                else
+                    sizes.SetDiffPairGapSource( _( "board minimum clearance" ) );
             }
         }
 
@@ -1003,6 +1098,22 @@ private:
 
         std::vector<PNS::NET_HANDLE> nets = busy ? m_router->GetCurrentNets() : std::vector<PNS::NET_HANDLE>();
         s["net"] = nets.empty() || !nets[0] ? "" : utf8( m_iface->GetNetName( nets[0] ) );
+        s["routeType"] = m_routeMode == PNS::PNS_MODE_ROUTE_DIFF_PAIR ? "diffPair" : "single";
+
+        if( m_routeMode == PNS::PNS_MODE_ROUTE_DIFF_PAIR )
+        {
+            json pairNets = json::array();
+
+            for( PNS::NET_HANDLE net : nets )
+                pairNets.push_back( net ? utf8( m_iface->GetNetName( net ) ) : "" );
+
+            s["nets"] = pairNets;
+            s["diffPair"] = { { "width", sizes.DiffPairWidth() },
+                              { "gap", sizes.DiffPairGap() },
+                              { "viaGap", sizes.DiffPairViaGap() },
+                              { "widthSource", utf8( sizes.GetDiffPairWidthSource() ) },
+                              { "gapSource", utf8( sizes.GetDiffPairGapSource() ) } };
+        }
 
         if( !m_router->FailureReason().IsEmpty() )
             s["failure"] = utf8( m_router->FailureReason() );
@@ -1038,6 +1149,8 @@ private:
     PCB_LAYER_ID m_activeLayer = F_Cu;
     PCB_LAYER_ID m_pairTop = F_Cu;
     PCB_LAYER_ID m_pairBottom = B_Cu;
+    /// What the next route is: one track, or a differential pair (pcbnew's X and 6)
+    PNS::ROUTER_MODE m_routeMode = PNS::PNS_MODE_ROUTE_SINGLE;
     bool         m_ready = false;
     bool         m_dirty = false;
     BOARD*       m_watched = nullptr;

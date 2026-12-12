@@ -185,6 +185,50 @@ function route(edge, { mode = "walkaround", steps = 12, via = false } = {}) {
   check("drag: found a draggable track", done);
 }
 
+// 8. Differential pair (pcbnew's Route Differential Pair, 6): a pair's nets by KiCad's suffixes
+//    (+/-, P/N, _P/_N); the route starts on one pad of the pair and lays both tracks
+{
+  const partner = (n) => {
+    const m = /^(.*?)(\+|-|P|N)$/.exec(n);
+    return m ? m[1] + { "+": "-", "-": "+", P: "N", N: "P" }[m[2]] : null;
+  };
+  const edges = ratsnest().filter((x) => x.aType === "PAD" && x.bType === "PAD" && x.netName);
+  const names = new Set(edges.map((x) => x.netName));
+  const e = edges.filter((x) => names.has(partner(x.netName))).sort((x, y) => x.length - y.length)[0];
+  check("diff pair: the board has an unrouted pair", !!e, { nets: [...names].filter((n) => partner(n)) });
+  if (e) {
+    let c = J(core.routerConfigure(A, JSON.stringify({ mode: "walkaround", routeType: "diffPair" })));
+    check("diff pair: router in pair mode", c.ok && c.state?.routeType === "diffPair", c);
+    const s = J(core.routerStart(A, e.a[0], e.a[1], e.aLayer ?? 0, 0));
+    out.diffPair = { net: e.netName, partner: partner(e.netName), start: s.ok ? "ok" : s.error, nets: s.state?.nets, sizes: s.state?.diffPair };
+    check("diff pair: started on both nets of the pair", s.ok && s.state.routing && s.state.nets?.length === 2
+      && s.state.nets.includes(e.netName) && s.state.nets.includes(partner(e.netName)), out.diffPair);
+    check("diff pair: width and gap from the rules", s.ok && s.state.diffPair?.width > 0 && s.state.diffPair?.gap > 0, out.diffPair);
+    let last = s;
+    for (let i = 1; i <= 12; i++) {
+      last = timed("dp-move", () => J(core.routerMove(A, e.a[0] + ((e.b[0] - e.a[0]) * i) / 12, e.a[1] + ((e.b[1] - e.a[1]) * i) / 12, 0)));
+    }
+    out.diffPair.previewTracks = last.state?.preview?.tracks?.length ?? 0;
+    let r = J(core.routerClick(A, e.b[0], e.b[1], 0));
+    if (r.ok && !r.ops) r = J(core.routerFinish(A));
+    const added = (r.ops ?? []).filter((o) => o.kind === "add" && /PCB_TRACK|PCB_ARC/.test(o.type));
+    const nets = [...new Set(added.map((o) => J(core.itemInfo(A, o.kiid))?.net))];
+    out.diffPair.committed = { tracks: added.length, nets, error: r.error };
+    check("diff pair: tracks committed on both nets, one group", r.ok && nets.length === 2
+      && nets.includes(e.netName) && nets.includes(partner(e.netName)), out.diffPair);
+    share("diff pair", r.ops ?? []);
+
+    // A net that is not part of a pair: refused, with KiCad's reason
+    const single = edges.find((x) => !partner(x.netName) || !names.has(partner(x.netName)));
+    const sr = single ? J(core.routerStart(A, single.a[0], single.a[1], single.aLayer ?? 0, 0)) : null;
+    if (sr?.ok) J(core.routerCancel(A));
+    check("diff pair: a net without a partner is refused", !!single && !sr.ok && /pair|complement|coupled/i.test(sr.error ?? ""),
+      { net: single?.netName, sr });
+    c = J(core.routerConfigure(A, JSON.stringify({ routeType: "single" })));
+    check("diff pair: back to single tracks", c.ok && c.state?.routeType === "single", c);
+  }
+}
+
 // 7. A peer changes the project file (issue #1): a new net class for one net, track width and via
 //    presets. a receives it as a live client does (the server's canonical op) and routes that net at
 //    once: the new class's width, clearance and via, and the new presets, with no reload. Then the

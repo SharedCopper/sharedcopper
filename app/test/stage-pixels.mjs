@@ -56,19 +56,23 @@ export function drawnOver(page, under, shot, tracks) {
   );
 }
 
+/** Show or hide the view layer named @a name ("Tracks", "Zones") on a page's canvas. */
+export function setViewLayer(page, name, visible) {
+  return page.evaluate(
+    async ([name, visible]) => {
+      const c = window.sharedcopper.collab.client;
+      const { layers } = await c.request("sharedcopper.viewer.v1.Layers", {});
+      const l = layers.find((x) => x.name === name);
+      if (!l) throw new Error(`no view layer ${name}`);
+      await c.request("sharedcopper.viewer.v1.SetLayerVisible", { layer: l.id, visible });
+    },
+    [name, visible],
+  );
+}
+
 /** The stage with the view layer named @a name ("Tracks") hidden, then shown again; base64 PNG. */
 export async function stageShotWithout(page, name) {
-  const set = (visible) =>
-    page.evaluate(
-      async ([name, visible]) => {
-        const c = window.sharedcopper.collab.client;
-        const { layers } = await c.request("sharedcopper.viewer.v1.Layers", {});
-        const l = layers.find((x) => x.name === name);
-        if (!l) throw new Error(`no view layer ${name}`);
-        await c.request("sharedcopper.viewer.v1.SetLayerVisible", { layer: l.id, visible });
-      },
-      [name, visible],
-    );
+  const set = (visible) => setViewLayer(page, name, visible);
   await set(false);
   await page.waitForTimeout(400);
   const shot = await stageShot(page);

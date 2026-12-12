@@ -385,10 +385,15 @@
             <div class="card-head">
               <h2>Routing &amp; Grid</h2>
             </div>
+            <div id="route-type" class="segmented compact route-type" role="radiogroup" aria-label="Route">
+              <button type="button" role="radio" data-type="single" aria-checked="true">Track (X)</button>
+              <button type="button" role="radio" data-type="diffPair" aria-checked="false">Diff pair (6)</button>
+            </div>
             <div class="compact-form">
               <label>Grid <select id="grid" title="Snap grid"></select></label>
               <label>Layer <select id="route-layer" title="Active copper layer (+/- or PgUp/PgDn)"></select></label>
               <label>Width <select id="route-width" title="Track width (W / Shift+W)"></select></label>
+              <label id="route-dp-row" hidden>Pair <select id="route-dp" title="Differential pair width and gap"></select></label>
               <label>Via <select id="route-via" title="Via size"></select></label>
               <label>Mode
                 <select id="route-mode" title="How the router treats obstacles">

@@ -837,6 +837,11 @@ export interface RouterState {
   end: [number, number];
   failure?: string;
   preview?: RoutePreview;
+  /** What a route is: one track (pcbnew's X) or a differential pair (6). */
+  routeType: "single" | "diffPair";
+  /** A pair: both its nets (routing), its width and gaps from the rules or the chosen preset. */
+  nets?: string[];
+  diffPair?: { width: number; gap: number; viaGap: number; widthSource: string; gapSource: string };
 }
 
 export interface RouterResult {
@@ -856,10 +861,15 @@ export interface RouterInfo extends RouterResult {
   layerPair: [number, number];
   copperLayers: { id: number; name: string }[];
   activeLayer: number;
+  /** Board Setup's differential pair presets (index 0: the net class's). */
+  diffPairs: { width: number; gap: number; viaGap: number }[];
+  diffPairIndex: number;
 }
 
 export interface RouterConfig {
   mode?: RouterState["mode"];
+  routeType?: RouterState["routeType"];
+  diffPairIndex?: number;
   freeAngle?: boolean;
   trackWidthIndex?: number;
   viaSizeIndex?: number;

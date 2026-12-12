@@ -57,6 +57,17 @@ the boards of Alice, Bob and the server are byte-identical (KiCad's formatter).
 | R5 Bob moves a footprint while Alice routes | held at Alice until her route commits, then both land |
 | R6 Alice drags a track in the select tool | KiCad's drag 45° (the router re-creates the dragged segments) |
 | R7 Alice: Ctrl+Z (the drag), Ctrl+Z (a route), Ctrl+Shift+Z | the board after the first undo equals the board before the drag; Bob follows each |
+| R8 Alice presses 6 and routes a differential pair pad to pad (M4 follow-up) | both nets at the pair's width and gap, fewer unrouted on each; Bob has both; X goes back to single tracks |
+
+**Differential pairs** (M4 follow-up, 2026-12-12, `plans/m4-followups.md`): the router's diff pair mode
+(`PNS_MODE_ROUTE_DIFF_PAIR`), key 6 or "Diff pair" in the routing panel. The pair's width and gap come from the net
+class or board setup (pcbnew's `updateSizesAfterRouterEvent`), or a pair picked from board setup's list; a net
+without a complement (`+`/`-`, `P`/`N`) is refused with the router's own reason. The router smoke routes one pair
+pad to pad on the head board (both nets, their tracks, Node and the browser converge).
+
+**On WebGPU** (2026-12-12, sentinel, SwiftShader): `RENDERER=webgpu scripts/layout-test.sh` passes every router step,
+R1–R8 (the drag, R6, included), and the KiCad 10.0 round trip; only B3's box drag failed, the known WebGPU gesture
+flake (ISSUES.md "The selection test is flaky on WebGPU").
 
 Screenshots (`build/layout/e2e/` after a run; copies in `docs/build/img/`):
 

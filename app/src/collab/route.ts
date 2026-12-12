@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The route tool (KiCad's "Route Single Track", X) on top of the core's interactive router: KiCad's
-// own push-and-shove router (PNS) runs in the core, this file only turns pointer and key events
+// The route tool (KiCad's "Route Single Track", X, and "Route Differential Pair", 6: the router's
+// diff pair placer lays both nets of a pair at the net class's width and gap) on top of the core's
+// interactive router: KiCad's own push-and-shove router (PNS) runs in the core, this file only turns pointer and key events
 // into router calls (core-harness/src/router.h). Clicks start and fix the route, the head follows
 // the pointer (walkaround, shove or highlight collisions), V places a via, / flips the posture, W
 // changes the track width, +/- switch layers, Backspace removes the last segment, Escape abandons

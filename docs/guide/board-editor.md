@@ -78,6 +78,12 @@ push-and-shove router (PNS) directly in your browser.
    - `Backspace`: undo the last routed segment.
    - Double-click or press `End`: finish the route; `Esc`: cancel.
 
+**Differential pairs**: press `6` (or pick **Diff pair** in **Routing & Grid**) and start on a pad or track of one net
+of a pair. KiCad pairs nets by their names' endings (`+`/`-`, `P`/`N`, `_P`/`_N`, as in `USB_DP` and `USB_DN`) and the
+router lays both tracks together at the pair's width and gap: the net class's (Board Setup > Net Classes), or a preset
+chosen under **Pair**. Vias, posture, layer switches, and finishing work as for a single track. `X` goes back to single
+tracks.
+
 Dragging a selected track or via in the **Select** tool drags it with KiCad's 45° router drag. Everyone connected sees
 your route preview as you draw, and finishing commits the route as one undoable edit.
 

@@ -22,6 +22,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 |---|---|
 | `Esc` | Return to Select tool |
 | `X` | Route tracks |
+| `6` | Route differential pairs |
 | `Z` | Draw a filled zone |
 | `A` | Open Add Footprint chooser |
 | `Ctrl+Shift+L` | Draw lines starting at pointer |
