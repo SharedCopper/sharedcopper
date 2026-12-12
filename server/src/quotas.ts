@@ -183,7 +183,12 @@ export class Quotas {
   /** What org @a orgId may use: the server's limits, with its own over them. A server admin's personal org has none
    *  of the server's (Cameron, 2026-12-12: "i'm admin"); its own, if an admin sets them, still apply. */
   async limits(orgId: string): Promise<QuotaLimits> {
-    return { ...((await this.adminsOwn(orgId)) ? NO_LIMITS : this.server), ...(await this.override(orgId)) };
+    return { ...(await this.base(orgId)), ...(await this.override(orgId)) };
+  }
+
+  /** What org @a orgId may use without its own limits: the server's (none for a server admin's personal org). */
+  async base(orgId: string): Promise<QuotaLimits> {
+    return (await this.adminsOwn(orgId)) ? { ...NO_LIMITS } : { ...this.server };
   }
 
   /** Whether org @a orgId is a server admin's personal org. */

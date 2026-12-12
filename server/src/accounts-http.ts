@@ -49,7 +49,8 @@
 //                                           (each of these -> {slug, aliases, aliasRequests})
 //   GET /api/admin/alias-requests           server admins: every org's waiting requests (AliasRequest[])
 //   GET /api/orgs/<slug>/usage              members (and server admins): what the org uses of its quotas (OrgUsage,
-//                                           quotas.ts); server admins also see its own limits (`override`)
+//                                           quotas.ts); server admins also see the limits without its own
+//                                           (`base`) and its own (`override`)
 //   PUT /api/orgs/<slug>/quota              server admins: {limits: {privateRepos?, storageBytes?, jobMinutes?,
 //                                           openDocs?}} sets the org's own limits over the server's QUOTAS (a number,
 //                                           or null: no limit; a key left out: the server's), {limits: null} removes
@@ -326,7 +327,10 @@ async function orgUsage(d: AccountsHttp, req: IncomingMessage, res: ServerRespon
     await d.quotas.setOverride(o.id, limits, viewer.userId);
   }
   const usage: OrgUsage = await d.quotas.usage(o.id);
-  if (viewer.admin) usage.override = await d.quotas.override(o.id);
+  if (viewer.admin) {
+    usage.base = await d.quotas.base(o.id);
+    usage.override = await d.quotas.override(o.id);
+  }
   json(res, 200, usage);
 }
 

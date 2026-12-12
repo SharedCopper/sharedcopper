@@ -253,7 +253,8 @@ message names the quota, the usage, and `/<org>#usage`, where the org's members 
   `app/src/account-types.ts`).
 - `PUT /api/orgs/<org>/quota` (server admins): `{"limits": {"privateRepos": 10, "storageBytes": null}}` sets the org's
   own limits over the server's (a number, or `null` for no limit; a key left out keeps the server's);
-  `{"limits": null}` removes them.
+  `{"limits": null}` removes them. A server admin sets the same in the Usage card on the org's page (a user's own
+  repos: their page, `/<handle>`): each limit the server's, none, or a number.
 
 ### Caching
 

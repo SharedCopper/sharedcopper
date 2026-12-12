@@ -260,6 +260,8 @@ export interface OrgUsage {
   /** The month the job minutes count (UTC): ms since the epoch of its start and of the next month's. */
   month: { start: number; resets: number };
   openDocs: number;
+  /** For server admins: the limits without the org's own (the server's; none for an admin's personal org). */
+  base?: QuotaLimits;
   /** For server admins: the org's own limits over the server's (PUT /api/orgs/<slug>/quota), or null. */
   override?: Partial<QuotaLimits> | null;
 }

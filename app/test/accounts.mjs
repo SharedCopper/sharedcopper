@@ -24,7 +24,8 @@
 //       Disconnect confirmed inline; the token refused after). Signed out, authorize goes to /login, a passkey
 //       sign-in resumes on the consent page, and Deny tells the app access_denied
 //   A14 usage quotas: an admin's limits for the org (PUT /api/orgs/<org>/quota); its Usage card on Settings and on the
-//       org's page (a meter per limit, "no limit" without); making a repo private past the limit refused, naming it
+//       org's page (a meter per limit, "no limit" without); making a repo private past the limit refused, naming it;
+//       the admin's form in the card changes the org's limits (an editor sees no form, nor the server's limits)
 //   B1–B12 access that changes while a document is open (access-changes.mjs)
 //
 //   node accounts.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb> --out <dir>
@@ -563,7 +564,9 @@ try {
     // (Test is the server's first account, so an admin too: an editor of the org isn't)
     const editor = testAccount(dataDir, { login: "quota-editor", name: "Quota Editor", role: "editor" });
     const notAdmin = (await apiAs(editor.cookie, `/api/orgs/${TEST_ORG}/quota`, { method: "PUT", body: JSON.stringify({ limits: null }), headers: { "content-type": "application/json" } })).status;
-    const editorSees = (await apiAs(editor.cookie, `/api/orgs/${TEST_ORG}/usage`)).status;
+    const editorUsage = await apiAs(editor.cookie, `/api/orgs/${TEST_ORG}/usage`);
+    const editorSees = editorUsage.status;
+    const editorBody = await editorUsage.json();
     const put = await set({ privateRepos: before.privateRepos, storageBytes: 500e6, jobMinutes: 120 });
     const { ctx, page } = await open(testCookie);
     const rowsOf = () =>
@@ -584,6 +587,18 @@ try {
     const refused = open_ ? await fetch(`${base}/api/repos${open_.url}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ visibility: "private" }) }) : null;
     const refusal = refused ? { status: refused.status, error: (await refused.json()).error } : null;
     const after = await (await fetch(`${base}/api/orgs/${TEST_ORG}/usage`)).json();
+    // The admin's form in the card: private repos to 5 more, storage back to the server's (none: QUOTAS=off)
+    await page.goto(`${base}/${TEST_ORG}#usage`);
+    const form = page.locator("#quota-limits");
+    await form.waitFor();
+    const modes = await form.locator("[role=radiogroup] [aria-checked=true]").evaluateAll((els) => els.map((e) => e.dataset.value));
+    await form.locator('input[data-limit="privateRepos"]').fill(String(before.privateRepos + 5));
+    await form.locator('[role=radiogroup][data-limit="storageBytes"] [data-value="server"]').click();
+    await form.locator("#save-limits").click();
+    await form.getByRole("status").filter({ hasText: "Saved." }).waitFor();
+    const formed = await rowsOf();
+    await shot(page, "usage-limits-form");
+    const saved = await (await fetch(`${base}/api/orgs/${TEST_ORG}/usage`)).json();
     const reset = await set(null);
     const kinds = (rows) => rows.map((r) => r.kind).join();
     step({
@@ -591,6 +606,8 @@ try {
       ok:
         notAdmin === 403 &&
         editorSees === 200 &&
+        editorBody.base === undefined &&
+        editorBody.override === undefined &&
         put.status === 200 &&
         reset.status === 200 &&
         kinds(onSettings) === "privateRepos,storageBytes,jobMinutes,openDocs" &&
@@ -603,7 +620,14 @@ try {
         onSettings[3].meter === null &&
         refusal?.status === 403 &&
         new RegExp(`^"${TEST_ORG}" has \\d+ of its \\d+ private repos?: make one public or delete one first \\(usage: /${TEST_ORG}#usage\\)$`).test(refusal.error) &&
-        after.privateRepos === before.privateRepos,
+        after.privateRepos === before.privateRepos &&
+        modes.join() === "own,own,own,server" &&
+        JSON.stringify(saved.override) === JSON.stringify({ privateRepos: before.privateRepos + 5, jobMinutes: 120 }) &&
+        formed[0].amount === `${before.privateRepos} of ${before.privateRepos + 5}` &&
+        / · no limit$/.test(formed[1].amount),
+      modes,
+      formed,
+      saved: saved.override,
       notAdmin,
       editorSees,
       onSettings,
