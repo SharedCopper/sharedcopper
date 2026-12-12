@@ -39,7 +39,7 @@ quotas and also show users used quotas to them"). The numbers for app.sharedcopp
        documents (`DocGate.admit`, `DocHost.inUse`).
 3. [x] API: `GET /api/orgs/<slug>/usage` (members, admins), `PUT /api/orgs/<slug>/quota` (server admins).
 4. [x] App: `app/src/pages/usage.ts` Usage card (id `usage`) on Settings (personal org) and an org's page
-       (members, server admins); accounts.mjs A13 checks it (28/28 on sentinel, 2026-12-11).
+       (members, server admins); accounts.mjs A14 checks it (A13 until the rebase onto the OAuth work, 2026-12-12) (28/28 on sentinel, 2026-12-11).
 5. [x] Tests: `server/test/quotas-test.ts`, jobs-test J8–J10, a routes-test case; docs/deploy.md "Usage quotas";
        `QUOTAS=off` in README, CI smoke, scripts, and `withTestAccount`.
 6. [ ] **Current.** Ops: `QUOTAS: private-repos=3,storage=500MB,job-minutes=120,open-docs=10` in

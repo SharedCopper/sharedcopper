@@ -78,7 +78,7 @@ Next: [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md) (B3d-3: the board's STEP/ST
 7. [x] Copy review (Gemini 4 Neon, 2026-12-06): all four suggestions taken ("are missing N of M models" with a
        link to index.json, "was unreachable; will retry on the next sync", "front 3D view", "Front 3D view of
        the PCB" alt text). [x] sentinel suites; [x] commit (branch `t3/pcb-iso-renders`, not pushed: CI off).
-8. [ ] **Keep the 3D views on a schematic-only change** (user, 2026-12-06): `BoardRenderer.prepare()` finds the
+8. [x] **Keep the 3D views on a schematic-only change** (user, 2026-12-06): `BoardRenderer.prepare()` finds the
        model files and hashes the views' inputs (board, project file, the project's model files it names,
        library id = its commit, view options; the renderer itself is RENDER_VERSION's); `index.json`
        `inputs["3d"]`; git.ts hands render() the base commit's index and files (`PreviousRenders`, a file only

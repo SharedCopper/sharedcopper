@@ -42,7 +42,8 @@ SharedCopper internally, but won't share anything they make.
    in order. Then check the image with `TERMS_DIR=/app/legal` on sentinel.
    - When rebasing onto `origin/master`: it has `20261211195917_oauth_mcp` (B5 step 8), made beside this branch's
      migrations. Regenerate `20261211223120_terms_acceptance` after the others are rebased, so its `snapshot.json`
-     includes the OAuth tables (else the next `db:generate` re-creates them).
+     includes the OAuth tables (else the next `db:generate` re-creates them). Done 2026-12-12: now
+     `20261212094440_terms_acceptance` (same SQL; its snapshot names both leaves as previous).
 7. [ ] Ops: `TERMS_DIR=/app/legal` for app.sharedcopper.com (needs the user's yes for that exact change). Turn it on
    only after step 2's changes land, so nobody accepts a version that changes the next day. Staged (not applied), in
    `servers/jackson/stacks/sharedcopper/compose.yml` after `CACHE_PURGE`/`PUBLIC_REPOS`:

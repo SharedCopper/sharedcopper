@@ -40,7 +40,7 @@ writing the main prose and Claude reviewing it (not the other way round).
       - Its batch failed app-check on sentinel (PR cinderblock/ops#28): the image stops without `PUBLIC_REPOS`
         ("PUBLIC_REPOS must be "allow" ... or "deny" (got undefined)") and has no `/healthz`. Cameron OK'd ops
         `7008d975` (sentinel `PUBLIC_REPOS: deny`, smoke on `/health`); the next run (48673961068) merged the batch.
-- [ ] Sentinel (sharedcopper.tomsawyerlabs.com) is crash-looping on the new image and answers 502: "/data/sharedcopper.db
+- [x] (Decided: retire it, [retire-sentinel-instance.md](retire-sentinel-instance.md).) Sentinel (sharedcopper.tomsawyerlabs.com) is crash-looping on the new image and answers 502: "/data/sharedcopper.db
       is from before the repo model (accounts phase 2), which started over without a migration ... back up the data
       dir, then start with an empty one". Its `sharedcopper_data` volume holds 61 MB (3 boards). Needs Cameron's call:
       back up and start empty, roll sentinel back to `e60ce37`, or retire the sentinel instance.

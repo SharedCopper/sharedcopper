@@ -97,8 +97,10 @@ checks, and edits as a named collaborator that people see live in the editor.
    - [x] Pages: `/oauth/consent` (`app/src/pages/oauth-consent.ts`), `/login` resumes an app's request
      (`oauthProviderClient`), Settings → Connected apps (review switch, Disconnect inline). Browser check A13 in
      `app/test/accounts.mjs` (Claude Code's real metadata document).
-   - [ ] **(current)** Deploy (image for 6c63acc built: run 48867859442; waiting on the ops Renovate bump); check
-     discovery and the 401 on app.sharedcopper.com; connect Claude Code end to end (step 9).
+   - [x] Deploy: app.sharedcopper.com runs d828a58 (includes 6c63acc). Checked 2026-12-12 1:50 AM PST (09:50Z):
+     `/.well-known/oauth-protected-resource/api/mcp` and `/.well-known/oauth-authorization-server/api/auth` answer
+     200; `POST /api/mcp` without a token answers 401 with `WWW-Authenticate: Bearer ... resource_metadata=...`.
+     Connecting Claude Code end to end is step 9.
 9. [ ] Land, deploy, check `/health`, connect Claude Code to app.sharedcopper.com end to end
 
 ## Step 8 design (OAuth for MCP clients)

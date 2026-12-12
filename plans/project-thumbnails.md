@@ -71,10 +71,10 @@ Claude's, from the code:
 7. [x] Deployed 2026-12-11 ~11:40 AM PST (19:40Z): ops Renovate run 48859676155 (by hand, `-f dry_run=false`,
        approved) committed ops 2266a92 (pin 1a7d05f); app.sharedcopper.com `/health` reports 1a7d05f. No public repos
        there, so no signed-out probe of a thumbnail.
-8. [ ] Existing projects fill in slowly on first view (no backfill: user, 2026-12-11, "just on view is fine"). Tiles
+8. [x] Existing projects fill in slowly on first view (no backfill: user, 2026-12-11, "just on view is fine"). Tiles
        now say **Generating** with an indeterminate bar while drawn, **No preview** when the drawing failed (server:
        503 drawing vs 500 failed, a failure kept 5 min or until the project changes); client waits up to 10 min, not
-       12 tries. Commit 6dcd886 (unit test 5/5); image run 48863343900, then a deploy (ops Renovate needs a yes).
+       12 tries. Commit 6dcd886 (unit test 5/5); image run 48863343900; live on app.sharedcopper.com in d828a58 (checked 2026-12-12 1:50 AM PST (09:50Z)).
 
 ## Findings / gotchas
 

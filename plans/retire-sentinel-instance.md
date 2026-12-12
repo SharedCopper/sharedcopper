@@ -25,11 +25,12 @@ retiring the instance doesn't wait for it.
 
 1. [ ] Archive: stream the volume to `P:\Projects\Archive\Personal\SharedCopper\sentinel-data-2026-12-10.tar.gz`
        (read-only on sentinel: `docker run --rm -v sharedcopper_data:/d:ro alpine tar cz -C /d .`).
-2. [ ] ESP-XB2 head moves to app.sharedcopper.com: Cameron, 2026-12-10: "have the XB2 thread get its data and
+2. [x] ESP-XB2 head moves to app.sharedcopper.com: Cameron, 2026-12-10: "have the XB2 thread get its data and
        migrate to the new shared copper". Handed 2026-12-10 3:58 PM PST to [XB2 head board: finish routing, crystal
        corner, JLC outputs](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/thread:mcp:46e27b19-7527-4745-9143-210c1bf0f67a:ed3ba9f8-cbc0-47f6-9420-9b842f2ae8b2:3):
        it reads `projects/3282fb38ec/git` from the volume (read-only; its last push was `349fcbe` = version 421 at
-       3:18 PM PST, 22 minutes before sentinel broke) and re-creates the project on jackson. Steps 4–6 wait for it.
+       3:18 PM PST, 22 minutes before sentinel broke) and re-creates the project on jackson. Done 2026-12-11: https://app.sharedcopper.com/cameron/esp-xb2-head, verified by
+       that thread (its GitHub mirror is the user's step there). Steps 1 and 4–6 each need Cameron's yes.
 3. [ ] (folded into 2)
 4. [ ] ops, one commit: delete `servers/sentinel/stacks/sharedcopper/` and `sites.d/sharedcopper.tomsawyerlabs.com.caddy`;
        drop its rows and section in `servers/sentinel/stacks/README.md` and `servers/sentinel/README.md`, the
