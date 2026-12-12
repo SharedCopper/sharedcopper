@@ -94,7 +94,12 @@ Selecting an existing zone opens **Selected zone settings** in the **Copper Zone
 and refills the zone immediately. Drag a corner handle to move a corner, drag an edge midpoint handle to insert a new
 corner, or hover a corner and press `Delete` to remove it.
 
-Use the buttons in **Copper Zones** (or the right-click menu) to refill:
+Zones refill automatically: after any edit of yours that touches a pour (a route, a moved footprint or track, a
+deleted zone), the zones it touched are refilled in the same change, so collaborators get the new fills with it and
+one undo takes back both. The **Refill zones after edits** switch in **Copper Zones** turns this off in your browser
+(KiCad's "Automatically refill zones" option); fills are then only explicit.
+
+Use the buttons in **Copper Zones** (or the right-click menu) to refill by hand:
 
 - **Fill all** (`B`): fills all zones locally and broadcasts the fill data to collaborators.
 - **Unfill** (`Ctrl+B`): unfills all zones.
@@ -242,7 +247,8 @@ Autorouting runs stock Freerouting on the server through KiCad's Specctra DSN ex
 board's design rules. Every connected browser sees live progress on the **Autoroute** button badge and in the
 **Inspector** (when nothing is selected); anyone can click the toolbar button (it reads **Routing…** during a run) and
 choose **Cancel Autoroute** to stop a run. Completed routes arrive as a single undoable change by the person who
-started the run (`Autoroute: …` in History). Refill copper zones after autorouting.
+started the run (`Autoroute: …` in History), with the zones its routes touch refilled (unless **Refill zones after
+edits** is off).
 
 ## Fabrication Outputs
 

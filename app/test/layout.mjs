@@ -600,6 +600,62 @@ try {
     await shot(A, "z5-filled");
   }
 
+  // ---- Z6: automatic refill (on by default): Alice draws a second zone over Z on B.Cu, another net at a
+  //      higher priority (so Z's fill really changes); Z is refilled by Alice in the same op group (one
+  //      undo takes back both); the Copper Zones toggle turns it off
+  {
+    const pressed = () => document.getElementById("zone-autofill").getAttribute("aria-pressed");
+    const onByDefault = (await ev(A, pressed)) === "true" && (await ev(A, () => window.sharedcopper.collab.session.autoRefill));
+    const zi = await ev(B, (k) => window.sharedcopper.collab.zoneInfo(k), Z);
+    const xs = zi.outline.map((p) => p[0]), ys = zi.outline.map((p) => p[1]);
+    const g = 100000;
+    const r = (v) => Math.round(v / g) * g;
+    const [mx, my] = [r((Math.min(...xs) + Math.max(...xs)) / 2), r((Math.min(...ys) + Math.max(...ys)) / 2)];
+    const [ex, ey] = [r(Math.max(...xs) + 1e6), r(Math.max(...ys) + 1e6)];
+    const corners = [[mx, my], [ex, my], [ex, ey], [mx, ey]];
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Escape");
+    await A.page.keyboard.press("z");
+    const otherNet = await ev(A, () =>
+      [...document.querySelectorAll('#zone-form select[name="net"] option')].map((o) => o.value).find((v) => v && v !== "GND"),
+    );
+    await A.page.selectOption('#zone-form select[name="net"]', otherNet);
+    await A.page.selectOption('#zone-form select[name="layer"]', "2");
+    await A.page.fill('#zone-form input[name="priority"]', "9");
+    const zonesBefore = await count(B, "ZONE");
+    const undoDepth = await ev(A, () => window.sharedcopper.collab.session.undoStack.length);
+    for (const [x, y] of [...corners, corners[0]]) {
+      const p = await toClient(A, x, y);
+      await A.page.mouse.move(p.x - 20, p.y - 10, { steps: 2 });
+      await A.page.mouse.move(p.x, p.y, { steps: 3 });
+      await A.page.mouse.click(p.x, p.y);
+      await A.page.waitForTimeout(60);
+    }
+    await waitIn(B, (n) => window.sharedcopper.collab.list("ZONE").then((l) => l.length > n), zonesBefore);
+    await settle();
+    const group = await ev(A, () => window.sharedcopper.collab.session.lastOps.map((o) => ({ kind: o.kind, type: o.type, kiid: o.kiid })));
+    const oneStep = (await ev(A, () => window.sharedcopper.collab.session.undoStack.length)) === undoDepth + 1;
+    await shot(A, "z6-refilled");
+    step({ name: "Z6 Alice draws a zone over Z: Z refilled by Alice in the same op group (refill on by default)",
+      ok: onByDefault && oneStep && group.some((o) => o.kind === "add" && o.type === "ZONE") && group.some((o) => o.kiid === Z && o.kind === "modify"),
+      onByDefault, oneStep, otherNet, group, ...(await converged("Z6")) });
+    await A.page.fill('#zone-form input[name="priority"]', "0");
+
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Escape");
+    await A.page.keyboard.press("Control+z");
+    await waitIn(B, (n) => window.sharedcopper.collab.list("ZONE").then((l) => l.length === n), zonesBefore);
+    const back = await ev(B, (k) => window.sharedcopper.collab.zoneInfo(k), Z);
+    step({ name: "Z6 one undo takes back the new zone and Z's refill", ok: back.filled, ...(await converged("Z6 undo")) });
+
+    await A.page.click("#zone-autofill");
+    const off = (await ev(A, pressed)) === "false" && !(await ev(A, () => window.sharedcopper.collab.session.autoRefill));
+    const stored = await ev(A, () => localStorage.getItem("sharedcopper.autoRefillZones"));
+    await A.page.click("#zone-autofill");
+    step({ name: "Z6 the Copper Zones toggle turns automatic refill off and on (remembered per browser)",
+      ok: off && stored === "0" && (await ev(A, () => window.sharedcopper.collab.session.autoRefill)), off, stored });
+  }
+
   // ---- F1: Alice adds a footprint from KiCad's libraries: A, search, preview, Place, R, click
   {
     await A.page.evaluate(() => document.activeElement?.blur());

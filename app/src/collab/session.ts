@@ -602,10 +602,33 @@ export class CollabSession {
     return group.gid;
   }
 
-  /** Run a core edit that returns captured ops, and commit them. */
-  edit(fn: () => Promise<EditResult>): Promise<EditResult> {
+  /**
+   * pcbnew's "Automatically refill zones" (a board page sets it from the user's preference): the
+   * zones a local edit leaves stale are filled by this copy and go out in the edit's own group, so
+   * one undo takes back both and the other clients get the fills with the edit.
+   */
+  autoRefill = false;
+
+  /** @a ops with the fills of the zones they left stale merged in (@a except: zones the edit filled
+   *  itself; false: an edit that is itself a fill). */
+  private async refill(ops: CapturedOp[], except?: string[] | false): Promise<CapturedOp[]> {
+    if (!this.autoRefill || this.kind !== "board" || except === false || !ops.length) return ops;
+    const r = await this.core.request("sharedcopper.zone.v1.RefillStale", { ops, except });
+    if (!r.ok) {
+      // The edit stands (it is applied already); its zones stay as they were, as after a failed B
+      console.warn(`automatic zone refill failed: ${r.error}`);
+      this.note(`automatic zone refill failed: ${r.error}`);
+      return ops;
+    }
+    if (r.refilled) this.note(`refilled ${r.refilled} zone(s) in ${Math.round(r.ms ?? 0)} ms`);
+    return r.ops;
+  }
+
+  /** Run a core edit that returns captured ops, and commit them. @a opts.refill: see refill(). */
+  edit(fn: () => Promise<EditResult>, opts: { refill?: string[] | false } = {}): Promise<EditResult> {
     return this.run(async () => {
       const r = await fn();
+      if (r.ok) r.ops = await this.refill(r.ops, opts.refill);
       if (r.ok) this.commitLocal(r.ops, "edit", r.source);
       else this.note(`edit refused: ${r.error}`);
       // (this page's own change of the project settings: Schematic Setup's net classes on the board)
@@ -628,6 +651,7 @@ export class CollabSession {
     return this.run(async () => {
       const r = await fn();
       this.dragging = false;
+      if ("ops" in r && r.ok && origin === "edit") r.ops = await this.refill(r.ops);
       if ("ops" in r && r.ok) this.commitLocal(r.ops, origin);
       if ("ops" in r && (!r.ok || !r.ops.length)) this.note(`drag ended without a change${r.error ? `: ${r.error}` : ""}`);
       const deferred = this.deferred;
@@ -719,7 +743,8 @@ export class CollabSession {
 
   /** A finished run of this client's: its routes in one commit, or (the board moved on) ask again. */
   private async applyAutoroute(jid: string, result: AutorouteResult) {
-    const r = await this.applyHistory({ doc: this.doc, seq: result.from, what: "Autoroute" }, result.at, result.ops);
+    // (pcbnew's Specctra import commit refills the zones the routes touch too)
+    const r = await this.applyHistory({ doc: this.doc, seq: result.from, what: "Autoroute" }, result.at, result.ops, { refill: true });
     const job = this.autorouteJob;
     if (job?.jid !== jid) return;
     if (r.ok) job.applied = r.ops;
@@ -767,12 +792,14 @@ export class CollabSession {
    * area or a selection, a revert, a replay): @a ops, computed against seq @a at, in one commit, sent
    * as one group of this client's with @a source, so everyone gets it and one undo takes it back.
    * "stale" when the document moved on since @a at, or edits of this client are still on their way:
-   * plan again. `gid`: the group sent (its seq arrives with the echo).
+   * plan again. `gid`: the group sent (its seq arrives with the echo). @a opts.refill: fill the zones
+   * the ops leave stale into the group (autoroute; restores bring their own fills).
    */
   applyHistory(
     source: OpSource,
     at: number,
     ops: ApplyOp[],
+    opts: { refill?: boolean } = {},
   ): Promise<{ ok: true; ops: number; gid?: string } | { ok: false; stale?: boolean; error: string }> {
     return this.run(async () => {
       if (!this.connected) return { ok: false as const, error: "not connected to the server" };
@@ -780,8 +807,9 @@ export class CollabSession {
       if (!ops.length) return { ok: true as const, ops: 0 };
       const r = await this.applyCore(ops, true);
       if (!r.ok) return { ok: false as const, error: r.error ?? `the ${source.what.toLowerCase()} did not apply` };
-      const gid = this.commitLocal(r.ops, "edit", { ...source, doc: this.doc });
-      return { ok: true as const, ops: r.ops.length, gid };
+      const group = opts.refill ? await this.refill(r.ops) : r.ops;
+      const gid = this.commitLocal(group, "edit", { ...source, doc: this.doc });
+      return { ok: true as const, ops: group.length, gid };
     });
   }
 

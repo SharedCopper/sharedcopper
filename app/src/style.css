@@ -889,6 +889,10 @@ body:not(.collab) .inspector {
   font-size: 11.5px;
 }
 
+.zone-autofill {
+  align-self: flex-start;
+}
+
 .zone-details {
   border-top: 1px solid var(--border-subtle);
   padding-top: 6px;

@@ -2048,6 +2048,12 @@ export interface Requests {
   "sharedcopper.zone.v1.SetSettings": [{ kiid: string; settings: ZoneSettings; refill: boolean }, EditResult];
   "sharedcopper.zone.v1.SetOutline": [{ kiid: string; outline: Pt[]; holes?: Pt[][]; refill: boolean }, EditResult];
   "sharedcopper.zone.v1.Fill": [{ kiids: string[]; unfill?: boolean }, EditResult & { ms?: number; zones?: number }];
+  /** pcbnew's "Automatically refill zones": the zones a local edit's @a ops left stale (but @a except),
+   *  filled and merged with them into one op group. */
+  "sharedcopper.zone.v1.RefillStale": [
+    { ops: CapturedOp[]; except?: string[] },
+    EditResult & { refilled?: number; ms?: number },
+  ];
 
   /** Footprint libraries (core-harness/src/footprints.h): a library's bundle into the virtual FS. */
   "sharedcopper.fplib.v1.Ensure": [{ url: string; lib: string }, { count: number; cached: boolean }];

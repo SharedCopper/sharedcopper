@@ -19,6 +19,7 @@
 class BOARD_COMMIT;
 class BOARD_ITEM;
 class TOOL_MANAGER;
+class ZONE;
 
 namespace SHAREDCOPPER
 {
@@ -31,6 +32,11 @@ std::unique_ptr<BOARD_COMMIT> MakeCaptureCommit( TOOL_MANAGER* aMgr, std::vector
 /// Merge op groups captured in order (several commits of one interaction) into one group: per
 /// KIID, add then remove cancels, the first before-state and the last after-state win.
 nlohmann::json MergeOpGroups( int aBoard, const std::vector<nlohmann::json>& aGroups );
+
+/// The zones an op group (already applied to the board) leaves stale, in the board's order: pcbnew's
+/// rule for "Automatically refill zones" (BOARD_COMMIT::propagateDamage) on each op's before-state
+/// and the item as it is now.
+std::vector<ZONE*> StaleZones( int aBoard, const nlohmann::json& aOps );
 
 /// Run @a aEdit on a capturing commit of the board, push it as @a aMessage if it staged anything (one
 /// op group, one undo step), free what it removed and refresh the board's viewers. {"ok": true, "ops"}.

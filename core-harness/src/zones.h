@@ -52,6 +52,11 @@ std::string ZoneSetOutline( int aBoard, const std::string& aKiid, const std::str
 /// Fill (or, @a aUnfill, unfill) zones (JSON array of KIIDs; empty: all), as pcbnew's Fill All Zones.
 /// Returns the ops (the zones' new states) and "ms".
 std::string ZoneFill( int aBoard, const std::string& aKiidsJson, bool aUnfill );
+
+/// pcbnew's "Automatically refill zones" for an edit this copy just made: fill the zones its ops
+/// (JSON array, already applied) left stale, except those in @a aExceptJson (KIIDs the edit filled
+/// itself), and return {"ok", "ops": the edit's ops and the fills merged into one group, "refilled"}.
+std::string ZoneRefillStale( int aBoard, const std::string& aOpsJson, const std::string& aExceptJson );
 } // namespace SHAREDCOPPER
 
 #endif

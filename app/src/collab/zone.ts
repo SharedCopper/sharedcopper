@@ -182,7 +182,8 @@ export class ZoneDrawTool implements ToolHandler {
   private async afterStep(r: ZoneDrawState) {
     if (r.ops) {
       const ops = r.ops;
-      await this.session.edit(async (): Promise<EditResult> => ({ ok: true, ops }));
+      // (the new zone is filled already; refill only the zones it overlaps)
+      await this.session.edit(async (): Promise<EditResult> => ({ ok: true, ops }), { refill: r.kiid ? [r.kiid] : undefined });
       this.session.presence({ polygon: null });
       if (r.kiid) this.callbacks.onCreated?.(r.kiid);
     }
@@ -272,8 +273,9 @@ export class ZoneEditor {
     const outline = this.dragged;
     const kiid = this.zone.kiid;
     this.drag = null;
-    const r = await this.session.edit(() =>
-      this.core.request("sharedcopper.zone.v1.SetOutline", { kiid, outline, holes: this.zone?.holes ?? [], refill: true }),
+    const r = await this.session.edit(
+      () => this.core.request("sharedcopper.zone.v1.SetOutline", { kiid, outline, holes: this.zone?.holes ?? [], refill: true }),
+      { refill: [kiid] },
     );
     this.session.presence({ polygon: null });
     await this.show(kiid);
@@ -285,8 +287,9 @@ export class ZoneEditor {
     if (!this.zone || this.zone.outline.length <= 3) return null;
     const outline = this.zone.outline.filter((_, i) => i !== index);
     const kiid = this.zone.kiid;
-    const r = await this.session.edit(() =>
-      this.core.request("sharedcopper.zone.v1.SetOutline", { kiid, outline, holes: this.zone?.holes ?? [], refill: true }),
+    const r = await this.session.edit(
+      () => this.core.request("sharedcopper.zone.v1.SetOutline", { kiid, outline, holes: this.zone?.holes ?? [], refill: true }),
+      { refill: [kiid] },
     );
     await this.show(kiid);
     return r;

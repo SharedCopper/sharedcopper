@@ -117,6 +117,7 @@ Two-browser steps (same test, after the routing steps; all converge):
 | Z3 Alice sets the clearance to 0.5 mm in the panel | at Bob, refilled |
 | Z4 Bob clicks "Fill on server" | job done at the seq it filled (7 zones, 149 ms), fills reach everyone |
 | Z5 Alice presses B | same fills everywhere |
+| Z6 Alice draws a second zone over Z (automatic refill on, the default) | Z refilled by Alice in the zone's own op group; one undo takes back both; the Copper Zones switch turns it off (remembered per browser) |
 
 The KiCad 10.0 download after routing and zones loads, re-saves and runs DRC in KiCad 10.0.8
 (`(version 20260206)`); unconnected items 159 → 107 (the new GND zone and the routes).
@@ -126,11 +127,21 @@ The KiCad 10.0 download after routing and zones loads, re-saves and runs DRC in 
 ![Alice's view after the fills, the zone selected with its corner handles](img/m4-z5-filled-Alice.jpg)
 
 Core-level: `bash scripts/zones/smoke.sh` (draw, settings, outline, crossing outline refused, fill,
-unfill, a fill on a job copy; three copies converge after each).
+unfill, a fill on a job copy, automatic refill (a zone over another, a deleted zone: exactly the zones on its
+layer that meet it, merged into the edit's op group); three copies converge after each).
 
 Missing: cutouts and holes drawing (holes are kept when editing corners), keepout/rule areas, multi-
-layer zones from the panel (one layer at a time), hatch parameters, "fill zones when needed"
-automatically after edits (fills are explicit: B, the server job, or a zone's own edit).
+layer zones from the panel (one layer at a time), hatch parameters.
+
+**Automatic refill** (M4 follow-up, 2026-12-12, `plans/m4-followups.md`): pcbnew's "Automatically refill
+zones". After each local edit the session hands the edit's ops back to the core
+(`sharedcopper.zone.v1.RefillStale`, `ZoneRefillStale`), which finds the stale zones with pcbnew's rule
+(`BOARD_COMMIT::propagateDamage`: the before-state and the item now, children on their own layers, copper
+layers or every layer for board outlines, bounding boxes meeting; rule areas never), fills them, and merges
+the fills into the edit's op group. Remote clients never fill; undo and redo don't refill (the group's
+inverse restores the old fills). On by default, a per-browser switch in Copper Zones; edits that fill
+themselves (zone draw and edits) except their zone, Fill all and Unfill skip it; autoroute results refill
+too, history restores don't (they bring their own fills). ESP-XB2 head, 7 zones: a refill of two zones ~110 ms (Node).
 
 ## Increment 3: footprints from KiCad's libraries
 

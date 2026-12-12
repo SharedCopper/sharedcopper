@@ -1058,6 +1058,99 @@ json SHAREDCOPPER::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
 
 namespace
 {
+/// The zones an edit of @a aItem leaves stale, as BOARD_COMMIT::propagateDamage decides for pcbnew's
+/// "Automatically refill zones": a changed zone itself, and every zone (rule areas excepted) sharing a
+/// copper layer with the item, or any layer for board outlines, whose bounding box meets the item's.
+/// Children (a footprint's pads) count on their own layers.
+void propagateDamage( BOARD* aBoard, BOARD_ITEM* aItem, std::set<ZONE*>& aStale )
+{
+    if( aItem->Type() == PCB_ZONE_T )
+    {
+        // (a before-state is a detached copy: the zone on the board is the one to refill)
+        if( ZONE* live = dynamic_cast<ZONE*>( aBoard->ResolveItem( aItem->m_Uuid, true ) ) )
+        {
+            if( !live->GetIsRuleArea() )
+                aStale.insert( live );
+        }
+    }
+
+    aItem->RunOnChildren(
+            [&]( BOARD_ITEM* aChild )
+            {
+                propagateDamage( aBoard, aChild, aStale );
+            },
+            RECURSE_MODE::NO_RECURSE );
+
+    BOX2I bbox = aItem->GetBoundingBox();
+    LSET  layers = aItem->GetLayerSet();
+
+    if( layers.test( Edge_Cuts ) || layers.test( Margin ) )
+        layers = LSET::PhysicalLayersMask();
+    else
+        layers &= LSET::AllCuMask();
+
+    if( layers.none() )
+        return;
+
+    for( ZONE* zone : aBoard->Zones() )
+    {
+        if( !zone->GetIsRuleArea() && ( zone->GetLayerSet() & layers ).any()
+            && zone->GetBoundingBox().Intersects( bbox ) )
+        {
+            aStale.insert( zone );
+        }
+    }
+}
+} // namespace
+
+
+std::vector<ZONE*> SHAREDCOPPER::StaleZones( int aBoard, const json& aOps )
+{
+    BOARD*          board = GetBoard( aBoard );
+    std::set<ZONE*> stale;
+
+    if( !board || !aOps.is_array() )
+        return {};
+
+    for( const json& op : aOps )
+    {
+        if( !op.is_object() )
+            continue;
+
+        const std::string kind = op.value( "kind", "" );
+
+        // Where the item was (its before-state) and where it is now
+        if( kind != "add" && op.contains( "before" ) && op["before"].is_string() )
+        {
+            std::string                 err;
+            std::unique_ptr<BOARD_ITEM> before = createFromState( board, op["before"].get<std::string>(), &err );
+
+            if( before )
+                propagateDamage( board, before.get(), stale );
+        }
+
+        if( kind != "remove" )
+        {
+            if( BOARD_ITEM* live = resolveTop( board, op.value( "kiid", "" ) ) )
+                propagateDamage( board, live, stale );
+        }
+    }
+
+    // In the board's order, so every copy fills them alike
+    std::vector<ZONE*> zones;
+
+    for( ZONE* zone : board->Zones() )
+    {
+        if( stale.count( zone ) )
+            zones.push_back( zone );
+    }
+
+    return zones;
+}
+
+
+namespace
+{
 std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture );
 }
 

@@ -1,0 +1,67 @@
+# M4 follow-ups
+
+## Goal
+
+Work through `plans/prototype.md` M4 item 5 (the M4 follow-ups), ordered by value to a user laying out a board, one
+at a time, each tested and committed on its own. Low priority (Cameron, 2026-12-12: "all sound reasonable. these can
+be low priority").
+
+## Environment
+
+- Worktree `C:\Users\camer\.t3\worktrees\SharedCopper\m4-followups-8de8f51073f2eed4`, branch `m4-followups`.
+- Sentinel tree `~/build/SharedCopper-9a6ba827` (rbuild). `.cache/testboards` and `.cache/downloads` seeded from
+  `…-603bc109`. Wasm core: `bash scripts/core-image.sh` (Docker cache: only core-harness rebuilds; a KiCad patch
+  rebuilds KiCad's library stage).
+- Tests: `scripts/layout-test.sh` (two browsers; `RENDERER=webgpu`), core smokes `scripts/{router,zones,basics}/smoke.sh`.
+
+## Decisions already made (don't re-ask)
+
+- Skip "deploy: the LAN instance": the sentinel instance is being retired (`plans/retire-sentinel-instance.md`);
+  app.sharedcopper.com is the only instance.
+- Push `master` and deploy without asking (project CLAUDE.md); rebase onto `origin/master` before each push, never
+  force-push.
+
+- KiCad patches: edit on branch `m4-web` of `upstream/kicad` (pin `4cf93977` + `patches/kicad/*` applied; the
+  worktree's own `HEAD` there was upstream master, not the series), export with the format-patch line of
+  `scripts/export-kicad-patches.sh` against `m4-web` (the script hard-codes branch `web`, checked out in the main
+  checkout and stale).
+- Auto refill (Claude, 2026-12-12): on by default, a per-browser toggle in the Copper Zones card (pcbnew's
+  "Automatically refill zones" is off by default there; stale fills are the M4 finding that made this an item). The
+  editing client fills the zones its edit touched (pcbnew's `BOARD_COMMIT::propagateDamage` rule) and sends the fills
+  in the same op group, so one undo takes back both and remote clients don't fill.
+
+## Order (by value to someone laying out a board)
+
+Audit 2026-12-12: change footprint is done (context menu, inspector); the router on WebGPU is done in practice
+(layout test green on WebGPU 2026-11-24, `prototype.md` bug fixes) and only lacks a line in `m4-results.md`.
+
+1. [x] Automatic refill after edits that touch pours: every local edit, one op group, toggle in Copper Zones.
+       Zones smoke, layout test (Z6 new; all green, KiCad 10.0.8 round trip), autoroute test (its group carries
+       the refilled zone; undo byte for byte) on sentinel 2026-12-12.
+2. [ ] Differential pairs (PNS diff pair mode, key 6, width/gap from the net class / board setup).
+3. [ ] D (drag with the router, footprints included: `DM_COMPONENT`) and M (move) keys.
+4. [ ] Rotation angle setting (pcbnew's per-board `m_RotationAngle`? check) used by R everywhere.
+5. [ ] Paste follows the pointer until the click.
+6. [ ] Auto-pan while routing and dragging near the canvas edge.
+7. [ ] Continue from end of track (pcbnew Ctrl+E).
+8. [ ] Route selected (pcbnew "Route Selected": walk the selection's unrouted connections).
+9. [ ] Multi-layer zones (UI only; the core takes `layers`).
+10. [ ] Zone cutouts and rule areas (keepouts) drawn in the app.
+11. [ ] Project libraries in the footprint chooser and Change Footprint (plus the `${KIPRJMOD}` ISSUES.md entry).
+12. [ ] Length tuning (single, diff pair, skew): tuning patterns are `PCB_GENERATOR`s, which aren't collaboration ops
+    yet (ISSUES.md "Groups and generators"): that comes first.
+13. [ ] Router on WebGPU: run `RENDERER=webgpu scripts/layout-test.sh` once more and record it in `m4-results.md`.
+
+## Findings / gotchas
+
+- The worktree's files are CRLF (`core.autocrlf`): scratch substitution scripts must match `\r\n`
+  (scratchpad `sub.py` converts). A `cat >>` append adds LF lines: normalize after.
+- ESP-XB2 head has 7 zones, board-wide pours on several layers: every footprint meets some zone, and the head
+  board has no top-level graphics off copper (silk is inside footprints). Refill tests count the zones that
+  should go stale (layer + bounding box) rather than expecting one.
+- A refill whose fill comes out the same produces no op (the capture drops unchanged states): a lower-priority
+  zone of the same net drawn over Z doesn't change Z's fill. The smoke draws the second zone on another net at a
+  higher priority so Z's fill really changes.
+- `core-image.sh` on a fresh sentinel tree is fully cached (Docker), ~5 min after a core-harness change.
+
+## Progress

@@ -114,6 +114,7 @@ export interface CollabPage {
 }
 
 const NAME_KEY = "sharedcopper.name";
+const AUTOFILL_KEY = "sharedcopper.autoRefillZones";
 
 function storedName() {
   try {
@@ -517,14 +518,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (!selectedZone) return;
     const kiid = selectedZone;
     void session
-      .edit(() => page.client.request("sharedcopper.zone.v1.SetSettings", { kiid, settings: readZoneSettings(), refill: true }))
+      .edit(() => page.client.request("sharedcopper.zone.v1.SetSettings", { kiid, settings: readZoneSettings(), refill: true }), {
+        refill: [kiid],
+      })
       .then((r) => page.status(r.ok ? "Zone updated and refilled" : `Zone update refused: ${r.error}`));
   });
   zoneForm.addEventListener("submit", (e) => e.preventDefault());
 
   const fillAll = async (unfill = false) => {
     page.status(unfill ? "Unfilling zones…" : "Filling zones…");
-    const r = await session.edit(() => page.client.request("sharedcopper.zone.v1.Fill", { kiids: [], unfill }));
+    const r = await session.edit(() => page.client.request("sharedcopper.zone.v1.Fill", { kiids: [], unfill }), { refill: false });
     page.status(
       r.ok
         ? `${unfill ? "Unfilled" : "Filled"} ${(r as { zones?: number }).zones ?? ""} zones locally (${((r as { ms?: number }).ms ?? 0).toFixed(0)} ms)`
@@ -535,6 +538,26 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("zone-fill").addEventListener("click", () => void fillAll());
   $("zone-unfill").addEventListener("click", () => void fillAll(true));
   $("zone-fill-server").addEventListener("click", () => session.fillOnServer());
+
+  // pcbnew's "Automatically refill zones" (Preferences > Editing Options), per browser; on unless turned off
+  const autofill = $("zone-autofill");
+  const syncAutofill = () => autofill.setAttribute("aria-pressed", String(session.autoRefill));
+  try {
+    session.autoRefill = localStorage.getItem(AUTOFILL_KEY) !== "0";
+  } catch {
+    session.autoRefill = true; // storage blocked: the default
+  }
+  syncAutofill();
+  autofill.addEventListener("click", () => {
+    session.autoRefill = !session.autoRefill;
+    try {
+      localStorage.setItem(AUTOFILL_KEY, session.autoRefill ? "1" : "0");
+    } catch {
+      // private window: not remembered
+    }
+    syncAutofill();
+    page.status(session.autoRefill ? "Zones refill after each edit" : "Zones refill only on Fill (B)");
+  });
 
   // ---- Footprints: chooser (A), placement, update from library, Change Footprint dialog
   const fplib = new FootprintLibrary(page.client, new URL("/fplib/", location.href).href);

@@ -127,6 +127,61 @@ check("job: server applies the fill", applied.ok, applied);
 if (applied.ok) J(core.collabApply(A, JSON.stringify(applied.canonical), false));
 check("job: everyone has the same fill", converged().same, converged());
 
+// 6. Automatic refill (pcbnew's "Automatically refill zones"): the zones an edit left stale are
+//    filled by the editing copy and merged into the edit's own op group
+const box = (pts) => {
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+};
+const zbox = box(J(core.zoneInfo(A, Z)).outline);
+// 6a. A second zone over Z on its layer, another net at a higher priority: Z is stale and its fill
+//     changes (the new zone, filled already, is excepted); the board's own pours may refill too
+const [mx, my] = [Math.round((zbox[0] + zbox[2]) / 2 / g) * g, Math.round((zbox[1] + zbox[3]) / 2 / g) * g];
+const [ex, ey] = [Math.round((zbox[2] + 2e6) / g) * g, Math.round((zbox[3] + 2e6) / g) * g];
+const other = nets.find((n) => n.code > 0 && n.name !== gnd.name);
+r = J(core.zoneDrawBegin(A, mx, my, JSON.stringify({ ...defaults, net: other.name, layers: [2], priority: 9, mode: "45" })));
+for (const [x, y] of [[ex, my], [ex, ey], [mx, ey]]) r = J(core.zoneDrawClick(A, x, y, 0));
+r = J(core.zoneDrawClick(A, mx, my, 0));
+check("refill: second zone drawn", r.ok && r.ops?.length === 1, r);
+const Z2 = r.kiid;
+t = performance.now();
+let rf = J(core.zoneRefillStale(A, JSON.stringify(r.ops), JSON.stringify([Z2])));
+out.timings.refillMs = performance.now() - t;
+check("refill: the overlapped zones, not the new one", rf.ok && rf.refilled >= 1 && !rf.ops.some((o) => o.kiid === Z2 && o.kind === "modify"), rf);
+check(
+  "refill: one group (the add and Z's new fill)",
+  rf.ops?.filter((o) => o.kiid === Z2).length === 1 && rf.ops.some((o) => o.kiid === Z2 && o.kind === "add") && rf.ops.some((o) => o.kiid === Z && o.kind === "modify"),
+  rf,
+);
+share("refill after a new zone", rf.ops ?? []);
+// 6c. Deleting the second zone: Z, which it knocked out, refills; the removed one is not filled. The
+//     zones refilled are exactly those on its layer that meet it (pcbnew's rule), not every zone
+const z2box = box(J(core.zoneInfo(A, Z2)).outline);
+const meets = (a, [x, y, w, h]) => a[0] <= x + w && x <= a[2] && a[1] <= y + h && y <= a[3];
+const allZones = J(core.listItems(A, "ZONE", 0));
+const expected = allZones
+  .filter((z) => z.kiid !== Z2 && meets(z2box, z.bbox))
+  .filter((z) => {
+    const s = J(core.zoneInfo(A, z.kiid)).settings;
+    return !s.ruleArea && s.layers.includes(2);
+  })
+  .map((z) => z.kiid)
+  .sort();
+const del = J(core.editDelete(A, JSON.stringify([Z2])));
+rf = J(core.zoneRefillStale(A, JSON.stringify(del.ops), "[]"));
+check(
+  "refill: deleting a zone refills the zone under it",
+  rf.ok && rf.refilled >= 1 && rf.ops.some((o) => o.kiid === Z2 && o.kind === "remove") && rf.ops.some((o) => o.kiid === Z && o.kind === "modify"),
+  rf,
+);
+check("refill: the zone under it is filled", J(core.zoneInfo(A, Z)).filled);
+check("refill: only the zones on its layer that meet it", rf.refilled === expected.length && expected.length < allZones.length - 1, {
+  refilled: rf.refilled,
+  expected,
+  zones: allZones.length,
+});
+share("refill after a delete", rf.ops ?? []);
+
 out.ok = out.checks.every((c) => c.ok);
 console.log(JSON.stringify(out, null, 1));
 if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify(out, null, 1));

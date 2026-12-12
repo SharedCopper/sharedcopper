@@ -30,6 +30,7 @@
 
 #include <chrono>
 #include <map>
+#include <set>
 #include <memory>
 
 using json = nlohmann::json;
@@ -761,4 +762,66 @@ std::string SHAREDCOPPER::ZoneFill( int aBoard, const std::string& aKiidsJson, b
     r["ms"] = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count();
     r["zones"] = zones.size();
     return edit.finish( r ).dump();
+}
+
+
+std::string SHAREDCOPPER::ZoneRefillStale( int aBoard, const std::string& aOpsJson, const std::string& aExceptJson )
+{
+    BOARD*        board = GetBoard( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+
+    if( !board || !tools )
+        return errorJson( "bad board handle" ).dump();
+
+    json ops = json::parse( aOpsJson, nullptr, false );
+    json except = json::parse( aExceptJson, nullptr, false );
+
+    if( !ops.is_array() )
+        return errorJson( "ops must be an array" ).dump();
+
+    std::set<std::string> skip;
+
+    if( except.is_array() )
+    {
+        for( const json& id : except )
+        {
+            if( id.is_string() )
+                skip.insert( id.get<std::string>() );
+        }
+    }
+
+    std::vector<ZONE*> zones;
+
+    for( ZONE* zone : StaleZones( aBoard, ops ) )
+    {
+        if( !skip.count( utf8( zone->m_Uuid.AsString() ) ) )
+            zones.push_back( zone );
+    }
+
+    json r;
+    r["ok"] = true;
+    r["refilled"] = zones.size();
+
+    if( zones.empty() )
+    {
+        r["ops"] = ops;
+        return r.dump();
+    }
+
+    auto        start = std::chrono::steady_clock::now();
+    EDIT        edit{ aBoard, tools };
+    std::string err;
+
+    if( !fillZones( edit, board, zones, false, &err ) )
+        return errorJson( err ).dump();
+
+    json fill = edit.finish();
+
+    if( !fill.value( "ok", false ) )
+        return fill.dump();
+
+    // The edit and its fills: one op group, one undo step (pcbnew appends the fill to the edit's undo)
+    r["ops"] = MergeOpGroups( aBoard, { ops, fill["ops"] } );
+    r["ms"] = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count();
+    return r.dump();
 }

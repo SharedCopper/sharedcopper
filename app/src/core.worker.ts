@@ -168,6 +168,7 @@ interface KiCadCore {
   zoneSetSettings(board: number, kiid: string, settingsJson: string, refill: boolean): string;
   zoneSetOutline(board: number, kiid: string, outlineJson: string, refill: boolean): string;
   zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
+  zoneRefillStale(board: number, opsJson: string, exceptJson: string): string;
   footprintPreview(libDir: string, name: string): string;
   editAddFootprint(board: number, libDir: string, name: string, x: number, y: number, optsJson: string): string;
   editExchangeFootprints(board: number, libRoot: string, requestJson: string): string;
@@ -1325,6 +1326,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.zone.v1.Fill"({ kiids, unfill }) {
     return edit((c, b) => c.zoneFill(b, JSON.stringify(kiids), !!unfill));
+  },
+  "sharedcopper.zone.v1.RefillStale"({ ops, except }) {
+    return edit((c, b) => c.zoneRefillStale(b, JSON.stringify(ops), JSON.stringify(except ?? [])));
   },
 
   // KiCad's selection tool in the core (selection.h); the core keeps the selection across canvases

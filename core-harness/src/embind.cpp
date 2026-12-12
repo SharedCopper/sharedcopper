@@ -99,7 +99,7 @@
  *   zoneDrawBegin(h, x, y, settingsJson), zoneDrawMove(h, x, y, mods), zoneDrawClick(h, x, y, mods),
  *   zoneDrawUndo(h), zoneDrawFinish(h), zoneDrawCancel(h), zoneDrawMode(h, "45"|"free"),
  *   zoneSetSettings(h, kiid, json, refill), zoneSetOutline(h, kiid, json, refill),
- *   zoneFill(h, kiidsJson, unfill) -> ops
+ *   zoneFill(h, kiidsJson, unfill) -> ops, zoneRefillStale(h, opsJson, exceptJson) -> ops
  *
  * Autorouting, the board side (autoroute.h; the router runs outside the core):
  *   autorouteExportDsn(h, optsJson) -> {dsn, ignoreClasses, routable}, autorouteImportSes(h, ses,
@@ -600,6 +600,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "zoneSetSettings", &SHAREDCOPPER::ZoneSetSettings );
     emscripten::function( "zoneSetOutline", &SHAREDCOPPER::ZoneSetOutline );
     emscripten::function( "zoneFill", &SHAREDCOPPER::ZoneFill );
+    emscripten::function( "zoneRefillStale", &SHAREDCOPPER::ZoneRefillStale );
 
     emscripten::function( "autorouteExportDsn", &SHAREDCOPPER::AutorouteExportDsn );
     emscripten::function( "autorouteImportSes", &SHAREDCOPPER::AutorouteImportSes );
