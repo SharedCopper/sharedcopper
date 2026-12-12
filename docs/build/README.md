@@ -513,8 +513,8 @@ frame checked for toasts, banners, and private names. The uploaded copy's `.kica
 `lib_footprint_mismatch` to ignore (the server's DRC has no global footprint table); the demo itself is unchanged:
 
 ```bash
-bash scripts/site-shots-test.sh webgpu   # hero (live routing, light and dark), Update PCB, Symbol Fields Table,
-                                         # a history compare, Fabrication Outputs -> build/site-shots/<renderer>/
+bash scripts/site-shots-test.sh webgpu   # hero (live routing), Update PCB (Split), a history compare,
+                                         # Fabrication Outputs, each light and dark -> build/site-shots/<renderer>/
 bash scripts/site-shots-test.sh clips    # looping clips of the hero, Update PCB (Split), and the compare, light and
                                          # dark: frames at 2x, encoded on the host's NVIDIA GPU (av1_nvenc,
                                          # h264_nvenc; none, no clips) -> build/site-clips/out/
