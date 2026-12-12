@@ -45,7 +45,9 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
 4. [x] Rotation angle setting: pcbnew's is a user preference (`PCBNEW_SETTINGS::m_RotationAngle`, Editing Options), so
        per browser (localStorage), chips 90/45/15/5/1° under Left drag; R / Shift+R, menus, inspector, placement.
        Layout test B2r, sentinel 2026-12-12.
-5. [ ] Paste follows the pointer until the click.
+5. [x] Paste follows the pointer until the click (Ctrl+V and Ctrl+D, as pcbnew's paste + move in one commit): the core
+       holds the paste's ops in the drag (`EditPasteDrag`), the drop merges the move in (one add per item), Esc
+       removes the copy and nothing is sent. Basics smoke, layout test B4, sentinel 2026-12-12.
 6. [ ] Auto-pan while routing and dragging near the canvas edge.
 7. [ ] Continue from end of track (pcbnew Ctrl+E).
 8. [ ] Route selected (pcbnew "Route Selected": walk the selection's unrouted connections).

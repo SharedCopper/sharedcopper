@@ -29,8 +29,9 @@
 //     highlighted; after the drop both are back to normal
 //   - R and F while a footprint is dragged turn and flip it in the drag (pcbnew's move): its ratsnest
 //     keeps ending on its pads, and the drop is one change that one Ctrl+Z undoes
-//   - R rotates, F flips the selected footprint; a box drag selects; Ctrl+C / Ctrl+V pastes a copy
-//     at the pointer; a track's width set in the track panel; Ctrl+Z undoes the paste
+//   - R rotates, F flips the selected footprint; a box drag selects; Ctrl+C / Ctrl+V pastes a copy at
+//     the pointer (it follows the pointer until a click; Esc takes it away); a track's width set in the
+//     track panel; Ctrl+Z undoes the paste
 // Then downloads the board for KiCad 10.0 (download.kicad_pcb) for scripts/compare/v10-check.sh.
 //
 //   node layout.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
@@ -1142,13 +1143,30 @@ try {
       selection: await ev(A, () => window.sharedcopper.collab.tool.selection), active: await ev(A, () => document.activeElement?.tagName) };
     const at = await toClient(A, minX + (maxX - minX) * 0.2, minY + (maxY - minY) * 0.2);
     await A.page.mouse.move(at.x, at.y, { steps: 4 });
-    await A.page.keyboard.press("Control+v");
-    await A.page.waitForTimeout(1500);
+    // pcbnew's paste: the copy follows the pointer until a click; Esc takes it away, nothing sent
+    const pasteHeld = async () => {
+      await A.page.keyboard.press("Control+v");
+      await waitIn(A, (n) => window.sharedcopper.collab.list("FOOTPRINT").then((l) => l.length === n + 1), n0, 5000).catch(() => {});
+      for (let s = 1; s <= 6; s++) await A.page.mouse.move(at.x + s * 6, at.y + s * 4);
+      await A.page.waitForTimeout(300);
+      return { following: await ev(A, () => window.sharedcopper.collab.tool.keyboardDragging), atBob: await count(B, "FOOTPRINT") };
+    };
+    const esc = await pasteHeld();
+    await A.page.keyboard.press("Escape");
+    await waitIn(A, (n) => window.sharedcopper.collab.list("FOOTPRINT").then((l) => l.length === n), n0, 5000).catch(() => {});
+    const escAfter = await count(A, "FOOTPRINT");
+    step({ name: "B4 Ctrl+V: the copy follows the pointer (Bob doesn't have it yet); Esc takes it away",
+      ok: esc.following === "move" && esc.atBob === n0 && escAfter === n0, ...esc, escAfter, ...(await converged("B4 Esc")) });
+    const held = await pasteHeld();
+    await A.page.mouse.click(at.x + 36, at.y + 24);
+    await waitIn(A, () => !window.sharedcopper.collab.tool.keyboardDragging, null, 5000).catch(() => {});
     result.b4.afterPaste = await ev(A, () => document.getElementById("status").textContent);
     result.b4.log = (await ev(A, () => window.sharedcopper.collab.session.log)).slice(-2);
     await waitIn(B, (n) => window.sharedcopper.collab.list("FOOTPRINT").then((l) => l.length === n + 1), n0);
-    step({ name: "B4 Ctrl+C / Ctrl+V: a copy of the footprint at the pointer (KiCad's clipboard format); Bob has it",
-      ...(await converged("B4")) });
+    const group = await ev(A, () => window.sharedcopper.collab.session.lastOps.map((o) => o.kind));
+    step({ name: "B4 Ctrl+C / Ctrl+V, a click: the copy lands there in one change (KiCad's clipboard format); Bob has it",
+      ok: held.following === "move" && held.atBob === n0 && group.filter((k) => k === "add").length === 1 && !group.includes("modify"),
+      group, ...(await converged("B4")) });
     await A.page.keyboard.press("Control+z");
     await waitIn(B, (n) => window.sharedcopper.collab.list("FOOTPRINT").then((l) => l.length === n), n0);
     step({ name: "B4 Ctrl+Z removes the pasted copy", ...(await converged("B4 undo")) });

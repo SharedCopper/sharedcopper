@@ -215,7 +215,8 @@ bash scripts/router/smoke.sh           # core-level: KiCad's router on the ESP-X
                                        # at once; 3 copies converge; router timings
 bash scripts/zones/smoke.sh            # core-level: draw a zone, settings, corners, fills, a fill job, automatic
                                        # refill of the zones an edit leaves stale; converge
-bash scripts/basics/smoke.sh           # core-level: rotate, flip, box selection, copy/paste (KiCad's format)
+bash scripts/basics/smoke.sh           # core-level: rotate, flip, box selection, copy/paste (KiCad's format),
+                                       # a paste that follows the pointer (Esc; the drop as one add)
 bash scripts/fplib/fetch.sh            # KiCad's footprint libraries (fplib.lock) bundled for the server:
                                        # build/fplib/<version>/ (index.json, libs/<Library>.json)
 bash scripts/layout-test.sh            # server + two headless Chromium clients: the layout tools by mouse

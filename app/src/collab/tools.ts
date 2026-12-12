@@ -568,23 +568,58 @@ export class SelectMoveTool implements ToolHandler {
     return r?.ok ? this.paste(this.pointer, r.text) : null;
   }
 
-  /** Ctrl+V: paste (the system clipboard if it holds KiCad items, else the last copy) at the pointer. */
-  async paste(at: Point = this.pointer, text?: string) {
-    // The system clipboard if it answers quickly (a permission prompt must not block the paste)
-    const system = navigator.clipboard
-      ? await Promise.race([
-          navigator.clipboard.readText().catch(() => ""),
-          new Promise<string>((resolve) => setTimeout(() => resolve(""), 300)),
-        ])
-      : "";
-    let t = text ?? system;
-    if (!/^\s*\((kicad_pcb|footprint)/.test(t)) t = this.clipboard;
+  /**
+   * Ctrl+V: paste (the system clipboard if it holds KiCad items, else the last copy) at the pointer,
+   * as pcbnew does: the copy then follows the pointer until a click drops it (R / F turn and flip
+   * it on the way), Esc takes it away again. The paste and its move are one change, sent at the drop.
+   */
+  async paste(at: Point = this.pointer, text?: string): Promise<{ ok: boolean; error?: string } | null> {
+    if (this.drag || this.rdrag || this.kbd) return null;
+    const t = await this.clipboardText(text);
     if (!t) return null;
     const p = { x: snap(at.x), y: snap(at.y) };
-    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.Paste", { text: t, x: p.x, y: p.y }));
-    if (r.ok) await this.select((r as { kiids?: string[] }).kiids ?? []);
-    else this.callbacks.onMessage?.(`Can't paste: ${r.error}`);
-    return r;
+    // Set up now so pointer moves while the paste lands are kept; the drag's offsets are from p
+    const d: MoveDrag = { start: p, kiids: [], box: [0, 0, 0, 0], began: Promise.resolve(false), dx: 0, dy: 0, hover: false };
+    this.drag = d;
+    this.kbd = "move";
+    let result: { ok: boolean; error?: string } = { ok: false };
+    d.began = (async () => {
+      let kiids: string[] = [];
+      const r = await this.session.beginDrag(async () => {
+        const r = await this.core.request("sharedcopper.edit.v1.PasteDrag", { text: t, x: p.x, y: p.y });
+        kiids = r.kiids ?? [];
+        return r;
+      });
+      result = r;
+      if (!r.ok) {
+        this.callbacks.onMessage?.(`Can't paste: ${r.error}`);
+        if (this.drag === d) this.drag = null;
+        this.kbd = null;
+        return false;
+      }
+      d.kiids = kiids;
+      d.box = await this.boxOf(d.kiids);
+      await this.select(d.kiids);
+      this.core.notify("sharedcopper.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+      return true;
+    })();
+    await d.began;
+    return result;
+  }
+
+  /** The text Ctrl+V pastes: @a text, else the system clipboard if it holds KiCad items, else the last copy. */
+  private async clipboardText(text?: string) {
+    // The system clipboard if it answers quickly (a permission prompt must not block the paste)
+    const system =
+      text === undefined && navigator.clipboard
+        ? await Promise.race([
+            navigator.clipboard.readText().catch(() => ""),
+            new Promise<string>((resolve) => setTimeout(() => resolve(""), 300)),
+          ])
+        : "";
+    let t = text ?? system;
+    if (!/^\s*\((kicad_pcb|footprint)/.test(t)) t = this.clipboard;
+    return t || null;
   }
 
   /** Delete: the zone corner under the pointer, else what EDIT_TOOL::Remove takes. */

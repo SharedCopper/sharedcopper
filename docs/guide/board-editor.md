@@ -57,7 +57,9 @@ KiCad's own pcbnew selection tool runs in your browser:
   delete (deleting a selected pad promotes the selection to its footprint first; press `Delete` again to delete the
   footprint).
 - **Clipboard**: `Ctrl+C`, `Ctrl+V`, and `Ctrl+D` copy, paste at the pointer, and duplicate in KiCad's clipboard
-  format, compatible with desktop pcbnew.
+  format, compatible with desktop pcbnew. As in pcbnew, the pasted copy follows the pointer until you click (press
+  `R` / `F` on the way to turn or flip it); `Esc` takes it away. Collaborators see it once it lands, as one undoable
+  change.
 - **Net highlight**: press `` ` `` (or right-click an item and choose **Highlight Net “…”**) to highlight the net under
   the pointer (press `` ` `` again to clear, or press `Esc` once to clear the selection and again to clear the net
   highlight).

@@ -791,7 +791,36 @@ struct DRAG
     /// connected items that move and their own connectivity, moved along with them
     std::vector<BOARD_ITEM*>           ratsnestItems;
     std::unique_ptr<CONNECTIVITY_DATA> dynamic;
+
+    /// A paste that follows the pointer (EditPasteDrag): the paste's ops, held until the drop
+    /// merges the move into them; a cancel takes the pasted items away again
+    json pasted;
 };
+
+
+/// Take a held paste's items off the board again (Esc before the drop, as pcbnew's paste reverts its
+/// commit): nothing was sent, so the ops of the removal are dropped too.
+void removePasted( int aBoard, const json& aPasted )
+{
+    BOARD*        board = SHAREDCOPPER::GetBoard( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
+
+    if( !board || !tools || !aPasted.is_array() )
+        return;
+
+    CAPTURE_COMMIT commit( tools );
+
+    for( const json& op : aPasted )
+    {
+        if( op.value( "kind", "" ) != "add" )
+            continue;
+
+        if( BOARD_ITEM* item = resolveTop( board, op.value( "kiid", "" ) ) )
+            commit.Remove( item );
+    }
+
+    pushCaptured( aBoard, commit, wxS( "Cancel paste" ) );
+}
 
 
 /// The connected items of a moving selection whose ratsnest follows them, as
@@ -2156,15 +2185,23 @@ std::string SHAREDCOPPER::EditDragEnd( int aBoard )
     DRAG drag = std::move( it->second );
     g_drags.erase( it );
     endDragFeedback( aBoard, drag );
+    json moved = json::array();
 
     if( drag.applied == VECTOR2I( 0, 0 ) && !drag.transformed )
     {
         drag.commit->Revert();
         ViewerAfterCommit( aBoard );
-        return opsJson( json::array() );
+    }
+    else
+    {
+        moved = pushCaptured( aBoard, *drag.commit, wxS( "Move" ) );
     }
 
-    return opsJson( pushCaptured( aBoard, *drag.commit, wxS( "Move" ) ) );
+    // A paste that followed the pointer: one change, the items added where they were dropped
+    if( drag.pasted.is_array() )
+        return opsJson( MergeOpGroups( aBoard, { drag.pasted, moved } ) );
+
+    return opsJson( moved );
 }
 
 
@@ -2177,8 +2214,36 @@ void SHAREDCOPPER::EditDragCancel( int aBoard )
 
     endDragFeedback( aBoard, it->second );
     it->second.commit->Revert();
+    json pasted = std::move( it->second.pasted );
     g_drags.erase( it );
+    removePasted( aBoard, pasted );
     ViewerAfterCommit( aBoard );
+}
+
+
+std::string SHAREDCOPPER::EditPasteDrag( int aBoard, const std::string& aText, double aX, double aY )
+{
+    EditDragCancel( aBoard );
+
+    json pasted = json::parse( EditPaste( aBoard, aText, aX, aY ), nullptr, false );
+
+    if( !pasted.is_object() || !pasted.value( "ok", false ) )
+        return pasted.is_object() ? pasted.dump() : errorJson( "paste: no answer" );
+
+    json begin = json::parse( EditDragBegin( aBoard, pasted["kiids"].dump() ), nullptr, false );
+
+    if( !begin.is_object() || !begin.value( "ok", false ) )
+    {
+        removePasted( aBoard, pasted["ops"] );
+        return begin.is_object() ? begin.dump() : errorJson( "paste: the copy cannot move" );
+    }
+
+    g_drags[aBoard].pasted = pasted["ops"];
+
+    json j;
+    j["ok"] = true;
+    j["kiids"] = pasted["kiids"];
+    return j.dump();
 }
 
 

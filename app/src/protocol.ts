@@ -1957,6 +1957,8 @@ export interface Requests {
   "sharedcopper.edit.v1.Flip": [{ kiids: string[] }, EditResult];
   "sharedcopper.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
   "sharedcopper.edit.v1.Paste": [{ text: string; x: number; y: number }, EditResult & { kiids?: string[] }];
+  /** Paste, the copy then following the pointer as a drag (edit.v1.DragMove / DragEnd / DragCancel): pcbnew's paste. */
+  "sharedcopper.edit.v1.PasteDrag": [{ text: string; x: number; y: number }, { ok: boolean; error?: string; kiids?: string[] }];
   /**
    * pcbnew's Align / Distribute on KiCad's code (core-harness/src/placement.h), on the items
    * select.v1.ForAction "align" / "distribute" returned; (x, y) is the cursor, which picks the target.

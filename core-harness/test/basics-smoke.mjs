@@ -90,6 +90,27 @@ if (p.kiids?.length) {
   const i = J(core.itemInfo(A, p.kiids[0]));
   check("paste: new UUID, same reference", p.kiids[0] !== fps[1].kiid && i.reference === fps[1].ref, i);
 }
+// pcbnew's paste: the copy follows the pointer (a drag) until the drop, which sends the paste and the
+// move as one group (one add per item, where it landed); Esc before the drop takes the copy away
+{
+  const held = sha(core.collabSave(A));
+  const pos = J(core.itemInfo(A, p.kiids[0]));
+  const pd = J(core.editPasteDrag(A, c.text, x + 8e6, y + 8e6));
+  check("paste drag: the copy is on the board, held", pd.ok && pd.kiids?.length === 1
+    && J(core.listItems(A, "FOOTPRINT", 0)).length === n0 + 2, pd);
+  core.editDragMove(A, 1e6, 2e6);
+  core.editDragCancel(A);
+  check("paste drag: Esc takes the copy away (board as before)", sha(core.collabSave(A)) === held
+    && J(core.listItems(A, "FOOTPRINT", 0)).length === n0 + 1);
+  const pd2 = J(core.editPasteDrag(A, c.text, x + 8e6, y + 8e6));
+  core.editDragMove(A, 1e6, 2e6);
+  const e = J(core.editDragEnd(A));
+  const i = J(core.itemInfo(A, pd2.kiids?.[0] ?? ""));
+  check("paste drag: the drop is one add, where it landed", e.ok && e.ops?.length === 1 && e.ops[0].kind === "add"
+    && e.ops[0].kiid === pd2.kiids[0] && i.x === pos.x + 4e6 && i.y === pos.y + 5e6,
+    { ops: e.ops?.map((o) => `${o.kind} ${o.type}`), at: [i.x - pos.x, i.y - pos.y] });
+  share("paste drag", e);
+}
 // Many items at once: everything a box around the whole board takes (footprints, tracks, drawings, zones)
 const all = box(-1e9, -1e9, 1e9, 1e9);
 const c2 = J(core.editCopy(A, JSON.stringify(all)));

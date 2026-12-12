@@ -115,7 +115,8 @@
  *   footprintInfo(h, kiidOrRef), footprintLibId(h, kiid)
  *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
- *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y)
+ *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y), editPasteDrag(h, text, x, y) -> {kiids}
+ *     (the copy follows the pointer: editDragMove, then editDragEnd -> paste and move as one group)
  *
  * Placement (placement.h; pcbnew's Align/Distribute, Move Exactly, Position Relative To and Create
  * Array on KiCad's code; items from selectionForAction with the tool's action name):
@@ -551,6 +552,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editDragFlip", &SHAREDCOPPER::EditDragFlip );
     emscripten::function( "editDragEnd", &SHAREDCOPPER::EditDragEnd );
     emscripten::function( "editDragCancel", &SHAREDCOPPER::EditDragCancel );
+    emscripten::function( "editPasteDrag", &SHAREDCOPPER::EditPasteDrag );
     emscripten::function( "editDelete", &SHAREDCOPPER::EditDelete );
     emscripten::function( "editSetProps", &SHAREDCOPPER::EditSetProps );
     emscripten::function( "itemInfo", &SHAREDCOPPER::ItemInfo );

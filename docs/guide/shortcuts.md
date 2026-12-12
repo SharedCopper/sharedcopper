@@ -44,8 +44,8 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `L` | Lock or unlock selected top-level items |
 | `Delete` or `Backspace` | Delete hovered zone corner, selected items, or item under pointer |
 | `Ctrl+C` | Copy selection or item under pointer |
-| `Ctrl+V` | Paste at pointer |
-| `Ctrl+D` | Duplicate selection at pointer |
+| `Ctrl+V` | Paste at pointer: the copy follows the pointer until you click (`Esc` takes it away) |
+| `Ctrl+D` | Duplicate selection at pointer: the copy follows the pointer until you click |
 | `Shift+M` or `Ctrl+M` | Open Move Exactly dialog |
 | `Shift+P` | Open Position Relative To dialog |
 | `Ctrl+T` or `Alt+T` | Open Create Array dialog |

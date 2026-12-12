@@ -74,6 +74,12 @@ std::string EditDragFlip( int aBoard, double aX, double aY );
 std::string EditDragEnd( int aBoard );
 void        EditDragCancel( int aBoard );
 
+/// pcbnew's paste (PCB_CONTROL::Paste, then the move tool in the same commit): EditPaste at (@a aX,
+/// @a aY), then a drag of the copy that follows the pointer. Nothing is sent until the drop:
+/// EditDragEnd returns the paste and the move as one group (the items added where they landed);
+/// EditDragCancel takes the copy away. {"ok", "kiids"} or an error.
+std::string EditPasteDrag( int aBoard, const std::string& aText, double aX, double aY );
+
 /// Delete items (JSON array of KIIDs) as EDIT_TOOL::DeleteItems() does: a footprint's field is
 /// hidden, its text removed; returns the ops.
 std::string EditDelete( int aBoard, const std::string& aKiidsJson );

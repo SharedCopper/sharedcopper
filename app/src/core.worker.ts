@@ -197,6 +197,7 @@ interface KiCadCore {
   editFlip(board: number, kiidsJson: string): string;
   editCopy(board: number, kiidsJson: string): string;
   editPaste(board: number, text: string, x: number, y: number): string;
+  editPasteDrag(board: number, text: string, x: number, y: number): string;
   editAlign(board: number, kiidsJson: string, mode: string, x: number, y: number): string;
   editDistribute(board: number, kiidsJson: string, mode: string): string;
   placementBoxes(board: number, kiidsJson: string): string;
@@ -1064,6 +1065,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.edit.v1.Paste"({ text, x, y }) {
     return edit((c, b) => c.editPaste(b, text, x, y));
+  },
+  "sharedcopper.edit.v1.PasteDrag"({ text, x, y }) {
+    return edit((c, b) => c.editPasteDrag(b, text, x, y));
   },
   "sharedcopper.edit.v1.Align"({ kiids, mode, x, y }) {
     return edit((c, b) => c.editAlign(b, JSON.stringify(kiids), mode, x, y));
