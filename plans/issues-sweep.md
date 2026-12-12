@@ -56,7 +56,8 @@ removed or marked fixed in its fix commit:
 - [x] 7. Workaround removal verified on sentinel: project-sync smoke PASS (native == wasm), mcad 38/0, project-sync,
       cvpcb and fields-table browser tests pass; history bench 26/26, ops 39/39, cairo 38/39 with the restore checks
       passing raw. The one failure (B1b revert skips the GND zone too) comes from `a8344e6`'s automatic refill:
-      logged in ISSUES, not ours. #4/#5 committed `32adbb3`; #6 in the next commit; pushed.
+      logged in ISSUES, not ours. Pushed `a5c31a2` (#4/#5), `f9f0c4e` (#6), `8821691`; CI run 48976012708
+      (`b5fdba6`, includes them, KiCad libraries rebuilt) success. Deploy waits on Renovate's ops bump.
 
 ## Findings / gotchas
 
