@@ -493,6 +493,72 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       }),
     );
   };
+  // Copper zone or rule area (pcbnew's Add Filled Zone and Draw Rule Area, Ctrl+Shift+K); a rule area has no
+  // net or fill settings, but what it keeps out (DIALOG_RULE_AREA_PROPERTIES). An existing zone's kind stays.
+  const KEEPOUTS = [
+    ["tracks", "Tracks"],
+    ["vias", "Vias"],
+    ["pads", "Pads"],
+    ["zoneFills", "Zone fills"],
+    ["footprints", "Footprints"],
+  ] as const;
+  type Keepout = NonNullable<ZoneSettings["keepout"]>;
+  const COPPER_ONLY = ["net", "priority", "clearance", "minWidth", "padConnection", "thermalGap", "thermalSpokeWidth", "fillMode"];
+  let zoneRuleArea = false;
+  let zoneKeepout: Keepout = { tracks: true, vias: true, pads: true, zoneFills: false, footprints: false };
+  const zoneKindEl = $("zone-kind");
+  const renderZoneKind = () => {
+    const kinds = [
+      [false, "Copper zone"],
+      [true, "Rule area"],
+    ] as const;
+    zoneKindEl.replaceChildren(
+      ...kinds.map(([rule, label], i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("role", "radio");
+        b.dataset.kind = rule ? "rule" : "copper";
+        b.textContent = label;
+        b.setAttribute("aria-checked", String(zoneRuleArea === rule));
+        b.tabIndex = zoneRuleArea === rule ? 0 : -1;
+        b.disabled = !!selectedZone;
+        b.addEventListener("click", () => setZoneKind(rule));
+        b.addEventListener("keydown", (e) => {
+          if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+          e.preventDefault();
+          setZoneKind(kinds[(i + 1) % 2][0]);
+          (zoneKindEl.querySelector(`[aria-checked="true"]`) as HTMLElement | null)?.focus();
+        });
+        return b;
+      }),
+    );
+    for (const n of COPPER_ONLY) (zf<HTMLElement>(n).closest("label") as HTMLElement).hidden = zoneRuleArea;
+    $("zone-keepout-row").hidden = !zoneRuleArea;
+    $("zone-keepout").replaceChildren(
+      ...KEEPOUTS.map(([k, label]) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip";
+        b.setAttribute("role", "checkbox");
+        b.dataset.keepout = k;
+        b.setAttribute("aria-checked", String(!!zoneKeepout[k]));
+        b.textContent = label;
+        b.addEventListener("click", () => {
+          zoneKeepout = { ...zoneKeepout, [k]: !zoneKeepout[k] };
+          renderZoneKind();
+          applyZoneSettings();
+        });
+        return b;
+      }),
+    );
+  };
+  /** The next zone's kind (an existing zone's is fixed, as in pcbnew). */
+  const setZoneKind = (rule: boolean) => {
+    if (selectedZone || zoneRuleArea === rule) return;
+    zoneRuleArea = rule;
+    renderZoneKind();
+  };
+
   // Board Setup may have removed a layer: the zone keeps the ones still there (or the active layer)
   const fillZoneLayers = () => {
     const order = copperOrder();
@@ -506,6 +572,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zf<HTMLSelectElement>("net").value = s.net ?? "";
     zoneLayers = s.layers?.length ? [...s.layers] : [route.activeLayer];
     renderZoneLayers();
+    zoneRuleArea = !!s.ruleArea;
+    if (s.keepout) zoneKeepout = { ...s.keepout };
+    renderZoneKind();
     zf<HTMLInputElement>("priority").value = String(s.priority ?? 0);
     zf<HTMLInputElement>("clearance").value = mmField(s.clearance);
     zf<HTMLInputElement>("minWidth").value = mmField(s.minWidth);
@@ -518,6 +587,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const readZoneSettings = (): ZoneSettings => ({
     net: zf<HTMLSelectElement>("net").value,
     layers: [...zoneLayers],
+    ruleArea: zoneRuleArea,
+    ...(zoneRuleArea ? { keepout: { ...zoneKeepout } } : {}),
     priority: Number(zf<HTMLInputElement>("priority").value) || 0,
     clearance: nm(zf<HTMLInputElement>("clearance").value),
     minWidth: nm(zf<HTMLInputElement>("minWidth").value),
@@ -544,11 +615,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     newZoneSettings: readZoneSettings,
     onState(s, message) {
       zoneStatus.textContent = s?.drawing
-        ? `Drawing zone: ${s.points?.length ?? 0} corners (${s.mode === "free" ? "free" : "45°"})${message ? ` · ${message}` : ""}`
+        ? `Drawing ${zoneTool.cutoutOf ? "cutout" : zoneRuleArea ? "rule area" : "zone"}: ${s.points?.length ?? 0} corners (${s.mode === "free" ? "free" : "45°"})${message ? ` · ${message}` : ""}`
         : message ?? "";
       overlay.draw();
     },
-    onCreated: (kiid) => page.status(`Zone ${kiid.slice(-8)} added and filled`),
+    onCreated: (kiid) =>
+      page.status(
+        zoneTool.cutoutOf
+          ? `Cutout taken out of zone ${kiid.slice(-8)}, refilled`
+          : `${zoneRuleArea ? "Rule area" : "Zone"} ${kiid.slice(-8)} added${zoneRuleArea ? "" : " and filled"}`,
+      ),
     onContextMenu: (world, css) => contextMenu.openZone(world, css),
   });
 
@@ -575,6 +651,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const zoneSelected = async (kiid: string | null) => {
     selectedZone = kiid;
     zoneTitle.textContent = kiid ? "Selected zone settings" : "New zone settings";
+    renderZoneKind();
     if (kiid) {
       zoneFormWrap.open = true;
       const { info } = await page.client.request("sharedcopper.zone.v1.Info", { kiid });
@@ -864,9 +941,20 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
             : "Select",
     );
     if (next === "zone") {
+      // (pcbnew's DrawZone clears the selection: the panel is the next zone's, not a selected one's)
+      void tool.select([]);
       zoneFormWrap.open = true;
       void zoneSelected(null);
+    } else {
+      zoneTool.cutoutOf = null;
     }
+  };
+  /** pcbnew's Add Zone Cutout (Shift+C): the zone tool draws outlines taken out of the zone. */
+  const startZoneCutout = (kiid: string) => {
+    setTool("zone");
+    zoneTool.cutoutOf = kiid;
+    zoneStatus.textContent = "Zone cutout: click the corners of the area to take out";
+    page.status("Zone cutout: click the corners of the area to take out of the zone (Esc to stop)");
   };
   hintsEl.textContent = TOOL_HINTS.select;
   for (const n of TOOLS) $(`tool-${n}`).addEventListener("click", () => setTool(n));
@@ -997,6 +1085,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     openChangeFootprint: (target) => void exchangeDialog.open(target),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
     fillZones: (unfill) => void fillAll(unfill),
+    zoneCutout: (kiid) => startZoneCutout(kiid),
     highlightNetByName,
     isNetHidden: (net) => display.isNetHidden(net),
     setNetHidden: async (net, hidden) => {
@@ -1306,6 +1395,21 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (k === "a" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       void openChooser();
+      return;
+    }
+    // pcbnew's Draw Rule Area (Ctrl+Shift+K): the zone tool, drawing rule areas
+    if (k === "k" && mod && e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      setTool("zone");
+      setZoneKind(true);
+      return;
+    }
+    // pcbnew's Add Zone Cutout (Shift+C) on the selected zone
+    if (k === "c" && e.shiftKey && !mod && !e.altKey && toolName === "select") {
+      e.preventDefault();
+      const only = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
+      if (only?.class === "ZONE") startZoneCutout(only.kiid);
+      else page.status("Select a zone to cut out of");
       return;
     }
     // pcbnew's Route Selected (Shift+X), Route Selected From Other End (Shift+E) and Attempt Finish Selected

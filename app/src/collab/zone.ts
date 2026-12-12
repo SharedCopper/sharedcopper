@@ -5,7 +5,9 @@
 //  - ZoneDrawTool (KiCad's "Add Filled Zone", Ctrl+Shift+Z): each click adds a corner, the leader
 //    follows the pointer with KiCad's polygon geometry manager (45° or free; / toggles), a click on
 //    the first corner or a double click closes the outline and creates the zone with the settings
-//    in the zone panel, filled. Backspace removes the last corner, Escape abandons the outline.
+//    in the zone panel, filled (or a rule area, Ctrl+Shift+K). Backspace removes the last corner,
+//    Escape abandons the outline. With cutoutOf set (pcbnew's Add Zone Cutout, Shift+C), the
+//    outline is taken out of that zone instead, and the next cutout comes out of what is left.
 //  - ZoneEditor: corner handles on the selected zone (KiCad's point editor): drag a corner to move
 //    it, drag an edge's midpoint to add a corner, Delete removes the hovered corner; the zone is
 //    refilled in the same commit.
@@ -45,6 +47,8 @@ export function strokeWorld(ctx: CanvasRenderingContext2D, view: BoardView, pts:
 export class ZoneDrawTool implements ToolHandler {
   state: ZoneDrawState | null = null;
   mode: "45" | "free" = "45";
+  /** pcbnew's Add Zone Cutout: the zone the next outline is cut out of. */
+  cutoutOf: string | null = null;
   private busy: Promise<unknown> = Promise.resolve();
   private readonly moves: MoveQueue;
   private lastPresence = 0;
@@ -102,7 +106,7 @@ export class ZoneDrawTool implements ToolHandler {
         const r = await this.core.request("sharedcopper.zone.v1.DrawBegin", {
           x: p.x,
           y: p.y,
-          settings: { ...this.callbacks.newZoneSettings(), mode: this.mode },
+          settings: this.cutoutOf ? { cutout: this.cutoutOf, mode: this.mode } : { ...this.callbacks.newZoneSettings(), mode: this.mode },
         });
         this.update(r);
         return r;
@@ -186,9 +190,10 @@ export class ZoneDrawTool implements ToolHandler {
   private async afterStep(r: ZoneDrawState) {
     if (r.ops) {
       const ops = r.ops;
-      // (the new zone is filled already; refill only the zones it overlaps)
-      await this.session.edit(async (): Promise<EditResult> => ({ ok: true, ops }), { refill: r.kiid ? [r.kiid] : undefined });
+      // (the new zone is filled already, a cutout's pieces too; refill only the zones they overlap)
+      await this.session.edit(async (): Promise<EditResult> => ({ ok: true, ops }), { refill: r.filled ?? (r.kiid ? [r.kiid] : undefined) });
       this.session.presence({ polygon: null });
+      if (this.cutoutOf) this.cutoutOf = r.kiid ?? null;
       if (r.kiid) this.callbacks.onCreated?.(r.kiid);
     }
     this.update(r);

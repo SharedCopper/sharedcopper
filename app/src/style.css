@@ -878,6 +878,11 @@ body:not(.collab) .inspector {
   font-size: 12px;
 }
 
+/* (a rule area hides the copper zone's fields) */
+.compact-form [hidden] {
+  display: none;
+}
+
 /* A zone's copper layers (pcbnew's zone dialog's layer list): one or more */
 .zone-layers-row {
   display: grid;

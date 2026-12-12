@@ -120,6 +120,14 @@ without holding the button: tracks and vias drag 45°, and a footprint moves wit
 3. Click each corner of the outline (`/` or `Shift+Space` toggles 45° or free angle; `Backspace` removes the last
    corner). Double-click, press `End`, or click the first corner to close and fill the zone.
 
+**Rule areas**: press `Ctrl+Shift+K` (pcbnew's Draw Rule Area), or pick **Rule area** under **Kind** in the zone
+settings, and draw the outline the same way. A rule area has no net and isn't filled; under **Keep out**, choose what
+it keeps out (**Tracks**, **Vias**, **Pads**, **Zone fills**, **Footprints**), which DRC and the zone filler respect.
+
+**Zone cutouts**: select a zone and press `Shift+C` (or right-click it and choose **Add Zone Cutout**), then draw the
+area to take out of it. A cutout inside the zone leaves a hole; one across it leaves two zones. The zone is refilled,
+and you can draw more cutouts until you press `Esc`.
+
 Selecting an existing zone opens **Selected zone settings** in the **Copper Zones** card; changing any field updates
 and refills the zone immediately. Drag a corner handle to move a corner, drag an edge midpoint handle to insert a new
 corner, or hover a corner and press `Delete` to remove it.

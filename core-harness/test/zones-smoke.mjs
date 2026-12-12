@@ -182,6 +182,59 @@ check("refill: only the zones on its layer that meet it", rf.refilled === expect
 });
 share("refill after a delete", rf.ops ?? []);
 
+/** Draw a closed outline through the zone tool (45° mode, grid points); the closing click's result. */
+const drawOutline = (settings, pts) => {
+  const s = (v) => Math.round(v / g) * g;
+  const p = pts.map(([x, y]) => [s(x), s(y)]);
+  let d = J(core.zoneDrawBegin(A, p[0][0], p[0][1], JSON.stringify({ ...settings, mode: "45" })));
+  if (!d.ok) return d;
+  for (const [x, y] of p.slice(1)) d = J(core.zoneDrawClick(A, x, y, 0));
+  return J(core.zoneDrawClick(A, p[0][0], p[0][1], 0));
+};
+
+// 7. pcbnew's Add Zone Cutout (Shift+C): a square inside Z becomes a hole in it, Z refilled (one modify);
+//    a strip across Z leaves two pieces: Z keeps one (modify), the other is a new zone (add), both filled
+{
+  const [bx0, by0, bx1, by1] = box(J(core.zoneInfo(A, Z)).outline);
+  const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2, w = (bx1 - bx0) / 8, h = (by1 - by0) / 8;
+  let c = drawOutline({ cutout: Z }, [[cx - w, cy - h], [cx + w, cy - h], [cx + w, cy + h], [cx - w, cy + h]]);
+  const holed = J(core.zoneInfo(A, Z));
+  check("cutout: a hole in the zone, refilled, one modify", c.ok && c.ops?.length === 1 && c.ops[0].kind === "modify" && c.ops[0].kiid === Z &&
+    holed.holes.length === 1 && holed.filled && c.kiid === Z, { ok: c.ok, error: c.error, ops: c.ops?.map((o) => `${o.kind} ${o.type}`), holes: holed.holes.length, filled: holed.filled });
+  share("cutout (hole)", c.ops ?? []);
+
+  const sx = bx0 + (bx1 - bx0) / 4;
+  c = drawOutline({ cutout: Z }, [[sx - w / 2, by0 - 1e6], [sx + w / 2, by0 - 1e6], [sx + w / 2, by1 + 1e6], [sx - w / 2, by1 + 1e6]]);
+  const added = (c.ops ?? []).filter((o) => o.kind === "add" && o.type === "ZONE");
+  const pieces = (c.filled ?? []).map((k) => J(core.zoneInfo(A, k)));
+  check("cutout: a strip across the zone leaves two zones, both filled, Z keeps one", c.ok && c.filled?.length === 2 && c.kiid === Z &&
+    added.length === 1 && (c.ops ?? []).some((o) => o.kind === "modify" && o.kiid === Z) && pieces.every((i) => i?.filled && i.settings.net === gnd.name),
+    { ok: c.ok, error: c.error, filled: c.filled, ops: c.ops?.map((o) => `${o.kind} ${o.type}`) });
+  share("cutout (split)", c.ops ?? []);
+  const bad = J(core.zoneDrawBegin(A, cx, cy, JSON.stringify({ cutout: "00000000-0000-0000-0000-000000000000" })));
+  check("cutout: needs a zone", !bad.ok, bad);
+}
+
+// 8. pcbnew's Draw Rule Area (Ctrl+Shift+K): a keepout over part of Z, keeping out zone fills: no net, not
+//    filled; Z, which it meets, is refilled around it (automatic refill)
+{
+  const [bx0, by0, bx1, by1] = box(J(core.zoneInfo(A, Z)).outline);
+  const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2, w = (bx1 - bx0) / 3, h = (by1 - by0) / 3;
+  const keepout = { tracks: true, vias: true, pads: false, zoneFills: true, footprints: false };
+  const c = drawOutline({ ...defaults, net: gnd.name, layers: [2], ruleArea: true, keepout }, [[cx, cy], [cx + w, cy], [cx + w, cy + h], [cx, cy + h]]);
+  const rule = c.kiid ? J(core.zoneInfo(A, c.kiid)) : null;
+  check("rule area: added, no net, not filled, its keepouts", c.ok && c.ops?.length === 1 && c.ops[0].kind === "add" && rule?.settings.ruleArea === true &&
+    rule.settings.net === "" && !rule.filled && Object.entries(keepout).every(([k, v]) => rule.settings.keepout[k] === v),
+    { ok: c.ok, error: c.error, settings: rule?.settings, filled: rule?.filled });
+  const rf2 = J(core.zoneRefillStale(A, JSON.stringify(c.ops ?? []), JSON.stringify([c.kiid])));
+  check("rule area: the zone it meets is refilled with it", rf2.ok && rf2.ops.some((o) => o.kiid === Z && o.kind === "modify") && rf2.ops.some((o) => o.kiid === c.kiid && o.kind === "add"),
+    { ok: rf2.ok, refilled: rf2.refilled, ops: rf2.ops?.map((o) => `${o.kind} ${o.type}`) });
+  share("rule area", rf2.ops ?? []);
+  const s2 = J(core.zoneSetSettings(A, c.kiid, JSON.stringify({ keepout: { footprints: true } }), true));
+  check("rule area: a keepout changed", s2.ok && J(core.zoneInfo(A, c.kiid)).settings.keepout.footprints === true, s2);
+  share("rule area keepout", s2.ops ?? []);
+}
+
 out.ok = out.checks.every((c) => c.ok);
 console.log(JSON.stringify(out, null, 1));
 if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify(out, null, 1));

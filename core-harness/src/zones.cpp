@@ -32,6 +32,7 @@
 #include <map>
 #include <set>
 #include <memory>
+#include <optional>
 
 using json = nlohmann::json;
 
@@ -101,6 +102,11 @@ json settingsJson( BOARD* aBoard, const ZONE_SETTINGS& aZs )
 
     j["minIslandArea"] = aZs.GetMinIslandArea();
     j["ruleArea"] = aZs.GetIsRuleArea();
+    j["keepout"] = { { "tracks", aZs.GetDoNotAllowTracks() },
+                     { "vias", aZs.GetDoNotAllowVias() },
+                     { "pads", aZs.GetDoNotAllowPads() },
+                     { "zoneFills", aZs.GetDoNotAllowZoneFills() },
+                     { "footprints", aZs.GetDoNotAllowFootprints() } };
     return j;
 }
 
@@ -211,6 +217,29 @@ std::string applySettings( BOARD* aBoard, const json& aJ, ZONE_SETTINGS& aZs )
                                                 : ISLAND_REMOVAL_MODE::ALWAYS );
     }
 
+    // A rule area (pcbnew's Draw Rule Area): no net, what it keeps out (DIALOG_RULE_AREA_PROPERTIES)
+    if( aJ.contains( "ruleArea" ) && aJ["ruleArea"].is_boolean() )
+        aZs.SetIsRuleArea( aJ["ruleArea"].get<bool>() );
+
+    if( aJ.contains( "keepout" ) && aJ["keepout"].is_object() )
+    {
+        const json& k = aJ["keepout"];
+        auto flag = [&]( const char* aKey, void ( ZONE_SETTINGS::*aSet )( bool ) )
+        {
+            if( k.contains( aKey ) && k[aKey].is_boolean() )
+                ( aZs.*aSet )( k[aKey].get<bool>() );
+        };
+
+        flag( "tracks", &ZONE_SETTINGS::SetDoNotAllowTracks );
+        flag( "vias", &ZONE_SETTINGS::SetDoNotAllowVias );
+        flag( "pads", &ZONE_SETTINGS::SetDoNotAllowPads );
+        flag( "zoneFills", &ZONE_SETTINGS::SetDoNotAllowZoneFills );
+        flag( "footprints", &ZONE_SETTINGS::SetDoNotAllowFootprints );
+    }
+
+    if( aZs.GetIsRuleArea() )
+        aZs.m_Netcode = 0;
+
     return "";
 }
 
@@ -297,6 +326,8 @@ struct ZONE_DRAW : public POLYGON_GEOM_MANAGER::CLIENT
     ZONE_SETTINGS        settings;
     bool                 complete = false;
     SHAPE_LINE_CHAIN     outline;
+    /// pcbnew's Add Zone Cutout: the zone the outline is cut out of
+    std::optional<KIID>  cutout;
 
     bool OnFirstPoint( POLYGON_GEOM_MANAGER& ) override { return true; }
     void OnGeometryChange( const POLYGON_GEOM_MANAGER& ) override {}
@@ -368,9 +399,103 @@ json drawState( ZONE_DRAW* aDraw )
 }
 
 
+/// ZONE_CREATE_HELPER::performZoneCutout: take the drawn outline out of the zone. A zone has one
+/// outline, so each piece left is a zone of its own. The first piece keeps the zone (a modify for
+/// the collaborators and for undo, where pcbnew removes the zone and adds copies of it); the others
+/// are copies with new KIIDs and the zone's name. All are refilled, as pcbnew's automatic refill.
+json cutoutZone( int aBoard, ZONE_DRAW& aDraw )
+{
+    BOARD*        board = SHAREDCOPPER::GetBoard( aBoard );
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
+    ZONE*         zone = dynamic_cast<ZONE*>( board->ResolveItem( *aDraw.cutout, true ) );
+
+    if( !zone )
+        return errorJson( "the zone to cut out of is gone" );
+
+    if( aDraw.outline.PointCount() < 3 )
+        return errorJson( "a cutout needs at least 3 corners" );
+
+    SHAPE_POLY_SET original( *zone->Outline() );
+    SHAPE_POLY_SET cutout;
+    cutout.AddOutline( aDraw.outline );
+    cutout.Outline( 0 ).SetClosed( true );
+
+    // (Clipper2 can't carry arcs through this: strip them first, as pcbnew does)
+    original.ClearArcs();
+    cutout.ClearArcs();
+    original.BooleanSubtract( cutout );
+
+    EDIT               edit{ aBoard, tools };
+    std::vector<ZONE*> pieces;
+
+    {
+        std::unique_ptr<BOARD_COMMIT> commit = edit.commit();
+
+        for( int o = 0; o < original.OutlineCount(); o++ )
+        {
+            auto* outline = new SHAPE_POLY_SET;
+            outline->AddOutline( original.Outline( o ) );
+
+            for( int h = 0; h < original.HoleCount( o ); h++ )
+                outline->AddHole( original.CHole( o, h ) );
+
+            ZONE* piece = zone;
+
+            if( o == 0 )
+            {
+                commit->Modify( zone );
+            }
+            else
+            {
+                piece = static_cast<ZONE*>( zone->Duplicate( false ) );
+                piece->SetZoneName( zone->GetZoneName() );
+                commit->Add( piece );
+            }
+
+            piece->SetOutline( outline ); // takes ownership
+            piece->HatchBorder();
+            piece->UnFill();
+            pieces.push_back( piece );
+        }
+
+        if( pieces.empty() )
+            commit->Remove( zone );
+
+        commit->Push( _( "Add Zone Cutout" ) );
+    }
+
+    std::string err;
+
+    if( !pieces.empty() && !pieces[0]->GetIsRuleArea() )
+        fillZones( edit, board, pieces, false, &err );
+
+    // pcbnew keeps cutting out of the first piece
+    json state = drawState( nullptr );
+    json filled = json::array();
+
+    for( ZONE* piece : pieces )
+        filled.push_back( utf8( piece->m_Uuid.AsString() ) );
+
+    state["filled"] = filled;
+
+    if( !pieces.empty() )
+        state["kiid"] = utf8( pieces[0]->m_Uuid.AsString() );
+
+    json r = edit.finish( state );
+
+    if( !err.empty() )
+        r["warning"] = err;
+
+    return r;
+}
+
+
 /// Create the drawn zone (filled), as ZONE_CREATE_HELPER::commitZone + automatic refill.
 json createZone( int aBoard, ZONE_DRAW& aDraw )
 {
+    if( aDraw.cutout )
+        return cutoutZone( aBoard, aDraw );
+
     BOARD*        board = SHAREDCOPPER::GetBoard( aBoard );
     TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
 
@@ -493,8 +618,21 @@ std::string SHAREDCOPPER::ZoneDrawBegin( int aBoard, double aX, double aY, const
     auto draw = std::make_unique<ZONE_DRAW>();
     draw->settings = board->GetDesignSettings().GetDefaultZoneSettings();
 
-    if( std::string err = applySettings( board, cfg, draw->settings ); !err.empty() )
+    if( cfg.is_object() && cfg.contains( "cutout" ) && cfg["cutout"].is_string() )
+    {
+        // A cutout is drawn on the zone's layers (DRAWING_TOOL::DrawZone, ZONE_MODE::CUTOUT)
+        ZONE* source = zoneOf( board, cfg["cutout"].get<std::string>() );
+
+        if( !source )
+            return errorJson( "select a zone to cut out of" ).dump();
+
+        draw->cutout = source->m_Uuid;
+        draw->settings << *source;
+    }
+    else if( std::string err = applySettings( board, cfg, draw->settings ); !err.empty() )
+    {
         return errorJson( err ).dump();
+    }
 
     if( draw->settings.m_Layers.none() )
         return errorJson( "a zone needs a layer" ).dump();

@@ -66,7 +66,11 @@ Audit 2026-12-12: change footprint is done (context menu, inspector); the router
 9. [x] Multi-layer zones: the zone panel's Layer select became layer chips (one or more on, the last can't go), for new
        zones and the selected one; the zone banner shows all its layers (item info's `layers`). Layout test Z1m,
        sentinel 2026-12-12.
-10. [ ] Zone cutouts and rule areas (keepouts) drawn in the app.
+10. [x] Zone cutouts and rule areas: Shift+C on a selected zone (and its context menu) draws cutouts
+        (`ZONE_CREATE_HELPER::performZoneCutout`, except the first piece keeps the zone's KIID: a modify, not pcbnew's
+        remove + add of a copy with the same KIID); Ctrl+Shift+K draws rule areas, with the zone panel's Kind and Keep
+        out chips (settings `ruleArea`, `keepout`). Entering the zone tool clears the selection (pcbnew's DrawZone).
+        Zones smoke steps 7 and 8, layout tests Z7 and Z8, sentinel 2026-12-12.
 11. [ ] Project libraries in the footprint chooser and Change Footprint (plus the `${KIPRJMOD}` ISSUES.md entry).
 12. [ ] Length tuning (single, diff pair, skew): tuning patterns are `PCB_GENERATOR`s, which aren't collaboration ops
     yet (ISSUES.md "Groups and generators"): that comes first.

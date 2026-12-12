@@ -81,6 +81,8 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `/` or `Shift+Space` | Toggle 45° or free angle while drawing a zone |
 | `Backspace` | Undo last zone corner while drawing |
 | `End` | Close and fill zone while drawing |
+| `Ctrl+Shift+K` | Draw a rule area (keepout) |
+| `Shift+C` | Add a cutout to the selected zone |
 
 ### Drawing shapes
 

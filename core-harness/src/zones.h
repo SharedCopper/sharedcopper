@@ -10,7 +10,9 @@
  * Zone settings JSON (in and out; every key optional on input):
  *   {"net": "GND", "layers": [ids], "name", "priority", "clearance", "minWidth",
  *    "padConnection": "thermal|solid|none|pth", "thermalGap", "thermalSpokeWidth",
- *    "fillMode": "solid|hatch", "islandRemoval": "always|never|area", "minIslandArea"}  (nm, nm²)
+ *    "fillMode": "solid|hatch", "islandRemoval": "always|never|area", "minIslandArea",
+ *    "ruleArea": bool, "keepout": {"tracks", "vias", "pads", "zoneFills", "footprints": bool}}  (nm, nm²)
+ * A rule area (pcbnew's Draw Rule Area) has no net and isn't filled; what it keeps out is DRC's.
  * Outline JSON: {"outline": [[x, y], ...], "holes": [[[x, y], ...], ...]} (the first outline only).
  */
 
@@ -34,6 +36,8 @@ std::string ZoneInfo( int aBoard, const std::string& aKiid );
 /// clicks, see the leader follow the pointer; a click on the first corner, or finish, closes it and
 /// creates the zone (filled, as pcbnew's automatic refill does). Points snap to the view's grid.
 /// Each returns {"ok", "error"?, "drawing", "points", "leader", "loop", "ops"? (when created)}.
+/// With "cutout": a zone's KIID in the settings, the outline is pcbnew's Add Zone Cutout: it is taken
+/// out of that zone (each piece left a zone of its own, refilled; "kiid" the first, "filled" all).
 std::string ZoneDrawBegin( int aBoard, double aX, double aY, const std::string& aSettingsJson );
 std::string ZoneDrawMove( int aBoard, double aX, double aY, int aMods );
 std::string ZoneDrawClick( int aBoard, double aX, double aY, int aMods );

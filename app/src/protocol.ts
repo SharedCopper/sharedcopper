@@ -1006,7 +1006,9 @@ export interface ZoneSettings {
   fillMode?: "solid" | "hatch";
   islandRemoval?: "always" | "never" | "area";
   minIslandArea?: number;
+  /** A rule area (pcbnew's Draw Rule Area): no net, not filled; what it keeps out. */
   ruleArea?: boolean;
+  keepout?: { tracks?: boolean; vias?: boolean; pads?: boolean; zoneFills?: boolean; footprints?: boolean };
 }
 
 export type Pt = [number, number];
@@ -1033,6 +1035,8 @@ export interface ZoneDrawState {
   /** Set when the zone was created: the ops (the zone, filled), and its KIID. */
   ops?: CapturedOp[];
   kiid?: string;
+  /** A cutout: the zones it left (filled; kiid is the first, which the next cutout is taken from). */
+  filled?: string[];
 }
 
 /** pcbnew's drawing tools (core-harness/src/pcb_drawing.h). */
@@ -2071,7 +2075,8 @@ export interface Requests {
   "sharedcopper.pointedit.v1.Begin": [Record<string, never>, PointEditResult];
   "sharedcopper.pointedit.v1.Event": [PointEditEvent, PointEditResult];
   "sharedcopper.pointedit.v1.End": [Record<string, never>, Record<string, never>];
-  "sharedcopper.zone.v1.DrawBegin":[{ x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free" } }, ZoneDrawState];
+  /** settings.cutout: pcbnew's Add Zone Cutout, the outline is taken out of that zone. */
+  "sharedcopper.zone.v1.DrawBegin":[{ x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free"; cutout?: string } }, ZoneDrawState];
   "sharedcopper.zone.v1.DrawMove": [RouterPoint, ZoneDrawState];
   "sharedcopper.zone.v1.DrawClick": [RouterPoint, ZoneDrawState];
   "sharedcopper.zone.v1.DrawUndo": [Record<string, never>, ZoneDrawState];

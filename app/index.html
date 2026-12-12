@@ -422,7 +422,15 @@
             <details id="zone-form-wrap" class="zone-details">
               <summary id="zone-title">Zone settings</summary>
               <form id="zone-form" class="zone-form compact-form">
+                <div class="zone-layers-row">
+                  <span id="zone-kind-label">Kind</span>
+                  <div id="zone-kind" class="segmented" role="radiogroup" aria-labelledby="zone-kind-label"></div>
+                </div>
                 <label>Net <select name="net"></select></label>
+                <div class="zone-layers-row" id="zone-keepout-row" hidden>
+                  <span id="zone-keepout-label">Keep out</span>
+                  <div id="zone-keepout" class="chips" role="group" aria-labelledby="zone-keepout-label"></div>
+                </div>
                 <div class="zone-layers-row">
                   <span id="zone-layers-label">Layers</span>
                   <div id="zone-layers" class="chips" role="group" aria-labelledby="zone-layers-label"></div>

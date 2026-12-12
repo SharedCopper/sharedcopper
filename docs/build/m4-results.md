@@ -131,6 +131,8 @@ Two-browser steps (same test, after the routing steps; all converge):
 | Z3 Alice sets the clearance to 0.5 mm in the panel | at Bob, refilled |
 | Z4 Bob clicks "Fill on server" | job done at the seq it filled (7 zones, 149 ms), fills reach everyone |
 | Z5 Alice presses B | same fills everywhere |
+| Z7 Alice selects Z, presses Shift+C and draws a square inside it (M4 follow-up) | Bob has Z with a hole, refilled, one undo step; Esc back to Select; Ctrl+Z gives Z its outline back |
+| Z8 Ctrl+Shift+K, Alice draws a rule area (M4 follow-up) | the panel turns to Rule area (keepout chips, no net or fill fields); Bob has a rule area keeping out tracks, vias and pads, not filled, one undo step; Ctrl+Z takes it away |
 | Z6 Alice draws a second zone over Z (automatic refill on, the default) | Z refilled by Alice in the zone's own op group; one undo takes back both; the Copper Zones switch turns it off (remembered per browser) |
 
 The KiCad 10.0 download after routing and zones loads, re-saves and runs DRC in KiCad 10.0.8

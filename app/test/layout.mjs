@@ -928,6 +928,105 @@ try {
       ok: off && stored === "0" && (await ev(A, () => window.sharedcopper.collab.session.autoRefill)), off, stored });
   }
 
+  /** Click a closed outline with the zone tool (each corner, then the first again). */
+  const clickOutline = async (c, pts) => {
+    for (const [x, y] of [...pts, pts[0]]) {
+      const p = await toClient(c, x, y);
+      await c.page.mouse.move(p.x - 10, p.y - 5, { steps: 2 });
+      await c.page.mouse.move(p.x, p.y, { steps: 2 });
+      await c.page.mouse.click(p.x, p.y);
+      await c.page.waitForTimeout(60);
+    }
+  };
+  const depthA = () => ev(A, () => window.sharedcopper.collab.session.undoStack.length);
+  const g5 = (v) => Math.round(v / 500000) * 500000;
+  // Z7 and Z8 look elsewhere; the later steps (F1 places at the view's centre) get the views back as they were
+  const viewOf = (c) => ev(c, () => {
+    const v = window.sharedcopper.collab.view;
+    const cam = v.camera;
+    return { x0: cam.centerX - (cam.width / 2) * cam.nmPerPixel, y0: cam.centerY - (cam.height / 2) * cam.nmPerPixel, nmPerCss: cam.nmPerPixel * v.dpr };
+  });
+  const viewsBefore = [await viewOf(A), await viewOf(B)];
+
+  // ---- Z7: pcbnew's Add Zone Cutout: Alice selects Z, presses Shift+C and draws a square inside it: Bob has Z with
+  //      a hole, refilled, one undo step; Esc goes back to the Select tool
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Escape");
+    await waitIn(A, () => document.getElementById("tool-select").getAttribute("aria-pressed") === "true");
+    const before = await ev(B, (k) => window.sharedcopper.collab.zoneInfo(k), Z);
+    const xs = before.outline.map((p) => p[0]), ys = before.outline.map((p) => p[1]);
+    const [bx0, bx1, by0, by1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const cx = g5((bx0 + bx1) / 2), cy = g5((by0 + by1) / 2), w = Math.max(500000, g5((bx1 - bx0) / 8));
+    for (const c of [A, B]) await zoomTo(c, cx, cy, Math.max(8, ((bx1 - bx0) / 1e6) * 1.5));
+    await ev(A, (k) => window.sharedcopper.collab.selectZone(k), Z);
+    await A.page.keyboard.press("Shift+C");
+    await waitIn(A, () => document.getElementById("tool-zone").getAttribute("aria-pressed") === "true", null, 5000).catch(() => {});
+    const status = await ev(A, () => document.getElementById("zone-status").textContent);
+    const d0 = await depthA();
+    await clickOutline(A, [[cx - w, cy - w], [cx + w, cy - w], [cx + w, cy + w], [cx - w, cy + w]]);
+    await waitIn(B, ([k, n]) => window.sharedcopper.collab.zoneInfo(k).then((i) => i.holes.length > n), [Z, before.holes.length], 8000).catch(() => {});
+    const after = await ev(B, (k) => window.sharedcopper.collab.zoneInfo(k), Z);
+    await shot(A, "z7-cutout");
+    await A.page.keyboard.press("Escape");
+    await waitIn(A, () => document.getElementById("tool-select").getAttribute("aria-pressed") === "true", null, 5000).catch(() => {});
+    const selectBack = await ev(A, () => document.getElementById("tool-select").getAttribute("aria-pressed") === "true");
+    const oneStep = (await depthA()) === d0 + 1;
+    const c7 = await converged("Z7");
+    // Ctrl+Z gives Z its outline back (and leaves the board as the later steps expect)
+    await A.page.keyboard.press("Control+z");
+    await waitIn(B, ([k, n]) => window.sharedcopper.collab.zoneInfo(k).then((i) => i.holes.length === n), [Z, before.holes.length], 8000).catch(() => {});
+    const undone = (await ev(B, (k) => window.sharedcopper.collab.zoneInfo(k), Z)).holes.length === before.holes.length;
+    step({ name: "Z7 Shift+C on Z, a square inside it: Bob has Z with a hole, refilled, one undo step; Esc back to Select",
+      ok: /cutout/i.test(status) && after.holes.length === before.holes.length + 1 && after.filled && oneStep && selectBack && undone,
+      status, holes: [before.holes.length, after.holes.length], filled: after.filled, undone, ...c7 });
+  }
+
+  // ---- Z8: pcbnew's Draw Rule Area (Ctrl+Shift+K): the zone panel turns to Rule area (keepouts, no net or fill
+  //      fields); Alice draws one next to Z: Bob has a rule area keeping out tracks, vias and pads, not filled
+  {
+    await A.page.evaluate(() => document.activeElement?.blur());
+    await A.page.keyboard.press("Control+Shift+K");
+    await waitIn(A, () => document.getElementById("tool-zone").getAttribute("aria-pressed") === "true", null, 5000).catch(() => {});
+    const panel = await ev(A, () => ({
+      kind: document.querySelector('#zone-kind [aria-checked="true"]')?.dataset.kind,
+      keepoutShown: !document.getElementById("zone-keepout-row").hidden,
+      netHidden: document.querySelector('#zone-form select[name="net"]').closest("label").hidden,
+      keepout: [...document.querySelectorAll("#zone-keepout [data-keepout]")].filter((b) => b.getAttribute("aria-checked") === "true").map((b) => b.dataset.keepout),
+    }));
+    const zi = await ev(B, (k) => window.sharedcopper.collab.zoneInfo(k), Z);
+    const xs = zi.outline.map((p) => p[0]), ys = zi.outline.map((p) => p[1]);
+    const x0 = g5(Math.max(...xs) + 1e6), y0 = g5(Math.min(...ys)), s = 2_000_000;
+    for (const c of [A, B]) await zoomTo(c, x0 + s / 2, y0 + s / 2, 12);
+    const zonesBefore = await count(B, "ZONE");
+    const d0 = await depthA();
+    await clickOutline(A, [[x0, y0], [x0 + s, y0], [x0 + s, y0 + s], [x0, y0 + s]]);
+    await waitIn(B, (n) => window.sharedcopper.collab.list("ZONE").then((l) => l.length > n), zonesBefore, 8000).catch(() => {});
+    const zones = await ev(B, () => window.sharedcopper.collab.list("ZONE"));
+    let rule = null;
+    for (const z of zones) {
+      const i = await ev(B, (k) => window.sharedcopper.collab.zoneInfo(k), z.kiid);
+      if (i.settings.ruleArea) rule = i;
+    }
+    await shot(A, "z8-rule-area");
+    // Back to copper zones for the next zone, and the Select tool
+    await A.page.click('#zone-kind [data-kind="copper"]');
+    await A.page.keyboard.press("Escape");
+    const oneStep = (await depthA()) === d0 + 1;
+    const c8 = await converged("Z8");
+    // Ctrl+Z takes it away (and leaves the board as the later steps expect)
+    await A.page.keyboard.press("Control+z");
+    await waitIn(B, (n) => window.sharedcopper.collab.list("ZONE").then((l) => l.length === n), zonesBefore, 8000).catch(() => {});
+    const undone = (await count(B, "ZONE")) === zonesBefore;
+    step({ name: "Z8 Ctrl+Shift+K: the panel turns to Rule area; Alice draws one; Bob has it (keeps out tracks, vias, pads), not filled, one undo step",
+      ok: panel.kind === "rule" && panel.keepoutShown && panel.netHidden && !!rule && !rule.filled && rule.settings.net === "" &&
+        rule.settings.keepout.tracks && rule.settings.keepout.vias && rule.settings.keepout.pads && oneStep && undone,
+      panel, rule: rule && { settings: rule.settings, filled: rule.filled }, undone, ...c8 });
+  }
+  for (const [i, c] of [A, B].entries()) {
+    await ev(c, (v) => window.sharedcopper.collab.view.setViewport(v.x0, v.y0, v.nmPerCss), viewsBefore[i]);
+  }
+
   // ---- F1: Alice adds a footprint from KiCad's libraries: A, search, preview, Place, R, click
   {
     await A.page.evaluate(() => document.activeElement?.blur());

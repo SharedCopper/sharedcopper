@@ -245,6 +245,17 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   removed; or upload `pic_programmer` and run DRC on the board page.
 - **Why it matters:** a new user's first DRC on any real board is a wall of warnings that KiCad doesn't show.
 
+## A footprint drag in the layout test's B1 sent nothing after F1 placed elsewhere
+
+- **What:** 2026-12-12 (m4-followups, item 10): with Z7 and Z8 added before F1, F1's footprint landed at another spot
+  (it places at the view's centre, which those steps had moved). B1 then clicked a pad of it (the hit test said the
+  footprint was under the pointer; the click selected another item, `22b9329e…`) and dragged 70 px: no edit was made
+  at all, on Alice's copy either. Putting the views back before F1 made B1 pass again.
+- **Repro:** in `app/test/layout.mjs`, zoom Alice's and Bob's views to the right of zone Z (12 mm across) before F1,
+  then `scripts/layout-test.sh`: B1 times out waiting for Bob.
+- **Why it matters:** a drag from a pad that silently does nothing is what a user would see too, if the geometry there
+  is what stops it.
+
 ## The auth schema is behind the API key plugin's options
 
 - **What:** `bun run auth:schema` now changes `apikey`'s column defaults (`rate_limit_time_window` 86400000 ->

@@ -68,6 +68,8 @@ export interface ContextMenuDeps {
   openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
   updateFootprint(kiid: string): void;
   fillZones(unfill?: boolean): void;
+  /** pcbnew's Add Zone Cutout (Shift+C) on this zone. */
+  zoneCutout(kiid: string): void;
   highlightNetByName(name: string): Promise<void>;
   /** Whether a net is left out of the ratsnest (the Display panel's hidden nets). */
   isNetHidden(name: string): boolean;
@@ -239,6 +241,7 @@ export class BoardContextMenu {
     if (isZone) {
       items.push(
         "separator",
+        { id: "zone-cutout", label: "Add Zone Cutout", key: "Shift+C", accel: "", icon: IC.zone },
         { id: "fill-zones", label: "Fill All Zones", key: "B", icon: IC.zone },
         { id: "unfill-zones", label: "Unfill All Zones", key: "Ctrl+B", accel: "", icon: IC.zone },
       );
@@ -416,11 +419,11 @@ export class BoardContextMenu {
     const drawing = zoneTool.drawing;
     const items: MenuItem[] = drawing
       ? [
-          { id: "finish", label: "Close & Fill Zone", key: "End", accel: "", icon: IC.check },
+          { id: "finish", label: zoneTool.cutoutOf ? "Close Cutout" : "Close & Fill Zone", key: "End", accel: "", icon: IC.check },
           { id: "undo-corner", label: "Undo Last Corner", key: "Bksp", accel: "", icon: IC.undo },
           { id: "toggle-mode", label: `Switch to ${zoneTool.mode === "free" ? "45°" : "Free"} Angle`, key: "/", icon: IC.swap },
           "separator",
-          { id: "cancel", label: "Cancel Zone", key: "Esc", accel: "", danger: true, icon: IC.cancel },
+          { id: "cancel", label: zoneTool.cutoutOf ? "Cancel Cutout" : "Cancel Zone", key: "Esc", accel: "", danger: true, icon: IC.cancel },
         ]
       : [
           { id: "fill-zones", label: "Fill All Zones", key: "B", icon: IC.zone },
@@ -433,7 +436,7 @@ export class BoardContextMenu {
     this.menu.open({
       at: css,
       label: "Zone actions",
-      header: drawing ? "Drawing Zone" : "Filled Zone Tool",
+      header: zoneTool.cutoutOf ? (drawing ? "Drawing Zone Cutout" : "Zone Cutout Tool") : drawing ? "Drawing Zone" : "Filled Zone Tool",
       items,
       onChoose: (id) => {
         if (id === "finish") void zoneTool.finish();
@@ -536,6 +539,9 @@ export class BoardContextMenu {
         return;
       case "fill-zones":
         this.deps.fillZones(false);
+        return;
+      case "zone-cutout":
+        if (target && !Array.isArray(target)) this.deps.zoneCutout(target.kiid);
         return;
       case "unfill-zones":
         this.deps.fillZones(true);
