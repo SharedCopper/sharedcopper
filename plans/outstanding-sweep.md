@@ -23,6 +23,12 @@ regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (bac
 1. [x] Cameron's yes for ops `QUOTAS` (2026-12-12): ops `d58b377e`, Server Deploys run 48960532597 success.
 2. [ ] **(current)** SharedCopper `master` pushed (`7ff8fe8`), image run 48960705452; then the ops Renovate run
        (`dry_run=false`, Cameron said yes 2026-12-12) and the `/health` revision check.
+       - Image run 48960705452 succeeded. Renovate run 48962730374 (2:22 AM PST (10:22Z)) changed nothing: the app
+         rule only starts a batch between 7 AM and 10 PM Pacific, so the next run after 7 AM takes it.
+       - **Blocker found:** app-check boots the image with only pin.json's `smoke.env` (`PUBLIC_REPOS: deny`); an
+         image after d828a58 stops without `QUOTAS`, so the bump would fail its check (as PUBLIC_REPOS did, ops
+         `7008d975`). Needs ops `servers/jackson/stacks/sharedcopper/pin.json` `smoke.env` + `"QUOTAS": "off"`:
+         Cameron's yes for that change, before 7 AM.
 3. [x] Cameron's own org: no override (Cameron: "no, i'm admin"). Admins weren't exempt in code, so `7ff8fe8`
        makes a server admin's personal org free of the server's limits (quotas 10/10, accounts browser 29/29).
 4. [ ] After Neon (C): `TERMS_DIR=/app/legal` in jackson's compose (`terms-of-service.md` step 7), its own yes.
