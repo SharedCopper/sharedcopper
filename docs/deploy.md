@@ -3,8 +3,8 @@
 One container is the whole service: the document server (Node), the web app, and KiCad's core compiled to WebAssembly.
 CI ([`.github/workflows/build.yml`](../.github/workflows/build.yml)) builds the [`Dockerfile`](../Dockerfile) on every
 push to `master` and publishes `ghcr.io/sharedcopper/sharedcopper:<commit>` (and `:latest`), labelled with
-`org.opencontainers.image.revision`. Deployments pin an image by digest (for the LAN instance: the `cinderblock/ops`
-repo); this repo never deploys anything.
+`org.opencontainers.image.revision`. Deployments pin an image by digest (for app.sharedcopper.com: the `cinderblock/ops`
+repo, where Renovate bumps the pin); this repo never deploys anything.
 
 ## Contents
 
@@ -58,7 +58,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 
 | Variable | Default | Description |
 |---|---|---|
-| `ALLOWED_HOSTS` | (any) | Comma-separated host names the server answers, e.g. `sharedcopper.tomsawyerlabs.com`. Other `Host` headers get `421`; WebSocket upgrades must also come from a page on the same host. Loopback names always pass (health checks) |
+| `ALLOWED_HOSTS` | (any) | Comma-separated host names the server answers, e.g. `app.sharedcopper.com`. Other `Host` headers get `421`; WebSocket upgrades must also come from a page on the same host. Loopback names always pass (health checks) |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Listen address inside the container |
 | `DATA_DIR` | `/data` | The data directory: database, boards, projects, and trash ([Storage](#storage-and-restarts)) |
 | `SNAPSHOT_EVERY` | `50` | Snapshot a board after this many edits... |
@@ -74,7 +74,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 
 | Variable | Default | Description |
 |---|---|---|
-| `PUBLIC_URL` | (none) | The server's public origin, e.g. `https://sharedcopper.tomsawyerlabs.com` (no path): the README section SharedCopper keeps in each project's repository links to the project's page, `<PUBLIC_URL>/<org>/<repo>` ([Git](#git-clone-pull-and-push-a-project-b3b)); accounts' OAuth callbacks and passkeys need it too, and the pages' link-preview image (`og:image`) is `<PUBLIC_URL>/og.png`. Unset: no link, no sign-in with GitHub, Google, or passkeys, and the preview image's URL stays relative (some link previews then show no image). Anything other than an http(s) origin stops the server at startup |
+| `PUBLIC_URL` | (none) | The server's public origin, e.g. `https://app.sharedcopper.com` (no path): the README section SharedCopper keeps in each project's repository links to the project's page, `<PUBLIC_URL>/<org>/<repo>` ([Git](#git-clone-pull-and-push-a-project-b3b)); accounts' OAuth callbacks and passkeys need it too, and the pages' link-preview image (`og:image`) is `<PUBLIC_URL>/og.png`. Unset: no link, no sign-in with GitHub, Google, or passkeys, and the preview image's URL stays relative (some link previews then show no image). Anything other than an http(s) origin stops the server at startup |
 | `BETTER_AUTH_SECRET` | Random value, generated once into `/data/auth-secret` | Signs and encrypts accounts' sessions and tokens (`server/src/auth.ts`). At least 32 characters (`openssl rand -base64 32`). Keep it with the data: changing it signs everyone out |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | (none) | Sign in with GitHub: an OAuth app whose callback URL is `<PUBLIC_URL>/api/auth/callback/github`. Set both or neither; requires `PUBLIC_URL`. For GitHub mirrors ([Mirrors](#mirrors-github-or-another-git-host-b3c)), use the GitHub App's own client ID and secret (on its settings page under "Client secrets", with the same callback URL), so a sign-in shows which repositories the user can reach through the App |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | (none) | Sign in with Google: an OAuth client whose redirect URI is `<PUBLIC_URL>/api/auth/callback/google`. Set both or neither; requires `PUBLIC_URL` |

@@ -3,9 +3,8 @@ name: Build image
 # Push to master (or a manual run) -> build the image and push it to GHCR. That is the whole job:
 # this repo publishes a *candidate*, it does not deploy.
 #
-# Which image runs is pinned in the ops repo (cinderblock/ops), for the LAN service at
-# https://sharedcopper.tomsawyerlabs.com on sentinel. Shipping a build is two steps: push here,
-# then paste the printed pin.json into ops and push that.
+# Which image runs is pinned in the ops repo (cinderblock/ops), for https://app.sharedcopper.com on
+# jackson: ops' Renovate bumps the pin to the new digest and deploys it (docs/deploy.md).
 #
 # The image builds KiCad's core to WebAssembly (Dockerfile). A cold build is long; every stage is
 # cached in the registry (:buildcache), so a rebuild only redoes what changed, and the KiCad
@@ -101,7 +100,7 @@ jobs:
 
       - name: Smoke test the image (healthcheck, pages, core headers)
         run: |
-          docker run -d --name sc -p 127.0.0.1:8080:8080 -e ALLOWED_HOSTS=sharedcopper.tomsawyerlabs.com -e PUBLIC_REPOS=deny -e QUOTAS=off \
+          docker run -d --name sc -p 127.0.0.1:8080:8080 -e ALLOWED_HOSTS=app.sharedcopper.com -e PUBLIC_REPOS=deny -e QUOTAS=off \
             "$IMAGE@${{ steps.push.outputs.digest }}"
           for i in $(seq 1 120); do
             [ "$(docker inspect -f '{{.State.Health.Status}}' sc)" = healthy ] && break
@@ -115,7 +114,7 @@ jobs:
           curl -fsS http://127.0.0.1:8080/health | grep -q '"convert":true'
           curl -fsS -D - -o /dev/null -H 'Accept-Encoding: br' http://127.0.0.1:8080/core/kicad-web-import.wasm | grep -qi '^content-encoding: br'
           docker exec sc /opt/java/openjdk/bin/java -version
-          curl -fsS -H 'Host: sharedcopper.tomsawyerlabs.com' -o /dev/null http://127.0.0.1:8080/
+          curl -fsS -H 'Host: app.sharedcopper.com' -o /dev/null http://127.0.0.1:8080/
           # The source offer every page links to: this exact commit
           test "$(curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:8080/source)" = "${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}"
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127.0.0.1:8080/)" = 421
@@ -145,6 +144,5 @@ jobs:
             echo '}'
             echo '```'
             echo
-            echo "Paste into \`servers/sentinel/stacks/sharedcopper/pin.json\` in cinderblock/ops and push."
-            echo "Nothing reaches sentinel until you do."
+            echo "ops' Renovate pins this in \`servers/jackson/stacks/sharedcopper/pin.json\` (cinderblock/ops) and deploys it."
           } >> "$GITHUB_STEP_SUMMARY"

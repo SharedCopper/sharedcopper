@@ -23,7 +23,7 @@ mkdir -p "$OUT"
 name=sharedcopper-test-$$
 vol=$name-data
 port=${PORT:-19083}
-host=sharedcopper.tomsawyerlabs.com
+host=app.sharedcopper.com
 base=http://127.0.0.1:$port
 summary=$OUT/summary.txt
 : >"$summary"
