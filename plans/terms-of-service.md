@@ -60,7 +60,8 @@ SharedCopper internally, but won't share anything they make.
      migrations. Regenerate `20261211223120_terms_acceptance` after the others are rebased, so its `snapshot.json`
      includes the OAuth tables (else the next `db:generate` re-creates them). Done 2026-12-12: now
      `20261212094440_terms_acceptance` (same SQL; its snapshot names both leaves as previous).
-7. [ ] Ops: `TERMS_DIR=/app/legal` for app.sharedcopper.com (needs the user's yes for that exact change). Turn it on
+7. [x] Ops: `TERMS_DIR=/app/legal` for app.sharedcopper.com. The user's yes 2026-12-13; ops `4e580bed`, Server Deploys
+   run 49175206946 succeeded; prod `/api/legal` returns both documents, effective 2026-12-12. Turn it on
    only after step 2's changes land, so nobody accepts a version that changes the next day. Staged (not applied), in
    `servers/jackson/stacks/sharedcopper/compose.yml` after `CACHE_PURGE`/`PUBLIC_REPOS`:
 
@@ -70,7 +71,8 @@ SharedCopper internally, but won't share anything they make.
          # anything else, and again when their effective dates change.
          TERMS_DIR: /app/legal
    ```
-8. [ ] Verify on prod: existing account is sent to accept; git with a token gets the message
+8. [ ] Verify on prod: existing account is sent to accept; git with a token gets the message. Needs a signed-in
+   account (the user's, at their next visit); the signed-out `/api/legal` check passed
 9. [ ] Before relying on the terms: a lawyer reads them (the user's call; not a blocker for turning them on). Neon's
    notes for that read (2026-12-12): minimum age 13 vs EU/UK consent ages and minors contracting; the disclaimer has
    no "to the extent the law allows"; venue names no county or district; no DMCA agent or takedown procedure; no

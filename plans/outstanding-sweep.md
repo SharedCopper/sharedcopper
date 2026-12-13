@@ -36,8 +36,8 @@ regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (bac
          and `93778cd` is following #29.
 3. [x] Cameron's own org: no override (Cameron: "no, i'm admin"). Admins weren't exempt in code, so `7ff8fe8`
        makes a server admin's personal org free of the server's limits (quotas 10/10, accounts browser 29/29).
-4. [ ] **(next)** Neon (C) is done for the terms (`94f2291`, effective 2026-12-12): `TERMS_DIR=/app/legal` in
-       jackson's compose (`terms-of-service.md` step 7), its own yes.
+4. [x] Terms on: Cameron's yes (2026-12-13), ops `4e580bed` sets `TERMS_DIR=/app/legal` on jackson; Server Deploys
+       run 49175206946 succeeded, and `/api/legal` serves both documents (effective 2026-12-12).
 
 ### B. Infra, each change needs Cameron's yes
 
