@@ -70,6 +70,9 @@ Claude's, from the code:
        settings**, **Uploaded image**, the no-PCB fallback for both scopes, and when **Generating** shows. Found by it
        and fixed: the repository settings' preview showed the owner's own view, not the project's choice
        (`thumbnailTile(..., { projectChoice: true })`). Kept: the disabled option's reason string (the control's API).
+       Second round (51f8b16): a project without a PCB shows **Main part** (it said Automatic, which /settings doesn't
+       offer), "a few seconds" not "a minute", card intros that start with a verb and say what overrides what,
+       "schematic" in the two schematic hints. Skipped: trailing periods on server error strings.
 6. [x] Committed f43f4d8, fix 1a7d05f (the image didn't copy the two app files the server now imports: smoke test
        of run 48838027759 failed, the server never listened). Image run 48844381894 succeeded.
 7. [x] Deployed 2026-12-11 ~11:40 AM PST (19:40Z): ops Renovate run 48859676155 (by hand, `-f dry_run=false`,
