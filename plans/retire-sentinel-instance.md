@@ -46,8 +46,10 @@ retiring the instance doesn't wait for it.
        files). UniFi DNS Sync succeeded. Server Deploys run 49045731119 first failed: uberfall's and steamboat's
        runners hit `RemoteCertificateNameMismatch` talking to GitHub in host-key-reports, which skips every deploy;
        a re-run of the failed jobs passed (all 7 servers deployed). The container still restarts: step 5.
-5. [ ] On sentinel: `docker compose -p sharedcopper down`; keep the `sharedcopper_data` volume until step 1's
+5. [x] On sentinel: `docker compose -p sharedcopper down`; keep the `sharedcopper_data` volume until step 1's
        archive is checked, then remove it.
+       Done 2026-12-12 (Cameron: "yes"): container, `sharedcopper_data` volume and both app images removed (the
+       first `docker images -q` took one repo only, so the images went by ID). Nothing `ghcr.io/*/sharedcopper` left.
 6. [ ] GitHub: delete the ops secret `SENTINEL_SHAREDCOPPER_GITHUB_APP_KEY_B64` and the GitHub App
        "SharedCopper Sync (sentinel)" (https://github.com/settings/apps/sharedcopper-sync-sentinel).
 7. [ ] SharedCopper repo: drop sentinel-instance mentions in `docs/deploy.md` and plans that describe it as live.
