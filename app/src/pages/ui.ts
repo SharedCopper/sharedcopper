@@ -48,7 +48,8 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   if (!r.ok) throw Object.assign(new Error(await problem(r)), { status: r.status });
-  return (await r.json()) as T;
+  // (204 No Content: nothing to parse, e.g. POST /api/legal/accept)
+  return (r.status === 204 ? undefined : await r.json()) as T;
 }
 
 /** better-auth client's { data, error } answer: the data, or throws its message. */

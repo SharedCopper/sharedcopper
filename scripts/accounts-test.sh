@@ -4,7 +4,8 @@
 # Sign-in and passkey sign-up from an invite, the account menu, Settings (passkeys, API tokens, invite links), an
 # org's page (invitations by handle, roles), /new into an org, repo settings (visibility, rename, delete); access that
 # changes while a document is open (app/test/access-changes.mjs: each trigger on raw WebSockets, and the page's View
-# only and closed states). Nothing opens on any screen.
+# only and closed states). Then the Terms accept page with TERMS_DIR (app/test/terms.mjs: plain and passkey-signed).
+# Nothing opens on any screen.
 #
 #   scripts/accounts-test.sh [board.kicad_pcb]   (default: the ESP-XB2 head test copy)
 # Output: build/accounts/ (results.json, screenshots)
@@ -26,3 +27,8 @@ log "account pages test"
 in_image playwright node "$ROOT/app/test/accounts.mjs" --server "$ROOT/server/src/main.ts" \
   --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --app "$ROOT/app/dist" \
   --board "$board" --out "$OUT"
+
+log "accept page test (TERMS_DIR)"
+in_image playwright node "$ROOT/app/test/terms.mjs" --server "$ROOT/server/src/main.ts" \
+  --core "$BUILD/wasm/kicad/extra/core-harness" --fonts "$FONTS" --app "$ROOT/app/dist" \
+  --legal "$ROOT/docs/legal" --out "$OUT/terms"
