@@ -260,6 +260,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 
 ## Update PCB's preview lists a "Do not place" action for a footprint swap
 
+in progress — T3 thread "Fix Update PCB preview listing \"Do not place\" for a footprint swap" (mcp:13e99220)
+
 - **What:** 2026-12-12, pic_programmer (no variants, D8 `(dnp no)`). Riley set D8's Footprint field from
   `LED_THT:LED_D5.0mm` to `LED_THT:LED_D3.0mm` in the schematic. Alex's Update PCB preview then listed two actions:
   "Change D8 footprint from 'LED_THT:LED_D5.0mm' to 'LED_THT:LED_D3.0mm'." and "Add D8 'Do not place' fabrication
