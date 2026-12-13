@@ -93,6 +93,10 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        STEP export (`mcad/solidworks/test/bottom-side/`).
        Left: the task pane on screen, a run against a real server, STEP models for components, SolidWorks
        2025, and in-place updates that keep mates.
+       Installed 2026-12-13 (Release build of cb03425, `register.ps1`, load at startup): Quasar (Cameron,
+       SolidWorks 2026 SP2.1) and BlackHole (ChrisTacklind, SolidWorks 2026 SP4.1); hidden smoke test passes on
+       both. BlackHole still has a stale machine-wide COM class from the first Debug build (harmless; removing it
+       needs an admin click there).
 5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.
 
 ## Findings / gotchas
