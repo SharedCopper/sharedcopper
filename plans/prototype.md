@@ -152,8 +152,9 @@ not asked). Gotcha: Git Bash's GNU `tar` reads `C:\…` as a remote host (`gzip:
 of file`), so the script uses Windows' `System32\tar.exe`. Sentinel moved to `965066c` the same minute
 (ops `f1d31158`, hand pin bump).
 
-### D1: LAN deployment on sentinel  — live 2026-11-22
-Live at https://sharedcopper.tomsawyerlabs.com (LAN only, no auth by the user's choice).
+### D1: LAN deployment on sentinel  — live 2026-11-22, retired 2026-12-12
+Was at https://sharedcopper.tomsawyerlabs.com (LAN only, no auth by the user's choice). Retired 2026-12-12:
+app.sharedcopper.com (jackson) is the only instance; see `plans/retire-sentinel-instance.md`.
 `/healthz` answered 200 on 2026-11-22 ~2:30 AM PST (10:30Z) at revision `2cb9b9c`. The ops push
 `6d2e7ff4` itself didn't deploy (an unrelated uberfall host-key upload failed, which skips every
 `deploy-server-bundle`); the next ops push `29df0d1d` deployed sentinel. Updates: ops Renovate
