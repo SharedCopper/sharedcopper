@@ -43,7 +43,9 @@ regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (bac
 
 - `retire-sentinel-instance.md` steps 1 (archive the volume to P:), 4 (ops deletions), 5 (compose down), 6 (GitHub
   secret and App); then step 7 (docs, no yes needed).
-  - Step 1 done 2026-12-12 12:59 PM PST (Cameron: "yes"). Step 4 staged next for its own yes.
+  - Step 1 done 2026-12-12 12:59 PM PST (Cameron: "yes"). Step 4 done 4:27 PM PST (ops `ea2af7a9`). Step 5
+    (compose down) next, its own yes.
+- Prod: ops#29 merged (another thread); `/health` shows `93778cd` at 4:28 PM PST, which includes `7ff8fe8`.
 
 ### C. Neon reviews (scheduled thread, 2026-12-12 2:05 PM PST (22:05Z))
 

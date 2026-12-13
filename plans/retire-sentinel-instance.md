@@ -36,11 +36,14 @@ retiring the instance doesn't wait for it.
        `/cameron/` when the GitHub App linked the account, 2026-12-12), verified by that thread; its GitHub mirror
        `cinderblock/esp-xb2-head-pcb` holds both histories (merge `d61790b`). Steps 1 and 4–6 each need Cameron's yes.
 3. [ ] (folded into 2)
-4. [ ] ops, one commit: delete `servers/sentinel/stacks/sharedcopper/` and `sites.d/sharedcopper.tomsawyerlabs.com.caddy`;
+4. [x] ops, one commit: delete `servers/sentinel/stacks/sharedcopper/` and `sites.d/sharedcopper.tomsawyerlabs.com.caddy`;
        drop its rows and section in `servers/sentinel/stacks/README.md` and `servers/sentinel/README.md`, the
        `sharedcopper.tomsawyerlabs.com` LAN record in `unifi/config/tomsawyerlabs.yaml`, and the sentinel sentence in
        `cloudflare/config/projects/sharedcopper.yaml`. Deploys don't remove a dropped stack (camptool's retirement,
        ops `f9bd0706`, is the model to check).
+       Done 2026-12-12 4:27 PM PST (00:27Z), Cameron: "yes": ops `ea2af7a9` (pushed from a clean worktree: the
+       shared checkout's pre-push `cloudflare-dry-run` refuses while other threads have uncommitted cloudflare/
+       files). UniFi DNS Sync succeeded.
 5. [ ] On sentinel: `docker compose -p sharedcopper down`; keep the `sharedcopper_data` volume until step 1's
        archive is checked, then remove it.
 6. [ ] GitHub: delete the ops secret `SENTINEL_SHAREDCOPPER_GITHUB_APP_KEY_B64` and the GitHub App
