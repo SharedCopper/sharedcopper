@@ -271,7 +271,7 @@ async function thumbnailCard(main: HTMLElement, project: string) {
     forgetThumbnail(base);
     preview.replaceChildren(thumbnailTile(base, { projectChoice: true }));
     const needsBoard = /^(iso|pcb)-/.test(settings.kind);
-    hint.textContent = THUMBNAIL_HINTS[settings.kind] + (needsBoard && !settings.board ? " This project has no PCB yet, so it shows Automatic." : "");
+    hint.textContent = THUMBNAIL_HINTS[settings.kind] + (needsBoard && !settings.board ? " This project has no PCB yet, so it shows Main part." : "");
   };
   const noImage = "Upload an image first.";
   const kinds = segmented<ThumbnailKind>(
@@ -281,7 +281,7 @@ async function thumbnailCard(main: HTMLElement, project: string) {
     async (kind) => {
       try {
         settings = await api<ThumbnailSettings>(`${base}/settings`, { method: "PUT", body: { kind } });
-        status.set(kind === "image" ? "Saved." : "Saved. A new thumbnail can take a minute to generate.");
+        status.set(kind === "image" ? "Saved." : "Saved. Generating a new thumbnail can take a few seconds.");
         show();
       } catch (err) {
         kinds.set(settings.kind);
@@ -320,7 +320,7 @@ async function thumbnailCard(main: HTMLElement, project: string) {
     try {
       const wasShown = settings.kind === "image";
       settings = await api<ThumbnailSettings>(`${base}/image`, { method: "DELETE" });
-      status.set(wasShown ? "Image removed. The thumbnail is back to Automatic." : "Image removed.");
+      status.set(wasShown ? "Image removed. Switched back to Automatic." : "Image removed.");
       imageButtons();
       show();
     } catch (err) {
@@ -332,7 +332,7 @@ async function thumbnailCard(main: HTMLElement, project: string) {
   main.append(
     card(
       "Thumbnail",
-      h("p", { className: "muted", text: "This project's thumbnail in project lists. Signed-in users can pick their own view in Settings." }),
+      h("p", { className: "muted", text: "Choose this project's thumbnail for project lists. Signed-in users can override it in their own Settings." }),
       h("div", { className: "thumb-setting" }, preview, h("div", { className: "stack-form" }, kinds.el, hint, h("div", { className: "inline-form thumb-image" }, upload, remove, picker))),
       status.el,
     ),

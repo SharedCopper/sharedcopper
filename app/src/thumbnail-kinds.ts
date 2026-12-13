@@ -30,8 +30,8 @@ export const THUMBNAIL_HINTS: Record<ThumbnailKind, string> = {
   "iso-back": "A 3D view of the PCB's back, with its components.",
   "pcb-top": "A flat view of the PCB's top copper, solder mask, and silkscreen.",
   "pcb-bottom": "A flat view of the PCB's bottom copper, solder mask, and silkscreen, seen from below.",
-  "schematic-part": "The root sheet, zoomed to the part with the most pins.",
-  "schematic-sheet": "The whole root sheet.",
+  "schematic-part": "The schematic's root sheet, zoomed to the part with the most pins.",
+  "schematic-sheet": "The whole root sheet of the schematic.",
   image: "An image you upload (PNG, JPEG, or WebP, up to 2 MB).",
 };
 
