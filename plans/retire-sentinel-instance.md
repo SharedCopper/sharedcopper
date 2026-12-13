@@ -43,7 +43,9 @@ retiring the instance doesn't wait for it.
        ops `f9bd0706`, is the model to check).
        Done 2026-12-12 4:27 PM PST (00:27Z), Cameron: "yes": ops `ea2af7a9` (pushed from a clean worktree: the
        shared checkout's pre-push `cloudflare-dry-run` refuses while other threads have uncommitted cloudflare/
-       files). UniFi DNS Sync succeeded.
+       files). UniFi DNS Sync succeeded. Server Deploys run 49045731119 first failed: uberfall's and steamboat's
+       runners hit `RemoteCertificateNameMismatch` talking to GitHub in host-key-reports, which skips every deploy;
+       a re-run of the failed jobs passed (all 7 servers deployed). The container still restarts: step 5.
 5. [ ] On sentinel: `docker compose -p sharedcopper down`; keep the `sharedcopper_data` volume until step 1's
        archive is checked, then remove it.
 6. [ ] GitHub: delete the ops secret `SENTINEL_SHAREDCOPPER_GITHUB_APP_KEY_B64` and the GitHub App
