@@ -20,8 +20,9 @@ SharedCopper internally, but won't share anything they make.
   credential id, so the passkey's public key verifies it later. Every row keeps IP and User-Agent. After a passkey
   fails or is cancelled the panel offers "Accept without a passkey" (its owner may be away from it, and Settings,
   where passkeys are managed, is past the gate).
-- **Email addresses are noted in ops** (user, 2026-12-12): commented under `email:` in ops'
-  `cloudflare/config/projects/sharedcopper.yaml`, so it's clear which need a recipient later.
+- **Mail goes to our own inbox app, not forwarding** (user, 2026-12-12: "drop the emails in favor of the app"):
+  the commented addresses in ops were dropped (never committed). The app is the "sharedcopper.com email inbox app
+  (no forwarding)" thread in the sharedcopper.com project; until it's live, the catch-all still reaches the user.
 - **Contact addresses:** sharedcopper.com has a catch-all to the user (Cloudflare Email Routing MX). One address per
   purpose, so we see how people use them: `legal@sharedcopper.com` (terms, notices, takedowns) and
   `privacy@sharedcopper.com` (data access and deletion).
