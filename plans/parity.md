@@ -1236,7 +1236,7 @@ Earlier note (after M11 e2):
   syntax check), teardrop and tuning defaults, severities, text variables, embedded files.
 - f. Inspection: DRC panel (markers, exclusions with comments, severities, rerun; schematic parity
   needs M10), net inspector, board statistics, clearance/constraint resolution reports, find,
-  measure tool, layer pair presets, show ratsnest per net/net class.
+  measure tool, layer pair presets, show ratsnest per net/net class. — in progress, [M11f: inspection](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:913513ae-1f9c-4ddd-91b9-b27e7ef3ab3a)
 - g. Fab outputs as server jobs, downloadable as a zip: Gerber (X2/X3), drill (Excellon, Gerber X2,
   drill map), footprint positions, IPC-2581, ODB++, IPC-D-356, STEP/VRML/GLB/STL, PDF/SVG/DXF plots,
   footprint report, BOM; KiCad jobsets (`.kicad_jobset`) run as server jobs.
