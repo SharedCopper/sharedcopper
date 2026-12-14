@@ -15,7 +15,8 @@
 // MirrorService keeps each repo's mirror (db.ts git_mirrors, set through the API by the repo's admins; a GitHub App
 // mirror also needs their GitHub sign-in to reach that repository), runs the syncs (one at a time per project), the daily schedule (each mirror
 // when its last attempt is GIT_MIRROR_EVERY_H old), the sync shortly after a version is named or a push to a GitHub
-// mirror (the App's webhook: github-webhook.ts), and one more sync a while after one whose renders asked for a retry
+// mirror (the App's webhook: github-webhook.ts, which also has a GitHub mirror follow its repository's renames and
+// transfers, and say when it's deleted), and one more sync a while after one whose renders asked for a retry
 // (a library out of reach), and records each outcome for the project list.
 
 import { createAppAuth } from "@octokit/auth-app";
@@ -211,8 +212,9 @@ export class MirrorConfigError extends Error {}
 /** How the last sync went (git_mirrors.status). */
 export interface MirrorStatus {
   at: number;
-  /** retry: a render asked for one (FileGitBridge's renders branch); push: the GitHub App's webhook. */
-  trigger: "daily" | "named" | "api" | "new" | "retry" | "push";
+  /** retry: a render asked for one (FileGitBridge's renders branch); push: the GitHub App's webhook; github: GitHub
+   *  said the repository was deleted (no sync ran). */
+  trigger: "daily" | "named" | "api" | "new" | "retry" | "push" | "github";
   result: MirrorOutcome["result"] | "error";
   /** One line for people. */
   message: string;
@@ -465,6 +467,38 @@ export class MirrorService {
       this.pushTimers.set(project, t);
     }
     return out;
+  }
+
+  /** The GitHub App mirrors of repository @a fullName (owner/name, in any case) with their projects. */
+  private githubMirrors(fullName: string): { row: MirrorRow; project: string }[] {
+    const out: { row: MirrorRow; project: string }[] = [];
+    for (const row of this.db.mirrors()) {
+      if (row.kind !== "github-app" || row.repo?.toLowerCase() !== fullName.toLowerCase()) continue;
+      const project = this.projectOf(row);
+      if (project) out.push({ row, project });
+    }
+    return out;
+  }
+
+  /** GitHub says repository @a from is now @a to (renamed or transferred): its mirrors follow. The projects. */
+  moved(from: string, to: string): string[] {
+    if (!REPO.test(to)) return [];
+    return this.githubMirrors(from).map(({ row, project }) => {
+      this.db.setMirrorRepo(row.repoId, to);
+      this.log(`mirror ${project}: ${row.repo} is now ${to} on GitHub`);
+      return project;
+    });
+  }
+
+  /** GitHub says repository @a fullName was deleted: its mirrors' status says so until they're removed or set
+   *  elsewhere (their syncs fail meanwhile). The projects. */
+  deleted(fullName: string): string[] {
+    return this.githubMirrors(fullName).map(({ row, project }) => {
+      const status: MirrorStatus = { at: Date.now(), trigger: "github", result: "error", message: `${row.repo} was deleted on GitHub. Remove this mirror, or set it to another repository.` };
+      this.db.setMirrorSync(row.repoId, { status });
+      this.fail(`mirror ${project}: ${status.message}`);
+      return project;
+    });
   }
 
   /** A render asked for a retry: sync the project's mirror once more in retryMs. */

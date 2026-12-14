@@ -105,7 +105,8 @@ project card on the home page also displays its mirror's latest sync status.
 A new mirror syncs immediately. Afterwards, it syncs automatically every 24 hours by default (configurable by the
 server administrator) and about 5 seconds after any version is named. A mirror on GitHub through SharedCopper's GitHub
 App also syncs about 5 seconds after someone pushes to its branch on GitHub, when the server has the App's webhook set
-up. Other mirrors pull in commits made directly on the remote host at the next scheduled or manual (**Sync now**)
+up. With the webhook, it also follows the repository when it's renamed or moved to another account. If the repository
+is deleted, the mirror says so: remove it, or set it to another repository. Other mirrors pull in commits made directly on the remote host at the next scheduled or manual (**Sync now**)
 sync.
 
 During a sync, SharedCopper builds commits and tags up to the live state, fetches the mirror, and handles one of five

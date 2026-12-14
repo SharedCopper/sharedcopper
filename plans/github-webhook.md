@@ -18,7 +18,7 @@ A commit pushed to a project's GitHub mirror comes into SharedCopper within seco
   that project syncs in a moment (trigger `push`; a burst syncs once). A push whose `after` is the commit SharedCopper
   pushed there last (the sync's own push coming back) is skipped. Other events: 202, ignored.
 - No secret file: the route is 404. The secret file needs the App (`GITHUB_APP_ID`).
-- GitHub App settings: Webhook **Active**, URL `<PUBLIC_URL>/api/github/webhook`, the secret; event **Push**.
+- GitHub App settings: Webhook **Active**, URL `<PUBLIC_URL>/api/github/webhook`, the secret; events **Push** and **Repository**.
 
 ## Steps
 
@@ -26,10 +26,11 @@ A commit pushed to a project's GitHub mirror comes into SharedCopper within seco
 2. [x] Tests: `server/test/github-webhook-test.ts` (4 pass)
 3. [x] Docs: deploy.md (env, App settings, mirrors' limits), guide/git.md
 4. [x] Pushed `40757f3` (and the retry fix `a2eb038`); image built green (run 49184763671); Renovate deploys it
-5. [ ] User (current step): run the scratchpad's `webhook-secret.sh` (makes the secret, sets the ops repo's GitHub
+5. [x] User: run the scratchpad's `webhook-secret.sh` (makes the secret, sets the ops repo's GitHub
    secret `JACKSON_SHAREDCOPPER_GITHUB_WEBHOOK_SECRET`, copies it), and fill the App's webhook form with it (Active,
-   URL, secret, Push event)
-6. [ ] Ops change, staged for the user's yes: `env.json` `SHAREDCOPPER_GITHUB_WEBHOOK_SECRET: {}`; `prepare.sh`
+   URL, secret, Push and Repository events). Secret set 2026-12-14
+5b. [ ] Repository event handler (`MirrorService.moved`/`deleted`), tests (6 pass), docs
+6. [ ] Ops change (current step), staged for the user's yes: `env.json` `SHAREDCOPPER_GITHUB_WEBHOOK_SECRET: {}`; `prepare.sh`
    writes `secret_github_webhook_secret`; `compose.yml` mounts it at `/run/secrets/github-webhook-secret` and sets
    `GITHUB_WEBHOOK_SECRET_FILE`. Only after step 5 (prepare.sh fails on an empty secret)
 7. [ ] Check: the App's Recent Deliveries show the ping 200 after the deploy; a test push syncs
@@ -41,12 +42,11 @@ A commit pushed to a project's GitHub mirror comes into SharedCopper within seco
   the App's form, so the user makes it.
 - Pre-existing bug fixed on the way: MirrorService.retry looked the mirror up by project id (`a2eb038`).
 
-## Open questions
+## Decided later
 
-1. Subscribe to the **Repository** event too, plus a handler for it? A repo renamed or transferred
-   (`repository.renamed`/`transferred`) breaks push matching, since mirrors store the old `owner/name`. A
-   deleted one (`deleted`) only shows up at the next sync, as an error. The handler would update the stored
-   name, or flag the mirror. Recommend: yes; tick it now. The server answers 202 until the handler ships.
-   `installation` and `installation_repositories` arrive without subscribing.
+- The App subscribes to **Repository** too (user, 2026-12-14: "build it"): a mirror follows its repo's rename or
+  transfer (`MirrorService.moved`, the old `owner/name` from the payload's `changes`) and a deleted repo's mirror
+  shows an error (`deleted`, trigger `github`). Other actions (archived, etc.) are ignored. `installation` and
+  `installation_repositories` arrive without subscribing; nothing handles them yet.
 
 ## Progress

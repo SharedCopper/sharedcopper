@@ -61,7 +61,8 @@
 //                                              this quiet (at most 10 minutes after its first change)
 //   GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_FILE SharedCopper's GitHub App (mirrors on GitHub); both or neither
 //   GITHUB_WEBHOOK_SECRET_FILE                 the App's webhook secret: POST /api/github/webhook (github-webhook.ts)
-//                                              syncs a mirror pushed to on GitHub. Needs the App; unset: no webhook
+//                                              syncs a mirror pushed to on GitHub, and follows a mirror's repository
+//                                              when it's renamed, transferred or deleted. Needs the App; unset: none
 //   GITHUB_API_URL, GITHUB_URL                 GitHub's API and web origins (https://api.github.com,
 //                                              https://github.com; GitHub Enterprise Server's instead)
 //   MIRROR_KEY_FILE                            32 bytes, base64: encrypts mirrors' tokens at rest
@@ -448,7 +449,8 @@ if (gitBridge && db && projects) {
   mirrors = new MirrorService({ db, bridge: gitBridge, has: (id) => known.has(id), app, secrets, everyMs: cfg.mirrorEveryH * 3600_000 });
   console.log(`mirrors: ${db.mirrors().length}, every ${cfg.mirrorEveryH} h; GitHub App ${app ? `${cfg.githubAppId} at ${cfg.githubUrl}` : "not set"}; token key ${secrets ? "set" : "not set"}`);
 }
-// The App's webhook (github-webhook.ts): a push to a GitHub mirror syncs it at once
+// The App's webhook (github-webhook.ts): a push to a GitHub mirror syncs it at once; a renamed, transferred or deleted
+// repository updates its mirrors
 const webhookSecret = cfg.githubWebhookSecretFile ? readWebhookSecret(cfg.githubWebhookSecretFile) : null;
 if (webhookSecret && !mirrors) throw new Error("GITHUB_WEBHOOK_SECRET_FILE is set, but this server has no mirrors (they need a data dir and its git remote)");
 console.log(`GitHub webhook: ${webhookSecret ? "POST /api/github/webhook" : "off (no GITHUB_WEBHOOK_SECRET_FILE)"}`);

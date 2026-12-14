@@ -1051,7 +1051,8 @@ the project's card.
   App's own client.
 - **Webhook**: with the GitHub App's webhook set up (`GITHUB_WEBHOOK_SECRET_FILE`, [below](#setting-up-the-github-app)),
   a push to a GitHub mirror's branch syncs that project about 5 seconds later (its own pushes coming back are
-  skipped). The server must be reachable from GitHub at `<PUBLIC_URL>/api/github/webhook`.
+  skipped). A mirror follows its repository when that's renamed or transferred, and says so when it's deleted. The
+  server must be reachable from GitHub at `<PUBLIC_URL>/api/github/webhook`.
 - **Limits**: Token mirrors (GitLab, Gitea, Forgejo/Codeberg) have no webhook: their commits arrive at the next sync. A push
   from SharedCopper triggers no CI (GitHub Actions, GitLab CI, Forgejo Actions): the mirror's workflows pass through
   SharedCopper's commits, but every commit SharedCopper writes includes `[skip ci]`, which these CIs skip when present
@@ -1066,7 +1067,7 @@ the project's card.
 |---|---|---|
 | `GITHUB_APP_ID` | (none) | The GitHub App's App ID (on its settings page). Set both or neither with `GITHUB_APP_PRIVATE_KEY_FILE` |
 | `GITHUB_APP_PRIVATE_KEY_FILE` | (none) | Path to the App's private key (`.pem`, as downloaded from GitHub), e.g. a Docker secret at `/run/secrets/github-app.pem`, readable by uid 1000 |
-| `GITHUB_WEBHOOK_SECRET_FILE` | (none) | Path to a file holding the App's webhook secret (at least 20 characters: `openssl rand -hex 32`), e.g. a Docker secret at `/run/secrets/github-webhook-secret`, readable by uid 1000. Set: `POST /api/github/webhook` takes GitHub's signed push events (any other signature: `401`). Unset: no webhook (`404`). Needs `GITHUB_APP_ID` |
+| `GITHUB_WEBHOOK_SECRET_FILE` | (none) | Path to a file holding the App's webhook secret (at least 20 characters: `openssl rand -hex 32`), e.g. a Docker secret at `/run/secrets/github-webhook-secret`, readable by uid 1000. Set: `POST /api/github/webhook` takes GitHub's signed push and repository events (any other signature: `401`). Unset: no webhook (`404`). Needs `GITHUB_APP_ID` |
 | `GITHUB_API_URL`, `GITHUB_URL` | `https://api.github.com`, `https://github.com` | For GitHub Enterprise Server: its API (`https://<host>/api/v3`) and web origins |
 | `MIRROR_KEY_FILE` | (none) | Path to a file with 32 random bytes, base64 (`openssl rand -base64 32`): encrypts the tokens of token mirrors. Needed only for token mirrors |
 | `GIT_MIRROR_EVERY_H` | `24` | Hours between a mirror's syncs (must be more than 0) |
@@ -1088,7 +1089,7 @@ organization's settings for an org-owned App):
 - **Account permissions**: **Email addresses: Read-only** (required for sign-in). Without it GitHub refuses the
   sign-in's `/user/emails`, so no GitHub email counts as verified: linking GitHub in Settings fails with `unable to
   link account`, and a user whose GitHub email is private can't sign in at all. Nothing else: no organization
-  permissions. **Subscribe to events**: **Push** (with the webhook; none without).
+  permissions. **Subscribe to events**: **Push** and **Repository** (with the webhook; none without).
 - **Where can this GitHub App be installed?**: **Any account** when the server's users mirror to their own
   repositories (as on app.sharedcopper.com); **Only on this account** when every mirror is in the App owner's account.
 - After **Create GitHub App**: note the **App ID**; under **Private keys**, click **Generate a private key** and place

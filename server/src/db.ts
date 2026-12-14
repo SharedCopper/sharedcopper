@@ -504,6 +504,11 @@ export class MetaDb {
     return this.d.delete(t.gitMirrors).where(eq(t.gitMirrors.repoId, repo)).run().changes > 0;
   }
 
+  /** A GitHub App mirror's repository (owner/name) was renamed or transferred: keep its sync history. */
+  setMirrorRepo(repo: string, fullName: string) {
+    this.d.update(t.gitMirrors).set({ repo: fullName }).where(eq(t.gitMirrors.repoId, repo)).run();
+  }
+
   setMirrorSync(repo: string, fields: Partial<Pick<MirrorRow, "lastAttempt" | "lastOk" | "status">>) {
     this.d.update(t.gitMirrors).set(fields).where(eq(t.gitMirrors.repoId, repo)).run();
   }
