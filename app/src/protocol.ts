@@ -1050,6 +1050,9 @@ export type PcbDrawToolName =
   | "ellipseArc"
   | "bezier"
   | "polygon"
+  | "text"
+  | "textBox"
+  | "table"
   | PcbTuneToolName;
 
 /** pcbnew's length tuning tools: Tune Length of a Single Track (7), of a Differential Pair (8), Tune Skew (9). */
@@ -1143,7 +1146,75 @@ export interface PcbDrawResult {
   /** pcbnew's info bar warning (the tuning tools: a track inside another pattern, no meanders needed). */
   message?: string;
   tuning?: PcbTuningState;
+  /** The new text's, text box's or table's properties dialog the tool waits with (sharedcopper.pcbdraw.v1.Dialog). */
+  dialog?: TextDialog;
+  /** What the dialog showed and went on with. */
+  warnings?: string[];
 }
+
+export type LineStyleId = "solid" | "dash" | "dot" | "dashDot" | "dashDotDot";
+
+/** DIALOG_TEXT_PROPERTIES' and DIALOG_TEXTBOX_PROPERTIES' controls (nm, degrees). */
+export interface TextControls {
+  text: string;
+  locked: boolean;
+  layer: number;
+  knockout: boolean;
+  /** null: a font that is not found (left as it is). */
+  font: string | null;
+  width: number;
+  height: number;
+  autoThickness: boolean;
+  thickness: number;
+  orientation: number;
+  bold: boolean;
+  italic: boolean;
+  hAlign: "left" | "center" | "right";
+  vAlign: "top" | "center" | "bottom";
+  mirrored: boolean;
+  /** Texts: the position (a footprint item's relative to it). */
+  x?: number;
+  y?: number;
+  /** Footprint fields. */
+  visible?: boolean;
+  /** Footprint items. */
+  keepUpright?: boolean;
+  /** Text boxes. */
+  border?: boolean;
+  borderWidth?: number | null;
+  borderStyle?: LineStyleId;
+}
+
+/** DIALOG_TABLE_PROPERTIES' controls (nm). */
+export interface TableControls {
+  /** Rows in the dialog's order (a back layer's columns mirrored). */
+  cells: string[][];
+  layer: number;
+  locked: boolean;
+  border: boolean;
+  headerBorder: boolean;
+  borderWidth: number | null;
+  borderStyle: LineStyleId;
+  rowSeparators: boolean;
+  colSeparators: boolean;
+  separatorsWidth: number | null;
+  separatorsStyle: LineStyleId;
+}
+
+/** pcbnew's text, text box and table dialogs (core-harness/src/text_properties.h). */
+export type TextDialog = {
+  ok: boolean;
+  error?: string;
+  title: string;
+  layers: { id: number; name: string }[];
+  lineStyles?: { id: LineStyleId; label: string }[];
+  /** What a border or separator turned on gets (nm). */
+  defaultLineWidth?: number;
+} & (
+  | { kind: "text"; textLabel: string; multiLine: boolean; relative: boolean; status?: string; fonts: string[]; controls: TextControls }
+  | { kind: "textbox"; fonts: string[]; controls: TextControls }
+  | { kind: "table"; covered: boolean[][]; colWidths: number[]; rowHeights: number[]; controls: TableControls }
+);
 
 /** pcbnew's point editor on the selected graphic shapes (core-harness/src/point_edit.h). */
 export interface PointEditResult {
@@ -2033,6 +2104,9 @@ export interface Requests {
   "sharedcopper.edit.v1.PropertyKey": [{ kiids: string[]; action: PropertyKeyAction; name: string; newName?: string }, EditResult];
   "sharedcopper.edit.v1.TextAndGraphicsInfo": [Record<string, never>, TextAndGraphicsInfo];
   "sharedcopper.edit.v1.PadProperties": [{ kiid: string }, PadProperties];
+  /** pcbnew's text, text box and table dialogs (Properties…, E): one commit. */
+  "sharedcopper.edit.v1.TextProperties": [{ kiid: string }, TextDialog];
+  "sharedcopper.edit.v1.SetTextProperties": [{ kiid: string; controls: TextControls | TableControls }, EditResult & { warnings?: string[] }];
   "sharedcopper.edit.v1.SetPadProperties": [
     { kiid: string; controls: PadControls; check?: boolean },
     EditResult & { errors?: string[]; warnings?: string[]; controls?: PadControls; info?: PadDialogInfo },
@@ -2154,6 +2228,8 @@ export interface Requests {
   "sharedcopper.pcbdraw.v1.Event": [PcbDrawEvent, PcbDrawResult];
   "sharedcopper.pcbdraw.v1.Layer": [{ layer: number }, PcbDrawResult];
   "sharedcopper.pcbdraw.v1.State": [Record<string, never>, PcbDrawResult];
+  /** The dialog the drawing tool waits with: OK with its controls (an error keeps it open) or Cancel. */
+  "sharedcopper.pcbdraw.v1.Dialog": [{ ok: boolean; controls?: TextControls | TableControls }, PcbDrawResult];
   "sharedcopper.pointedit.v1.Begin": [Record<string, never>, PointEditResult];
   "sharedcopper.pointedit.v1.Event": [PointEditEvent, PointEditResult];
   "sharedcopper.pointedit.v1.End": [Record<string, never>, Record<string, never>];

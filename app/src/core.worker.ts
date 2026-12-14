@@ -56,6 +56,7 @@ import type {
   PadProperties,
   PointEditResult,
   ProjectFootprintCatalog,
+  TextDialog,
   BoardRemovals,
   BoardSetup,
   FieldsTable,
@@ -124,6 +125,8 @@ interface KiCadCore {
   boardEditTextAndGraphics(board: number, json: string): string;
   boardPadProperties(board: number, kiid: string): string;
   boardSetPadProperties(board: number, json: string): string;
+  boardTextProperties(board: number, json: string): string;
+  boardSetTextProperties(board: number, json: string): string;
   boardPadSettings(board: number, json: string): string;
   itemInfo(board: number, kiid: string): string;
   listRatsnest(board: number, limit: number): string;
@@ -162,6 +165,7 @@ interface KiCadCore {
   pcbDrawEvent(board: number, json: string): string;
   pcbDrawLayer(board: number, layer: number): string;
   pcbDrawState(board: number): string;
+  pcbDrawDialog(board: number, json: string): string;
   pointEditBegin(board: number): string;
   pointEditEvent(board: number, json: string): string;
   pointEditEnd(board: number): void;
@@ -1129,6 +1133,12 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.edit.v1.SetPadProperties"(request) {
     return edit((c, b) => c.boardSetPadProperties(b, JSON.stringify(request)));
   },
+  "sharedcopper.edit.v1.TextProperties"(request) {
+    return JSON.parse(need().boardTextProperties(needBoard(), JSON.stringify(request))) as TextDialog;
+  },
+  "sharedcopper.edit.v1.SetTextProperties"(request) {
+    return edit((c, b) => c.boardSetTextProperties(b, JSON.stringify(request)));
+  },
   "sharedcopper.edit.v1.PadSettings"(request) {
     return edit((c, b) => c.boardPadSettings(b, JSON.stringify(request)));
   },
@@ -1315,6 +1325,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.pcbdraw.v1.Layer"({ layer }) {
     return edit((c, b) => c.pcbDrawLayer(b, layer));
+  },
+  "sharedcopper.pcbdraw.v1.Dialog"(req) {
+    return edit((c, b) => c.pcbDrawDialog(b, JSON.stringify(req)));
   },
   "sharedcopper.pcbdraw.v1.State"() {
     return JSON.parse(need().pcbDrawState(needBoard()));

@@ -12,6 +12,7 @@
 #include "pcb_drawing.h"
 #include "point_edit.h"
 #include "selection.h"
+#include "text_properties.h"
 #include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
@@ -365,7 +366,9 @@ json padKiids( int aBoard, const json& aSel )
 
 /// M11 c1: a "draw" step, {"tool", "arcMode"?, "at"?: [x, y] (the tool's hotkey with the pointer there),
 /// "layer"?: name, "grid"?: mm (0.1), "events": [["motion"|"click"|"double", x, y, mods?] |
-/// ["action", name, arcMode?] | ["layer", name]]}, points in mm from the board outline's top left
+/// ["action", name, arcMode?] | ["layer", name] | ["dialog", controls] (M11 c3: the new text's, text
+/// box's or table's dialog the tool waits with, OK with the controls given changed; "x", "y" in mm as
+/// the points) | ["dialog", false] (its Cancel)]}, points in mm from the board outline's top left
 /// corner, through a viewer of the drawing copy's own (as the page's: the view's scale sets pcbnew's
 /// snap and pick distances, so it is fixed here). The tool ends with the step. {"ok", "calls": the
 /// answers without their ops, "groups": each push's ops}.
@@ -391,6 +394,7 @@ json drawStep( int aBoard, const json& aStep )
     ViewerSetGrid( v, grid, grid, 0, 0, true, true );
 
     json out = { { "ok", true }, { "calls", json::array() }, { "groups", json::array() } };
+    json dialog;   // the dialog the tool waits with
 
     auto mm = [&]( const json& aX, const json& aY ) -> std::pair<double, double>
     {
@@ -402,6 +406,7 @@ json drawStep( int aBoard, const json& aStep )
     auto take = [&]( const std::string& aAnswer )
     {
         json r = json::parse( aAnswer );
+        dialog = r.contains( "dialog" ) ? r["dialog"] : json();
 
         if( r.contains( "ops" ) )
         {
@@ -448,6 +453,38 @@ json drawStep( int aBoard, const json& aStep )
         {
             take( PcbDrawLayer( aBoard, layerOf( e[1] ) ) );
         }
+        else if( type == "dialog" )
+        {
+            json req = { { "ok", false } };
+
+            if( e.size() > 1 && e[1].is_object() )
+            {
+                json controls = dialog.is_object() ? dialog.value( "controls", json::object() ) : json::object();
+
+                for( auto& [k, val] : e[1].items() )
+                {
+                    if( k == "layer" && val.is_string() )
+                        controls[k] = layerOf( val.get<std::string>() );
+                    else if( k == "setCells" )   // [[row, col, text], ...] of a table's cells
+                    {
+                        for( const json& cell : val )
+                            controls["cells"][cell[0].get<int>()][cell[1].get<int>()] = cell[2];
+                    }
+                    else
+                        controls[k] = val;
+                }
+
+                if( e[1].contains( "x" ) )
+                    controls["x"] = origin.x + e[1]["x"].get<double>() * 1e6;
+
+                if( e[1].contains( "y" ) )
+                    controls["y"] = origin.y + e[1]["y"].get<double>() * 1e6;
+
+                req = { { "ok", true }, { "controls", controls } };
+            }
+
+            take( PcbDrawDialog( aBoard, req.dump() ) );
+        }
         else
         {
             auto [x, y] = mm( e[1], e[2] );
@@ -467,6 +504,79 @@ json drawStep( int aBoard, const json& aStep )
 
     // The tool ends with the step (another tool, as the page's toolbar)
     take( PcbDrawTool( aBoard, R"({"tool":""})" ) );
+    return out;
+}
+
+
+/// M11 c3: a "textProps" step, {"select": [x, y] (a click there selects the item), "controls": {...}
+/// (changed from what the dialog shows; "layer" by name)}: pcbnew's Properties dialog of the text,
+/// text box or table (text_properties.h), OK'd. {"ok", "selection", "dialog", "groups"}.
+json textPropsStep( int aBoard, const json& aStep )
+{
+    using namespace SHAREDCOPPER;
+
+    BOARD* board = GetBoard( aBoard );
+    int    v = ViewerOfBoard( aBoard );
+
+    if( !v )
+        v = ViewerCreate( aBoard, 1200, 900 );
+
+    BOX2I bb = board->GetBoardEdgesBoundingBox();
+
+    if( bb.GetWidth() == 0 )
+        bb = board->GetBoundingBox();
+
+    const VECTOR2I origin = bb.GetOrigin();
+    ViewerSetViewport( v, origin.x - 5e6, origin.y - 5e6, 20000 );
+
+    json out = { { "ok", true }, { "groups", json::array() } };
+
+    SelectionSet( aBoard, "[]" );
+    json selected = json::parse( SelectionClick( aBoard, origin.x + aStep["select"][0].get<double>() * 1e6,
+                                                 origin.y + aStep["select"][1].get<double>() * 1e6, 0 ) );
+    json sel = selected.value( "selection", json::array() );
+    out["selection"] = sel;
+    SelectionSet( aBoard, "[]" );
+
+    if( sel.size() != 1 )
+    {
+        out["ok"] = false;
+        return out;
+    }
+
+    json dialog = json::parse( BoardTextProperties( aBoard, json{ { "kiid", sel[0] } }.dump() ) );
+    out["dialog"] = dialog;
+
+    if( !dialog.value( "ok", false ) )
+    {
+        out["ok"] = false;
+        return out;
+    }
+
+    json controls = dialog["controls"];
+
+    const json changes = aStep.value( "controls", json::object() );
+
+    for( auto& [k, val] : changes.items() )
+    {
+        if( k == "layer" && val.is_string() )
+            controls[k] = (int) board->GetLayerID( wxString::FromUTF8( val.get<std::string>() ) );
+        else
+            controls[k] = val;
+    }
+
+    json r = json::parse( BoardSetTextProperties( aBoard, json{ { "kiid", sel[0] }, { "controls", controls } }.dump() ) );
+
+    if( !r.value( "ok", false ) )
+    {
+        out["ok"] = false;
+        out["error"] = r.value( "error", "" );
+    }
+    else if( !r["ops"].empty() )
+    {
+        out["groups"].push_back( r["ops"] );
+    }
+
     return out;
 }
 
@@ -1436,6 +1546,24 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
             out["pieces"] = first;
             out["ok"] = same;
             stepOk = same;
+        }
+        else if( what == "textProps" )
+        {
+            // M11 c3: a text's, text box's or table's Properties dialog on the copy that edits
+            json r = textPropsStep( aBoards[me], step );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            for( const json& g : r["groups"] )
+                made.push_back( { false, g } );
+
+            if( step.contains( "expectGroups" ) && (int) r["groups"].size() != step.value( "expectGroups", 0 ) )
+            {
+                out["ok"] = false;
+                out["error"] = "expected " + std::to_string( step.value( "expectGroups", 0 ) ) + " groups";
+                stepOk = false;
+            }
         }
         else if( what == "pointEdit" )
         {

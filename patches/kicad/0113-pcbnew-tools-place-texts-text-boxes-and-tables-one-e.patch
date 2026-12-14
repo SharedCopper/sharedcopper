@@ -1,0 +1,1340 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 13 Dec 2026 22:38:54 -0800
+Subject: [PATCH] pcbnew tools: place texts, text boxes and tables one event at
+ a time without a frame
+
+A host with no PCB edit frame and no coroutine event loop could draw
+pcbnew's graphic shapes one event at a time (HostStart/HostEvent), but not
+texts, text boxes or tables: PlaceText() and DrawTable() are loops of
+their own, and all three open a properties dialog in the middle of the
+interaction (the new text after its first click, the text box when its
+rectangle is drawn, the table on its second click).
+
+Move PlaceText() and DrawTable() into runs as the shape tools' (TEXT_RUN,
+TABLE_RUN: the loop's body one event at a time, its set-up and its end),
+so runDrawTool() and the host drive them alike. Without a frame the run
+waits where the dialog would open: HostDialogItem() is the new item, which
+the host sets as the dialog would, and HostDialogDone() goes on as the
+dialog's OK or Cancel does (a text placed at once if the dialog moved it,
+else following the pointer; a text box or table committed and selected).
+HostItem() is the text or table being placed. Text boxes are no longer
+refused without a frame.
+
+Without a frame there is no context menu, bell or Properties action while
+placing, and no point editor activation after a table. The point editor's
+host mode takes text boxes as well as graphic shapes.
+---
+ pcbnew/tools/drawing_tool.cpp     | 1043 +++++++++++++++++++----------
+ pcbnew/tools/drawing_tool.h       |   24 +-
+ pcbnew/tools/pcb_point_editor.cpp |    5 +-
+ 3 files changed, 695 insertions(+), 377 deletions(-)
+
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index 381ecfc372d38b076dc4498ea3b51a1ba5d6c779..48fb75a847060bea31925bd1e6ff536cead2d3f8 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -627,6 +627,13 @@ public:
+     virtual bool                        InProgress() const = 0;
+     virtual const PCB_SHAPE*            Shape() const { return nullptr; }
+     virtual const POLYGON_GEOM_MANAGER* Polygon() const { return nullptr; }
++    virtual const BOARD_ITEM*           Item() const { return nullptr; }
++
++    /// The new item whose properties dialog the run waits for (without a frame), or nullptr
++    virtual BOARD_ITEM* DialogItem() const { return nullptr; }
++
++    /// That dialog closed: OK (@a aOk) or Cancel
++    virtual void DialogDone( bool aOk ) {}
+ 
+     /// The point the shape's loop primed the tool with (without a frame, the host clicks it)
+     virtual std::optional<VECTOR2D> Primed() const = 0;
+@@ -778,6 +785,25 @@ public:
+     {
+     }
+ 
++    ~RECT_RUN() override
++    {
++        delete m_dialogRect;
++    }
++
++    bool Event( TOOL_EVENT& aEvent ) override
++    {
++        // A text box's dialog is open (the host's): nothing else happens until it closes
++        if( m_dialogRect )
++        {
++            if( aEvent.IsCancelInteractive() )
++                DialogDone( false );
++
++            return true;
++        }
++
++        return SHAPE_RUN::Event( aEvent );
++    }
++
+     bool End( bool aShutdown ) override
+     {
+         if( !endLoop( aShutdown ) )
+@@ -789,7 +815,17 @@ public:
+         {
+             bool cancelled = false;
+ 
+-#ifndef KICAD_WEB_CORE  // the web core has no dialogs (HostStart() refuses text boxes)
++            if( dynamic_cast<PCB_TEXTBOX*>( rect ) && !m_tool.m_frame )
++            {
++                // Without a frame the host shows the text box's dialog: the text box waits for it
++                // (DialogDone()) while the next rectangle's loop starts
++                m_dialogRect = rect;
++                rect = newShape();
++                m_startingPoint = std::nullopt;
++                return true;
++            }
++
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs (the host's, above)
+             if( PCB_TEXTBOX* textbox = dynamic_cast<PCB_TEXTBOX*>( rect ) )
+                 cancelled = m_tool.m_frame->ShowTextBoxPropertiesDialog( textbox ) != wxID_OK;
+ #endif
+@@ -801,11 +837,7 @@ public:
+             }
+             else
+             {
+-                rect->Normalize();
+-                m_commit->Add( rect );
+-                m_commit->Push( m_isTextBox ? _( "Draw Text Box" ) : _( "Draw Rectangle" ) );
+-
+-                m_tool.selectItem( rect );
++                place( rect );
+             }
+         }
+ 
+@@ -814,6 +846,22 @@ public:
+         return true;
+     }
+ 
++    BOARD_ITEM* DialogItem() const override { return m_dialogRect; }
++
++    void DialogDone( bool aOk ) override
++    {
++        PCB_SHAPE* rect = m_dialogRect;
++        m_dialogRect = nullptr;
++
++        if( !rect )
++            return;
++
++        if( aOk )
++            place( rect );
++        else
++            delete rect;
++    }
++
+ protected:
+     PCB_SHAPE* newShape() override
+     {
+@@ -825,7 +873,17 @@ protected:
+     }
+ 
+ private:
+-    bool m_isTextBox;
++    void place( PCB_SHAPE* aRect )
++    {
++        aRect->Normalize();
++        m_commit->Add( aRect );
++        m_commit->Push( m_isTextBox ? _( "Draw Text Box" ) : _( "Draw Rectangle" ) );
++
++        m_tool.selectItem( aRect );
++    }
++
++    bool       m_isTextBox;
++    PCB_SHAPE* m_dialogRect = nullptr;   // a text box waiting for the host's dialog
+ };
+ 
+ 
+@@ -1178,6 +1236,179 @@ private:
+ };
+ 
+ 
++/// PlaceText(): texts one after another. A click makes a text and opens its properties dialog;
++/// the text then follows the pointer and the next click places it (at once if the dialog moved it).
++class DRAWING_TOOL::TEXT_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    TEXT_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            RUN( aTool, aEvent, MODE::TEXT ),
++            m_grid( aTool.m_toolMgr, aTool.magneticSettings() )
++    {
++    }
++
++    ~TEXT_RUN() override
++    {
++        delete m_text;
++    }
++
++    bool Prepare() override
++    {
++        if( m_tool.m_isFootprintEditor && !m_tool.model() )
++            return false;
++
++        m_commit = m_tool.makeCommit();
++        m_tool.clearSelection();
++        return true;
++    }
++
++    void Start() override;
++    void Begin() override {}
++    bool Event( TOOL_EVENT& aEvent ) override;
++    bool End( bool aShutdown ) override;
++
++    bool InProgress() const override { return m_text && !m_dialogPending; }
++    const BOARD_ITEM* Item() const override { return InProgress() ? m_text : nullptr; }
++    BOARD_ITEM* DialogItem() const override { return m_dialogPending ? m_text : nullptr; }
++    void DialogDone( bool aOk ) override;
++    std::optional<VECTOR2D> Primed() const override { return m_primed; }
++
++private:
++    void setCursor()
++    {
++        m_tool.setCursor( m_text ? KICURSOR::MOVING : KICURSOR::TEXT );
++    }
++
++    void cleanup()
++    {
++        KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++
++        m_tool.clearSelection();
++        controls->ForceCursorPosition( false );
++        controls->ShowCursor( true );
++        controls->SetAutoPan( false );
++        controls->CaptureCursor( false );
++        delete m_text;
++        m_text = nullptr;
++        m_dialogPending = false;
++    }
++
++    /// After the new text's dialog: true if the text is placed at once (the dialog moved it)
++    bool afterDialog( bool aCancelled, const VECTOR2I& aCursorPos );
++
++    /// The rest of a click (after the dialog, when the click made a text)
++    void clickEnd( bool aPlacing, bool aPrime, const VECTOR2D& aPrimePos );
++
++    PCB_GRID_HELPER               m_grid;
++    std::unique_ptr<BOARD_COMMIT> m_commit;
++    PCB_TEXT*                     m_text = nullptr;
++    bool                          m_ignorePrimePosition = false;
++    std::optional<VECTOR2D>       m_primed;
++
++    // A new text whose dialog the host shows, and the click that made it
++    bool     m_dialogPending = false;
++    VECTOR2I m_dialogCursor;
++    bool     m_dialogPrime = false;
++    VECTOR2D m_dialogPrimePos;
++};
++
++
++/// DrawTable(): tables one after another. A click starts a table, which the pointer sizes (whole
++/// cells of the board's text size, on the grid); the next click opens its properties dialog, whose
++/// OK places it.
++class DRAWING_TOOL::TABLE_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    TABLE_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            RUN( aTool, aEvent, MODE::TABLE ),
++            m_grid( aTool.m_toolMgr, aTool.magneticSettings() )
++    {
++    }
++
++    ~TABLE_RUN() override
++    {
++        delete m_table;
++        delete m_dialogTable;
++    }
++
++    bool Prepare() override
++    {
++        m_commit = m_tool.makeCommit();
++
++        // We might be running as the same shape in another co-routine.  Make sure that one
++        // gets whacked.
++        if( m_tool.m_frame )
++            m_tool.m_toolMgr->DeactivateTool();
++
++        m_tool.clearSelection();
++        return true;
++    }
++
++    void Start() override;
++    void Begin() override {}
++    bool Event( TOOL_EVENT& aEvent ) override;
++    bool End( bool aShutdown ) override;
++
++    bool InProgress() const override { return m_table != nullptr; }
++    const BOARD_ITEM* Item() const override { return m_table; }
++    BOARD_ITEM* DialogItem() const override { return m_dialogTable; }
++
++    void DialogDone( bool aOk ) override
++    {
++        PCB_TABLE* table = m_dialogTable;
++        m_dialogTable = nullptr;
++
++        if( table )
++            place( table, aOk );
++    }
++
++    std::optional<VECTOR2D> Primed() const override { return m_primed; }
++
++private:
++    void setCursor()
++    {
++        m_tool.setCursor( m_table ? KICURSOR::MOVING : KICURSOR::PENCIL );
++    }
++
++    void cleanup()
++    {
++        KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++
++        m_tool.clearSelection();
++        controls->ForceCursorPosition( false );
++        controls->ShowCursor( true );
++        controls->SetAutoPan( false );
++        controls->CaptureCursor( false );
++        delete m_table;
++        m_table = nullptr;
++    }
++
++    /// The table's dialog closed: OK (@a aOk) commits it
++    void place( PCB_TABLE* aTable, bool aOk )
++    {
++        if( !aOk )
++        {
++            delete aTable;
++            return;
++        }
++
++        m_commit->Add( aTable, m_tool.m_frame ? m_tool.m_frame->GetScreen() : nullptr );
++        m_commit->Push( _( "Draw Table" ) );
++
++        m_tool.selectItem( aTable );
++
++        if( m_tool.m_frame )
++            m_tool.m_toolMgr->PostAction( ACTIONS::activatePointEditor );
++    }
++
++    PCB_GRID_HELPER               m_grid;
++    std::unique_ptr<BOARD_COMMIT> m_commit;
++    PCB_TABLE*                    m_table = nullptr;
++    PCB_TABLE*                    m_dialogTable = nullptr;   // waiting for the host's dialog
++    std::optional<VECTOR2D>       m_primed;
++};
++
++
+ void DRAWING_TOOL::runShapes( RUN& aRun )
+ {
+     aRun.Begin();
+@@ -1233,6 +1464,12 @@ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEve
+         return std::make_unique<TUNING_RUN>( *this, aEvent );
+     }
+ 
++    if( aEvent.IsAction( &PCB_ACTIONS::placeText ) )
++        return std::make_unique<TEXT_RUN>( *this, aEvent );
++
++    if( aEvent.IsAction( &PCB_ACTIONS::drawTable ) )
++        return std::make_unique<TABLE_RUN>( *this, aEvent );
++
+     MODE zoneDrawMode = MODE::ZONE;
+ 
+     if( aEvent.IsAction( &PCB_ACTIONS::drawRuleArea ) )
+@@ -1345,13 +1582,10 @@ bool DRAWING_TOOL::HostStart( const TOOL_EVENT& aAction )
+     if( !run )
+         return false;
+ 
+-    // Without a frame there are no dialogs: a text box's properties and the settings of zones,
+-    // rule areas and via stitching come from them
+-    if( !m_frame && ( aAction.IsAction( &PCB_ACTIONS::drawTextBox )
+-                      || ( dynamic_cast<ZONE_RUN*>( run.get() ) && run->Mode() != MODE::GRAPHIC_POLYGON ) ) )
+-    {
++    // Without a frame there are no dialogs: the settings of zones, rule areas and via stitching
++    // come from them (a new text's, text box's or table's are the host's: HostDialogItem())
++    if( !m_frame && dynamic_cast<ZONE_RUN*>( run.get() ) && run->Mode() != MODE::GRAPHIC_POLYGON )
+         return false;
+-    }
+ 
+     m_inDrawingTool = true;
+     m_mode = run->Mode();
+@@ -1462,6 +1696,25 @@ wxString DRAWING_TOOL::HostTakeMessage()
+ }
+ 
+ 
++const BOARD_ITEM* DRAWING_TOOL::HostItem() const
++{
++    return m_hostRun ? m_hostRun->Item() : nullptr;
++}
++
++
++BOARD_ITEM* DRAWING_TOOL::HostDialogItem() const
++{
++    return m_hostRun ? m_hostRun->DialogItem() : nullptr;
++}
++
++
++void DRAWING_TOOL::HostDialogDone( bool aOk )
++{
++    if( m_hostRun )
++        m_hostRun->DialogDone( aOk );
++}
++
++
+ std::unique_ptr<BOARD_COMMIT> DRAWING_TOOL::makeCommit()
+ {
+     if( m_hostCommits )
+@@ -1945,476 +2198,524 @@ int DRAWING_TOOL::PlacePoint( const TOOL_EVENT& aEvent )
+ 
+ int DRAWING_TOOL::PlaceText( const TOOL_EVENT& aEvent )
+ {
+-    if( m_isFootprintEditor && !m_frame->GetModel() )
+-        return 0;
+-
+-    if( m_inDrawingTool )
+-        return 0;
+-
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
+-
+-    COMMON_SETTINGS*             common_settings = Pgm().GetCommonSettings();
+-    PCB_TEXT*                    text = nullptr;
+-    bool                         ignorePrimePosition = false;
+-    const BOARD_DESIGN_SETTINGS& bds = m_frame->GetDesignSettings();
+-    BOARD_COMMIT                 commit( m_frame );
+-    SCOPED_DRAW_MODE             scopedDrawMode( m_mode, MODE::TEXT );
+-    PCB_GRID_HELPER              grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
+-
+-    auto setCursor =
+-            [&]()
+-            {
+-                if( text )
+-                    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::MOVING );
+-                else
+-                    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::TEXT );
+-            };
+-
+-    auto cleanup =
+-            [&]()
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
+-                m_controls->ForceCursorPosition( false );
+-                m_controls->ShowCursor( true );
+-                m_controls->SetAutoPan( false );
+-                m_controls->CaptureCursor( false );
+-                delete text;
+-                text = nullptr;
+-            };
++    return runDrawTool( aEvent );
++}
+ 
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
+ 
+-    TOOL_EVENT         originalEvent = aEvent;          // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, originalEvent );
++void DRAWING_TOOL::TEXT_RUN::Start()
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-    Activate();
+     // Must be done after Activate() so that it gets set into the correct context
+-    m_controls->ShowCursor( true );
+-    m_controls->ForceCursorPosition( false );
++    controls->ShowCursor( true );
++    controls->ForceCursorPosition( false );
+     // do not capture or auto-pan until we start placing some text
+     // Set initial cursor
+     setCursor();
+ 
+-    if( aEvent.HasPosition() )
++    std::optional<VECTOR2D> prime;
++
++    if( m_event.HasPosition() )
+     {
+-        m_toolMgr->PrimeTool( aEvent.Position() );
++        prime = m_event.Position();
+     }
+-    else if( common_settings->m_Input.immediate_actions && !aEvent.IsReactivate() )
++    else if( Pgm().GetCommonSettings()->m_Input.immediate_actions && !m_event.IsReactivate() )
+     {
+-        m_toolMgr->PrimeTool( { 0, 0 } );
+-        ignorePrimePosition = true;
++        prime = VECTOR2D( 0, 0 );
++        m_ignorePrimePosition = true;
+     }
+ 
+-    // Main loop: keep receiving events
+-    while( TOOL_EVENT* evt = Wait() )
++    // Without a frame no event loop runs: the host clicks the point
++    if( prime && m_tool.m_frame )
++        m_tool.m_toolMgr->PrimeTool( *prime );
++    else
++        m_primed = prime;
++}
++
++
++bool DRAWING_TOOL::TEXT_RUN::Event( TOOL_EVENT& aEvent )
++{
++    TOOL_EVENT*           evt = &aEvent;
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++    PCB_TEXT*&            text = m_text;
++
++    m_primed.reset();
++
++    // The new text's dialog is open (the host's): nothing else happens until it closes
++    if( m_dialogPending )
+     {
+-        setCursor();
++        if( evt->IsCancelInteractive() )
++            cleanup();
+ 
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+-        VECTOR2I cursorPos = m_controls->GetMousePosition();
++        return true;
++    }
+ 
+-        // Re-evaluate every iteration: the active layer can be changed mid-tool
+-        const LSET snapLayers = { m_frame->GetActiveLayer() };
++    setCursor();
+ 
+-        cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, snapLayers, GRID_TEXT ).position, COORDS_PADDING );
+-        m_controls->ForceCursorPosition( true, cursorPos );
++    m_grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    m_grid.SetUseGrid( m_tool.getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    VECTOR2I cursorPos = controls->GetMousePosition();
+ 
+-        if( evt->IsDrag() )
+-        {
+-            continue;
+-        }
+-        else if( evt->IsCancelInteractive() || ( text && evt->IsAction( &ACTIONS::undo ) ) )
+-        {
+-            if( text )
+-                cleanup();
+-            else
+-                break;
+-        }
+-        else if( evt->IsActivate() )
+-        {
+-            if( text )
+-                cleanup();
++    // Re-evaluate every iteration: the active layer can be changed mid-tool
++    const LSET snapLayers = { m_tool.activeLayer() };
+ 
+-            if( evt->IsMoveTool() )
+-            {
+-                // Make sure we come back after the move tool is done
+-                m_frame->PushTool( originalEvent );
+-            }
++    cursorPos = GetClampedCoords( m_grid.ResolveSnap( cursorPos, snapLayers, GRID_TEXT ).position, COORDS_PADDING );
++    controls->ForceCursorPosition( true, cursorPos );
+ 
+-            break;
++    if( evt->IsDrag() )
++    {
++        return true;
++    }
++    else if( evt->IsCancelInteractive() || ( text && evt->IsAction( &ACTIONS::undo ) ) )
++    {
++        if( text )
++            cleanup();
++        else
++            return false;
++    }
++    else if( evt->IsActivate() )
++    {
++        if( text )
++            cleanup();
++
++        if( evt->IsMoveTool() && m_tool.m_frame )
++        {
++            // Make sure we come back after the move tool is done
++            m_tool.m_frame->PushTool( m_event );
+         }
+-        else if( evt->IsClick( BUT_RIGHT ) )
++
++        return false;
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        if( m_tool.m_frame )
+         {
+             if( !text )
+-                m_toolMgr->VetoContextMenuMouseWarp();
++                m_tool.m_toolMgr->VetoContextMenuMouseWarp();
+ 
+-            m_menu->ShowContextMenu( selection() );
++            m_tool.m_menu->ShowContextMenu( m_tool.selection() );
+         }
+-        else if( evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick ) )
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick ) )
++    {
++        bool placing = text != nullptr;
++
++        if( !text )
+         {
+-            bool placing = text != nullptr;
++            m_tool.clearSelection();
+ 
+-            if( !text )
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
++            controls->ForceCursorPosition( true, controls->GetCursorPosition() );
+ 
+-                m_controls->ForceCursorPosition( true, m_controls->GetCursorPosition() );
++            const BOARD_DESIGN_SETTINGS& bds = m_tool.m_board->GetDesignSettings();
++            PCB_LAYER_ID                 layer = m_tool.activeLayer();
++            TEXT_ATTRIBUTES              textAttrs;
+ 
+-                PCB_LAYER_ID    layer = m_frame->GetActiveLayer();
+-                TEXT_ATTRIBUTES textAttrs;
++            textAttrs.m_Size = bds.GetTextSize( layer );
++            textAttrs.m_StrokeWidth = bds.GetTextThickness( layer );
++            textAttrs.m_Italic = bds.GetTextItalic( layer );
++            textAttrs.m_KeepUpright = bds.GetTextUpright( layer );
++            textAttrs.m_Mirrored = m_tool.m_board->IsBackLayer( layer );
++            textAttrs.m_Halign = GR_TEXT_H_ALIGN_LEFT;
++            textAttrs.m_Valign = GR_TEXT_V_ALIGN_BOTTOM;
+ 
+-                textAttrs.m_Size = bds.GetTextSize( layer );
+-                textAttrs.m_StrokeWidth = bds.GetTextThickness( layer );
+-                textAttrs.m_Italic = bds.GetTextItalic( layer );
+-                textAttrs.m_KeepUpright = bds.GetTextUpright( layer );
+-                textAttrs.m_Mirrored = m_board->IsBackLayer( layer );
+-                textAttrs.m_Halign = GR_TEXT_H_ALIGN_LEFT;
+-                textAttrs.m_Valign = GR_TEXT_V_ALIGN_BOTTOM;
++            if( m_tool.m_isFootprintEditor )
++                text = new PCB_TEXT( static_cast<FOOTPRINT*>( m_tool.model() ) );
++            else
++                text = new PCB_TEXT( m_tool.model() );
+ 
+-                if( m_isFootprintEditor )
+-                    text = new PCB_TEXT( static_cast<FOOTPRINT*>( m_frame->GetModel() ) );
+-                else
+-                    text = new PCB_TEXT( m_frame->GetModel() );
++            text->SetLayer( layer );
++            text->SetAttributes( textAttrs );
++            text->SetTextPos( cursorPos );
++            text->SetFlags( IS_NEW ); // Prevent double undo commits
+ 
+-                text->SetLayer( layer );
+-                text->SetAttributes( textAttrs );
+-                text->SetTextPos( cursorPos );
+-                text->SetFlags( IS_NEW ); // Prevent double undo commits
++            if( !m_tool.m_frame )
++            {
++                // The host shows the dialog (HostDialogItem()); DialogDone() goes on from here
++                m_dialogPending = true;
++                m_dialogCursor = cursorPos;
++                m_dialogPrime = evt->IsPrime();
++                m_dialogPrimePos = evt->Position();
++                return true;
++            }
+ 
+-                DIALOG_TEXT_PROPERTIES textDialog( m_frame, text );
+-                bool                   cancelled;
++            bool cancelled = true;
+ 
+-                RunMainStack(
+-                        [&]()
+-                        {
+-                            // QuasiModal required for Scintilla auto-complete
+-                            cancelled = textDialog.ShowQuasiModal() != wxID_OK;
+-                        } );
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs (the host's, above)
++            DIALOG_TEXT_PROPERTIES textDialog( m_tool.m_frame, text );
+ 
+-                if( cancelled || NoPrintableChars( text->GetText() ) )
+-                {
+-                    delete text;
+-                    text = nullptr;
+-                }
+-                else if( text->GetTextPos() != cursorPos )
+-                {
+-                    // If the user modified the location then go ahead and place it there.
+-                    // Otherwise we'll drag.
+-                    placing = true;
+-                }
+-
+-                if( text )
+-                {
+-                    if( !m_view->IsLayerVisible( text->GetLayer() ) )
++            m_tool.RunMainStack(
++                    [&]()
+                     {
+-                        m_frame->GetAppearancePanel()->SetLayerVisible( text->GetLayer(), true );
+-                        m_frame->GetCanvas()->Refresh();
+-                    }
++                        // QuasiModal required for Scintilla auto-complete
++                        cancelled = textDialog.ShowQuasiModal() != wxID_OK;
++                    } );
++#endif
+ 
+-                    m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, text );
+-                    m_view->Update( &selection() );
++            placing = afterDialog( cancelled, cursorPos );
++        }
+ 
+-                    // update the cursor so it looks correct before another event
+-                    setCursor();
+-                }
+-            }
++        clickEnd( placing, evt->IsPrime(), evt->Position() );
++    }
++    else if( text && ( evt->IsMotion() || evt->IsAction( &PCB_ACTIONS::refreshPreview ) ) )
++    {
++        text->SetPosition( cursorPos );
++        m_tool.selection().SetReferencePoint( cursorPos );
++        m_tool.m_view->Update( &m_tool.selection() );
++    }
++    else if( text && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
++                      || evt->IsAction( &ACTIONS::redo ) ) )
++    {
++        if( m_tool.m_frame )
++            wxBell();
++    }
++    else if( text && evt->IsAction( &PCB_ACTIONS::properties ) && m_tool.m_frame )
++    {
++        m_tool.frame()->OnEditItemRequest( text );
++        m_tool.m_view->Update( &m_tool.selection() );
++        m_tool.frame()->SetMsgPanel( text );
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
+ 
+-            if( placing )
+-            {
+-                text->ClearFlags();
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
++    return true;
++}
+ 
+-                commit.Add( text );
+-                commit.Push( _( "Draw Text" ) );
+ 
+-                m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, text );
++bool DRAWING_TOOL::TEXT_RUN::afterDialog( bool aCancelled, const VECTOR2I& aCursorPos )
++{
++    PCB_TEXT*& text = m_text;
++    bool       placing = false;
+ 
+-                text = nullptr;
+-            }
++    if( aCancelled || NoPrintableChars( text->GetText() ) )
++    {
++        delete text;
++        text = nullptr;
++    }
++    else if( text->GetTextPos() != aCursorPos )
++    {
++        // If the user modified the location then go ahead and place it there.
++        // Otherwise we'll drag.
++        placing = true;
++    }
+ 
+-            m_controls->ForceCursorPosition( false );
++    if( text )
++    {
++        if( !m_tool.m_view->IsLayerVisible( text->GetLayer() ) )
++            m_tool.showLayer( text->GetLayer() );
+ 
+-            // If we started with a hotkey which has a position then warp back to that.
+-            // Otherwise update to the current mouse position pinned inside the autoscroll
+-            // boundaries.
+-            if( evt->IsPrime() && !ignorePrimePosition )
+-            {
+-                cursorPos = evt->Position();
+-                m_controls->WarpMouseCursor( cursorPos, true );
+-            }
+-            else
+-            {
+-                m_controls->PinCursorInsideNonAutoscrollArea( true );
+-                cursorPos = m_controls->GetMousePosition();
+-            }
++        m_tool.selectItem( text );
++        m_tool.m_view->Update( &m_tool.selection() );
+ 
+-            m_toolMgr->PostAction( PCB_ACTIONS::refreshPreview );
++        // update the cursor so it looks correct before another event
++        setCursor();
++    }
+ 
+-            m_controls->ShowCursor( true );
+-            m_controls->CaptureCursor( text != nullptr );
+-            m_controls->SetAutoPan( text != nullptr );
+-        }
+-        else if( text && ( evt->IsMotion() || evt->IsAction( &PCB_ACTIONS::refreshPreview ) ) )
+-        {
+-            text->SetPosition( cursorPos );
+-            selection().SetReferencePoint( cursorPos );
+-            m_view->Update( &selection() );
+-        }
+-        else if( text && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
+-                          || evt->IsAction( &ACTIONS::redo ) ) )
+-        {
+-            wxBell();
+-        }
+-        else if( text && evt->IsAction( &PCB_ACTIONS::properties ) )
+-        {
+-            frame()->OnEditItemRequest( text );
+-            m_view->Update( &selection() );
+-            frame()->SetMsgPanel( text );
+-        }
+-        else
+-        {
+-            evt->SetPassEvent();
+-        }
++    return placing;
++}
++
++
++void DRAWING_TOOL::TEXT_RUN::clickEnd( bool aPlacing, bool aPrime, const VECTOR2D& aPrimePos )
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++    PCB_TEXT*&            text = m_text;
++
++    if( aPlacing )
++    {
++        text->ClearFlags();
++        m_tool.clearSelection();
++
++        m_commit->Add( text );
++        m_commit->Push( _( "Draw Text" ) );
++
++        m_tool.selectItem( text );
++
++        text = nullptr;
+     }
+ 
+-    m_controls->SetAutoPan( false );
+-    m_controls->CaptureCursor( false );
+-    m_controls->ForceCursorPosition( false );
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++    controls->ForceCursorPosition( false );
+ 
+-    if( selection().Empty() )
+-        m_frame->SetMsgPanel( board() );
++    // If we started with a hotkey which has a position then warp back to that.
++    // Otherwise update to the current mouse position pinned inside the autoscroll
++    // boundaries.
++    if( aPrime && !m_ignorePrimePosition )
++        controls->WarpMouseCursor( aPrimePos, true );
++    else
++        controls->PinCursorInsideNonAutoscrollArea( true );
+ 
+-    return 0;
++    // Without a frame no event loop runs: the host's next motion moves the text
++    if( m_tool.m_frame )
++        m_tool.m_toolMgr->PostAction( PCB_ACTIONS::refreshPreview );
++
++    controls->ShowCursor( true );
++    controls->CaptureCursor( text != nullptr );
++    controls->SetAutoPan( text != nullptr );
+ }
+ 
+ 
+-int DRAWING_TOOL::DrawTable( const TOOL_EVENT& aEvent )
++void DRAWING_TOOL::TEXT_RUN::DialogDone( bool aOk )
+ {
+-    if( m_inDrawingTool )
+-        return 0;
++    if( !m_dialogPending )
++        return;
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    m_dialogPending = false;
+ 
+-    PCB_TABLE*                   table = nullptr;
+-    const BOARD_DESIGN_SETTINGS& bds = m_frame->GetDesignSettings();
+-    BOARD_COMMIT                 commit( m_frame );
+-    SCOPED_DRAW_MODE             scopedDrawMode( m_mode, MODE::TABLE );
+-    PCB_GRID_HELPER              grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
++    bool placing = afterDialog( !aOk, m_dialogCursor );
++    clickEnd( placing, m_dialogPrime, m_dialogPrimePos );
++}
+ 
+-    // We might be running as the same shape in another co-routine.  Make sure that one
+-    // gets whacked.
+-    m_toolMgr->DeactivateTool();
+ 
+-    auto setCursor =
+-            [&]()
+-            {
+-                if( table )
+-                    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::MOVING );
+-                else
+-                    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::PENCIL );
+-            };
++bool DRAWING_TOOL::TEXT_RUN::End( bool aShutdown )
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-    auto cleanup =
+-            [&] ()
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
+-                m_controls->ForceCursorPosition( false );
+-                m_controls->ShowCursor( true );
+-                m_controls->SetAutoPan( false );
+-                m_controls->CaptureCursor( false );
+-                delete table;
+-                table = nullptr;
+-            };
++    // A host's tool can end with a text in hand (another tool, the view goes); the editor's loop
++    // leaves it to the selection
++    if( m_text && !m_tool.m_frame )
++        cleanup();
++    else
++        m_text = nullptr;
+ 
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    controls->SetAutoPan( false );
++    controls->CaptureCursor( false );
++    controls->ForceCursorPosition( false );
++    m_tool.setCursor( KICURSOR::ARROW );
+ 
++    if( m_tool.selection().Empty() )
++        m_tool.setMsgPanel( m_tool.board() );
+ 
+-    TOOL_EVENT         originalEvent = aEvent;          // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, originalEvent );
++    return false;
++}
++
++
++int DRAWING_TOOL::DrawTable( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
++
++
++void DRAWING_TOOL::TABLE_RUN::Start()
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-    Activate();
+     // Must be done after Activate() so that it gets set into the correct context
+-    getViewControls()->ShowCursor( true );
+-    m_controls->ForceCursorPosition( false );
++    controls->ShowCursor( true );
++    controls->ForceCursorPosition( false );
+     // Set initial cursor
+     setCursor();
+ 
+-    if( aEvent.HasPosition() )
+-        m_toolMgr->PrimeTool( aEvent.Position() );
++    if( m_event.HasPosition() )
++    {
++        // Without a frame no event loop runs: the host clicks the point
++        if( m_tool.m_frame )
++            m_tool.m_toolMgr->PrimeTool( m_event.Position() );
++        else
++            m_primed = m_event.Position();
++    }
++}
+ 
+-    // Main loop: keep receiving events
+-    while( TOOL_EVENT* evt = Wait() )
++
++bool DRAWING_TOOL::TABLE_RUN::Event( TOOL_EVENT& aEvent )
++{
++    TOOL_EVENT*                  evt = &aEvent;
++    KIGFX::VIEW_CONTROLS*        controls = m_tool.m_controls;
++    PCB_TABLE*&                  table = m_table;
++    const BOARD_DESIGN_SETTINGS& bds = m_tool.m_board->GetDesignSettings();
++
++    m_primed.reset();
++
++    // The new table's dialog is open (the host's): nothing else happens until it closes
++    if( m_dialogTable )
+     {
+-        setCursor();
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+-        VECTOR2I cursorPos = m_controls->GetMousePosition();
++        if( evt->IsCancelInteractive() )
++            DialogDone( false );
+ 
+-        // Re-evaluate every iteration: the active layer can be changed mid-tool
+-        const LSET snapLayers = { m_frame->GetActiveLayer() };
++        return true;
++    }
+ 
+-        cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, snapLayers, GRID_TEXT ).position, COORDS_PADDING );
+-        m_controls->ForceCursorPosition( true, cursorPos );
++    setCursor();
++    m_grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    m_grid.SetUseGrid( m_tool.getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    VECTOR2I cursorPos = controls->GetMousePosition();
+ 
+-        if( evt->IsDrag() )
+-        {
+-            continue;
+-        }
+-        else if( evt->IsCancelInteractive() || ( table && evt->IsAction( &ACTIONS::undo ) ) )
+-        {
+-            if( table )
+-                cleanup();
+-            else
+-                break;
+-        }
+-        else if( evt->IsActivate() )
+-        {
+-            if( table )
+-                cleanup();
++    // Re-evaluate every iteration: the active layer can be changed mid-tool
++    const LSET snapLayers = { m_tool.activeLayer() };
+ 
+-            if( evt->IsMoveTool() )
+-            {
+-                // Make sure we come back after the move tool is done
+-                m_frame->PushTool( originalEvent );
+-            }
++    cursorPos = GetClampedCoords( m_grid.ResolveSnap( cursorPos, snapLayers, GRID_TEXT ).position, COORDS_PADDING );
++    controls->ForceCursorPosition( true, cursorPos );
+ 
+-            break;
++    if( evt->IsDrag() )
++    {
++        return true;
++    }
++    else if( evt->IsCancelInteractive() || ( table && evt->IsAction( &ACTIONS::undo ) ) )
++    {
++        if( table )
++            cleanup();
++        else
++            return false;
++    }
++    else if( evt->IsActivate() )
++    {
++        if( table )
++            cleanup();
++
++        if( evt->IsMoveTool() && m_tool.m_frame )
++        {
++            // Make sure we come back after the move tool is done
++            m_tool.m_frame->PushTool( m_event );
+         }
+-        else if( evt->IsClick( BUT_RIGHT ) )
++
++        return false;
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        if( m_tool.m_frame )
+         {
+             // Warp after context menu only if dragging...
+             if( !table )
+-                m_toolMgr->VetoContextMenuMouseWarp();
++                m_tool.m_toolMgr->VetoContextMenuMouseWarp();
+ 
+-            m_menu->ShowContextMenu( selection() );
++            m_tool.m_menu->ShowContextMenu( m_tool.selection() );
+         }
+-        else if( evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick ) )
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick ) )
++    {
++        if( !table )
+         {
+-            if( !table )
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
++            m_tool.clearSelection();
+ 
+-                PCB_LAYER_ID layer = m_frame->GetActiveLayer();
++            PCB_LAYER_ID layer = m_tool.activeLayer();
+ 
+-                table = new PCB_TABLE( m_frame->GetModel(), bds.GetLineThickness( layer ) );
+-                table->SetFlags( IS_NEW );
+-                table->SetLayer( layer );
+-                table->SetColCount( 1 );
+-                table->AddCell( new PCB_TABLECELL( table ) );
++            table = new PCB_TABLE( m_tool.model(), bds.GetLineThickness( layer ) );
++            table->SetFlags( IS_NEW );
++            table->SetLayer( layer );
++            table->SetColCount( 1 );
++            table->AddCell( new PCB_TABLECELL( table ) );
+ 
+-                table->SetLayer( layer );
+-                table->SetPosition( cursorPos );
++            table->SetLayer( layer );
++            table->SetPosition( cursorPos );
+ 
+-                if( !m_view->IsLayerVisible( layer ) )
+-                {
+-                    m_frame->GetAppearancePanel()->SetLayerVisible( layer, true );
+-                    m_frame->GetCanvas()->Refresh();
+-                }
++            if( !m_tool.m_view->IsLayerVisible( layer ) )
++                m_tool.showLayer( layer );
+ 
+-                m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, table );
+-                m_view->Update( &selection() );
++            m_tool.selectItem( table );
++            m_tool.m_view->Update( &m_tool.selection() );
+ 
+-                // update the cursor so it looks correct before another event
+-                setCursor();
++            // update the cursor so it looks correct before another event
++            setCursor();
++        }
++        else
++        {
++            m_tool.clearSelection();
++
++            table->Normalize();
++
++            if( !m_tool.m_frame )
++            {
++                // The host shows the dialog (HostDialogItem()); DialogDone() places the table
++                m_dialogTable = table;
+             }
+             else
+             {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
++                bool cancelled = true;
+ 
+-                table->Normalize();
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs (the host's, above)
++                DIALOG_TABLE_PROPERTIES dlg( m_tool.m_frame, table );
+ 
+-                DIALOG_TABLE_PROPERTIES dlg( m_frame, table );
+-                bool                    cancelled;
+-
+-                RunMainStack(
++                m_tool.RunMainStack(
+                         [&]()
+                         {
+                             // QuasiModal required for Scintilla auto-complete
+                             cancelled = dlg.ShowQuasiModal() != wxID_OK;
+                         } );
++#endif
+ 
+-                if( cancelled )
+-                {
+-                    delete table;
+-                }
+-                else
+-                {
+-                    commit.Add( table, m_frame->GetScreen() );
+-                    commit.Push( _( "Draw Table" ) );
+-
+-                    m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, table );
+-                    m_toolMgr->PostAction( ACTIONS::activatePointEditor );
+-                }
+-
+-                table = nullptr;
++                place( table, !cancelled );
+             }
++
++            table = nullptr;
+         }
+-        else if( table && ( evt->IsAction( &ACTIONS::refreshPreview ) || evt->IsMotion() ) )
+-        {
+-            VECTOR2I fontSize = bds.GetTextSize( table->GetLayer() );
+-            VECTOR2I gridSize = grid.GetGridSize( grid.GetItemGrid( table ) );
+-            VECTOR2I origin( table->GetPosition() );
+-            VECTOR2I requestedSize( cursorPos - origin );
++    }
++    else if( table && ( evt->IsAction( &ACTIONS::refreshPreview ) || evt->IsMotion() ) )
++    {
++        VECTOR2I fontSize = bds.GetTextSize( table->GetLayer() );
++        VECTOR2I gridSize = m_grid.GetGridSize( m_grid.GetItemGrid( table ) );
++        VECTOR2I origin( table->GetPosition() );
++        VECTOR2I requestedSize( cursorPos - origin );
+ 
+-            int colCount = std::max( 1, requestedSize.x / ( fontSize.x * 15 ) );
+-            int rowCount = std::max( 1, requestedSize.y / ( fontSize.y * 3  ) );
++        int colCount = std::max( 1, requestedSize.x / ( fontSize.x * 15 ) );
++        int rowCount = std::max( 1, requestedSize.y / ( fontSize.y * 3  ) );
+ 
+-            VECTOR2I cellSize( std::max( fontSize.x * 5, requestedSize.x / colCount ),
+-                               std::max( fontSize.y * 3, requestedSize.y / rowCount ) );
++        VECTOR2I cellSize( std::max( fontSize.x * 5, requestedSize.x / colCount ),
++                           std::max( fontSize.y * 3, requestedSize.y / rowCount ) );
+ 
+-            cellSize.x = KiROUND( (double) cellSize.x / gridSize.x ) * gridSize.x;
+-            cellSize.y = KiROUND( (double) cellSize.y / gridSize.y ) * gridSize.y;
++        cellSize.x = KiROUND( (double) cellSize.x / gridSize.x ) * gridSize.x;
++        cellSize.y = KiROUND( (double) cellSize.y / gridSize.y ) * gridSize.y;
+ 
+-            table->ClearCells();
+-            table->SetColCount( colCount );
++        table->ClearCells();
++        table->SetColCount( colCount );
+ 
+-            for( int col = 0; col < colCount; ++col )
+-                table->SetColWidth( col, cellSize.x );
++        for( int col = 0; col < colCount; ++col )
++            table->SetColWidth( col, cellSize.x );
+ 
+-            for( int row = 0; row < rowCount; ++row )
+-            {
+-                table->SetRowHeight( row, cellSize.y );
++        for( int row = 0; row < rowCount; ++row )
++        {
++            table->SetRowHeight( row, cellSize.y );
+ 
+-                for( int col = 0; col < colCount; ++col )
+-                {
+-                    PCB_TABLECELL* cell = new PCB_TABLECELL( table );
+-                    cell->SetPosition( origin + VECTOR2I( col * cellSize.x, row * cellSize.y ) );
+-                    cell->SetEnd( cell->GetPosition() + cellSize );
+-                    table->AddCell( cell );
+-                }
++            for( int col = 0; col < colCount; ++col )
++            {
++                PCB_TABLECELL* cell = new PCB_TABLECELL( table );
++                cell->SetPosition( origin + VECTOR2I( col * cellSize.x, row * cellSize.y ) );
++                cell->SetEnd( cell->GetPosition() + cellSize );
++                table->AddCell( cell );
+             }
+-
+-            selection().SetReferencePoint( cursorPos );
+-            m_view->Update( &selection() );
+-            m_frame->SetMsgPanel( table );
+-        }
+-        else if( table && evt->IsAction( &PCB_ACTIONS::properties ) )
+-        {
+-            frame()->OnEditItemRequest( table );
+-            m_view->Update( &selection() );
+-            frame()->SetMsgPanel( table );
+-        }
+-        else if( table && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
+-                          || evt->IsAction( &ACTIONS::redo ) ) )
+-        {
+-            wxBell();
+-        }
+-        else
+-        {
+-            evt->SetPassEvent();
+         }
+ 
+-        // Enable autopanning and cursor capture only when there is a shape being drawn
+-        getViewControls()->SetAutoPan( table != nullptr );
+-        getViewControls()->CaptureCursor( table != nullptr );
++        m_tool.selection().SetReferencePoint( cursorPos );
++        m_tool.m_view->Update( &m_tool.selection() );
++        m_tool.setMsgPanel( table );
++    }
++    else if( table && evt->IsAction( &PCB_ACTIONS::properties ) && m_tool.m_frame )
++    {
++        m_tool.frame()->OnEditItemRequest( table );
++        m_tool.m_view->Update( &m_tool.selection() );
++        m_tool.frame()->SetMsgPanel( table );
++    }
++    else if( table && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
++                      || evt->IsAction( &ACTIONS::redo ) ) )
++    {
++        if( m_tool.m_frame )
++            wxBell();
++    }
++    else
++    {
++        evt->SetPassEvent();
+     }
+ 
+-    getViewControls()->SetAutoPan( false );
+-    getViewControls()->CaptureCursor( false );
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
+-    return 0;
++    // Enable autopanning and cursor capture only when there is a shape being drawn
++    controls->SetAutoPan( table != nullptr );
++    controls->CaptureCursor( table != nullptr );
++    return true;
++}
++
++
++bool DRAWING_TOOL::TABLE_RUN::End( bool aShutdown )
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++
++    // A host's tool can end with a table in hand (another tool, the view goes); the editor's
++    // loop leaves it to the selection
++    if( m_table && !m_tool.m_frame )
++        cleanup();
++    else
++        m_table = nullptr;
++
++    controls->SetAutoPan( false );
++    controls->CaptureCursor( false );
++    m_tool.setCursor( KICURSOR::ARROW );
++    return false;
+ }
+ 
+ 
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index acbc99fb34721112f27a75da9d3cb9bfe1bb3e80..566d21683c8dcaf33af1aadc2f2be8d3702fbc21 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -295,14 +295,18 @@ public:
+     /*
+      * The shape tools one event at a time, for a host with no frame and no event loop (the
+      * SharedCopper core): lines, rectangles, circles, ellipses, arcs (in each arc mode), elliptical
+-     * arcs, Bezier curves and graphic polygons, and the length tuning tools (PlaceTuningPattern(),
+-     * with the generator tool's router). HostStart() takes the tool's action event (with a
+-     * position when it comes from a hotkey at the pointer), HostEvent() each event the tool's loop
++     * arcs, Bezier curves, graphic polygons, texts, text boxes and tables, and the length tuning
++     * tools (PlaceTuningPattern(), with the generator tool's router). HostStart() takes the tool's
++     * action event (with a position when it comes from a hotkey at the pointer), HostEvent() each
++     * event the tool's loop
+      * would wait for: mouse motion and clicks (the pointer is the view controls' mouse position
+      * too) and the tool's actions (cancelInteractive, finishInteractive, deleteLastPoint,
+      * closeOutline, arcPosture, the arc modes, incWidth, decWidth, layerChanged). The shapes are
+      * committed as the tools commit them, on commits from the host's factory; the line tool's
+-     * Backspace after a pushed line asks the host to undo that push.
++     * Backspace after a pushed line asks the host to undo that push. Where a tool opens a new
++     * item's properties dialog (a text, a text box, a table) the run waits: HostDialogItem() is
++     * the item, which the host sets as the dialog would, and HostDialogDone() goes on as the
++     * dialog's OK or Cancel does.
+      */
+     using HOST_COMMIT_FACTORY = std::function<std::unique_ptr<BOARD_COMMIT>()>;
+ 
+@@ -345,6 +349,16 @@ public:
+     /// The warning the tool last gave (pcbnew's info bar), cleared.
+     wxString HostTakeMessage();
+ 
++    /// The text or table being placed (it follows the pointer), or nullptr.
++    const BOARD_ITEM* HostItem() const;
++
++    /// The new item whose properties dialog the run waits for (a PCB_TEXT, PCB_TEXTBOX or
++    /// PCB_TABLE), or nullptr.
++    BOARD_ITEM* HostDialogItem() const;
++
++    /// The dialog of HostDialogItem() closed with OK (@a aOk) or Cancel.
++    void HostDialogDone( bool aOk );
++
+ private:
+     struct SHAPE_LOOP;
+     struct MANAGED_LOOP;
+@@ -361,6 +375,8 @@ private:
+     class  BEZIER_RUN;
+     class  ZONE_RUN;
+     class  TUNING_RUN;
++    class  TEXT_RUN;
++    class  TABLE_RUN;
+ 
+     /// The tool's shapes one after another: what each Draw*() loop does, one event at a time.
+     void runShapes( RUN& aRun );
+diff --git a/pcbnew/tools/pcb_point_editor.cpp b/pcbnew/tools/pcb_point_editor.cpp
+index 868171a00c905e8a0f028dab6cb5e1afa5ed8b23..6adc99867e88a94f6a3c19a2c32549b100e8b782 100644
+--- a/pcbnew/tools/pcb_point_editor.cpp
++++ b/pcbnew/tools/pcb_point_editor.cpp
+@@ -5670,10 +5670,11 @@ bool PCB_POINT_EDITOR::HostBegin()
+     if( !m_selectionTool || m_inPointEditorTool || !editCanBegin() )
+         return false;
+ 
+-    // Graphic shapes only: the other items' edits run actions and dialogs that need a frame
++    // Graphic shapes and text boxes only: the other items' edits run actions and dialogs that
++    // need a frame
+     for( EDA_ITEM* selItem : m_selectionTool->GetSelection() )
+     {
+-        if( selItem->Type() != PCB_SHAPE_T )
++        if( selItem->Type() != PCB_SHAPE_T && selItem->Type() != PCB_TEXTBOX_T )
+             return false;
+     }
+ 

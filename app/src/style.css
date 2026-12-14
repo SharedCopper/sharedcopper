@@ -2825,6 +2825,68 @@ dialog::backdrop {
   font-weight: 500;
 }
 
+/* Text, Text Box and Table Properties (text-dialog.ts) */
+.text-props-dialog {
+  width: min(560px, 94vw);
+}
+
+.text-props-dialog .switch {
+  justify-self: start;
+  text-align: start;
+}
+
+.text-props-dialog .dlg-row {
+  align-items: center;
+}
+
+.tp-text-wrap {
+  display: grid;
+  gap: 4px;
+}
+
+.tp-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tp-text {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  resize: vertical;
+}
+
+.tp-cells-wrap {
+  overflow-x: auto;
+}
+
+.tp-cells {
+  width: 100%;
+  min-width: 280px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.tp-cells td {
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+}
+
+.tp-cells textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 2.2em;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  resize: vertical;
+}
+
+.tp-cells td.covered {
+  background: var(--panel-elev);
+}
+
 /* Pad Properties and Push Pad Properties (pad-dialog.ts) */
 .pad-dialog {
   width: min(560px, 94vw);

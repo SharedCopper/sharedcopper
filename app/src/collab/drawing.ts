@@ -2,7 +2,8 @@
 //
 // pcbnew's drawing tools on the board: lines (Ctrl+Shift+L), arcs (Ctrl+Shift+A, in each of pcbnew's
 // arc modes), rectangles, circles (Ctrl+Shift+C), ellipses, elliptical arcs, Bézier curves
-// (Ctrl+Shift+B) and graphic polygons (Ctrl+Shift+P). The tools run in the core
+// (Ctrl+Shift+B), graphic polygons (Ctrl+Shift+P), texts (Ctrl+Shift+T), text boxes and tables. The tools run in
+// the core
 // (core-harness/src/pcb_drawing.h): what a click places, the angle snap (Ctrl frees it and leaves the
 // grid, or constrains a rectangle, circle or ellipse to 45°), magnetic snapping (Shift turns it off), line
 // chaining, tangent arcs, the auto constraints and each commit are pcbnew's. This side passes the
@@ -19,9 +20,13 @@
 // the pointer is picked, a click starts the pattern there, the pointer stretches it along the track, a
 // second click commits it; 1 / 2 step the spacing, 3 / 4 the amplitude, Ctrl+L opens the settings
 // (the target length or skew). Collaborators see the tuned path as a route in progress.
+//
+// A new text, text box or table opens its properties dialog where pcbnew opens it (the text's first click, the
+// text box's second, the table's second): the tool waits, and the dialog's OK (its controls) or Cancel goes back
+// to it. After OK a text follows the pointer until a click places it.
 
 import type { CoreClient } from "../client";
-import type { LayerInfo, PcbArcMode, PcbDrawAction, PcbDrawResult, PcbDrawToolName, PcbTuneToolName, PcbTuningSettings } from "../protocol";
+import type { LayerInfo, PcbArcMode, PcbDrawAction, PcbDrawResult, PcbDrawToolName, PcbTuneToolName, PcbTuningSettings, TableControls, TextControls, TextDialog } from "../protocol";
 import type { ToolHandler } from "../view";
 import { PopupMenu, type MenuItem } from "./menu";
 import { modsOf, MoveQueue } from "./route";
@@ -39,6 +44,9 @@ export const PCB_DRAW_TOOLS: { tool: Exclude<PcbDrawToolName, "">; label: string
   { tool: "bezier", label: "Draw Bezier Curve", key: "Ctrl+Shift+B", icon: `<path d="M2.5 12.5C4 3 12 13 13.5 3.5"/>` },
   { tool: "ellipse", label: "Draw Ellipse", key: "", icon: `<ellipse cx="8" cy="8" rx="6" ry="3.8"/>` },
   { tool: "ellipseArc", label: "Draw Elliptical Arcs", key: "", icon: `<path d="M2 8a6 3.8 0 0 1 12 0"/>` },
+  { tool: "text", label: "Draw Text", key: "Ctrl+Shift+T", icon: `<path d="M3.5 4V2.5h9V4M8 2.5v11M6 13.5h4"/>` },
+  { tool: "textBox", label: "Draw Text Boxes", key: "", icon: `<rect x="1.5" y="2.5" width="13" height="11"/><path d="M5 5.5h6M8 5.5v5"/>` },
+  { tool: "table", label: "Draw Tables", key: "", icon: `<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6.5h13M1.5 10h13M6 2.5v11"/>` },
 ];
 
 /** pcbnew's length tuning tools and their keys (pcb_actions.cpp). */
@@ -67,6 +75,11 @@ export interface PcbDrawingEvents {
   onSelection?(kiids: string[]): void;
   /** Ctrl+L, or the context menu's Length Tuning Settings: the tuning tool's settings dialog. */
   onTuningSettings?(): void;
+  /**
+   * A new item's properties dialog: show it until @a submit takes its controls ("" when done, else
+   * the error to show) or it is cancelled (false).
+   */
+  onDialog?(dialog: TextDialog, submit: (controls: TextControls | TableControls) => Promise<string>): Promise<boolean>;
 }
 
 export class PcbDrawingTool implements ToolHandler {
@@ -79,6 +92,7 @@ export class PcbDrawingTool implements ToolHandler {
   private readonly motions: MoveQueue;
   private queue: Promise<unknown> = Promise.resolve();
   private lastPresence = 0;
+  private dialogOpen = false;
 
   constructor(
     private readonly core: CoreClient,
@@ -318,9 +332,33 @@ export class PcbDrawingTool implements ToolHandler {
     }
     this.publish(r);
     if (r.selection && r.ops?.length) this.events.onSelection?.(r.selection);
-    if (!r.ok && r.error && r.tool) this.events.onMessage?.(r.error);
+    if (!r.ok && r.error && r.tool && !this.dialogOpen) this.events.onMessage?.(r.error);
     if (r.message) this.events.onMessage?.(r.message);
+    // (outside this call's turn: the dialog's answer is a call of its own)
+    if (r.dialog && !this.dialogOpen) void this.showDialog(r.dialog);
     return r;
+  }
+
+  /** The dialog the tool waits with: its OK goes to the tool (an error keeps it open), or Cancel. */
+  private async showDialog(dialog: TextDialog) {
+    this.dialogOpen = true;
+    try {
+      const done = this.events.onDialog
+        ? await this.events.onDialog(dialog, async (controls) => {
+            const r = await this.serial(() => this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Dialog", { ok: true, controls })));
+            if (r.warnings?.length) this.events.onMessage?.(r.warnings.join(" ").replace(/\n/g, " "));
+            return r.ok ? "" : (r.error ?? "The dialog's values were refused.");
+          })
+        : false;
+      if (!done) await this.serial(() => this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Dialog", { ok: false })));
+    } finally {
+      this.dialogOpen = false;
+    }
+  }
+
+  /** A dialog the tool waits with is open (tests). */
+  get waitingForDialog() {
+    return this.dialogOpen;
   }
 
   private publish(r: PcbDrawResult) {

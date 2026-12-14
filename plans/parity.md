@@ -46,6 +46,10 @@ As `plans/prototype.md` ("Environment / context"): builds and browser tests on `
   (and git commit) takes the schematic document's project file with the `board` section, and the other board-owned
   sections (`pcbnew`, `tuning_profiles`, `component_class_settings`), from the board document's copy. Board-only
   settings are not sent to the schematic's copy.
+- **KiCad 11's geometric constraints** (2026-11-30; the lead thread's decision on M11 c1's open point, recorded with
+  c3's port 2026-12-13): the rest of them (the Constraints panel, the constraint tools, the solver when items move) go
+  with M11 h, as proposed. c1 carries the auto constraints the drawing tools make and c2 the point editor's
+  constraint drags.
 - **Recommended order** (Claude, 2026-11-24): finish M9 → M10 → M11 (its increments in parallel)
   with P1/P2 alongside → M12 → M13 → M14 → the rest. B1 (history) is the cheapest big
   differentiator: the op log already holds it.
@@ -1228,7 +1232,69 @@ Earlier note (after M11 e2):
   footprint report, BOM; KiCad jobsets (`.kicad_jobset`) run as server jobs.
 - h. ~~Groups~~ and locking as ops, ~~generators~~, Position Relative To / Array already done (M6); ~~paste
   preview follows the pointer, rotation angle setting, M/D keys~~ (done 2026-12-12 in
-  [m4-followups.md](m4-followups.md) items 3-5, 12a; KiCad patch 0108).
+  [m4-followups.md](m4-followups.md) items 3-5, 12a; KiCad patch 0108); KiCad 11's geometric constraints (the
+  Constraints panel, the constraint tools, the solver when items move).
+
+Increment c3 (text, text boxes and tables with their properties dialogs) — in progress,
+[M11c3](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:0cbaaad4-d535-4813-a427-ed01b4aec8ca). Worktree
+`.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017` (branch `m11-c3`), KiCad series on its `upstream/kicad` branch
+`m11-c3-web2` (pin + `patches/kicad/` applied; c3 adds 0113: 0112 became Tab select's while c3 ran), built and tested in sentinel tree
+`~/build/SharedCopper-de435a0a` (rbuild; `.cache/downloads`, `testboards` and the oracle's install copied from
+`…-80de24ec`). Sentinel disk at the start: 97G free.
+
+Started 2026-11-30 by a subagent that stopped before committing; its work was kept on local branch `m11-c3-wip`
+(`78f7990`, parent `34c5b6f` with these decisions) and ported onto master 2026-12-13: that branch shares no history
+with master after the rename, so each file was merged three ways with the old base and the WIP renamed
+(`kicadweb`→`sharedcopper`), the KiCad patch the same way on the 111-patch series (it was 0097 then; 0097 is now
+the 3D render job). The WIP was never built.
+
+Decisions (increment c3, Claude, 2026-11-30; numbers and names updated 2026-12-13):
+- **PlaceText() and DrawTable() as runs** (KiCad patch 0113): TEXT_RUN and TABLE_RUN, the loops' bodies one event at
+  a time, as 0094's shape runs, so pcbnew's event loop and a host drive them alike. Where pcbnew opens a new
+  item's dialog (the text's first click, the text box's rectangle, the table's second click) a frameless run
+  waits: HostDialogItem() is the item, HostDialogDone() goes on as OK or Cancel. Text boxes are no longer refused
+  frameless. The point editor's host mode takes text boxes (a rectangle's handles).
+- **The dialogs' transfers in the core** (`core-harness/src/text_properties.h`): DIALOG_TEXT_PROPERTIES (board
+  texts, footprint texts and fields), DIALOG_TEXTBOX_PROPERTIES and DIALOG_TABLE_PROPERTIES: what
+  TransferDataToWindow() shows, TransferDataFromWindow() onto the item; their windows are not in the core (wx GUI
+  cut, plans/core-size.md). Used by the drawing tool's wait (`sharedcopper.pcbdraw.v1.Dialog`) and by Properties… (E)
+  on such an item (`sharedcopper.edit.v1.TextProperties` / `SetTextProperties`, one commit), as pcbnew's
+  OnEditItemRequest() opens them. A refused value (a text size out of range) leaves the item unchanged and the
+  dialog open; the thickness clamp is a warning, as KiCad's message.
+- **Page**: one dialog component for the three (`app/src/collab/text-dialog.ts`); the Draw menu gets Draw Text
+  (Ctrl+Shift+T), Draw Text Boxes and Draw Tables. While a dialog is open others' edits do not wait (nothing is on
+  the board yet); a text following the pointer is presence, as a shape.
+- Left for later: the table cell dialog (DIALOG_TABLECELL_PROPERTIES), table cell selection and its point editor
+  (column and row sizes), Properties while a text follows the pointer, the text's context menu while placing.
+
+Steps (increment c3):
+1. [x] Port the WIP onto master (core, page, docs, patch 0113); both cores build with no error (wasm from
+       the image's `core` stage, native harness); smoke `scripts/pcb-drawing/smoke.sh` (steps.json: 10 more) green on
+       the first run 2026-12-13: 40/40 converge on three projects, native == wasm, kicad-cli's re-save is ours
+2. [x] e2e `app/test/pcb-drawing.mjs` D11-D14 (D10 is the length tuning test now): 14/14 on Cairo and WebGPU
+       2026-12-13 (after three test fixes: see Findings)
+3. [x] Gemini 4 Neon review of the new copy, docs (took the hints naming the dialog that opens, the guide's split of
+       what each dialog sets, "Text width"/"Text height" in a text box, "Show border", "Border width" / "Separator
+       width", "Could not save changes."; rejected "the menu's Draw Text waits for a click": with pcbnew's immediate
+       actions, the default, it opens the dialog at once)
+4. [ ] Every suite that touches the board editor, merge, CI green
+
+Findings (increment c3):
+- Browsers keep Ctrl+Shift+T (reopen a closed tab): pcbnew's Draw Text key never reaches the page, so Alt+Shift+T
+  starts it too (by `e.code`), as Create Array's Alt+T; the e2e presses Alt+Shift+T.
+- The WIP's D14 (never run) failed three ways, all in the test: Esc after D13's text box ends the tool and the page
+  goes back to selecting a moment later, after D14 had started the table tool (wait for `tool === ""`); the page
+  holds a click until it can't be a double click, so a move right after it goes first (wait for `inProgress`); and
+  pcbnew sizes a table in cells of 15 by 3 of the layer's text size, 2 mm on complex_hierarchy's copper, so 50 by
+  9 mm was one cell (D14 draws on F.Silkscreen, 1 mm).
+- A fresh sentinel tree needs both test boards: `…-80de24ec`'s `.cache/testboards` has only `esp-xb2-import`, and
+  12 suites (router, zones, basics, selection, placement smokes; layout, selection, placement, viewstate, zoom, gpu,
+  exchange, deploy) stop at once on a missing `esp-xb2-head` (copy it from `…-603bc109`).
+- `project-sync-oracle` fails since patch 0111 (stock kicad-cli marks swapped footprints DNP; ISSUES.md).
+- sentinel's saved ghcr.io login is still refused (ISSUES.md): `scripts/core-image.sh` runs with `DOCKER_CONFIG`
+  pointing at an empty config in the tree (`build/docker-anon`, links to `~/.docker/cli-plugins` and `buildx`).
+- Merging files across the rename: Windows checkouts are CRLF, `git show` is LF; merge all three sides as LF
+  (`git merge-file` on extracted copies) or every line conflicts.
 
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`

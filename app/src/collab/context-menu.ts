@@ -45,6 +45,10 @@ export const IC = {
   history: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.8 8a5.2 5.2 0 1 0 1.5-3.7"/><path d="M2.5 2.5v2.6h2.6"/><path d="M8 5v3.2l2 1.3"/></svg>`,
 };
 
+/** The items whose Properties is a text dialog in pcbnew (PCB_EDIT_FRAME::OnEditItemRequest(); a table cell: its
+ *  table's, as Edit Table…). */
+export const TEXT_CLASSES = new Set(["PCB_TEXT", "PCB_FIELD", "PCB_TEXTBOX", "PCB_TABLE", "PCB_TABLECELL"]);
+
 export interface ContextMenuDeps {
   client: CoreClient;
   view: BoardView;
@@ -56,6 +60,8 @@ export interface ContextMenuDeps {
   placement: PlacementActions;
   setTool(name: "select" | "route" | "zone" | "place"): void;
   focusProperties(): void;
+  /** pcbnew's Properties of a text, footprint field, text box or table: its dialog (text-dialog.ts). */
+  openTextProperties(kiid: string): void;
   /** pcbnew's pad actions (pad-dialog.ts): Pad Properties, copy, paste and push. */
   pads: {
     open(kiid: string): void;
@@ -482,6 +488,7 @@ export class BoardContextMenu {
       case "props":
         // pcbnew: a pad's Properties is its Pad Properties dialog
         if (target && !Array.isArray(target) && target.class === "PAD") this.deps.pads.open(target.kiid);
+        else if (target && !Array.isArray(target) && TEXT_CLASSES.has(target.class)) this.deps.openTextProperties(target.kiid);
         else this.deps.focusProperties();
         return;
       case "pad-copy":

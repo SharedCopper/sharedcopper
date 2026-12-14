@@ -9,12 +9,13 @@
  *
  * One tool runs at a time: "line" (Ctrl+Shift+L), "rectangle", "circle" (Ctrl+Shift+C),
  * "ellipse", "arc" (Ctrl+Shift+A), "ellipseArc", "bezier" (Ctrl+Shift+B), "polygon" (graphic
- * polygon, Ctrl+Shift+P), the length tuning tools "tuneSingle" (7), "tuneDiffPair" (8) and
- * "tuneSkew" (9) (PlaceTuningPattern(), with the board's GENERATOR_TOOL: hover a track, click where
- * the pattern starts, click where it ends), or "" (none: the selection tool). Shapes go on the
- * active layer (the viewer's, PcbDrawLayer()); a tuning pattern's first click makes its track's
- * layer the active one. Points are world coordinates in nm; modifier bits (aMods): 1 Shift
- * (no snapping to items), 2 Ctrl (off the grid, and pcbnew's angle snap override), 4 Alt.
+ * polygon, Ctrl+Shift+P), "text" (Ctrl+Shift+T), "textBox", "table", the length tuning tools
+ * "tuneSingle" (7), "tuneDiffPair" (8) and "tuneSkew" (9) (PlaceTuningPattern(), with the board's
+ * GENERATOR_TOOL: hover a track, click where the pattern starts, click where it ends), or "" (none:
+ * the selection tool). Shapes go on the active layer (the viewer's, PcbDrawLayer()); a tuning
+ * pattern's first click makes its track's layer the active one. Points are world coordinates in nm;
+ * modifier bits (aMods): 1 Shift (no snapping to items), 2 Ctrl (off the grid, and pcbnew's angle
+ * snap override), 4 Alt.
  *
  * Every call returns {"ok", "tool", "inProgress" (a shape's first point is placed), "layer",
  * "layerName", "width" (the line width the next shape gets), "arcMode", "preview"?: {"lines":
@@ -29,7 +30,15 @@
  * "chamfer"), "cornerRadius" (%), "singleSided", "overrideRules", "timeDomain"), "placing", and
  * while placing "length" (or "skew") and "target"? (nm; ps in the time domain), "status"
  * ("short"|"long"|"tuned"), "ruleTarget" (the target is a rule's), "tracks" (the tuned path:
- * [{"layer", "width", "pts": [x0, y0, ...]}])}.
+ * [{"layer", "width", "pts": [x0, y0, ...]}])}, "dialog"? (a new text's, text box's or table's
+ * properties dialog, as text_properties.h describes it: the tool waits for PcbDrawDialog()).
+ * A text or table being placed is "inProgress" too ("preview": its strokes or cells).
+ *
+ * The text tool's first click makes a text (with a hotkey's "at", or from the toolbar with pcbnew's
+ * immediate actions, the tool's start does) and opens its dialog; after OK the text follows the
+ * pointer and the next click places it (at once if the dialog moved it). A text box is drawn as a
+ * rectangle, then its dialog. A table's first click starts it, the pointer sizes it, the second
+ * click opens its dialog.
  */
 
 #ifndef SHAREDCOPPER_PCB_DRAWING_H
@@ -57,6 +66,10 @@ std::string PcbDrawEvent( int aBoard, const std::string& aJson );
 /// Make @a aLayer the active layer (the viewer's), as pcbnew's layer selection does while a tool
 /// runs (the shape in progress moves to it).
 std::string PcbDrawLayer( int aBoard, int aLayer );
+
+/// The dialog the tool waits for closed: {"ok": true, "controls"} (its OK: an error leaves it
+/// open, "warnings"? is what it showed and went on with) or {"ok": false} (Cancel).
+std::string PcbDrawDialog( int aBoard, const std::string& aJson );
 
 std::string PcbDrawState( int aBoard );
 

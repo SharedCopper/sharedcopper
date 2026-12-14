@@ -16,6 +16,12 @@
 //   D10 pcbnew's Tune Length of a Single Track (7 with the pointer on a track): the card names its net; a click and
 //      the pointer along the track show the length; Length Tuning Settings (Ctrl+L) sets a target 2 mm longer, and
 //      the card reads tuned; the second click commits one tuning pattern, in Bob's save; undo removes it
+//   M11 c3 (texts, text boxes and tables; app/src/collab/text-dialog.ts; core-harness/src/text_properties.h):
+//   D11 Alt+Shift+T (browsers keep pcbnew's Ctrl+Shift+T) at the pointer opens Text Properties; after OK the text
+//       follows the pointer and a click places it: one group, the text in Bob's save; pcbnew selects it
+//   D12 E on the selected text opens its Text Properties; a new height is one group, as Bob sees it
+//   D13 Draw Text Boxes: two clicks, then Text Box Properties (text, a border): one text box for Bob
+//   D14 Draw Tables: a click, the pointer sizes it, a click, then Table Properties (a cell's text): one table
 //
 //   node pcb-drawing.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                        --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -102,7 +108,16 @@ const idle = (p) => ev(p, () => window.sharedcopper.collab.drawing.idle());
 const graphics = async (p) => {
   const text = await ev(p, () => window.sharedcopper.collab.boardText());
   const count = (kind) => (text.match(new RegExp(`\\(${kind}\\b`, "g")) ?? []).length;
-  return { line: count("gr_line"), arc: count("gr_arc"), circle: count("gr_circle"), poly: count("gr_poly"), rect: count("gr_rect") };
+  return {
+    line: count("gr_line"),
+    arc: count("gr_arc"),
+    circle: count("gr_circle"),
+    poly: count("gr_poly"),
+    rect: count("gr_rect"),
+    text: count("gr_text"),
+    textBox: count("gr_text_box"),
+    table: count("table"),
+  };
 };
 /** The CSS point (page coordinates) of world point @a w on the canvas. */
 const at = (p, w) =>
@@ -478,6 +493,115 @@ try {
       picked,
       status,
       n: [n0, n1, n2],
+    });
+  }
+
+  // D11-D14 (M11 c3): texts, text boxes and tables with their dialogs
+  {
+    const g0 = await graphics(bob);
+    await moveTo(alice, pt(-10, 13));
+    await alice.page.keyboard.press("Alt+Shift+T");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.textDialog.kind === "text", null, { timeout: 30000 });
+    const title = await alice.page.locator("#text-props-title").textContent();
+    await alice.page.locator("#text-props .tp-text").fill("Hello SharedCopper");
+    await alice.page.locator("#text-props button[type=submit]").click();
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.inProgress, null, { timeout: 30000 });
+    const s0 = await seqOf(alice);
+    await moveTo(alice, pt(-8, 14));
+    await clickAt(alice, pt(-8, 14));
+    await idle(alice);
+    await settled([alice, bob]);
+    const g1 = await graphics(bob);
+    const saved = await ev(bob, () => window.sharedcopper.collab.boardText());
+    const selected = await ev(alice, () => window.sharedcopper.collab.tool.selection.length);
+    await alice.page.screenshot({ path: join(out, "text.png") });
+    step({
+      name: "D11 Alt+Shift+T: Text Properties first, then the text follows the pointer; a click places it (one group)",
+      ...checked({
+        title: title === "Text Properties",
+        one: (await seqOf(alice)) - s0 === 1,
+        text: g1.text - g0.text === 1 && saved.includes("Hello SharedCopper"),
+        selected: selected === 1,
+      }),
+      title,
+      g1,
+    });
+    await key(alice, "Escape");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });
+
+    // D12: Properties (E) on the text pcbnew selected
+    await ev(alice, () => window.sharedcopper.collab.tool.refresh());
+    await alice.page.keyboard.press("e");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.textDialog.kind === "text", null, { timeout: 30000 });
+    const shownText = await alice.page.locator("#text-props .tp-text").inputValue();
+    await alice.page.locator('#text-props input[data-control="height"]').fill("2");
+    const s1 = await seqOf(alice);
+    await alice.page.locator("#text-props button[type=submit]").click();
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.textDialog.shown, null, { timeout: 30000 });
+    await settled([alice, bob]);
+    const saved2 = await ev(bob, () => window.sharedcopper.collab.boardText());
+    step({
+      name: "D12 E on the text: its Text Properties; a new height is one group, in Bob's save",
+      ...checked({ shown: shownText === "Hello SharedCopper", one: (await seqOf(alice)) - s1 === 1, height: /\(size [\d.]+ 2\)/.test(saved2) }),
+      shownText,
+    });
+
+    // D13: a text box
+    await ev(alice, () => window.sharedcopper.collab.startDrawing("textBox"));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "textBox", null, { timeout: 30000 });
+    await clickAt(alice, pt(2, 12));
+    await moveTo(alice, pt(12, 16));
+    await clickAt(alice, pt(12, 16));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.textDialog.kind === "textbox", null, { timeout: 30000 });
+    await alice.page.locator("#text-props .tp-text").fill("A text box\nwith two lines");
+    await alice.page.locator('#text-props button[data-control="border"]').click();
+    const s2 = await seqOf(alice);
+    await alice.page.locator("#text-props button[type=submit]").click();
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.textDialog.shown, null, { timeout: 30000 });
+    await idle(alice);
+    await settled([alice, bob]);
+    const g2 = await graphics(bob);
+    // Esc with nothing in progress ends the tool, and the page goes back to selecting: wait for it before the next tool
+    await key(alice, "Escape");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    await idle(alice);
+    step({
+      name: "D13 Draw Text Boxes: two clicks, Text Box Properties (text, border), one text box for Bob",
+      ...checked({ one: (await seqOf(alice)) - s2 === 1, box: g2.textBox - g1.textBox === 1 }),
+      g2,
+    });
+
+    // D14: a table
+    await ev(alice, () => window.sharedcopper.collab.startDrawing("table"));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "table", null, { timeout: 30000 });
+    // pcbnew sizes a table in whole cells of 15 by 3 of the layer's text size (the board's: 1 mm on silkscreen, 2 mm
+    // on copper): on F.Silkscreen 50 by 9 mm makes three by three
+    await alice.page.locator(".board-draw-hint button", { hasText: "Layer:" }).click();
+    await chooseMenu(alice, "F.Silkscreen");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.layerName === "F.Silkscreen", null, { timeout: 30000 });
+    await clickAt(alice, pt(-10, 8));
+    // (the app holds a click until it is not a double click: wait for the table to start before moving)
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.inProgress, null, { timeout: 30000 });
+    await moveTo(alice, pt(15, 12));
+    await moveTo(alice, pt(40, 17));
+    await clickAt(alice, pt(40, 17));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.textDialog.kind === "table", null, { timeout: 30000 });
+    const cells = await alice.page.locator("#text-props .tp-cells textarea").count();
+    await alice.page.locator('#text-props .tp-cells textarea[data-row="0"][data-col="0"]').fill("Ref");
+    const s3 = await seqOf(alice);
+    await alice.page.locator("#text-props button[type=submit]").click();
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.textDialog.shown, null, { timeout: 30000 });
+    await idle(alice);
+    await settled([alice, bob]);
+    const g3 = await graphics(bob);
+    const saved3 = await ev(bob, () => window.sharedcopper.collab.boardText());
+    await alice.page.screenshot({ path: join(out, "table.png") });
+    await key(alice, "Escape");
+    step({
+      name: "D14 Draw Tables: a click, the pointer sizes it, a click, Table Properties (a cell's text): one table for Bob",
+      ...checked({ cells: cells >= 2, one: (await seqOf(alice)) - s3 === 1, table: g3.table - g2.table === 1 && saved3.includes('"Ref"') }),
+      cells,
+      g3,
     });
   }
 

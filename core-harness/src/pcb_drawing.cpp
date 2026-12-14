@@ -11,6 +11,7 @@
 #include "collab.h"
 #include "harness.h"
 #include "selection.h"
+#include "text_properties.h"
 #include "view_controls.h"
 #include "viewer.h"
 
@@ -22,11 +23,14 @@
 #include <generators/pcb_tuning_pattern.h>
 #include <geometry/shape_arc.h>
 #include <geometry/shape_circle.h>
+#include <geometry/shape_compound.h>
 #include <geometry/shape_line_chain.h>
 #include <geometry/shape_poly_set.h>
 #include <geometry/shape_segment.h>
 #include <geometry/shape_simple.h>
 #include <pcb_shape.h>
+#include <pcb_table.h>
+#include <pcb_tablecell.h>
 #include <pcbnew_settings.h>
 #include <preview_items/polygon_geom_manager.h>
 #include <router/pns_arc.h>
@@ -74,6 +78,9 @@ const std::map<std::string, const TOOL_ACTION*>& toolActions()
         { "tuneSingle", &PCB_ACTIONS::tuneSingleTrack },
         { "tuneDiffPair", &PCB_ACTIONS::tuneDiffPair },
         { "tuneSkew", &PCB_ACTIONS::tuneSkew },
+        { "text", &PCB_ACTIONS::placeText },
+        { "textBox", &PCB_ACTIONS::drawTextBox },
+        { "table", &PCB_ACTIONS::drawTable },
     };
     return actions;
 }
@@ -236,11 +243,9 @@ DRAWING_TOOL* toolOf( int aBoard, STATE& st )
 }
 
 
-/// A shape's outline as polylines (what the preview shows), nm
-json linesOf( const PCB_SHAPE& aShape )
+/// A shape's outline as polylines, nm
+void addLines( const SHAPE* aShape, int aMaxError, json& aLines )
 {
-    json lines = json::array();
-
     auto chain = [&]( const SHAPE_LINE_CHAIN& aChain )
     {
         json pts = json::array();
@@ -251,49 +256,82 @@ json linesOf( const PCB_SHAPE& aShape )
         if( aChain.IsClosed() && aChain.PointCount() )
             pts.push_back( { aChain.CPoint( 0 ).x, aChain.CPoint( 0 ).y } );
 
-        lines.push_back( pts );
+        aLines.push_back( pts );
     };
 
-    const int maxError = aShape.GetMaxError();
-
-    std::vector<SHAPE*> shapes = aShape.MakeEffectiveShapes( true );
-
-    for( SHAPE* raw : shapes )
+    switch( aShape->Type() )
     {
-        std::unique_ptr<SHAPE> s( raw );
-
-        switch( s->Type() )
-        {
-        case SH_SEGMENT:
-        {
-            const SEG& seg = static_cast<SHAPE_SEGMENT*>( s.get() )->GetSeg();
-            lines.push_back( { { seg.A.x, seg.A.y }, { seg.B.x, seg.B.y } } );
-            break;
-        }
-        case SH_ARC: chain( static_cast<SHAPE_ARC*>( s.get() )->ConvertToPolyline( maxError ) ); break;
-        case SH_LINE_CHAIN: chain( *static_cast<SHAPE_LINE_CHAIN*>( s.get() ) ); break;
-        case SH_SIMPLE: chain( static_cast<SHAPE_SIMPLE*>( s.get() )->Vertices() ); break;
-        case SH_CIRCLE:
-        {
-            SHAPE_ARC arc( static_cast<SHAPE_CIRCLE*>( s.get() )->GetCenter(),
-                           static_cast<SHAPE_CIRCLE*>( s.get() )->GetCenter()
-                                   + VECTOR2I( static_cast<SHAPE_CIRCLE*>( s.get() )->GetRadius(), 0 ),
-                           ANGLE_360 );
-            chain( arc.ConvertToPolyline( maxError ) );
-            break;
-        }
-        case SH_POLY_SET:
-        {
-            const SHAPE_POLY_SET* set = static_cast<SHAPE_POLY_SET*>( s.get() );
-
-            for( int i = 0; i < set->OutlineCount(); i++ )
-                chain( set->COutline( i ) );
-
-            break;
-        }
-        default: break;
-        }
+    case SH_SEGMENT:
+    {
+        const SEG& seg = static_cast<const SHAPE_SEGMENT*>( aShape )->GetSeg();
+        aLines.push_back( { { seg.A.x, seg.A.y }, { seg.B.x, seg.B.y } } );
+        break;
     }
+    case SH_ARC: chain( static_cast<const SHAPE_ARC*>( aShape )->ConvertToPolyline( aMaxError ) ); break;
+    case SH_LINE_CHAIN: chain( *static_cast<const SHAPE_LINE_CHAIN*>( aShape ) ); break;
+    case SH_SIMPLE: chain( static_cast<const SHAPE_SIMPLE*>( aShape )->Vertices() ); break;
+    case SH_CIRCLE:
+    {
+        const SHAPE_CIRCLE* circle = static_cast<const SHAPE_CIRCLE*>( aShape );
+        SHAPE_ARC arc( circle->GetCenter(), circle->GetCenter() + VECTOR2I( circle->GetRadius(), 0 ), ANGLE_360 );
+        chain( arc.ConvertToPolyline( aMaxError ) );
+        break;
+    }
+    case SH_POLY_SET:
+    {
+        const SHAPE_POLY_SET* set = static_cast<const SHAPE_POLY_SET*>( aShape );
+
+        for( int i = 0; i < set->OutlineCount(); i++ )
+            chain( set->COutline( i ) );
+
+        break;
+    }
+    case SH_COMPOUND:
+        for( const SHAPE* sub : static_cast<const SHAPE_COMPOUND*>( aShape )->Shapes() )
+            addLines( sub, aMaxError, aLines );
+
+        break;
+    default: break;
+    }
+}
+
+
+/// A shape's outline as polylines (what the preview shows), nm
+json linesOf( const PCB_SHAPE& aShape )
+{
+    json lines = json::array();
+
+    for( SHAPE* raw : aShape.MakeEffectiveShapes( true ) )
+    {
+        std::unique_ptr<SHAPE> shape( raw );
+        addLines( shape.get(), aShape.GetMaxError(), lines );
+    }
+
+    return lines;
+}
+
+
+/// A text's strokes or a table's cells as polylines (what the preview shows), nm
+json linesOf( const BOARD_ITEM& aItem )
+{
+    json lines = json::array();
+
+    if( aItem.Type() == PCB_TABLE_T )
+    {
+        for( PCB_TABLECELL* cell : static_cast<const PCB_TABLE&>( aItem ).GetCells() )
+        {
+            for( SHAPE* raw : cell->MakeEffectiveShapes( true ) )
+            {
+                std::unique_ptr<SHAPE> shape( raw );
+                addLines( shape.get(), cell->GetMaxError(), lines );
+            }
+        }
+
+        return lines;
+    }
+
+    if( std::shared_ptr<SHAPE> shape = aItem.GetEffectiveShape( aItem.GetLayer() ) )
+        addLines( shape.get(), aItem.GetMaxError(), lines );
 
     return lines;
 }
@@ -640,6 +678,14 @@ json stateJson( int aBoard, STATE& st )
 
             j["preview"] = { { "lines", lines } };
         }
+        else if( const BOARD_ITEM* item = tool->HostItem() )
+        {
+            j["preview"] = { { "lines", linesOf( *item ) } };
+        }
+
+        // A new text's, text box's or table's dialog the tool waits for
+        if( BOARD_ITEM* item = tool->HostDialogItem() )
+            j["dialog"] = SHAREDCOPPER::TextDialogOf( board, item );
     }
 
     if( tool && tool->HostRunning() )
@@ -933,6 +979,62 @@ std::string SHAREDCOPPER::PcbDrawLayer( int aBoard, int aLayer )
     }
 
     json j = stateJson( aBoard, st );
+    collect( aBoard, st, j );
+    return j.dump();
+}
+
+
+std::string SHAREDCOPPER::PcbDrawDialog( int aBoard, const std::string& aJson )
+{
+    STATE&        st = g_states[aBoard];
+    DRAWING_TOOL* tool = toolOf( aBoard, st );
+
+    if( !tool )
+        return noViewer();
+
+    json        req = json::parse( aJson, nullptr, false );
+    BOARD_ITEM* item = tool->HostDialogItem();
+
+    if( !req.is_object() )
+        return R"({"ok":false,"error":"bad request","tool":""})";
+
+    if( !item )
+    {
+        json j = stateJson( aBoard, st );
+        j["ok"] = false;
+        j["error"] = "no dialog is open";
+        return j.dump();
+    }
+
+    json warnings = json::array();
+    bool ok = req.value( "ok", false );
+
+    if( ok )
+    {
+        // The dialog refuses before it changes anything: try on a copy first, then the item
+        std::unique_ptr<BOARD_ITEM> trial( static_cast<BOARD_ITEM*>( item->Clone() ) );
+        const json                  controls = req.contains( "controls" ) ? req["controls"] : json();
+        std::string                 error = TextDialogApply( GetBoard( aBoard ), trial.get(), controls, warnings );
+
+        if( !error.empty() )
+        {
+            json j = stateJson( aBoard, st );
+            j["ok"] = false;
+            j["error"] = error;
+            return j.dump();
+        }
+
+        warnings = json::array();
+        TextDialogApply( GetBoard( aBoard ), item, controls, warnings );
+    }
+
+    tool->HostDialogDone( ok );
+
+    json j = stateJson( aBoard, st );
+
+    if( !warnings.empty() )
+        j["warnings"] = warnings;
+
     collect( aBoard, st, j );
     return j.dump();
 }

@@ -218,8 +218,8 @@ Open placement tools from the toolbar's **Arrange** menu or by right-clicking a 
 
 Click **Draw** in the toolbar to choose **Draw Lines** (`Ctrl+Shift+L`), **Draw Arcs** (`Ctrl+Shift+A`), **Draw
 Rectangles**, **Draw Circles** (`Ctrl+Shift+C`), **Draw Polygons** (`Ctrl+Shift+P`), **Draw Bezier Curve**
-(`Ctrl+Shift+B`), **Draw Ellipse**, or **Draw Elliptical Arcs**. Pressing a shortcut starts the tool with its first
-point at the pointer.
+(`Ctrl+Shift+B`), **Draw Ellipse**, **Draw Elliptical Arcs**, **Draw Text** (`Ctrl+Shift+T`, or `Alt+Shift+T` when the browser reserves `Ctrl+Shift+T`), **Draw Text Boxes**, or
+**Draw Tables**. Pressing a shortcut starts the tool with its first point at the pointer.
 
 While a drawing tool is active, a hint card at the bottom of the canvas shows the active **Layer**, line width (`−` /
 `+`, or `Ctrl+-` / `Ctrl++`), arc **Mode** (**Center, Start, End**, **Start, End, Midpoint**, **Start, End, Center**,
@@ -233,6 +233,20 @@ circles, ellipses, and elliptical arcs, which are free by default, holding `Ctrl
 
 Selecting any drawn shape shows pcbnew's edit handles on the canvas. Drag a handle to reshape it (joined shapes with
 geometric constraints move along); press `Esc` during a drag to cancel. Each shape or handle drag is one undo step.
+
+### Text, text boxes, and tables
+
+**Draw Text** opens KiCad's **Text Properties** dialog at once, for a text at the pointer. After **OK**, the text
+follows the pointer and a click places it (it is placed immediately if you changed its position in the dialog). With
+**Draw Text Boxes**, click two opposite corners, then **Text Box Properties** opens. With **Draw Tables**, click a
+corner, move the pointer to size the table in whole cells, and click again to open **Table Properties**, where you fill
+in the cells and choose borders and separators. **Cancel** in any of these dialogs discards the new item.
+
+To edit one later, right-click board text, a text box, a table, or a footprint's text or field (such as its reference
+or value) and choose **Properties…** (or select it and press `E`). **Text Properties** and **Text Box Properties** set
+the text, layer, font, size, thickness, style, justification, and orientation, plus the position of a text and the
+border of a text box. **Table Properties** sets the layer, cell contents, borders, and separators. Each placed item or
+dialog change is one undo step. A text box shows edit handles like a rectangle.
 
 ## Properties, Pad Properties, and bulk text edits
 

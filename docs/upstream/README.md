@@ -20,6 +20,8 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - Not yet a patch: `VIEW::Add` stamps the view into items that have no view layers but never stores
   them, so `VIEW::Clear()` doesn't detach them (prototype.md M1 findings; fix: stamp only after the
   empty-layers check).
+- **0095** An auto constraint from the drawing tools can bind a graphic of a footprint (a board line ending on a
+  silkscreen outline); the board parser drops a member in another footprint's scope, so a re-save loses it.
 - **0062** Update PCB from Schematic clears a kept footprint's symbol link outside the commit: undo
   doesn't restore it.
 - **0111** Update PCB from Schematic's preview lists "Add <ref> 'Do not place' fabrication attribute." for a plain
@@ -114,7 +116,10 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
   OpenCASCADE leaves all of it out), 0109 (the length tuning tools' loop as begin / event / end steps, as the
   drawing tools', so a host drives Tune Length, Diff Pair Length and Skew one event at a time; their info bar
-  warnings, settings dialog values and preview items without a frame).
+  warnings, settings dialog values and preview items without a frame), 0094 (the drawing tool's shapes one event
+  at a time: lines, arcs, rectangles, circles, ellipses, Béziers and graphic polygons as "runs" that the tool's
+  own loop and a host drive alike), 0096 (the point editor's steps one event at a time), 0113 (texts, text boxes
+  and tables as runs too: where pcbnew opens the new item's properties dialog the run waits for the host's).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

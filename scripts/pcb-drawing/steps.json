@@ -1,5 +1,5 @@
 {
-  "comment": "Shift (mods 1) keeps pcbnew from snapping to the demos' own items, so each board draws the same shapes; the last step's closing click snaps (no Shift). Ctrl is mods 2. The point editor's steps draw left of the board outline (negative x), where no item is.",
+  "comment": "Shift (mods 1) keeps pcbnew from snapping to the demos' own items, so each board draws the same shapes; the last step's closing click snaps (no Shift). Ctrl is mods 2. The point editor's steps draw left of the board outline (negative x), where no item is. M11 c3: texts, text boxes and tables left of the outline (x < -45); their dialogs are OK'd with some controls changed.",
   "steps": [
     {"by": "a", "do": "draw", "tool": "line", "layer": "F.Silkscreen", "expectGroups": 2, "events": [["click", 5, 5, 1], ["motion", 10, 5.3, 1], ["motion", 15, 5, 1], ["click", 15, 5, 1], ["motion", 15.2, 12, 1], ["click", 15.2, 12, 1], ["motion", 20, 14, 1], ["action", "cancel"], ["action", "cancel"]]},
     {"by": "b", "do": "draw", "tool": "line", "layer": "F.Silkscreen", "expectGroups": 2, "events": [["click", 5, 20, 1], ["click", 15, 20, 1], ["motion", 15, 25, 1], ["action", "deleteLastPoint"], ["motion", 12, 26, 1], ["action", "cancel"], ["action", "cancel"]]},
@@ -30,6 +30,16 @@
     {"by": "b", "do": "pointEdit", "select": [-20, 28], "expectGroups": 0, "events": [["motion", -17, 25, 1], ["down", -17, 25, 1], ["drag", -15, 25, 1], ["cancel"]]},
     {"by": "b", "do": "pointEdit", "select": [-20, 28], "expectGroups": 1, "events": [["motion", -17, 25, 1], ["down", -17, 25, 1], ["drag", -16, 26, 1], ["drag", -15, 27, 1], ["up", -15, 27, 1]]},
     {"by": "b", "do": "undo"},
-    {"by": "a", "do": "pointEdit", "select": [-20, 28], "expectGroups": 0, "events": [["motion", -50, 60, 1], ["down", -50, 60, 1], ["drag", -49, 61, 1], ["up", -49, 61, 1]]}
+    {"by": "a", "do": "pointEdit", "select": [-20, 28], "expectGroups": 0, "events": [["motion", -50, 60, 1], ["down", -50, 60, 1], ["drag", -49, 61, 1], ["up", -49, 61, 1]]},
+    {"by": "a", "do": "draw", "tool": "text", "layer": "F.Silkscreen", "at": [-80, 5], "expectGroups": 1, "events": [["dialog", {"text": "SharedCopper"}], ["motion", -78, 6, 1], ["click", -78, 6, 1], ["action", "cancel"]]},
+    {"by": "b", "do": "draw", "tool": "text", "layer": "F.Silkscreen", "expectGroups": 1, "events": [["dialog", {"text": "Moved by\nthe dialog", "x": -80, "y": 15, "italic": true}], ["action", "cancel"]]},
+    {"by": "a", "do": "draw", "tool": "text", "layer": "F.Silkscreen", "at": [-80, 25], "expectGroups": 0, "events": [["dialog", false], ["action", "cancel"]]},
+    {"by": "b", "do": "draw", "tool": "textBox", "layer": "F.Fab", "expectGroups": 1, "events": [["click", -80, 30, 1], ["click", -65, 36, 1], ["dialog", {"text": "A text box\nwith two lines", "border": true, "borderWidth": 150000}], ["action", "cancel"]]},
+    {"by": "a", "do": "draw", "tool": "table", "layer": "F.Silkscreen", "expectGroups": 1, "events": [["click", -80, 45, 1], ["motion", -65, 50, 1], ["motion", -50, 55, 1], ["click", -50, 55, 1], ["dialog", {"setCells": [[0, 0, "Ref"], [1, 0, "Last"]], "border": true, "headerBorder": true, "borderWidth": 120000, "rowSeparators": true, "colSeparators": true, "separatorsWidth": 100000}], ["action", "cancel"]]},
+    {"by": "b", "do": "textProps", "select": [-76, 5.6], "expectGroups": 1, "controls": {"height": 1500000, "width": 1500000, "bold": true, "layer": "B.Silkscreen", "mirrored": true, "orientation": 90}},
+    {"by": "a", "do": "textProps", "select": [-72, 33], "expectGroups": 1, "controls": {"text": "Edited box", "hAlign": "center", "vAlign": "center", "borderStyle": "dash"}},
+    {"by": "a", "do": "pointEdit", "select": [-72, 33], "expectGroups": 1, "events": [["motion", -65, 36, 1], ["down", -65, 36, 1], ["drag", -63, 37, 1], ["drag", -62, 38, 1], ["up", -62, 38, 1]]},
+    {"by": "b", "do": "textProps", "select": [-77, 47], "expectGroups": 1, "controls": {"border": false, "headerBorder": false}},
+    {"by": "b", "do": "undo"}
   ]
 }

@@ -42,8 +42,9 @@ in the app), or press `?` in either editor for keyboard shortcuts.
   To, and Create Array run KiCad's own code, with polar entry, the local origin, and polar coordinates in the status
   bar.
 - **Drawing** (M11): pcbnew's drawing tools for lines, arcs (in all five arc modes), rectangles, circles, polygons,
-  Bézier curves, ellipses, and elliptical arcs, with pcbnew's snapping and shortcuts. Selecting a shape shows pcbnew's
-  edit handles to reshape it, and each drawn shape or handle drag is one undo step.
+  Bézier curves, ellipses, elliptical arcs, text, text boxes, and tables, with pcbnew's snapping, shortcuts, and Text,
+  Text Box, and Table Properties dialogs. Selecting a shape or text box shows pcbnew's edit handles to reshape it, and
+  each drawn item, dialog change, or handle drag is one undo step.
 - **Properties and pads** (M11): KiCad's Properties panel edits one or more selected board items, including adding,
   renaming, and removing footprint fields and custom properties, each applied across the selection as one undo step.
   Edit Text and Graphics Properties updates text, fields, graphics, and dimensions across the board as one undo step.

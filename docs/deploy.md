@@ -597,7 +597,20 @@ Everyone who can write to the repo edits the same live board under their account
     committed segment), `End` finishes an arc or curve, `/` switches an arc's direction, `Ctrl++` and `Ctrl+-` change
     the line width, and `Esc` cancels the shape, then exits the tool. Each shape is one undo step, and collaborators
     see it as you draw.
-  - **Edit points** (select a line, arc, rectangle, circle, ellipse, elliptical arc, polygon, or Bézier curve):
+  - **Text, text boxes, and tables** (the Draw menu, or `Ctrl+Shift+T` for text at the pointer; `Alt+Shift+T` when the browser
+    reserves `Ctrl+Shift+T`): pcbnew's Draw Text,
+    Draw Text Boxes, and Draw Tables. Text opens KiCad's Text Properties dialog first (from the menu, at the pointer's
+    last position on the board); after **OK** the text follows the pointer and a click places it (or it is placed at
+    once if you changed its position in the dialog). A text box is drawn like a rectangle, then its Text Box
+    Properties dialog opens. A table starts with a click; moving the pointer sizes it in whole cells, and a second
+    click opens Table Properties to fill in the cells and choose its borders and separators. **Cancel** in a dialog
+    discards the new item. Each placed item is one undo step.
+  - **Text Properties, Text Box Properties, and Table Properties** (right-click a text, a footprint's reference,
+    value, field, or text, a text box, or a table ▸ **Properties…**, or press `E` with one selected): KiCad's dialogs
+    for the text and its layer, font, size, thickness, style, justification, position, and orientation; a text box's
+    border; and a table's cell contents, borders, and separators. Each change is one undo step.
+  - **Edit points** (select a line, arc, rectangle, circle, ellipse, elliptical arc, polygon, Bézier curve, or text
+    box):
     pcbnew's edit handles appear on the shape; drag one to reshape it. Handles snap as when drawing (`Shift` turns off
     snapping to other items' points; `Ctrl` turns off grid snapping and the 45° angle constraint). Shapes joined to the
     dragged point by geometric constraints move along, and `Esc` during a drag restores the handle. Each drag is one

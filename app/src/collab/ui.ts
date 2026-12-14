@@ -25,9 +25,10 @@ import { askExport, type ExportReport } from "./export-report";
 import { FabOutputsDialog } from "./fab-outputs";
 import { TextGraphicsDialog } from "./text-graphics-dialog";
 import { PadActions, PadDialog } from "./pad-dialog";
-import { BoardContextMenu } from "./context-menu";
+import { BoardContextMenu, TEXT_CLASSES } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
+import { TextPropertiesDialog } from "./text-dialog";
 import { PointEditor } from "./point-edit";
 import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { TuningSettingsDialog } from "./tuning-dialog";
@@ -222,7 +223,7 @@ const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place", string>
 };
 
 /** pcbnew's Ctrl+Shift keys of its drawing tools. */
-const DRAW_KEYS: Record<string, PcbDrawToolName> = { l: "line", a: "arc", c: "circle", p: "polygon", b: "bezier" };
+const DRAW_KEYS: Record<string, PcbDrawToolName> = { l: "line", a: "arc", c: "circle", p: "polygon", b: "bezier", t: "text" };
 
 export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -877,8 +878,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onMessage: (text) => page.status(text),
     onSelection: () => void tool.refresh(),
     onTuningSettings: () => tuningDialog.open(drawing.state.tuning),
+    // pcbnew's dialog of the new text, text box or table, before it is placed
+    onDialog: (d, submit) => textDialog.ask(d, submit),
   });
   const tuningDialog = new TuningSettingsDialog(drawing, (text) => page.status(text));
+  // pcbnew's Text Properties, Text Box Properties and Table Properties (Properties…, E; the drawing tools)
+  const textDialog = new TextPropertiesDialog({ client: page.client, session, status: page.status });
   const drawHint = new DrawingHint(drawing, page.stage, () => view.layers, () => tuningDialog.open(drawing.state.tuning));
   const drawBtn = $<HTMLButtonElement>("tool-draw");
   const drawMenu = new PopupMenu(document.body);
@@ -1072,6 +1077,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     placement,
     setTool,
     focusProperties: () => inspector.focusPrimary(),
+    openTextProperties: (kiid) => void textDialog.open(kiid),
     pads: {
       open: (kiid) => void padDialog.open(kiid),
       copy: (kiid) => void padActions.copy(kiid),
@@ -1337,9 +1343,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       return;
     }
     const mod = e.ctrlKey || e.metaKey;
-    // pcbnew's drawing tools' keys (Ctrl+Shift+L lines, A arcs, C circles, P polygons, B curves):
-    // the pointer is the first point, as a hotkey's position is in pcbnew
-    const drawKey = mod && e.shiftKey && !e.altKey ? DRAW_KEYS[e.key.toLowerCase()] : undefined;
+    // pcbnew's drawing tools' keys (Ctrl+Shift+L lines, A arcs, C circles, P polygons, B curves, T text):
+    // the pointer is the first point, as a hotkey's position is in pcbnew. Browsers keep Ctrl+Shift+T (reopen
+    // a closed tab), so Draw Text is Alt+Shift+T too (by e.code: macOS's Option changes e.key).
+    const drawKey =
+      mod && e.shiftKey && !e.altKey
+        ? DRAW_KEYS[e.key.toLowerCase()]
+        : e.altKey && e.shiftKey && !mod && e.code === "KeyT"
+          ? "text"
+          : undefined;
     if (drawKey) {
       e.preventDefault();
       startDrawing(drawKey, page.coords.last ?? tool.pointer);
@@ -1362,7 +1374,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void positionRelative.open();
       return;
     }
-    if (toolName === "select" && ((k === "t" && mod && !e.shiftKey) || ((k === "t" || e.code === "KeyT") && e.altKey && !mod))) {
+    if (toolName === "select" && ((k === "t" && mod && !e.shiftKey) || ((k === "t" || e.code === "KeyT") && e.altKey && !mod && !e.shiftKey))) {
       e.preventDefault();
       void createArray.open();
       return;
@@ -1438,9 +1450,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     }
     if (k === "e" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
-      // pcbnew: Properties on a pad opens its Pad Properties dialog
+      // pcbnew: Properties on a pad opens its Pad Properties dialog, on a text, field, text box or table its
+      // text dialog
       const only = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
       if (only?.class === "PAD") void padDialog.open(only.kiid);
+      else if (only && TEXT_CLASSES.has(only.class)) void textDialog.open(only.kiid);
       else inspector.focusPrimary();
     } else if (k === "l" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
@@ -1573,6 +1587,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     fabOutputs,
     textGraphics,
     padDialog,
+    textDialog,
     padActions,
     boardSetup,
     downloadProjectFile: (anchor: HTMLElement) =>

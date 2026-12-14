@@ -66,7 +66,8 @@
  *   properties added, removed, renamed); Edit Text and Graphics Properties (global_edit.h):
  *   boardTextAndGraphicsInfo(h), boardEditTextAndGraphics(h, json) -> ops; Pad Properties (pad_properties.h):
  *   boardPadProperties(h, kiid), boardSetPadProperties(h, json) -> ops, boardPadSettings(h, json) -> ops (copy,
- *   paste and push pad properties);
+ *   paste and push pad properties); the text dialogs (text_properties.h): boardTextProperties(h, json),
+ *   boardSetTextProperties(h, json) -> ops;
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
  *   boardSetupStackup(h, json) -> the stackup for a copper layer count, and Export to Clipboard's text
  *
@@ -93,7 +94,7 @@
  *   routerDragEnd(h, x, y, mods), routerDragCancel(h)
  *
  * Drawing tools (pcb_drawing.h; every call returns JSON {ok, tool, inProgress, layer, preview?, ops?, ...}):
- *   pcbDrawTool(h, json), pcbDrawEvent(h, json), pcbDrawLayer(h, layer), pcbDrawState(h)
+ *   pcbDrawTool(h, json), pcbDrawEvent(h, json), pcbDrawLayer(h, layer), pcbDrawDialog(h, json), pcbDrawState(h)
  * Point editing (point_edit.h; {ok, active, hovered, dragging, points, ops?}): pointEditBegin(h),
  *   pointEditEvent(h, json), pointEditEnd(h)
  *
@@ -157,6 +158,7 @@
 #include "point_edit.h"
 #include "router.h"
 #include "model_scenes.h"
+#include "text_properties.h"
 #include "pcb_exports.h"
 #include "selection.h"
 #include "viewer.h"
@@ -520,6 +522,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardEditTextAndGraphics", &SHAREDCOPPER::BoardEditTextAndGraphics );
     emscripten::function( "boardPadProperties", &SHAREDCOPPER::BoardPadProperties );
     emscripten::function( "boardSetPadProperties", &SHAREDCOPPER::BoardSetPadProperties );
+    emscripten::function( "boardTextProperties", &SHAREDCOPPER::BoardTextProperties );
+    emscripten::function( "boardSetTextProperties", &SHAREDCOPPER::BoardSetTextProperties );
     emscripten::function( "boardPadSettings", &SHAREDCOPPER::BoardPadSettings );
 
     emscripten::function( "viewerCreate", &viewerCreate );
@@ -591,6 +595,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbDrawTool", &SHAREDCOPPER::PcbDrawTool );
     emscripten::function( "pcbDrawEvent", &SHAREDCOPPER::PcbDrawEvent );
     emscripten::function( "pcbDrawLayer", &SHAREDCOPPER::PcbDrawLayer );
+    emscripten::function( "pcbDrawDialog", &SHAREDCOPPER::PcbDrawDialog );
     emscripten::function( "pcbDrawState", &SHAREDCOPPER::PcbDrawState );
     emscripten::function( "pointEditBegin", &SHAREDCOPPER::PointEditBegin );
     emscripten::function( "pointEditEvent", &SHAREDCOPPER::PointEditEvent );

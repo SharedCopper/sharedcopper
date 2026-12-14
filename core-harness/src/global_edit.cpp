@@ -53,28 +53,6 @@ std::string err( const std::string& aMessage )
 }
 
 
-/// The fonts the dialog's font choice lists (FONT_CHOICE::RefreshFonts(): KiCad's, then the system's sorted)
-std::vector<std::string> fontNames()
-{
-    std::vector<std::string> names;
-    Fontconfig()->ListFonts( names, std::string( Pgm().GetLanguageTag().utf8_str() ) );
-
-    wxArrayString sorted;
-
-    for( const std::string& name : names )
-        sorted.Add( wxString::FromUTF8( name ) );
-
-    sorted.Sort();
-
-    std::vector<std::string> out{ utf8( KICAD_FONT_NAME ) };
-
-    for( const wxString& name : sorted )
-        out.push_back( utf8( name ) );
-
-    return out;
-}
-
-
 /// The dialog's controls, as a request gives them (left out: "-- leave unchanged --")
 struct SETTINGS
 {
@@ -375,6 +353,28 @@ bool optionalOf( const json& aValues, const char* aKey, std::optional<T>& aOut )
 } // namespace
 
 
+/// The fonts the dialog's font choice lists (FONT_CHOICE::RefreshFonts(): KiCad's, then the system's sorted)
+std::vector<std::string> SHAREDCOPPER::FontNames()
+{
+    std::vector<std::string> names;
+    Fontconfig()->ListFonts( names, std::string( Pgm().GetLanguageTag().utf8_str() ) );
+
+    wxArrayString sorted;
+
+    for( const std::string& name : names )
+        sorted.Add( wxString::FromUTF8( name ) );
+
+    sorted.Sort();
+
+    std::vector<std::string> out{ utf8( KICAD_FONT_NAME ) };
+
+    for( const wxString& name : sorted )
+        out.push_back( utf8( name ) );
+
+    return out;
+}
+
+
 std::string SHAREDCOPPER::BoardTextAndGraphicsInfo( int aBoard )
 {
     BOARD* board = GetBoard( aBoard );
@@ -416,7 +416,7 @@ std::string SHAREDCOPPER::BoardTextAndGraphicsInfo( int aBoard )
         defaults.push_back( r );
     }
 
-    return json{ { "ok", true }, { "layers", layers }, { "fonts", fontNames() }, { "defaults", defaults } }.dump();
+    return json{ { "ok", true }, { "layers", layers }, { "fonts", SHAREDCOPPER::FontNames() }, { "defaults", defaults } }.dump();
 }
 
 
@@ -501,7 +501,7 @@ std::string SHAREDCOPPER::BoardEditTextAndGraphics( int aBoard, const std::strin
 
     if( values.contains( "font" ) && !values["font"].is_null() )
     {
-        std::vector<std::string> fonts = fontNames();
+        std::vector<std::string> fonts = SHAREDCOPPER::FontNames();
 
         if( !values["font"].is_string()
             || std::find( fonts.begin(), fonts.end(), values["font"].get<std::string>() ) == fonts.end() )

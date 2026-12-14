@@ -30,6 +30,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+Shift+C` | Draw circles starting at pointer |
 | `Ctrl+Shift+P` | Draw polygons starting at pointer |
 | `Ctrl+Shift+B` | Draw Bézier curves starting at pointer |
+| `Ctrl+Shift+T` or `Alt+Shift+T` | Draw text at pointer |
 | `7` | Tune the length of a single track |
 | `8` | Tune the length of a differential pair |
 | `9` | Tune the skew of a differential pair |
@@ -38,7 +39,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 
 | Keys | Action |
 |---|---|
-| `E` | Focus Inspector properties, or open Pad Properties for one selected pad |
+| `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, or table |
 | `M` | Move selection or item under pointer: it follows the pointer until you click (`Esc` puts it back) |
 | `D` | Drag with the router: tracks and vias drag 45°, a footprint's tracks follow it; anything else moves as with `M` |
 | `R` | Rotate counter-clockwise by the rotation angle, 90° unless changed (in place, while dragging, or while placing a footprint) |

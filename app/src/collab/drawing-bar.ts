@@ -34,10 +34,16 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   ellipseArc: ["Click a corner of the bounding box", "Click the opposite corner, then set the start and end angles"],
   bezier: ["Click the start", "Click the first control point, the end, and then the second control point"],
   polygon: ["Click the first corner", "Click the next corner; double-click or click the first corner to close"],
+  text: ["Click where the text goes (opens Text Properties)", "Click to place the text"],
+  textBox: ["Click a corner", "Click the opposite corner (opens Text Box Properties)"],
+  table: ["Click a corner", "Move to size the table, then click (opens Table Properties)"],
   tuneSingle: ["Click a track where the pattern starts", "Click where the pattern ends"],
   tuneDiffPair: ["Click a track of a differential pair where the pattern starts", "Click where the pattern ends"],
   tuneSkew: ["Click the track of a differential pair to lengthen, where the pattern starts", "Click where the pattern ends"],
 };
+
+/** The tools that draw lines (points to take back; a width to change but for the text box). */
+const LINE_TOOLS = new Set<PcbDrawToolName>(["line", "arc", "rectangle", "circle", "ellipse", "ellipseArc", "bezier", "polygon", "textBox"]);
 
 /** The Draw menu: the drawing tools, then the length tuning tools. */
 export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
@@ -166,14 +172,15 @@ export class DrawingHint {
     this.status.dataset.status = s.tuning?.placing ? (s.tuning.status ?? "") : "";
     // (a pattern goes on its track's layer, with its width)
     this.layerBtn.hidden = tuning;
-    this.widthGroup.hidden = tuning;
+    // (a text box's border is its dialog's; texts and tables have none)
+    this.widthGroup.hidden = !LINE_TOOLS.has(s.tool) || s.tool === "textBox";
     this.tuneSteps.hidden = !(tuning && busy);
     this.tuneSettings.hidden = !tuning;
     this.layerBtn.textContent = `Layer: ${s.layerName ?? ""}`;
     this.widthText.textContent = s.width !== undefined ? formatMm(s.width) : "";
     this.arcModeBtn.hidden = s.tool !== "arc";
     this.arcModeBtn.textContent = `Mode: ${PCB_ARC_MODES.find((m) => m.mode === s.arcMode)?.label ?? ""}`;
-    this.undoPoint.hidden = !busy || tuning;
+    this.undoPoint.hidden = !busy || !LINE_TOOLS.has(s.tool);
     this.close.hidden = !(busy && s.tool === "polygon");
     this.finish.hidden = !(busy && (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier"));
     this.cancel.textContent = busy ? "Cancel" : "Done";

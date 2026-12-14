@@ -10,6 +10,7 @@
 #define SHAREDCOPPER_GLOBAL_EDIT_H
 
 #include <string>
+#include <vector>
 
 namespace SHAREDCOPPER
 {
@@ -26,6 +27,10 @@ std::string BoardTextAndGraphicsInfo( int aBoard );
 /// "visible"?, "font"?, "centerOnFootprint"?} (left out: unchanged; nm)}. One commit: {"ok", "ops",
 /// "count"} (the items the scope and filters picked).
 std::string BoardEditTextAndGraphics( int aBoard, const std::string& aJson );
+
+/// The fonts a dialog's font choice lists (FONT_CHOICE::RefreshFonts(): KiCad's, then the system's,
+/// sorted).
+std::vector<std::string> FontNames();
 } // namespace SHAREDCOPPER
 
 #endif
