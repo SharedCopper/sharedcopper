@@ -143,6 +143,18 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        until Apply, a move sent 3.7 s after its rebuild and its answer taken, a save with nothing changed sends nothing,
        copper + move as two proposals (the copper applied at once), reconnect after a drop pulls once, unlink stops
        and forgets the code. `link-test.ts` (the manual Send splits the same way) and `mates-test.ts` pass.
+   - [x] Server follow-ups from the add-in's report (noook, 2026-12-14; `mcad-test.ts` 60 pass, 7 new):
+     - A refused change is remembered (`boards/<id>/mcad/<peer>/refused.json`: key -> the change as refused) and left
+       out of pulls while the board's object is as refused, so a live add-in isn't asked again at every board change.
+       The board changing it again offers it again; so does `pull?again=1`.
+     - A link code for an unlinked peer gets `410` ("this link was removed on SharedCopper: link the board again")
+       instead of falling through to the board's access (401 private, 404 public). An `scp_` API key never counts.
+     - Found while testing it: an answer to our proposal never accepted an object with the peer's identifier (a
+       copper area or keepout the peer made): IDX answers are stubs (identifier + Accept), and `readAnswerIdx` mapped
+       only our own identifiers to object keys, so the board's version of the peer's areas was re-offered on every
+       pull. Answers now also carry acceptance by identifier (`Answer.byIdentifier`), matched against the identifier
+       each object was offered under.
+   - [ ] Add-in: the Pull button sends `pull?again=1`; treat `410` as unlinked (forget the code, say so).
    - [ ] End to end on Quasar against app.sharedcopper.com.
 7. [ ] **Stretch: KiCad desktop as a peer** (user, 2026-12-14: "can we make this plugin work, or at least possibly
        work, with kicad directly (via a plugin there too)?"). The add-in's server link becomes a seam (`IEcadLink`)
