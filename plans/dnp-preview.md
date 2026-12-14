@@ -56,10 +56,10 @@ sets it on its three applied Update PCBs; the second follows a Footprint change 
 - [x] Commit to master (`ba21de1`, removes the `ISSUES.md` entry), pushed; image build green (run 49184763671,
   `a2eb038`, which includes it; `ba21de1`'s own run was superseded)
 - [x] app.sharedcopper.com runs it: `/health` shows `a2eb038` (checked 2026-12-13, evening PST)
-- [ ] Upstream issue: Cameron said yes to the first draft; the duplicate search turned up #24586, so the draft below
-  gained a "Related" line and a version line, and waits for a yes on that text
+- [x] Upstream issue filed with Cameron's yes (new issue, no comment on #24586):
+  [kicad#26297](https://gitlab.com/kicad/code/kicad/-/work_items/26297), 2026-12-13
 
-## Upstream (draft, not posted: needs Cameron's yes)
+## Upstream (posted as kicad#26297)
 
 Target: KiCad issue tracker, `gitlab.com/kicad/code/kicad` (an accepted issue before any MR).
 

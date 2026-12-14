@@ -1,7 +1,8 @@
 # Upstream candidates
 
 A living list of what SharedCopper could give back, sorted by who it helps. **Nothing here is
-being sent yet** (Cameron, 2026-11-25: no direct contributions for a while). When that changes,
+being sent yet** (Cameron, 2026-11-25: no direct contributions for a while), except entries that
+link a filed issue. When that changes,
 every issue or merge request needs Cameron's yes on the exact text first, and KiCad wants a
 lead-team-accepted issue before a merge request (prior-art §4.3).
 
@@ -27,7 +28,8 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0111** Update PCB from Schematic's preview lists "Add <ref> 'Do not place' fabrication attribute." for a plain
   footprint swap (no variants), which the update doesn't do: the variant pass judges the base footprint by its board
   ID, which a dry run hasn't changed yet. An update that keeps the footprint (replacement off, or locked) did mark it
-  Do not place. Still in master as of `d38a98fc` (2026-12-13).
+  Do not place. Still in master as of `d38a98fc` (2026-12-13). Filed with Cameron's yes as
+  [kicad#26297](https://gitlab.com/kicad/code/kicad/-/work_items/26297).
 - **0066** Assign Footprints hides an empty Footprint field before staging: undo doesn't show it again.
 - **0042, 0043, 0044, 0051** Output that depends on the C++ standard library (`std::sort` ties):
   netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.
