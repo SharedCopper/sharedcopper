@@ -156,7 +156,11 @@ export class PopupMenu {
       }
       menu.append(b);
     }
-    menu.addEventListener("keydown", (e) => this.key(e));
+    menu.addEventListener("keydown", (e) => {
+      this.key(e);
+      // A key the menu took is not the page's too (its Esc would otherwise reach the page's shortcuts once closed)
+      if (e.defaultPrevented) e.stopPropagation();
+    });
     menu.addEventListener("pointerleave", () => {
       if (this.child) return;
       if (document.activeElement instanceof HTMLElement && menu.contains(document.activeElement)) menu.focus();

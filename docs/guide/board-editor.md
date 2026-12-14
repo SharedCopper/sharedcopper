@@ -143,8 +143,8 @@ Vias with a per-layer padstack keep their size.
 ### Length tuning
 
 KiCad's tuning patterns (meanders) lengthen a track to a target: press `7` for **Tune Length of a Single Track**, `8`
-for **Tune Length of a Differential Pair**, or `9` for **Tune Skew of a Differential Pair** (or pick them at the end of
-the **Draw** menu).
+for **Tune Length of a Differential Pair**, or `9` for **Tune Skew of a Differential Pair** (or pick them near the end
+of the **Draw** menu).
 
 1. Point at a track: the card at the bottom of the canvas names its net.
 2. Click where the pattern starts, then move the pointer along the track: the meanders follow it, on the side of the
@@ -161,6 +161,23 @@ custom rules** to use these targets over the rules'. They apply to the pattern b
 A placed pattern is one item: select it to see its properties in the Inspector, where changing its target length,
 spacing, or amplitude lays it out again. Deleting it deletes its meanders. Everyone connected sees the pattern as you
 place it, and each pattern is one undoable change.
+
+### Placing vias
+
+**Place Vias** (`Ctrl+Shift+X`, or the end of the **Draw** menu) places free-standing through vias, outside a route.
+A via in the current size follows the pointer, and the card at the bottom of the canvas shows its diameter and
+drill; `'` / `\` step through the pre-defined via sizes. Each click places one via and readies the next.
+
+- The via snaps to the grid and to nearby tracks, pads, and copper shapes, as **Magnetic items** in KiCad. Hold
+  `Shift` to skip the item snapping, or `Ctrl` to ignore the grid.
+- It takes the net of the track, pad, or copper shape it snaps to; in empty space it has no net. A via snapped to a
+  track splits the track there.
+- On a zone fill and nothing else, it takes the zone's net. Over overlapping fills of different nets, the
+  **Select Net** menu asks which (click one, or press `1`-`9`); `Esc` closes the menu without placing the via.
+- If the via would violate DRC (clearance to another net's copper, for example), it is not placed, and the status
+  bar says so.
+
+`Esc` ends the tool. Each via is one undoable change.
 
 ## Copper zones
 

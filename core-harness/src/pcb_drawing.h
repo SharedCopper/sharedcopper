@@ -11,8 +11,10 @@
  * "ellipse", "arc" (Ctrl+Shift+A), "ellipseArc", "bezier" (Ctrl+Shift+B), "polygon" (graphic
  * polygon, Ctrl+Shift+P), "text" (Ctrl+Shift+T), "textBox", "table", the length tuning tools
  * "tuneSingle" (7), "tuneDiffPair" (8) and "tuneSkew" (9) (PlaceTuningPattern(), with the board's
- * GENERATOR_TOOL: hover a track, click where the pattern starts, click where it ends), or "" (none:
- * the selection tool). Shapes go on the active layer (the viewer's, PcbDrawLayer()); a tuning
+ * GENERATOR_TOOL: hover a track, click where the pattern starts, click where it ends), "via"
+ * (Place Vias, Ctrl+Shift+X: a via in the current via size follows the pointer, snapping to tracks,
+ * pads and graphics; each click places one on the net of what it lands on, splitting a track
+ * there; a place that violates DRC is refused with a "message"), or "" (none: the selection tool). Shapes go on the active layer (the viewer's, PcbDrawLayer()); a tuning
  * pattern's first click makes its track's layer the active one. Points are world coordinates in nm;
  * modifier bits (aMods): 1 Shift (no snapping to items), 2 Ctrl (off the grid, and pcbnew's angle
  * snap override), 4 Alt.
@@ -32,7 +34,10 @@
  * ("short"|"long"|"tuned"), "ruleTarget" (the target is a rule's), "tracks" (the tuned path:
  * [{"layer", "width", "pts": [x0, y0, ...]}])}, "dialog"? (a new text's, text box's or table's
  * properties dialog, as text_properties.h describes it: the tool waits for PcbDrawDialog()).
- * A text or table being placed is "inProgress" too ("preview": its strokes or cells).
+ * A text or table being placed is "inProgress" too ("preview": its strokes or cells). Place Vias'
+ * via is "preview" too (with "via": {"x", "y", "size", "drill"}), and where pcbnew asks which net
+ * a via takes (it lands on several nets' zone fills and nothing else) "choices": [{"code", "name"}]
+ * is its "Select Net:" menu: the tool waits for a "choose" event.
  *
  * The text tool's first click makes a text (with a hotkey's "at", or from the toolbar with pcbnew's
  * immediate actions, the tool's start does) and opens its dialog; after OK the text follows the
@@ -57,7 +62,9 @@ std::string PcbDrawTool( int aBoard, const std::string& aJson );
 /// One event: {"type": "motion"|"click"|"double", "x", "y", "mods"} or {"type": "action",
 /// "action": "cancel" (Esc)|"finish" (End)|"deleteLastPoint" (Backspace)|"closeOutline"|
 /// "arcPosture" (/)|"cycleArcMode"|"arcMode" (with "arcMode")|"incWidth" (Ctrl++)|"decWidth"
-/// (Ctrl+-)|"spacingIncrease" (1)|"spacingDecrease" (2)|"amplIncrease" (3)|"amplDecrease" (4)},
+/// (Ctrl+-)|"spacingIncrease" (1)|"spacingDecrease" (2)|"amplIncrease" (3)|"amplDecrease" (4)|
+/// "trackViaSizeChanged" (the via size changed: Place Vias' via takes it)}, {"type": "choose",
+/// "net": a code from "choices" or null (the menu cancelled: the via is not placed)},
 /// or {"type": "tuning", "settings"} (the tuning tool's settings dialog's OK: any of the "settings"
 /// fields, for the pattern being placed and the next ones). A cancel with nothing in progress ends
 /// the tool ("tool" is "" after it).

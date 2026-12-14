@@ -29,8 +29,10 @@
 #include <geometry/shape_segment.h>
 #include <geometry/shape_simple.h>
 #include <pcb_shape.h>
+#include <netinfo.h>
 #include <pcb_table.h>
 #include <pcb_tablecell.h>
+#include <pcb_track.h>
 #include <pcbnew_settings.h>
 #include <preview_items/polygon_geom_manager.h>
 #include <router/pns_arc.h>
@@ -54,9 +56,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
+#include <vector>
 
 using json = nlohmann::json;
 
@@ -81,6 +86,7 @@ const std::map<std::string, const TOOL_ACTION*>& toolActions()
         { "text", &PCB_ACTIONS::placeText },
         { "textBox", &PCB_ACTIONS::drawTextBox },
         { "table", &PCB_ACTIONS::drawTable },
+        { "via", &PCB_ACTIONS::drawVia },
     };
     return actions;
 }
@@ -681,6 +687,32 @@ json stateJson( int aBoard, STATE& st )
         else if( const BOARD_ITEM* item = tool->HostItem() )
         {
             j["preview"] = { { "lines", linesOf( *item ) } };
+
+            // Place Vias: the via that follows the pointer
+            if( item->Type() == PCB_VIA_T )
+            {
+                const PCB_VIA* via = static_cast<const PCB_VIA*>( item );
+
+                j["preview"]["via"] = { { "x", via->GetPosition().x },
+                                        { "y", via->GetPosition().y },
+                                        { "size", via->GetWidth( PADSTACK::ALL_LAYERS ) },
+                                        { "drill", via->GetDrillValue() } };
+            }
+        }
+
+        // Place Vias' "Select Net:" menu the tool waits for
+        if( std::vector<int> nets = tool->HostChoices(); !nets.empty() && board )
+        {
+            json choices = json::array();
+
+            for( int code : nets )
+            {
+                NETINFO_ITEM* net = board->FindNet( code );
+                choices.push_back( { { "code", code },
+                                     { "name", code && net ? utf8( net->GetNetname() ) : "<no net>" } } );
+            }
+
+            j["choices"] = choices;
         }
 
         // A new text's, text box's or table's dialog the tool waits for
@@ -886,6 +918,7 @@ std::string SHAREDCOPPER::PcbDrawEvent( int aBoard, const std::string& aJson )
             { "spacingDecrease", &PCB_ACTIONS::spacingDecrease },
             { "amplIncrease", &PCB_ACTIONS::amplIncrease },
             { "amplDecrease", &PCB_ACTIONS::amplDecrease },
+            { "trackViaSizeChanged", &PCB_ACTIONS::trackViaSizeChanged },
         };
 
         const std::string  name = req.value( "action", "" );
@@ -909,6 +942,34 @@ std::string SHAREDCOPPER::PcbDrawEvent( int aBoard, const std::string& aJson )
         // Actions carry the cursor's position (TOOL_MANAGER::doRunAction())
         evt = action->MakeEvent();
         evt.SetMousePosition( st.pointer );
+    }
+    else if( type == "choose" )
+    {
+        // Place Vias' "Select Net:" menu closed: a net code, or null (cancelled)
+        if( tool->HostChoices().empty() )
+            return json{ { "ok", false }, { "error", "no net choice is open" }, { "tool", st.name } }.dump();
+
+        json              net = req.value( "net", json() );
+        std::vector<int>  nets = tool->HostChoices();
+        std::optional<int> code;
+
+        if( net.is_number_integer() )
+        {
+            if( std::find( nets.begin(), nets.end(), net.get<int>() ) == nets.end() )
+                return json{ { "ok", false }, { "error", "not one of the choices" }, { "tool", st.name } }.dump();
+
+            code = net.get<int>();
+        }
+        else if( !net.is_null() )
+        {
+            return json{ { "ok", false }, { "error", "bad net" }, { "tool", st.name } }.dump();
+        }
+
+        tool->HostChoose( code );
+
+        json j = stateJson( aBoard, st );
+        collect( aBoard, st, j );
+        return j.dump();
     }
     else if( type == "tuning" )
     {

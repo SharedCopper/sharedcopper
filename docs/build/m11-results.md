@@ -666,3 +666,38 @@ the same on M11 c3's run (ISSUES.md). selection S3 (the known flake) and board-s
 disabled after a Constraints entry; WebGPU 23/23) are green on their reruns (8:35 and 8:39 AM PST). An earlier
 run on a1 alone (2026-12-13 11:39 PM-3:57 AM PST (07:39Z-11:57Z)) found project P20's list of the ⋯ menu's
 entries out of date (fixed: it names the new entries).
+
+## Increment a3: Place Vias
+
+KiCad patch 0116. DrawVia's VIA_PLACER moves out of DrawVia, and a VIA_RUN runs doInteractiveItemPlacement()'s
+loop one event at a time beside the other drawing runs (pcbnew with a frame runs DrawVia as before); the placement
+helpers take the board and view instead of the frame. The core's drawing tool "via" previews the via, places it as
+one op group (with the track it splits), and waits on pcbnew's "Select Net:" choice (`choices`, then a "choose"
+event). The page: Place Vias at the end of the Draw menu (Ctrl+Shift+X), the net choice as a menu at the pointer
+(1-9 pick, Esc places nothing), ' and \ for the via size, and the size in the hint card.
+
+Findings: without ROUTER_TOOL VIA_PLACER refuses every via that violates DRC (the core router has no Allow DRC
+violations setting to share). PopupMenu's Esc reached the page's shortcuts after closing the menu and ended the
+running tool (`app/src/collab/menu.ts` now stops a key the menu handled).
+
+### Core (`scripts/place-vias/smoke.sh`)
+
+5 steps on video (a via on a track, splitting it, and one on a pad; a DRC violation refused with KiCad's message;
+the net choice answered and cancelled; Ctrl+Shift+X at the pointer and a zone's net; undo): 5/5 converge native and
+wasm, native == wasm, and the pristine kicad-cli's own save of the final board is ours.
+
+### Two browsers (`scripts/place-vias-test.sh`, Cairo and WebGPU)
+
+V1-V5, 5/5 on both renderers: the Draw menu's entry and the hint card's size; a via on a track (one group, the
+track split, in Bob's save); "Select Net:" on two zones' fills with +5V chosen; the menu's Esc places nothing and
+Esc again ends the tool; Ctrl+Shift+X starting at the pointer, the menu's 1, and undo.
+
+### Size
+
+`kicad-web-core.wasm` 45.20 MiB raw (47,396,115 bytes), +29,995 over a2.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (61 steps, with place-vias-smoke and place-vias) on a3 over master's `07dd12a`,
+2026-12-14 9:37 AM-12:32 PM PST (17:37Z-20:32Z): 58 green. project-sync-oracle, placement (P1's undo, on vme-wren)
+and exchange (X2) fail on master too (ISSUES.md).

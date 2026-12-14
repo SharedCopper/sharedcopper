@@ -24,6 +24,11 @@
 // A new text, text box or table opens its properties dialog where pcbnew opens it (the text's first click, the
 // text box's second, the table's second): the tool waits, and the dialog's OK (its controls) or Cancel goes back
 // to it. After OK a text follows the pointer until a click places it.
+//
+// Place Vias (Ctrl+Shift+X) runs here too: a via in the current via size follows the pointer, snapping to
+// tracks, pads and graphics, and each click places one on the net of what it lands on (pcbnew's DrawVia()). Where
+// it lands on several nets' zone fills and nothing else, pcbnew's "Select Net:" menu opens at the pointer; while it
+// is open others' edits wait.
 
 import type { CoreClient } from "../client";
 import type { LayerInfo, PcbArcMode, PcbDrawAction, PcbDrawResult, PcbDrawToolName, PcbTuneToolName, PcbTuningSettings, TableControls, TextControls, TextDialog } from "../protocol";
@@ -57,6 +62,14 @@ export const PCB_TUNE_TOOLS: { tool: PcbTuneToolName; label: string; key: string
 ];
 
 export const isTuneTool = (tool: PcbDrawToolName): tool is PcbTuneToolName => tool.startsWith("tune");
+
+/** pcbnew's Place Vias (pcb_actions.cpp's drawVia). */
+export const PCB_VIA_TOOL = {
+  tool: "via" as const,
+  label: "Place Vias",
+  key: "Ctrl+Shift+X",
+  icon: `<circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.8"/>`,
+};
 
 /** pcbnew's arc modes (the Draw Arc actions' names). */
 export const PCB_ARC_MODES: { mode: PcbArcMode; label: string }[] = [
@@ -93,6 +106,8 @@ export class PcbDrawingTool implements ToolHandler {
   private queue: Promise<unknown> = Promise.resolve();
   private lastPresence = 0;
   private dialogOpen = false;
+  /** Where the last click was, in CSS pixels (Place Vias' net menu opens there). */
+  private lastCss: Point = { x: 0, y: 0 };
 
   constructor(
     private readonly core: CoreClient,
@@ -183,8 +198,9 @@ export class PcbDrawingTool implements ToolHandler {
     if (this.active) this.motions.push({ x: world.x, y: world.y, mods: modsOf(e) });
   }
 
-  click(world: Point, _css: Point, e: PointerEvent) {
+  click(world: Point, css: Point, e: PointerEvent) {
     if (this.secondPress) return;
+    this.lastCss = css;
     void this.pointerEvent("click", world, modsOf(e));
   }
 
@@ -215,6 +231,11 @@ export class PcbDrawingTool implements ToolHandler {
           else void this.action(id as PcbDrawAction);
         },
       });
+      return;
+    }
+    if (s.tool === "via") {
+      // (PCB_TOOL_BASE's menu: Cancel)
+      this.menu.open({ at: css, label: "Place Vias", items: [items[0]], onChoose: () => void this.action("cancel") });
       return;
     }
     if (s.tool === "polygon") items.push({ id: "closeOutline", label: "Close Outline", disabled: !s.inProgress });
@@ -336,7 +357,27 @@ export class PcbDrawingTool implements ToolHandler {
     if (r.message) this.events.onMessage?.(r.message);
     // (outside this call's turn: the dialog's answer is a call of its own)
     if (r.dialog && !this.dialogOpen) void this.showDialog(r.dialog);
+    if (r.choices?.length && !this.menu.isOpen) this.showNetChoice(r.choices);
     return r;
+  }
+
+  /** Place Vias' "Select Net:" menu (pcbnew numbers the first nine): the choice, or its cancel, goes to the tool. */
+  private showNetChoice(choices: { code: number; name: string }[]) {
+    const answer = (net: number | null) =>
+      void this.serial(() => this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "choose", net })));
+    this.menu.open({
+      at: this.lastCss,
+      label: "Select Net",
+      header: "Select Net:",
+      items: choices.map((c, i) => ({ id: String(c.code), label: c.name, key: i < 9 ? String(i + 1) : undefined })),
+      onChoose: (id) => answer(Number(id)),
+      onCancel: () => answer(null),
+    });
+  }
+
+  /** The net choice Place Vias waits with, if any (tests). */
+  get netChoices() {
+    return this.menu.isOpen && this.state.choices?.length ? this.state.choices : null;
   }
 
   /** The dialog the tool waits with: its OK goes to the tool (an error keeps it open), or Cancel. */
@@ -365,7 +406,8 @@ export class PcbDrawingTool implements ToolHandler {
     if (r.tool !== undefined) this.state = r;
     this.events.onState?.(this.state);
     const now = performance.now();
-    const shape = r.inProgress && r.preview ? { layerName: r.layerName ?? "", lines: r.preview.lines } : null;
+    // (Place Vias' via follows the pointer before any click)
+    const shape = (r.inProgress || r.preview?.via) && r.preview ? { layerName: r.layerName ?? "", lines: r.preview.lines } : null;
     // A tuning pattern being placed: its tuned path, as a route in progress
     const tuned = r.inProgress && r.tuning?.tracks?.length ? r.tuning : null;
     const route = tuned ? { net: tuned.net ?? "", layerName: r.layerName ?? "", tracks: tuned.tracks!, vias: [] } : null;

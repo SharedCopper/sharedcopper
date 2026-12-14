@@ -1096,7 +1096,7 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other sentinel checkouts of this repo with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
 Where to resume (Claude, 2026-12-14, after M11 c3):
 - **c3 is done**: texts, text boxes and tables with their properties dialogs (KiCad patch 0113,
@@ -1326,10 +1326,11 @@ Sub-increments (Claude, 2026-12-13):
   (one commit); Edit Track & Via Properties (bulk).
 - **a2 cleanup and teardrops**: Cleanup Tracks & Vias (TRACKS_CLEANER with the dialog's options; its list of
   changes before Apply) and Edit Teardrops (DIALOG_GLOBAL_EDIT_TEARDROPS: add, remove, set, with its filters).
-- **a3 vias**: Place Vias (free vias), via stitching and via fence (KiCad master's PCB_VIA_STITCH generator in
-  STITCH and GUARD mode: DrawZone's STITCH mode with the properties dialog's values from the host; Exclude From
-  Stitching, Clear Via Stitching Exclusions; editing through the Properties panel).
-- **a4 generator edit handles**: the point editor on generators (a placed tuning pattern's ends, a via stitch
+- **a3 Place Vias** (free vias: DrawVia's VIA_PLACER).
+- **a4 via stitching and via fence** (KiCad master's PCB_VIA_STITCH generator in STITCH and GUARD mode: DrawZone's
+  STITCH mode with the properties dialog's values from the host; Exclude From Stitching, Clear Via Stitching
+  Exclusions; its properties dialog on a placed one). Split from a3 (2026-12-14): two KiCad patches, two merges.
+- **a5 generator edit handles**: the point editor on generators (a placed tuning pattern's ends, a via stitch
   area's outline).
 
 Decisions (increment a1, Claude, 2026-12-13):
@@ -1401,6 +1402,43 @@ Steps (increment a2):
 4. [x] Every suite: m10-all (59 steps) on `c876007`, 2026-12-14 5:35-8:32 AM PST (13:35Z-16:32Z), 54 green;
    project-sync-oracle, placement P1 and exchange X2 red on master too (ISSUES.md), selection S3 and board-setup
    B10 (Cairo) green on their reruns. Merged into master.
+
+Decisions (increment a3, Claude, 2026-12-14):
+- **Place Vias as a drawing tool run** (KiCad patch): DrawVia's VIA_PLACER moves out of DrawVia, and a VIA_RUN runs
+  doInteractiveItemPlacement()'s loop (IPO_REPEAT | IPO_SINGLE_CLICK) one event at a time beside the other runs;
+  with a frame DrawVia runs as before. The placement helpers (ComputeWorstViaClearance, CheckItemDRCViolation,
+  ViaSnapRange, FindSnap*) take the board and view, not the frame (pcb_via_stack.cpp passes its frame's). Without
+  a frame: the active layer, magnetic settings and high contrast mode are the tool's (the viewer's), "Via location
+  violates DRC." is the host's message (HostTakeMessage()), and a via that violates DRC is always refused (VIA_PLACER
+  reads Allow DRC violations from ROUTER_TOOL, which the drawing tool's manager doesn't have; the core router has no
+  such setting to share).
+- **The net choice**: where pcbnew pops "Select Net:" (a via on several nets' zone fills), the run waits:
+  HostChoices() lists the nets, HostChoose() answers (none: the menu's cancel, the via stays unplaced), as the
+  dialogs wait in c3. The page shows it as a menu at the pointer.
+- **Core and page**: pcb_drawing.h's tool "via" (Ctrl+Shift+X); "preview" draws the via being placed, its ops are
+  the placement (one group: the via, and the track it splits). The page's Place Vias button beside the router's.
+  Vias are through vias (pcbnew's `m_CurrentViaType` is never changed by a user action).
+
+Steps (increment a3):
+1. [x] KiCad patch 0116 (VIA_RUN, helpers without a frame), core (pcb_drawing "via", "choose"), smoke steps
+   (`scripts/place-vias/steps.json`): a track (split) and a pad, a DRC violation refused, the net choice answered and
+   cancelled, Ctrl+Shift+X at the pointer, undo; 5/5 native and wasm, native == wasm, kicad-cli's re-save
+   (2026-12-14 9:33 AM PST (17:33Z))
+2. [x] Page (Draw menu entry, Ctrl+Shift+X, "Select Net:" menu, ' and \ for the via size, hint card status), e2e
+   place-vias V1-V5, 5/5 on Cairo and WebGPU
+3. [x] Gemini 4 Neon review, docs (guide: Placing vias). Taken: the hint's "takes the net of any track, pad, or zone",
+   Shift and Ctrl stated exactly (item snapping, grid), copper shapes only, no net in empty space, 1-9 in the menu,
+   the card's diameter and drill. Kept KiCad's "Select Net:" header
+4. [x] Every suite: m10-all (61 steps) on a3 over `07dd12a`, 2026-12-14 9:37 AM-12:32 PM PST (17:37Z-20:32Z), 58
+   green; project-sync-oracle, placement P1 and exchange X2 red on master too (ISSUES.md); `docs/build/m11-results.md`.
+   Merged into master.
+
+Findings (increment a3):
+- The video demo's +5V fill (In2.Cu) doesn't reach the board's top-left corner, so a via there lands on GND alone
+  and no net choice comes up: the steps use (232, 64), (234, 64) and (46, 64) mm from the outline's corner, inside
+  both fills.
+- PopupMenu's Esc closed the menu and then reached the page's shortcuts, which ended the running tool:
+  `app/src/collab/menu.ts` now stops a key the menu handled (`defaultPrevented`) from propagating.
 
 Increment c2 (pcbnew's point editor on graphic shapes) — merged; same worktree and KiCad clone (c2 adds 0096),
 off `76997b4`. Sentinel disk at the start: 394G free.

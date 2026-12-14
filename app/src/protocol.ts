@@ -1066,6 +1066,8 @@ export type PcbDrawToolName =
   | "text"
   | "textBox"
   | "table"
+  /** pcbnew's Place Vias (Ctrl+Shift+X). */
+  | "via"
   | PcbTuneToolName;
 
 /** pcbnew's length tuning tools: Tune Length of a Single Track (7), of a Differential Pair (8), Tune Skew (9). */
@@ -1130,13 +1132,17 @@ export type PcbDrawAction =
   | "spacingIncrease"
   | "spacingDecrease"
   | "amplIncrease"
-  | "amplDecrease";
+  | "amplDecrease"
+  /** The via size changed (Place Vias' via takes it). */
+  | "trackViaSizeChanged";
 
 export type PcbDrawEvent =
   | { type: "motion" | "click" | "double"; x: number; y: number; mods?: number }
   | { type: "action"; action: PcbDrawAction; arcMode?: PcbArcMode }
   /** The tuning tool's settings dialog's OK. */
-  | { type: "tuning"; settings: Partial<Omit<PcbTuningSettings, "timeDomain">> };
+  | { type: "tuning"; settings: Partial<Omit<PcbTuningSettings, "timeDomain">> }
+  /** Place Vias' "Select Net:" menu closed: a code from the choices, or null (cancelled: the via is not placed). */
+  | { type: "choose"; net: number | null };
 
 export interface PcbDrawResult {
   ok: boolean;
@@ -1149,8 +1155,10 @@ export interface PcbDrawResult {
   /** The line width the shape gets, nm. */
   width?: number;
   arcMode?: PcbArcMode;
-  /** The shape or outline being drawn, as polylines (nm). */
-  preview?: { lines: Pt[][] };
+  /** The shape or outline being drawn, as polylines (nm); Place Vias' via that follows the pointer (nm). */
+  preview?: { lines: Pt[][]; via?: { x: number; y: number; size: number; drill: number } };
+  /** Place Vias asks which net the via takes (pcbnew's "Select Net:" menu): the tool waits for a choose event. */
+  choices?: { code: number; name: string }[];
   /** What the call committed (one group). */
   ops?: CapturedOp[];
   /** The ops undo this person's last group (pcbnew's Backspace after a committed line). */

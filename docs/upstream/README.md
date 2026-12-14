@@ -128,7 +128,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   of the board's lists, and the track width a segment gets from the design rules, as functions on a commit and the
   design settings in `tools/track_via_size_ops.cpp`: `BOARD_EDITOR_CONTROL` and
   `PCB_EDIT_FRAME::SetTrackSegmentWidth` call them, and a host without the frame or `edit_track_width.cpp` does
-  too).
+  too), 0116 (Place Vias: `DrawVia()`'s via placer out of the function, taking the drawing tool rather than the
+  frame, and the shared via placement helpers taking the board and view; a host runs it one event at a time, and
+  where pcbnew pops its "Select Net:" menu the run waits for the host's choice).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

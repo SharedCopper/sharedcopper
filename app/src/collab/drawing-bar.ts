@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The board's drawing tools in the page: the toolbar's Draw menu (pcbnew's drawing toolbar, with each
-// tool's key, then the length tuning tools) and, while a tool runs, a hint card over the canvas: what a
+// tool's key, then the length tuning tools and Place Vias) and, while a tool runs, a hint card over the canvas: what a
 // click does now, the active layer and the line width (pcbnew's layer selection and Ctrl++ / Ctrl+-),
 // the arc mode, and the tool's keys as buttons (Delete Last Point, Close Outline, Finish, Cancel). The
 // phone's way to them. A tuning tool's card shows the net, its length against the target and whether
 // it is tuned (pcbnew's tuning status), with the spacing and amplitude steps and the settings.
 
 import type { LayerInfo, PcbArcMode, PcbDrawResult, PcbDrawToolName, PcbTuningState } from "../protocol";
-import { drawableLayers, isTuneTool, PCB_ARC_MODES, PCB_DRAW_TOOLS, PCB_TUNE_TOOLS, type PcbDrawingTool } from "./drawing";
+import { drawableLayers, isTuneTool, PCB_ARC_MODES, PCB_DRAW_TOOLS, PCB_TUNE_TOOLS, PCB_VIA_TOOL, type PcbDrawingTool } from "./drawing";
 import { PopupMenu, type MenuItem } from "./menu";
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -40,12 +40,13 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   tuneSingle: ["Click a track where the pattern starts", "Click where the pattern ends"],
   tuneDiffPair: ["Click a track of a differential pair where the pattern starts", "Click where the pattern ends"],
   tuneSkew: ["Click the track of a differential pair to lengthen, where the pattern starts", "Click where the pattern ends"],
+  via: ["Click to place a via; it takes the net of any track, pad, or zone it lands on", "Choose the via's net"],
 };
 
 /** The tools that draw lines (points to take back; a width to change but for the text box). */
 const LINE_TOOLS = new Set<PcbDrawToolName>(["line", "arc", "rectangle", "circle", "ellipse", "ellipseArc", "bezier", "polygon", "textBox"]);
 
-/** The Draw menu: the drawing tools, then the length tuning tools. */
+/** The Draw menu: the drawing tools, then the length tuning tools and Place Vias. */
 export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
   const item = (t: { tool: string; label: string; key: string; icon: string }): MenuItem => ({
     id: t.tool,
@@ -54,7 +55,7 @@ export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
     accel: "",
     icon: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">${t.icon}</svg>`,
   });
-  return [...PCB_DRAW_TOOLS.map(item), "separator", ...PCB_TUNE_TOOLS.map(item)];
+  return [...PCB_DRAW_TOOLS.map(item), "separator", ...PCB_TUNE_TOOLS.map(item), "separator", item(PCB_VIA_TOOL)];
 }
 
 const STATUS: Record<NonNullable<PcbTuningState["status"]>, string> = { short: "too short", long: "too long", tuned: "tuned" };
@@ -163,15 +164,16 @@ export class DrawingHint {
     }
     const busy = !!s.inProgress;
     const tuning = isTuneTool(s.tool);
-    const label = [...PCB_DRAW_TOOLS, ...PCB_TUNE_TOOLS].find((t) => t.tool === s.tool)?.label ?? "";
+    const label = [...PCB_DRAW_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL].find((t) => t.tool === s.tool)?.label ?? "";
     const hint =
       s.tool === "arc" ? `${ARC_HINTS[s.arcMode ?? "center"]}${busy ? "; / switches direction" : ""}` : HINTS[s.tool][busy ? 1 : 0];
     this.text.textContent = `${label}: ${hint}`;
-    this.status.textContent = tuning ? tuningStatus(s.tuning) : "";
+    const via = s.preview?.via;
+    this.status.textContent = tuning ? tuningStatus(s.tuning) : via ? `Via ${formatMm(via.size)}, drill ${formatMm(via.drill)}` : "";
     this.status.hidden = !this.status.textContent;
     this.status.dataset.status = s.tuning?.placing ? (s.tuning.status ?? "") : "";
-    // (a pattern goes on its track's layer, with its width)
-    this.layerBtn.hidden = tuning;
+    // (a pattern goes on its track's layer, with its width; a via through every layer)
+    this.layerBtn.hidden = tuning || s.tool === "via";
     // (a text box's border is its dialog's; texts and tables have none)
     this.widthGroup.hidden = !LINE_TOOLS.has(s.tool) || s.tool === "textBox";
     this.tuneSteps.hidden = !(tuning && busy);
@@ -183,7 +185,7 @@ export class DrawingHint {
     this.undoPoint.hidden = !busy || !LINE_TOOLS.has(s.tool);
     this.close.hidden = !(busy && s.tool === "polygon");
     this.finish.hidden = !(busy && (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier"));
-    this.cancel.textContent = busy ? "Cancel" : "Done";
+    this.cancel.textContent = busy && s.tool !== "via" ? "Cancel" : "Done";
   }
 
   private openLayers() {

@@ -1,0 +1,14 @@
+{
+  "comment": "M11 a3: Place Vias on the video demo (points in mm from the board outline's top left). (44, 67.6) is on a horizontal F.Cu track (net 219, nothing else within 2.8 mm): the via splits it. (27, 36.2) is C58's pad 1 (SMD, F.Cu, 2 mm from other nets). (278.1, 75.2) is C39's pad 1, 0.28 mm from a B.Cu track of another net: refused. (232, 64), (234, 64) and (46, 64) are 3 mm from any track and 6 mm from any footprint, inside both the GND (In1.Cu) and +5V (In2.Cu) fills: pcbnew asks which net (the +5V fill does not reach the board's top left corner).",
+  "steps": [
+    { "by": "a", "do": "draw", "tool": "via", "expectGroups": 2, "events": [
+      ["click", 44.0, 67.6], ["motion", 30, 40], ["click", 27.0, 36.2], ["action", "cancel"] ] },
+    { "by": "b", "do": "draw", "tool": "via", "expectGroups": 0, "events": [
+      ["click", 278.1, 75.2], ["message", "Via location violates DRC."], ["action", "cancel"] ] },
+    { "by": "b", "do": "draw", "tool": "via", "expectGroups": 1, "events": [
+      ["click", 232, 64], ["choose", "+5V"], ["click", 234, 64], ["choose", null], ["action", "cancel"] ] },
+    { "by": "a", "do": "draw", "tool": "via", "at": [46, 64], "expectGroups": 1, "events": [
+      ["click", 46, 64], ["choose", "GND"], ["action", "cancel"] ] },
+    { "by": "a", "do": "undo" }
+  ]
+}

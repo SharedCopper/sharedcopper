@@ -1,0 +1,1455 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 14 Dec 2026 08:51:59 -0800
+Subject: [PATCH] pcbnew tools: place vias one event at a time without a frame
+
+DrawVia()'s VIA_PLACER moves out of DrawVia() (DRAWING_TOOL::VIA_PLACER) and takes
+the drawing tool rather than the frame: its view, active layer, magnetic settings and
+view controls, and the frame's display options, info bar and layer pair when there
+is one. The shared via placement helpers (ComputeWorstViaClearance,
+CheckItemDRCViolation, ViaSnapRange, FindSnapTrack, FindSnapPad, FindSnapGraphic)
+take the board and the view instead of the frame.
+
+A host without a frame runs Place Vias through HostStart() like the other drawing
+tools: VIA_RUN is doInteractiveItemPlacement()'s loop (IPO_REPEAT | IPO_SINGLE_CLICK)
+one event at a time. Where the placer asks which net a via takes (its "Select Net:"
+menu), the run waits for the host: HostChoices() and HostChoose(). The DRC warning
+is the host's message. The frame's DrawVia() is unchanged.
+---
+ pcbnew/generators/pcb_via_stack.cpp |   10 +-
+ pcbnew/tools/drawing_tool.cpp       | 1063 ++++++++++++++++++---------
+ pcbnew/tools/drawing_tool.h         |   29 +-
+ 3 files changed, 734 insertions(+), 368 deletions(-)
+
+diff --git a/pcbnew/generators/pcb_via_stack.cpp b/pcbnew/generators/pcb_via_stack.cpp
+index 8edbc5856115d513902178e17274d779dbf554b4..91e56ad71e6dd1f09fcc110ca2b7d03b9cef7b36 100644
+--- a/pcbnew/generators/pcb_via_stack.cpp
++++ b/pcbnew/generators/pcb_via_stack.cpp
+@@ -1260,7 +1260,7 @@ int DRAWING_TOOL::PlaceMicroviaStack( const TOOL_EVENT& aEvent )
+     // same way (unless "Allow DRC violations" is enabled in the router settings).
+     DRC_ENGINE* drcEngine = board->GetDesignSettings().m_DRCEngine.get();
+     int         drcEpsilon = board->GetDesignSettings().GetDRCEpsilon();
+-    int         worstClearance = ComputeWorstViaClearance( m_frame, drcEngine );
++    int         worstClearance = ComputeWorstViaClearance( m_frame->GetBoard(), drcEngine );
+     bool        allowDRCViolations = false;
+ 
+     if( ROUTER_TOOL* router = m_toolMgr->GetTool<ROUTER_TOOL>() )
+@@ -1346,7 +1346,7 @@ int DRAWING_TOOL::PlaceMicroviaStack( const TOOL_EVENT& aEvent )
+                         // Candidates are freed below, so their pointers must not seed the rule caches
+                         copper->SetFlags( ROUTER_TRANSIENT );
+ 
+-                        if( CheckItemDRCViolation( copper, m_frame, drcEngine, worstClearance, drcEpsilon ) )
++                        if( CheckItemDRCViolation( copper, getView(), drcEngine, worstClearance, drcEpsilon ) )
+                         {
+                             violates = true;
+                             break;
+@@ -1411,8 +1411,8 @@ int DRAWING_TOOL::PlaceMicroviaStack( const TOOL_EVENT& aEvent )
+                 {
+                     if( mag->tracks != MAGNETIC_OPTIONS::NO_EFFECT )
+                     {
+-                        if( PCB_TRACK* track = FindSnapTrack( m_frame, &probe, aCursor, spanSet,
+-                                                              ViaSnapRange( m_frame ) ) )
++                        if( PCB_TRACK* track = FindSnapTrack( getView(), &probe, aCursor, spanSet,
++                                                              ViaSnapRange( getView() ) ) )
+                         {
+                             return grid.AlignToSegment( aCursor, SEG( track->GetStart(), track->GetEnd() ) );
+                         }
+@@ -1420,7 +1420,7 @@ int DRAWING_TOOL::PlaceMicroviaStack( const TOOL_EVENT& aEvent )
+ 
+                     if( mag->pads != MAGNETIC_OPTIONS::NO_EFFECT )
+                     {
+-                        if( PAD* pad = FindSnapPad( m_frame, &probe, aCursor, spanSet, ViaSnapRange( m_frame ) ) )
++                        if( PAD* pad = FindSnapPad( getView(), &probe, aCursor, spanSet, ViaSnapRange( getView() ) ) )
+                             return pad->GetPosition();
+                     }
+                 }
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index 48fb75a847060bea31925bd1e6ff536cead2d3f8..2728181e1b5606652da70a5360cbb3c4c11adc85 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -75,6 +75,7 @@
+ #include <footprint.h>
+ #include <macros.h>
+ #include <gal/painter.h>
++#include <pcb_painter.h>
+ #include <pad.h>
+ #include <pcb_edit_frame.h>
+ #include <pcb_group.h>
+@@ -1409,6 +1410,48 @@ private:
+ };
+ 
+ 
++/// DrawVia() without a frame: doInteractiveItemPlacement()'s loop (IPO_REPEAT | IPO_SINGLE_CLICK)
++/// with its VIA_PLACER, one event at a time. A via follows the pointer from the start, each click
++/// places one (a commit of its own) and the next one follows. Where the placer would ask which net
++/// a via takes, the run waits for the host's choice (HostChoices(), HostChoose()).
++class DRAWING_TOOL::VIA_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    VIA_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent );
++    ~VIA_RUN() override;
++
++    bool Prepare() override;
++    void Start() override;
++    void Begin() override {}
++    bool Event( TOOL_EVENT& aEvent ) override;
++    bool End( bool aShutdown ) override;
++
++    // (the via follows the pointer from the start: only the net choice holds the board)
++    bool                    InProgress() const override { return !m_choices.empty(); }
++    const BOARD_ITEM*       Item() const override { return m_newItem.get(); }
++    std::optional<VECTOR2D> Primed() const override { return std::nullopt; }
++
++    const std::vector<int>& Choices() const { return m_choices; }
++    void                    Choose( std::optional<int> aNetCode );
++
++private:
++    void makeNewItem( const VECTOR2I& aPosition );
++
++    /// The click on a via that follows the pointer: place it (unless the placer refuses it)
++    void place();
++
++    void cleanup();
++
++    PCB_GRID_HELPER               m_grid;
++    std::unique_ptr<VIA_PLACER>   m_placer;
++    std::unique_ptr<BOARD_COMMIT> m_commit;
++    std::unique_ptr<BOARD_ITEM>   m_newItem;
++    PCB_SELECTION                 m_preview;        // a VIEW_GROUP showing the via
++    bool                          m_previewShown = false;
++    std::vector<int>              m_choices;        // the nets the host is asked to choose from
++};
++
++
+ void DRAWING_TOOL::runShapes( RUN& aRun )
+ {
+     aRun.Begin();
+@@ -1470,6 +1513,10 @@ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEve
+     if( aEvent.IsAction( &PCB_ACTIONS::drawTable ) )
+         return std::make_unique<TABLE_RUN>( *this, aEvent );
+ 
++    // (with a frame DrawVia() runs doInteractiveItemPlacement() itself)
++    if( aEvent.IsAction( &PCB_ACTIONS::drawVia ) )
++        return std::make_unique<VIA_RUN>( *this, aEvent );
++
+     MODE zoneDrawMode = MODE::ZONE;
+ 
+     if( aEvent.IsAction( &PCB_ACTIONS::drawRuleArea ) )
+@@ -1715,6 +1762,22 @@ void DRAWING_TOOL::HostDialogDone( bool aOk )
+ }
+ 
+ 
++std::vector<int> DRAWING_TOOL::HostChoices() const
++{
++    if( VIA_RUN* run = dynamic_cast<VIA_RUN*>( m_hostRun.get() ) )
++        return run->Choices();
++
++    return {};
++}
++
++
++void DRAWING_TOOL::HostChoose( std::optional<int> aNetCode )
++{
++    if( VIA_RUN* run = dynamic_cast<VIA_RUN*>( m_hostRun.get() ) )
++        run->Choose( aNetCode );
++}
++
++
+ std::unique_ptr<BOARD_COMMIT> DRAWING_TOOL::makeCommit()
+ {
+     if( m_hostCommits )
+@@ -5206,14 +5269,13 @@ int DRAWING_TOOL::DrawZone( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-int ComputeWorstViaClearance( PCB_BASE_EDIT_FRAME* aFrame, DRC_ENGINE* aEngine )
++int ComputeWorstViaClearance( BOARD* aBoard, DRC_ENGINE* aEngine )
+ {
+     int worst = 0;
+ 
+     try
+     {
+-        if( aFrame )
+-            aEngine->InitEngine( aFrame->GetBoard()->GetDesignRulesPath() );
++        aEngine->InitEngine( aBoard->GetDesignRulesPath() );
+ 
+         DRC_CONSTRAINT constraint;
+ 
+@@ -5223,7 +5285,7 @@ int ComputeWorstViaClearance( PCB_BASE_EDIT_FRAME* aFrame, DRC_ENGINE* aEngine )
+         if( aEngine->QueryWorstConstraint( HOLE_CLEARANCE_CONSTRAINT, constraint ) )
+             worst = std::max( worst, constraint.GetValue().Min() );
+ 
+-        for( FOOTPRINT* footprint : aFrame->GetBoard()->Footprints() )
++        for( FOOTPRINT* footprint : aBoard->Footprints() )
+         {
+             for( PAD* pad : footprint->Pads() )
+             {
+@@ -5346,7 +5408,7 @@ static bool ItemHasDRCViolation( BOARD_CONNECTED_ITEM* aItem, BOARD_ITEM* aOther
+ }
+ 
+ 
+-bool CheckItemDRCViolation( BOARD_CONNECTED_ITEM* aItem, PCB_BASE_EDIT_FRAME* aFrame, DRC_ENGINE* aEngine,
++bool CheckItemDRCViolation( BOARD_CONNECTED_ITEM* aItem, KIGFX::VIEW* aView, DRC_ENGINE* aEngine,
+                             int aWorstClearance, int aEpsilon )
+ {
+     std::vector<KIGFX::VIEW::LAYER_ITEM_PAIR> items;
+@@ -5354,7 +5416,7 @@ bool CheckItemDRCViolation( BOARD_CONNECTED_ITEM* aItem, PCB_BASE_EDIT_FRAME* aF
+     BOX2I                                     bbox = aItem->GetBoundingBox();
+ 
+     bbox.Inflate( aWorstClearance );
+-    aFrame->GetCanvas()->GetView()->Query( bbox, items );
++    aView->Query( bbox, items );
+ 
+     for( std::pair<KIGFX::VIEW_ITEM*, int> it : items )
+     {
+@@ -5396,9 +5458,9 @@ bool CheckItemDRCViolation( BOARD_CONNECTED_ITEM* aItem, PCB_BASE_EDIT_FRAME* aF
+ }
+ 
+ 
+-int ViaSnapRange( PCB_BASE_EDIT_FRAME* aFrame )
++int ViaSnapRange( KIGFX::VIEW* aView )
+ {
+-    KIGFX::VIEW* view = aFrame->GetCanvas()->GetView();
++    KIGFX::VIEW* view = aView;
+ 
+     // The visible grid can exceed INT_MAX, so clamp in double as GRID_HELPER does.
+     double scale = view->ToWorld( 25.0 );
+@@ -5419,14 +5481,14 @@ static BOX2I ViaSnapBoundingBox( const PCB_VIA& aVia, const VECTOR2I& aPosition
+ }
+ 
+ 
+-PCB_TRACK* FindSnapTrack( PCB_BASE_EDIT_FRAME* aFrame, const PCB_VIA* aVia, const VECTOR2I& aPosition,
++PCB_TRACK* FindSnapTrack( KIGFX::VIEW* aView, const PCB_VIA* aVia, const VECTOR2I& aPosition,
+                           const LSET& aLayers, int aSnapRange )
+ {
+     const LSET  lset = aLayers;
+     const BOX2I bbox = ViaSnapBoundingBox( *aVia, aPosition );
+ 
+     std::vector<KIGFX::VIEW::LAYER_ITEM_PAIR> items;
+-    KIGFX::PCB_VIEW*                          view = aFrame->GetCanvas()->GetView();
++    KIGFX::VIEW*                              view = aView;
+     std::vector<PCB_TRACK*>                   possible_tracks;
+ 
+     wxCHECK( view, nullptr );
+@@ -5482,13 +5544,13 @@ PCB_TRACK* FindSnapTrack( PCB_BASE_EDIT_FRAME* aFrame, const PCB_VIA* aVia, cons
+ }
+ 
+ 
+-PAD* FindSnapPad( PCB_BASE_EDIT_FRAME* aFrame, const PCB_VIA* aVia, const VECTOR2I& aPosition, const LSET& aLayers,
++PAD* FindSnapPad( KIGFX::VIEW* aView, const PCB_VIA* aVia, const VECTOR2I& aPosition, const LSET& aLayers,
+                   int aSnapRange )
+ {
+     const LSET  lset = aLayers;
+     const BOX2I bbox = ViaSnapBoundingBox( *aVia, aPosition );
+ 
+-    const KIGFX::PCB_VIEW&                    view = *aFrame->GetCanvas()->GetView();
++    const KIGFX::VIEW&                        view = *aView;
+     std::vector<KIGFX::VIEW::LAYER_ITEM_PAIR> items;
+ 
+     view.Query( bbox, items );
+@@ -5513,15 +5575,15 @@ PAD* FindSnapPad( PCB_BASE_EDIT_FRAME* aFrame, const PCB_VIA* aVia, const VECTOR
+ }
+ 
+ 
+-static PCB_SHAPE* FindSnapGraphic( PCB_BASE_EDIT_FRAME* aFrame, const PCB_VIA* aVia, const VECTOR2I& aPosition,
+-                                   const LSET& aLayers, int aSnapRange = 0 )
++static PCB_SHAPE* FindSnapGraphic( KIGFX::VIEW* aView, PCB_LAYER_ID aActiveLayer, const PCB_VIA* aVia,
++                                   const VECTOR2I& aPosition, const LSET& aLayers, int aSnapRange = 0 )
+ {
+     const LSET lset = aLayers & LSET::AllCuMask();
+     BOX2I      bbox = ViaSnapBoundingBox( *aVia, aPosition );
+ 
+     std::vector<KIGFX::VIEW::LAYER_ITEM_PAIR> items;
+-    KIGFX::PCB_VIEW*                          view = aFrame->GetCanvas()->GetView();
+-    PCB_LAYER_ID                              activeLayer = aFrame->GetActiveLayer();
++    KIGFX::VIEW*                              view = aView;
++    PCB_LAYER_ID                              activeLayer = aActiveLayer;
+     std::vector<PCB_SHAPE*>                   possible_shapes;
+ 
+     view->Query( bbox, items );
+@@ -5563,472 +5625,537 @@ static PCB_SHAPE* FindSnapGraphic( PCB_BASE_EDIT_FRAME* aFrame, const PCB_VIA* a
+ }
+ 
+ 
+-int DRAWING_TOOL::DrawVia( const TOOL_EVENT& aEvent )
++/**
++ * DrawVia()'s placer: the via follows the pointer, snapping to tracks, pads and graphics (as the
++ * magnetic settings say), and a click places it on the net of what it lands on (splitting a track
++ * there).  Without a frame the tool's view, active layer and settings stand in for the frame's,
++ * the DRC warning is the host's message and the net choice the host's (VIA_RUN).
++ */
++class DRAWING_TOOL::VIA_PLACER : public INTERACTIVE_PLACER_BASE
+ {
+-    if( m_isFootprintEditor )
+-        return 0;
+-
+-    if( m_inDrawingTool )
+-        return 0;
++public:
++    DRAWING_TOOL&               m_tool;
++    PCB_GRID_HELPER             m_gridHelper;
++    std::shared_ptr<DRC_ENGINE> m_drcEngine;
++    int                         m_drcEpsilon;
++    int                         m_worstClearance;
++    bool                        m_allowDRCViolations;
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    /// Without a frame: the host's answer to the net choice (none: the menu was cancelled)
++    std::optional<int>          m_hostNet;
+ 
+-    struct VIA_PLACER : public INTERACTIVE_PLACER_BASE
++    int sub_e( int aClearance )
+     {
+-        PCB_BASE_EDIT_FRAME*        m_frame;
+-        PCB_GRID_HELPER             m_gridHelper;
+-        std::shared_ptr<DRC_ENGINE> m_drcEngine;
+-        int                         m_drcEpsilon;
+-        int                         m_worstClearance;
+-        bool                        m_allowDRCViolations;
++        return std::max( 0, aClearance - m_drcEpsilon );
++    };
+ 
+-        int sub_e( int aClearance )
+-        {
+-            return std::max( 0, aClearance - m_drcEpsilon );
+-        };
++    VIA_PLACER( DRAWING_TOOL& aTool ) :
++            m_tool( aTool ),
++            m_gridHelper( aTool.m_toolMgr, aTool.magneticSettings() ),
++            m_drcEngine( aTool.m_board->GetDesignSettings().m_DRCEngine ),
++            m_drcEpsilon( aTool.m_board->GetDesignSettings().GetDRCEpsilon() ),
++            m_worstClearance( 0 ),
++            m_allowDRCViolations( false )
++    {
++        m_frame = aTool.m_frame;
++        m_board = aTool.m_board;
++        m_modifiers = 0;
+ 
+-        VIA_PLACER( PCB_BASE_EDIT_FRAME* aFrame ) :
+-                m_frame( aFrame ),
+-                m_gridHelper( aFrame->GetToolManager(), aFrame->GetMagneticItemsSettings() ),
+-                m_drcEngine( aFrame->GetBoard()->GetDesignSettings().m_DRCEngine ),
+-                m_drcEpsilon( aFrame->GetBoard()->GetDesignSettings().GetDRCEpsilon() ),
+-                m_worstClearance( 0 )
+-        {
+-            ROUTER_TOOL* router = m_frame->GetToolManager()->GetTool<ROUTER_TOOL>();
++        // (without the router tool, as without a frame, a violation is refused)
++        if( ROUTER_TOOL* router = aTool.m_toolMgr->GetTool<ROUTER_TOOL>() )
++            m_allowDRCViolations = router->Router()->Settings().AllowDRCViolations();
+ 
+-            if( router )
+-                m_allowDRCViolations = router->Router()->Settings().AllowDRCViolations();
++        m_worstClearance = ComputeWorstViaClearance( m_board, m_drcEngine.get() );
++    }
+ 
+-            m_worstClearance = ComputeWorstViaClearance( aFrame, m_drcEngine.get() );
+-        }
++    virtual ~VIA_PLACER()
++    {
++    }
+ 
+-        virtual ~VIA_PLACER()
+-        {
+-        }
++    void sizeMicrovia( PCB_VIA* aVia )
++    {
++        NETCLASS* netClass = aVia->GetEffectiveNetClass();
+ 
+-        void sizeMicrovia( PCB_VIA* aVia )
+-        {
+-            NETCLASS* netClass = aVia->GetEffectiveNetClass();
++        aVia->SetSizeFromRules( netClass->GetuViaDiameter(), netClass->GetuViaDrill() );
++    }
+ 
+-            aVia->SetSizeFromRules( netClass->GetuViaDiameter(), netClass->GetuViaDrill() );
+-        }
++    bool checkDRCViolation( PCB_VIA* aVia )
++    {
++        return CheckItemDRCViolation( aVia, m_tool.m_view, m_drcEngine.get(), m_worstClearance, m_drcEpsilon );
++    }
+ 
+-        bool checkDRCViolation( PCB_VIA* aVia )
+-        {
+-            return CheckItemDRCViolation( aVia, m_frame, m_drcEngine.get(), m_worstClearance, m_drcEpsilon );
+-        }
++    PCB_TRACK* findTrack( const PCB_VIA* aVia, const VECTOR2I& aPosition ) const
++    {
++        return FindSnapTrack( m_tool.m_view, aVia, aPosition, aVia->GetLayerSet() );
++    }
+ 
+-        PCB_TRACK* findTrack( const PCB_VIA* aVia, const VECTOR2I& aPosition ) const
+-        {
+-            return FindSnapTrack( m_frame, aVia, aPosition, aVia->GetLayerSet() );
+-        }
++    PAD* findPad( const PCB_VIA* aVia, const VECTOR2I& aPosition ) const
++    {
++        return FindSnapPad( m_tool.m_view, aVia, aPosition, aVia->GetLayerSet() );
++    }
+ 
+-        PAD* findPad( const PCB_VIA* aVia, const VECTOR2I& aPosition ) const
+-        {
+-            return FindSnapPad( m_frame, aVia, aPosition, aVia->GetLayerSet() );
+-        }
++    PCB_SHAPE* findGraphic( const PCB_VIA* aVia, const VECTOR2I& aPosition ) const
++    {
++        return FindSnapGraphic( m_tool.m_view, m_tool.activeLayer(), aVia, aPosition, aVia->GetLayerSet() );
++    }
+ 
+-        PCB_SHAPE* findGraphic( const PCB_VIA* aVia, const VECTOR2I& aPosition ) const
+-        {
+-            return FindSnapGraphic( m_frame, aVia, aPosition, aVia->GetLayerSet() );
+-        }
++    std::optional<int> selectPossibleNetsByPopupMenu( std::set<int>& aNetcodeList )
++    {
++        ACTION_MENU         menu( true );
++        const NETINFO_LIST& netInfo = m_board->GetNetInfo();
++        std::map<int, int>  menuIDNetCodeMap;
++        int                 menuID = 1;
+ 
+-        std::optional<int> selectPossibleNetsByPopupMenu( std::set<int>& aNetcodeList )
++        for( int netcode : aNetcodeList )
+         {
+-            ACTION_MENU         menu( true );
+-            const NETINFO_LIST& netInfo = m_board->GetNetInfo();
+-            std::map<int, int>  menuIDNetCodeMap;
+-            int                 menuID = 1;
++            wxString menuText = netcode ? netInfo.GetNetItem( netcode )->GetNetname() : NO_NET;
+ 
+-            for( int netcode : aNetcodeList )
++            if( menuID < 10 )
+             {
+-                wxString menuText = netcode ? netInfo.GetNetItem( netcode )->GetNetname() : NO_NET;
+-
+-                if( menuID < 10 )
+-                {
+ #ifdef __WXMAC__
+-                    menuText = wxString::Format( "%s\t",
+-                                                 menuText );
++                menuText = wxString::Format( "%s\t",
++                                             menuText );
+ #else
+-                    menuText = wxString::Format( "&%d  %s\t",
+-                                                 menuID,
+-                                                 menuText );
++                menuText = wxString::Format( "&%d  %s\t",
++                                             menuID,
++                                             menuText );
+ #endif
+-                }
+-                else
+-                {
+-                    menuText = netInfo.GetNetItem( netcode )->GetNetname();
+-                }
+-
+-                menu.Add( menuText, menuID, BITMAPS::INVALID_BITMAP );
+-                menuIDNetCodeMap[ menuID ] = netcode;
+-                menuID++;
++            }
++            else
++            {
++                menuText = netInfo.GetNetItem( netcode )->GetNetname();
+             }
+ 
+-            menu.SetTitle( _( "Select Net:" ) );
+-            menu.DisplayTitle( true );
++            menu.Add( menuText, menuID, BITMAPS::INVALID_BITMAP );
++            menuIDNetCodeMap[ menuID ] = netcode;
++            menuID++;
++        }
++
++        menu.SetTitle( _( "Select Net:" ) );
++        menu.DisplayTitle( true );
+ 
+-            DRAWING_TOOL* drawingTool = m_frame->GetToolManager()->GetTool<DRAWING_TOOL>();
+-            drawingTool->SetContextMenu( &menu, CMENU_NOW );
++        DRAWING_TOOL* drawingTool = &m_tool;
++        drawingTool->SetContextMenu( &menu, CMENU_NOW );
+ 
+-            int         selectedNetCode = -1;
+-            bool        cancelled = false;
+-            TOOL_EVENT* evt = nullptr;
++        int         selectedNetCode = -1;
++        bool        cancelled = false;
++        TOOL_EVENT* evt = nullptr;
+ 
+-            while( ( evt = drawingTool->Wait() ) )
++        while( ( evt = drawingTool->Wait() ) )
++        {
++            if( evt->Action() == TA_CHOICE_MENU_UPDATE )
+             {
+-                if( evt->Action() == TA_CHOICE_MENU_UPDATE )
+-                {
+-                    evt->SetPassEvent();
+-                }
+-                else if( evt->Action() == TA_CHOICE_MENU_CHOICE )
+-                {
+-                    std::optional<int> id = evt->GetCommandId();
++                evt->SetPassEvent();
++            }
++            else if( evt->Action() == TA_CHOICE_MENU_CHOICE )
++            {
++                std::optional<int> id = evt->GetCommandId();
+ 
+-                    // User has selected an item, so this one will be returned
+-                    if( id && ( *id > 0 ) && ( *id < menuID ) )
+-                    {
+-                        selectedNetCode = menuIDNetCodeMap.at( *id );
+-                    }
+-                    // User has cancelled the menu (either by <esc> or clicking out of it),
+-                    else
+-                    {
+-                        cancelled = true;
+-                    }
++                // User has selected an item, so this one will be returned
++                if( id && ( *id > 0 ) && ( *id < menuID ) )
++                {
++                    selectedNetCode = menuIDNetCodeMap.at( *id );
+                 }
+-                else if( evt->Action() == TA_CHOICE_MENU_CLOSED )
++                // User has cancelled the menu (either by <esc> or clicking out of it),
++                else
+                 {
+-                    break;
++                    cancelled = true;
+                 }
+             }
+-
+-            // A shutdown is not a net choice
+-            if( cancelled || !evt )
+-                return std::optional<int>();
+-            else
+-                return selectedNetCode;
++            else if( evt->Action() == TA_CHOICE_MENU_CLOSED )
++            {
++                break;
++            }
+         }
+ 
+-        std::optional<int> findStitchedZoneNet( PCB_VIA* aVia )
++        // A shutdown is not a net choice
++        if( cancelled || !evt )
++            return std::optional<int>();
++        else
++            return selectedNetCode;
++    }
++
++    /// The nets of the zone fills under the via: on the active layer in high contrast mode if
++    /// that gives one, else on the visible layers too
++    std::set<int> zoneNets( const PCB_VIA* aVia ) const
++    {
++        const VECTOR2I     position = aVia->GetPosition();
++        const PCB_LAYER_ID activeLayer = m_tool.activeLayer();
++        HIGH_CONTRAST_MODE contrastMode;
++        std::set<int>      netcodeList;
++
++        if( m_frame )
++        {
++            contrastMode = m_frame->GetDisplayOptions().m_ContrastModeDisplay;
++        }
++        else
+         {
+-            const VECTOR2I      position = aVia->GetPosition();
+-            PCB_DISPLAY_OPTIONS opts = m_frame->GetDisplayOptions();
+-            std::set<int>       netcodeList;
++            KIGFX::RENDER_SETTINGS* settings = m_tool.m_view->GetPainter()->GetSettings();
++            contrastMode = static_cast<KIGFX::PCB_RENDER_SETTINGS*>( settings )->m_ContrastModeDisplay;
++        }
+ 
+-            // See if there are any connections available on a high-contrast layer
+-            if( opts.m_ContrastModeDisplay == HIGH_CONTRAST_MODE::DIMMED
+-                || opts.m_ContrastModeDisplay == HIGH_CONTRAST_MODE::HIDDEN )
++        // See if there are any connections available on a high-contrast layer
++        if( contrastMode == HIGH_CONTRAST_MODE::DIMMED || contrastMode == HIGH_CONTRAST_MODE::HIDDEN )
++        {
++            if( aVia->GetLayerSet().test( activeLayer ) )
+             {
+-                if( aVia->GetLayerSet().test( m_frame->GetActiveLayer() ) )
++                for( ZONE* z : m_board->Zones() )
+                 {
+-                    for( ZONE* z : m_board->Zones() )
++                    if( z->IsOnLayer( activeLayer ) )
+                     {
+-                        if( z->IsOnLayer( m_frame->GetActiveLayer() ) )
+-                        {
+-                            if( z->HitTestFilledArea( m_frame->GetActiveLayer(), position ) )
+-                                netcodeList.insert( z->GetNetCode() );
+-                        }
++                        if( z->HitTestFilledArea( activeLayer, position ) )
++                            netcodeList.insert( z->GetNetCode() );
+                     }
+                 }
+             }
++        }
+ 
+-            // If there's only one, return it.
+-            if( netcodeList.size() == 1 )
+-                return *netcodeList.begin();
++        // If there's only one, it is the via's.
++        if( netcodeList.size() == 1 )
++            return netcodeList;
+ 
+-            // See if there are any connections available on a visible layer
+-            LSET lset = LSET( m_board->GetVisibleLayers() & aVia->GetLayerSet() );
++        // See if there are any connections available on a visible layer
++        LSET lset = LSET( m_board->GetVisibleLayers() & aVia->GetLayerSet() );
+ 
+-            for( ZONE* z : m_board->Zones() )
+-            {
+-                if( z->GetIsRuleArea() )
+-                    continue; // ignore rule areas
++        for( ZONE* z : m_board->Zones() )
++        {
++            if( z->GetIsRuleArea() )
++                continue; // ignore rule areas
+ 
+-                for( PCB_LAYER_ID layer : lset )
++            for( PCB_LAYER_ID layer : lset )
++            {
++                if( z->IsOnLayer( layer ) )
+                 {
+-                    if( z->IsOnLayer( layer ) )
+-                    {
+-                        if( z->HitTestFilledArea( layer, position ) )
+-                            netcodeList.insert( z->GetNetCode() );
+-                    }
++                    if( z->HitTestFilledArea( layer, position ) )
++                        netcodeList.insert( z->GetNetCode() );
+                 }
+             }
++        }
+ 
+-            // If there's only one, return it.
+-            if( netcodeList.size() == 1 )
+-                return *netcodeList.begin();
++        return netcodeList;
++    }
+ 
+-            if( netcodeList.size() > 1 )
+-            {
+-                // The net assignment is ambiguous.  Let the user decide.
+-                return selectPossibleNetsByPopupMenu( netcodeList );
+-            }
+-            else
+-            {
+-                return NETINFO_LIST::ORPHANED;
+-            }
+-        }
++    /// A click would ask which net the via takes: it lands on no track, pad or graphic with a net
++    /// and on several nets' zone fills
++    bool needsNetChoice( PCB_VIA* aVia )
++    {
++        const VECTOR2I position = aVia->GetPosition();
++
++        if( findTrack( aVia, position ) || findPad( aVia, position ) )
++            return false;
++
++        if( PCB_SHAPE* shape = findGraphic( aVia, position ); shape && shape->GetNetCode() > 0 )
++            return false;
++
++        return zoneNets( aVia ).size() > 1;
++    }
++
++    std::optional<int> findStitchedZoneNet( PCB_VIA* aVia )
++    {
++        std::set<int> netcodeList = zoneNets( aVia );
++
++        // If there's only one, return it.
++        if( netcodeList.size() == 1 )
++            return *netcodeList.begin();
++
++        if( netcodeList.size() > 1 )
++        {
++            // The net assignment is ambiguous.  Let the user decide (without a frame the host
++            // has: VIA_RUN asks before the placement).
++            if( !m_frame )
++                return m_hostNet;
+ 
+-        void SnapItem( BOARD_ITEM *aItem ) override
++            return selectPossibleNetsByPopupMenu( netcodeList );
++        }
++        else
+         {
+-            m_gridHelper.SetSnap( !( m_modifiers & MD_SHIFT ) );
++            return NETINFO_LIST::ORPHANED;
++        }
++    }
+ 
+-            MAGNETIC_SETTINGS* settings = m_frame->GetMagneticItemsSettings();
+-            PCB_VIA*           via = static_cast<PCB_VIA*>( aItem );
++    void SnapItem( BOARD_ITEM *aItem ) override
++    {
++        m_gridHelper.SetSnap( !( m_modifiers & MD_SHIFT ) );
+ 
+-            // When snapping, use the mouse position, not the item position, which may be
+-            // grid-snapped, so that we can get the cursor within snap-range of snap points.
+-            // If we don't get a snap, the via will be left as it is (i.e. maybe grid-snapped).
+-            KIGFX::VIEW_CONTROLS& viewControls = *m_frame->GetCanvas()->GetViewControls();
+-            const VECTOR2I        position = viewControls.GetMousePosition();
++        MAGNETIC_SETTINGS* settings = m_tool.magneticSettings();
++        PCB_VIA*           via = static_cast<PCB_VIA*>( aItem );
+ 
+-            if( settings->tracks != MAGNETIC_OPTIONS::NO_EFFECT && m_gridHelper.GetSnap() )
++        // When snapping, use the mouse position, not the item position, which may be
++        // grid-snapped, so that we can get the cursor within snap-range of snap points.
++        // If we don't get a snap, the via will be left as it is (i.e. maybe grid-snapped).
++        KIGFX::VIEW_CONTROLS& viewControls = *m_tool.m_controls;
++        const VECTOR2I        position = viewControls.GetMousePosition();
++
++        if( settings->tracks != MAGNETIC_OPTIONS::NO_EFFECT && m_gridHelper.GetSnap() )
++        {
++            if( PCB_TRACK* track = findTrack( via, position ) )
+             {
+-                if( PCB_TRACK* track = findTrack( via, position ) )
+-                {
+-                    SEG      trackSeg( track->GetStart(), track->GetEnd() );
+-                    VECTOR2I snap = m_gridHelper.AlignToSegment( position, trackSeg );
++                SEG      trackSeg( track->GetStart(), track->GetEnd() );
++                VECTOR2I snap = m_gridHelper.AlignToSegment( position, trackSeg );
+ 
+-                    aItem->SetPosition( snap );
+-                    return;
+-                }
++                aItem->SetPosition( snap );
++                return;
+             }
++        }
+ 
+-            if( settings->pads != MAGNETIC_OPTIONS::NO_EFFECT && m_gridHelper.GetSnap() )
++        if( settings->pads != MAGNETIC_OPTIONS::NO_EFFECT && m_gridHelper.GetSnap() )
++        {
++            if( PAD* pad = findPad( via, position ) )
+             {
+-                if( PAD* pad = findPad( via, position ) )
+-                {
+-                    aItem->SetPosition( pad->GetPosition() );
+-                    return;
+-                }
++                aItem->SetPosition( pad->GetPosition() );
++                return;
+             }
++        }
+ 
+-            if( settings->graphics && m_gridHelper.GetSnap() )
++        if( settings->graphics && m_gridHelper.GetSnap() )
++        {
++            if( PCB_SHAPE* shape = findGraphic( via, position ) )
+             {
+-                if( PCB_SHAPE* shape = findGraphic( via, position ) )
++                if( shape->IsAnyFill() )
+                 {
+-                    if( shape->IsAnyFill() )
+-                    {
+-                        // Is this shape something to be replaced by the via, or something to be
+-                        // stitched by multiple vias?  Use an area-based test to make a guess.
+-                        SHAPE_POLY_SET poly;
+-                        shape->TransformShapeToPolygon( poly, shape->GetLayer(), 0, ARC_LOW_DEF, ERROR_INSIDE );
+-                        double shapeArea = poly.Area();
++                    // Is this shape something to be replaced by the via, or something to be
++                    // stitched by multiple vias?  Use an area-based test to make a guess.
++                    SHAPE_POLY_SET poly;
++                    shape->TransformShapeToPolygon( poly, shape->GetLayer(), 0, ARC_LOW_DEF, ERROR_INSIDE );
++                    double shapeArea = poly.Area();
+ 
+-                        int    R = via->GetWidth( shape->GetLayer() ) / 2;
+-                        double viaArea = M_PI * R * R;
++                    int    R = via->GetWidth( shape->GetLayer() ) / 2;
++                    double viaArea = M_PI * R * R;
+ 
+-                        if( viaArea * 4 > shapeArea )
+-                            aItem->SetPosition( shape->GetPosition() );
++                    if( viaArea * 4 > shapeArea )
++                        aItem->SetPosition( shape->GetPosition() );
++                }
++                else
++                {
++                    switch( shape->GetShape() )
++                    {
++                    case SHAPE_T::SEGMENT:
++                    {
++                        SEG seg( shape->GetStart(), shape->GetEnd() );
++                        VECTOR2I snap = m_gridHelper.AlignToSegment( position, seg );
++                        aItem->SetPosition( snap );
++                        break;
+                     }
+-                    else
++
++                    case SHAPE_T::ARC:
+                     {
+-                        switch( shape->GetShape() )
++                        if( ( shape->GetEnd() - position ).SquaredEuclideanNorm() <
++                            ( shape->GetStart() - position ).SquaredEuclideanNorm() )
+                         {
+-                        case SHAPE_T::SEGMENT:
++                            aItem->SetPosition( shape->GetEnd() );
++                        }
++                        else
+                         {
+-                            SEG seg( shape->GetStart(), shape->GetEnd() );
+-                            VECTOR2I snap = m_gridHelper.AlignToSegment( position, seg );
+-                            aItem->SetPosition( snap );
+-                            break;
++                            aItem->SetPosition( shape->GetStart() );
+                         }
+ 
+-                        case SHAPE_T::ARC:
+-                        {
+-                            if( ( shape->GetEnd() - position ).SquaredEuclideanNorm() <
+-                                ( shape->GetStart() - position ).SquaredEuclideanNorm() )
+-                            {
+-                                aItem->SetPosition( shape->GetEnd() );
+-                            }
+-                            else
+-                            {
+-                                aItem->SetPosition( shape->GetStart() );
+-                            }
++                        break;
++                    }
+ 
++                    case SHAPE_T::POLY:
++                    {
++                        if( !shape->IsPolyShapeValid() )
++                        {
++                            aItem->SetPosition( shape->GetPosition() );
+                             break;
+                         }
+ 
+-                        case SHAPE_T::POLY:
+-                        {
+-                            if( !shape->IsPolyShapeValid() )
+-                            {
+-                                aItem->SetPosition( shape->GetPosition() );
+-                                break;
+-                            }
++                        const SHAPE_POLY_SET& polySet = shape->GetPolyShape();
++                        std::optional<SEG> nearestSeg;
++                        int minDist = std::numeric_limits<int>::max();
+ 
+-                            const SHAPE_POLY_SET& polySet = shape->GetPolyShape();
+-                            std::optional<SEG> nearestSeg;
+-                            int minDist = std::numeric_limits<int>::max();
++                        for( int ii = 0; ii < polySet.OutlineCount(); ++ii )
++                        {
++                            const SHAPE_LINE_CHAIN& poly = polySet.Outline( ii );
+ 
+-                            for( int ii = 0; ii < polySet.OutlineCount(); ++ii )
++                            for( int jj = 0; jj < poly.SegmentCount(); ++jj )
+                             {
+-                                const SHAPE_LINE_CHAIN& poly = polySet.Outline( ii );
++                                const SEG& seg = poly.GetSegment( jj );
++                                int dist = seg.Distance( position );
+ 
+-                                for( int jj = 0; jj < poly.SegmentCount(); ++jj )
++                                if( dist < minDist )
+                                 {
+-                                    const SEG& seg = poly.GetSegment( jj );
+-                                    int dist = seg.Distance( position );
+-
+-                                    if( dist < minDist )
+-                                    {
+-                                        minDist = dist;
+-                                        nearestSeg = seg;
+-                                    }
++                                    minDist = dist;
++                                    nearestSeg = seg;
+                                 }
+                             }
+-
+-                            if( nearestSeg )
+-                            {
+-                                VECTOR2I snap = m_gridHelper.AlignToSegment( position, *nearestSeg );
+-                                aItem->SetPosition( snap );
+-                            }
+-
+-                            break;
+                         }
+ 
+-                        default:
+-                            aItem->SetPosition( shape->GetPosition() );
++                        if( nearestSeg )
++                        {
++                            VECTOR2I snap = m_gridHelper.AlignToSegment( position, *nearestSeg );
++                            aItem->SetPosition( snap );
+                         }
+ 
++                        break;
+                     }
+-                }
+ 
++                    default:
++                        aItem->SetPosition( shape->GetPosition() );
++                    }
++
++                }
+             }
++
+         }
++    }
+ 
+-        bool PlaceItem( BOARD_ITEM* aItem, BOARD_COMMIT& aCommit ) override
+-        {
+-            WX_INFOBAR* infobar = m_frame->GetInfoBar();
+-            PCB_VIA*    via = static_cast<PCB_VIA*>( aItem );
+-            VECTOR2I    viaPos = via->GetPosition();
+-            PCB_TRACK*  track = findTrack( via, via->GetPosition() );
+-            PAD*        pad = findPad( via, via->GetPosition() );
+-            PCB_SHAPE*  shape = findGraphic( via, via->GetPosition() );
++    bool PlaceItem( BOARD_ITEM* aItem, BOARD_COMMIT& aCommit ) override
++    {
++        PCB_VIA*    via = static_cast<PCB_VIA*>( aItem );
++        VECTOR2I    viaPos = via->GetPosition();
++        PCB_TRACK*  track = findTrack( via, via->GetPosition() );
++        PAD*        pad = findPad( via, via->GetPosition() );
++        PCB_SHAPE*  shape = findGraphic( via, via->GetPosition() );
+ 
+-            if( track )
+-            {
+-                via->SetNetCode( track->GetNetCode() );
+-                via->SetIsFree( false );
+-            }
+-            else if( pad )
+-            {
+-                via->SetNetCode( pad->GetNetCode() );
+-                via->SetIsFree( false );
+-            }
+-            else if( shape && shape->GetNetCode() > 0 )
+-            {
+-                via->SetNetCode( shape->GetNetCode() );
+-                via->SetIsFree( false );
+-            }
+-            else
+-            {
+-                std::optional<int> netcode = findStitchedZoneNet( via );
++        if( track )
++        {
++            via->SetNetCode( track->GetNetCode() );
++            via->SetIsFree( false );
++        }
++        else if( pad )
++        {
++            via->SetNetCode( pad->GetNetCode() );
++            via->SetIsFree( false );
++        }
++        else if( shape && shape->GetNetCode() > 0 )
++        {
++            via->SetNetCode( shape->GetNetCode() );
++            via->SetIsFree( false );
++        }
++        else
++        {
++            std::optional<int> netcode = findStitchedZoneNet( via );
+ 
+-                if( !netcode.has_value() )  // user cancelled net disambiguation menu
+-                    return false;
++            if( !netcode.has_value() )  // user cancelled net disambiguation menu
++                return false;
+ 
+-                via->SetNetCode( netcode.value() );
+-                via->SetIsFree( via->GetNetCode() > 0 );
+-            }
++            via->SetNetCode( netcode.value() );
++            via->SetIsFree( via->GetNetCode() > 0 );
++        }
+ 
+-            // A rejected via moves on, so keep it out of the pointer-keyed rule caches
+-            via->SetFlags( ROUTER_TRANSIENT );
++        // A rejected via moves on, so keep it out of the pointer-keyed rule caches
++        via->SetFlags( ROUTER_TRANSIENT );
+ 
+-            // Rules can depend on the net and position, which are only final here
+-            if( via->GetViaType() == VIATYPE::MICROVIA )
+-                sizeMicrovia( via );
++        // Rules can depend on the net and position, which are only final here
++        if( via->GetViaType() == VIATYPE::MICROVIA )
++            sizeMicrovia( via );
+ 
+-            bool violatesDRC = checkDRCViolation( via );
+-            via->ClearFlags( ROUTER_TRANSIENT );
++        bool violatesDRC = checkDRCViolation( via );
++        via->ClearFlags( ROUTER_TRANSIENT );
+ 
+-            if( violatesDRC )
++        if( violatesDRC )
++        {
++            if( m_frame )
+             {
+                 m_frame->ShowInfoBarError( _( "Via location violates DRC." ), true,
+                                            WX_INFOBAR::MESSAGE_TYPE::DRC_VIOLATION );
+-
+-                if( !m_allowDRCViolations )
+-                    return false;
+             }
+             else
+             {
+-                if( infobar->GetMessageType() == WX_INFOBAR::MESSAGE_TYPE::DRC_VIOLATION )
+-                    infobar->Dismiss();
++                m_tool.m_hostMessage = _( "Via location violates DRC." );
+             }
+ 
+-            aCommit.Add( via );
++            if( !m_allowDRCViolations )
++                return false;
++        }
++        else if( m_frame )
++        {
++            WX_INFOBAR* infobar = m_frame->GetInfoBar();
+ 
+-            // If the user explicitly disables snap (using shift), then don't break the tracks.
+-            // This will prevent PNS from being able to connect the via and track but
+-            // it is explicitly requested by the user
+-            if( track && m_gridHelper.GetSnap() )
+-            {
+-                VECTOR2I trackStart = track->GetStart();
+-                VECTOR2I trackEnd = track->GetEnd();
+-                SEG      trackSeg( trackStart, trackEnd );
++            if( infobar->GetMessageType() == WX_INFOBAR::MESSAGE_TYPE::DRC_VIOLATION )
++                infobar->Dismiss();
++        }
+ 
+-                if( viaPos == trackStart || viaPos == trackEnd )
+-                    return true;
++        aCommit.Add( via );
+ 
+-                if( !trackSeg.Contains( viaPos ) )
+-                    return true;
++        // If the user explicitly disables snap (using shift), then don't break the tracks.
++        // This will prevent PNS from being able to connect the via and track but
++        // it is explicitly requested by the user
++        if( track && m_gridHelper.GetSnap() )
++        {
++            VECTOR2I trackStart = track->GetStart();
++            VECTOR2I trackEnd = track->GetEnd();
++            SEG      trackSeg( trackStart, trackEnd );
+ 
+-                aCommit.Modify( track );
+-                track->SetStart( trackStart );
+-                track->SetEnd( viaPos );
++            if( viaPos == trackStart || viaPos == trackEnd )
++                return true;
+ 
+-                PCB_TRACK* newTrack = dynamic_cast<PCB_TRACK*>( track->Clone() );
+-                newTrack->ResetUuidDirect();
++            if( !trackSeg.Contains( viaPos ) )
++                return true;
+ 
+-                newTrack->SetStart( viaPos );
+-                newTrack->SetEnd( trackEnd );
+-                aCommit.Add( newTrack );
+-            }
++            aCommit.Modify( track );
++            track->SetStart( trackStart );
++            track->SetEnd( viaPos );
+ 
+-            return true;
++            PCB_TRACK* newTrack = dynamic_cast<PCB_TRACK*>( track->Clone() );
++            newTrack->ResetUuidDirect();
++
++            newTrack->SetStart( viaPos );
++            newTrack->SetEnd( trackEnd );
++            aCommit.Add( newTrack );
+         }
+ 
+-        std::unique_ptr<BOARD_ITEM> CreateItem() override
+-        {
+-            BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+-            PCB_VIA*               via = new PCB_VIA( m_board );
++        return true;
++    }
+ 
+-            via->SetNetCode( 0 );
+-            via->SetViaType( bds.m_CurrentViaType );
+-            via->SetPadstackMode( PADSTACK::MODE::NORMAL );
++    std::unique_ptr<BOARD_ITEM> CreateItem() override
++    {
++        BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
++        PCB_VIA*               via = new PCB_VIA( m_board );
+ 
+-            if( via->GetViaType() == VIATYPE::THROUGH )
+-            {
+-                via->SetLayerPair( B_Cu, F_Cu );
+-            }
+-            else
+-            {
+-                PCB_LAYER_ID first_layer = m_frame->GetActiveLayer();
+-                PCB_LAYER_ID last_layer;
++        via->SetNetCode( 0 );
++        via->SetViaType( bds.m_CurrentViaType );
++        via->SetPadstackMode( PADSTACK::MODE::NORMAL );
+ 
+-                // prepare switch to new active layer:
+-                if( first_layer != m_frame->GetScreen()->m_Route_Layer_TOP )
+-                    last_layer = m_frame->GetScreen()->m_Route_Layer_TOP;
+-                else
+-                    last_layer = m_frame->GetScreen()->m_Route_Layer_BOTTOM;
++        if( via->GetViaType() == VIATYPE::THROUGH )
++        {
++            via->SetLayerPair( B_Cu, F_Cu );
++        }
++        else
++        {
++            PCB_LAYER_ID first_layer = m_tool.activeLayer();
++            PCB_LAYER_ID last_layer;
+ 
+-                via->SetLayerPair( first_layer, last_layer );
+-            }
++            // The layer pair (without a frame, PCB_SCREEN's default one)
++            PCB_LAYER_ID pairTop = m_frame ? m_frame->GetScreen()->m_Route_Layer_TOP : F_Cu;
++            PCB_LAYER_ID pairBottom = m_frame ? m_frame->GetScreen()->m_Route_Layer_BOTTOM : B_Cu;
+ 
+-            if( via->GetViaType() == VIATYPE::MICROVIA )
+-            {
+-                sizeMicrovia( via );
+-            }
++            // prepare switch to new active layer:
++            if( first_layer != pairTop )
++                last_layer = pairTop;
+             else
+-            {
+-                via->SetWidth( PADSTACK::ALL_LAYERS, bds.GetCurrentViaSize() );
+-                via->SetDrill( bds.GetCurrentViaDrill() );
+-            }
++                last_layer = pairBottom;
+ 
+-            return std::unique_ptr<BOARD_ITEM>( via );
++            via->SetLayerPair( first_layer, last_layer );
+         }
+-    };
+ 
+-    VIA_PLACER placer( frame() );
++        if( via->GetViaType() == VIATYPE::MICROVIA )
++        {
++            sizeMicrovia( via );
++        }
++        else
++        {
++            via->SetWidth( PADSTACK::ALL_LAYERS, bds.GetCurrentViaSize() );
++            via->SetDrill( bds.GetCurrentViaDrill() );
++        }
++
++        return std::unique_ptr<BOARD_ITEM>( via );
++    }
++};
++
++
++int DRAWING_TOOL::DrawVia( const TOOL_EVENT& aEvent )
++{
++    if( m_isFootprintEditor )
++        return 0;
++
++    if( m_inDrawingTool )
++        return 0;
++
++    REENTRANCY_GUARD guard( &m_inDrawingTool );
++
++    VIA_PLACER placer( *this );
+ 
+     SCOPED_DRAW_MODE scopedDrawMode( m_mode, MODE::VIA );
+ 
+@@ -6038,6 +6165,232 @@ int DRAWING_TOOL::DrawVia( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
++DRAWING_TOOL::VIA_RUN::VIA_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++        RUN( aTool, aEvent, MODE::VIA ),
++        m_grid( aTool.m_toolMgr, aTool.magneticSettings() )
++{
++}
++
++
++DRAWING_TOOL::VIA_RUN::~VIA_RUN()
++{
++    m_preview.Clear();
++
++    if( m_previewShown )
++        m_tool.m_view->Remove( &m_preview );
++}
++
++
++bool DRAWING_TOOL::VIA_RUN::Prepare()
++{
++    if( m_tool.m_isFootprintEditor )
++        return false;
++
++    m_placer = std::make_unique<VIA_PLACER>( m_tool );
++    m_commit = m_tool.makeCommit();
++    m_tool.clearSelection();
++    return true;
++}
++
++
++void DRAWING_TOOL::VIA_RUN::Start()
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++
++    controls->ShowCursor( true );
++    controls->ForceCursorPosition( false );
++
++    m_tool.m_view->Add( &m_preview );
++    m_previewShown = true;
++
++    // IPO_SINGLE_CLICK: the via follows the pointer from the start (a hotkey's is where it was)
++    makeNewItem( m_event.HasPosition() ? VECTOR2I( m_event.Position() ) : VECTOR2I( controls->GetCursorPosition() ) );
++    m_tool.setCursor( m_newItem ? KICURSOR::PLACE : KICURSOR::PENCIL );
++}
++
++
++void DRAWING_TOOL::VIA_RUN::makeNewItem( const VECTOR2I& aPosition )
++{
++    m_newItem = m_placer->CreateItem();
++
++    if( m_newItem )
++    {
++        m_newItem->SetPosition( aPosition );
++        m_preview.Add( m_newItem.get() );
++    }
++}
++
++
++void DRAWING_TOOL::VIA_RUN::cleanup()
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++
++    m_choices.clear();
++    m_preview.Clear();
++    m_newItem.reset();
++    m_tool.m_view->Update( &m_preview );
++    controls->SetAutoPan( false );
++    controls->CaptureCursor( false );
++    controls->ShowCursor( true );
++    controls->ForceCursorPosition( false );
++}
++
++
++bool DRAWING_TOOL::VIA_RUN::Event( TOOL_EVENT& aEvent )
++{
++    TOOL_EVENT*           evt = &aEvent;
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++
++    // The host's "Select Net:" menu is open: nothing else happens until it closes (a cancel is
++    // the menu's)
++    if( !m_choices.empty() )
++    {
++        if( evt->IsCancelInteractive() )
++            Choose( std::nullopt );
++
++        return true;
++    }
++
++    m_tool.setCursor( m_newItem ? KICURSOR::PLACE : KICURSOR::PENCIL );
++
++    m_grid.SetSnap( false ); // Interactive placement tools need to set their own item snaps
++    m_grid.SetUseGrid( m_tool.getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    VECTOR2I cursorPos = controls->GetMousePosition();
++
++    if( !evt->IsActivate() && !evt->IsCancelInteractive() )
++        cursorPos = m_grid.ResolveSnap( cursorPos, nullptr ).position;
++    else
++        m_grid.FullReset();
++
++    m_placer->m_modifiers = evt->Modifier();
++
++    if( evt->IsCancelInteractive() )
++    {
++        // IPO_SINGLE_CLICK: a cancel ends the tool
++        cleanup();
++        return false;
++    }
++    else if( evt->IsActivate() )
++    {
++        cleanup();
++
++        // the point editor runs in the background
++        return evt->IsPointEditor();
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick )
++             || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    {
++        if( !m_newItem )
++        {
++            // create the item if possible
++            makeNewItem( cursorPos );
++
++            if( m_newItem )
++            {
++                controls->CaptureCursor( true );
++                controls->SetAutoPan( true );
++            }
++
++            return true;
++        }
++
++        // Where the placer would ask which net the via takes, the host asks
++        PCB_VIA* via = static_cast<PCB_VIA*>( m_newItem.get() );
++
++        if( m_placer->needsNetChoice( via ) )
++        {
++            std::set<int> nets = m_placer->zoneNets( via );
++            m_choices.assign( nets.begin(), nets.end() );
++            return true;
++        }
++
++        place();
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::trackViaSizeChanged )
++             || ( m_newItem && evt->IsAction( &ACTIONS::refreshPreview ) ) )
++    {
++        // (pcbnew posts refreshPreview on a size change; it rebuilds the via in the new size)
++        m_preview.Clear();
++        m_newItem.reset();
++
++        makeNewItem( cursorPos );
++
++        if( m_newItem )
++            m_placer->SnapItem( m_newItem.get() );
++
++        m_tool.m_view->Update( &m_preview );
++    }
++    else if( m_newItem && evt->IsMotion() )
++    {
++        // track the cursor
++        m_newItem->SetPosition( cursorPos );
++        m_placer->SnapItem( m_newItem.get() );
++
++        // Show a preview of the item
++        m_tool.m_view->Update( &m_preview );
++    }
++
++    return true;
++}
++
++
++void DRAWING_TOOL::VIA_RUN::place()
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++    BOARD_ITEM*           newBoardItem = m_newItem.release();
++    EDA_ITEM_FLAGS        oldFlags = newBoardItem->GetFlags();
++
++    newBoardItem->ClearFlags();
++
++    if( !m_placer->PlaceItem( newBoardItem, *m_commit ) )
++    {
++        newBoardItem->SetFlags( oldFlags );
++        m_newItem.reset( newBoardItem );
++        return;
++    }
++
++    m_preview.Clear();
++    m_commit->Push( _( "Place via" ) );
++
++    controls->CaptureCursor( false );
++    controls->SetAutoPan( false );
++    controls->ShowCursor( true );
++
++    // IPO_REPEAT | IPO_SINGLE_CLICK: the next via follows the pointer
++    makeNewItem( controls->GetCursorPosition() );
++    m_tool.m_view->Update( &m_preview );
++}
++
++
++void DRAWING_TOOL::VIA_RUN::Choose( std::optional<int> aNetCode )
++{
++    if( m_choices.empty() || !m_newItem )
++        return;
++
++    m_choices.clear();
++
++    // The click goes on as after pcbnew's menu (none: the menu was cancelled, the via stays)
++    m_placer->m_hostNet = aNetCode;
++    place();
++    m_placer->m_hostNet.reset();
++}
++
++
++bool DRAWING_TOOL::VIA_RUN::End( bool aShutdown )
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++
++    cleanup();
++    m_tool.m_view->Remove( &m_preview );
++    m_previewShown = false;
++    controls->SetAutoPan( false );
++    controls->CaptureCursor( false );
++    controls->ForceCursorPosition( false );
++    m_tool.setCursor( KICURSOR::ARROW );
++    return false;
++}
++
++
+ const unsigned int DRAWING_TOOL::WIDTH_STEP = pcbIUScale.mmToIU( 0.1 );
+ 
+ 
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index 566d21683c8dcaf33af1aadc2f2be8d3702fbc21..797abbe5f8bc4d9a2c8871014e642961e02e46a2 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -70,20 +70,21 @@ enum class KICURSOR;
+  * Shared placement DRC checks, used by the plain via tool and the microvia stack tool so both
+  * block placement over foreign copper consistently.
+  */
+-int  ComputeWorstViaClearance( PCB_BASE_EDIT_FRAME* aFrame, DRC_ENGINE* aEngine );
+-bool CheckItemDRCViolation( BOARD_CONNECTED_ITEM* aItem, PCB_BASE_EDIT_FRAME* aFrame, DRC_ENGINE* aEngine,
++int  ComputeWorstViaClearance( BOARD* aBoard, DRC_ENGINE* aEngine );
++bool CheckItemDRCViolation( BOARD_CONNECTED_ITEM* aItem, KIGFX::VIEW* aView, DRC_ENGINE* aEngine,
+                             int aWorstClearance, int aEpsilon );
+ 
+ 
+ /**
+  * Shared placement snapping, used by the plain via tool and the microvia stack tool. @a aVia
+  * gives the reach and the bounding box to search, @a aLayers which layers may be snapped to,
+- * so a stack can offer every layer it spans rather than just the via's own.
++ * so a stack can offer every layer it spans rather than just the via's own.  They search the
++ * board's view (the frame's canvas, or a host's view without a frame).
+  */
+-int        ViaSnapRange( PCB_BASE_EDIT_FRAME* aFrame );
+-PCB_TRACK* FindSnapTrack( PCB_BASE_EDIT_FRAME* aFrame, const PCB_VIA* aVia, const VECTOR2I& aPosition,
++int        ViaSnapRange( KIGFX::VIEW* aView );
++PCB_TRACK* FindSnapTrack( KIGFX::VIEW* aView, const PCB_VIA* aVia, const VECTOR2I& aPosition,
+                           const LSET& aLayers, int aSnapRange = 0 );
+-PAD* FindSnapPad( PCB_BASE_EDIT_FRAME* aFrame, const PCB_VIA* aVia, const VECTOR2I& aPosition, const LSET& aLayers,
++PAD* FindSnapPad( KIGFX::VIEW* aView, const PCB_VIA* aVia, const VECTOR2I& aPosition, const LSET& aLayers,
+                   int aSnapRange = 0 );
+ 
+ 
+@@ -296,7 +297,8 @@ public:
+      * The shape tools one event at a time, for a host with no frame and no event loop (the
+      * SharedCopper core): lines, rectangles, circles, ellipses, arcs (in each arc mode), elliptical
+      * arcs, Bezier curves, graphic polygons, texts, text boxes and tables, and the length tuning
+-     * tools (PlaceTuningPattern(), with the generator tool's router). HostStart() takes the tool's
++     * tools (PlaceTuningPattern(), with the generator tool's router), and Place Vias (DrawVia()'s
++     * placement). HostStart() takes the tool's
+      * action event (with a position when it comes from a hotkey at the pointer), HostEvent() each
+      * event the tool's loop
+      * would wait for: mouse motion and clicks (the pointer is the view controls' mouse position
+@@ -306,7 +308,9 @@ public:
+      * Backspace after a pushed line asks the host to undo that push. Where a tool opens a new
+      * item's properties dialog (a text, a text box, a table) the run waits: HostDialogItem() is
+      * the item, which the host sets as the dialog would, and HostDialogDone() goes on as the
+-     * dialog's OK or Cancel does.
++     * dialog's OK or Cancel does. Where Place Vias asks which net a via takes (it lands on
++     * several nets' zone fills) the run waits too: HostChoices() are the nets, HostChoose() the
++     * answer.
+      */
+     using HOST_COMMIT_FACTORY = std::function<std::unique_ptr<BOARD_COMMIT>()>;
+ 
+@@ -359,6 +363,13 @@ public:
+     /// The dialog of HostDialogItem() closed with OK (@a aOk) or Cancel.
+     void HostDialogDone( bool aOk );
+ 
++    /// The net codes Place Vias asks the host to choose from (its "Select Net:" menu), or none.
++    std::vector<int> HostChoices() const;
++
++    /// The menu's choice: a net code from HostChoices(), or none (the menu cancelled: the via is
++    /// not placed).
++    void HostChoose( std::optional<int> aNetCode );
++
+ private:
+     struct SHAPE_LOOP;
+     struct MANAGED_LOOP;
+@@ -377,6 +388,8 @@ private:
+     class  TUNING_RUN;
+     class  TEXT_RUN;
+     class  TABLE_RUN;
++    class  VIA_PLACER;
++    class  VIA_RUN;
+ 
+     /// The tool's shapes one after another: what each Draw*() loop does, one event at a time.
+     void runShapes( RUN& aRun );

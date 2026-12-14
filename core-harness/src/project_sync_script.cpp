@@ -370,7 +370,10 @@ json padKiids( int aBoard, const json& aSel )
 /// "layer"?: name, "grid"?: mm (0.1), "events": [["motion"|"click"|"double", x, y, mods?] |
 /// ["action", name, arcMode?] | ["layer", name] | ["dialog", controls] (M11 c3: the new text's, text
 /// box's or table's dialog the tool waits with, OK with the controls given changed; "x", "y" in mm as
-/// the points) | ["dialog", false] (its Cancel)]}, points in mm from the board outline's top left
+/// the points) | ["dialog", false] (its Cancel) | ["choose", net name | null] (M11 a3: Place Vias'
+/// "Select Net:" menu the tool waits with: that net, or its cancel; a step whose tool offers no such
+/// choice fails) | ["message", text] (the last answer's info bar message is that)]}, points in mm from
+/// the board outline's top left
 /// corner, through a viewer of the drawing copy's own (as the page's: the view's scale sets pcbnew's
 /// snap and pick distances, so it is fixed here). The tool ends with the step. {"ok", "calls": the
 /// answers without their ops, "groups": each push's ops}.
@@ -397,6 +400,8 @@ json drawStep( int aBoard, const json& aStep )
 
     json out = { { "ok", true }, { "calls", json::array() }, { "groups", json::array() } };
     json dialog;   // the dialog the tool waits with
+    json choices;  // the net choice the tool waits with (Place Vias)
+    json message;  // the last answer's message
 
     auto mm = [&]( const json& aX, const json& aY ) -> std::pair<double, double>
     {
@@ -409,6 +414,8 @@ json drawStep( int aBoard, const json& aStep )
     {
         json r = json::parse( aAnswer );
         dialog = r.contains( "dialog" ) ? r["dialog"] : json();
+        choices = r.contains( "choices" ) ? r["choices"] : json();
+        message = r.contains( "message" ) ? r["message"] : json();
 
         if( r.contains( "ops" ) )
         {
@@ -454,6 +461,41 @@ json drawStep( int aBoard, const json& aStep )
         else if( type == "layer" )
         {
             take( PcbDrawLayer( aBoard, layerOf( e[1] ) ) );
+        }
+        else if( type == "choose" )
+        {
+            json req = { { "type", "choose" }, { "net", nullptr } };
+            bool offered = choices.is_array() && !choices.empty();
+
+            if( offered && e[1].is_string() )
+            {
+                offered = false;
+
+                for( const json& c : choices )
+                {
+                    if( c.value( "name", "" ) == e[1].get<std::string>() )
+                    {
+                        req["net"] = c["code"];
+                        offered = true;
+                    }
+                }
+            }
+
+            if( !offered )
+            {
+                out["ok"] = false;
+                out["error"] = "no net choice offered for " + e.dump();
+            }
+
+            take( PcbDrawEvent( aBoard, req.dump() ) );
+        }
+        else if( type == "message" )
+        {
+            if( message != e[1] )
+            {
+                out["ok"] = false;
+                out["error"] = "expected the message " + e[1].dump() + ", got " + message.dump();
+            }
         }
         else if( type == "dialog" )
         {

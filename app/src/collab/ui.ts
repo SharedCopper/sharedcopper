@@ -227,7 +227,7 @@ const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place", string>
 };
 
 /** pcbnew's Ctrl+Shift keys of its drawing tools. */
-const DRAW_KEYS: Record<string, PcbDrawToolName> = { l: "line", a: "arc", c: "circle", p: "polygon", b: "bezier", t: "text" };
+const DRAW_KEYS: Record<string, PcbDrawToolName> = { l: "line", a: "arc", c: "circle", p: "polygon", b: "bezier", t: "text", x: "via" };
 
 export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -1413,7 +1413,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       return;
     }
     const mod = e.ctrlKey || e.metaKey;
-    // pcbnew's drawing tools' keys (Ctrl+Shift+L lines, A arcs, C circles, P polygons, B curves, T text):
+    // pcbnew's drawing tools' keys (Ctrl+Shift+L lines, A arcs, C circles, P polygons, B curves, T text, X vias):
     // the pointer is the first point, as a hotkey's position is in pcbnew. Browsers keep Ctrl+Shift+T (reopen
     // a closed tab), so Draw Text is Alt+Shift+T too (by e.code: macOS's Option changes e.key).
     const drawKey =
@@ -1425,6 +1425,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (drawKey) {
       e.preventDefault();
       startDrawing(drawKey, page.coords.last ?? tool.pointer);
+      return;
+    }
+    // Place Vias: ' / \ step the via size (BOARD_EDITOR_CONTROL's ViaSizeInc / Dec), and the via takes it
+    if (toolName === "draw" && drawing.state.tool === "via" && (e.key === "'" || e.key === "\\") && !mod && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      void stepSize("viaSize", e.key === "'").then(() => drawing.action("trackViaSizeChanged"));
       return;
     }
     if (toolName === "draw" && drawing.key(e)) return;
