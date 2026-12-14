@@ -76,13 +76,15 @@ if (tabOnly) {
   }
   for (const v of vias.slice(0, 200)) {
     const [r1, r2] = tabRun(v.kiid, 2);
-    if (r1.grew && !r2.grew) {
-      Vt = { kiid: v.kiid, r1 };
+    // A via with tracks on two layers or more: its first Tab must take both (it is on every layer)
+    const trackLayers = new Set(r1.selection.filter((k) => infoOf(k).class !== "PCB_VIA").map((k) => infoOf(k).layer));
+    if (r1.grew && trackLayers.size >= 2) {
+      Vt = { kiid: v.kiid, r1, r2 };
       break;
     }
   }
   if (!Tt) tabFails.push("no track whose first and second Tab both add tracks");
-  if (!Vt) tabFails.push("no via whose first Tab adds tracks");
+  if (!Vt) tabFails.push("no via whose first Tab adds tracks on two layers");
   if (Tt) {
     const t = infoOf(Tt.kiid);
     const s1 = Tt.r1.selection, s2 = Tt.r2.selection;
@@ -96,10 +98,7 @@ if (tabOnly) {
     if (!s2.some((k) => infoOf(k).class === "PCB_VIA")) tabFails.push("second Tab took no via");
     if (!s2.every((k) => infoOf(k).net === t.net)) tabFails.push(`second Tab left net ${t.net}`);
   }
-  if (Vt) {
-    const layers = new Set(Vt.r1.selection.filter((k) => infoOf(k).class !== "PCB_VIA").map((k) => infoOf(k).layer));
-    if (layers.size < 2) tabFails.push(`a through via's first Tab kept to ${[...layers]}`);
-  }
+  if (Vt && Vt.r2.grew) tabFails.push("a through via's second Tab added more: its first did not go across every layer");
   for (const f of tabFails) console.error(`FAIL Tab: ${f}`);
   if (Tt) {
     step({ op: "set", kiids: [Tt.kiid], label: "Tab: one track" });
