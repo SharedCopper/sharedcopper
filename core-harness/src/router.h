@@ -78,12 +78,17 @@ std::string RouterPlaceVia( int aBoard, int aViaType );
 std::string RouterFlipPosture( int aBoard );
 
 /// Settings, all optional: {"mode": "walkaround|shove|highlight", "trackWidthIndex", "viaSizeIndex",
-/// "layerPair": [top, bottom], "freeAngle": bool, "activeLayer"}. Takes effect on a route in progress.
+/// "layerPair": [top, bottom], "freeAngle": bool, "activeLayer", and pcbnew's ways to pick sizes:
+/// "autoWidth": bool (Automatically Select Track Width), "sizes": "connected|netclass" (Use Starting Track Width,
+/// Use Net Class Values), "custom": {"track","via","drill"} nm (Custom Track/Via Size, checked as its dialog does),
+/// "step": {"what": "trackWidth|viaSize", "increase": bool} (W / Shift+W, ' / \; a pair's size in diff pair
+/// mode)}. Takes effect on a route in progress.
 std::string RouterConfigure( int aBoard, const std::string& aJson );
 
 /// The current state plus the choices: {"state", "trackWidths": [nm] (index 0: from the net class),
 /// "trackWidthIndex", "viaSizes": [{"diameter","drill"}], "viaSizeIndex", "layerPair",
-/// "copperLayers": [{"id","name"}], "activeLayer"}.
+/// "copperLayers": [{"id","name"}], "activeLayer", "useConnectedWidth", "useCustom", "custom": {"track","via",
+/// "drill"}}.
 std::string RouterInfo( int aBoard );
 
 /// Drag existing tracks and vias with the router (KiCad's drag 45° / free angle): begin on the

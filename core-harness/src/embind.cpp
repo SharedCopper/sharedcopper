@@ -67,7 +67,9 @@
  *   boardTextAndGraphicsInfo(h), boardEditTextAndGraphics(h, json) -> ops; Pad Properties (pad_properties.h):
  *   boardPadProperties(h, kiid), boardSetPadProperties(h, json) -> ops, boardPadSettings(h, json) -> ops (copy,
  *   paste and push pad properties); the text dialogs (text_properties.h): boardTextProperties(h, json),
- *   boardSetTextProperties(h, json) -> ops;
+ *   boardSetTextProperties(h, json) -> ops; Edit Track & Via Properties and the size keys on selected tracks and vias
+ *   (track_edit.h): boardTracksAndViasInfo(h), boardEditTracksAndVias(h, json) -> ops, boardStepTrackViaSize(h,
+ *   json) -> ops;
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
  *   boardSetupStackup(h, json) -> the stackup for a copper layer count, and Export to Clipboard's text
  *
@@ -152,6 +154,7 @@
 #include "harness.h"
 #include "headless_app.h"
 #include "global_edit.h"
+#include "track_edit.h"
 #include "item_properties.h"
 #include "pad_properties.h"
 #include "pcb_drawing.h"
@@ -525,6 +528,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardTextProperties", &SHAREDCOPPER::BoardTextProperties );
     emscripten::function( "boardSetTextProperties", &SHAREDCOPPER::BoardSetTextProperties );
     emscripten::function( "boardPadSettings", &SHAREDCOPPER::BoardPadSettings );
+    emscripten::function( "boardTracksAndViasInfo", &SHAREDCOPPER::BoardTracksAndViasInfo );
+    emscripten::function( "boardEditTracksAndVias", &SHAREDCOPPER::BoardEditTracksAndVias );
+    emscripten::function( "boardStepTrackViaSize", &SHAREDCOPPER::BoardStepTrackViaSize );
 
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );

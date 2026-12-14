@@ -53,6 +53,7 @@ import type {
   RuleCheck,
   BoardProperties,
   TextAndGraphicsInfo,
+  TracksAndViasInfo,
   PadProperties,
   PointEditResult,
   ProjectFootprintCatalog,
@@ -123,6 +124,9 @@ interface KiCadCore {
   boardItemPropertyKey(board: number, json: string): string;
   boardTextAndGraphicsInfo(board: number): string;
   boardEditTextAndGraphics(board: number, json: string): string;
+  boardTracksAndViasInfo(board: number): string;
+  boardEditTracksAndVias(board: number, json: string): string;
+  boardStepTrackViaSize(board: number, json: string): string;
   boardPadProperties(board: number, kiid: string): string;
   boardSetPadProperties(board: number, json: string): string;
   boardTextProperties(board: number, json: string): string;
@@ -1126,6 +1130,17 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.edit.v1.EditTextAndGraphics"(request) {
     return edit((c, b) => c.boardEditTextAndGraphics(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.TracksAndViasInfo"() {
+    if (!board)
+      return { ok: false, error: "no board open", layers: [], netclasses: [], netclass: "", nets: [], trackWidths: [], viaSizes: [], annularRings: [], protections: [] };
+    return JSON.parse(need().boardTracksAndViasInfo(board)) as TracksAndViasInfo;
+  },
+  "sharedcopper.edit.v1.EditTracksAndVias"(request) {
+    return edit((c, b) => c.boardEditTracksAndVias(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.StepTrackViaSize"(request) {
+    return edit((c, b) => c.boardStepTrackViaSize(b, JSON.stringify(request)));
   },
   "sharedcopper.edit.v1.PadProperties"({ kiid }) {
     return JSON.parse(need().boardPadProperties(needBoard(), kiid)) as PadProperties;

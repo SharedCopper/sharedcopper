@@ -373,9 +373,54 @@ export class BoardContextMenu {
     });
   }
 
+  /**
+   * ROUTER_TOOL's TRACK_WIDTH_MENU (Select Track/Via Width): Use Starting Track Width, Use Net Class Values, Use Custom
+   * Values…, then the board's pre-defined widths and vias, the one in use checked.
+   */
+  private sizesSubmenu(): MenuItem | null {
+    const info = this.deps.route.info;
+    if (!info?.ok) return null;
+    const mm = (nm: number) => `${+(nm / 1e6).toFixed(4)} mm`;
+    const check = (on: boolean) => (on ? { icon: IC.check } : {});
+    const netclass = !info.useCustom && !info.useConnectedWidth && info.trackWidthIndex === 0 && info.viaSizeIndex === 0;
+    const items: MenuItem[] = [
+      { id: "sizes:connected", label: "Use Starting Track Width", ...check(info.useConnectedWidth) },
+      { id: "sizes:netclass", label: "Use Net Class Values", ...check(netclass) },
+      { id: "sizes:custom", label: "Use Custom Values…", key: "Q", ...check(info.useCustom) },
+    ];
+    const widths = info.trackWidths.slice(1);
+    if (widths.length) items.push("separator");
+    widths.forEach((w, i) =>
+      items.push({ id: `width:${i + 1}`, label: `Track ${mm(w)}`, ...check(!info.useCustom && !info.useConnectedWidth && info.trackWidthIndex === i + 1) }),
+    );
+    const vias = info.viaSizes.slice(1);
+    if (vias.length) items.push("separator");
+    vias.forEach((v, i) =>
+      items.push({
+        id: `via:${i + 1}`,
+        label: v.drill > 0 ? `Via ${mm(v.diameter)}, hole ${mm(v.drill)}` : `Via ${mm(v.diameter)}`,
+        ...check(!info.useCustom && info.viaSizeIndex === i + 1),
+      }),
+    );
+    return { id: "sizes", label: "Select Track/Via Width", icon: IC.route, submenu: items };
+  }
+
+  /** A Select Track/Via Width entry was chosen (true), else false. */
+  private chooseSize(id: string) {
+    const { route } = this.deps;
+    if (id === "sizes:connected") void route.configure({ sizes: "connected" });
+    else if (id === "sizes:netclass") void route.configure({ sizes: "netclass" });
+    else if (id === "sizes:custom") route.customSizes();
+    else if (id.startsWith("width:")) void route.configure({ trackWidthIndex: Number(id.slice(6)) });
+    else if (id.startsWith("via:")) void route.configure({ viaSizeIndex: Number(id.slice(4)) });
+    else return false;
+    return true;
+  }
+
   openRoute(world: Point, css: Point) {
     const { route, view } = this.deps;
     const active = route.routing;
+    const sizes = this.sizesSubmenu();
     const items: MenuItem[] = active
       ? [
           { id: "finish", label: "Finish Route", key: "End", accel: "", icon: IC.check },
@@ -387,12 +432,14 @@ export class BoardContextMenu {
           { id: "via", label: "Place Through Via", key: "V", icon: IC.via },
           { id: "posture", label: "Flip Track Posture", key: "/", icon: IC.swap },
           { id: "next-layer", label: "Switch Layer", key: "+", icon: IC.layers },
+          ...(sizes ? [sizes] : []),
           "separator",
           { id: "cancel", label: "Cancel Route", key: "Esc", accel: "", danger: true, icon: IC.cancel },
         ]
       : [
           { id: "start", label: "Start Track Here", icon: IC.route },
           { id: "next-layer", label: "Switch Active Layer", key: "+", icon: IC.layers },
+          ...(sizes ? [sizes] : []),
           "separator",
           { id: "select-tool", label: "Return to Select Tool", key: "Esc", accel: "", icon: IC.cancel },
           { id: "fit", label: "Zoom to Fit", key: "Home", accel: "", icon: IC.fit },
@@ -404,6 +451,7 @@ export class BoardContextMenu {
       header: active ? `Routing ${route.state?.net || "track"}` : "Route Track",
       items,
       onChoose: (id) => {
+        if (this.chooseSize(id)) return;
         if (id === "finish") void route.finish();
         else if (id === "undo-seg") void route.undoSegment();
         else if (id === "other-end") void route.continueFromEnd();

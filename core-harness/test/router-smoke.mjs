@@ -428,6 +428,88 @@ function route(edge, { mode = "walkaround", steps = 12, via = false } = {}) {
   }
 }
 
+// 11. pcbnew's Select Track/Via Width menu and size keys while routing (M11 a1; nothing here is an op):
+//     Use Starting Track Width takes the width of the track a route starts on until W overrides it (issue
+//     #24644: the first W already steps); W / Shift+W and ' / \ step through the lists as
+//     BOARD_EDITOR_CONTROL does (index 0, the net class's, left out); Use Custom Values; Use Net Class Values.
+{
+  const nextIndex = (i, fwd, n) => {
+    if (n <= 1) return 0;
+    let x = i + (fwd ? 1 : -1);
+    if (x >= n) x = 1;
+    else if (x < 1) x = n - 1;
+    return x;
+  };
+  const mm = (v) => Math.round(v * 1e6);
+  const cfg = (c) => J(core.routerConfigure(A, JSON.stringify(c)));
+  const inf = () => J(core.routerInfo(A));
+  J(core.routerCancel(A));
+  cfg({ mode: "walkaround", sizes: "netclass" });
+  let i0 = inf();
+  check("sizes: net class values", i0.trackWidthIndex === 0 && i0.viaSizeIndex === 0 && !i0.useConnectedWidth && !i0.useCustom,
+    { trackWidthIndex: i0.trackWidthIndex, viaSizeIndex: i0.viaSizeIndex, useConnectedWidth: i0.useConnectedWidth });
+  // Steps with nothing routing, as pcbnew's keys on an empty selection
+  const nw = i0.trackWidths.length, nv = i0.viaSizes.length;
+  const w1 = cfg({ step: { what: "trackWidth", increase: true } });
+  const v1 = cfg({ step: { what: "viaSize", increase: false } });
+  const i1 = inf();
+  out.sizes = { trackWidths: i0.trackWidths, viaSizes: i0.viaSizes, afterSteps: [i1.trackWidthIndex, i1.viaSizeIndex] };
+  check("sizes: W and \\ step the lists, the net class's entry left out",
+    w1.ok && v1.ok && i1.trackWidthIndex === nextIndex(0, true, nw) && i1.viaSizeIndex === (nv > 0 ? nextIndex(0, false, nv) : 0),
+    out.sizes);
+  const w2 = cfg({ step: { what: "trackWidth", increase: false } });
+  check("sizes: Shift+W steps back", w2.ok && inf().trackWidthIndex === nextIndex(i1.trackWidthIndex, false, nw), inf().trackWidthIndex);
+  check("sizes: a bad step is refused", !cfg({ step: { what: "nothing" } }).ok);
+
+  // Use Starting Track Width: a route starting on a track takes its width
+  const tracks = J(core.listItems(A, "PCB_TRACK", 0));
+  let started = null;
+  cfg({ sizes: "connected" });
+  check("sizes: Use Starting Track Width is checked", inf().useConnectedWidth === true);
+  for (const t of tracks.slice(0, 40)) {
+    const s = J(core.routerStart(A, t.x, t.y, -1, 0));
+    if (s.ok && s.state?.widthSource === "existing track") {
+      started = { track: t.kiid, width: s.state.width };
+      break;
+    }
+    J(core.routerCancel(A));
+  }
+  check("sizes: a route started on a track takes the track's width", !!started, { tried: Math.min(40, tracks.length) });
+  if (started) {
+    J(core.routerMove(A, tracks[0].x + 1_000_000, tracks[0].y, 0));
+    const before = inf();
+    const w = cfg({ step: { what: "trackWidth", increase: true } });
+    const listed = before.trackWidths;
+    const want = listed.length > 1 ? listed[nextIndex(before.trackWidthIndex, true, listed.length)] : null;
+    out.sizes.connected = { started, afterW: w.state?.width, widthSource: w.state?.widthSource, want };
+    check("sizes: the first W overrides the starting width (#24644)",
+      w.ok && (listed.length <= 1 || (w.state?.widthSource !== "existing track" && w.state?.width === want)), out.sizes.connected);
+    J(core.routerCancel(A));
+  }
+
+  // Use Custom Values (Q): checked as DIALOG_TRACK_VIA_SIZE does, then the route takes them. (As in pcbnew, Use
+  // Custom Values leaves Use Starting Track Width on, and each route's start clears the override: a route started on
+  // a track would still take its width. Net class values first, so the pad's route below shows the custom ones.)
+  cfg({ sizes: "netclass" });
+  check("sizes: a custom via hole as wide as the via is refused",
+    !cfg({ custom: { track: mm(0.3), via: mm(0.6), drill: mm(0.6) } }).ok);
+  check("sizes: a custom width under 0.01 mm is refused", !cfg({ custom: { track: 5000, via: mm(0.6), drill: mm(0.3) } }).ok);
+  const cu = cfg({ custom: { track: mm(0.27), via: mm(0.71), drill: mm(0.33) } });
+  const ic = inf();
+  check("sizes: custom values are used", cu.ok && ic.useCustom && ic.custom.track === mm(0.27) && ic.custom.via === mm(0.71)
+    && ic.custom.drill === mm(0.33) && !ic.useConnectedWidth, { ok: cu.ok, custom: ic.custom, useCustom: ic.useCustom });
+  if (pads[0]) {
+    const s = J(core.routerStart(A, pads[0].a[0], pads[0].a[1], pads[0].aLayer ?? 0, 0));
+    check("sizes: a route takes the custom width and via", s.ok && s.state.width === mm(0.27)
+      && s.state.via.diameter === mm(0.71) && s.state.via.drill === mm(0.33), s.state);
+    J(core.routerCancel(A));
+  }
+  cfg({ sizes: "netclass" });
+  const ib = inf();
+  check("sizes: back to net class values", !ib.useCustom && !ib.useConnectedWidth && ib.trackWidthIndex === 0 && ib.viaSizeIndex === 0);
+  check("sizes: none of this changed the board", converged().same);
+}
+
 // 7. A peer changes the project file (issue #1): a new net class for one net, track width and via
 //    presets. a receives it as a live client does (the server's canonical op) and routes that net at
 //    once: the new class's width, clearance and via, and the new presets, with no reload. Then the

@@ -44,12 +44,14 @@
 #include <tool/tool_event.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_grid_helper.h>
+#include <tools/track_via_size_ops.h>
 #include <view/view.h>
 #include <zone.h>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <optional>
@@ -701,8 +703,10 @@ public:
             if( i < 0 || i >= (int) bds.m_TrackWidthList.size() )
                 return error( "no such track width" );
 
+            // TRACK_WIDTH_MENU: a width of the list overrides Use Starting Track Width for this route
             bds.SetTrackWidthIndex( i );
             bds.UseCustomTrackViaSize( false );
+            bds.m_TempOverrideTrackWidth = true;
             sizesChanged = true;
         }
 
@@ -715,6 +719,115 @@ public:
 
             bds.SetViaSizeIndex( i );
             bds.UseCustomTrackViaSize( false );
+            sizesChanged = true;
+        }
+
+        // DIALOG_TRACK_VIA_SIZE (Custom Track/Via Size..., Q): the custom values, checked as it does
+        if( aCfg.contains( "custom" ) && aCfg["custom"].is_object() )
+        {
+            const json& c = aCfg["custom"];
+
+            for( const char* key : { "track", "via", "drill" } )
+            {
+                if( !c.contains( key ) || !c[key].is_number() )
+                    return error( "custom: {track, via, drill} in nm" );
+            }
+
+            const int minSize = (int) ( 0.01 * pcbIUScale.IU_PER_MM );
+            const int track = (int) std::llround( c["track"].get<double>() );
+            const int via = (int) std::llround( c["via"].get<double>() );
+            const int drill = (int) std::llround( c["drill"].get<double>() );
+
+            for( const auto& [label, value] : { std::pair{ "Track width", track }, std::pair{ "Via diameter", via },
+                                                std::pair{ "Via hole", drill } } )
+            {
+                if( value < minSize )
+                    return error( std::string( label ) + " must be at least 0.01 mm." );
+            }
+
+            if( std::optional<PCB_VIA::VIA_PARAMETER_ERROR> e = PCB_VIA::ValidateViaParameters( via, drill ) )
+                return error( utf8( e->m_Message ) );
+
+            bds.SetCustomTrackWidth( track );
+            bds.SetCustomViaSize( via );
+            bds.SetCustomViaDrill( drill );
+            bds.m_TempOverrideTrackWidth = true;
+            bds.UseCustomTrackViaSize( true );
+            sizesChanged = true;
+        }
+
+        // TRACK_WIDTH_MENU's other choices (ROUTER_TOOL's Select Track/Via Width)
+        if( aCfg.contains( "sizes" ) && aCfg["sizes"].is_string() )
+        {
+            std::string sizes = aCfg["sizes"];
+
+            if( sizes == "connected" )
+            {
+                bds.UseCustomTrackViaSize( false );
+                bds.m_UseConnectedTrackWidth = true;
+                bds.m_TempOverrideTrackWidth = false;
+            }
+            else if( sizes == "netclass" )
+            {
+                bds.UseCustomTrackViaSize( false );
+                bds.m_UseConnectedTrackWidth = false;
+                bds.SetViaSizeIndex( 0 );
+                bds.SetTrackWidthIndex( 0 );
+            }
+            else
+            {
+                return error( "sizes must be connected or netclass (custom: give custom)" );
+            }
+
+            sizesChanged = true;
+        }
+
+        // BOARD_EDITOR_CONTROL::AutoTrackWidth (the toolbar's Automatically select track width), to the state given
+        if( aCfg.contains( "autoWidth" ) && aCfg["autoWidth"].is_boolean() )
+        {
+            bool on = aCfg["autoWidth"].get<bool>();
+            bool now = bds.m_UseConnectedTrackWidth && !bds.UseCustomTrackViaSize();
+
+            if( on != now )
+            {
+                if( bds.UseCustomTrackViaSize() )
+                {
+                    bds.UseCustomTrackViaSize( false );
+                    bds.m_UseConnectedTrackWidth = true;
+                }
+                else
+                {
+                    bds.m_UseConnectedTrackWidth = !bds.m_UseConnectedTrackWidth;
+                }
+
+                sizesChanged = true;
+            }
+        }
+
+        // BOARD_EDITOR_CONTROL's Switch Track Width to Next / Previous (W, Shift+W; a pair's size in
+        // differential pair mode) and Increase / Decrease Via Size (', \) with nothing selected
+        if( aCfg.contains( "step" ) && aCfg["step"].is_object() )
+        {
+            const json&       step = aCfg["step"];
+            const std::string what = step.value( "what", "" );
+            const bool        increase = step.value( "increase", true );
+
+            if( what == "trackWidth" )
+            {
+                bool routing = m_router->RoutingInProgress();
+
+                StepTrackWidthIndex( bds, increase, m_routeMode == PNS::PNS_MODE_ROUTE_DIFF_PAIR,
+                                     routing && m_router->GetState() == PNS::ROUTER::ROUTE_TRACK );
+            }
+            else if( what == "viaSize" )
+            {
+                StepViaSizeIndex( bds, increase );
+            }
+            else
+            {
+                return error( "step.what must be trackWidth or viaSize" );
+            }
+
             sizesChanged = true;
         }
 
@@ -786,6 +899,12 @@ public:
 
         j["diffPairs"] = pairs;
         j["diffPairIndex"] = bds.GetDiffPairIndex();
+        // TRACK_WIDTH_MENU's checks
+        j["useConnectedWidth"] = bds.m_UseConnectedTrackWidth && !bds.UseCustomTrackViaSize();
+        j["useCustom"] = bds.UseCustomTrackViaSize();
+        j["custom"] = { { "track", bds.GetCustomTrackWidth() },
+                        { "via", bds.GetCustomViaSize() },
+                        { "drill", bds.GetCustomViaDrill() } };
         j["layerPair"] = { (int) m_pairTop, (int) m_pairBottom };
         j["copperLayers"] = layers;
         j["activeLayer"] = (int) m_activeLayer;

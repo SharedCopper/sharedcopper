@@ -119,7 +119,12 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   warnings, settings dialog values and preview items without a frame), 0094 (the drawing tool's shapes one event
   at a time: lines, arcs, rectangles, circles, ellipses, Béziers and graphic polygons as "runs" that the tool's
   own loop and a host drive alike), 0096 (the point editor's steps one event at a time), 0113 (texts, text boxes
-  and tables as runs too: where pcbnew opens the new item's properties dialog the run waits for the host's).
+  and tables as runs too: where pcbnew opens the new item's properties dialog the run waits for the host's), 0114
+  (Switch Track Width to Next / Previous and Increase / Decrease Via Size on a selection, the next or previous size
+  of the board's lists, and the track width a segment gets from the design rules, as functions on a commit and the
+  design settings in `tools/track_via_size_ops.cpp`: `BOARD_EDITOR_CONTROL` and
+  `PCB_EDIT_FRAME::SetTrackSegmentWidth` call them, and a host without the frame or `edit_track_width.cpp` does
+  too).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

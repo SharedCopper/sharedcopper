@@ -878,6 +878,19 @@ body:not(.collab) .inspector {
   font-size: 12px;
 }
 
+/* Routing's Auto width (pcbnew's Automatically Select Track Width) and Custom… (Q), under the size choices */
+.route-size-buttons {
+  display: flex;
+  gap: 4px;
+  margin-left: 80px;
+}
+
+.route-size-buttons button {
+  flex: 1 1 0;
+  padding: 3px 6px;
+  font-size: 11.5px;
+}
+
 /* (a rule area hides the copper zone's fields) */
 .compact-form [hidden] {
   display: none;

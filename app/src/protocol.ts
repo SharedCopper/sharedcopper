@@ -870,6 +870,11 @@ export interface RouterInfo extends RouterResult {
   /** Board Setup's differential pair presets (index 0: the net class's). */
   diffPairs: { width: number; gap: number; viaGap: number }[];
   diffPairIndex: number;
+  /** pcbnew's Select Track/Via Width menu: Use Starting Track Width and Use Custom Values checked. */
+  useConnectedWidth: boolean;
+  useCustom: boolean;
+  /** Custom Track/Via Size (Q), nm. */
+  custom: { track: number; via: number; drill: number };
 }
 
 export interface RouterConfig {
@@ -881,6 +886,14 @@ export interface RouterConfig {
   viaSizeIndex?: number;
   layerPair?: [number, number];
   activeLayer?: number;
+  /** pcbnew's toolbar toggle Automatically select track width (AutoTrackWidth), to the state given. */
+  autoWidth?: boolean;
+  /** Use Starting Track Width / Use Net Class Values (pcbnew's Select Track/Via Width menu). */
+  sizes?: "connected" | "netclass";
+  /** Use Custom Values: Custom Track/Via Size's values (nm), checked as pcbnew's dialog does. */
+  custom?: { track: number; via: number; drill: number };
+  /** W / Shift+W and ' / \ with nothing selected: the next or previous size (a pair's in diff pair mode). */
+  step?: { what: "trackWidth" | "viaSize"; increase: boolean };
 }
 
 /** An unrouted connection (a ratsnest edge), nm. */
@@ -1462,6 +1475,31 @@ export interface TextAndGraphicsInfo {
   layers: { id: number; name: string }[];
   fonts: string[];
   defaults: { name: string; lineThickness: number; textWidth?: number; textHeight?: number; textThickness?: number; italic?: boolean; upright?: boolean }[];
+}
+/** Edit Track & Via Properties (core-harness/src/track_edit.h): lengths in nm, layers by id. */
+export interface TracksAndViasInfo {
+  ok: boolean;
+  error?: string;
+  layers: { id: number; name: string }[];
+  /** The default net class first. */
+  netclasses: string[];
+  netclass: string;
+  nets: string[];
+  /** The board's pre-defined sizes (index 1 on: index 0 is the net class's). */
+  trackWidths: { index: number; width: number }[];
+  viaSizes: { index: number; diameter: number; drill: number }[];
+  annularRings: string[];
+  /** IPC-4761 via protection presets. */
+  protections: { id: number; name: string }[];
+}
+export interface TracksAndViasRequest {
+  scope: { tracks?: boolean; throughVias?: boolean; microVias?: boolean; blindVias?: boolean; buriedVias?: boolean };
+  /** Each left out: not filtered by it. */
+  filter: { net?: string; netclass?: string; layer?: number; trackWidth?: number; viaSize?: number; selected?: string[] };
+  /** "rules": Set to net class / custom rule values. */
+  action: "specified" | "rules";
+  /** Each left out: left unchanged. */
+  values: { trackWidthIndex?: number; viaSizeIndex?: number; annularRings?: number; protection?: number; layer?: number };
 }
 export interface TextAndGraphicsScope {
   references?: boolean;
@@ -2114,6 +2152,14 @@ export interface Requests {
   "sharedcopper.edit.v1.PadSettings": [PadSettingsRequest, EditResult & { buffer?: PadBuffer; count?: number }];
   /** Edit Text and Graphics Properties: one commit; count is the items the scope and filters picked. */
   "sharedcopper.edit.v1.EditTextAndGraphics": [TextAndGraphicsRequest, EditResult & { count?: number }];
+  "sharedcopper.edit.v1.TracksAndViasInfo": [Record<string, never>, TracksAndViasInfo];
+  /** Edit Track & Via Properties: one commit; count is the tracks and vias the scope and filters picked. */
+  "sharedcopper.edit.v1.EditTracksAndVias": [TracksAndViasRequest, EditResult & { count?: number }];
+  /** W / Shift+W, ' / \ on selected tracks and vias (only): one commit. */
+  "sharedcopper.edit.v1.StepTrackViaSize": [
+    { items: string[]; what: "trackWidth" | "viaSize"; increase: boolean },
+    EditResult & { changed?: number; complexPadstacks?: number },
+  ];
   /** Editing basics (core-harness/src/basics.h). */
   "sharedcopper.edit.v1.Rotate": [{ kiids: string[]; degrees: number }, EditResult];
   "sharedcopper.edit.v1.Flip": [{ kiids: string[] }, EditResult];

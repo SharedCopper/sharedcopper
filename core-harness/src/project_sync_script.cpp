@@ -13,6 +13,7 @@
 #include "point_edit.h"
 #include "selection.h"
 #include "text_properties.h"
+#include "track_edit.h"
 #include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
@@ -986,6 +987,78 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
 
             for( int i = 0; i < 3; i++ )
                 infos[i] = json::parse( BoardTextAndGraphicsInfo( aBoards[i] ) );
+
+            out["result"] = infos[me];
+            out["same"] = infos[0] == infos[1] && infos[1] == infos[2];
+            out["ok"] = out["same"].get<bool>() && infos[me].value( "ok", false );
+            stepOk = out["ok"];
+        }
+        else if( what == "stepTrackViaSize"
+                 && propertyItems( aBoards[me], step.value( "items", json::object() ) ).empty() )
+        {
+            // (a board without items of the kind: vias on a two-layer demo)
+            out["skipped"] = true;
+            out["ok"] = true;
+            stepOk = true;
+        }
+        else if( what == "stepTrackViaSize" )
+        {
+            // M11 a1: W / Shift+W, ' / \ on the tracks and vias named
+            json req = { { "items", propertyItems( aBoards[me], step.value( "items", json::object() ) ) },
+                         { "what", step.value( "what", "" ) },
+                         { "increase", step.value( "increase", true ) } };
+            json r = json::parse( BoardStepTrackViaSize( aBoards[me], req.dump() ) );
+            out["result"] = { { "ok", r.value( "ok", false ) }, { "changed", r.value( "changed", -1 ) },
+                              { "error", r.value( "error", "" ) }, { "ops", r.value( "ops", json::array() ).size() } };
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            if( stepOk && r.value( "ok", false ) && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "editTracksAndVias" )
+        {
+            // M11 a1: Edit Track & Via Properties; "selected" names items as the properties steps do,
+            // "netOf" a net by an item that has it, "layerFilterName" and "layerName" layers by name
+            json   req = step.value( "request", json::object() );
+            BOARD* board = GetBoard( aBoards[me] );
+
+            if( step.contains( "selected" ) )
+                req["filter"]["selected"] = propertyItems( aBoards[me], step["selected"] );
+
+            if( step.contains( "netOf" ) )
+            {
+                json named = propertyItems( aBoards[me], step["netOf"] );
+                BOARD_ITEM* item = named.empty() ? nullptr
+                                                 : board->ResolveItem( KIID( wxString::FromUTF8( named[0].get<std::string>() ) ), true );
+
+                if( auto* connected = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+                    req["filter"]["net"] = std::string( connected->GetNetname().utf8_str() );
+            }
+
+            if( step.contains( "layerFilterName" ) )
+                req["filter"]["layer"] = (int) board->GetLayerID( wxString::FromUTF8( step["layerFilterName"].get<std::string>() ) );
+
+            if( step.contains( "layerName" ) )
+                req["values"]["layer"] = (int) board->GetLayerID( wxString::FromUTF8( step["layerName"].get<std::string>() ) );
+
+            json r = json::parse( BoardEditTracksAndVias( aBoards[me], req.dump() ) );
+            out["result"] = { { "ok", r.value( "ok", false ) }, { "count", r.value( "count", -1 ) },
+                              { "error", r.value( "error", "" ) }, { "ops", r.value( "ops", json::array() ).size() } };
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false )
+                        && ( !step.contains( "expectCount" ) || ( r.value( "count", -1 ) > 0 ) == step["expectCount"].get<bool>() );
+            stepOk = out["ok"];
+
+            if( stepOk && r.value( "ok", false ) && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "tracksAndViasInfo" )
+        {
+            // What the dialog shows, the same on every copy
+            json infos[3];
+
+            for( int i = 0; i < 3; i++ )
+                infos[i] = json::parse( BoardTracksAndViasInfo( aBoards[i] ) );
 
             out["result"] = infos[me];
             out["same"] = infos[0] == infos[1] && infos[1] == infos[2];

@@ -1334,8 +1334,9 @@ Sub-increments (Claude, 2026-12-13):
 
 Decisions (increment a1, Claude, 2026-12-13):
 - **The width menu as ROUTER_TOOL's TRACK_WIDTH_MENU** in the core (router.h `RouterConfigure`'s "sizes":
-  "connected" | "netclass" | "custom" with `customTrack` / `customVia`, and the existing indices), its state in
-  RouterInfo; the custom sizes checked by `PCB_VIA::ValidateViaParameters()` and the 0.01 mm minimum as
+  "connected" | "netclass", "custom": {track, via, drill}, "autoWidth" for the toolbar toggle, and the existing
+  indices), its state in RouterInfo; on the page a Select Track/Via Width submenu in the route tool's right-click
+  menu, Auto width and Custom… (Q) in the Routing card; the custom sizes checked by `PCB_VIA::ValidateViaParameters()` and the 0.01 mm minimum as
   DIALOG_TRACK_VIA_SIZE. These are the editing client's preferences (`BOARD_DESIGN_SETTINGS`' current sizes): not ops.
 - **Size keys** (W / Shift+W, ' / \): one core call (`"step"`) running BOARD_EDITOR_CONTROL's logic; with tracks or
   vias selected and no tool running, the selection's step is KiCad's own loop, made a static function without a frame
@@ -1346,9 +1347,12 @@ Decisions (increment a1, Claude, 2026-12-13):
   patch); the page's dialog from the ⋯ menu, as Edit Text and Graphics Properties.
 
 Steps (increment a1):
-1. [ ] KiCad patch, core (`track_edit.cpp`, router sizes), smoke steps (native == wasm, kicad-cli's re-save)
-2. [ ] Page (width menu, custom sizes dialog, keys, Edit Track & Via Properties dialog), e2e
-3. [ ] Gemini 4 Neon review, docs
+1. [x] KiCad patch 0114 (0112 and 0113 taken on master by then), core (`track_edit.cpp`, router sizes), smoke steps: track-edit 19/19 on three boards,
+   native == wasm, kicad-cli's re-save; router smoke's size checks
+2. [x] Page (width menu, custom sizes dialog, keys, Edit Track & Via Properties dialog), e2e: track-via T1-T8,
+   Cairo and WebGPU
+3. [x] Gemini 4 Neon review (2026-12-13: "Net class" spelled out, plainer messages, guide sections reworded;
+   its `title=` tooltips declined, house rule), docs
 4. [ ] Every suite, merge
 
 Increment c2 (pcbnew's point editor on graphic shapes) — merged; same worktree and KiCad clone (c2 adds 0096),

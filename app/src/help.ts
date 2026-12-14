@@ -11,6 +11,8 @@ export const HELP = {
   placement: "board-editor#placement-tools",
   tuning: "board-editor#length-tuning",
   "text-graphics": "board-editor#edit-text-and-graphics-properties",
+  "track-via": "board-editor#edit-track-and-via-properties",
+  "track-via-sizes": "board-editor#track-and-via-sizes",
   "board-setup": "board-editor#board-setup",
   mcad: "board-editor#mcad-sync",
   history: "history",

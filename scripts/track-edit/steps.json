@@ -1,0 +1,23 @@
+{
+  "steps": [
+    { "by": "a", "do": "boardOnly", "kiid": "board-sizes", "changes": { "/track_widths": [0.2, 0.4, 0.8], "/via_dimensions": [{ "diameter": 0.6, "drill": 0.3 }, { "diameter": 1.0, "drill": 0.5 }] } },
+    { "by": "a", "do": "tracksAndViasInfo" },
+    { "by": "a", "do": "stepTrackViaSize", "items": { "tracks": 3 }, "what": "trackWidth", "increase": true },
+    { "by": "b", "do": "stepTrackViaSize", "items": { "tracks": 3 }, "what": "trackWidth", "increase": false },
+    { "by": "a", "do": "stepTrackViaSize", "items": { "vias": 2 }, "what": "viaSize", "increase": true },
+    { "by": "b", "do": "stepTrackViaSize", "items": { "vias": 2, "tracks": 1 }, "what": "viaSize", "increase": false },
+    { "by": "b", "do": "undo" },
+    { "by": "a", "do": "stepTrackViaSize", "items": { "footprints": [0] }, "what": "trackWidth", "increase": true, "expectFail": true },
+    { "by": "a", "do": "editTracksAndVias", "netOf": { "tracks": 2 }, "request": { "scope": { "tracks": true }, "action": "specified", "values": { "trackWidthIndex": 2 } }, "expectCount": true },
+    { "by": "b", "do": "editTracksAndVias", "selected": { "tracks": 4, "vias": 1 }, "request": { "scope": { "tracks": true, "throughVias": true, "microVias": true, "blindVias": true, "buriedVias": true }, "action": "specified", "values": { "trackWidthIndex": 3, "viaSizeIndex": 2, "annularRings": 2, "protection": 3 } }, "expectCount": true },
+    { "by": "a", "do": "editTracksAndVias", "layerFilterName": "B.Cu", "request": { "scope": { "tracks": true }, "filter": { "netclass": "Default" }, "action": "specified", "values": { "trackWidthIndex": 1 } } },
+    { "by": "a", "do": "editTracksAndVias", "selected": { "tracks": 1 }, "layerName": "B.Cu", "request": { "scope": { "tracks": true }, "action": "specified", "values": {} } },
+    { "by": "b", "do": "editTracksAndVias", "request": { "scope": { "tracks": true, "throughVias": true, "microVias": true, "blindVias": true, "buriedVias": true }, "action": "rules" }, "expectCount": true },
+    { "by": "b", "do": "undo" },
+    { "by": "a", "do": "editTracksAndVias", "request": { "scope": { "tracks": true }, "filter": { "trackWidth": 1 }, "action": "rules" }, "expectCount": false },
+    { "by": "a", "do": "editTracksAndVias", "request": { "scope": { "tracks": true }, "action": "specified", "values": { "trackWidthIndex": 9 } }, "expectFail": true },
+    { "by": "a", "do": "editTracksAndVias", "request": { "scope": { "tracks": true }, "filter": { "net": "No Such Net" }, "action": "rules" }, "expectFail": true },
+    { "by": "a", "do": "editTracksAndVias", "request": { "scope": { "throughVias": true }, "action": "specified", "values": { "protection": 99 } }, "expectFail": true },
+    { "by": "a", "do": "editTracksAndVias", "layerName": "F.Silkscreen", "request": { "scope": { "tracks": true }, "action": "specified" }, "expectFail": true }
+  ]
+}

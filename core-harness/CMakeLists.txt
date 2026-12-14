@@ -257,6 +257,7 @@ add_library( core_harness_common STATIC
     src/selection.cpp
     src/selection_script.cpp
     src/text_properties.cpp
+    src/track_edit.cpp
     src/viewer.cpp
     src/zones.cpp
     # cvpcb's footprint services, which ERC asks the cvpcb face for (schematic.cpp's kiface);

@@ -1,0 +1,761 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 13 Dec 2026 22:44:20 -0800
+Subject: [PATCH] pcbnew: track width and via size steps without a frame
+
+A host with no PCB edit frame (a headless core whose UI runs elsewhere)
+could not run Switch Track Width to Next / Previous and Increase /
+Decrease Via Size on selected tracks and vias, nor give a track or via
+the current pre-defined or custom size as Edit Track & Via Properties
+does: the work was done in BOARD_EDITOR_CONTROL's handlers, behind the
+frame's tool stack and info bar, and in PCB_EDIT_FRAME's
+SetTrackSegmentWidth().
+
+Move it to frameless functions in tools/track_via_size_ops.{h,cpp} that
+the tool and the frame now call, so their behavior is unchanged:
+- StepTrackWidths() / StepViaSizes(): the selection loops, on a commit;
+- StepTrackWidthIndex() / StepViaSizeIndex(): the current size's step
+  with nothing selected (a differential pair's size in diff pair mode,
+  the first step overriding the starting track's width, issue #24644);
+- SetTrackSegmentWidth(): the size from the design settings or the
+  rules, with a callback before the item changes (the frame's undo
+  picker).
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt                 |   1 +
+ pcbnew/edit_track_width.cpp           |  73 +-------
+ pcbnew/tools/board_editor_control.cpp | 243 +++-----------------------
+ pcbnew/tools/board_editor_control.h   |   4 +
+ pcbnew/tools/track_via_size_ops.cpp   | 215 +++++++++++++++++++++++
+ pcbnew/tools/track_via_size_ops.h     |  73 ++++++++
+ 6 files changed, 328 insertions(+), 281 deletions(-)
+ create mode 100644 pcbnew/tools/track_via_size_ops.cpp
+ create mode 100644 pcbnew/tools/track_via_size_ops.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index b3bb0585a2d9c53c6567e97d16549b91eb4adf36..6aeffc132ae6dafcc165dd348d14024ed4352dbf 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -566,6 +566,7 @@ set( PCBNEW_CLASS_SRCS
+     tools/position_relative_ops.cpp
+     tools/position_relative_tool.cpp
+     tools/tool_event_utils.cpp
++    tools/track_via_size_ops.cpp
+     tools/zone_create_helper.cpp
+     tools/zone_filler_tool.cpp
+     tools/generator_tool.cpp
+diff --git a/pcbnew/edit_track_width.cpp b/pcbnew/edit_track_width.cpp
+index 8939dd17844f79d797b3b046260cf6caaf94d94e..f93856ef6e98062a781f923dc0665f1acaf87146 100644
+--- a/pcbnew/edit_track_width.cpp
++++ b/pcbnew/edit_track_width.cpp
+@@ -24,77 +24,20 @@
+ #include <pcbnew_id.h>
+ #include <pcb_track.h>
+ #include <tools/pcb_actions.h>
++#include <tools/track_via_size_ops.h>
+ #include <tool/tool_manager.h>
+ #include <wx/choice.h>
+ 
+ void PCB_EDIT_FRAME::SetTrackSegmentWidth( PCB_TRACK* aItem, PICKED_ITEMS_LIST* aItemsListPicker,
+                                            bool aUseDesignRules )
+ {
+-    PCB_VIA* via = dynamic_cast<PCB_VIA*>( aItem );
+-    int      current_width = via ? via->GetWidth( PADSTACK::ALL_LAYERS ) : aItem->GetWidth();
+-    int      new_width = -1;
+-    int      new_drill = -1;
+-
+-    if( aUseDesignRules )
+-    {
+-        MINOPTMAX<int> constraint = aItem->GetWidthConstraint();
+-
+-        if( constraint.HasOpt() )
+-            new_width = constraint.PinnedOpt();
+-        else if( constraint.Min() > 0 )
+-            new_width = constraint.Min();
+-
+-        if( via )
+-        {
+-            constraint = via->GetDrillConstraint();
+-
+-            if( constraint.HasOpt() )
+-                new_drill = constraint.PinnedOpt();
+-            else if( constraint.Min() > 0 )
+-                new_drill = constraint.Min();
+-        }
+-    }
+-    else if( via && via->GetViaType() == VIATYPE::MICROVIA )
+-    {
+-        NETCLASS* netClass = via->GetEffectiveNetClass();
+-        PCB_VIA   original( *via );
+-
+-        // Resolve on the live via, since rules such as fromTo() match board items only
+-        via->SetSizeFromRules( netClass->GetuViaDiameter(), netClass->GetuViaDrill() );
+-        new_width = via->GetWidth( PADSTACK::ALL_LAYERS );
+-        new_drill = via->GetDrillValue();
+-        via->CopyFrom( &original );
+-    }
+-    else if( via )
+-    {
+-        new_width = GetDesignSettings().GetCurrentViaSize();
+-        new_drill = GetDesignSettings().GetCurrentViaDrill();
+-    }
+-    else
+-    {
+-        new_width = GetDesignSettings().GetCurrentTrackWidth();
+-    }
+-
+-    if( new_width <= 0 )
+-        new_width = current_width;
+-
+-    if( via && new_drill <= 0 )
+-        new_drill = via->GetDrillValue();
+-
+-    if( current_width != new_width || ( via && via->GetDrillValue() != new_drill ) )
+-    {
+-        ITEM_PICKER picker( nullptr, aItem, UNDO_REDO::CHANGED );
+-        picker.SetLink( aItem->Clone() );
+-        aItemsListPicker->PushItem( picker );
+-
+-        if( via )
+-            via->SetWidth( PADSTACK::ALL_LAYERS, new_width );
+-        else
+-            aItem->SetWidth( new_width );
+-
+-        if( via && new_drill > 0 )
+-            via->SetDrill( new_drill );
+-    }
++    ::SetTrackSegmentWidth( GetDesignSettings(), aItem, aUseDesignRules,
++            [&]( PCB_TRACK* aTrack )
++            {
++                ITEM_PICKER picker( nullptr, aTrack, UNDO_REDO::CHANGED );
++                picker.SetLink( aTrack->Clone() );
++                aItemsListPicker->PushItem( picker );
++            } );
+ }
+ 
+ 
+diff --git a/pcbnew/tools/board_editor_control.cpp b/pcbnew/tools/board_editor_control.cpp
+index 50ef26f52d68b27eb7b44c6b38a1d37de7891e5f..93f8331d1950ab5be2f54802f5af80cc8c71fcec 100644
+--- a/pcbnew/tools/board_editor_control.cpp
++++ b/pcbnew/tools/board_editor_control.cpp
+@@ -75,6 +75,7 @@
+ #include <tools/pcb_selection_tool.h>
+ #include <tools/edit_tool.h>
+ #include <tools/tool_event_utils.h>
++#include <tools/track_via_size_ops.h>
+ #include <tools/zone_filler_tool.h>
+ #include <richio.h>
+ #include <router/router_tool.h>
+@@ -1086,75 +1087,17 @@ int BOARD_EDITOR_CONTROL::ToggleConstraintsPanel( const TOOL_EVENT& aEvent )
+ // Track & via size control
+ int BOARD_EDITOR_CONTROL::TrackWidthInc( const TOOL_EVENT& aEvent )
+ {
+-    BOARD_DESIGN_SETTINGS& bds = getModel<BOARD>()->GetDesignSettings();
+-    PCB_SELECTION&         selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
+-
+-    if( m_frame->ToolStackIsEmpty()
+-        && SELECTION_CONDITIONS::OnlyTypes( { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T } )( selection ) )
+-    {
+-        BOARD_COMMIT commit( this );
+-
+-        for( EDA_ITEM* item : selection )
+-        {
+-            if( item->IsType( { PCB_TRACE_T, PCB_ARC_T } ) )
+-            {
+-                PCB_TRACK* track = static_cast<PCB_TRACK*>( item );
+-
+-                for( int i = 0; i < (int) bds.m_TrackWidthList.size(); ++i )
+-                {
+-                    int candidate = bds.m_NetSettings->GetDefaultNetclass()->GetTrackWidth();
+-
+-                    if( i > 0 )
+-                        candidate = bds.m_TrackWidthList[ i ];
+-
+-                    if( candidate > track->GetWidth() )
+-                    {
+-                        commit.Modify( track );
+-                        track->SetWidth( candidate );
+-                        break;
+-                    }
+-                }
+-            }
+-        }
+-
+-        commit.Push( _( "Increase Track Width" ) );
+-        return 0;
+-    }
+-
+-    ROUTER_TOOL* routerTool = m_toolMgr->GetTool<ROUTER_TOOL>();
+-
+-    if( routerTool && routerTool->IsToolActive()
+-        && routerTool->Router()->Mode() == PNS::PNS_MODE_ROUTE_DIFF_PAIR )
+-    {
+-        int widthIndex = bds.GetNextDiffPairIndex( bds.GetDiffPairIndex(), true );
+-
+-        bds.SetDiffPairIndex( widthIndex );
+-        bds.UseCustomDiffPairDimensions( false );
+-
+-        m_toolMgr->RunAction( PCB_ACTIONS::trackViaSizeChanged );
+-    }
+-    else
+-    {
+-        // Issue #24644: stepping the index unconditionally lets the first press both enter the
+-        // connected-width override and advance into the list, instead of no-op'ing.
+-        if( routerTool && routerTool->IsToolActive()
+-            && routerTool->Router()->GetState() == PNS::ROUTER::RouterState::ROUTE_TRACK
+-            && bds.m_UseConnectedTrackWidth && !bds.m_TempOverrideTrackWidth )
+-        {
+-            bds.m_TempOverrideTrackWidth = true;
+-        }
++    return stepTrackWidth( true );
++}
+ 
+-        bds.SetTrackWidthIndex( bds.GetNextTrackWidthIndex( bds.GetTrackWidthIndex(), true ) );
+-        bds.UseCustomTrackViaSize( false );
+ 
+-        m_toolMgr->RunAction( PCB_ACTIONS::trackViaSizeChanged );
+-    }
+-
+-    return 0;
++int BOARD_EDITOR_CONTROL::TrackWidthDec( const TOOL_EVENT& aEvent )
++{
++    return stepTrackWidth( false );
+ }
+ 
+ 
+-int BOARD_EDITOR_CONTROL::TrackWidthDec( const TOOL_EVENT& aEvent )
++int BOARD_EDITOR_CONTROL::stepTrackWidth( bool aIncrease )
+ {
+     BOARD_DESIGN_SETTINGS& bds = getModel<BOARD>()->GetDesignSettings();
+     PCB_SELECTION&         selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
+@@ -1164,194 +1107,62 @@ int BOARD_EDITOR_CONTROL::TrackWidthDec( const TOOL_EVENT& aEvent )
+     {
+         BOARD_COMMIT commit( this );
+ 
+-        for( EDA_ITEM* item : selection )
+-        {
+-            if( item->IsType( { PCB_TRACE_T, PCB_ARC_T } ) )
+-            {
+-                PCB_TRACK* track = static_cast<PCB_TRACK*>( item );
+-
+-                for( int i = (int) bds.m_TrackWidthList.size() - 1; i >= 0; --i )
+-                {
+-                    int candidate = bds.m_NetSettings->GetDefaultNetclass()->GetTrackWidth();
+-
+-                    if( i > 0 )
+-                        candidate = bds.m_TrackWidthList[ i ];
++        StepTrackWidths( commit, bds, { selection.begin(), selection.end() }, aIncrease );
+ 
+-                    if( candidate < track->GetWidth() )
+-                    {
+-                        commit.Modify( track );
+-                        track->SetWidth( candidate );
+-                        break;
+-                    }
+-                }
+-            }
+-        }
+-
+-        commit.Push( _( "Decrease Track Width" ) );
++        commit.Push( aIncrease ? _( "Increase Track Width" ) : _( "Decrease Track Width" ) );
+         return 0;
+     }
+ 
+     ROUTER_TOOL* routerTool = m_toolMgr->GetTool<ROUTER_TOOL>();
++    bool         routing = routerTool && routerTool->IsToolActive();
+ 
+-    if( routerTool && routerTool->IsToolActive()
+-            && routerTool->Router()->Mode() == PNS::PNS_MODE_ROUTE_DIFF_PAIR )
+-    {
+-        int widthIndex = bds.GetNextDiffPairIndex( bds.GetDiffPairIndex(), false );
+-
+-        bds.SetDiffPairIndex( widthIndex );
+-        bds.UseCustomDiffPairDimensions( false );
+-
+-        m_toolMgr->RunAction( PCB_ACTIONS::trackViaSizeChanged );
+-    }
+-    else
+-    {
+-        // Issue #24644: mirror TrackWidthInc so the first invocation also advances into the
+-        // predefined list instead of merely flipping the override flag.
+-        if( routerTool && routerTool->IsToolActive()
+-            && routerTool->Router()->GetState() == PNS::ROUTER::RouterState::ROUTE_TRACK
+-            && bds.m_UseConnectedTrackWidth && !bds.m_TempOverrideTrackWidth )
+-        {
+-            bds.m_TempOverrideTrackWidth = true;
+-        }
+-
+-        bds.SetTrackWidthIndex( bds.GetNextTrackWidthIndex( bds.GetTrackWidthIndex(), false ) );
+-        bds.UseCustomTrackViaSize( false );
+-
+-        m_toolMgr->RunAction( PCB_ACTIONS::trackViaSizeChanged );
+-    }
++    StepTrackWidthIndex( bds, aIncrease,
++                         routing && routerTool->Router()->Mode() == PNS::PNS_MODE_ROUTE_DIFF_PAIR,
++                         routing && routerTool->Router()->GetState() == PNS::ROUTER::RouterState::ROUTE_TRACK );
+ 
++    m_toolMgr->RunAction( PCB_ACTIONS::trackViaSizeChanged );
+     return 0;
+ }
+ 
+ 
+ int BOARD_EDITOR_CONTROL::ViaSizeInc( const TOOL_EVENT& aEvent )
+ {
+-    BOARD_DESIGN_SETTINGS& bds = getModel<BOARD>()->GetDesignSettings();
+-    PCB_SELECTION&         selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
+-
+-    if( m_frame->ToolStackIsEmpty()
+-        && SELECTION_CONDITIONS::OnlyTypes( { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T } )( selection ) )
+-    {
+-        int          complexPadstacks = 0;
+-        int          incremented = 0;
+-        BOARD_COMMIT commit( this );
+-
+-        for( EDA_ITEM* item : selection )
+-        {
+-            if( item->Type() == PCB_VIA_T )
+-            {
+-                PCB_VIA* via = static_cast<PCB_VIA*>( item );
+-
+-                if( via->Padstack().Mode() != PADSTACK::MODE::NORMAL )
+-                {
+-                    complexPadstacks++;
+-                    continue;
+-                }
+-
+-                for( int i = 0; i < (int) bds.m_ViasDimensionsList.size(); ++i )
+-                {
+-                    VIA_DIMENSION dims( bds.m_NetSettings->GetDefaultNetclass()->GetViaDiameter(),
+-                                        bds.m_NetSettings->GetDefaultNetclass()->GetViaDrill() );
+-
+-                    if( i> 0 )
+-                        dims = bds.m_ViasDimensionsList[ i ];
+-
+-                    if( dims.m_Diameter > via->GetWidth( PADSTACK::ALL_LAYERS ) )
+-                    {
+-                        commit.Modify( via );
+-                        via->SetWidth( PADSTACK::ALL_LAYERS, dims.m_Diameter );
+-                        via->SetDrill( dims.m_Drill );
+-                        incremented++;
+-                        break;
+-                    }
+-                }
+-            }
+-        }
+-
+-        if( incremented == 0 && complexPadstacks > 0 )
+-        {
+-            m_frame->ShowInfoBarError( wxString::Format( _( "%s not supported on complex padstacks." ),
+-                                                         PCB_ACTIONS::viaSizeInc.GetFriendlyName() ) );
+-        }
+-
+-        commit.Push( PCB_ACTIONS::viaSizeInc.GetFriendlyName() );
+-    }
+-    else
+-    {
+-        int sizeIndex = bds.GetNextViaSizeIndex( bds.GetViaSizeIndex(), true );
+-
+-        bds.SetViaSizeIndex( sizeIndex );
+-        bds.UseCustomTrackViaSize( false );
++    return stepViaSize( true );
++}
+ 
+-        m_toolMgr->RunAction( PCB_ACTIONS::trackViaSizeChanged );
+-    }
+ 
+-    return 0;
++int BOARD_EDITOR_CONTROL::ViaSizeDec( const TOOL_EVENT& aEvent )
++{
++    return stepViaSize( false );
+ }
+ 
+ 
+-int BOARD_EDITOR_CONTROL::ViaSizeDec( const TOOL_EVENT& aEvent )
++int BOARD_EDITOR_CONTROL::stepViaSize( bool aIncrease )
+ {
+     BOARD_DESIGN_SETTINGS& bds = getModel<BOARD>()->GetDesignSettings();
+     PCB_SELECTION&         selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
++    const TOOL_ACTION&     action = aIncrease ? PCB_ACTIONS::viaSizeInc : PCB_ACTIONS::viaSizeDec;
+ 
+     if( m_frame->ToolStackIsEmpty()
+         && SELECTION_CONDITIONS::OnlyTypes( { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T } )( selection ) )
+     {
+         int          complexPadstacks = 0;
+-        int          decremented = 0;
+         BOARD_COMMIT commit( this );
+ 
+-        for( EDA_ITEM* item : selection )
+-        {
+-            if( item->Type() == PCB_VIA_T )
+-            {
+-                PCB_VIA* via = static_cast<PCB_VIA*>( item );
+-
+-                if( via->Padstack().Mode() != PADSTACK::MODE::NORMAL )
+-                {
+-                    complexPadstacks++;
+-                    continue;
+-                }
+-
+-                for( int i = (int) bds.m_ViasDimensionsList.size() - 1; i >= 0; --i )
+-                {
+-                    VIA_DIMENSION dims( bds.m_NetSettings->GetDefaultNetclass()->GetViaDiameter(),
+-                                        bds.m_NetSettings->GetDefaultNetclass()->GetViaDrill() );
+-
+-                    if( i > 0 )
+-                        dims = bds.m_ViasDimensionsList[ i ];
+-
+-                    if( dims.m_Diameter < via->GetWidth( PADSTACK::ALL_LAYERS ) )
+-                    {
+-                        commit.Modify( via );
+-                        via->SetWidth( PADSTACK::ALL_LAYERS, dims.m_Diameter );
+-                        via->SetDrill( dims.m_Drill );
+-                        decremented++;
+-                        break;
+-                    }
+-                }
+-            }
+-        }
++        int changed = StepViaSizes( commit, bds, { selection.begin(), selection.end() }, aIncrease,
++                                    complexPadstacks );
+ 
+-        if( decremented == 0 && complexPadstacks > 0 )
++        if( changed == 0 && complexPadstacks > 0 )
+         {
+             m_frame->ShowInfoBarError( wxString::Format( _( "%s not supported on complex padstacks." ),
+-                                                         PCB_ACTIONS::viaSizeDec.GetFriendlyName() ) );
++                                                         action.GetFriendlyName() ) );
+         }
+ 
+-        commit.Push( PCB_ACTIONS::viaSizeDec.GetFriendlyName() );
++        commit.Push( action.GetFriendlyName() );
+     }
+     else
+     {
+-        int sizeIndex = 0; // Assume we only have a single via size entry
+-
+-        // If there are more, cycle through them backwards
+-        if( bds.m_ViasDimensionsList.size() > 0 )
+-            sizeIndex = bds.GetNextViaSizeIndex( bds.GetViaSizeIndex(), false );
+-
+-        bds.SetViaSizeIndex( sizeIndex );
+-        bds.UseCustomTrackViaSize( false );
++        StepViaSizeIndex( bds, aIncrease );
+ 
+         m_toolMgr->RunAction( PCB_ACTIONS::trackViaSizeChanged );
+     }
+diff --git a/pcbnew/tools/board_editor_control.h b/pcbnew/tools/board_editor_control.h
+index a8e909d1f33414af614866e696fc4f0ae99a34a9..9559c527f2c580c54e27aaa30541cf04bd5fd2a4 100644
+--- a/pcbnew/tools/board_editor_control.h
++++ b/pcbnew/tools/board_editor_control.h
+@@ -161,6 +161,10 @@ public:
+     int OnAngleSnapModeChanged( const TOOL_EVENT& aEvent );
+ 
+ private:
++    /// Switch Track Width to Next / Previous, Increase / Decrease Via Size
++    int stepTrackWidth( bool aIncrease );
++    int stepViaSize( bool aIncrease );
++
+     /// How to modify a property for selected items.
+     enum MODIFY_MODE { ON, OFF, TOGGLE };
+ 
+diff --git a/pcbnew/tools/track_via_size_ops.cpp b/pcbnew/tools/track_via_size_ops.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5954abda5b1fe27706e3ee42ae55049a008ca01
+--- /dev/null
++++ b/pcbnew/tools/track_via_size_ops.cpp
+@@ -0,0 +1,215 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "track_via_size_ops.h"
++
++#include <board_commit.h>
++#include <board_design_settings.h>
++#include <netclass.h>
++#include <pcb_track.h>
++#include <project/net_settings.h>
++
++
++int StepTrackWidths( BOARD_COMMIT& aCommit, const BOARD_DESIGN_SETTINGS& aSettings,
++                     const std::vector<EDA_ITEM*>& aItems, bool aIncrease )
++{
++    const int count = (int) aSettings.m_TrackWidthList.size();
++    int       changed = 0;
++
++    for( EDA_ITEM* item : aItems )
++    {
++        if( !item->IsType( { PCB_TRACE_T, PCB_ARC_T } ) )
++            continue;
++
++        PCB_TRACK* track = static_cast<PCB_TRACK*>( item );
++
++        for( int n = 0; n < count; ++n )
++        {
++            int i = aIncrease ? n : count - 1 - n;
++            int candidate = aSettings.m_NetSettings->GetDefaultNetclass()->GetTrackWidth();
++
++            if( i > 0 )
++                candidate = aSettings.m_TrackWidthList[ i ];
++
++            if( aIncrease ? candidate > track->GetWidth() : candidate < track->GetWidth() )
++            {
++                aCommit.Modify( track );
++                track->SetWidth( candidate );
++                changed++;
++                break;
++            }
++        }
++    }
++
++    return changed;
++}
++
++
++int StepViaSizes( BOARD_COMMIT& aCommit, const BOARD_DESIGN_SETTINGS& aSettings,
++                  const std::vector<EDA_ITEM*>& aItems, bool aIncrease, int& aComplexPadstacks )
++{
++    const int count = (int) aSettings.m_ViasDimensionsList.size();
++    int       changed = 0;
++
++    aComplexPadstacks = 0;
++
++    for( EDA_ITEM* item : aItems )
++    {
++        if( item->Type() != PCB_VIA_T )
++            continue;
++
++        PCB_VIA* via = static_cast<PCB_VIA*>( item );
++
++        if( via->Padstack().Mode() != PADSTACK::MODE::NORMAL )
++        {
++            aComplexPadstacks++;
++            continue;
++        }
++
++        for( int n = 0; n < count; ++n )
++        {
++            int           i = aIncrease ? n : count - 1 - n;
++            VIA_DIMENSION dims( aSettings.m_NetSettings->GetDefaultNetclass()->GetViaDiameter(),
++                                aSettings.m_NetSettings->GetDefaultNetclass()->GetViaDrill() );
++
++            if( i > 0 )
++                dims = aSettings.m_ViasDimensionsList[ i ];
++
++            int current = via->GetWidth( PADSTACK::ALL_LAYERS );
++
++            if( aIncrease ? dims.m_Diameter > current : dims.m_Diameter < current )
++            {
++                aCommit.Modify( via );
++                via->SetWidth( PADSTACK::ALL_LAYERS, dims.m_Diameter );
++                via->SetDrill( dims.m_Drill );
++                changed++;
++                break;
++            }
++        }
++    }
++
++    return changed;
++}
++
++
++void StepTrackWidthIndex( BOARD_DESIGN_SETTINGS& aSettings, bool aIncrease, bool aDiffPair,
++                          bool aRoutingTrack )
++{
++    if( aDiffPair )
++    {
++        aSettings.SetDiffPairIndex( aSettings.GetNextDiffPairIndex( aSettings.GetDiffPairIndex(),
++                                                                    aIncrease ) );
++        aSettings.UseCustomDiffPairDimensions( false );
++        return;
++    }
++
++    // Issue #24644: stepping the index unconditionally lets the first press both enter the
++    // connected-width override and advance into the list, instead of no-op'ing.
++    if( aRoutingTrack && aSettings.m_UseConnectedTrackWidth && !aSettings.m_TempOverrideTrackWidth )
++        aSettings.m_TempOverrideTrackWidth = true;
++
++    aSettings.SetTrackWidthIndex( aSettings.GetNextTrackWidthIndex( aSettings.GetTrackWidthIndex(),
++                                                                    aIncrease ) );
++    aSettings.UseCustomTrackViaSize( false );
++}
++
++
++void StepViaSizeIndex( BOARD_DESIGN_SETTINGS& aSettings, bool aIncrease )
++{
++    int sizeIndex = 0; // Assume we only have a single via size entry
++
++    // If there are more, cycle through them
++    if( aSettings.m_ViasDimensionsList.size() > 0 )
++        sizeIndex = aSettings.GetNextViaSizeIndex( aSettings.GetViaSizeIndex(), aIncrease );
++
++    aSettings.SetViaSizeIndex( sizeIndex );
++    aSettings.UseCustomTrackViaSize( false );
++}
++
++
++bool SetTrackSegmentWidth( const BOARD_DESIGN_SETTINGS& aSettings, PCB_TRACK* aItem,
++                           bool aUseDesignRules,
++                           const std::function<void( PCB_TRACK* )>& aBeforeChange )
++{
++    PCB_VIA* via = dynamic_cast<PCB_VIA*>( aItem );
++    int      current_width = via ? via->GetWidth( PADSTACK::ALL_LAYERS ) : aItem->GetWidth();
++    int      new_width = -1;
++    int      new_drill = -1;
++
++    if( aUseDesignRules )
++    {
++        MINOPTMAX<int> constraint = aItem->GetWidthConstraint();
++
++        if( constraint.HasOpt() )
++            new_width = constraint.PinnedOpt();
++        else if( constraint.Min() > 0 )
++            new_width = constraint.Min();
++
++        if( via )
++        {
++            constraint = via->GetDrillConstraint();
++
++            if( constraint.HasOpt() )
++                new_drill = constraint.PinnedOpt();
++            else if( constraint.Min() > 0 )
++                new_drill = constraint.Min();
++        }
++    }
++    else if( via && via->GetViaType() == VIATYPE::MICROVIA )
++    {
++        NETCLASS* netClass = via->GetEffectiveNetClass();
++        PCB_VIA   original( *via );
++
++        // Resolve on the live via, since rules such as fromTo() match board items only
++        via->SetSizeFromRules( netClass->GetuViaDiameter(), netClass->GetuViaDrill() );
++        new_width = via->GetWidth( PADSTACK::ALL_LAYERS );
++        new_drill = via->GetDrillValue();
++        via->CopyFrom( &original );
++    }
++    else if( via )
++    {
++        new_width = aSettings.GetCurrentViaSize();
++        new_drill = aSettings.GetCurrentViaDrill();
++    }
++    else
++    {
++        new_width = aSettings.GetCurrentTrackWidth();
++    }
++
++    if( new_width <= 0 )
++        new_width = current_width;
++
++    if( via && new_drill <= 0 )
++        new_drill = via->GetDrillValue();
++
++    if( current_width == new_width && !( via && via->GetDrillValue() != new_drill ) )
++        return false;
++
++    aBeforeChange( aItem );
++
++    if( via )
++        via->SetWidth( PADSTACK::ALL_LAYERS, new_width );
++    else
++        aItem->SetWidth( new_width );
++
++    if( via && new_drill > 0 )
++        via->SetDrill( new_drill );
++
++    return true;
++}
+diff --git a/pcbnew/tools/track_via_size_ops.h b/pcbnew/tools/track_via_size_ops.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..304989a6cd901a64ca5e11d90beefc37c8fa1e52
+--- /dev/null
++++ b/pcbnew/tools/track_via_size_ops.h
+@@ -0,0 +1,73 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <functional>
++#include <vector>
++
++class BOARD_COMMIT;
++class BOARD_DESIGN_SETTINGS;
++class EDA_ITEM;
++class PCB_TRACK;
++
++
++/**
++ * Switch Track Width to Next / Previous on @a aItems: each track and arc takes the next wider
++ * (@a aIncrease) or narrower width of the board's pre-defined list, the default net class's width
++ * standing in for the list's first entry.  Other items are left alone.
++ *
++ * @return the number of tracks changed.
++ */
++int StepTrackWidths( BOARD_COMMIT& aCommit, const BOARD_DESIGN_SETTINGS& aSettings,
++                     const std::vector<EDA_ITEM*>& aItems, bool aIncrease );
++
++/**
++ * Increase / Decrease Via Size on @a aItems: each via takes the next larger (@a aIncrease) or
++ * smaller size of the board's pre-defined list, the default net class's via standing in for the
++ * list's first entry.  Vias with a complex padstack are left alone and counted in
++ * @a aComplexPadstacks.
++ *
++ * @return the number of vias changed.
++ */
++int StepViaSizes( BOARD_COMMIT& aCommit, const BOARD_DESIGN_SETTINGS& aSettings,
++                  const std::vector<EDA_ITEM*>& aItems, bool aIncrease, int& aComplexPadstacks );
++
++/**
++ * The same actions with nothing to change: the next (previous) pre-defined track width, or the
++ * differential pair size when @a aDiffPair, becomes the current one.  @a aRoutingTrack: a single
++ * track is being routed with the starting track's width; the first step overrides it.
++ */
++void StepTrackWidthIndex( BOARD_DESIGN_SETTINGS& aSettings, bool aIncrease, bool aDiffPair,
++                          bool aRoutingTrack );
++
++/// The next (previous) pre-defined via size becomes the current one.
++void StepViaSizeIndex( BOARD_DESIGN_SETTINGS& aSettings, bool aIncrease );
++
++/**
++ * Give a track or via the current size of @a aSettings (the selected pre-defined or custom
++ * width or via size; a microvia: its net class's microvia size), or with @a aUseDesignRules the
++ * size its design rules prefer.  @a aBeforeChange is called with the item before it changes,
++ * only if it does.
++ *
++ * @return true if the item changed.
++ */
++bool SetTrackSegmentWidth( const BOARD_DESIGN_SETTINGS& aSettings, PCB_TRACK* aItem,
++                           bool aUseDesignRules,
++                           const std::function<void( PCB_TRACK* )>& aBeforeChange );

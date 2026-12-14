@@ -4,9 +4,10 @@
 // diff pair placer lays both nets of a pair at the net class's width and gap) on top of the core's
 // interactive router: KiCad's own push-and-shove router (PNS) runs in the core, this file only turns pointer and key events
 // into router calls (core-harness/src/router.h). Clicks start and fix the route, the head follows
-// the pointer (walkaround, shove or highlight collisions), V places a via, / flips the posture, W
-// changes the track width, +/- switch layers, Backspace removes the last segment, Escape abandons
-// the route, a double click or End finishes it.
+// the pointer (walkaround, shove or highlight collisions), V places a via, / flips the posture, W / Shift+W
+// step the track width (a pair's size in diff pair mode) and ' / \ the via size as pcbnew's keys do, Q opens
+// Custom Track/Via Size, +/- switch layers, Backspace removes the last segment, Escape abandons the route, a
+// double click or End finishes it.
 //
 // A route is one commit in the core when it ends, so it reaches collaborators as one op group;
 // while it is in progress their edits are held back (as during a drag) and the route's preview goes
@@ -89,6 +90,10 @@ export interface RouteCallbacks {
   onContextMenu?(world: Point, css: Point, e: PointerEvent): void;
   /** A Route Selected sequence is over (done, or Esc). */
   onRouteSelectedEnd?(): void;
+  /** Custom Track/Via Size (Q): the page's dialog. */
+  onCustomSizes?(): void;
+  /** The current sizes changed (the page's width and via choices follow). */
+  onSizesChanged?(info: RouterInfo): void;
 }
 
 export class RouteTool implements ToolHandler {
@@ -306,16 +311,22 @@ export class RouteTool implements ToolHandler {
 
   async configure(cfg: RouterConfig) {
     const r = await this.step("sharedcopper.router.v1.Configure", cfg);
-    await this.refreshInfo();
+    const info = await this.refreshInfo();
+    if (info.ok) this.callbacks.onSizesChanged?.(info);
     return r;
   }
 
-  /** W / Shift+W: the next or previous width of the board's list (index 0: the net class's). */
-  cycleWidth(dir: 1 | -1) {
-    const n = this.info?.trackWidths.length ?? 0;
-    if (!this.info || n < 2) return Promise.resolve(null);
-    const i = (this.info.trackWidthIndex + dir + n) % n;
-    return this.configure({ trackWidthIndex: i });
+  /**
+   * pcbnew's Switch Track Width to Next / Previous (W / Shift+W; a pair's size in diff pair mode) and Increase /
+   * Decrease Via Size (' / \): the next or previous size of the board's list (the net class's left out).
+   */
+  stepSize(what: "trackWidth" | "viaSize", increase: boolean) {
+    return this.configure({ step: { what, increase } });
+  }
+
+  /** Custom Track/Via Size (Q). */
+  customSizes() {
+    this.callbacks.onCustomSizes?.();
   }
 
   /** Keys while this tool is active; true if handled. */
@@ -350,8 +361,12 @@ export class RouteTool implements ToolHandler {
       void this.switchLayer(0); // F.Cu
     } else if (k === "PageDown") {
       void this.switchLayer(2); // B.Cu
-    } else if (k.toLowerCase() === "w" && !mod) {
-      void this.cycleWidth(e.shiftKey ? -1 : 1);
+    } else if (k.toLowerCase() === "w" && !mod && !e.altKey) {
+      void this.stepSize("trackWidth", !e.shiftKey);
+    } else if ((k === "'" || k === "\\") && !mod && !e.altKey) {
+      void this.stepSize("viaSize", k === "'");
+    } else if (k.toLowerCase() === "q" && !mod && !e.altKey && !e.shiftKey) {
+      this.customSizes();
     } else {
       return false;
     }

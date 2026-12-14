@@ -78,8 +78,9 @@ Interactive routing, zones, and library footprint placement are actively develop
 push-and-shove router (PNS) directly in your browser.
 
 1. Click **Route** in the toolbar or press `X`.
-2. In the **Routing & Grid** card, set **Grid**, **Layer**, **Width** (`Netclass width` or board presets), **Via**,
-   and **Mode** (**Walk around**, **Shove**, or **Highlight collisions**).
+2. In the **Routing & Grid** card, set **Grid**, **Layer**, **Width** (`Net class width` or pre-defined sizes), **Via**,
+   and **Mode** (**Walk around**, **Shove**, or **Highlight collisions**). [Track and via sizes](#track-and-via-sizes)
+   covers the other ways to pick sizes.
 3. Click a pad or existing track to start routing. Move the pointer to route and click to fix segments.
 4. While routing, use these keys (the right-click menu offers **Finish Route**, **Undo Last Segment**, **Route From
    Other End**, **Attempt Finish**, **Place Through Via**, **Flip Track Posture**, **Switch Layer**, and **Cancel
@@ -87,7 +88,8 @@ push-and-shove router (PNS) directly in your browser.
    - `V`: place a through via (when not routing, switches between the top and bottom layers of the active pair).
    - `Ctrl+V`: place a microvia; `Alt+Shift+V`: place a blind/buried via.
    - `/`: flip track posture.
-   - `W` / `Shift+W`: cycle track width forward or backward.
+   - `W` / `Shift+W`: next or previous track width (in diff pair mode, the pair's size); `'` / `\`: next or previous
+     via size; `Q`: open **Custom Track & Via Size**.
    - `+` (or `=`) / `-`: next or previous copper layer; `PageUp` switches to `F.Cu`, `PageDown` to `B.Cu`.
    - `Backspace`: undo the last routed segment.
    - `F`: Attempt Finish: the router routes on to the net's nearest unrouted end and finishes there (if it can't get
@@ -115,6 +117,28 @@ Press `D` (pcbnew's Drag) on a selected track, via, or footprint, or with the po
 without holding the button: tracks and vias drag 45°, and a footprint moves with the tracks on its pads following
 (pushing others aside in shove mode). Click to drop it, or press `Esc` to put it back. `D` on anything else moves it as
 `M` does. Hold `Ctrl` while clicking to commit a drag that breaks the rules.
+
+### Track and via sizes
+
+New tracks and vias take their sizes from one of these, as in KiCad:
+
+- **Net class** (`Net class width`, `Net class via`): the sizes of the net's class in **Board Setup > Net Classes**.
+- **Pre-defined sizes**: the track widths and via sizes in **Board Setup > Pre-defined Sizes**, picked under **Width**
+  and **Via**, or stepped with `W` / `Shift+W` and `'` / `\` (in the **Route** tool, or in **Select** with no tracks or
+  vias selected).
+- **Auto width** (pcbnew's Automatically Select Track Width; **Use Starting Track Width** in the right-click menu): a
+  route that starts on a track takes that track's width. `W` or `Shift+W` overrides it for the current route and steps
+  to the next or previous width.
+- **Custom** (**Custom… (Q)** in **Routing & Grid**, or `Q` in the **Route** tool): a track width, via diameter, and
+  via hole of your own, at least 0.01 mm each, with the hole smaller than the via diameter. They stay in use until you
+  pick a pre-defined size, the net class, or **Auto width**.
+
+In the **Route** tool, the right-click menu's **Select Track/Via Width** offers the same choices: **Use Starting Track
+Width**, **Use Net Class Values**, **Use Custom Values…**, and each pre-defined track width and via size.
+
+With tracks or vias selected in the **Select** tool, `W` / `Shift+W` step the selected tracks to the next or previous
+pre-defined width, and `'` / `\` step the selected vias to the next or previous pre-defined size, as one undoable edit.
+Vias with a per-layer padstack keep their size.
 
 ### Length tuning
 
@@ -280,6 +304,21 @@ reference designators, values, other footprint fields, and footprint or PCB text
 layer, parent reference, parent footprint, or current selection, then apply specific values (leaving any field blank
 or `Unchanged` keeps current values) or reset to Board Setup defaults. Click **Apply and Close** to commit as one
 undo step.
+
+### Edit Track and Via Properties
+
+Open the `⋯` (**More actions**) menu and click **Edit Track & Via Properties…** to edit many tracks and vias at once:
+
+1. **Scope**: tracks, all vias, or each kind of via (through, micro, blind, and buried).
+2. **Filter Items** (optional): by net, net class, layer, track width, via diameter, or **Selected items only**.
+3. **Action**:
+   - **Set to specified values**: set the track width and via size from **Board Setup > Pre-defined Sizes**, change the
+     vias' annular rings and IPC-4761 protection features, or move the tracks to another copper layer. Anything left
+     `Unchanged` keeps its current value.
+   - **Set to net class / custom rule values**: give each track and via its net class's sizes, or those of a custom
+     rule that applies to it.
+
+Click **Apply and Close** to commit every change as one undo step.
 
 ## Board Setup
 

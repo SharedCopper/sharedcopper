@@ -24,6 +24,8 @@ import { BoardSetupPanel } from "./board-setup";
 import { askExport, type ExportReport } from "./export-report";
 import { FabOutputsDialog } from "./fab-outputs";
 import { TextGraphicsDialog } from "./text-graphics-dialog";
+import { TrackSizeDialog } from "./track-size-dialog";
+import { TrackViaDialog } from "./track-via-dialog";
 import { PadActions, PadDialog } from "./pad-dialog";
 import { BoardContextMenu, TEXT_CLASSES } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
@@ -300,6 +302,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const modeSelect = $<HTMLSelectElement>("route-mode");
   const routeTypeSwitch = $("route-type");
   const dpSelect = $<HTMLSelectElement>("route-dp");
+  const autoWidthButton = $<HTMLButtonElement>("route-auto-width");
+  const customSizesButton = $<HTMLButtonElement>("route-custom");
   const gridSelect = $<HTMLSelectElement>("grid");
   const unroutedLine = $("unrouted");
 
@@ -335,7 +339,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onRouteSelectedEnd: () => {
       if (toolName === "route") setTool("select");
     },
+    onCustomSizes: () => void trackSize.open(),
+    onSizesChanged: () => void fillRouterChoices(),
   });
+  // pcbnew's Custom Track/Via Size (Q while routing, the card's Custom…, the route menu's Use Custom Values…)
+  const trackSize = new TrackSizeDialog(route, page.status);
 
   const updateUnrouted = async () => {
     const { edges } = await page.client.request("sharedcopper.board.v1.Ratsnest", {});
@@ -350,26 +358,21 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     );
     layerSelect.value = String(info.activeLayer);
     page.markActiveLayer(info.activeLayer);
+    // (custom sizes, Q, show as a choice of their own while in use, as pcbnew's toolbar shows them)
+    const option = (value: string, textContent: string) => Object.assign(document.createElement("option"), { value, textContent });
     const widths = info.trackWidths.length ? info.trackWidths : [0];
     widthSelect.replaceChildren(
-      ...widths.map((w, i) =>
-        Object.assign(document.createElement("option"), {
-          value: String(i),
-          textContent: i === 0 ? "Netclass width" : mmText(w),
-        }),
-      ),
+      ...widths.map((w, i) => option(String(i), i === 0 ? "Net class width" : mmText(w))),
+      ...(info.useCustom ? [option("custom", `Custom: ${mmText(info.custom.track)}`)] : []),
     );
-    widthSelect.value = String(Math.max(0, info.trackWidthIndex));
+    widthSelect.value = info.useCustom ? "custom" : String(Math.max(0, info.trackWidthIndex));
     const vias = info.viaSizes.length ? info.viaSizes : [{ diameter: 0, drill: 0 }];
     viaSelect.replaceChildren(
-      ...vias.map((v, i) =>
-        Object.assign(document.createElement("option"), {
-          value: String(i),
-          textContent: i === 0 ? "Netclass via" : `${mmText(v.diameter)} / ${mmText(v.drill)}`,
-        }),
-      ),
+      ...vias.map((v, i) => option(String(i), i === 0 ? "Net class via" : `${mmText(v.diameter)} / ${mmText(v.drill)}`)),
+      ...(info.useCustom ? [option("custom", `Custom: ${mmText(info.custom.via)} / ${mmText(info.custom.drill)}`)] : []),
     );
-    viaSelect.value = String(Math.max(0, info.viaSizeIndex));
+    viaSelect.value = info.useCustom ? "custom" : String(Math.max(0, info.viaSizeIndex));
+    autoWidthButton.setAttribute("aria-pressed", String(info.useConnectedWidth));
     const pairs = info.diffPairs.length ? info.diffPairs : [{ width: 0, gap: 0, viaGap: 0 }];
     dpSelect.replaceChildren(
       ...pairs.map((d, i) =>
@@ -412,8 +415,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     void setGrid(Number(gridSelect.value));
   });
   layerSelect.addEventListener("change", () => void route.switchLayer(Number(layerSelect.value)));
-  widthSelect.addEventListener("change", () => void route.configure({ trackWidthIndex: Number(widthSelect.value) }));
-  viaSelect.addEventListener("change", () => void route.configure({ viaSizeIndex: Number(viaSelect.value) }));
+  widthSelect.addEventListener("change", () => {
+    if (widthSelect.value !== "custom") void route.configure({ trackWidthIndex: Number(widthSelect.value) });
+  });
+  viaSelect.addEventListener("change", () => {
+    if (viaSelect.value !== "custom") void route.configure({ viaSizeIndex: Number(viaSelect.value) });
+  });
+  // pcbnew's toolbar toggle Automatically Select Track Width: a route started on a track takes its width
+  autoWidthButton.addEventListener("click", () => void route.configure({ autoWidth: autoWidthButton.getAttribute("aria-pressed") !== "true" }));
+  customSizesButton.addEventListener("click", () => void trackSize.open());
   modeSelect.addEventListener("change", () => void route.configure({ mode: modeSelect.value as RouterState["mode"] }));
   await fillRouterChoices();
   await updateUnrouted();
@@ -1210,6 +1220,45 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const fabOutputs = new FabOutputsDialog({ doc, session, onMessage: page.status });
   // pcbnew's Edit Text and Graphics Properties (Edit menu; here the ⋯ menu): one op group
   const textGraphics = new TextGraphicsDialog({ client: page.client, session, status: page.status, selection: () => itemProperties.kiids });
+  // pcbnew's Edit Track & Via Properties (Edit menu; here the ⋯ menu): one op group
+  const trackVia = new TrackViaDialog({
+    client: page.client,
+    session,
+    status: page.status,
+    selection: () => itemProperties.kiids,
+    activeLayer: () => (route.info?.ok ? route.info.activeLayer : null),
+  });
+  /**
+   * W / Shift+W and ' / \ in the Select tool, as BOARD_EDITOR_CONTROL's TrackWidthInc / ViaSizeInc: the selection's
+   * tracks (or vias) go to the board's next or previous pre-defined size as one commit; with none selected, the
+   * router's size steps.
+   */
+  const stepSize = async (what: "trackWidth" | "viaSize", increase: boolean) => {
+    const items = tool.selectedItems.filter((i) => i.class === "PCB_TRACK" || i.class === "PCB_ARC" || i.class === "PCB_VIA");
+    if (!items.length) {
+      const r = await route.stepSize(what, increase);
+      if (!r.ok) page.status(r.error ?? "Could not change the size.");
+      else if (route.info?.ok) {
+        const info = route.info;
+        const via = info.viaSizes[info.viaSizeIndex];
+        page.status(
+          what === "trackWidth"
+            ? `Track width: ${info.trackWidthIndex > 0 ? mmText(info.trackWidths[info.trackWidthIndex]) : "net class"}`
+            : `Via size: ${info.viaSizeIndex > 0 && via ? `${mmText(via.diameter)} / ${mmText(via.drill)}` : "net class"}`,
+        );
+      }
+      return;
+    }
+    let result: { changed?: number; complexPadstacks?: number } = {};
+    const r = await session.edit(async () => {
+      const res = await page.client.request("sharedcopper.edit.v1.StepTrackViaSize", { items: items.map((i) => i.kiid), what, increase });
+      result = res;
+      return res;
+    });
+    if (!r.ok) page.status(r.error ?? "Could not change the size.");
+    else if (!result.changed && result.complexPadstacks) page.status("Vias with per-layer padstacks keep their size.");
+    else if (!result.changed) page.status(what === "trackWidth" ? "No selected tracks changed width." : "No selected vias changed size.");
+  };
   // pcbnew's Pad Properties dialog (a pad's Properties…, E) and PAD_TOOL's copy, paste and push of pad properties
   const padDialog = new PadDialog({ client: page.client, session, status: page.status });
   const padActions = new PadActions({ client: page.client, session, status: page.status });
@@ -1448,6 +1497,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       });
       return;
     }
+    // pcbnew's Switch Track Width to Next / Previous (W / Shift+W) and Increase / Decrease Via Size (' / \):
+    // selected tracks or vias change size (one commit); with none selected, the router's next size
+    if (toolName === "select" && !mod && !e.altKey && (k === "w" || ((e.key === "'" || e.key === "\\") && !e.shiftKey))) {
+      e.preventDefault();
+      void stepSize(k === "w" ? "trackWidth" : "viaSize", k === "w" ? !e.shiftKey : e.key === "'");
+      return;
+    }
     if (k === "e" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       // pcbnew: Properties on a pad opens its Pad Properties dialog, on a text, field, text box or table its
@@ -1586,6 +1642,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     exchangeDialog,
     fabOutputs,
     textGraphics,
+    trackVia,
     padDialog,
     textDialog,
     padActions,
