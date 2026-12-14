@@ -742,13 +742,26 @@ try {
     await waitIn(A, compared, null, 90000);
     await A.page.click(".history-bar button:has-text('Zoom to changes')");
     await A.page.waitForTimeout(600);
+    // The board a little lower than Zoom to changes leaves it: the compare's banner clear of the route's far end (R8's
+    // pad), which ends up under it
+    {
+      const [c0, c1] = [await toClient(A, [0, 0]), await toClient(A, [1e6, 0])];
+      const k = 1e6 / (c1.x - c0.x);
+      const st = await ev(A, () => document.getElementById("stage").getBoundingClientRect().toJSON());
+      const bar = await ev(A, () => document.querySelector(".history-bar").getBoundingClientRect().toJSON());
+      const shift = 80;
+      result.compareShift = { cssPx: shift, banner: [bar.top, bar.bottom], stage: [st.top, st.bottom] };
+      await boardView(A, (st.left + st.width / 2 - c0.x) * k, (st.top + st.height / 2 - c0.y) * k - shift * k, k);
+      await A.page.waitForTimeout(400);
+    }
     result.compare = await ev(A, () => ({ bar: document.querySelector(".history-bar").innerText, counts: window.sharedcopper.collab.history.planView.plan.counts }));
     await shot(A, "history-compare.png");
     await darkShot(A, "history-compare-dark.png");
     const live = () => document.querySelector(".history-bar").hidden && !document.getElementById("collab-tools").inert;
 
     // ---- Clip (c), in the compare (its first frame): hold, Back to live, then the compare again from History (the
-    // version's ⋯ menu, Compare with live). Alex's pointer rests where Compare with live was.
+    // version's ⋯ menu, Compare with live). Alex's pointer rests in the dock's empty space under History (on no row:
+    // a row's hover would compete with the version being compared).
     if (CLIPS.has("c")) {
       await addPointer(A.page);
       const centre = async (sel) => {
@@ -756,7 +769,15 @@ try {
         if (!b) throw new Error(`clip c: ${sel} not shown`);
         return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
       };
-      let at = await centre(menuSel);
+      const rest = await ev(A, () => {
+        const rows = [...document.querySelectorAll("#history-body .history-row")].filter((r) => r.getClientRects().length);
+        const last = rows.at(-1).getBoundingClientRect();
+        const dock = document.getElementById("right-dock").getBoundingClientRect();
+        return { x: Math.round(dock.left + dock.width / 2), y: Math.round(Math.min(last.bottom + 90, dock.bottom - 60)), below: last.bottom };
+      });
+      if (rest.y <= rest.below + 20) throw new Error(`clip c: no empty dock space under History to rest the pointer (${JSON.stringify(rest)})`);
+      result.clipCompareRest = rest;
+      const at = { x: rest.x, y: rest.y };
       await pointTo(A.page, at.x, at.y);
       const c = await record(A, "c-history-compare", undefined, async (c) => {
         await c.take(60);
@@ -776,10 +797,11 @@ try {
         await glideClip(c, A, menuAt, itemAt, 12);
         await A.page.mouse.click(itemAt.x, itemAt.y);
         await waitIn(A, compared, null, 90000);
+        await A.page.waitForTimeout(300);
+        await glideClip(c, A, itemAt, rest, 12);
         // (long enough for the row's hover fade to finish: the frame must match the first byte for byte)
         await A.page.waitForTimeout(1500);
         await c.take(1);
-        at = itemAt;
       });
       result.clipCompareCounts = await ev(A, () => window.sharedcopper.collab.history.planView.plan.counts);
       await removePointer(A.page);
@@ -878,11 +900,18 @@ try {
     // Riley's change: D8's footprint, in the schematic
     const [sym] = await ev(A, (r) => window.sharedcopper.project.findSymbols(r), [LED]);
     if (!sym) throw new Error(`(b): no ${LED} in the schematic`);
+    // (R9's footprint field, shown on the sheet, runs into D8's from above: Riley hides it first, as the Properties
+    // panel's Show switch does; undone at the end. Update PCB doesn't carry a field's visibility to the board)
+    const [r9] = await ev(A, () => window.sharedcopper.project.findSymbols(["R9"]));
+    if (!r9) throw new Error("(b): no R9 in the schematic");
+    await ev(S, (k) => window.sharedcopper.project.setField(k, { name: "Footprint", visible: false }), r9.uuid);
+    await settle(both);
     await ev(S, ([k, fp]) => window.sharedcopper.project.setField(k, { name: "Footprint", text: fp }), [sym.uuid, TO]);
     await settle(both);
     note("Riley gave D8 a smaller footprint in the schematic", { ref: LED, sheet: sym.path, from: FROM, to: TO });
 
-    // Both halves framed tight on D8: the schematic about 40 mm across, the board 16 mm
+    // Both halves framed tight on D8: the schematic about 40 mm across; the board 16 mm, centred between D8 and D9
+    // (5 mm LEDs both: D9 and its reference whole below D8, the one that changes)
     const sc = [sym.bbox[0] + sym.bbox[2] / 2, sym.bbox[1] + sym.bbox[3] / 2];
     const schAt = async (p, k) => {
       if (await ev(p, () => window.sharedcopper.project.current()?.path) !== sym.path) await ev(p, (s) => window.sharedcopper.project.pane.showSheet?.(s), sym.path);
@@ -892,7 +921,20 @@ try {
     await schAt(A, schK);
     const fp = (await ev(A, async (r) => (await window.sharedcopper.collab.list("FOOTPRINT")).find((f) => (f.ref ?? f.reference) === r), LED));
     const fc = [fp.bbox[0] + fp.bbox[2] / 2, fp.bbox[1] + fp.bbox[3] / 2];
-    await boardView(A, ...fc, 16e6 / result.splitLayout.board.width);
+    const d9 = await ev(A, async () => (await window.sharedcopper.collab.list("FOOTPRINT")).find((f) => (f.ref ?? f.reference) === "D9"));
+    if (!d9) throw new Error("(b): no D9 on the board");
+    const boardK = 16e6 / result.splitLayout.board.width;
+    await boardView(A, fc[0], (fc[1] + d9.bbox[1] + d9.bbox[3]) / 2 + 1.5e6, boardK);
+    {
+      // D8 and D9 (their courtyard boxes and references) inside the board half
+      const st = await ev(A, () => document.getElementById("stage").getBoundingClientRect().toJSON());
+      const box = async (f) => [await toClient(A, [f.bbox[0], f.bbox[1]]), await toClient(A, [f.bbox[0] + f.bbox[2], f.bbox[1] + f.bbox[3]])];
+      const [d8b, d9b] = [await box(fp), await box(d9)];
+      result.boardFrameB = { stage: [st.top, st.bottom], d8: [d8b[0].y, d8b[1].y], d9: [d9b[0].y, d9b[1].y] };
+      // (a reference sits under its LED, about 3 mm: 3 mm in CSS px at this scale)
+      const refPx = 3e6 / boardK;
+      if (d8b[0].y < st.top + 8 || d9b[1].y + refPx > st.bottom - 8) throw new Error(`(b): D8 and D9 don't both fit the board half: ${JSON.stringify(result.boardFrameB)}`);
+    }
     // Riley's pointer on the schematic, beside D8 (at the same scale on their screen)
     await schAt(S, schK);
     const rAt = await ev(S, ([x, y]) => window.sharedcopper.project.toClient(x, y), sc);
@@ -902,8 +944,7 @@ try {
     result.updatePcbB = await previewUpdate(A, LED);
     // The footprint change alone (KiCad patch 0111: the preview listed "Add D8 'Do not place' fabrication attribute"
     // too, which applying it doesn't do)
-    const ledLines = result.updatePcbB.lines.filter((t) => t.includes(`${LED} `));
-    if (ledLines.length !== 1 || !ledLines[0].startsWith(`Change ${LED} footprint`)) throw new Error(`(b): Update PCB lists ${JSON.stringify(ledLines)} for ${LED}`);
+    if (result.updatePcbB.lines.length !== 1 || !/^(Action )?Change D8 footprint/.test(result.updatePcbB.lines[0])) throw new Error(`(b): Update PCB lists ${JSON.stringify(result.updatePcbB.lines)}`);
     const btn = await A.page.locator("#sch-update-pcb .primary-btn").boundingBox();
     if (!btn) throw new Error("(b): no Update PCB button shown");
     const btnAt = { x: btn.x + btn.width / 2, y: btn.y + btn.height / 2 };
@@ -936,7 +977,8 @@ try {
         if ((await footprintOf(LED)) !== FROM) throw new Error(`clip b: ${LED} on the board is ${await footprintOf(LED)} after the undo`);
         const drcUndone = await runDrc(A, both, { quiet: true });
         if (drcUndone.violations || drcUndone.unconnected) throw new Error(`clip b: DRC after the undo ${JSON.stringify(drcUndone)}`);
-        await previewUpdate(A, LED);
+        const again = await previewUpdate(A, LED);
+        if (again.lines.length !== 1) throw new Error(`clip b: Update PCB lists ${JSON.stringify(again.lines)} after the undo`);
         await c.take(10);
         await glideClip(c, A, boardAt, btnAt, 20);
       });
@@ -944,12 +986,15 @@ try {
       note("clip b-update-pcb", { ...c.summary(), board: [FROM, applied], drcApplied: [drcApplied.violations, drcApplied.unconnected] });
     }
 
-    // Every staging edit undone: Alex's first Update PCB (the demo's differences), then Riley's footprint
+    // Every staging edit undone: Alex's first Update PCB (the demo's differences), then Riley's footprint and R9's
+    // field
     await ev(A, () => window.sharedcopper.project.updatePcb.hide());
     await ev(A, () => window.sharedcopper.collab.session.undo());
     await settle(both);
-    await ev(S, () => window.sharedcopper.project.undo());
-    await settle(both);
+    for (let i = 0; i < 2; i++) {
+      await ev(S, () => window.sharedcopper.project.undo());
+      await settle(both);
+    }
     if ((await footprintOf(LED)) !== FROM) throw new Error(`(b): ${LED} on the board is ${await footprintOf(LED)} after the undos`);
     // Update PCB lists the demo's differences again, and nothing of D8
     await ev(A, () => window.sharedcopper.project.updatePcb.show());
@@ -963,8 +1008,8 @@ try {
     if (result.drcAfterB.violations || result.drcAfterB.unconnected) throw new Error(`(b): DRC after the undos ${JSON.stringify(result.drcAfterB)}`);
   }
 
-  // Every clip ends on the frame it began with: byte for byte, or within text antialiasing (a glyph a sub-pixel off:
-  // at most a few levels on a few dozen pixels), when the last frame is replaced by a copy of the first
+  // Every clip ends on the frame it began with: byte for byte, or within antialiasing (a glyph or hairline a sub-pixel
+  // off: a few levels on a few dozen pixels, or any on a handful), when the last frame is replaced by a copy of the first
   for (const c of Object.values(clips)) {
     const s = c.summary();
     const loops = {};
@@ -993,7 +1038,7 @@ try {
         }
         return { pixels, max };
       }, [a.toString("base64"), b.toString("base64")]);
-      loops[t] = !d.size && d.max <= 8 && d.pixels <= 64 ? { within: d } : false;
+      loops[t] = !d.size && (d.pixels <= 16 || (d.max <= 8 && d.pixels <= 64)) ? { within: d } : false;
       if (loops[t]) {
         // (holds are hard links: the last frame's own link replaced, not its contents)
         await unlink(last);
