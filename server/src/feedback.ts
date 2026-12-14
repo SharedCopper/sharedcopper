@@ -99,6 +99,11 @@ export class FeedbackDb {
     return this.d.select().from(t.feedback).where(where).orderBy(desc(t.feedback.id)).limit(o.limit).all();
   }
 
+  /** Oldest first: @a limit rows newer than @a after (an id; none: from the first). */
+  async after(after: string | undefined, limit: number): Promise<Row[]> {
+    return this.d.select().from(t.feedback).where(after ? gt(t.feedback.id, after) : undefined).orderBy(asc(t.feedback.id)).limit(limit).all();
+  }
+
   async counts(): Promise<Record<FeedbackStatus, number>> {
     const rows = await this.d.select({ status: t.feedback.status, n: count() }).from(t.feedback).groupBy(t.feedback.status).all();
     const out: Record<FeedbackStatus, number> = { new: 0, read: 0, done: 0 };
@@ -289,6 +294,33 @@ async function readLimitedForm(req: IncomingMessage, max: number): Promise<FormD
   }
 }
 
+/** One feedback in full (the admin page's, and support.ts's). */
+export async function feedbackDetail(db: FeedbackDb, row: Row): Promise<FeedbackDetail> {
+  const u = row.userId ? (await db.users([row.userId])).get(row.userId) : undefined;
+  const body: FeedbackDetail = {
+    id: row.id,
+    kind: row.kind,
+    text: row.text,
+    page: row.page,
+    createdAt: row.createdAt,
+    status: row.status,
+    user: u && row.userId ? { id: row.userId, ...u } : null,
+    screenshots: row.screenshots.length,
+    picks: row.picks.length,
+    pickList: row.picks as FeedbackPick[],
+    metadata: row.metadata,
+    hasFile: row.fileName !== null,
+    file: row.fileName !== null ? { name: row.fileName, size: row.fileSize ?? 0 } : null,
+    upstream: row.upstream,
+    upstreamReply: row.upstreamReply,
+    upstreamAttempts: row.upstreamAttempts,
+    upstreamError: row.upstreamError,
+    upstreamId: row.upstreamId,
+    upstreamAt: row.upstreamNext,
+  };
+  return body;
+}
+
 async function admin(d: FeedbackHttp, req: IncomingMessage, res: ServerResponse, rest: string[], query: URLSearchParams) {
   const viewer = await d.viewer(req);
   if (!viewer) return json(res, 401, { error: "sign in first" });
@@ -331,29 +363,7 @@ async function admin(d: FeedbackHttp, req: IncomingMessage, res: ServerResponse,
       return json(res, 200, { id, status: b.status });
     }
     if (!reading) return json(res, 405, { error: "method not allowed" });
-    const u = row.userId ? (await d.feedback.users([row.userId])).get(row.userId) : undefined;
-    const body: FeedbackDetail = {
-      id: row.id,
-      kind: row.kind,
-      text: row.text,
-      page: row.page,
-      createdAt: row.createdAt,
-      status: row.status,
-      user: u && row.userId ? { id: row.userId, ...u } : null,
-      screenshots: row.screenshots.length,
-      picks: row.picks.length,
-      pickList: row.picks as FeedbackPick[],
-      metadata: row.metadata,
-      hasFile: row.fileName !== null,
-      file: row.fileName !== null ? { name: row.fileName, size: row.fileSize ?? 0 } : null,
-      upstream: row.upstream,
-      upstreamReply: row.upstreamReply,
-      upstreamAttempts: row.upstreamAttempts,
-      upstreamError: row.upstreamError,
-      upstreamId: row.upstreamId,
-      upstreamAt: row.upstreamNext,
-    };
-    return json(res, 200, body);
+    return json(res, 200, await feedbackDetail(d.feedback, row));
   }
   if (!reading) return json(res, 405, { error: "method not allowed" });
   let key: string | null = null;

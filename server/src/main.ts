@@ -179,6 +179,7 @@ import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScop
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
 import { FeedbackDb, feedbackRoute, FeedbackUpstream, upstreamUrlFromEnv, type FeedbackHttp } from "./feedback.ts";
+import { supportRoute } from "./support.ts";
 import { bad, cacheHeaders, isolation, json, readBytes, readJson, sendFile, sendPage, types } from "./http.ts";
 import { folderAt, repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import { slugProblem } from "./slugs.ts";
@@ -1678,6 +1679,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return githubWebhook(req, res, webhookSecret, mirrors);
   }
   if (feedbackHttp && (await feedbackRoute(feedbackHttp, req, res, parts, url.searchParams))) return;
+  // A support tool (the SharedCopper CRM) with a support key: accounts and feedback, read only (support.ts)
+  if (auth && accounts && (await supportRoute({ auth, accounts, feedback: feedbackHttp?.feedback ?? null, publicUrl: cfg.publicUrl }, req, res, parts, url.searchParams))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
   if (parts[0] === "api" && parts[1] === "convert" && parts.length === 2) return convertApi(req, res);

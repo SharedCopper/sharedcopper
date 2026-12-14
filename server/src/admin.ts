@@ -24,6 +24,15 @@
 //       A sign-up invite (SIGNUP=invite) for n sign-ups (1) within d days (14). Prints its /join URL when
 //       PUBLIC_URL is set, else its code (open /join/<code> on the server). The code is shown only now.
 //
+//   node server/src/admin.ts --data <dir> support-key create --owner <admin email> --name <name>
+//       A support key (support.ts: /api/support/*, read only, and nothing else) owned by that server admin, for a
+//       support tool such as the SharedCopper CRM. Prints {"id": <key id>, "key": <the key>}: the key is shown only
+//       now. It stops working if its owner stops being an admin.
+//   node server/src/admin.ts --data <dir> support-key list
+//       This server's support keys (no keys, just their ids, names, owners, and when made and last used).
+//   node server/src/admin.ts --data <dir> support-key revoke --id <key id>
+//       Delete that support key.
+//
 // For a self-hosted server's first account and invites before the pages exist, and for the tests' uploads
 // (an upload names the org it goes into).
 
@@ -33,6 +42,7 @@ import { parseArgs } from "node:util";
 import { AccountsDb } from "./accounts-db.ts";
 import { Auth, authSecret, roles, SetupCode, type OrgRole } from "./auth.ts";
 import { DB_FILE, MetaDb } from "./db.ts";
+import { SupportDb } from "./support.ts";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -50,6 +60,7 @@ const { values, positionals } = parseArgs({
     slug: { type: "string" },
     owner: { type: "string" },
     alias: { type: "string" },
+    id: { type: "string" },
   },
 });
 const usage = [
@@ -58,11 +69,14 @@ const usage = [
   "       admin.ts --data <dir> member add --org <slug> --email <email> --role owner|editor|viewer",
   "       admin.ts --data <dir> org alias add|remove|main --org <slug> --alias <slug>",
   "       admin.ts --data <dir> invite create [--uses <n>] [--days <d>] [--note <text>]",
+  "       admin.ts --data <dir> support-key create --owner <admin email> --name <name>",
+  "       admin.ts --data <dir> support-key list",
+  "       admin.ts --data <dir> support-key revoke --id <key id>",
 ].join("\n");
 const dataDir = values.data ?? process.env.DATA_DIR;
 if (!dataDir) throw new Error(`--data <dir> (or DATA_DIR) is required\n${usage}`);
 const command = positionals.join(" ");
-if (!["user add", "org create", "member add", "org alias add", "org alias remove", "org alias main", "invite create"].includes(command)) throw new Error(usage);
+if (!["user add", "org create", "member add", "org alias add", "org alias remove", "org alias main", "invite create", "support-key create", "support-key list", "support-key revoke"].includes(command)) throw new Error(usage);
 
 mkdirSync(resolve(dataDir), { recursive: true });
 const meta = new MetaDb(join(resolve(dataDir), DB_FILE));
@@ -112,6 +126,17 @@ ${usage}`);
       main = values.alias;
     }
     console.log(JSON.stringify({ org: main, aliases: await accounts.orgAliases(org.id) }));
+  } else if (command === "support-key create") {
+    if (!values.owner || !values.name) throw new Error(`--owner and --name are required\n${usage}`);
+    const owner = await accounts.userByEmail(values.owner);
+    if (!owner) throw new Error(`no user with the email ${values.owner}`);
+    console.log(JSON.stringify(await auth().createSupportKey(owner, values.name)));
+  } else if (command === "support-key list") {
+    console.log(JSON.stringify(await new SupportDb(accounts, null).keys()));
+  } else if (command === "support-key revoke") {
+    if (!values.id) throw new Error(`--id is required\n${usage}`);
+    if (!(await new SupportDb(accounts, null).revokeKey(values.id))) throw new Error(`no support key ${values.id}`);
+    console.log(JSON.stringify({ revoked: values.id }));
   } else {
     const uses = values.uses === undefined ? 1 : Number(values.uses);
     const days = values.days === undefined ? 14 : Number(values.days);

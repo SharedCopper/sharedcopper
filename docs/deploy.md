@@ -148,6 +148,17 @@ docker exec sharedcopper node server/src/admin.ts member add --org you --email t
 # {"org":"you","user":"...","role":"editor"}
 ```
 
+A support tool (such as a help-desk or CRM that links its mail to accounts) reads accounts and feedback with a
+**support key**: a token owned by a server admin that works on `/api/support/*` only, read only, and is refused
+everywhere else, so it can't act as its owner. It stops working if its owner stops being an admin.
+
+```bash
+docker exec sharedcopper node server/src/admin.ts support-key create --owner you@example.com --name crm
+# {"key":"scp_...","id":"..."}   (the key is shown only now)
+docker exec sharedcopper node server/src/admin.ts support-key list
+docker exec sharedcopper node server/src/admin.ts support-key revoke --id <id>
+```
+
 Any signed-in user can make a shared organization (one not tied to a person), owning it: from `/settings`
 (**Organizations**, **New organization**), or with `POST /api/orgs` `{"name": "Acme Engineering", "slug": "acme-eng"}`
 (a session or a token; the slug is made from the name when left out; `201` with the org, `409` when the slug is taken,
@@ -695,6 +706,10 @@ Core board and project endpoints (see the feature sections below for exports, au
   user): `201 {id}`
 - Server admins: `GET /api/admin/feedback?status=new|read|done&before=<id>`, `GET|PATCH /api/admin/feedback/<id>`
   (`{status}`), `GET /api/admin/feedback/<id>/screenshot/<n>`, `GET /api/admin/feedback/<id>/file`
+- A support key (`Authorization: Bearer scp_...`, [above](#organizations-and-uploads)): `GET
+  /api/support/accounts?q=` (an email, account id, handle, org slug, or part of a name: up to 20 accounts),
+  `GET /api/support/accounts/<id>` (sign-in methods, orgs and roles, terms accepted, feedback sent), `GET
+  /api/support/feedback?after=<id>` (the feedback sent here, oldest first, 50 a page). Anything else is a `401`
 
 ## Autoroute
 

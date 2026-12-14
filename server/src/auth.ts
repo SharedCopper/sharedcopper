@@ -125,6 +125,10 @@ export class SetupCode {
  *  account can't be confused with, or linked to, anyone's real address. */
 export const PASSKEY_EMAIL_DOMAIN = "passkey.invalid";
 
+/** A support key's permissions (support.ts): it reads /api/support/* for a support tool (the SharedCopper CRM) and
+ *  is refused everywhere else, so it can't act as its owner. Made by admin.ts `support-key create`. */
+export const SUPPORT_PERMISSIONS = { support: ["read"] };
+
 /** A passkey account no passkey was stored for (its sign-up failed after making it) is removed after this long. */
 const PASSKEY_ORPHAN_MS = 10 * 60_000;
 
@@ -577,6 +581,34 @@ export class Auth {
     return { viewer: { userId: u.id, name: u.name, admin: u.admin, via: "app", tokenName: app, appId: claims.azp } };
   }
 
+  /**
+   * The support key @a req carries (Authorization: Bearer scp_..., made by admin.ts `support-key create`): its id
+   * and name, while its owner is still a server admin. Null for no Authorization; "invalid" for anything else (an
+   * ordinary key, a revoked or unknown one, an owner who is no longer an admin).
+   */
+  async supportKey(req: IncomingMessage): Promise<{ keyId: string; name: string | null; ownerId: string } | null | "invalid"> {
+    const h = req.headers.authorization;
+    if (!h) return null;
+    if (!/^bearer /i.test(h)) return "invalid";
+    const key = h.slice(7).trim();
+    if (!key) return "invalid";
+    const v = await this.instance.api.verifyApiKey({ body: { key, permissions: SUPPORT_PERMISSIONS } }).catch(() => null);
+    if (!v?.valid || !v.key) return "invalid";
+    const owner = await this.db.userInfo(v.key.referenceId);
+    if (!owner?.admin) return "invalid";
+    return { keyId: v.key.id, name: v.key.name ?? null, ownerId: owner.id };
+  }
+
+  /** A new support key for server admin @a userId, named @a name: the key (shown only now) and its id. */
+  async createSupportKey(userId: string, name: string): Promise<{ key: string; id: string }> {
+    const owner = await this.db.userInfo(userId);
+    if (!owner?.admin) throw new Error(`user ${userId} isn't a server admin: a support key's owner must be one`);
+    const made = await this.instance.api.createApiKey({
+      body: { userId, name, permissions: SUPPORT_PERMISSIONS, rateLimitEnabled: true, rateLimitTimeWindow: 3_600_000, rateLimitMax: 5000 },
+    });
+    return { key: made.key, id: made.id };
+  }
+
   /** The signed-in user and session of @a req (its cookie), or null. */
   async session(req: IncomingMessage) {
     return this.instance.api.getSession({ headers: fromNodeHeaders(req.headers) });
@@ -650,6 +682,8 @@ export class Auth {
     if (!key) return "invalid";
     const v = await this.instance.api.verifyApiKey({ body: { key } }).catch(() => null);
     if (!v?.valid || !v.key) return "invalid";
+    // A support key is good for /api/support/* only (supportKey)
+    if (v.key.permissions && "support" in v.key.permissions) return "invalid";
     const u = await this.db.userInfo(v.key.referenceId);
     if (!u) return "invalid";
     return { userId: u.id, name: u.name, admin: u.admin, via: "token", tokenName: v.key.name ?? null, tokenId: v.key.id };
