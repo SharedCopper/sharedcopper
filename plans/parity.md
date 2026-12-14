@@ -1230,6 +1230,47 @@ Earlier note (after M11 e2):
   preview follows the pointer, rotation angle setting, M/D keys~~ (done 2026-12-12 in
   [m4-followups.md](m4-followups.md) items 3-5, 12a; KiCad patch 0108).
 
+Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
+`C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`
+(branch `m11a-web`: the pin and `patches/kicad/` applied). Done before it, in m4-followups (2026-12-12): differential
+pairs, D/M drag with the router, continue from end, route selected, auto-pan, length / diff pair / skew tuning
+(patches 0108-0110), the router on WebGPU. Checked against master 2026-12-13: the router already has the board's
+track width and via size lists (index 0: the net class's), W / Shift+W cycling the width while routing, and the
+diff pair sizes; there is no Use Starting Track Width, no custom sizes, no via size keys, W in diff pair mode cycles
+the track width (KiCad: the pair's size), and nothing changes the size of selected tracks or vias.
+
+Sub-increments (Claude, 2026-12-13):
+- **a1 track and via sizes**: pcbnew's Select Track/Via Width menu (Use Starting Track Width, Use Net Class Values,
+  Use Custom Values..., the lists) and Custom Track/Via Size (Q); W / Shift+W, ' and \ while routing as
+  BOARD_EDITOR_CONTROL's (the pair's size in diff pair mode; `GetNext*Index()`), and on selected tracks and vias
+  (one commit); Edit Track & Via Properties (bulk).
+- **a2 cleanup and teardrops**: Cleanup Tracks & Vias (TRACKS_CLEANER with the dialog's options; its list of
+  changes before Apply) and Edit Teardrops (DIALOG_GLOBAL_EDIT_TEARDROPS: add, remove, set, with its filters).
+- **a3 vias**: Place Vias (free vias), via stitching and via fence (KiCad master's PCB_VIA_STITCH generator in
+  STITCH and GUARD mode: DrawZone's STITCH mode with the properties dialog's values from the host; Exclude From
+  Stitching, Clear Via Stitching Exclusions; editing through the Properties panel).
+- **a4 generator edit handles**: the point editor on generators (a placed tuning pattern's ends, a via stitch
+  area's outline).
+
+Decisions (increment a1, Claude, 2026-12-13):
+- **The width menu as ROUTER_TOOL's TRACK_WIDTH_MENU** in the core (router.h `RouterConfigure`'s "sizes":
+  "connected" | "netclass" | "custom" with `customTrack` / `customVia`, and the existing indices), its state in
+  RouterInfo; the custom sizes checked by `PCB_VIA::ValidateViaParameters()` and the 0.01 mm minimum as
+  DIALOG_TRACK_VIA_SIZE. These are the editing client's preferences (`BOARD_DESIGN_SETTINGS`' current sizes): not ops.
+- **Size keys** (W / Shift+W, ' / \): one core call (`"step"`) running BOARD_EDITOR_CONTROL's logic; with tracks or
+  vias selected and no tool running, the selection's step is KiCad's own loop, made a static function without a frame
+  (KiCad patch), as one commit.
+- **Edit Track & Via Properties** in a core file of its own (`core-harness/src/track_edit.h`, beside `global_edit.h`,
+  which the c3 thread also edits): DIALOG_GLOBAL_EDIT_TRACKS_AND_VIAS's TransferDataFromWindow(), visitItem() and
+  processItem() with its controls as a request; `PCB_EDIT_FRAME::SetTrackSegmentWidth()` without a frame (the same
+  patch); the page's dialog from the ⋯ menu, as Edit Text and Graphics Properties.
+
+Steps (increment a1):
+1. [ ] KiCad patch, core (`track_edit.cpp`, router sizes), smoke steps (native == wasm, kicad-cli's re-save)
+2. [ ] Page (width menu, custom sizes dialog, keys, Edit Track & Via Properties dialog), e2e
+3. [ ] Gemini 4 Neon review, docs
+4. [ ] Every suite, merge
+
 Increment c2 (pcbnew's point editor on graphic shapes) — merged; same worktree and KiCad clone (c2 adds 0096),
 off `76997b4`. Sentinel disk at the start: 394G free.
 
