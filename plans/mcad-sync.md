@@ -223,6 +223,10 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
   (`SwBoard.KeepActive`) and ignore the activations they cause.
 - `ISldWorks.GetRunningCommandInfo` in a SolidWorks doing nothing gives no command ("idle check: idle" in
   live-test), so it's usable as the "a command is running" test; an open sketch is `SketchManager.ActiveSketch`.
+- COM ignores per-user classes in an elevated process: from an elevated shell the smoke test said "LoadAddIn: 0,
+  loaded=False" and `CreateInstance` of the add-in's CLSID "80040154 Class not registered", for the old build too,
+  while the HKCU registration was complete. Started through `explorer.exe` (the desktop's token) it loads, pings
+  and unloads (2026-12-14, the live sync build). `runas /trustlevel:0x20000` wasn't enough (same 80040154).
 - Contract: a peer deleted while the add-in wasn't listening isn't a link code any more, so `GET …/events` falls
   through to the page's access: 401 on a private board, and on a public one `exchange.hello`'s 404 "no such MCAD
   peer on this board". The add-in stops on 401, 403 and 404 alike ("the server doesn't know this link (unlinked,

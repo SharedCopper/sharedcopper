@@ -152,7 +152,10 @@ node test\live-test.ts <work5>        # live sync: events, busy and Apply, sends
 The bottom-side check (required): `test\bottom-side\README.md`.
 
 `SwHarness smoke %LOCALAPPDATA%\SharedCopper\SolidWorks\addin\SharedCopper.SolidWorks.dll`
-loads the installed add-in (registered as above), calls it and unloads it.
+loads the installed add-in (registered as above), calls it and unloads it. Run it
+unelevated: COM ignores per-user (HKCU) classes in an elevated process, so there
+the add-in isn't found ("not loaded"). From an elevated shell, start it through
+`explorer.exe` (a `.vbs` that runs it hidden), which runs it as the desktop user.
 2026-12-10, SolidWorks 2026 SP4.1: loads, answers `Ping`, unloads, and SolidWorks
 exits cleanly.
 
