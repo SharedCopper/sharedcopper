@@ -8,8 +8,9 @@
 //  1. a wrong link code and no link code are refused with the add-in's words for 403 and 401
 //  2. link and import: the baseline over HTTP becomes the board assembly
 //  3. someone edits the board (U3 added, track t1 moved); the add-in pulls, applies and answers yes to both
-//  4. the add-in's edits (mcad-idx-test's model A to B where MCAD may) go as a proposal: the server reads six
-//     changes and refuses none; its answer (all yes) comes back and SolidWorks matches the agreed states
+//  4. the add-in's edits (mcad-idx-test's model A to B where MCAD may) go as two proposals: the new copper area
+//     SolidWorks made, which the board takes at once, and the other five, for review; the server reads six changes
+//     and refuses none; its answers (all yes) come back and SolidWorks matches the agreed states
 // Exits 1 if any check fails.
 
 import { execFile } from "node:child_process";
@@ -63,12 +64,24 @@ try {
   const edit = await run("edit", asm);
   check("SolidWorks edits", edit.code === 0, edit.out.split("\n").filter((l) => /dragged|Exception/.test(l)).join(" | "));
   const send = await run("link-send", asm, "Moved U1 and U2 to clear the bosses");
-  check("send the proposal", send.code === 0 && /Sent 6 change/.test(send.out) && !/can't take/.test(send.out), send.out.split("\n").filter((l) => /Sent|Exception/.test(l)).join(" | "));
-  const read = (await log()).filter((e) => e.call === "proposals").pop() as { changes: string[]; refused: unknown[]; comment?: string } | undefined;
-  check("server read six changes, refused none", read?.changes.length === 6 && read.refused.length === 0, JSON.stringify(read));
-  check("server got the comment", read?.comment === "Moved U1 and U2 to clear the bosses", read?.comment);
+  check(
+    "send the proposals: five for review, the new copper applied at once",
+    send.code === 0 && /Sent 5 change\(s\) for review\. Sent 1 change\(s\): applied on the board \(1 accepted\)/.test(send.out) && !/can't take/.test(send.out),
+    send.out.split("\n").filter((l) => /Sent|Exception/.test(l)).join(" | "),
+  );
+  const read = (await log()).filter((e) => e.call === "proposals").slice(-2) as { changes: string[]; refused: unknown[]; comment?: string; owned: boolean }[];
+  check(
+    "server read six changes, refused none",
+    read.length === 2 && read[0].changes.length === 5 && !read[0].owned && read[1].changes.length === 1 && read[1].owned && read.every((r) => r.refused.length === 0),
+    JSON.stringify(read),
+  );
+  check("server got the comment", read.every((r) => r.comment === "Moved U1 and U2 to clear the bosses"), read.map((r) => r.comment).join(" | "));
   const take = await run("link-answers", asm);
-  check("take the board's answer", take.code === 0 && /6 accepted, 0 refused/.test(take.out) && /ok {3}answers/.test(take.out), take.out.split("\n").filter((l) => /proposal|ok|FAIL|Exception/.test(l)).join(" | "));
+  check(
+    "take the board's answers",
+    take.code === 0 && /proposal \d+: 5 accepted, 0 refused; proposal \d+: 1 accepted, 0 refused/.test(take.out) && /ok {3}answers/.test(take.out),
+    take.out.split("\n").filter((l) => /proposal|ok|FAIL|Exception/.test(l)).join(" | "),
+  );
 } finally {
   await run("link-forget", url);
   server.close();

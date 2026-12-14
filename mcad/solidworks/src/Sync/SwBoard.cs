@@ -152,6 +152,37 @@ namespace SharedCopper.SolidWorks.Sync
             return b;
         }
 
+        static int _keeping;
+
+        /// <summary>Inside KeepActive: SolidWorks' active document changes are ours, not a person's.</summary>
+        public static bool Keeping => _keeping > 0;
+
+        /// <summary>
+        /// @f, with SolidWorks' active document put back after: opening a board activates its assembly, and a person
+        /// may be in another window (the board part's, a drawing's).
+        /// </summary>
+        public static T KeepActive<T>(object sw, Func<T> f)
+        {
+            var s = (ISldWorks)sw;
+            var active = s.ActiveDoc as IModelDoc2;
+            var path = active?.GetPathName();
+            _keeping++;
+            try { return f(); }
+            finally
+            {
+                try
+                {
+                    if (active != null && !string.Equals((s.ActiveDoc as IModelDoc2)?.GetPathName(), path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        int err = 0;
+                        s.ActivateDoc3(active.GetTitle(), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref err);
+                    }
+                }
+                catch (System.Runtime.InteropServices.COMException) { /* closed meanwhile */ }
+                finally { _keeping--; }
+            }
+        }
+
         public void Save()
         {
             Trace("save");
@@ -797,6 +828,9 @@ namespace SharedCopper.SolidWorks.Sync
                 if (base_ != null && !base_.Editable) continue;
                 if (base_ is HoleObj) continue;
                 var now = ReadNow(e, feats, warnings);
+                // Already proposed, and still waiting for the board's answer: not again
+                var waiting = Waiting(e);
+                if (waiting != null && (waiting.Now == null ? now == null : now != null && Same(now, waiting.Now))) continue;
                 if (base_ == null)
                 {
                     if (now != null) edits.Add(new IdxWriter.Edit { Now = now });
@@ -829,7 +863,33 @@ namespace SharedCopper.SolidWorks.Sync
         {
             id = null;
             var edits = Changes(warnings);
-            if (edits.Count == 0) return null;
+            return edits.Count == 0 ? null : Propose(edits, by, comment, out id);
+        }
+
+        /// <summary>
+        /// SolidWorks' changes as one or two proposals: the copper areas and keepouts the add-in made, on their own (the
+        /// board takes a proposal of only those at once), and everything else (a person reviews it). Each recorded as
+        /// waiting for its answer.
+        /// </summary>
+        public List<(string text, string id, int changes)> ProposeSplit(string by, string comment, List<string> warnings = null)
+        {
+            var edits = Changes(warnings);
+            var r = new List<(string, string, int)>();
+            foreach (var set in new[] { edits.Where(x => !Owned(x)).ToList(), edits.Where(Owned).ToList() })
+                if (set.Count > 0) r.Add((Propose(set, by, comment, out var id), id, set.Count));
+            return r;
+        }
+
+        /// <summary>A change to a copper area or keepout drawn in SolidWorks (its identifier is the add-in's), or a new one.</summary>
+        static bool Owned(IdxWriter.Edit ed) =>
+            (ed.Now ?? ed.Before) is IdxObject o && (o is CopperObj || o is KeepoutObj) && (ed.Before == null || ed.Before.Id?.Scope == IdxWriter.AddInScope);
+
+        /// <summary>The newest state of @e proposed and not answered yet.</summary>
+        PendingChange Waiting(Entry e) =>
+            e.Id == null ? null : State.Pending.SelectMany(p => p.Changes).LastOrDefault(c => c.NewItem.Object == e.Id.Object);
+
+        string Propose(List<IdxWriter.Edit> edits, string by, string comment, out string id)
+        {
             var now = DateTime.UtcNow;
             var last = State.Pending.Select(p => p.Id).Where(p => p != null).Select(p => DateTime.Parse(p, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal)).DefaultIfEmpty(DateTime.MinValue).Max();
             if (now <= last) now = last.AddMilliseconds(1);

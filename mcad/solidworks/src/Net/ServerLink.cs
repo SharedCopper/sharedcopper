@@ -48,6 +48,8 @@ namespace SharedCopper.SolidWorks.Net
 
         static string Q(string by) => "?by=" + Uri.EscapeDataString(by ?? "SolidWorks");
 
+        public const string WrongCode = "the link code doesn't match this link (it is shown once, when the tool is linked: link again for a new one)";
+
         async Task<HttpResponseMessage> Send(HttpMethod method, string path, string body = null)
         {
             var req = new HttpRequestMessage(method, Link + path);
@@ -59,7 +61,7 @@ namespace SharedCopper.SolidWorks.Net
             try { why = (new JavaScriptSerializer().DeserializeObject(text) as Dictionary<string, object>)?["error"] as string; } catch (Exception) { }
             var status = (int)res.StatusCode;
             throw new ServerError(status, status == 401 ? "the server wants the link code: paste it from the board page"
-                : status == 403 ? "the link code doesn't match this link (it is shown once, when the tool is linked: link again for a new one)"
+                : status == 403 ? WrongCode
                 : why ?? $"{status} {res.ReasonPhrase}");
         }
 
@@ -95,8 +97,19 @@ namespace SharedCopper.SolidWorks.Net
             public string Why;
         }
 
-        /// <summary>Our proposal: the server's number for it and how it read each change (refused ones with why).</summary>
-        public async Task<(int n, List<Line> lines)> Propose(string idx)
+        /// <summary>What the server made of our proposal.</summary>
+        public sealed class Proposed
+        {
+            /// <summary>The server's number for it (where its answer is looked for).</summary>
+            public int N;
+            /// <summary>How it read each change (refused ones with why).</summary>
+            public List<Line> Lines;
+            /// <summary>Applied at once (every change was to copper or a keepout SolidWorks made): how many went in.</summary>
+            public (int accepted, int rejected)? Applied;
+        }
+
+        /// <summary>Our proposal, sent for the board's review (or applied at once, when it is only our own copper and keepouts).</summary>
+        public async Task<Proposed> Propose(string idx)
         {
             var res = await Send(HttpMethod.Post, "/proposals", idx).ConfigureAwait(false);
             var o = Json(await res.Content.ReadAsStringAsync().ConfigureAwait(false));
@@ -108,7 +121,8 @@ namespace SharedCopper.SolidWorks.Net
                 foreach (var c in List(summary, "refused"))
                     lines.Add(new Line { What = Str(c, "what"), Ok = false, Why = Str(c, "why") });
             }
-            return (Int(o, "n"), lines);
+            var applied = o.TryGetValue("applied", out var ap) && ap is Dictionary<string, object> ad ? (Int(ad, "accepted"), Int(ad, "rejected")) : ((int, int)?)null;
+            return new Proposed { N = Int(o, "n"), Lines = lines, Applied = applied };
         }
 
         /// <summary>The board's answer to our proposal @n, once someone has answered it on the board page (null: not yet).</summary>
@@ -164,6 +178,19 @@ namespace SharedCopper.SolidWorks.Net
             if (e == null) return null;
             return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(e.Value), Entropy, DataProtectionScope.CurrentUser));
         }
+
+        /// <summary>Whether this board syncs live on this computer (the task pane's switch): on unless switched off.</summary>
+        public static bool Live(string link) => (string)Element(link)?.Attribute("live") != "false";
+
+        public static void SetLive(string link, bool on)
+        {
+            var doc = XDocument.Load(File_);
+            var e = doc.Root.Elements("link").FirstOrDefault(x => (string)x.Attribute("href") == link) ?? throw new InvalidOperationException("no link code saved for this board on this computer: link it again");
+            e.SetAttributeValue("live", on ? null : "false");
+            doc.Save(File_);
+        }
+
+        static XElement Element(string link) => File.Exists(File_) ? XDocument.Load(File_).Root.Elements("link").FirstOrDefault(x => (string)x.Attribute("href") == link) : null;
 
         public static void Forget(string link)
         {

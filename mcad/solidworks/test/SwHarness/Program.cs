@@ -23,6 +23,7 @@ namespace SharedCopper.SolidWorks.Harness
     ///   SwHarness step &lt;assembly&gt; &lt;out.step&gt;        the assembly as STEP
     ///   SwHarness mates-build &lt;assembly&gt; &lt;mates.txt&gt;   the keeping-mates fixture (MateFixture), and its mates
     ///   SwHarness mates-pull &lt;assembly&gt; &lt;mates.txt&gt;    pull the board's changes; the mates must be as they were
+    ///   SwHarness live &lt;assembly&gt;                   live sync on a linked board, driven through stdin (LiveHarness)
     /// The add-in's code runs here, out of process: the same calls the task pane makes in SolidWorks.
     /// </summary>
     internal static class Program
@@ -60,6 +61,7 @@ namespace SharedCopper.SolidWorks.Harness
                     case "probe": return Probe.Run(args[1]);
                     case "mates-build": return MatesBuild(args[1], args[2]);
                     case "mates-pull": return MatesPull(args[1], args[2]);
+                    case "live": return LiveHarness.Run(args[1]);
                     default:
                         Console.Error.WriteLine("usage: see Program.cs");
                         return 2;

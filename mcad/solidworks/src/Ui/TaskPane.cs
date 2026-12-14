@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using SharedCopper.SolidWorks.Idx;
+using SharedCopper.SolidWorks.Net;
 using SharedCopper.SolidWorks.Sync;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
@@ -18,6 +20,8 @@ namespace SharedCopper.SolidWorks.Ui
     /// The add-in's task pane: a WebView2 page (pane.html) and the commands it sends. WebView2 gets an explicit user
     /// data folder (%LOCALAPPDATA%\SharedCopper\SolidWorks\WebView2): its default is beside the host exe, under Program
     /// Files, where it can't write. Commands run on SolidWorks' thread, on the active document.
+    /// A linked board syncs live (LiveSync) once the pane has shown it, unless its switch is off on this computer; it
+    /// stops when its assembly closes.
     /// </summary>
     /// <remarks>
     /// SolidWorks finds an add-in's class by loading the DLL on its own and listing its types, before any of the
@@ -29,15 +33,53 @@ namespace SharedCopper.SolidWorks.Ui
     {
         readonly ISldWorks _sw;
         readonly JavaScriptSerializer _json = new JavaScriptSerializer();
+        readonly SynchronizationContext _ui;
+        readonly Dictionary<string, LiveSync> _live = new Dictionary<string, LiveSync>(StringComparer.OrdinalIgnoreCase);
         Control _web;
+        string _lastActive;
+        bool _refreshing;
 
         public static string UserDataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SharedCopper", "SolidWorks", "WebView2");
 
         public TaskPane(object sw)
         {
             _sw = (ISldWorks)sw;
+            // Control's constructor put WinForms' context on SolidWorks' thread
+            _ui = SynchronizationContext.Current ?? throw new InvalidOperationException("the task pane needs SolidWorks' UI thread");
+            ((DSldWorksEvents_Event)_sw).ActiveDocChangeNotify += OnActiveDoc;
             try { StartWeb(); }
             catch (Exception ex) { Failed(ex); }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                ((DSldWorksEvents_Event)_sw).ActiveDocChangeNotify -= OnActiveDoc;
+                foreach (var l in _live.Values) l.Dispose();
+                _live.Clear();
+            }
+            base.Dispose(disposing);
+        }
+
+        /// <summary>
+        /// A person switched documents: the pane shows the new one's board. Later, and once per document: the pane's
+        /// own opening and restoring of documents fires this too.
+        /// </summary>
+        int OnActiveDoc()
+        {
+            if (SwBoard.Keeping || _refreshing) return 0;
+            _refreshing = true;
+            _ui.Post(_ =>
+            {
+                _refreshing = false;
+                var now = Active?.GetPathName();
+                if (string.Equals(now, _lastActive, StringComparison.OrdinalIgnoreCase)) return;
+                _lastActive = now;
+                try { Post(new { status = Status() }); }
+                catch (Exception ex) { Log.Info("task pane: status failed: " + ex); }
+            }, null);
+            return 0;
         }
 
         void Failed(Exception ex)
@@ -101,7 +143,7 @@ namespace SharedCopper.SolidWorks.Ui
             var cmd = Arg("cmd");
             try
             {
-                var say = Run(cmd, Arg);
+                var say = SwBoard.KeepActive(_sw, () => Run(cmd, Arg));
                 Post(new { say, status = Status() });
             }
             catch (Exception ex)
@@ -115,23 +157,24 @@ namespace SharedCopper.SolidWorks.Ui
 
         IModelDoc2 Active => _sw.ActiveDoc as IModelDoc2;
 
-        /// <summary>The active document's board: the assembly, or the assembly this board part belongs to.</summary>
-        SwBoard Board()
+        /// <summary>The active document's board's assembly: the assembly, or the assembly this board part belongs to.</summary>
+        string BoardPath()
         {
             var doc = Active;
             var path = doc?.GetPathName();
             if (string.IsNullOrEmpty(path)) return null;
-            if (doc.GetType() == (int)swDocumentTypes_e.swDocASSEMBLY && File.Exists(SyncState.PathFor(path))) return SwBoard.Open(_sw, path);
-            var asm = Directory.GetFiles(Path.GetDirectoryName(path), "*.sharedcopper.xml")
+            if (doc.GetType() == (int)swDocumentTypes_e.swDocASSEMBLY && File.Exists(SyncState.PathFor(path))) return path;
+            return Directory.GetFiles(Path.GetDirectoryName(path), "*.sharedcopper.xml")
                 .Select(f => f.Substring(0, f.Length - ".sharedcopper.xml".Length) + ".SLDASM")
                 .FirstOrDefault(a => File.Exists(a) && SyncState.Load(a)?.Entries.Any(e => e.Part != null && string.Equals(e.Part, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)) == true);
-            return asm == null ? null : SwBoard.Open(_sw, asm);
         }
 
-        object Status()
+        SwBoard Board() => BoardPath() is string asm ? SwBoard.Open(_sw, asm) : null;
+
+        object Status() => SwBoard.KeepActive(_sw, () =>
         {
             var b = Board();
-            if (b == null) return new { text = "Open a board's assembly, or link or import one below.", linked = false, board = false };
+            if (b == null) return (object)new { text = "Open a board's assembly, or link or import one below.", linked = false, board = false };
             var changes = b.Changes().Count;
             var waiting = b.State.Pending.Count;
             return new
@@ -141,7 +184,62 @@ namespace SharedCopper.SolidWorks.Ui
                        (waiting > 0 ? $"\n{waiting} proposal(s) waiting for the board's answer." : ""),
                 linked = b.State.Link != null,
                 board = true,
+                live = b.State.Link != null ? LiveStatus(b) : null,
             };
+        });
+
+        /// <summary>Live sync for board @b: started if it's wanted and not running; what the pane shows of it.</summary>
+        object LiveStatus(SwBoard b)
+        {
+            var on = LinkCodes.Live(b.State.Link);
+            _live.TryGetValue(b.AssemblyPath, out var l);
+            if (on && l == null)
+            {
+                try { l = StartLive(b.AssemblyPath); }
+                catch (Exception ex)
+                {
+                    Log.Info("task pane: live sync didn't start: " + ex);
+                    return new { on, state = "Live sync didn't start: " + ex.Message, note = (string)null, held = false };
+                }
+            }
+            if (!on) return new { on, state = "Live is off.", note = (string)null, held = false };
+            string state;
+            switch (l.Connection)
+            {
+                case "connected": state = "Live: connected."; break;
+                case "connecting": state = "Live: connecting…"; break;
+                case "reconnecting": state = $"Live: reconnecting ({l.ConnectionNote})."; break;
+                case "unlinked": state = "Live: unlinked."; break;
+                default: state = $"Live: stopped ({l.ConnectionNote})."; break;
+            }
+            return new { on, state, note = l.Note, held = l.BoardChanged };
+        }
+
+        LiveSync StartLive(string asm)
+        {
+            var l = new LiveSync(_sw, asm, By, _ui);
+            l.Changed = () =>
+            {
+                if (!string.Equals(BoardPath(), l.AssemblyPath, StringComparison.OrdinalIgnoreCase)) return;
+                try { Post(new { status = Status() }); }
+                catch (Exception ex) { Log.Info("task pane: status failed: " + ex); }
+            };
+            l.Closed = () => StopLive(asm);
+            _live[asm] = l;
+            try { l.Start(); }
+            catch (Exception)
+            {
+                StopLive(asm);
+                throw;
+            }
+            return l;
+        }
+
+        void StopLive(string asm)
+        {
+            if (!_live.TryGetValue(asm, out var l)) return;
+            _live.Remove(asm);
+            l.Dispose();
         }
 
         string Run(string cmd, Func<string, string> arg)
@@ -152,6 +250,21 @@ namespace SharedCopper.SolidWorks.Ui
                 case "pull": return Session.Pull(Need(), By);
                 case "send": return Session.Send(Need(), By, arg("comment"));
                 case "answers": return Session.TakeAnswers(Need());
+                case "live":
+                {
+                    var b = Need();
+                    var on = arg("on") == "true";
+                    LinkCodes.SetLive(b.State.Link ?? throw new InvalidOperationException("this board isn't linked to a SharedCopper server"), on);
+                    if (!on) StopLive(b.AssemblyPath);
+                    return on ? "Live is on." : "Live is off. Use the buttons to sync.";
+                }
+                case "apply":
+                {
+                    var b = Need();
+                    if (!_live.TryGetValue(b.AssemblyPath, out var l) || !l.BoardChanged) return "Nothing to apply.";
+                    l.ApplyNow();
+                    return l.Note;
+                }
                 case "link":
                 {
                     var folder = PickFolder("Where should the board's SolidWorks files go?");

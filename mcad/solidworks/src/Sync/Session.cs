@@ -13,7 +13,7 @@ namespace SharedCopper.SolidWorks.Sync
     /// </summary>
     public static class Session
     {
-        static ServerLink LinkOf(SwBoard b)
+        public static ServerLink LinkOf(SwBoard b)
         {
             var link = b.State.Link ?? throw new InvalidOperationException("this board isn't linked to a SharedCopper server");
             var code = LinkCodes.Load(link) ?? throw new InvalidOperationException("no link code saved for this board on this computer: link it again");
@@ -41,29 +41,61 @@ namespace SharedCopper.SolidWorks.Sync
             {
                 var m = server.Pull(by).GetAwaiter().GetResult();
                 if (m == null) return "In sync: nothing changed on the board.";
-                var msg = IdxReader.Read(m.Text);
-                var answer = b.Apply(msg, by);
-                var (yes, no) = server.Answer(answer).GetAwaiter().GetResult();
-                b.Save();
-                return $"Applied the board's changes: {yes} accepted{(no > 0 ? $", {no} refused ({string.Join("; ", b.Log)})" : "")}.";
+                return ApplyAndAnswer(b, server, m.Text, by);
             }
         }
 
-        /// <summary>SolidWorks' changes, sent as a proposal for the board's people to review. Returns what the server made of each.</summary>
+        /// <summary>The board's proposal (a pull's), applied in place and answered. Returns what happened.</summary>
+        public static string ApplyAndAnswer(SwBoard b, ServerLink server, string text, string by)
+        {
+            var answer = b.Apply(IdxReader.Read(text), by);
+            var (yes, no) = server.Answer(answer).GetAwaiter().GetResult();
+            b.Save();
+            foreach (var l in b.InPlace) Log.Info("in place: " + l);
+            return $"Applied the board's changes: {yes} accepted{(no > 0 ? $", {no} refused ({string.Join("; ", b.Log)})" : "")}.";
+        }
+
+        /// <summary>
+        /// SolidWorks' changes, sent: the copper and keepouts SolidWorks made as their own proposal (the board takes
+        /// those at once), everything else as another, for the board's people to review. Returns what the server
+        /// made of each.
+        /// </summary>
         public static string Send(SwBoard b, string by, string comment)
         {
-            var text = b.Propose(by, string.IsNullOrWhiteSpace(comment) ? null : comment.Trim(), out var id);
-            if (text == null) return "Nothing to send: SolidWorks matches the board.";
+            var proposals = b.ProposeSplit(by, string.IsNullOrWhiteSpace(comment) ? null : comment.Trim());
+            if (proposals.Count == 0) return "Nothing to send: SolidWorks matches the board.";
+            var said = new List<string>();
             using (var server = LinkOf(b))
-            {
-                var (n, lines) = server.Propose(text).GetAwaiter().GetResult();
-                var p = b.State.Pending.First(x => x.Id == id);
-                p.ServerN = n;
-                b.Save();
-                var refused = lines.Where(l => !l.Ok).ToList();
-                return $"Sent {lines.Count} change(s) for review" +
-                       (refused.Count > 0 ? $"; the board can't take {refused.Count}: {string.Join("; ", refused.Select(l => $"{l.What} ({l.Why})"))}" : "") + ".";
-            }
+                foreach (var (text, id, _) in proposals)
+                {
+                    ServerLink.Proposed r;
+                    try { r = server.Propose(text).GetAwaiter().GetResult(); }
+                    catch (Exception)
+                    {
+                        NotSent(b, id);
+                        throw;
+                    }
+                    said.Add(Sent(b, id, r));
+                }
+            return string.Join(". ", said) + ".";
+        }
+
+        /// <summary>Proposal @id reached the server as its message r.N: waiting for the board's answer. Returns what the server made of it.</summary>
+        public static string Sent(SwBoard b, string id, ServerLink.Proposed r)
+        {
+            var p = b.State.Pending.FirstOrDefault(x => x.Id == id);
+            if (p != null) p.ServerN = r.N;
+            b.Save();
+            var refused = r.Lines.Where(l => !l.Ok).ToList();
+            return (r.Applied is var (yes, no) ? $"Sent {r.Lines.Count} change(s): applied on the board ({yes} accepted{(no > 0 ? $", {no} refused" : "")})" : $"Sent {r.Lines.Count} change(s) for review") +
+                   (refused.Count > 0 ? $"; the board can't take {refused.Count}: {string.Join("; ", refused.Select(l => $"{l.What} ({l.Why})"))}" : "");
+        }
+
+        /// <summary>Proposal @id didn't reach the server: not waiting for an answer either (sent again with the next change).</summary>
+        public static void NotSent(SwBoard b, string id)
+        {
+            b.State.Pending.RemoveAll(x => x.Id == id);
+            b.Save();
         }
 
         /// <summary>The board's answers to our proposals, where someone has given one: accepted changes become agreed,

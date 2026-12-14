@@ -8,13 +8,23 @@
 //   POST /api/boards/b1/mcad/p1/baseline?by=     Authorization: Bearer <code> (401 without, 403 wrong)
 //   POST .../pull?by=                            the board's changes since the peer's model (204: none)
 //   POST .../answer                              the peer's answer to our newest proposal
-//   POST .../proposals                           the peer's proposal -> {n, summary}; answered at once (all yes)
+//   POST .../proposals                           the peer's proposal -> {n, summary, applied?}; only new copper and
+//                                                keepouts (or ones the peer made): answered at once, all yes, with
+//                                                `applied`; anything else: answered at once too, or, with
+//                                                {review: "manual"}, when POST /__test/review says so
 //   GET  .../messages[/<n>]                      the messages both ways, or one
+//   GET  .../events                              live sync, as server/src/mcad/api.ts: `hello` {seq, model, waiting},
+//                                                `board` {seq}, `answer` {n, accepted, rejected}, `unlinked` {};
+//                                                `: ping` every `ping` ms (default 20 s)
 //   POST /__test/ecad                            someone edits the board: U3 added, track t1 moved; with
 //                                                {"step"}, one of ecadStep's edits (mates-test.ts)
+//   POST /__test/review                          a person applies the peer's waiting proposals (review "manual")
+//   POST /__test/drop                            the event streams' connections break (no unlinked)
+//   POST /__test/unlink                          the peer is unlinked: `unlinked`, and its link code is refused
+//   GET  /__test/events                          {connects, open}: event stream connections so far, and now
 //   GET  /__test/log                             what the server read (for the test's checks)
 
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import { diffObjects, objectsOf, type McadObject, type ObjectChange } from "../../../server/src/mcad/diff.ts";
 import { formatOf, type Answer, type ExternalId, type ReadProposal } from "../../../server/src/mcad/format.ts";
 import "../../../server/src/mcad/idx.ts";
@@ -65,7 +75,15 @@ export function ecadStep(model: McadModel, step: string) {
   } else throw new Error(`unknown step ${step}`);
 }
 
-export function start(port: number, code: string): Promise<{ server: Server; url: string }> {
+export interface MockOptions {
+  /** "auto" (default): a peer's proposal is answered at once, all yes; "manual": its changes to anything the peer
+   *  didn't make wait for POST /__test/review. */
+  review?: "auto" | "manual";
+  /** The event stream's ping comment, this often (ms). */
+  ping?: number;
+}
+
+export function start(port: number, code: string, options: MockOptions = {}): Promise<{ server: Server; url: string }> {
   const f = formatOf("idx-4.5");
   let model: McadModel = modelA();
   let acked: Map<string, McadObject> | null = null;
@@ -79,6 +97,40 @@ export function start(port: number, code: string): Promise<{ server: Server; url
     return row.n;
   };
   const ctx = (idsIn = ids) => ({ ...ctxOf(idsIn, model), at: Date.now() });
+
+  // Live sync: the board's seq (each change), the peer's model's seq, the open event streams
+  let seq = 1;
+  let modelSeq: number | null = null;
+  let pulledSeq = 0;
+  let unlinked = false;
+  let connects = 0;
+  const streams = new Set<ServerResponse>();
+  const emit = (event: string, data: unknown) => {
+    for (const s of streams) s.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  const boardChanged = () => emit("board", { seq: ++seq });
+  // The peer's waiting proposals (review "manual")
+  const waiting: { n: number; read: ReadProposal }[] = [];
+  // What goes in at once (exchange.ts ownsAll): here only new copper and keepouts, since the mock doesn't apply
+  // changes, so it never knows the board's items the peer made
+  const ownsAll = (read: ReadProposal) => read.changes.length > 0 && read.changes.every(({ change }) => (change.op === "copper" || change.op === "keepout") && !change.kiid);
+  /** A person applies proposal @a nIn (every change the format could read, yes): its answer and the event. */
+  const settle = (nIn: number, read: ReadProposal) => {
+    const stored = JSON.parse(JSON.stringify(read)) as ReadProposal;
+    const answer: Answer = { proposal: stored.id, accepted: new Map(stored.changes.map((c) => [c.change.id, true])), comments: new Map() };
+    for (const x of stored.refused) {
+      answer.accepted.set(x.id, false);
+      answer.comments!.set(x.id, x.why);
+    }
+    store({ direction: "out", kind: "response", status: "done", answers: nIn, text: f.writeAnswer(answer, stored, ctx(new Map())) });
+    rows[nIn - 1].status = "answered";
+    const accepted = read.changes.length;
+    const rejected = read.refused.length;
+    // The board changed (the peer's changes went in), then the peer hears its answer, as the server does
+    boardChanged();
+    emit("answer", { n: nIn, accepted, rejected });
+    return { seq, accepted, rejected };
+  };
 
   const server = createServer(async (req, res) => {
     const json = (status: number, body: unknown) => {
@@ -100,15 +152,36 @@ export function start(port: number, code: string): Promise<{ server: Server; url
           // A new model, as the server's: acked holds the old one's objects
           model = structuredClone(model);
           ecadStep(model, step);
-          return json(200, { ok: true, step });
+          boardChanged();
+          return json(200, { ok: true, step, seq });
         }
         const b = modelB();
         model = structuredClone(modelA());
         model.components.push(b.components.find((c) => c.kiid === "c3")!);
         const t1 = model.copper.find((c) => c.kiid === "t1");
         if (t1?.class === "PCB_TRACK") t1.end = [n(40), n(32)];
+        boardChanged();
+        return json(200, { ok: true, seq });
+      }
+      if (url.pathname === "/__test/review" && req.method === "POST") {
+        const done = waiting.splice(0).map((w) => ({ n: w.n, ...settle(w.n, w.read) }));
+        log.push({ call: "review", proposals: done.map((d) => d.n) });
+        return json(200, done);
+      }
+      if (url.pathname === "/__test/drop" && req.method === "POST") {
+        const dropped = streams.size;
+        for (const s of streams) s.socket?.destroy();
+        streams.clear();
+        return json(200, { dropped });
+      }
+      if (url.pathname === "/__test/unlink" && req.method === "POST") {
+        unlinked = true;
+        emit("unlinked", {});
+        for (const s of streams) s.end();
+        streams.clear();
         return json(200, { ok: true });
       }
+      if (url.pathname === "/__test/events") return json(200, { connects, open: streams.size });
       if (url.pathname === "/__test/log") return json(200, log);
       if (!url.pathname.startsWith(`${BASE}/`)) return json(404, { error: "unknown endpoint" });
       const what = url.pathname.slice(BASE.length + 1).split("/");
@@ -118,12 +191,30 @@ export function start(port: number, code: string): Promise<{ server: Server; url
         return row ? message(row) : json(404, { error: "no such message" });
       }
       const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? "");
-      if (!m) return json(401, { error: "this MCAD tool needs its link code: Authorization: Bearer <code>" });
+      // An unlinked peer's code is no longer a link code: the call needs an account, and has none
+      if (!m || unlinked) return json(401, { error: "this MCAD tool needs its link code: Authorization: Bearer <code>" });
       if (m[1] !== code) return json(403, { error: "wrong link code" });
+      if (req.method === "GET" && what[0] === "events" && what.length === 1) {
+        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no", Connection: "keep-alive" });
+        connects++;
+        const waitingN = waiting.length;
+        res.write(`event: hello\ndata: ${JSON.stringify({ seq, model: modelSeq, waiting: waitingN })}\n\n`);
+        streams.add(res);
+        log.push({ call: "events", seq, model: modelSeq, waiting: waitingN });
+        const ping = setInterval(() => res.write(": ping\n\n"), options.ping ?? 20_000);
+        const end = () => {
+          clearInterval(ping);
+          streams.delete(res);
+        };
+        req.on("close", end);
+        res.on("error", end);
+        return;
+      }
       if (req.method !== "POST") return json(405, { error: "method not allowed" });
       if (what[0] === "baseline") {
         const text = f.writeBaseline(model, ctx());
         acked = objectsOf(model);
+        modelSeq = seq;
         log.push({ call: "baseline", by: url.searchParams.get("by") });
         return message(rows[store({ direction: "out", kind: "baseline", status: "done", answers: null, text }) - 1]);
       }
@@ -132,7 +223,9 @@ export function start(port: number, code: string): Promise<{ server: Server; url
         const changes = diffObjects(acked, objectsOf(model)).map((c) => (c.change === "added" && ids.has(keyOf(c.now)) ? { ...c, change: "modified" as const } : c));
         for (const r of rows) if (r.direction === "out" && r.kind === "proposal" && r.status === "pending") r.status = "answered";
         log.push({ call: "pull", changes: changes.map((c) => keyOf(c.now)) });
+        pulledSeq = seq;
         if (!changes.length) {
+          modelSeq = seq;
           res.writeHead(204);
           return res.end();
         }
@@ -157,6 +250,7 @@ export function start(port: number, code: string): Promise<{ server: Server; url
           if (id) ids.set(key, id);
         }
         ours.status = "answered";
+        if (taken === ours.offer!.changes.length) modelSeq = pulledSeq;
         log.push({ call: "answer", accepted: [...answer.accepted], comments: [...(answer.comments ?? new Map())] });
         const nIn = store({ direction: "in", kind: "response", status: "done", answers: ours.n, text: body });
         return json(200, { n: nIn, accepted: taken, rejected: ours.offer!.changes.length - taken });
@@ -165,20 +259,14 @@ export function start(port: number, code: string): Promise<{ server: Server; url
         const byExternal = new Map([...ids].map(([k, id]) => [id.external, k]));
         const read: ReadProposal = f.readProposal(body, byExternal, model);
         const nIn = store({ direction: "in", kind: "proposal", status: "pending", answers: null, text: body });
-        log.push({ call: "proposals", changes: read.changes.map((c) => c.what), refused: read.refused, comment: read.comment });
-        // A person presses Apply on the board page: every change it can take, yes
-        const stored = JSON.parse(JSON.stringify(read)) as ReadProposal;
-        const answer: Answer = { proposal: stored.id, accepted: new Map(stored.changes.map((c) => [c.change.id, true])), comments: new Map() };
-        for (const x of stored.refused) {
-          answer.accepted.set(x.id, false);
-          answer.comments!.set(x.id, x.why);
-        }
-        store({ direction: "out", kind: "response", status: "done", answers: nIn, text: f.writeAnswer(answer, stored, ctx(new Map())) });
-        rows[nIn - 1].status = "answered";
-        return json(201, {
-          n: nIn,
-          summary: { proposal: read.id, changes: read.changes.map((c) => ({ id: c.change.id, what: c.what, ok: true })), refused: read.refused, ...(read.comment ? { comment: read.comment } : {}) },
-        });
+        const own = ownsAll(read);
+        log.push({ call: "proposals", n: nIn, changes: read.changes.map((c) => c.what), refused: read.refused, comment: read.comment, owned: own });
+        const summary = { proposal: read.id, changes: read.changes.map((c) => ({ id: c.change.id, what: c.what, ok: true })), refused: read.refused, ...(read.comment ? { comment: read.comment } : {}) };
+        // What the peer made itself goes in at once; anything else when a person applies it (at once, with "auto")
+        if (own) return json(201, { n: nIn, summary, applied: settle(nIn, read) });
+        if ((options.review ?? "auto") === "manual") waiting.push({ n: nIn, read });
+        else setImmediate(() => settle(nIn, read));
+        return json(201, { n: nIn, summary });
       }
       return json(404, { error: "unknown endpoint" });
     } catch (e) {

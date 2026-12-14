@@ -29,6 +29,18 @@ WebView2 task pane.
 - **Apply** SharedCopper's proposals, each transaction whole or refused, and answer
   them (header times copied, per IDX §5.3); **take** SharedCopper's answers:
   accepted states become agreed, a refused change is put back in SolidWorks.
+- **In place, keeping mates**: a change edits what is there. Sketch entities are
+  matched to the new outline and moved (`Sync/SketchEdit.cs`), so the faces and
+  edges mates hold keep their names; a component moves by its transform; only
+  removed items are deleted. A component that mates hold in place (anything but
+  under-defined) is answered "no", with the mates' names, and so are its holes.
+- **Live** (`Sync/LiveSync.cs`): the board's event stream (`GET <link>/events`,
+  `Net/EventStream.cs`; reconnects with backoff and pulls once on each connect).
+  A board change is pulled and applied in place when SolidWorks is idle (no
+  command, open sketch or drag), else held for **Apply**. A rebuild or save of the
+  board sends what changed once edits have settled for 2 s: the copper and keepouts
+  SolidWorks made as their own proposal (the board takes those at once), the rest
+  as another, for review. Answers are taken as they arrive.
 - Beside the assembly, `<assembly>.sharedcopper.xml` keeps each object's last
   agreed state and identifier and where it lives (feature id or component name).
   Link codes are kept per Windows user, encrypted with DPAPI, in
@@ -45,6 +57,8 @@ found by their transform, not their name (templates differ).
 
 - **Link and import…**: the link and code from the board page (board menu, *Link
   MCAD tool…*), then a folder for the SolidWorks files.
+- **Live** switch (on once linked; per board, on this computer): its state, and
+  **Board changed** with **Apply** when a change came in while SolidWorks was busy.
 - **Get board changes**, **Send my changes** (with a note for the reviewers),
   **Check answers**.
 - **Make a copper area from the selected sketch** (one closed outline, holes
@@ -113,7 +127,9 @@ refuses to run while SolidWorks is open (COM would attach to that session), keep
 every document hidden for the whole session (`DocumentVisible`: otherwise
 `OpenDoc6` brings SolidWorks' main window up), hides SolidWorks' notification
 balloons the moment they show, and kills SolidWorks by PID if any other window
-appears. The add-in's code runs out of process, as the task pane calls it.
+appears. It mutes SolidWorks' own audio session (Windows' per-app volume, never the
+system's), so error sounds stay quiet, and unmutes it before SolidWorks exits. The
+add-in's code runs out of process, as the task pane calls it.
 
 From `mcad/solidworks` (node: the server's own IDX code, `server/node_modules` needs
 `fast-xml-parser`):
@@ -129,6 +145,8 @@ bin\harness\Debug\SwHarness.exe import <dir>\sharedcopper-idx-4.5_baseline_00.id
 bin\harness\Debug\SwHarness.exe apply <work2>\rt.SLDASM <dir>\sharedcopper-idx-4.5_change_01.idx <work2>\answer.idx
 node test\roundtrip.ts answer <work2>\answer.idx <dir>\sharedcopper-idx-4.5_change_01.idx  # the server's readAnswer
 node test\link-test.ts <work3>        # the server link over HTTP, against test\mock-server.ts
+node test\mates-test.ts <work4>       # board changes in place keep 7 mates (edges, faces, holes, components)
+node test\live-test.ts <work5>        # live sync: events, busy and Apply, sends after 2 s, reconnect, unlink
 ```
 
 The bottom-side check (required): `test\bottom-side\README.md`.
@@ -144,6 +162,7 @@ Log: `%LOCALAPPDATA%\SharedCopper\SolidWorks\addin.log`.
 
 - 3D models: only a SolidWorks part named like the model is used; STEP import
   shows a dialog in a hidden SolidWorks, so STEP models aren't imported yet.
-- In-place updates keep feature ids but redraw a changed sketch whole, so mates on
-  its edges may need repair.
+- A track whose 180° end caps SolidWorks won't move in place is redrawn (a
+  read-only appearance body, logged). A component whose package changes is replaced
+  (`ReplaceComponents2`); that path isn't tested yet.
 - Board thickness and stackup changes from SharedCopper are logged, not rebuilt.

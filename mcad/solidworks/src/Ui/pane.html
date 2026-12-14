@@ -18,6 +18,16 @@
   #out { white-space: pre-wrap; margin-top: 8px; }
   .err { color: #c62828; }
   .mono { font-family: Consolas, monospace; }
+  .live { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .switch { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 4px 8px; }
+  .switch .track { width: 26px; height: 14px; border-radius: 7px; background: rgba(127,127,127,.45); position: relative; transition: background .15s; }
+  .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .switch[aria-checked="true"] .track { background: #2e7d32; }
+  .switch[aria-checked="true"] .track::after { left: 14px; }
+  #liveState { opacity: .75; }
+  .banner { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px; border-radius: 4px; background: rgba(255,179,0,.18); }
+  .banner button { margin: 0 0 0 auto; }
+  #liveNote { margin-top: 6px; white-space: pre-wrap; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -27,6 +37,12 @@
 
 <section id="linked" hidden>
   <h2>Sync</h2>
+  <div class="live">
+    <button id="live" class="switch" role="switch" aria-checked="false"><span class="track" aria-hidden="true"></span>Live</button>
+    <span id="liveState"></span>
+  </div>
+  <div id="held" class="banner" role="alert" hidden><span>Board changed.</span><button id="apply">Apply</button></div>
+  <div id="liveNote" aria-live="polite"></div>
   <div class="row">
     <button id="pull">Get board changes</button>
     <button id="answers">Check answers</button>
@@ -74,18 +90,26 @@
   };
   window.chrome.webview.addEventListener("message", (e) => {
     const m = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
-    document.querySelectorAll("button").forEach((b) => (b.disabled = false));
+    // A command's reply carries `say`; live sync's updates carry only the status
+    if (m.say !== undefined) document.querySelectorAll("button").forEach((b) => (b.disabled = false));
     if (m.status) {
       $("status").textContent = m.status.text;
       $("linked").hidden = !m.status.linked;
       $("board").hidden = !m.status.board;
       $("start").hidden = m.status.board;
+      const live = m.status.live;
+      $("live").setAttribute("aria-checked", String(!!live?.on));
+      $("liveState").textContent = live?.state ?? "";
+      $("held").hidden = !live?.held;
+      $("liveNote").textContent = live?.note ?? "";
     }
     if (m.say !== undefined) {
       $("out").textContent = m.say;
       $("out").className = m.error ? "err" : "";
     }
   });
+  $("live").onclick = () => send("live", { on: String($("live").getAttribute("aria-checked") !== "true") });
+  $("apply").onclick = () => send("apply");
   $("pull").onclick = () => send("pull");
   $("answers").onclick = () => send("answers");
   $("send").onclick = () => send("send", { comment: $("comment").value });
