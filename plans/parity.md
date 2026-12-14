@@ -1310,6 +1310,59 @@ Findings (increment c3):
 - Merging files across the rename: Windows checkouts are CRLF, `git show` is LF; merge all three sides as LF
   (`git merge-file` on extracted copies) or every line conflicts.
 
+Increment f (inspection) — in progress, [M11f: inspection](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:913513ae-1f9c-4ddd-91b9-b27e7ef3ab3a);
+worktree `C:\Users\camer\.t3\worktrees\SharedCopper\m11-f-8ea0591a85ad1567` (branch `m11-f`), KiCad clone in its
+`upstream/kicad` (branch `m11f-web`: the pin and `patches/kicad/` applied), sentinel tree `~/build/SharedCopper-05442b0f`
+(c3's finished tree `…-de435a0a` moved there: sentinel's disk had 11G free). Checked against master 2026-12-14: DRC is
+a server job only (kicad-cli's JSON report; the toolbar's DRC button runs it, the overlay draws its markers, the
+health card counts them); no list, no exclusions, nothing in the page's core. The schematic's ERC panel (M9) is the
+model: `core-harness/src/sch_erc.h`, `app/src/schematic/erc-panel.ts`. No net inspector, statistics dialog, clearance
+or constraint report, board find, measure tool, layer pairs or per-net ratsnest on the board page (M11 g has the
+statistics *export*; M10 has the schematic's Find).
+
+Sub-increments (Claude, 2026-12-14):
+- **f1 DRC panel**: pcbnew's DIALOG_DRC as a dock panel (below).
+- **f2 Find and the net inspector**: pcbnew's DIALOG_FIND (Ctrl+F: references, values, texts, markers, nets; Find
+  Next) and PCB_NET_INSPECTOR_PANEL (nets with pad and via counts and lengths, grouped by net class; highlight,
+  select, rename and delete nets as ops).
+- **f3 Board statistics and the inspection reports**: DIALOG_BOARD_STATISTICS, BOARD_INSPECTION_TOOL's Clearance
+  Resolution and Constraints Resolution reports (and the DRC panel's Inspect entry for a violation).
+- **f4 Measure, layer pairs, ratsnest per net**: the Measure tool (Ctrl+Shift+M), Layer Pair presets (the
+  router's layer pair), and the ratsnest shown or hidden per net and net class (with net colors).
+
+Decisions (increment f1, Claude, 2026-12-14):
+- **DRC in the page's core** (`core-harness/src/pcb_drc.h`), DRC_TOOL::RunTests' sequence on the live board: the
+  exclusions kept, the markers deleted, InitEngine (a custom rules error is reported, with Board Setup's Custom Rules
+  one click away), DRC_ENGINE::RunTests (Report all errors for each track as an option; schematic parity with the
+  project's schematic netlist when the page has it), markers added to the board outside collaboration (markers are
+  never ops) and drawn by pcbnew's painter, exclusions resolved without dropping any from the document's set.
+  Refill all zones before DRC is the page's fill-all (an edit everyone gets) before the run.
+- **Run on Server** stays: the job's result carries the core's report too (markers as KiCad's protobuf), and every
+  page shows the newest server report as markers in its own core, as ERC's. The server runs without parity. The
+  overlay's DRC markers go (the core draws them); the history panel's ringed markers stay.
+- **The panel**: the toolbar's DRC button opens it. Violations, Unconnected Items, Schematic Parity and Ignored Tests
+  as tabs; Errors / Warnings / Exclusions chips; a row centres the view on its marker and selects its items
+  (pcbnew's cross-probe); stale results marked as ERC's; Delete All Markers (page only: exclusions stay); Save
+  Report (KiCad's DRC_REPORT, text or JSON).
+- **Exclusions are the document's**: a board piece `board-drc-exclusions` (the project file's
+  `board.design_settings.drc_exclusions`, KiCad's DRC_EXCLUSION JSON), its state keyed by the exclusion's sort key
+  (base64url) so two people excluding different violations both keep theirs. Exclude, Exclude with comment, Edit
+  comment, Remove exclusion, and all of a custom rule's violations: one op group each, undoable.
+- **Severities** from a row's menu (Change severity to Error / Warning for all 'X' violations, Ignore all 'X'
+  violations, Edit violation severities…) are ops of Board Setup's `board-severities` piece; an ignored test is
+  set back from the Ignored Tests tab.
+- Left for later: Inspect (with f3) and Fix entries of a violation's menu; parity on the server.
+
+Steps (increment f1):
+1. [ ] Core `pcb_drc.cpp` (run, report, show, exclude, clear; the exclusions piece), smoke steps (`scripts/drc/`):
+   live board == fresh load, exclusions converge on three copies, a server report shown, native == wasm; e1's
+   finding (DRC on a live board reports nothing) first
+2. [ ] Server job carries the report; page panel; e2e
+3. [ ] Gemini 4 Neon review, docs
+4. [ ] Every suite, merge
+
+Findings (increment f1):
+
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`
 (branch `m11a-web`: the pin and `patches/kicad/` applied). Done before it, in m4-followups (2026-12-12): differential
