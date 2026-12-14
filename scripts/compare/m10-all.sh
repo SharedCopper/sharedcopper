@@ -37,6 +37,8 @@ step item-properties-smoke bash "$S/item-properties/smoke.sh"
 step item-properties bash "$S/item-properties-test.sh" cairo webgpu
 step track-edit-smoke bash "$S/track-edit/smoke.sh"
 step track-via bash "$S/track-via-test.sh" cairo webgpu
+step cleanup-edit-smoke bash "$S/cleanup-edit/smoke.sh"
+step cleanup-teardrops bash "$S/cleanup-teardrops-test.sh" cairo webgpu
 step board-setup-smoke bash "$S/board-setup/smoke.sh"
 step board-setup bash "$S/board-setup-test.sh" cairo webgpu
 step pcb-exports-smoke bash "$S/pcb-exports/smoke.sh"

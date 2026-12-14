@@ -584,3 +584,85 @@ in a row: every selection change asked the core and drew a frame. `248fb75` publ
 the core only for a selection with graphic shapes and draws only when handles show or go; on it pcb-drawing,
 sch-collab and selection (twice) are green, and the deploy test passes. The image step could not be checked:
 snapshot.ubuntu.com answered 503 to the image's apt steps, with and without the new retries.
+
+## Increment a1: track and via sizes, Edit Track & Via Properties
+
+KiCad patch 0114. BOARD_EDITOR_CONTROL's Switch Track Width to Next / Previous and Increase / Decrease Via Size,
+and `PCB_EDIT_FRAME::SetTrackSegmentWidth()`, become functions on a commit and the design settings
+(`tools/track_via_size_ops.cpp`) that the frame and the core both call. In the core (`core-harness/src/track_edit.h`):
+DIALOG_GLOBAL_EDIT_TRACKS_AND_VIAS's own logic with its controls as a request, and the size keys on selected tracks
+and vias; the router takes net class or pre-defined sizes, custom sizes and Automatically Select Track Width. In the
+page: the Routing card's width and via choices, Auto width and Custom buttons, the Custom Track & Via Size dialog
+(Q), W / Shift+W and ' / \ on the router or the selection, the route tool's right-click Select Track/Via Width, and
+Edit Track & Via Properties from the ⋯ menu. Each edit is one op group.
+
+Findings: pcbnew's Use Custom Values leaves Use Starting Track Width on, and the router clears its temporary width
+override at each route's start: a route started on a track takes that track's width even with custom sizes chosen
+(the core does the same). Undo is each user's own.
+
+### Core (`scripts/track-edit/smoke.sh`)
+
+19 steps on pic_programmer, complex_hierarchy and video (sizes stepped on selections, Edit Track & Via Properties
+with each scope, filter and action, refusals): 19/19 converge on every project, native == wasm, and the pristine
+kicad-cli's own save of each final board is ours. The router smoke's size checks (net class, list, custom, auto
+width) pass.
+
+### Two browsers (`scripts/track-via-test.sh`, Cairo and WebGPU)
+
+T1-T8, 8/8 on both renderers: Board Setup's pre-defined sizes on the Routing card; W on three selected tracks (one
+group, undone); W and ' with nothing selected; Q's dialog (a hole as big as the via refused); the right-click width
+menu; Auto width; Edit Track & Via Properties filtered by width (every such track for Bob, one group, Alice's undo);
+the dialog at phone width.
+
+### Size
+
+`kicad-web-core.wasm` 45.00 MiB raw (47,181,424 bytes, +175,128 over the build of 2026-12-12).
+
+### Every existing suite
+
+Run with a2 (below). An earlier run on a1 alone (2026-12-13 11:39 PM-3:57 AM PST (07:39Z-11:57Z)) found project
+P20's list of the ⋯ menu's entries out of date; it names the new entries now.
+
+## Increment a2: Cleanup Tracks & Vias and Edit Teardrops
+
+KiCad patch 0115. DIALOG_CLEANUP_TRACKS_AND_VIAS and DIALOG_GLOBAL_EDIT_TEARDROPS's own logic on KiCad's
+TRACKS_CLEANER and TEARDROP_MANAGER (`core-harness/src/cleanup_edit.h`). Cleanup Tracks & Vias: Build Changes lists
+the dry run's changes (choosing one selects its items), Update PCB applies them as one op group, and Refill zones
+after cleanup fills every zone after it. Edit Teardrops: targets, filters, and the four actions with pcbnew's
+specified values; the targets are the board's teardrop settings, so the edit carries Board Setup's
+"board-teardrops" piece op (now with `teardrop_options` and `legacy_teardrops`) in its group. Both from the ⋯ menu.
+
+Findings: TRACKS_CLEANER kept the co-linear segment with the lower address, took merge candidates in connectivity
+order and removed items in a pointer set's order, so native and wasm (and two copies in one process) kept
+different segments; the track-to-track teardrops sorted ties with `std::sort`, whose order differs between libc++
+and libstdc++. Patch 0115 orders and picks by UUID. KiCad saves a teardrop zone's `(attr (teardrop (type …)))` over
+several lines.
+
+### Core (`scripts/cleanup-edit/smoke.sh`)
+
+19 steps on pic_programmer, complex_hierarchy and video (dry runs compared across copies, cleanups with each option
+and filter, teardrops added, set, removed and removed all, track to track, refusals): 19/19 converge on every
+project, native == wasm, and the pristine kicad-cli's own save of each final board is ours. Board Setup's smoke and
+end-to-end test stay green with the "board-teardrops" piece's new paths.
+
+### Two browsers (`scripts/cleanup-teardrops-test.sh`, Cairo and WebGPU)
+
+C1-C2, D1-D4, P1, 7/7 on both renderers: a stray track listed by Build Changes, selected from the list and removed
+for Bob in one group (Alice's undo); Refill zones after cleanup; teardrops added with default values, then set to
+specified values on existing ones only (a negative length refused); Track to track turning the filters off and saved
+as the board's setting, and Board Setup's Teardrops page from the dialog; Remove all teardrops (one group, undone);
+both dialogs at phone width.
+
+### Size
+
+`kicad-web-core.wasm` 45.17 MiB raw (47,366,120 bytes) with a1, a2 and master's c3, Tab select and MCAD changes; a1
+and a2 alone before c3 measured 47,248,307 bytes (+66,883 for a2).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (59 steps) on `c876007` (a1 and a2 on master's `0dd2ef8`), 2026-12-14 5:35-8:32 AM
+PST (13:35Z-16:32Z): 54 green. project-sync-oracle, placement (P1's undo) and exchange (X2) fail on master too,
+the same on M11 c3's run (ISSUES.md). selection S3 (the known flake) and board-setup B10 on Cairo (Apply stayed
+disabled after a Constraints entry; WebGPU 23/23) are green on their reruns (8:35 and 8:39 AM PST). An earlier
+run on a1 alone (2026-12-13 11:39 PM-3:57 AM PST (07:39Z-11:57Z)) found project P20's list of the ⋯ menu's
+entries out of date (fixed: it names the new entries).

@@ -320,6 +320,36 @@ Open the `⋯` (**More actions**) menu and click **Edit Track & Via Properties�
 
 Click **Apply and Close** to commit every change as one undo step.
 
+### Edit Teardrops
+
+Open the `⋯` (**More actions**) menu and click **Edit Teardrops…** to add, change, or remove teardrops across pads,
+vias, and track-to-track junctions at once:
+
+1. **Scope**: PTH pads, SMD pads, vias, and track-to-track junctions. These choices are saved as the board's teardrop
+   settings.
+2. **Filter Items** (optional): by net, net class, layer, **Round pads only**, **Existing teardrops only**, or
+   **Selected items only**. Filters are off when **Track to track** is on.
+3. **Action**:
+   - **Remove matching teardrops** from the filtered items, or **Remove all teardrops** from the board (only
+     **Selected items only** still applies).
+   - **Add teardrops with default values**: use the defaults from **Board Setup > Teardrops**.
+   - **Add teardrops with specified values**: set zone preference, two-segment spans, curved edges, track width
+     limit, and best and maximum length and width. Blank or `Unchanged` fields keep their current values. This
+     option is off when **Track to track** is on, as track-to-track teardrops always use the board's defaults.
+
+With **Existing teardrops only** on, the add actions become **Set teardrops to…**: they change existing teardrops
+without adding new ones. Click **Apply and Close** to commit every change as one undo step.
+
+### Cleanup Tracks and Vias
+
+Open the `⋯` (**More actions**) menu and click **Cleanup Tracks & Vias…** to clean up routing debris: delete tracks
+connecting different nets, redundant vias, vias connected on only one layer, tracks unconnected at one end, or tracks
+fully inside pads, and merge co-linear tracks. Filter by net, net class, layer, or **Selected items only**.
+
+Click **Build Changes** to preview the cleanup, and click any entry to select its items on the board. Click **Update
+PCB** to apply the changes as one undo step (with **Refill zones after cleanup** on, all zones refill afterward).
+Changing any cleanup action or filter clears the list.
+
 ## Board Setup
 
 Open the `⋯` (**More actions**) menu and click **Board Setup…** to edit board and project settings. The **Board

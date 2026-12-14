@@ -21,6 +21,8 @@ import type { McadPanel } from "./collab/mcad-panel";
 import type { FabOutputsDialog } from "./collab/fab-outputs";
 import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
 import type { TrackViaDialog } from "./collab/track-via-dialog";
+import type { CleanupDialog } from "./collab/cleanup-dialog";
+import type { TeardropsDialog } from "./collab/teardrops-dialog";
 import { UpdateFilesDialog } from "./collab/update-files";
 import { IC } from "./collab/context-menu";
 import { resolveName, startCollab, type CollabPage } from "./collab/ui";
@@ -605,6 +607,8 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   fabOutputs = api.fabOutputs;
   textGraphics = api.textGraphics;
   trackVia = api.trackVia;
+  cleanup = api.cleanup;
+  teardrops = api.teardrops;
   boardSetup = api.boardSetup;
   mcad = api.mcad;
   let info = projectInfo;
@@ -654,6 +658,8 @@ let updateFilesDialog: UpdateFilesDialog | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
 let textGraphics: TextGraphicsDialog | null = null;
 let trackVia: TrackViaDialog | null = null;
+let cleanup: CleanupDialog | null = null;
+let teardrops: TeardropsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
 let mcad: McadPanel | null = null;
 /** A board alone that has a project file: download it (its project's download has it otherwise). */
@@ -681,6 +687,8 @@ function openDocMenu() {
     items: [
       ...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : []),
       ...(trackVia ? [{ id: "track-via", label: "Edit Track & Via Properties…" }] : []),
+      ...(teardrops ? [{ id: "teardrops", label: "Edit Teardrops…" }] : []),
+      ...(cleanup ? [{ id: "cleanup", label: "Cleanup Tracks & Vias…" }] : []),
       ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
       ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
       ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
@@ -693,6 +701,8 @@ function openDocMenu() {
       if (id === "board-setup") void boardSetup?.show();
       else if (id === "text-graphics") void textGraphics?.open();
       else if (id === "track-via") void trackVia?.open();
+      else if (id === "teardrops") void teardrops?.open();
+      else if (id === "cleanup") void cleanup?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
       else if (id === "mcad") mcad?.openLink();
       else if (id === "project-file") projectFileDownload?.();

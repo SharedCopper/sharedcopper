@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 14 Dec 2026 04:45:30 -0800
+Subject: [PATCH] pcbnew: Cleanup Tracks & Vias and track-to-track teardrops in
+ the same order every run
+
+TRACKS_CLEANER picked which of two co-linear segments survives a merge by
+comparing their addresses, took the connected candidates in the order the
+connectivity search found them, and removed items in address order; the
+track-to-track teardrops sorted a net's tracks by width with std::sort,
+whose order for tracks of one width differs between standard libraries.
+Order and pick by UUID instead, so the same board cleans up and gets the
+same teardrops every time, in every build.
+---
+ pcbnew/teardrop/teardrop.cpp | 10 ++++++++--
+ pcbnew/tracks_cleaner.cpp    | 24 ++++++++++++++++++++++--
+ 2 files changed, 30 insertions(+), 4 deletions(-)
+
+diff --git a/pcbnew/teardrop/teardrop.cpp b/pcbnew/teardrop/teardrop.cpp
+index 6ffef0eb368fe8de20cff84f878bb093104173c8..bd74ef006b4855823032bd1ebdc64bda8b8b210f 100644
+--- a/pcbnew/teardrop/teardrop.cpp
++++ b/pcbnew/teardrop/teardrop.cpp
+@@ -712,11 +712,17 @@ void TEARDROP_MANAGER::AddTeardropsOnTracks( BOARD_COMMIT& aCommit,
+         if( sublist->size() <= 1 )  // We need at least 2 track segments
+             continue;
+ 
+-        // The sort function to sort by increasing track widths
++        // The sort function to sort by increasing track widths (tracks of one width by UUID:
++        // std::sort leaves ties in an order of its own, which differs between standard libraries)
+         struct
+         {
+             bool operator()(PCB_TRACK* a, PCB_TRACK* b) const
+-                { return a->GetWidth() < b->GetWidth(); }
++            {
++                if( a->GetWidth() != b->GetWidth() )
++                    return a->GetWidth() < b->GetWidth();
++
++                return a->m_Uuid < b->m_Uuid;
++            }
+         } compareLess;
+ 
+         std::sort( sublist->begin(), sublist->end(), compareLess );
+diff --git a/pcbnew/tracks_cleaner.cpp b/pcbnew/tracks_cleaner.cpp
+index e759e7bae3f924bf400fc789d2b5c309c06dfbca..14b7dea47480ee54611fc1fe33ada200230699bd 100644
+--- a/pcbnew/tracks_cleaner.cpp
++++ b/pcbnew/tracks_cleaner.cpp
+@@ -21,6 +21,8 @@
+ 
+ #include "tracks_cleaner.h"
+ 
++#include <algorithm>
++
+ #include <atomic>
+ #include <bit>
+ 
+@@ -573,9 +575,18 @@ void TRACKS_CLEANER::cleanup( bool aDeleteDuplicateVias, bool aDeleteNullSegment
+                     if( !differentWidthCandidates.empty() )
+                         continue;
+ 
++                    // The connected items come in the order the connectivity search found them, and
++                    // their addresses differ between runs and builds: order and pick by UUID, so a
++                    // cleanup keeps the same segments every time
++                    std::sort( sameWidthCandidates.begin(), sameWidthCandidates.end(),
++                               []( const PCB_TRACK* a, const PCB_TRACK* b )
++                               {
++                                   return a->m_Uuid < b->m_Uuid;
++                               } );
++
+                     for( PCB_TRACK* candidate : sameWidthCandidates )
+                     {
+-                        if( candidate < segment ) // avoid duplicate merges
++                        if( !( segment->m_Uuid < candidate->m_Uuid ) ) // avoid duplicate merges
+                             continue;
+ 
+                         if( segment->ApproxCollinear( *candidate )
+@@ -823,7 +834,16 @@ bool TRACKS_CLEANER::mergeCollinearSegments( PCB_TRACK* aSeg1, PCB_TRACK* aSeg2
+ 
+ void TRACKS_CLEANER::removeItems( std::set<BOARD_ITEM*>& aItems )
+ {
+-    for( BOARD_ITEM* item : aItems )
++    // (the set is in address order: remove in UUID order, the same in every run)
++    std::vector<BOARD_ITEM*> items( aItems.begin(), aItems.end() );
++
++    std::sort( items.begin(), items.end(),
++               []( const BOARD_ITEM* a, const BOARD_ITEM* b )
++               {
++                   return a->m_Uuid < b->m_Uuid;
++               } );
++
++    for( BOARD_ITEM* item : items )
+     {
+         m_brd->Remove( item );
+         m_commit.Removed( item );

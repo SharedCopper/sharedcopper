@@ -14,6 +14,7 @@
 #include "selection.h"
 #include "text_properties.h"
 #include "track_edit.h"
+#include "cleanup_edit.h"
 #include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
@@ -1051,6 +1052,72 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
 
             if( stepOk && r.value( "ok", false ) && !r["ops"].empty() )
                 made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "cleanupTracksAndVias" || what == "editTeardrops" )
+        {
+            // M11 a2: Cleanup Tracks & Vias (a dry run lists the changes, the same on every copy) and Edit
+            // Teardrops; "selected", "netOf" and "layerFilterName" as editTracksAndVias' steps
+            json   req = step.value( "request", json::object() );
+            BOARD* board = GetBoard( aBoards[me] );
+
+            if( step.contains( "selected" ) )
+                req["filter"]["selected"] = propertyItems( aBoards[me], step["selected"] );
+
+            if( step.contains( "netOf" ) )
+            {
+                json named = propertyItems( aBoards[me], step["netOf"] );
+                BOARD_ITEM* item = named.empty() ? nullptr
+                                                 : board->ResolveItem( KIID( wxString::FromUTF8( named[0].get<std::string>() ) ), true );
+
+                if( auto* connected = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+                    req["filter"]["net"] = std::string( connected->GetNetname().utf8_str() );
+            }
+
+            if( step.contains( "layerFilterName" ) )
+                req["filter"]["layer"] = (int) board->GetLayerID( wxString::FromUTF8( step["layerFilterName"].get<std::string>() ) );
+
+            const bool cleanup = what == "cleanupTracksAndVias";
+            const bool dry = cleanup && req.value( "dryRun", true );
+            json       r = json::parse( cleanup ? BoardCleanupTracksAndVias( aBoards[me], req.dump() )
+                                                : BoardEditTeardrops( aBoards[me], req.dump() ) );
+
+            out["result"] = { { "ok", r.value( "ok", false ) }, { "count", r.value( "count", -1 ) },
+                              { "items", r.value( "items", json::array() ).size() },
+                              { "error", r.value( "error", "" ) }, { "ops", r.value( "ops", json::array() ).size() } };
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false )
+                        && ( !step.contains( "expectCount" ) || ( r.value( "count", -1 ) > 0 ) == step["expectCount"].get<bool>() );
+
+            if( dry && r.value( "ok", false ) )
+            {
+                // (the other copies' lists of the same request: the same changes)
+                bool same = true;
+
+                for( int i = 0; i < 3; i++ )
+                {
+                    if( i != me )
+                        same &= json::parse( BoardCleanupTracksAndVias( aBoards[i], req.dump() ) ).value( "items", json() ) == r["items"];
+                }
+
+                out["same"] = same;
+                out["ok"] = out["ok"].get<bool>() && same;
+            }
+
+            stepOk = out["ok"];
+
+            if( stepOk && r.value( "ok", false ) && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
+        }
+        else if( what == "teardropsInfo" )
+        {
+            json infos[3];
+
+            for( int i = 0; i < 3; i++ )
+                infos[i] = json::parse( BoardTeardropsInfo( aBoards[i] ) );
+
+            out["result"] = infos[me];
+            out["same"] = infos[0] == infos[1] && infos[1] == infos[2];
+            out["ok"] = out["same"].get<bool>() && infos[me].value( "ok", false );
+            stepOk = out["ok"];
         }
         else if( what == "tracksAndViasInfo" )
         {

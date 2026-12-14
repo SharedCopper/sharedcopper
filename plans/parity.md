@@ -1353,7 +1353,54 @@ Steps (increment a1):
    Cairo and WebGPU
 3. [x] Gemini 4 Neon review (2026-12-13: "Net class" spelled out, plainer messages, guide sections reworded;
    its `title=` tooltips declined, house rule), docs
-4. [ ] Every suite, merge
+4. [x] Every suite: with a2 (below); `docs/build/m11-results.md`. Merged into master.
+
+Findings (increment a1):
+- pcbnew's Use Custom Values leaves Use Starting Track Width on, and ROUTER_TOOL clears the temporary override at
+  each route's start (`m_TempOverrideTrackWidth = false` before ImportSizes): a route started on a track takes the
+  track's width even with custom sizes chosen. The core does the same; the router smoke picks net class values
+  first.
+- Undo is each user's own (inverse ops of the client's groups): a test's undo must come from the user who edited.
+- complex_hierarchy's segments are 0.4, 0.4318, 0.6 and 0.6096 mm (its 0.1 and 0.12 mm widths are graphics).
+
+Decisions (increment a2, Claude, 2026-12-13):
+- **One KiCad patch, for determinism (0115)**: TRACKS_CLEANER and TEARDROP_MANAGER are in the web core already, but
+  picked by address and sorted unstably (Findings); the dialogs' own logic
+  (DIALOG_CLEANUP_TRACKS_AND_VIAS::doCleanup's filter and options, DIALOG_GLOBAL_EDIT_TEARDROPS'
+  visitItem/processItem/TransferDataFromWindow) is copied into a core file of its own
+  (`core-harness/src/cleanup_edit.h`), as a1 did for its dialog.
+- **Cleanup**: one call with the dialog's options and filters; a dry run returns the list of changes (each
+  CLEANUP_ITEM's text and items), Apply runs it for real as one op group. Refill zones after cleanup is the page's
+  fill-all, after the group.
+- **Edit Teardrops**: the target choices (vias, PTH, SMD, track to track, round shapes only) are design settings
+  in the board file (`teardrop_options`, with `legacy_teardrops`), as in pcbnew: the edit's ops carry Board
+  Setup's "board-teardrops" piece op (its paths now include both) beside the items' (one group, one undo). The no-filter case pushes, force-updates and appends as pcbnew does; the pushes
+  merge into one op group.
+- Both dialogs from the ⋯ menu, beside Edit Track & Via Properties.
+
+Findings (increment a2):
+- TRACKS_CLEANER's co-linear merge kept the segment with the lower address (`if( candidate < segment )`), took the
+  candidates in connectivity order and removed in a `std::set<BOARD_ITEM*>`'s order: native and wasm (and two copies
+  in one process) kept different segments' UUIDs. The track-to-track teardrops sorted a net's tracks by width with
+  `std::sort`: libc++ and libstdc++ leave ties in different orders, so the zones went out in a different order.
+  Patch 0115 orders and picks by UUID (`scripts/cleanup-edit/smoke.sh`: "native == wasm: NO" on all three boards
+  before it).
+- KiCad saves a teardrop zone's `(attr (teardrop (type …)))` over several lines: a test counting them matches
+  whitespace, not single spaces.
+
+Steps (increment a2):
+1. [x] KiCad patch 0115, core (`cleanup_edit.cpp`), smoke steps: cleanup-edit 19 steps on three boards, native ==
+   wasm, kicad-cli's re-save (2026-12-14 5:09 AM PST (13:09Z)); board-setup smoke and e2e still green with the
+   "board-teardrops" piece's new paths
+2. [x] Page (Cleanup Tracks & Vias with its list of changes, Edit Teardrops), e2e: cleanup-teardrops C1-C2, D1-D4,
+   P1, 7/7 on Cairo and WebGPU (13:15Z)
+3. [x] Gemini 4 Neon review, docs (guide: Edit Teardrops, Cleanup Tracks and Vias). Taken: "Set teardrops to …",
+   "Remove matching teardrops", Update PCB off with nothing to clean up, a filter switched on with no choice refused,
+   a note when Track to track turns the filters off, Remove all turning the filters off (not Selected items only:
+   pcbnew's visitItem() keeps it), plainer statuses and errors
+4. [x] Every suite: m10-all (59 steps) on `c876007`, 2026-12-14 5:35-8:32 AM PST (13:35Z-16:32Z), 54 green;
+   project-sync-oracle, placement P1 and exchange X2 red on master too (ISSUES.md), selection S3 and board-setup
+   B10 (Cairo) green on their reruns. Merged into master.
 
 Increment c2 (pcbnew's point editor on graphic shapes) — merged; same worktree and KiCad clone (c2 adds 0096),
 off `76997b4`. Sentinel disk at the start: 394G free.

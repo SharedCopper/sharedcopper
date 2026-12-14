@@ -33,6 +33,10 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.
   Linux, macOS, and Windows builds can write different netlists for the same schematic.
 - **0061** Exchange Footprint breaks similarity ties by memory address: new UUIDs differ run to run.
+- **0115** Cleanup Tracks & Vias picks which of two co-linear segments survives a merge by memory address
+  (and removes items in address order), and the track-to-track teardrops sort a net's tracks by width with
+  `std::sort`: the same board keeps different segment UUIDs from run to run, and gets its teardrops in a
+  different order on different standard libraries. Both now order by UUID.
 - **0069** The Symbol Fields Table (and `kicad-cli sch export bom`) leaves rows whose values compare
   equal but are written differently ("4.7K", "4K7") in the standard library's sort order: a BOM sorted
   by value lists them differently on different platforms.

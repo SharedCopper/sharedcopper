@@ -1269,6 +1269,11 @@ void SHAREDCOPPER::BoardFileExtraJson( BOARD& aBoard, const std::string& aKiid, 
 
         aState["zone_layer_offsets"] = offsets;
     }
+    else if( aKiid == "board-teardrops" )
+    {
+        // Teardrops from KiCad 6/7 (zones), until Edit Teardrops replaces them
+        aState["legacy_teardrops"] = aBoard.LegacyTeardrops();
+    }
 }
 
 
@@ -1283,6 +1288,10 @@ void SHAREDCOPPER::BoardFileExtraDefault( const std::string& aKiid, json& aState
     else if( aKiid == "board-zones" )
     {
         aState["zone_layer_offsets"] = json::object();
+    }
+    else if( aKiid == "board-teardrops" )
+    {
+        aState["legacy_teardrops"] = false;
     }
 }
 
@@ -1322,6 +1331,11 @@ void SHAREDCOPPER::BoardFileExtraSet( BOARD& aBoard, const std::string& aKiid, c
             }
         }
     }
+    else if( aKiid == "board-teardrops" )
+    {
+        if( const json* legacy = member( aState, "legacy_teardrops" ); legacy && legacy->is_boolean() )
+            aBoard.SetLegacyTeardrops( legacy->get<bool>() );
+    }
 }
 
 
@@ -1332,6 +1346,9 @@ std::vector<std::string> SHAREDCOPPER::BoardFileExtraPointers( const std::string
 
     if( aKiid == "board-zones" )
         return { "/zone_layer_offsets" };
+
+    if( aKiid == "board-teardrops" )
+        return { "/legacy_teardrops" };
 
     return {};
 }

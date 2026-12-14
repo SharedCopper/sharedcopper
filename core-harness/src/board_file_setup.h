@@ -10,8 +10,8 @@
  *   "board-finish"      Board Finish: copper finish, edge connector and plating, via protection
  *   "board-mask-paste"  Solder Mask/Paste (the mask to copper clearance is the project file's)
  *   "board-drill-chart" Drill Chart (the drill symbol profile)
- * and the board file's values of two project-file pieces: "board-formatting"'s dashed line ratios and
- * "board-zones"' hatch offsets.
+ * and the board file's values of three project-file pieces: "board-formatting"'s dashed line ratios,
+ * "board-zones"' hatch offsets and "board-teardrops"' legacy teardrops flag (Edit Teardrops clears it).
  *
  * Fewer layers remove what was on them (PANEL_SETUP_LAYERS::TransferDataFromWindow()): the editing copy
  * removes it in a commit whose item ops travel with the pieces' (one group, one undo step), and every
@@ -48,7 +48,8 @@ std::vector<std::string> BoardFilePiecePointers( const std::string& aKiid );
 /// The panel's checks: KiCad's message, @a aInvalid the pointer refused; empty when the state is fine.
 std::string BoardFilePieceCheck( const std::string& aKiid, const nlohmann::json& aState, std::string* aInvalid );
 
-// ---- the board file's values inside "board-formatting" and "board-zones" (empty for other pieces)
+// ---- the board file's values inside "board-formatting", "board-zones" and "board-teardrops" (empty for
+// other pieces)
 
 void BoardFileExtraJson( BOARD& aBoard, const std::string& aKiid, nlohmann::json& aState );
 void BoardFileExtraDefault( const std::string& aKiid, nlohmann::json& aState );

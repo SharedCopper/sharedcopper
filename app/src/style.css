@@ -2819,6 +2819,54 @@ dialog::backdrop {
   overflow-x: auto;
 }
 
+/* Cleanup Tracks & Vias (cleanup-dialog.ts) and Edit Teardrops (teardrops-dialog.ts) */
+.cleanup-options {
+  grid-template-columns: 1fr;
+}
+
+.cleanup-changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 14em;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.cleanup-changes button {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cleanup-changes button:hover:not(:disabled),
+.cleanup-changes button:focus-visible {
+  background: var(--hover);
+}
+
+.teardrops-dialog .switch:disabled,
+.teardrops-dialog .props-menu-btn:disabled {
+  opacity: 0.5;
+}
+
+.teardrops-dialog .link-btn {
+  justify-self: start;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .tg-defaults {
   border-collapse: collapse;
   font-size: 12px;

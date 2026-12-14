@@ -13,6 +13,8 @@ export const HELP = {
   "text-graphics": "board-editor#edit-text-and-graphics-properties",
   "track-via": "board-editor#edit-track-and-via-properties",
   "track-via-sizes": "board-editor#track-and-via-sizes",
+  teardrops: "board-editor#edit-teardrops",
+  cleanup: "board-editor#cleanup-tracks-and-vias",
   "board-setup": "board-editor#board-setup",
   mcad: "board-editor#mcad-sync",
   history: "history",

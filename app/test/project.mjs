@@ -805,7 +805,7 @@ try {
     });
     await p.click("#doc-menu-btn");
     // (the ⋯ menu's editing entries, in their order)
-    const EDITS = "Board Setup…,Edit Track & Via Properties…,Edit Text and Graphics Properties…,Fabrication Outputs…";
+    const EDITS = "Board Setup…,Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Fabrication Outputs…";
     const projectMenu = await menuLabels(p);
     await p.keyboard.press("Escape");
     const projectMenuClosed = (await menuLabels(p)).length === 0;

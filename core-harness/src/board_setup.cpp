@@ -467,7 +467,8 @@ const std::vector<PIECE>& pieces()
             "defaults.zones.thermal_relief_gap", "defaults.zones.thermal_relief_spoke_width",
             "defaults.zones.pad_connection", "defaults.zones.corner_smoothing", "defaults.zones.corner_radius",
             "defaults.zones.remove_islands", "defaults.zones.min_island_area" } },
-        { "board-teardrops", "TEARDROP_DEFAULTS", { "teardrop_parameters" } },
+        // (with Edit Teardrops' targets, "teardrop_options", which Board Setup leaves as they are)
+        { "board-teardrops", "TEARDROP_DEFAULTS", { "teardrop_parameters", "teardrop_options" } },
         { "board-tuning", "TUNING_DEFAULTS", { "tuning_pattern_settings" } },
         { "board-severities", "DRC_SEVERITIES", { "rule_severities" } },
         { "board-via-stacks", "VIA_STACKS", { "via_stack_presets" } },
@@ -1030,27 +1031,40 @@ std::set<std::string> SHAREDCOPPER::BoardPieceSet( BOARD& aBoard, const std::str
     if( !piece )
         return ProjectPieceSet( *aBoard.GetProject(), aKiid, aState );
 
+    const bool legacy = aBoard.LegacyTeardrops();
+
     BoardFileExtraSet( aBoard, aKiid, aState );
 
     BOARD_DESIGN_SETTINGS& bds = aBoard.GetDesignSettings();
     json                   state = teardropsFromState( aState );
 
-    if( aKiid == "board-teardrops" && state.contains( "teardrop_parameters" ) )
+    if( aKiid == "board-teardrops" )
     {
+        std::set<std::string> changed;
+
+        if( legacy != aBoard.LegacyTeardrops() )
+            changed.insert( "legacy_teardrops" );
+
         json before = SettingsParamsJson( bds, piece->paths );
 
-        if( before.value( "teardrop_parameters", json() ) == state["teardrop_parameters"] )
-            return {};
+        if( state.contains( "teardrop_parameters" )
+            && before.value( "teardrop_parameters", json() ) != state["teardrop_parameters"] )
+        {
+            // The parameter's load only ever turns curved edges on (an entry with td_curve_segcount 0
+            // leaves them as they are): off first, as a load into a new project finds them
+            TEARDROP_PARAMETERS_LIST* list = bds.GetTeadropParamsList();
 
-        // The parameter's load only ever turns curved edges on (an entry with td_curve_segcount 0 leaves
-        // them as they are): off first, as a load into a new project finds them
-        TEARDROP_PARAMETERS_LIST* list = bds.GetTeadropParamsList();
+            for( int i = TARGET_ROUND; i <= TARGET_TRACK; i++ )
+                list->GetParameters( (TARGET_TD) i )->m_CurvedEdges = false;
 
-        for( int i = TARGET_ROUND; i <= TARGET_TRACK; i++ )
-            list->GetParameters( (TARGET_TD) i )->m_CurvedEdges = false;
+            SettingsParamsSet( bds, { "teardrop_parameters" }, state );
+            changed.insert( "teardrop_parameters" );
+        }
 
-        SettingsParamsSet( bds, piece->paths, state );
-        return { "teardrop_parameters" };
+        for( const std::string& path : SettingsParamsSet( bds, { "teardrop_options" }, state ) )
+            changed.insert( path );
+
+        return changed;
     }
 
     return SettingsParamsSet( bds, piece->paths, state );

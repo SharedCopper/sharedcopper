@@ -1,0 +1,23 @@
+{
+  "steps": [
+    { "by": "a", "do": "cleanupTracksAndVias", "request": { "dryRun": true, "options": { "shortCircuits": true, "redundantVias": true, "danglingVias": true, "mergeSegments": true, "unconnected": true, "tracksInPads": true } } },
+    { "by": "b", "do": "cleanupTracksAndVias", "layerFilterName": "B.Cu", "request": { "dryRun": false, "options": { "mergeSegments": true, "unconnected": true } } },
+    { "by": "a", "do": "cleanupTracksAndVias", "selected": { "tracks": 6 }, "request": { "dryRun": false, "options": { "mergeSegments": true, "tracksInPads": true } } },
+    { "by": "a", "do": "cleanupTracksAndVias", "request": { "dryRun": false, "options": { "shortCircuits": true, "redundantVias": true, "danglingVias": true, "mergeSegments": true, "unconnected": true, "tracksInPads": true } } },
+    { "by": "a", "do": "cleanupTracksAndVias", "request": { "dryRun": true, "options": { "mergeSegments": true } } },
+    { "by": "a", "do": "teardropsInfo" },
+    { "by": "a", "do": "editTeardrops", "request": { "targets": { "vias": true, "pthPads": true, "smdPads": true }, "action": "add" }, "expectCount": true },
+    { "by": "b", "do": "teardropsInfo" },
+    { "by": "b", "do": "editTeardrops", "netOf": { "tracks": 1 }, "request": { "targets": { "vias": true, "pthPads": true, "smdPads": true }, "action": "specified", "values": { "lengthPercent": 70, "maxLength": 1500000, "curvedEdges": true, "preferZoneConnection": false } }, "expectCount": true },
+    { "by": "a", "do": "editTeardrops", "request": { "targets": { "pthPads": true }, "filter": { "existing": true }, "action": "remove" }, "expectCount": true },
+    { "by": "b", "do": "undo" },
+    { "by": "a", "do": "editTeardrops", "request": { "targets": { "pthPads": true, "smdPads": true, "roundShapesOnly": true }, "action": "specified", "values": { "heightPercent": 90, "maxHeight": 1800000, "useNextTrack": false } } },
+    { "by": "b", "do": "editTeardrops", "request": { "targets": { "trackToTrack": true }, "action": "add" } },
+    { "by": "a", "do": "editTeardrops", "selected": { "pads": 3 }, "request": { "targets": { "pthPads": true, "smdPads": true }, "action": "remove" } },
+    { "by": "b", "do": "editTeardrops", "request": { "targets": {}, "action": "removeAll" } },
+    { "by": "a", "do": "editTeardrops", "request": { "targets": { "trackToTrack": true }, "action": "specified" }, "expectFail": true },
+    { "by": "a", "do": "editTeardrops", "request": { "targets": { "vias": true }, "action": "specified", "values": { "lengthPercent": -5 } }, "expectFail": true },
+    { "by": "a", "do": "editTeardrops", "request": { "targets": { "vias": true }, "filter": { "net": "No Such Net" }, "action": "add" }, "expectFail": true },
+    { "by": "a", "do": "cleanupTracksAndVias", "layerFilterName": "F.Silkscreen", "request": { "dryRun": true, "options": { "mergeSegments": true } }, "expectFail": true }
+  ]
+}

@@ -26,6 +26,8 @@ import { FabOutputsDialog } from "./fab-outputs";
 import { TextGraphicsDialog } from "./text-graphics-dialog";
 import { TrackSizeDialog } from "./track-size-dialog";
 import { TrackViaDialog } from "./track-via-dialog";
+import { CleanupDialog } from "./cleanup-dialog";
+import { TeardropsDialog } from "./teardrops-dialog";
 import { PadActions, PadDialog } from "./pad-dialog";
 import { BoardContextMenu, TEXT_CLASSES } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
@@ -1228,6 +1230,25 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     selection: () => itemProperties.kiids,
     activeLayer: () => (route.info?.ok ? route.info.activeLayer : null),
   });
+  // pcbnew's Cleanup Tracks & Vias (Tools menu; here the ⋯ menu): a list of changes, then one op group
+  const cleanup = new CleanupDialog({
+    client: page.client,
+    session,
+    status: page.status,
+    selection: () => itemProperties.kiids,
+    activeLayer: () => (route.info?.ok ? route.info.activeLayer : null),
+    select: (kiids) => void tool.select(kiids),
+    fillAll: () => fillAll(),
+  });
+  // pcbnew's Edit Teardrops (Edit menu; here the ⋯ menu): one op group
+  const teardrops = new TeardropsDialog({
+    client: page.client,
+    session,
+    status: page.status,
+    selection: () => itemProperties.kiids,
+    activeLayer: () => (route.info?.ok ? route.info.activeLayer : null),
+    boardSetup: () => void boardSetup.show("board-teardrops"),
+  });
   /**
    * W / Shift+W and ' / \ in the Select tool, as BOARD_EDITOR_CONTROL's TrackWidthInc / ViaSizeInc: the selection's
    * tracks (or vias) go to the board's next or previous pre-defined size as one commit; with none selected, the
@@ -1643,6 +1664,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     fabOutputs,
     textGraphics,
     trackVia,
+    cleanup,
+    teardrops,
     padDialog,
     textDialog,
     padActions,

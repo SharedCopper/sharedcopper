@@ -234,6 +234,7 @@ add_library( core_harness_common STATIC
     src/basics.cpp
     src/board_file_setup.cpp
     src/board_setup.cpp
+    src/cleanup_edit.cpp
     src/collab.cpp
     src/cvpcb.cpp
     src/decoupling.cpp

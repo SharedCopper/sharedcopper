@@ -56,6 +56,10 @@ nlohmann::json BoardPieceJson( BOARD& aBoard, const std::string& aKiid );
 /// board's layers with KiCad's values).
 nlohmann::json BoardPieceDefault( BOARD& aBoard, const std::string& aKiid );
 
+/// The op of a piece this copy changed from @a aBefore to what it is now (collab.cpp): for an edit that
+/// changes a piece beside items (Edit Teardrops' targets), in the same op group.
+nlohmann::json BoardPieceOp( BOARD& aBoard, const std::string& aKiid, const nlohmann::json& aBefore );
+
 /// Set the parameters @a aState has, as loading them does. The JSON paths that changed.
 std::set<std::string> BoardPieceSet( BOARD& aBoard, const std::string& aKiid, const nlohmann::json& aState );
 

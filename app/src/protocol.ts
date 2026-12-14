@@ -1501,6 +1501,60 @@ export interface TracksAndViasRequest {
   /** Each left out: left unchanged. */
   values: { trackWidthIndex?: number; viaSizeIndex?: number; annularRings?: number; protection?: number; layer?: number };
 }
+/** Cleanup Tracks & Vias (core-harness/src/cleanup_edit.h): the dialog's options, in its order. */
+export interface CleanupOptions {
+  shortCircuits?: boolean;
+  redundantVias?: boolean;
+  danglingVias?: boolean;
+  mergeSegments?: boolean;
+  unconnected?: boolean;
+  tracksInPads?: boolean;
+}
+export interface CleanupRequest {
+  /** True: only the list of changes. */
+  dryRun: boolean;
+  options: CleanupOptions;
+  /** Each left out: not filtered by it. */
+  filter: { net?: string; netclass?: string; layer?: number; selected?: string[] };
+}
+/** One change of the cleanup (a CLEANUP_ITEM): KiCad's text and the items it names. */
+export interface CleanupChange {
+  code: number;
+  text: string;
+  kiids: string[];
+}
+/** Edit Teardrops' targets: the board's design settings. */
+export interface TeardropTargets {
+  vias?: boolean;
+  pthPads?: boolean;
+  smdPads?: boolean;
+  trackToTrack?: boolean;
+  roundShapesOnly?: boolean;
+}
+export interface TeardropsInfo {
+  ok: boolean;
+  error?: string;
+  targets: Required<TeardropTargets>;
+  /** Teardrops from KiCad 6/7 (zones) on the board. */
+  legacy: boolean;
+}
+export interface TeardropsRequest {
+  targets: TeardropTargets;
+  /** Each left out: not filtered by it; existing: only items with teardrops. */
+  filter: { net?: string; netclass?: string; layer?: number; existing?: boolean; selected?: string[] };
+  action: "add" | "specified" | "remove" | "removeAll";
+  /** Each left out: left unchanged; percentages and nm. */
+  values: {
+    preferZoneConnection?: boolean;
+    useNextTrack?: boolean;
+    curvedEdges?: boolean;
+    widthLimit?: number;
+    lengthPercent?: number;
+    heightPercent?: number;
+    maxLength?: number;
+    maxHeight?: number;
+  };
+}
 export interface TextAndGraphicsScope {
   references?: boolean;
   values?: boolean;
@@ -2155,6 +2209,11 @@ export interface Requests {
   "sharedcopper.edit.v1.TracksAndViasInfo": [Record<string, never>, TracksAndViasInfo];
   /** Edit Track & Via Properties: one commit; count is the tracks and vias the scope and filters picked. */
   "sharedcopper.edit.v1.EditTracksAndVias": [TracksAndViasRequest, EditResult & { count?: number }];
+  /** Cleanup Tracks & Vias: a dry run lists the changes; else one commit. */
+  "sharedcopper.edit.v1.CleanupTracksAndVias": [CleanupRequest, EditResult & { items?: CleanupChange[] }];
+  "sharedcopper.edit.v1.TeardropsInfo": [Record<string, never>, TeardropsInfo];
+  /** Edit Teardrops: one commit (the targets' design settings with it); count is the pads and vias picked. */
+  "sharedcopper.edit.v1.EditTeardrops": [TeardropsRequest, EditResult & { count?: number }];
   /** W / Shift+W, ' / \ on selected tracks and vias (only): one commit. */
   "sharedcopper.edit.v1.StepTrackViaSize": [
     { items: string[]; what: "trackWidth" | "viaSize"; increase: boolean },

@@ -1939,6 +1939,12 @@ json setBoardFilePiece( int aBoard, const std::string& aKiid, json aWant )
 } // namespace
 
 
+json SHAREDCOPPER::BoardPieceOp( BOARD& aBoard, const std::string& aKiid, const json& aBefore )
+{
+    return pieceOp( aKiid, aBefore, BoardPieceJson( aBoard, aKiid ) );
+}
+
+
 std::string SHAREDCOPPER::BoardEmbeddedFileAdd( int aBoard, const std::string& aJson )
 {
     BOARD* board = GetBoard( aBoard );
