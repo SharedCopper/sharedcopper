@@ -48,6 +48,8 @@ namespace SharedCopper.SolidWorks.Net
 
         static string Q(string by) => "?by=" + Uri.EscapeDataString(by ?? "SolidWorks");
 
+        public const string Removed = "this link was removed on SharedCopper: link the board again";
+
         public const string WrongCode = "the link code doesn't match this link (it is shown once, when the tool is linked: link again for a new one)";
 
         async Task<HttpResponseMessage> Send(HttpMethod method, string path, string body = null)
@@ -60,7 +62,10 @@ namespace SharedCopper.SolidWorks.Net
             string why = null;
             try { why = (new JavaScriptSerializer().DeserializeObject(text) as Dictionary<string, object>)?["error"] as string; } catch (Exception) { }
             var status = (int)res.StatusCode;
+            // The link was removed on the board page: its code is no use any more
+            if (status == 410) LinkCodes.Forget(Link);
             throw new ServerError(status, status == 401 ? "the server wants the link code: paste it from the board page"
+                : status == 410 ? why ?? Removed
                 : status == 403 ? WrongCode
                 : why ?? $"{status} {res.ReasonPhrase}");
         }
@@ -75,9 +80,13 @@ namespace SharedCopper.SolidWorks.Net
         public async Task<Message> Baseline(string by) => await MessageOf(await Send(HttpMethod.Post, "/baseline" + Q(by)).ConfigureAwait(false)).ConfigureAwait(false);
 
         /// <summary>What changed on the board since the add-in's model, as SharedCopper's proposal; null when nothing did.</summary>
-        public async Task<Message> Pull(string by)
+        /// <summary>
+        /// The board's changes since our model, as its proposal (null: none). The server leaves out what we refused
+        /// while it stays as refused; @again offers those again (a person pulling by hand, after freeing a part).
+        /// </summary>
+        public async Task<Message> Pull(string by, bool again = false)
         {
-            var res = await Send(HttpMethod.Post, "/pull" + Q(by)).ConfigureAwait(false);
+            var res = await Send(HttpMethod.Post, "/pull" + Q(by) + (again ? "&again=1" : "")).ConfigureAwait(false);
             return res.StatusCode == HttpStatusCode.NoContent ? null : await MessageOf(res).ConfigureAwait(false);
         }
 

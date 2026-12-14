@@ -247,7 +247,8 @@ namespace SharedCopper.SolidWorks.Ui
             switch (cmd)
             {
                 case "status": return "";
-                case "pull": return Session.Pull(Need(), By);
+                // By hand: what SolidWorks refused before is offered again (a part freed from its mates since)
+                case "pull": return Session.Pull(Need(), By, again: true);
                 case "send": return Session.Send(Need(), By, arg("comment"));
                 case "answers": return Session.TakeAnswers(Need());
                 case "live":

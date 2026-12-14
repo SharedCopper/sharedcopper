@@ -40,7 +40,9 @@ WebView2 task pane.
   command, open sketch or drag), else held for **Apply**. A rebuild or save of the
   board sends what changed once edits have settled for 2 s: the copper and keepouts
   SolidWorks made as their own proposal (the board takes those at once), the rest
-  as another, for review. Answers are taken as they arrive.
+  as another, for review. Answers are taken as they arrive. A link removed on the
+  board page (`unlinked`, or 410 when SolidWorks wasn't listening) stops live sync
+  and forgets the link code.
 - Beside the assembly, `<assembly>.sharedcopper.xml` keeps each object's last
   agreed state and identifier and where it lives (feature id or component name).
   Link codes are kept per Windows user, encrypted with DPAPI, in
@@ -59,8 +61,9 @@ found by their transform, not their name (templates differ).
   MCAD tool…*), then a folder for the SolidWorks files.
 - **Live** switch (on once linked; per board, on this computer): its state, and
   **Board changed** with **Apply** when a change came in while SolidWorks was busy.
-- **Get board changes**, **Send my changes** (with a note for the reviewers),
-  **Check answers**.
+- **Get board changes** (also offers again what SolidWorks refused before, say a
+  part since freed from its mates; live pulls leave those out), **Send my changes**
+  (with a note for the reviewers), **Check answers**.
 - **Make a copper area from the selected sketch** (one closed outline, holes
   allowed; a layer and a net the board has).
 - Files, offline: **Import a baseline**, **Write my changes**, **Open a change or

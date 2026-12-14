@@ -12,7 +12,8 @@
 //  5. a save with nothing changed sends nothing
 //  6. a new copper area and a move together: two proposals, the copper applied at once, the move for review
 //  7. the stream drops: it reconnects and pulls once
-//  8. the peer is unlinked: live sync stops and forgets the link code
+//  8. the link is removed while the add-in isn't listening: reconnecting gets 410, heard as unlinked; live sync
+//     stops and forgets the link code (the `unlinked` event itself: e2e-live.ts, against a real server)
 // Exits 1 if any check fails.
 
 import { execFile, spawn } from "node:child_process";
@@ -189,8 +190,8 @@ try {
   check("dropped: reconnects and pulls once", !!again && !!hello2 && pulls === pullsBefore + 1 && conns.connects === 2 && conns.open === 1, `${again?.text}; pulls +${pulls - pullsBefore}; ${JSON.stringify(conns)}`);
 
   // 8
-  await test("/__test/unlink", {});
-  const gone = await waitFor(/^live: event unlinked/);
+  await test("/__test/unlink", { quiet: true });
+  const gone = await waitFor(/^live: event unlinked why=this link was removed on SharedCopper/);
   say("status");
   const state = await waitFor(/^state /);
   check("unlinked: live sync stops", !!gone && state?.text === "state unlinked", state?.text);

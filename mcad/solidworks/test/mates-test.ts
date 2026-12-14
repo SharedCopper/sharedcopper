@@ -12,6 +12,8 @@
 //     is in error, and each mates the same faces and edges as before (persistent references); SolidWorks reads back
 //     as the agreed state
 //  3. U2's move is answered no, with the reason (mates hold it), and so is its hole's; everything else yes
+//  4. the next pulls leave U2 out (the server remembers what was refused); the Pull button's pull (again=1)
+//     offers it again, and it is refused again
 // Exits 1 if any check fails.
 
 import { execFile } from "node:child_process";
@@ -52,6 +54,7 @@ const { server, url } = await start(PORT, CODE);
 const base = `http://127.0.0.1:${PORT}`;
 type Answer = { call: string; accepted: [string, boolean][]; comments: [string, string][] };
 const lastAnswer = async () => ((await (await fetch(`${base}/__test/log`)).json()) as Answer[]).filter((e) => e.call === "answer").pop();
+const log = async () => (await (await fetch(`${base}/__test/log`)).json()) as Record<string, unknown>[];
 try {
   const dir = join(work, `board-${Date.now()}`);
   const imp = await run("link-import", url, CODE, dir, "mated");
@@ -78,11 +81,20 @@ try {
       check("move: U2's hole refused with it", h2 !== undefined && yes.get(h2) === false && /U2 is held/.test(why.get(h2) ?? ""), `${h2}: ${why.get(h2 ?? "")}`);
     }
     if (step === "hole") {
+      const offered = ((await log()).filter((e) => e.call === "pull").pop()?.changes ?? []) as string[];
+      check("hole: the next pull leaves refused U2 out", offered.length > 0 && !offered.includes("component:c2"), offered.join(", "));
       const h1 = [...yes.keys()].find((k) => k.startsWith("hole:h1"));
       check("hole: h1 accepted", h1 !== undefined && yes.get(h1) === true, JSON.stringify(a?.accepted));
     }
     if (step === "copper") check("copper: zone accepted", yes.get("copper:z1@F.Cu") === true, JSON.stringify(a?.accepted));
   }
+  const again = await run("link-pull", asm, "again");
+  const p = (await log()).filter((e) => e.call === "pull").pop() as { again?: boolean; changes: string[] } | undefined;
+  check(
+    "a pull by hand (again=1) offers U2 again, refused again",
+    p?.again === true && p.changes.includes("component:c2") && /0 accepted, 2 refused/.test(again.out),
+    `${JSON.stringify(p)} | ${lines(again.out, /Applied|In sync|Exception/)}`,
+  );
 } finally {
   await run("link-forget", url);
   server.close();

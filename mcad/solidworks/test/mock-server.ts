@@ -6,7 +6,8 @@
 // peer's accepted changes are answered but not applied, and a person's "Apply" on the board page is automatic.
 //
 //   POST /api/boards/b1/mcad/p1/baseline?by=     Authorization: Bearer <code> (401 without, 403 wrong)
-//   POST .../pull?by=                            the board's changes since the peer's model (204: none)
+//   POST .../pull?by=[&again=1]                  the board's changes since the peer's model (204: none), without
+//                                                what the peer refused while it stays as refused (again=1: with)
 //   POST .../answer                              the peer's answer to our newest proposal
 //   POST .../proposals                           the peer's proposal -> {n, summary, applied?}; only new copper and
 //                                                keepouts (or ones the peer made): answered at once, all yes, with
@@ -20,7 +21,8 @@
 //                                                {"step"}, one of ecadStep's edits (mates-test.ts)
 //   POST /__test/review                          a person applies the peer's waiting proposals (review "manual")
 //   POST /__test/drop                            the event streams' connections break (no unlinked)
-//   POST /__test/unlink                          the peer is unlinked: `unlinked`, and its link code is refused
+//   POST /__test/unlink                          the peer is unlinked: `unlinked`, then its link code gets 410; with
+//                                                {quiet: true} the streams just break (it wasn't listening)
 //   GET  /__test/events                          {connects, open}: event stream connections so far, and now
 //   GET  /__test/log                             what the server read (for the test's checks)
 
@@ -103,6 +105,8 @@ export function start(port: number, code: string, options: MockOptions = {}): Pr
   let modelSeq: number | null = null;
   let pulledSeq = 0;
   let unlinked = false;
+  // What the peer refused, as it was then (exchange.ts: left out of pulls while the board's object stays so)
+  const refused = new Map<string, string>();
   let connects = 0;
   const streams = new Set<ServerResponse>();
   const emit = (event: string, data: unknown) => {
@@ -176,8 +180,12 @@ export function start(port: number, code: string, options: MockOptions = {}): Pr
       }
       if (url.pathname === "/__test/unlink" && req.method === "POST") {
         unlinked = true;
-        emit("unlinked", {});
-        for (const s of streams) s.end();
+        const quiet = body ? (JSON.parse(body) as { quiet?: boolean }).quiet === true : false;
+        if (quiet) for (const s of streams) s.socket?.destroy();
+        else {
+          emit("unlinked", {});
+          for (const s of streams) s.end();
+        }
         streams.clear();
         return json(200, { ok: true });
       }
@@ -191,7 +199,8 @@ export function start(port: number, code: string, options: MockOptions = {}): Pr
         return row ? message(row) : json(404, { error: "no such message" });
       }
       const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? "");
-      // An unlinked peer's code is no longer a link code: the call needs an account, and has none
+      // The code of a link that was removed: 410, as api.ts's goneLink
+      if (m && unlinked && m[1] === code) return json(410, { error: "this link was removed on SharedCopper: link the board again" });
       if (!m || unlinked) return json(401, { error: "this MCAD tool needs its link code: Authorization: Bearer <code>" });
       if (m[1] !== code) return json(403, { error: "wrong link code" });
       if (req.method === "GET" && what[0] === "events" && what.length === 1) {
@@ -220,9 +229,12 @@ export function start(port: number, code: string, options: MockOptions = {}): Pr
       }
       if (what[0] === "pull") {
         if (!acked) return json(409, { error: "the peer has no baseline yet: fetch one first" });
-        const changes = diffObjects(acked, objectsOf(model)).map((c) => (c.change === "added" && ids.has(keyOf(c.now)) ? { ...c, change: "modified" as const } : c));
+        const again = url.searchParams.get("again") === "1";
+        const changes = diffObjects(acked, objectsOf(model))
+          .map((c) => (c.change === "added" && ids.has(keyOf(c.now)) ? { ...c, change: "modified" as const } : c))
+          .filter((c) => again || refused.get(keyOf(c.now)) !== JSON.stringify(c.now));
         for (const r of rows) if (r.direction === "out" && r.kind === "proposal" && r.status === "pending") r.status = "answered";
-        log.push({ call: "pull", changes: changes.map((c) => keyOf(c.now)) });
+        log.push({ call: "pull", again, changes: changes.map((c) => keyOf(c.now)) });
         pulledSeq = seq;
         if (!changes.length) {
           modelSeq = seq;
@@ -242,7 +254,11 @@ export function start(port: number, code: string, options: MockOptions = {}): Pr
         let taken = 0;
         for (const c of ours.offer!.changes) {
           const key = keyOf(c.now);
-          if (answer.accepted.get(key) !== true) continue;
+          if (answer.accepted.get(key) !== true) {
+            refused.set(key, JSON.stringify(c.now));
+            continue;
+          }
+          refused.delete(key);
           taken++;
           if (c.change === "removed") acked!.delete(key);
           else acked!.set(key, c.now);

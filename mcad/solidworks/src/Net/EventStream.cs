@@ -16,8 +16,8 @@ namespace SharedCopper.SolidWorks.Net
     /// Bearer, a server-sent event stream. Events: hello {seq, model, waiting}, board {seq}, answer {n, accepted,
     /// rejected}, unlinked {}; ": ping" comments every 20 s. The stream reconnects with backoff (no replay: the add-in
     /// pulls once on each hello), and reconnects too when it hears nothing for a minute (a proxy that kept the
-    /// connection but dropped the stream). It stops for good on unlinked, when the server refuses the code, or when it
-    /// doesn't know the link (404). Callbacks come on a thread-pool thread.
+    /// connection but dropped the stream). It stops for good on unlinked (or 410: the link was removed while
+    /// we weren't listening, heard as unlinked), when the server refuses the code, or when it doesn't know the link (404). Callbacks come on a thread-pool thread.
     /// </summary>
     public sealed class EventStream : IDisposable
     {
@@ -118,11 +118,18 @@ namespace SharedCopper.SolidWorks.Net
                 using (var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, both.Token).ConfigureAwait(false))
                 {
                     var status = (int)res.StatusCode;
-                    // A peer deleted while we weren't listening: its code is no longer a link code, so the call is a
-                    // page's, answered 401 (a private board) or 404 (no such peer). An older server has no stream: 404
+                    // A link removed while we weren't listening: as if we had heard `unlinked`
+                    if (status == 410)
+                    {
+                        string why = null;
+                        try { why = Parse(await res.Content.ReadAsStringAsync().ConfigureAwait(false)).TryGetValue("error", out var w) ? w as string : null; } catch (Exception) { }
+                        OnEvent(new Event { Name = "unlinked", Data = new Dictionary<string, object> { ["why"] = why ?? ServerLink.Removed } });
+                        return "unlinked";
+                    }
                     if (status == 401) return "the server no longer takes this link code: link again";
                     if (status == 403) return ServerLink.WrongCode;
-                    if (status == 404) return "the server doesn't know this link (unlinked, or a server without live sync)";
+                    // An older server has no stream
+                    if (status == 404) return "the server doesn't know this link (or has no live sync)";
                     if (!res.IsSuccessStatusCode) throw new HttpRequestException($"{status} {res.ReasonPhrase}");
                     using (var stream = await res.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using (both.Token.Register(() => stream.Dispose()))

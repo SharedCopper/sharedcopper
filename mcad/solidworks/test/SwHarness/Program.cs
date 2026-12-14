@@ -53,7 +53,7 @@ namespace SharedCopper.SolidWorks.Harness
                     case "edit": return Edit(args[1], args.Length > 2 ? args[2] : null);
                     case "link-ping": return LinkPing(args[1], args[2]);
                     case "link-import": return LinkImport(args[1], args[2], args[3], args[4]);
-                    case "link-pull": return Linked(args[1], b => Session.Pull(b, "SwHarness"));
+                    case "link-pull": return Linked(args[1], b => Session.Pull(b, "SwHarness", args.Length > 2 && args[2] == "again"));
                     case "link-send": return Linked(args[1], b => Session.Send(b, "SwHarness", args.Length > 2 ? args[2] : null), null);
                     case "link-answers": return Linked(args[1], b => Session.TakeAnswers(b), "answers");
                     case "link-forget": SharedCopper.SolidWorks.Net.LinkCodes.Forget(args[1]); return 0;

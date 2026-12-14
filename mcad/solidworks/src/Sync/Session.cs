@@ -35,11 +35,11 @@ namespace SharedCopper.SolidWorks.Sync
         }
 
         /// <summary>The board's changes since SolidWorks' model, applied and answered (per transaction). Returns what happened.</summary>
-        public static string Pull(SwBoard b, string by)
+        public static string Pull(SwBoard b, string by, bool again = false)
         {
             using (var server = LinkOf(b))
             {
-                var m = server.Pull(by).GetAwaiter().GetResult();
+                var m = server.Pull(by, again).GetAwaiter().GetResult();
                 if (m == null) return "In sync: nothing changed on the board.";
                 return ApplyAndAnswer(b, server, m.Text, by);
             }
