@@ -154,7 +154,10 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        only our own identifiers to object keys, so the board's version of the peer's areas was re-offered on every
        pull. Answers now also carry acceptance by identifier (`Answer.byIdentifier`), matched against the identifier
        each object was offered under.
-   - [ ] Add-in: the Pull button sends `pull?again=1`; treat `410` as unlinked (forget the code, say so).
+   - [x] Add-in: the Pull button sends `pull?again=1`; treat `410` as unlinked (forget the code, say so). (Quasar,
+         2026-12-14, 53a04f3: a 410 on any call forgets the code; on `/events` it ends live sync like `unlinked`.
+         The mock server remembers refusals and answers 410 after an unlink; mates-test 18, live-test 20, link-test
+         10, all pass.)
    - [ ] End to end on Quasar against app.sharedcopper.com.
 7. [ ] **Stretch: KiCad desktop as a peer** (user, 2026-12-14: "can we make this plugin work, or at least possibly
        work, with kicad directly (via a plugin there too)?"). The add-in's server link becomes a seam (`IEcadLink`)
