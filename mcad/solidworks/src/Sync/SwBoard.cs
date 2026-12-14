@@ -890,7 +890,10 @@ namespace SharedCopper.SolidWorks.Sync
 
         string Propose(List<IdxWriter.Edit> edits, string by, string comment, out string id)
         {
-            var now = DateTime.UtcNow;
+            // Ids are times to the millisecond (Iso), each later than the last: compare at that precision, or two
+            // proposals made in the same millisecond (a split send) get one id
+            var t = DateTime.UtcNow;
+            var now = new DateTime(t.Ticks - t.Ticks % TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
             var last = State.Pending.Select(p => p.Id).Where(p => p != null).Select(p => DateTime.Parse(p, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal)).DefaultIfEmpty(DateTime.MinValue).Max();
             if (now <= last) now = last.AddMilliseconds(1);
             id = IdxWriter.Iso(now);
