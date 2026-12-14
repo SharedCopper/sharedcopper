@@ -20,6 +20,7 @@ namespace SharedCopper.SolidWorks.Harness
     /// WinEvent hook hides a balloon the moment it is shown (it takes no focus),
     /// with a 250 ms poll as a backstop. Any other window kills the instance by PID:
     /// a modal prompt would otherwise sit on someone's screen and block the run.
+    /// Its sounds are muted (its own audio session, AppMute) while it runs, and unmuted before it exits.
     /// </summary>
     internal sealed class HiddenSolidWorks : IDisposable
     {
@@ -32,6 +33,7 @@ namespace SharedCopper.SolidWorks.Harness
         private volatile string _killedFor;
         private readonly List<string> _hidden = new List<string>();
         private WinEventProc _hookProc;
+        private AppMute _mute;
 
         public HiddenSolidWorks()
         {
@@ -41,6 +43,8 @@ namespace SharedCopper.SolidWorks.Harness
             var type = Type.GetTypeFromProgID("SldWorks.Application", throwOnError: true);
             Sw = (ISldWorks)Activator.CreateInstance(type);
             ProcessId = Running().Select(p => p.Id).FirstOrDefault();
+            _mute = new AppMute(ProcessId);
+            _mute.Poll();
             Sw.Visible = false;
             Sw.UserControl = false;
             // Documents opened or made from here on get no window, for the whole session (a session switch, not a
@@ -94,6 +98,7 @@ namespace SharedCopper.SolidWorks.Harness
                 return;
             }
             _killedFor = d;
+            _mute.Restore();
             Console.Error.WriteLine($"watchdog: SolidWorks showed a window ({d}); killing PID {ProcessId}");
             try { Process.GetProcessById(ProcessId).Kill(); } catch (ArgumentException) { }
         }
@@ -101,6 +106,7 @@ namespace SharedCopper.SolidWorks.Harness
         private void Watch()
         {
             if (ProcessId == 0 || _killedFor != null) return;
+            lock (_mute) if (_mute.Poll() > 0) Console.Error.WriteLine($"muted SolidWorks (PID {ProcessId}) until it exits");
             EnumWindows((h, _) => { Check(h); return true; }, IntPtr.Zero);
         }
 
@@ -109,6 +115,7 @@ namespace SharedCopper.SolidWorks.Harness
         public void Dispose()
         {
             _watchdog.Dispose();
+            lock (_mute) _mute.Restore();
             if (_killedFor == null)
             {
                 try { Sw.ExitApp(); } catch (COMException) { }
