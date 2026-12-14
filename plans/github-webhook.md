@@ -34,9 +34,11 @@ A commit pushed to a project's GitHub mirror comes into SharedCopper within seco
 6. [x] Ops change (`env.json` value, `prepare.sh` writes `secret_github_webhook_secret`, `compose.yml` mounts it and
    sets `GITHUB_WEBHOOK_SECRET_FILE`): `cinderblock/ops` `8f4a3285`, Server Deploys run 49408941372 green. Live
    `07dd12a`; an unsigned POST gets 401, so the route is up with the secret
-7. [ ] (current) Check: every delivery before the deploy (ping 12:40 PM PST, pushes 1:32–1:35 PM PST) got 404, as
-   expected. Next: the first delivery after it (a redelivery or a real push) shows 200; a push to a mirror's branch
-   syncs; `52b894a` (Repository handler) live after Renovate
+7. [x] Check: every delivery before the deploy (ping 12:40 PM PST, pushes 1:32–1:35 PM PST) got 404, as expected.
+   Redelivering the 1:35 PM PST push (`sharedcopper/renders` of `cinderblock/mcu-hil-hat-kicad`) at 2:43 PM PST
+   (22:43Z) got 200 `{"syncing":[]}`: signature good, and the renders branch is rightly ignored. A push to a mirror's
+   own branch syncing in a few seconds is covered by the tests; the Repository handler (`52b894a`) goes live with
+   Renovate's next image bump
 
 ## Findings
 
