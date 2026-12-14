@@ -650,7 +650,7 @@ export class McadPanel {
 
     if (p.link === "api") {
       // Live sync: what the tool drew itself goes in without review (plans/mcad-sync.md step 6)
-      const auto = new Switch(`Apply copper and keepouts drawn in ${toolOf(p)} without review`, p.autoApply, (on) => void this.setAutoApply(p, on, auto));
+      const auto = new Switch(`Auto-apply copper and keepouts created in ${toolOf(p)}`, p.autoApply, (on) => void this.setAutoApply(p, on, auto));
       auto.el.dataset.focus = `auto-${p.id}`;
       auto.el.classList.add("mcad-auto");
       li.append(auto.el);

@@ -124,6 +124,8 @@ async function converged(label) {
 }
 const footprint = (c, kiid) => ev(c, (k) => window.sharedcopper.collab.list("FOOTPRINT").then((l) => l.find((f) => f.kiid === k)), kiid);
 const mm = 1_000_000;
+/** The add-in row's switch (Neon-reviewed copy). */
+const AUTO_LABEL = "Auto-apply copper and keepouts created in SolidWorks";
 /** Toolbar controls on screen that overlap another (none should). */
 const toolbarOverlaps = (c) =>
   ev(c, () => {
@@ -389,7 +391,30 @@ try {
   const answered = msgs.filter((m) => m.direction === "in" && m.kind === "proposal").every((m) => m.status === "answered");
   step({ name: "Reject all: answered no, the badge goes on both pages", ok: answered && msgs.some((m) => m.direction === "out" && m.kind === "response" && m.answers === p3.n), note: `${msgs.length} messages` });
 
-  // ---- 9. the sync log and unlink (inline confirm)
+  // ---- 9. live sync: the add-in's event stream through the server; the "without review" switch on both pages
+  const events = await fetch(`${link}/events`, { headers: { Authorization: `Bearer ${code}` } });
+  const reader = events.body.getReader();
+  const first = new TextDecoder().decode((await reader.read()).value);
+  await reader.cancel();
+  step({ name: "live: the add-in's event stream (its code) starts with hello", ok: events.status === 200 && /^event: hello\ndata: \{"seq":\d+,"model":\d+,"waiting":0\}\n\n/.test(first), note: first.slice(0, 120) });
+  const autoOf = (c) => ev(c, () => {
+    const s = document.querySelector("#mcad-body .mcad-peer .mcad-auto");
+    return s ? [s.textContent, s.getAttribute("role"), s.getAttribute("aria-checked")] : null;
+  });
+  const autoBefore = await autoOf(A);
+  await A.page.click("#mcad-body .mcad-peer .mcad-auto");
+  await waitIn(B, () => document.querySelector("#mcad-body .mcad-peer .mcad-auto")?.getAttribute("aria-checked") === "false");
+  const autoStored = db.prepare("SELECT auto_apply FROM mcad_peers WHERE id = ?").get(peer).auto_apply;
+  await shot(A, "auto-apply-off", "#mcad-panel");
+  await A.page.click("#mcad-body .mcad-peer .mcad-auto");
+  await waitIn(B, () => document.querySelector("#mcad-body .mcad-peer .mcad-auto")?.getAttribute("aria-checked") === "true");
+  step({
+    name: "live: the add-in's row has the without-review switch, on; switched off on one page, it's off on both and stored",
+    ok: autoBefore?.[0] === AUTO_LABEL && autoBefore[1] === "switch" && autoBefore[2] === "true" && autoStored === 0,
+    note: `${JSON.stringify(autoBefore)}; stored ${autoStored}`,
+  });
+
+  // ---- 10. the sync log and unlink (inline confirm)
   await A.page.locator("#mcad-body .mcad-peer .history-row-menu").click();
   await A.page.getByRole("menuitem", { name: "Sync log and IDX files…" }).click();
   await waitIn(A, () => document.querySelectorAll("#mcad-body .mcad-log-list li").length > 0);

@@ -766,7 +766,7 @@ page.
 **Live sync:** the add-in listens on `GET /mcad/<peer>/events` (server-sent events) and pulls whenever the board
 changes, so changes reach SolidWorks within seconds. Copper areas and keepouts drawn in SolidWorks are the add-in's own:
 a proposal that changes only those goes in at once, listed in history under the tool's name, unless the tool's row in
-the MCAD section has **Apply copper and keepouts drawn in SolidWorks without review** switched off. Any other change
+the MCAD section has **Auto-apply copper and keepouts created in SolidWorks** switched off. Any other change
 waits for review. Behind Cloudflare or a reverse proxy, the stream needs no buffering (the server sends
 `X-Accel-Buffering: no` and a comment every 20 s).
 
