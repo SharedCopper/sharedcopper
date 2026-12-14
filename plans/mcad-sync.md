@@ -121,9 +121,15 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
      doesn't move: its ECAD move is answered no, with the reason. Test in a hidden SolidWorks: an assembly mated to
      board edges, faces, holes and component faces keeps every mate (no mate errors) through an outline change, a
      component move, a hole move, and a copper change.
-   Steps: [ ] server events + auto-apply + panel switch (this thread) · [ ] add-in in place + live
-   (Quasar thread) · [ ] end to end on
-   Quasar against app.sharedcopper.com.
+   - [x] Server events, auto-apply and the panel switch (noook, 2026-12-14): `mcad-test.ts` 53 pass (14 new: hello,
+         events routed only with the code, board events at most once a second, auto-apply of the peer's own area and
+         of a new one, a mixed proposal waits whole, switched off waits, the stream over HTTP through `unlinked`);
+         `panel-test.sh` 26 pass (the event stream through the real server; the switch, on by default, off on both
+         pages and stored). Ownership: `boards/<id>/mcad/<peer>/owned.json` (object keys the peer created). The switch
+         reads "Auto-apply copper and keepouts created in SolidWorks" (Neon's review: a setting, not a button).
+   - [ ] Add-in in place + live ([Quasar thread](t3-thread://v2/35f7f37f-3b51-41f3-a593-17e73d49c301/mcp:d52adf56-b834-4e6b-841a-3c0f5d2e8287)).
+         It must send owned copper and keepout changes as a proposal of their own: a mixed one waits for review.
+   - [ ] End to end on Quasar against app.sharedcopper.com.
 7. [ ] **Stretch: KiCad desktop as a peer** (user, 2026-12-14: "can we make this plugin work, or at least possibly
        work, with kicad directly (via a plugin there too)?"). The add-in's server link becomes a seam (`IEcadLink`)
        with SharedCopper as its one backend now; a KiCad plugin (IPC API, `kicad-python`, KiCad 10) runs a local
