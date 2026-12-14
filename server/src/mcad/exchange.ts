@@ -5,8 +5,10 @@
 //
 // - A peer holds a model: the objects it last took from a baseline or accepted from a proposal (`acked`, a blob).
 // - SharedCopper -> peer: a baseline (the whole board), then proposals of what changed since `acked` (diff.ts).
-//   The peer answers per change; accepted changes become part of `acked`, rejected ones stay out (so they are
-//   offered again with the next proposal, until the board changes them back).
+//   The peer answers per change; accepted changes become part of `acked`, rejected ones stay out. A rejected
+//   change is remembered (`refused`) and left out of later proposals while the board's object is as it was refused
+//   (so a live peer isn't asked again at every board change); the board changing it again, or a pull `again`
+//   (the peer's Pull button), offers it again.
 // - Peer -> SharedCopper: a proposal is read into core changes (model.ts McadChange) and checked on the board now
 //   (a dry run: which changes apply), with each change's numbers, items and box for the review (lines.ts).
 //   Someone with the board open accepts or rejects each change; the accepted ones go in as one server group
@@ -215,6 +217,12 @@ export class McadExchange {
     return p;
   }
 
+  /** Whether board @a board has no peer @a id (never had, or it was unlinked). */
+  isGone(board: string, id: string): boolean {
+    const p = this.db.mcadPeer(id);
+    return !p || p.board !== board;
+  }
+
   /** Whether @a token is peer @a id's link code (false for a file peer, an unknown peer, or no token). */
   isLinkCode(board: string, id: string, token: string | null): boolean {
     const p = this.db.mcadPeer(id);
@@ -354,15 +362,19 @@ export class McadExchange {
     const objects = objectsOf(model);
     const n = await this.store(p, { direction: "out", kind: "baseline", status: "done", seq, by, answers: null, summary: { objects: objects.size } satisfies MessageSummary }, f.ext, text);
     await this.setAcked(p, objects);
+    await this.setRefused(p, new Map());
     this.db.setMcadIds(p.id, ctx.ids);
     this.db.setMcadPeer(p.id, { syncedSeq: seq });
     this.peersChanged(p);
     return { n, seq, text, mime: f.mime };
   }
 
-  /** What changed on the board since the peer's model, as a proposal; null when nothing did. A proposal still
-   *  unanswered is answered "not taken" first (the peer asked for a newer one). */
-  async pull(board: string, peer: string, by: string) {
+  /**
+   * What changed on the board since the peer's model, as a proposal; null when nothing did. A proposal still
+   * unanswered is answered "not taken" first (the peer asked for a newer one). A change the peer refused is left out
+   * while the board's object is as it was refused, unless @a again (it is offered again).
+   */
+  async pull(board: string, peer: string, by: string, again = false) {
     const p = this.touch(board, peer);
     const f = formatOf(p.format);
     const acked = await this.acked(p);
@@ -370,7 +382,12 @@ export class McadExchange {
     const { model, seq, name } = await this.exportNow(board);
     const now = objectsOf(model);
     const ids = this.db.mcadIds(p.id);
-    const changes = diffObjects(acked, now).map((c) => (c.change === "added" && ids.has(objectKey(c.now)) ? { ...c, change: "modified" as const } : c));
+    const all = diffObjects(acked, now).map((c) => (c.change === "added" && ids.has(objectKey(c.now)) ? { ...c, change: "modified" as const } : c));
+    // Refusals of objects the board has changed since (or changed back) no longer hold
+    const refused = await this.refused(p);
+    const still = new Map(again ? [] : all.flatMap((c) => (refused.get(objectKey(c.now)) === refusal(c) ? [[objectKey(c.now), refusal(c)] as const] : [])));
+    if (still.size !== refused.size) await this.setRefused(p, still);
+    const changes = all.filter((c) => !still.has(objectKey(c.now)));
     for (const m of this.db.mcadMessages(p.id)) if (m.direction === "out" && m.kind === "proposal" && m.status === "pending") this.db.setMcadMessageStatus(p.id, m.n, "answered");
     this.peersChanged(p);
     if (!changes.length) return null;
@@ -396,17 +413,23 @@ export class McadExchange {
     const offer = JSON.parse(dec.decode((await this.blobs.get(this.key(p, `${proposal.n}.offer.json`)))!)) as { changes: ObjectChange[]; ids: Record<string, ExternalId | null> };
     const offered = offer.changes;
     const acked = (await this.acked(p))!;
+    const refused = await this.refused(p);
     const ids = new Map<string, ExternalId | null>();
     let taken = 0;
     for (const c of offered) {
       const key = objectKey(c.now);
-      if (answer.accepted.get(key) !== true) continue;
+      if (answer.accepted.get(key) !== true) {
+        refused.set(key, refusal(c));
+        continue;
+      }
+      refused.delete(key);
       taken++;
       if (c.change === "removed") acked.delete(key);
       else acked.set(key, c.now);
       ids.set(key, c.change === "removed" ? null : (offer.ids[key] ?? null));
     }
     await this.setAcked(p, acked);
+    await this.setRefused(p, refused);
     this.db.setMcadIds(p.id, ids);
     const summary = { ...(proposal.summary as MessageSummary) };
     summary.changes = summary.changes?.map((c) => ({ ...c, accepted: answer.accepted.get(c.id) === true }));
@@ -806,7 +829,20 @@ export class McadExchange {
   private async setOwned(p: McadPeerRow, objects: Set<string>) {
     await this.blobs.put(this.key(p, "owned.json"), enc.encode(JSON.stringify([...objects].sort())));
   }
+
+  /** The changes peer @a p refused: object key -> the change as refused (`refusal`). */
+  private async refused(p: McadPeerRow): Promise<Map<string, string>> {
+    const data = await this.blobs.get(this.key(p, "refused.json"));
+    return new Map(data ? Object.entries(JSON.parse(dec.decode(data)) as Record<string, string>) : []);
+  }
+
+  private async setRefused(p: McadPeerRow, refused: Map<string, string>) {
+    await this.blobs.put(this.key(p, "refused.json"), enc.encode(JSON.stringify(Object.fromEntries(refused))));
+  }
 }
+
+/** A change as the peer refused it: the same text while the board's object stays as it was. */
+const refusal = (c: ObjectChange) => JSON.stringify([c.change, c.now]);
 
 /**
  * A peer's waiting proposals as one: every change keyed "<n>:<id>"; for something more than one proposal

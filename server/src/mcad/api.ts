@@ -106,19 +106,31 @@ function bearer(req: IncomingMessage) {
   return m ? m[1] : null;
 }
 
+/** Whether @a method on @a rest (the path after `mcad`) is one of the calls an "api" peer makes itself. */
+function peerCallPath(method: string | undefined, rest: string[]) {
+  if (method === "POST") return rest.length === 2 && ["baseline", "pull", "answer", "proposals"].includes(rest[1]);
+  return method === "GET" && ((rest[1] === "messages" && rest.length <= 3) || (rest[1] === "events" && rest.length === 2));
+}
+
+/** A link code @a req carries for a peer that no longer exists (a Bearer that isn't an account's API key, scp_). */
+function goneLink(exchange: McadExchange, req: IncomingMessage, board: string, rest: string[]) {
+  const code = bearer(req);
+  return !!code && !code.startsWith("scp_") && peerCallPath(req.method, rest) && exchange.isGone(board, rest[0] ?? "");
+}
+
 /**
  * Whether @a req, for @a rest (the path after `mcad`) of @a board, is an "api" peer's own call, which its link code
  * authorizes instead of an account: baseline, pull, answer and its proposals (POST; the code is checked in mcadApi,
  * so a missing or wrong one is 401 or 403), and reading its messages (GET, which is how it fetches the board's
- * answers) when it sends its code. A GET without the peer's code is the page's, under the board's access.
+ * answers) and events when it sends its code. A GET without the peer's code is the page's, under the board's
+ * access. A link code for a peer that was unlinked is the peer's call too, answered 410 (mcadApi).
  */
 export function mcadPeerCall(exchange: McadExchange, req: IncomingMessage, board: string, rest: string[]) {
   const peer = rest[0] ?? "";
-  if (req.method === "POST")
-    return rest.length === 2 && ["baseline", "pull", "answer", "proposals"].includes(rest[1]) && exchange.hasLinkCode(board, peer);
-  if (req.method !== "GET") return false;
-  const reads = (rest[1] === "messages" && rest.length <= 3) || (rest[1] === "events" && rest.length === 2);
-  return reads && exchange.isLinkCode(board, peer, bearer(req));
+  if (!peerCallPath(req.method, rest)) return false;
+  if (goneLink(exchange, req, board, rest)) return true;
+  if (req.method === "POST") return exchange.hasLinkCode(board, peer);
+  return exchange.isLinkCode(board, peer, bearer(req));
 }
 
 /**
@@ -173,6 +185,7 @@ export async function mcadApi(exchange: McadExchange, json: Json, req: IncomingM
     }
     const peer = rest[0];
     const what = rest[1] ?? "";
+    if (goneLink(exchange, req, board, rest)) throw new McadError(410, "this link was removed on SharedCopper: link the board again");
     if (what === "") {
       if (method === "GET") return json(res, 200, exchange.peerInfo(board, peer));
       if (method === "PATCH") {
@@ -229,7 +242,7 @@ export async function mcadApi(exchange: McadExchange, json: Json, req: IncomingM
       return message(res, r.n, r.seq, r.mime, r.text);
     }
     if (what === "pull") {
-      const r = await exchange.pull(board, peer, by);
+      const r = await exchange.pull(board, peer, by, query.get("again") === "1");
       if (!r) {
         res.writeHead(204, { "Cache-Control": "no-store" });
         return res.end();

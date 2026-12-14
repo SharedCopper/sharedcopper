@@ -772,7 +772,8 @@ History's diff; **Apply** applies them for everyone (one `Ctrl+Z`), answers the 
 badge shows while a proposal is waiting, on every page of the board ([docs/design/mcad-panel.md](design/mcad-panel.md)).
 
 Linking the SolidWorks add-in produces a **link code**, shown once on the page: the add-in sends it on each call as
-`Authorization: Bearer <code>` (no code: `401`, wrong code: `403`); the server keeps only its SHA-256. An IDX 3.0 file
+`Authorization: Bearer <code>` (no code: `401`, wrong code: `403`, a code for a link since removed: `410`); the server
+keeps only its SHA-256. An IDX 3.0 file
 tool (CircuitWorks) has no code and no program of its own: users download its files and upload its replies on the board
 page.
 
@@ -806,7 +807,9 @@ POST   /mcad/<peer>/proposals/<n>/answer  {accept: [change ids], by}: apply them
 
 The peer's own calls (an "api" peer sends Authorization: Bearer <link code>):
 POST   /mcad/<peer>/baseline?by=          the whole board (the peer takes it as its model)
-POST   /mcad/<peer>/pull?by=              what changed since the peer's model, as a proposal (204: nothing)
+POST   /mcad/<peer>/pull?by=&again=       what changed since the peer's model, as a proposal (204: nothing); a change
+                                          the peer refused is left out while the board's object stays as refused,
+                                          unless again=1
 POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (IDX response)
 POST   /mcad/<peer>/proposals             the peer's proposal (IDX) -> {n, summary: per change, does it apply,
                                           applied?: {seq, accepted, rejected} when it went in without review}

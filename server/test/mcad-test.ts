@@ -18,7 +18,8 @@
 //     answer: one group, both proposals answered (superseded, skipped), every page told
 //  6. live sync: a listening peer hears board changes (at most once a second), its answers, and being unlinked
 //     (also over HTTP, as server-sent events); a proposal changing only what the peer made goes in at once (on by
-//     default, per peer), one that also changes anything else waits for review
+//     default, per peer), one that also changes anything else waits for review; a change the peer refused isn't
+//     offered again until the board changes it again or the peer asks again; an unlinked peer's code gets 410
 //  7. a restart: the peer, its messages, and its identifiers are still there
 //
 //   node server/test/mcad-test.ts --core <dir> [--fonts <dir>] --board <file.kicad_pcb> --out <dir>
@@ -354,6 +355,42 @@ try {
   s.exchange.setPeer(board, peer.id, { autoApply: true });
   stopListening();
 
+  // A change the peer refused (a part held by mates) isn't offered again until the board changes it again, or the
+  // peer asks again (its Pull button)
+  const answerPull = async (p: { text: string } | null, yes: boolean) => {
+    if (!p) return null;
+    const read = f.readProposal(p.text, byExternal(), (await exportNow()).model);
+    const all = [...read.changes.map((c) => c.change.id), ...read.refused.map((r) => r.id)];
+    const text = f.writeAnswer({ proposal: read.id, accepted: new Map(all.map((id) => [id, yes])) }, read, { board: { id: board, name: meta.name }, by: "SolidWorks", at: Date.now(), created: meta.createdAt, ids: new Map() });
+    return s.exchange.peerAnswer(board, peer.id, text);
+  };
+  const objectsIn = async (p: { text: string } | null) => {
+    if (!p) return [];
+    const read = f.readProposal(p.text, byExternal(), (await exportNow()).model);
+    return [...read.changes.map((c) => c.object), ...read.refused.map((r) => r.what)];
+  };
+  const synced = await s.exchange.pull(board, peer.id, "Alice");
+  const syncedObjects = await objectsIn(synced);
+  const took = await answerPull(synced, true);
+  await moveB(MM);
+  const offered = await s.exchange.pull(board, peer.id, "Alice");
+  const offeredObjects = await objectsIn(offered);
+  const no = await answerPull(offered, false);
+  check("refused: the peer says no to the part's move", !!offered && offeredObjects.includes(`component:${pB.kiid}`) && no?.accepted === 0 && no.rejected === offered.changes, { offered: offeredObjects, no });
+  check("refused: the next pull leaves it out", (await s.exchange.pull(board, peer.id, "Alice")) === null);
+  // Asked again: every change it refused so far comes back, the part's move among them
+  const again = await s.exchange.pull(board, peer.id, "Alice", true);
+  const againObjects = await objectsIn(again);
+  check("refused: asked again, it is offered again", offeredObjects.every((o) => againObjects.includes(o)), { again: againObjects, offered: offeredObjects, synced: syncedObjects, took });
+  await answerPull(again, false);
+  await moveB(MM);
+  const moved2 = await s.exchange.pull(board, peer.id, "Alice");
+  const moved2Objects = await objectsIn(moved2);
+  check("refused: the board moving the part again offers it again", moved2Objects.includes(`component:${pB.kiid}`), { now: moved2Objects, offered: offeredObjects });
+  await answerPull(moved2, true);
+  const left = await s.exchange.pull(board, peer.id, "Alice", true);
+  check("refused: taken, nothing left to offer (even asked again)", left === null, await objectsIn(left));
+
   // The event stream over HTTP: hello first, then a board change, then unlinked ends it
   const live = s.exchange.addPeer(board, "SolidWorks (live)", FORMAT, "Alice");
   const json = (res: ServerResponse, code: number, body: unknown) => res.writeHead(code, { "Content-Type": "application/json" }).end(JSON.stringify(body));
@@ -378,6 +415,12 @@ try {
   check("events: a board change arrives", await until(/event: board\ndata: \{"seq":\d+\}\n\n/), text);
   s.exchange.removePeer(board, live.id);
   check("events: unlinked, and the stream ends", (await until(/event: unlinked\ndata: \{\}\n\n/)) && (await reader.read()).done, text);
+  // Its link code afterwards: 410, not the board's access (which would be 401 on a private board)
+  const goneAt = (method: string, what: string, code: string) => mcadPeerCall(s.exchange, req(method, code), board, [live.id, what]);
+  check("unlinked: its code's calls are still the peer's (not an API key's)", goneAt("GET", "events", live.token!) && goneAt("POST", "pull", live.token!) && !goneAt("GET", "events", "scp_key"));
+  const gone = await fetch(`http://127.0.0.1:${port}/${live.id}/events`, { headers: { authorization: `Bearer ${live.token}` } });
+  const gonePull = await fetch(`http://127.0.0.1:${port}/${live.id}/pull`, { method: "POST", headers: { authorization: `Bearer ${live.token}` } });
+  check("unlinked: its code gets 410 Gone", gone.status === 410 && gonePull.status === 410 && /link the board again/.test(((await gone.json()) as { error: string }).error), [gone.status, gonePull.status]);
   http.close();
 
   // ---- 7. a restart
