@@ -41,4 +41,12 @@ A commit pushed to a project's GitHub mirror comes into SharedCopper within seco
   the App's form, so the user makes it.
 - Pre-existing bug fixed on the way: MirrorService.retry looked the mirror up by project id (`a2eb038`).
 
+## Open questions
+
+1. Subscribe to the **Repository** event too, plus a handler for it? A repo renamed or transferred
+   (`repository.renamed`/`transferred`) breaks push matching, since mirrors store the old `owner/name`. A
+   deleted one (`deleted`) only shows up at the next sync, as an error. The handler would update the stored
+   name, or flag the mirror. Recommend: yes; tick it now. The server answers 202 until the handler ships.
+   `installation` and `installation_repositories` arrive without subscribing.
+
 ## Progress
