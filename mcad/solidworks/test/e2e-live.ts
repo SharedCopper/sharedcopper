@@ -3,11 +3,13 @@
 // Live sync end to end against a real SharedCopper server (plans/mcad-sync.md step 6, last sub-step), in a hidden
 // SolidWorks through SwHarness, on a test board someone linked on the board page (MCAD panel, Link SolidWorks):
 //
-//   SC_LINK=<link> SC_CODE_FILE=<file> SC_TOKEN_FILE=<file> node mcad/solidworks/test/e2e-live.ts <work dir>
+//   SC_LINK=<link> SC_CODE_FILE=<file> SC_TOKEN_FILE=<file> [SC_ASM=<assembly>] node mcad/solidworks/test/e2e-live.ts <work dir>
 //
 // SC_CODE_FILE holds the link's code, SC_TOKEN_FILE an API token (Settings, API keys) of an account that can edit
 // the board: it stands in for the person on the board page (the review's answer, the Auto-apply switch, Unlink:
-// the MCAD panel's calls) and moves a footprint as an editor would (MCP move_items).
+// the MCAD panel's calls) and moves a footprint as an editor would (MCP move_items). SC_ASM skips the import and uses an
+// assembly already imported from this link (link-import) and still in sync with the board: a real board can take half
+// an hour to import (131 footprints and 703 pads: 34 minutes).
 //
 //  1. link and import; mates on the board's side, top, a top edge, a hole and a component (MateFixture.BuildAny)
 //  2. pull (nothing new); SolidWorks moves component S: it goes for review, the review accepts it, the answer comes
@@ -45,7 +47,7 @@ function check(name: string, ok: boolean, detail = "") {
 
 function run(...args: string[]): Promise<{ code: number; out: string }> {
   return new Promise((done) =>
-    execFile(harness, args, { encoding: "utf8", timeout: 900_000 }, (err, stdout, stderr) => {
+    execFile(harness, args, { encoding: "utf8", timeout: 3_600_000 }, (err, stdout, stderr) => {
       done({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out: `${stdout ?? ""}${stderr ?? ""}` });
     }),
   );
@@ -145,16 +147,22 @@ try {
   const before = await footprints();
 
   // 1
-  const dir = join(work, `board-${Date.now()}`);
-  const imp = await run("link-import", LINK, CODE, dir, "e2e");
-  check("link and import", imp.code === 0 && /ok {3}import/.test(imp.out), imp.out.split("\n").filter((l) => /ok|FAIL|Exception/.test(l)).join(" | "));
-  asm = join(dir, "e2e.SLDASM");
+  if (process.env.SC_ASM) asm = resolve(process.env.SC_ASM);
+  else {
+    const into = join(work, `board-${Date.now()}`);
+    const imp = await run("link-import", LINK, CODE, into, "e2e");
+    check("link and import", imp.code === 0 && /ok {3}import/.test(imp.out), imp.out.split("\n").filter((l) => /ok|FAIL|Exception/.test(l)).join(" | "));
+    asm = join(into, "e2e.SLDASM");
+  }
+  const dir = dirname(asm);
   const comps = (await run("components", asm)).out
     .split("\n")
     .map((l) => /^component (\S+) (\S+) (\S+) (top|bottom)/.exec(l.trim()))
     .filter((x): x is RegExpExecArray => !!x)
     .map((x) => ({ ref: x[1], x: Number(x[2]), y: Number(x[3]), top: x[4] === "top" }));
-  const tops = comps.filter((c) => c.top && before.some((f) => f.ref === c.ref));
+  // Mounting holes (H1...) last: they're holes in the board too, a poor stand-in for a component.
+  const hole = (ref: string) => Number(/^H\d/.test(ref));
+  const tops = comps.filter((c) => c.top && before.some((f) => f.ref === c.ref)).sort((a, b) => hole(a.ref) - hole(b.ref));
   if (tops.length < 2) throw new Error(`the test board needs two top-side footprints; it has ${tops.map((c) => c.ref).join(", ") || "none"}`);
   const M = tops[0].ref;
   const S = tops[1].ref;
