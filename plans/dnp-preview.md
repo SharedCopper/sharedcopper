@@ -61,7 +61,7 @@ sets it on its three applied Update PCBs; the second follows a Footprint change 
 - [ ] kicad#26297: posted by mistake (Cameron asked for a draft only). KiCad's bot closed it 2026-12-14 12:40 PM PST
   (20:40Z) as `status::incomplete-report`: no full version info, not on the template. A template-form redraft
   (10.0.8 About block from `kicad-cli version --format about`; 10.0.8 has the same code) passed a Gemini 4 Neon review;
-  editing and reopening wait for Cameron's yes
+  body replaced with it 2026-12-14 1:10 PM PST (21:10Z) on Cameron's yes; still closed, reopening waits for a yes
 
 ## Upstream (posted as kicad#26297)
 
