@@ -25,10 +25,20 @@ A commit pushed to a project's GitHub mirror comes into SharedCopper within seco
 1. [x] Server: route, signature check, `MirrorService.pushed`, config
 2. [x] Tests: `server/test/github-webhook-test.ts` (4 pass)
 3. [x] Docs: deploy.md (env, App settings, mirrors' limits), guide/git.md
-4. [ ] Push; deploy (current step)
-5. [ ] User: make a secret; ops change (secret file + env) staged, the user's yes, applied
-6. [ ] User: App webhook settings (URL, secret, Push event); a test push syncs
+4. [x] Pushed `40757f3` (and the retry fix `a2eb038`); the image builds, Renovate deploys it
+5. [ ] User (current step): run the scratchpad's `webhook-secret.sh` (makes the secret, sets the ops repo's GitHub
+   secret `JACKSON_SHAREDCOPPER_GITHUB_WEBHOOK_SECRET`, copies it), and fill the App's webhook form with it (Active,
+   URL, secret, Push event)
+6. [ ] Ops change, staged for the user's yes: `env.json` `SHAREDCOPPER_GITHUB_WEBHOOK_SECRET: {}`; `prepare.sh`
+   writes `secret_github_webhook_secret`; `compose.yml` mounts it at `/run/secrets/github-webhook-secret` and sets
+   `GITHUB_WEBHOOK_SECRET_FILE`. Only after step 5 (prepare.sh fails on an empty secret)
+7. [ ] Check: the App's Recent Deliveries show the ping 200 after the deploy; a test push syncs
 
 ## Findings
+
+- The ops deploy fills `.env` from the ops repo's GitHub secrets named `JACKSON_<NAME>` (`gh secret list -R
+  cinderblock/ops`); a value only the server should make uses env.json's `generate`, but this one must also go in
+  the App's form, so the user makes it.
+- Pre-existing bug fixed on the way: MirrorService.retry looked the mirror up by project id (`a2eb038`).
 
 ## Progress
