@@ -1037,16 +1037,21 @@ organization's settings for an org-owned App):
 - **Callback URL**: `<PUBLIC_URL>/api/auth/callback/github` (the App is also the server's GitHub sign-in:
   `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`); **Request user authorization (OAuth) during installation**: off;
   **Webhook**: **Active** unchecked (no webhook yet).
-- **Repository permissions**: **Contents: Read and write** and **Metadata: Read-only** (required).
+- **Repository permissions**: **Contents: Read and write**, **Metadata: Read-only**, and **Workflows: Read and write**
+  (all required). A project's repository can hold `.github/workflows/` files (pushed to SharedCopper like any other
+  file), and GitHub refuses an App's push that adds or changes one without Workflows, so the mirror's sync would fail.
 - **Account permissions**: **Email addresses: Read-only** (required for sign-in). Without it GitHub refuses the
   sign-in's `/user/emails`, so no GitHub email counts as verified: linking GitHub in Settings fails with `unable to
   link account`, and a user whose GitHub email is private can't sign in at all. Nothing else: no organization
   permissions, no events.
-- **Where can this GitHub App be installed?**: Only on this account.
+- **Where can this GitHub App be installed?**: **Any account** when the server's users mirror to their own
+  repositories (as on app.sharedcopper.com); **Only on this account** when every mirror is in the App owner's account.
 - After **Create GitHub App**: note the **App ID**; under **Private keys**, click **Generate a private key** and place
   the downloaded `.pem` on the server as a secret file (never in git); set `GITHUB_APP_ID` and
   `GITHUB_APP_PRIVATE_KEY_FILE`.
 - **Install App** → select the account → **Only select repositories**: choose the repositories projects mirror to.
+- A permission added later reaches an installation only once its account accepts it: **Configure** on
+  `https://github.com/apps/<app slug>/installations/new` → **Review request** → **Accept new permissions**.
 
 ## Storage and restarts
 
