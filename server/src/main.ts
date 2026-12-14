@@ -60,6 +60,8 @@
 //   THUMBNAIL_QUIET_S (60)                     draw a changed project's thumbnails (thumbnails.ts) once it has been
 //                                              this quiet (at most 10 minutes after its first change)
 //   GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_FILE SharedCopper's GitHub App (mirrors on GitHub); both or neither
+//   GITHUB_WEBHOOK_SECRET_FILE                 the App's webhook secret: POST /api/github/webhook (github-webhook.ts)
+//                                              syncs a mirror pushed to on GitHub. Needs the App; unset: no webhook
 //   GITHUB_API_URL, GITHUB_URL                 GitHub's API and web origins (https://api.github.com,
 //                                              https://github.com; GitHub Enterprise Server's instead)
 //   MIRROR_KEY_FILE                            32 bytes, base64: encrypts mirrors' tokens at rest
@@ -162,6 +164,7 @@ import { Thumbnails } from "./thumbnails.ts";
 import { LISTS_VIEW_KEY } from "../../app/src/viewstate-keys.ts";
 import { isPersonalKind, isThumbnailKind, THUMBNAIL_IMAGE_MAX_BYTES } from "../../app/src/thumbnail-kinds.ts";
 import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
+import { githubWebhook, readWebhookSecret } from "./github-webhook.ts";
 import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
 import { CHECKPOINT_REPLAY_MS, DocSession } from "./session.ts";
 import { unzipSync, zipSync } from "fflate";
@@ -230,6 +233,7 @@ const cfg = {
   thumbnailQuietS: Number(env.THUMBNAIL_QUIET_S ?? 60),
   githubAppId: env.GITHUB_APP_ID || null,
   githubAppKeyFile: env.GITHUB_APP_PRIVATE_KEY_FILE || null,
+  githubWebhookSecretFile: env.GITHUB_WEBHOOK_SECRET_FILE || null,
   githubApiUrl: env.GITHUB_API_URL || "https://api.github.com",
   githubUrl: env.GITHUB_URL || "https://github.com",
   mirrorKeyFile: env.MIRROR_KEY_FILE || null,
@@ -251,6 +255,7 @@ if (!Number.isFinite(cfg.thumbnailQuietS) || cfg.thumbnailQuietS < 0)
   throw new Error(`THUMBNAIL_QUIET_S must be a number of seconds, 0 or more (got ${JSON.stringify(env.THUMBNAIL_QUIET_S)})`);
 if (!cfg.githubAppId !== !cfg.githubAppKeyFile)
   throw new Error("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_FILE go together: set both (a GitHub App for mirrors) or neither");
+if (cfg.githubWebhookSecretFile && !cfg.githubAppId) throw new Error("GITHUB_WEBHOOK_SECRET_FILE is the GitHub App's webhook secret: it needs GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_FILE too");
 for (const [k, v] of [["GITHUB_API_URL", cfg.githubApiUrl], ["GITHUB_URL", cfg.githubUrl]] as const)
   if (!/^https?:\/\/[^/]/.test(v)) throw new Error(`${k} must be an http(s) URL (got ${JSON.stringify(v)})`);
 if (cfg.publicUrl && !/^https?:\/\/[^/]+$/.test(cfg.publicUrl))
@@ -442,6 +447,10 @@ if (gitBridge && db && projects) {
   mirrors = new MirrorService({ db, bridge: gitBridge, has: (id) => known.has(id), app, secrets, everyMs: cfg.mirrorEveryH * 3600_000 });
   console.log(`mirrors: ${db.mirrors().length}, every ${cfg.mirrorEveryH} h; GitHub App ${app ? `${cfg.githubAppId} at ${cfg.githubUrl}` : "not set"}; token key ${secrets ? "set" : "not set"}`);
 }
+// The App's webhook (github-webhook.ts): a push to a GitHub mirror syncs it at once
+const webhookSecret = cfg.githubWebhookSecretFile ? readWebhookSecret(cfg.githubWebhookSecretFile) : null;
+if (webhookSecret && !mirrors) throw new Error("GITHUB_WEBHOOK_SECRET_FILE is set, but this server has no mirrors (they need a data dir and its git remote)");
+console.log(`GitHub webhook: ${webhookSecret ? "POST /api/github/webhook" : "off (no GITHUB_WEBHOOK_SECRET_FILE)"}`);
 
 // MCAD peers of the boards (plans/mcad-sync.md): their state is in the data dir
 // pages of a board hear of its proposals and answers (the MCAD panel); a board nobody has open is not opened for it
@@ -1664,6 +1673,10 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
   if (auth && accounts && access && setup && quotas && (await accountsRoute({ auth, accounts, access, thumbnailOf, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged, quotas, terms }, req, res, parts))) return;
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
+  if (parts[0] === "api" && parts[1] === "github" && parts[2] === "webhook" && parts.length === 3) {
+    if (!webhookSecret || !mirrors) return json(res, 404, { error: "this server has no GitHub webhook (GITHUB_WEBHOOK_SECRET_FILE)" });
+    return githubWebhook(req, res, webhookSecret, mirrors);
+  }
   if (feedbackHttp && (await feedbackRoute(feedbackHttp, req, res, parts, url.searchParams))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);

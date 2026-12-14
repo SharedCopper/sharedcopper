@@ -14,9 +14,9 @@
 //    with a fine-grained token), the token kept encrypted (MirrorSecrets, the server's MIRROR_KEY_FILE).
 // MirrorService keeps each repo's mirror (db.ts git_mirrors, set through the API by the repo's admins; a GitHub App
 // mirror also needs their GitHub sign-in to reach that repository), runs the syncs (one at a time per project), the daily schedule (each mirror
-// when its last attempt is GIT_MIRROR_EVERY_H old), the sync shortly after a version is named, and one more
-// sync a while after one whose renders asked for a retry (a library out of reach), and records each outcome
-// for the project list.
+// when its last attempt is GIT_MIRROR_EVERY_H old), the sync shortly after a version is named or a push to a GitHub
+// mirror (the App's webhook: github-webhook.ts), and one more sync a while after one whose renders asked for a retry
+// (a library out of reach), and records each outcome for the project list.
 
 import { createAppAuth } from "@octokit/auth-app";
 import { request } from "@octokit/request";
@@ -211,8 +211,8 @@ export class MirrorConfigError extends Error {}
 /** How the last sync went (git_mirrors.status). */
 export interface MirrorStatus {
   at: number;
-  /** retry: a render asked for one (FileGitBridge's renders branch). */
-  trigger: "daily" | "named" | "api" | "new" | "retry";
+  /** retry: a render asked for one (FileGitBridge's renders branch); push: the GitHub App's webhook. */
+  trigger: "daily" | "named" | "api" | "new" | "retry" | "push";
   result: MirrorOutcome["result"] | "error";
   /** One line for people. */
   message: string;
@@ -285,6 +285,7 @@ export class MirrorService {
   private readonly fail: (msg: string) => void;
   private timer: NodeJS.Timeout | null = null;
   private readonly soonTimers = new Map<string, NodeJS.Timeout>();
+  private readonly pushTimers = new Map<string, NodeJS.Timeout>();
   private readonly retryTimers = new Map<string, NodeJS.Timeout>();
   private readonly running = new Map<string, Promise<MirrorStatus>>();
   private stopped = false;
@@ -342,7 +343,7 @@ export class MirrorService {
   async stop() {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
-    for (const t of [...this.soonTimers.values(), ...this.retryTimers.values()]) clearTimeout(t);
+    for (const t of [...this.soonTimers.values(), ...this.pushTimers.values(), ...this.retryTimers.values()]) clearTimeout(t);
     await Promise.allSettled(this.running.values());
   }
 
@@ -437,6 +438,33 @@ export class MirrorService {
     }, this.soonMs);
     t.unref();
     this.soonTimers.set(project, t);
+  }
+
+  /**
+   * GitHub says a push to @a fullName (owner/name) moved @a ref to @a after (github-webhook.ts): each project whose
+   * GitHub App mirror is that repository's branch syncs in a moment (a burst of pushes syncs once), unless @a after
+   * is what SharedCopper's last sync left there (its own push, coming back). The projects that will sync.
+   */
+  pushed(fullName: string, ref: string, after: string): string[] {
+    if (this.stopped) return [];
+    const out: string[] = [];
+    for (const row of this.db.mirrors()) {
+      if (row.kind !== "github-app" || row.repo?.toLowerCase() !== fullName.toLowerCase() || ref !== `refs/heads/${row.branch}`) continue;
+      const project = this.projectOf(row);
+      if (!project || !this.has(project)) continue;
+      out.push(project);
+      clearTimeout(this.pushTimers.get(project));
+      const t = setTimeout(() => {
+        this.pushTimers.delete(project);
+        const now = this.db.mirror(row.repoId);
+        const last = now?.status as MirrorStatus | null | undefined;
+        if (!now || (last && last.result !== "error" && last.ours === after)) return;
+        void this.sync(project, "push").catch(() => undefined);
+      }, this.soonMs);
+      t.unref();
+      this.pushTimers.set(project, t);
+    }
+    return out;
   }
 
   /** A render asked for a retry: sync the project's mirror once more in retryMs. */

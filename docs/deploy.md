@@ -90,7 +90,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 | `QUOTAS` | Required with `DATA_DIR` | `off` (no limits), or each org's limits: `private-repos=<n>,storage=<size>,job-minutes=<n>,open-docs=<n>`, any of them (a quota left out has no limit; sizes in SI units, `500MB`, `2GB`). [Usage quotas](#usage-quotas). Required (a server with a data dir stops at startup without it, or with anything it can't read) |
 | `CACHE_PURGE` | Required when `PUBLIC_REPOS=allow` | `cloudflare` or `none`: how a change of who may read a repo signed out reaches the edge cache, which keeps public repos' answers for up to a minute ([Caching](#caching)). `none`: there is no shared cache in front of the server (or you accept a minute of stale public answers) |
 | `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | (none; required with `CACHE_PURGE=cloudflare`) | The zone the server's hostname is in (its 32-character ID on the zone's overview page) and an account API token with the permission Zone › Cache Purge on that zone only: the server purges by `Cache-Tag`. `CLOUDFLARE_API_URL` (default `https://api.cloudflare.com/client/v4`) is for tests |
-| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_API_URL`, `GITHUB_URL`, `MIRROR_KEY_FILE`, `GIT_MIRROR_EVERY_H` | (none) | Projects' mirrors on GitHub or another git host: [Mirrors](#mirrors-github-or-another-git-host-b3c) |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_WEBHOOK_SECRET_FILE`, `GITHUB_API_URL`, `GITHUB_URL`, `MIRROR_KEY_FILE`, `GIT_MIRROR_EVERY_H` | (none) | Projects' mirrors on GitHub or another git host: [Mirrors](#mirrors-github-or-another-git-host-b3c) |
 
 #### Autoroute, KiCad assets, and source offer
 
@@ -1009,7 +1009,10 @@ the project's card.
   (`403 Sign in with GitHub first` without one; `400 ... can't push to owner/name` or `... can't reach owner/name
   through SharedCopper's GitHub App` otherwise). This requires `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` to be the
   App's own client.
-- **Limits**: No webhooks yet (they need a public URL), so commits made on the mirror arrive at the next sync. A push
+- **Webhook**: with the GitHub App's webhook set up (`GITHUB_WEBHOOK_SECRET_FILE`, [below](#setting-up-the-github-app)),
+  a push to a GitHub mirror's branch syncs that project about 5 seconds later (its own pushes coming back are
+  skipped). The server must be reachable from GitHub at `<PUBLIC_URL>/api/github/webhook`.
+- **Limits**: Token mirrors (GitLab, Gitea, Forgejo/Codeberg) have no webhook: their commits arrive at the next sync. A push
   from SharedCopper triggers no CI (GitHub Actions, GitLab CI, Forgejo Actions): the mirror's workflows pass through
   SharedCopper's commits, but every commit SharedCopper writes includes `[skip ci]`, which these CIs skip when present
   on the newest commit. Your own commits run CI as usual.
@@ -1023,6 +1026,7 @@ the project's card.
 |---|---|---|
 | `GITHUB_APP_ID` | (none) | The GitHub App's App ID (on its settings page). Set both or neither with `GITHUB_APP_PRIVATE_KEY_FILE` |
 | `GITHUB_APP_PRIVATE_KEY_FILE` | (none) | Path to the App's private key (`.pem`, as downloaded from GitHub), e.g. a Docker secret at `/run/secrets/github-app.pem`, readable by uid 1000 |
+| `GITHUB_WEBHOOK_SECRET_FILE` | (none) | Path to a file holding the App's webhook secret (at least 20 characters: `openssl rand -hex 32`), e.g. a Docker secret at `/run/secrets/github-webhook-secret`, readable by uid 1000. Set: `POST /api/github/webhook` takes GitHub's signed push events (any other signature: `401`). Unset: no webhook (`404`). Needs `GITHUB_APP_ID` |
 | `GITHUB_API_URL`, `GITHUB_URL` | `https://api.github.com`, `https://github.com` | For GitHub Enterprise Server: its API (`https://<host>/api/v3`) and web origins |
 | `MIRROR_KEY_FILE` | (none) | Path to a file with 32 random bytes, base64 (`openssl rand -base64 32`): encrypts the tokens of token mirrors. Needed only for token mirrors |
 | `GIT_MIRROR_EVERY_H` | `24` | Hours between a mirror's syncs (must be more than 0) |
@@ -1036,14 +1040,15 @@ organization's settings for an org-owned App):
   or `https://github.com/sharedcopper/sharedcopper`.
 - **Callback URL**: `<PUBLIC_URL>/api/auth/callback/github` (the App is also the server's GitHub sign-in:
   `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`); **Request user authorization (OAuth) during installation**: off;
-  **Webhook**: **Active** unchecked (no webhook yet).
+  **Webhook**: **Active**, **Webhook URL** `<PUBLIC_URL>/api/github/webhook`, **Secret** the contents of
+  `GITHUB_WEBHOOK_SECRET_FILE`; or **Active** unchecked for no webhook (mirrors then sync on their schedule).
 - **Repository permissions**: **Contents: Read and write**, **Metadata: Read-only**, and **Workflows: Read and write**
   (all required). A project's repository can hold `.github/workflows/` files (pushed to SharedCopper like any other
   file), and GitHub refuses an App's push that adds or changes one without Workflows, so the mirror's sync would fail.
 - **Account permissions**: **Email addresses: Read-only** (required for sign-in). Without it GitHub refuses the
   sign-in's `/user/emails`, so no GitHub email counts as verified: linking GitHub in Settings fails with `unable to
   link account`, and a user whose GitHub email is private can't sign in at all. Nothing else: no organization
-  permissions, no events.
+  permissions. **Subscribe to events**: **Push** (with the webhook; none without).
 - **Where can this GitHub App be installed?**: **Any account** when the server's users mirror to their own
   repositories (as on app.sharedcopper.com); **Only on this account** when every mirror is in the App owner's account.
 - After **Create GitHub App**: note the **App ID**; under **Private keys**, click **Generate a private key** and place
