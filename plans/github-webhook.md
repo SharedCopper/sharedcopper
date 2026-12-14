@@ -29,7 +29,8 @@ A commit pushed to a project's GitHub mirror comes into SharedCopper within seco
 5. [x] User: run the scratchpad's `webhook-secret.sh` (makes the secret, sets the ops repo's GitHub
    secret `JACKSON_SHAREDCOPPER_GITHUB_WEBHOOK_SECRET`, copies it), and fill the App's webhook form with it (Active,
    URL, secret, Push and Repository events). Secret set 2026-12-14
-5b. [ ] Repository event handler (`MirrorService.moved`/`deleted`), tests (6 pass), docs
+5b. [x] Repository event handler (`MirrorService.moved`/`deleted`), tests (6 pass), docs: `52b894a`, build run
+   49389102070 green
 6. [ ] Ops change (current step), staged for the user's yes: `env.json` `SHAREDCOPPER_GITHUB_WEBHOOK_SECRET: {}`; `prepare.sh`
    writes `secret_github_webhook_secret`; `compose.yml` mounts it at `/run/secrets/github-webhook-secret` and sets
    `GITHUB_WEBHOOK_SECRET_FILE`. Only after step 5 (prepare.sh fails on an empty secret)
