@@ -41,9 +41,11 @@ KiCad's own pcbnew selection tool runs in your browser:
   for **Show More Choices…**, or `Esc` to cancel.
 - **Selection box**: left-drag from empty space. Dragging left to right selects items fully inside the box; dragging
   right to left selects items the box touches (`Shift` adds, `Ctrl+Shift` removes).
-- **Connected tracks**: with a track, via, or pad selected, press `Tab` to add the tracks connected to it on the same
-  layer, up to the pads they reach. Press `Tab` again to follow them through vias onto the other layers. A through via
-  is on every layer, so its first `Tab` already does that.
+- **Connected tracks**: with a track, via, or pad selected, press `Tab` to add the connected tracks on the same copper
+  layer, stopping at pads (vias are passed through, not selected). Press `Tab` again to include vias and connected
+  tracks on other layers, still stopping at pads. A through via or through-hole pad is on every copper layer, so with
+  one selected the first `Tab` already selects across all layers, vias included. While a page control has keyboard
+  focus, `Tab` moves between controls instead.
 - **Selection Filter** and **Left drag**: in the right dock's **Selection Filter** panel, toggle **All items** or
   individual categories (**Locked items**, **Footprints**, **Text**, **Tracks**, **Vias**, **Pads**, **Graphics**,
   **Zones**, **Rule Areas**, **Dimensions**, **Points**, **Other items**). Right-click any category chip for **Only
