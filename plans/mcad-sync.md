@@ -127,8 +127,22 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
          `panel-test.sh` 26 pass (the event stream through the real server; the switch, on by default, off on both
          pages and stored). Ownership: `boards/<id>/mcad/<peer>/owned.json` (object keys the peer created). The switch
          reads "Auto-apply copper and keepouts created in SolidWorks" (Neon's review: a setting, not a button).
-   - [ ] Add-in in place + live ([Quasar thread](t3-thread://v2/35f7f37f-3b51-41f3-a593-17e73d49c301/mcp:d52adf56-b834-4e6b-841a-3c0f5d2e8287)).
-         It must send owned copper and keepout changes as a proposal of their own: a mixed one waits for review.
+   - [x] Add-in in place + live ([Quasar thread](t3-thread://v2/35f7f37f-3b51-41f3-a593-17e73d49c301/mcp:d52adf56-b834-4e6b-841a-3c0f5d2e8287),
+         2026-12-14, SolidWorks 2026 SP2.1, all in a hidden, muted SolidWorks):
+     - In place, keeping mates: `Sync/SketchEdit.cs` matches each sketch loop to its new loop and moves its points;
+       holes keep their own sketch entities in the holes cut (`Entry.Segments`); components move by transform; a
+       component mates hold is answered no ("U2 is held in place by mates in SolidWorks (U2 locked)"), and its holes
+       with it. `test/mates-test.ts` 16/16: seven mates (board side face, top face, front top edge, hole h1, U1's top
+       face, U2 locked) kept through an outline change (10 of 10 sketch entities kept), U1's move, hole h1's move
+       (1 of 1) and a zone change (9 of 9).
+     - Live: `Net/EventStream.cs` (SSE, backoff 1 s doubling to 60 s, a minute's silence is a dead stream; stops on
+       `unlinked`, 401, 403, 404), `Sync/LiveSync.cs` (pull on hello and board; apply when idle, else "Board
+       changed" + Apply; answers taken on `answer`; a rebuild or save sends after 2 s of quiet, owned copper and
+       keepouts as their own proposal), the task pane's Live switch (per link, on this computer). `test/live-test.ts`
+       20/20 against `mock-server.ts`'s stream: hello pulls once, a board event applied and answered, held while busy
+       until Apply, a move sent 3.7 s after its rebuild and its answer taken, a save with nothing changed sends nothing,
+       copper + move as two proposals (the copper applied at once), reconnect after a drop pulls once, unlink stops
+       and forgets the code. `link-test.ts` (the manual Send splits the same way) and `mates-test.ts` pass.
    - [ ] End to end on Quasar against app.sharedcopper.com.
 7. [ ] **Stretch: KiCad desktop as a peer** (user, 2026-12-14: "can we make this plugin work, or at least possibly
        work, with kicad directly (via a plugin there too)?"). The add-in's server link becomes a seam (`IEcadLink`)
@@ -185,6 +199,36 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
   `register.ps1` copies the build to `%LOCALAPPDATA%\SharedCopper\SolidWorks\addin` first. Per-user COM
   registration is enough; xCAD must not be the COM class's base (SolidWorks' own newer interop wins), and
   WebView2 types stay out of the add-in class's signatures.
+
+- Redrawing a sketch whole (the add-in before step 6) breaks every mate on its edges: after the outline redraw,
+  "A on the right side: error 48" (`swFeatureErrorMateBroken` = 48) on 4 of 7 mates, and the hole's peg lost its
+  face. Moving the sketch points in place kept all 7.
+- The board outline's corners are merged sketch points (11 points for 7 lines, an arc and a circle; 0 relations):
+  setting one corner moves both of its segments.
+- Moving an arc's points drags its neighbours (the solver translates attached lines): a loop that changes has every
+  point set, arc centre and radius first, then the ends. The solver leaves ~1e-6 mm ("(100, -28.000001)~90"), so
+  arcs compare by their midpoints, not their sweep in degrees. A track's 180° caps (unjoined) never settle in place
+  ("in place gave … ~174.308"): such a body is redrawn, logged (read-only appearance bodies only so far).
+- SolidWorks moves a Lock-mated component wherever it is told (`Transform2` or `IDragOperator`) and re-solves the
+  Lock around the new place (U2 sent to (72, -55.5) landed at (73.02, -61.26); drag: `DragCorrected` true, no
+  mate error). So "held by mates" is read first: fixed or fully constrained (`GetConstrainedStatus` 3) is held;
+  under-constrained (2) is moved, solved and put back if it didn't land.
+- `GetConstrainedStatus` is `swUnknownConstraint` (1) in an assembly just opened, until it is rebuilt (U1 with only a
+  free lid mated to it was refused as held until the add-in rebuilt first).
+- Persistent references aren't byte-for-byte the same in another session (every mate's reference "changed"
+  across harness runs): compare them with `IModelDocExtension.IsSamePersistentID`.
+- `ISketchSegment.GetID` is unique per segment type only (a line and an arc both "0,1"): keyed `type:id0:id1`.
+- Opening a board (`SwBoard.Open`) activates its assembly. Following the active document from the task pane would
+  bounce a person out of the board part's window, so the pane and live sync put the active document back after
+  (`SwBoard.KeepActive`) and ignore the activations they cause.
+- `ISldWorks.GetRunningCommandInfo` in a SolidWorks doing nothing gives no command ("idle check: idle" in
+  live-test), so it's usable as the "a command is running" test; an open sketch is `SketchManager.ActiveSketch`.
+- Contract: a peer deleted while the add-in wasn't listening isn't a link code any more, so `GET …/events` falls
+  through to the page's access: 401 on a private board, and on a public one `exchange.hello`'s 404 "no such MCAD
+  peer on this board". The add-in stops on 401, 403 and 404 alike ("the server doesn't know this link (unlinked,
+  or a server without live sync)"); a 410 for a deleted peer would tell those apart.
+- Contract: a refused ECAD change stays in the board's next pull, so a component held by mates is refused again on
+  every `board` event (each pull offers it again) until someone moves it back on the board or frees it.
 
 ## Open questions
 
