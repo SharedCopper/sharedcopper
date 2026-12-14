@@ -5,7 +5,7 @@
 #     items, the edit tools' selection);
 #  2. the native harness and the wasm harness replay it (`core-harness select`);
 #  3. selection-check.mjs: native == wasm at every step, and the expectations hold.
-# Then the same native/wasm comparison on a grid of clicks over a dense corpus board.
+# Then the same native/wasm comparison on a grid of clicks over a dense corpus board, and Tab (Altium's) on it.
 #
 #   scripts/selection/smoke.sh [board.kicad_pcb] [dense-board.kicad_pcb]
 #   (defaults: the ESP-XB2 head test copy; KiCad's vme-wren demo)
@@ -75,4 +75,10 @@ in_image emsdk node "$ROOT/core-harness/test/selection-plan.mjs" "$CORE" "$dense
 replay grid "$dense" "$OUT/script-grid.json" || status=1
 in_image emsdk node "$ROOT/core-harness/test/selection-check.mjs" "$OUT/script-grid.json" "$OUT/native-grid.json" \
   "$OUT/wasm-grid.json" "$OUT/report-grid.json" || status=1
+
+log "Tab (Altium's) on $(basename "$dense")"
+in_image emsdk node "$ROOT/core-harness/test/selection-plan.mjs" "$CORE" "$dense" "$OUT/script-tab.json" --tab 2>&1 | tee -a "$OUT/log.txt" || status=1
+replay tab "$dense" "$OUT/script-tab.json" || status=1
+in_image emsdk node "$ROOT/core-harness/test/selection-check.mjs" "$OUT/script-tab.json" "$OUT/native-tab.json" \
+  "$OUT/wasm-tab.json" "$OUT/report-tab.json" || status=1
 exit "$status"

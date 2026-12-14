@@ -4,15 +4,17 @@
 // reference text, empty space, then writes a script of selection steps with what pcbnew's selection
 // tool does at each (expectations from PCB_SELECTION_TOOL's rules). The script is replayed by the
 // native and the wasm harness (`core-harness select`), whose answers must match each other and the
-// expectations. With --grid, the script is a grid of clicks over the whole board (no expectations).
+// expectations. With --grid, the script is a grid of clicks over the whole board (no expectations); with --tab,
+// Tab (Altium's, KiCad patch 0112) from a track and from a via on a routed board.
 //
-//   node selection-plan.mjs <kicad-web-core.mjs> <board.kicad_pcb> <script.json> [--grid N]
+//   node selection-plan.mjs <kicad-web-core.mjs> <board.kicad_pcb> <script.json> [--grid N | --tab]
 
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const [modulePath, boardPath, scriptPath, ...rest] = process.argv.slice(2);
 const gridN = rest[0] === "--grid" ? Number(rest[1] || 40) : 0;
+const tabOnly = rest[0] === "--tab";
 const { default: create } = await import(pathToFileURL(modulePath).href);
 const core = await create();
 const cfg = "/home/web_user/.config/kicad";
@@ -46,6 +48,73 @@ if (gridN) {
   writeFileSync(scriptPath, JSON.stringify({ viewer, steps }, null, 1));
   console.error(`grid script: ${steps.length} steps`);
   process.exit(0);
+}
+
+if (tabOnly) {
+  core.selectionConfigure(A, JSON.stringify({ platform: "linux", dragAction: "dragSelected" }));
+  const steps = [{ op: "configure", config: { platform: "linux", dragAction: "dragSelected" } }];
+  const step = (s, expect) => steps.push(expect ? { ...s, expect } : s);
+  // Tab (Altium's, KiCad patch 0112): a track's connected tracks on its layer, then across vias; a through
+  // via's first Tab is already across every layer. The planner checks what each answer must be from the items
+  // themselves (layer, class, net); the script then asks the replays for the same answers.
+  const tabFails = [];
+  const info = new Map();
+  const infoOf = (k) => info.get(k) ?? (info.set(k, J(core.itemInfo(A, k))), info.get(k));
+  const tabRun = (start, presses) => {
+    core.selectionSet(A, JSON.stringify([start]));
+    return Array.from({ length: presses }, () => J(core.selectionExpandConnection(A)));
+  };
+  const tracks = J(core.listItems(A, "PCB_TRACK", 0)).filter((t) => !t.locked);
+  const vias = J(core.listItems(A, "PCB_VIA", 0)).filter((v) => !v.locked);
+  let Tt = null, Vt = null;
+  for (const t of tracks.slice(0, 400)) {
+    const [r1, r2, r3] = tabRun(t.kiid, 3);
+    if (r1.grew && r2.grew && !r3.grew) {
+      Tt = { kiid: t.kiid, r1, r2 };
+      break;
+    }
+  }
+  for (const v of vias.slice(0, 200)) {
+    const [r1, r2] = tabRun(v.kiid, 2);
+    if (r1.grew && !r2.grew) {
+      Vt = { kiid: v.kiid, r1 };
+      break;
+    }
+  }
+  if (!Tt) tabFails.push("no track whose first and second Tab both add tracks");
+  if (!Vt) tabFails.push("no via whose first Tab adds tracks");
+  if (Tt) {
+    const t = infoOf(Tt.kiid);
+    const s1 = Tt.r1.selection, s2 = Tt.r2.selection;
+    if (!s1.includes(Tt.kiid)) tabFails.push("first Tab dropped the track");
+    for (const k of s1) {
+      const i = infoOf(k);
+      if (i.class !== "PCB_TRACK" && i.class !== "PCB_ARC") tabFails.push(`first Tab took a ${i.class}`);
+      else if (i.layer !== t.layer) tabFails.push(`first Tab left ${t.layer} for ${i.layer}`);
+    }
+    if (!s1.every((k) => s2.includes(k))) tabFails.push("second Tab dropped what the first took");
+    if (!s2.some((k) => infoOf(k).class === "PCB_VIA")) tabFails.push("second Tab took no via");
+    if (!s2.every((k) => infoOf(k).net === t.net)) tabFails.push(`second Tab left net ${t.net}`);
+  }
+  if (Vt) {
+    const layers = new Set(Vt.r1.selection.filter((k) => infoOf(k).class !== "PCB_VIA").map((k) => infoOf(k).layer));
+    if (layers.size < 2) tabFails.push(`a through via's first Tab kept to ${[...layers]}`);
+  }
+  for (const f of tabFails) console.error(`FAIL Tab: ${f}`);
+  if (Tt) {
+    step({ op: "set", kiids: [Tt.kiid], label: "Tab: one track" });
+    step({ op: "expandConnection", label: "Tab: its tracks on its layer" }, { grew: true, selection: Tt.r1.selection });
+    step({ op: "expandConnection", label: "Tab again: across vias" }, { grew: true, selection: Tt.r2.selection });
+    step({ op: "expandConnection", label: "Tab a third time: nothing more" }, { grew: false, selection: Tt.r2.selection });
+  }
+  if (Vt) {
+    step({ op: "set", kiids: [Vt.kiid], label: "Tab: one via" });
+    step({ op: "expandConnection", label: "Tab on a through via: every layer at once" }, { grew: true, selection: Vt.r1.selection });
+    step({ op: "expandConnection", label: "Tab again: nothing more" }, { grew: false, selection: Vt.r1.selection });
+  }
+  writeFileSync(scriptPath, JSON.stringify({ viewer, steps, board: boardPath.split("/").pop() }, null, 1));
+  console.error(`tab script: ${steps.length} steps; track ${Tt?.kiid ?? "-"}, via ${Vt?.kiid ?? "-"}`);
+  process.exit(tabFails.length ? 1 : 0);
 }
 
 core.selectionConfigure(A, JSON.stringify({ platform: "linux", dragAction: "dragSelected" }));
@@ -215,65 +284,7 @@ if (L) {
   step({ op: "forAction", action: "move", x: L.body.x, y: L.body.y, label: "a locked footprint does not move" }, { lockedFiltered: true, items: [] });
 }
 
-// Tab (Altium's, KiCad patch 0112): a track's connected tracks on its layer, then across vias; a through
-// via's first Tab is already across every layer. The planner checks what each answer must be from the items
-// themselves (layer, class, net); the script then asks the replays for the same answers.
-const tabFails = [];
-const info = new Map();
-const infoOf = (k) => info.get(k) ?? (info.set(k, J(core.itemInfo(A, k))), info.get(k));
-const tabRun = (start, presses) => {
-  core.selectionSet(A, JSON.stringify([start]));
-  return Array.from({ length: presses }, () => J(core.selectionExpandConnection(A)));
-};
-const sameSet = (a, b) => a.length === b.length && a.every((k) => b.includes(k));
-const tracks = J(core.listItems(A, "PCB_TRACK", 0)).filter((t) => !t.locked);
-const vias = J(core.listItems(A, "PCB_VIA", 0)).filter((v) => !v.locked);
-let Tt = null, Vt = null;
-for (const t of tracks.slice(0, 400)) {
-  const [r1, r2, r3] = tabRun(t.kiid, 3);
-  if (r1.grew && r2.grew && !r3.grew) {
-    Tt = { kiid: t.kiid, r1, r2 };
-    break;
-  }
-}
-for (const v of vias.slice(0, 200)) {
-  const [r1, r2] = tabRun(v.kiid, 2);
-  if (r1.grew && !r2.grew) {
-    Vt = { kiid: v.kiid, r1 };
-    break;
-  }
-}
-if (!Tt) tabFails.push("no track whose first and second Tab both add tracks");
-if (!Vt) tabFails.push("no via whose first Tab adds tracks");
-if (Tt) {
-  const t = infoOf(Tt.kiid);
-  const s1 = Tt.r1.selection, s2 = Tt.r2.selection;
-  if (!s1.includes(Tt.kiid)) tabFails.push("first Tab dropped the track");
-  for (const k of s1) {
-    const i = infoOf(k);
-    if (i.class !== "PCB_TRACK" && i.class !== "PCB_ARC") tabFails.push(`first Tab took a ${i.class}`);
-    else if (i.layer !== t.layer) tabFails.push(`first Tab left ${t.layer} for ${i.layer}`);
-  }
-  if (!s1.every((k) => s2.includes(k))) tabFails.push("second Tab dropped what the first took");
-  if (!s2.some((k) => infoOf(k).class === "PCB_VIA")) tabFails.push("second Tab took no via");
-  if (!s2.every((k) => infoOf(k).net === t.net)) tabFails.push(`second Tab left net ${t.net}`);
-}
-if (Vt) {
-  const layers = new Set(Vt.r1.selection.filter((k) => infoOf(k).class !== "PCB_VIA").map((k) => infoOf(k).layer));
-  if (layers.size < 2) tabFails.push(`a through via's first Tab kept to ${[...layers]}`);
-}
-for (const f of tabFails) console.error(`FAIL Tab: ${f}`);
-if (Tt) {
-  step({ op: "set", kiids: [Tt.kiid], label: "Tab: one track" });
-  step({ op: "expandConnection", label: "Tab: its tracks on its layer" }, { grew: true, selection: Tt.r1.selection });
-  step({ op: "expandConnection", label: "Tab again: across vias" }, { grew: true, selection: Tt.r2.selection });
-  step({ op: "expandConnection", label: "Tab a third time: nothing more" }, { grew: false, selection: Tt.r2.selection });
-}
-if (Vt) {
-  step({ op: "set", kiids: [Vt.kiid], label: "Tab: one via" });
-  step({ op: "expandConnection", label: "Tab on a through via: every layer at once" }, { grew: true, selection: Vt.r1.selection });
-  step({ op: "expandConnection", label: "Tab again: nothing more" }, { grew: false, selection: Vt.r1.selection });
-}
+// Tab with nothing connected (the tracks are the --tab run's, on a routed board)
 step({ op: "set", kiids: [F.ref.kiid], label: "Tab: a reference field" });
 step({ op: "expandConnection", label: "Tab on a field: nothing connected" }, { grew: false, selection: [F.ref.kiid] });
 step({ op: "cancel" });
@@ -288,5 +299,5 @@ const applied = J(core.collabApply(A, JSON.stringify([{ kind: "modify", kiid: F.
 const after = J(core.selectionGet(A)).selection;
 const ok = applied.ok && after.length === 1 && after[0] === F.fp.kiid;
 console.error(`${ok ? "ok  " : "FAIL"} a footprint replaced by a remote edit stays selected ${ok ? "" : JSON.stringify({ applied, after })}`);
-console.error(`script: ${steps.length} steps; F=${F.fp.ref} F2=${F2.fp.ref} L=${L?.fp.ref ?? "-"}; Tab from track ${Tt?.kiid ?? "-"}, via ${Vt?.kiid ?? "-"}`);
-process.exit(ok && !tabFails.length ? 0 : 1);
+console.error(`script: ${steps.length} steps; F=${F.fp.ref} F2=${F2.fp.ref} L=${L?.fp.ref ?? "-"}`);
+process.exit(ok ? 0 : 1);
