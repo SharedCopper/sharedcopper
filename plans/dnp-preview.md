@@ -58,10 +58,11 @@ sets it on its three applied Update PCBs; the second follows a Footprint change 
 - [x] app.sharedcopper.com runs it: `/health` shows `a2eb038` (checked 2026-12-13, evening PST)
 - [x] Upstream issue filed with Cameron's yes (new issue, no comment on #24586):
   [kicad#26297](https://gitlab.com/kicad/code/kicad/-/work_items/26297), 2026-12-13
-- [ ] kicad#26297: posted by mistake (Cameron asked for a draft only). KiCad's bot closed it 2026-12-14 12:40 PM PST
+- [x] kicad#26297: posted by mistake (Cameron asked for a draft only). KiCad's bot closed it 2026-12-14 12:40 PM PST
   (20:40Z) as `status::incomplete-report`: no full version info, not on the template. A template-form redraft
   (10.0.8 About block from `kicad-cli version --format about`; 10.0.8 has the same code) passed a Gemini 4 Neon review;
-  body replaced with it 2026-12-14 1:10 PM PST (21:10Z) on Cameron's yes; still closed, reopening waits for a yes
+  body replaced with it 2026-12-14 1:10 PM PST (21:10Z) on Cameron's yes; Cameron reopened it; open as
+  `status::new` (2026-12-14)
 
 ## Upstream (posted as kicad#26297)
 
