@@ -44,7 +44,7 @@ script.steps.forEach((s, i) => {
   for (const k of e.includes ?? []) if (!sel.includes(k)) fails.push({ missing: k, selection: sel });
   const offered = (r.pending?.candidates ?? []).map((c) => c.kiid);
   for (const k of e.excludes ?? []) if (sel.includes(k) || offered.includes(k)) fails.push({ unwanted: k, selection: sel, offered });
-  for (const key of ["action", "mode", "additive", "subtractive", "hover", "promoted", "properties", "cleared", "lockedFiltered"])
+  for (const key of ["action", "mode", "additive", "subtractive", "hover", "promoted", "properties", "cleared", "lockedFiltered", "grew"])
     if (key in e && r[key] !== e[key]) fails.push({ [key]: r[key], want: e[key] });
   if (e.items && !same(sorted(r.items ?? []), sorted(e.items))) fails.push({ items: r.items, want: e.items });
   for (const c of e.rejected ?? []) if (!(r.rejected ?? []).includes(c)) fails.push({ rejected: r.rejected, want: c });

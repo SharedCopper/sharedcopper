@@ -135,7 +135,7 @@
  *   selectionConfigure(h, json), selectionClick(h, x, y, mods), selectionDisambiguate(h, x, y, mods),
  *   selectionChoose(h, json), selectionBrighten(h, kiidsJson), selectionDoubleClick(h, x, y, mods),
  *   selectionDragStart(h, x, y, mods), selectionAreaMove(h, x, y), selectionAreaEnd(h, x, y),
- *   selectionCancel(h), selectionSet(h, kiidsJson), selectionGet(h),
+ *   selectionCancel(h), selectionSet(h, kiidsJson), selectionGet(h), selectionExpandConnection(h),
  *   selectionForAction(h, action, x, y), selectionEndAction(h), selectionCandidates(h, x, y)
  */
 
@@ -653,6 +653,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "selectionCancel", &SHAREDCOPPER::SelectionCancel );
     emscripten::function( "selectionSet", &SHAREDCOPPER::SelectionSet );
     emscripten::function( "selectionGet", &SHAREDCOPPER::SelectionGet );
+    emscripten::function( "selectionExpandConnection", &SHAREDCOPPER::SelectionExpandConnection );
     emscripten::function( "selectionForAction", &SHAREDCOPPER::SelectionForAction );
     emscripten::function( "selectionEndAction", &SHAREDCOPPER::SelectionEndAction );
     emscripten::function( "selectionCandidates", &SHAREDCOPPER::SelectionCandidates );

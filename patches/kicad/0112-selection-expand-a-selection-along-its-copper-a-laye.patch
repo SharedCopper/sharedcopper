@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 13 Dec 2026 23:34:11 -0800
+Subject: [PATCH] selection: expand a selection along its copper a layer at a
+ time
+
+Altium's Tab on a selected track or via: the first press selects the
+tracks connected to it on its own layer, the second press follows them
+across vias onto every layer. pcbnew's Select/Expand Connection (U) has
+no step that keeps to a layer: its steps stop at junctions, at pads, or
+never, and every one of them crosses vias.
+
+selectAllConnectedTracks() takes the copper layers its walk keeps to
+(every copper layer by default, as before): it walks through a via on
+those layers and selects the via only when the via reaches no other
+layer. ExpandConnectionByLayer() takes the selection's items as
+expandConnection() does and walks to pads, first on the copper layers
+of the selection, then, when that adds nothing, on every copper layer.
+A selected through via is on every layer, so its first step is the
+second.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/tools/pcb_selection_tool.cpp | 63 +++++++++++++++++++++++++++--
+ pcbnew/tools/pcb_selection_tool.h   | 15 ++++++-
+ 2 files changed, 74 insertions(+), 4 deletions(-)
+
+diff --git a/pcbnew/tools/pcb_selection_tool.cpp b/pcbnew/tools/pcb_selection_tool.cpp
+index 29a8ff3a61a0c327bc31ab72d6889555f6e4cb52..d89d72acd9f654fae0040e96e453e78c75251e7b 100644
+--- a/pcbnew/tools/pcb_selection_tool.cpp
++++ b/pcbnew/tools/pcb_selection_tool.cpp
+@@ -2523,8 +2523,63 @@ int PCB_SELECTION_TOOL::expandConnection( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
++bool PCB_SELECTION_TOOL::ExpandConnectionByLayer()
++{
++    std::vector<BOARD_CONNECTED_ITEM*> startItems;
++
++    // The start items as expandConnection() takes them
++    for( EDA_ITEM* item : m_selection.GetItems() )
++    {
++        if( item->Type() == PCB_FOOTPRINT_T )
++        {
++            for( PAD* pad : static_cast<FOOTPRINT*>( item )->Pads() )
++                startItems.push_back( pad );
++        }
++        else if( item->Type() == PCB_GENERATOR_T )
++        {
++            for( BOARD_ITEM* generatedItem : static_cast<PCB_GENERATOR*>( item )->GetBoardItems() )
++            {
++                if( BOARD_CONNECTED_ITEM::ClassOf( generatedItem ) )
++                    startItems.push_back( static_cast<BOARD_CONNECTED_ITEM*>( generatedItem ) );
++            }
++        }
++        else if( BOARD_CONNECTED_ITEM::ClassOf( item ) )
++        {
++            startItems.push_back( static_cast<BOARD_CONNECTED_ITEM*>( item ) );
++        }
++    }
++
++    LSET ownLayers;
++
++    for( BOARD_CONNECTED_ITEM* item : startItems )
++        ownLayers |= item->GetLayerSet() & LSET::AllCuMask();
++
++    if( ownLayers.none() )
++        return false;
++
++    for( const LSET& layers : { ownLayers, LSET::AllCuMask() } )
++    {
++        size_t before = m_selection.GetSize();
++
++        for( EDA_ITEM* item : m_selection.GetItems() )
++            item->ClearTempFlags();
++
++        selectAllConnectedTracks( startItems, STOP_AT_PAD, layers );
++
++        if( m_selection.GetSize() > before )
++        {
++            m_toolMgr->ProcessEvent( EVENTS::SelectedEvent );
++            return true;
++        }
++    }
++
++    return false;
++}
++
++
+ void PCB_SELECTION_TOOL::selectAllConnectedTracks( const std::vector<BOARD_CONNECTED_ITEM*>& aStartItems,
+-                                                   STOP_CONDITION aStopCondition )
++                                                   STOP_CONDITION aStopCondition,
++                                                   const LSET& aLayers )
+ {
+     PROF_TIMER refreshTimer;
+     double     refreshIntervalMs = 500; // Refresh display with this interval to indicate progress
+@@ -2660,7 +2715,7 @@ void PCB_SELECTION_TOOL::selectAllConnectedTracks( const std::vector<BOARD_CONNE
+             for( int i = (int) activePts.size() - 1; i >= 0; --i )
+             {
+                 VECTOR2I pt = activePts[i].first;
+-                LSET     layerSetCu = activePts[i].second & LSET::AllCuMask();
++                LSET     layerSetCu = activePts[i].second & LSET::AllCuMask() & aLayers;
+ 
+                 PCB_VIA* hitVia = nullptr;
+ 
+@@ -2838,7 +2893,9 @@ void PCB_SELECTION_TOOL::selectAllConnectedTracks( const std::vector<BOARD_CONNE
+ 
+                 if( hitVia )
+                 {
+-                    if( !hitVia->IsSelected() && inScope( hitVia ) )
++                    LSET viaLayersCu = hitVia->GetLayerSet() & LSET::AllCuMask();
++
++                    if( !hitVia->IsSelected() && inScope( hitVia ) && aLayers.ContainsAll( viaLayersCu ) )
+                         select( hitVia );
+ 
+                     if( !hitVia->HasFlag( SKIP_STRUCT ) )
+diff --git a/pcbnew/tools/pcb_selection_tool.h b/pcbnew/tools/pcb_selection_tool.h
+index 884a70bb92ce7777f153ed69df82f1c0410358dd..34f06ca3ec0dbc32802a34500b8a0e1e029aba50 100644
+--- a/pcbnew/tools/pcb_selection_tool.h
++++ b/pcbnew/tools/pcb_selection_tool.h
+@@ -307,9 +307,12 @@ public:
+      *
+      * @param aStartItems
+      * @param aStopCondition Indicates where to stop selecting more items.
++     * @param aLayers The copper layers the walk stays on; a via that reaches any other layer is
++     *                walked through on these layers but not selected.
+      */
+     void selectAllConnectedTracks( const std::vector<BOARD_CONNECTED_ITEM*>& aStartItems,
+-                                   STOP_CONDITION                            aStopCondition );
++                                   STOP_CONDITION                            aStopCondition,
++                                   const LSET& aLayers = LSET::AllCuMask() );
+ 
+     /**
+      * In the PCB editor strip out any locked items unless the OverrideLocks checkbox is set.
+@@ -419,6 +422,16 @@ public:
+      */
+     bool DoubleClickAt( const VECTOR2I& aWhere );
+ 
++    /**
++     * Expand the selection along its copper a layer at a time (Altium's Tab): first the tracks
++     * and arcs connected to the selected items on the selection's own copper layers, up to pads;
++     * when that adds nothing, the tracks, arcs and vias connected across every layer, up to pads.
++     * A selected through via is on every layer, so its first step is the second.
++     *
++     * @return true if the selection grew.
++     */
++    bool ExpandConnectionByLayer();
++
+     /// What a left drag does, decided when it starts (Main()'s IsDrag( BUT_LEFT )).
+     enum class DRAG_START
+     {

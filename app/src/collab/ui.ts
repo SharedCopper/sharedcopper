@@ -1390,6 +1390,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       });
       return;
     }
+    // Tab (Altium's): the selection's connected tracks on its own layers, then across vias. Only with the
+    // focus on the board (nothing focused), so Tab still moves between the page's controls
+    if (e.key === "Tab" && !mod && !e.shiftKey && !e.altKey && toolName === "select" && e.target === document.body && tool.selection.length) {
+      e.preventDefault();
+      void tool.expandConnection().then((grew) => {
+        if (!grew) page.status("Nothing more is connected to the selection");
+      });
+      return;
+    }
     if (k === "a" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       void openChooser();

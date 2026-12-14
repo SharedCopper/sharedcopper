@@ -2092,6 +2092,8 @@ export interface Requests {
   "sharedcopper.select.v1.Cancel": [Record<string, never>, SelectionResult & { cleared: "selection" | "group" | "highlight" | "" }];
   "sharedcopper.select.v1.Set": [{ kiids: string[] }, SelectionResult];
   "sharedcopper.select.v1.Get": [Record<string, never>, SelectionResult];
+  /** Altium's Tab: the selection's connected tracks on its own layers, else across vias (to pads). */
+  "sharedcopper.select.v1.ExpandConnection": [Record<string, never>, SelectionResult & { grew: boolean }];
   "sharedcopper.select.v1.ForAction": [{ action: SelectionAction; x: number; y: number }, SelectionResult & ActionItems];
   "sharedcopper.select.v1.EndAction": [Record<string, never>, SelectionResult];
   /** What a click at the point would consider, best first (changes nothing). */

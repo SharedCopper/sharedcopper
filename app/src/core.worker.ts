@@ -226,6 +226,7 @@ interface KiCadCore {
   selectionCancel(board: number): string;
   selectionSet(board: number, kiidsJson: string): string;
   selectionGet(board: number): string;
+  selectionExpandConnection(board: number): string;
   selectionForAction(board: number, action: string, x: number, y: number): string;
   selectionEndAction(board: number): string;
   selectionCandidates(board: number, x: number, y: number): string;
@@ -1406,6 +1407,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.select.v1.Get"() {
     return JSON.parse(need().selectionGet(needBoard()));
+  },
+  "sharedcopper.select.v1.ExpandConnection"() {
+    return edit((c, b) => c.selectionExpandConnection(b));
   },
   "sharedcopper.select.v1.ForAction"({ action, x, y }) {
     return edit((c, b) => c.selectionForAction(b, action, x, y));

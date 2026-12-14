@@ -77,6 +77,10 @@ std::string SelectionSet( int aBoard, const std::string& aKiidsJson );
 
 std::string SelectionGet( int aBoard );
 
+/// Altium's Tab (KiCad patch 0112, PCB_SELECTION_TOOL::ExpandConnectionByLayer()): the selection
+/// grows along its copper, on its own layers first, then across vias. {"grew": bool}.
+std::string SelectionExpandConnection( int aBoard );
+
 /// The items an edit acts on, as the EDIT_TOOL action takes them with RequestSelection() and its
 /// client filter: aAction "move", "drag", "rotate", "flip", "delete", "duplicate", "copy", and the
 /// placement tools' "align", "distribute", "moveExact", "positionRelative", "createArray"

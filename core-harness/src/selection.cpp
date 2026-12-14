@@ -925,6 +925,20 @@ std::string SHAREDCOPPER::SelectionGet( int aBoard )
 }
 
 
+std::string SHAREDCOPPER::SelectionExpandConnection( int aBoard )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    bool grew = s->tool->ExpandConnectionByLayer();
+    json j = reply( *s );
+    j["grew"] = grew;
+    return j.dump();
+}
+
+
 std::string SHAREDCOPPER::SelectionForAction( int aBoard, const std::string& aAction, double aX, double aY )
 {
     return run( aBoard, aX, aY, 0, std::nullopt,

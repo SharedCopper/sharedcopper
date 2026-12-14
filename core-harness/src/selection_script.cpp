@@ -49,6 +49,8 @@ std::string runStep( int aBoard, int aViewer, const json& aStep, const json& aLa
         return SHAREDCOPPER::SelectionSet( aBoard, aStep.at( "kiids" ).dump() );
     if( op == "get" )
         return SHAREDCOPPER::SelectionGet( aBoard );
+    if( op == "expandConnection" )
+        return SHAREDCOPPER::SelectionExpandConnection( aBoard );
     if( op == "forAction" )
         return SHAREDCOPPER::SelectionForAction( aBoard, aStep.value( "action", std::string() ), x, y );
     if( op == "endAction" )

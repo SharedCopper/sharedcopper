@@ -18,6 +18,7 @@
 //   S13 phone width: the panel wraps, the menu stays on screen
 //   S14 the layer list tints the layers the selected items are on
 //   S17 a clicked track stays drawn (selection hides it in the board and draws it on top)
+//   S18 Tab (Altium's): a track's connected tracks on its layer, then across vias; a focused control keeps Tab
 // After every edit the boards of Alice, Bob and the server must be byte-identical.
 //
 //   node selection.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb> --out <dir>
@@ -210,7 +211,7 @@ try {
     const tracks = (await ev(A, () => window.sharedcopper.collab.list("PCB_TRACK")))
       .filter((t) => !t.locked && Math.max(t.bbox[2], t.bbox[3]) > 1_000_000 && Math.max(t.bbox[2], t.bbox[3]) > 4 * Math.min(t.bbox[2], t.bbox[3]))
       .sort((p, q) => Math.max(q.bbox[2], q.bbox[3]) - Math.max(p.bbox[2], p.bbox[3]));
-    let checked = null;
+    let checked = null, tab = null;
     for (const t of tracks.slice(0, 20)) {
       const [bx, by, bw, bh] = t.bbox;
       const horizontal = bw > bh;
@@ -230,11 +231,37 @@ try {
       await shot(A, "s17-track-selected");
       const centre = horizontal ? [bx, by + bh / 2, bx + bw, by + bh / 2] : [bx + bw / 2, by, bx + bw / 2, by + bh];
       checked = { track: t.kiid, drawn: await drawnOver(A.page, under, selectedShot, [{ pts: centre }]) };
+
+      // ---- S18 Tab (Altium's) on the selected track: its tracks on its layer, then across vias. With a
+      // control focused, Tab moves the focus and leaves the selection alone.
+      const sel = () => ev(A, () => [...window.sharedcopper.collab.tool.selection]);
+      const layer = (await info(A, t.kiid)).layer;
+      await A.page.keyboard.press("Tab");
+      await A.page.waitForTimeout(400);
+      const first = await sel();
+      const firstLayers = [...new Set(await Promise.all(first.map(async (k) => (await info(A, k)).layer)))];
+      await A.page.keyboard.press("Tab");
+      await A.page.waitForTimeout(400);
+      const second = await sel();
+      await ev(A, () => [...document.querySelectorAll("button")].find((b) => b.offsetParent && !b.disabled && b.tabIndex >= 0)?.focus());
+      const focusedBefore = await ev(A, () => document.activeElement?.id || document.activeElement?.tagName);
+      await A.page.keyboard.press("Tab");
+      await A.page.waitForTimeout(200);
+      const focusedAfter = await ev(A, () => document.activeElement?.id || document.activeElement?.tagName);
+      const third = await sel();
+      await A.page.evaluate(() => document.activeElement?.blur());
+      tab = {
+        track: t.kiid, layer, first: first.length, firstLayers, second: second.length, third: third.length, focusedBefore, focusedAfter,
+        ok: first.includes(t.kiid) && firstLayers.length === 1 && firstLayers[0] === layer && first.every((k) => second.includes(k)) &&
+          third.length === second.length && focusedBefore !== focusedAfter,
+      };
+      await shot(A, "s18-tab");
       await A.page.keyboard.press("Escape");
       break;
     }
     if (!tracks.length) step({ name: "S17 a clicked track stays drawn (no long straight track on this board)", ok: true, note: "no track" });
     else step({ name: "S17 a clicked track stays drawn when selected", ok: !!checked && shown(checked.drawn), ...checked });
+    if (tracks.length) step({ name: "S18 Tab: the track's connected tracks on its layer, then across vias; a focused control keeps Tab", ...(tab ?? { ok: false }) });
   }
 
   const fps = (await ev(A, () => window.sharedcopper.collab.list("FOOTPRINT"))).filter((f) => !f.locked);

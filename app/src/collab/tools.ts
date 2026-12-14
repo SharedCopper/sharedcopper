@@ -421,6 +421,17 @@ export class SelectMoveTool implements ToolHandler {
     this.setSelection(await this.core.request("sharedcopper.select.v1.Set", { kiids }));
   }
 
+  /**
+   * Tab (Altium's): the selection grows along its copper, first on its own layers, then across vias and
+   * layers, up to pads. False when nothing more is connected.
+   */
+  async expandConnection(): Promise<boolean> {
+    this.lastArea = null;
+    const r = await this.core.request("sharedcopper.select.v1.ExpandConnection", {});
+    this.setSelection(r);
+    return r.grew;
+  }
+
   /** ` (pcbnew's Highlight Net): the net of the item under the pointer, or clear. */
   async highlightNetAtPointer() {
     const { items } = await this.core.request("sharedcopper.select.v1.Candidates", { x: this.pointer.x, y: this.pointer.y });

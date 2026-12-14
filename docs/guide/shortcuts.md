@@ -45,6 +45,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Shift+R` | Rotate clockwise by the rotation angle (in place, while dragging, or while placing a footprint) |
 | `F` | Flip to opposite side (in place, while dragging, or while placing a footprint) |
 | `L` | Lock or unlock selected top-level items |
+| `Tab` | Select the tracks connected to the selection on its layers; press again to follow them through vias to other layers |
 | `Delete` or `Backspace` | Delete hovered zone corner, selected items, or item under pointer |
 | `Ctrl+C` | Copy selection or item under pointer |
 | `Ctrl+V` | Paste at pointer: the copy follows the pointer until you click (`Esc` takes it away) |

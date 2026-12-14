@@ -73,6 +73,9 @@ Features we built on KiCad's engine that a desktop KiCad could have too; these w
 requests or new code upstream, not our patches.
 
 - **Hover a hidden layer to preview it faintly** ([layer-hover-preview.md](../../plans/layer-hover-preview.md)).
+- **0112** Expand a selection along its copper a layer at a time (Altium's Tab): the selection's connected tracks
+  on its own layers, then across vias. `selectAllConnectedTracks()` takes the layers it keeps to; pcbnew could bind
+  `ExpandConnectionByLayer()` to an action of its own ([tab-select-connected.md](../../plans/tab-select-connected.md)).
 - **Decoupling links**: which part and pin each bypass capacitor serves, from a "Decouples" field a
   suggester fills from the schematic ([decoupling-links.md](../../plans/decoupling-links.md)).
 - **Frameless tools** (the "without an edit frame" patches in §3) would let `kicad-cli` and the IPC
