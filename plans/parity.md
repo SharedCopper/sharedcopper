@@ -1200,13 +1200,15 @@ Earlier note (after M11 e2):
   sentinel tree `563fe3c3` (~2.5 h); the board suites need its `.cache/testboards`. Download or editor-menu
   changes also show in sch-collab (C9) and project (P20). The project-sync script's board and schematic share one
   PROJECT: a step that writes one copy's project must do it on all three.
-- a. Routing: differential pairs, length and skew tuning (tuning patterns as generators), route
+- a. Routing: ~~differential pairs, length and skew tuning (tuning patterns as generators), route
   selected, continue from end, auto-pan, the router on the WebGPU canvas (verified on Cairo only),
-  footprint drag with the router, track width / via size from net class and the presets, via
+  footprint drag with the router~~ (done 2026-12-12 in [m4-followups.md](m4-followups.md) items 2, 3, 6-8, 12-13;
+  KiCad patches 0108-0110; live at 93778cd), track width / via size from net class and the presets, via
   stitching and via fence, teardrops, Cleanup Tracks & Vias, Edit Track & Via Properties (bulk),
-  interactive width change. — in progress, [M11a: routing](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:a585f7d5-7778-46b5-b3ea-e3fc9dff94f2)
-- b. Zones: cutouts and holes, rule areas (keepouts, placement rule areas), multi-layer zones,
-  automatic refill after edits that touch pours, zone manager (priorities), copper thieving if master
+  interactive width change, dragging a placed tuning pattern's ends (m4-followups' "Not done"). — in progress, [M11a: routing](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:a585f7d5-7778-46b5-b3ea-e3fc9dff94f2)
+- b. Zones: ~~cutouts~~ and holes, ~~rule areas (keepouts~~, placement rule areas), ~~multi-layer zones,
+  automatic refill after edits that touch pours~~ (done 2026-12-12 in [m4-followups.md](m4-followups.md) items 1,
+  9, 10), zone manager (priorities), copper thieving if master
   has it.
 - c. Drawing: lines, arcs, rects, circles, polygons, Béziers, text, text boxes, tables, dimensions
   (aligned, orthogonal, radial, leader, centre), reference images, Import Graphics (DXF/SVG), board
@@ -1223,8 +1225,9 @@ Earlier note (after M11 e2):
 - g. Fab outputs as server jobs, downloadable as a zip: Gerber (X2/X3), drill (Excellon, Gerber X2,
   drill map), footprint positions, IPC-2581, ODB++, IPC-D-356, STEP/VRML/GLB/STL, PDF/SVG/DXF plots,
   footprint report, BOM; KiCad jobsets (`.kicad_jobset`) run as server jobs.
-- h. Groups and locking as ops, generators, Position Relative To / Array already done (M6); paste
-  preview follows the pointer, rotation angle setting, M/D keys (M4 follow-ups).
+- h. ~~Groups~~ and locking as ops, ~~generators~~, Position Relative To / Array already done (M6); ~~paste
+  preview follows the pointer, rotation angle setting, M/D keys~~ (done 2026-12-12 in
+  [m4-followups.md](m4-followups.md) items 3-5, 12a; KiCad patch 0108).
 
 Increment c2 (pcbnew's point editor on graphic shapes) — merged; same worktree and KiCad clone (c2 adds 0096),
 off `76997b4`. Sentinel disk at the start: 394G free.
