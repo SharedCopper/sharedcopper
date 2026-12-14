@@ -38,6 +38,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <algorithm>
 #include <map>
 #include <sstream>
@@ -611,6 +612,7 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
         json              out = { { "by", by }, { "do", what }, { "groups", json::array() } };
         std::vector<GROUP> made;
         bool               stepOk = true;
+        bool               previewDiffers = false;
 
         stage = what;
 
@@ -625,11 +627,63 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
         {
             const bool dry = step.value( "dryRun", false );
             const json opts = step.value( "options", json::object() );
-            json       r = json::parse( what == "updatePcb"
-                                                ? ProjectUpdatePcb( aBoards[me], aSchs[me], aLibRoot, opts.dump(), dry )
-                                                : ProjectUpdateSchematic( aSchs[me], aBoards[me], opts.dump(), dry ) );
+            auto       update = [&]( bool aDry )
+            {
+                return json::parse( what == "updatePcb"
+                                            ? ProjectUpdatePcb( aBoards[me], aSchs[me], aLibRoot, opts.dump(), aDry )
+                                            : ProjectUpdateSchematic( aSchs[me], aBoards[me], opts.dump(), aDry ) );
+            };
+
+            // The dialog's actions, sorted, each without its first two words: the verb (the preview's
+            // "Add", "Change" are the update's "Added", "Changed") and the item, which the preview may
+            // name by the reference the update is about to change (a pin's net, after a re-annotation)
+            auto actions = []( const json& aResult )
+            {
+                std::vector<std::string> list;
+
+                for( const json& line : aResult.value( "report", json::array() ) )
+                {
+                    if( line.value( "severity", "" ) != "action" )
+                        continue;
+
+                    std::string text = line.value( "text", "" );
+                    size_t      first = text.find( ' ' );
+                    size_t      second = first == std::string::npos ? first : text.find( ' ', first + 1 );
+                    list.push_back( second == std::string::npos ? text : text.substr( second + 1 ) );
+                }
+
+                std::sort( list.begin(), list.end() );
+                return list;
+            };
+
+            // "matchPreview": the same update's dry run first, which must list no action the update
+            // doesn't report (the update may report more: a new footprint's nets and pads, say, which
+            // the preview counts in "Add <ref> (footprint ...)")
+            json preview;
+
+            if( step.value( "matchPreview", false ) && !dry )
+                preview = update( true );
+
+            json r = update( dry );
             out["result"] = r;
             out["ok"] = r.value( "ok", false ) || step.value( "expectFail", false );
+
+            if( !preview.is_null() )
+            {
+                std::vector<std::string> previewed = actions( preview ), applied = actions( r ), previewOnly;
+                std::set_difference( previewed.begin(), previewed.end(), applied.begin(), applied.end(),
+                                     std::back_inserter( previewOnly ) );
+                out["previewMatches"] = preview.value( "ok", false ) && previewOnly.empty();
+
+                // The step fails once its ops are shared, so the copies stay comparable
+                if( !out["previewMatches"].get<bool>() )
+                {
+                    previewDiffers = true;
+                    out["error"] = "the preview lists actions the update doesn't do";
+                    out["previewOnly"] = previewOnly;
+                }
+            }
+
             stepOk = out["ok"];
 
             if( r.value( "ok", false ) && !dry )
@@ -1498,6 +1552,9 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
             out["schFingerprints"] = schs;
             stepOk = false;
         }
+
+        if( previewDiffers )
+            stepOk = false;
 
         out["ok"] = stepOk;
         ok &= stepOk;

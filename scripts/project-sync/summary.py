@@ -74,8 +74,12 @@ for name in names:
                 extra = f" user={[x['name'] for x in p.get('bom', []) if not x.get('builtIn')]} formats={[x['name'] for x in p.get('formats', []) if not x.get('builtIn')]}"
                 if res.get("error"):
                     extra += f" refused={res.get('error')!r}"
+            if "previewMatches" in s:
+                extra += f" preview={'same' if s['previewMatches'] else 'DIFFERS'}"
             if side == "native":
                 print(f"    {i:2} {s.get('by')} {s.get('do'):<10} dry={res.get('dryRun', '')!s:<5} ops={ops:<4} report={sev}{extra}{flag}")
+                if s.get("previewMatches") is False:
+                    print(f"       only the preview lists {json.dumps(s.get('previewOnly'))[:800]}")
             elif flag:
                 print(f"    {i:2} (wasm) {s.get('do')}{flag}")
             if side == "native" and s.get("boardDiff"):

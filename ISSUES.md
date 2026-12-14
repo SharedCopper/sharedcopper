@@ -258,22 +258,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** the next schema change through `auth:schema` picks it up unasked, rebuilding `apikey` in an
   unrelated migration. The plugin sets the values on each key, so nothing behaves differently meanwhile.
 
-## Update PCB's preview lists a "Do not place" action for a footprint swap
-
-in progress — T3 thread "Fix Update PCB preview listing \"Do not place\" for a footprint swap" (mcp:13e99220)
-
-- **What:** 2026-12-12, pic_programmer (no variants, D8 `(dnp no)`). Riley set D8's Footprint field from
-  `LED_THT:LED_D5.0mm` to `LED_THT:LED_D3.0mm` in the schematic. Alex's Update PCB preview then listed two actions:
-  "Change D8 footprint from 'LED_THT:LED_D5.0mm' to 'LED_THT:LED_D3.0mm'." and "Add D8 'Do not place' fabrication
-  attribute." (with "Update footprint fields from symbols" on or off). Applying it reported "PCB updated: 1 change
-  applied." and swapped the footprint only. The second line comes from KiCad's variant pass in
-  `pcbnew/netlist_reader/board_netlist_updater.cpp` (the "not the component's base footprint is DNP by default"
-  block).
-- **Repro:** on the demo, apply Update PCB once (its exclude-from-simulation actions), change D8's Footprint in the
-  schematic, and open Update PCB from Schematic; or `app/test/site-shots.mjs` scene (b) (`result.updatePcbB.lines`).
-- **Why it matters:** the preview tells the user a plain footprint swap will mark the part Do-not-place. It also
-  shows in the site's Update PCB clip.
-
 ## History names an edit by the zone refill it carried
 
 - **What:** 2026-12-12, pic_programmer with "Refill zones after edits" on (since a8344e6). Alex changed R20's value

@@ -10,8 +10,11 @@
  *
  * Script: {"steps": [
  *   {"do": "sch", "script": {...}}             schematic edits (sch_edit_script.h's steps) on the three copies
- *   {"do": "updatePcb", "by", "options"?, "dryRun"?}      project_sync.h ProjectUpdatePcb
- *   {"do": "updateSch", "by", "options"?, "dryRun"?}      ProjectUpdateSchematic
+ *   {"do": "updatePcb", "by", "options"?, "dryRun"?, "matchPreview"?}   project_sync.h ProjectUpdatePcb;
+ *                                                         matchPreview: its dry run first, which must list
+ *                                                         no action the update doesn't report (verbs and
+ *                                                         the items' references aside)
+ *   {"do": "updateSch", "by", "options"?, "dryRun"?, "matchPreview"?}   ProjectUpdateSchematic
  *   {"do": "boardSet", "by", "ref", "values"}             a footprint's properties (EditSetProps)
  *   {"do": "boardDelete", "by", "ref"}                    a footprint deleted
  *   {"do": "cvpcbSymbols", "by"}                          cvpcb.h CvpcbSymbols (nothing changes)

@@ -375,7 +375,7 @@ bash scripts/symlib/fetch.sh           # KiCad's symbol libraries (symlib.lock) 
                                        # from the archive in place; the smoke and the browser test use it
 ```
 
-**Schematic ↔ board sync** (M10, results: [m10-results.md](m10-results.md); KiCad patches 0057–0063): pcbnew's Update
+**Schematic ↔ board sync** (M10, results: [m10-results.md](m10-results.md); KiCad patches 0057–0063, 0111): pcbnew's Update
 PCB from Schematic (`BOARD_NETLIST_UPDATER` on eeschema's netlist) and eeschema's Update Schematic from PCB
 (`BACK_ANNOTATE` on the board's netlist) without their frames (`core-harness/src/project_sync.h`, `sch_netlist.h`),
 each update one op group:

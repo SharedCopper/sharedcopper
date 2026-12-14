@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 13 Dec 2026 15:16:34 -0800
+Subject: [PATCH] board_netlist_updater: judge the base footprint by the ID it
+ stands for
+
+Update PCB's variant pass tells the component's base footprint from the
+footprints that stand in for other variants by footprint ID: a footprint
+whose ID is not the base footprint's is DNP by default.
+
+When the schematic changes a footprint, the dry run (the dialog's
+preview) does not replace it, so the board's footprint still has the
+old ID and the preview lists "Add <ref> 'Do not place' fabrication
+attribute." for a plain footprint swap, which the update itself does not
+do. An update that keeps the footprint (footprint replacement off, or
+the footprint locked) did mark it Do not place.
+
+Pass the footprint chosen as the base footprint to the variant pass, and
+judge it by the base footprint's ID.
+---
+ .../netlist_reader/board_netlist_updater.cpp  | 21 ++++++++++++-------
+ pcbnew/netlist_reader/board_netlist_updater.h |  9 +++++++-
+ 2 files changed, 22 insertions(+), 8 deletions(-)
+
+diff --git a/pcbnew/netlist_reader/board_netlist_updater.cpp b/pcbnew/netlist_reader/board_netlist_updater.cpp
+index 82b1e45b92a2e142e34f4891db7f1390f4964282..e2bfa899363c17717f5587f2993ad9dcbb4df962 100644
+--- a/pcbnew/netlist_reader/board_netlist_updater.cpp
++++ b/pcbnew/netlist_reader/board_netlist_updater.cpp
+@@ -1443,7 +1443,8 @@ bool BOARD_NETLIST_UPDATER::fpidsEquivalent( const LIB_ID& aBoardFpid, const LIB
+ 
+ void BOARD_NETLIST_UPDATER::applyComponentVariants( COMPONENT* aComponent,
+                                                     const std::vector<FOOTPRINT*>& aFootprints,
+-                                                    const LIB_ID& aBaseFpid )
++                                                    const LIB_ID& aBaseFpid,
++                                                    const FOOTPRINT* aBaseFootprint )
+ {
+     wxString    msg;
+     const auto& variants = aComponent->GetVariants();
+@@ -1496,6 +1497,14 @@ void BOARD_NETLIST_UPDATER::applyComponentVariants( COMPONENT* aComponent,
+         if( !footprint )
+             continue;
+ 
++        // The footprint standing for the base footprint counts as having its ID, even while its
++        // own ID differs (a footprint swap's dry run, or a kept footprint): judged by its own ID,
++        // it would be a stand-in for other variants, DNP by default.
++        const bool     isBaseFootprint = footprint == aBaseFootprint
++                                         || fpidsEquivalent( footprint->GetFPID(), aBaseFpid );
++        const LIB_ID&  fpid = footprint == aBaseFootprint ? aBaseFpid : footprint->GetFPID();
++        const wxString fpidString = fpid.Format();
++
+         FOOTPRINT* copy = nullptr;
+ 
+         if( !m_isDryRun && !m_commit.GetStatus( footprint ) )
+@@ -1515,7 +1524,7 @@ void BOARD_NETLIST_UPDATER::applyComponentVariants( COMPONENT* aComponent,
+                                         footprint->GetReference(),
+                                         attrName,
+                                         variantName,
+-                                        footprint->GetFPIDAsString() );
++                                        fpidString );
+                         }
+                         else
+                         {
+@@ -1535,7 +1544,7 @@ void BOARD_NETLIST_UPDATER::applyComponentVariants( COMPONENT* aComponent,
+                                         footprint->GetReference(),
+                                         attrName,
+                                         variantName,
+-                                        footprint->GetFPIDAsString() );
++                                        fpidString );
+                         }
+                         else
+                         {
+@@ -1548,8 +1557,6 @@ void BOARD_NETLIST_UPDATER::applyComponentVariants( COMPONENT* aComponent,
+                     }
+                 };
+ 
+-        bool isBaseFootprint = fpidsEquivalent( footprint->GetFPID(), aBaseFpid );
+-
+         // The footprint's own DNP flag before this pass forces the default-variant hiding below.
+         // The per-variant target for a footprint that IS the active choice must fall back to this
+         // original flag, not the forced one, so the active footprint stays populated.
+@@ -1591,7 +1598,7 @@ void BOARD_NETLIST_UPDATER::applyComponentVariants( COMPONENT* aComponent,
+             FOOTPRINT_VARIANT* currentVariant = footprint->GetVariant( info.name );
+ 
+             // Check if this footprint is the active one for this variant
+-            bool isAssociatedFootprint = fpidsEquivalent( footprint->GetFPID(), info.variantFPID );
++            bool isAssociatedFootprint = fpidsEquivalent( fpid, info.variantFPID );
+ 
+             // If this footprint is not active, and it's not one of multiple footprints that share
+             // a RefDes (one per variant), then it doesn't need variant info for it.
+@@ -2563,7 +2570,7 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
+         }
+ 
+         if( !componentFootprints.empty() )
+-            applyComponentVariants( component, componentFootprints, baseFpid );
++            applyComponentVariants( component, componentFootprints, baseFpid, baseFootprint );
+     }
+ 
+     updateCopperZoneNets( aNetlist );
+diff --git a/pcbnew/netlist_reader/board_netlist_updater.h b/pcbnew/netlist_reader/board_netlist_updater.h
+index 9262e3dd06560c0e179e547806e4dd59e8cafabf..0b815c92e1b3228e72aecbc7c0708a4c60d3d019 100644
+--- a/pcbnew/netlist_reader/board_netlist_updater.h
++++ b/pcbnew/netlist_reader/board_netlist_updater.h
+@@ -197,9 +197,16 @@ private:
+ 
+     bool updateComponentUnits( FOOTPRINT* aFootprint, COMPONENT* aNewComponent );
+ 
++    /**
++     * @param aBaseFootprint the footprint that stands for the component's base footprint (one of
++     *                       \a aFootprints, or nullptr).  It counts as having \a aBaseFpid even
++     *                       while its own footprint ID differs: a dry run does not replace it, and
++     *                       an update that keeps it (footprint replacement off, or the footprint
++     *                       locked) leaves it in the base footprint's place.
++     */
+     void applyComponentVariants( COMPONENT* aComponent,
+                                  const std::vector<FOOTPRINT*>& aFootprints,
+-                                 const LIB_ID& aBaseFpid );
++                                 const LIB_ID& aBaseFpid, const FOOTPRINT* aBaseFootprint );
+ 
+     void cacheCopperZoneConnections();
+ 

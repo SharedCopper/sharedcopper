@@ -22,6 +22,10 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   empty-layers check).
 - **0062** Update PCB from Schematic clears a kept footprint's symbol link outside the commit: undo
   doesn't restore it.
+- **0111** Update PCB from Schematic's preview lists "Add <ref> 'Do not place' fabrication attribute." for a plain
+  footprint swap (no variants), which the update doesn't do: the variant pass judges the base footprint by its board
+  ID, which a dry run hasn't changed yet. An update that keeps the footprint (replacement off, or locked) did mark it
+  Do not place. Still in master as of `d38a98fc` (2026-12-13).
 - **0066** Assign Footprints hides an empty Footprint field before staging: undo doesn't show it again.
 - **0042, 0043, 0044, 0051** Output that depends on the C++ standard library (`std::sort` ties):
   netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.

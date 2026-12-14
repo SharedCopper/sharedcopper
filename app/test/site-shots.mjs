@@ -875,8 +875,7 @@ try {
     await settle(both);
     note("(b): the demo's differences applied first", { actions: result.preApplied.length });
 
-    // Riley's change: D8's footprint, in the schematic. (Update PCB's preview also lists "Add D8 'Do not place'
-    // fabrication attribute", which applying it doesn't do: ISSUES.md)
+    // Riley's change: D8's footprint, in the schematic
     const [sym] = await ev(A, (r) => window.sharedcopper.project.findSymbols(r), [LED]);
     if (!sym) throw new Error(`(b): no ${LED} in the schematic`);
     await ev(S, ([k, fp]) => window.sharedcopper.project.setField(k, { name: "Footprint", text: fp }), [sym.uuid, TO]);
@@ -901,6 +900,10 @@ try {
     await waitIn(A, () => [...window.sharedcopper.project.session.peers.values()].some((p) => p.name === "Riley" && p.presence.cursor), null, 10000);
 
     result.updatePcbB = await previewUpdate(A, LED);
+    // The footprint change alone (KiCad patch 0111: the preview listed "Add D8 'Do not place' fabrication attribute"
+    // too, which applying it doesn't do)
+    const ledLines = result.updatePcbB.lines.filter((t) => t.includes(`${LED} `));
+    if (ledLines.length !== 1 || !ledLines[0].startsWith(`Change ${LED} footprint`)) throw new Error(`(b): Update PCB lists ${JSON.stringify(ledLines)} for ${LED}`);
     const btn = await A.page.locator("#sch-update-pcb .primary-btn").boundingBox();
     if (!btn) throw new Error("(b): no Update PCB button shown");
     const btnAt = { x: btn.x + btn.width / 2, y: btn.y + btn.height / 2 };
