@@ -85,7 +85,7 @@ Rules:
   - If one project (`base/`) changed while another (`head/`) has unsynced live edits, `sameState` is checked only for touched projects (`base/`), so `base/` imports cleanly and `head/`'s live edits stack onto the next commit.
   - If one commit touches multiple KiCad projects, validate all touched projects (`dry-run` / `accept`) before committing any of them so a failure never leaves a partial import.
 - **Relative libraries in WASM VFS:** Mount the project directory alongside referenced repo library paths (e.g. `hardware/lib/`) under the same relative layout so `${KIPRJMOD}/../lib/...` works identically in desktop KiCad and SharedCopper without rewriting library tables.
-- **Import from GitHub:** Installing the GitHub App on an existing repo clones its real history into `repo.git`, auto-detects `0..N` `.kicad_pro` projects, extracts bucket-(2) assets into `BlobStore`, writes `tree.json`/`refs.json`, and enables two-way `B3c` sync immediately.
+- **Import from GitHub:** Installing the GitHub App on an existing repo clones its real history into `repo.git`, auto-detects `0..N` `.kicad_pro` projects, extracts bucket-(2) assets into `BlobStore`, writes `tree.json`/`refs.json`, and enables two-way `B3c` sync immediately. Built with multi-project repos (B3d), not before: no one-project import first (user, 2026-12-14).
 
 ## Renders and README (B3d-1, [issue #3](https://github.com/sharedcopper/sharedcopper/issues/3), built 2026-12-06)
 
