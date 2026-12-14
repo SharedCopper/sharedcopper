@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 using SharedCopper.SolidWorks.Idx;
@@ -15,7 +16,13 @@ namespace SharedCopper.SolidWorks.Harness
     ///   busy on|off         whether SolidWorks counts as busy (a command, a sketch, a drag)
     ///   apply               the pane's Apply (the board's changes held while busy)
     ///   move &lt;ref&gt; x y deg  a person moves a component, then rebuilds (y as on the board: SolidWorks' is -y)
-    ///   copper x0 y0 x1 y1  a person draws a new F.Cu copper area (a rectangle, net GND), then rebuilds
+    ///   nudge &lt;ref&gt; dx dy   a person moves a component by (dx, dy) (board coordinates, y down), then rebuilds
+    ///   copper x0 y0 x1 y1 [net]  a person draws a new F.Cu copper area (a rectangle, net GND; "-": none), then rebuilds;
+    ///                       prints "feature &lt;name&gt;"
+    ///   drag &lt;feature&gt; x0 y0 x1 y1  moves a corner of that copper area, then rebuilds
+    ///   delete &lt;feature&gt;    deletes that copper area, then rebuilds
+    ///   mates &lt;snapshot&gt;    compares the assembly's mates with a mates-build snapshot ("mates ok")
+    ///   send-whole          sends SolidWorks' changes as one proposal, unsplit (the server's mixed case)
     ///   save                a person saves the assembly
     ///   status              prints the live state ("state ...", "held ...", "note ...")
     ///   quit
@@ -104,6 +111,15 @@ namespace SharedCopper.SolidWorks.Harness
                     b.AssemblyDoc.ForceRebuild3(false);
                     break;
                 }
+                case "nudge":
+                {
+                    var e = b.EntryOf(a[1]);
+                    var p = ((ComponentObj)(e.Current ?? e.Agreed)).Placement;
+                    var c = (ComponentObj)(e.Current ?? e.Agreed);
+                    b.SetPlacement(e, Affine.Placement(p.AngleDeg, c.Bottom, p.Tx + D(2), p.Ty - D(3)));
+                    b.AssemblyDoc.ForceRebuild3(false);
+                    break;
+                }
                 case "copper":
                 {
                     var (x0, y0, x1, y1) = (D(1), -D(2), D(3), -D(4));
@@ -112,9 +128,41 @@ namespace SharedCopper.SolidWorks.Harness
                         new Seg(new Pt(x0, y0), new Pt(x1, y0)), new Seg(new Pt(x1, y0), new Pt(x1, y1)),
                         new Seg(new Pt(x1, y1), new Pt(x0, y1)), new Seg(new Pt(x0, y1), new Pt(x0, y0)),
                     });
-                    b.AddCopperArea("F.Cu", "GND", new Region { Outer = square });
+                    var made = b.AddCopperArea("F.Cu", a.Length > 5 ? (a[5] == "-" ? "" : a[5]) : "GND", new Region { Outer = square });
+                    b.Save();
+                    Say("feature " + made.FeatureName);
+                    b.AssemblyDoc.ForceRebuild3(false);
+                    break;
+                }
+                case "drag":
+                {
+                    // drag <feature> x0 y0 x1 y1: a corner of a copper area or keepout (board coordinates, y down)
+                    var e = b.State.Entries.First(x => x.FeatureName == a[1]);
+                    Say($"dragged {b.DragCorner(e, new Pt(D(2), -D(3)), new Pt(D(4), -D(5)))} point(s)");
                     b.Save();
                     b.AssemblyDoc.ForceRebuild3(false);
+                    break;
+                }
+                case "delete":
+                {
+                    b.Delete(b.State.Entries.First(x => x.FeatureName == a[1]));
+                    b.Save();
+                    b.AssemblyDoc.ForceRebuild3(false);
+                    break;
+                }
+                case "mates":
+                {
+                    var bad = MateFixture.Compare(b, MateFixture.Read(a[1]), MateFixture.Snapshot(b));
+                    Say(bad.Count == 0 ? "mates ok" : "mates FAIL " + string.Join("; ", bad));
+                    break;
+                }
+                case "send-whole":
+                {
+                    // Everything SolidWorks changed as one proposal, as the add-in never sends it (the split's other side)
+                    var text = b.Propose("SwHarness", null, out var id);
+                    if (text == null) { Say("send-whole: nothing"); break; }
+                    using (var s = Session.LinkOf(b))
+                        Say("send-whole: " + Session.Sent(b, id, s.Propose(text).GetAwaiter().GetResult()));
                     break;
                 }
                 case "save":

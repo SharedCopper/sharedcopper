@@ -23,6 +23,9 @@ namespace SharedCopper.SolidWorks.Harness
     ///   SwHarness step &lt;assembly&gt; &lt;out.step&gt;        the assembly as STEP
     ///   SwHarness mates-build &lt;assembly&gt; &lt;mates.txt&gt;   the keeping-mates fixture (MateFixture), and its mates
     ///   SwHarness mates-pull &lt;assembly&gt; &lt;mates.txt&gt;    pull the board's changes; the mates must be as they were
+    ///   SwHarness components &lt;assembly&gt;             the board's components: ref, x, y (board coordinates, y down), side
+    ///   SwHarness mates-build-any &lt;assembly&gt; &lt;mates.txt&gt; &lt;ref&gt;   the same kinds of mates on any board
+    ///                                               (MateFixture.BuildAny), a lid on component &lt;ref&gt;
     ///   SwHarness live &lt;assembly&gt;                   live sync on a linked board, driven through stdin (LiveHarness)
     /// The add-in's code runs here, out of process: the same calls the task pane makes in SolidWorks.
     /// </summary>
@@ -61,6 +64,11 @@ namespace SharedCopper.SolidWorks.Harness
                     case "probe": return Probe.Run(args[1]);
                     case "mates-build": return MatesBuild(args[1], args[2]);
                     case "mates-pull": return MatesPull(args[1], args[2]);
+                    case "mates-build-any": return MatesBuild(args[1], args[2], args[3]);
+                    case "components":
+                        foreach (var c in SyncState.Load(Path.GetFullPath(args[1])).Entries.Select(e => e.Current ?? e.Agreed).OfType<ComponentObj>())
+                            Console.WriteLine($"component {c.Ref} {Geo.Fmt(c.Placement.Tx)} {Geo.Fmt(-c.Placement.Ty)} {(c.Bottom ? "bottom" : "top")}");
+                        return 0;
                     case "live": return LiveHarness.Run(args[1]);
                     default:
                         Console.Error.WriteLine("usage: see Program.cs");
@@ -257,12 +265,13 @@ namespace SharedCopper.SolidWorks.Harness
             }
         }
 
-        static int MatesBuild(string asm, string snapshot)
+        static int MatesBuild(string asm, string snapshot, string lidOn = null)
         {
             using (var sw = new HiddenSolidWorks())
             {
                 var b = SwBoard.Open(sw.Sw, asm);
-                MateFixture.Build(sw.Sw, b);
+                if (lidOn == null) MateFixture.Build(sw.Sw, b);
+                else MateFixture.BuildAny(sw.Sw, b, lidOn);
                 var mates = MateFixture.Snapshot(b);
                 var bad = mates.Where(m => m.Error != 0 || m.Suppressed).ToList();
                 foreach (var m in mates) Console.WriteLine("mate " + m);

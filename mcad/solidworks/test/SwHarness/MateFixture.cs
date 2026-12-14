@@ -183,6 +183,74 @@ namespace SharedCopper.SolidWorks.Harness
 
         static IFace2 CylinderOf(Component2 c) => Faces(c).First(f => ((ISurface)f.GetSurface()).IsCylinder());
 
+        static double[] Center(IFace2 f)
+        {
+            var b = (double[])f.GetBox();
+            return new[] { (b[0] + b[3]) / 2 * 1000, (b[1] + b[4]) / 2 * 1000, (b[2] + b[5]) / 2 * 1000 };
+        }
+
+        /// <summary>
+        /// The same kinds of mates on any board (the end-to-end test's, on a board someone made), found from its
+        /// faces: block A on the board's largest side face and its top face; block B through a top edge of that side;
+        /// a peg concentric with the board's smallest hole (if it has one) on its top face; a lid on @lidOn's top face.
+        /// </summary>
+        public static void BuildAny(ISldWorks sw, SwBoard b, string lidOn)
+        {
+            var dir = Path.GetDirectoryName(b.AssemblyPath);
+            var math = (IMathUtility)sw.GetMathUtility();
+            var asmDoc = b.AssemblyDoc;
+            var asm = (IAssemblyDoc)asmDoc;
+            var blockA = Box(sw, dir, "block-a", 10, 5, 3);
+            var blockB = Box(sw, dir, "block-b", 10, 5, 3);
+            var lid = Box(sw, dir, "lid", 4, 4, 0.5);
+            var peg = Part(sw, dir, "peg", new[] { Loop.Circle(new Pt(0, 0), 0.5) }, 5);
+            int e = 0;
+            sw.ActivateDoc3(asmDoc.GetTitle(), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref e);
+            var board = BoardComponent(b);
+            var planes = Faces(board).Where(f => ((ISurface)f.GetSurface()).IsPlane()).ToList();
+            // The board's top: the highest face facing up (copper bodies are other bodies of the part, not its faces)
+            var top = planes.Where(f => Unit((double[])f.Normal)[2] > 1 - 1e-9).OrderByDescending(f => f.GetArea()).First();
+            var T = ((double[])((ISurface)top.GetSurface()).PlaneParams)[5] * 1000;
+            var side = planes.Where(f => Math.Abs(Unit((double[])f.Normal)[2]) < 1e-9).OrderByDescending(f => f.GetArea()).First();
+            var sc = Center(side);
+
+            var a = Add(asm, math, blockA, sc[0], sc[1], T);
+            Mate(asmDoc, "A on a side", swMateType_e.swMateCOINCIDENT, side, Plane(a, new double[] { -1, 0, 0 }, new double[] { 0, 2, 1 }));
+            Mate(asmDoc, "A on the top face", swMateType_e.swMateCOINCIDENT, top, Plane(a, new double[] { 0, 0, -1 }, new double[] { 5, 2, 0 }));
+
+            // Block B: through the side's top edge (a straight edge at the board's top)
+            var edge = ((object[])side.GetEdges()).Cast<IEdge>().First(ed =>
+            {
+                var s = (IVertex)ed.GetStartVertex();
+                var t = (IVertex)ed.GetEndVertex();
+                return s != null && t != null && Math.Abs(((double[])s.GetPoint())[2] * 1000 - T) < 1e-4 && Math.Abs(((double[])t.GetPoint())[2] * 1000 - T) < 1e-4;
+            });
+            var bb = Add(asm, math, blockB, sc[0], sc[1], T + 5);
+            Mate(asmDoc, "B through a top edge", swMateType_e.swMateCOINCIDENT, edge, Plane(bb, new double[] { 0, 1, 0 }, new double[] { 5, 5, 1 }));
+
+            // A hole through the board itself (copper bodies' round pads sit above or below it)
+            bool Through(IFace2 f)
+            {
+                var bx = (double[])f.GetBox();
+                return Math.Abs(Math.Min(bx[2], bx[5]) * 1000) < 1e-3 && Math.Abs(Math.Max(bx[2], bx[5]) * 1000 - T) < 1e-3;
+            }
+            var hole = Faces(board).Where(f => ((ISurface)f.GetSurface()).IsCylinder() && Through(f)).OrderBy(f => ((double[])((ISurface)f.GetSurface()).CylinderParams)[6]).FirstOrDefault();
+            if (hole != null)
+            {
+                var c = (double[])((ISurface)hole.GetSurface()).CylinderParams;
+                var p = Add(asm, math, peg, c[0] * 1000, c[1] * 1000, T - 5);
+                Mate(asmDoc, "Peg in a hole", swMateType_e.swMateCONCENTRIC, hole, CylinderOf(p));
+                Mate(asmDoc, "Peg on the top face", swMateType_e.swMateCOINCIDENT, top, Plane(p, new double[] { 0, 0, 1 }, new double[] { 0, 0, 5 }));
+            }
+
+            var u = ComponentOf(b, lidOn);
+            var uTop = Faces(u).Where(f => ((ISurface)f.GetSurface()).IsPlane() && Unit((double[])f.Normal)[2] > 1 - 1e-9).OrderByDescending(f => ((double[])((ISurface)f.GetSurface()).PlaneParams)[5]).First();
+            var at = (double[])u.Transform2.ArrayData;
+            var l = Add(asm, math, lid, at[9] * 1000 - 2, at[10] * 1000 - 2, at[11] * 1000 + 3);
+            Mate(asmDoc, $"Lid on {lidOn}", swMateType_e.swMateCOINCIDENT, uTop, Plane(l, new double[] { 0, 0, -1 }, new double[] { 2, 2, 0 }));
+            asmDoc.ForceRebuild3(false);
+        }
+
         public static Component2 ComponentOf(SwBoard b, string reference) =>
             ((IAssemblyDoc)b.AssemblyDoc).GetComponentByName(b.EntryOf(reference).Component) ?? throw new InvalidOperationException($"no component {reference}");
 
