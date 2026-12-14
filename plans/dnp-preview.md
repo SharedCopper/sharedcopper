@@ -55,12 +55,19 @@ sets it on its three applied Update PCBs; the second follows a Footprint change 
 - [x] After: `scripts/project-sync/smoke.sh` (four demos, native == wasm) passes with 0111 (and `scripts/cvpcb/smoke.sh`)
 - [x] Commit to master (`ba21de1`, removes the `ISSUES.md` entry), pushed; image build green (run 49184763671,
   `a2eb038`, which includes it; `ba21de1`'s own run was superseded)
-- [ ] app.sharedcopper.com runs it: on 2026-12-13 5:50 PM PST (2026-12-14 01:50Z) `/health` still showed `51f8b16`;
-  the ops repo's Renovate bump deploys it (repo rule: a green build on master is done)
+- [x] app.sharedcopper.com runs it: `/health` shows `a2eb038` (checked 2026-12-13, evening PST)
+- [ ] Upstream issue: Cameron said yes to the first draft; the duplicate search turned up #24586, so the draft below
+  gained a "Related" line and a version line, and waits for a yes on that text
 
 ## Upstream (draft, not posted: needs Cameron's yes)
 
 Target: KiCad issue tracker, `gitlab.com/kicad/code/kicad` (an accepted issue before any MR).
+
+Duplicate search (2026-12-13): no open issue. Closed
+[#24586](https://gitlab.com/kicad/code/kicad/-/issues/24586) (spurious DNP on migrated v9 projects, fixed by legacy-FPID
+matching in 020993e8) has a 2026-09-30 comment, its "case 2", that reports this same symptom on 10.0.6. Nobody replied.
+Open [#23255](https://gitlab.com/kicad/code/kicad/-/issues/23255) (repeated messages with per-variant footprints) is a
+different case.
 
 **Title:** Update PCB from Schematic preview lists "Add 'Do not place' fabrication attribute" for a footprint change
 
@@ -79,4 +86,9 @@ Target: KiCad issue tracker, `gitlab.com/kicad/code/kicad` (an accepted issue be
 > with `fpidsEquivalent( footprint->GetFPID(), aBaseFpid )`. In a dry run `replaceFootprint()` doesn't replace the
 > footprint, so the board footprint still has the old ID and is treated as a non-base variant footprint, DNP by default
 > (the "not the component's base footprint is DNP by default" block). Passing the footprint `UpdateNetlist()` chose as
-> the base footprint and judging it by `aBaseFpid` fixes both cases. Seen on master `d38a98fc`.
+> the base footprint and judging it by `aBaseFpid` fixes both cases.
+>
+> Related: #24586. Case 2 in its 2026-09-30 comment (a footprint that really differs, flagged DNP on 10.0.6) is this
+> bug, and that issue is closed.
+>
+> Version: master `d38a98fc` (the code above); reproduced on a build of `4cf93977`.
