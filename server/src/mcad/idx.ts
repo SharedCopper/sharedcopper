@@ -2101,12 +2101,15 @@ function readAnswerIdx(text: string): Answer {
     proposal: normalizeTime(txt(d.header, "ModifiedDateTime") ?? txt(d.header, "CreationDateTime")),
     accepted: new Map(),
     comments: new Map(),
+    byIdentifier: new Map(),
   };
   for (const tr of d.transactions()) {
     let yes = false;
     let no = false;
     const keys: { key: string; comment?: string }[] = [];
+    const identifiers: string[] = [];
     for (const c of tr.changes) {
+      identifiers.push(externalOf(c.newItem));
       const item = d.findItem(c.newItem);
       const accept = item && kid(item, "Accept");
       const v = (kid(accept, "Value")?.text ?? accept?.text)?.toLowerCase();
@@ -2121,6 +2124,7 @@ function readAnswerIdx(text: string): Answer {
       answer.accepted.set(key, yes && !no && answer.accepted.get(key) !== false);
       if (comment) answer.comments!.set(key, comment);
     }
+    for (const id of identifiers) answer.byIdentifier!.set(id, yes && !no && answer.byIdentifier!.get(id) !== false);
   }
   return answer;
 }

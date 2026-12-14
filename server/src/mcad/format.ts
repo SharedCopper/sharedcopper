@@ -78,6 +78,9 @@ export interface Answer {
   /** Per change (the proposer's change ids). */
   accepted: Map<string, boolean>;
   comments?: Map<string, string>;
+  /** Per item answered, by its identifier (ExternalId.external): how an answer to one of our proposals names an
+   *  object that has the peer's identifier (one the peer made), which the answer can't name by our key. */
+  byIdentifier?: Map<string, boolean>;
 }
 
 export interface McadFormat {

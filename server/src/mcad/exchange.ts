@@ -416,9 +416,11 @@ export class McadExchange {
     const refused = await this.refused(p);
     const ids = new Map<string, ExternalId | null>();
     let taken = 0;
+    // An object is answered by our key, or (one the peer made, under its own identifier) by the identifier we offered
+    const yes = (key: string) => answer.accepted.get(key) ?? (offer.ids[key] ? answer.byIdentifier?.get(offer.ids[key]!.external) : undefined);
     for (const c of offered) {
       const key = objectKey(c.now);
-      if (answer.accepted.get(key) !== true) {
+      if (yes(key) !== true) {
         refused.set(key, refusal(c));
         continue;
       }
@@ -432,7 +434,7 @@ export class McadExchange {
     await this.setRefused(p, refused);
     this.db.setMcadIds(p.id, ids);
     const summary = { ...(proposal.summary as MessageSummary) };
-    summary.changes = summary.changes?.map((c) => ({ ...c, accepted: answer.accepted.get(c.id) === true }));
+    summary.changes = summary.changes?.map((c) => ({ ...c, accepted: yes(c.id) === true }));
     const n = await this.store(p, { direction: "in", kind: "response", status: "done", seq: proposal.seq, by: p.name, answers: proposal.n, summary }, f.ext, text);
     this.db.setMcadMessageStatus(p.id, proposal.n, "answered");
     if (taken === offered.length) this.db.setMcadPeer(p.id, { syncedSeq: proposal.seq });
