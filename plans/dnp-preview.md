@@ -53,8 +53,10 @@ sets it on its three applied Update PCBs; the second follows a Footprint change 
 - [x] `matchPreview` check, steps, summary, site-shots assertion
 - [x] Before: core test without 0111 fails on pic_programmer (steps 4 and 6, native and wasm, only the DNP line)
 - [x] After: `scripts/project-sync/smoke.sh` (four demos, native == wasm) passes with 0111 (and `scripts/cvpcb/smoke.sh`)
-- [ ] Commit to master ← current (removing the `ISSUES.md` entry), push, image build green, app.sharedcopper.com `/health`
-  shows the revision
+- [x] Commit to master (`ba21de1`, removes the `ISSUES.md` entry), pushed; image build green (run 49184763671,
+  `a2eb038`, which includes it; `ba21de1`'s own run was superseded)
+- [ ] app.sharedcopper.com runs it: on 2026-12-13 5:50 PM PST (2026-12-14 01:50Z) `/health` still showed `51f8b16`;
+  the ops repo's Renovate bump deploys it (repo rule: a green build on master is done)
 
 ## Upstream (draft, not posted: needs Cameron's yes)
 
