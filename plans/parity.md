@@ -1204,7 +1204,7 @@ Earlier note (after M11 e2):
   selected, continue from end, auto-pan, the router on the WebGPU canvas (verified on Cairo only),
   footprint drag with the router, track width / via size from net class and the presets, via
   stitching and via fence, teardrops, Cleanup Tracks & Vias, Edit Track & Via Properties (bulk),
-  interactive width change.
+  interactive width change. — in progress, [M11a: routing](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:a585f7d5-7778-46b5-b3ea-e3fc9dff94f2)
 - b. Zones: cutouts and holes, rule areas (keepouts, placement rule areas), multi-layer zones,
   automatic refill after edits that touch pours, zone manager (priorities), copper thieving if master
   has it.
