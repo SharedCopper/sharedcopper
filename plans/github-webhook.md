@@ -31,10 +31,12 @@ A commit pushed to a project's GitHub mirror comes into SharedCopper within seco
    URL, secret, Push and Repository events). Secret set 2026-12-14
 5b. [x] Repository event handler (`MirrorService.moved`/`deleted`), tests (6 pass), docs: `52b894a`, build run
    49389102070 green
-6. [ ] Ops change (current step), staged for the user's yes: `env.json` `SHAREDCOPPER_GITHUB_WEBHOOK_SECRET: {}`; `prepare.sh`
-   writes `secret_github_webhook_secret`; `compose.yml` mounts it at `/run/secrets/github-webhook-secret` and sets
-   `GITHUB_WEBHOOK_SECRET_FILE`. Only after step 5 (prepare.sh fails on an empty secret)
-7. [ ] Check: the App's Recent Deliveries show the ping 200 after the deploy; a test push syncs
+6. [x] Ops change (`env.json` value, `prepare.sh` writes `secret_github_webhook_secret`, `compose.yml` mounts it and
+   sets `GITHUB_WEBHOOK_SECRET_FILE`): `cinderblock/ops` `8f4a3285`, Server Deploys run 49408941372 green. Live
+   `07dd12a`; an unsigned POST gets 401, so the route is up with the secret
+7. [ ] (current) Check: every delivery before the deploy (ping 12:40 PM PST, pushes 1:32–1:35 PM PST) got 404, as
+   expected. Next: the first delivery after it (a redelivery or a real push) shows 200; a push to a mirror's branch
+   syncs; `52b894a` (Repository handler) live after Renovate
 
 ## Findings
 
