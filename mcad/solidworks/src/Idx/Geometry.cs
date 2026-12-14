@@ -348,6 +348,25 @@ namespace SharedCopper.SolidWorks.Idx
             return Loop.Of(l.Segs.Skip(i).Concat(l.Segs.Take(i)));
         }
 
+        /// <summary>Two segments with the same ends bend the same way: both lines, or arcs whose midpoints agree within
+        /// @tol (a sweep compared in degrees would fail on the micrometre a sketch solver leaves).</summary>
+        static bool SameBulge(Seg a, Seg b, double tol) =>
+            (a.Sweep == 0) == (b.Sweep == 0) && (a.Sweep == 0 || (Math.Sign(a.Sweep) == Math.Sign(b.Sweep) && Pt.Near(Along(a, 0.5), Along(b, 0.5), tol)));
+
+        /// <summary>Whether two sets of loops are the same, loop for loop (order, start point and winding aside).</summary>
+        public static bool SameLoops(IList<Loop> a, IList<Loop> b, double tol = 1e-3)
+        {
+            if (a.Count != b.Count) return false;
+            var left = b.ToList();
+            foreach (var l in a)
+            {
+                var i = left.FindIndex(m => SameLoop(l, m, true, tol));
+                if (i < 0) return false;
+                left.RemoveAt(i);
+            }
+            return true;
+        }
+
         static bool SameLoop(Loop a, Loop b, bool ccw, double tol)
         {
             if (a.IsCircle || b.IsCircle)
@@ -356,7 +375,7 @@ namespace SharedCopper.SolidWorks.Idx
             b = Canonical(MergeCollinear(b), ccw);
             if (a.Segs.Count != b.Segs.Count) return false;
             for (var i = 0; i < a.Segs.Count; i++)
-                if (!Pt.Near(a.Segs[i].A, b.Segs[i].A, tol) || !Pt.Near(a.Segs[i].B, b.Segs[i].B, tol) || Math.Abs(a.Segs[i].Sweep - b.Segs[i].Sweep) > 1e-6)
+                if (!Pt.Near(a.Segs[i].A, b.Segs[i].A, tol) || !Pt.Near(a.Segs[i].B, b.Segs[i].B, tol) || !SameBulge(a.Segs[i], b.Segs[i], tol))
                     return false;
             return true;
         }

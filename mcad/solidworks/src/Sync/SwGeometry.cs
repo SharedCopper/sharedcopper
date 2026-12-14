@@ -50,8 +50,9 @@ namespace SharedCopper.SolidWorks.Sync
         /// <summary>Whether the sketch's axes are mirrored against model X, Y (then an arc's sense flips).</summary>
         int Sense => _ex[0] * _ey[1] - _ex[1] * _ey[0] < 0 ? -1 : 1;
 
-        /// <summary>A new sketch on the XY plane holding closed loops. Returns its feature.</summary>
-        public IFeature Sketch(string name, IEnumerable<Loop> loops, bool joinCorners)
+        /// <summary>A new sketch on the XY plane holding closed loops. Returns its feature; @ids gets each loop's sketch
+        /// entities (SketchEdit.SegId), in order.</summary>
+        public IFeature Sketch(string name, IEnumerable<Loop> loops, bool joinCorners, List<List<string>> ids = null)
         {
             FindPlane();
             _doc.ClearSelection2(true);
@@ -59,13 +60,18 @@ namespace SharedCopper.SolidWorks.Sync
             var skm = _doc.SketchManager;
             skm.InsertSketch(true);
             var sketch = (IFeature)skm.ActiveSketch;
-            Draw(skm, loops, joinCorners);
+            foreach (var l in loops)
+            {
+                var made = DrawLoop(l, joinCorners);
+                ids?.Add(made.Select(SketchEdit.SegId).ToList());
+            }
             skm.InsertSketch(true);
             if (name != null) sketch.Name = UniqueName(name);
             return sketch;
         }
 
-        /// <summary>Replace a sketch's geometry with these loops (the sketch and the features on it keep their ids).</summary>
+        /// <summary>Replace a sketch's geometry with these loops (the sketch and the features on it keep their ids, but
+        /// every edge is new: mates on them break). Kept for the tests' "a person redraws it"; updates go through SketchEdit.</summary>
         public void Redraw(IFeature sketchFeature, IEnumerable<Loop> loops, bool joinCorners)
         {
             _doc.ClearSelection2(true);
@@ -76,53 +82,69 @@ namespace SharedCopper.SolidWorks.Sync
             _doc.ClearSelection2(true);
             foreach (ISketchSegment s in segs) s.Select4(true, null);
             if (segs.Length > 0) _doc.EditDelete();
-            var (ex, ey) = (_ex, _ey);
-            FindPlaneOf(sketch);
+            UseSketchPlane(sketch);
             try { Draw(_doc.SketchManager, loops, joinCorners); }
-            finally { (_ex, _ey) = (ex, ey); }
+            finally { UseModelPlane(); }
             _doc.SketchManager.InsertSketch(true);
         }
 
-        /// <summary>A sketch being redrawn may sit on another plane: draw in its own axes.</summary>
-        void FindPlaneOf(ISketch sketch)
+        double[] _modelEx, _modelEy;
+
+        /// <summary>Draw in a sketch's own axes (a sketch being edited may sit on another plane) until UseModelPlane.</summary>
+        public void UseSketchPlane(ISketch sketch)
         {
+            FindPlane();
+            if (_modelEx == null) (_modelEx, _modelEy) = (_ex, _ey);
             var m = (double[])((MathTransform)((MathTransform)sketch.ModelToSketchTransform).Inverse()).ArrayData;
             if (Math.Abs(Math.Abs(m[8]) - 1) > 1e-9) throw new InvalidOperationException("the sketch isn't parallel to the board");
             _ex = new[] { m[0], m[1], m[2] };
             _ey = new[] { m[3], m[4], m[5] };
         }
 
+        public void UseModelPlane()
+        {
+            if (_modelEx != null) (_ex, _ey) = (_modelEx, _modelEy);
+        }
+
         void Draw(SketchManager skm, IEnumerable<Loop> loops, bool joinCorners)
         {
+            foreach (var l in loops) DrawLoop(l, joinCorners);
+        }
+
+        /// <summary>One closed loop in the sketch being edited; returns its segments.</summary>
+        public List<ISketchSegment> DrawLoop(Loop l, bool joinCorners)
+        {
+            var made = new List<ISketchSegment>();
+            if (l.IsCircle)
+            {
+                made.Add(Adding(skm => skm.CreateCircleByRadius(Sx(l.Center), Sy(l.Center), 0, l.Radius / 1000)));
+                return made;
+            }
+            foreach (var s in l.Segs) made.Add(DrawSeg(s));
+            if (joinCorners) Join(made, l);
+            return made;
+        }
+
+        /// <summary>One line or arc in the sketch being edited.</summary>
+        public ISketchSegment DrawSeg(Seg s)
+        {
+            var seg = Adding(skm =>
+            {
+                if (s.Sweep == 0) return skm.CreateLine(Sx(s.A), Sy(s.A), 0, Sx(s.B), Sy(s.B), 0);
+                var c = Geo.ArcCentre(s);
+                return skm.CreateArc(Sx(c), Sy(c), 0, Sx(s.A), Sy(s.A), 0, Sx(s.B), Sy(s.B), 0, (short)(Math.Sign(s.Sweep) * Sense));
+            });
+            return seg ?? throw new InvalidOperationException($"SolidWorks refused a sketch edge {s.A} -> {s.B}");
+        }
+
+        ISketchSegment Adding(Func<SketchManager, SketchSegment> make)
+        {
+            var skm = _doc.SketchManager;
             var add = skm.AddToDB;
             var show = skm.DisplayWhenAdded;
             skm.AddToDB = true; // no snapping, no inferred relations
             skm.DisplayWhenAdded = false;
-            try
-            {
-                foreach (var l in loops)
-                {
-                    if (l.IsCircle)
-                    {
-                        skm.CreateCircleByRadius(Sx(l.Center), Sy(l.Center), 0, l.Radius / 1000);
-                        continue;
-                    }
-                    var made = new List<ISketchSegment>();
-                    foreach (var s in l.Segs)
-                    {
-                        ISketchSegment seg;
-                        if (s.Sweep == 0) seg = skm.CreateLine(Sx(s.A), Sy(s.A), 0, Sx(s.B), Sy(s.B), 0);
-                        else
-                        {
-                            var c = Geo.ArcCentre(s);
-                            seg = skm.CreateArc(Sx(c), Sy(c), 0, Sx(s.A), Sy(s.A), 0, Sx(s.B), Sy(s.B), 0, (short)(Math.Sign(s.Sweep) * Sense));
-                        }
-                        if (seg == null) throw new InvalidOperationException($"SolidWorks refused a sketch edge {s.A} -> {s.B}");
-                        made.Add(seg);
-                    }
-                    if (joinCorners) Join(made, l);
-                }
-            }
+            try { return make(skm); }
             finally
             {
                 skm.AddToDB = add;

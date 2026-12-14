@@ -10,15 +10,16 @@
 //   POST .../answer                              the peer's answer to our newest proposal
 //   POST .../proposals                           the peer's proposal -> {n, summary}; answered at once (all yes)
 //   GET  .../messages[/<n>]                      the messages both ways, or one
-//   POST /__test/ecad                            someone edits the board: U3 added, track t1 moved
+//   POST /__test/ecad                            someone edits the board: U3 added, track t1 moved; with
+//                                                {"step"}, one of ecadStep's edits (mates-test.ts)
 //   GET  /__test/log                             what the server read (for the test's checks)
 
 import { createServer, type Server } from "node:http";
 import { diffObjects, objectsOf, type McadObject, type ObjectChange } from "../../../server/src/mcad/diff.ts";
 import { formatOf, type Answer, type ExternalId, type ReadProposal } from "../../../server/src/mcad/format.ts";
 import "../../../server/src/mcad/idx.ts";
-import type { McadModel } from "../../../server/src/mcad/model.ts";
-import { ctxOf, modelA, modelB, n } from "./fixture.ts";
+import type { McadModel, Vertex } from "../../../server/src/mcad/model.ts";
+import { ctxOf, modelA, modelB, n, v } from "./fixture.ts";
 
 const BASE = "/api/boards/b1/mcad/p1";
 
@@ -30,6 +31,38 @@ interface Row {
   answers: number | null;
   text: string;
   offer?: { changes: ObjectChange[]; ids: Record<string, ExternalId | null>; id: string };
+}
+
+/**
+ * Someone edits the board (POST /__test/ecad {"step"}), for mates-test.ts; each step changes what an ME mates to:
+ *   outline: the corner (100, 100) to (100, 98), the arc corner's radius 10 to 8, the square cutout 2 mm right
+ *   move:    U1 to (32.5, 47.25) at 45°; U2 to (72, 55.5) at 120° on the bottom, with its hole h2
+ *   hole:    hole h1 from (25, 45) to (26.5, 44)
+ *   copper:  zone z1's corner (45, 95) to (48, 95), its hole 1 mm down
+ */
+export function ecadStep(model: McadModel, step: string) {
+  const s = 8 * Math.SQRT1_2;
+  if (step === "outline") {
+    const o = model.board.outline[0];
+    o.outer = [v(0, 100), v(100, 98), v(100, 28), v(92, 20, 92 + s, 28 - s), v(0, 20)];
+    o.holes[0] = o.holes[0].map(([x, y, ...r]) => [x + n(2), y, ...r] as Vertex);
+  } else if (step === "move") {
+    const b = modelB();
+    model.components[0] = b.components[0];
+    model.components[1] = b.components[1];
+    const h2 = model.holes.find((h) => h.kiid === "h2")!;
+    h2.x = n(82);
+    h2.y = n(75.5);
+  } else if (step === "hole") {
+    const h1 = model.holes.find((h) => h.kiid === "h1")!;
+    h1.x = n(26.5);
+    h1.y = n(44);
+  } else if (step === "copper") {
+    const z = model.copper.find((c) => c.kiid === "z1");
+    if (z?.class !== "ZONE") throw new Error("no zone z1");
+    z.outline.outer[1] = v(48, 95);
+    z.outline.holes[0] = z.outline.holes[0].map(([x, y]) => [x, y + n(1)] as Vertex);
+  } else throw new Error(`unknown step ${step}`);
 }
 
 export function start(port: number, code: string): Promise<{ server: Server; url: string }> {
@@ -62,6 +95,13 @@ export function start(port: number, code: string): Promise<{ server: Server; url
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
       if (url.pathname === "/__test/ecad" && req.method === "POST") {
+        const step = body ? (JSON.parse(body) as { step?: string }).step : undefined;
+        if (step) {
+          // A new model, as the server's: acked holds the old one's objects
+          model = structuredClone(model);
+          ecadStep(model, step);
+          return json(200, { ok: true, step });
+        }
         const b = modelB();
         model = structuredClone(modelA());
         model.components.push(b.components.find((c) => c.kiid === "c3")!);
@@ -117,7 +157,7 @@ export function start(port: number, code: string): Promise<{ server: Server; url
           if (id) ids.set(key, id);
         }
         ours.status = "answered";
-        log.push({ call: "answer", accepted: [...answer.accepted] });
+        log.push({ call: "answer", accepted: [...answer.accepted], comments: [...(answer.comments ?? new Map())] });
         const nIn = store({ direction: "in", kind: "response", status: "done", answers: ours.n, text: body });
         return json(200, { n: nIn, accepted: taken, rejected: ours.offer!.changes.length - taken });
       }

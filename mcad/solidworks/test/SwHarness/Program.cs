@@ -21,6 +21,8 @@ namespace SharedCopper.SolidWorks.Harness
     ///   SwHarness propose &lt;assembly&gt; &lt;proposal.idx&gt;   the proposal of whatever changed
     ///   SwHarness render &lt;assembly&gt; &lt;png&gt; [view]    an off-screen picture (iso, top, bottom)
     ///   SwHarness step &lt;assembly&gt; &lt;out.step&gt;        the assembly as STEP
+    ///   SwHarness mates-build &lt;assembly&gt; &lt;mates.txt&gt;   the keeping-mates fixture (MateFixture), and its mates
+    ///   SwHarness mates-pull &lt;assembly&gt; &lt;mates.txt&gt;    pull the board's changes; the mates must be as they were
     /// The add-in's code runs here, out of process: the same calls the task pane makes in SolidWorks.
     /// </summary>
     internal static class Program
@@ -56,6 +58,8 @@ namespace SharedCopper.SolidWorks.Harness
                     case "step": return Step(args[1], args[2]);
                     case "bottom": return BottomSide.Run(args.Skip(1).ToArray());
                     case "probe": return Probe.Run(args[1]);
+                    case "mates-build": return MatesBuild(args[1], args[2]);
+                    case "mates-pull": return MatesPull(args[1], args[2]);
                     default:
                         Console.Error.WriteLine("usage: see Program.cs");
                         return 2;
@@ -246,6 +250,39 @@ namespace SharedCopper.SolidWorks.Harness
                 foreach (var l in b.Log) Console.WriteLine("log: " + l);
                 // Until the board answers, what was sent differs from the agreed state: nothing to check then
                 var ok = what == null || CheckClean(b, what);
+                b.Close();
+                return ok ? 0 : 1;
+            }
+        }
+
+        static int MatesBuild(string asm, string snapshot)
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = SwBoard.Open(sw.Sw, asm);
+                MateFixture.Build(sw.Sw, b);
+                var mates = MateFixture.Snapshot(b);
+                var bad = mates.Where(m => m.Error != 0 || m.Suppressed).ToList();
+                foreach (var m in mates) Console.WriteLine("mate " + m);
+                MateFixture.Write(snapshot, mates);
+                b.Save();
+                b.Close();
+                Console.WriteLine(bad.Count == 0 ? $"ok   {mates.Count} mates, none in error" : $"FAIL mates in error: {string.Join(", ", bad)}");
+                return bad.Count == 0 ? 0 : 1;
+            }
+        }
+
+        static int MatesPull(string asm, string snapshot)
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = SwBoard.Open(sw.Sw, asm);
+                Console.WriteLine(Session.Pull(b, "SwHarness"));
+                foreach (var l in b.InPlace) Console.WriteLine("in place: " + l);
+                foreach (var l in b.Log) Console.WriteLine("log: " + l);
+                var bad = MateFixture.Compare(b, MateFixture.Read(snapshot), MateFixture.Snapshot(b));
+                Console.WriteLine(bad.Count == 0 ? "ok   mates: same count, none in error, references unchanged" : $"FAIL mates: {string.Join("; ", bad)}");
+                var ok = CheckClean(b, "pull") & bad.Count == 0;
                 b.Close();
                 return ok ? 0 : 1;
             }

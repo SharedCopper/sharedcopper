@@ -65,6 +65,9 @@ namespace SharedCopper.SolidWorks.Sync
         public double[] ModelMatrix;
         /// <summary>Rejected by the board: kept out of proposals (its feature is suppressed).</summary>
         [XmlAttribute] public bool Rejected;
+        /// <summary>Its sketch entities in a sketch it shares (a hole in the holes cut): SketchEdit.SegId, ";"-separated.
+        /// What keeps a hole's face, and the mates on it, through a move.</summary>
+        [XmlAttribute] public string Segments;
     }
 
     /// <summary>One of the add-in's proposals: its id (header ModifiedDateTime) and, per transaction, the object's new state.</summary>

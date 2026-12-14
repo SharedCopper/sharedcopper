@@ -34,11 +34,19 @@ namespace SharedCopper.SolidWorks.Sync
         IModelDoc2 _part;
         SwGeometry _geo;
         bool _holesDirty;
+        /// <summary>Holes changed since the last FlushHoles: their loops before (null: new).</summary>
+        readonly Dictionary<Entry, List<Loop>> _holesOld = new Dictionary<Entry, List<Loop>>();
+        /// <summary>Holes removed since the last FlushHoles, with their loops and sketch entities.</summary>
+        readonly List<(Entry e, List<Loop> old)> _holesGone = new List<(Entry, List<Loop>)>();
+        /// <summary>Mates by the component they hold (component name), found once per Apply.</summary>
+        Dictionary<string, List<string>> _mates;
         readonly Dictionary<string, string> _packages = new Dictionary<string, string>();
         readonly List<IModelDoc2> _opened = new List<IModelDoc2>();
         /// <summary>Folders searched for a SolidWorks part named like a component's 3D model.</summary>
         public List<string> ModelFolders { get; } = new List<string>();
         public List<string> Log { get; } = new List<string>();
+        /// <summary>What each in-place edit kept (tests and the add-in's log): "board outline: 9 of 9 sketch entities kept".</summary>
+        public List<string> InPlace { get; } = new List<string>();
         /// <summary>Each step as it starts (tests: which call a prompt came from).</summary>
         public static Action<string> Trace = _ => { };
 
@@ -189,10 +197,15 @@ namespace SharedCopper.SolidWorks.Sync
                 Rebuild();
                 return null;
             }
-            var accepts = new List<bool>();
-            var comments = new List<string>();
+            // Components first (a held one refuses its holes too), then holes, copper and keepouts; answered in order
+            int Rank(Transaction tr) => tr.Changes.Select(c => msg.Find(c.NewItem) is IdxObject o ? (o is BoardObj ? 0 : o is ComponentObj ? 1 : o is HoleObj ? 2 : o is CopperObj ? 3 : 4) : 5).DefaultIfEmpty(5).Min();
+            var order = msg.Transactions.Select((tr, i) => (tr, i)).OrderBy(x => Rank(x.tr)).ThenBy(x => x.i).ToList();
+            var accepts = new bool[msg.Transactions.Count];
+            var comments = new string[msg.Transactions.Count];
+            var held = new HashSet<string>();
+            _mates = null;
             Activate(_part);
-            foreach (var tr in msg.Transactions)
+            foreach (var (tr, i) in order)
             {
                 try
                 {
@@ -209,21 +222,27 @@ namespace SharedCopper.SolidWorks.Sync
                             }
                             continue;
                         }
-                        Ensure(item);
+                        if (item is HoleObj h && h.Owner != null && held.Contains(h.Owner))
+                            throw new Refused($"{h.Owner} is held in place by mates in SolidWorks, so its holes stay too");
+                        try { Ensure(item); }
+                        catch (Refused) when (item is ComponentObj cm)
+                        {
+                            held.Add(cm.Ref ?? cm.Name);
+                            throw;
+                        }
                     }
                     FlushHoles();
-                    accepts.Add(true);
-                    comments.Add(null);
+                    accepts[i] = true;
                 }
                 catch (Exception ex)
                 {
                     Log.Add($"refused a change: {ex.Message}");
-                    accepts.Add(false);
-                    comments.Add($"SolidWorks couldn't apply it: {ex.Message}");
+                    accepts[i] = false;
+                    comments[i] = ex is Refused ? ex.Message : $"SolidWorks couldn't apply it: {ex.Message}";
                 }
             }
             Rebuild();
-            return IdxWriter.Answer(msg, accepts, comments, by);
+            return IdxWriter.Answer(msg, accepts.ToList(), comments.ToList(), by);
         }
 
         void Rebuild()
@@ -248,9 +267,17 @@ namespace SharedCopper.SolidWorks.Sync
             {
                 case BoardObj b: EnsureBoard(e, b); break;
                 case HoleObj h:
+                {
                     e.Part = BoardPartName;
-                    _holesDirty = true;
+                    var before = (e.Current ?? e.Agreed) as HoleObj;
+                    var was = before == null ? null : HoleLoops(before);
+                    if (was == null || !Geo.SameLoops(was, HoleLoops(h)))
+                    {
+                        if (!_holesOld.ContainsKey(e)) _holesOld[e] = was;
+                        _holesDirty = true;
+                    }
                     break;
+                }
                 case CopperObj c: EnsureBody(e, c, c.Kind, CopperLoops(c), Shown(c), c.Editable ? AreaColor : CopperColor, 0, $"{(c.Editable ? "Copper area" : "Copper")} {c.Layer}{(string.IsNullOrEmpty(c.Net) ? "" : " " + c.Net)}"); break;
                 case KeepoutObj k: EnsureBody(e, k, k.Kind, k.Outline.SelectMany(r => new[] { r.Outer }.Concat(r.Holes)), KeepoutZ(k), KeepoutColor, 0.75, $"{(k.KeepIn ? "Keep-in" : "Keepout")}{(string.IsNullOrEmpty(k.KicadName) ? "" : " " + k.KicadName)}"); break;
                 case ComponentObj c: EnsureComponent(e, c); break;
@@ -277,7 +304,12 @@ namespace SharedCopper.SolidWorks.Sync
                     Activate(_part);
                 }
             }
-            else if (e.Agreed is HoleObj || e.Current is HoleObj) _holesDirty = true;
+            else if ((e.Current ?? e.Agreed) is HoleObj h)
+            {
+                _holesOld.Remove(e);
+                _holesGone.Add((e, HoleLoops(h)));
+                _holesDirty = true;
+            }
             else if (_geo.Features().TryGetValue(e.FeatureId, out var f)) _geo.Delete(f);
             State.Entries.Remove(e);
         }
@@ -330,7 +362,7 @@ namespace SharedCopper.SolidWorks.Sync
             var loops = b.Outline.SelectMany(r => new[] { r.Outer }.Concat(r.Holes)).ToList();
             if (_geo.Features().TryGetValue(e.FeatureId, out var f) && e.FeatureId != 0)
             {
-                _geo.Redraw(SwGeometry.SketchFeatureOf(f), loops, true);
+                InPlaceEdit(SwGeometry.SketchFeatureOf(f), "board outline", loops, true);
                 var old = e.Agreed as BoardObj;
                 if (old != null && Math.Abs(old.Thickness - b.Thickness) > 1e-6)
                     Log.Add($"board thickness changed to {Geo.Fmt(b.Thickness)} mm: SolidWorks keeps {Geo.Fmt(old.Thickness)} until the board is imported again");
@@ -349,7 +381,7 @@ namespace SharedCopper.SolidWorks.Sync
             var list = loops.ToList();
             if (e.FeatureId != 0 && _geo.Features().TryGetValue(e.FeatureId, out var f))
             {
-                _geo.Redraw(SwGeometry.SketchFeatureOf(f), list, o.Editable);
+                InPlaceEdit(SwGeometry.SketchFeatureOf(f), o.Label, list, o.Editable);
                 if (f.IsSuppressed()) f.SetSuppression2((int)swFeatureSuppressionAction_e.swUnSuppressFeature, (int)swInConfigurationOpts_e.swAllConfiguration, null);
                 return;
             }
@@ -360,35 +392,74 @@ namespace SharedCopper.SolidWorks.Sync
             e.FeatureName = f.Name;
         }
 
-        /// <summary>Every hole in one cut through the board (they are read-only, so one feature is enough).</summary>
+        /// <summary>A sketch's loops changed in place (SketchEdit), with what that kept logged.</summary>
+        void InPlaceEdit(IFeature sketch, string name, List<Loop> loops, bool join)
+        {
+            var ed = new SketchEdit(_geo);
+            var g = ed.Apply(sketch, name, loops, join);
+            Log.AddRange(ed.Log);
+            InPlace.Add($"{name}: {g.Kept} of {g.Result.Count} sketch entities kept{(g.Redrawn ? " (redrawn)" : "")}");
+        }
+
+        static List<Loop> HoleLoops(HoleObj h) =>
+            h.Loops.Select(l => Geo.Transformed(l, h.Placement))
+                .Concat(h.Strokes.Select(s => Geo.StrokeOutline(new Stroke { A = h.Placement.Apply(s.A), B = h.Placement.Apply(s.B), Sweep = s.Sweep * (h.Placement.Det < 0 ? -1 : 1), Width = s.Width })))
+                .ToList();
+
+        static List<string> Ids(string segments) => string.IsNullOrEmpty(segments) ? null : segments.Split(';').ToList();
+
+        /// <summary>
+        /// Every hole in one cut through the board (they are read-only, so one feature is enough). Each hole keeps its
+        /// own sketch entities (Entry.Segments): a hole that moves is moved in place, so a mate on its face holds.
+        /// </summary>
         void FlushHoles()
         {
             if (!_holesDirty) return;
             Trace("holes");
             _holesDirty = false;
             var holes = State.Entries.Where(e => e.Agreed is HoleObj || e.Current is HoleObj).ToList();
-            var loops = new List<Loop>();
-            foreach (var e in holes)
-            {
-                var h = (HoleObj)(e.Current ?? e.Agreed);
-                loops.AddRange(h.Loops.Select(l => Geo.Transformed(l, h.Placement)));
-                loops.AddRange(h.Strokes.Select(s => Geo.StrokeOutline(new Stroke { A = h.Placement.Apply(s.A), B = h.Placement.Apply(s.B), Sweep = s.Sweep * (h.Placement.Det < 0 ? -1 : 1), Width = s.Width })));
-            }
             var feats = _geo.Features();
-            var id = holes.Select(e => e.FeatureId).FirstOrDefault(i => i != 0 && feats.ContainsKey(i));
-            if (id != 0)
+            var id = holes.Concat(_holesGone.Select(x => x.e)).Select(e => e.FeatureId).FirstOrDefault(i => i != 0 && feats.ContainsKey(i));
+            if (id != 0 && holes.Count == 0) _geo.Delete(feats[id]);
+            else if (id != 0)
             {
-                if (loops.Count == 0) _geo.Delete(feats[id]);
-                else _geo.Redraw(SwGeometry.SketchFeatureOf(feats[id]), loops, false);
+                var groups = new List<SketchEdit.Group>();
+                var of = new Dictionary<SketchEdit.Group, Entry>();
+                foreach (var kv in _holesOld)
+                {
+                    var h = (HoleObj)(kv.Key.Current ?? kv.Key.Agreed);
+                    var g = new SketchEdit.Group { Name = h.Label, Ids = Ids(kv.Key.Segments), Old = kv.Value, Target = HoleLoops(h) };
+                    groups.Add(g);
+                    of[g] = kv.Key;
+                }
+                foreach (var (e, old) in _holesGone)
+                    groups.Add(new SketchEdit.Group { Name = (e.Current ?? e.Agreed)?.Label ?? "hole", Ids = Ids(e.Segments), Old = old });
+                var ed = new SketchEdit(_geo);
+                ed.Apply(SwGeometry.SketchFeatureOf(feats[id]), groups, false, false);
+                Log.AddRange(ed.Log);
+                foreach (var g in groups.Where(of.ContainsKey)) of[g].Segments = string.Join(";", g.Result);
+                var moved = groups.Where(g => g.Target != null && g.Old != null).ToList();
+                if (moved.Count > 0)
+                    InPlace.Add($"holes: {moved.Sum(g => g.Kept)} of {moved.Sum(g => g.Result.Count)} sketch entities kept over {moved.Count} moved hole(s){(moved.Any(g => g.Redrawn) ? " (some redrawn)" : "")}");
             }
-            else if (loops.Count > 0)
+            else if (holes.Count > 0)
             {
                 var board = State.Entries.FirstOrDefault(e => e.Agreed is BoardObj);
                 var after = board != null && feats.TryGetValue(board.FeatureId, out var bf) ? bf.Name : null;
-                var f = _geo.CutThrough(_geo.Sketch("Holes sketch", loops, false), "Holes", after);
+                var loops = holes.Select(e => HoleLoops((HoleObj)(e.Current ?? e.Agreed))).ToList();
+                var ids = new List<List<string>>();
+                var f = _geo.CutThrough(_geo.Sketch("Holes sketch", loops.SelectMany(l => l), false, ids), "Holes", after);
                 id = f.GetID();
+                var k = 0;
+                for (var i = 0; i < holes.Count; i++)
+                {
+                    holes[i].Segments = string.Join(";", ids.Skip(k).Take(loops[i].Count).SelectMany(x => x));
+                    k += loops[i].Count;
+                }
             }
             foreach (var e in holes) { e.FeatureId = id; e.FeatureName = "Holes"; }
+            _holesOld.Clear();
+            _holesGone.Clear();
         }
 
         // ---- Components
@@ -483,47 +554,150 @@ namespace SharedCopper.SolidWorks.Sync
 
         void EnsureComponent(Entry e, ComponentObj c)
         {
-            var asm = (IAssemblyDoc)_asm;
-            var comp = e.Component != null ? asm.GetComponentByName(e.Component) : null;
+            var comp = ComponentOf(e);
             var old = e.Agreed as ComponentObj;
             var samePackage = old != null && old.PackageId?.SameState(c.PackageId) != false && Math.Abs(old.Height - c.Height) < 1e-9 && old.Model?.Identifier == c.Model?.Identifier;
             if (comp != null && !samePackage)
             {
-                Remove(e);
-                State.Entries.Add(e);
-                comp = null;
+                // Another part in the same component (its name, and the mates on it, kept where its faces allow)
+                var before = comp.Transform2;
+                var path = PartFor(e, c);
+                Trace($"replace component {e.Component} with {path}");
+                Activate(_asm);
+                _asm.ClearSelection2(true);
+                comp.Select4(false, null, false);
+                var ok = ((IAssemblyDoc)_asm).ReplaceComponents2(path, "", false, (int)swReplaceComponentsConfiguration_e.swReplaceComponentsConfiguration_MatchName, true);
+                _asm.ClearSelection2(true);
+                Activate(_part);
+                var at = MatrixFor(e, c);
+                comp = !ok ? null : ComponentOf(e) ?? ((object[])((IAssemblyDoc)_asm).GetComponents(true) ?? new object[0]).Cast<Component2>()
+                    .FirstOrDefault(x => string.Equals(x.GetPathName(), path, StringComparison.OrdinalIgnoreCase) && SameMatrix(FromSw(x.Transform2), FromSw((MathTransform)before)));
+                if (comp != null) e.Component = comp.Name2;
+                if (comp == null) throw new InvalidOperationException($"SolidWorks couldn't swap {c.Ref}'s part for {Path.GetFileName(path)}");
+                Log.Add($"{c.Ref}: its package changed, so its part is now {Path.GetFileName(path)}: check the mates on it");
             }
             if (comp == null)
             {
-                var model = FindModelPart(c);
-                string path;
-                if (model != null)
-                {
-                    path = model;
-                    e.ModelPart = model;
-                    e.ModelMatrix = c.Model.Matrix;
-                    int err = 0, warn = 0;
-                    var doc = _sw.OpenDoc6(model, (int)swDocumentTypes_e.swDocPART, (int)swOpenDocOptions_e.swOpenDocOptions_Silent | (int)swOpenDocOptions_e.swOpenDocOptions_ReadOnly, "", ref err, ref warn);
-                    if (doc == null) throw new InvalidOperationException($"couldn't open the model {model}: error {err}");
-                }
-                else
-                {
-                    path = PackagePart(c);
-                    e.ModelPart = null;
-                    e.ModelMatrix = null;
-                }
+                var path = PartFor(e, c);
                 Trace($"add component {path}");
-                var at = FootprintMatrix(c);
-                if (e.ModelMatrix != null) at = Mul(at, e.ModelMatrix);
-                comp = AddComponent(path, at) ?? throw new InvalidOperationException($"couldn't place {c.Ref}");
+                comp = AddComponent(path, MatrixFor(e, c)) ?? throw new InvalidOperationException($"couldn't place {c.Ref}");
                 try { comp.Name2 = c.Ref; } catch (Exception) { /* names follow file names in this SolidWorks: keep its own */ }
                 e.Component = comp.Name2;
+                comp.Transform2 = ToSw(MatrixFor(e, c));
                 Activate(_part);
+                return;
             }
-            var m = FootprintMatrix(c);
-            if (e.ModelMatrix != null) m = Mul(m, e.ModelMatrix);
-            comp.Transform2 = ToSw(m);
+            Move(e, comp, c);
         }
+
+        /// <summary>The part a component shows: the SolidWorks part named like its 3D model, else one made for its package.</summary>
+        string PartFor(Entry e, ComponentObj c)
+        {
+            var model = FindModelPart(c);
+            if (model == null)
+            {
+                e.ModelPart = null;
+                e.ModelMatrix = null;
+                return PackagePart(c);
+            }
+            e.ModelPart = model;
+            e.ModelMatrix = c.Model.Matrix;
+            int err = 0, warn = 0;
+            var doc = _sw.OpenDoc6(model, (int)swDocumentTypes_e.swDocPART, (int)swOpenDocOptions_e.swOpenDocOptions_Silent | (int)swOpenDocOptions_e.swOpenDocOptions_ReadOnly, "", ref err, ref warn);
+            if (doc == null) throw new InvalidOperationException($"couldn't open the model {model}: error {err}");
+            return model;
+        }
+
+        double[] MatrixFor(Entry e, ComponentObj c)
+        {
+            var m = FootprintMatrix(c);
+            return e.ModelMatrix != null ? Mul(m, e.ModelMatrix) : m;
+        }
+
+        static bool SameMatrix(double[] a, double[] b) =>
+            Enumerable.Range(0, 12).All(i => Math.Abs(a[i] - b[i]) < (i % 4 == 3 ? 1e-4 : 1e-7));
+
+        /// <summary>
+        /// A component to its new place by its transform (it stays the same component, so mates on it hold). One that
+        /// mates hold in place doesn't move: the change is refused, with the mates named. SolidWorks moves a component
+        /// whatever its mates when told to (a Lock mate re-solves around the new place), so "held" is read from the
+        /// mates first: fully defined or fixed is held; an under-defined one is moved, solved, and put back if the
+        /// mates didn't let it land where it was sent.
+        /// </summary>
+        void Move(Entry e, Component2 comp, ComponentObj c)
+        {
+            var m = MatrixFor(e, c);
+            if (SameMatrix(FromSw(comp.Transform2), m)) return;
+            var label = c.Ref ?? c.Name ?? e.Component;
+            if (comp.IsFixed()) throw new Refused($"{label} is fixed in SolidWorks");
+            var mates = MatesOf(comp);
+            if (mates.Count == 0)
+            {
+                comp.Transform2 = ToSw(m);
+                return;
+            }
+            var held = $"{label} is held in place by mates in SolidWorks ({string.Join(", ", mates)})";
+            var status = comp.GetConstrainedStatus();
+            if (status == (int)swConstrainedStatus_e.swUnknownConstraint)
+            {
+                // Not solved yet in this session (an assembly just opened): solve, then ask again
+                Activate(_asm);
+                _asm.ForceRebuild3(true);
+                Activate(_part);
+                status = comp.GetConstrainedStatus();
+            }
+            Trace($"{label}: mates {string.Join(", ", mates)}, constrained status {status}");
+            if (status != (int)swConstrainedStatus_e.swUnderConstrained) throw new Refused(held);
+            var before = comp.Transform2;
+            Activate(_asm);
+            try
+            {
+                comp.Transform2 = ToSw(m);
+                _asm.ForceRebuild3(true);
+                if (SameMatrix(FromSw(comp.Transform2), m) && !MateErrors(mates)) return;
+                comp.Transform2 = before;
+                _asm.ForceRebuild3(true);
+                throw new Refused(held);
+            }
+            finally { Activate(_part); }
+        }
+
+        /// <summary>The unsuppressed mates on a component, by name.</summary>
+        List<string> MatesOf(Component2 comp)
+        {
+            if (_mates == null)
+            {
+                _mates = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (f, mate) in Mates())
+                {
+                    if (f.IsSuppressed()) continue;
+                    for (var i = 0; i < mate.GetMateEntityCount(); i++)
+                    {
+                        var name = mate.MateEntity(i).ReferenceComponent?.Name2;
+                        if (name == null) continue;
+                        if (!_mates.TryGetValue(name, out var list)) _mates[name] = list = new List<string>();
+                        if (!list.Contains(f.Name)) list.Add(f.Name);
+                    }
+                }
+            }
+            return _mates.TryGetValue(comp.Name2, out var l) ? l : new List<string>();
+        }
+
+        IEnumerable<(IFeature f, IMate2 mate)> Mates()
+        {
+            for (var g = (IFeature)_asm.FirstFeature(); g != null; g = (IFeature)g.GetNextFeature())
+            {
+                if (g.GetTypeName2() != "MateGroup") continue;
+                for (var f = (IFeature)g.GetFirstSubFeature(); f != null; f = (IFeature)f.GetNextSubFeature())
+                    if (f.GetSpecificFeature2() is IMate2 mate) yield return (f, mate);
+            }
+        }
+
+        bool MateErrors(List<string> names) =>
+            Mates().Any(x => names.Contains(x.f.Name) && x.f.GetErrorCode2(out _) != 0);
+
+        /// <summary>A component by its name in the assembly.</summary>
+        Component2 ComponentOf(Entry e) => e.Component != null ? ((IAssemblyDoc)_asm).GetComponentByName(e.Component) : null;
 
         /// <summary>A part placed in the assembly (AddComponents3: works on an assembly that isn't the active document).</summary>
         Component2 AddComponent(string path, double[] m)
@@ -825,5 +999,11 @@ namespace SharedCopper.SolidWorks.Sync
             };
             return string.Join("\n", lines);
         }
+    }
+
+    /// <summary>A change SolidWorks answers "no" to, for this reason (sent as the answer's comment).</summary>
+    public sealed class Refused : Exception
+    {
+        public Refused(string why) : base(why) { }
     }
 }
