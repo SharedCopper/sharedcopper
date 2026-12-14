@@ -473,7 +473,8 @@ export class MirrorService {
     clearTimeout(this.retryTimers.get(project));
     const t = setTimeout(() => {
       this.retryTimers.delete(project);
-      if (this.db.mirror(project)) void this.sync(project, "retry").catch(() => undefined);
+      const repo = this.db.projectRepo(project);
+      if (repo && this.db.mirror(repo)) void this.sync(project, "retry").catch(() => undefined);
     }, this.retryMs);
     t.unref();
     this.retryTimers.set(project, t);
