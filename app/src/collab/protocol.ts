@@ -304,6 +304,8 @@ export interface McadPeerInfo {
   syncedSeq: number | null;
   /** Its proposals waiting for an answer. */
   waiting: number;
+  /** Its changes to what it made itself (a copper area or keepout drawn in the MCAD tool) go in at once. */
+  autoApply: boolean;
 }
 
 /** What an MCAD change does, in numbers (the review list's second line). Lengths in nm, angles in degrees. */

@@ -452,6 +452,9 @@ export const mcadPeers = sqliteTable(
      *  sends on every call (Authorization: Bearer). Null: a file peer, whose files people carry to and from the
      *  board's page. */
     tokenHash: text("token_hash"),
+    /** The peer's changes to what it made itself (a copper area or keepout drawn in the MCAD tool) go into the
+     *  board at once, without review (plans/mcad-sync.md step 6). */
+    autoApply: integer("auto_apply", { mode: "boolean" }).notNull().default(true),
   },
   (t) => [index("mcad_peers_board").on(t.board)],
 );

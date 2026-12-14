@@ -456,6 +456,8 @@ console.log(`GitHub webhook: ${webhookSecret ? "POST /api/github/webhook" : "off
 // MCAD peers of the boards (plans/mcad-sync.md): their state is in the data dir
 // pages of a board hear of its proposals and answers (the MCAD panel); a board nobody has open is not opened for it
 const mcad = db && blobs ? new McadExchange(db, blobs, host, jobs.mcad, (board, n) => host.peek(board)?.mcadNotice(n)) : null;
+// An MCAD tool listening live (GET .../mcad/<peer>/events) hears each change of its board
+if (mcad) host.onChange((board, seq) => mcad.boardChanged(board, seq));
 
 // Documents named on the command line (the M2 tests): in memory, optionally journaled to --journal
 const fileDocs = new Map<string, DocSession>();
@@ -984,7 +986,7 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
   if (fileDocs.has(id) && req.method === "DELETE" && parts[3] !== "history")
     return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
   // Its repo's access: deleting needs admin, MCAD's changes write, changing the board write (boardApi), the rest read
-  // An MCAD tool's own call (baseline, pull, answer, proposals, reading its messages) on an "api" peer: its link code
+  // An MCAD tool's own call (baseline, pull, answer, proposals, reading its messages and events) on an "api" peer: its link code
   // is its credential, checked by the exchange (mcadPeerCall); it has no account, and its Bearer code is not an API key
   if (parts[3] === "mcad" && mcad && mcadPeerCall(mcad, req, id, parts.slice(4)))
     return mcadApi(mcad, json, req, res, id, parts.slice(4), query, null);
@@ -1839,6 +1841,7 @@ const stop = async (signal: string) => {
   await mirrors?.stop();
   feedbackHttp?.upstream?.stop();
   thumbnails?.close();
+  mcad?.close();
   await gitBridge?.close();
   await jobs.close();
   db?.close();

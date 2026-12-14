@@ -763,6 +763,13 @@ Linking the SolidWorks add-in produces a **link code**, shown once on the page: 
 tool (CircuitWorks) has no code and no program of its own: users download its files and upload its replies on the board
 page.
 
+**Live sync:** the add-in listens on `GET /mcad/<peer>/events` (server-sent events) and pulls whenever the board
+changes, so changes reach SolidWorks within seconds. Copper areas and keepouts drawn in SolidWorks are the add-in's own:
+a proposal that changes only those goes in at once, listed in history under the tool's name, unless the tool's row in
+the MCAD section has **Apply copper and keepouts drawn in SolidWorks without review** switched off. Any other change
+waits for review. Behind Cloudflare or a reverse proxy, the stream needs no buffering (the server sends
+`X-Accel-Buffering: no` and a comment every 20 s).
+
 Messages are ProSTEP IDX (EDMD) files: `idx-4.5` for SharedCopper's SolidWorks add-in and other IDX 4.x tools, and
 `idx-3.0` for older tools such as CircuitWorks. The board side is `core-harness/src/mcad.h`, the format seam is
 `server/src/mcad/format.ts`, and the IDX backend is `server/src/mcad/idx.ts`. The API is under `/api/boards/<id>/mcad`
@@ -773,7 +780,8 @@ GET    /mcad                              the board's peers
 POST   /mcad                              {name, format?: "idx-4.5" | "idx-3.0", link?: "api" | "file", by?}:
                                           link a peer -> the peer, and an "api" peer's link code (`token`)
 GET    /mcad/status                       each peer against the board now (what it doesn't have yet)
-PATCH  /mcad/<peer>                       {name}: rename
+PATCH  /mcad/<peer>                       {name?, autoApply?}: rename; whether its changes to copper and keepouts it
+                                          drew itself go in without review (default on)
 DELETE /mcad/<peer>
 GET    /mcad/<peer>/messages[/<n>]        every message both ways, or one as the format wrote it
 GET    /mcad/<peer>/review                its waiting proposals, merged, checked against the board now
@@ -787,9 +795,13 @@ The peer's own calls (an "api" peer sends Authorization: Bearer <link code>):
 POST   /mcad/<peer>/baseline?by=          the whole board (the peer takes it as its model)
 POST   /mcad/<peer>/pull?by=              what changed since the peer's model, as a proposal (204: nothing)
 POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (IDX response)
-POST   /mcad/<peer>/proposals             the peer's proposal (IDX) -> {n, summary: per change, does it apply}
+POST   /mcad/<peer>/proposals             the peer's proposal (IDX) -> {n, summary: per change, does it apply,
+                                          applied?: {seq, accepted, rejected} when it went in without review}
 GET    /mcad/<peer>/messages[/<n>]        as above, with its link code instead of an account (how it fetches
                                           the board's answers to its proposals on a private board)
+GET    /mcad/<peer>/events                live sync, server-sent events: hello {seq, model, waiting}, board {seq}
+                                          (at most one a second), answer {n, accepted, rejected}, unlinked {};
+                                          a ": ping" comment every 20 s keeps proxies from closing it
 ```
 
 ## Importing files into a project (B3a)

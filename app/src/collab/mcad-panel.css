@@ -298,6 +298,11 @@ body.project:not(.showing-board) #mcad-panel {
   padding: 0;
 }
 
+/* The add-in's "without review" switch, as small as the status line above it */
+.mcad-auto {
+  font-size: 11.5px;
+}
+
 .mcad-files {
   display: flex;
   flex-wrap: wrap;

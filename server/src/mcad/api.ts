@@ -10,7 +10,8 @@
 //                                             (`token`), returned only here
 //   GET    /mcad/status                       each peer against the board now (McadPeerStatus[])
 //   GET    /mcad/<peer>
-//   PATCH  /mcad/<peer>                       JSON {name}: rename it
+//   PATCH  /mcad/<peer>                       JSON {name?, autoApply?}: rename it; whether its changes to what it
+//                                             made itself (copper, keepouts) go in at once (exchange.ts)
 //   DELETE /mcad/<peer>
 //   GET    /mcad/<peer>/messages              every message both ways (rows, summaries)
 //   GET    /mcad/<peer>/messages/<n>          one message, as the format writes it
@@ -29,9 +30,13 @@
 //   POST   /mcad/<peer>/baseline?by=          the whole board for the peer (it takes it as its model)
 //   POST   /mcad/<peer>/pull?by=              the board's changes since the peer's model, as a proposal (204: none)
 //   POST   /mcad/<peer>/answer                the peer's answer to our newest proposal (body: the format's message)
-//   POST   /mcad/<peer>/proposals             the peer's proposal (body: the format's message) -> {n, summary}; the
+//   POST   /mcad/<peer>/proposals             the peer's proposal (body: the format's message) -> {n, summary,
+//                                             applied?: {seq, accepted, rejected} when it went in at once}; the
 //                                             peer fetches our answer with GET /messages/<n>
 //   GET    /mcad/<peer>/messages[/<n>]        as above, with its link code instead of an account
+//   GET    /mcad/<peer>/events                live sync: server-sent events `hello` {seq, model, waiting}, `board`
+//                                             {seq} (at most one a second), `answer` {n, accepted, rejected},
+//                                             `unlinked` {}; a `: ping` comment every 20 s
 //
 // A file peer ("file", no link code) has no program of its own: people download its baseline and changes and
 // upload its files on the board's page, so its calls come from the page.
@@ -47,6 +52,8 @@ import { McadError, type McadExchange } from "./exchange.ts";
 const MAX_MESSAGE_BYTES = 64 << 20;
 /** The longest peer name. */
 const MAX_NAME = 100;
+/** An event stream's keep-alive comment, this often (ms): Cloudflare and proxies drop streams idle ~100 s. */
+const PING_MS = 20_000;
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -109,7 +116,38 @@ export function mcadPeerCall(exchange: McadExchange, req: IncomingMessage, board
   const peer = rest[0] ?? "";
   if (req.method === "POST")
     return rest.length === 2 && ["baseline", "pull", "answer", "proposals"].includes(rest[1]) && exchange.hasLinkCode(board, peer);
-  return req.method === "GET" && rest[1] === "messages" && rest.length <= 3 && exchange.isLinkCode(board, peer, bearer(req));
+  if (req.method !== "GET") return false;
+  const reads = (rest[1] === "messages" && rest.length <= 3) || (rest[1] === "events" && rest.length === 2);
+  return reads && exchange.isLinkCode(board, peer, bearer(req));
+}
+
+/**
+ * GET /mcad/<peer>/events: the peer's live events as server-sent events (`hello` first, then McadPeerEvent's, each
+ * named by its `event`), with a comment every PING_MS so proxies keep the stream open. Ends on `unlinked`.
+ */
+async function events(exchange: McadExchange, req: IncomingMessage, res: ServerResponse, board: string, peer: string) {
+  const hello = await exchange.hello(board, peer);
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Accel-Buffering": "no",
+    Connection: "keep-alive",
+  });
+  const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  send("hello", hello);
+  const ping = setInterval(() => res.write(": ping\n\n"), PING_MS);
+  const stop = exchange.listen(board, peer, (e) => {
+    const { event, ...data } = e;
+    send(event, data);
+    if (event === "unlinked") end();
+  });
+  function end() {
+    clearInterval(ping);
+    stop();
+    res.end();
+  }
+  req.on("close", end);
+  res.on("error", end);
 }
 
 /** /api/boards/<board>/mcad/...: @a rest is the path after `mcad`; @a account, the signed-in author (null: none). */
@@ -137,13 +175,19 @@ export async function mcadApi(exchange: McadExchange, json: Json, req: IncomingM
     const what = rest[1] ?? "";
     if (what === "") {
       if (method === "GET") return json(res, 200, exchange.peerInfo(board, peer));
-      if (method === "PATCH") return json(res, 200, exchange.rename(board, peer, nameOf((await readObject(req)).name)));
+      if (method === "PATCH") {
+        const b = await readObject(req);
+        if (b.autoApply !== undefined && typeof b.autoApply !== "boolean") throw new McadError(400, "autoApply is true or false");
+        if (b.name === undefined && b.autoApply === undefined) throw new McadError(400, "expected {name?, autoApply?}");
+        return json(res, 200, exchange.setPeer(board, peer, { ...(b.name !== undefined ? { name: nameOf(b.name) } : {}), ...(b.autoApply !== undefined ? { autoApply: b.autoApply as boolean } : {}) }));
+      }
       if (method === "DELETE") {
         exchange.removePeer(board, peer);
         return json(res, 200, { ok: true });
       }
       return json(res, 405, { error: "method not allowed" });
     }
+    if (what === "events" && rest.length === 2 && method === "GET") return await events(exchange, req, res, board, peer);
     if (what === "messages" && method === "GET") {
       if (rest.length === 2) return json(res, 200, exchange.messages(board, peer));
       const n = Number(rest[2]);

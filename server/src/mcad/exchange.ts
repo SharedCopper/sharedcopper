@@ -21,6 +21,11 @@
 //   once; its calls carry it (authorize). A file peer's files go through the board's pages instead.
 // - Every page of the board hears of proposals arriving and being answered, and of changes to the peers
 //   (`notify`: session.mcadNotice).
+// - Live sync (plans/mcad-sync.md step 6): a peer listening (`listen`, the API's event stream) hears that the board
+//   changed (`board`, at most one a second: it pulls), that its proposals were answered, and that it was unlinked.
+// - What a peer made itself (a copper area or keepout drawn in the MCAD tool) is the peer's: with the peer's
+//   `autoApply` on, a proposal that changes only such things goes in at once, answered by the peer's own name,
+//   without review. A proposal that also changes anything else waits for review whole.
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type {
@@ -65,6 +70,15 @@ export interface MessageSummary {
   comment?: string;
   objects?: number;
 }
+
+/** What a listening peer hears (the API sends each as a server-sent event of that name). */
+export type McadPeerEvent =
+  | { event: "board"; seq: number }
+  | { event: "answer"; n: number; accepted: number; rejected: number }
+  | { event: "unlinked" };
+
+/** A board change reaches listening peers at most this often (ms). */
+const BOARD_EVENT_MS = 1000;
 
 export class McadError extends Error {
   readonly status: number;
@@ -124,6 +138,10 @@ export class McadExchange {
   private readonly reviews = new Map<string, { key: string; review: McadReview }[]>();
   /** The last status of each board's peers, at a board seq. */
   private readonly statuses = new Map<string, { seq: number; status: McadPeerStatus[] }>();
+  /** Listening peers' callbacks, by peer id. */
+  private readonly listeners = new Map<string, Set<(e: McadPeerEvent) => void>>();
+  /** Per board with listeners: when its last `board` event went out, and the seq of one waiting to go. */
+  private readonly boardEvents = new Map<string, { sent: number; timer: ReturnType<typeof setTimeout> | null; seq: number }>();
 
   constructor(db: MetaDb, blobs: BlobStore, docs: DocHost, side: McadBoardSide, notify: (board: string, n: McadNotice) => void = () => {}) {
     this.db = db;
@@ -155,6 +173,7 @@ export class McadExchange {
       lastSeen: null,
       syncedSeq: null,
       tokenHash: token ? sha256(token).toString("hex") : null,
+      autoApply: true,
     };
     this.db.addMcadPeer(row);
     this.statuses.delete(board);
@@ -202,10 +221,11 @@ export class McadExchange {
     return !!p && p.board === board && !!p.tokenHash && !!token && codeMatches(p.tokenHash, token);
   }
 
-  rename(board: string, id: string, name: string) {
+  /** Change a peer's name and whether its own things' changes go in at once (`autoApply`). */
+  setPeer(board: string, id: string, fields: { name?: string; autoApply?: boolean }) {
     const p = this.peer(board, id);
-    this.db.setMcadPeer(p.id, { name });
-    this.notify(board, { event: "peers", peer: p.id, name });
+    this.db.setMcadPeer(p.id, fields);
+    this.notify(board, { event: "peers", peer: p.id, name: fields.name ?? p.name });
     return this.peerInfo(board, id);
   }
 
@@ -215,6 +235,64 @@ export class McadExchange {
     this.reviews.delete(p.id);
     this.statuses.delete(board);
     this.notify(board, { event: "peers", peer: p.id, name: p.name });
+    this.emit(p.id, { event: "unlinked" });
+    this.listeners.delete(p.id);
+  }
+
+  // ---- Live sync: listening peers
+
+  /** What a peer hears first: the board's seq, the seq of the peer's model, its proposals waiting. */
+  async hello(board: string, peer: string) {
+    const p = this.touch(board, peer);
+    const seq = await withDoc(this.docs, board, (doc) => doc.seq);
+    if (seq === null) throw new McadError(404, "no such board");
+    return { seq, model: p.syncedSeq, waiting: this.info(p).waiting };
+  }
+
+  /** Hear peer @a peer's events (@a f) until the returned function is called. */
+  listen(board: string, peer: string, f: (e: McadPeerEvent) => void) {
+    const p = this.peer(board, peer);
+    let set = this.listeners.get(p.id);
+    if (!set) this.listeners.set(p.id, (set = new Set()));
+    set.add(f);
+    return () => {
+      set.delete(f);
+      if (!set.size && this.listeners.get(p.id) === set) this.listeners.delete(p.id);
+    };
+  }
+
+  /** Board @a board is at @a seq now (DocHost.onChange): its listening peers hear it, at most once a second. */
+  boardChanged(board: string, seq: number) {
+    if (!this.db.mcadPeers(board).some((p) => this.listeners.has(p.id))) return;
+    const now = Date.now();
+    const b = this.boardEvents.get(board) ?? { sent: 0, timer: null, seq };
+    b.seq = seq;
+    this.boardEvents.set(board, b);
+    if (b.timer) return;
+    const send = () => {
+      b.timer = null;
+      b.sent = Date.now();
+      for (const p of this.db.mcadPeers(board)) this.emit(p.id, { event: "board", seq: b.seq });
+    };
+    const wait = b.sent + BOARD_EVENT_MS - now;
+    if (wait <= 0) send();
+    else b.timer = setTimeout(send, wait);
+  }
+
+  /** Stop the timers (the server is closing). */
+  close() {
+    for (const b of this.boardEvents.values()) if (b.timer) clearTimeout(b.timer);
+    this.boardEvents.clear();
+  }
+
+  private emit(peer: string, e: McadPeerEvent) {
+    for (const f of this.listeners.get(peer) ?? []) {
+      try {
+        f(e);
+      } catch (err) {
+        console.error(`MCAD peer ${peer}: a listener failed on ${e.event}:`, err);
+      }
+    }
   }
 
   messages(board: string, peer: string): McadMessageRow[] {
@@ -359,7 +437,22 @@ export class McadExchange {
     const n = await this.store(p, { direction: "in", kind: "proposal", status: "pending", seq: snapshot!.seq, by: p.name, answers: null, summary }, f.ext, text);
     await this.blobs.put(this.key(p, `${n}.read.json`), enc.encode(JSON.stringify(read)));
     this.notify(board, { event: "proposal", peer: p.id, name: p.name, proposals: [n] });
+    if (p.autoApply && read.changes.length && (await this.ownsAll(p, read))) {
+      // The peer's own things only: in at once, answered by the peer (the answer is at GET /messages, as always)
+      const pending = await this.read(p, this.db.mcadMessage(p.id, n)!);
+      const r = await this.settle(board, p, [pending], new Set(read.changes.map((c) => `${n}:${c.change.id}`)), p.name);
+      return { n, summary, applied: { seq: r.seq, accepted: r.accepted.length, rejected: r.total - r.accepted.length } };
+    }
     return { n, summary };
+  }
+
+  /** Whether every change of @a read is to something peer @a p made (or makes now): a copper area or keepout. */
+  private async ownsAll(p: McadPeerRow, read: ReadProposal) {
+    const owned = await this.owned(p);
+    return read.changes.every(({ change, object }) => {
+      if ((change.op === "copper" || change.op === "keepout") && !change.kiid) return true; // a new one
+      return !!object && owned.has(object) && (change.op === "copper" || change.op === "keepout" || change.op === "remove");
+    });
   }
 
   /** A file the board's page uploads for a file peer: the peer's answer to one of our proposals, or its own. */
@@ -472,6 +565,7 @@ export class McadExchange {
       lastSeen: p.lastSeen,
       syncedSeq: p.syncedSeq,
       waiting,
+      autoApply: p.autoApply,
     };
   }
 
@@ -605,18 +699,27 @@ export class McadExchange {
     // New objects: the peer's identifiers now name the board's new items
     const ids = new Map<string, ExternalId | null>();
     const known = this.db.mcadIds(p.id);
+    const owned = await this.owned(p);
+    let ownedChanged = false;
     for (const e of live) {
+      if (ok(e) && e.rc.change.op === "remove" && e.rc.object) ownedChanged = owned.delete(e.rc.object) || ownedChanged;
       const r = results.get(e.key);
       if (!ok(e) || !r?.kiids?.length) continue;
-      // A new item is the board's (its KIID), whatever the peer called it
+      // A new item is the board's (its KIID), whatever the peer called it; it is the peer's to change (autoApply)
       const made = (e.rc.change.op === "copper" || e.rc.change.op === "keepout") && !e.rc.change.kiid;
       const object = made ? newObjectKey(e.rc.change, r.kiids[0]) : e.rc.object;
       if (object) ids.set(object, { external: e.rc.external, sequence: e.rc.sequence ?? (known.get(object)?.sequence ?? 0) + 1 });
+      if (made && object) {
+        owned.add(object);
+        ownedChanged = true;
+      }
     }
     this.db.setMcadIds(p.id, ids);
+    if (ownedChanged) await this.setOwned(p, owned);
 
     const name = this.db.board(board)?.name ?? board;
     const answered: { n: number; answers: number; text: string }[] = [];
+    const heard: McadPeerEvent[] = [];
     let total = 0;
     for (const x of pending) {
       const n = x.row.n;
@@ -644,10 +747,13 @@ export class McadExchange {
       const out = await this.store(p, { direction: "out", kind: "response", status: "done", seq: applied?.seq ?? x.row.seq, by, answers: n, summary }, f.ext, text);
       this.db.setMcadMessageStatus(p.id, n, "answered");
       answered.push({ n: out, answers: n, text });
+      const yes = [...answer.accepted.values()].filter(Boolean).length;
+      heard.push({ event: "answer", n, accepted: yes, rejected: answer.accepted.size - yes });
     }
     const accepted = live.filter(ok).map((e) => e.key);
     this.reviews.delete(p.id);
     this.notify(board, { event: "answered", peer: p.id, name: p.name, by, accepted: accepted.length, rejected: total - accepted.length, proposals: pending.map((x) => x.row.n) });
+    for (const e of heard) this.emit(p.id, e);
     return { seq: applied?.seq ?? null, accepted, total, answered, mime: f.mime };
   }
 
@@ -689,6 +795,16 @@ export class McadExchange {
 
   private async setAcked(p: McadPeerRow, objects: Objects) {
     await this.blobs.put(this.key(p, "acked.json"), enc.encode(JSON.stringify(Object.fromEntries(objects))));
+  }
+
+  /** The objects (keys) peer @a p made itself. */
+  private async owned(p: McadPeerRow): Promise<Set<string>> {
+    const data = await this.blobs.get(this.key(p, "owned.json"));
+    return new Set(data ? (JSON.parse(dec.decode(data)) as string[]) : []);
+  }
+
+  private async setOwned(p: McadPeerRow, objects: Set<string>) {
+    await this.blobs.put(this.key(p, "owned.json"), enc.encode(JSON.stringify([...objects].sort())));
   }
 }
 

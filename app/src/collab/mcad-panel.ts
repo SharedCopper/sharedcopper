@@ -11,7 +11,7 @@
 // the panel, its heading count and the toolbar badge stay current. Server side: server/src/mcad/api.ts.
 
 import type { BoardView } from "../view";
-import { Segmented } from "./controls";
+import { Segmented, Switch } from "./controls";
 import { localRange, localTime, opDrc, plural, reportCard, UNDO_KEY, utcTime, type HistoryPanel, type ReportState } from "./history-panel";
 import { PopupMenu } from "./menu";
 import type { Box, DrcMarker, HistoryPlan, McadNotice, McadPeerInfo, McadPeerStatus, McadReview, McadReviewChange } from "./protocol";
@@ -648,6 +648,14 @@ export class McadPanel {
       );
     }
 
+    if (p.link === "api") {
+      // Live sync: what the tool drew itself goes in without review (plans/mcad-sync.md step 6)
+      const auto = new Switch(`Apply copper and keepouts drawn in ${toolOf(p)} without review`, p.autoApply, (on) => void this.setAutoApply(p, on, auto));
+      auto.el.dataset.focus = `auto-${p.id}`;
+      auto.el.classList.add("mcad-auto");
+      li.append(auto.el);
+    }
+
     if (p.link === "file") {
       const busy = !!this.busy;
       li.append(
@@ -746,6 +754,16 @@ export class McadPanel {
       await this.load();
     } catch (e) {
       this.deps.status(`Couldn't rename ${p.name}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  private async setAutoApply(p: McadPeerInfo, on: boolean, sw: Switch) {
+    try {
+      await this.call(`/${encodeURIComponent(p.id)}`, { method: "PATCH", json: { autoApply: on } });
+      await this.load();
+    } catch (e) {
+      sw.set(!on);
+      this.deps.status(`Couldn't change ${p.name}: ${e instanceof Error ? e.message : e}`);
     }
   }
 

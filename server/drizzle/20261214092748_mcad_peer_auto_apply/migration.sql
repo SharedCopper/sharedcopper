@@ -1,0 +1,1 @@
+ALTER TABLE `mcad_peers` ADD `auto_apply` integer DEFAULT true NOT NULL;

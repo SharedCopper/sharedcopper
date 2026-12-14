@@ -16,7 +16,10 @@
 //     numbers, items and box; the ME's note; a change of a footprint the board moved since skipped; the preview (a
 //     History plan of the checked change); answers naming the wrong proposals or a superseded change refused; the
 //     answer: one group, both proposals answered (superseded, skipped), every page told
-//  6. a restart: the peer, its messages, and its identifiers are still there
+//  6. live sync: a listening peer hears board changes (at most once a second), its answers, and being unlinked
+//     (also over HTTP, as server-sent events); a proposal changing only what the peer made goes in at once (on by
+//     default, per peer), one that also changes anything else waits for review
+//  7. a restart: the peer, its messages, and its identifiers are still there
 //
 //   node server/test/mcad-test.ts --core <dir> [--fonts <dir>] --board <file.kicad_pcb> --out <dir>
 // --board: a board with unlocked footprints and at least one net (scripts/mcad-test.sh uses a KiCad demo).
@@ -24,7 +27,8 @@
 
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { ApplyOp, CapturedOp, McadNotice } from "../../app/src/collab/protocol.ts";
@@ -32,9 +36,9 @@ import { loadCore } from "../src/core.ts";
 import { openData } from "../src/data.ts";
 import { withDoc } from "../src/doc-host.ts";
 import { JobRunner } from "../src/jobs.ts";
-import { mcadPeerCall } from "../src/mcad/api.ts";
+import { mcadApi, mcadPeerCall } from "../src/mcad/api.ts";
 import { diffModels } from "../src/mcad/diff.ts";
-import { McadError, McadExchange } from "../src/mcad/exchange.ts";
+import { McadError, McadExchange, type McadPeerEvent } from "../src/mcad/exchange.ts";
 import { formatOf } from "../src/mcad/format.ts";
 import "../src/mcad/idx.ts";
 import type { McadModel, ShapeCopper } from "../src/mcad/model.ts";
@@ -68,6 +72,7 @@ const notices: McadNotice[] = [];
 async function openStores() {
   const d = await openData({ dataDir, core, jobs, revision: null, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: 2, idleMs: 0, log: (m) => serverLog.push(m) });
   const exchange = new McadExchange(d.db!, d.blobs!, d.host, jobs.mcad, (_board, n) => notices.push(n));
+  d.host.onChange((board, seq) => exchange.boardChanged(board, seq)); // as main.ts wires it
   const close = () => {
     d.host.close();
     d.db!.close();
@@ -281,12 +286,107 @@ try {
   );
   check("notices: the answer told the board's pages who and how many", notices.some((n) => n.event === "answered" && n.by === "Alice" && n.accepted === 1 && n.rejected === 2), notices);
 
-  // ---- 6. a restart
+  // ---- 6. live sync (plans/mcad-sync.md step 6): events, and what the peer made goes in at once
+  const heard: McadPeerEvent[] = [];
+  const stopListening = s.exchange.listen(board, peer.id, (e) => heard.push(e));
+  const hello = await s.exchange.hello(board, peer.id);
+  check("live: hello has the board's seq, the peer's model and its waiting proposals", hello.seq === (await exportNow()).seq && hello.model === s.exchange.peerInfo(board, peer.id).syncedSeq && hello.waiting === 0, hello);
+  check("live: routes the add-in's event stream only with its code", route("GET", ["events"], peer.token!) && !route("GET", ["events"]) && !route("GET", ["events"], "nope"));
+  // Three quick board edits: the first heard at once, the rest as one, a second later, with the last seq
+  const moveB = (dy: number) =>
+    withDoc(s.host, board, async (doc) => {
+      const snap = doc.boardSnapshot();
+      const now = (await jobs.mcad.export(snap)).components.find((x) => x.kiid === pB.kiid)!;
+      const p = await jobs.mcad.apply(snap, [{ id: "m", op: "place", kiid: pB.kiid, y: now.y + dy }]);
+      return doc.applyMcad(snap.seq, p.ops.map(applyOpOf), "Bob", { doc: "test", seq: 0, what: "Move" });
+    });
+  for (let i = 0; i < 3; i++) await moveB(MM);
+  const boardNow = (await exportNow()).seq;
+  const soon = heard.filter((e) => e.event === "board").length;
+  await new Promise((r) => setTimeout(r, 1300));
+  const boards = heard.filter((e) => e.event === "board");
+  check("live: board changes are heard at most once a second, the last with the board's seq", soon === 1 && boards.length === 2 && boards[1].event === "board" && boards[1].seq === boardNow, { soon, boards, boardNow });
+
+  // The peer's own copper area (made in step 3): a change of only it goes in at once
+  const m6 = (await exportNow()).model;
+  const writeOn = (base: McadModel, edit: (m: McadModel) => void) => {
+    const e: McadModel = structuredClone(base);
+    edit(e);
+    return f.writeProposal(diffModels(base, e), { board: { id: board, name: meta.name }, by: "Sam", at: Date.now(), created: meta.createdAt, ids: new Map(s.db!.mcadIds(peer.id)) }).text;
+  };
+  const shift = (m: McadModel, kiid: string, dx: number) => {
+    const a = m.copper.find((x) => x.kiid === kiid) as ShapeCopper;
+    a.region = a.region.map((r) => ({ outer: r.outer.map((v) => [v[0] + dx, ...v.slice(1)] as typeof v), holes: r.holes }));
+  };
+  heard.length = 0;
+  const seq6 = (await exportNow()).seq;
+  const auto1 = await s.exchange.propose(board, peer.id, writeOn(m6, (m) => shift(m, newArea[0].kiid, MM)));
+  check("auto-apply: a change of the peer's own copper area goes in at once", auto1.applied?.accepted === 1 && auto1.applied.rejected === 0 && auto1.applied.seq === seq6 + 1 && s.exchange.peerInfo(board, peer.id).waiting === 0, auto1);
+  const entry6 = await withDoc(s.host, board, (doc) => doc.history(undefined, 1).versions[0]);
+  check("auto-apply: the group is the peer's, named MCAD changes", entry6?.author === "SolidWorks" && /^MCAD changes \(SolidWorks\)/.test(entry6.summary), entry6);
+  check("live: the peer hears its proposal answered", heard.some((e) => e.event === "answer" && e.n === auto1.n && e.accepted === 1 && e.rejected === 0), heard);
+  const area6 = (await exportNow()).model.copper.find((x) => x.kiid === newArea[0].kiid) as ShapeCopper | undefined;
+  const was = m6.copper.find((x) => x.kiid === newArea[0].kiid) as ShapeCopper;
+  check("auto-apply: the area moved", !!area6 && Math.abs(area6.region[0].outer[0][0] - was.region[0].outer[0][0] - MM) <= 1, { now: area6?.region[0].outer[0], was: was.region[0].outer[0] });
+
+  // A new area of the peer's goes in at once too, and is the peer's from then on
+  const m7 = (await exportNow()).model;
+  const another: ShapeCopper = { ...area, kiid: randomUUID(), region: square(11 * MM) };
+  const auto2 = await s.exchange.propose(board, peer.id, writeOn(m7, (m) => m.copper.push(another)));
+  const made7 = (await exportNow()).model.copper.filter((x) => x.class === "PCB_SHAPE" && x.net === net && !m7.copper.some((p) => p.kiid === x.kiid));
+  check("auto-apply: a new copper area goes in at once", auto2.applied?.accepted === 1 && made7.length === 1, { applied: auto2.applied, made: made7.map((x) => x.kiid) });
+
+  // Anything else in the same proposal: it all waits for review
+  const m8 = (await exportNow()).model;
+  const mixed = await s.exchange.propose(board, peer.id, writeOn(m8, (m) => {
+    shift(m, newArea[0].kiid, MM);
+    moveIn(m, pA.kiid, 1 * MM);
+  }));
+  check("auto-apply: a proposal that also moves a part waits for review whole", !mixed.applied && s.exchange.peerInfo(board, peer.id).waiting === 1, mixed);
+  await s.exchange.answerReview(board, peer.id, [], [mixed.n], "Alice");
+
+  // Switched off: the peer's own things wait too
+  check("auto-apply: on by default, and switched off per peer", s.exchange.peerInfo(board, peer.id).autoApply === true && s.exchange.setPeer(board, peer.id, { autoApply: false }).autoApply === false);
+  const m9 = (await exportNow()).model;
+  const off = await s.exchange.propose(board, peer.id, writeOn(m9, (m) => shift(m, newArea[0].kiid, MM)));
+  check("auto-apply: off, the peer's own area's change waits for review", !off.applied && s.exchange.peerInfo(board, peer.id).waiting === 1, off);
+  await s.exchange.answerReview(board, peer.id, [], [off.n], "Alice");
+  s.exchange.setPeer(board, peer.id, { autoApply: true });
+  stopListening();
+
+  // The event stream over HTTP: hello first, then a board change, then unlinked ends it
+  const live = s.exchange.addPeer(board, "SolidWorks (live)", FORMAT, "Alice");
+  const json = (res: ServerResponse, code: number, body: unknown) => res.writeHead(code, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+  const http = createServer((rq, rs) => void mcadApi(s.exchange, json, rq, rs, board, new URL(rq.url!, "http://x").pathname.split("/").filter(Boolean), new URLSearchParams(), null));
+  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  const port = (http.address() as AddressInfo).port;
+  const stream = await fetch(`http://127.0.0.1:${port}/${live.id}/events`, { headers: { authorization: `Bearer ${live.token}` } });
+  const reader = stream.body!.getReader();
+  let text = "";
+  const until = async (re: RegExp) => {
+    const end = Date.now() + 5000;
+    while (!re.test(text) && Date.now() < end) {
+      const r = await Promise.race([reader.read(), new Promise<null>((ok) => setTimeout(() => ok(null), end - Date.now()))]);
+      if (!r || r.done) break;
+      text += new TextDecoder().decode(r.value);
+    }
+    return re.test(text);
+  };
+  check("events: a text/event-stream that starts with hello", stream.status === 200 && /^text\/event-stream/.test(stream.headers.get("content-type") ?? "") && (await until(/^event: hello\ndata: \{"seq":\d+,"model":null,"waiting":0\}\n\n/)), text);
+  await new Promise((r) => setTimeout(r, 1100)); // past the last board event's second
+  await moveB(MM);
+  check("events: a board change arrives", await until(/event: board\ndata: \{"seq":\d+\}\n\n/), text);
+  s.exchange.removePeer(board, live.id);
+  check("events: unlinked, and the stream ends", (await until(/event: unlinked\ndata: \{\}\n\n/)) && (await reader.read()).done, text);
+  http.close();
+
+  // ---- 7. a restart
   const messages = s.exchange.messages(board, peer.id).length;
+  const idCount = s.db!.mcadIds(peer.id).size;
   s.close();
   s = await openStores();
   check("restart: the peer is still there", s.exchange.peers(board).some((p) => p.id === peer.id));
-  check("restart: its messages and identifiers too", s.exchange.messages(board, peer.id).length === messages && s.db!.mcadIds(peer.id).size === ids3.size, { messages, ids: ids3.size });
+  check("restart: its messages and identifiers too", s.exchange.messages(board, peer.id).length === messages && s.db!.mcadIds(peer.id).size === idCount, { messages, ids: idCount });
   s.close();
 } catch (e) {
   check("the test ran to the end", false, String((e as Error)?.stack ?? e));

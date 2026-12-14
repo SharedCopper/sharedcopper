@@ -522,7 +522,7 @@ export class MetaDb {
     return this.d.select().from(t.mcadPeers).where(eq(t.mcadPeers.board, board)).orderBy(asc(t.mcadPeers.createdAt)).all();
   }
 
-  setMcadPeer(id: string, fields: Partial<Pick<McadPeerRow, "name" | "lastSeen" | "syncedSeq">>) {
+  setMcadPeer(id: string, fields: Partial<Pick<McadPeerRow, "name" | "lastSeen" | "syncedSeq" | "autoApply">>) {
     this.d.update(t.mcadPeers).set(fields).where(eq(t.mcadPeers.id, id)).run();
   }
 
