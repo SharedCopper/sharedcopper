@@ -74,7 +74,8 @@ SharedCopper internally, but won't share anything they make.
 8. [ ] Verify on prod: existing account is sent to accept; git with a token gets the message. 2026-12-13: the user was
    sent to the accept panel; Accept saved (204) but showed "Not accepted: Failed to execute 'json' on 'Response':
    Unexpected end of JSON input" (`api()` parsed the empty 204). Fixed in `65ac0d0`, with `app/test/terms.mjs`
-   (plain and passkey-signed accept, in `accounts-test.sh`). Left: the git-with-token message on prod
+   (plain and passkey-signed accept, in `accounts-test.sh`); deployed by ops `0721c8a1` (pin `a2eb038`, Server Deploys
+   run 49198546792; `/health` shows it). Left: the git-with-token message on prod
 9. [ ] Before relying on the terms: a lawyer reads them (the user's call; not a blocker for turning them on). Neon's
    notes for that read (2026-12-12): minimum age 13 vs EU/UK consent ages and minors contracting; the disclaimer has
    no "to the extent the law allows"; venue names no county or district; no DMCA agent or takedown procedure; no
