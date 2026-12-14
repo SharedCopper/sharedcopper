@@ -13,7 +13,7 @@ needed"). This file tracks the sweep; each item's detail stays in its own plan.
 
 ## Buckets
 
-### A. Push chain, blocked on one ops change (current)
+### A. Push chain (done)
 
 Local `master` = `origin/master` + usage quotas (2), org alias requests, terms, plan commits, the terms migration
 regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (backup ref
@@ -21,7 +21,7 @@ regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (bac
 22/22, server accounts 20, repos 7, routes 25, quotas 9, terms 5, oauth 3, jobs 1, feedback 10, thumbnails 5.
 
 1. [x] Cameron's yes for ops `QUOTAS` (2026-12-12): ops `d58b377e`, Server Deploys run 48960532597 success.
-2. [ ] **(current)** SharedCopper `master` pushed (`7ff8fe8`), image run 48960705452; then the ops Renovate run
+2. [x] SharedCopper `master` pushed (`7ff8fe8`), image run 48960705452; then the ops Renovate run
        (`dry_run=false`, Cameron said yes 2026-12-12) and the `/health` revision check.
        - Image run 48960705452 succeeded. Renovate run 48962730374 (2:22 AM PST (10:22Z)) changed nothing: the app
          rule only starts a batch between 7 AM and 10 PM Pacific, so the next run after 7 AM takes it.
@@ -34,19 +34,20 @@ regenerated (`2d7f2be`), the oauth-test fix (`e76d5e1`). Rebased 2026-12-12 (bac
          (image `176f229`); its App image check failed at 11:56 AM PST (19:56Z), before that fix ("QUOTAS must be
          ... it is not set"), so it needs a rebase onto ops `master` and a re-run. The thread that wrote `bf85721`
          and `93778cd` is following #29.
+       - Done: #29 merged; prod `/health` on `51f8b16` (2026-12-13), past `7ff8fe8`.
 3. [x] Cameron's own org: no override (Cameron: "no, i'm admin"). Admins weren't exempt in code, so `7ff8fe8`
        makes a server admin's personal org free of the server's limits (quotas 10/10, accounts browser 29/29).
 4. [x] Terms on: Cameron's yes (2026-12-13), ops `4e580bed` sets `TERMS_DIR=/app/legal` on jackson; Server Deploys
        run 49175206946 succeeded, and `/api/legal` serves both documents (effective 2026-12-12).
 
-### B. Infra, each change needs Cameron's yes
+### B. Infra (done)
 
 - `retire-sentinel-instance.md` steps 1 (archive the volume to P:), 4 (ops deletions), 5 (compose down), 6 (GitHub
   secret and App); then step 7 (docs, no yes needed).
   - Step 1 done 2026-12-12 12:59 PM PST (Cameron: "yes"). Step 4 done 4:27 PM PST (ops `ea2af7a9`). Step 5
     (compose down) next, its own yes.
-  - Steps 5, 6 (the secret) and 7 done 2026-12-12/13. Left: Cameron deletes the GitHub App "SharedCopper Sync
-    (sentinel)" by hand.
+  - Steps 5, 6 and 7 done 2026-12-12/13; Cameron deleted the GitHub App (2026-12-13, `apps/sharedcopper-sync-sentinel`
+    now 404). Sentinel's instance is fully retired.
 - Prod: ops#29 merged (another thread); `/health` shows `93778cd` at 4:28 PM PST, which includes `7ff8fe8`.
 
 ### C. Neon reviews (scheduled thread, 2026-12-12 2:05 PM PST (22:05Z))

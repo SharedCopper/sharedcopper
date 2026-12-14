@@ -35,7 +35,7 @@ retiring the instance doesn't wait for it.
        3:18 PM PST, 22 minutes before sentinel broke) and re-creates the project on jackson. Done 2026-12-11: https://app.sharedcopper.com/cinderblock/esp-xb2-head (moved from
        `/cameron/` when the GitHub App linked the account, 2026-12-12), verified by that thread; its GitHub mirror
        `cinderblock/esp-xb2-head-pcb` holds both histories (merge `d61790b`). Steps 1 and 4–6 each need Cameron's yes.
-3. [ ] (folded into 2)
+3. [x] (folded into 2)
 4. [x] ops, one commit: delete `servers/sentinel/stacks/sharedcopper/` and `sites.d/sharedcopper.tomsawyerlabs.com.caddy`;
        drop its rows and section in `servers/sentinel/stacks/README.md` and `servers/sentinel/README.md`, the
        `sharedcopper.tomsawyerlabs.com` LAN record in `unifi/config/tomsawyerlabs.yaml`, and the sentinel sentence in
@@ -52,7 +52,7 @@ retiring the instance doesn't wait for it.
        first `docker images -q` took one repo only, so the images went by ID). Nothing `ghcr.io/*/sharedcopper` left.
 6. [x] GitHub: delete the ops secret `SENTINEL_SHAREDCOPPER_GITHUB_APP_KEY_B64` and the GitHub App
        "SharedCopper Sync (sentinel)" (https://github.com/settings/apps/sharedcopper-sync-sentinel).
-       Secret deleted 2026-12-13 (Cameron: "yes"). The App (id 6049881) is Cameron's to delete by hand.
+       Secret deleted 2026-12-13 (Cameron: "yes"). Cameron deleted the App (id 6049881) 2026-12-13; the API now answers 404.
 7. [x] SharedCopper repo: drop sentinel-instance mentions in `docs/deploy.md` and plans that describe it as live.
        Done 2026-12-13: `build.yml` (header, smoke-test host, the summary's pin hint), `docs/deploy.md`, `scripts/deploy-test.sh`
        and `prototype.md` D1. Dated records (results docs, ISSUES.md, older plan notes) stay as history.
