@@ -98,6 +98,38 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        both. BlackHole still has a stale machine-wide COM class from the first Debug build (harmless; removing it
        needs an admin click there).
 5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.
+6. [ ] **Live sync** (user, 2026-12-14: "yes, build the live sync. mates are important."): changes cross in
+       seconds, both ways, without pressing push or pull. Contract (both sides build to this):
+   - **Server, `GET /mcad/<peer>/events`** (link code, or the page's access): server-sent events, `text/event-stream`.
+     - `hello` `{seq, model, waiting}`: the board's seq, the seq of the peer's model, the peer's unanswered proposals.
+     - `board` `{seq}`: the board changed; at most one a second (coalesced). The peer pulls (`204` = nothing it shows).
+     - `answer` `{n, accepted, rejected}`: the peer's proposal `n` was answered (page or auto-apply).
+     - `unlinked` `{}`: the peer was deleted; the stream ends and the add-in stops.
+     - A `: ping` comment every 20 s (Cloudflare and proxies drop idle streams).
+     On reconnect the add-in pulls once; no replay.
+   - **Auto-apply what MCAD owns:** a peer's change to an item that peer created (a copper area or keepout drawn in
+     SolidWorks) applies at once as one group, answered yes, and the page gets the usual notice. Anything else
+     (placement, outline, an ECAD item's copper) waits for review as now. Per-peer switch, on by default, in the
+     MCAD panel's peer row.
+   - **Add-in** (Quasar thread): a "Live" switch in the task pane (on once linked); an SSE client that reconnects
+     with backoff; on `board` it pulls and applies **in place when SolidWorks is idle** (no command, sketch or
+     drag in progress), else shows "Board changed" with Apply. On save and on rebuild, wait 2 s for edits to settle,
+     diff against the model, and send a proposal if anything changed.
+   - **In place, keeping mates (the prerequisite):** each item keeps one identity (KIID ↔ feature, sketch entity,
+     body, component) across updates; outline sketch entities are matched and edited, not deleted and redrawn;
+     components move by their transform; only removed items are deleted. A component that mates hold in place
+     doesn't move: its ECAD move is answered no, with the reason. Test in a hidden SolidWorks: an assembly mated to
+     board edges, faces, holes and component faces keeps every mate (no mate errors) through an outline change, a
+     component move, a hole move, and a copper change.
+   Steps: [ ] server events + auto-apply + panel switch (this thread) · [ ] add-in in place + live
+   (Quasar thread) · [ ] end to end on
+   Quasar against app.sharedcopper.com.
+7. [ ] **Stretch: KiCad desktop as a peer** (user, 2026-12-14: "can we make this plugin work, or at least possibly
+       work, with kicad directly (via a plugin there too)?"). The add-in's server link becomes a seam (`IEcadLink`)
+       with SharedCopper as its one backend now; a KiCad plugin (IPC API, `kicad-python`, KiCad 10) runs a local
+       companion that serves the same `/mcad/<peer>/…` calls on loopback, reusing `server/src/mcad/` and the core:
+       it reads the open board over IPC and applies accepted changes as one IPC commit (one undo step in KiCad).
+       After step 6.
 
 ## Findings / gotchas
 
