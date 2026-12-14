@@ -40,6 +40,14 @@ layers and vias." SharedCopper's board editor gets the same Tab.
 
 ## Findings
 
+- The XB2 head test copy (`.cache/testboards/esp-xb2-head`) has no tracks (0 segments, 3 vias): the first smoke found
+  no track to Tab from ("FAIL Tab: no track whose first and second Tab both add tracks"). The Tab plan runs on
+  vme-wren (`selection-plan.mjs --tab`, a third smoke run).
+- The first via the planner took on vme-wren had tracks on one layer only ("FAIL Tab: a through via's first Tab
+  kept to Top Layer"): not a bug; the planner now looks for a via with tracks on two layers or more.
+- Sentinel run 1 (2026-12-13 11:39 PM PST – 2026-12-14 12:44 AM PST (07:39–08:44Z)): core image stage 42 min, native
+  harness 13 min; flows and grid native == wasm; track Tab on vme-wren passed (layer, then vias, then nothing).
+
 ## Progress
 
 - 2026-12-13: patch, core, page, docs, tests written; typecheck passes.
