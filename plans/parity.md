@@ -1096,9 +1096,19 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other sentinel checkouts of this repo with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
-Where to resume (Claude, 2026-11-30, after M11 c2; each increment's decisions and steps are below the list):
+Where to resume (Claude, 2026-12-14, after M11 c3):
+- **c3 is done**: texts, text boxes and tables with their properties dialogs (KiCad patch 0113,
+  `core-harness/src/text_properties.h`, `app/src/collab/text-dialog.ts`). Left of c3: the table cell dialog, table
+  cell selection and its point editor (column and row sizes), Properties while a text follows the pointer, the
+  text's context menu while placing.
+- **Next in c: c4** (DrawDimension(): aligned, orthogonal, radial, leader, center), then c5 (reference images,
+  Import Graphics, outline from courtyards).
+- Three gate steps are red on master (ISSUES.md: project-sync-oracle since 0111, exchange X2, placement P1 on
+  vme-wren): judge a gate run against them.
+
+Earlier note (Claude, 2026-11-30, after M11 c2; each increment's decisions and steps are below the list):
 - **c2 is done**: PCB_POINT_EDITOR on graphic shapes one event per call (KiCad patch 0096,
   `core-harness/src/point_edit.h`, `app/src/collab/point-edit.ts`, requests `sharedcopper.pointedit.v1.*`); the select
   tool hands a press on a hovered handle to it; constraint drags work (a chained line's shared end drags the other).
@@ -1216,8 +1226,8 @@ Earlier note (after M11 e2):
   has it.
 - c. Drawing: lines, arcs, rects, circles, polygons, Béziers, text, text boxes, tables, dimensions
   (aligned, orthogonal, radial, leader, centre), reference images, Import Graphics (DXF/SVG), board
-  outline from footprint courtyard, point editors for each. (c1 and c2 merged 2026-11-30.) c3 (text, text boxes,
-  tables) — in progress, [M11c3: board text, text boxes, tables](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:0cbaaad4-d535-4813-a427-ed01b4aec8ca)
+  outline from footprint courtyard, point editors for each. (c1 and c2 merged 2026-11-30; c3, text, text boxes and
+  tables, merged 2026-12-14 as `0dd2ef8`.)
 - d. Properties: footprint properties (fields, pads, 3D model list, clearances), pad properties and
   padstacks, text/graphic properties, the property panel for multi-selection (KiCad's
   `PROPERTIES_PANEL` model), "Edit Text and Graphics Properties" (bulk).
@@ -1235,8 +1245,9 @@ Earlier note (after M11 e2):
   [m4-followups.md](m4-followups.md) items 3-5, 12a; KiCad patch 0108); KiCad 11's geometric constraints (the
   Constraints panel, the constraint tools, the solver when items move).
 
-Increment c3 (text, text boxes and tables with their properties dialogs) — in progress,
-[M11c3](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:0cbaaad4-d535-4813-a427-ed01b4aec8ca). Worktree
+Increment c3 (text, text boxes and tables with their properties dialogs) — merged 2026-12-14 (`0dd2ef8`),
+[M11c3](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:0cbaaad4-d535-4813-a427-ed01b4aec8ca); results in
+[m11-results.md](../docs/build/m11-results.md). Worktree
 `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017` (branch `m11-c3`), KiCad series on its `upstream/kicad` branch
 `m11-c3-web2` (pin + `patches/kicad/` applied; c3 adds 0113: 0112 became Tab select's while c3 ran), built and tested in sentinel tree
 `~/build/SharedCopper-de435a0a` (rbuild; `.cache/downloads`, `testboards` and the oracle's install copied from
@@ -1277,7 +1288,10 @@ Steps (increment c3):
        what each dialog sets, "Text width"/"Text height" in a text box, "Show border", "Border width" / "Separator
        width", "Could not save changes."; rejected "the menu's Draw Text waits for a click": with pcbnew's immediate
        actions, the default, it opens the dialog at once)
-4. [ ] Every suite that touches the board editor, merge, CI green
+4. [x] Every suite (`m10-all.sh`, 2026-12-14 07:30Z-11:46Z): green but for three steps red on master too
+       (project-sync-oracle, exchange X2, placement P1 on vme-wren; ISSUES.md) and the selection S3 flake; after the
+       rebase onto `1845aca` (0112 became Tab select's, c3's patch is 0113) both cores, the drawing smoke, D1-D14 and
+       the selection smoke green again; merged as `0dd2ef8`, CI run 49294739729 success
 
 Findings (increment c3):
 - Browsers keep Ctrl+Shift+T (reopen a closed tab): pcbnew's Draw Text key never reaches the page, so Alt+Shift+T

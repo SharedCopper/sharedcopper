@@ -493,6 +493,52 @@ creation helper and the constraint builder are now linked.
 2026-11-29 11:47 PM - 2026-11-30 2:29 AM PST (2026-11-30 07:47Z-10:29Z), the image and its deploy test included:
 all 55 steps green on the first run.
 
+## Increment c3: pcbnew's text, text box and table tools
+
+KiCad patch 0113. pcbnew's PlaceText() and DrawTable() become runs (TEXT_RUN, TABLE_RUN) driven one event at a time,
+as 0094's shape runs, by pcbnew's own loop and by a host. Where pcbnew opens the new item's properties dialog (the
+text's first click, the text box's rectangle, the table's second click) a run without a frame waits:
+HostDialogItem() is the item, HostDialogDone() goes on as OK or Cancel. The dialogs' transfers run in the core
+(`core-harness/src/text_properties.h`: what DIALOG_TEXT_PROPERTIES, DIALOG_TEXTBOX_PROPERTIES and
+DIALOG_TABLE_PROPERTIES show and apply; requests `sharedcopper.pcbdraw.v1.Dialog`, `sharedcopper.edit.v1.TextProperties`
+/ `SetTextProperties`); the page shows them in one dialog (`app/src/collab/text-dialog.ts`), also for Properties…
+and E on a text, footprint field, text box or table. The point editor takes text boxes.
+
+Started 2026-11-30 and left uncommitted; ported onto master and finished 2026-12-13/14 (`plans/parity.md`).
+
+Findings: browsers keep Ctrl+Shift+T (reopen a closed tab), so Draw Text is Alt+Shift+T too. pcbnew sizes a new
+table in cells of 15 by 3 of the layer's text size (2 mm on complex_hierarchy's copper: a 50 mm drag is one column).
+
+### Core (`scripts/pcb-drawing/smoke.sh`)
+
+c2's 30 steps and 10 more on pic_programmer, complex_hierarchy and video: a text placed after its dialog, one the
+dialog moves (placed at once, multi-line, italic), one cancelled (no group); a text box with a border; a table with
+two cells' text, borders and separators; Text Properties on a text (size, bold, layer B.Silkscreen, mirrored, 90°),
+on the text box (text, justification, dash border), the text box's corner dragged with the point editor, Table
+Properties (borders off), and an undo. 40/40 steps converge on every project, native == wasm, and the pristine
+kicad-cli's own save of each final board is ours.
+
+### Two browsers (`scripts/pcb-drawing-test.sh`, Cairo and WebGPU)
+
+D1-D14, 14/14 on both renderers: Alt+Shift+T opens Text Properties, the text follows the pointer and a click places
+it (D11); E on it changes its height in one group (D12); a text box with a border (D13); a table sized by the
+pointer to three by three on F.Silkscreen, a cell's text from Table Properties (D14).
+
+### Size
+
+`kicad-web-core.wasm` 45.02 MiB raw (47,211,375 bytes, +58,321 over master `1845aca`).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` on the port (2026-12-13 11:30 PM-2026-12-14 3:46 AM PST (07:30Z-11:46Z)) in sentinel tree
+`~/build/SharedCopper-de435a0a`: green but for project-sync-oracle (stock kicad-cli marks swapped footprints DNP,
+which patch 0111 fixed), exchange X2 (two op groups for one footprint change), placement P1 on vme-wren (Alice's
+board after one undo), all three red on master `1845aca` too (ISSUES.md), and selection S3 (the known flake). The
+first run's 12 board suites stopped on a missing test board and passed on the rerun; the image built and the
+deploy test passed. After rebasing onto `1845aca` (Tab select's patch 0112): both cores rebuilt, the drawing smoke
+(40/40), D1-D14 on both renderers and the selection smoke green again. Merged as `0dd2ef8`; CI run 49294739729
+(the image) succeeded.
+
 ## Increment c2: pcbnew's point editor on graphic shapes
 
 KiCad patch 0096. pcbnew's own PCB_POINT_EDITOR runs in the core one UI event per call
