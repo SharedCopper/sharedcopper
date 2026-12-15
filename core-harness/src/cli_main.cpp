@@ -79,6 +79,24 @@
 
 #include <wx/string.h>
 
+#if defined( __linux__ ) && !defined( __EMSCRIPTEN__ )
+#include <csignal>
+#include <execinfo.h>
+#include <unistd.h>
+
+/// A crash prints its call stack (native only) before the default handler ends the process
+static void crashHandler( int aSignal )
+{
+    void* frames[64];
+    int   n = backtrace( frames, 64 );
+
+    fprintf( stderr, "core-harness: signal %d, call stack:\n", aSignal );
+    backtrace_symbols_fd( frames, n, STDERR_FILENO );
+    signal( aSignal, SIG_DFL );
+    raise( aSignal );
+}
+#endif
+
 
 static int usage()
 {
@@ -139,6 +157,11 @@ int main( int argc, char** argv )
         fprintf( stderr, "init failed: %s\n", err.ToStdString().c_str() );
         return 1;
     }
+
+#if defined( __linux__ ) && !defined( __EMSCRIPTEN__ )
+    for( int sig : { SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT } )
+        signal( sig, crashHandler );
+#endif
 
     double      initMs = std::chrono::duration<double, std::milli>( CLOCK::now() - t0 ).count();
     std::string cmd = argv[1];
