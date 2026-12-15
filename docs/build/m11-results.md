@@ -792,3 +792,40 @@ and exchange were red on master then too (fixed since: `4fd6dae`, `6b56dc0`, `b3
 and selection (S3, S17). Rebased on master's `4fd6dae` (KiCad patches 0117-0118; a4's became 0119-0120), a4 went
 through one gate with a5, below.
 
+## Increment a5: dragging a placed tuning pattern's and via stitch area's handles
+
+KiCad patches 0121 and 0122. c2's point editor takes generators: a selected tuning pattern shows its start, end,
+amplitude and spacing handles, a selected via stitch area its outline's corners and edge midpoints, and each drag
+regenerates the meanders or the vias through the host's commit (one op group). The generator's EditStart(),
+Update(), EditFinish() and EditCancel() are called directly, not as GENERATOR_TOOL's actions, which a host's tool
+manager never dispatches. 0122 makes the router's commit, a tuning pattern's commit and a stitch's retired vias come
+out in the same order every run (address order before: native and wasm gave the same meander tracks different
+UUIDs). The page asks the core for handles on a selected generator as on a shape.
+
+Findings: a client that only received the pattern crashed on its first drag (no generator tool registered); the
+harness registers it with the point editor. No earlier suite compared a tuning pattern native to wasm.
+
+### Core (`scripts/generator-edit/smoke.sh`)
+
+7 steps on kit-dev-coldfire-xilinx_5213 (a tuning pattern placed on +3.3V; its end and its amplitude dragged by
+the other client: 41 and 38 ops; a drag cancelled; a via stitch area placed and its corner dragged in: 3 vias
+retired; undo): 7/7 converge native and wasm, native == wasm, and the pristine kicad-cli's own save of the final board
+is ours (2026-12-15 12:41 AM PST (08:41Z)).
+
+### Two browsers (`scripts/generator-edit-test.sh`, Cairo and WebGPU)
+
+G1-G4, 4/4 on both renderers: a selected stitch area's 8 handles, its bottom edge's midpoint dragged up one group
+with Bob's area ending there and fewer vias; undo puts it back; Esc mid-drag makes no group; a tuning pattern's end
+dragged back along its track one group, Bob's pattern changed and still one pattern.
+
+### Size
+
+`kicad-web-core.wasm` 45.29 MiB raw (47,486,587 bytes), +9,954 over a4.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (65 steps, with generator-edit-smoke and generator-edit) on a4 and a5 over master's
+`4fd6dae`, 2026-12-15 8:55 AM-12:03 PM PST (16:55Z-20:03Z): 63 green. selection (S17, steady on master too) and
+placement (vme-wren's journal read cut at 2 MiB before any step) red; both in ISSUES.md. Rebased on master's
+`f0e0284` (f1's DRC panel) and rebuilt: place-vias-smoke, via-stitch-smoke, generator-edit-smoke and drc-smoke,
+and via-stitch, generator-edit and drc on Cairo and WebGPU, green again (1:14-1:18 PM PST (21:14Z-21:18Z)).

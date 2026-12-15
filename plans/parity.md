@@ -1096,7 +1096,7 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other sentinel checkouts of this repo with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 merged (same worktree and branch, 2026-12-15); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
 Where to resume (Claude, 2026-12-14, after M11 c3):
 - **c3 is done**: texts, text boxes and tables with their properties dialogs (KiCad patch 0113,
@@ -1219,7 +1219,7 @@ Earlier note (after M11 e2):
   footprint drag with the router~~ (done 2026-12-12 in [m4-followups.md](m4-followups.md) items 2, 3, 6-8, 12-13;
   KiCad patches 0108-0110; live at 93778cd), track width / via size from net class and the presets, via
   stitching and via fence, teardrops, Cleanup Tracks & Vias, Edit Track & Via Properties (bulk),
-  interactive width change, dragging a placed tuning pattern's ends (m4-followups' "Not done"). — in progress, [M11a: routing](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:a585f7d5-7778-46b5-b3ea-e3fc9dff94f2)
+  interactive width change, dragging a placed tuning pattern's ends (m4-followups' "Not done"). — done 2026-12-15, [M11a: routing](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:a585f7d5-7778-46b5-b3ea-e3fc9dff94f2)
 - b. Zones: ~~cutouts~~ and holes, ~~rule areas (keepouts~~, placement rule areas), ~~multi-layer zones,
   automatic refill after edits that touch pours~~ (done 2026-12-12 in [m4-followups.md](m4-followups.md) items 1,
   9, 10), zone manager (priorities), copper thieving if master
@@ -1581,6 +1581,46 @@ Findings (increment a4):
   through, its settings being the host's dialog.
 - The native harness prints its call stack on a crash now (cli_main.cpp's signal handler; `addr2line -Cfie` on the
   offsets): the first one was the script's own `aStep.value( "controls", ... ).items()` on a temporary.
+
+Decisions (increment a5, Claude, 2026-12-14):
+- **c2's point editor on generators** (KiCad patch 0121): PCB_POINT_EDITOR::HostBegin() takes PCB_GENERATOR_T beside
+  the shapes and text boxes; KiCad's own GENERATOR_POINT_EDIT_BEHAVIOR (a tuning pattern's ends, amplitude and spacing
+  handles) and GENERATOR_POLY_POINT_EDIT_BEHAVIOR (a via stitch area's outline) run unchanged, one op group per drag
+  through the host's commit; the generator's EditStart() / Update() / EditFinish() / EditCancel() are called
+  directly instead of through GENERATOR_TOOL's actions (see Findings). The tuning status
+  popup is the frame's: none without one (the page shows no length while dragging).
+- The page asks the core for handles on a selected generator as on a shape (tools.ts); nothing else changes.
+
+Steps (increment a5):
+1. [x] KiCad patches 0121 and 0122, the pointEdit step's "generator" and handle-relative points, the draw step's "tuning" event;
+   smoke (`scripts/generator-edit/steps.json`): a tuning pattern's end and amplitude dragged, a drag cancelled, a via
+   stitch's corner dragged, undo; native == wasm, kicad-cli's re-save: 7/7 native and wasm, native == wasm, re-save
+   ours (2026-12-14 11:58 PM PST (07:58Z))
+2. [x] Page (handles on a selected generator), e2e G1-G4 Cairo and WebGPU: 4/4 on both (2026-12-15 12:41 AM PST
+   (08:41Z))
+3. [x] Gemini 4 Neon review of the guide's two paragraphs (took its split sentences, the spacing handle's place
+   beside the amplitude one, "move that end", `Esc`, and the edge midpoint moving the edge, which KiCad's polygon
+   behavior does, unlike the page's own zone handles)
+4. [x] Every suite (63 of 65 with a4: selection and placement red, ISSUES.md; the shared steps again after the
+   rebase onto f1); `docs/build/m11-results.md`. Merged into master; M11a done
+
+Findings (increment a5):
+- A client that only received the pattern (ops) crashed dragging its handle: PCB_POINT_EDITOR::updateItem() asks
+  GENERATOR_TOOL for the preview, and that client had never registered one (`GetPreviewItems()` on a null tool;
+  native call stack). The harness registers the generator tool with the point editor (point_edit.cpp).
+- **Generator edit actions reached nothing**: the first e2e passed G4 and the smoke converged, yet a drag changed
+  only the generator (one op): the vias of a shrunk stitch area stayed, the meanders never moved. The point editor
+  ran EditStart() / Update() / EditFinish() as GENERATOR_TOOL's actions, and the harness's tool manager runs no
+  transitions (its tools are called directly). 0121 calls them directly, as KiCad's move tool does. The smoke's
+  stitch drag and G1 now shrink the area (an outward drag over no stitchable copper changed no via either).
+- **The router's commit in UUID-stable order** (KiCad patch 0122): native != wasm from the first step, the tuning
+  pattern's: the same set of UUIDs on different meander tracks. NODE::GetUpdatedItems() walks two address-hashed
+  sets, and the commit makes the board items (each taking the next UUID) in that order; GENERATOR_TOOL's router
+  changes were `std::set<BOARD_ITEM*>` too. The items come out sorted by kind, layers, anchors, arc midpoint and
+  width (then the parent's UUID), and the generator's changes are UUID-ordered sets, as are the vias a stitch
+  area's edit retires (EditFinish() removed them in address order: native != wasm on the shrink's op group). No earlier smoke compared a
+  tuning pattern native to wasm (a1's routes happened to agree).
+- The a4 gate before the rebase stands for a4; one gate after a5 covers both (M11f's gate held the lock).
 
 Increment c2 (pcbnew's point editor on graphic shapes) — merged; same worktree and KiCad clone (c2 adds 0096),
 off `76997b4`. Sentinel disk at the start: 394G free.

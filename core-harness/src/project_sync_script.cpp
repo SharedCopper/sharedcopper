@@ -377,9 +377,9 @@ json padKiids( int aBoard, const json& aSel )
 /// the points) | ["dialog", false] (its Cancel) | ["choose", net name | null] (M11 a3: Place Vias'
 /// "Select Net:" menu the tool waits with: that net, or its cancel; a step whose tool offers no such
 /// choice fails) | ["message", text] (the last answer's info bar message is that)]} (M11 a4: a via
-/// stitch's dialog too, "net" and "guardedNet" by name), points in mm from
-/// the board outline's top left
-/// corner, through a viewer of the drawing copy's own (as the page's: the view's scale sets pcbnew's
+/// stitch's dialog too, "net" and "guardedNet" by name) | ["tuning", settings] (M11 a5: the tuning
+/// tool's settings dialog's OK; "targetLongerBy": mm sets the target that much over the length the
+/// tool shows)}, points in mm from the board outline's top left corner, through a viewer of the drawing copy's own (as the page's: the view's scale sets pcbnew's
 /// snap and pick distances, so it is fixed here). The tool ends with the step. {"ok", "calls": the
 /// answers without their ops, "groups": each push's ops}.
 json drawStep( int aBoard, const json& aStep )
@@ -466,6 +466,34 @@ json drawStep( int aBoard, const json& aStep )
         else if( type == "layer" )
         {
             take( PcbDrawLayer( aBoard, layerOf( e[1] ) ) );
+        }
+        else if( type == "tuning" )
+        {
+            // The tuning tool's settings dialog's OK; "targetLongerBy" (mm) sets the target that
+            // much longer than the length the tool shows now (its card's), within 0.1 mm
+            json settings = e.size() > 1 ? e[1] : json::object();
+
+            if( settings.contains( "targetLongerBy" ) )
+            {
+                const json& last = out["calls"].empty() ? json() : out["calls"].back();
+                const json  shown = last.is_object() && last.contains( "tuning" ) ? last["tuning"] : json();
+
+                if( !shown.is_object() || !shown.value( "length", json() ).is_number() )
+                {
+                    out["ok"] = false;
+                    out["error"] = "no tuning length shown before " + e.dump();
+                }
+                else
+                {
+                    const long long opt = (long long) ( shown["length"].get<double>()
+                                                        + settings["targetLongerBy"].get<double>() * 1e6 );
+                    settings["targetLength"] = { { "min", opt - 100000 }, { "opt", opt }, { "max", opt + 100000 } };
+                }
+
+                settings.erase( "targetLongerBy" );
+            }
+
+            take( PcbDrawEvent( aBoard, json{ { "type", "tuning" }, { "settings", settings } }.dump() ) );
         }
         else if( type == "choose" )
         {
@@ -798,7 +826,10 @@ json viaStitchStep( int aBoard, const json& aStep )
 /// M11 c2: a "pointEdit" step, {"select": [x, y] (a click there selects the shape), "grid"?: mm,
 /// "events": [["motion"|"down"|"drag"|"up", x, y, mods?] | ["cancel"]]}: the shape edited with
 /// pcbnew's point editor, points in mm from the board outline's top left corner, through the
-/// drawing copy's viewer (as drawStep()). {"ok", "selection", "calls", "groups"}.
+/// drawing copy's viewer (as drawStep()). {"ok", "selection", "calls", "groups"}. M11 a5: an
+/// event's point may be {"handle": n, "dx"?, "dy"?} instead of x, y: handle n as the editor showed
+/// it when the step began, moved by dx, dy mm (a generator's handles are not on the grid); and
+/// "generator": type instead of "select" selects the board's first generator of that type.
 json pointEditStep( int aBoard, const json& aStep )
 {
     using namespace SHAREDCOPPER;
@@ -838,23 +869,73 @@ json pointEditStep( int aBoard, const json& aStep )
         out["calls"].push_back( r );
     };
 
-    // The shape is selected as a click there selects it (pcbnew's selection tool)
     SelectionSet( aBoard, "[]" );
-    json selected = json::parse( SelectionClick( aBoard, origin.x + aStep["select"][0].get<double>() * 1e6,
-                                                 origin.y + aStep["select"][1].get<double>() * 1e6, 0 ) );
-    out["selection"] = selected.value( "selection", json::array() );
 
-    if( selected.contains( "pending" ) )
-        out["ok"] = false;
+    if( aStep.contains( "generator" ) )
+    {
+        // M11 a5: the board's first generator of that type ("tuning_pattern", "via_stitch"), by position
+        std::vector<PCB_GENERATOR*> found;
+
+        for( PCB_GENERATOR* generator : board->Generators() )
+        {
+            if( generator->GetGeneratorType() == wxString::FromUTF8( aStep["generator"].get<std::string>() ) )
+                found.push_back( generator );
+        }
+
+        std::sort( found.begin(), found.end(),
+                   []( PCB_GENERATOR* a, PCB_GENERATOR* b )
+                   {
+                       VECTOR2I pa = a->GetPosition(), pb = b->GetPosition();
+                       return pa.y != pb.y ? pa.y < pb.y : pa.x < pb.x;
+                   } );
+
+        json kiids = json::array();
+
+        if( !found.empty() )
+            kiids.push_back( std::string( found.front()->m_Uuid.AsString().utf8_str() ) );
+
+        SelectionSet( aBoard, kiids.dump() );
+        out["selection"] = kiids;
+
+        if( kiids.empty() )
+            out["ok"] = false;
+    }
+    else
+    {
+        // The shape is selected as a click there selects it (pcbnew's selection tool)
+        json selected = json::parse( SelectionClick( aBoard, origin.x + aStep["select"][0].get<double>() * 1e6,
+                                                     origin.y + aStep["select"][1].get<double>() * 1e6, 0 ) );
+        out["selection"] = selected.value( "selection", json::array() );
+
+        if( selected.contains( "pending" ) )
+            out["ok"] = false;
+    }
 
     take( PointEditBegin( aBoard ) );
+
+    const json handles = out["calls"].back().value( "points", json::array() );
 
     for( const json& e : aStep.value( "events", json::array() ) )
     {
         const std::string type = e[0];
         json              req = { { "type", type } };
 
-        if( e.size() > 2 )
+        if( e.size() > 1 && e[1].is_object() )
+        {
+            const size_t n = e[1].value( "handle", 0 );
+
+            if( n >= handles.size() )
+            {
+                out["ok"] = false;
+                out["error"] = "no handle " + std::to_string( n );
+                break;
+            }
+
+            req["x"] = handles[n][0].get<double>() + e[1].value( "dx", 0.0 ) * 1e6;
+            req["y"] = handles[n][1].get<double>() + e[1].value( "dy", 0.0 ) * 1e6;
+            req["mods"] = e.size() > 2 ? e[2].get<int>() : 0;
+        }
+        else if( e.size() > 2 )
         {
             req["x"] = origin.x + e[1].get<double>() * 1e6;
             req["y"] = origin.y + e[2].get<double>() * 1e6;

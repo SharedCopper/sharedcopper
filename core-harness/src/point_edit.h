@@ -22,7 +22,8 @@
 
 namespace SHAREDCOPPER
 {
-/// Show the handles of the selection (the selection tool's, selection.h): graphic shapes only.
+/// Show the handles of the selection (the selection tool's, selection.h): graphic shapes, text boxes
+/// and generators (M11 a5: a tuning pattern's ends, amplitude and spacing, a via stitch area's outline) only.
 /// Called after the selection changed; with nothing to edit "active" is false.
 std::string PointEditBegin( int aBoard );
 

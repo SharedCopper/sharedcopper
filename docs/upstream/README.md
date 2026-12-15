@@ -40,6 +40,11 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.
   Linux, macOS, and Windows builds can write different netlists for the same schematic.
 - **0061** Exchange Footprint breaks similarity ties by memory address: new UUIDs differ run to run.
+- **0122** The router commits a route's new tracks in memory address order (NODE::GetUpdatedItems() walks two
+  address-hashed sets), and they take their UUIDs in that order: the same route gives its tracks different UUIDs
+  from run to run. A tuning pattern's commit adds and removes them in address order too, and a via stitch area's
+  edit removes the vias it retires in address order. Now in a geometric order (kind, layers, ends, width) and UUID
+  order.
 - **0120** The IPC API serializes a group's or a generator's (tuning pattern, via stack, via stitch) members in
   memory address order: the same board serializes differently from run to run. Now in UUID order, as the file
   format writes them.
@@ -143,7 +148,10 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   where pcbnew pops its "Select Net:" menu the run waits for the host's choice), 0119 (Draw Via Stitch area: without
   a frame the closed outline's stitch waits for the host's properties dialog and is created through the tool's
   commit; VIA_STITCH_TOOL's Exclude From Stitching and Clear Via Stitching Exclusions as static functions on a
-  caller's commit, regenerating in UUID order rather than by address).
+  caller's commit, regenerating in UUID order rather than by address), 0121 (the point editor without a frame takes
+  generators too: a tuning pattern's and a via stitch area's handles go through their own edit behaviors, and the
+  generator's EditStart(), Update(), EditFinish() and EditCancel() are called directly rather than through
+  GENERATOR_TOOL's actions, which a host's tool manager never dispatches).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

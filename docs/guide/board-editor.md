@@ -158,6 +158,11 @@ on the card) opens **Length Tuning Settings**: the target's minimum, optimum, an
 meanders as fit), the spacing, the amplitudes, rounded or chamfered corners, single-sided meanders, and **Override
 custom rules** to use these targets over the rules'. They apply to the pattern being placed and the next ones.
 
+Selecting a placed pattern shows four handles. Drag the start or end handle along the track to move that end. Near the
+start, drag the handle off the track to change the amplitude (or across the track to flip sides), and the handle
+beside it, along the track, to change the spacing. The meanders update as you drag; press `Esc` to cancel. Each drag
+is one undo step.
+
 A placed pattern is one item: select it to see its properties in the Inspector, where changing its target length,
 spacing, or amplitude lays it out again. Deleting it deletes its meanders. Everyone connected sees the pattern as you
 place it, and each pattern is one undoable change.
@@ -199,7 +204,9 @@ the area and places its vias as one undoable change; **Cancel** places nothing. 
 To change a placed area, select it or one of its vias and press `E`, or right-click and choose **Properties…**.
 Right-click a stitched via and choose **Exclude From Stitching** to remove it and keep it out. Select the area,
 right-click, and choose **Clear Via Stitching Exclusions** to restore the excluded vias; changing the pattern or mode
-also clears exclusions.
+also clears exclusions. Selecting an area shows handles at each corner and edge midpoint: drag a corner handle to move
+that corner, or an edge midpoint handle to move that edge. The vias regenerate for the new outline; press `Esc` to
+cancel. Each drag is one undo step.
 
 ## Copper zones
 

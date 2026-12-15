@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 14 Dec 2026 13:10:02 -0800
+Subject: [PATCH] pcbnew tools: edit a generator's points without a frame
+
+PCB_POINT_EDITOR::HostBegin() takes generators too: a tuning pattern's ends and a via stitch area's
+outline are dragged through their own edit point behaviors and the host's commits.
+
+The point editor ran a generator's EditStart(), Update(), EditFinish() and EditCancel() through
+GENERATOR_TOOL's actions; a host's tool manager runs no tool transitions, so they reached nothing
+and the meanders and vias were never regenerated. They are called directly now, as the move tool
+and the point editor's own constraint drag already do.
+---
+ pcbnew/tools/pcb_point_editor.cpp | 21 ++++++++++++---------
+ 1 file changed, 12 insertions(+), 9 deletions(-)
+
+diff --git a/pcbnew/tools/pcb_point_editor.cpp b/pcbnew/tools/pcb_point_editor.cpp
+index 6adc99867e88a94f6a3c19a2c32549b100e8b782..6bd3d0eb5d0a6f73c255ed745048a1d9612d7850 100644
+--- a/pcbnew/tools/pcb_point_editor.cpp
++++ b/pcbnew/tools/pcb_point_editor.cpp
+@@ -4993,8 +4993,9 @@ bool PCB_POINT_EDITOR::editEvent( EDIT_LOOP& aLoop, TOOL_EVENT* evt )
+ 
+             if( item->Type() == PCB_GENERATOR_T )
+             {
+-                m_toolMgr->RunSynchronousAction( PCB_ACTIONS::genStartEdit, &commit,
+-                                                 static_cast<PCB_GENERATOR*>( item ) );
++                // Called directly, as GENERATOR_TOOL::GenEditAction() would: a host's tool manager
++                // runs no tool transitions
++                static_cast<PCB_GENERATOR*>( item )->EditStart( m_toolMgr->GetTool<GENERATOR_TOOL>(), board(), &commit );
+             }
+ 
+             getViewControls()->ForceCursorPosition( false );
+@@ -5470,7 +5471,7 @@ bool PCB_POINT_EDITOR::editEvent( EDIT_LOOP& aLoop, TOOL_EVENT* evt )
+ 
+             m_preview.FreeItems();
+             m_radiusHelper = nullptr;
+-            m_toolMgr->RunSynchronousAction( PCB_ACTIONS::genFinishEdit, &commit, generator );
++            generator->EditFinish( m_toolMgr->GetTool<GENERATOR_TOOL>(), board(), &commit );
+ 
+             commit.Push( generator->GetCommitMessage() );
+         }
+@@ -5531,8 +5532,7 @@ bool PCB_POINT_EDITOR::editEvent( EDIT_LOOP& aLoop, TOOL_EVENT* evt )
+         {
+             if( item->Type() == PCB_GENERATOR_T )
+             {
+-                m_toolMgr->RunSynchronousAction( PCB_ACTIONS::genCancelEdit, &commit,
+-                                                 static_cast<PCB_GENERATOR*>( item ) );
++                static_cast<PCB_GENERATOR*>( item )->EditCancel( m_toolMgr->GetTool<GENERATOR_TOOL>(), board(), &commit );
+             }
+ 
+             commit.Revert();
+@@ -5670,12 +5670,15 @@ bool PCB_POINT_EDITOR::HostBegin()
+     if( !m_selectionTool || m_inPointEditorTool || !editCanBegin() )
+         return false;
+ 
+-    // Graphic shapes and text boxes only: the other items' edits run actions and dialogs that
+-    // need a frame
++    // Graphic shapes, text boxes and generators (a tuning pattern's ends, a via stitch area's
++    // outline) only: the other items' edits run actions and dialogs that need a frame
+     for( EDA_ITEM* selItem : m_selectionTool->GetSelection() )
+     {
+-        if( selItem->Type() != PCB_SHAPE_T && selItem->Type() != PCB_TEXTBOX_T )
++        if( selItem->Type() != PCB_SHAPE_T && selItem->Type() != PCB_TEXTBOX_T
++                && selItem->Type() != PCB_GENERATOR_T )
++        {
+             return false;
++        }
+     }
+ 
+     TOOL_EVENT evt( TC_MOUSE, TA_MOUSE_MOTION, BUT_NONE );
+@@ -6051,7 +6054,7 @@ void PCB_POINT_EDITOR::updateItem( BOARD_COMMIT& aCommit )
+         GENERATOR_TOOL* generatorTool = m_toolMgr->GetTool<GENERATOR_TOOL>();
+         PCB_GENERATOR*  generatorItem = static_cast<PCB_GENERATOR*>( item );
+ 
+-        m_toolMgr->RunSynchronousAction( PCB_ACTIONS::genUpdateEdit, &aCommit, generatorItem );
++        generatorItem->Update( generatorTool, board(), &aCommit );
+ 
+         // Note: POINT_EDITOR::m_preview holds only the canvas-draw status "popup"; the meanders
+         // themselves (ROUTER_PREVIEW_ITEMs) are owned by the router.

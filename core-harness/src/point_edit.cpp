@@ -83,6 +83,10 @@ PCB_POINT_EDITOR* editorOf( int aBoard, STATE& st )
         st.needsReset = false;
     }
 
+    // A generator's handles run GENERATOR_TOOL's edit actions and its router; a client that only
+    // received the generator (ops) has not registered the tool yet
+    SHAREDCOPPER::GetGeneratorTool( aBoard );
+
     return st.editor;
 }
 

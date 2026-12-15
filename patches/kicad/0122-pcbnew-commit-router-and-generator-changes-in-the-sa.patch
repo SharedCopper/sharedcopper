@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 14 Dec 2026 23:39:50 -0800
+Subject: [PATCH] pcbnew: commit router and generator changes in the same order
+ every run
+
+NODE::GetUpdatedItems() walked two sets hashed by address, and a commit
+makes its board items, which take their UUIDs as they are made, in that
+order: two runs of the same route (or a build with another allocator)
+gave the same tracks different UUIDs. They are sorted by kind, layers,
+anchors, arc midpoint and width now, then the parent's UUID.
+
+The generator tool's router changes are kept in UUID order too, so a
+tuning pattern's commit adds and removes its tracks in the same order,
+and so are the vias a via stitch area's edit retires: its EditFinish()
+removed them in address order.
+---
+ pcbnew/generators/pcb_tuning_pattern.cpp |  8 ++--
+ pcbnew/generators/pcb_via_stitch.h       |  5 ++-
+ pcbnew/router/pns_node.cpp               | 49 ++++++++++++++++++++++++
+ pcbnew/tools/generator_tool_pns_proxy.h  |  6 ++-
+ 4 files changed, 60 insertions(+), 8 deletions(-)
+
+diff --git a/pcbnew/generators/pcb_tuning_pattern.cpp b/pcbnew/generators/pcb_tuning_pattern.cpp
+index 8f7a71559a121b52a0ee3d7423ac4ad140ad851c..7358b9751544c4df753bb299483920d15270864e 100644
+--- a/pcbnew/generators/pcb_tuning_pattern.cpp
++++ b/pcbnew/generators/pcb_tuning_pattern.cpp
+@@ -1070,8 +1070,8 @@ void PCB_TUNING_PATTERN::Remove( GENERATOR_TOOL* aTool, BOARD* aBoard, BOARD_COM
+ 
+     for( const GENERATOR_PNS_CHANGES& pnsChanges : allPnsChanges )
+     {
+-        const std::set<BOARD_ITEM*> routerRemovedItems = pnsChanges.removedItems;
+-        const std::set<BOARD_ITEM*> routerAddedItems = pnsChanges.addedItems;
++        const auto& routerRemovedItems = pnsChanges.removedItems;
++        const auto& routerAddedItems = pnsChanges.addedItems;
+ 
+         /*std::cout << "Push commits << " << allPnsChanges.size() << " routerRemovedItems "
+                   << routerRemovedItems.size() << " routerAddedItems " << routerAddedItems.size()
+@@ -1483,8 +1483,8 @@ void PCB_TUNING_PATTERN::EditFinish( GENERATOR_TOOL* aTool, BOARD* aBoard, BOARD
+ 
+     for( const GENERATOR_PNS_CHANGES& pnsCommit : pnsCommits )
+     {
+-        const std::set<BOARD_ITEM*> routerRemovedItems = pnsCommit.removedItems;
+-        const std::set<BOARD_ITEM*> routerAddedItems = pnsCommit.addedItems;
++        const auto& routerRemovedItems = pnsCommit.removedItems;
++        const auto& routerAddedItems = pnsCommit.addedItems;
+ 
+         //std::cout << "Push commits << " << allPnsChanges.size() << " routerRemovedItems "
+         //          << routerRemovedItems.size() << " routerAddedItems " << routerAddedItems.size()
+diff --git a/pcbnew/generators/pcb_via_stitch.h b/pcbnew/generators/pcb_via_stitch.h
+index 7e90edc30b6f9b184e8aadb1f9610370bf44dd5a..d35a40c35dac34a0014a6e1d858bc8491d65f3e2 100644
+--- a/pcbnew/generators/pcb_via_stitch.h
++++ b/pcbnew/generators/pcb_via_stitch.h
+@@ -323,8 +323,9 @@ private:
+     // Whether the last Update() actually added, moved, or removed any via.
+     bool m_lastUpdateChangedVias = true;
+ 
+-    // Vias in the current generator edit session that are pending removal.
+-    std::set<PCB_VIA*> m_pendingRemovals;
++    // Vias in the current generator edit session that are pending removal, in UUID order (EditFinish()
++    // removes them through the commit in this order).
++    std::set<PCB_VIA*, CompareByUuid> m_pendingRemovals;
+ 
+     // Right-click context menu for our child vias.
+     mutable std::unique_ptr<ACTION_MENU> m_childContextMenu;
+diff --git a/pcbnew/router/pns_node.cpp b/pcbnew/router/pns_node.cpp
+index ae8d7d6a2272e6cea49f5bf2e9937926d3bbf96a..37ee98a3d996029ea38edd0b19f96a9bd2ad427e 100644
+--- a/pcbnew/router/pns_node.cpp
++++ b/pcbnew/router/pns_node.cpp
+@@ -20,6 +20,8 @@
+  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#include <algorithm>
++#include <tuple>
+ #include <vector>
+ #include <cassert>
+ #include <utility>
+@@ -1591,6 +1593,53 @@ void NODE::GetUpdatedItems( ITEM_VECTOR& aRemoved, ITEM_VECTOR& aAdded )
+ 
+     for( ITEM* item : *m_index )
+         aAdded.push_back( item );
++
++    // Both sets are hashed by address: hand the items out in an order of their own (the board
++    // items the commit makes from them take their UUIDs in this order)
++    auto key = []( const ITEM* aItem )
++    {
++        std::vector<int> k = { static_cast<int>( aItem->Kind() ), aItem->Layers().Start(),
++                               aItem->Layers().End() };
++
++        for( int i = 0; i < aItem->AnchorCount(); i++ )
++        {
++            VECTOR2I anchor = aItem->Anchor( i );
++            k.push_back( anchor.x );
++            k.push_back( anchor.y );
++        }
++
++        if( aItem->Kind() == ITEM::ARC_T )
++        {
++            VECTOR2I mid = static_cast<const ARC*>( aItem )->CArc().GetArcMid();
++            k.push_back( mid.x );
++            k.push_back( mid.y );
++        }
++
++        if( const LINKED_ITEM* linked = dynamic_cast<const LINKED_ITEM*>( aItem ) )
++            k.push_back( linked->Width() );
++
++        return k;
++    };
++
++    auto order = [&]( const ITEM* aA, const ITEM* aB )
++    {
++        std::vector<int> kA = key( aA );
++        std::vector<int> kB = key( aB );
++
++        if( kA != kB )
++            return kA < kB;
++
++        const BOARD_ITEM* pA = aA->Parent();
++        const BOARD_ITEM* pB = aB->Parent();
++
++        if( pA && pB )
++            return pA->m_Uuid < pB->m_Uuid;
++
++        return pA && !pB;
++    };
++
++    std::sort( aRemoved.begin(), aRemoved.end(), order );
++    std::sort( aAdded.begin(), aAdded.end(), order );
+ }
+ 
+ 
+diff --git a/pcbnew/tools/generator_tool_pns_proxy.h b/pcbnew/tools/generator_tool_pns_proxy.h
+index 15685da86a65c0170e63c6774d9d094a2075ff2c..45c44d6ad6613b40c79888b21f8d3824d53e68d4 100644
+--- a/pcbnew/tools/generator_tool_pns_proxy.h
++++ b/pcbnew/tools/generator_tool_pns_proxy.h
+@@ -21,16 +21,18 @@
+ #ifndef GENERATOR_TOOL_PNS_PROXY_H
+ #define GENERATOR_TOOL_PNS_PROXY_H
+ 
++#include <eda_item.h>
+ #include <router/pns_tool_base.h>
+ 
+ class BOARD_ITEM;
+ class BOARD_COMMIT;
+ 
+ 
++/// In UUID order, so a commit made from them adds and removes in the same order every run
+ struct GENERATOR_PNS_CHANGES
+ {
+-    std::set<BOARD_ITEM*> addedItems;
+-    std::set<BOARD_ITEM*> removedItems;
++    std::set<BOARD_ITEM*, CompareByUuid> addedItems;
++    std::set<BOARD_ITEM*, CompareByUuid> removedItems;
+ };
+ 
+ 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// pcbnew's point editor on the selected graphic shapes (core-harness/src/point_edit.h): the handles
-// the core draws on a selected line, arc, rectangle, circle, ellipse, polygon or curve, the one under
+// pcbnew's point editor on the selected graphic shapes and generators (core-harness/src/point_edit.h):
+// the handles the core draws on a selected line, arc, rectangle, circle, ellipse, polygon or curve, a
+// tuning pattern (its ends, amplitude and spacing) or a via stitch area (its outline), the one under
 // the pointer, and a drag of it, all pcbnew's (grid, snapping, the 45° constraint with Ctrl's
 // override, the arc edit mode, the geometric constraints the drag carries along, one commit when the
 // button comes up). The select tool asks here first: a press on a hovered handle drags the handle,
