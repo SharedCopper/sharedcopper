@@ -20,6 +20,8 @@ export const HELP = {
   drc: "board-editor#design-rule-check-drc",
   boardFind: "board-editor#find",
   netInspector: "board-editor#net-inspector",
+  boardStatistics: "board-editor#board-statistics",
+  inspection: "board-editor#clearance-and-constraints-resolution",
   mcad: "board-editor#mcad-sync",
   history: "history",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",

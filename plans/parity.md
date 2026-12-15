@@ -1423,6 +1423,48 @@ Findings (increment f2):
 - Picking a net by pad count picked GND on pic_programmer, so "rename to GND" (meant to fail) renamed. The pick
   skips GND.
 
+Decisions (increment f3, Claude, 2026-12-15; checked against master `f0e0284`: the board page has no statistics
+card (Fabrication Outputs has the statistics *file*, a server job), and nothing for clearance or constraint
+resolution; the DRC panel's row menu has no Inspect entry):
+- **Board Statistics in the page's core** (`core-harness/src/pcb_inspect.h`): `ComputeBoardStatistics()` (KiCad's
+  `board_statistics_report.h`, which the dialog and kicad-cli's `pcb export stats` share) on the live board with the
+  dialog's three options, the dialog's rows and labels, and KiCad's text report for Generate Report File... (a
+  download, `<board>_report.txt`). Figures in mm. Options remembered by the browser, as the dialog's static state.
+- **The reports through a KiCad patch** (0123): BOARD_INSPECTION_TOOL's Clearance Resolution, Constraints
+  Resolution and InspectDRCError move to `tools/board_inspection_reports.cpp`, taking the board, a units provider and
+  the active layer and adding pages through a callback; the tool keeps the picking, info bar messages and dialogs.
+  The clearance report's layer chooser (items sharing several copper layers) comes back as per-layer reports; the
+  card shows it as a segmented control. The page shows the HTML lines with their markup kept to the tags KiCad uses;
+  the "Show design rules." link opens Board Setup's Custom Rules.
+- **Entries**: the toolbar's `⋯` menu has Board Statistics, Clearance Resolution and Constraints Resolution (pcbnew's
+  Inspect menu); they work on the selection, and with too few items selected the next items selected are the picks,
+  with KiCad's prompts ("Select first item for clearance resolution..."). The DRC row menu's Inspect entry is
+  InspectDRCErrorMenuText's (Clearance Resolution or Constraints Resolution by violation), left out for starved
+  thermals, which KiCad offers but has no report for. Nothing here is an op.
+- Left for later: Compare Footprint with Library (the DRC entry for library mismatches, and pcbnew's diff dialog),
+  the picker's item type filter (any item selected is a pick).
+
+Steps (increment f3):
+1. [x] Core `pcb_inspect.cpp`, patch 0123, smoke (`scripts/inspect/`): statistics with each option == a fresh
+   load == the pristine kicad-cli's `pcb export stats` on the final board; clearance (pads, tracks), constraints
+   (track, pad, a custom rule named), a DRC violation's report; native == wasm (12/12, oracle PASS)
+2. [x] Board Statistics card, report card, DRC Inspect entry; e2e (`app/test/inspect.mjs`, Cairo and WebGPU; 7/7 each)
+3. [x] Gemini 4 Neon review, docs
+4. [ ] Every suite, merge (one gate with f2) — current
+
+Findings (increment f3):
+- Native statistics wrote every area as "": `FormatBoardStatisticsJson()` puts wxStrings in an
+  `nlohmann::ordered_json`, which converts through the C locale (the smoke runs under `LC_ALL=C`), dropping "mm²".
+  The pristine kicad-cli does the same under `LC_ALL=C`, so the first oracle run agreed on the empty strings.
+  Patch 0124 converts as UTF-8; the oracle runs kicad-cli under `C.UTF-8` and fails on empty values.
+- The clearance report's layer chooser offered all 32 copper layers on a 2-layer board: `layerIntersection &
+  LSET::AllCuMask()` without the board's enabled layers (desktop does the same). Patch 0125 masks with
+  `GetEnabledLayers()`.
+- e2e picks: `SelectAllItemsOnNet` selects tracks and vias, not pads, and `selectedItems` is published after
+  `tool.select` returns. The test lists pads with `board.v1.List {class:"PAD"}` and ItemInfo nets instead.
+- A report card that redraws on a click loses keyboard focus (the layer chooser, the drill table's sort headings):
+  both refocus the control after the redraw (Gemini review).
+
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`
 (branch `m11a-web`: the pin and `patches/kicad/` applied). Done before it, in m4-followups (2026-12-12): differential

@@ -36,6 +36,13 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   none.
 - **0118** A zone fill recomputes every via's and pad's conditional flashing outside its commit: undoing the fill
   leaves the flashing it set, and the commit's consumers never see the change.
+- **0124** `kicad-cli pcb export stats --format json` under `LC_ALL=C` (a container's default) writes every area as
+  `""`: the report's `nlohmann::ordered_json` converts wxStrings through the C locale, which drops the "²" of
+  "mm²" (`json_conversions.h`'s UTF-8 `to_json` covers `nlohmann::json` only).
+- **0125** Clearance Resolution between two through-hole pads offers all 32 copper layers in its layer chooser on any
+  board (In1.Cu to In30.Cu on a two-layer board, each with the same report): the pads' layer sets are intersected
+  with `LSET::AllCuMask()`, not the board's enabled layers. (The patch is on 0123's split; the fix is one line in
+  `BOARD_INSPECTION_TOOL::reportClearance()` upstream.)
 - **0042, 0043, 0044, 0051** Output that depends on the C++ standard library (`std::sort` ties):
   netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.
   Linux, macOS, and Windows builds can write different netlists for the same schematic.
@@ -152,6 +159,10 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   generators too: a tuning pattern's and a via stitch area's handles go through their own edit behaviors, and the
   generator's EditStart(), Update(), EditFinish() and EditCancel() are called directly rather than through
   GENERATOR_TOOL's actions, which a host's tool manager never dispatches).
+- **Inspection reports without the frame:** 0123 (Clearance Resolution, Constraints Resolution and the DRC
+  dialog's Inspect for a violation as functions in `tools/board_inspection_reports.cpp` taking the board, a units
+  provider and the active layer, and adding the report's pages through a callback; `BOARD_INSPECTION_TOOL` keeps
+  the picking, info bar messages and dialogs, and builds its layer chooser from the per-layer reports).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

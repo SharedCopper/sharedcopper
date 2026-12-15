@@ -65,6 +65,8 @@ import type {
   BoardSetup,
   FieldsTable,
   PcbFindHit,
+  PcbBoardStats,
+  InspectionReport,
   PcbNetRow,
   UpdatePcbOptions,
   UpdatePcbResult,
@@ -152,6 +154,11 @@ interface KiCadCore {
   pcbNetInspector(board: number): string;
   pcbNetRename(board: number, json: string): string;
   pcbNetDelete(board: number, json: string): string;
+  pcbBoardStatistics(board: number, json: string): string;
+  pcbInspectClearance(board: number, json: string): string;
+  pcbInspectConstraints(board: number, json: string): string;
+  pcbInspectDrcItem(board: number, json: string): string;
+  pcbInspectDrcCodes(): string;
   boardPadProperties(board: number, kiid: string): string;
   boardSetPadProperties(board: number, json: string): string;
   boardTextProperties(board: number, json: string): string;
@@ -1203,6 +1210,22 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.pcbnets.v1.Delete"(request) {
     return edit((c, b) => c.pcbNetDelete(b, JSON.stringify(request)));
+  },
+  // Board Statistics and the inspection reports (core-harness/src/pcb_inspect.h)
+  "sharedcopper.pcbinspect.v1.Statistics"(options) {
+    return JSON.parse(need().pcbBoardStatistics(needBoard(), JSON.stringify(options))) as PcbBoardStats;
+  },
+  "sharedcopper.pcbinspect.v1.Clearance"(request) {
+    return JSON.parse(need().pcbInspectClearance(needBoard(), JSON.stringify(request))) as InspectionReport;
+  },
+  "sharedcopper.pcbinspect.v1.Constraints"(request) {
+    return JSON.parse(need().pcbInspectConstraints(needBoard(), JSON.stringify(request))) as InspectionReport;
+  },
+  "sharedcopper.pcbinspect.v1.DrcItem"(request) {
+    return JSON.parse(need().pcbInspectDrcItem(needBoard(), JSON.stringify(request))) as InspectionReport;
+  },
+  "sharedcopper.pcbinspect.v1.DrcCodes"() {
+    return JSON.parse(need().pcbInspectDrcCodes()) as Record<string, "clearance" | "constraints">;
   },
   "sharedcopper.edit.v1.CleanupTracksAndVias"(request) {
     return edit((c, b) => c.boardCleanupTracksAndVias(b, JSON.stringify(request)));

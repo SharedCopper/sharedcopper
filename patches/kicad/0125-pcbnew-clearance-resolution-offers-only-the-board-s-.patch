@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 15 Dec 2026 11:35:34 -0800
+Subject: [PATCH 125/126] pcbnew: clearance resolution offers only the board's
+ copper layers
+
+Two through-hole pads share all 32 copper layers in their layer sets,
+so Clearance Resolution's layer chooser listed In1.Cu to In30.Cu on a
+two-layer board, each with the same report. Intersect with the board's
+enabled layers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/tools/board_inspection_reports.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/pcbnew/tools/board_inspection_reports.cpp b/pcbnew/tools/board_inspection_reports.cpp
+index b5295b275eb23cdf5930c896ba54b0cc28b41c1a..71fd88ad12a395ba4454604d742c686b2e5fe77b 100644
+--- a/pcbnew/tools/board_inspection_reports.cpp
++++ b/pcbnew/tools/board_inspection_reports.cpp
+@@ -620,7 +620,9 @@ bool ReportClearanceResolution( const BOARD_INSPECTION_CONTEXT& aCtx, const BOAR
+     REPORTER*           r = nullptr;
+     PCB_LAYER_ID        active = aCtx.m_ActiveLayer;
+     LSET                layerIntersection = a->GetLayerSet() & b->GetLayerSet();
+-    LSET                copperIntersection = layerIntersection & LSET::AllCuMask();
++    // (the board's copper layers only: a through-hole pad's layer set has all 32)
++    LSET                copperIntersection = layerIntersection & LSET::AllCuMask()
++                                             & aCtx.m_Board->GetEnabledLayers();
+     DRC_CONSTRAINT      constraint;
+     int                 clearance = 0;
+ 

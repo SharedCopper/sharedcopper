@@ -3,7 +3,7 @@
 # document server (data dir) and headless Chromium pages in the Playwright image, on KiCad's complex_hierarchy board.
 # Nothing opens on any screen.
 #
-#   scripts/drc-test.sh [cairo|webgpu ...]    (default: cairo)
+#   scripts/net-find-test.sh [cairo|webgpu ...]    (default: cairo)
 # Output: build/net-find-test/<renderer>/ (results-<renderer>.json, screenshots, the data dir)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"

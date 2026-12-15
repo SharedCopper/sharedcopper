@@ -862,3 +862,35 @@ cards at phone width.
 ### Size
 
 `kicad-web-core.wasm` 45.33 MiB raw (47,530,064 bytes), +62,021 over f1's.
+
+## Increment f3: Board Statistics and the inspection reports
+
+`core-harness/src/pcb_inspect.h`: Board Statistics on the page's live board (`ComputeBoardStatistics()` with the
+dialog's three options, the dialog's rows, KiCad's text report as Generate Report File...'s download), and
+BOARD_INSPECTION_TOOL's Clearance Resolution, Constraints Resolution and a DRC violation's report, through patch 0123
+(`tools/board_inspection_reports.cpp`: the reports without the frame, pages through a callback, the clearance
+report's layer chooser as per-layer reports). The page: `app/src/collab/board-stats.ts` and
+`app/src/collab/inspect-report.ts`, opened from the toolbar's `⋯` menu and the DRC row menu.
+
+Findings: native statistics wrote every area as "" (wxString through `nlohmann::ordered_json` in the C locale; patch
+0124), and the clearance report offered all 32 copper layers on a 2-layer board (patch 0125); both are desktop bugs
+too.
+
+### Core (`scripts/inspect/smoke.sh`)
+
+12 steps on pic_programmer, complex_hierarchy and video (statistics with each option set, clearance between two pads
+and two tracks, constraints for a track and a pad, a custom rule `sc_wide` named in the track's report, a DRC
+violation's report, each equal to a fresh load of the saved board): 12/12 converge on every project, native == wasm.
+`scripts/inspect/oracle.py` runs the pristine kicad-cli's `pcb export stats` (JSON, mm, each option set) on each final
+board: equal to ours with every value present (63, 68 and 189 components; 13, 7 and 11 drill rows).
+
+### Two browsers (`scripts/inspect-test.sh`, Cairo and WebGPU)
+
+S1, S2, C1, C2, K1, D1, P1, 7/7 on both renderers: the statistics tables, an option recomputing, the total following
+Bob's footprint delete and undo; the downloaded report; the Clearance Report for two selected pads; picking the first
+and second items with KiCad's prompts; the Constraints Report's pages for a track; a custom rule's violation opening
+the Violation Report from the DRC row; both cards at phone width.
+
+### Size
+
+`kicad-web-core.wasm` 45.47 MiB raw (47,675,997 bytes), +145,933 over f2's.

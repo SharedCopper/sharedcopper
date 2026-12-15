@@ -638,6 +638,37 @@ export interface PcbNetRow {
   layers: Record<string, number>;
 }
 
+/** Board Statistics (core-harness/src/pcb_inspect.h): the dialog's rows, texts in mm. */
+export interface PcbBoardStats {
+  ok: boolean;
+  error?: string;
+  components: { title: string; front: number; back: number; total: number }[];
+  pads: { title: string; count: number; total?: boolean }[];
+  vias: { title: string; count: number; total?: boolean }[];
+  board: { title: string; value: string }[];
+  drills: { count: number; shape: string; xSize: string; ySize: string; plated: string; source: string; startLayer: string; stopLayer: string }[];
+  /** KiCad's text report (Generate Report File...) and its default file name. */
+  report: string;
+  fileName: string;
+  /** KiCad's JSON report, as kicad-cli's `pcb export stats --format json`. */
+  json: unknown;
+}
+
+/** An inspection report (core-harness/src/pcb_inspect.h): the dialog's pages, each KiCad's report lines (HTML). */
+export interface InspectionReport {
+  ok: boolean;
+  error?: string;
+  /** A clearance page for items sharing several copper layers has the layer chooser: each layer's lines. */
+  pages?: { title: string; lines: string[]; layers?: { layer: number; name: string; lines: string[] }[] }[];
+}
+
+/** Board Statistics' options (the dialog's check boxes). */
+export interface PcbBoardStatsOptions {
+  excludeNoPads?: boolean;
+  subtractHoles?: boolean;
+  subtractHolesCopper?: boolean;
+}
+
 /** Result of an edit or apply in the core: the captured ops, or why it was refused. */
 export interface EditResult {
   ok: boolean;
@@ -2288,6 +2319,11 @@ export interface Requests {
   "sharedcopper.pcbnets.v1.List": [Record<string, never>, { ok: boolean; error?: string; copperLayers: number; nets: PcbNetRow[] }];
   "sharedcopper.pcbnets.v1.Rename": [{ net: string; name: string }, EditResult & { name?: string }];
   "sharedcopper.pcbnets.v1.Delete": [{ net: string }, EditResult & { items?: number }];
+  "sharedcopper.pcbinspect.v1.Statistics": [PcbBoardStatsOptions, PcbBoardStats];
+  "sharedcopper.pcbinspect.v1.Clearance": [{ a: string; b: string; layer?: number }, InspectionReport];
+  "sharedcopper.pcbinspect.v1.Constraints": [{ item: string; layer?: number }, InspectionReport];
+  "sharedcopper.pcbinspect.v1.DrcItem": [{ key: string; layer?: number }, InspectionReport];
+  "sharedcopper.pcbinspect.v1.DrcCodes": [Record<string, never>, Record<string, "clearance" | "constraints">];
   "sharedcopper.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
   "sharedcopper.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];

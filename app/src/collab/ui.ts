@@ -25,6 +25,8 @@ import { BoardSetupPanel } from "./board-setup";
 import { DrcPanel } from "./drc-panel";
 import { BoardFindPanel } from "./find-panel";
 import { NetInspectorPanel } from "./net-inspector";
+import { BoardStatsPanel } from "./board-stats";
+import { InspectReportPanel } from "./inspect-report";
 import { askExport, type ExportReport } from "./export-report";
 import { FabOutputsDialog } from "./fab-outputs";
 import { TextGraphicsDialog } from "./text-graphics-dialog";
@@ -284,6 +286,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   let inspector!: PropertiesInspector;
   let contextMenu!: BoardContextMenu;
   let zoneSelectedHook: (kiid: string | null) => Promise<void> = async () => {};
+  let inspectReport: InspectReportPanel | null = null;
 
   const tool = new SelectMoveTool(page.client, view, session, page.stage, {
     onSelection(kiids, _info, items) {
@@ -291,6 +294,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       $<HTMLButtonElement>("delete").disabled = !kiids.length;
       inspector.update(items);
       page.onBoardSelection?.(items);
+      inspectReport?.selected(kiids);
     },
     onDescribe: (text) => ($("pick").textContent = text),
     onMessage: (text) => page.status(text),
@@ -1320,6 +1324,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     fillAll: () => fillAll(),
     boardSetup: (p) => void boardSetup.show(p),
+    inspect: (v) => void inspectReport?.violation(v.key),
     onMessage: page.status,
   });
   $("drc").addEventListener("click", () => void drcPanel.toggle());
@@ -1355,6 +1360,20 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       tool.adopt(s);
       await centreOn(s);
     },
+    onMessage: page.status,
+  });
+  const statsHost = document.createElement("section");
+  statsHost.id = "board-stats";
+  statsHost.className = "panel-card sch-panel board-stats";
+  netsHost.after(statsHost);
+  const boardStats = new BoardStatsPanel(page.client, session, statsHost);
+  const reportHost = document.createElement("section");
+  reportHost.id = "inspect-report";
+  reportHost.className = "panel-card sch-panel inspect-report";
+  statsHost.after(reportHost);
+  inspectReport = new InspectReportPanel(page.client, reportHost, {
+    activeLayer: () => route.activeLayer,
+    customRules: () => void boardSetup.show("design-rules"),
     onMessage: page.status,
   });
 
@@ -1763,6 +1782,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     drcPanel,
     find: findPanel,
     netInspector,
+    boardStats,
+    inspectReport,
+    selectionKiids: () => tool.selection,
     downloadProjectFile: (anchor: HTMLElement) =>
       downloadProjectFile(doc, $<HTMLSelectElement>("download-format").value, page.status, anchor).catch((e) => page.status(`Download failed: ${e}`)),
     autoroute: autorouteControl,

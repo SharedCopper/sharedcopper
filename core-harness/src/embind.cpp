@@ -79,6 +79,9 @@
  *   Find (pcb_find.h): pcbFind(h, json) -> the hits, pcbFindShow(h, json) -> the selection;
  *   the net inspector (pcb_net_inspector.h): pcbNetInspector(h), pcbNetRename(h, json) -> ops,
  *   pcbNetDelete(h, json) -> ops;
+ *   Board Statistics and the inspection reports (pcb_inspect.h): pcbBoardStatistics(h, json),
+ *   pcbInspectClearance(h, json), pcbInspectConstraints(h, json), pcbInspectDrcItem(h, json) -> the pages,
+ *   pcbInspectDrcCodes();
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
  *   boardSetupStackup(h, json) -> the stackup for a copper layer count, and Export to Clipboard's text
  *
@@ -170,6 +173,7 @@
 #include "via_stitch.h"
 #include "pcb_find.h"
 #include "pcb_net_inspector.h"
+#include "pcb_inspect.h"
 #include "item_properties.h"
 #include "pad_properties.h"
 #include "pcb_drawing.h"
@@ -565,6 +569,11 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbNetInspector", &SHAREDCOPPER::PcbNetInspector );
     emscripten::function( "pcbNetRename", &SHAREDCOPPER::PcbNetRename );
     emscripten::function( "pcbNetDelete", &SHAREDCOPPER::PcbNetDelete );
+    emscripten::function( "pcbBoardStatistics", &SHAREDCOPPER::PcbBoardStatistics );
+    emscripten::function( "pcbInspectClearance", &SHAREDCOPPER::PcbInspectClearance );
+    emscripten::function( "pcbInspectConstraints", &SHAREDCOPPER::PcbInspectConstraints );
+    emscripten::function( "pcbInspectDrcItem", &SHAREDCOPPER::PcbInspectDrcItem );
+    emscripten::function( "pcbInspectDrcCodes", &SHAREDCOPPER::PcbInspectDrcCodes );
 
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );

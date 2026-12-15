@@ -444,6 +444,9 @@ Click **DRC** in the top toolbar to open the **Design Rules Checker** panel. It 
 - The same menu changes a check's severity to **Error** or **Warning**, ignores it, or opens **Board Setup > Violation
   Severity**. An ignored check's `⋯` menu under **Ignored Tests** sets it back. Exclusions and severity changes are
   shared with everyone and can be undone.
+- For clearance, width, size, and custom rule violations, the same menu has **Clearance Resolution** or
+  **Constraints Resolution**: it opens the **Violation Report**, which shows how the design rules resolved for the
+  violation's items (see [Clearance and constraints resolution](#clearance-and-constraints-resolution)).
 - **Save Report…** downloads KiCad's text (`.rpt`) or JSON (`.json`) report. **Delete All Markers** clears the
   markers in your browser only.
 
@@ -479,6 +482,32 @@ unrouted length. The list updates as anyone edits the board.
   **Delete Net**. A rename keeps the net's hierarchical path, and a name that's already in use is refused. Deleting
   a net leaves its items with no net and asks first if the net has pads. Renames and deletions are shared with
   everyone and can be undone.
+
+## Board Statistics
+
+Open the `⋯` (**More actions**) menu in the toolbar and click **Board Statistics** to see KiCad's board statistics:
+components by side and type, pads, vias, and the board's dimensions, areas, densities, stackup thickness, and minimum
+track clearance, track width, and drill diameter. Lengths are in mm and areas in mm². The figures update as anyone
+edits the board.
+
+- **Drill Holes** lists every drill size on the board; click a column heading to sort.
+- **Exclude footprints with no pads**, **Subtract holes from board area**, and **Subtract holes from copper areas**
+  work as in KiCad. Your browser remembers them.
+- **Generate Report File…** downloads KiCad's text report (`<board>_report.txt`).
+
+## Clearance and constraints resolution
+
+KiCad's inspection reports show which design rules apply to items and what each resolves to.
+
+- Select two items, then open the `⋯` (**More actions**) menu and click **Clearance Resolution** for the
+  **Clearance Report**. Otherwise, the panel asks you to pick the items on the board (**Cancel** or Esc stops).
+- Select one item and click **Constraints Resolution** in the same menu for the **Constraints Report**: one tab per
+  constraint (track width, via diameter, hole size, and so on). With nothing selected, the panel asks you to pick an
+  item.
+- If the items share several copper layers, choose one under **Layer** in the **Clearance Report**.
+- If the custom rules don't compile, the report says so; **Show design rules.** opens **Board Setup > Custom Rules**.
+
+Reports are shown only in your browser and don't change the board.
 
 ## Autoroute
 

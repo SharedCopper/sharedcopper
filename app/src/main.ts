@@ -24,6 +24,8 @@ import type { TrackViaDialog } from "./collab/track-via-dialog";
 import type { CleanupDialog } from "./collab/cleanup-dialog";
 import type { BoardFindPanel } from "./collab/find-panel";
 import type { NetInspectorPanel } from "./collab/net-inspector";
+import type { BoardStatsPanel } from "./collab/board-stats";
+import type { InspectReportPanel } from "./collab/inspect-report";
 import type { TeardropsDialog } from "./collab/teardrops-dialog";
 import { UpdateFilesDialog } from "./collab/update-files";
 import { IC } from "./collab/context-menu";
@@ -614,6 +616,9 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   boardSetup = api.boardSetup;
   boardFind = api.find;
   netInspector = api.netInspector;
+  boardStats = api.boardStats;
+  inspectReport = api.inspectReport;
+  selectionKiids = api.selectionKiids;
   mcad = api.mcad;
   let info = projectInfo;
   if (!info) {
@@ -667,6 +672,9 @@ let teardrops: TeardropsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
 let boardFind: BoardFindPanel | null = null;
 let netInspector: NetInspectorPanel | null = null;
+let boardStats: BoardStatsPanel | null = null;
+let inspectReport: InspectReportPanel | null = null;
+let selectionKiids: () => string[] = () => [];
 let mcad: McadPanel | null = null;
 /** A board alone that has a project file: download it (its project's download has it otherwise). */
 let projectFileDownload: (() => void) | null = null;
@@ -690,25 +698,46 @@ function openDocMenu() {
     at: { x: r.right, y: r.bottom + 2 },
     label: "More actions",
     returnFocus: docMenuBtn,
+    // (grouped: setup, inspection, bulk edits, outputs, the file)
     items: [
-      ...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : []),
-      ...(boardFind ? [{ id: "find", label: "Find…", key: "Ctrl+F", accel: "" }] : []),
-      ...(netInspector ? [{ id: "net-inspector", label: "Net Inspector" }] : []),
-      ...(trackVia ? [{ id: "track-via", label: "Edit Track & Via Properties…" }] : []),
-      ...(teardrops ? [{ id: "teardrops", label: "Edit Teardrops…" }] : []),
-      ...(cleanup ? [{ id: "cleanup", label: "Cleanup Tracks & Vias…" }] : []),
-      ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
-      ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
-      ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
-      ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
-      ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
-      ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }] : []),
-    ],
+      [...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : [])],
+      [
+        ...(boardFind ? [{ id: "find", label: "Find…", key: "Ctrl+F", accel: "" }] : []),
+        ...(netInspector ? [{ id: "net-inspector", label: "Net Inspector" }] : []),
+        ...(boardStats ? [{ id: "board-stats", label: "Board Statistics" }] : []),
+        ...(inspectReport
+          ? [
+              { id: "inspect-clearance", label: "Clearance Resolution" },
+              { id: "inspect-constraints", label: "Constraints Resolution" },
+            ]
+          : []),
+      ],
+      [
+        ...(trackVia ? [{ id: "track-via", label: "Edit Track & Via Properties…" }] : []),
+        ...(teardrops ? [{ id: "teardrops", label: "Edit Teardrops…" }] : []),
+        ...(cleanup ? [{ id: "cleanup", label: "Cleanup Tracks & Vias…" }] : []),
+        ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
+      ],
+      [
+        ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
+        ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
+      ],
+      [
+        ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
+        ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
+        ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }] : []),
+      ],
+    ]
+      .filter((g) => g.length)
+      .flatMap<MenuItem>((g, i) => (i ? ["separator", ...g] : g)),
     onChoose: (id) => {
       done();
       if (id === "board-setup") void boardSetup?.show();
       else if (id === "find") boardFind?.show();
       else if (id === "net-inspector") void netInspector?.show();
+      else if (id === "board-stats") void boardStats?.show();
+      else if (id === "inspect-clearance") void inspectReport?.clearance(selectionKiids());
+      else if (id === "inspect-constraints") void inspectReport?.constraints(selectionKiids());
       else if (id === "text-graphics") void textGraphics?.open();
       else if (id === "track-via") void trackVia?.open();
       else if (id === "teardrops") void teardrops?.open();

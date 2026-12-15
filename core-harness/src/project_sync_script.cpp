@@ -19,6 +19,7 @@
 #include "via_stitch.h"
 #include "pcb_find.h"
 #include "pcb_net_inspector.h"
+#include "pcb_inspect.h"
 #include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
@@ -2056,14 +2057,97 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
         {
             // M11 f2: Find and the net inspector (pcb_find.h, pcb_net_inspector.h) on copy `me`. "action":
             // "find" ("options"; "net": true searches for the picked net's name), "nets", "rename" ("name"),
-            // "delete"; "pick": {"minPads"} picks the first net of the inspector's list with at least that many
+            // "delete", "stats" (M11 f3: Board Statistics with "options"; KiCad's JSON report kept for the
+            // oracle), "clearance" ("items": "pads" (two pads of one footprint on different nets) or "tracks"
+            // (two tracks on one layer, different nets)), "constraints" ("item": "track" | "via" | "pad"),
+            // "drcItem" (the first violation of the last DRC run that has an Inspect entry), each with
+            // "expectText" (a line of a page has it); "pick": {"minPads"} picks the first net of the inspector's list with at least that many
             // pads (no hierarchical path, not unconnected-(...), not GND: the steps rename to it) for what follows. "compareFresh": the board as
             // the copy saves it, loaded again, gives the same hits or nets.
             namespace fs = std::filesystem;
             const std::string action = step.value( "action", "nets" );
             json              r;
+            std::string       itemA;
+            std::string       itemB;
 
             out["action"] = action;
+
+            // (the reports' items, picked on this copy; the same KIIDs on every copy and a fresh load)
+            if( action == "clearance" || action == "constraints" )
+            {
+                BOARD*            board = GetBoard( aBoards[me] );
+                const std::string what = step.value( action == "clearance" ? "items" : "item", "" );
+
+                if( what == "pads" )
+                {
+                    for( FOOTPRINT* fp : board->Footprints() )
+                    {
+                        PAD* first = nullptr;
+
+                        for( PAD* pad : fp->Pads() )
+                        {
+                            if( pad->GetNetCode() <= 0 )
+                                continue;
+
+                            if( !first )
+                                first = pad;
+                            else if( pad->GetNetCode() != first->GetNetCode() )
+                            {
+                                itemA = first->m_Uuid.AsStdString();
+                                itemB = pad->m_Uuid.AsStdString();
+                                break;
+                            }
+                        }
+
+                        if( !itemB.empty() )
+                            break;
+                    }
+                }
+                else if( what == "tracks" )
+                {
+                    PCB_TRACK* first = nullptr;
+
+                    for( PCB_TRACK* t : board->Tracks() )
+                    {
+                        if( t->Type() != PCB_TRACE_T || t->GetNetCode() <= 0 )
+                            continue;
+
+                        if( !first )
+                            first = t;
+                        else if( first->GetLayer() == t->GetLayer() && first->GetNetCode() != t->GetNetCode() )
+                        {
+                            itemA = first->m_Uuid.AsStdString();
+                            itemB = t->m_Uuid.AsStdString();
+                            break;
+                        }
+                    }
+                }
+                else if( what == "pad" )
+                {
+                    for( FOOTPRINT* fp : board->Footprints() )
+                    {
+                        if( !fp->Pads().empty() )
+                        {
+                            itemA = fp->Pads().front()->m_Uuid.AsStdString();
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    for( PCB_TRACK* t : board->Tracks() )
+                    {
+                        if( ( what == "track" && t->Type() == PCB_TRACE_T ) || ( what == "via" && t->Type() == PCB_VIA_T ) )
+                        {
+                            itemA = t->m_Uuid.AsStdString();
+                            break;
+                        }
+                    }
+                }
+
+                out["items"] = json::array( { itemA, itemB } );
+                stepOk = !itemA.empty() && ( action == "constraints" || !itemB.empty() );
+            }
 
             if( step.contains( "pick" ) )
             {
@@ -2098,6 +2182,15 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                     return json::parse( PcbFind( aHandle, opts.dump() ) );
                 }
 
+                if( action == "stats" )
+                    return json::parse( PcbBoardStatistics( aHandle, step.value( "options", json::object() ).dump() ) );
+
+                if( action == "clearance" )
+                    return json::parse( PcbInspectClearance( aHandle, json{ { "a", itemA }, { "b", itemB } }.dump() ) );
+
+                if( action == "constraints" )
+                    return json::parse( PcbInspectConstraints( aHandle, json{ { "item", itemA } }.dump() ) );
+
                 return json::parse( PcbNetInspector( aHandle ) );
             };
 
@@ -2118,6 +2211,17 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                     return s;
                 }
 
+                if( action == "clearance" || action == "constraints" || action == "drcItem" )
+                    return aR.value( "pages", json::array() );
+
+                if( action == "stats" )
+                {
+                    // KiCad's JSON report without its metadata (the date, the file names)
+                    json s = aR.value( "json", json::object() );
+                    s.erase( "metadata" );
+                    return s;
+                }
+
                 json s = aR.value( "nets", json::array() );
 
                 // (net codes are each copy's own)
@@ -2130,7 +2234,63 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                 return s;
             };
 
-            if( action == "find" || action == "nets" )
+            if( action == "stats" )
+            {
+                r = run( aBoards[me] );
+                out["stats"] = summary( r );
+                out["options"] = step.value( "options", json::object() );
+            }
+            else if( action == "clearance" || action == "constraints" || action == "drcItem" )
+            {
+                if( action == "drcItem" )
+                {
+                    json        codes = json::parse( PcbInspectDrcCodes() );
+                    json        report = json::parse( PcbDrcReport( aBoards[me] ) );
+                    std::string key;
+
+                    for( const json& v : report.value( "violations", json::array() ) )
+                    {
+                        if( codes.contains( v.value( "code", "" ) ) )
+                        {
+                            key = v.value( "key", "" );
+                            out["code"] = v.value( "code", "" );
+                            break;
+                        }
+                    }
+
+                    stepOk = !key.empty();
+                    r = json::parse( PcbInspectDrcItem( aBoards[me], json{ { "key", key } }.dump() ) );
+                }
+                else
+                {
+                    r = run( aBoards[me] );
+                }
+
+                out["result"] = r;
+
+                if( step.contains( "expectText" ) )
+                {
+                    const std::string want = step["expectText"].get<std::string>();
+                    bool              found = false;
+                    auto              scan = [&]( const json& aLines )
+                    {
+                        for( const json& line : aLines )
+                            found = found || line.get<std::string>().find( want ) != std::string::npos;
+                    };
+
+                    for( const json& page : r.value( "pages", json::array() ) )
+                    {
+                        scan( page.value( "lines", json::array() ) );
+
+                        for( const json& layer : page.value( "layers", json::array() ) )
+                            scan( layer.value( "lines", json::array() ) );
+                    }
+
+                    out["found"] = found;
+                    stepOk = stepOk && found;
+                }
+            }
+            else if( action == "find" || action == "nets" )
             {
                 r = run( aBoards[me] );
 

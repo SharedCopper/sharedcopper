@@ -346,7 +346,8 @@ button:disabled {
   color: var(--danger);
 }
 
-.rules-messages .link-btn {
+.rules-messages .link-btn,
+.report-body .link-btn {
   background: none;
   border: 0;
   padding: 0;
@@ -2523,7 +2524,8 @@ dialog::backdrop {
   }
 
   .chip,
-  .segmented button {
+  .segmented button,
+  .report-tab {
     min-height: 30px;
   }
 }
@@ -2834,7 +2836,7 @@ dialog::backdrop {
   outline: none;
 }
 
-.net-row[aria-selected="true"] {
+.net-row[aria-current="true"] {
   background: var(--accent-soft);
 }
 
@@ -2847,6 +2849,78 @@ dialog::backdrop {
 .net-more {
   width: 22px;
   height: 22px;
+}
+
+/* pcbnew's Board Statistics card */
+.board-stats,
+.board-stats-body {
+  display: grid;
+  gap: 6px;
+}
+
+.stats-general {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 6px;
+}
+
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-table th,
+.stats-table td {
+  padding: 2px 4px;
+  white-space: nowrap;
+}
+
+/* (the general tables' labels and values, such as "100.6950 x 80.0260 mm", wrap in a narrow panel) */
+.stats-general .stats-table td,
+.stats-general .stats-table tbody th {
+  white-space: normal;
+}
+
+.stats-general .panel-group {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.stats-table tbody th {
+  text-align: left;
+  font-weight: normal;
+}
+
+.stats-table thead th {
+  text-align: right;
+  font-weight: 600;
+}
+
+.stats-total th,
+.stats-total td {
+  font-weight: 600;
+  border-top: 1px solid var(--border);
+}
+
+.stats-drills {
+  width: 100%;
+}
+
+.stats-drills thead th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  text-align: left;
+}
+
+.stats-drills th[aria-sort="ascending"] .net-sort::after {
+  content: " ▲";
+}
+
+.stats-drills th[aria-sort="descending"] .net-sort::after {
+  content: " ▼";
 }
 
 /* pcbnew's Properties panel under the inspector's quick controls */
@@ -3943,4 +4017,76 @@ a.help-btn {
 a.help-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* pcbnew's inspection reports (Clearance, Constraints and Violation Report) */
+.inspect-report {
+  display: grid;
+  gap: 6px;
+}
+
+.report-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.report-tab {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.report-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.report-tab[aria-selected="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.report-body {
+  display: grid;
+  gap: 6px;
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.report-line {
+  min-height: 1.4em;
+}
+
+.report-line ul {
+  margin: 2px 0;
+  padding-left: 18px;
+}
+
+/* The clearance report's layers: as many as the board's copper layers, so they wrap */
+.report-layers.segmented {
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.report-layers.segmented button {
+  flex: 0 0 auto;
+  border-left: 0;
+  border-right: 1px solid var(--border);
+}
+
+.report-heading {
+  display: block;
+  margin-top: 4px;
 }

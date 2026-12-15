@@ -1,0 +1,16 @@
+{
+  "steps": [
+    { "by": "a", "do": "pcbInspect", "action": "stats", "compareFresh": true },
+    { "by": "b", "do": "pcbInspect", "action": "stats", "options": { "excludeNoPads": true, "subtractHoles": true, "subtractHolesCopper": true }, "compareFresh": true },
+    { "by": "c", "do": "pcbInspect", "action": "stats", "options": { "excludeNoPads": true }, "compareFresh": true },
+    { "by": "a", "do": "pcbInspect", "action": "clearance", "items": "pads", "expectText": "Resolved min clearance", "compareFresh": true },
+    { "by": "b", "do": "pcbInspect", "action": "clearance", "items": "tracks", "expectText": "Resolved min clearance", "compareFresh": true },
+    { "by": "c", "do": "pcbInspect", "action": "constraints", "item": "track", "expectText": "Resolved width constraints", "compareFresh": true },
+    { "by": "a", "do": "pcbInspect", "action": "constraints", "item": "pad", "expectText": "Resolved", "compareFresh": true },
+    { "by": "b", "do": "boardOnly", "kiid": "design-rules", "changes": { "/sharedcopper/design_rules": "(version 1)\n(rule sc_wide\n  (constraint track_width (min 5mm)))\n" } },
+    { "by": "c", "do": "pcbInspect", "action": "constraints", "item": "track", "expectText": "sc_wide", "compareFresh": true },
+    { "by": "a", "do": "pcbDrc", "action": "run", "expectViolations": true },
+    { "by": "a", "do": "pcbInspect", "action": "drcItem", "expectText": "Resolved" },
+    { "by": "b", "do": "pcbInspect", "action": "stats", "compareFresh": true }
+  ]
+}

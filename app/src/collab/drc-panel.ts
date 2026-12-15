@@ -23,8 +23,13 @@ export interface DrcPanelHost {
   fillAll(): Promise<{ ok: boolean; error?: string }>;
   /** Open Board Setup at a page. */
   boardSetup(page: "board-severities" | "design-rules"): void;
+  /** The violation's resolution report (BOARD_INSPECTION_TOOL::InspectDRCError). */
+  inspect(v: DrcViolation): void;
   onMessage(text: string): void;
 }
+
+/** Which violations have the Inspect entry, and its label (BOARD_INSPECTION_TOOL::InspectDRCErrorMenuText). */
+const INSPECT_LABELS = { clearance: "Clearance Resolution", constraints: "Constraints Resolution" } as const;
 
 type Tab = "violations" | "unconnected" | "footprints" | "ignored";
 type Severity = "error" | "warning" | "excluded";
@@ -69,12 +74,16 @@ export class DrcPanel {
   private waiting = false;
   private running = false;
 
+  /** The settings keys of the violations with an Inspect entry (pcb_inspect.h's PcbInspectDrcCodes). */
+  private inspectCodes: Record<string, "clearance" | "constraints"> = {};
+
   constructor(
     private readonly core: CoreClient,
     private readonly session: CollabSession,
     private readonly host: HTMLElement,
     private readonly ui: DrcPanelHost,
   ) {
+    void core.request("sharedcopper.pcbinspect.v1.DrcCodes", {}).then((c) => (this.inspectCodes = c));
     host.setAttribute("aria-labelledby", "drc-title");
     const head = document.createElement("div");
     head.className = "panel-head";
@@ -489,6 +498,8 @@ export class DrcPanel {
           { id: "excludeComment", label: "Exclude with comment…" },
           ...(v.rule ? [{ id: "excludeRule", label: `Exclude all violations of rule '${v.rule}'…`, disabled: !ruleKeys(false).length }] : []),
         ];
+    const inspect = this.inspectCodes[v.code];
+    if (inspect) items.push("separator", { id: "inspect", label: INSPECT_LABELS[inspect] });
     if (v.code) {
       items.push("separator");
       items.push(
@@ -531,6 +542,8 @@ export class DrcPanel {
         return void this.setSeverity(v.code, "ignore");
       case "severities":
         return this.ui.boardSetup("board-severities");
+      case "inspect":
+        return this.ui.inspect(v);
     }
   }
 
