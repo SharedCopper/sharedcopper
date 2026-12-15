@@ -115,6 +115,9 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   now empties its report as a run starts: 6 of 6 WebGPU runs green.
   The rename to SharedCopper's names (2026-12-09, Cairo, sentinel tree `111754b9`): vme-wren's S3
   (`"shiftAdds":false`) failed 4 runs in a row, then green on the fifth; XB2 head passed every run.
+  2026-12-14 (Cairo, `m10-all.sh`): S3 (`"windowOk":false`) and S17 (`"drawn":15` of 281) failed in both runs on the
+  placement-fix tree (`6ad93ab2`) and in M11 a's tree (`8dcf0a9a`, without that fix's patches): now steady, not
+  flaky.
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 

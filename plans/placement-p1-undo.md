@@ -50,7 +50,8 @@ drawn around it; the fill's group must carry the via, copies converge, the inver
   zones-smoke, project-sync-oracle pass. Failures not from this work: `image` (sentinel's ghcr login, ISSUES.md),
   `selection` S3/S17 (M11 a's tree, without these patches, fails the same two), `board-setup` B10 on WebGPU
   once (green on the rerun)
-- [ ] Commit (patches, test, upstream list, ISSUES.md entry removed), push, CI (current)
+- [x] Commits `6b56dc0` (P1, patches 0117-0118), `b3c23fa` (X2), `4fd6dae` (oracle) on master; CI run
+  49468184224 green
 - [x] exchange X2: a stale check (the group also carries the automatic zone refill since `a8344e6`)
 - [x] project-sync-oracle: KiCad's extra dnp on a kept footprint the schematic swaps is reported as known (0111)
 
