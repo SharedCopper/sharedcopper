@@ -22,6 +22,8 @@ import type { FabOutputsDialog } from "./collab/fab-outputs";
 import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
 import type { TrackViaDialog } from "./collab/track-via-dialog";
 import type { CleanupDialog } from "./collab/cleanup-dialog";
+import type { BoardFindPanel } from "./collab/find-panel";
+import type { NetInspectorPanel } from "./collab/net-inspector";
 import type { TeardropsDialog } from "./collab/teardrops-dialog";
 import { UpdateFilesDialog } from "./collab/update-files";
 import { IC } from "./collab/context-menu";
@@ -610,6 +612,8 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   cleanup = api.cleanup;
   teardrops = api.teardrops;
   boardSetup = api.boardSetup;
+  boardFind = api.find;
+  netInspector = api.netInspector;
   mcad = api.mcad;
   let info = projectInfo;
   if (!info) {
@@ -649,7 +653,7 @@ function failed(err: unknown, what: string) {
   );
 }
 
-// ---- The page's document menu (⋯ in the toolbar): Board Setup…, Edit Track & Via Properties…, Edit Text and Graphics Properties…,
+// ---- The page's document menu (⋯ in the toolbar): Board Setup…, Find…, Net Inspector, Edit Track & Via Properties…, Edit Text and Graphics Properties…,
 // Fabrication Outputs… and Link MCAD tool… (a live board), Update Files… (a project), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
@@ -661,6 +665,8 @@ let trackVia: TrackViaDialog | null = null;
 let cleanup: CleanupDialog | null = null;
 let teardrops: TeardropsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
+let boardFind: BoardFindPanel | null = null;
+let netInspector: NetInspectorPanel | null = null;
 let mcad: McadPanel | null = null;
 /** A board alone that has a project file: download it (its project's download has it otherwise). */
 let projectFileDownload: (() => void) | null = null;
@@ -686,6 +692,8 @@ function openDocMenu() {
     returnFocus: docMenuBtn,
     items: [
       ...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : []),
+      ...(boardFind ? [{ id: "find", label: "Find…", key: "Ctrl+F", accel: "" }] : []),
+      ...(netInspector ? [{ id: "net-inspector", label: "Net Inspector" }] : []),
       ...(trackVia ? [{ id: "track-via", label: "Edit Track & Via Properties…" }] : []),
       ...(teardrops ? [{ id: "teardrops", label: "Edit Teardrops…" }] : []),
       ...(cleanup ? [{ id: "cleanup", label: "Cleanup Tracks & Vias…" }] : []),
@@ -699,6 +707,8 @@ function openDocMenu() {
     onChoose: (id) => {
       done();
       if (id === "board-setup") void boardSetup?.show();
+      else if (id === "find") boardFind?.show();
+      else if (id === "net-inspector") void netInspector?.show();
       else if (id === "text-graphics") void textGraphics?.open();
       else if (id === "track-via") void trackVia?.open();
       else if (id === "teardrops") void teardrops?.open();

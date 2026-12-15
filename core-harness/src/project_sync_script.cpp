@@ -17,6 +17,8 @@
 #include "cleanup_edit.h"
 #include "pcb_drc.h"
 #include "via_stitch.h"
+#include "pcb_find.h"
+#include "pcb_net_inspector.h"
 #include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
@@ -1054,6 +1056,7 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
 
     // The DRC panel's last report on each copy (pcbDrc steps)
     std::map<int, json> drcReports;
+    std::string         pickedNet; // (pcbInspect: the net the last pick or rename named)
 
     // Each copy's schematic draws the links its own board resolves, as the page attaches them
     for( int i = 0; i < 3; i++ )
@@ -2045,6 +2048,171 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                 fs::remove_all( dir );
 
                 stepOk = stepOk && out["jobSame"].get<bool>();
+            }
+
+            out["ok"] = stepOk;
+        }
+        else if( what == "pcbInspect" )
+        {
+            // M11 f2: Find and the net inspector (pcb_find.h, pcb_net_inspector.h) on copy `me`. "action":
+            // "find" ("options"; "net": true searches for the picked net's name), "nets", "rename" ("name"),
+            // "delete"; "pick": {"minPads"} picks the first net of the inspector's list with at least that many
+            // pads (no hierarchical path, not unconnected-(...), not GND: the steps rename to it) for what follows. "compareFresh": the board as
+            // the copy saves it, loaded again, gives the same hits or nets.
+            namespace fs = std::filesystem;
+            const std::string action = step.value( "action", "nets" );
+            json              r;
+
+            out["action"] = action;
+
+            if( step.contains( "pick" ) )
+            {
+                json nets = json::parse( PcbNetInspector( aBoards[me] ) );
+                pickedNet.clear();
+
+                for( const json& n : nets.value( "nets", json::array() ) )
+                {
+                    std::string name = n.value( "name", "" );
+
+                    if( n.value( "pads", 0 ) >= step["pick"].value( "minPads", 2 ) && name.find( '/' ) == std::string::npos
+                        && name.rfind( "unconnected-", 0 ) != 0 && name != "GND" )
+                    {
+                        pickedNet = name;
+                        break;
+                    }
+                }
+
+                out["picked"] = pickedNet;
+                stepOk = !pickedNet.empty();
+            }
+
+            auto run = [&]( int aHandle ) -> json
+            {
+                if( action == "find" )
+                {
+                    json opts = step.value( "options", json::object() );
+
+                    if( step.value( "net", false ) )
+                        opts["find"] = pickedNet;
+
+                    return json::parse( PcbFind( aHandle, opts.dump() ) );
+                }
+
+                return json::parse( PcbNetInspector( aHandle ) );
+            };
+
+            // (what a run compares: hits by kind and item, markers left out as a saved board has none; nets
+            // with their figures)
+            auto summary = [&]( const json& aR ) -> json
+            {
+                if( action == "find" )
+                {
+                    json s = json::array();
+
+                    for( const json& h : aR.value( "hits", json::array() ) )
+                    {
+                        if( h.value( "kind", "" ) != "marker" )
+                            s.push_back( { h.value( "kind", "" ), h.value( "kiid", h.value( "net", "" ) ) } );
+                    }
+
+                    return s;
+                }
+
+                json s = aR.value( "nets", json::array() );
+
+                // (net codes are each copy's own)
+                for( json& n : s )
+                {
+                    n.erase( "layers" );
+                    n.erase( "code" );
+                }
+
+                return s;
+            };
+
+            if( action == "find" || action == "nets" )
+            {
+                r = run( aBoards[me] );
+
+                if( action == "find" )
+                {
+                    out["hits"] = r.value( "hits", json::array() ).size();
+                    out["kinds"] = json::object();
+
+                    for( const json& h : r.value( "hits", json::array() ) )
+                        out["kinds"][h.value( "kind", "" )] = out["kinds"].value( h.value( "kind", "" ), 0 ) + 1;
+
+                    if( step.contains( "expectHits" ) )
+                        stepOk = stepOk && out["hits"].get<int>() == step["expectHits"].get<int>();
+
+                    if( step.value( "expectSome", false ) )
+                        stepOk = stepOk && out["hits"].get<int>() > 0;
+                }
+                else
+                {
+                    out["inspector"] = r;
+                    out["nets"] = r.value( "nets", json::array() ).size();
+                }
+            }
+            else if( action == "rename" || action == "delete" )
+            {
+                json req = { { "net", pickedNet } };
+
+                if( action == "rename" )
+                    req["name"] = step.value( "name", "" );
+
+                r = json::parse( action == "rename" ? PcbNetRename( aBoards[me], req.dump() )
+                                                    : PcbNetDelete( aBoards[me], req.dump() ) );
+                out["result"] = r;
+
+                if( r.value( "ok", false ) && !r["ops"].empty() )
+                    made.push_back( { false, r["ops"] } );
+
+                if( action == "rename" && r.value( "ok", false ) )
+                    pickedNet = r.value( "name", pickedNet );
+            }
+
+            stepOk = stepOk && r.value( "ok", false ) != step.value( "expectFail", false );
+
+            if( step.value( "compareFresh", false ) )
+            {
+                BOARD*      live = GetBoard( aBoards[me] );
+                std::string stem = fs::path( live->GetFileName().ToStdString() ).stem().string();
+                fs::path    dir = fs::temp_directory_path()
+                               / ( "sharedcopper-sync-inspect-" + std::to_string( steps.size() ) + "-"
+                                   + std::to_string( me ) );
+                wxString    err;
+                json        fresh;
+
+                fs::remove_all( dir );
+                fs::create_directories( dir );
+                std::ofstream( dir / ( stem + ".kicad_pro" ), std::ios::binary ) << BoardProjectFileText( aBoards[me] );
+
+                if( !UpgradeSave( aBoards[me], wxString::FromUTF8( ( dir / ( stem + ".kicad_pcb" ) ).string() ), &err,
+                                  true ) )
+                {
+                    fresh = { { "error", "save: " + err.ToStdString() } };
+                }
+                else if( int h = LoadBoard( wxString::FromUTF8( ( dir / ( stem + ".kicad_pcb" ) ).string() ), &err ) )
+                {
+                    fresh = run( h );
+                    FreeBoard( h );
+                }
+                else
+                {
+                    fresh = { { "error", "load: " + err.ToStdString() } };
+                }
+
+                fs::remove_all( dir );
+                out["freshSame"] = summary( r ) == summary( fresh );
+
+                if( !out["freshSame"].get<bool>() )
+                {
+                    out["mine"] = summary( r );
+                    out["fresh"] = summary( fresh );
+                }
+
+                stepOk = stepOk && out["freshSame"].get<bool>();
             }
 
             out["ok"] = stepOk;

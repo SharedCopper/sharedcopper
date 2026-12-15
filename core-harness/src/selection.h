@@ -77,6 +77,10 @@ std::string SelectionSet( int aBoard, const std::string& aKiidsJson );
 
 std::string SelectionGet( int aBoard );
 
+/// PCB_SELECTION_TOOL::SelectAllItemsOnNet() for each net named (a JSON array of net names), the selection
+/// cleared first: Find's net hit and the net inspector's Select All Items on Net. The selection's reply.
+std::string SelectionSelectNets( int aBoard, const std::string& aNamesJson );
+
 /// Altium's Tab (KiCad patch 0112, PCB_SELECTION_TOOL::ExpandConnectionByLayer()): the selection
 /// grows along its copper, on its own layers first, then across vias. {"grew": bool}.
 std::string SelectionExpandConnection( int aBoard );

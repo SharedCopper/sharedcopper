@@ -421,6 +421,12 @@ export class SelectMoveTool implements ToolHandler {
     this.setSelection(await this.core.request("sharedcopper.select.v1.Set", { kiids }));
   }
 
+  /** A selection the core made (Find's hit, the net inspector's Select All Items on Net). */
+  adopt(r: SelectionResult) {
+    this.lastArea = null;
+    this.setSelection(r);
+  }
+
   /**
    * Tab (Altium's): the selection grows along its copper, first on its own layers, then across vias and
    * layers, up to pads. False when nothing more is connected.

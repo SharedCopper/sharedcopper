@@ -11,6 +11,7 @@ import type {
   FootprintExchangeRequest,
   ItemInfo,
   PcbDrawToolName,
+  PcbFindShown,
   RelativeReference,
   Renderer,
   RouterConfig,
@@ -22,6 +23,8 @@ import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { AutorouteControl } from "./autoroute";
 import { BoardSetupPanel } from "./board-setup";
 import { DrcPanel } from "./drc-panel";
+import { BoardFindPanel } from "./find-panel";
+import { NetInspectorPanel } from "./net-inspector";
 import { askExport, type ExportReport } from "./export-report";
 import { FabOutputsDialog } from "./fab-outputs";
 import { TextGraphicsDialog } from "./text-graphics-dialog";
@@ -1323,6 +1326,38 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("drc").setAttribute("aria-controls", "drc-panel");
   session.onProjectFile(() => void drcPanel.refresh());
 
+  // pcbnew's Find and Net Inspector: cards under the DRC panel (the ⋯ menu opens them; Ctrl+F opens Find).
+  // A hit is centred as FindItem does: the view zooms out (never in) until it fits half the view.
+  const centreOn = async (s: PcbFindShown) => {
+    if (s.x === undefined || s.y === undefined) return;
+    const r = page.stage.getBoundingClientRect();
+    const [, , w, h] = s.bbox ?? [0, 0, 0, 0];
+    let nmPerCss = 1 / view.cssPerNm();
+    if (w > 0 && h > 0) nmPerCss = Math.max(nmPerCss, (w * 2) / r.width, (h * 2) / r.height);
+    await view.setViewport(s.x - (r.width / 2) * nmPerCss, s.y - (r.height / 2) * nmPerCss, nmPerCss);
+  };
+  const findHost = document.createElement("section");
+  findHost.id = "board-find";
+  findHost.className = "panel-card sch-panel board-find";
+  drcHost.after(findHost);
+  const findPanel = new BoardFindPanel(page.client, session, findHost, {
+    centre: centreOn,
+    selected: (s) => tool.adopt(s),
+    onMessage: page.status,
+  });
+  const netsHost = document.createElement("section");
+  netsHost.id = "net-inspector";
+  netsHost.className = "panel-card sch-panel net-inspector";
+  findHost.after(netsHost);
+  const netInspector = new NetInspectorPanel(page.client, session, netsHost, {
+    highlight: (code) => view.highlightNet(code),
+    shown: async (s) => {
+      tool.adopt(s);
+      await centreOn(s);
+    },
+    onMessage: page.status,
+  });
+
   // ---- History (B1): a version shown instead of the live board is read-only: the tools, the
   // inspector and the editing keys are off until the page is back on the live board. So are the tools and the
   // editing keys while this page may only watch (view-only.ts)
@@ -1445,6 +1480,20 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       return;
     }
     const mod = e.ctrlKey || e.metaKey;
+    // pcbnew's Find (Ctrl+F: a lone selected footprint's reference or text's text to start from) and Find
+    // Next / Find Previous (F3 / Shift+F3)
+    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      const one = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
+      findPanel.show(one?.class === "FOOTPRINT" ? one.reference : one?.class === "PCB_TEXT" ? one.text : undefined);
+      return;
+    }
+    if (e.key === "F3" && !mod && !e.altKey) {
+      e.preventDefault();
+      if (!findPanel.shown || !findPanel.find) findPanel.show();
+      else void findPanel.next(!e.shiftKey);
+      return;
+    }
     // pcbnew's drawing tools' keys (Ctrl+Shift+L lines, A arcs, C circles, P polygons, B curves, T text, X vias):
     // the pointer is the first point, as a hotkey's position is in pcbnew. Browsers keep Ctrl+Shift+T (reopen
     // a closed tab), so Draw Text is Alt+Shift+T too (by e.code: macOS's Option changes e.key).
@@ -1712,6 +1761,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     padActions,
     boardSetup,
     drcPanel,
+    find: findPanel,
+    netInspector,
     downloadProjectFile: (anchor: HTMLElement) =>
       downloadProjectFile(doc, $<HTMLSelectElement>("download-format").value, page.status, anchor).catch((e) => page.status(`Download failed: ${e}`)),
     autoroute: autorouteControl,

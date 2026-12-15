@@ -1,0 +1,29 @@
+{
+  "steps": [
+    { "by": "a", "do": "pcbInspect", "action": "find", "options": { "find": "R", "values": false, "texts": false, "markers": false, "nets": false }, "expectSome": true, "compareFresh": true },
+    { "by": "b", "do": "pcbInspect", "action": "find", "options": { "find": "C*", "wildcards": true, "values": false, "texts": false, "markers": false, "nets": false }, "expectSome": true, "compareFresh": true },
+    { "by": "c", "do": "pcbInspect", "action": "find", "options": { "find": "1", "references": false, "markers": false, "nets": false }, "expectSome": true, "compareFresh": true },
+    { "by": "a", "do": "pcbInspect", "action": "find", "options": { "find": "r", "matchCase": true, "values": false, "texts": false, "markers": false, "nets": false }, "compareFresh": true },
+    { "by": "b", "do": "pcbInspect", "action": "find", "options": { "find": "GND", "words": true, "hiddenFields": true }, "expectSome": true, "compareFresh": true },
+    { "by": "a", "do": "boardOnly", "kiid": "design-rules", "changes": { "/sharedcopper/design_rules": "(version 1)\n(rule no_caps\n  (constraint disallow footprint)\n  (condition \"A.Reference == 'C*'\"))\n" } },
+    { "by": "a", "do": "pcbDrc", "action": "run", "expectViolations": true },
+    { "by": "a", "do": "pcbInspect", "action": "find", "options": { "find": "not allowed", "references": false, "values": false, "texts": false, "nets": false }, "expectSome": true },
+    { "by": "c", "do": "pcbInspect", "action": "nets", "compareFresh": true },
+    { "by": "a", "do": "pcbInspect", "action": "find", "pick": { "minPads": 2 }, "net": true, "options": { "references": false, "values": false, "texts": false, "markers": false }, "expectSome": true, "compareFresh": true },
+    { "by": "a", "do": "pcbInspect", "action": "rename", "name": "SC_RENAMED" },
+    { "by": "b", "do": "pcbInspect", "action": "nets", "compareFresh": true },
+    { "by": "b", "do": "pcbInspect", "action": "find", "options": { "find": "SC_RENAMED", "words": true, "references": false, "values": false, "texts": false, "markers": false }, "expectHits": 1, "compareFresh": true },
+    { "by": "c", "do": "pcbInspect", "action": "rename", "name": "GND", "expectFail": true },
+    { "by": "c", "do": "pcbInspect", "action": "rename", "name": "", "expectFail": true },
+    { "by": "a", "do": "undo" },
+    { "by": "c", "do": "pcbInspect", "action": "find", "options": { "find": "SC_RENAMED", "words": true, "references": false, "values": false, "texts": false, "markers": false }, "expectHits": 0 },
+    { "by": "c", "do": "pcbInspect", "action": "nets", "compareFresh": true },
+    { "by": "b", "do": "pcbInspect", "action": "delete", "pick": { "minPads": 2 } },
+    { "by": "a", "do": "pcbInspect", "action": "nets", "compareFresh": true },
+    { "by": "c", "do": "pcbInspect", "action": "delete", "expectFail": true },
+    { "by": "b", "do": "undo" },
+    { "by": "c", "do": "pcbInspect", "action": "nets", "compareFresh": true },
+    { "by": "b", "do": "pcbInspect", "action": "rename", "pick": { "minPads": 2 }, "name": "SC_KEPT" },
+    { "by": "a", "do": "pcbInspect", "action": "nets", "compareFresh": true }
+  ]
+}

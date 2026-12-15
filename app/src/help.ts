@@ -18,6 +18,8 @@ export const HELP = {
   cleanup: "board-editor#cleanup-tracks-and-vias",
   "board-setup": "board-editor#board-setup",
   drc: "board-editor#design-rule-check-drc",
+  boardFind: "board-editor#find",
+  netInspector: "board-editor#net-inspector",
   mcad: "board-editor#mcad-sync",
   history: "history",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",

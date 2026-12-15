@@ -39,7 +39,7 @@ const OPTION_LABELS: [keyof SchFindOptions, string][] = [
   ["netNames", "Search net names"],
 ];
 
-function button(label: string, run: () => void, className = "") {
+export function button(label: string, run: () => void, className = "") {
   const b = Object.assign(document.createElement("button"), { type: "button", textContent: label, className });
   b.addEventListener("click", run);
   return b;
@@ -47,7 +47,7 @@ function button(label: string, run: () => void, className = "") {
 
 let ids = 0;
 
-function textEntry(label: string, value: string, onInput: (v: string) => void, onEnter?: () => void) {
+export function textEntry(label: string, value: string, onInput: (v: string) => void, onEnter?: () => void) {
   const row = document.createElement("div");
   row.className = "entry";
   const id = `find-${++ids}`;

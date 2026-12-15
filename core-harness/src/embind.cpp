@@ -76,6 +76,9 @@
  *   via stitching (via_stitch.h): boardViaStitchPreview(h, json), boardViaStitchProperties(h, json),
  *   boardSetViaStitchProperties(h, json) -> ops, boardExcludeStitchVias(h, json) -> ops,
  *   boardClearStitchExclusions(h, json) -> ops;
+ *   Find (pcb_find.h): pcbFind(h, json) -> the hits, pcbFindShow(h, json) -> the selection;
+ *   the net inspector (pcb_net_inspector.h): pcbNetInspector(h), pcbNetRename(h, json) -> ops,
+ *   pcbNetDelete(h, json) -> ops;
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
  *   boardSetupStackup(h, json) -> the stackup for a copper layer count, and Export to Clipboard's text
  *
@@ -144,7 +147,8 @@
  *   selectionConfigure(h, json), selectionClick(h, x, y, mods), selectionDisambiguate(h, x, y, mods),
  *   selectionChoose(h, json), selectionBrighten(h, kiidsJson), selectionDoubleClick(h, x, y, mods),
  *   selectionDragStart(h, x, y, mods), selectionAreaMove(h, x, y), selectionAreaEnd(h, x, y),
- *   selectionCancel(h), selectionSet(h, kiidsJson), selectionGet(h), selectionExpandConnection(h),
+ *   selectionCancel(h), selectionSet(h, kiidsJson), selectionGet(h), selectionSelectNets(h, namesJson),
+ *   selectionExpandConnection(h),
  *   selectionForAction(h, action, x, y), selectionEndAction(h), selectionCandidates(h, x, y)
  */
 
@@ -164,6 +168,8 @@
 #include "cleanup_edit.h"
 #include "pcb_drc.h"
 #include "via_stitch.h"
+#include "pcb_find.h"
+#include "pcb_net_inspector.h"
 #include "item_properties.h"
 #include "pad_properties.h"
 #include "pcb_drawing.h"
@@ -554,6 +560,11 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardSetViaStitchProperties", &SHAREDCOPPER::BoardSetViaStitchProperties );
     emscripten::function( "boardExcludeStitchVias", &SHAREDCOPPER::BoardExcludeStitchVias );
     emscripten::function( "boardClearStitchExclusions", &SHAREDCOPPER::BoardClearStitchExclusions );
+    emscripten::function( "pcbFind", &SHAREDCOPPER::PcbFind );
+    emscripten::function( "pcbFindShow", &SHAREDCOPPER::PcbFindShow );
+    emscripten::function( "pcbNetInspector", &SHAREDCOPPER::PcbNetInspector );
+    emscripten::function( "pcbNetRename", &SHAREDCOPPER::PcbNetRename );
+    emscripten::function( "pcbNetDelete", &SHAREDCOPPER::PcbNetDelete );
 
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );
@@ -688,6 +699,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "selectionSet", &SHAREDCOPPER::SelectionSet );
     emscripten::function( "selectionGet", &SHAREDCOPPER::SelectionGet );
     emscripten::function( "selectionExpandConnection", &SHAREDCOPPER::SelectionExpandConnection );
+    emscripten::function( "selectionSelectNets", &SHAREDCOPPER::SelectionSelectNets );
     emscripten::function( "selectionForAction", &SHAREDCOPPER::SelectionForAction );
     emscripten::function( "selectionEndAction", &SHAREDCOPPER::SelectionEndAction );
     emscripten::function( "selectionCandidates", &SHAREDCOPPER::SelectionCandidates );

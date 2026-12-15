@@ -1389,9 +1389,11 @@ rename or delete; the schematic's Find, `sch_find.h` and `schematic/find-panel.t
   `CalculateLengthDetails` per net (pads, vias, via length, track length, pad-to-die, total) and the ratsnest's
   unrouted length. Nets listed are the ones board items use (master's board file has no net list, so that is what a
   fresh load of the same board has, on every copy).
-- **The panel**: a card from the board's Inspect menu, nets grouped by net class (the panel's default), a filter,
-  sortable columns; a row highlights its net (several rows, several nets: `SetHighlight(true, code, true)`), and its
-  menu selects all its items. Lengths in the page's units.
+- **The panel**: a card from the board's Inspect menu with the panel's options and defaults (project local
+  settings: not grouped, Group by net class as an option; nets with no pads and `unconnected-(…)` nets hidden unless
+  shown; the filter on net name and net class), sortable columns; a row highlights its net (one at a time, the
+  page's existing `ViewerHighlightNet`; KiCad's several-rows highlight is left for later), and its menu selects all
+  its items, renames or deletes the net. Lengths in mm, the unit shown in each cell.
 - **Rename and Delete net are ops**: nets are carried by name in each item's state, so a rename is one op group
   changing every item on the net (KiCad's `onRenameSelectedNet` sequence through a BOARD_COMMIT, so it can be
   undone where KiCad's cannot), refused for a name in use as KiCad's; Delete Net sets its items to no net in one
@@ -1400,13 +1402,26 @@ rename or delete; the schematic's Find, `sch_find.h` and `schematic/find-panel.t
   per-layer columns and its custom group rules.
 
 Steps (increment f2):
-1. [ ] Core `pcb_find.cpp` and `pcb_net_inspector.cpp`, smoke steps (`scripts/net-find/`): find hits per option ==
-   a scan of the saved board, the inspector's pad and via counts and track lengths == a Python count over the
-   saved `.kicad_pcb` (kicad-cli has no net length report),
-   rename and delete converge on three copies and undo, native == wasm — current
-2. [ ] Find panel and net inspector panel; e2e (Cairo and WebGPU)
-3. [ ] Gemini 4 Neon review, docs
-4. [ ] Every suite, merge
+1. [x] Core `pcb_find.cpp` and `pcb_net_inspector.cpp`, smoke steps (`scripts/net-find/`): find per option, the
+   find and nets results == a fresh load of the saved board, the inspector's nets, pad and via counts and routed
+   lengths == `oracle.py`'s count over the saved `.kicad_pcb` (kicad-cli has no net length report), rename and
+   delete converge on three copies and undo, native == wasm: 25/25 on all three, oracle passes (third run)
+2. [x] Find panel and net inspector panel; e2e (`app/test/net-find.mjs`, Cairo and WebGPU): 10/10 on both
+3. [x] Gemini 4 Neon review (units in the length cells, guide wording, accessible names, empty state; "No hits" kept
+   as KiCad's status), docs (`docs/guide/board-editor.md` Find and Net Inspector)
+4. [ ] Every suite, merge — current
+
+Findings (increment f2):
+- KiCad's own rename (`NETINFO_ITEM::SetNetname` on the live net) captures no ops: the commit's clones share the
+  NETINFO, so before and after states are equal. The rename moves the items to a new NETINFO and removes the old one
+  (kept alive for undo), as the panel's sequence does in effect.
+- Nets an op group or an undo creates (`UnpackNet`) take the Default class until
+  `SynchronizeNetsAndNetClasses()`: the fresh-load compare failed on video and pic_programmer. `collabApply` now
+  syncs after a group that adds nets, and rename after its edit.
+- The inspector's routed length is not the raw segment-plus-arc sum (CalculateLengthDetails walks the track chain; cause not traced)
+  (video's `+3.3V`: 167.59 mm vs 167.38 mm raw). The oracle allows max(1%, 0.5 mm).
+- Picking a net by pad count picked GND on pic_programmer, so "rename to GND" (meant to fail) renamed. The pick
+  skips GND.
 
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`

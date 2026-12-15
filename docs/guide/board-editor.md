@@ -449,6 +449,37 @@ Click **DRC** in the top toolbar to open the **Design Rules Checker** panel. It 
 
 If the board changes after a run, the panel marks the results as outdated until you run DRC again.
 
+## Find
+
+Press `Ctrl+F`, or open the `⋯` (**More actions**) menu in the toolbar and click **Find…**, to open the **Find**
+panel. It searches the board as KiCad's Find dialog does. Pressing `Ctrl+F` with one footprint or board text
+selected fills **Search for** with its reference or text.
+
+- **Find Next** and **Find Previous** step through the hits in KiCad's order: footprints, board text, zones, DRC
+  markers, and nets. Press `Enter` in **Search for** for **Find Next**, or `F3` and `Shift+F3` on the board; when the
+  panel is closed, `F3` opens it. The status shows which hit you're on, such as `Hit(s): 2 / 7`. With **Wrap** on,
+  the search continues from the other end. **Restart Search** starts again from the first hit.
+- The view centers on each hit and selects it, zooming out if it doesn't fit. A net hit selects all of its items.
+- The options match KiCad's: **Match case**, **Whole words only**, **Wildcards**, which item types to search, and
+  **Include hidden fields**. Your browser remembers them.
+
+Find only selects items in your browser, so collaborators don't see your search.
+
+## Net Inspector
+
+Open the `⋯` (**More actions**) menu in the toolbar and click **Net Inspector** to list the board's nets with KiCad's
+figures (lengths in mm): net class, total length, via count, via length, track length, die length, pad count, and
+unrouted length. The list updates as anyone edits the board.
+
+- Click a column heading to sort. Type in **Filter** to match net names and net classes.
+- As in KiCad, nets with no pads and `unconnected-(...)` nets are hidden until you turn on **Show zero pad nets** or
+  **Show unconnected nets**. Turn on **Group by net class** to group the list. Your browser remembers these switches.
+- Click a net to highlight it on the board (in your browser only), and click it again to clear the highlight.
+- Open a net's `⋯` menu to **Select All Items on Net** (which also centers the view on them), **Rename Net…**, or
+  **Delete Net**. A rename keeps the net's hierarchical path, and a name that's already in use is refused. Deleting
+  a net leaves its items with no net and asks first if the net has pads. Renames and deletions are shared with
+  everyone and can be undone.
+
 ## Autoroute
 
 Click **Autoroute** in the toolbar (when enabled on the server) and choose **Route All Nets** or **Route Selected

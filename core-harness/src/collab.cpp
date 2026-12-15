@@ -1323,6 +1323,9 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
     if( !ops.is_array() )
         return errorJson( "ops must be a JSON array" );
 
+    // (a net an op names that the board lacks is made by BOARD_CONNECTED_ITEM::UnpackNet())
+    const unsigned netsBefore = board->GetNetCount();
+
     // Validate everything and build the new items before touching the board
     struct PREPARED
     {
@@ -1738,6 +1741,11 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
     }
 
     json captured = pushCaptured( aBoard, commit, wxS( "Remote edit" ), SKIP_TEARDROPS );
+
+    // Nets made by the group's items take their net classes from the project's patterns and assignments, as
+    // a load of the board gives them (UnpackNet() leaves the default class)
+    if( board->GetNetCount() > netsBefore )
+        board->SynchronizeNetsAndNetClasses( false );
 
     if( projectFile )
     {

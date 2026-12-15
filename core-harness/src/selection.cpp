@@ -15,6 +15,7 @@
 
 #include <base_units.h>
 #include <board.h>
+#include <netinfo.h>
 #include <board_connected_item.h>
 #include <collectors.h>
 #include <footprint.h>
@@ -911,6 +912,36 @@ std::string SHAREDCOPPER::SelectionSet( int aBoard, const std::string& aKiidsJso
 
             if( BOARD_ITEM* item = board->ResolveItem( KIID( wxString::FromUTF8( id.get<std::string>() ) ), true ) )
                 s->tool->AddItemToSel( item, true );
+        }
+    }
+
+    return reply( *s ).dump();
+}
+
+
+std::string SHAREDCOPPER::SelectionSelectNets( int aBoard, const std::string& aNamesJson )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    BOARD* board = GetBoard( aBoard );
+    s->tool->ClearSelection( true );
+
+    json names = json::parse( aNamesJson, nullptr, false );
+
+    if( names.is_array() )
+    {
+        for( const json& name : names )
+        {
+            if( !name.is_string() )
+                continue;
+
+            NETINFO_ITEM* net = board->FindNet( wxString::FromUTF8( name.get<std::string>() ) );
+
+            if( net && net->GetNetCode() > 0 )
+                s->tool->SelectAllItemsOnNet( net->GetNetCode(), true );
         }
     }
 

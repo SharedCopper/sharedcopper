@@ -64,6 +64,8 @@ import type {
   BoardRemovals,
   BoardSetup,
   FieldsTable,
+  PcbFindHit,
+  PcbNetRow,
   UpdatePcbOptions,
   UpdatePcbResult,
   UpdateSchematicOptions,
@@ -145,6 +147,11 @@ interface KiCadCore {
   boardSetViaStitchProperties(board: number, json: string): string;
   boardExcludeStitchVias(board: number, json: string): string;
   boardClearStitchExclusions(board: number, json: string): string;
+  pcbFind(board: number, json: string): string;
+  pcbFindShow(board: number, json: string): string;
+  pcbNetInspector(board: number): string;
+  pcbNetRename(board: number, json: string): string;
+  pcbNetDelete(board: number, json: string): string;
   boardPadProperties(board: number, kiid: string): string;
   boardSetPadProperties(board: number, json: string): string;
   boardTextProperties(board: number, json: string): string;
@@ -1180,6 +1187,22 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.pcbdrc.v1.SaveReport"(request) {
     return JSON.parse(need().pcbDrcSaveReport(needBoard(), JSON.stringify(request))) as { ok: boolean; text?: string; error?: string };
+  },
+  // Find and the net inspector (core-harness/src/pcb_find.h, pcb_net_inspector.h)
+  "sharedcopper.pcbfind.v1.Find"(options) {
+    return JSON.parse(need().pcbFind(needBoard(), JSON.stringify(options))) as { ok: boolean; error?: string; hits: PcbFindHit[] };
+  },
+  "sharedcopper.pcbfind.v1.Show"(request) {
+    return edit((c, b) => c.pcbFindShow(b, JSON.stringify(request)));
+  },
+  "sharedcopper.pcbnets.v1.List"() {
+    return JSON.parse(need().pcbNetInspector(needBoard())) as { ok: boolean; error?: string; copperLayers: number; nets: PcbNetRow[] };
+  },
+  "sharedcopper.pcbnets.v1.Rename"(request) {
+    return edit((c, b) => c.pcbNetRename(b, JSON.stringify(request)));
+  },
+  "sharedcopper.pcbnets.v1.Delete"(request) {
+    return edit((c, b) => c.pcbNetDelete(b, JSON.stringify(request)));
   },
   "sharedcopper.edit.v1.CleanupTracksAndVias"(request) {
     return edit((c, b) => c.boardCleanupTracksAndVias(b, JSON.stringify(request)));

@@ -829,3 +829,36 @@ dragged back along its track one group, Bob's pattern changed and still one patt
 placement (vme-wren's journal read cut at 2 MiB before any step) red; both in ISSUES.md. Rebased on master's
 `f0e0284` (f1's DRC panel) and rebuilt: place-vias-smoke, via-stitch-smoke, generator-edit-smoke and drc-smoke,
 and via-stitch, generator-edit and drc on Cairo and WebGPU, green again (1:14-1:18 PM PST (21:14Z-21:18Z)).
+## Increment f2: Find and the Net Inspector
+
+`core-harness/src/pcb_find.h`: DIALOG_FIND's search on the page's live board (its options as EDA_SEARCH_DATA, its
+hit order: footprints, board text, zones, DRC markers, nets) and a hit shown as PCB_SELECTION_TOOL::FindItem does (a
+net selects all its items). `core-harness/src/pcb_net_inspector.h`: the Net Inspector's figures per net
+(LENGTH_DELAY_CALCULATION's pads, vias, via length, routed length, pad-to-die length, total; the ratsnest's unrouted
+length), Rename Net and Delete Net as op groups that can be undone. The page: `app/src/collab/find-panel.ts` (Ctrl+F,
+F3 / Shift+F3) and `app/src/collab/net-inspector.ts`, cards opened from the toolbar's `⋯` menu.
+
+Findings: KiCad's in-place rename changes the NETINFO the commit's clones share, so it captured no ops; the rename
+moves the items to a new net. Nets an op group or undo creates took the Default class until
+`SynchronizeNetsAndNetClasses()`, which `collabApply` now runs after a group that adds nets.
+
+### Core (`scripts/net-find/smoke.sh`)
+
+25 steps on pic_programmer, complex_hierarchy and video (Find with each option and a DRC marker hit, the find and
+nets results equal to a fresh load of the saved board, Rename Net, renames refused for a name in use and an empty
+name, Delete Net, a second delete refused, undo of each): 25/25 converge on every project, native == wasm.
+`scripts/net-find/oracle.py` reads each final `.kicad_pcb`: the inspector lists the nets the board file uses (111, 52
+and 588), with its pad and via counts per net and its routed length within max(1%, 0.5 mm) of the file's segment and
+arc lengths.
+
+### Two browsers (`scripts/net-find-test.sh`, Cairo and WebGPU)
+
+F1-F3, N1-N6, P1, 10/10 on both renderers: Ctrl+F with a footprint selected fills in its reference and Find Next
+selects it; Find Next and Find Previous step and wrap; a net hit selects its items; the inspector lists, sorts,
+filters and groups; a row highlights its net; Rename Net as one group that Bob lists and Alice undoes; a name in use
+refused with KiCad's message; Delete Net asks inline, Bob's list loses it, undone; Select All Items on Net; both
+cards at phone width.
+
+### Size
+
+`kicad-web-core.wasm` 45.33 MiB raw (47,530,064 bytes), +62,021 over f1's.

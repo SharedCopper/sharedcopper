@@ -591,6 +591,53 @@ export interface SelectionChoice {
   more?: boolean;
 }
 
+/** pcbnew's Find dialog options (core-harness/src/pcb_find.h); the five "Search …" options default to true. */
+export interface PcbFindOptions {
+  find: string;
+  matchCase?: boolean;
+  words?: boolean;
+  wildcards?: boolean;
+  references?: boolean;
+  values?: boolean;
+  texts?: boolean;
+  markers?: boolean;
+  nets?: boolean;
+  hiddenFields?: boolean;
+}
+
+/** One hit of Find, in the dialog's order. */
+export interface PcbFindHit {
+  kind: "footprint" | "text" | "zone" | "marker" | "net";
+  kiid?: string;
+  net?: string;
+  /** This copy's net code (a net hit). */
+  code?: number;
+  /** KiCad's description of the item. */
+  text: string;
+  x: number;
+  y: number;
+  bbox: [number, number, number, number];
+}
+
+/** A hit shown (PCB_SELECTION_TOOL::FindItem): the selection, and where to centre the view. */
+export type PcbFindShown = SelectionResult & { x?: number; y?: number; bbox?: [number, number, number, number] };
+
+/** One net of the net inspector (core-harness/src/pcb_net_inspector.h); lengths in nm. */
+export interface PcbNetRow {
+  name: string;
+  /** This copy's net code, for its highlight. */
+  code: number;
+  netclass: string;
+  pads: number;
+  vias: number;
+  viaLength: number;
+  trackLength: number;
+  dieLength: number;
+  totalLength: number;
+  unrouted: number;
+  layers: Record<string, number>;
+}
+
 /** Result of an edit or apply in the core: the captured ops, or why it was refused. */
 export interface EditResult {
   ok: boolean;
@@ -2236,6 +2283,11 @@ export interface Requests {
   "sharedcopper.pcbdrc.v1.Clear": [Record<string, never>, Record<string, never>];
   "sharedcopper.pcbdrc.v1.Exclude": [{ keys: string[]; exclude: boolean; comment?: string }, PcbDrcReport & EditResult];
   "sharedcopper.pcbdrc.v1.SaveReport": [{ format: "text" | "json" }, { ok: boolean; text?: string; error?: string }];
+  "sharedcopper.pcbfind.v1.Find": [PcbFindOptions, { ok: boolean; error?: string; hits: PcbFindHit[] }];
+  "sharedcopper.pcbfind.v1.Show": [{ kiid?: string; net?: string | string[] }, PcbFindShown];
+  "sharedcopper.pcbnets.v1.List": [Record<string, never>, { ok: boolean; error?: string; copperLayers: number; nets: PcbNetRow[] }];
+  "sharedcopper.pcbnets.v1.Rename": [{ net: string; name: string }, EditResult & { name?: string }];
+  "sharedcopper.pcbnets.v1.Delete": [{ net: string }, EditResult & { items?: number }];
   "sharedcopper.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
   "sharedcopper.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
