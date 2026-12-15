@@ -29,6 +29,8 @@ export interface KiCadCore {
   freeBoard(board: number): void;
   stats(board: number): string;
   runDrc(board: number, optsJson: string): string;
+  /** The DRC panel's report of the markers the board has (core-harness/src/pcb_drc.h). */
+  pcbDrcReport(board: number): string;
   collabApply(board: number, opsJson: string, capture: boolean): string;
   collabStateOf(board: number, kiid: string): string;
   collabFingerprint(board: number, kiid: string): string;

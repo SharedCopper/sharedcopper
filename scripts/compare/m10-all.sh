@@ -45,6 +45,8 @@ step board-setup-smoke bash "$S/board-setup/smoke.sh"
 step board-setup bash "$S/board-setup-test.sh" cairo webgpu
 step pcb-exports-smoke bash "$S/pcb-exports/smoke.sh"
 step pcb-exports bash "$S/pcb-exports-test.sh" cairo webgpu
+step drc-smoke bash "$S/drc/smoke.sh"
+step drc bash "$S/drc-test.sh" cairo webgpu
 # M10
 step project-sync-smoke bash "$S/project-sync/smoke.sh"
 step project-sync-oracle bash "$S/project-sync/oracle.sh" "$BUILD/project-sync/fplib"

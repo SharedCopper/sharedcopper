@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // A 2D canvas over the board canvas (no pointer events) for what isn't board data: collaborators'
-// cursors, selections and drag previews (the presence channel), and DRC markers from server jobs,
-// greyed out when the document has moved past the seq the job ran on. Drawn in CSS pixels from
+// cursors, selections and drag previews (the presence channel), and the DRC markers a history operation
+// left (the DRC panel's markers are the core's, drawn by pcbnew's painter). Drawn in CSS pixels from
 // world coordinates through BoardView.worldToCss, so it tracks pans and zooms before the next
 // frame lands.
 
@@ -65,31 +65,25 @@ export class Overlay {
       return p ? { x: p.x, y: p.y, w: b[2] * k, h: b[3] * k } : null;
     };
 
-    // DRC markers (shared job results)
-    const marker = (m: DrcMarker, stale: boolean) => {
+    const marker = (m: DrcMarker) => {
       const p = this.view.worldToCss(m.x, m.y);
       if (!p) return null;
-      const color = stale ? "#8a8a8a" : m.severity === "error" ? "#ff3b30" : "#ffb020";
+      const color = m.severity === "error" ? "#ff3b30" : "#ffb020";
       ctx.beginPath();
       ctx.moveTo(p.x, p.y - 7);
       ctx.lineTo(p.x + 6, p.y + 5);
       ctx.lineTo(p.x - 6, p.y + 5);
       ctx.closePath();
-      ctx.fillStyle = color + (stale ? "90" : "d0");
+      ctx.fillStyle = color + "d0";
       ctx.fill();
       ctx.strokeStyle = "#000000a0";
       ctx.lineWidth = 1;
       ctx.stroke();
       return p;
     };
-    const drc = this.session.drc;
-    if (drc) {
-      const stale = drc.seq < this.session.serverSeq;
-      for (const m of drc.markers) marker(m, stale);
-    }
     // What a history operation left (its DRC report): the same markers, ringed, unconnected items too
     for (const m of this.focus) {
-      const p = marker(m, false);
+      const p = marker(m);
       if (!p) continue;
       ctx.beginPath();
       ctx.arc(p.x, p.y - 1, 11, 0, Math.PI * 2);

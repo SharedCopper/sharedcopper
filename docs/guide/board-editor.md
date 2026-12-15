@@ -399,11 +399,26 @@ Fields**.
 
 ## Design Rule Check (DRC)
 
-Click **DRC** in the top toolbar to run KiCad's DRC on the server against the live board and its `.kicad_pro` and
-`.kicad_dru` rules. Everyone viewing the board receives the result: the violation count appears on the **DRC** button
-badge, and violation and unconnected counts appear in the **Inspector** (when nothing is selected), with error/warning
-markers drawn on the canvas. Once the board changes after a DRC run, markers turn grey and the summary shows `stale`
-until DRC is run again.
+Click **DRC** in the top toolbar to open the **Design Rules Checker** panel. It checks the board against its
+`.kicad_pro` settings and `.kicad_dru` custom rules using KiCad's DRC:
+
+- Click **Run DRC** to check the board in your browser, or **Run on Server** to run it as a server job. A server
+  result appears for everyone viewing the board, and its count shows on the **DRC** button and in the **Inspector**.
+- Before clicking **Run DRC**, choose **Refill all zones before DRC**, **Report all errors for each track**, and **Test for parity
+  between PCB and schematic** (on a project page with the schematic open).
+- Results are listed under **Violations**, **Unconnected Items**, **Schematic Parity**, and **Ignored Tests**, with
+  markers on the board. Filter them with the **Errors**, **Warnings**, and **Exclusions** chips. Click a violation to
+  center on its marker and select its items.
+- Open a violation's `⋯` menu to exclude it (with an optional comment), edit its comment, or remove its exclusion,
+  or to exclude (or include again) every violation of a custom rule. Exclusions are saved in the `.kicad_pro`, as in
+  desktop KiCad.
+- The same menu changes a check's severity to **Error** or **Warning**, ignores it, or opens **Board Setup > Violation
+  Severity**. An ignored check's `⋯` menu under **Ignored Tests** sets it back. Exclusions and severity changes are
+  shared with everyone and can be undone.
+- **Save Report…** downloads KiCad's text (`.rpt`) or JSON (`.json`) report. **Delete All Markers** clears the
+  markers in your browser only.
+
+If the board changes after a run, the panel marks the results as outdated until you run DRC again.
 
 ## Autoroute
 

@@ -104,8 +104,53 @@ export interface DrcResult {
   markers: DrcMarker[];
   /** The unconnected items (kicad-cli's report lists them apart from the violations), as markers. */
   unconnectedItems?: DrcMarker[];
+  /** The DRC panel's report of the same run (core-harness/src/pcb_drc.h): what a page shows as markers. */
+  report?: PcbDrcReport;
   /** Time on the job worker, ms. */
   ms: number;
+}
+
+/** One violation as pcbnew's DRC dialog lists it (core-harness/src/pcb_drc.h). */
+export interface DrcViolation {
+  /** The exclusion's sort key (base64url): what excluding it names. */
+  key: string;
+  /** pcbnew's settings key, e.g. "clearance". */
+  code: string;
+  title: string;
+  description: string;
+  severity: "error" | "warning";
+  excluded: boolean;
+  comment: string;
+  /** nm */
+  x: number;
+  y: number;
+  layer: string;
+  /** The custom rule it violates, or "". */
+  rule: string;
+  items: { kiid: string; description?: string }[];
+  /** The marker's IPC-API protobuf (base64): how another copy shows it. */
+  marker: string;
+}
+
+/** The DRC dialog's lists of the markers a copy has (core-harness/src/pcb_drc.h). */
+export interface PcbDrcReport {
+  ok: boolean;
+  error?: string;
+  errors: number;
+  warnings: number;
+  excluded: number;
+  violations: DrcViolation[];
+  unconnected: DrcViolation[];
+  /** Schematic parity. */
+  footprints: DrcViolation[];
+  /** The checks set to Ignore. */
+  ignored: { code: string; title: string }[];
+  /** The parity tests ran (the page had the project's schematic and they were asked for). */
+  parity?: boolean;
+  parityError?: string;
+  /** The custom rules do not compile: KiCad's message (nothing ran). */
+  rulesError?: string;
+  ms?: number;
 }
 
 /** One violation of eeschema's ERC (core-harness/src/sch_erc.h). */

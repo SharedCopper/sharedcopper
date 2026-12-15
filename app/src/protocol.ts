@@ -10,7 +10,7 @@
 // "kiapi.board.commands.GetItems") and `payload` its decoded message, next to our own
 // "sharedcopper.*" messages. Names are versioned like protobuf packages.
 
-import type { ApplyOp, CapturedOp, ErcViolation, ItemState, OpSource } from "./collab/protocol";
+import type { ApplyOp, CapturedOp, ErcViolation, ItemState, OpSource, PcbDrcReport } from "./collab/protocol";
 export type { OpSource } from "./collab/protocol";
 
 export interface Envelope<T extends string = string, P = unknown> {
@@ -2185,6 +2185,12 @@ export interface Requests {
   "sharedcopper.scherc.v1.Show": [{ report: { violations: ErcViolation[] } }, SchErcReport];
   "sharedcopper.scherc.v1.Clear": [Record<string, never>, Record<string, never>];
   "sharedcopper.scherc.v1.Exclude": [{ key: string; exclude: boolean; comment?: string }, SchErcReport & EditResult];
+  "sharedcopper.pcbdrc.v1.Run": [{ allTrackErrors?: boolean; parity?: boolean }, PcbDrcReport];
+  "sharedcopper.pcbdrc.v1.Report": [Record<string, never>, PcbDrcReport];
+  "sharedcopper.pcbdrc.v1.Show": [{ report: PcbDrcReport }, PcbDrcReport];
+  "sharedcopper.pcbdrc.v1.Clear": [Record<string, never>, Record<string, never>];
+  "sharedcopper.pcbdrc.v1.Exclude": [{ keys: string[]; exclude: boolean; comment?: string }, PcbDrcReport & EditResult];
+  "sharedcopper.pcbdrc.v1.SaveReport": [{ format: "text" | "json" }, { ok: boolean; text?: string; error?: string }];
   "sharedcopper.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
   "sharedcopper.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];

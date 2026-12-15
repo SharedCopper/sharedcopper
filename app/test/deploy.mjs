@@ -208,7 +208,9 @@ try {
     const conv = await converged([A, B], "after the edits");
 
     // ---- DRC on the server (the ESP-XB2 head board in the web app)
+    // (DRC opens the Design Rules Checker; Run on Server starts the job)
     await B.page.click("#drc");
+    await B.page.click('#drc-panel button:text-is("Run on Server")');
     await waitIn(A, () => /violations/.test(document.getElementById("drc-summary").textContent), null, 120000);
     const drc = await ev(A, () => document.getElementById("drc-summary").textContent);
     await shot(A, "drc");

@@ -15,6 +15,7 @@
  *                       keep theirs)
  *   "board-tuning"      Length-tuning Patterns
  *   "board-severities"  Violation Severity
+ *   "board-drc-exclusions"  the DRC panel's exclusions (pcb_drc.h; keyed by sort key)
  *   "design-rules"      Custom Rules (the board's .kicad_dru, in the project file: design_rules.h)
  *   "board-via-stacks"  Microvia Stacks
  *   "board-tuning-profiles"    Tuning Profiles (the project file's "tuning_profiles", keyed by name)

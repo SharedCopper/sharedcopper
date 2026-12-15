@@ -1354,14 +1354,24 @@ Decisions (increment f1, Claude, 2026-12-14):
 - Left for later: Inspect (with f3) and Fix entries of a violation's menu; parity on the server.
 
 Steps (increment f1):
-1. [ ] Core `pcb_drc.cpp` (run, report, show, exclude, clear; the exclusions piece), smoke steps (`scripts/drc/`):
+1. [x] Core `pcb_drc.cpp` (run, report, show, exclude, clear; the exclusions piece), smoke steps (`scripts/drc/`):
    live board == fresh load, exclusions converge on three copies, a server report shown, native == wasm; e1's
    finding (DRC on a live board reports nothing) first
-2. [ ] Server job carries the report; page panel; e2e
-3. [ ] Gemini 4 Neon review, docs
-4. [ ] Every suite, merge
+2. [x] Server job carries the report; page panel; e2e (9/9 Cairo and WebGPU)
+3. [x] Gemini 4 Neon review, docs
+4. [ ] Every suite, merge — current
 
 Findings (increment f1):
+- e1's finding (DRC on a live board reports nothing) does not reproduce with `pcb_drc.cpp`: the live board's run
+  finds per check what the job finds on the saved copy (`compareJob`), native and wasm.
+- KiCad stops each check at 199 violations (`ERROR_LIMIT` in `drc_engine.cpp`), and which 199 depends on thread
+  timing: a rule matching thousands of tracks gives a different set on every run, so its exclusions can't match
+  between runs (the smoke saw 199 excluded live and 0 in the job). The smoke's custom rule matches a few
+  footprints (`disallow footprint` on `C*`) instead.
+- `BOARD::RecordDRCExclusions()` (the job's RunDrc, kicad-cli) rebuilds the set from the markers there are; the
+  panel keeps the document's set instead: a violation not found this run keeps its exclusion.
+- Board Setup's pieces never carried the drc_exclusions; the board piece is new, and its keyed state is base64url
+  of DRC_EXCLUSION's sort key (a protobuf string, not text).
 
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`

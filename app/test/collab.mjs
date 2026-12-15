@@ -277,7 +277,9 @@ try {
   {
     const seq = await ev(B, () => window.sharedcopper.collab.session.serverSeq);
     const t = Date.now();
+    // The DRC button opens the Design Rules Checker; Run on Server starts the job
     await B.page.click("#drc");
+    await B.page.click('#drc-panel button:text-is("Run on Server")');
     await waitIn(A, (s) => window.sharedcopper.collab.session.drc?.seq === s, seq, 120000);
     await waitIn(B, (s) => window.sharedcopper.collab.session.drc?.seq === s, seq, 120000);
     const drc = await ev(A, () => { const d = window.sharedcopper.collab.session.drc; return { seq: d.seq, violations: d.violations, unconnected: d.unconnected, markers: d.markers.length, ms: d.ms }; });

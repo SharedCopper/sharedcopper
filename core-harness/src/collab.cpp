@@ -2087,6 +2087,7 @@ std::string SHAREDCOPPER::BoardProjectPieceSet( int aBoard, const std::string& a
     // board's pages (the shared ones' checks are the panels' alone, as in SchSetupSet(); lists the loader
     // completes, as tuning profiles and component classes, differ by design)
     if( !ProjectPieceIs( kiid ) && kiid != "board-tuning-profiles" && kiid != "board-component-classes"
+        && kiid != "board-drc-exclusions"
         && kiid != "board-embedded-files" )
     {
         for( const auto& [pointer, value] : in["changes"].items() )

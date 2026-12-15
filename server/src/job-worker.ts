@@ -7,7 +7,7 @@
 import { join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import type { DrcMarker, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
+import type { DrcMarker, DrcResult, ErcResult, PcbDrcReport } from "../../app/src/collab/protocol.ts";
 import { coreModuleArgs } from "./core-log.ts";
 import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from "./core.ts";
 import {
@@ -87,6 +87,8 @@ function drc(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem:
       unconnected: r.summary.unconnected,
       markers: (r.report.violations ?? []).map(marker),
       unconnectedItems: (r.report.unconnected_items ?? []).map(marker),
+      // The DRC panel's lists of the same markers (pcb_drc.h): pages show them in their own copies
+      report: JSON.parse(c.pcbDrcReport(h)) as PcbDrcReport,
       ms: performance.now() - t,
     };
   } finally {

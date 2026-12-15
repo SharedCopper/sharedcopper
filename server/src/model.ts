@@ -95,6 +95,7 @@ export const PROJECT_PIECE_KIIDS = new Set([
   "board-teardrops",
   "board-tuning",
   "board-severities",
+  "board-drc-exclusions",
   "design-rules",
   "board-via-stacks",
   "board-tuning-profiles",

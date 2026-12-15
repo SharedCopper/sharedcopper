@@ -13,6 +13,7 @@
 #include "board_file_setup.h"
 #include "design_rules.h"
 #include "embedded_piece.h"
+#include "pcb_drc.h"
 #include "project_pieces.h"
 
 #include <board.h>
@@ -22,6 +23,7 @@
 #include <project/component_class_settings.h>
 #include <project/tuning_profiles.h>
 #include <project/project_file.h>
+#include <drc/drc_exclusion.h>
 #include <drc/drc_item.h>
 #include <eda_text.h>
 #include <pcb_track.h>
@@ -471,6 +473,9 @@ const std::vector<PIECE>& pieces()
         { "board-teardrops", "TEARDROP_DEFAULTS", { "teardrop_parameters", "teardrop_options" } },
         { "board-tuning", "TUNING_DEFAULTS", { "tuning_pattern_settings" } },
         { "board-severities", "DRC_SEVERITIES", { "rule_severities" } },
+        // (the DRC panel's exclusions, pcb_drc.h; keyed by sort key here, so two people excluding
+        // different violations both keep theirs)
+        { "board-drc-exclusions", "DRC_EXCLUSIONS", { "drc_exclusions" } },
         { "board-via-stacks", "VIA_STACKS", { "via_stack_presets" } },
     };
     return all;
@@ -875,9 +880,48 @@ BOARD_DESIGN_SETTINGS& freshSettings()
 }
 
 
+/// KiCad keeps the DRC exclusions as a list; the state keys them by their sort key
+json exclusionsToState( json aState )
+{
+    if( !aState.contains( "drc_exclusions" ) || !aState["drc_exclusions"].is_array() )
+        return aState;
+
+    json keyed = json::object();
+
+    for( const json& entry : aState["drc_exclusions"] )
+    {
+        if( !entry.is_object() )
+            continue;
+
+        DRC_EXCLUSION exclusion = entry.get<DRC_EXCLUSION>();
+
+        if( !exclusion.GetSortKey().empty() )
+            keyed[SHAREDCOPPER::DrcExclusionKey( exclusion.GetSortKey() )] = entry;
+    }
+
+    aState["drc_exclusions"] = keyed;
+    return aState;
+}
+
+
+json exclusionsFromState( json aState )
+{
+    if( !aState.contains( "drc_exclusions" ) || !aState["drc_exclusions"].is_object() )
+        return aState;
+
+    json list = json::array();
+
+    for( const auto& [key, entry] : aState["drc_exclusions"].items() )
+        list.push_back( entry );
+
+    aState["drc_exclusions"] = list;
+    return aState;
+}
+
+
 json settingsJson( BOARD_DESIGN_SETTINGS& aSettings, const PIECE& aPiece )
 {
-    return teardropsToState( SHAREDCOPPER::SettingsParamsJson( aSettings, aPiece.paths ) );
+    return exclusionsToState( teardropsToState( SHAREDCOPPER::SettingsParamsJson( aSettings, aPiece.paths ) ) );
 }
 
 } // namespace
@@ -1036,7 +1080,7 @@ std::set<std::string> SHAREDCOPPER::BoardPieceSet( BOARD& aBoard, const std::str
     BoardFileExtraSet( aBoard, aKiid, aState );
 
     BOARD_DESIGN_SETTINGS& bds = aBoard.GetDesignSettings();
-    json                   state = teardropsFromState( aState );
+    json                   state = exclusionsFromState( teardropsFromState( aState ) );
 
     if( aKiid == "board-teardrops" )
     {
@@ -1067,7 +1111,13 @@ std::set<std::string> SHAREDCOPPER::BoardPieceSet( BOARD& aBoard, const std::str
         return changed;
     }
 
-    return SettingsParamsSet( bds, piece->paths, state );
+    std::set<std::string> changed = SettingsParamsSet( bds, piece->paths, state );
+
+    // The DRC markers follow the exclusions and severities (pcb_drc.h)
+    if( !changed.empty() && ( aKiid == "board-drc-exclusions" || aKiid == "board-severities" ) )
+        PcbDrcApplySettings( aBoard );
+
+    return changed;
 }
 
 

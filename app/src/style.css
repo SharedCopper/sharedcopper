@@ -1108,7 +1108,8 @@ body:not(.collab) .inspector {
   background: var(--bg);
 }
 
-.chip[aria-checked="true"] {
+.chip[aria-checked="true"],
+.chip[aria-pressed="true"] {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--text);
@@ -1120,7 +1121,8 @@ body:not(.collab) .inspector {
   color: var(--text);
 }
 
-.chip[aria-checked="true"]::before {
+.chip[aria-checked="true"]::before,
+.chip[aria-pressed="true"]::before {
   content: "✓ ";
 }
 
@@ -1173,7 +1175,8 @@ body:not(.collab) .inspector {
   border-left: 1px solid var(--border);
 }
 
-.segmented button[aria-checked="true"] {
+.segmented button[aria-checked="true"],
+.segmented button[aria-selected="true"] {
   background: var(--accent);
   color: #fff;
 }
@@ -2733,6 +2736,36 @@ dialog::backdrop {
   min-width: 0;
 }
 
+/* pcbnew's DRC panel (the ERC panel's rows, with a menu per row) */
+.drc-panel {
+  display: grid;
+  gap: 6px;
+}
+
+.drc-options {
+  display: grid;
+  gap: 2px;
+}
+
+.drc-row-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.drc-row-top .erc-go {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.drc-more {
+  flex: 0 0 auto;
+}
+
+.drc-footer {
+  flex-wrap: wrap;
+}
+
 /* pcbnew's Properties panel under the inspector's quick controls */
 .all-props summary {
   cursor: pointer;
@@ -3049,7 +3082,8 @@ dialog::backdrop {
   border-left: 0;
 }
 
-.segmented.wrap:not(.stack) button[aria-checked="true"] {
+.segmented.wrap:not(.stack) button[aria-checked="true"],
+.segmented.wrap:not(.stack) button[aria-selected="true"] {
   background: var(--accent);
 }
 

@@ -68,6 +68,7 @@ import type {
   UpdateSchematicResult,
   ViewerOptions,
 } from "./protocol";
+import type { PcbDrcReport } from "./collab/protocol";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -131,6 +132,12 @@ interface KiCadCore {
   boardCleanupTracksAndVias(board: number, json: string): string;
   boardTeardropsInfo(board: number): string;
   boardEditTeardrops(board: number, json: string): string;
+  pcbDrcRun(board: number, sch: number, optsJson: string): string;
+  pcbDrcReport(board: number): string;
+  pcbDrcShow(board: number, json: string): string;
+  pcbDrcClear(board: number): void;
+  pcbDrcExclude(board: number, json: string): string;
+  pcbDrcSaveReport(board: number, json: string): string;
   boardPadProperties(board: number, kiid: string): string;
   boardSetPadProperties(board: number, json: string): string;
   boardTextProperties(board: number, json: string): string;
@@ -1145,6 +1152,27 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.edit.v1.StepTrackViaSize"(request) {
     return edit((c, b) => c.boardStepTrackViaSize(b, JSON.stringify(request)));
+  },
+  // The DRC panel (core-harness/src/pcb_drc.h): the parity tests take the project's schematic when it is open
+  "sharedcopper.pcbdrc.v1.Run"(opts) {
+    return edit((c, b) => c.pcbDrcRun(b, sch, JSON.stringify(opts)));
+  },
+  "sharedcopper.pcbdrc.v1.Report"() {
+    return JSON.parse(need().pcbDrcReport(needBoard())) as PcbDrcReport;
+  },
+  "sharedcopper.pcbdrc.v1.Show"({ report }) {
+    return edit((c, b) => c.pcbDrcShow(b, JSON.stringify(report)));
+  },
+  "sharedcopper.pcbdrc.v1.Clear"() {
+    need().pcbDrcClear(needBoard());
+    scheduleFrame(surfaces.board);
+    return {};
+  },
+  "sharedcopper.pcbdrc.v1.Exclude"(request) {
+    return edit((c, b) => c.pcbDrcExclude(b, JSON.stringify(request)));
+  },
+  "sharedcopper.pcbdrc.v1.SaveReport"(request) {
+    return JSON.parse(need().pcbDrcSaveReport(needBoard(), JSON.stringify(request))) as { ok: boolean; text?: string; error?: string };
   },
   "sharedcopper.edit.v1.CleanupTracksAndVias"(request) {
     return edit((c, b) => c.boardCleanupTracksAndVias(b, JSON.stringify(request)));

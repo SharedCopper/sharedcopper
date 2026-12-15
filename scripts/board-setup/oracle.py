@@ -101,6 +101,13 @@ def board_pages(pro, last):
             if not same(ds.get("rules", {}).get("solder_mask_to_copper_clearance"), state["solder_mask_to_copper_clearance"]):
                 bad.append(kiid)
             continue
+        if kiid == "board-drc-exclusions":
+            # (the file keeps a list; the state keys it by sort key)
+            def entries(items):
+                return sorted(json.dumps(e, sort_keys=True) for e in items)
+            if entries(ds.get("drc_exclusions", [])) != entries(state["drc_exclusions"].values()):
+                bad.append(kiid)
+            continue
         state = {k: v for k, v in state.items() if k != BOARD_FILE_KEYS.get(kiid)}
         if kiid == "board-teardrops":
             # (the file keeps the shapes as a list; the state keys them by target)

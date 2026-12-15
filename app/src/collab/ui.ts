@@ -21,6 +21,7 @@ import type { CursorReadout } from "../coords";
 import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
 import { AutorouteControl } from "./autoroute";
 import { BoardSetupPanel } from "./board-setup";
+import { DrcPanel } from "./drc-panel";
 import { askExport, type ExportReport } from "./export-report";
 import { FabOutputsDialog } from "./fab-outputs";
 import { TextGraphicsDialog } from "./text-graphics-dialog";
@@ -1214,7 +1215,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("undo").addEventListener("click", () => void session.undo());
   $("redo").addEventListener("click", () => void session.redo());
   $("delete").addEventListener("click", () => void tool.deleteSelection());
-  $("drc").addEventListener("click", () => session.runDrc());
   $("download").addEventListener("click", () =>
     void download(doc, $<HTMLSelectElement>("download-format").value, page.status).catch((e) => page.status(`Download failed: ${e}`)),
   );
@@ -1290,6 +1290,25 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   setupHost.className = "panel-card sch-panel board-setup";
   $("collab-panel").prepend(setupHost);
   const boardSetup = new BoardSetupPanel({ core: page.client, board: session, onMessage: page.status }, setupHost, document.body);
+  // pcbnew's Design Rules Checker: a card under Board Setup; the toolbar's DRC button shows and hides it
+  const drcHost = document.createElement("section");
+  drcHost.id = "drc-panel";
+  drcHost.className = "panel-card sch-panel drc-panel";
+  setupHost.after(drcHost);
+  const drcPanel = new DrcPanel(page.client, session, drcHost, {
+    goTo: async (v) => {
+      const r = page.stage.getBoundingClientRect();
+      const nmPerCss = 1 / view.cssPerNm();
+      await view.setViewport(v.x - (r.width / 2) * nmPerCss, v.y - (r.height / 2) * nmPerCss, nmPerCss);
+      await tool.select(v.items.filter((i) => i.description !== undefined).map((i) => i.kiid));
+    },
+    fillAll: () => fillAll(),
+    boardSetup: (p) => void boardSetup.show(p),
+    onMessage: page.status,
+  });
+  $("drc").addEventListener("click", () => void drcPanel.toggle());
+  $("drc").setAttribute("aria-controls", "drc-panel");
+  session.onProjectFile(() => void drcPanel.refresh());
 
   // ---- History (B1): a version shown instead of the live board is read-only: the tools, the
   // inspector and the editing keys are off until the page is back on the live board. So are the tools and the
@@ -1676,6 +1695,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     textDialog,
     padActions,
     boardSetup,
+    drcPanel,
     downloadProjectFile: (anchor: HTMLElement) =>
       downloadProjectFile(doc, $<HTMLSelectElement>("download-format").value, page.status, anchor).catch((e) => page.status(`Download failed: ${e}`)),
     autoroute: autorouteControl,

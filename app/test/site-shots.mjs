@@ -346,7 +346,11 @@ async function boardBox(p) {
 async function runDrc(p, pages, { quiet = false } = {}) {
   const seq = await boardSeq();
   if (quiet) await ev(p, () => void window.sharedcopper.collab.session.runDrc());
-  else await p.page.click("#drc");
+  else {
+    // (DRC opens the Design Rules Checker; Run on Server starts the job)
+    if (await p.page.locator("#drc-panel").isHidden()) await p.page.click("#drc");
+    await p.page.click('#drc-panel button:text-is("Run on Server")');
+  }
   for (const q of pages) await waitIn(q, (s) => window.sharedcopper.collab.session.drc?.seq >= s && window.sharedcopper.collab.session.job?.status !== "running", seq, 180000);
   return ev(p, () => {
     const d = window.sharedcopper.collab.session.drc;

@@ -16,6 +16,7 @@ export const HELP = {
   teardrops: "board-editor#edit-teardrops",
   cleanup: "board-editor#cleanup-tracks-and-vias",
   "board-setup": "board-editor#board-setup",
+  drc: "board-editor#design-rule-check-drc",
   mcad: "board-editor#mcad-sync",
   history: "history",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",

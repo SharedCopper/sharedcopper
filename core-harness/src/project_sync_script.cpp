@@ -15,6 +15,7 @@
 #include "text_properties.h"
 #include "track_edit.h"
 #include "cleanup_edit.h"
+#include "pcb_drc.h"
 #include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
@@ -700,6 +701,53 @@ json pointEditStep( int aBoard, const json& aStep )
     return out;
 }
 
+
+/// A DRC panel report (pcb_drc.h) as a step compares it: per list and check [shown, excluded] (which ones of
+/// a check DRC kept once at its limit differs between runs: the counts don't), the comments, the ignored
+/// checks.
+json drcSummary( const json& aReport )
+{
+    json s = { { "ok", aReport.value( "ok", false ) },
+               { "errors", aReport.value( "errors", 0 ) },
+               { "warnings", aReport.value( "warnings", 0 ) },
+               { "excluded", aReport.value( "excluded", 0 ) },
+               { "counts", json::object() },
+               { "comments", json::array() },
+               { "ignored", json::array() } };
+
+    for( const char* list : { "violations", "unconnected", "footprints" } )
+    {
+        for( const json& v : aReport.value( list, json::array() ) )
+        {
+            json& c = s["counts"][list][v.value( "code", "" )];
+
+            if( c.is_null() )
+                c = { 0, 0 };
+
+            c[0] = c[0].get<int>() + 1;
+
+            if( v.value( "excluded", false ) )
+            {
+                c[1] = c[1].get<int>() + 1;
+                s["comments"].push_back( v.value( "comment", "" ) );
+            }
+        }
+    }
+
+    std::sort( s["comments"].begin(), s["comments"].end() );
+
+    for( const json& i : aReport.value( "ignored", json::array() ) )
+        s["ignored"].push_back( i.value( "code", "" ) );
+
+    for( const char* k : { "rulesError", "parity", "parityError", "error" } )
+    {
+        if( aReport.contains( k ) )
+            s[k] = aReport[k];
+    }
+
+    return s;
+}
+
 } // namespace
 
 
@@ -753,6 +801,9 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
     };
 
     std::string stage;
+
+    // The DRC panel's last report on each copy (pcbDrc steps)
+    std::map<int, json> drcReports;
 
     // Each copy's schematic draws the links its own board resolves, as the page attaches them
     for( int i = 0; i < 3; i++ )
@@ -1565,6 +1616,188 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                 if( stepOk && !rs["ops"].empty() )
                     made.push_back( { true, rs["ops"] } );
             }
+        }
+        else if( what == "pcbDrc" )
+        {
+            // M11 f1: the DRC panel (pcb_drc.h) on copy `me`. "action": "run" (opts "parity", "allTrackErrors";
+            // "compareJob": the server's job on the copy as it saves must find the same per check), "report",
+            // "exclude" (the first "pick" {"list", "code", "count"} violation(s), or every one of "rule";
+            // "exclude", "comment"), "show" (copy "from"'s last report shown here), "clear", "save" ("format")
+            namespace fs = std::filesystem;
+            const std::string action = step.value( "action", "report" );
+            json              r;
+
+            out["action"] = action;
+
+            if( action == "run" )
+            {
+                r = json::parse( PcbDrcRun( aBoards[me], step.value( "parity", false ) ? aSchs[me] : 0,
+                                            step.value( "opts", json::object() ).dump() ) );
+            }
+            else if( action == "report" )
+            {
+                r = json::parse( PcbDrcReport( aBoards[me] ) );
+            }
+            else if( action == "show" )
+            {
+                const json& from = drcReports[idx( step.value( "from", "a" ) )];
+                r = json::parse( PcbDrcShow( aBoards[me], from.dump() ) );
+                out["sameAsFrom"] = drcSummary( r ) == drcSummary( from );
+                stepOk = out["sameAsFrom"].get<bool>();
+            }
+            else if( action == "clear" )
+            {
+                PcbDrcClear( aBoards[me] );
+                r = json::parse( PcbDrcReport( aBoards[me] ) );
+            }
+            else if( action == "save" )
+            {
+                json saved = json::parse(
+                        PcbDrcSaveReport( aBoards[me], json{ { "format", step.value( "format", "text" ) } }.dump() ) );
+                std::string text = saved.value( "text", "" );
+                out["saved"] = { { "ok", saved.value( "ok", false ) },
+                                 { "kicad", text.find( "** Drc report for " ) != std::string::npos
+                                                    || text.find( "\"$schema\"" ) != std::string::npos } };
+                r = json::parse( PcbDrcReport( aBoards[me] ) );
+            }
+            else if( action == "exclude" )
+            {
+                json        keys = json::array();
+                const json& mine = drcReports[me];
+
+                if( step.contains( "rule" ) )
+                {
+                    for( const json& v : mine.value( "violations", json::array() ) )
+                    {
+                        // (as the panel's Exclude all violations of rule: those not excluded yet; Remove all
+                        // exclusions for violations of rule with "exclude": false)
+                        if( v.value( "rule", "" ) == step["rule"].get<std::string>()
+                            && v.value( "excluded", false ) != step.value( "exclude", true ) )
+                        {
+                            keys.push_back( v["key"] );
+                        }
+                    }
+                }
+                else
+                {
+                    json        pick = step.value( "pick", json::object() );
+                    std::string list = pick.value( "list", "violations" );
+                    int         n = pick.value( "count", 1 );
+                    bool        excluded = !step.value( "exclude", true ) || pick.value( "excluded", false );
+
+                    for( const json& v : mine.value( list, json::array() ) )
+                    {
+                        if( (int) keys.size() < n && v.value( "code", "" ) == pick.value( "code", "" )
+                            && v.value( "excluded", false ) == excluded )
+                        {
+                            keys.push_back( v["key"] );
+                        }
+                    }
+                }
+
+                if( step.value( "staleKey", false ) )
+                    keys = json::array( { "AAAA" } );
+
+                r = json::parse( PcbDrcExclude( aBoards[me], json{ { "keys", keys },
+                                                                   { "exclude", step.value( "exclude", true ) },
+                                                                   { "comment", step.value( "comment", "" ) } }.dump() ) );
+                out["keys"] = keys.size();
+
+                // (a pick that finds nothing tests nothing)
+                if( keys.empty() )
+                    stepOk = false;
+
+                if( r.value( "ok", false ) && !r["ops"].empty() )
+                    made.push_back( { false, r["ops"] } );
+            }
+
+            if( r.value( "ok", false ) )
+                drcReports[me] = r;
+
+            out["drc"] = drcSummary( r );
+            stepOk = stepOk && r.value( "ok", false ) != step.value( "expectFail", false );
+
+            if( step.contains( "expectExcluded" ) )
+                stepOk = stepOk && r.value( "excluded", -1 ) == step["expectExcluded"].get<int>();
+
+            if( step.value( "expectViolations", false ) )
+                stepOk = stepOk && r.value( "errors", 0 ) + r.value( "warnings", 0 ) > 0;
+
+            if( step.contains( "expectIgnored" ) )
+            {
+                bool listed = false, shown = false;
+
+                for( const json& i : r.value( "ignored", json::array() ) )
+                    listed |= i.value( "code", "" ) == step["expectIgnored"].get<std::string>();
+
+                for( const json& v : r.value( "violations", json::array() ) )
+                    shown |= v.value( "code", "" ) == step["expectIgnored"].get<std::string>();
+
+                stepOk = stepOk && listed && !shown;
+            }
+
+            if( step.value( "expectSaved", false ) )
+                stepOk = stepOk && out["saved"].value( "ok", false ) && out["saved"].value( "kicad", false );
+
+            // The server's DRC job (job-worker.ts) on the copy as it saves: the same checks found, the same
+            // exclusions
+            if( step.value( "compareJob", false ) )
+            {
+                BOARD*      live = GetBoard( aBoards[me] );
+                std::string stem = fs::path( live->GetFileName().ToStdString() ).stem().string();
+                fs::path    dir = fs::temp_directory_path()
+                               / ( "sharedcopper-sync-pcbdrc-" + std::to_string( steps.size() ) + "-"
+                                   + std::to_string( me ) );
+                std::string projectFile;
+
+                for( int i = 0; i < 3; i++ )
+                {
+                    std::string text = BoardProjectFileText( aBoards[i] );
+
+                    if( i == me )
+                        projectFile = text;
+                }
+
+                wxString err;
+                fs::remove_all( dir );
+                fs::create_directories( dir );
+                std::ofstream( dir / ( stem + ".kicad_pro" ), std::ios::binary ) << projectFile;
+                json job;
+
+                if( !UpgradeSave( aBoards[me], wxString::FromUTF8( ( dir / ( stem + ".kicad_pcb" ) ).string() ), &err,
+                                  true ) )
+                {
+                    job = { { "error", "save: " + err.ToStdString() } };
+                }
+                else if( int h = LoadBoard( wxString::FromUTF8( ( dir / ( stem + ".kicad_pcb" ) ).string() ), &err ) )
+                {
+                    RunDrc( h, false, wxString() );
+                    job = json::parse( PcbDrcReport( h ) );
+                    FreeBoard( h );
+                }
+                else
+                {
+                    job = { { "error", "load: " + err.ToStdString() } };
+                }
+
+                json mineSummary = drcSummary( r ), jobSummary = drcSummary( job );
+                mineSummary.erase( "parity" );
+                jobSummary.erase( "parity" );
+                out["jobSame"] = mineSummary == jobSummary;
+
+                // (a mismatch keeps the project file the job read)
+                if( !out["jobSame"].get<bool>() )
+                {
+                    out["job"] = jobSummary;
+                    out["jobProject"] = projectFile;
+                }
+
+                fs::remove_all( dir );
+
+                stepOk = stepOk && out["jobSame"].get<bool>();
+            }
+
+            out["ok"] = stepOk;
         }
         else if( what == "drc" )
         {

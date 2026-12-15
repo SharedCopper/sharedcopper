@@ -140,6 +140,11 @@ async function open(name, path, viewport = { width: 1400, height: 900 }, touch =
 const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
 const exact = (t) => new RegExp(`^${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
 const boardSeq = (p) => ev(p, () => window.sharedcopper.collab.session.serverSeq);
+/** DRC on the server through the Design Rules Checker: DRC opens the panel, Run on Server starts the job. */
+const serverDrc = async (p) => {
+  if (await p.page.locator("#drc-panel").isHidden()) await p.page.click("#drc");
+  await p.page.click('#drc-panel button:text-is("Run on Server")');
+};
 const schSeq = (p) => ev(p, () => window.sharedcopper.project.session.serverSeq);
 const schServer = async () => (await (await fetch(`${base}/api/projects/${projectId}/schematic`)).json());
 
@@ -292,7 +297,7 @@ try {
   // B3 the server's DRC job runs with the server's project file: a clearance violation names the new class
   {
     const seq = await boardSeq(alice);
-    await alice.page.click("#drc");
+    await serverDrc(alice);
     await alice.page.waitForFunction((s) => (window.sharedcopper.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
     const drc = await ev(alice, () => {
       const d = window.sharedcopper.collab.session.drc;
@@ -541,7 +546,7 @@ try {
     await settled([alice, bob]);
     const alicesRules = (await boardPieces(alice))["design-rules"].sharedcopper.design_rules;
     const seq = await boardSeq(alice);
-    await alice.page.click("#drc");
+    await serverDrc(alice);
     await alice.page.waitForFunction((s) => (window.sharedcopper.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
     const named = await ev(alice, () => window.sharedcopper.collab.session.drc.markers.filter((m) => /wide_tracks/.test(m.description)).length);
     const native = await downloadFiles("native");
@@ -590,7 +595,7 @@ try {
   {
     const drcNow = async () => {
       const seq = await boardSeq(alice);
-      await alice.page.click("#drc");
+      await serverDrc(alice);
       await alice.page.waitForFunction((s) => (window.sharedcopper.collab.session.drc?.seq ?? -1) >= s, seq, { timeout: 180000 });
       return ev(alice, () => window.sharedcopper.collab.session.drc.markers.filter((m) => /^Clearance violation/.test(m.description)).length);
     };

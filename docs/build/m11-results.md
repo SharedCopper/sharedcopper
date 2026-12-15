@@ -701,3 +701,42 @@ Esc again ends the tool; Ctrl+Shift+X starting at the pointer, the menu's 1, and
 `scripts/compare/m10-all.sh` (61 steps, with place-vias-smoke and place-vias) on a3 over master's `07dd12a`,
 2026-12-14 9:37 AM-12:32 PM PST (17:37Z-20:32Z): 58 green. project-sync-oracle, placement (P1's undo, on vme-wren)
 and exchange (X2) fail on master too (ISSUES.md).
+
+## Increment f1: the Design Rules Checker
+
+`core-harness/src/pcb_drc.h`: DRC_TOOL::RunTests' sequence on the page's live board (InitEngine, the footprint
+libraries, the schematic's netlist for parity, DRC_ENGINE::RunTests with a commit for the markers), the report as
+the panel lists it (violations, unconnected items, parity, ignored tests; KiCad's protobuf of each marker), a
+server report shown as markers, Delete All Markers, KiCad's DRC_REPORT as text or JSON, and exclusions as ops of a
+new Board Setup piece, `board-drc-exclusions` (the project file's `drc_exclusions`, keyed by each exclusion's sort
+key so concurrent exclusions merge). A severity change from the panel is an op of `board-severities`; either piece
+updates the markers on every copy. The server's DRC job carries the same report, so every page shows it. The page:
+`app/src/collab/drc-panel.ts`, a card under Board Setup that the toolbar's DRC button opens; the overlay no longer
+draws DRC markers (pcbnew's painter does).
+
+Findings: e1's "DRC on a live board reports nothing" does not reproduce: the live board's run finds per check what
+the job finds on the copy as it saves. KiCad stops each check at 199 violations, and which 199 depends on thread
+timing, so a rule matching thousands of items can't keep its exclusions between runs; the smoke's rule matches a
+few footprints. `BOARD::RecordDRCExclusions()` rebuilds the set from the markers there are; the panel keeps the
+document's set, so a violation not found in one run keeps its exclusion.
+
+### Core (`scripts/drc/smoke.sh`)
+
+31 steps on pic_programmer, complex_hierarchy and video (runs compared with the job on the saved copy; a custom
+rule; violations excluded with a comment, included again, undone, their comment edited; a report shown on another
+copy; Save Report as text and JSON; a gone violation refused; a rule's violations excluded and included together; a
+check ignored and undone; parity and all track errors; Delete All Markers): 31/31 converge on every project, native
+== wasm. The pristine kicad-cli's DRC on each final board and project file finds as many excluded violations as our
+core and the panel's last run (8, 13 and 74).
+
+### Two browsers (`scripts/drc-test.sh`, Cairo and WebGPU)
+
+R1-R2, X1-X2, S1, V1, W1, D1, P1, 9/9 on both renderers: the DRC button opens the panel and Run DRC lists the
+violations by tab with the chips filtering; a violation centres the view and selects its items; Exclude with comment
+as one group that Bob's run finds; Bob's removal followed by Alice's list and undone; Ignore all of a check and its
+undo; Run on Server shown on both pages with the exclusion; both report formats downloaded; Delete All Markers; the
+panel at phone width.
+
+### Size
+
+`kicad-web-core.wasm` 45.27 MiB raw (47,468,043 bytes), +71,928 over a3's.
