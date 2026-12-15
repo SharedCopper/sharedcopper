@@ -98,7 +98,7 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        both. BlackHole still has a stale machine-wide COM class from the first Debug build (harmless; removing it
        needs an admin click there).
 5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.
-6. [ ] **Live sync** (user, 2026-12-14: "yes, build the live sync. mates are important."): changes cross in
+6. [x] **Live sync** (user, 2026-12-14: "yes, build the live sync. mates are important."): changes cross in
        seconds, both ways, without pressing push or pull. Contract (both sides build to this):
    - **Server, `GET /mcad/<peer>/events`** (link code, or the page's access): server-sent events, `text/event-stream`.
      - `hello` `{seq, model, waiting}`: the board's seq, the seq of the peer's model, the peer's unanswered proposals.
@@ -158,7 +158,17 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
          2026-12-14, 53a04f3: a 410 on any call forgets the code; on `/events` it ends live sync like `unlinked`.
          The mock server remembers refusals and answers 410 after an unlink; mates-test 18, live-test 20, link-test
          10, all pass.)
-   - [ ] End to end on Quasar against app.sharedcopper.com.
+   - [x] End to end on Quasar against app.sharedcopper.com (2026-12-14, 8:05–8:35 PM PST (04:05–04:35Z), server
+         07dd12af, add-in 4ec34e2; `test/e2e-live.ts`, 22 checks, all pass). Test board "mcu-hil-carrier" (131
+         footprints, 703 pads, 28 holes), linked by Cameron; J1 and J2 (100-pin connectors) as the moved parts.
+         Covered: link and import; six mates (side, top, top edge, hole, component); pull; J2 moved in SolidWorks,
+         reviewed and applied on the board, answer taken live; J1 moved on the board, applied live in place, every
+         mate kept; a new copper area auto-applied; a mixed proposal (copper + a move) waited for review; with
+         Auto-apply off a copper change waited; everything put back (J1, J2, the area deleted, Auto-apply on); the
+         board's footprints and shapes as before; unlink stopped live sync and forgot the code. Left on the board:
+         its history of these edits, each undone, and nothing else. The link Cameron made is gone (the unlink step).
+         Two earlier runs were cut off by T3 restarts before their clean-up, each leaving the test's copper area (a
+         4 mm F.Cu polygon): deleted by hand (board seq 5 and 11). Start it detached from the agent's shell.
 7. [ ] **Stretch: KiCad desktop as a peer** (user, 2026-12-14: "can we make this plugin work, or at least possibly
        work, with kicad directly (via a plugin there too)?"). The add-in's server link becomes a seam (`IEcadLink`)
        with SharedCopper as its one backend now; a KiCad plugin (IPC API, `kicad-python`, KiCad 10) runs a local
@@ -242,12 +252,25 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
   loaded=False" and `CreateInstance` of the add-in's CLSID "80040154 Class not registered", for the old build too,
   while the HKCU registration was complete. Started through `explorer.exe` (the desktop's token) it loads, pings
   and unloads (2026-12-14, the live sync build). `runas /trustlevel:0x20000` wasn't enough (same 80040154).
-- Contract: a peer deleted while the add-in wasn't listening isn't a link code any more, so `GET …/events` falls
-  through to the page's access: 401 on a private board, and on a public one `exchange.hello`'s 404 "no such MCAD
-  peer on this board". The add-in stops on 401, 403 and 404 alike ("the server doesn't know this link (unlinked,
-  or a server without live sync)"); a 410 for a deleted peer would tell those apart.
-- Contract: a refused ECAD change stays in the board's next pull, so a component held by mates is refused again on
-  every `board` event (each pull offers it again) until someone moves it back on the board or frees it.
+- Contract (fixed, 270c58c and 53a04f3): a peer deleted while the add-in wasn't listening got the page's 401 or
+  404; now 410, which the add-in takes as unlinked.
+- Contract (fixed, 270c58c and 53a04f3): a refused ECAD change came back in every pull, so a component held by
+  mates was refused again on every `board` event. The server now leaves it out; the Pull button asks again.
+- A real board is slow to import: 131 footprints and 703 pads (each its own sketch and body) took 34 minutes;
+  about 15 with the tree and view paused (`SwBoard.Quiet`).
+- A footprint moved on the board is one change per pad too (a 100-pin connector: "101 accepted"). Each pad's
+  in-place edit took 8.3 s, so live sync spent 14 minutes on one move: leaving a sketch with
+  `InsertSketch(true)` rebuilds every feature after it (5.3 s on this part), `EditSketch` redrew the tree and
+  view (0.7 s), and finding the feature walked the whole tree (0.4 s). Leaving with `InsertSketch(false)` (each
+  apply rebuilds once at the end), pausing the tree and view, and finding features by name: 0.93 s a pad
+  (`SwHarness bench-inplace`), 88 s for the connector's move. Turning the sketch's automatic solve off while
+  setting points saved only 0.2 s more: not worth the solver risk.
+- A copper area without a net reaches the board as a filled `PCB_SHAPE` on its layer, not a `ZONE`.
+- With server 07dd12af, each copper area SolidWorks sent came back once as the board's change ("Applied the
+  board's changes: 1 accepted" after every auto-applied send): the answer-by-identifier bug fixed in 3d77c38,
+  not yet deployed then. Harmless (applied in place), 20 s each.
+- Some of this test board's parts sit off its outline (R44 at 174.71, 184.43 on a 100–140 × 100–155 board), so
+  a centroid of the parts isn't on the board.
 
 ## Open questions
 
