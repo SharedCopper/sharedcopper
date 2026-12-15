@@ -240,6 +240,16 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   removed; or upload `pic_programmer` and run DRC on the board page.
 - **Why it matters:** a new user's first DRC on any real board is a wall of warnings that KiCad doesn't show.
 
+## The placement test reads the journal mid-write on vme-wren
+
+- **What:** 2026-12-15 (M11 a4+a5 gate, `m10-all.sh`, sentinel tree `8dcf0a9a`, 12:00 PM PST (20:00Z)): the
+  placement test passed every step on its first board, then stopped at `start` on vme-wren: `SyntaxError:
+  Unterminated string in JSON at position 2097152` from `journal()` (`app/test/placement.mjs:111`). The journal's
+  line ends at exactly 2 MiB.
+- **Repro:** `bash scripts/placement-test.sh` on sentinel; seen once.
+- **Why it matters:** the placement step fails without testing anything on vme-wren, so a red run there says
+  nothing about placement.
+
 ## A footprint drag in the layout test's B1 sent nothing after F1 placed elsewhere
 
 - **What:** 2026-12-12 (m4-followups, item 10): with Z7 and Z8 added before F1, F1's footprint landed at another spot
