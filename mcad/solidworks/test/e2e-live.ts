@@ -85,7 +85,11 @@ async function mcp(name: string, args: Record<string, unknown>) {
 
 type Footprint = { ref?: string; kiid: string; xMm: number; yMm: number };
 const footprints = async () => ((await mcp("board_summary", { board: BOARD })) as { footprints: Footprint[] }).footprints;
-const zones = async () => ((await mcp("find_items", { board: BOARD, class: "ZONE" })) as { items: { kiid: string }[] }).items.map((i) => i.kiid);
+/** The board's zones and graphic shapes: a copper area without a net is a filled shape on its copper layer. */
+const copper = async () => {
+  const of = async (cls: string) => ((await mcp("find_items", { board: BOARD, class: cls })) as { items: { kiid: string }[] }).items.map((i) => i.kiid);
+  return [...(await of("ZONE")), ...(await of("PCB_SHAPE"))];
+};
 
 /** What the test changed on the board and hasn't put back yet: undone on the server (as the page would) if it fails. */
 const undo = new Map<string, () => Promise<unknown>>();
@@ -103,7 +107,8 @@ async function review(accept: boolean) {
 const lines: { t: number; text: string }[] = [];
 let seen = 0;
 const waiters: (() => void)[] = [];
-function waitFor(re: RegExp, ms = 120_000): Promise<{ t: number; text: string } | null> {
+// A footprint's move brings each of its pads too (a 100-pin connector: 101 changes, a minute and a half to apply)
+function waitFor(re: RegExp, ms = 600_000): Promise<{ t: number; text: string } | null> {
   return new Promise((done) => {
     const from = seen;
     const look = () => {
@@ -155,8 +160,10 @@ try {
     asm = join(into, "e2e.SLDASM");
   }
   const dir = dirname(asm);
-  const comps = (await run("components", asm)).out
-    .split("\n")
+  const listed = (await run("components", asm)).out.split("\n");
+  const box = listed.map((l) => /^board (\S+) (\S+) (\S+) (\S+)/.exec(l.trim())).find((x) => !!x);
+  if (!box) throw new Error("the assembly has no board outline");
+  const comps = listed
     .map((l) => /^component (\S+) (\S+) (\S+) (top|bottom)/.exec(l.trim()))
     .filter((x): x is RegExpExecArray => !!x)
     .map((x) => ({ ref: x[1], x: Number(x[2]), y: Number(x[3]), top: x[4] === "top" }));
@@ -166,8 +173,9 @@ try {
   if (tops.length < 2) throw new Error(`the test board needs two top-side footprints; it has ${tops.map((c) => c.ref).join(", ") || "none"}`);
   const M = tops[0].ref;
   const S = tops[1].ref;
-  const cx = comps.reduce((s, c) => s + c.x, 0) / comps.length;
-  const cy = comps.reduce((s, c) => s + c.y, 0) / comps.length;
+  // The copper area goes on the board (some parts may sit off it)
+  const cx = (Number(box[1]) + Number(box[3])) / 2;
+  const cy = (Number(box[2]) + Number(box[4])) / 2;
   console.log(`     board ${BOARD}: ${comps.length} components; M = ${M} (moved on the board, lid on it), S = ${S} (moved in SolidWorks)`);
   const snapshot = join(dir, "mates.txt");
   const mb = await run("mates-build-any", asm, snapshot, M);
@@ -222,13 +230,13 @@ try {
   await quiet();
 
   // 4
-  const zonesBefore = await zones();
+  const copperBefore = await copper();
   const [x0, y0] = [Math.round(cx) - 2, Math.round(cy) - 2];
   say(`copper ${x0} ${y0} ${x0 + 4} ${y0 + 4} -`);
   const feature = (await waitFor(/^feature /))?.text.slice("feature ".length) ?? "";
   const auto = await waitFor(/^live: Sent 1 change\(s\): applied on the board \(1 accepted\)/);
   check("a new copper area goes in at once (auto-apply)", !!auto, auto?.text ?? last(/Sent|failed/));
-  const made = (await zones()).filter((k) => !zonesBefore.includes(k));
+  const made = (await copper()).filter((k) => !copperBefore.includes(k));
   if (made.length) undo.set("copper", () => mcp("delete_items", { board: BOARD, items: made, note: "MCAD e2e test: put back" }));
   await waitFor(/^live: answers: /);
   await quiet();
@@ -276,8 +284,8 @@ try {
   await quiet();
   const after = await footprints();
   const same = before.every((f) => after.some((g) => g.kiid === f.kiid && Math.abs(g.xMm - f.xMm) < 1e-3 && Math.abs(g.yMm - f.yMm) < 1e-3)) && after.length === before.length;
-  const zonesAfter = await zones();
-  check("the board's zones are as they were", zonesAfter.length === zonesBefore.length && zonesAfter.every((k) => zonesBefore.includes(k)), `${zonesBefore.length} -> ${zonesAfter.length}`);
+  const copperAfter = await copper();
+  check("the board's zones and shapes are as they were", copperAfter.length === copperBefore.length && copperAfter.every((k) => copperBefore.includes(k)), `${copperBefore.length} -> ${copperAfter.length}`);
   check("the board's footprints are where they were", same, after.filter((g) => !before.some((f) => f.kiid === g.kiid && f.xMm === g.xMm && f.yMm === g.yMm)).map((g) => `${g.ref} (${g.xMm}, ${g.yMm})`).join(", "));
 
   // 7
