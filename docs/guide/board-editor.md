@@ -509,6 +509,22 @@ KiCad's inspection reports show which design rules apply to items and what each 
 
 Reports are shown only in your browser and don't change the board.
 
+## Measure Tool
+
+Press `Ctrl+Shift+M` (or `Alt+Shift+M`, if your browser keeps `Ctrl+Shift+M`), or open the `⋯` (**More actions**)
+menu in the toolbar and click **Measure Tool**, to measure distances in mm as in KiCad.
+
+- Click a start point and an end point, or drag between them. KiCad's ruler shows the distance (`r`), the `x` and
+  `y` offsets, and the angle (`θ`), and the status bar shows the same figures.
+- Endpoints snap to the grid and to items as in KiCad. Hold `Shift` to keep to 45° steps without snapping to items;
+  hold `Ctrl` to measure off the grid.
+- Press `Ctrl+C` while measuring to copy the figures.
+- Press `Esc` while measuring to clear the ruler. Press `Esc` when you're not measuring to return to the **Select**
+  tool.
+- If you can only view the board, you can still measure.
+
+Only you see the ruler, and it doesn't change the board.
+
 ## Autoroute
 
 Click **Autoroute** in the toolbar (when enabled on the server) and choose **Route All Nets** or **Route Selected

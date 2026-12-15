@@ -805,7 +805,7 @@ try {
     });
     await p.click("#doc-menu-btn");
     // (the ⋯ menu's setup, inspection and editing entries, in their order)
-    const INSPECT = "Find…,Net Inspector,Board Statistics,Clearance Resolution,Constraints Resolution";
+    const INSPECT = "Find…,Net Inspector,Board Statistics,Clearance Resolution,Constraints Resolution,Measure Tool";
     const EDITS = `Board Setup…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Fabrication Outputs…`;
     const projectMenu = await menuLabels(p);
     await p.keyboard.press("Escape");

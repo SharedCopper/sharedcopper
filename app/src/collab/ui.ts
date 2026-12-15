@@ -38,10 +38,11 @@ import { PadActions, PadDialog } from "./pad-dialog";
 import { BoardContextMenu, TEXT_CLASSES } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
+import { MeasureTool } from "./measure";
 import { TextPropertiesDialog } from "./text-dialog";
 import { ViaStitchPropertiesDialog } from "./via-stitch-dialog";
 import { PointEditor } from "./point-edit";
-import { DrawingHint, toolMenuItems } from "./drawing-bar";
+import { DrawingHint, shownKey, toolMenuItems } from "./drawing-bar";
 import { TuningSettingsDialog } from "./tuning-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { drawPreview, FootprintLibrary, matchCount, matchOptions, PlaceTool } from "./footprints";
@@ -225,12 +226,15 @@ async function downloadProjectFile(doc: string, format: string, status: (text: s
   status(`Downloaded ${fileName} (${format === "kicad10" ? "KiCad 10.0" : "native format"})`);
 }
 
-const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place", string> = {
+const MEASURE_PROMPT = "Measure: click start and end, or drag";
+
+const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measure", string> = {
   select: "R rotate · F flip · E properties · L lock · Right-click menu",
   route: "V via · / posture · W width · +/- layer · End finish · Esc cancel",
   zone: "/ 45°/free · Bksp undo corner · Double-click close · Esc cancel",
   draw: "Ctrl off grid, any angle (45° for rectangles, circles, ellipses) · Shift no snap to items · Bksp delete point · Ctrl++ / Ctrl+- width · Esc cancel",
   place: "Click to place · R rotate · F flip side · Esc cancel",
+  measure: `Click or drag · Shift 45°, no item snap · ${shownKey("Ctrl+").slice(0, -1)} off grid · ${shownKey("Ctrl+C")} copy · Esc clear / exit`,
 };
 
 /** pcbnew's Ctrl+Shift keys of its drawing tools. */
@@ -890,6 +894,18 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   // ---- pcbnew's drawing tools (lines, arcs, rectangles, circles, polygons, curves): the toolbar's
   // Draw menu, their keys, and the hint card over the canvas while one runs
+  // pcbnew's Measure tool (Ctrl+Shift+M): the ruler is this page's only
+  const measure = new MeasureTool(page.client, {
+    onState(s) {
+      if (s.strings?.length) page.status(`Measure: ${s.strings.join(" · ")}`);
+      else if (s.active) page.status(MEASURE_PROMPT);
+    },
+    // Esc with nothing shown ends pcbnew's tool: back to selecting
+    onEnd: () => {
+      if (toolName === "measure") setTool("select");
+    },
+    onMessage: (text) => page.status(text),
+  });
   const drawing = new PcbDrawingTool(page.client, session, document.body, {
     onState(s) {
       drawHint.sync(s);
@@ -944,7 +960,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   page.setLayerActivator((layerId) => void (toolName === "draw" ? drawing.setLayer(layerId) : route.switchLayer(layerId)));
 
   // ---- Tool switching
-  type ToolName = "select" | "route" | "zone" | "draw" | "place";
+  type ToolName = "select" | "route" | "zone" | "draw" | "place" | "measure";
   const TOOLS: ToolName[] = ["select", "route", "zone"];
   let toolName: ToolName = "select";
   const hintsEl = $("tool-hints");
@@ -954,10 +970,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (toolName === "route") void route.cancel();
     if (toolName === "zone") void zoneTool.cancel();
     if (toolName === "draw") void drawing.stop();
+    if (toolName === "measure") void measure.stop();
     const leavingPlacement = toolName === "place" && placeTool.pending;
     toolName = next;
     if (leavingPlacement) placeTool.cancel(false);
-    view.tool = next === "route" ? route : next === "zone" ? zoneTool : next === "draw" ? drawing : next === "place" ? placeTool : tool;
+    view.tool =
+      next === "route" ? route : next === "zone" ? zoneTool : next === "draw" ? drawing : next === "place" ? placeTool : next === "measure" ? measure : tool;
+    if (next === "measure") void measure.start();
     page.stage.classList.toggle("routing-tool", next !== "select");
     for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === next || (n === "select" && next === "place")));
     drawBtn.setAttribute("aria-pressed", String(next === "draw"));
@@ -969,7 +988,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
           ? "Zone: click corners to outline, double-click to close"
           : next === "draw"
             ? "Draw"
-            : "Select",
+            : next === "measure"
+              ? MEASURE_PROMPT
+              : "Select",
     );
     if (next === "zone") {
       // (pcbnew's DrawZone clears the selection: the panel is the next zone's, not a selected one's)
@@ -1479,6 +1500,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       }
       return;
     }
+    // pcbnew's Measure Tool (Ctrl+Shift+M; Alt+Shift+M too, by e.code, where the browser keeps Ctrl+Shift+M):
+    // it changes nothing, so watchers have it too
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (e.shiftKey && ((ctrl && !e.altKey && e.key.toLowerCase() === "m") || (e.altKey && !ctrl && e.code === "KeyM"))) {
+      e.preventDefault();
+      setTool("measure");
+      return;
+    }
+    if (toolName === "measure" && measure.key(e)) return;
     // Watching only: nothing edits
     if (watchOnly) return;
     if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen || drawMenu.isOpen || drawing.menu.isOpen) return;
@@ -1785,6 +1815,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     boardStats,
     inspectReport,
     selectionKiids: () => tool.selection,
+    measure,
+    /** pcbnew's Measure Tool (Ctrl+Shift+M). */
+    startMeasure: () => setTool("measure"),
     downloadProjectFile: (anchor: HTMLElement) =>
       downloadProjectFile(doc, $<HTMLSelectElement>("download-format").value, page.status, anchor).catch((e) => page.status(`Download failed: ${e}`)),
     autoroute: autorouteControl,

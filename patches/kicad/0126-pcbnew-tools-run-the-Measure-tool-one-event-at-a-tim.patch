@@ -1,0 +1,721 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 15 Dec 2026 12:17:59 -0800
+Subject: [PATCH 126/126] pcbnew tools: run the Measure tool one event at a
+ time without a frame
+
+A host with no PCB frame and no coroutine event loop (a headless core
+whose UI runs elsewhere) could not measure with pcbnew's own Measure
+tool: PCB_VIEWER_TOOLS::MeasureTool() waits for events in its loop and
+reads the frame's units, display options, magnetic settings, canvas,
+clipboard and context menu.
+
+Move the loop's body into a run (MEASURE_RUN) that holds the two-point
+geometry manager, the grid helper and the ruler, with a step per event:
+a click or drag sets the origin, motion moves the end (Shift: no
+snapping to items and 45 degree steps), a second click or the button's
+release ends the measurement, a cancel clears the ruler and a second
+cancel ends the tool. MeasureTool()'s event loop drives the run.
+
+Add HostStart/HostEvent/HostStop: the same run one event at a time, the
+ruler's units given by the host (HostStart(), HostSetUnits()), and the
+ruler's origin, end, figures (RULER_ITEM::GetDimensionStrings()) and
+whether a measurement is in progress for the host to read.
+
+Without a frame the ruler's axes are not inverted, the magnetic
+settings are the board editor's, and nothing touches a cursor, canvas,
+clipboard or context menu.  Under KICAD_WEB_CORE the tool registers no
+event handlers (the others work on the frame and the 3D viewer) and
+leaves out the clipboard.  No behaviour change with a frame.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/pcb_viewer_tools.cpp | 524 ++++++++++++++++++++----------
+ pcbnew/tools/pcb_viewer_tools.h   |  59 +++-
+ 2 files changed, 414 insertions(+), 169 deletions(-)
+
+diff --git a/pcbnew/tools/pcb_viewer_tools.cpp b/pcbnew/tools/pcb_viewer_tools.cpp
+index b29d3c292fcdee414f29f4dcfe68fee5caa82632..3e96137eccb121d677434d104c0cdd81b39bd7d8 100644
+--- a/pcbnew/tools/pcb_viewer_tools.cpp
++++ b/pcbnew/tools/pcb_viewer_tools.cpp
+@@ -38,8 +38,260 @@
+ #include <tools/pcb_actions.h>
+ 
+ 
++using KIGFX::PREVIEW::TWO_POINT_GEOMETRY_MANAGER;
++
++
++/**
++ * One run of the Measure tool: the ruler, its two points and the snapping, a step per event.
++ * MeasureTool()'s event loop and a host without one (HostStart()) drive it alike.
++ */
++class PCB_VIEWER_TOOLS::MEASURE_RUN
++{
++public:
++    MEASURE_RUN( PCB_VIEWER_TOOLS& aTool, const TOOL_EVENT& aEvent, EDA_UNITS aUnits, bool aInvertX,
++                 bool aInvertY ) :
++            m_tool( aTool ),
++            m_originalEvent( aEvent ),
++            m_view( *aTool.getView() ),
++            m_controls( *aTool.getViewControls() ),
++            m_grid( aTool.m_toolMgr, aTool.magneticSettings() ),
++            m_units( aUnits ),
++            m_ruler( m_twoPtMgr, pcbIUScale, aUnits, aInvertX, aInvertY )
++    {
++        m_view.Add( &m_ruler );
++        m_view.SetVisible( &m_ruler, false );
++    }
++
++    ~MEASURE_RUN()
++    {
++        m_view.SetVisible( &m_ruler, false );
++        m_view.Remove( &m_ruler );
++    }
++
++    /// The tool is active: the pointer's set-up
++    void Begin()
++    {
++        // Must be done after Activate() so that it gets set into the correct context
++        m_controls.ShowCursor( true );
++        m_controls.SetAutoPan( false );
++        m_controls.CaptureCursor( false );
++        m_controls.ForceCursorPosition( false );
++
++        // Set initial cursor
++        setCursor();
++    }
++
++    /// One event; false when the tool ends
++    bool Event( TOOL_EVENT& aEvent );
++
++    /// The tool ended: the pointer let go
++    void Finish()
++    {
++        m_view.SetVisible( &m_ruler, false );
++
++        if( PCB_BASE_FRAME* frame = m_tool.frame() )
++            frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++
++        m_controls.SetAutoPan( false );
++        m_controls.CaptureCursor( false );
++        m_controls.ForceCursorPosition( false );
++    }
++
++    void SetUnits( EDA_UNITS aUnits )
++    {
++        m_units = aUnits;
++        m_ruler.SwitchUnits( aUnits );
++        m_view.Update( &m_ruler, KIGFX::GEOMETRY );
++    }
++
++    EDA_UNITS Units() const { return m_units; }
++
++    bool OriginSet() const { return m_originSet; }
++    bool RulerShown() const { return m_view.IsVisible( &m_ruler ); }
++
++    VECTOR2I Origin() const { return m_twoPtMgr.GetOrigin(); }
++    VECTOR2I EndPoint() const { return m_twoPtMgr.GetEnd(); }
++
++    wxArrayString DimensionStrings() const { return m_ruler.GetDimensionStrings(); }
++
++private:
++    void setCursor()
++    {
++        if( PCB_BASE_FRAME* frame = m_tool.frame() )
++            frame->GetCanvas()->SetCurrentCursor( KICURSOR::MEASURE );
++    }
++
++    void cleanup()
++    {
++        m_view.SetVisible( &m_ruler, false );
++        m_controls.SetAutoPan( false );
++        m_controls.CaptureCursor( false );
++        m_controls.ForceCursorPosition( false );
++        m_originSet = false;
++    }
++
++    PCB_VIEWER_TOOLS&          m_tool;
++    TOOL_EVENT                 m_originalEvent;   // This can change out from under us when the event loop runs
++    KIGFX::VIEW&               m_view;
++    KIGFX::VIEW_CONTROLS&      m_controls;
++    TWO_POINT_GEOMETRY_MANAGER m_twoPtMgr;
++    PCB_GRID_HELPER            m_grid;
++    bool                       m_originSet = false;
++    EDA_UNITS                  m_units;
++    KIGFX::PREVIEW::RULER_ITEM m_ruler;
++};
++
++
++bool PCB_VIEWER_TOOLS::MEASURE_RUN::Event( TOOL_EVENT& aEvent )
++{
++    TOOL_EVENT*     evt = &aEvent;
++    PCB_BASE_FRAME* frame = m_tool.frame();
++
++    setCursor();
++    m_grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    m_grid.SetUseGrid( m_view.GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    VECTOR2I cursorPos = evt->HasPosition() ? evt->Position() : m_controls.GetMousePosition();
++
++    if( !evt->IsActivate() && !evt->IsCancelInteractive() )
++    {
++        // If we are switching, the canvas may not be valid any more
++        cursorPos = m_grid.ResolveSnap( cursorPos, nullptr ).position;
++        m_controls.ForceCursorPosition( true, cursorPos );
++    }
++    else
++    {
++        m_grid.FullReset();
++    }
++
++    if( evt->IsCancelInteractive() )
++    {
++        if( m_originSet )
++            cleanup();
++        else if( m_tool.m_isDefaultTool )
++            m_view.SetVisible( &m_ruler, false );
++        else
++            return false;
++    }
++    else if( evt->IsActivate() )
++    {
++        if( m_originSet )
++            cleanup();
++
++        if( evt->IsMoveTool() && frame )
++        {
++            // Make sure we come back after the move tool is done
++            frame->PushTool( m_originalEvent );
++        }
++
++        return false;
++    }
++    // click or drag starts
++    else if( !m_originSet && (   evt->IsDrag( BUT_LEFT )
++                              || evt->IsClick( BUT_LEFT )
++                              || evt->IsAction( &ACTIONS::cursorClick ) ) )
++    {
++        m_twoPtMgr.SetOrigin( cursorPos );
++        m_twoPtMgr.SetEnd( cursorPos );
++
++        m_controls.CaptureCursor( true );
++        m_controls.SetAutoPan( true );
++
++        m_originSet = true;
++    }
++    // second click or mouse up after drag ends
++    else if( m_originSet && (   evt->IsClick( BUT_LEFT )
++                             || evt->IsAction( &ACTIONS::cursorClick )
++                             || evt->IsMouseUp( BUT_LEFT ) ) )
++    {
++        m_originSet = false;
++
++        m_controls.SetAutoPan( false );
++        m_controls.CaptureCursor( false );
++    }
++    // move or drag when origin set updates rules
++    else if( m_originSet && (   evt->IsMotion()
++                             || evt->IsAction( &ACTIONS::refreshPreview )
++                             || evt->IsDrag( BUT_LEFT ) ) )
++    {
++        // The measurement tool always measures in a direct line; holding Shift
++        // constrains to 45° increments for convenience.
++        m_twoPtMgr.SetAngleSnap( evt->Modifier( MD_SHIFT ) ? LEADER_MODE::DEG45
++                                                           : LEADER_MODE::DIRECT );
++        m_twoPtMgr.SetEnd( cursorPos );
++
++        m_view.SetVisible( &m_ruler, true );
++        m_view.Update( &m_ruler, KIGFX::GEOMETRY );
++    }
++    else if( evt->IsAction( &ACTIONS::updateUnits ) && frame )
++    {
++        if( frame->GetUserUnits() != m_units )
++        {
++            SetUnits( frame->GetUserUnits() );
++            m_tool.canvas()->Refresh();
++        }
++
++        evt->SetPassEvent();
++    }
++    else if( evt->IsAction( &ACTIONS::updatePreferences ) && frame )
++    {
++        bool invertXAxis = false;
++        bool invertYAxis = false;
++
++        m_tool.measureAxes( invertXAxis, invertYAxis );
++        m_ruler.UpdateDir( invertXAxis, invertYAxis );
++
++        m_view.Update( &m_ruler, KIGFX::GEOMETRY );
++        m_tool.canvas()->Refresh();
++        evt->SetPassEvent();
++    }
++    else if( evt->IsAction( &ACTIONS::copy ) )
++    {
++        // (a host copies the figures itself: HostDimensionStrings())
++#ifndef KICAD_WEB_CORE
++        if( m_originSet && frame )
++        {
++            wxArrayString cursorStrings = m_ruler.GetDimensionStrings();
++            wxString      text = wxJoin( cursorStrings, '\n' );
++
++            if( wxTheClipboard->Open() )
++            {
++                wxTheClipboard->SetData( new wxTextDataObject( text ) );
++                wxTheClipboard->Close();
++            }
++        }
++#endif
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        if( frame )
++            m_tool.m_menu->ShowContextMenu();
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
++
++    return true;
++}
++
++
++PCB_VIEWER_TOOLS::PCB_VIEWER_TOOLS() :
++        TOOL_INTERACTIVE( "pcbnew.PCBViewerTools" ),
++        m_footprintFrame( false ),
++        m_isDefaultTool( false )
++{
++}
++
++
++PCB_VIEWER_TOOLS::~PCB_VIEWER_TOOLS() = default;
++
++
+ bool PCB_VIEWER_TOOLS::Init()
+ {
++    // Without a frame (a host's Measure tool) there is no context menu
++    if( !frame() )
++        return true;
++
+     // Populate the context menu displayed during the tool (primarily the measure tool)
+     auto activeToolCondition =
+             [this] ( const SELECTION& aSel )
+@@ -248,7 +500,38 @@ int PCB_VIEWER_TOOLS::TextOutlines( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-using KIGFX::PREVIEW::TWO_POINT_GEOMETRY_MANAGER;
++MAGNETIC_SETTINGS* PCB_VIEWER_TOOLS::magneticSettings() const
++{
++    if( PCB_BASE_FRAME* editFrame = frame() )
++        return editFrame->GetMagneticItemsSettings();
++
++    // Without a frame (a host's), the board editor's settings
++    static MAGNETIC_SETTINGS fallback;
++
++    if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( m_toolMgr->GetSettings() ) )
++        return &cfg->m_MagneticItems;
++
++    return &fallback;
++}
++
++
++void PCB_VIEWER_TOOLS::measureAxes( bool& aInvertX, bool& aInvertY ) const
++{
++    aInvertX = false;
++    aInvertY = false;
++
++    if( !frame() )
++        return;
++
++    aInvertX = displayOptions().m_DisplayInvertXAxis;
++    aInvertY = displayOptions().m_DisplayInvertYAxis;
++
++    if( IsFootprintFrame() )
++    {
++        aInvertX = frame()->GetFootprintEditorSettings()->m_DisplayInvertXAxis;
++        aInvertY = frame()->GetFootprintEditorSettings()->m_DisplayInvertYAxis;
++    }
++}
+ 
+ 
+ int PCB_VIEWER_TOOLS::MeasureTool( const TOOL_EVENT& aEvent )
+@@ -259,194 +542,105 @@ int PCB_VIEWER_TOOLS::MeasureTool( const TOOL_EVENT& aEvent )
+     if( frame()->IsCurrentTool( ACTIONS::measureTool ) )
+         return 0;
+ 
+-    auto& view     = *getView();
+-    auto& controls = *getViewControls();
+-
+     TOOL_EVENT         originalEvent = aEvent;          // This can change out from under us when the event loop runs
+     SCOPED_TOOL_PUSHER raii( frame(), originalEvent );
+ 
+-    bool invertXAxis = displayOptions().m_DisplayInvertXAxis;
+-    bool invertYAxis = displayOptions().m_DisplayInvertYAxis;
++    bool invertXAxis = false;
++    bool invertYAxis = false;
+ 
+-    if( IsFootprintFrame() )
++    measureAxes( invertXAxis, invertYAxis );
++
++    MEASURE_RUN run( *this, originalEvent, frame()->GetUserUnits(), invertXAxis, invertYAxis );
++
++    Activate();
++    run.Begin();
++
++    while( TOOL_EVENT* evt = Wait() )
+     {
+-        invertXAxis = frame()->GetFootprintEditorSettings()->m_DisplayInvertXAxis;
+-        invertYAxis = frame()->GetFootprintEditorSettings()->m_DisplayInvertYAxis;
++        if( !run.Event( *evt ) )
++            break;
+     }
+ 
+-    TWO_POINT_GEOMETRY_MANAGER twoPtMgr;
+-    PCB_GRID_HELPER            grid( m_toolMgr, frame()->GetMagneticItemsSettings() );
+-    bool                       originSet = false;
+-    EDA_UNITS                  units = frame()->GetUserUnits();
+-    KIGFX::PREVIEW::RULER_ITEM ruler( twoPtMgr, pcbIUScale, units, invertXAxis, invertYAxis );
++    run.Finish();
++    return 0;
++}
+ 
+-    view.Add( &ruler );
+-    view.SetVisible( &ruler, false );
+ 
+-    auto setCursor =
+-            [&]()
+-            {
+-                frame()->GetCanvas()->SetCurrentCursor( KICURSOR::MEASURE );
+-            };
++bool PCB_VIEWER_TOOLS::HostStart( const TOOL_EVENT& aEvent, EDA_UNITS aUnits )
++{
++    if( m_hostMeasure )
++        return false;
+ 
+-    auto cleanup =
+-            [&] ()
+-            {
+-                view.SetVisible( &ruler, false );
+-                controls.SetAutoPan( false );
+-                controls.CaptureCursor( false );
+-                controls.ForceCursorPosition( false );
+-                originSet = false;
+-            };
++    bool invertXAxis = false;
++    bool invertYAxis = false;
+ 
+-    Activate();
+-    // Must be done after Activate() so that it gets set into the correct context
+-    controls.ShowCursor( true );
+-    controls.SetAutoPan( false );
+-    controls.CaptureCursor( false );
+-    controls.ForceCursorPosition( false );
++    measureAxes( invertXAxis, invertYAxis );
+ 
+-    // Set initial cursor
+-    setCursor();
++    m_hostMeasure = std::make_unique<MEASURE_RUN>( *this, aEvent, aUnits, invertXAxis, invertYAxis );
++    m_hostMeasure->Begin();
++    return true;
++}
+ 
+-    while( TOOL_EVENT* evt = Wait() )
+-    {
+-        setCursor();
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        grid.SetUseGrid( view.GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+-        VECTOR2I cursorPos = evt->HasPosition() ? evt->Position() : controls.GetMousePosition();
+ 
+-        if( !evt->IsActivate() && !evt->IsCancelInteractive() )
+-        {
+-            // If we are switching, the canvas may not be valid any more
+-            cursorPos = grid.ResolveSnap( cursorPos, nullptr ).position;
+-            controls.ForceCursorPosition( true, cursorPos );
+-        }
+-        else
+-        {
+-            grid.FullReset();
+-        }
++bool PCB_VIEWER_TOOLS::HostEvent( const TOOL_EVENT& aEvent )
++{
++    if( !m_hostMeasure )
++        return false;
+ 
+-        if( evt->IsCancelInteractive() )
+-        {
+-            if( originSet )
+-                cleanup();
+-            else if( m_isDefaultTool )
+-                view.SetVisible( &ruler, false );
+-            else
+-                break;
+-        }
+-        else if( evt->IsActivate() )
+-        {
+-            if( originSet )
+-                cleanup();
++    TOOL_EVENT evt = aEvent;
+ 
+-            if( evt->IsMoveTool() )
+-            {
+-                // Make sure we come back after the move tool is done
+-                frame()->PushTool( originalEvent );
+-            }
++    if( m_hostMeasure->Event( evt ) )
++        return true;
+ 
+-            break;
+-        }
+-        // click or drag starts
+-        else if( !originSet && (   evt->IsDrag( BUT_LEFT )
+-                                || evt->IsClick( BUT_LEFT )
+-                                || evt->IsAction( &ACTIONS::cursorClick ) ) )
+-        {
+-            twoPtMgr.SetOrigin( cursorPos );
+-            twoPtMgr.SetEnd( cursorPos );
++    HostStop();
++    return false;
++}
+ 
+-            controls.CaptureCursor( true );
+-            controls.SetAutoPan( true );
+ 
+-            originSet = true;
+-        }
+-        // second click or mouse up after drag ends
+-        else if( originSet && (   evt->IsClick( BUT_LEFT )
+-                               || evt->IsAction( &ACTIONS::cursorClick )
+-                               || evt->IsMouseUp( BUT_LEFT ) ) )
+-        {
+-            originSet = false;
++void PCB_VIEWER_TOOLS::HostStop()
++{
++    if( !m_hostMeasure )
++        return;
+ 
+-            controls.SetAutoPan( false );
+-            controls.CaptureCursor( false );
+-        }
+-        // move or drag when origin set updates rules
+-        else if( originSet && (   evt->IsMotion()
+-                               || evt->IsAction( &ACTIONS::refreshPreview )
+-                               || evt->IsDrag( BUT_LEFT ) ) )
+-        {
+-            // The measurement tool always measures in a direct line; holding Shift
+-            // constrains to 45° increments for convenience.
+-            twoPtMgr.SetAngleSnap( evt->Modifier( MD_SHIFT ) ? LEADER_MODE::DEG45
+-                                                             : LEADER_MODE::DIRECT );
+-            twoPtMgr.SetEnd( cursorPos );
+-
+-            view.SetVisible( &ruler, true );
+-            view.Update( &ruler, KIGFX::GEOMETRY );
+-        }
+-        else if( evt->IsAction( &ACTIONS::updateUnits ) )
+-        {
+-            if( frame()->GetUserUnits() != units )
+-            {
+-                units = frame()->GetUserUnits();
+-                ruler.SwitchUnits( units );
+-                view.Update( &ruler, KIGFX::GEOMETRY );
+-                canvas()->Refresh();
+-            }
++    m_hostMeasure->Finish();
++    m_hostMeasure.reset();
++}
+ 
+-            evt->SetPassEvent();
+-        }
+-        else if( evt->IsAction( &ACTIONS::updatePreferences ) )
+-        {
+-            invertXAxis = displayOptions().m_DisplayInvertXAxis;
+-            invertYAxis = displayOptions().m_DisplayInvertYAxis;
+ 
+-            if( IsFootprintFrame() )
+-            {
+-                invertXAxis = frame()->GetFootprintEditorSettings()->m_DisplayInvertXAxis;
+-                invertYAxis = frame()->GetFootprintEditorSettings()->m_DisplayInvertYAxis;
+-            }
++void PCB_VIEWER_TOOLS::HostSetUnits( EDA_UNITS aUnits )
++{
++    if( m_hostMeasure && m_hostMeasure->Units() != aUnits )
++        m_hostMeasure->SetUnits( aUnits );
++}
+ 
+-            ruler.UpdateDir( invertXAxis, invertYAxis );
+ 
+-            view.Update( &ruler, KIGFX::GEOMETRY );
+-            canvas()->Refresh();
+-            evt->SetPassEvent();
+-        }
+-        else if( evt->IsAction( &ACTIONS::copy ) )
+-        {
+-            if( originSet )
+-            {
+-                wxArrayString cursorStrings = ruler.GetDimensionStrings();
+-                wxString      text = wxJoin( cursorStrings, '\n' );
+-
+-                if( wxTheClipboard->Open() )
+-                {
+-                    wxTheClipboard->SetData( new wxTextDataObject( text ) );
+-                    wxTheClipboard->Close();
+-                }
+-            }
+-        }
+-        else if( evt->IsClick( BUT_RIGHT ) )
+-        {
+-            m_menu->ShowContextMenu();
+-        }
+-        else
+-        {
+-            evt->SetPassEvent();
+-        }
+-    }
++bool PCB_VIEWER_TOOLS::HostOriginSet() const
++{
++    return m_hostMeasure && m_hostMeasure->OriginSet();
++}
+ 
+-    view.SetVisible( &ruler, false );
+-    view.Remove( &ruler );
+ 
+-    frame()->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
+-    controls.SetAutoPan( false );
+-    controls.CaptureCursor( false );
+-    controls.ForceCursorPosition( false );
+-    return 0;
++bool PCB_VIEWER_TOOLS::HostRulerShown() const
++{
++    return m_hostMeasure && m_hostMeasure->RulerShown();
++}
++
++
++VECTOR2I PCB_VIEWER_TOOLS::HostOrigin() const
++{
++    return m_hostMeasure ? m_hostMeasure->Origin() : VECTOR2I();
++}
++
++
++VECTOR2I PCB_VIEWER_TOOLS::HostEnd() const
++{
++    return m_hostMeasure ? m_hostMeasure->EndPoint() : VECTOR2I();
++}
++
++
++wxArrayString PCB_VIEWER_TOOLS::HostDimensionStrings() const
++{
++    return m_hostMeasure ? m_hostMeasure->DimensionStrings() : wxArrayString();
+ }
+ 
+ 
+@@ -464,6 +658,9 @@ int PCB_VIEWER_TOOLS::FootprintAutoZoom( const TOOL_EVENT& aEvent )
+ 
+ void PCB_VIEWER_TOOLS::setTransitions()
+ {
++    // The web core drives the Measure tool through HostStart() and HostEvent(); the other handlers
++    // work on the frame (its settings, canvas and the 3D viewer), which it does not have
++#ifndef KICAD_WEB_CORE
+     // clang-format off
+     Go( &PCB_VIEWER_TOOLS::Show3DViewer,      ACTIONS::show3DViewer.MakeEvent() );
+ 
+@@ -479,4 +676,5 @@ void PCB_VIEWER_TOOLS::setTransitions()
+ 
+     Go( &PCB_VIEWER_TOOLS::MeasureTool,       ACTIONS::measureTool.MakeEvent() );
+     // clang-format on
++#endif
+ }
+diff --git a/pcbnew/tools/pcb_viewer_tools.h b/pcbnew/tools/pcb_viewer_tools.h
+index de9da867e9585735c4d72286c5bf6014509c6d54..ecf26356977dd6574f1b613346b34383b9807e88 100644
+--- a/pcbnew/tools/pcb_viewer_tools.h
++++ b/pcbnew/tools/pcb_viewer_tools.h
+@@ -20,7 +20,10 @@
+ #ifndef PCB_VIEWER_TOOLS_H_
+ #define PCB_VIEWER_TOOLS_H_
+ 
++#include <memory>
++
+ #include <board.h>
++#include <eda_units.h>
+ #include <tool/tool_interactive.h>
+ #include <pcbnew_settings.h>
+ #include <pcb_base_frame.h>
+@@ -36,13 +39,9 @@
+ class PCB_VIEWER_TOOLS : public TOOL_INTERACTIVE
+ {
+ public:
+-    PCB_VIEWER_TOOLS() :
+-        TOOL_INTERACTIVE( "pcbnew.PCBViewerTools" ),
+-        m_footprintFrame( false ),
+-        m_isDefaultTool( false )
+-    {}
++    PCB_VIEWER_TOOLS();
+ 
+-    ~PCB_VIEWER_TOOLS() override {}
++    ~PCB_VIEWER_TOOLS() override;
+ 
+     bool Init() override;
+ 
+@@ -91,6 +90,43 @@ public:
+         return m_footprintFrame;
+     }
+ 
++    /*
++     * The Measure tool one event at a time, for a host with no frame and no event loop.
++     * HostStart() takes the tool's action event and the units the ruler shows, HostEvent() each
++     * event MeasureTool()'s loop would wait for: mouse motion, clicks, the left button's drag and
++     * release (the pointer is the view controls' mouse position too) and cancelInteractive. A
++     * click or a drag sets the origin, motion moves the end (Shift: no snapping to items and 45°
++     * steps), a second click or the button's release ends the measurement (the ruler stays
++     * shown), a cancel clears the ruler and a cancel with nothing set ends the tool. The ruler is
++     * in the tool manager's view while the tool runs.
++     */
++
++    /// Start the tool, the ruler in @a aUnits; false if it runs already.
++    bool HostStart( const TOOL_EVENT& aEvent, EDA_UNITS aUnits );
++
++    /// One event for the running tool; false when the tool ended.
++    bool HostEvent( const TOOL_EVENT& aEvent );
++
++    /// End the running tool (another tool, or the view goes).
++    void HostStop();
++
++    bool HostRunning() const { return m_hostMeasure != nullptr; }
++
++    /// The ruler's units changed (the frame's updateUnits).
++    void HostSetUnits( EDA_UNITS aUnits );
++
++    /// A measurement is in progress (its origin is set and the end follows the pointer).
++    bool HostOriginSet() const;
++
++    /// The ruler is shown (the last measurement stays shown after it ends).
++    bool HostRulerShown() const;
++
++    VECTOR2I HostOrigin() const;
++    VECTOR2I HostEnd() const;
++
++    /// The ruler's figures (RULER_ITEM::GetDimensionStrings(): x, y, r and θ), what Copy copies.
++    wxArrayString HostDimensionStrings() const;
++
+ protected:
+     PCB_BASE_FRAME* frame() const
+     {
+@@ -122,9 +158,20 @@ protected:
+         return board()->GetFirstFootprint();
+     }
+ 
++    /// The frame's magnetic settings; without a frame the board editor's.
++    MAGNETIC_SETTINGS* magneticSettings() const;
++
++    /// The frame's axis inversion for the ruler's figures; none without a frame.
++    void measureAxes( bool& aInvertX, bool& aInvertY ) const;
++
+ protected:
+     bool m_footprintFrame;  ///< Is this tool associated with a footprint frame
+     bool m_isDefaultTool;   ///< Indicates no selection tool is present in the current toolset
++
++private:
++    class MEASURE_RUN;
++
++    std::unique_ptr<MEASURE_RUN> m_hostMeasure;   ///< A host's run (HostStart() .. its end)
+ };
+ 
+ #endif

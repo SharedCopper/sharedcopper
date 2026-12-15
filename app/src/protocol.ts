@@ -654,6 +654,20 @@ export interface PcbBoardStats {
   json: unknown;
 }
 
+/** pcbnew's Measure tool: the ruler (nm), and its figures as KiCad writes them ("x: …", "y: …", "r: …", "θ: …"). */
+export interface MeasureResult {
+  ok: boolean;
+  error?: string;
+  active: boolean;
+  /** A measurement is in progress (the end follows the pointer). */
+  originSet: boolean;
+  /** The ruler is shown. */
+  visible: boolean;
+  origin?: [number, number];
+  end?: [number, number];
+  strings?: string[];
+}
+
 /** An inspection report (core-harness/src/pcb_inspect.h): the dialog's pages, each KiCad's report lines (HTML). */
 export interface InspectionReport {
   ok: boolean;
@@ -2324,6 +2338,10 @@ export interface Requests {
   "sharedcopper.pcbinspect.v1.Constraints": [{ item: string; layer?: number }, InspectionReport];
   "sharedcopper.pcbinspect.v1.DrcItem": [{ key: string; layer?: number }, InspectionReport];
   "sharedcopper.pcbinspect.v1.DrcCodes": [Record<string, never>, Record<string, "clearance" | "constraints">];
+  /** pcbnew's Measure tool (core-harness/src/pcb_measure.h): the ruler, local to this page. */
+  "sharedcopper.pcbmeasure.v1.Start": [{ units?: "mm" | "in" | "mils" }, MeasureResult];
+  "sharedcopper.pcbmeasure.v1.Event": [{ type: "motion" | "click" | "down" | "up" | "cancel"; x: number; y: number; mods: number }, MeasureResult];
+  "sharedcopper.pcbmeasure.v1.Stop": [Record<string, never>, MeasureResult];
   "sharedcopper.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
   "sharedcopper.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];

@@ -177,6 +177,7 @@
 #include "item_properties.h"
 #include "pad_properties.h"
 #include "pcb_drawing.h"
+#include "pcb_measure.h"
 #include "point_edit.h"
 #include "router.h"
 #include "model_scenes.h"
@@ -574,6 +575,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbInspectConstraints", &SHAREDCOPPER::PcbInspectConstraints );
     emscripten::function( "pcbInspectDrcItem", &SHAREDCOPPER::PcbInspectDrcItem );
     emscripten::function( "pcbInspectDrcCodes", &SHAREDCOPPER::PcbInspectDrcCodes );
+    emscripten::function( "pcbMeasureStart", &SHAREDCOPPER::PcbMeasureStart );
+    emscripten::function( "pcbMeasureEvent", &SHAREDCOPPER::PcbMeasureEvent );
+    emscripten::function( "pcbMeasureStop", &SHAREDCOPPER::PcbMeasureStop );
 
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );

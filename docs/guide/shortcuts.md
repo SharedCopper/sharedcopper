@@ -31,6 +31,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+Shift+P` | Draw polygons starting at pointer |
 | `Ctrl+Shift+B` | Draw Bézier curves starting at pointer |
 | `Ctrl+Shift+T` or `Alt+Shift+T` | Draw text at pointer |
+| `Ctrl+Shift+M` or `Alt+Shift+M` | Measure Tool |
 | `7` | Tune the length of a single track |
 | `8` | Tune the length of a differential pair |
 | `9` | Tune the skew of a differential pair |
@@ -108,6 +109,15 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+-` | Decrease line width while drawing |
 | `Backspace` or `Delete` | Delete last point while drawing |
 | `End` | Finish arc, elliptical arc, or Bézier curve |
+
+### Measure Tool
+
+| Keys | Action |
+|---|---|
+| `Shift` | Hold for 45° steps without snapping to items |
+| `Ctrl` | Hold to measure off the grid |
+| `Ctrl+C` | Copy the figures while measuring |
+| `Esc` | Clear the ruler while measuring, or return to the Select tool |
 
 ### View and coordinates
 

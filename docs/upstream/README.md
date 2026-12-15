@@ -43,6 +43,10 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   board (In1.Cu to In30.Cu on a two-layer board, each with the same report): the pads' layer sets are intersected
   with `LSET::AllCuMask()`, not the board's enabled layers. (The patch is on 0123's split; the fix is one line in
   `BOARD_INSPECTION_TOOL::reportClearance()` upstream.)
+- **0127** The Measure tool's ruler comes out black on GAL_MODERN: RULER_ITEM draws its drop shadows and lines at the
+  same depth and puts the shadows on LAYER_GP_OVERLAY on any GAL but Cairo, assuming OpenGL's keep-the-first order;
+  GAL_MODERN draws in painter's order, so the shadows cover the lines. The shadows go on LAYER_SELECT_OVERLAY (as the
+  other preview items') one depth step behind the lines.
 - **0042, 0043, 0044, 0051** Output that depends on the C++ standard library (`std::sort` ties):
   netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.
   Linux, macOS, and Windows builds can write different netlists for the same schematic.
@@ -158,7 +162,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   caller's commit, regenerating in UUID order rather than by address), 0121 (the point editor without a frame takes
   generators too: a tuning pattern's and a via stitch area's handles go through their own edit behaviors, and the
   generator's EditStart(), Update(), EditFinish() and EditCancel() are called directly rather than through
-  GENERATOR_TOOL's actions, which a host's tool manager never dispatches).
+  GENERATOR_TOOL's actions, which a host's tool manager never dispatches), 0126 (the Measure tool's loop as a
+  run with a step per event, which the tool's own loop and a host drive alike: the host gives the units, the
+  board editor's magnetic settings without a frame, and reads the ruler's origin, end and figures).
 - **Inspection reports without the frame:** 0123 (Clearance Resolution, Constraints Resolution and the DRC
   dialog's Inspect for a violation as functions in `tools/board_inspection_reports.cpp` taking the board, a units
   provider and the active layer, and adding the report's pages through a callback; `BOARD_INSPECTION_TOOL` keeps

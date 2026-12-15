@@ -13,6 +13,7 @@ import type { FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer } from "./
 import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { CursorReadout } from "./coords";
 import { installTestHooks } from "./testing";
+import { shownKey } from "./collab/drawing-bar";
 import { PopupMenu, type MenuItem } from "./collab/menu";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
@@ -618,6 +619,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   netInspector = api.netInspector;
   boardStats = api.boardStats;
   inspectReport = api.inspectReport;
+  startMeasure = api.startMeasure;
   selectionKiids = api.selectionKiids;
   mcad = api.mcad;
   let info = projectInfo;
@@ -674,6 +676,7 @@ let boardFind: BoardFindPanel | null = null;
 let netInspector: NetInspectorPanel | null = null;
 let boardStats: BoardStatsPanel | null = null;
 let inspectReport: InspectReportPanel | null = null;
+let startMeasure: (() => void) | null = null;
 let selectionKiids: () => string[] = () => [];
 let mcad: McadPanel | null = null;
 /** A board alone that has a project file: download it (its project's download has it otherwise). */
@@ -711,6 +714,7 @@ function openDocMenu() {
               { id: "inspect-constraints", label: "Constraints Resolution" },
             ]
           : []),
+        ...(startMeasure ? [{ id: "measure", label: "Measure Tool", key: shownKey("Ctrl+Shift+M"), accel: "" }] : []),
       ],
       [
         ...(trackVia ? [{ id: "track-via", label: "Edit Track & Via Properties…" }] : []),
@@ -738,6 +742,7 @@ function openDocMenu() {
       else if (id === "board-stats") void boardStats?.show();
       else if (id === "inspect-clearance") void inspectReport?.clearance(selectionKiids());
       else if (id === "inspect-constraints") void inspectReport?.constraints(selectionKiids());
+      else if (id === "measure") startMeasure?.();
       else if (id === "text-graphics") void textGraphics?.open();
       else if (id === "track-via") void trackVia?.open();
       else if (id === "teardrops") void teardrops?.open();

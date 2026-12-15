@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 15 Dec 2026 15:49:54 -0800
+Subject: [PATCH] preview items: the ruler's drop shadows sit behind its lines
+ on every GAL
+
+RULER_ITEM drew its drop shadows and its lines at the same depth and chose
+the shadows' layer by engine: LAYER_SELECT_OVERLAY on Cairo, otherwise
+LAYER_GP_OVERLAY, on the assumption that any other GAL keeps the first of
+two items at one depth, as OpenGL does. GAL_MODERN draws in painter's order
+like Cairo, so on it the shadows covered the lines and the ruler came out
+black: its ticks, labels and figures unreadable on a dark background.
+
+Draw the shadows on LAYER_SELECT_OVERLAY on every GAL, as the arc, Bezier
+and ellipse assistants do, and one depth step behind the lines, so the
+lines are on top whether a GAL draws in order or keeps the nearest depth.
+No change on Cairo.
+
+Assisted-by: Claude Code
+---
+ common/preview_items/ruler_item.cpp | 16 ++++++----------
+ 1 file changed, 6 insertions(+), 10 deletions(-)
+
+diff --git a/common/preview_items/ruler_item.cpp b/common/preview_items/ruler_item.cpp
+index 2f753ec5bac65407707127d706d8b0220f85c0e0..d3eee9d0d68ffe16ce65244b94b06054652f67ea 100644
+--- a/common/preview_items/ruler_item.cpp
++++ b/common/preview_items/ruler_item.cpp
+@@ -37,18 +37,14 @@ static const double majorTickLengthFactor = 2.5;
+ 
+ 
+ /*
+- * It would be nice to know why Cairo seems to have an opposite layer order from GAL, but
+- * only when drawing RULER_ITEMs (the TWO_POINT_ASSISTANT and ARC_ASSISTANT are immune from
+- * this issue).
+- *
+- * Until then, this egregious hack...
++ * The drop shadows go on the overlay layer drawn first, as the other preview items' do, and one
++ * depth step behind the lines: the lines are on top whether a GAL draws in painter's order (Cairo,
++ * GAL_MODERN) or keeps the nearest depth (OpenGL), rather than relying on which of two items at the
++ * same depth a GAL keeps.
+  */
+ static int getShadowLayer( KIGFX::GAL* aGal )
+ {
+-    if( aGal->IsCairoEngine() )
+-        return LAYER_SELECT_OVERLAY;
+-    else
+-        return LAYER_GP_OVERLAY;
++    return LAYER_SELECT_OVERLAY;
+ }
+ 
+ 
+@@ -359,7 +355,7 @@ void RULER_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
+     bool             drawingDropShadows = ( aLayer == getShadowLayer( gal ) );
+ 
+     GAL_SCOPED_ATTRS scopedAttrs( *gal, GAL_SCOPED_ATTRS::ALL_ATTRS );
+-    gal->SetLayerDepth( gal->GetMinDepth() );
++    gal->SetLayerDepth( drawingDropShadows ? gal->GetMinDepth() + 1 : gal->GetMinDepth() );
+ 
+     VECTOR2D origin = m_geomMgr.GetOrigin();
+     VECTOR2D end = m_geomMgr.GetEnd();

@@ -1327,8 +1327,10 @@ Sub-increments (Claude, 2026-12-14):
   select, rename and delete nets as ops).
 - **f3 Board statistics and the inspection reports**: DIALOG_BOARD_STATISTICS, BOARD_INSPECTION_TOOL's Clearance
   Resolution and Constraints Resolution reports (and the DRC panel's Inspect entry for a violation).
-- **f4 Measure, layer pairs, ratsnest per net**: the Measure tool (Ctrl+Shift+M), Layer Pair presets (the
-  router's layer pair), and the ratsnest shown or hidden per net and net class (with net colors).
+- **f4 Measure**: the Measure tool (Ctrl+Shift+M). (f4 was all three below; split 2026-12-15, Claude: each needs
+  its own core piece and test.)
+- **f5 Layer pairs**: Layer Pair presets (the router's layer pair, `.kicad_pro` `board.layer_pairs`).
+- **f6 Ratsnest per net and net class**: the ratsnest shown or hidden per net and net class, with net colors.
 
 Decisions (increment f1, Claude, 2026-12-14):
 - **DRC in the page's core** (`core-harness/src/pcb_drc.h`), DRC_TOOL::RunTests' sequence on the live board: the
@@ -1465,6 +1467,43 @@ Findings (increment f3):
   `tool.select` returns. The test lists pads with `board.v1.List {class:"PAD"}` and ItemInfo nets instead.
 - A report card that redraws on a click loses keyboard focus (the layer chooser, the drill table's sort headings):
   both refocus the control after the redraw (Gemini review).
+
+Decisions (increment f4, Claude, 2026-12-15; checked against master `f0e0284`: no measure tool, ruler or two-point
+distance; Ctrl+Shift+M unbound; the status bar's dx/dy/dist from the local origin is the nearest piece):
+- **pcbnew's own Measure tool through a KiCad patch**: PCB_VIEWER_TOOLS::MeasureTool's loop split into a run with a
+  step per event (set the origin, follow the pointer, end, cancel), as patch 0094 did for DRAWING_TOOL, with
+  HostStart/HostEvent/HostStop for a host without a frame: PCB_GRID_HELPER snapping (Shift: none and 45° steps),
+  the grid, KiCad's RULER_ITEM in the board's view (its ticks and labels drawn by the core on both renderers), units
+  from the host. The event loop runs the same steps (no behaviour change with a frame).
+- **Local to each person**: nothing is an op and nobody else sees the ruler, as in pcbnew.
+- **Entries**: Ctrl+Shift+M, and Measure Tool in the toolbar's `⋯` menu (pcbnew's Inspect menu). Esc clears the
+  ruler, then ends the tool. Ctrl+C copies the ruler's figures (RULER_ITEM::GetDimensionStrings) to the clipboard.
+- Left for later: the ruler in the footprint editor (M8's page has no measure either).
+
+Steps (increment f4):
+1. [x] KiCad patch 0126 (MeasureTool's steps), core `pcb_measure.cpp`, smoke (`scripts/measure/`): the ruler's
+   figures for scripted points, snapping to a pad, Shift's 45° step; native == wasm (4/4 on all three)
+2. [x] The page's Measure tool, Ctrl+Shift+M, the `⋯` entry; e2e (`app/test/measure.mjs`, 5/5 on Cairo and WebGPU)
+3. [x] Gemini 4 Neon review, docs (guide, shortcuts)
+4. [ ] Every suite, merge — current
+
+Findings (increment f4):
+- With pcbnew's default magnetic settings the Measure tool does not snap to pad centres: `editing.magnetic_pads`
+  defaults to CAPTURE_CURSOR_IN_TRACK_TOOL and `PCB_GRID_HELPER::computeAnchors` skips pads unless CAPTURE_ALWAYS.
+  A footprint's origin is always an anchor (the smoke snaps to one that sits on pad 1).
+- pcbnew's Esc with a finished measurement ends the tool at once (only a measurement in progress is cleared first);
+  kept as KiCad's.
+- A touch has no hover between taps, so the second tap ended a measurement at the first point: the page sends the
+  tap as a motion first (Gemini review). Browsers may keep Ctrl+Shift+M (Firefox's responsive design mode):
+  Alt+Shift+M too, as Alt+Shift+T for text.
+- The tool changes nothing, so watchers (view only) can measure.
+- The smoke's pad on complex_hierarchy (C104) has a teardrop corner 1 µm off its centre, nearer the click than the
+  footprint origin: pcbnew rightly snapped to the corner. The step picks a pad with no track end or zone corner within
+  0.2 mm.
+- On WebGPU the ruler came out black: RULER_ITEM puts its drop shadows on LAYER_GP_OVERLAY on any GAL but Cairo (an
+  OpenGL assumption, both at one depth), and GAL_MODERN draws in painter's order. Patch 0127 puts them on
+  LAYER_SELECT_OVERLAY, a depth step behind the lines (desktop KiCad on GAL_MODERN has the same bug).
+- At fit zoom pcbnew's snap distance (screen pixels) is millimetres: the e2e zooms to 40 mm across an empty spot.
 
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`

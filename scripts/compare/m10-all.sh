@@ -55,6 +55,8 @@ step net-find-smoke bash "$S/net-find/smoke.sh"
 step net-find bash "$S/net-find-test.sh" cairo webgpu
 step inspect-smoke bash "$S/inspect/smoke.sh"
 step inspect bash "$S/inspect-test.sh" cairo webgpu
+step measure-smoke bash "$S/measure/smoke.sh"
+step measure bash "$S/measure-test.sh" cairo webgpu
 # M10
 step project-sync-smoke bash "$S/project-sync/smoke.sh"
 step project-sync-oracle bash "$S/project-sync/oracle.sh" "$BUILD/project-sync/fplib"

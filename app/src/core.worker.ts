@@ -155,6 +155,9 @@ interface KiCadCore {
   pcbNetRename(board: number, json: string): string;
   pcbNetDelete(board: number, json: string): string;
   pcbBoardStatistics(board: number, json: string): string;
+  pcbMeasureStart(board: number, json: string): string;
+  pcbMeasureEvent(board: number, json: string): string;
+  pcbMeasureStop(board: number): string;
   pcbInspectClearance(board: number, json: string): string;
   pcbInspectConstraints(board: number, json: string): string;
   pcbInspectDrcItem(board: number, json: string): string;
@@ -1459,6 +1462,16 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.pcbdraw.v1.Dialog"(req) {
     return edit((c, b) => c.pcbDrawDialog(b, JSON.stringify(req)));
+  },
+  // (the ruler is in the board's view: a frame after each call)
+  "sharedcopper.pcbmeasure.v1.Start"(req) {
+    return edit((c, b) => c.pcbMeasureStart(b, JSON.stringify(req)));
+  },
+  "sharedcopper.pcbmeasure.v1.Event"(req) {
+    return edit((c, b) => c.pcbMeasureEvent(b, JSON.stringify(req)));
+  },
+  "sharedcopper.pcbmeasure.v1.Stop"() {
+    return edit((c, b) => c.pcbMeasureStop(b));
   },
   "sharedcopper.pcbdraw.v1.State"() {
     return JSON.parse(need().pcbDrawState(needBoard()));

@@ -72,8 +72,9 @@ export interface ToolHandler {
    * (boxMove/boxEnd), "none" ignores the rest of the gesture.
    */
   dragStart?(world: Point, e: PointerEvent): Promise<DragMode>;
-  dragMove(world: Point): void;
-  dragEnd(world: Point): void;
+  /** @a e: the pointer event, when there is one (an auto-pan step replays the last). */
+  dragMove(world: Point, e?: PointerEvent): void;
+  dragEnd(world: Point, e?: PointerEvent): void;
   /** Left click without a drag, at the press point (as KiCad's tool dispatcher reports it). */
   click(world: Point, css: Point, e: PointerEvent): void;
   /** The press ended without a click or a drag (cancelled, or moved before the tool decided). */
@@ -457,7 +458,7 @@ export class BoardView {
     };
     const finish = (d: Drag, e: PointerEvent) => {
       if (d.mode === "item") {
-        this.tool?.dragEnd(worldOf(e));
+        this.tool?.dragEnd(worldOf(e), e);
       } else if (d.mode === "box") {
         this.tool?.boxEnd?.(d.startWorld, worldOf(e), e);
       } else if (d.mode === "none" || d.mode === "undecided") {
@@ -504,7 +505,7 @@ export class BoardView {
     const replay = (e: PointerEvent) => {
       const world = worldOf(e);
       this.callbacks.onCursor?.(world);
-      if (drag?.mode === "item") this.tool?.dragMove(world);
+      if (drag?.mode === "item") this.tool?.dragMove(world, e);
       else if (drag?.mode === "box") this.tool?.boxMove?.(drag.startWorld, world);
       else if (!drag || drag.mode === "undecided") this.tool?.hover?.(world, e);
     };
@@ -562,7 +563,7 @@ export class BoardView {
         drag.x = e.clientX;
         drag.y = e.clientY;
       } else if (drag.mode === "item") {
-        this.tool?.dragMove(worldOf(e));
+        this.tool?.dragMove(worldOf(e), e);
       } else if (drag.mode === "box") {
         this.tool?.boxMove?.(drag.startWorld, worldOf(e));
       }

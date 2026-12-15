@@ -20,6 +20,7 @@
 #include "pcb_find.h"
 #include "pcb_net_inspector.h"
 #include "pcb_inspect.h"
+#include "pcb_measure.h"
 #include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
@@ -50,6 +51,7 @@
 #include <fstream>
 #include <iterator>
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -951,6 +953,220 @@ json pointEditStep( int aBoard, const json& aStep )
     // The selection goes with the step (as the page's next click elsewhere)
     PointEditEnd( aBoard );
     SelectionSet( aBoard, "[]" );
+    return out;
+}
+
+
+/// M11 f4: a "pcbMeasure" step, {"at": "outside" | "pad", "units"?: "mm"|"in"|"mils", "grid"?: mm (0.1),
+/// "events": [["motion"|"click"|"down"|"up", x, y, mods?] | ["cancel"] | ["units", name] | ["expect", {...}]]}:
+/// pcbnew's Measure tool (pcb_measure.h) on the copy, points in mm from the step's base: "outside" is 8 mm
+/// up and left of the board outline's top left corner (rounded to the mm: nothing there to snap to), "pad"
+/// the first footprint whose origin is one of its pads' centre (a snap target with pcbnew's magnetic
+/// settings, which snap to pads only in the router) with no other anchor near it: pcbnew snaps to the nearest
+/// anchor, and a teardrop's zone has a corner 1 µm off its pad's centre (complex_hierarchy's C104), as may a
+/// track's end or a zone's corner. The tool starts with the step and ends with it, through
+/// the copy's viewer (its viewport centred on the base, as the page's: the view's scale sets pcbnew's snap
+/// distance). An "expect" checks the last answer: "active", "originSet", "visible" (as given), "origin" and
+/// "end" ([x, y] mm from the base), "text" (each a part of one of the ruler's strings), "changed" (the
+/// viewer's render differs from the one before it in the step: the ruler drawn, redrawn or gone).
+/// {"ok", "base", "pad"?, "calls", "checks"}.
+json measureStep( int aBoard, const json& aStep )
+{
+    using namespace SHAREDCOPPER;
+
+    BOARD*    board = GetBoard( aBoard );
+    VECTOR2I  base;
+    json      out = { { "ok", true }, { "calls", json::array() }, { "checks", json::array() } };
+    const std::string at = aStep.value( "at", "outside" );
+
+    if( at == "pad" )
+    {
+        bool found = false;
+
+        // The anchors of the board's tracks, vias and zones (teardrops' too) that are not a point itself
+        // but within 0.2 mm of it (the click is 36 µm off the target)
+        auto crowded = [&]( const VECTOR2I& aPt ) -> bool
+        {
+            auto near = [&]( const VECTOR2I& aOther )
+            {
+                return aOther != aPt && ( aOther - aPt ).EuclideanNorm() < 200000;
+            };
+
+            for( PCB_TRACK* t : board->Tracks() )
+            {
+                if( near( t->GetStart() ) || near( t->GetEnd() ) )
+                    return true;
+            }
+
+            for( ZONE* z : board->Zones() )
+            {
+                for( auto it = z->Outline()->CIterate(); it; ++it )
+                {
+                    if( near( *it ) )
+                        return true;
+                }
+            }
+
+            return false;
+        };
+
+        for( FOOTPRINT* fp : board->Footprints() )
+        {
+            for( PAD* pad : fp->Pads() )
+            {
+                if( pad->GetPosition() == fp->GetPosition() && !crowded( pad->GetPosition() ) )
+                {
+                    base = pad->GetPosition();
+                    out["pad"] = { { "ref", fp->GetReference().ToStdString() },
+                                   { "number", pad->GetNumber().ToStdString() } };
+                    found = true;
+                    break;
+                }
+            }
+
+            if( found )
+                break;
+        }
+
+        if( !found )
+            return { { "ok", false }, { "error", "no footprint has its origin on a pad" } };
+    }
+    else
+    {
+        BOX2I bb = board->GetBoardEdgesBoundingBox();
+
+        if( bb.GetWidth() == 0 )
+            bb = board->GetBoundingBox();
+
+        auto mmFloor = []( int aV ) { return (int) std::floor( aV / 1e6 ) * 1000000; };
+        base = VECTOR2I( mmFloor( bb.GetX() ) - 8000000, mmFloor( bb.GetY() ) - 8000000 );
+    }
+
+    out["base"] = { base.x, base.y };
+
+    int v = ViewerOfBoard( aBoard );
+
+    if( !v )
+        v = ViewerCreate( aBoard, 1200, 900 );
+
+    const double grid = aStep.value( "grid", 0.1 ) * 1e6;
+
+    ViewerSetViewport( v, base.x - 12e6, base.y - 9e6, 20000 );
+    ViewerSetGrid( v, grid, grid, 0, 0, true, true );
+
+    std::vector<uint8_t> image;
+
+    auto render = [&]() -> std::vector<uint8_t>
+    {
+        ViewerRender( v, true );
+        const uint8_t* px = ViewerPixels( v );
+
+        if( !px )
+            return {};
+
+        return std::vector<uint8_t>( px, px + (size_t) ViewerWidth( v ) * ViewerHeight( v ) * 4 );
+    };
+
+    image = render();
+
+    json last;
+
+    auto take = [&]( const std::string& aAnswer )
+    {
+        last = json::parse( aAnswer );
+
+        if( !last.value( "ok", false ) )
+            out["ok"] = false;
+
+        out["calls"].push_back( last );
+    };
+
+    auto mm = [&]( const json& aPt ) -> json
+    {
+        return { base.x + (int) std::lround( aPt[0].get<double>() * 1e6 ), base.y + (int) std::lround( aPt[1].get<double>() * 1e6 ) };
+    };
+
+    take( PcbMeasureStart( aBoard, json{ { "units", aStep.value( "units", "mm" ) } }.dump() ) );
+
+    for( size_t i = 0; i < aStep.value( "events", json::array() ).size(); i++ )
+    {
+        const json&       e = aStep["events"][i];
+        const std::string type = e[0];
+
+        if( type == "expect" )
+        {
+            const json& want = e[1];
+            json        check = { { "event", i }, { "ok", true } };
+            json        why = json::array();
+
+            for( const char* k : { "active", "originSet", "visible" } )
+            {
+                if( want.contains( k ) && last.value( k, !want[k].get<bool>() ) != want[k].get<bool>() )
+                    why.push_back( k );
+            }
+
+            for( const char* k : { "origin", "end" } )
+            {
+                if( want.contains( k ) && last.value( k, json() ) != mm( want[k] ) )
+                    why.push_back( k );
+            }
+
+            for( const json& t : want.value( "text", json::array() ) )
+            {
+                bool found = false;
+
+                for( const json& s : last.value( "strings", json::array() ) )
+                    found = found || s.get<std::string>().find( t.get<std::string>() ) != std::string::npos;
+
+                if( !found )
+                    why.push_back( "text " + t.get<std::string>() );
+            }
+
+            if( want.contains( "changed" ) )
+            {
+                std::vector<uint8_t> now = render();
+                const bool           changed = !now.empty() && now != image;
+
+                check["changed"] = changed;
+
+                if( changed != want["changed"].get<bool>() )
+                    why.push_back( "changed" );
+
+                image = std::move( now );
+            }
+
+            if( !why.empty() )
+            {
+                check["ok"] = false;
+                check["failed"] = why;
+                check["got"] = last;
+                out["ok"] = false;
+            }
+
+            out["checks"].push_back( check );
+            continue;
+        }
+
+        if( type == "units" )
+        {
+            take( PcbMeasureStart( aBoard, json{ { "units", e[1] } }.dump() ) );
+            continue;
+        }
+
+        json req = { { "type", type } };
+
+        if( e.size() > 2 )
+        {
+            json p = mm( json::array( { e[1], e[2] } ) );
+            req["x"] = p[0];
+            req["y"] = p[1];
+            req["mods"] = e.size() > 3 ? e[3].get<int>() : 0;
+        }
+
+        take( PcbMeasureEvent( aBoard, req.dump() ) );
+    }
+
+    PcbMeasureStop( aBoard );
     return out;
 }
 
@@ -2593,6 +2809,14 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                 out["error"] = "expected " + std::to_string( step.value( "expectGroups", 0 ) ) + " groups";
                 stepOk = false;
             }
+        }
+        else if( what == "pcbMeasure" )
+        {
+            // M11 f4: pcbnew's Measure tool on copy `me` (measureStep()): nothing is an op
+            json r = measureStep( aBoards[me], step );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
         }
         else if( what == "draw" )
         {

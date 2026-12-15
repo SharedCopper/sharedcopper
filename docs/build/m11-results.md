@@ -905,3 +905,32 @@ project's P20 listed the `⋯` menu's entries without the inspection tools (the 
 master's `2fa22b2` (a4 and a5: KiCad patches 0119-0122; f3's became 0123-0125): native and wasm rebuilt, and
 net-find-smoke, inspect-smoke, via-stitch-smoke, net-find (10/10), inspect (7/7) and project (20/20) on both
 renderers, green.
+
+## Increment f4: the Measure tool
+
+KiCad patches 0126 and 0127. 0126 splits PCB_VIEWER_TOOLS::MeasureTool's loop into a run with a step per event, which
+the tool's own loop and a host drive alike (HostStart/HostEvent/HostStop: the host gives the units, the board
+editor's magnetic settings without a frame). 0127 puts the ruler's drop shadows behind its lines on every GAL (on
+GAL_MODERN, WebGPU's, they covered them). The core: `core-harness/src/pcb_measure.h` (start, events, stop; the ruler
+in the board's view, its origin, end and figures). The page: `app/src/collab/measure.ts`, Ctrl+Shift+M (Alt+Shift+M
+too) and Measure Tool in the toolbar's `⋯` menu; nothing is an op and only the person measuring sees the ruler.
+
+Findings: with pcbnew's default magnetic settings the tool snaps to footprint origins, track ends and zone corners
+(teardrops included), not pad centres. At fit zoom the snap distance (screen pixels) is millimetres.
+
+### Core (`scripts/measure/smoke.sh`)
+
+4 steps on pic_programmer, complex_hierarchy and video (two clicks 3 x 4 mm apart: "r: 5.000 mm" and the figures in
+mm, mils and inches, the viewer's render changing as the ruler shows, moves and goes; a drag 4.8 x 6.4 mm: 8 mm;
+Shift's 45° steps; a click 36 µm off a footprint's origin pad snapping to it, Esc clearing, Esc ending): 4/4 converge
+on every project, native == wasm.
+
+### Two browsers (`scripts/measure-test.sh`, Cairo and WebGPU)
+
+M1-M5, 5/5 on both renderers: Ctrl+Shift+M and two clicks (the ruler drawn along its path, "r: 5.000 mm" in the
+status bar); a left drag (10 mm); Ctrl+C copying the figures; Esc clearing, Esc again back to Select; the `⋯` menu's
+entry, no op, and Bob's page with no ruler.
+
+### Size
+
+`kicad-web-core.wasm` 45.57 MiB raw (47,786,641 bytes), built on master `283255f` (a4, a5, f2 and f3).

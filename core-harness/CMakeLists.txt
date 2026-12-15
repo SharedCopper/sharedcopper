@@ -247,6 +247,7 @@ add_library( core_harness_common STATIC
     src/mcad.cpp
     src/pad_properties.cpp
     src/pcb_drawing.cpp
+    src/pcb_measure.cpp
     src/pcb_exports.cpp
     src/placement.cpp
     src/point_edit.cpp

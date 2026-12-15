@@ -74,6 +74,14 @@ for name in names:
                 extra = f" user={[x['name'] for x in p.get('bom', []) if not x.get('builtIn')]} formats={[x['name'] for x in p.get('formats', []) if not x.get('builtIn')]}"
                 if res.get("error"):
                     extra += f" refused={res.get('error')!r}"
+            elif s.get("do") == "pcbMeasure":
+                checks = res.get("checks", [])
+                extra = f" checks {sum(1 for c in checks if c.get('ok'))}/{len(checks)}" + (f" pad={res['pad']}" if res.get("pad") else "")
+                if res.get("error"):
+                    extra += f" error={res['error']!r}"
+                for c in checks:
+                    if not c.get("ok"):
+                        extra += f" FAILED@{c.get('event')}:{c.get('failed')} got={json.dumps(c.get('got'))[:300]}"
             if "previewMatches" in s:
                 extra += f" preview={'same' if s['previewMatches'] else 'DIFFERS'}"
             if side == "native":
