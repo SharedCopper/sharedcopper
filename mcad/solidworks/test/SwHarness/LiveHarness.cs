@@ -130,14 +130,15 @@ namespace SharedCopper.SolidWorks.Harness
                     });
                     var made = b.AddCopperArea("F.Cu", a.Length > 5 ? (a[5] == "-" ? "" : a[5]) : "GND", new Region { Outer = square });
                     b.Save();
-                    Say("feature " + made.FeatureName);
+                    // Its feature id: the commands below take it (a name has spaces)
+                    Say($"feature {made.FeatureId} {made.FeatureName}");
                     b.AssemblyDoc.ForceRebuild3(false);
                     break;
                 }
                 case "drag":
                 {
-                    // drag <feature> x0 y0 x1 y1: a corner of a copper area or keepout (board coordinates, y down)
-                    var e = b.State.Entries.First(x => x.FeatureName == a[1]);
+                    // drag <feature id> x0 y0 x1 y1: a corner of a copper area or keepout (board coordinates, y down)
+                    var e = b.State.Entries.First(x => x.FeatureId == int.Parse(a[1]));
                     Say($"dragged {b.DragCorner(e, new Pt(D(2), -D(3)), new Pt(D(4), -D(5)))} point(s)");
                     b.Save();
                     b.AssemblyDoc.ForceRebuild3(false);
@@ -145,7 +146,7 @@ namespace SharedCopper.SolidWorks.Harness
                 }
                 case "delete":
                 {
-                    b.Delete(b.State.Entries.First(x => x.FeatureName == a[1]));
+                    b.Delete(b.State.Entries.First(x => x.FeatureId == int.Parse(a[1])));
                     b.Save();
                     b.AssemblyDoc.ForceRebuild3(false);
                     break;

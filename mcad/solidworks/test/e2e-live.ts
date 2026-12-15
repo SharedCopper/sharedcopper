@@ -222,7 +222,8 @@ try {
   // 3
   await mcp("move_items", { board: BOARD, items: [M], dxMm: 1.5, dyMm: -1, note: "MCAD e2e test: moved, then moved back" });
   undo.set(M, () => mcp("move_items", { board: BOARD, items: [M], dxMm: -1.5, dyMm: 1, note: "MCAD e2e test: moved back" }));
-  const applied = await waitFor(/^live: Applied the board's changes: 1 accepted/);
+  // The footprint and each of its pads
+  const applied = await waitFor(/^live: Applied the board's changes: \d+ accepted\.$/);
   check(`the board moves ${M}: applied in SolidWorks, live`, !!applied, applied?.text ?? last(/Applied|held|failed/));
   say(`mates ${snapshot}`);
   const kept = await waitFor(/^mates /);
@@ -233,7 +234,7 @@ try {
   const copperBefore = await copper();
   const [x0, y0] = [Math.round(cx) - 2, Math.round(cy) - 2];
   say(`copper ${x0} ${y0} ${x0 + 4} ${y0 + 4} -`);
-  const feature = (await waitFor(/^feature /))?.text.slice("feature ".length) ?? "";
+  const feature = /^feature (\d+)/.exec((await waitFor(/^feature \d+/))?.text ?? "")?.[1] ?? "0";
   const auto = await waitFor(/^live: Sent 1 change\(s\): applied on the board \(1 accepted\)/);
   check("a new copper area goes in at once (auto-apply)", !!auto, auto?.text ?? last(/Sent|failed/));
   const made = (await copper()).filter((k) => !copperBefore.includes(k));
@@ -271,7 +272,7 @@ try {
   // 6
   await undo.get(M)!();
   undo.delete(M);
-  const back = await waitFor(/^live: Applied the board's changes: 1 accepted/);
+  const back = await waitFor(/^live: Applied the board's changes: \d+ accepted\.$/);
   say(`mates ${snapshot}`);
   const kept2 = await waitFor(/^mates /);
   check(`the board moves ${M} back: applied, every mate kept`, !!back && kept2?.text === "mates ok", `${back?.text}; ${kept2?.text}`);
