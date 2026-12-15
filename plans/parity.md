@@ -1373,6 +1373,41 @@ Findings (increment f1):
 - Board Setup's pieces never carried the drc_exclusions; the board piece is new, and its keyed state is base64url
   of DRC_EXCLUSION's sort key (a protobuf string, not text).
 
+Decisions (increment f2, Claude, 2026-12-15; checked against master `03571ec`: the board page has net highlighting
+(one net, `ViewerHighlightNet`), a name list (`ListNets`), and nothing for find, net lengths, select-all-of-a-net,
+rename or delete; the schematic's Find, `sch_find.h` and `schematic/find-panel.ts`, is the model):
+- **Find in the page's core** (`core-harness/src/pcb_find.h`): DIALOG_FIND's `search()` on the live board, its
+  options (Match case, Words, Wildcards; Search footprint reference designators, values, other text items, DRC
+  markers, net names; hidden fields with "all fields") as EDA_SEARCH_DATA, and its hit order (footprints, board
+  texts, zones, markers, nets), each through the item's own `Matches()`. A hit is shown as
+  PCB_SELECTION_TOOL::FindItem does: a net selects all its items (`SelectAllItemsOnNet`), anything else is selected;
+  both centre the view. Find is the page's own (selection is local): no ops.
+- **The Find panel**: a card as the schematic's, Ctrl+F opening it with the find text from a single selected
+  footprint or text (ShowFindDialog), F3 / Shift+F3 Find Next / Previous, KiCad's status texts ("Hit(s): 1 / 4").
+- **Net inspector in the page's core** (`core-harness/src/pcb_net_inspector.h`): PCB_NET_INSPECTOR_PANEL's
+  `calculateNets()` sequence copied out of the wx panel (it is a private member): LENGTH_DELAY_CALCULATION's
+  `CalculateLengthDetails` per net (pads, vias, via length, track length, pad-to-die, total) and the ratsnest's
+  unrouted length. Nets listed are the ones board items use (master's board file has no net list, so that is what a
+  fresh load of the same board has, on every copy).
+- **The panel**: a card from the board's Inspect menu, nets grouped by net class (the panel's default), a filter,
+  sortable columns; a row highlights its net (several rows, several nets: `SetHighlight(true, code, true)`), and its
+  menu selects all its items. Lengths in the page's units.
+- **Rename and Delete net are ops**: nets are carried by name in each item's state, so a rename is one op group
+  changing every item on the net (KiCad's `onRenameSelectedNet` sequence through a BOARD_COMMIT, so it can be
+  undone where KiCad's cannot), refused for a name in use as KiCad's; Delete Net sets its items to no net in one
+  group. Confirmation is inline.
+- Left for later: Add Net (a net with no items is not kept by the board file), net chains' rows, the panel's
+  per-layer columns and its custom group rules.
+
+Steps (increment f2):
+1. [ ] Core `pcb_find.cpp` and `pcb_net_inspector.cpp`, smoke steps (`scripts/net-find/`): find hits per option ==
+   a scan of the saved board, the inspector's pad and via counts and track lengths == a Python count over the
+   saved `.kicad_pcb` (kicad-cli has no net length report),
+   rename and delete converge on three copies and undo, native == wasm — current
+2. [ ] Find panel and net inspector panel; e2e (Cairo and WebGPU)
+3. [ ] Gemini 4 Neon review, docs
+4. [ ] Every suite, merge
+
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`
 (branch `m11a-web`: the pin and `patches/kicad/` applied). Done before it, in m4-followups (2026-12-12): differential
