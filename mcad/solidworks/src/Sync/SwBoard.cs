@@ -85,7 +85,7 @@ namespace SharedCopper.SolidWorks.Sync
                 throw new InvalidOperationException($"couldn't save {path}: error {err}, warning {warn}");
         }
 
-        void Activate(IModelDoc2 doc)
+        internal void Activate(IModelDoc2 doc)
         {
             int err = 0;
             _sw.ActivateDoc3(doc.GetTitle(), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref err);
@@ -211,6 +211,11 @@ namespace SharedCopper.SolidWorks.Sync
         /// </summary>
         public string Apply(IdxMessage msg, string by = "SolidWorks")
         {
+            using (Quiet()) return ApplyCore(msg, by);
+        }
+
+        string ApplyCore(IdxMessage msg, string by)
+        {
             if (msg.Kind == "baseline" || msg.Kind == "")
             {
                 if (msg.Board == null) Log.Add("baseline has no board outline: taken as a supplementary (copper) baseline");
@@ -276,7 +281,35 @@ namespace SharedCopper.SolidWorks.Sync
             return IdxWriter.Answer(msg, accepts.ToList(), comments.ToList(), by);
         }
 
-        void Rebuild()
+        int _quiet;
+
+        /// <summary>
+        /// While open, the board part's FeatureManager tree and view don't update: with a feature per copper item,
+        /// redrawing them after each sketch edit is most of an edit's time. Restored when the last one closes.
+        /// </summary>
+        internal IDisposable Quiet()
+        {
+            if (_quiet++ == 0)
+            {
+                _part.FeatureManager.EnableFeatureTree = false;
+                if (_part.ActiveView is IModelView v) v.EnableGraphicsUpdate = false;
+            }
+            return new Done(() =>
+            {
+                if (--_quiet > 0) return;
+                _part.FeatureManager.EnableFeatureTree = true;
+                if (_part.ActiveView is IModelView v) v.EnableGraphicsUpdate = true;
+            });
+        }
+
+        sealed class Done : IDisposable
+        {
+            Action _a;
+            public Done(Action a) { _a = a; }
+            public void Dispose() { _a?.Invoke(); _a = null; }
+        }
+
+        internal void Rebuild()
         {
             Trace("rebuild");
             _part.ForceRebuild3(false);
@@ -285,7 +318,7 @@ namespace SharedCopper.SolidWorks.Sync
         }
 
         /// <summary>Make SolidWorks show @o (create or update), and record it as agreed.</summary>
-        Entry Ensure(IdxObject o)
+        internal Entry Ensure(IdxObject o)
         {
             Trace($"ensure {o.Kind} {o.Id}");
             var e = State.Find(o.Id) ?? State.FindKey(o.Key);
@@ -341,7 +374,7 @@ namespace SharedCopper.SolidWorks.Sync
                 _holesGone.Add((e, HoleLoops(h)));
                 _holesDirty = true;
             }
-            else if (_geo.Features().TryGetValue(e.FeatureId, out var f)) _geo.Delete(f);
+            else if (_geo.Feature(e.FeatureId, e.FeatureName) is IFeature f) _geo.Delete(f);
             State.Entries.Remove(e);
         }
 
@@ -391,7 +424,8 @@ namespace SharedCopper.SolidWorks.Sync
         {
             e.Part = BoardPartName;
             var loops = b.Outline.SelectMany(r => new[] { r.Outer }.Concat(r.Holes)).ToList();
-            if (_geo.Features().TryGetValue(e.FeatureId, out var f) && e.FeatureId != 0)
+            var f = _geo.Feature(e.FeatureId, e.FeatureName);
+            if (f != null)
             {
                 InPlaceEdit(SwGeometry.SketchFeatureOf(f), "board outline", loops, true);
                 var old = e.Agreed as BoardObj;
@@ -410,7 +444,8 @@ namespace SharedCopper.SolidWorks.Sync
         {
             e.Part = BoardPartName;
             var list = loops.ToList();
-            if (e.FeatureId != 0 && _geo.Features().TryGetValue(e.FeatureId, out var f))
+            var f = _geo.Feature(e.FeatureId, e.FeatureName);
+            if (f != null)
             {
                 InPlaceEdit(SwGeometry.SketchFeatureOf(f), o.Label, list, o.Editable);
                 if (f.IsSuppressed()) f.SetSuppression2((int)swFeatureSuppressionAction_e.swUnSuppressFeature, (int)swInConfigurationOpts_e.swAllConfiguration, null);
@@ -917,6 +952,11 @@ namespace SharedCopper.SolidWorks.Sync
         /// </summary>
         public (int accepted, int rejected) TakeAnswer(IdxMessage answer)
         {
+            using (Quiet()) return TakeAnswerCore(answer);
+        }
+
+        (int accepted, int rejected) TakeAnswerCore(IdxMessage answer)
+        {
             string Norm(string s) => DateTime.TryParse(s, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var t) ? IdxWriter.Iso(t) : s;
             var p = State.Pending.FirstOrDefault(x => Norm(x.Id) == Norm(answer.Modified ?? answer.Created));
             if (p == null) throw new InvalidOperationException($"no proposal of ours is waiting for an answer dated {answer.Modified}");
@@ -947,7 +987,7 @@ namespace SharedCopper.SolidWorks.Sync
                     if (pc.Before == null)
                     {
                         // Our new object, refused: suppressed, kept for the person to delete or change
-                        if (e != null && _geo.Features().TryGetValue(e.FeatureId, out var f))
+                        if (e != null && _geo.Feature(e.FeatureId, e.FeatureName) is IFeature f)
                             f.SetSuppression2((int)swFeatureSuppressionAction_e.swSuppressFeature, (int)swInConfigurationOpts_e.swAllConfiguration, null);
                         if (e != null) e.Rejected = true;
                         Log.Add($"{pc.Now?.Label}: refused by the board{(tr.Description != null ? $" ({tr.Description})" : "")}; its feature is suppressed");
@@ -988,7 +1028,7 @@ namespace SharedCopper.SolidWorks.Sync
             c.HasBounds = true;
             c.InstanceName = c.Id.Number;
             var e = new Entry { Id = c.Id, Current = c };
-            EnsureBody(e, c, ObjKind.Copper, new[] { region.Outer }.Concat(region.Holes), Shown(c), AreaColor, 0, $"Copper area {layer} {net}");
+            EnsureBody(e, c, ObjKind.Copper, new[] { region.Outer }.Concat(region.Holes), Shown(c), AreaColor, 0, $"Copper area {layer}{(string.IsNullOrEmpty(net) ? "" : " " + net)}");
             State.Entries.Add(e);
             Rebuild();
             return e;
@@ -1000,7 +1040,7 @@ namespace SharedCopper.SolidWorks.Sync
         public void Redraw(Entry e, IEnumerable<Region> regions)
         {
             Activate(_part);
-            var f = _geo.Features()[e.FeatureId];
+            var f = _geo.Feature(e.FeatureId, e.FeatureName) ?? throw new KeyNotFoundException($"{e.FeatureName} is gone");
             _geo.Redraw(SwGeometry.SketchFeatureOf(f), regions.SelectMany(r => new[] { r.Outer }.Concat(r.Holes)), true);
             Rebuild();
         }
@@ -1009,7 +1049,7 @@ namespace SharedCopper.SolidWorks.Sync
         public int DragCorner(Entry e, Pt from, Pt to)
         {
             Activate(_part);
-            var sk = SwGeometry.SketchFeatureOf(_geo.Features()[e.FeatureId]);
+            var sk = SwGeometry.SketchFeatureOf(_geo.Feature(e.FeatureId, e.FeatureName) ?? throw new KeyNotFoundException($"{e.FeatureName} is gone"));
             _part.ClearSelection2(true);
             sk.Select2(false, 0);
             _part.EditSketch();
@@ -1041,7 +1081,7 @@ namespace SharedCopper.SolidWorks.Sync
                 comp.Select4(false, null, false);
                 _asm.EditDelete();
             }
-            else _geo.Delete(_geo.Features()[e.FeatureId]);
+            else _geo.Delete(_geo.Feature(e.FeatureId, e.FeatureName) ?? throw new KeyNotFoundException($"{e.FeatureName} is gone"));
             Rebuild();
         }
 

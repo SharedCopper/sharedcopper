@@ -294,6 +294,17 @@ namespace SharedCopper.SolidWorks.Sync
             return d;
         }
 
+        /// <summary>
+        /// The feature with @id, found by @name first (a board has a feature per copper item: walking them all for
+        /// each one is slow), else by walking the tree (renamed by hand). Null if it's gone.
+        /// </summary>
+        public IFeature Feature(int id, string name)
+        {
+            if (id == 0) return null;
+            if (!string.IsNullOrEmpty(name) && _doc is IPartDoc part && part.FeatureByName(name) is IFeature f && f.GetID() == id) return f;
+            return Features().TryGetValue(id, out var g) ? g : null;
+        }
+
         public static ISketch SketchOf(IFeature f)
         {
             if (f.GetTypeName2() == "ProfileFeature") return (ISketch)f.GetSpecificFeature2();

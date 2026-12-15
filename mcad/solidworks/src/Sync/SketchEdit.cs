@@ -423,10 +423,12 @@ namespace SharedCopper.SolidWorks.Sync
             return sketch;
         }
 
+        /// <summary>Out of the sketch without rebuilding: on a board with a feature per copper item, a rebuild after
+        /// each sketch rebuilds everything after it (5 s a pad on 700 pads). The caller rebuilds once at the end.</summary>
         void End()
         {
             _doc.ClearSelection2(true);
-            _doc.SketchManager.InsertSketch(true);
+            _doc.SketchManager.InsertSketch(false);
             _geo.UseModelPlane();
         }
     }

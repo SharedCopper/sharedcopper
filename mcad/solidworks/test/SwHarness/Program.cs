@@ -66,10 +66,23 @@ namespace SharedCopper.SolidWorks.Harness
                     case "mates-pull": return MatesPull(args[1], args[2]);
                     case "mates-build-any": return MatesBuild(args[1], args[2], args[3]);
                     case "components":
-                        foreach (var c in SyncState.Load(Path.GetFullPath(args[1])).Entries.Select(e => e.Current ?? e.Agreed).OfType<ComponentObj>())
+                    {
+                        // Board coordinates, Y down (KiCad's): the outline's box, then each component
+                        var objs = SyncState.Load(Path.GetFullPath(args[1])).Entries.Select(e => e.Current ?? e.Agreed).ToList();
+                        foreach (var bo in objs.OfType<BoardObj>())
+                        {
+                            var pts = bo.Outline.Select(r => r.Outer).SelectMany(l => l.IsCircle
+                                ? new[] { new Pt(l.Center.X - l.Radius, l.Center.Y - l.Radius), new Pt(l.Center.X + l.Radius, l.Center.Y + l.Radius) }
+                                : l.Segs.Select(s => s.A)).ToList();
+                            if (pts.Count > 0)
+                                Console.WriteLine($"board {Geo.Fmt(pts.Min(p => p.X))} {Geo.Fmt(-pts.Max(p => p.Y))} {Geo.Fmt(pts.Max(p => p.X))} {Geo.Fmt(-pts.Min(p => p.Y))}");
+                        }
+                        foreach (var c in objs.OfType<ComponentObj>())
                             Console.WriteLine($"component {c.Ref} {Geo.Fmt(c.Placement.Tx)} {Geo.Fmt(-c.Placement.Ty)} {(c.Bottom ? "bottom" : "top")}");
                         return 0;
+                    }
                     case "live": return LiveHarness.Run(args[1]);
+                    case "bench-inplace": return BenchInPlace(args[1], int.Parse(args[2]));
                     default:
                         Console.Error.WriteLine("usage: see Program.cs");
                         return 2;
@@ -296,6 +309,39 @@ namespace SharedCopper.SolidWorks.Harness
                 var ok = CheckClean(b, "pull") & bad.Count == 0;
                 b.Close();
                 return ok ? 0 : 1;
+            }
+        }
+
+        /// <summary>
+        /// Times moving @n read-only copper items 0.1 mm in place (as a footprint move on the board does to its pads),
+        /// then the one rebuild, on an imported board. Nothing is saved.
+        /// </summary>
+        static int BenchInPlace(string asm, int n)
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var b = SwBoard.Open(sw.Sw, Path.GetFullPath(asm));
+                var shift = new Affine { Tx = 0.1 };
+                var items = b.State.Entries.Select(e => e.Agreed).OfType<CopperObj>().Where(c => !c.Editable).Take(n).ToList();
+                b.Activate(b.BoardPart);
+                var t0 = DateTime.Now;
+                DateTime t1, t2;
+                using (b.Quiet())
+                {
+                    foreach (var c in items)
+                    {
+                        var moved = (CopperObj)c.Clone();
+                        moved.Regions = moved.Regions.Select(r => Geo.Transformed(r, shift)).ToList();
+                        b.Ensure(moved);
+                    }
+                    t1 = DateTime.Now;
+                    b.Rebuild();
+                    t2 = DateTime.Now;
+                }
+                Console.WriteLine($"bench: {items.Count} copper item(s) in place in {(t1 - t0).TotalSeconds:F1} s ({(t1 - t0).TotalSeconds / Math.Max(1, items.Count):F2} s each), then the rebuild {(t2 - t1).TotalSeconds:F1} s");
+                foreach (var l in b.Log) Console.WriteLine("log: " + l);
+                b.Close();
+                return 0;
             }
         }
 
