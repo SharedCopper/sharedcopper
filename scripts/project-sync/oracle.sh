@@ -100,6 +100,7 @@ EOF
     log "oracle: our update failed on $name ($d/ours.log)"; status=1; continue; }
 
   python3 -I "$ROOT/scripts/project-sync/compare.py" "$d/kicad/$name.kicad_pcb" "$d/ours.json.copy0.kicad_pcb" "$d/api.txt" "$d/ours.json" \
+    "$d/kicad/netlist.net" \
     | tee "$d/compare.txt" | sed "s/^/$name: /" || status=1
 done
 cat "$OUT"/*/compare.txt >"$OUT/summary.txt" 2>/dev/null || true

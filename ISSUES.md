@@ -25,17 +25,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** every docker build on sentinel that starts from a ghcr.io base fails until the login is fixed
   or removed (a change on sentinel: Cameron's call).
 
-## project-sync-oracle fails since patch 0111: stock kicad-cli marks swapped footprints Do not place
-
-- **What:** `scripts/project-sync/oracle.sh` (step `project-sync-oracle` of `scripts/compare/m10-all.sh`) exits 1 on
-  2026-12-14 (M11 c3's gate, tree `~/build/SharedCopper-de435a0a`): every footprint Update PCB swaps differs only
-  in `attr`, KiCad `["smd", "dnp"]` vs ours `["smd"]` (video's C2-C36, complex_hierarchy's Q304
-  `["through_hole", "dnp"]`). The oracle is the pristine pinned KiCad, which has the bug patch 0111 fixes.
-- **Reproduce:** `bash scripts/project-sync/smoke.sh && bash scripts/project-sync/oracle.sh build/project-sync/fplib`
-  on a tree with the native harness and oracle built.
-- **Why it matters:** the step is red on every gate run from now on, so a real Update PCB difference from KiCad would
-  hide behind it.
-
 ## The server exited silently once during the git remote test on Windows
 
 - **Priority:** low. Production is Linux; Windows stays supported, but with little time spent on it (Cameron,

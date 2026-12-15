@@ -3,8 +3,13 @@
 footprint: library id, value, side, position, rotation, fields, pad nets and attributes, and the
 board's net names. UUIDs are not compared (KiCad gives new library items random ones).
 
-  compare.py <kicad board> <our board> [<kicad api output> <our sync json>]
-Exit 1 if they differ."""
+One difference is known and only reported: the pinned KiCad marks a footprint "Do not place" when
+the update keeps it (no library footprint to replace it with, or replacement off) while the schematic
+asks for another footprint (the bug patch 0111 fixes, kicad#26297). So KiCad's side may have an extra
+"dnp" attribute on a footprint whose library id isn't the netlist's.
+
+  compare.py <kicad board> <our board> [<kicad api output> <our sync json> [<netlist>]]
+Exit 1 if they differ (known differences aside)."""
 import json
 import re
 import sys
@@ -66,7 +71,15 @@ def footprints(path):
 
 a, anets = footprints(sys.argv[1])
 b, bnets = footprints(sys.argv[2])
+# The footprint the schematic asks for, by reference (KiCad's netlist)
+wanted = {}
+if len(sys.argv) > 5:
+    for comp in kids(kid(parse(open(sys.argv[5], encoding="utf-8").read()), "components") or ["components"], "comp"):
+        ref, fpid = kid(comp, "ref"), kid(comp, "footprint")
+        if ref and fpid:
+            wanted[ref[1]] = fpid[1]
 diffs = []
+known = []
 for ref in sorted(set(a) | set(b)):
     if ref not in a:
         diffs.append(f"{ref}: only ours")
@@ -78,8 +91,11 @@ for ref in sorted(set(a) | set(b)):
         diffs.append(f"{ref}: {len(a[ref])} vs {len(b[ref])} footprints")
         continue
     for x, y in zip(a[ref], b[ref]):
+        kept = ref in wanted and wanted[ref] != x["lib"]
         for k in x:
-            if x[k] != y[k]:
+            if k == "attr" and kept and x[k] != y[k] and [v for v in x[k] if v != "dnp"] == y[k]:
+                known.append(f"{ref}.attr: KiCad adds dnp to a kept footprint the schematic swaps (patch 0111)")
+            elif x[k] != y[k]:
                 diffs.append(f"{ref}.{k}: KiCad {json.dumps(x[k])[:200]} ours {json.dumps(y[k])[:200]}")
 if anets != bnets:
     diffs.append(f"nets: only KiCad's {sorted(set(anets) - set(bnets))[:10]}, only ours {sorted(set(bnets) - set(anets))[:10]}")
@@ -94,7 +110,12 @@ if len(sys.argv) > 4:
     if (k.get("error_count", 0), k.get("warning_count", 0), k.get("new_footprint_count", 0)) != (ours.get("errors"), ours.get("warnings"), ours.get("newFootprints")):
         diffs.append("report counts differ")
 
-print(f"{len(a)} footprints, {len(anets)} nets;{counts} {'identical' if not diffs else f'{len(diffs)} differences'}")
+print(f"{len(a)} footprints, {len(anets)} nets;{counts} {'identical' if not diffs else f'{len(diffs)} differences'}"
+      f"{f', {len(known)} known' if known else ''}")
 for d in diffs[:30]:
     print("  " + d)
+for d in known[:5]:
+    print("  known: " + d)
+if len(known) > 5:
+    print(f"  known: ... {len(known) - 5} more")
 sys.exit(1 if diffs else 0)
