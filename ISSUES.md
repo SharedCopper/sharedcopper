@@ -36,15 +36,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** the step is red on every gate run from now on, so a real Update PCB difference from KiCad would
   hide behind it.
 
-## Exchange test X2: changing one footprint returns two op groups
-
-- **What:** `scripts/exchange-test.sh` fails X2 on master `1845aca` (2026-12-14, sentinel tree
-  `~/build/SharedCopper-70bc8daa`) and on M11 c3's tree alike: Change Footprint on C14 (esp-xb2-head) answers
-  `"ops": 2` where the test expects one group; the copies converge and the footprint is changed.
-- **Reproduce:** `bash scripts/exchange-test.sh` (needs `.cache/testboards/esp-xb2-head`).
-- **Why it matters:** the step is red on every gate run, and if the second group is a separate undo step, one undo no
-  longer takes back one footprint change.
-
 ## The server exited silently once during the git remote test on Windows
 
 - **Priority:** low. Production is Linux; Windows stays supported, but with little time spent on it (Cameron,

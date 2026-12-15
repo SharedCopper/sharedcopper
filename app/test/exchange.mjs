@@ -173,11 +173,26 @@ try {
     const lib = pick.ref.startsWith("R") ? "Resistor_SMD" : "Capacitor_SMD";
     const target = { ref: pick.ref, libId: `${lib}:${pick.ref[0]}_0201_0603Metric` };
     const beforeInfo = pick;
-    const r = await ev(A, ([req, libs]) => window.sharedcopper.collab.exchangeFootprints(req, libs).then((x) => ({ ok: x.ok, error: x.error, ops: x.ops.length, results: x.results?.map((y) => y.message) })),
-      [{ exchanges: [target] }, [lib]]);
+    // One op for the footprint; the group may also carry the automatic refill of the zones the change left
+    // stale (modifies of zones, and of the vias and pads whose flashing the fill changed)
+    const r = await ev(A, async ([req, libs, ref]) => {
+      const collab = window.sharedcopper.collab;
+      const kiid = (await collab.list("FOOTPRINT")).find((f) => f.ref === ref)?.kiid;
+      const x = await collab.exchangeFootprints(req, libs);
+      const own = x.ops.filter((o) => o.kiid === kiid);
+      return {
+        ok: x.ok, error: x.error, ops: x.ops.length, own: own.length, ownKind: own[0]?.kind,
+        refillModifies: x.ops.filter((o) => o.kiid !== kiid).every((o) => o.kind === "modify"),
+        results: x.results?.map((y) => y.message),
+      };
+    }, [{ exchanges: [target] }, [lib], target.ref]);
     const c = await converged("X2 change");
     const bob = await info(B, target.ref);
-    step({ name: `X2 Alice changes ${target.ref}, Bob sees it`, ok: r.ok && r.ops === 1 && bob?.libId === target.libId && bob.x === beforeInfo.x && bob.y === beforeInfo.y, r, ...c });
+    step({
+      name: `X2 Alice changes ${target.ref} (one op, and the zone refill), Bob sees it`,
+      ok: r.ok && r.own === 1 && r.ownKind === "modify" && r.refillModifies && bob?.libId === target.libId && bob.x === beforeInfo.x && bob.y === beforeInfo.y,
+      r, ...c,
+    });
     const undone = await ev(A, () => window.sharedcopper.collab.session.undo());
     const u = await converged("X2 undo");
     const bobAfter = await info(B, target.ref);
