@@ -804,8 +804,9 @@ try {
       await pg.waitForFunction(() => window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 });
     });
     await p.click("#doc-menu-btn");
-    // (the ⋯ menu's editing entries, in their order)
-    const EDITS = "Board Setup…,Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Fabrication Outputs…";
+    // (the ⋯ menu's setup, inspection and editing entries, in their order)
+    const INSPECT = "Find…,Net Inspector,Board Statistics,Clearance Resolution,Constraints Resolution";
+    const EDITS = `Board Setup…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Fabrication Outputs…`;
     const projectMenu = await menuLabels(p);
     await p.keyboard.press("Escape");
     const projectMenuClosed = (await menuLabels(p)).length === 0;
@@ -849,7 +850,7 @@ try {
     await a.ctx.close();
     await b.ctx.close();
     step({
-      name: "P20 editor menu (Board Setup…, the bulk edits and Fabrication Outputs… first): Delete project… on a project, Delete board… (dialog, Esc) with a second page open: both pages say so, with a link back",
+      name: "P20 editor menu (Board Setup…, the inspection tools, the bulk edits and Fabrication Outputs… first): Delete project… on a project, Delete board… (dialog, Esc) with a second page open: both pages say so, with a link back",
       ok: projectMenu.join() === `${EDITS},Link MCAD tool…,Update Files…,Delete project…` && projectMenuClosed && boardMenu.join() === `${EDITS},Link MCAD tool…,Download Project File,Delete board…` &&
         asked?.open && asked.title === "Delete board" && asked.ok === "Delete board" &&
         asked.text === 'Delete "Menu board"? This removes it for everyone.' && asked.focused === "Cancel" &&
