@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 14 Dec 2026 15:04:12 -0800
+Subject: [PATCH] pcbnew: a via's and a pad's assignment copies their zone
+ layer overrides
+
+PCB_VIA's copy constructor copied the zone layer overrides (conditional
+flashing, saved as zone_layer_connections) after operator=, which left
+them out; PAD's operator= (which its copy constructor uses) left them out
+too. CopyFrom() and swapData() go through operator=, so setting an item
+from another's state, and undo or redo of a change to it, kept the
+overrides the item had, and a pad's copy (a footprint's commit image) had
+none.
+
+Copy them in operator=.
+---
+ pcbnew/pad.cpp       |  7 +++++++
+ pcbnew/pcb_track.cpp | 13 +++++++------
+ 2 files changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/pcbnew/pad.cpp b/pcbnew/pad.cpp
+index 038d27cd299cf0b0c2d2f9ff82b4f032aa150cf8..a2cc122551eca456e3ce08ec533b6f46facfe876 100644
+--- a/pcbnew/pad.cpp
++++ b/pcbnew/pad.cpp
+@@ -359,6 +359,13 @@ PAD& PAD::operator=( const PAD &aOther )
+     SetSubRatsnest( aOther.GetSubRatsnest() );
+     m_effectiveBoundingRadius = aOther.m_effectiveBoundingRadius;
+ 
++    // The zone connection a fill worked out is the pad's state too (saved as zone_layer_connections)
++    if( this != &aOther )
++    {
++        std::scoped_lock lock( m_dataMutex, aOther.m_dataMutex );
++        m_zoneLayerOverrides = aOther.m_zoneLayerOverrides;
++    }
++
+     return *this;
+ }
+ 
+diff --git a/pcbnew/pcb_track.cpp b/pcbnew/pcb_track.cpp
+index e4b510f494c49c8bafdee8574fea74bc6eeaa2cf..6e3df51a6314ef5606694c99f064617f28544337 100644
+--- a/pcbnew/pcb_track.cpp
++++ b/pcbnew/pcb_track.cpp
+@@ -156,12 +156,6 @@ PCB_VIA::PCB_VIA( const PCB_VIA& aOther ) :
+     PCB_VIA::operator=( aOther );
+ 
+     SetUuidDirect( aOther.m_Uuid );
+-
+-    for( size_t ii = 0; ii < m_zoneLayerOverrides.size(); ++ii )
+-    {
+-        m_zoneLayerOverrides[ii].store( aOther.m_zoneLayerOverrides[ii].load( std::memory_order_relaxed ),
+-                                        std::memory_order_relaxed );
+-    }
+ }
+ 
+ 
+@@ -176,6 +170,13 @@ PCB_VIA& PCB_VIA::operator=( const PCB_VIA &aOther )
+     m_padStack = aOther.m_padStack;
+     m_isFree = aOther.m_isFree;
+ 
++    // The zone connection a fill worked out is the via's state too (saved as zone_layer_connections)
++    for( size_t ii = 0; ii < m_zoneLayerOverrides.size(); ++ii )
++    {
++        m_zoneLayerOverrides[ii].store( aOther.m_zoneLayerOverrides[ii].load( std::memory_order_relaxed ),
++                                        std::memory_order_relaxed );
++    }
++
+     return *this;
+ }
+ 

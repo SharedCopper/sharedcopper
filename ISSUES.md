@@ -45,18 +45,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** the step is red on every gate run, and if the second group is a separate undo step, one undo no
   longer takes back one footprint change.
 
-## Placement test P1 on vme-wren: Alice's board after one undo differs from everyone's
-
-- **Status:** in progress — [Fix: placement P1 undo leaves Alice's board diverged (vme-wren)](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:6164873f-ecbe-4ffe-b4cf-c9b7296ef7be)
-
-- **What:** `scripts/placement-test.sh` fails P1 on vme-wren on master `1845aca` (2026-12-14, sentinel tree
-  `~/build/SharedCopper-70bc8daa`) and on M11 c3's tree alike (esp-xb2-head passes): Align to Top from the right-click
-  submenu is flagged, and after one undo Bob's board is back at the start while Alice's hash differs
-  (`"converged": false`).
-- **Reproduce:** `bash scripts/placement-test.sh` (needs `build/src/kicad/demos/vme-wren`).
-- **Why it matters:** the undoing client's board no longer matches the shared one: the next edit from it builds on a
-  different board.
-
 ## The server exited silently once during the git remote test on Windows
 
 - **Priority:** low. Production is Linux; Windows stays supported, but with little time spent on it (Cameron,

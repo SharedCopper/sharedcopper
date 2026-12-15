@@ -1,0 +1,172 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 14 Dec 2026 12:54:01 -0800
+Subject: [PATCH] zone filler: log the vias and pads whose zone connection a
+ fill changes
+
+ZONE_FILLER::Fill() works out every via's and pad's zone layer overrides
+again (conditional flashing), but changes them without telling its commit.
+Undo of the fill leaves them as the fill set them, and anything that reads
+the commit (SharedCopper's op groups for collaborators) never sees them, so
+the filling copy saves (zone_layer_connections ...) that no other copy has.
+
+With a commit, keep each item's overrides from before, and Modify() the
+vias and footprints whose zone connection changed (flashed layers, and a
+conditionally flashed layer kept from its zone), with their overrides as
+they were when the commit copies them.
+---
+ pcbnew/zone_filler.cpp | 120 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 120 insertions(+)
+
+diff --git a/pcbnew/zone_filler.cpp b/pcbnew/zone_filler.cpp
+index d376cc582742be0830e166c7736acfcfd9f647c0..2ebb0e2dea55100a53058d009e1b31d7a9bea7a4 100644
+--- a/pcbnew/zone_filler.cpp
++++ b/pcbnew/zone_filler.cpp
+@@ -38,6 +38,7 @@
+ #include <drc/drc_engine.h>
+ #include <zone.h>
+ #include <footprint.h>
++#include <layer_range.h>
+ #include <pad.h>
+ #include <pcb_shape.h>
+ #include <pcb_target.h>
+@@ -371,6 +372,61 @@ void appendZoneOutlineWithoutArcs( const ZONE* aZone, SHAPE_POLY_SET& aPolys )
+     aPolys.Append( outline );
+ }
+ 
++
++/// An item's zone layer overrides on every copper layer, F_Cu first.
++template <typename T>
++std::vector<ZONE_LAYER_OVERRIDE> zoneLayerOverrides( const T* aItem )
++{
++    std::vector<ZONE_LAYER_OVERRIDE> overrides;
++
++    for( PCB_LAYER_ID layer : LAYER_RANGE( F_Cu, B_Cu, MAX_CU_LAYERS ) )
++        overrides.push_back( aItem->GetZoneLayerOverride( layer ) );
++
++    return overrides;
++}
++
++
++template <typename T>
++void setZoneLayerOverrides( T* aItem, const std::vector<ZONE_LAYER_OVERRIDE>& aOverrides )
++{
++    size_t i = 0;
++
++    for( PCB_LAYER_ID layer : LAYER_RANGE( F_Cu, B_Cu, MAX_CU_LAYERS ) )
++        aItem->SetZoneLayerOverride( layer, aOverrides[i++] );
++}
++
++
++/// Whether two sets of an item's overrides connect it to zones alike on the board's copper layers
++/// @a aBoardCu: the same layers flashed (what a save keeps) and the same conditionally flashed layers
++/// kept from their zone (what connectivity reads). A layer that isn't conditionally flashed ignores
++/// ZLO_FORCE_NO_ZONE_CONNECTION.
++template <typename T>
++bool sameZoneConnection( const T* aItem, const LSET& aBoardCu, const std::vector<ZONE_LAYER_OVERRIDE>& aA,
++                         const std::vector<ZONE_LAYER_OVERRIDE>& aB )
++{
++    size_t i = 0;
++
++    for( PCB_LAYER_ID layer : LAYER_RANGE( F_Cu, B_Cu, MAX_CU_LAYERS ) )
++    {
++        ZONE_LAYER_OVERRIDE a = aA[i];
++        ZONE_LAYER_OVERRIDE b = aB[i++];
++
++        if( !aBoardCu.Contains( layer ) )
++            continue;
++
++        if( !aItem->ConditionallyFlashed( layer ) )
++        {
++            a = a == ZLO_FORCE_FLASHED ? a : ZLO_NONE;
++            b = b == ZLO_FORCE_FLASHED ? b : ZLO_NONE;
++        }
++
++        if( a != b )
++            return false;
++    }
++
++    return true;
++}
++
+ } // anonymous namespace
+ 
+ 
+@@ -787,6 +843,33 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
+                 return false;
+             };
+ 
++    // The overrides before they are worked out again, so that the commit can log the vias and pads
++    // whose zone connection changes (undo restores them, and a commit's consumers see the change)
++    std::vector<std::pair<PCB_VIA*, std::vector<ZONE_LAYER_OVERRIDE>>> viaOverrides;
++    std::vector<std::pair<FOOTPRINT*, std::vector<std::vector<ZONE_LAYER_OVERRIDE>>>> padOverrides;
++
++    if( m_commit )
++    {
++        for( PCB_TRACK* track : m_board->Tracks() )
++        {
++            if( track->Type() == PCB_VIA_T )
++            {
++                PCB_VIA* via = static_cast<PCB_VIA*>( track );
++                viaOverrides.emplace_back( via, zoneLayerOverrides( via ) );
++            }
++        }
++
++        for( FOOTPRINT* footprint : m_board->Footprints() )
++        {
++            std::vector<std::vector<ZONE_LAYER_OVERRIDE>> pads;
++
++            for( PAD* pad : footprint->Pads() )
++                pads.push_back( zoneLayerOverrides( pad ) );
++
++            padOverrides.emplace_back( footprint, std::move( pads ) );
++        }
++    }
++
+     // Determine state of conditional via flashing
+     // This is now done completely deterministically prior to filling due to the pathological
+     // case presented in https://gitlab.com/kicad/code/kicad/-/issues/12964.
+@@ -892,6 +975,43 @@ bool ZONE_FILLER::Fill( const std::vector<ZONE*>& aZones, bool aCheck, wxWindow*
+         }
+     }
+ 
++    // Log the changed ones: the commit's copy of each is taken with its overrides as they were
++    for( auto& [via, was] : viaOverrides )
++    {
++        std::vector<ZONE_LAYER_OVERRIDE> now = zoneLayerOverrides( via );
++
++        if( !sameZoneConnection( via, boardCuMask, was, now ) )
++        {
++            setZoneLayerOverrides( via, was );
++            m_commit->Modify( via );
++            setZoneLayerOverrides( via, now );
++        }
++    }
++
++    for( auto& [footprint, was] : padOverrides )
++    {
++        const std::deque<PAD*>& pads = footprint->Pads();
++        std::vector<std::vector<ZONE_LAYER_OVERRIDE>> now;
++        bool changed = false;
++
++        for( size_t i = 0; i < pads.size(); i++ )
++        {
++            now.push_back( zoneLayerOverrides( pads[i] ) );
++            changed |= !sameZoneConnection( pads[i], boardCuMask, was[i], now[i] );
++        }
++
++        if( changed )
++        {
++            for( size_t i = 0; i < pads.size(); i++ )
++                setZoneLayerOverrides( pads[i], was[i] );
++
++            m_commit->Modify( footprint );
++
++            for( size_t i = 0; i < pads.size(); i++ )
++                setZoneLayerOverrides( pads[i], now[i] );
++        }
++    }
++
+     for( ZONE* zone : aZones )
+     {
+         // Rule areas are not filled

@@ -235,6 +235,56 @@ const drawOutline = (settings, pts) => {
   share("rule area keepout", s2.ops ?? []);
 }
 
+// 9. A fill that changes a via's flashing (KiCad patches 0117, 0118): a via that keeps only its connected
+//    layers, then a zone of its net drawn around it. The fill flashes the via on the zone's layer (and
+//    on the layers where the net's pours already cover it), so
+//    the fill's group carries the via (else only the filling copy saves its zone_layer_connections),
+//    and undoing the group takes the flashing back on every copy.
+{
+  const text = (h) => {
+    const s = core.collabSave(h);
+    return typeof s === "string" ? s : new TextDecoder().decode(s);
+  };
+  /** The via's saved zone_layer_connections layers ("" for none), or null without the token. */
+  const flashed = (h, kiid) => {
+    const t = text(h);
+    const end = t.indexOf(`(uuid "${kiid}")`);
+    const m = /\(zone_layer_connections([^)]*)\)/.exec(t.slice(t.lastIndexOf("\t(via", end), end));
+    return m ? m[1].trim() : null;
+  };
+  const via = J(core.listItems(A, "PCB_VIA", 0))
+    .map((v) => J(core.itemInfo(A, v.kiid)))
+    .find((v) => v.net && !v.locked);
+  check("via flashing: the board has a via on a net", via, {});
+  if (via) {
+    const e = J(core.boardEditTracksAndVias(A, JSON.stringify({
+      scope: { tracks: false, throughVias: true, microVias: true, blindVias: true, buriedVias: true },
+      filter: { selected: [via.kiid] }, action: "specified", values: { annularRings: 2 },
+    })));
+    check("via flashing: the via keeps only its connected layers", e.ok && e.count === 1 && e.ops.length === 1, e);
+    share("via flashing: annular rings", e.ops ?? []);
+    const before = sha(core.collabSave(S));
+    const d = drawOutline({ ...defaults, net: via.net, layers: [2], priority: 999 },
+      [[via.x - 1.5e6, via.y - 1.5e6], [via.x + 1.5e6, via.y - 1.5e6], [via.x + 1.5e6, via.y + 1.5e6], [via.x - 1.5e6, via.y + 1.5e6]]);
+    // (on B.Cu, and on any other layer where a zone of its net already covers it: the fill works out every layer)
+    check("via flashing: the zone's fill flashes the via (layer 2 is B.Cu)", d.ok && flashed(A, via.kiid)?.split(" ").includes('"B.Cu"'),
+      { d, flashed: flashed(A, via.kiid) });
+    check("via flashing: the fill's group carries the via", d.ops?.some((o) => o.kiid === via.kiid && o.kind === "modify"),
+      { ops: d.ops?.map((o) => `${o.kind} ${o.type} ${o.kiid}`) });
+    share("via flashing: zone drawn", d.ops ?? [], { a: flashed(A, via.kiid), s: flashed(S, via.kiid), b: flashed(B, via.kiid) });
+    // Undo as the session does: the group's inverse, last op first
+    const inverse = [...(d.ops ?? [])].reverse().map((o) =>
+      o.kind === "add" ? { kind: "remove", kiid: o.kiid }
+      : o.kind === "remove" ? { kind: "add", kiid: o.kiid, state: o.before }
+      : { kind: "modify", kiid: o.kiid, state: o.before });
+    const u = J(core.collabApply(A, JSON.stringify(inverse), true));
+    check("via flashing: undo applies", u.ok, u);
+    share("via flashing: undo", u.ops ?? []);
+    check("via flashing: undo restores the board", sha(core.collabSave(S)) === before && flashed(A, via.kiid) === "",
+      { flashed: flashed(A, via.kiid) });
+  }
+}
+
 out.ok = out.checks.every((c) => c.ok);
 console.log(JSON.stringify(out, null, 1));
 if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify(out, null, 1));

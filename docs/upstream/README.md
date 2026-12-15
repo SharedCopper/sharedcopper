@@ -31,6 +31,11 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   Do not place. Still in master as of `d38a98fc` (2026-12-13). Filed with Cameron's yes as
   [kicad#26297](https://gitlab.com/kicad/code/kicad/-/work_items/26297).
 - **0066** Assign Footprints hides an empty Footprint field before staging: undo doesn't show it again.
+- **0117** A via's and a pad's `operator=` leave out their zone layer overrides (conditional flashing, saved as
+  `zone_layer_connections`): `CopyFrom()` and undo's `swapData()` keep the item's old flashing, and a pad's copy has
+  none.
+- **0118** A zone fill recomputes every via's and pad's conditional flashing outside its commit: undoing the fill
+  leaves the flashing it set, and the commit's consumers never see the change.
 - **0042, 0043, 0044, 0051** Output that depends on the C++ standard library (`std::sort` ties):
   netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.
   Linux, macOS, and Windows builds can write different netlists for the same schematic.
