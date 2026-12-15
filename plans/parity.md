@@ -1359,7 +1359,7 @@ Steps (increment f1):
    finding (DRC on a live board reports nothing) first
 2. [x] Server job carries the report; page panel; e2e (9/9 Cairo and WebGPU)
 3. [x] Gemini 4 Neon review, docs
-4. [ ] Every suite, merge — current
+4. [x] Every suite, merge (59 of 63; the four known failures, ISSUES.md)
 
 Findings (increment f1):
 - e1's finding (DRC on a live board reports nothing) does not reproduce with `pcb_drc.cpp`: the live board's run

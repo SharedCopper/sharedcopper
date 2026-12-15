@@ -740,3 +740,15 @@ panel at phone width.
 ### Size
 
 `kicad-web-core.wasm` 45.27 MiB raw (47,468,043 bytes), +71,928 over a3's.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (63 steps, with drc-smoke and drc) on f1 over master's `3b0f25d`, 2026-12-15
+6:03–8:55 AM PST (14:03Z–16:55Z), then the failed steps again, 8:48–9:26 AM PST (16:48Z–17:26Z): 59 green.
+project-sync-oracle, selection (S3), placement (P1's undo) and exchange (X2) fail on master too (ISSUES.md). On the
+first run, board-setup and the deploy test still clicked DRC to run the job (it now opens the panel; they click Run
+on Server), board-setup-smoke's oracle read the new exclusions piece as a list, and the image build hit a ghcr token
+refusal (green with an anonymous Docker config). convert and pcb-exports-smoke failed because the sentinel build
+folder had been copied from a deleted checkout: its `fonts.conf` named that checkout, so kicad-cli found no fonts
+(`scripts/fonts.sh` now writes it every time). All of them were green on the rerun. Rebased on master's
+`5d21070` (KiCad patches 0117-0118), rebuilt: drc-smoke, board-setup-smoke and drc (Cairo and WebGPU) green again.
