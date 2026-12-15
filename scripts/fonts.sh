@@ -38,7 +38,11 @@ if [ ! -f "$stamp" ]; then
   else
     in_image native bash -c "cd /usr/share/fonts/truetype/noto && cp ${noto[*]} '$F/'"
   fi
-  cat >"$F/fonts.conf" <<EOF
+  touch "$stamp"
+fi
+# (written every time: a build directory copied from another checkout keeps that checkout's
+# path, and Fontconfig then finds no fonts at all)
+conf=$(cat <<EOF
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
@@ -46,6 +50,6 @@ if [ ! -f "$stamp" ]; then
   <cachedir>$F/.fccache</cachedir>
 </fontconfig>
 EOF
-  touch "$stamp"
-fi
+)
+[ "$(cat "$F/fonts.conf" 2>/dev/null)" = "$conf" ] || printf '%s\n' "$conf" >"$F/fonts.conf"
 printf '%s\n' "$F"
