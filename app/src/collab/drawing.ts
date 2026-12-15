@@ -31,7 +31,7 @@
 // is open others' edits wait.
 
 import type { CoreClient } from "../client";
-import type { LayerInfo, PcbArcMode, PcbDrawAction, PcbDrawResult, PcbDrawToolName, PcbTuneToolName, PcbTuningSettings, TableControls, TextControls, TextDialog } from "../protocol";
+import type { LayerInfo, PcbArcMode, PcbDrawAction, PcbDrawResult, PcbDrawToolName, PcbTuneToolName, PcbTuningSettings, TableControls, TextControls, TextDialog, ViaStitchControls, ViaStitchDialog } from "../protocol";
 import type { ToolHandler } from "../view";
 import { PopupMenu, type MenuItem } from "./menu";
 import { modsOf, MoveQueue } from "./route";
@@ -64,6 +64,14 @@ export const PCB_TUNE_TOOLS: { tool: PcbTuneToolName; label: string; key: string
 export const isTuneTool = (tool: PcbDrawToolName): tool is PcbTuneToolName => tool.startsWith("tune");
 
 /** pcbnew's Place Vias (pcb_actions.cpp's drawVia). */
+/** pcbnew's Draw Via Stitch area: an outline (as a polygon's), then its Via Stitching Properties dialog. */
+export const PCB_VIA_STITCH_TOOL = {
+  tool: "viaStitch" as const,
+  label: "Draw Via Stitch Area",
+  key: "",
+  icon: `<path d="M2.5 2.5h11v11h-11z"/><circle cx="5.5" cy="5.5" r="1"/><circle cx="10.5" cy="5.5" r="1"/><circle cx="5.5" cy="10.5" r="1"/><circle cx="10.5" cy="10.5" r="1"/>`,
+};
+
 export const PCB_VIA_TOOL = {
   tool: "via" as const,
   label: "Place Vias",
@@ -92,7 +100,7 @@ export interface PcbDrawingEvents {
    * A new item's properties dialog: show it until @a submit takes its controls ("" when done, else
    * the error to show) or it is cancelled (false).
    */
-  onDialog?(dialog: TextDialog, submit: (controls: TextControls | TableControls) => Promise<string>): Promise<boolean>;
+  onDialog?(dialog: TextDialog | ViaStitchDialog, submit: (controls: TextControls | TableControls | Partial<ViaStitchControls>) => Promise<string>): Promise<boolean>;
 }
 
 export class PcbDrawingTool implements ToolHandler {
@@ -381,7 +389,7 @@ export class PcbDrawingTool implements ToolHandler {
   }
 
   /** The dialog the tool waits with: its OK goes to the tool (an error keeps it open), or Cancel. */
-  private async showDialog(dialog: TextDialog) {
+  private async showDialog(dialog: TextDialog | ViaStitchDialog) {
     this.dialogOpen = true;
     try {
       const done = this.events.onDialog

@@ -2889,6 +2889,41 @@ dialog::backdrop {
   opacity: 0.5;
 }
 
+/* Via Stitching Properties (via-stitch-dialog.ts): its preview tile */
+.via-stitch-dialog .props-menu-btn:disabled,
+.via-stitch-dialog .segmented button:disabled,
+.via-stitch-dialog .tg-row.disabled .tg-label {
+  opacity: 0.5;
+}
+
+.via-stitch-preview-box {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-elev);
+  padding: 4px;
+}
+
+.via-stitch-preview {
+  display: block;
+  width: 100%;
+  max-width: 14em;
+  aspect-ratio: 1;
+  margin: 0 auto;
+}
+
+.via-stitch-preview .track {
+  stroke: var(--muted);
+  stroke-linecap: round;
+}
+
+.via-stitch-preview .via {
+  fill: var(--accent);
+}
+
+.via-stitch-preview .hole {
+  fill: var(--panel);
+}
+
 .teardrops-dialog .link-btn {
   justify-self: start;
   background: none;

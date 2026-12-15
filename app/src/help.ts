@@ -10,6 +10,7 @@ export const HELP = {
   "pad-properties": "board-editor#pad-properties",
   placement: "board-editor#placement-tools",
   tuning: "board-editor#length-tuning",
+  "via-stitching": "board-editor#via-stitching",
   "text-graphics": "board-editor#edit-text-and-graphics-properties",
   "track-via": "board-editor#edit-track-and-via-properties",
   "track-via-sizes": "board-editor#track-and-via-sizes",

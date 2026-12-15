@@ -434,6 +434,8 @@ export interface ItemInfo {
   /** Vias. */
   diameter?: number;
   drill?: number;
+  /** A via stitch, or one of its vias ("member"): the stitch, and whether it has exclusions. */
+  stitch?: { kiid: string; member: boolean; hasExclusions: boolean };
 }
 
 export interface ListedItem {
@@ -1068,6 +1070,8 @@ export type PcbDrawToolName =
   | "table"
   /** pcbnew's Place Vias (Ctrl+Shift+X). */
   | "via"
+  /** pcbnew's Draw Via Stitch area: its outline, then its properties dialog. */
+  | "viaStitch"
   | PcbTuneToolName;
 
 /** pcbnew's length tuning tools: Tune Length of a Single Track (7), of a Differential Pair (8), Tune Skew (9). */
@@ -1167,8 +1171,8 @@ export interface PcbDrawResult {
   /** pcbnew's info bar warning (the tuning tools: a track inside another pattern, no meanders needed). */
   message?: string;
   tuning?: PcbTuningState;
-  /** The new text's, text box's or table's properties dialog the tool waits with (sharedcopper.pcbdraw.v1.Dialog). */
-  dialog?: TextDialog;
+  /** The new text's, text box's, table's or via stitch's properties dialog the tool waits with (sharedcopper.pcbdraw.v1.Dialog). */
+  dialog?: TextDialog | ViaStitchDialog;
   /** What the dialog showed and went on with. */
   warnings?: string[];
 }
@@ -1236,6 +1240,47 @@ export type TextDialog = {
   | { kind: "textbox"; fonts: string[]; controls: TextControls }
   | { kind: "table"; covered: boolean[][]; colWidths: number[]; rowHeights: number[]; controls: TableControls }
 );
+
+/** DIALOG_VIA_STITCH_PROPERTIES' controls (nm; core-harness/src/via_stitch.h). */
+export interface ViaStitchControls {
+  /** Net codes (0: no net). */
+  net: number;
+  guardedNet: number;
+  /** The outline's first corner: a change moves the outline. */
+  x: number;
+  y: number;
+  /** 0: pcbnew's default (twice the via, at least 2 mm). */
+  pitch: number;
+  mode: "stitch" | "guard";
+  layout: "plain" | "staggered" | "poisson";
+  seed: number;
+  viaSize: number;
+  viaDrill: number;
+}
+
+/** pcbnew's Via Stitching Properties dialog. */
+export interface ViaStitchDialog {
+  ok: boolean;
+  error?: string;
+  kind: "viaStitch";
+  title: string;
+  /** A placed stitch's (sharedcopper.edit.v1.ViaStitchProperties). */
+  kiid?: string;
+  controls: ViaStitchControls;
+}
+
+/** The dialog's preview tile (nm, from 0 to extent). */
+export interface ViaStitchPreview {
+  ok: boolean;
+  error?: string;
+  extent: number;
+  vias: Pt[];
+  viaSize?: number;
+  viaDrill?: number;
+  /** Guard mode's sample guarded net: [x0, y0, x1, y1] segments. */
+  tracks: [number, number, number, number][];
+  trackWidth?: number;
+}
 
 /** pcbnew's point editor on the selected graphic shapes (core-harness/src/point_edit.h). */
 export interface PointEditResult {
@@ -2228,6 +2273,14 @@ export interface Requests {
   "sharedcopper.edit.v1.TeardropsInfo": [Record<string, never>, TeardropsInfo];
   /** Edit Teardrops: one commit (the targets' design settings with it); count is the pads and vias picked. */
   "sharedcopper.edit.v1.EditTeardrops": [TeardropsRequest, EditResult & { count?: number }];
+  "sharedcopper.edit.v1.ViaStitchPreview": [{ controls: Partial<ViaStitchControls> }, ViaStitchPreview];
+  /** The dialog of a via stitch (or of one of its vias). */
+  "sharedcopper.edit.v1.ViaStitchProperties": [{ kiid: string }, ViaStitchDialog];
+  "sharedcopper.edit.v1.SetViaStitchProperties": [{ kiid: string; controls: Partial<ViaStitchControls> }, EditResult];
+  /** Exclude From Stitching (stitch vias). */
+  "sharedcopper.edit.v1.ExcludeStitchVias": [{ kiids: string[] }, EditResult];
+  /** Clear Via Stitching Exclusions (stitches). */
+  "sharedcopper.edit.v1.ClearStitchExclusions": [{ kiids: string[] }, EditResult];
   /** W / Shift+W, ' / \ on selected tracks and vias (only): one commit. */
   "sharedcopper.edit.v1.StepTrackViaSize": [
     { items: string[]; what: "trackWidth" | "viaSize"; increase: boolean },
@@ -2348,7 +2401,7 @@ export interface Requests {
   "sharedcopper.pcbdraw.v1.Layer": [{ layer: number }, PcbDrawResult];
   "sharedcopper.pcbdraw.v1.State": [Record<string, never>, PcbDrawResult];
   /** The dialog the drawing tool waits with: OK with its controls (an error keeps it open) or Cancel. */
-  "sharedcopper.pcbdraw.v1.Dialog": [{ ok: boolean; controls?: TextControls | TableControls }, PcbDrawResult];
+  "sharedcopper.pcbdraw.v1.Dialog": [{ ok: boolean; controls?: TextControls | TableControls | Partial<ViaStitchControls> }, PcbDrawResult];
   "sharedcopper.pointedit.v1.Begin": [Record<string, never>, PointEditResult];
   "sharedcopper.pointedit.v1.Event": [PointEditEvent, PointEditResult];
   "sharedcopper.pointedit.v1.End": [Record<string, never>, Record<string, never>];

@@ -1,0 +1,18 @@
+{
+  "comment": "M11 a4: via stitching on the kit-dev-coldfire-xilinx_5213 demo, whose GND fills are on B.Cu and In1.Cu (a stitch via must join two layers of the net's copper; points in mm from the board outline's top left). (136, 12)-(146, 18) is inside both fills with no track of its own: a GND stitch at a 2 mm pitch, its layout changed, a via excluded and the exclusions cleared. (8.5, 42.6)-(17, 46.3) holds the horizontal F.Cu track of +3.3V at y 44.45 (7.62 to 17.78), inside both GND zones: a GND via fence (Guard mode) along it. The last area's dialog is cancelled: nothing is made.",
+  "steps": [
+    { "by": "a", "do": "draw", "tool": "viaStitch", "expectGroups": 1, "events": [
+      ["click", 136, 12], ["click", 146, 12], ["click", 146, 18], ["click", 136, 18], ["action", "closeOutline"],
+      ["dialog", { "net": "GND", "pitch": 2000000 }] ] },
+    { "by": "b", "do": "viaStitch", "stitch": 0, "action": "properties", "expectGroups": 1,
+      "controls": { "layout": "staggered" } },
+    { "by": "a", "do": "viaStitch", "stitch": 0, "via": 2, "action": "exclude", "expectGroups": 1 },
+    { "by": "b", "do": "viaStitch", "stitch": 0, "action": "clear", "expectGroups": 1 },
+    { "by": "b", "do": "draw", "tool": "viaStitch", "expectGroups": 1, "events": [
+      ["click", 8.5, 42.6], ["click", 17, 42.6], ["click", 17, 46.3], ["click", 8.5, 46.3], ["action", "closeOutline"],
+      ["dialog", { "mode": "guard", "net": "GND", "guardedNet": "+3.3V" }] ] },
+    { "by": "a", "do": "draw", "tool": "viaStitch", "expectGroups": 0, "events": [
+      ["click", 100, 40], ["click", 110, 40], ["click", 110, 48], ["action", "closeOutline"], ["dialog", false] ] },
+    { "by": "b", "do": "undo" }
+  ]
+}

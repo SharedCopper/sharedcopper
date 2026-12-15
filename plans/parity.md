@@ -1096,7 +1096,7 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other sentinel checkouts of this repo with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 merged (same worktree and branch, 2026-12-15); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
 Where to resume (Claude, 2026-12-14, after M11 c3):
 - **c3 is done**: texts, text boxes and tables with their properties dialogs (KiCad patch 0113,
@@ -1537,6 +1537,50 @@ Findings (increment a3):
   both fills.
 - PopupMenu's Esc closed the menu and then reached the page's shortcuts, which ended the running tool:
   `app/src/collab/menu.ts` now stops a key the menu handled (`defaultPrevented`) from propagating.
+
+Decisions (increment a4, Claude, 2026-12-14):
+- **Draw Via Stitch area as the drawing tool's zone run** (KiCad patch 0119): the core's "viaStitch" tool is
+  pcbnew's drawViaStitchArea on ZONE_RUN (the polygon tool's outline). Without a frame the closed outline makes the
+  stitch (detached, as pcbnew does before its dialog) and the run waits for the host's Via Stitching Properties
+  dialog (HostDialogItem(), as c3's text dialogs); OK creates it through makeCommit() (one op group), Cancel drops
+  it, and the tool ends either way, as pcbnew's.
+- **The dialog's logic in a core file of its own** (`core-harness/src/via_stitch.h`): DIALOG_VIA_STITCH_PROPERTIES'
+  TransferDataToWindow()/TransferDataFromWindow() with its controls as JSON, its preview tile (buildStitchPreview(),
+  buildGuardPreview()) as points the page draws, and PCB_VIA_STITCH::ShowPropertiesDialog()'s commit on a placed
+  stitch. Configure... (DIALOG_TRACK_VIA_PROPERTIES on the stitch's via) is its diameter and hole only: the rest of
+  the via (type, layers, tenting) stays the stitch's own.
+- **Exclude From Stitching and Clear Via Stitching Exclusions**: VIA_STITCH_TOOL's loops become static functions on
+  a commit the caller pushes (the same patch), regenerating in UUID order; the page's right-click menu has them on a
+  stitch's via and on a stitch with exclusions (ItemInfo's "stitch"); Properties (E) on either opens the dialog.
+- Via fence is the same tool in Guard mode (the dialog's Mode), as in pcbnew: no tool of its own.
+
+Steps (increment a4):
+1. [x] KiCad patches 0119 and 0120, core (`via_stitch.cpp`, pcb_drawing "viaStitch"), smoke steps
+   (`scripts/via-stitch/steps.json`): an area and its dialog, its properties, exclude, clear, a Guard fence, a
+   cancelled dialog, undo; native == wasm, kicad-cli's re-save: 7/7 native and wasm, native == wasm, re-save ours
+2. [x] Page (Draw menu entry, Via Stitching Properties with its preview, the right-click entries, E), e2e S1-S5
+   Cairo and WebGPU: 5/5 on both
+3. [x] Gemini 4 Neon review, docs (guide: Via stitching). Taken: the guide's clearance, Pitch and preview wording,
+   the hint, the preview's label, the error texts. Kept "Draw Via Stitch Area" in the Draw menu's title case.
+4. [x] Every suite (58 of 63 before the rebase, then one gate with a5); `docs/build/m11-results.md`. Merged into
+   master.
+
+Findings (increment a4):
+- **A stitch via must join two layers of the net's copper** (buildPlacementCells(): "Is there even enough layers left
+  to stitch?" needs same-net fills on at least two of the via's layers). The video demo's GND is one In1.Cu zone, so
+  an area there makes a stitch with no vias. The smoke and the e2e use kit-dev-coldfire-xilinx_5213 (GND on B.Cu and
+  In1.Cu): (136, 12)-(146, 18) gets 10 vias at 2 mm; the Guard fence runs along +3.3V's F.Cu track at y 44.45.
+- **No frame casts in the web core**: a `dynamic_cast<PCB_BASE_EDIT_FRAME*>` outside `#ifndef KICAD_WEB_CORE` links
+  (the native harness is built without the editor frames) but the binary will not load: `symbol lookup error: ...
+  undefined symbol: _ZTI19PCB_BASE_EDIT_FRAME`. `getEditFrame<>()` (a static_cast in the web core) instead.
+- **Members in UUID order** (KiCad patch 0120): native != wasm on the stitch's own op, only in the order of its
+  members: PCB_GROUP and the generators serialize GetItems(), an unordered set of pointers. Sorted by UUID now, as
+  the file format writes them. Its via template is saved inside the generator block (a `(via (at 0 0) (net ""))`):
+  the e2e reads the board's vias with the generator blocks left out.
+- HostStart() refused every zone run but the graphic polygon without a frame ("the tool did not start"): STITCH is let
+  through, its settings being the host's dialog.
+- The native harness prints its call stack on a crash now (cli_main.cpp's signal handler; `addr2line -Cfie` on the
+  offsets): the first one was the script's own `aStep.value( "controls", ... ).items()` on a temporary.
 
 Increment c2 (pcbnew's point editor on graphic shapes) — merged; same worktree and KiCad clone (c2 adds 0096),
 off `76997b4`. Sentinel disk at the start: 394G free.

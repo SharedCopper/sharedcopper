@@ -60,6 +60,7 @@
 #include <pcb_dimension.h>
 #include <pcb_field.h>
 #include <pcb_generator.h>
+#include <generators/pcb_via_stitch.h>
 #include <pcb_group.h>
 #include <pcb_point.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
@@ -2575,6 +2576,20 @@ std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
     else if( PCB_TRACK* track = dynamic_cast<PCB_TRACK*>( item ) )
     {
         j["width"] = track->GetWidth();
+    }
+
+    // A via stitch (pcbnew's generator), or one of its vias (M11 a4)
+    EDA_GROUP*      group = item->GetParentGroup();
+    PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( item );
+
+    if( !stitch && group )
+        stitch = dynamic_cast<PCB_VIA_STITCH*>( group->AsEdaItem() );
+
+    if( stitch )
+    {
+        j["stitch"] = { { "kiid", kiidStr( stitch->m_Uuid ) },
+                        { "member", stitch != item },
+                        { "hasExclusions", stitch->HasExclusions() } };
     }
 
     return j.dump();

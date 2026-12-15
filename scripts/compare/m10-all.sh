@@ -41,6 +41,8 @@ step cleanup-edit-smoke bash "$S/cleanup-edit/smoke.sh"
 step cleanup-teardrops bash "$S/cleanup-teardrops-test.sh" cairo webgpu
 step place-vias-smoke bash "$S/place-vias/smoke.sh"
 step place-vias bash "$S/place-vias-test.sh" cairo webgpu
+step via-stitch-smoke bash "$S/via-stitch/smoke.sh"
+step via-stitch bash "$S/via-stitch-test.sh" cairo webgpu
 step board-setup-smoke bash "$S/board-setup/smoke.sh"
 step board-setup bash "$S/board-setup-test.sh" cairo webgpu
 step pcb-exports-smoke bash "$S/pcb-exports/smoke.sh"

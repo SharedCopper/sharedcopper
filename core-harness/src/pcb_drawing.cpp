@@ -12,6 +12,7 @@
 #include "harness.h"
 #include "selection.h"
 #include "text_properties.h"
+#include "via_stitch.h"
 #include "view_controls.h"
 #include "viewer.h"
 
@@ -21,6 +22,7 @@
 #include <eda_units.h>
 #include <gal/painter.h>
 #include <generators/pcb_tuning_pattern.h>
+#include <generators/pcb_via_stitch.h>
 #include <geometry/shape_arc.h>
 #include <geometry/shape_circle.h>
 #include <geometry/shape_compound.h>
@@ -87,6 +89,7 @@ const std::map<std::string, const TOOL_ACTION*>& toolActions()
         { "textBox", &PCB_ACTIONS::drawTextBox },
         { "table", &PCB_ACTIONS::drawTable },
         { "via", &PCB_ACTIONS::drawVia },
+        { "viaStitch", &PCB_ACTIONS::drawViaStitchArea },
     };
     return actions;
 }
@@ -715,9 +718,14 @@ json stateJson( int aBoard, STATE& st )
             j["choices"] = choices;
         }
 
-        // A new text's, text box's or table's dialog the tool waits for
+        // A new text's, text box's, table's or via stitch's dialog the tool waits for
         if( BOARD_ITEM* item = tool->HostDialogItem() )
-            j["dialog"] = SHAREDCOPPER::TextDialogOf( board, item );
+        {
+            if( PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( item ) )
+                j["dialog"] = SHAREDCOPPER::ViaStitchDialogOf( board, stitch );
+            else
+                j["dialog"] = SHAREDCOPPER::TextDialogOf( board, item );
+        }
     }
 
     if( tool && tool->HostRunning() )
@@ -820,8 +828,9 @@ std::string SHAREDCOPPER::PcbDrawTool( int aBoard, const std::string& aJson )
 
         const TOOL_ACTION* action = it->second;
 
-        // The tuning tools lay their patterns out with the generator tool's router
-        if( tuningModes().count( name ) && !SHAREDCOPPER::GetGeneratorTool( aBoard ) )
+        // The tuning tools lay their patterns out with the generator tool's router; a via stitch is
+        // generated with the generator tool
+        if( ( tuningModes().count( name ) || name == "viaStitch" ) && !SHAREDCOPPER::GetGeneratorTool( aBoard ) )
             return json{ { "ok", false }, { "error", "the board has no generator tool" }, { "tool", "" } }.dump();
 
         if( name == "arc" && req.contains( "arcMode" ) )
@@ -1070,7 +1079,23 @@ std::string SHAREDCOPPER::PcbDrawDialog( int aBoard, const std::string& aJson )
     json warnings = json::array();
     bool ok = req.value( "ok", false );
 
-    if( ok )
+    if( PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( item ); ok && stitch )
+    {
+        // A via stitch's dialog refuses before it changes anything
+        const json  controls = req.contains( "controls" ) ? req["controls"] : json::object();
+        std::string error = ViaStitchDialogApply( GetBoard( aBoard ), stitch, controls, false );
+
+        if( !error.empty() )
+        {
+            json j = stateJson( aBoard, st );
+            j["ok"] = false;
+            j["error"] = error;
+            return j.dump();
+        }
+
+        ViaStitchDialogApply( GetBoard( aBoard ), stitch, controls );
+    }
+    else if( ok )
     {
         // The dialog refuses before it changes anything: try on a copy first, then the item
         std::unique_ptr<BOARD_ITEM> trial( static_cast<BOARD_ITEM*>( item->Clone() ) );

@@ -1,0 +1,482 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 14 Dec 2026 12:57:06 -0800
+Subject: [PATCH] pcbnew tools: draw a via stitch area without a frame
+
+Without a frame the via stitch area's outline closes into a stitch that
+waits for the host's properties dialog (the drawing run's DialogItem()),
+and its OK creates it as one commit through the tool's makeCommit(), as a
+zone. VIA_STITCH_TOOL's Exclude From Stitching and Clear Via Stitching
+Exclusions edits become static functions on a commit the caller pushes;
+they regenerate the stitches in UUID order rather than by address.
+---
+ pcbnew/generators/via_stitch_tool.cpp | 98 ++++++++++++++++++++-------
+ pcbnew/generators/via_stitch_tool.h   | 22 ++++++
+ pcbnew/tools/drawing_tool.cpp         | 79 ++++++++++++++++++---
+ pcbnew/tools/zone_create_helper.cpp   | 56 ++++++++++-----
+ pcbnew/tools/zone_create_helper.h     | 20 ++++++
+ 5 files changed, 223 insertions(+), 52 deletions(-)
+
+diff --git a/pcbnew/generators/via_stitch_tool.cpp b/pcbnew/generators/via_stitch_tool.cpp
+index f1be54c8cbdd365008cdad6db65e9446a28b8131..55e7df1aad5c495ef6dd20cc984b272c50af646d 100644
+--- a/pcbnew/generators/via_stitch_tool.cpp
++++ b/pcbnew/generators/via_stitch_tool.cpp
+@@ -20,6 +20,8 @@
+ 
+ #include "via_stitch_tool.h"
+ 
++#include <algorithm>
++
+ #include <board_commit.h>
+ #include <pcb_track.h>
+ #include <generators/pcb_via_stitch.h>
+@@ -58,15 +60,13 @@ bool VIA_STITCH_TOOL::Init()
+ }
+ 
+ 
+-int VIA_STITCH_TOOL::ExcludeStitchVia( const TOOL_EVENT& aEvent )
++bool VIA_STITCH_TOOL::ExcludeVias( BOARD* aBoard, GENERATOR_TOOL* aGenTool, BOARD_COMMIT& aCommit,
++                                   const std::vector<EDA_ITEM*>& aItems )
+ {
+-    PCB_SELECTION_TOOL*  selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+-    const PCB_SELECTION& sel = selTool->GetSelection();
+-
+-    BOARD_COMMIT              commit( this );
++    BOARD_COMMIT&             commit = aCommit;
+     std::set<PCB_VIA_STITCH*> toRegenerate;
+ 
+-    for( EDA_ITEM* item : sel )
++    for( EDA_ITEM* item : aItems )
+     {
+         if( item->Type() != PCB_VIA_T )
+             continue;
+@@ -90,34 +90,63 @@ int VIA_STITCH_TOOL::ExcludeStitchVia( const TOOL_EVENT& aEvent )
+     }
+ 
+     if( toRegenerate.empty() )
+-        return 0;
++        return false;
+ 
+-    selTool->ClearSelection();
++    // In UUID order, not by address, so every copy of the board regenerates them alike
++    std::vector<PCB_VIA_STITCH*> ordered( toRegenerate.begin(), toRegenerate.end() );
++    std::sort( ordered.begin(), ordered.end(),
++               []( const PCB_VIA_STITCH* a, const PCB_VIA_STITCH* b )
++               {
++                   return a->m_Uuid < b->m_Uuid;
++               } );
+ 
+-    GENERATOR_TOOL* genTool = m_toolMgr->GetTool<GENERATOR_TOOL>();
++    for( PCB_VIA_STITCH* stitch : ordered )
++    {
++        stitch->EditStart( aGenTool, aBoard, &commit );
++        stitch->Update( aGenTool, aBoard, &commit );
++        stitch->EditFinish( aGenTool, aBoard, &commit );
++    }
+ 
+-    for( PCB_VIA_STITCH* stitch : toRegenerate )
++    return true;
++}
++
++
++int VIA_STITCH_TOOL::ExcludeStitchVia( const TOOL_EVENT& aEvent )
++{
++    PCB_SELECTION_TOOL*    selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
++    std::vector<EDA_ITEM*> items( selTool->GetSelection().begin(), selTool->GetSelection().end() );
++    BOARD_COMMIT           commit( this );
++    bool                   any = false;
++
++    for( EDA_ITEM* item : items )
+     {
+-        stitch->EditStart( genTool, board(), &commit );
+-        stitch->Update( genTool, board(), &commit );
+-        stitch->EditFinish( genTool, board(), &commit );
++        EDA_GROUP* parent = item->Type() == PCB_VIA_T ? static_cast<PCB_VIA*>( item )->GetParentGroup() : nullptr;
++
++        if( parent && dynamic_cast<PCB_VIA_STITCH*>( parent->AsEdaItem() ) )
++            any = true;
+     }
+ 
++    if( !any )
++        return 0;
++
++    // The vias go with the regeneration
++    selTool->ClearSelection();
++
++    ExcludeVias( board(), m_toolMgr->GetTool<GENERATOR_TOOL>(), commit, items );
++
+     commit.Push( _( "Exclude Via From Stitching" ) );
+     frame()->RefreshCanvas();
+     return 0;
+ }
+ 
+ 
+-int VIA_STITCH_TOOL::ClearStitchViaExclusions( const TOOL_EVENT& aEvent )
++bool VIA_STITCH_TOOL::ClearExclusions( BOARD* aBoard, GENERATOR_TOOL* aGenTool, BOARD_COMMIT& aCommit,
++                                       const std::vector<EDA_ITEM*>& aItems )
+ {
+-    PCB_SELECTION_TOOL*  selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+-    const PCB_SELECTION& sel = selTool->GetSelection();
+-
+-    BOARD_COMMIT              commit( this );
++    BOARD_COMMIT&             commit = aCommit;
+     std::set<PCB_VIA_STITCH*> toRegenerate;
+ 
+-    for( EDA_ITEM* item : sel )
++    for( EDA_ITEM* item : aItems )
+     {
+         PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( item );
+ 
+@@ -132,17 +161,36 @@ int VIA_STITCH_TOOL::ClearStitchViaExclusions( const TOOL_EVENT& aEvent )
+     }
+ 
+     if( toRegenerate.empty() )
+-        return 0;
++        return false;
+ 
+-    GENERATOR_TOOL* genTool = m_toolMgr->GetTool<GENERATOR_TOOL>();
++    // In UUID order, not by address, so every copy of the board regenerates them alike
++    std::vector<PCB_VIA_STITCH*> ordered( toRegenerate.begin(), toRegenerate.end() );
++    std::sort( ordered.begin(), ordered.end(),
++               []( const PCB_VIA_STITCH* a, const PCB_VIA_STITCH* b )
++               {
++                   return a->m_Uuid < b->m_Uuid;
++               } );
+ 
+-    for( PCB_VIA_STITCH* stitch : toRegenerate )
++    for( PCB_VIA_STITCH* stitch : ordered )
+     {
+-        stitch->EditStart( genTool, board(), &commit );
+-        stitch->Update( genTool, board(), &commit );
+-        stitch->EditFinish( genTool, board(), &commit );
++        stitch->EditStart( aGenTool, aBoard, &commit );
++        stitch->Update( aGenTool, aBoard, &commit );
++        stitch->EditFinish( aGenTool, aBoard, &commit );
+     }
+ 
++    return true;
++}
++
++
++int VIA_STITCH_TOOL::ClearStitchViaExclusions( const TOOL_EVENT& aEvent )
++{
++    PCB_SELECTION_TOOL*    selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
++    std::vector<EDA_ITEM*> items( selTool->GetSelection().begin(), selTool->GetSelection().end() );
++    BOARD_COMMIT           commit( this );
++
++    if( !ClearExclusions( board(), m_toolMgr->GetTool<GENERATOR_TOOL>(), commit, items ) )
++        return 0;
++
+     commit.Push( _( "Clear Via Stitching Exclusions" ) );
+     frame()->RefreshCanvas();
+     return 0;
+diff --git a/pcbnew/generators/via_stitch_tool.h b/pcbnew/generators/via_stitch_tool.h
+index 3716feb8e386a1dfcae61b4d8e197097006d6864..29028b67d017ae62e06d3c824bc46b15c109c7da 100644
+--- a/pcbnew/generators/via_stitch_tool.h
++++ b/pcbnew/generators/via_stitch_tool.h
+@@ -22,6 +22,11 @@
+ 
+ #include <tools/pcb_tool_base.h>
+ 
++#include <vector>
++
++class BOARD_COMMIT;
++class GENERATOR_TOOL;
++
+ /**
+  * Tool that owns actions specific to via-stitch generators
+  */
+@@ -36,6 +41,23 @@ public:
+     int ExcludeStitchVia( const TOOL_EVENT& aEvent );
+     int ClearStitchViaExclusions( const TOOL_EVENT& aEvent );
+ 
++    /**
++     * ExcludeStitchVia()'s edit without a frame: exclude the positions of @a aItems' stitch vias
++     * from their stitches and regenerate them, staged on @a aCommit (not pushed).
++     *
++     * @return false if none of @a aItems is a via of a stitch (nothing staged).
++     */
++    static bool ExcludeVias( BOARD* aBoard, GENERATOR_TOOL* aGenTool, BOARD_COMMIT& aCommit,
++                             const std::vector<EDA_ITEM*>& aItems );
++
++    /**
++     * ClearStitchViaExclusions()'s edit without a frame, on the stitches among @a aItems.
++     *
++     * @return false if none of them has exclusions (nothing staged).
++     */
++    static bool ClearExclusions( BOARD* aBoard, GENERATOR_TOOL* aGenTool, BOARD_COMMIT& aCommit,
++                                 const std::vector<EDA_ITEM*>& aItems );
++
+ private:
+     void setTransitions() override;
+ };
+\ No newline at end of file
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index 2728181e1b5606652da70a5360cbb3c4c11adc85..8733f646c6e3836d91c8153401a93652c2d22bc2 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -36,6 +36,7 @@
+ #include <gal/graphics_abstraction_layer.h>
+ #include <geometry/geometry_utils.h>
+ #include <geometry/shape_segment.h>
++#include <generators/pcb_via_stitch.h>
+ #include <import_gfx/dialog_import_graphics.h>
+ #include <preview_items/arc_assistant.h>
+ #include <preview_items/bezier_assistant.h>
+@@ -636,6 +637,9 @@ public:
+     /// That dialog closed: OK (@a aOk) or Cancel
+     virtual void DialogDone( bool aOk ) {}
+ 
++    /// After DialogDone(): the run's loop ended with it (End() follows, as after Event()'s false)
++    virtual bool Ended() const { return false; }
++
+     /// The point the shape's loop primed the tool with (without a frame, the host clicks it)
+     virtual std::optional<VECTOR2D> Primed() const = 0;
+ 
+@@ -1170,10 +1174,7 @@ public:
+     void Start() override;
+     void Begin() override {}
+ 
+-    bool Event( TOOL_EVENT& aEvent ) override
+-    {
+-        return m_tool.drawZoneEvent( *m_loop, &aEvent );
+-    }
++    bool Event( TOOL_EVENT& aEvent ) override;
+ 
+     bool End( bool aShutdown ) override
+     {
+@@ -1185,9 +1186,15 @@ public:
+     const POLYGON_GEOM_MANAGER* Polygon() const override;
+     std::optional<VECTOR2D>     Primed() const override { return m_primed; }
+ 
++    /// A via stitch area's properties dialog (the host's, without a frame)
++    BOARD_ITEM* DialogItem() const override;
++    void        DialogDone( bool aOk ) override;
++    bool        Ended() const override { return m_ended; }
++
+ private:
+     std::unique_ptr<ZONE_LOOP> m_loop;
+     std::optional<VECTOR2D>    m_primed;
++    bool                       m_ended = false;
+ };
+ 
+ 
+@@ -1629,10 +1636,13 @@ bool DRAWING_TOOL::HostStart( const TOOL_EVENT& aAction )
+     if( !run )
+         return false;
+ 
+-    // Without a frame there are no dialogs: the settings of zones, rule areas and via stitching
+-    // come from them (a new text's, text box's or table's are the host's: HostDialogItem())
+-    if( !m_frame && dynamic_cast<ZONE_RUN*>( run.get() ) && run->Mode() != MODE::GRAPHIC_POLYGON )
++    // Without a frame there are no dialogs: the settings of zones and rule areas come from them
++    // (a new text's, text box's, table's or via stitch area's are the host's: HostDialogItem())
++    if( !m_frame && dynamic_cast<ZONE_RUN*>( run.get() ) && run->Mode() != MODE::GRAPHIC_POLYGON
++            && run->Mode() != MODE::STITCH )
++    {
+         return false;
++    }
+ 
+     m_inDrawingTool = true;
+     m_mode = run->Mode();
+@@ -1757,8 +1767,24 @@ BOARD_ITEM* DRAWING_TOOL::HostDialogItem() const
+ 
+ void DRAWING_TOOL::HostDialogDone( bool aOk )
+ {
+-    if( m_hostRun )
+-        m_hostRun->DialogDone( aOk );
++    if( !m_hostRun )
++        return;
++
++    m_hostRun->DialogDone( aOk );
++
++    // The run's loop ended with its dialog (a via stitch area's): as HostEvent() after Event()'s false
++    if( !m_hostRun->Ended() )
++        return;
++
++    if( m_hostRun->End( false ) )
++    {
++        hostBegin();
++        return;
++    }
++
++    m_hostRun.reset();
++    m_inDrawingTool = false;
++    m_mode = MODE::NONE;
+ }
+ 
+ 
+@@ -1929,6 +1955,41 @@ const POLYGON_GEOM_MANAGER* DRAWING_TOOL::ZONE_RUN::Polygon() const
+ }
+ 
+ 
++bool DRAWING_TOOL::ZONE_RUN::Event( TOOL_EVENT& aEvent )
++{
++    // A via stitch area's dialog is open (the host's): nothing else happens until it closes
++    if( DialogItem() )
++    {
++        if( aEvent.IsCancelInteractive() )
++        {
++            DialogDone( false );
++            return false;
++        }
++
++        return true;
++    }
++
++    // The outline closed into a via stitch that waits for its dialog: so does the run
++    return m_tool.drawZoneEvent( *m_loop, &aEvent ) || DialogItem();
++}
++
++
++BOARD_ITEM* DRAWING_TOOL::ZONE_RUN::DialogItem() const
++{
++    return m_loop ? m_loop->zoneTool.PendingStitch() : nullptr;
++}
++
++
++void DRAWING_TOOL::ZONE_RUN::DialogDone( bool aOk )
++{
++    if( !DialogItem() )
++        return;
++
++    m_loop->zoneTool.FinishStitch( aOk );
++    m_ended = true;
++}
++
++
+ int DRAWING_TOOL::PlaceReferenceImage( const TOOL_EVENT& aEvent )
+ {
+     if( m_inDrawingTool )
+diff --git a/pcbnew/tools/zone_create_helper.cpp b/pcbnew/tools/zone_create_helper.cpp
+index aa24657d73b476d7291fe5f7e721d6039a300aee..238739202b9b869e2ae003ddaa9dc92594b8914e 100644
+--- a/pcbnew/tools/zone_create_helper.cpp
++++ b/pcbnew/tools/zone_create_helper.cpp
+@@ -259,8 +259,7 @@ void ZONE_CREATE_HELPER::commitZone( std::unique_ptr<ZONE> aZone )
+ 
+         case ZONE_MODE::STITCH:
+         {
+-            BOARD*          board = m_tool.getModel<BOARD>();
+-            GENERATOR_TOOL* generatorTool = m_tool.GetManager()->GetTool<GENERATOR_TOOL>();
++            BOARD* board = m_tool.getModel<BOARD>();
+ 
+             // Build the stitcher detached from the board so the properties dialog can
+             // edit its settings before we commit it.  Parented to the board (without
+@@ -273,28 +272,23 @@ void ZONE_CREATE_HELPER::commitZone( std::unique_ptr<ZONE> aZone )
+ 
+             // Pop the properties dialog up-front so the user picks net / pitch / pattern
+             // before any vias materialize.  Cancel discards the whole creation.
+-#ifndef KICAD_WEB_CORE  // the web core has no dialogs
+-            PCB_BASE_EDIT_FRAME* editFrame = dynamic_cast<PCB_BASE_EDIT_FRAME*>( m_tool.GetManager()->GetToolHolder() );
++            PCB_BASE_EDIT_FRAME* editFrame = m_tool.getEditFrame<PCB_BASE_EDIT_FRAME>();
+ 
+-            if( editFrame )
++            if( !editFrame )
+             {
+-                DIALOG_VIA_STITCH_PROPERTIES dlg( editFrame, stitcher.get() );
+-
+-                if( dlg.ShowModal() != wxID_OK )
+-                    break;
++                // Without a frame the dialog is the host's: the stitch waits for it (FinishStitch())
++                m_pendingStitch = std::move( stitcher );
++                break;
+             }
+-#endif
+ 
+-            BOARD_COMMIT    commit( &m_tool );
+-            PCB_VIA_STITCH* released = stitcher.release();
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs (the host's, above)
++            DIALOG_VIA_STITCH_PROPERTIES dlg( editFrame, stitcher.get() );
+ 
+-            released->EditStart( generatorTool, board, &commit );
+-            released->Update( generatorTool, board, &commit );
+-            released->EditFinish( generatorTool, board, &commit );
+-
+-            commit.Push( _( "Create Via Stitch" ) );
++            if( dlg.ShowModal() != wxID_OK )
++                break;
++#endif
+ 
+-            m_tool.selectItem( released );
++            createStitch( std::move( stitcher ) );
+             break;
+         }
+ 
+@@ -374,6 +368,32 @@ void ZONE_CREATE_HELPER::OnGeometryChange( const POLYGON_GEOM_MANAGER& aMgr )
+ }
+ 
+ 
++void ZONE_CREATE_HELPER::createStitch( std::unique_ptr<PCB_VIA_STITCH> aStitch )
++{
++    BOARD*                        board = m_tool.getModel<BOARD>();
++    GENERATOR_TOOL*               generatorTool = m_tool.GetManager()->GetTool<GENERATOR_TOOL>();
++    std::unique_ptr<BOARD_COMMIT> commit = m_tool.makeCommit();
++    PCB_VIA_STITCH*               released = aStitch.release();
++
++    released->EditStart( generatorTool, board, commit.get() );
++    released->Update( generatorTool, board, commit.get() );
++    released->EditFinish( generatorTool, board, commit.get() );
++
++    commit->Push( _( "Create Via Stitch" ) );
++
++    m_tool.selectItem( released );
++}
++
++
++void ZONE_CREATE_HELPER::FinishStitch( bool aOk )
++{
++    std::unique_ptr<PCB_VIA_STITCH> stitch = std::move( m_pendingStitch );
++
++    if( aOk && stitch )
++        createStitch( std::move( stitch ) );
++}
++
++
+ void ZONE_CREATE_HELPER::OnComplete( const POLYGON_GEOM_MANAGER& aMgr )
+ {
+     const SHAPE_LINE_CHAIN& finalPoints = aMgr.GetLockedInPoints();
+diff --git a/pcbnew/tools/zone_create_helper.h b/pcbnew/tools/zone_create_helper.h
+index ab36fd1514a9638ab6dc90178802c2df1121de14..355840742f7663f48032c4436eb41428a910de78 100644
+--- a/pcbnew/tools/zone_create_helper.h
++++ b/pcbnew/tools/zone_create_helper.h
+@@ -30,6 +30,8 @@ namespace KIGFX
+ class VIEW;
+ }
+ 
++class PCB_VIA_STITCH;
++
+ /**
+  * An adjunct helper to the DRAWING_TOOL interactive tool, which handles incoming geometry
+  * changes from a #POLYGON_GEOM_MANAGER and translates that into a ZONE based on given
+@@ -115,7 +117,22 @@ public:
+      */
+     void commitZone( std::unique_ptr<ZONE> aZone );
+ 
++    /**
++     * Without a frame a new via stitch's properties dialog is the host's: the stitch drawn
++     * (detached, parented to the board) waits for it.
++     *
++     * @return the stitch waiting for its dialog, or nullptr.
++     */
++    PCB_VIA_STITCH* PendingStitch() const { return m_pendingStitch.get(); }
++
++    /**
++     * The pending stitch's dialog closed: OK (@a aOk) creates it as one commit, Cancel drops it.
++     */
++    void FinishStitch( bool aOk );
++
+ private:
++    /// Create @a aStitch on the board (its vias generated) as one commit, and select it.
++    void createStitch( std::unique_ptr<PCB_VIA_STITCH> aStitch );
+ 
+     /**
+      * Choose a new priority for @a aZoneInfo.  This will be the lowest unused zone priority number.
+@@ -137,6 +154,9 @@ private:
+ 
+     /// The zone-in-progress
+     std::unique_ptr<ZONE> m_zone;
++
++    /// A via stitch waiting for the host's properties dialog (without a frame)
++    std::unique_ptr<PCB_VIA_STITCH> m_pendingStitch;
+ };
+ 
+ #endif // TOOLS_ZONE_CREATE_HELPER__H_

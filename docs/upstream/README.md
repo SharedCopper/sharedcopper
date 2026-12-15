@@ -40,6 +40,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.
   Linux, macOS, and Windows builds can write different netlists for the same schematic.
 - **0061** Exchange Footprint breaks similarity ties by memory address: new UUIDs differ run to run.
+- **0120** The IPC API serializes a group's or a generator's (tuning pattern, via stack, via stitch) members in
+  memory address order: the same board serializes differently from run to run. Now in UUID order, as the file
+  format writes them.
 - **0115** Cleanup Tracks & Vias picks which of two co-linear segments survives a merge by memory address
   (and removes items in address order), and the track-to-track teardrops sort a net's tracks by width with
   `std::sort`: the same board keeps different segment UUIDs from run to run, and gets its teardrops in a
@@ -137,7 +140,10 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   `PCB_EDIT_FRAME::SetTrackSegmentWidth` call them, and a host without the frame or `edit_track_width.cpp` does
   too), 0116 (Place Vias: `DrawVia()`'s via placer out of the function, taking the drawing tool rather than the
   frame, and the shared via placement helpers taking the board and view; a host runs it one event at a time, and
-  where pcbnew pops its "Select Net:" menu the run waits for the host's choice).
+  where pcbnew pops its "Select Net:" menu the run waits for the host's choice), 0119 (Draw Via Stitch area: without
+  a frame the closed outline's stitch waits for the host's properties dialog and is created through the tool's
+  commit; VIA_STITCH_TOOL's Exclude From Stitching and Clear Via Stitching Exclusions as static functions on a
+  caller's commit, regenerating in UUID order rather than by address).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

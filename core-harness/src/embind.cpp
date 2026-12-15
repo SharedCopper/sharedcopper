@@ -73,6 +73,9 @@
  *   -> the list of changes (and ops), boardTeardropsInfo(h), boardEditTeardrops(h, json) -> ops;
  *   the DRC panel (pcb_drc.h): pcbDrcRun(h, sch, optsJson), pcbDrcReport(h), pcbDrcShow(h, reportJson),
  *   pcbDrcClear(h), pcbDrcExclude(h, json) -> the report and ops, pcbDrcSaveReport(h, json);
+ *   via stitching (via_stitch.h): boardViaStitchPreview(h, json), boardViaStitchProperties(h, json),
+ *   boardSetViaStitchProperties(h, json) -> ops, boardExcludeStitchVias(h, json) -> ops,
+ *   boardClearStitchExclusions(h, json) -> ops;
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
  *   boardSetupStackup(h, json) -> the stackup for a copper layer count, and Export to Clipboard's text
  *
@@ -160,6 +163,7 @@
 #include "track_edit.h"
 #include "cleanup_edit.h"
 #include "pcb_drc.h"
+#include "via_stitch.h"
 #include "item_properties.h"
 #include "pad_properties.h"
 #include "pcb_drawing.h"
@@ -545,6 +549,11 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbDrcClear", &SHAREDCOPPER::PcbDrcClear );
     emscripten::function( "pcbDrcExclude", &SHAREDCOPPER::PcbDrcExclude );
     emscripten::function( "pcbDrcSaveReport", &SHAREDCOPPER::PcbDrcSaveReport );
+    emscripten::function( "boardViaStitchPreview", &SHAREDCOPPER::ViaStitchPreview );
+    emscripten::function( "boardViaStitchProperties", &SHAREDCOPPER::BoardViaStitchProperties );
+    emscripten::function( "boardSetViaStitchProperties", &SHAREDCOPPER::BoardSetViaStitchProperties );
+    emscripten::function( "boardExcludeStitchVias", &SHAREDCOPPER::BoardExcludeStitchVias );
+    emscripten::function( "boardClearStitchExclusions", &SHAREDCOPPER::BoardClearStitchExclusions );
 
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );

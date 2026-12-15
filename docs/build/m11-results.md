@@ -752,3 +752,43 @@ refusal (green with an anonymous Docker config). convert and pcb-exports-smoke f
 folder had been copied from a deleted checkout: its `fonts.conf` named that checkout, so kicad-cli found no fonts
 (`scripts/fonts.sh` now writes it every time). All of them were green on the rerun. Rebased on master's
 `5d21070` (KiCad patches 0117-0118), rebuilt: drc-smoke, board-setup-smoke and drc (Cairo and WebGPU) green again.
+
+## Increment a4: via stitching and via fence
+
+KiCad patches 0119 and 0120. Draw Via Stitch Area runs on the drawing tool's zone run: without a frame the closed
+outline's stitch waits for the host's Via Stitching Properties dialog and is created through the tool's commit (one
+op group); VIA_STITCH_TOOL's Exclude From Stitching and Clear Via Stitching Exclusions become static functions on a
+caller's commit. 0120 serializes a group's and a generator's members in UUID order (they came out in address order,
+so native and wasm differed). The core: `core-harness/src/via_stitch.h` (the dialog's controls, its preview tile,
+the properties, exclude and clear on a placed stitch). The page: Draw Via Stitch Area at the bottom of the Draw menu,
+the dialog with its preview and the Stitch / Guard mode (the via fence), and the right-click entries and E.
+
+Findings: a stitch via must join two layers of the net's copper, so the video demo's single GND plane gets none; the
+tests use kit-dev-coldfire-xilinx_5213 (GND on B.Cu and In1.Cu). A frame `dynamic_cast` in the web core links but
+the binary does not load (`undefined symbol: _ZTI19PCB_BASE_EDIT_FRAME`). The native harness prints its call stack
+on a crash now.
+
+### Core (`scripts/via-stitch/smoke.sh`)
+
+7 steps on kit-dev-coldfire-xilinx_5213 (an area and its dialog: 10 GND vias; its layout changed; a via excluded and
+the exclusions cleared; a Guard fence along +3.3V: 8 vias; a cancelled dialog; undo): 7/7 converge native and wasm,
+native == wasm, and the pristine kicad-cli's own save of the final board is ours.
+
+### Two browsers (`scripts/via-stitch-test.sh`, Cairo and WebGPU)
+
+S1-S5, 5/5 on both renderers: the Draw menu's entry, the outline closed with Close Outline opening the dialog (GND,
+2 mm, the preview), OK one group with the vias in Bob's save; Exclude From Stitching and Clear Via Stitching
+Exclusions from the right-click menu; E on a via, Staggered grid, undo; Guard's controls, Cancel making nothing.
+
+### Size
+
+`kicad-web-core.wasm` 45.28 MiB raw (47,476,633 bytes), +80,518 over a3 (built before f1 was merged).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (63 steps, with via-stitch-smoke and via-stitch) on a4 before its rebase onto the
+placement fix, 2026-12-14 4:47-8:55 PM PST (2026-12-15 00:47Z-04:55Z): 58 green. project-sync-oracle, placement
+and exchange were red on master then too (fixed since: `4fd6dae`, `6b56dc0`, `b3c23fa`), and sch-find (WebGPU E1)
+and selection (S3, S17). Rebased on master's `4fd6dae` (KiCad patches 0117-0118; a4's became 0119-0120), a4 went
+through one gate with a5, below.
+

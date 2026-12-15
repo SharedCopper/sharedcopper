@@ -1,0 +1,124 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 14 Dec 2026 15:41:56 -0800
+Subject: [PATCH] pcbnew: serialize group and generator members in UUID order
+
+PCB_GROUP, PCB_TUNING_PATTERN, PCB_VIA_STACK and PCB_VIA_STITCH wrote their members in GetItems()'s
+order, which is the members' addresses: two processes holding the same board serialized it
+differently. They are sorted by UUID now, as the file format writes them.
+---
+ pcbnew/generators/pcb_tuning_pattern.cpp | 10 +++++++++-
+ pcbnew/generators/pcb_via_stack.cpp      | 10 +++++++++-
+ pcbnew/generators/pcb_via_stitch.cpp     | 12 +++++++++++-
+ pcbnew/pcb_group.cpp                     | 15 +++++++++++----
+ 4 files changed, 40 insertions(+), 7 deletions(-)
+
+diff --git a/pcbnew/generators/pcb_tuning_pattern.cpp b/pcbnew/generators/pcb_tuning_pattern.cpp
+index 7e52db068d7e6045668efa7e47dd209d0b470153..8f7a71559a121b52a0ee3d7423ac4ad140ad851c 100644
+--- a/pcbnew/generators/pcb_tuning_pattern.cpp
++++ b/pcbnew/generators/pcb_tuning_pattern.cpp
+@@ -2187,8 +2187,16 @@ void PCB_TUNING_PATTERN::Serialize( google::protobuf::Any& aContainer ) const
+     if( const BOARD* board = GetBoard() )
+         pattern.mutable_parent()->set_value( board->m_Uuid.AsStdString() );
+ 
++    // In UUID order, as the file format writes them (GetItems() is in pointer order)
++    std::vector<std::string> memberIds;
++
+     for( EDA_ITEM* member : GetItems() )
+-        pattern.add_members()->set_value( member->m_Uuid.AsStdString() );
++        memberIds.push_back( member->m_Uuid.AsStdString() );
++
++    std::sort( memberIds.begin(), memberIds.end() );
++
++    for( const std::string& memberId : memberIds )
++        pattern.add_members()->set_value( memberId );
+ 
+     kiapi::common::PackCustomProperties( pattern.mutable_custom_properties(), *this );
+ 
+diff --git a/pcbnew/generators/pcb_via_stack.cpp b/pcbnew/generators/pcb_via_stack.cpp
+index 91e56ad71e6dd1f09fcc110ca2b7d03b9cef7b36..9d4d2bd823eb5a1e42c4aa5685770c52497a6982 100644
+--- a/pcbnew/generators/pcb_via_stack.cpp
++++ b/pcbnew/generators/pcb_via_stack.cpp
+@@ -1075,8 +1075,16 @@ void PCB_VIA_STACK::Serialize( google::protobuf::Any& aContainer ) const
+     if( const BOARD* board = GetBoard() )
+         stack.mutable_parent()->set_value( board->m_Uuid.AsStdString() );
+ 
++    // In UUID order, as the file format writes them (GetItems() is in pointer order)
++    std::vector<std::string> memberIds;
++
+     for( EDA_ITEM* member : GetItems() )
+-        stack.add_members()->set_value( member->m_Uuid.AsStdString() );
++        memberIds.push_back( member->m_Uuid.AsStdString() );
++
++    std::sort( memberIds.begin(), memberIds.end() );
++
++    for( const std::string& memberId : memberIds )
++        stack.add_members()->set_value( memberId );
+ 
+     kiapi::common::PackCustomProperties( stack.mutable_custom_properties(), *this );
+ 
+diff --git a/pcbnew/generators/pcb_via_stitch.cpp b/pcbnew/generators/pcb_via_stitch.cpp
+index 6a0ac69ac35c78d2792cd5b09def4798855d64a4..f55d70853aad2332d1709fec7a0e1879b20948ba 100644
+--- a/pcbnew/generators/pcb_via_stitch.cpp
++++ b/pcbnew/generators/pcb_via_stitch.cpp
+@@ -23,6 +23,8 @@
+ 
+ #include <pcb_via_stitch.h>
+ 
++#include <algorithm>
++
+ #include <dialogs/dialog_via_stitch_properties.h>
+ #include <pcb_base_edit_frame.h>
+ #include <tool/tool_manager.h>
+@@ -747,8 +749,16 @@ void PCB_VIA_STITCH::Serialize( google::protobuf::Any& aContainer ) const
+     if( const BOARD* board = GetBoard() )
+         stitch.mutable_parent()->set_value( board->m_Uuid.AsStdString() );
+ 
++    // In UUID order, as the file format writes them (GetItems() is in pointer order)
++    std::vector<std::string> memberIds;
++
+     for( EDA_ITEM* member : GetItems() )
+-        stitch.add_members()->set_value( member->m_Uuid.AsStdString() );
++        memberIds.push_back( member->m_Uuid.AsStdString() );
++
++    std::sort( memberIds.begin(), memberIds.end() );
++
++    for( const std::string& memberId : memberIds )
++        stitch.add_members()->set_value( memberId );
+ 
+     kiapi::common::PackCustomProperties( stitch.mutable_custom_properties(), *this );
+ 
+diff --git a/pcbnew/pcb_group.cpp b/pcbnew/pcb_group.cpp
+index 80b2daeac85b43965afaa853e79bb3b1467ea0a6..562321a4db1245fe8511c1e2e987025c88e643d0 100644
+--- a/pcbnew/pcb_group.cpp
++++ b/pcbnew/pcb_group.cpp
+@@ -19,6 +19,8 @@
+  */
+ #include "pcb_group.h"
+ 
++#include <algorithm>
++
+ #include <bitmaps.h>
+ #include <eda_draw_frame.h>
+ #include <geometry/shape_compound.h>
+@@ -60,11 +62,16 @@ void PCB_GROUP::Serialize( google::protobuf::Any &aContainer ) const
+     group.set_name( GetName().ToUTF8() );
+     group.set_locked( IsLocked() ? LockedState::LS_LOCKED : LockedState::LS_UNLOCKED );
+ 
++    // In UUID order, as the file format writes them (GetItems() is in pointer order)
++    std::vector<std::string> itemIds;
++
+     for( EDA_ITEM* item : GetItems() )
+-    {
+-        kiapi::common::types::KIID* itemId = group.add_items();
+-        itemId->set_value( item->m_Uuid.AsStdString() );
+-    }
++        itemIds.push_back( item->m_Uuid.AsStdString() );
++
++    std::sort( itemIds.begin(), itemIds.end() );
++
++    for( const std::string& itemId : itemIds )
++        group.add_items()->set_value( itemId );
+ 
+     if( FOOTPRINT* parent = GetParentFootprint() )
+         group.mutable_parent()->set_value( parent->m_Uuid.AsStdString() );

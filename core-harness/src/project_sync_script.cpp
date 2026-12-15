@@ -16,6 +16,7 @@
 #include "track_edit.h"
 #include "cleanup_edit.h"
 #include "pcb_drc.h"
+#include "via_stitch.h"
 #include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
@@ -32,6 +33,8 @@
 
 #include <board.h>
 #include <footprint.h>
+#include <generators/pcb_via_stitch.h>
+#include <netinfo.h>
 #include <pad.h>
 #include <pcb_track.h>
 #include <zone.h>
@@ -373,7 +376,8 @@ json padKiids( int aBoard, const json& aSel )
 /// box's or table's dialog the tool waits with, OK with the controls given changed; "x", "y" in mm as
 /// the points) | ["dialog", false] (its Cancel) | ["choose", net name | null] (M11 a3: Place Vias'
 /// "Select Net:" menu the tool waits with: that net, or its cancel; a step whose tool offers no such
-/// choice fails) | ["message", text] (the last answer's info bar message is that)]}, points in mm from
+/// choice fails) | ["message", text] (the last answer's info bar message is that)]} (M11 a4: a via
+/// stitch's dialog too, "net" and "guardedNet" by name), points in mm from
 /// the board outline's top left
 /// corner, through a viewer of the drawing copy's own (as the page's: the view's scale sets pcbnew's
 /// snap and pick distances, so it is fixed here). The tool ends with the step. {"ok", "calls": the
@@ -510,6 +514,11 @@ json drawStep( int aBoard, const json& aStep )
                 {
                     if( k == "layer" && val.is_string() )
                         controls[k] = layerOf( val.get<std::string>() );
+                    else if( ( k == "net" || k == "guardedNet" ) && val.is_string() )
+                    {
+                        NETINFO_ITEM* net = GetBoard( aBoard )->FindNet( wxString::FromUTF8( val.get<std::string>() ) );
+                        controls[k] = net ? net->GetNetCode() : -1;
+                    }
                     else if( k == "setCells" )   // [[row, col, text], ...] of a table's cells
                     {
                         for( const json& cell : val )
@@ -611,6 +620,166 @@ json textPropsStep( int aBoard, const json& aStep )
     }
 
     json r = json::parse( BoardSetTextProperties( aBoard, json{ { "kiid", sel[0] }, { "controls", controls } }.dump() ) );
+
+    if( !r.value( "ok", false ) )
+    {
+        out["ok"] = false;
+        out["error"] = r.value( "error", "" );
+    }
+    else if( !r["ops"].empty() )
+    {
+        out["groups"].push_back( r["ops"] );
+    }
+
+    return out;
+}
+
+
+/// M11 a4: a "viaStitch" step, {"select": [x, y] (a click there selects a stitch's via, or the stitch) or
+/// "stitch": n (the board's nth via stitch, by its first corner: y, then x), "via"?: n (then the stitch's nth via,
+/// by position: y, then x), "action": "properties" (its dialog, OK'd with "controls" changed; nets by name) | "exclude" (Exclude
+/// From Stitching on the via) | "clear" (Clear Via Stitching Exclusions on its stitch)}, points in mm from
+/// the board outline's top left corner. {"ok", "selection", "dialog"?, "error"?, "groups"}.
+json viaStitchStep( int aBoard, const json& aStep )
+{
+    using namespace SHAREDCOPPER;
+
+    BOARD* board = GetBoard( aBoard );
+    int    v = ViewerOfBoard( aBoard );
+
+    if( !v )
+        v = ViewerCreate( aBoard, 1200, 900 );
+
+    BOX2I bb = board->GetBoardEdgesBoundingBox();
+
+    if( bb.GetWidth() == 0 )
+        bb = board->GetBoundingBox();
+
+    const VECTOR2I origin = bb.GetOrigin();
+    ViewerSetViewport( v, origin.x - 5e6, origin.y - 5e6, 20000 );
+
+    json out = { { "ok", true }, { "groups", json::array() } };
+
+    json sel = json::array();
+    auto byPosition = []( const VECTOR2I& a, const VECTOR2I& b )
+    {
+        return a.y != b.y ? a.y < b.y : a.x < b.x;
+    };
+
+    if( aStep.contains( "select" ) )
+    {
+        SelectionSet( aBoard, "[]" );
+        json selected = json::parse( SelectionClick( aBoard, origin.x + aStep["select"][0].get<double>() * 1e6,
+                                                     origin.y + aStep["select"][1].get<double>() * 1e6, 0 ) );
+        sel = selected.value( "selection", json::array() );
+        SelectionSet( aBoard, "[]" );
+    }
+    else
+    {
+        std::vector<PCB_VIA_STITCH*> stitches;
+
+        for( PCB_GENERATOR* generator : board->Generators() )
+        {
+            if( PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( generator ) )
+                stitches.push_back( stitch );
+        }
+
+        std::sort( stitches.begin(), stitches.end(),
+                   [&]( PCB_VIA_STITCH* a, PCB_VIA_STITCH* b )
+                   {
+                       return byPosition( a->GetPosition(), b->GetPosition() );
+                   } );
+
+        size_t n = aStep.value( "stitch", 0 );
+
+        if( n < stitches.size() )
+            sel.push_back( std::string( stitches[n]->m_Uuid.AsString().utf8_str() ) );
+    }
+
+    if( sel.size() == 1 && aStep.contains( "via" ) )
+    {
+        PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>(
+                board->ResolveItem( KIID( sel[0].get<std::string>() ), true ) );
+        std::vector<PCB_VIA*> vias;
+
+        if( stitch )
+        {
+            for( EDA_ITEM* item : stitch->GetItems() )
+            {
+                if( item->Type() == PCB_VIA_T )
+                    vias.push_back( static_cast<PCB_VIA*>( item ) );
+            }
+        }
+
+        std::sort( vias.begin(), vias.end(),
+                   [&]( PCB_VIA* a, PCB_VIA* b )
+                   {
+                       return byPosition( a->GetPosition(), b->GetPosition() );
+                   } );
+
+        size_t n = aStep.value( "via", 0 );
+        sel = json::array();
+
+        if( n < vias.size() )
+            sel.push_back( std::string( vias[n]->m_Uuid.AsString().utf8_str() ) );
+    }
+
+    out["selection"] = sel;
+
+    if( sel.size() != 1 )
+    {
+        out["ok"] = false;
+        out["error"] = "selected " + std::to_string( sel.size() ) + " items";
+        return out;
+    }
+
+    json dialog = json::parse( BoardViaStitchProperties( aBoard, json{ { "kiid", sel[0] } }.dump() ) );
+    out["dialog"] = dialog;
+
+    if( !dialog.value( "ok", false ) )
+    {
+        out["ok"] = false;
+        out["error"] = dialog.value( "error", "" );
+        return out;
+    }
+
+    const std::string action = aStep.value( "action", "" );
+    json              r;
+
+    if( action == "properties" )
+    {
+        json       controls = dialog["controls"];
+        const json changes = aStep.value( "controls", json::object() );
+
+        for( auto& [k, val] : changes.items() )
+        {
+            if( ( k == "net" || k == "guardedNet" ) && val.is_string() )
+            {
+                NETINFO_ITEM* net = board->FindNet( wxString::FromUTF8( val.get<std::string>() ) );
+                controls[k] = net ? net->GetNetCode() : -1;
+            }
+            else
+            {
+                controls[k] = val;
+            }
+        }
+
+        r = json::parse( BoardSetViaStitchProperties( aBoard, json{ { "kiid", dialog["kiid"] }, { "controls", controls } }.dump() ) );
+    }
+    else if( action == "exclude" )
+    {
+        r = json::parse( BoardExcludeStitchVias( aBoard, json{ { "kiids", sel } }.dump() ) );
+    }
+    else if( action == "clear" )
+    {
+        r = json::parse( BoardClearStitchExclusions( aBoard, json{ { "kiids", { dialog["kiid"] } } }.dump() ) );
+    }
+    else
+    {
+        out["ok"] = false;
+        out["error"] = "unknown action " + action;
+        return out;
+    }
 
     if( !r.value( "ok", false ) )
     {
@@ -1966,6 +2135,24 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
         {
             // M11 c3: a text's, text box's or table's Properties dialog on the copy that edits
             json r = textPropsStep( aBoards[me], step );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
+
+            for( const json& g : r["groups"] )
+                made.push_back( { false, g } );
+
+            if( step.contains( "expectGroups" ) && (int) r["groups"].size() != step.value( "expectGroups", 0 ) )
+            {
+                out["ok"] = false;
+                out["error"] = "expected " + std::to_string( step.value( "expectGroups", 0 ) ) + " groups";
+                stepOk = false;
+            }
+        }
+        else if( what == "viaStitch" )
+        {
+            // M11 a4: a placed via stitch's dialog, Exclude From Stitching, Clear Via Stitching Exclusions
+            json r = viaStitchStep( aBoards[me], step );
             out["result"] = r;
             out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
             stepOk = out["ok"];

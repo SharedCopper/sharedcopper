@@ -164,7 +164,7 @@ place it, and each pattern is one undoable change.
 
 ### Placing vias
 
-**Place Vias** (`Ctrl+Shift+X`, or the end of the **Draw** menu) places free-standing through vias, outside a route.
+**Place Vias** (`Ctrl+Shift+X`, or near the bottom of the **Draw** menu) places free-standing through vias, outside a route.
 A via in the current size follows the pointer, and the card at the bottom of the canvas shows its diameter and
 drill; `'` / `\` step through the pre-defined via sizes. Each click places one via and readies the next.
 
@@ -178,6 +178,28 @@ drill; `'` / `\` step through the pre-defined via sizes. Each click places one v
   bar says so.
 
 `Esc` ends the tool. Each via is one undoable change.
+
+### Via stitching
+
+**Draw Via Stitch Area** (at the bottom of the **Draw** menu, below **Place Vias**) fills an area with vias, or runs a via fence along a net,
+as one item that keeps its vias up to date. Click the area's corners; double-click, click the first corner, or use
+**Close Outline** on the card to close it. **Via Stitching Properties** opens before any via is placed:
+
+- **Stitch net** is the vias' net. Vias are placed only where the whole via lands on that net's copper on at least
+  two layers inside the area and passes the clearance rules.
+- **Mode**: **Stitch** fills the area in a **Pattern** (**Normal grid**, **Staggered grid**, or **Poisson**, whose
+  irregular spread **Seed** varies). **Guard** places a via fence along the **Guard net**'s copper inside the area.
+- **Pitch** sets the spacing between vias in both modes (0 uses the default: 2 mm or twice the via diameter,
+  whichever is larger).
+- **Position** moves the area; **Vias** sets their diameter and hole.
+
+The preview shows a sample of the pattern in **Stitch** mode, or a sample via fence in **Guard** mode. **OK** creates
+the area and places its vias as one undoable change; **Cancel** places nothing. Either way, the tool ends.
+
+To change a placed area, select it or one of its vias and press `E`, or right-click and choose **Properties…**.
+Right-click a stitched via and choose **Exclude From Stitching** to remove it and keep it out. Select the area,
+right-click, and choose **Clear Via Stitching Exclusions** to restore the excluded vias; changing the pattern or mode
+also clears exclusions.
 
 ## Copper zones
 

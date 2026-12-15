@@ -8,7 +8,7 @@
 // it is tuned (pcbnew's tuning status), with the spacing and amplitude steps and the settings.
 
 import type { LayerInfo, PcbArcMode, PcbDrawResult, PcbDrawToolName, PcbTuningState } from "../protocol";
-import { drawableLayers, isTuneTool, PCB_ARC_MODES, PCB_DRAW_TOOLS, PCB_TUNE_TOOLS, PCB_VIA_TOOL, type PcbDrawingTool } from "./drawing";
+import { drawableLayers, isTuneTool, PCB_ARC_MODES, PCB_DRAW_TOOLS, PCB_TUNE_TOOLS, PCB_VIA_STITCH_TOOL, PCB_VIA_TOOL, type PcbDrawingTool } from "./drawing";
 import { PopupMenu, type MenuItem } from "./menu";
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -41,6 +41,10 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   tuneDiffPair: ["Click a track of a differential pair where the pattern starts", "Click where the pattern ends"],
   tuneSkew: ["Click the track of a differential pair to lengthen, where the pattern starts", "Click where the pattern ends"],
   via: ["Click to place a via; it takes the net of any track, pad, or zone it lands on", "Choose the via's net"],
+  viaStitch: [
+    "Click the first corner of the stitching area",
+    "Click the next corner; double-click or click the first corner to close (opens Via Stitching Properties)",
+  ],
 };
 
 /** The tools that draw lines (points to take back; a width to change but for the text box). */
@@ -55,7 +59,7 @@ export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
     accel: "",
     icon: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">${t.icon}</svg>`,
   });
-  return [...PCB_DRAW_TOOLS.map(item), "separator", ...PCB_TUNE_TOOLS.map(item), "separator", item(PCB_VIA_TOOL)];
+  return [...PCB_DRAW_TOOLS.map(item), "separator", ...PCB_TUNE_TOOLS.map(item), "separator", item(PCB_VIA_TOOL), item(PCB_VIA_STITCH_TOOL)];
 }
 
 const STATUS: Record<NonNullable<PcbTuningState["status"]>, string> = { short: "too short", long: "too long", tuned: "tuned" };
@@ -164,7 +168,7 @@ export class DrawingHint {
     }
     const busy = !!s.inProgress;
     const tuning = isTuneTool(s.tool);
-    const label = [...PCB_DRAW_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL].find((t) => t.tool === s.tool)?.label ?? "";
+    const label = [...PCB_DRAW_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL].find((t) => t.tool === s.tool)?.label ?? "";
     const hint =
       s.tool === "arc" ? `${ARC_HINTS[s.arcMode ?? "center"]}${busy ? "; / switches direction" : ""}` : HINTS[s.tool][busy ? 1 : 0];
     this.text.textContent = `${label}: ${hint}`;
@@ -173,7 +177,7 @@ export class DrawingHint {
     this.status.hidden = !this.status.textContent;
     this.status.dataset.status = s.tuning?.placing ? (s.tuning.status ?? "") : "";
     // (a pattern goes on its track's layer, with its width; a via through every layer)
-    this.layerBtn.hidden = tuning || s.tool === "via";
+    this.layerBtn.hidden = tuning || s.tool === "via" || s.tool === "viaStitch";
     // (a text box's border is its dialog's; texts and tables have none)
     this.widthGroup.hidden = !LINE_TOOLS.has(s.tool) || s.tool === "textBox";
     this.tuneSteps.hidden = !(tuning && busy);
@@ -182,8 +186,8 @@ export class DrawingHint {
     this.widthText.textContent = s.width !== undefined ? formatMm(s.width) : "";
     this.arcModeBtn.hidden = s.tool !== "arc";
     this.arcModeBtn.textContent = `Mode: ${PCB_ARC_MODES.find((m) => m.mode === s.arcMode)?.label ?? ""}`;
-    this.undoPoint.hidden = !busy || !LINE_TOOLS.has(s.tool);
-    this.close.hidden = !(busy && s.tool === "polygon");
+    this.undoPoint.hidden = !busy || !(LINE_TOOLS.has(s.tool) || s.tool === "viaStitch");
+    this.close.hidden = !(busy && (s.tool === "polygon" || s.tool === "viaStitch"));
     this.finish.hidden = !(busy && (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier"));
     this.cancel.textContent = busy && s.tool !== "via" ? "Cancel" : "Done";
   }

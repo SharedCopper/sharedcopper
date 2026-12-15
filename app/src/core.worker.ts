@@ -59,6 +59,8 @@ import type {
   PointEditResult,
   ProjectFootprintCatalog,
   TextDialog,
+  ViaStitchDialog,
+  ViaStitchPreview,
   BoardRemovals,
   BoardSetup,
   FieldsTable,
@@ -138,6 +140,11 @@ interface KiCadCore {
   pcbDrcClear(board: number): void;
   pcbDrcExclude(board: number, json: string): string;
   pcbDrcSaveReport(board: number, json: string): string;
+  boardViaStitchPreview(board: number, json: string): string;
+  boardViaStitchProperties(board: number, json: string): string;
+  boardSetViaStitchProperties(board: number, json: string): string;
+  boardExcludeStitchVias(board: number, json: string): string;
+  boardClearStitchExclusions(board: number, json: string): string;
   boardPadProperties(board: number, kiid: string): string;
   boardSetPadProperties(board: number, json: string): string;
   boardTextProperties(board: number, json: string): string;
@@ -1189,6 +1196,21 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.edit.v1.EditTeardrops"(request) {
     return edit((c, b) => c.boardEditTeardrops(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.ViaStitchPreview"(request) {
+    return JSON.parse(need().boardViaStitchPreview(needBoard(), JSON.stringify(request))) as ViaStitchPreview;
+  },
+  "sharedcopper.edit.v1.ViaStitchProperties"(request) {
+    return JSON.parse(need().boardViaStitchProperties(needBoard(), JSON.stringify(request))) as ViaStitchDialog;
+  },
+  "sharedcopper.edit.v1.SetViaStitchProperties"(request) {
+    return edit((c, b) => c.boardSetViaStitchProperties(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.ExcludeStitchVias"(request) {
+    return edit((c, b) => c.boardExcludeStitchVias(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.ClearStitchExclusions"(request) {
+    return edit((c, b) => c.boardClearStitchExclusions(b, JSON.stringify(request)));
   },
   "sharedcopper.edit.v1.PadProperties"({ kiid }) {
     return JSON.parse(need().boardPadProperties(needBoard(), kiid)) as PadProperties;

@@ -62,6 +62,12 @@ export interface ContextMenuDeps {
   focusProperties(): void;
   /** pcbnew's Properties of a text, footprint field, text box or table: its dialog (text-dialog.ts). */
   openTextProperties(kiid: string): void;
+  /** pcbnew's via stitch actions (via-stitch-dialog.ts): its Properties, Exclude From Stitching, Clear Via Stitching Exclusions. */
+  stitch: {
+    open(kiid: string): void;
+    exclude(vias: string[]): void;
+    clear(stitches: string[]): void;
+  };
   /** pcbnew's pad actions (pad-dialog.ts): Pad Properties, copy, paste and push. */
   pads: {
     open(kiid: string): void;
@@ -179,6 +185,14 @@ export class BoardContextMenu {
     const items: MenuItem[] = [
       { id: "props", label: "Properties…", key: "E", icon: IC.props },
     ];
+
+    if (item.stitch?.member) {
+      // PCB_VIA_STITCH's child context menu
+      items.push({ id: "stitch-exclude", label: "Exclude From Stitching", icon: IC.del });
+    } else if (item.stitch?.hasExclusions) {
+      // VIA_STITCH_TOOL's entry in the selection menu
+      items.push({ id: "stitch-clear", label: "Clear Via Stitching Exclusions", icon: IC.refresh });
+    }
 
     if (item.class === "PAD") {
       // PAD_TOOL's menu (pcbnew's pad context menu)
@@ -305,6 +319,9 @@ export class BoardContextMenu {
       { id: "position-menu", label: "Position", icon: PLACEMENT_ICONS.position, submenu: positionMenuItems() },
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: PLACEMENT_ICONS.array },
     );
+    if (selected.some((i) => i.stitch?.member)) items.push("separator", { id: "stitch-exclude-multi", label: "Exclude From Stitching", icon: IC.del });
+    if (selected.some((i) => !i.stitch?.member && i.stitch?.hasExclusions))
+      items.push("separator", { id: "stitch-clear-multi", label: "Clear Via Stitching Exclusions", icon: IC.refresh });
     const pads = selected.filter((i) => i.class === "PAD");
     if (pads.length) {
       items.push("separator", {
@@ -537,7 +554,19 @@ export class BoardContextMenu {
         // pcbnew: a pad's Properties is its Pad Properties dialog
         if (target && !Array.isArray(target) && target.class === "PAD") this.deps.pads.open(target.kiid);
         else if (target && !Array.isArray(target) && TEXT_CLASSES.has(target.class)) this.deps.openTextProperties(target.kiid);
+        // A via stitch's (or one of its vias'): Via Stitching Properties
+        else if (target && !Array.isArray(target) && target.stitch) this.deps.stitch.open(target.stitch.kiid);
         else this.deps.focusProperties();
+        return;
+      case "stitch-exclude":
+      case "stitch-exclude-multi":
+        this.deps.stitch.exclude((Array.isArray(target) ? target : target ? [target] : []).filter((i) => i.stitch?.member).map((i) => i.kiid));
+        return;
+      case "stitch-clear":
+      case "stitch-clear-multi":
+        this.deps.stitch.clear([
+          ...new Set((Array.isArray(target) ? target : target ? [target] : []).filter((i) => !i.stitch?.member && i.stitch?.hasExclusions).map((i) => i.kiid)),
+        ]);
         return;
       case "pad-copy":
         if (target && !Array.isArray(target)) this.deps.pads.copy(target.kiid);

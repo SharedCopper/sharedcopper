@@ -34,6 +34,7 @@ import { BoardContextMenu, TEXT_CLASSES } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
 import { TextPropertiesDialog } from "./text-dialog";
+import { ViaStitchPropertiesDialog } from "./via-stitch-dialog";
 import { PointEditor } from "./point-edit";
 import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { TuningSettingsDialog } from "./tuning-dialog";
@@ -892,11 +893,18 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onSelection: () => void tool.refresh(),
     onTuningSettings: () => tuningDialog.open(drawing.state.tuning),
     // pcbnew's dialog of the new text, text box or table, before it is placed
-    onDialog: (d, submit) => textDialog.ask(d, submit),
+    onDialog: (d, submit) => (d.kind === "viaStitch" ? viaStitchDialog.ask(d, submit) : textDialog.ask(d, submit)),
   });
   const tuningDialog = new TuningSettingsDialog(drawing, (text) => page.status(text));
   // pcbnew's Text Properties, Text Box Properties and Table Properties (Properties…, E; the drawing tools)
   const textDialog = new TextPropertiesDialog({ client: page.client, session, status: page.status });
+  const viaStitchDialog = new ViaStitchPropertiesDialog({ client: page.client, session, status: page.status });
+  /** pcbnew's Exclude From Stitching (stitch vias) and Clear Via Stitching Exclusions (stitches): one op group each. */
+  const stitchEdit = async (what: "sharedcopper.edit.v1.ExcludeStitchVias" | "sharedcopper.edit.v1.ClearStitchExclusions", kiids: string[]) => {
+    if (!kiids.length) return;
+    const r = await session.edit(() => page.client.request(what, { kiids }));
+    if (!r.ok) page.status(r.error ?? "Could not update the via stitching.");
+  };
   const drawHint = new DrawingHint(drawing, page.stage, () => view.layers, () => tuningDialog.open(drawing.state.tuning));
   const drawBtn = $<HTMLButtonElement>("tool-draw");
   const drawMenu = new PopupMenu(document.body);
@@ -1091,6 +1099,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     setTool,
     focusProperties: () => inspector.focusPrimary(),
     openTextProperties: (kiid) => void textDialog.open(kiid),
+    stitch: {
+      open: (kiid) => void viaStitchDialog.open(kiid),
+      exclude: (vias) => void stitchEdit("sharedcopper.edit.v1.ExcludeStitchVias", vias),
+      clear: (stitches) => void stitchEdit("sharedcopper.edit.v1.ClearStitchExclusions", stitches),
+    },
     pads: {
       open: (kiid) => void padDialog.open(kiid),
       copy: (kiid) => void padActions.copy(kiid),
@@ -1557,6 +1570,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       const only = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
       if (only?.class === "PAD") void padDialog.open(only.kiid);
       else if (only && TEXT_CLASSES.has(only.class)) void textDialog.open(only.kiid);
+      // a via stitch's, or one of its vias': Via Stitching Properties
+      else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
       else inspector.focusPrimary();
     } else if (k === "l" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
@@ -1693,6 +1708,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     teardrops,
     padDialog,
     textDialog,
+    viaStitchDialog,
     padActions,
     boardSetup,
     drcPanel,
