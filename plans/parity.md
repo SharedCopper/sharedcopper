@@ -1096,7 +1096,7 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other sentinel checkouts of this repo with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; f1, f2 and f3 merged (worktree `.t3/worktrees/SharedCopper/m11-f-8ea0591a85ad1567`, branch `m11-f`, 2026-12-15); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
 Where to resume (Claude, 2026-12-14, after M11 c3):
 - **c3 is done**: texts, text boxes and tables with their properties dialogs (KiCad patch 0113,
@@ -1409,7 +1409,7 @@ Steps (increment f2):
 2. [x] Find panel and net inspector panel; e2e (`app/test/net-find.mjs`, Cairo and WebGPU): 10/10 on both
 3. [x] Gemini 4 Neon review (units in the length cells, guide wording, accessible names, empty state; "No hits" kept
    as KiCad's status), docs (`docs/guide/board-editor.md` Find and Net Inspector)
-4. [ ] Every suite, merge — current
+4. [x] Every suite, merge (one gate with f3; merged 2026-12-15)
 
 Findings (increment f2):
 - KiCad's own rename (`NETINFO_ITEM::SetNetname` on the live net) captures no ops: the commit's clones share the
@@ -1450,7 +1450,8 @@ Steps (increment f3):
    (track, pad, a custom rule named), a DRC violation's report; native == wasm (12/12, oracle PASS)
 2. [x] Board Statistics card, report card, DRC Inspect entry; e2e (`app/test/inspect.mjs`, Cairo and WebGPU; 7/7 each)
 3. [x] Gemini 4 Neon review, docs
-4. [ ] Every suite, merge (one gate with f2) — current
+4. [x] Every suite (66/67 over `f0e0284`: project P20 was the test's menu list, fixed), rebased on `2fa22b2`
+   (patches 0123-0125; the f2/f3 suites and project again, green), merge (2026-12-15)
 
 Findings (increment f3):
 - Native statistics wrote every area as "": `FormatBoardStatisticsJson()` puts wxStrings in an

@@ -863,6 +863,8 @@ cards at phone width.
 
 `kicad-web-core.wasm` 45.33 MiB raw (47,530,064 bytes), +62,021 over f1's.
 
+See f3's "Every existing suite": one gate for both.
+
 ## Increment f3: Board Statistics and the inspection reports
 
 `core-harness/src/pcb_inspect.h`: Board Statistics on the page's live board (`ComputeBoardStatistics()` with the
@@ -894,3 +896,12 @@ the Violation Report from the DRC row; both cards at phone width.
 ### Size
 
 `kicad-web-core.wasm` 45.47 MiB raw (47,675,997 bytes), +145,933 over f2's.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (67 steps, with net-find, inspect and their smokes) on f2 and f3 together over master's
+`f0e0284`, 2026-12-15 12:03-3:04 PM PST (20:03Z-23:04Z): 66 green, every suite ISSUES.md listed as red included.
+project's P20 listed the `⋯` menu's entries without the inspection tools (the test; fixed in `05932b0`). Rebased on
+master's `2fa22b2` (a4 and a5: KiCad patches 0119-0122; f3's became 0123-0125): native and wasm rebuilt, and
+net-find-smoke, inspect-smoke, via-stitch-smoke, net-find (10/10), inspect (7/7) and project (20/20) on both
+renderers, green.
