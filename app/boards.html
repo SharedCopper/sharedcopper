@@ -63,6 +63,15 @@
             <div id="into" class="segmented" role="radiogroup" aria-labelledby="into-label"></div>
             <span class="muted small hint">The new repository's members are this organization's members.</span>
           </div>
+          <div class="field">
+            <span id="start-label">Start from</span>
+            <div id="start" class="segmented" role="radiogroup" aria-labelledby="start-label"></div>
+          </div>
+          <label class="field title" id="name-field" hidden>
+            <span>Project name</span>
+            <input id="name" type="text" maxlength="100" spellcheck="false" autocomplete="off" />
+            <span class="muted small hint">Names the <code>.kicad_pro</code>, <code>.kicad_sch</code>, and <code>.kicad_pcb</code> files. Use letters, digits, spaces, dots, underscores, and hyphens (no leading dot).</span>
+          </label>
           <div class="drop" id="drop">
             <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
             <span id="drop-text" class="drop-text">Drop a KiCad project folder or <code>.zip</code>, a <code>.kicad_pcb</code>, or another tool's board here</span>
@@ -92,7 +101,7 @@
         </form>
         <div id="convert-result" class="convert-result" hidden></div>
         <ul class="upload-notes muted small">
-          <li>KiCad 10.0 and newer files. A board from Altium, Eagle, PADS, or another tool is converted to KiCad.</li>
+          <li id="upload-formats">KiCad 10.0 and newer files. A board from Altium, Eagle, PADS, or another tool is converted to KiCad.</li>
           <li>A project opens with all its schematic sheets beside its board, with cross-probing between them.</li>
           <li>Editors and owners of the organization edit the same live documents. Download KiCad files any time.</li>
         </ul>

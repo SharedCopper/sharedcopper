@@ -1,7 +1,23 @@
 # Projects, uploads, and downloads
 
-This page explains how to upload KiCad projects and standalone boards, import boards from other EDA tools, download
-designs back to desktop KiCad, bring in desktop edits with **Update Files…**, and delete items to the server trash.
+This page explains how to start an empty KiCad project, upload KiCad projects and standalone boards, import boards
+from other EDA tools, download designs back to desktop KiCad, bring in desktop edits with **Update Files…**, and
+delete items to the server trash.
+
+## Starting an empty project
+
+To start a project from scratch without KiCad installed:
+
+1. Click **New repository** (it opens `/new`), select the organization under **Organization**, and choose
+   **Empty project** under **Start from**.
+2. Enter a **Project name**. It names the project's files (`<name>.kicad_pro`, `<name>.kicad_sch`, and
+   `<name>.kicad_pcb`), so use letters, digits, spaces, dots, underscores, and hyphens (no leading dot).
+3. Optionally enter a **Title**.
+4. Click **Create and open**.
+
+The project contains the same files that KiCad's **File → New Project** creates: a project file from KiCad's default
+template, an empty A4 root sheet, and an empty board with KiCad's default design rules. It opens ready to edit, with
+the schematic and board side by side on screens wider than 900 px. Download it any time to continue in desktop KiCad.
 
 ## Uploading a KiCad project or standalone board
 
@@ -9,10 +25,11 @@ You need editor or owner access in at least one organization to upload. Click **
 (`/`), on an organization's page, or in the account menu. Each opens `/new`:
 
 1. Select the target organization under **Organization** (remembered in your browser).
-2. Add your files by dropping them onto the drop zone, clicking **Choose a folder…** for a project directory, or
+2. Under **Start from**, keep **Upload files** selected.
+3. Add your files by dropping them onto the drop zone, clicking **Choose a folder…** for a project directory, or
    clicking **Choose files…** for a `.zip` archive or individual board files.
-3. Optionally enter a **Title**.
-4. Click **Upload and open**.
+4. Optionally enter a **Title**.
+5. Click **Upload and open**.
 
 Each upload creates a new repository in the selected organization. The server loads the schematic and board in KiCad's
 core before accepting the upload and refuses files KiCad cannot read. Uploads (including unpacked `.zip` archives)

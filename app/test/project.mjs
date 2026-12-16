@@ -36,6 +36,8 @@
 //   P20 the editor's menu: "Delete project…" on a project's page; "Delete board…" on a board alone, its
 //       dialog (Esc cancels), then Delete board with a second page open on the board: both pages say
 //       "This board was deleted. …" with a link back to the list
+//   P21 a new, empty project from /new (Start from: Empty project, named): KiCad's .kicad_pro, .kicad_sch and
+//       .kicad_pcb in this KiCad's file versions; its page opens the schematic and the board; bad names are a 400
 // Run once per renderer (--renderer cairo | webgpu).
 //
 //   node project.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
@@ -856,6 +858,58 @@ try {
         asked.text === 'Delete "Menu board"? This removes it for everyone.' && asked.focused === "Cancel" &&
         escaped.dialog?.open === false && escaped.still === 200 && s.status === 200 && s.dialogAfter?.open === false &&
         s.backA === "/" && s.backB === "/" && !s.menuButtonA && endedA.ok && endedB.ok && s.after === 404,
+      ...s,
+    });
+  }
+
+  // ---- P21 a new, empty project from /new (Start from: Empty project)
+  {
+    const { page } = await newPage();
+    await page.goto(`${base}/new`);
+    await page.click(`#into [data-org="${TEST_ORG}"]`);
+    await page.click('#start [data-value="empty"]');
+    const form = await page.evaluate(() => ({
+      nameShown: !document.getElementById("name-field").hidden,
+      dropHidden: document.getElementById("drop").hidden,
+      submitDisabled: document.getElementById("submit").disabled,
+      submitText: document.getElementById("submit").textContent,
+    }));
+    await page.fill("#name", "Blank board");
+    await shot(page, "new-empty-project");
+    await Promise.all([page.waitForURL(onRepoPage, { timeout: 120000 }), page.click("#submit")]);
+    const at = await repoAt(page);
+    const id = at.info.projects[0]?.id;
+    const meta = await (await fetch(`${base}/api/projects/${id}`)).json();
+    await projectReady(page);
+    await page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 });
+    const opened = await page.evaluate(() => ({
+      sheets: document.querySelectorAll("#sheet-tree [role=treeitem]").length,
+      layers: document.querySelectorAll("#layers .layer").length,
+    }));
+    const pcb = await (await fetch(`${base}/api/projects/${id}/files/${encodeURIComponent("Blank board.kicad_pcb")}`)).text();
+    await shot(page, "new-empty-project-open");
+    await page.close();
+    const post = async (body) => (await fetch(`${base}/api/projects`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status;
+    const refused = { noName: await post({ org: TEST_ORG }), slash: await post({ name: "a/b", org: TEST_ORG }), dot: await post({ name: ".hidden", org: TEST_ORG }) };
+    const s = {
+      form,
+      path: at.path,
+      root: meta.root,
+      files: meta.files?.map((f) => f.path),
+      sheets: meta.sheets?.length,
+      board: meta.board,
+      fileVersion: meta.fileVersion,
+      pcbHead: pcb.slice(0, 80),
+      opened,
+      refused,
+    };
+    step({
+      name: "P21 new empty project: KiCad's three files in this KiCad's versions, its schematic and board open; bad names refused",
+      ok:
+        form.nameShown && form.dropHidden && form.submitDisabled && form.submitText === "Create and open" &&
+        meta.root === "Blank board.kicad_sch" && s.files?.join() === "Blank board.kicad_pcb,Blank board.kicad_pro,Blank board.kicad_sch" &&
+        s.sheets === 1 && !!meta.board && meta.fileVersion > 20250114 && /^\(kicad_pcb\s*\(version (\d+)\)/.test(pcb) &&
+        opened.sheets === 1 && opened.layers > 5 && Object.values(refused).every((c) => c === 400),
       ...s,
     });
   }

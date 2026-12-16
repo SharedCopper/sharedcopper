@@ -2,9 +2,10 @@
 // The home page (/): signed out, what SharedCopper is and the public repos; signed in, invitations to join orgs,
 // the user's orgs' repos (New repository goes to /new), and their projects and boards: open one (its repo's page,
 // /<org>/<repo>: app/src/repo-urls.ts), see a project's sheet hierarchy, download a board or a project (a
-// Download menu), delete one (confirmed inline in its row; a project's board goes with its project). /new is the
-// upload alone: a board or a whole KiCad project (a folder, or its zip), or another tool's board (converted to
-// KiCad in this browser or on the server), into a new repo in one of the user's orgs or folders (chips; ?org=<slug>[&folder=<path>] picks it).
+// Download menu), delete one (confirmed inline in its row; a project's board goes with its project). /new makes a
+// new repo in one of the user's orgs or folders (chips; ?org=<slug>[&folder=<path>] picks it), starting from an
+// empty KiCad project (?start=empty picks it) or an upload: a board or a whole KiCad project (a folder, or its zip),
+// or another tool's board (converted to KiCad in this browser or on the server).
 
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
@@ -78,7 +79,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 // ---- the account (plans/accounts-phase2.md step 6): the menu, invitations, the repo list, where uploads go
 
-/** /new: the upload alone (a new repository), into ?org=<slug> (and ?folder=<its path>) if given. */
+/** /new: a new repository (an empty project or an upload), into ?org=<slug> (and ?folder=<its path>) if given. */
 const newRepoPage = location.pathname === "/new";
 /** Where uploads go: "<org>[/<folder path>]", remembered in this browser. */
 const INTO_KEY = "sharedcopper.org";
@@ -204,7 +205,7 @@ async function account() {
   $("repos-title").textContent = { all: "All repositories", mine: "Your repositories", public: "Public repositories" }[list.scope];
   const empty = mine
     ? can.length
-      ? h("span", {}, "No repositories yet. ", h("a", { href: "/new", text: "Add a project or board" }), " to make one.")
+      ? h("span", {}, "No repositories yet. ", h("a", { href: "/new?start=empty", text: "Start an empty project" }), " or ", h("a", { href: "/new", text: "upload files" }), ".")
       : "No repositories yet. Ask an organization's owner to invite you."
     : null;
   $("repos").replaceChildren(repoList(list.repos, empty));
@@ -494,13 +495,63 @@ function kindOfChoice(list: Chosen[]) {
   return { kind: "none" as const };
 }
 
+// ---- what the new repo starts from: an empty project (POST /api/projects with JSON; ?start=empty picks it), or files
+
+type Start = "upload" | "empty";
+let start: Start = new URLSearchParams(location.search).get("start") === "empty" ? "empty" : "upload";
+const nameInput = $<HTMLInputElement>("name");
+
+/** The submit button and the convert choice, for what starts the repo now. */
+function showSubmit() {
+  if (start === "empty") {
+    submit.disabled = !nameInput.value.trim();
+    submit.textContent = "Create and open";
+    $("convert").hidden = true;
+    return;
+  }
+  const k = kindOfChoice(chosen);
+  submit.disabled = k.kind === "none";
+  submit.textContent = k.kind === "convert" ? "Convert and open" : "Upload and open";
+  $("convert").hidden = k.kind !== "convert";
+}
+
+function showStart() {
+  const empty = start === "empty";
+  $("name-field").hidden = !empty;
+  $("drop").hidden = empty;
+  $("upload-formats").hidden = empty;
+  $("convert-result").hidden = true;
+  uploadStatus.textContent = "";
+  showSubmit();
+}
+
+$("start").replaceWith(
+  Object.assign(
+    segmented<Start>(
+      "Start from",
+      [
+        { value: "upload", label: "Upload files" },
+        { value: "empty", label: "Empty project" },
+      ],
+      start,
+      (v) => {
+        start = v;
+        showStart();
+        if (v === "empty") nameInput.focus();
+      },
+    ).el,
+    { id: "start" },
+  ),
+);
+$("start").setAttribute("aria-labelledby", "start-label");
+nameInput.addEventListener("input", showSubmit);
+showStart();
+
 function choose(list: Chosen[]) {
   chosen = list;
   const k = kindOfChoice(list);
-  submit.disabled = k.kind === "none";
-  submit.textContent = k.kind === "convert" ? "Convert and open" : "Upload and open";
+  showSubmit();
   $("drop").classList.toggle("chosen", k.kind !== "none");
-  $("convert").hidden = k.kind !== "convert";
   $("convert-result").hidden = true;
   uploadStatus.textContent = "";
   $("drop-text").textContent =
@@ -668,14 +719,37 @@ drop.addEventListener("drop", (e) => {
   }
 });
 
+/** Make the empty project named in the form, and open it. */
+async function createEmpty(org: string, folder: string[]) {
+  submit.disabled = true;
+  uploadStatus.textContent = "Creating the project…";
+  try {
+    const res = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: nameInput.value.trim(), title: $<HTMLInputElement>("title").value, org, folder: folder.join("/") }),
+    });
+    const body = (await res.json()) as { url?: string; error?: string };
+    if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
+    location.href = body.url;
+  } catch (err) {
+    uploadStatus.textContent = `Couldn't create the project: ${(err as Error).message}`;
+    submit.disabled = false;
+  }
+}
+
 $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   e.preventDefault();
+  // ("<org>[/<folder path>]": POST /api/projects takes them apart)
+  const [org, ...folder] = into.split("/");
+  if (start === "empty") {
+    if (nameInput.value.trim()) await createEmpty(org, folder);
+    return;
+  }
   const k = kindOfChoice(chosen);
   if (k.kind === "none") return;
   const form = new FormData();
   form.append("title", $<HTMLInputElement>("title").value);
-  // ("<org>[/<folder path>]": POST /api/projects takes them apart)
-  const [org, ...folder] = into.split("/");
   form.append("org", org);
   if (folder.length) form.append("folder", folder.join("/"));
   submit.disabled = true;

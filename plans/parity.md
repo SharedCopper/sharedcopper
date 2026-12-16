@@ -2240,6 +2240,9 @@ In order:
   feasibility report's phase-0 benchmark, never run).
 - P6. Project lifecycle: new empty project and new board/schematic (today only uploads), rename,
   duplicate, delete, add/remove files, project file browser, download any file. [PCBJam: has]
+  — new empty project done (2026-12-16): /new's **Start from: Empty project** (POST /api/projects with JSON
+  {name}, server/src/new-project.ts) makes KiCad's New Project files (its template .kicad_pro and the schematic
+  and board stubs, saved through the core in its file versions); app/test/project.mjs P21.
 
 ### B track: beyond parity (what neither KiCad nor PCBJam has)
 - B1. History from the op log: timeline of named and automatic versions, who changed what (per item

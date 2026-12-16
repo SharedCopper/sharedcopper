@@ -116,7 +116,8 @@
 // proposals both ways and their answers, the board page's review of a peer's proposals (merged, previewed as a
 // History plan, answered as one group).
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
-// list of each file's path in a dropped folder); title?, by?, org); GET /api/projects/<id> (info);
+// list of each file's path in a dropped folder); title?, by?, org; or JSON {name, title?, org?, folder?}: a new,
+// empty project, new-project.ts); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
 // POST /api/projects/<id>/files (B3a: import changed files; multipart: zip, or files (+ paths); base, source,
 // author, force, dryRun, remove; see docs/deploy.md); GET /api/projects/<id>/imports (the import log);
@@ -136,7 +137,7 @@
 // Renders (git-readme.ts, made at mirror syncs): GET /api/projects/<id>/renders/<file> (the latest, as on the
 // mirror's sharedcopper/renders branch, or kept here when too large for git) and
 // GET /api/projects/<id>/releases/<tag>/<file> (a release tag's, kept here only).
-// Pages: / (the repo, project and board lists, and the upload), /new (the upload alone: a new repo), a repo's
+// Pages: / (the repo, project and board lists, and the upload), /new (a new repo: an empty project or an upload), a repo's
 // pages (above, with /<org>/<repo>/-/settings), /login, /settings, /<org> (the account pages: accounts-http.ts
 // gives them /api/sign-in-methods, /api/me and /api/orgs/<org>), /?doc=<id> (a board by id: the --doc documents),
 // /view (local viewer).
@@ -174,6 +175,7 @@ import { decodeSheets } from "./model.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
+import { emptyProjectFiles, projectName } from "./new-project.ts";
 import { isProjectPath, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
@@ -1329,6 +1331,22 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     if (req.method === "POST") {
       const viewer = await viewerOf(req);
       if (!viewer) return json(res, 401, { error: "sign in to upload" });
+      if (/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
+        // A new, empty project (new-project.ts)
+        const b = await readJson(req);
+        const name = projectName(b.name);
+        if (name instanceof Error) return json(res, 400, { error: name.message });
+        const where = { org: typeof b.org === "string" ? b.org : undefined, folder: typeof b.folder === "string" && b.folder ? b.folder : undefined };
+        const title = typeof b.title === "string" ? b.title : undefined;
+        try {
+          const files = emptyProjectFiles(core, name);
+          const bytes = [...files.values()].reduce((n, f) => n + f.length, 0);
+          const meta = await inNewRepo(viewer, where, name, bytes, (repo) => projects!.create({ files, title, uploadedBy: viewer.name, repo }));
+          return json(res, 201, (await projectsWithUrls([meta]))[0]);
+        } catch (e) {
+          return uploadError(res, e);
+        }
+      }
       const { org, folder, uploadedBy: _by, ...upload } = await readProjectUpload(req);
       try {
         // (selectProject throws for an upload that isn't one project, before a repo is made)

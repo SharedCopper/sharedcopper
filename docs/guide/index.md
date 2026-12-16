@@ -25,9 +25,11 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
    invite-only server, open the invite link (`/join/<code>`) first; on a brand-new server with no users, open the
    setup link (your server administrator gets this link from the server's log) so your account becomes the server
    admin. See [Accounts and organizations](accounts.md).
-2. **Choose an organization and upload a design.** Click **New repository** on the home page (`/`), which opens
+2. **Choose an organization and start a project.** Click **New repository** on the home page (`/`), which opens
    `/new`, and choose the organization under **Organization** (the last one you used is selected; the first time,
-   your personal organization). Drop a KiCad project folder or `.zip` archive, or click
+   your personal organization). To start from scratch, choose **Empty project** under **Start from**, enter a
+   **Project name**, optionally a **Title**, and click **Create and open**. To upload an existing design, keep
+   **Upload files** selected and drop a KiCad project folder or `.zip` archive, or click
    **Choose a folder…** or **Choose files…** to pick a project or a standalone `.kicad_pcb` (with an optional
    `.kicad_pro`). You can also drop a board file from Altium, Eagle, PADS, Allegro, or other tools to convert it. Enter
    an optional title and click **Upload and open** (or **Convert and open**). See [Projects, uploads, and
