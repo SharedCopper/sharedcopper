@@ -1505,6 +1505,34 @@ Findings (increment f4):
   LAYER_SELECT_OVERLAY, a depth step behind the lines (desktop KiCad on GAL_MODERN has the same bug).
 - At fit zoom pcbnew's snap distance (screen pixels) is millimetres: the e2e zooms to 40 mm across an empty spot.
 
+Decisions (increment f5, Claude, 2026-12-15; checked against master `283255f`: no presets, no Set Layer Pair, no
+Shift+V; the router's pair is settable (`RouterConfigure` `layerPair`, `RouterInfo` returns it) but nothing sends it,
+so it is always F.Cu/B.Cu; Place Vias without a frame (patch 0116) takes F.Cu/B.Cu for blind and micro vias):
+- **The presets are the project's**: `.kicad_pro` `board.layer_pairs` (PROJECT_FILE::m_LayerPairInfos, KiCad's
+  PARAM_LAYER_PAIRS), a shared project-file piece `board-layer-pairs` like `board-tuning-profiles`: every edit (add,
+  delete, enable, name) is an op, everyone sees it, it is saved in the project file, and KiCad's rules hold
+  (LAYER_PAIR_SETTINGS: copper layers, no duplicate pair, either order the same pair).
+- **The current pair is each person's**, as pcbnew's (the frame's PCB_SCREEN `m_Route_Layer_TOP/BOTTOM`, not saved
+  there): kept in the page's view state by canonical layer names, sent to the router (`layerPair`) and to Place Vias.
+- **Place Vias takes the host's pair**: a KiCad patch gives DRAWING_TOOL a host layer pair for blind and micro vias
+  without a frame (the frame's screen pair stays as it is with a frame).
+- **Entries**: Set Layer Pair... (the route card, next to the layer chooser, and the route tool's context menu as
+  pcbnew's) opens SELECT_COPPER_LAYERS_PAIR_DIALOG as a card: the top and bottom layer lists (the current pair), the
+  presets grid (enabled, pair, name; Add the current pair, Delete), OK/Cancel. Shift+V (pcbnew's Cycle Layer Pair
+  Presets, global) steps through the enabled presets when there are two or more, with LayerPresetFeedback's status
+  message. The route status shows the pair.
+- Left for later: pcbnew's toolbar pair indicator icon (the route card's text says it), the preset popup that
+  LayerPresetFeedback shows (a status message here).
+
+Steps (increment f5):
+1. [ ] KiCad patch (DRAWING_TOOL's host layer pair), core piece `board-layer-pairs` (pairs read from and written to
+   the project file through PARAM_LAYER_PAIRS), Place Vias' pair from the host; smoke: presets added, renamed,
+   disabled and deleted as ops on every copy, a duplicate and a non-copper pair refused with KiCad's rules, the
+   saved `.kicad_pro` read back by KiCad's PROJECT_FILE, a blind via between the host's pair; native == wasm
+2. [ ] The page: the current pair in view state and the router, Set Layer Pair card, Shift+V; e2e (Cairo, WebGPU)
+3. [ ] Gemini 4 Neon review, docs (guide, shortcuts)
+4. [ ] Every suite, merge
+
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`
 (branch `m11a-web`: the pin and `patches/kicad/` applied). Done before it, in m4-followups (2026-12-12): differential
