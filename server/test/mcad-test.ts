@@ -39,7 +39,7 @@ import { withDoc } from "../src/doc-host.ts";
 import { JobRunner } from "../src/jobs.ts";
 import { mcadApi, mcadPeerCall } from "../src/mcad/api.ts";
 import { diffModels } from "../src/mcad/diff.ts";
-import { McadError, McadExchange, type McadPeerEvent } from "../src/mcad/exchange.ts";
+import { docHostDocs, McadError, McadExchange, type McadPeerEvent } from "../src/mcad/exchange.ts";
 import { formatOf } from "../src/mcad/format.ts";
 import "../src/mcad/idx.ts";
 import type { McadModel, ShapeCopper } from "../src/mcad/model.ts";
@@ -72,7 +72,7 @@ const notices: McadNotice[] = [];
 
 async function openStores() {
   const d = await openData({ dataDir, core, jobs, revision: null, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: 2, idleMs: 0, log: (m) => serverLog.push(m) });
-  const exchange = new McadExchange(d.db!, d.blobs!, d.host, jobs.mcad, (_board, n) => notices.push(n));
+  const exchange = new McadExchange(d.db!, d.blobs!, docHostDocs(d.host), jobs.mcad, (_board, n) => notices.push(n));
   d.host.onChange((board, seq) => exchange.boardChanged(board, seq)); // as main.ts wires it
   const close = () => {
     d.host.close();

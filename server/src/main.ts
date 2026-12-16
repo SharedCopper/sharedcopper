@@ -189,7 +189,7 @@ import { loadLegal, Terms } from "./terms.ts";
 import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
 import { mcadApi, mcadPeerCall } from "./mcad/api.ts";
-import { McadExchange } from "./mcad/exchange.ts";
+import { docHostDocs, McadExchange } from "./mcad/exchange.ts";
 import "./mcad/idx.ts"; // registers the IDX formats (format.ts)
 
 const { values } = parseArgs({
@@ -457,7 +457,7 @@ console.log(`GitHub webhook: ${webhookSecret ? "POST /api/github/webhook" : "off
 
 // MCAD peers of the boards (plans/mcad-sync.md): their state is in the data dir
 // pages of a board hear of its proposals and answers (the MCAD panel); a board nobody has open is not opened for it
-const mcad = db && blobs ? new McadExchange(db, blobs, host, jobs.mcad, (board, n) => host.peek(board)?.mcadNotice(n)) : null;
+const mcad = db && blobs ? new McadExchange(db, blobs, docHostDocs(host), jobs.mcad, (board, n) => host.peek(board)?.mcadNotice(n)) : null;
 // An MCAD tool listening live (GET .../mcad/<peer>/events) hears each change of its board
 if (mcad) host.onChange((board, seq) => mcad.boardChanged(board, seq));
 

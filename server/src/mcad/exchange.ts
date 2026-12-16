@@ -60,6 +60,38 @@ export interface McadBoardSide {
   apply(board: BoardSnapshot, changes: McadChange[]): Promise<McadApplyResult>;
 }
 
+// The exchange's other sides are narrow on purpose (plans/mcad-sync.md step 7): besides this server, a companion
+// next to KiCad desktop could host it, with the open board (KiCad's IPC API) as its McadDoc, a local database as its
+// McadDb, and a folder as its BlobStore, serving the same API (api.ts) on loopback to the same MCAD add-ins.
+
+/** What the exchange does with an open board: read it, plan and apply changes as one undoable group. */
+export type McadDoc = Pick<DocSession, "seq" | "name" | "boardSnapshot" | "applyMcad" | "changesSince" | "planOps">;
+
+/** The boards the exchange can open: @a f runs with board @a board held (null: no such board). */
+export interface McadDocs {
+  withDoc<T>(board: string, f: (doc: McadDoc) => T | Promise<T>): Promise<T | null>;
+}
+
+/** The server's boards (DocHost) as McadDocs. */
+export const docHostDocs = (host: DocHost): McadDocs => ({ withDoc: (board, f) => withDoc(host, board, f) });
+
+/** What the exchange keeps in the database: its peers, their messages and identifiers, and the boards' names. */
+export type McadDb = Pick<
+  MetaDb,
+  | "board"
+  | "mcadPeer"
+  | "mcadPeers"
+  | "addMcadPeer"
+  | "setMcadPeer"
+  | "removeMcadPeer"
+  | "mcadIds"
+  | "setMcadIds"
+  | "mcadMessage"
+  | "mcadMessages"
+  | "addMcadMessage"
+  | "setMcadMessageStatus"
+>;
+
 /** What a stored message holds, for lists and the review panel. */
 export interface MessageSummary {
   /** Proposals: one line per change (lines.ts). */
@@ -131,9 +163,9 @@ function codeMatches(hash: string, token: string) {
 }
 
 export class McadExchange {
-  private readonly db: MetaDb;
+  private readonly db: McadDb;
   private readonly blobs: BlobStore;
-  private readonly docs: DocHost;
+  private readonly docs: McadDocs;
   private readonly side: McadBoardSide;
   private readonly notify: (board: string, n: McadNotice) => void;
   /** Recent reviews, by peer: the review of the same proposals at the same board seq is the same. */
@@ -145,7 +177,7 @@ export class McadExchange {
   /** Per board with listeners: when its last `board` event went out, and the seq of one waiting to go. */
   private readonly boardEvents = new Map<string, { sent: number; timer: ReturnType<typeof setTimeout> | null; seq: number }>();
 
-  constructor(db: MetaDb, blobs: BlobStore, docs: DocHost, side: McadBoardSide, notify: (board: string, n: McadNotice) => void = () => {}) {
+  constructor(db: McadDb, blobs: BlobStore, docs: McadDocs, side: McadBoardSide, notify: (board: string, n: McadNotice) => void = () => {}) {
     this.db = db;
     this.blobs = blobs;
     this.docs = docs;
@@ -252,7 +284,7 @@ export class McadExchange {
   /** What a peer hears first: the board's seq, the seq of the peer's model, its proposals waiting. */
   async hello(board: string, peer: string) {
     const p = this.touch(board, peer);
-    const seq = await withDoc(this.docs, board, (doc) => doc.seq);
+    const seq = await this.docs.withDoc(board, (doc) => doc.seq);
     if (seq === null) throw new McadError(404, "no such board");
     return { seq, model: p.syncedSeq, waiting: this.info(p).waiting };
   }
@@ -322,7 +354,7 @@ export class McadExchange {
    */
   async status(board: string): Promise<McadPeerStatus[]> {
     const peers = this.db.mcadPeers(board);
-    const seq = await withDoc(this.docs, board, (doc) => doc.seq);
+    const seq = await this.docs.withDoc(board, (doc) => doc.seq);
     if (seq === null) throw new McadError(404, "no such board");
     const cached = this.statuses.get(board);
     if (cached?.seq === seq && cached.status.length === peers.length && cached.status.every((s, i) => s.peer === peers[i].id)) return cached.status;
@@ -515,7 +547,7 @@ export class McadExchange {
   async review(board: string, peer: string): Promise<McadReview> {
     const p = this.peer(board, peer);
     const pending = await this.pending(p);
-    const seq = await withDoc(this.docs, board, (doc) => doc.seq);
+    const seq = await this.docs.withDoc(board, (doc) => doc.seq);
     if (seq === null) throw new McadError(404, "no such board");
     const key = `${pending.map((x) => x.row.n).join(",")}@${seq}`;
     const kept = this.reviews.get(p.id) ?? [];
@@ -548,7 +580,7 @@ export class McadExchange {
     const { chosen } = this.choose(pending, new Set(accept));
     const source = this.source(p, pending);
     for (let i = 0; i < APPLY_TRIES; i++) {
-      const plan = await withDoc(this.docs, board, async (doc) => {
+      const plan = await this.docs.withDoc(board, async (doc) => {
         const planned = await this.planOn(doc, chosen);
         const conflicts: PlanConflict[] = [];
         for (const r of planned.results) {
@@ -655,7 +687,7 @@ export class McadExchange {
    * since its proposal is skipped, and a transaction with a change that doesn't apply goes out whole. Every
    * chosen change has a result (by key).
    */
-  private async planOn(doc: DocSession, chosen: Entry[]) {
+  private async planOn(doc: McadDoc, chosen: Entry[]) {
     const snap = doc.boardSnapshot();
     const changed = new Map<number, Set<string>>();
     for (const e of chosen) if (!changed.has(e.p.row.seq)) changed.set(e.p.row.seq, doc.changesSince(e.p.row.seq).kiids);
@@ -682,7 +714,7 @@ export class McadExchange {
 
   /** Which of @a live apply to the board now (planOn's rules, all at once), and why not. */
   private async check(board: string, live: Entry[]) {
-    const r = await withDoc(this.docs, board, async (doc) => {
+    const r = await this.docs.withDoc(board, async (doc) => {
       const planned = await this.planOn(doc, live);
       return { seq: planned.snap.seq, results: new Map(planned.results.map((x) => [x.id, { ok: x.ok, ...(x.ok ? {} : { why: x.error ?? "doesn't apply" }) }])) };
     });
@@ -703,7 +735,7 @@ export class McadExchange {
     let applied: { seq: number; results: McadChangeResult[] } | null = null;
     if (chosen.length) {
       for (let i = 0; !applied && i < APPLY_TRIES; i++) {
-        const r = await withDoc(this.docs, board, async (doc) => {
+        const r = await this.docs.withDoc(board, async (doc) => {
           const planned = await this.planOn(doc, chosen);
           if (!planned.ops.length) return { seq: planned.snap.seq, results: planned.results };
           const done = doc.applyMcad(planned.snap.seq, planned.ops, by, source, gid);
@@ -794,7 +826,7 @@ export class McadExchange {
   }
 
   private async exportNow(board: string, keepSnapshot = false) {
-    const r = await withDoc(this.docs, board, (doc) => ({ snapshot: doc.boardSnapshot(), name: doc.name }));
+    const r = await this.docs.withDoc(board, (doc) => ({ snapshot: doc.boardSnapshot(), name: doc.name }));
     if (!r) throw new McadError(404, "no such board");
     const model = await this.side.export(r.snapshot);
     return { model, seq: r.snapshot.seq, name: r.name, snapshot: keepSnapshot ? r.snapshot : null };
