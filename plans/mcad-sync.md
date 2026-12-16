@@ -178,9 +178,12 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        it"). Now: only the seam.
    - [ ] Add-in: every server call goes through `IEcadLink` (link, baseline, pull, answer, propose, messages,
          events), with `SharedCopperLink` its one backend; nothing else in the add-in knows URLs or link codes.
-   - [ ] Server: `server/src/mcad/` stays usable without the web server. `McadExchange` takes its board, store and
-         blob sides through interfaces (it mostly does: `McadBoardSide`, the DB, blobs, `DocHost`), so a loopback
-         companion could host it over a KiCad IPC board. Write down what a companion would implement, in this step.
+   - [x] Server (noook, 2026-12-16, b333a9d): `McadExchange` takes only interfaces, so a loopback companion could
+         host it: `McadDocs` (open a board as a `McadDoc`: seq, name, snapshot, plan, apply as one group, changes
+         since), `McadDb` (the peer, message and identifier rows), `BlobStore`, and `McadBoardSide` (the core's export
+         and apply). The server passes `docHostDocs(host)`, `MetaDb`, its blobs and `jobs.mcad`. A KiCad companion
+         would implement `McadDoc` over the IPC API (apply = one commit, one undo step), keep SQLite and a folder, run
+         the core in process, and serve `mcadApi` on loopback. Comment at the top of `exchange.ts`.
 8. [ ] **Speed: a real board in SolidWorks as fast as Altium's** (user, 2026-12-16: "critical to get speed down. One
        body/part per component seems to work. maybe we have options to simplify areas of the board? But Altium can
        do it... we should be able to as well"). Now: 131 footprints, 703 pads take about 15 minutes to import (each pad
