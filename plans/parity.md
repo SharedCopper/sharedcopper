@@ -1348,14 +1348,31 @@ Steps (increment c4):
        D1-D18 18/18 on Cairo and WebGPU
 4. [x] Gemini 4 Neon review of the new copy (applied: the leader's hints, the driving note "Lengths without a unit
        are in …", the guide section rewritten imperative); docs: guide, shortcuts, upstream list, m11-results
-5. [ ] Every suite (`m10-all.sh`; S3/S17 known red until the selection fix merges), merge (current)
+5. [ ] Every suite (`m10-all.sh`; S3/S17 known red until the selection fix merges), merge (current: queued 2026-12-16 on `~/build/.m10-run.lock` by
+       `~/ephemeral/SharedCopper/c4-gate/gate.sh` (snapshot `refs/keep/c4-gate` of `d11cad6` in sentinel tree
+       `~/build/SharedCopper-df2b7d74`; status in its `build/logs/c4-gate.status`, output `c4-gate-all.log`))
 
-Plan (increment c5, to decide when c4 is merged): reference images (PlaceReferenceImage() as a run; the image from
-the person's file, embedded in the board as KiCad stores it; its dialog and the point editor's scaling), Import
-Graphics (DXF/SVG through the project's existing upload path, B3a; `pcbnew/import_gfx` comes back into the core or
-runs with the converter module, with a recorded reason), and the board outline from footprint courtyards (pcbnew has
-no command of that name: its way is to select the courtyard shapes and Create Lines / Create Polygon from Selection
-(CONVERT_TOOL) with Edge.Cuts as the active layer; to check against PCBJam's feature before building).
+Plan (increment c5, Claude, 2026-12-16; decided while c4's gate waits on the lock):
+- **c5a reference images.** KiCad patch (next free number at commit): PlaceReferenceImage() as a run (IMAGE_RUN,
+  as 0113's TEXT_RUN). Where pcbnew opens its file dialog on the first click, a run without a frame waits for the
+  host's image (a `HostImage(bytes)`-style call through a memory buffer; `REFERENCE_IMAGE::ReadImageFile` from a
+  buffer, wx's builtin PNG/JPEG in wasm, `scripts/wasm/deps.sh`); the image then follows the pointer and a click
+  commits it ("Place Image"), selected. The bitmap lives in the board file as KiCad stores it (embedded); its op is
+  KiCad's own Serialize (PCB_REFERENCE_IMAGE has one, `api_pcb_utils.cpp` creates it). Both canvases draw bitmaps
+  (CAIRO_GAL_BASE, GAL_MODERN::DrawBitmap). Then Reference Image Properties (scale, position, layer, lock) in the
+  core as c3's dialogs, and the point editor's corner scaling on images (check PCB_POINT_EDITOR's image behavior
+  without a frame). Page: Draw menu "Add Image" (pcbnew's label; check), a file picker, the dialog.
+- **c5b Import Graphics.** pcbnew's DIALOG_IMPORT_GRAPHICS + GRAPHICS_IMPORTER_PCBNEW (`pcbnew/import_gfx`, cut
+  from the main core, plans/core-size.md) belong in the importer module (`kicad-web-import.mjs`,
+  `core-harness/src/import_board.cpp`), which the page already runs in a worker (`app/src/convert.worker.ts`) and
+  the server in `server/src/convert-worker.ts`. The file goes up through B3a (`POST /api/projects/<id>/files`) as
+  the parent asked; to check first: whether B3a keeps a non-KiCad file (DXF/SVG) as a project file, and the
+  importer reads it back (`GET /api/projects/<id>/files/<path>`). The imported shapes come to the main core as
+  serialized items and are placed as pcbnew places them (interactive move, or at the dialog's position).
+- **c5c board outline from courtyards.** pcbnew has no command of that name: select the courtyard shapes and
+  Create Lines / Create Polygon from Selection (CONVERT_TOOL) with Edge.Cuts. The page has no CONVERT_TOOL yet; check
+  PCBJam's feature (docs/research/prior-art-and-platform.md) before choosing between CONVERT_TOOL's actions and a
+  named command.
 
 Findings (increment c4):
 - KiCad's working tree on Windows is CRLF (`core.autocrlf`): scripted edits of its files read and write with
