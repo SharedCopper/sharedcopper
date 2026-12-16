@@ -2,13 +2,14 @@
 //
 // The display options of pcbnew's Appearance panel that a project's .kicad_prl keeps: inactive layers
 // (normal, dimmed or hidden: pcbnew's high contrast mode), the ratsnest on all or only visible
-// layers, the nets left out of the ratsnest (Hide Net in Ratsnest, from an item's right-click menu;
-// listed here to show them again), and the object opacities (tracks, vias, pads, zones, images, filled shapes). They draw in
+// layers, the nets and net classes left out of the ratsnest (Hide Net in Ratsnest, from an item's right-click menu
+// or the Net Inspector; listed here to show them again), pcbnew's Net colors (all, ratsnest, none), and the object
+// opacities (tracks, vias, pads, zones, images, filled shapes). They draw in
 // the core's viewer (sharedcopper.viewer.v1.Configure) and are the user's own: remembered per board in
 // the view state, never sent to collaborators.
 
 import type { CoreClient } from "../client";
-import type { HighContrastMode, ObjectOpacity, RatsnestMode } from "../protocol";
+import type { HighContrastMode, NetColorMode, ObjectOpacity, RatsnestMode } from "../protocol";
 import { Segmented, Slider } from "./controls";
 
 /** pcbnew's defaults (PCB_DISPLAY_OPTIONS). */
@@ -29,12 +30,16 @@ export interface DisplaySettings {
   ratsnestMode: RatsnestMode;
   /** Nets left out of the ratsnest, by name, sorted. */
   hiddenNets: string[];
+  /** Net classes hidden in the ratsnest (.kicad_prl's hidden_netclasses): their nets are in hiddenNets. */
+  hiddenNetclasses: string[];
+  netColorMode: NetColorMode;
 }
 
 export class DisplayPanel {
   private settings: DisplaySettings;
   private readonly contrast: Segmented<HighContrastMode>;
   private readonly ratsnest: Segmented<RatsnestMode>;
+  private readonly netColors: Segmented<NetColorMode>;
   private readonly sliders = new Map<keyof ObjectOpacity, Slider>();
   private readonly hidden = document.createElement("div");
 
@@ -43,12 +48,17 @@ export class DisplayPanel {
     root: HTMLElement,
     initial: Partial<DisplaySettings>,
     private readonly onChange: (s: DisplaySettings) => void,
+    /** The nets of a net class (showing a hidden class shows them). */
+    private readonly netsOfClass: (netclass: string) => Promise<string[]>,
   ) {
     this.settings = {
       opacity: { ...DEFAULT_OPACITY, ...initial.opacity },
       highContrast: initial.highContrast ?? "normal",
       ratsnestMode: initial.ratsnestMode ?? "all",
       hiddenNets: [...(initial.hiddenNets ?? [])].sort(),
+      hiddenNetclasses: [...(initial.hiddenNetclasses ?? [])].sort(),
+      // (pcbnew's default: PCB_DISPLAY_OPTIONS' m_NetColorMode)
+      netColorMode: initial.netColorMode ?? "ratsnest",
     };
     const sub = (text: string) => {
       const d = document.createElement("div");
@@ -75,6 +85,16 @@ export class DisplayPanel {
       this.settings.ratsnestMode,
       (v) => void this.set({ ratsnestMode: v }),
     );
+    this.netColors = new Segmented<NetColorMode>(
+      "Net colors",
+      [
+        ["all", "All"],
+        ["ratsnest", "Ratsnest"],
+        ["off", "None"],
+      ],
+      this.settings.netColorMode,
+      (v) => void this.set({ netColorMode: v }),
+    );
     const sliders = document.createElement("div");
     sliders.className = "sliders";
     for (const [k, label] of OPACITY_LABELS) {
@@ -86,6 +106,8 @@ export class DisplayPanel {
       sliders.append(s.el);
     }
     this.hidden.className = "chips hidden-nets";
+    this.hidden.setAttribute("role", "group");
+    this.hidden.setAttribute("aria-label", "Hidden in the ratsnest");
     this.renderHidden();
     root.replaceChildren(
       sub("Inactive layers"),
@@ -93,6 +115,8 @@ export class DisplayPanel {
       sub("Ratsnest"),
       this.ratsnest.el,
       this.hidden,
+      sub("Net colors"),
+      this.netColors.el,
       sub("Opacity"),
       sliders,
     );
@@ -108,15 +132,59 @@ export class DisplayPanel {
     await this.set({ hiddenNets: hidden ? [...others, net].sort() : others });
   }
 
-  /** The hidden nets, each a chip that shows it again. */
+  /** pcbnew's Hide Other Nets: every net but @a net hidden in the ratsnest. */
+  async hideOthers(net: string, all: string[]) {
+    await this.set({ hiddenNets: all.filter((n) => n !== net).sort() });
+  }
+
+  /** pcbnew's Show All Nets: no net or net class hidden. */
+  async showAll() {
+    await this.set({ hiddenNets: [], hiddenNetclasses: [] });
+  }
+
+  isClassHidden(netclass: string) {
+    return this.settings.hiddenNetclasses.includes(netclass);
+  }
+
+  /** pcbnew's net class visibility (APPEARANCE_CONTROLS::showNetclass): every net of the class hidden or shown in
+   *  the ratsnest, and the class remembered as hidden. */
+  async setClassHidden(netclass: string, hidden: boolean) {
+    const nets = await this.netsOfClass(netclass);
+    const set = new Set(this.settings.hiddenNets);
+    for (const n of nets) {
+      if (hidden) set.add(n);
+      else set.delete(n);
+    }
+    const others = this.settings.hiddenNetclasses.filter((c) => c !== netclass);
+    await this.set({ hiddenNets: [...set].sort(), hiddenNetclasses: hidden ? [...others, netclass].sort() : others });
+  }
+
+  /** The hidden net classes and nets, each a chip that shows it again. */
   private renderHidden() {
     const nets = this.settings.hiddenNets;
-    this.hidden.hidden = nets.length === 0;
+    const classes = this.settings.hiddenNetclasses;
+    this.hidden.hidden = nets.length === 0 && classes.length === 0;
     const label = document.createElement("span");
     label.className = "hidden-nets-label";
     label.textContent = "Hidden:";
+    label.setAttribute("aria-hidden", "true");
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = "chip";
+    all.textContent = "Show all";
+    all.setAttribute("aria-label", "Show all nets in the ratsnest");
+    all.addEventListener("click", () => void this.showAll());
     this.hidden.replaceChildren(
       label,
+      ...classes.map((netclass) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip";
+        b.textContent = `Class ${netclass} ✕`;
+        b.setAttribute("aria-label", `Show net class ${netclass} in the ratsnest`);
+        b.addEventListener("click", () => void this.setClassHidden(netclass, false));
+        return b;
+      }),
       ...nets.map((net) => {
         const b = document.createElement("button");
         b.type = "button";
@@ -126,29 +194,38 @@ export class DisplayPanel {
         b.addEventListener("click", () => void this.setNetHidden(net, false));
         return b;
       }),
+      ...(nets.length + classes.length > 1 ? [all] : []),
     );
   }
 
   get current(): DisplaySettings {
-    return { ...this.settings, opacity: { ...this.settings.opacity }, hiddenNets: [...this.settings.hiddenNets] };
+    return {
+      ...this.settings,
+      opacity: { ...this.settings.opacity },
+      hiddenNets: [...this.settings.hiddenNets],
+      hiddenNetclasses: [...this.settings.hiddenNetclasses],
+    };
   }
 
   /** Draw with the settings (at start, from the view state). */
   async init() {
-    await this.core.request("sharedcopper.viewer.v1.Configure", { ...this.settings });
+    const { hiddenNetclasses: _, ...viewer } = this.settings;
+    await this.core.request("sharedcopper.viewer.v1.Configure", viewer);
   }
 
   async set(change: Partial<DisplaySettings>) {
     this.settings = { ...this.settings, ...change };
     if (change.highContrast) this.contrast.set(change.highContrast);
     if (change.ratsnestMode) this.ratsnest.set(change.ratsnestMode);
+    if (change.netColorMode) this.netColors.set(change.netColorMode);
     if (change.opacity) for (const [k, s] of this.sliders) s.set(this.settings.opacity[k], false, false);
-    if (change.hiddenNets) this.renderHidden();
+    if (change.hiddenNets || change.hiddenNetclasses) this.renderHidden();
     await this.apply(change, true);
   }
 
   private async apply(change: Partial<DisplaySettings>, final: boolean) {
-    await this.core.request("sharedcopper.viewer.v1.Configure", change);
+    const { hiddenNetclasses: _, ...viewer } = change;
+    if (Object.keys(viewer).length) await this.core.request("sharedcopper.viewer.v1.Configure", viewer);
     if (final) this.onChange(this.current);
   }
 }

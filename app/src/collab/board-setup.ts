@@ -187,6 +187,12 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
     return { pages: r.pages as Record<BoardSetupPage, State>, defaults: r.defaults as Partial<Record<BoardSetupPage, State>> };
   }
 
+  /** A change to a page from outside the panel (the Net Inspector's colors): sent as the panel sends its own, the
+   *  shared pages to the schematic's copy too. */
+  change(page: BoardSetupPage, changes: Record<string, Json>) {
+    return this.send(page, changes);
+  }
+
   protected async send(page: BoardSetupPage, changes: Record<string, Json>): Promise<SendResult> {
     if (LAYER_PAGES.includes(page)) {
       const asked = await this.confirmRemovals(page, changes);

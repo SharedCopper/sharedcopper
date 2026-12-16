@@ -1383,6 +1383,9 @@ std::vector<std::string> SHAREDCOPPER::BoardPiecePointers( const std::string& aK
 
 void SHAREDCOPPER::BoardPieceNormalize( const std::string& aKiid, json& aState )
 {
+    // (the shared pieces' values in KiCad's form, as the schematic's SchSetupSet())
+    ProjectPieceNormalize( aKiid, aState );
+
     if( aKiid == PAIRS_KIID )
     {
         // A preset added without them: enabled (LAYER_PAIR_SETTINGS' Add), after the others

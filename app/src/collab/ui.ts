@@ -40,6 +40,7 @@ import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
 import { MeasureTool } from "./measure";
 import { LayerPairs } from "./layer-pairs";
+import { escape as escapePointer, NO_COLOR } from "../setup/panel";
 import { TextPropertiesDialog } from "./text-dialog";
 import { ViaStitchPropertiesDialog } from "./via-stitch-dialog";
 import { PointEditor } from "./point-edit";
@@ -1401,6 +1402,33 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       await centreOn(s);
     },
     onMessage: page.status,
+    ratsnest: {
+      isNetHidden: (net) => display.isNetHidden(net),
+      isClassHidden: (netclass) => display.isClassHidden(netclass),
+      setNetHidden: (net, hidden) => display.setNetHidden(net, hidden),
+      setClassHidden: (netclass, hidden) => display.setClassHidden(netclass, hidden),
+      hideOthers: (net, all) => display.hideOthers(net, all),
+      showAll: () => display.showAll(),
+    },
+    colors: {
+      async load() {
+        const r = await page.client.request("sharedcopper.boardsetup.v1.Get", {});
+        const ns = (r.ok ? r.pages["net-settings"] : {}) as { net_colors?: Record<string, string>; classes?: Record<string, { pcb_color?: string }> };
+        const classes: Record<string, string> = {};
+        for (const [name, c] of Object.entries(ns.classes ?? {})) if (c.pcb_color && c.pcb_color !== NO_COLOR) classes[name] = c.pcb_color;
+        return { nets: { ...(ns.net_colors ?? {}) }, classes };
+      },
+      async setNet(net, color) {
+        const r = await boardSetup.change("net-settings", { [`/net_colors/${escapePointer(net)}`]: color });
+        return r.ok ? null : (r.error ?? (color === null ? "Could not clear net color." : "Could not set net color."));
+      },
+      // (a class with no color has KiCad's transparent one)
+      async setClass(netclass, color) {
+        const r = await boardSetup.change("net-settings", { [`/classes/${escapePointer(netclass)}/pcb_color`]: color ?? NO_COLOR });
+        return r.ok ? null : (r.error ?? (color === null ? "Could not clear net class color." : "Could not set net class color."));
+      },
+    },
+    readOnly: () => watchOnly,
   });
   const statsHost = document.createElement("section");
   statsHost.id = "board-stats";
@@ -1751,7 +1779,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   // ---- This user's view of the board: the Display panel, collapsible panels, then everything the
   // view state remembers (layers, active layer, renderer, polar display, the viewport)
-  const display = new DisplayPanel(page.client, $("display-options"), saved, (s) => viewState.patch(s));
+  const display = new DisplayPanel(page.client, $("display-options"), saved, (s) => {
+    viewState.patch(s);
+    // (the Net Inspector's ratsnest toggles follow a change from anywhere)
+    netInspector.render();
+  }, async (netclass) => {
+    // (a net in several classes is in each, as NETCLASS::ContainsNetclassWithName has it)
+    const r = await page.client.request("sharedcopper.pcbnets.v1.List", {});
+    return r.ok ? r.nets.filter((n) => n.netclass.split(",").includes(netclass)).map((n) => n.name) : [];
+  });
   await display.init();
   const panels = new CollapsiblePanels(
     ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel", "history-panel", "mcad-panel", "proposals-panel"].map((id) => $(id)),

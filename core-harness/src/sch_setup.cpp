@@ -730,14 +730,19 @@ void diffInto( const json& a, const json& b, const json::json_pointer& at, std::
 json setChecked( int aSch, SCHEMATIC& aSch_, const PIECE& aPiece, const json& aBefore, const json& aWant,
                  const std::vector<std::string>& aChanged, json& aOps )
 {
+    json want = aWant;
+
+    if( aPiece.owner == OWNER::SHARED )
+        SHAREDCOPPER::ProjectPieceNormalize( aPiece.kiid, want );
+
     std::string invalid;
-    std::string problem = check( aPiece, aWant, &invalid );
+    std::string problem = check( aPiece, want, &invalid );
 
     if( !problem.empty() )
         return errorReply( problem, invalid );
 
     std::string beforeState = SHAREDCOPPER::SchBase64Encode( aBefore.dump() );
-    setPiece( aSch_, aPiece, aWant );
+    setPiece( aSch_, aPiece, want );
 
     // The parameters' own ranges (PARAM's min and max: a value outside loads as the default), and what
     // KiCad's own set kept (a net chain whose terminals it cannot find)
@@ -746,8 +751,8 @@ json setChecked( int aSch, SCHEMATIC& aSch_, const PIECE& aPiece, const json& aB
     for( const std::string& pointer : aChanged )
     {
         json::json_pointer ptr( pointer );
-        bool               kept = aWant.contains( ptr ) ? after.contains( ptr ) && sameValue( after[ptr], aWant[ptr] )
-                                                        : !after.contains( ptr );
+        bool               kept = want.contains( ptr ) ? after.contains( ptr ) && sameValue( after[ptr], want[ptr] )
+                                                       : !after.contains( ptr );
 
         if( !kept )
         {

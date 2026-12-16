@@ -9,8 +9,20 @@
  * the same state, and a change is sent to both (as Update PCB sends the board its group):
  *   "net-settings"    NET_SETTINGS' net classes ("classes", keyed by name here so that two people
  *                     changing different classes both keep theirs), their pattern assignments
- *                     ("netclass_patterns") and the net chain classes ("net_chain_classes")
+ *                     ("netclass_patterns"), the nets' colors ("net_colors", M11 f6) and the net chain
+ *                     classes ("net_chain_classes")
  *   "text-variables"  PROJECT_FILE's "text_variables"
+ *
+ * A net's color (pcbnew's Set Net Color... and Clear Net Color, which APPEARANCE_CONTROLS keeps in the
+ * project's NET_SETTINGS by net name) is one change to "net-settings", sent to the board
+ * (BoardProjectPieceSet()) and the schematic (SchSetupSet()) as Board Setup sends a net class:
+ *   set:    {"kiid": "net-settings", "changes": {"/net_colors/<net name>": "rgb(13, 250, 97)"}}
+ *   clear:  {"kiid": "net-settings", "changes": {"/net_colors/<net name>": null}}
+ * The name is a JSON pointer token ("~" as "~0", "/" as "~1": "/net_colors/~1CLK" is the net "/CLK"); the
+ * color is "#rrggbb", "rgb(r, g, b)" or "rgba(r, g, b, a)" (a 0..1), held as KiCad writes it
+ * (COLOR4D::ToCSSString(): "rgb(255, 0, 0)", "rgba(255, 0, 0, 0.500)"). The state's "/net_colors" is
+ * {"<net name>": "<color>"}; a name with no net on the board is kept and drawn nowhere, as in pcbnew. A net
+ * class's color is the class's "pcb_color" ("rgba(0, 0, 0, 0.000)": none).
  * A state is base64 of KiCad's JSON for those parameters, read and set through KiCad's own PARAM objects
  * (each parameter's Store() and Load(), as the file's save and load do). Ops carry `props` (the JSON
  * pointers that changed) and `complete`, as Schematic Setup's other pages (sch_setup.h).
@@ -63,6 +75,10 @@ void ProjectPiecesStoreToProjectFile( PROJECT& aProject );
 /// The panels' checks (PANEL_SETUP_NETCLASSES::Validate(), PANEL_TEXT_VARIABLES::TransferDataFromWindow()):
 /// KiCad's message, @a aInvalid the pointer refused; empty when the state is fine.
 std::string ProjectPieceCheck( const std::string& aKiid, const nlohmann::json& aState, std::string* aInvalid );
+
+/// The values of @a aState in the form KiCad's save writes them (the nets' colors as COLOR4D::ToCSSString(): "#0dfa61"
+/// as "rgb(13, 250, 97)"), so a change reads back as set; values that are not valid are left for the check.
+void ProjectPieceNormalize( const std::string& aKiid, nlohmann::json& aState );
 
 /// A piece's state with only @a aProps (JSON pointers) taken from @a aTheirs, the rest as @a aNow: the
 /// per-property merge of a `props` op. Empty when the states are not objects or a pointer is bad.

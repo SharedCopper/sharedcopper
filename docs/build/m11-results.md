@@ -978,3 +978,36 @@ Shift+V then asking for two; the route menu's entry, and a reload keeping Alice'
 7:31-10:29 PM PST (03:31Z-06:29Z, 2026-12-16): 74 green. board-setup-smoke's oracle had no check for the new
 `board-layer-pairs` piece (it compared the piece with the design settings: "DIFFER: board-layer-pairs"); with the
 check (`0f89df9`), its oracle on that run's files: PASS on all four projects.
+
+## Increment f6: net colors and the ratsnest per net and net class
+
+No KiCad patch. The core: the project file's `net_settings.net_colors` in the shared `net-settings` piece
+(`core-harness/src/project_pieces.h`: a color set or cleared per net, as one op to the board and the schematic; only
+`#rrggbb`, `rgb()` and `rgba()`, held as KiCad writes them), and the viewer's net and net class color maps and net color
+mode (`ViewerConfigure` `netColorMode`: `all`, `ratsnest`, `off`), refreshed when the net settings change. The page:
+the Net Inspector's ratsnest eye and color swatch per net and per net class (Group by net class), its row menu's Set
+Net Color..., Clear Net Color, Hide Other Nets in Ratsnest and Show All Nets in Ratsnest
+(`app/src/collab/net-color-dialog.ts`); the Display panel's Net colors (All, Ratsnest, None) and hidden net class
+chips, each person's (view state).
+
+Findings: KiCad writes a color back in its CSS form (`#0dfa61` as `rgb(13, 250, 97)`), which the schematic's
+set-and-check refused as out of range until the piece put colors in that form first.
+
+### Core (`scripts/net-colors/smoke.sh`)
+
+17 steps on pic_programmer: a net's color set on one copy reaching the other's viewer; with All its copper and ratsnest
+in the color, with Ratsnest only the ratsnest, with Off neither (exact pixel counts, no antialiasing); a name and a
+number refused; a net class's PCB color showing once the net's own is cleared; a color with alpha kept as KiCad writes
+it; the saved `.kicad_pro` read back by KiCad's PROJECT_FILE equal to the live state: 17/17 converge, native == wasm.
+
+### Two browsers (`scripts/net-colors-test.sh`, Cairo and WebGPU)
+
+C1-C6, 6/6 on both renderers on complex_hierarchy: Set Net Color... from the palette in one op, the row's swatch and
+Bob's copy; a typed color refused, then `#00ff00` kept as `rgb(0, 255, 0)`; Net colors All and None redrawing the board
+with no op and Bob keeping his mode; a net's eye hiding its ratsnest (a Display panel chip) and showing it again; a net
+class's eye hiding every net in it and its chip showing them again; Hide Other Nets, Show All Nets, and Clear Net Color
+reaching Bob.
+
+### Size
+
+`kicad-web-core.wasm` 45.61 MiB raw (47,822,399 bytes), +6,766 over f5's.

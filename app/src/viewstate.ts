@@ -14,7 +14,7 @@
 // remember. A board uploaded again gets a new id, and starts from the defaults.
 
 import { currentAccount } from "./account";
-import type { HighContrastMode, ObjectOpacity, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
+import type { HighContrastMode, NetColorMode, ObjectOpacity, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
 import type { PersonalKind } from "./thumbnail-kinds";
 
 export interface ViewState {
@@ -25,6 +25,10 @@ export interface ViewState {
   ratsnestMode?: RatsnestMode;
   /** Nets left out of the ratsnest, by name (.kicad_prl's hidden_nets). */
   hiddenNets?: string[];
+  /** Net classes hidden in the ratsnest (.kicad_prl's hidden_netclasses). */
+  hiddenNetclasses?: string[];
+  /** pcbnew's Net colors (.kicad_prl's net_color_mode). */
+  netColorMode?: NetColorMode;
   /** The active (routing) layer, by canonical name. */
   activeLayer?: string;
   /** The current layer pair (pcbnew's Set Layer Pair), by canonical name. */

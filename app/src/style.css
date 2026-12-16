@@ -2955,9 +2955,95 @@ dialog::backdrop {
   background: var(--hover);
 }
 
-.net-more {
+.net-more,
+.net-eye {
   width: 22px;
   height: 22px;
+}
+
+/* (a net's ratsnest toggle and its menu, side by side) */
+.net-actions {
+  white-space: nowrap;
+}
+
+.net-actions .icon-btn + .icon-btn {
+  margin-left: 2px;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .net-more,
+  .net-eye {
+    width: 34px;
+    height: 34px;
+  }
+
+  .net-actions .icon-btn + .icon-btn {
+    margin-left: 6px;
+  }
+
+  .net-color-palette {
+    grid-template-columns: repeat(5, 1fr);
+  }
+}
+
+/* A net's or net class's color (the Net Inspector; Set Net Color) */
+.net-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+
+.net-color-palette {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 4px;
+}
+
+.net-color-chip {
+  aspect-ratio: 1;
+  min-width: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+/* (the chosen color: a ring of the page's text color inside a white one, apart from the focus ring) */
+.net-color-chip[aria-checked="true"] {
+  box-shadow:
+    inset 0 0 0 2px #fff,
+    inset 0 0 0 4px var(--text);
+}
+
+.net-color-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.net-color-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.net-color-text input {
+  flex: 1;
+  min-width: 0;
+}
+
+.net-color-preview {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.net-eye[aria-pressed="false"] {
+  color: var(--muted);
 }
 
 /* pcbnew's Board Statistics card */

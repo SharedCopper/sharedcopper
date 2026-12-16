@@ -7,12 +7,16 @@
 // the filter on net name and net class) and sorts by any column. A row highlights its net; its menu selects all
 // the net's items, renames it or deletes it. Rename and Delete are edits everyone gets and can undo (KiCad's
 // panel changes the board without an undo step); Delete asks inline when the net has pads, as KiCad does.
+// pcbnew's Appearance panel Nets tab lives here too: each net's and (grouped) each net class's ratsnest toggle, and
+// the menu's Hide Other Nets / Show All Nets (each person's own, the Display panel's hidden nets), and the nets' and
+// net classes' colors (Set Net Color..., Clear Net Color: the project's, one change each).
 
 import type { CoreClient } from "../client";
 import type { PcbFindShown, PcbNetRow } from "../protocol";
 import { button, textEntry } from "../schematic/find-panel";
 import { panelFrame } from "../schematic/update-panel";
 import { Switch } from "./controls";
+import { NetColorDialog } from "./net-color-dialog";
 import { PopupMenu } from "./menu";
 import type { CollabSession } from "./session";
 
@@ -22,7 +26,30 @@ export interface NetInspectorHost {
   /** All items of a net selected (FindItem's selection): centre the view on them. */
   shown(shown: PcbFindShown): Promise<void>;
   onMessage(text: string): void;
+  /** The ratsnest's hidden nets and net classes (the Display panel's: each person's own). */
+  ratsnest: {
+    isNetHidden(net: string): boolean;
+    isClassHidden(netclass: string): boolean;
+    setNetHidden(net: string, hidden: boolean): Promise<void>;
+    setClassHidden(netclass: string, hidden: boolean): Promise<void>;
+    hideOthers(net: string, all: string[]): Promise<void>;
+    showAll(): Promise<void>;
+  };
+  /** The project's net and net class colors (the shared net settings). */
+  colors: {
+    /** By net name and by net class name (only those with a color). */
+    load(): Promise<{ nets: Record<string, string>; classes: Record<string, string> }>;
+    /** Set (or with null clear) a net's or net class's color: an error, or null. */
+    setNet(net: string, color: string | null): Promise<string | null>;
+    setClass(netclass: string, color: string | null): Promise<string | null>;
+  };
+  /** Watching only: the colors (the project's) can't be changed. */
+  readOnly(): boolean;
 }
+
+const PALETTE_ICON = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13c1 0 1.5-.6 1.5-1.4 0-1.2-1-1.3-1-2.3 0-.8.6-1.3 1.4-1.3h1.6a3 3 0 0 0 3-3C14.5 3.9 11.6 1.5 8 1.5z"/><circle cx="4.8" cy="7" r=".9" fill="currentColor"/><circle cx="7.2" cy="4.4" r=".9" fill="currentColor"/><circle cx="10.6" cy="4.8" r=".9" fill="currentColor"/></svg>`;
+const EYE = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>`;
+const EYE_OFF = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><path d="M2.5 2.5l11 11"/></svg>`;
 
 type Column = "name" | "netclass" | "totalLength" | "vias" | "viaLength" | "trackLength" | "dieLength" | "pads" | "unrouted";
 
@@ -60,6 +87,9 @@ export class NetInspectorPanel {
   private readonly status: HTMLDivElement;
   private readonly table: HTMLTableElement;
   private readonly menu = new PopupMenu(document.body);
+  private readonly colorDialog = new NetColorDialog();
+  /** The project's colors as last loaded (tests read them). */
+  colors: { nets: Record<string, string>; classes: Record<string, string> } = { nets: {}, classes: {} };
   private listedAt = -1;
 
   constructor(
@@ -142,6 +172,7 @@ export class NetInspectorPanel {
       return;
     }
     this.nets = r.nets;
+    this.colors = await this.ui.colors.load();
     this.listedAt = seq;
     this.render();
   }
@@ -219,8 +250,45 @@ export class NetInspectorPanel {
     this.render();
   }
 
+  /** A net's or net class's color, as a small square (none: an empty one). */
+  private swatch(color: string | undefined) {
+    const s = document.createElement("span");
+    s.className = "net-swatch";
+    s.setAttribute("aria-hidden", "true");
+    if (color) s.style.background = color;
+    return s;
+  }
+
+  /** After a color change: the colors again (an error stays in the dialog). */
+  private async afterColor(sent: Promise<string | null>) {
+    const error = await sent;
+    if (!error) {
+      this.colors = await this.ui.colors.load();
+      this.render();
+    }
+    return error;
+  }
+
+  /** A ratsnest visibility toggle (pcbnew's Appearance panel eye), pressed while shown. */
+  private eye(what: string, shown: boolean, set: (show: boolean) => Promise<void>) {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn net-eye" });
+    b.innerHTML = shown ? EYE : EYE_OFF;
+    b.setAttribute("aria-label", `Show ${what} in the ratsnest`);
+    b.setAttribute("aria-pressed", String(shown));
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void set(!shown).then(() => {
+        this.render();
+        // (the redraw replaces the button: focus its successor)
+        (this.table.querySelector(`.net-eye[aria-label="${CSS.escape(b.getAttribute("aria-label")!)}"]`) as HTMLElement | null)?.focus();
+      });
+    });
+    return b;
+  }
+
   private openMenu(net: PcbNetRow, anchor: HTMLElement) {
     const r = anchor.getBoundingClientRect();
+    const hidden = this.ui.ratsnest.isNetHidden(net.name);
     this.menu.open({
       at: { x: r.left, y: r.bottom },
       label: `Actions for net ${net.name}`,
@@ -228,9 +296,27 @@ export class NetInspectorPanel {
         { id: "select", label: "Select All Items on Net" },
         { id: "rename", label: "Rename Net…" },
         { id: "delete", label: "Delete Net" },
+        "separator",
+        { id: "color", label: "Set Net Color…", disabled: this.ui.readOnly() },
+        { id: "clear-color", label: "Clear Net Color", disabled: this.ui.readOnly() || !this.colors.nets[net.name] },
+        "separator",
+        { id: "ratsnest", label: hidden ? "Show Net in Ratsnest" : "Hide Net in Ratsnest" },
+        { id: "others", label: "Hide Other Nets in Ratsnest" },
+        { id: "all", label: "Show All Nets in Ratsnest" },
       ],
       onChoose: (id) => {
-        if (id === "select") void this.selectItems(net.name);
+        // (the redraw replaces the row: its menu button gets the focus back)
+        const after = () => {
+          this.render();
+          (this.table.querySelector(`.net-row[data-net="${CSS.escape(net.name)}"] .net-more`) as HTMLElement | null)?.focus();
+        };
+        if (id === "color") this.colorDialog.open(`Set Net Color: ${net.name}`, this.colors.nets[net.name], (c) => this.afterColor(this.ui.colors.setNet(net.name, c)));
+        else if (id === "clear-color")
+          void this.afterColor(this.ui.colors.setNet(net.name, null)).then((e) => (e ? this.ui.onMessage(e) : after()));
+        else if (id === "ratsnest") void this.ui.ratsnest.setNetHidden(net.name, !hidden).then(after);
+        else if (id === "others") void this.ui.ratsnest.hideOthers(net.name, this.nets.map((n) => n.name)).then(after);
+        else if (id === "all") void this.ui.ratsnest.showAll().then(after);
+        else if (id === "select") void this.selectItems(net.name);
         else if (id === "rename") {
           this.renaming = net.name;
           this.render();
@@ -267,8 +353,19 @@ export class NetInspectorPanel {
       if (g !== null) {
         const tr = document.createElement("tr");
         tr.className = "net-group";
-        const td = Object.assign(document.createElement("th"), { scope: "rowgroup", colSpan: COLUMNS.length + 1, textContent: g });
-        tr.append(td);
+        const td = Object.assign(document.createElement("th"), { scope: "rowgroup", colSpan: COLUMNS.length });
+        td.append(this.swatch(this.colors.classes[g]), g);
+        const act = document.createElement("td");
+        act.className = "net-actions";
+        const color = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn net-eye", innerHTML: PALETTE_ICON });
+        color.setAttribute("aria-label", `Set color for net class ${g}`);
+        color.disabled = this.ui.readOnly();
+        color.setAttribute("aria-haspopup", "dialog");
+        color.addEventListener("click", () =>
+          this.colorDialog.open(`Set Net Class Color: ${g}`, this.colors.classes[g], (c) => this.afterColor(this.ui.colors.setClass(g, c))),
+        );
+        act.append(this.eye(`net class ${g}`, !this.ui.ratsnest.isClassHidden(g), (show) => this.ui.ratsnest.setClassHidden(g, !show)), color);
+        tr.append(td, act);
         tbody.append(tr);
       }
       for (const n of rows.filter((r) => g === null || r.netclass === g)) tbody.append(...this.row(n));
@@ -307,9 +404,12 @@ export class NetInspectorPanel {
       const td = document.createElement("td");
       td.className = kind === "text" ? "net-text" : "net-num";
       td.textContent = kind === "length" ? mm(n[column] as number) : String(n[column]);
+      if (column === "name") td.prepend(this.swatch(this.colors.nets[n.name]));
       tr.append(td);
     }
     const act = document.createElement("td");
+    act.className = "net-actions";
+    act.append(this.eye(`net ${n.name}`, !this.ui.ratsnest.isNetHidden(n.name), (show) => this.ui.ratsnest.setNetHidden(n.name, !show)));
     const more = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn net-more" });
     more.innerHTML = MENU_ICON;
     more.setAttribute("aria-label", `Actions for net ${n.name}`);

@@ -47,6 +47,7 @@ def pieces_of(pro):
         "net-settings": {
             "classes": {c["name"]: c for c in ns.get("classes", [])},
             "netclass_patterns": ns.get("netclass_patterns"),
+            "net_colors": ns.get("net_colors", {}),
             "net_chain_classes": ns.get("net_chain_classes", {}),
         },
         "text-variables": {"text_variables": pro.get("text_variables", {})},

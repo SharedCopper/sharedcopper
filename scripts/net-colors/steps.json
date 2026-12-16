@@ -1,0 +1,30 @@
+{
+  "comment": "M11 f6: the nets' colors (project_pieces.h's net-settings \"net_colors\") and the viewer's net color mode (viewer.h \"netColorMode\"), on pic_programmer. C2 moved off its tracks first, so its signal net has a ratsnest line (the pick: the first net by name with one and no zone; \"{net}\" in what follows). b's viewer exists before a sets the color, so b's render follows a remote op. Colors no theme has: the net's rgb(13, 250, 97), the class's rgb(250, 140, 7). With All a net's copper and ratsnest are in its color, with Ratsnest only its ratsnest, with Off neither; a net's color beats its class's; cleared, the class's shows. A color that is not one (a name, a number) is refused. A net's color with alpha, and a second net's, are kept as KiCad writes them. The project file the drc step saves read back by KiCad's PROJECT_FILE: the net colors and the class as the copy's.",
+  "steps": [
+    { "by": "a", "do": "boardSet", "ref": "C2", "values": { "Position X": 20000000, "Position Y": 20000000 } },
+    { "by": "b", "do": "netColorView", "pick": true, "color": "rgb(13, 250, 97)", "expect": {
+      "all": { "copper": false, "ratsnest": false }, "ratsnest": { "copper": false, "ratsnest": false }, "off": { "copper": false, "ratsnest": false } } },
+    { "by": "a", "do": "boardSetup", "kiid": "net-settings", "changes": { "/net_colors/{net}": "#0dfa61" } },
+    { "by": "a", "do": "piecesState", "expect": { "net-settings": { "/net_colors/{net}": "rgb(13, 250, 97)" } } },
+    { "by": "b", "do": "netColorView", "color": "rgb(13, 250, 97)", "expect": {
+      "all": { "copper": true, "ratsnest": true }, "ratsnest": { "copper": false, "ratsnest": true }, "off": { "copper": false, "ratsnest": false } } },
+    { "by": "a", "do": "netColorView", "color": "rgb(13, 250, 97)", "expect": {
+      "all": { "copper": true, "ratsnest": true }, "ratsnest": { "copper": false, "ratsnest": true }, "off": { "copper": false, "ratsnest": false } } },
+    { "by": "b", "do": "boardSetup", "kiid": "net-settings", "changes": { "/net_colors/{net}": "red" }, "expectFail": true },
+    { "by": "b", "do": "boardSetup", "kiid": "net-settings", "changes": { "/net_colors/{net}": 7 }, "expectFail": true },
+    { "by": "b", "do": "boardSetup", "kiid": "net-settings", "changes": {
+      "/classes/Painted": { "name": "Painted", "priority": 1, "schematic_color": "rgba(0, 0, 0, 0.000)", "pcb_color": "rgb(250, 140, 7)", "tuning_profile": "" },
+      "/netclass_patterns": [ { "netclass": "POWER", "pattern": "GND" }, { "netclass": "POWER", "pattern": "VCC" }, { "netclass": "Painted", "pattern": "{net}" } ] } },
+    { "by": "b", "do": "netColorView", "color": "rgb(250, 140, 7)", "expect": {
+      "all": { "copper": false, "ratsnest": false }, "ratsnest": { "copper": false, "ratsnest": false }, "off": { "copper": false, "ratsnest": false } } },
+    { "by": "a", "do": "boardSetup", "kiid": "net-settings", "changes": { "/net_colors/{net}": null } },
+    { "by": "b", "do": "piecesState", "expect": { "net-settings": { "/net_colors/{net}": null, "/net_colors": {}, "/classes/Painted/pcb_color": "rgb(250, 140, 7)" } } },
+    { "by": "b", "do": "netColorView", "color": "rgb(250, 140, 7)", "expect": {
+      "all": { "copper": true, "ratsnest": true }, "ratsnest": { "copper": false, "ratsnest": true }, "off": { "copper": false, "ratsnest": false } } },
+    { "by": "b", "do": "netColorView", "color": "rgb(13, 250, 97)", "expect": {
+      "all": { "copper": false, "ratsnest": false }, "ratsnest": { "copper": false, "ratsnest": false }, "off": { "copper": false, "ratsnest": false } } },
+    { "by": "b", "do": "boardSetup", "kiid": "net-settings", "changes": { "/net_colors/{net}": "rgba(13, 250, 97, 0.4)", "/net_colors/VCC": "rgb(13, 250, 97)" } },
+    { "by": "b", "do": "piecesState", "expect": { "net-settings": { "/net_colors/{net}": "rgba(13, 250, 97, 0.400)", "/net_colors/VCC": "rgb(13, 250, 97)", "/classes/Painted/pcb_color": "rgb(250, 140, 7)" } } },
+    { "by": "a", "do": "drc", "reloadPointers": { "net-settings": [ "/net_colors", "/classes", "/netclass_patterns" ] } }
+  ]
+}

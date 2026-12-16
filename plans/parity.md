@@ -1566,13 +1566,24 @@ no net color mode):
   the board's net settings and the person's mode, refreshed when the project's net settings change, on both renderers.
 
 Steps (increment f6):
-1. [ ] Core: `net_colors` in the `net-settings` piece, the viewer's net color mode and color maps (ViewerConfigure);
+1. [x] Core: `net_colors` in the `net-settings` piece, the viewer's net color mode and color maps (ViewerConfigure);
    smoke: a net color set and cleared as ops on every copy, saved in `.kicad_pro` and read back by KiCad, the viewer's
    render changing with each mode (copper and ratsnest in the net's color with All, ratsnest only with Ratsnest);
-   native == wasm
-2. [ ] The page: Net Inspector toggles, swatches and menu, net class rows, Display's Net colors; e2e (Cairo, WebGPU)
-3. [ ] Gemini 4 Neon review, docs
+   native == wasm (17/17, `scripts/net-colors/`)
+2. [x] The page: Net Inspector toggles, swatches and menu, net class rows, Display's Net colors; e2e (Cairo, WebGPU; 6/6 each)
+3. [x] Gemini 4 Neon review, docs
 4. [ ] Every suite, merge
+
+Findings (increment f6):
+- KiCad writes a net color back as `COLOR4D::ToCSSString()` (`"#0dfa61"` reads back as `"rgb(13, 250, 97)"`), so the
+  schematic's set-and-check refused a `#rrggbb` color as "out of range". `ProjectPieceNormalize()` puts the shared
+  pieces' colors in KiCad's form before the check, on the board and the schematic.
+- `COLOR4D::SetFromWxString()` also takes a color's name (`"red"`) through wxWidgets' colour database; the piece takes
+  only `#rrggbb`, `rgb()` and `rgba()`, the forms KiCad writes and the page sends.
+- `for( … : f().items() )` on a returned `json` dangles (the range-for keeps the iteration proxy, not the json it
+  points at; C++23's P2718 fixes it): it crashed native with SIGSEGV in `iter_impl::operator++` and wasm with
+  "memory access out of bounds". Bind the json to a name first.
+- `scripts/core-image.sh` builds only the wasm harness; the native one is `scripts/build-native.sh harness`.
 
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`

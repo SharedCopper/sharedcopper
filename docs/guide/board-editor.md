@@ -504,6 +504,23 @@ unrouted length. The list updates as anyone edits the board.
   a net leaves its items with no net and asks first if the net has pads. Renames and deletions are shared with
   everyone and can be undone.
 
+### Net colors and the ratsnest
+
+The Net Inspector also does the work of KiCad's Appearance panel **Nets** tab:
+
+- Each net's eye button shows or hides its ratsnest lines. With **Group by net class** on, each net class has an eye
+  button too; hiding a class hides every net in it. A net's `⋯` menu also offers **Hide Net in Ratsnest** (or **Show
+  Net in Ratsnest**), **Hide Other Nets in Ratsnest**, and **Show All Nets in Ratsnest**. Ratsnest visibility is
+  yours alone; the **Display** panel lists hidden nets and classes as chips you can click to show them again.
+- Choose **Set Net Color…** from a net's `⋯` menu to pick a color from KiCad's palette or type one (`#rrggbb`,
+  `rgb(r, g, b)`, or `rgba(r, g, b, a)`), and **Clear Net Color** to remove it. With **Group by net class** on, a net
+  class's palette button sets or clears the class's color (the same as **PCB Color** in **Board Setup > Net
+  Classes**). Colored nets and classes show a swatch before their name. Colors belong to the project: they are saved
+  in its `.kicad_pro`, shared live with everyone on the board, and each change can be undone. Watching only, you can't
+  change them.
+- **Net colors** in the **Display** panel controls where those colors appear: **All** (copper and the ratsnest),
+  **Ratsnest** (the ratsnest only, KiCad's default), or **None**. This setting is yours alone.
+
 ## Board Statistics
 
 Open the `⋯` (**More actions**) menu in the toolbar and click **Board Statistics** to see KiCad's board statistics:
@@ -595,11 +612,12 @@ a peer's `⋯` menu for **Rename…**, **Sync log and IDX files…**, or **Unlin
 Your visual setup is private to you and never alters what teammates see:
 
 - **Per-user view state**: layer visibility, the **Display** panel (**Inactive layers**: **Normal**, **Dim**, or
-  **Hide**; **Ratsnest**: **All layers** or **Visible layers**; nets hidden with right-click **Hide Net in Ratsnest**
-  and restored via their `✕` chips; and **Opacity** sliders for **Tracks**, **Vias**, **Pads**, **Zones**, **Images**,
-  and **Filled shapes**), active copper layer, [layer pair](#layer-pairs), **Selection Filter**, **Renderer**, collapsed panels, **Grid**, **r·θ**
-  polar display, and viewport position/zoom are saved on the server per account and board (or in your browser when
-  signed out).
+  **Hide**; **Ratsnest**: **All layers** or **Visible layers**, plus the nets and net classes hidden in the ratsnest
+  with right-click **Hide Net in Ratsnest** or the Net Inspector, shown again with their `✕` chips; **Net colors**:
+  **All**, **Ratsnest**, or **None**; and **Opacity** sliders for **Tracks**, **Vias**, **Pads**, **Zones**,
+  **Images**, and **Filled shapes**), active copper layer, [layer pair](#layer-pairs), **Selection Filter**,
+  **Renderer**, collapsed panels, **Grid**, **r·θ** polar display, and viewport position and zoom. These are saved on
+  the server per account and board (or in your browser when signed out).
 - **Presence**: the toolbar shows a connection indicator and collaborator avatars; opening the **Settings** popover
   lists everyone connected under **Session**. On the canvas, each collaborator gets a distinct color for their named
   cursor, selection boxes, drag previews, routes in progress, zone outlines, and shapes being drawn. Users with the

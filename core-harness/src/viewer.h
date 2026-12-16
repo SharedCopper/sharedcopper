@@ -109,6 +109,10 @@ std::string ViewerHighlight( int aViewer );
 ///   "highContrast": "normal" | "dimmed" | "hidden"   inactive layers (pcbnew's high contrast mode)
 ///   "ratsnestMode": "all" | "visible"                ratsnest on all layers or the visible ones only
 ///   "hiddenNets": [net names]                        nets left out of the ratsnest (Hide Net in Ratsnest)
+///   "netColorMode": "all" | "ratsnest" | "off"       where the nets' and net classes' colors show (pcbnew's
+///                    Net colors: copper and ratsnest, the ratsnest only (the default, as pcbnew's), nowhere).
+///                    The colors are the project's (project_pieces.h "net-settings": "net_colors" and each
+///                    class's "pcb_color"), loaded when the viewer is made and whenever they change
 void ViewerConfigure( int aViewer, const std::string& aJson );
 
 /// After a commit on the board: refresh the ratsnest item on every viewer of the board and select
@@ -116,7 +120,8 @@ void ViewerConfigure( int aViewer, const std::string& aJson );
 /// manager).
 void ViewerAfterCommit( int aBoardHandle );
 
-/// The board's project settings changed (project_pieces.h): every viewer of it draws every item again.
+/// The board's project settings changed (project_pieces.h): every viewer of it loads the nets' colors again and
+/// draws every item again.
 void ViewerProjectSettingsChanged( int aBoardHandle );
 
 /// The board's local ratsnest (the lines of items being moved, CONNECTIVITY_DATA::GetLocalRatsnest)

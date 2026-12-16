@@ -9,6 +9,7 @@
 
 #include "project_pieces.h"
 
+#include <gal/color4d.h>
 #include <netclass.h>
 #include <project.h>
 #include <project/net_settings.h>
@@ -18,6 +19,7 @@
 
 #include <wx/string.h>
 
+#include <algorithm>
 #include <memory>
 
 using json = nlohmann::json;
@@ -32,8 +34,27 @@ struct PARAMS_OF : JSON_SETTINGS
 };
 
 
-const std::vector<std::string> NET_PATHS = { "classes", "netclass_patterns", "net_chain_classes" };
+const std::vector<std::string> NET_PATHS = { "classes", "netclass_patterns", "net_colors", "net_chain_classes" };
 const std::vector<std::string> TEXT_VAR_PATHS = { "text_variables" };
+
+
+/// The net settings' paths that decide the nets' classes (a change clears the classes cached per net, as
+/// PANEL_SETUP_NETCLASSES' does): all but the nets' colors
+bool netClassPath( const std::string& aPath )
+{
+    return aPath != "net_colors";
+}
+
+
+/// A net's color in one of the three forms ("#rrggbb", "rgb(r, g, b)", "rgba(r, g, b, a)") into @a aColor: a
+/// color's name would go to wxWidgets' colour database, so only these. False when it is not one.
+bool netColor( const json& aValue, KIGFX::COLOR4D& aColor )
+{
+    const std::string text = aValue.is_string() ? aValue.get<std::string>() : "";
+    const bool        form = text.rfind( "#", 0 ) == 0 || text.rfind( "rgb(", 0 ) == 0 || text.rfind( "rgba(", 0 ) == 0;
+
+    return form && aColor.SetFromWxString( wxString::FromUTF8( text ) );
+}
 
 
 JSON_SETTINGS& ownerOf( PROJECT& aProject, const std::string& aKiid )
@@ -217,7 +238,8 @@ std::set<std::string> SHAREDCOPPER::ProjectPieceSet( PROJECT& aProject, const st
     JSON_SETTINGS&        owner = ownerOf( aProject, aKiid );
     std::set<std::string> changed = SettingsParamsSet( owner, ProjectPiecePaths( aKiid ), fromState( aKiid, aState ) );
 
-    if( !changed.empty() && aKiid == NET_SETTINGS_KIID )
+    // (a net's color alone is the canvas's: the viewers load it, ViewerProjectSettingsChanged())
+    if( aKiid == NET_SETTINGS_KIID && std::any_of( changed.begin(), changed.end(), netClassPath ) )
     {
         // PANEL_SETUP_NETCLASSES::TransferDataFromWindow(): the effective classes are cached per net
         static_cast<NET_SETTINGS&>( owner ).ClearAllCaches();
@@ -388,6 +410,36 @@ std::string SHAREDCOPPER::ProjectPieceCheck( const std::string& aKiid, const jso
         }
     }
 
+    // The Net Inspector's Set Net Color... (APPEARANCE_CONTROLS: a color for a net by name; KiCad reads each with
+    // COLOR4D's from_json, which takes a string wxColour parses)
+    json::json_pointer colors( "/net_colors" );
+
+    if( aState.contains( colors ) )
+    {
+        if( !aState[colors].is_object() )
+        {
+            *aInvalid = colors.to_string();
+            return "The net colors are a list of net names and colors.";
+        }
+
+        for( const auto& [net, color] : aState[colors].items() )
+        {
+            KIGFX::COLOR4D parsed;
+
+            if( net.empty() )
+            {
+                *aInvalid = colors.to_string() + "/";
+                return "A net color names a net.";
+            }
+
+            if( !netColor( color, parsed ) )
+            {
+                *aInvalid = ( colors / net ).to_string();
+                return "A net color is a color: #rrggbb, rgb(r, g, b) or rgba(r, g, b, a).";
+            }
+        }
+    }
+
     json::json_pointer chains( "/net_chain_classes" );
 
     if( aState.contains( chains ) )
@@ -409,6 +461,24 @@ std::string SHAREDCOPPER::ProjectPieceCheck( const std::string& aKiid, const jso
     }
 
     return "";
+}
+
+
+void SHAREDCOPPER::ProjectPieceNormalize( const std::string& aKiid, json& aState )
+{
+    json::json_pointer colors( "/net_colors" );
+
+    if( aKiid != NET_SETTINGS_KIID || !aState.contains( colors ) || !aState[colors].is_object() )
+        return;
+
+    // KiCad's own form of each color (COLOR4D's to_json: ToCSSString()), as the file holds it after a save
+    for( auto& [net, color] : aState[colors].items() )
+    {
+        KIGFX::COLOR4D parsed;
+
+        if( netColor( color, parsed ) )
+            color = parsed.ToCSSString().ToStdString();
+    }
 }
 
 

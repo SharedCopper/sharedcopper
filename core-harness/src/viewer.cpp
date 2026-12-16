@@ -40,6 +40,9 @@
 #include <pcb_painter.h>
 #include <pcb_view.h>
 #include <pcbnew_settings.h>
+#include <project.h>
+#include <project/net_settings.h>
+#include <project/project_file.h>
 #include <ratsnest/ratsnest_view_item.h>
 #include <settings/color_settings.h>
 #include <settings/settings_manager.h>
@@ -382,6 +385,46 @@ void applyHiddenNets( VIEWER& aViewer )
 }
 
 
+/// The project's net colors as the painter and the ratsnest read them (PCB_EDIT_FRAME::ApplyProjectFileSettings()):
+/// net codes in the render settings, a color for a name with no net on the board left out. A net class's color
+/// needs nothing here: the painter takes it from the item's net class. @return whether the map changed.
+bool applyNetColors( VIEWER& aViewer )
+{
+    std::map<int, COLOR4D>& colors = static_cast<PCB_RENDER_SETTINGS*>( aViewer.painter->GetSettings() )->GetNetColorMap();
+    std::map<int, COLOR4D>  before;
+    before.swap( colors );
+
+    PROJECT* project = aViewer.board->GetProject();
+
+    if( project && project->GetProjectFile().NetSettings() )
+    {
+        for( const auto& [name, color] : project->GetProjectFile().NetSettings()->GetNetColorAssignments() )
+        {
+            if( color == COLOR4D::UNSPECIFIED )
+                continue;
+
+            if( NETINFO_ITEM* net = aViewer.board->GetNetInfo().GetNetItem( name ) )
+                colors[net->GetNetCode()] = color;
+        }
+    }
+
+    return colors != before;
+}
+
+
+/// The ratsnest drawn again (its colors, the nets left out)
+void updateRatsnest( VIEWER& aViewer )
+{
+    if( aViewer.ratsnest )
+        aViewer.view->Update( aViewer.ratsnest.get() );
+
+    if( aViewer.localRatsnest )
+        aViewer.view->Update( aViewer.localRatsnest.get() );
+
+    aViewer.view->MarkDirty();
+}
+
+
 /// How much of its colour's alpha a previewed layer keeps
 constexpr double PREVIEW_ALPHA = 0.3;
 
@@ -682,6 +725,7 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
     loadColors( *v );
     loadDashRatios( *v );
     addBoard( *v );
+    applyNetColors( *v );
     applyVisibility( *v );
 
     // Commits on this board (local edits, remote ops) update this view, as pcbnew's canvas
@@ -1203,14 +1247,26 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
         }
 
         applyHiddenNets( *v );
+        updateRatsnest( *v );
+    }
 
-        if( v->ratsnest )
-            v->view->Update( v->ratsnest.get() );
+    // pcbnew's Appearance panel's Net colors (Nets tab): where the nets' and net classes' colors show
+    // (PCB_DISPLAY_OPTIONS::m_NetColorMode; the project's .kicad_prl keeps it per person)
+    bool ratsnestColours = false;
 
-        if( v->localRatsnest )
-            v->view->Update( v->localRatsnest.get() );
+    if( j.contains( "netColorMode" ) && j["netColorMode"].is_string() )
+    {
+        const std::string mode = j["netColorMode"].get<std::string>();
+        NET_COLOR_MODE    want = mode == "all" ? NET_COLOR_MODE::ALL
+                                 : mode == "off" ? NET_COLOR_MODE::OFF
+                                                 : NET_COLOR_MODE::RATSNEST;
 
-        v->view->MarkDirty();
+        if( want != v->displayOptions.m_NetColorMode )
+        {
+            v->displayOptions.m_NetColorMode = want;
+            recolour = true;
+            ratsnestColours = true;
+        }
     }
 
     if( j.contains( "ratsnestMode" ) && j["ratsnestMode"].is_string() )
@@ -1222,11 +1278,7 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
                                                                                               : RATSNEST_MODE::ALL;
         }
 
-        if( v->ratsnest )
-            v->view->Update( v->ratsnest.get() );
-
-        if( v->localRatsnest )
-            v->view->Update( v->localRatsnest.get() );
+        updateRatsnest( *v );
     }
 
     if( recolour )
@@ -1245,6 +1297,10 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
         v->view->UpdateAllLayersColorAndVisibility();
     }
 
+    // (the ratsnest is one item drawn in its own colors, which a recolour leaves as they were)
+    if( ratsnestColours )
+        updateRatsnest( *v );
+
     applyVisibility( *v );
 }
 
@@ -1259,6 +1315,9 @@ void SHAREDCOPPER::ViewerProjectSettingsChanged( int aBoardHandle )
             continue;
 
         loadDashRatios( *v );
+
+        // (a net's color set or cleared: the project's net settings, PCB_EDIT_FRAME::ApplyProjectFileSettings())
+        applyNetColors( *v );
         applyVisibility( *v );
         v->view->UpdateAllItems( KIGFX::ALL );
         v->view->MarkDirty();
@@ -1273,9 +1332,13 @@ void SHAREDCOPPER::ViewerAfterCommit( int aBoardHandle )
         if( v->boardHandle != aBoardHandle )
             continue;
 
-        // A commit can add or remove nets
+        // A commit can add or remove nets (net codes are looked up by name again); a net that gains its
+        // color colors its items, which the commit did not touch
         if( !v->hiddenNets.empty() )
             applyHiddenNets( *v );
+
+        if( applyNetColors( *v ) )
+            v->view->UpdateAllLayersColor();
 
         // pcbnew's frame does this after a commit (PCB_DRAW_PANEL_GAL::RedrawRatsnest)
         if( v->ratsnest )

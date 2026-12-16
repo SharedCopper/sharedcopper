@@ -37,11 +37,15 @@
 
 #include <board.h>
 #include <board_design_settings.h>
+#include <connectivity/connectivity_data.h>
 #include <footprint.h>
 #include <generators/pcb_via_stitch.h>
 #include <netinfo.h>
 #include <pad.h>
 #include <pcb_track.h>
+#include <pcbnew_settings.h>
+#include <ratsnest/ratsnest_data.h>
+#include <settings/settings_manager.h>
 #include <zone.h>
 
 #include <nlohmann/json.hpp>
@@ -1018,6 +1022,167 @@ json pointEditStep( int aBoard, const json& aStep )
     // The selection goes with the step (as the page's next click elsewhere)
     PointEditEnd( aBoard );
     SelectionSet( aBoard, "[]" );
+    return out;
+}
+
+
+/// M11 f6: the copy's viewer drawing the nets' and net classes' colors per net color mode (viewer.h "netColorMode").
+/// The net is @a aNet, or with "pick" the first by name with a ratsnest line, no zone and a plain name
+/// (no "/", "*", "?", "{"), then kept for the steps that follow ("{net}"). The view frames the net's pads; the
+/// viewer draws without antialiasing and with a 3 px ratsnest (pcbnew's Ratsnest thickness, restored after), so
+/// the color's pixels are exact. For each mode in "expect" ({"all" | "ratsnest" | "off": {"copper": bool,
+/// "ratsnest": bool}}), the pixels of "color" are counted with the ratsnest hidden ("copper": some) and shown
+/// ("ratsnest": more than without). {"ok", "net", "modes": {mode: {"copper": n, "withRatsnest": n}}, "differs"?}.
+json netColorViewStep( int aBoard, const json& aStep, std::string& aNet )
+{
+    using namespace SHAREDCOPPER;
+
+    BOARD* board = GetBoard( aBoard );
+    json   out = { { "ok", true }, { "modes", json::object() } };
+
+    if( aStep.value( "pick", false ) )
+    {
+        aNet.clear();
+        std::vector<std::string> names;
+
+        for( NETINFO_ITEM* net : board->GetNetInfo() )
+        {
+            std::string name = net->GetNetname().ToStdString( wxConvUTF8 );
+            RN_NET*     rn = net->GetNetCode() > 0 ? board->GetConnectivity()->GetRatsnestForNet( net->GetNetCode() )
+                                                   : nullptr;
+            bool        zoned = false;
+
+            for( ZONE* zone : board->Zones() )
+                zoned |= zone->GetNetCode() == net->GetNetCode();
+
+            if( rn && !rn->GetEdges().empty() && !zoned && name.find_first_of( "/*?{" ) == std::string::npos )
+                names.push_back( name );
+        }
+
+        std::sort( names.begin(), names.end() );
+
+        if( !names.empty() )
+            aNet = names.front();
+    }
+
+    out["net"] = aNet;
+    NETINFO_ITEM* net = aNet.empty() ? nullptr : board->FindNet( wxString::FromUTF8( aNet ) );
+
+    if( !net )
+        return { { "ok", false }, { "error", "no net with a ratsnest line" } };
+
+    BOX2I bb;
+
+    for( FOOTPRINT* fp : board->Footprints() )
+    {
+        for( PAD* pad : fp->Pads() )
+        {
+            if( pad->GetNetCode() == net->GetNetCode() )
+                bb.Merge( pad->GetBoundingBox() );
+        }
+    }
+
+    bb.Inflate( 1000000 );
+
+    int v = ViewerOfBoard( aBoard );
+
+    if( !v )
+        v = ViewerCreate( aBoard, 1200, 900 );
+
+    const double nmpp = std::max( bb.GetWidth() / 1200.0, bb.GetHeight() / 900.0 );
+    ViewerSetViewport( v, bb.Centre().x - 600 * nmpp, bb.Centre().y - 450 * nmpp, nmpp );
+    ViewerHighlightNet( v, 0 );
+
+    PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
+    const double     thickness = cfg ? cfg->m_Display.m_RatsnestThickness : 0.5;
+
+    if( cfg )
+        cfg->m_Display.m_RatsnestThickness = 3.0;
+
+    ViewerConfigure( v, json{ { "antialias", "none" }, { "hiddenNets", json::array() } }.dump() );
+
+    unsigned r = 0, g = 0, b = 0;
+    std::sscanf( aStep.value( "color", "" ).c_str(), "rgb(%u, %u, %u)", &r, &g, &b );
+
+    auto count = [&]( bool aRatsnest ) -> long
+    {
+        ViewerConfigure( v, json{ { "ratsnest", aRatsnest } }.dump() );
+        ViewerRender( v, true );
+        const uint8_t* px = ViewerPixels( v );
+        long           n = 0;
+
+        for( size_t i = 0; px && i < (size_t) ViewerWidth( v ) * ViewerHeight( v ) * 4; i += 4 )
+            n += px[i] == r && px[i + 1] == g && px[i + 2] == b && px[i + 3] == 255;
+
+        return n;
+    };
+
+    // (a named copy: items() of a temporary dangles in a range-for)
+    const json expect = aStep.value( "expect", json::object() );
+
+    for( const auto& [mode, want] : expect.items() )
+    {
+        ViewerConfigure( v, json{ { "netColorMode", mode } }.dump() );
+        const long copper = count( false );
+        const long with = count( true );
+
+        out["modes"][mode] = { { "copper", copper }, { "withRatsnest", with } };
+
+        if( ( copper > 0 ) != want.value( "copper", false ) || ( with > copper ) != want.value( "ratsnest", false ) )
+        {
+            out["ok"] = false;
+            out["differs"].push_back( mode );
+        }
+    }
+
+    // (the page's own settings again: pcbnew's defaults)
+    ViewerConfigure( v, json{ { "antialias", "fast" }, { "netColorMode", "ratsnest" }, { "ratsnest", true } }.dump() );
+
+    if( cfg )
+        cfg->m_Display.m_RatsnestThickness = thickness;
+
+    return out;
+}
+
+
+/// A step's "{net}" (the net a step picked) in its JSON pointers (as a pointer token) and its text values
+json withNet( const json& aJson, const std::string& aNet )
+{
+    auto put = []( std::string aText, const std::string& aWith )
+    {
+        for( size_t at = aText.find( "{net}" ); at != std::string::npos; at = aText.find( "{net}", at + aWith.size() ) )
+            aText.replace( at, 5, aWith );
+
+        return aText;
+    };
+
+    if( aJson.is_string() )
+        return put( aJson.get<std::string>(), aNet );
+
+    if( aJson.is_array() )
+    {
+        json out = json::array();
+
+        for( const json& e : aJson )
+            out.push_back( withNet( e, aNet ) );
+
+        return out;
+    }
+
+    if( !aJson.is_object() )
+        return aJson;
+
+    // (a pointer token: "~" as "~0", "/" as "~1")
+    std::string token;
+
+    for( char c : aNet )
+        token += c == '~' ? std::string( "~0" ) : c == '/' ? std::string( "~1" ) : std::string( 1, c );
+
+    json out = json::object();
+
+    for( const auto& [k, e] : aJson.items() )
+        out[put( k, token )] = withNet( e, aNet );
+
     return out;
 }
 
@@ -2076,7 +2241,8 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
         {
             // M10 d2: a Schematic Setup change of a piece the board shares (project_pieces.h): the
             // schematic's group, then the same change to the board, as the page sends both
-            json req = { { "kiid", step.value( "kiid", "" ) }, { "changes", step.value( "changes", json::object() ) } };
+            json req = { { "kiid", step.value( "kiid", "" ) },
+                         { "changes", withNet( step.value( "changes", json::object() ), pickedNet ) } };
             json rs = json::parse( SchSetupSet( aSchs[me], req.dump() ) );
             json rb = json::parse( BoardProjectPieceSet( aBoards[me], req.dump() ) );
             out["sch"] = rs;
@@ -2135,7 +2301,8 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
         {
             // M11 e1: a Board Setup change of a shared piece: the board's group, then the same change to the
             // schematic, as Board Setup sends both (the reverse of projectSetup)
-            json req = { { "kiid", step.value( "kiid", "" ) }, { "changes", step.value( "changes", json::object() ) } };
+            json req = { { "kiid", step.value( "kiid", "" ) },
+                         { "changes", withNet( step.value( "changes", json::object() ), pickedNet ) } };
             json rb = json::parse( BoardProjectPieceSet( aBoards[me], req.dump() ) );
             json rs = json::parse( SchSetupSet( aSchs[me], req.dump() ) );
             out["board"] = rb;
@@ -2714,6 +2881,23 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                         differ.push_back( { { "kiid", kiid }, { "copy", now[kiid] }, { "file", loaded[kiid] } } );
                 }
 
+                // M11 f6: "reloadPointers": {"<kiid>": [JSON pointers]} of the project file's pieces read the same
+                // from the saved project file
+                const json reloadPointers = withNet( step.value( "reloadPointers", json::object() ), pickedNet );
+
+                for( const auto& [kiid, pointers] : reloadPointers.items() )
+                {
+                    for( const json& pointer : pointers )
+                    {
+                        json::json_pointer ptr( pointer.get<std::string>() );
+                        json copy = now[kiid].contains( ptr ) ? now[kiid][ptr] : json();
+                        json file = loaded[kiid].contains( ptr ) ? loaded[kiid][ptr] : json();
+
+                        if( copy != file )
+                            differ.push_back( { { "kiid", kiid }, { "pointer", pointer }, { "copy", copy }, { "file", file } } );
+                    }
+                }
+
                 out["reloadDiffers"] = differ;
                 summary = json::parse( RunDrc( h, false, wxString::FromUTF8( ( dir / "drc.json" ).string() ) ), nullptr, false );
                 FreeBoard( h );
@@ -2830,7 +3014,7 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
             out["ok"] = same;
 
             // M11 f5: "expect": {"<kiid>": {"<JSON pointer>": value (null: absent)}} of the pieces
-            const json expect = step.value( "expect", json::object() );
+            const json expect = withNet( step.value( "expect", json::object() ), pickedNet );
 
             for( const auto& [kiid, checks] : expect.items() )
             {
@@ -2905,6 +3089,14 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                 out["error"] = "expected " + std::to_string( step.value( "expectGroups", 0 ) ) + " groups";
                 stepOk = false;
             }
+        }
+        else if( what == "netColorView" )
+        {
+            // M11 f6: the nets' and net classes' colors on copy `me`'s viewer per net color mode (netColorViewStep())
+            json r = netColorViewStep( aBoards[me], step, pickedNet );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+            stepOk = out["ok"];
         }
         else if( what == "pcbMeasure" )
         {

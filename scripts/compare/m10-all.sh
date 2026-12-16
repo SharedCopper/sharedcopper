@@ -59,6 +59,8 @@ step measure-smoke bash "$S/measure/smoke.sh"
 step measure bash "$S/measure-test.sh" cairo webgpu
 step layer-pairs-smoke bash "$S/layer-pairs/smoke.sh"
 step layer-pairs bash "$S/layer-pairs-test.sh" cairo webgpu
+step net-colors-smoke bash "$S/net-colors/smoke.sh"
+step net-colors bash "$S/net-colors-test.sh" cairo webgpu
 # M10
 step project-sync-smoke bash "$S/project-sync/smoke.sh"
 step project-sync-oracle bash "$S/project-sync/oracle.sh" "$BUILD/project-sync/fplib"

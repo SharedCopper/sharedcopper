@@ -389,6 +389,9 @@ export type HighContrastMode = "normal" | "dimmed" | "hidden";
 /** Ratsnest on all layers, or only between items on visible layers. */
 export type RatsnestMode = "all" | "visible";
 
+/** pcbnew's net colors (NET_COLOR_MODE): on copper and the ratsnest, on the ratsnest only, or not at all. */
+export type NetColorMode = "all" | "ratsnest" | "off";
+
 export interface ViewerOptions {
   /** Schematic: draw as kicad-cli plots (eeschema's printing mode), for the plot comparison. */
   print?: boolean;
@@ -404,6 +407,8 @@ export interface ViewerOptions {
   ratsnestMode?: RatsnestMode;
   /** Nets left out of the ratsnest, by name (pcbnew's Hide Net in Ratsnest). */
   hiddenNets?: string[];
+  /** pcbnew's Net colors (the Display panel; .kicad_prl's net_color_mode). */
+  netColorMode?: NetColorMode;
 }
 
 /** A top-level item as the properties panel and the tests see it (core ItemInfo). */
