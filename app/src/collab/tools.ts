@@ -53,6 +53,55 @@ export function setMoveGrid(nm: number) {
 /** pcbnew's long click (ADVANCED_CFG::m_DisambiguationMenuDelay, 500 ms by default). */
 export const DISAMBIGUATION_DELAY_MS = 500;
 
+/**
+ * pcbnew's long click (its disambiguation timer: a press held DISAMBIGUATION_DELAY_MS without a drag),
+ * judged by the pointer events' own times. The browser hands pointer moves to the page at its next
+ * frame, which on a busy machine comes well after the timer, so the timer's long click waits for that
+ * frame: a drag that began in time reaches the tool there first and stops it, as pcbnew's drag stops
+ * its timer. A release or a drag start that came after the long click's time takes it at once (due()).
+ */
+export class LongClick {
+  private armed: { time: number; fire: () => Promise<void> } | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private frame = 0;
+
+  /** Arm for the press @a e; @a fire is the long click. */
+  start(e: PointerEvent, fire: () => Promise<void>) {
+    this.stop();
+    this.armed = { time: e.timeStamp, fire };
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        this.frame = requestAnimationFrame(() => void this.take()?.());
+      },
+      Math.max(0, DISAMBIGUATION_DELAY_MS - (performance.now() - e.timeStamp)),
+    );
+  }
+
+  /**
+   * @a e (the release, or the drag's start) came after the long click's time: the long click, to run now
+   * in its place (and it is no longer armed); else null.
+   */
+  due(e: PointerEvent): (() => Promise<void>) | null {
+    if (!this.armed || e.timeStamp - this.armed.time < DISAMBIGUATION_DELAY_MS) return null;
+    return this.take();
+  }
+
+  stop() {
+    if (this.timer) clearTimeout(this.timer);
+    if (this.frame) cancelAnimationFrame(this.frame);
+    this.timer = null;
+    this.frame = 0;
+    this.armed = null;
+  }
+
+  private take() {
+    const fire = this.armed?.fire ?? null;
+    this.stop();
+    return fire;
+  }
+}
+
 /** The platform KiCad would run on here: Alt disambiguates except on Windows, Ctrl is Cmd on macOS. */
 export function platformName(): "windows" | "mac" | "linux" {
   const p = `${(navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? ""} ${navigator.platform} ${navigator.userAgent}`;
@@ -119,7 +168,7 @@ export class SelectMoveTool implements ToolHandler {
   routerDragState: RouterState | null = null;
 
   private pressAt: { world: Point; css: Point; consumed: boolean; second: boolean } | null = null;
-  private longPress: ReturnType<typeof setTimeout> | null = null;
+  private readonly longPress = new LongClick();
   /** Modifiers held now (the long click reads them when it fires, as pcbnew's wxGetMouseState). */
   private heldMods = 0;
   private handleDrag: { index: number; insert: boolean } | null = null;
@@ -161,7 +210,7 @@ export class SelectMoveTool implements ToolHandler {
   press(world: Point, css: Point, e: PointerEvent): Promise<boolean> {
     this.heldMods = modsOf(e);
     this.lastArea = null;
-    this.stopLongPress();
+    this.longPress.stop();
     if (this.kbd) {
       // pcbnew: the click that ends an interactive move drops the items there
       this.swallowClick = true;
@@ -180,7 +229,7 @@ export class SelectMoveTool implements ToolHandler {
     }
     if (!this.pressAt.second) {
       const at = this.pressAt;
-      this.longPress = setTimeout(() => void this.longClick(at), DISAMBIGUATION_DELAY_MS);
+      this.longPress.start(e, () => this.longClick(at));
     }
     return Promise.resolve(false);
   }
@@ -205,7 +254,14 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   click(world: Point, css: Point, e: PointerEvent) {
-    this.stopLongPress();
+    // Released after the long click's time: it is the long click, not a click
+    const long = this.longPress.due(e);
+    if (long) {
+      const done = long();
+      this.pressAt = null;
+      return done;
+    }
+    this.longPress.stop();
     const at = this.pressAt;
     this.pressAt = null;
     if (this.swallowClick) {
@@ -230,13 +286,13 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   pressEnded() {
-    this.stopLongPress();
+    this.longPress.stop();
     this.pressAt = null;
     this.swallowClick = false;
   }
 
   doubleClick(world: Point, e: MouseEvent) {
-    this.stopLongPress();
+    this.longPress.stop();
     const mods = modsOf(e);
     const css = this.cssOf(world);
     void this.step({ kind: "double", x: world.x, y: world.y, mods }, css, () =>
@@ -249,7 +305,7 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   contextMenu(world: Point, css: Point, e: PointerEvent) {
-    this.stopLongPress();
+    this.longPress.stop();
     this.pointer = world;
     this.callbacks.onContextMenu?.(world, css, e);
   }
@@ -272,7 +328,15 @@ export class SelectMoveTool implements ToolHandler {
 
   /** The left drag passed the threshold: KiCad's selection tool decides what it does. */
   async dragStart(_world: Point, e: PointerEvent): Promise<DragMode> {
-    this.stopLongPress();
+    // The drag began after the long click's time: the long click takes the press
+    const long = this.longPress.due(e);
+    if (long) {
+      const done = long();
+      this.pressAt = null;
+      await done;
+      return "none";
+    }
+    this.longPress.stop();
     const at = this.pressAt;
     this.pressAt = null;
     if (this.handleDrag || this.pointDrag) return "item";
@@ -794,7 +858,6 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   private async longClick(at: { world: Point; css: Point; consumed: boolean }) {
-    this.longPress = null;
     if (this.pressAt !== at) return;
     // pcbnew: once the timer has fired, the release is not a click
     at.consumed = true;
@@ -802,11 +865,6 @@ export class SelectMoveTool implements ToolHandler {
     await this.step({ kind: "disambiguate", x: at.world.x, y: at.world.y, mods }, at.css, () =>
       this.core.request("sharedcopper.select.v1.Disambiguate", { x: at.world.x, y: at.world.y, mods }),
     );
-  }
-
-  private stopLongPress() {
-    if (this.longPress) clearTimeout(this.longPress);
-    this.longPress = null;
   }
 
   private startMove(start: Point, kiids: string[], hover: boolean) {
