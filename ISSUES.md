@@ -296,3 +296,13 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `app/test/site-shots.mjs` scene (c) without its `autofill(false)` around the R20 edit
   (`result.versions`, `result.compare`); or on the demo, change R20's value and look at History.
 - **Why it matters:** the History entry hides what the person did, and a compare's zoom loses the actual change.
+
+## Board Setup's two-browser test fails a different step each run
+
+- **What:** 2026-12-16 (M11 c4 gate, sentinel tree `df2b7d74`, the same build twice): the first run failed B19 on
+  WebGPU (`failedChecks: ["mask", "download"]`: Board Finish / Solder Mask/Paste values missing from Alice's page
+  and the downloaded board) with Cairo 23/23; the rerun 8 minutes later stopped on Cairo after B9 (`locator.click:
+  Timeout 30000ms exceeded` waiting for `#board-setup .dlg-actions .primary-btn` "Apply", which stayed disabled) with
+  WebGPU 23/23.
+- **Repro:** `bash scripts/board-setup-test.sh cairo webgpu` on sentinel, a few times (intermittent).
+- **Why it matters:** a full-suite gate goes red for reasons unrelated to the change under test.

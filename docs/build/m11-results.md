@@ -533,6 +533,14 @@ the point editor (D17); a leader and its text from Dimension Properties, two gro
 
 `kicad-web-core.wasm` 45.65 MiB raw (47,865,289 bytes).
 
+### Every existing suite
+
+`scripts/compare/m10-all.sh` on c4 over master's `b53de98`, 2026-12-16 11:28 AM-3:16 PM PST (19:28Z-23:16Z): all
+green but three, each green on a rerun of the same build (3:21-3:31 PM PST (23:21Z-23:31Z)) or flaky in both runs:
+project-sync U4/U5 on WebGPU (ISSUES.md's flake; rerun 10/10 on both), placement (the journal read mid-write, ISSUES.md;
+rerun green), and board-setup: B19 on WebGPU in the first run, Board Setup's Apply never enabled after B9 on Cairo in the
+rerun (each step green on each renderer in one of the two runs; logged in ISSUES.md). selection S3/S17 passed.
+
 ## Increment c3: pcbnew's text, text box and table tools
 
 KiCad patch 0113. pcbnew's PlaceText() and DrawTable() become runs (TEXT_RUN, TABLE_RUN) driven one event at a time,

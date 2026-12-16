@@ -1348,9 +1348,8 @@ Steps (increment c4):
        D1-D18 18/18 on Cairo and WebGPU
 4. [x] Gemini 4 Neon review of the new copy (applied: the leader's hints, the driving note "Lengths without a unit
        are in …", the guide section rewritten imperative); docs: guide, shortcuts, upstream list, m11-results
-5. [ ] Every suite (`m10-all.sh`; S3/S17 known red until the selection fix merges), merge (current: queued 2026-12-16 on `~/build/.m10-run.lock` by
-       `~/ephemeral/SharedCopper/c4-gate/gate.sh` (snapshot `refs/keep/c4-gate` of `d11cad6` in sentinel tree
-       `~/build/SharedCopper-df2b7d74`; status in its `build/logs/c4-gate.status`, output `c4-gate-all.log`))
+5. [x] Every suite (`m10-all.sh`, 2026-12-16; m11-results' "Every existing suite": three flaky suites, green or flaky
+       again on a rerun, none c4's), merged
 
 Plan (increment c5, Claude, 2026-12-16; decided while c4's gate waits on the lock):
 - **c5a reference images.** KiCad patch (next free number at commit): PlaceReferenceImage() as a run (IMAGE_RUN,
