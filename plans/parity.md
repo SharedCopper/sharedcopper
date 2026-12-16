@@ -1227,7 +1227,8 @@ Earlier note (after M11 e2):
 - c. Drawing: lines, arcs, rects, circles, polygons, Béziers, text, text boxes, tables, dimensions
   (aligned, orthogonal, radial, leader, centre), reference images, Import Graphics (DXF/SVG), board
   outline from footprint courtyard, point editors for each. (c1 and c2 merged 2026-11-30; c3, text, text boxes and
-  tables, merged 2026-12-14 as `0dd2ef8`.)
+  tables, merged 2026-12-14 as `0dd2ef8`.) c4 (dimensions) and c5 (reference images, Import Graphics, outline from
+  courtyards) — in progress, [M11c4+: dimensions, reference images, Import Graphics](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:0f869edb-75bb-4611-9f8d-539341cdd540)
 - d. Properties: footprint properties (fields, pads, 3D model list, clearances), pad properties and
   padstacks, text/graphic properties, the property panel for multi-selection (KiCad's
   `PROPERTIES_PANEL` model), "Edit Text and Graphics Properties" (bulk).
