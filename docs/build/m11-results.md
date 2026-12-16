@@ -971,3 +971,10 @@ Shift+V then asking for two; the route menu's entry, and a reload keeping Alice'
 ### Size
 
 `kicad-web-core.wasm` 45.60 MiB raw (47,815,633 bytes), +28,992 over f4's.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (75 steps, with layer-pairs and its smoke) on f5 over master's `63c5694`, 2026-12-15
+7:31-10:29 PM PST (03:31Z-06:29Z, 2026-12-16): 74 green. board-setup-smoke's oracle had no check for the new
+`board-layer-pairs` piece (it compared the piece with the design settings: "DIFFER: board-layer-pairs"); with the
+check (`0f89df9`), its oracle on that run's files: PASS on all four projects.
