@@ -96,6 +96,18 @@ def board_pages(pro, last):
             if not (holds(pro.get("component_class_settings", {}), state) and state["assignments"]):
                 bad.append(kiid)
             continue
+        if kiid == "board-layer-pairs":
+            # (the file keeps a list of layer ids, PARAM_LAYER_PAIRS; the state keys it by pair, "order" its place)
+            def layer_id(name):
+                return 0 if name == "F.Cu" else 2 if name == "B.Cu" else 2 * int(name[2:-3]) + 2
+            want = [
+                {"topLayer": layer_id(p["top"]), "bottomLayer": layer_id(p["bottom"]), "enabled": p.get("enabled", True),
+                 **({"name": p["name"]} if p.get("name") else {})}
+                for _, p in sorted(state["pairs"].items(), key=lambda kv: (kv[1].get("order", 0), kv[0]))
+            ]
+            if pro.get("board", {}).get("layer_pairs", []) != want:
+                bad.append(kiid)
+            continue
         if kiid == "board-mask-paste":
             # (the one value of the page the project file keeps)
             if not same(ds.get("rules", {}).get("solder_mask_to_copper_clearance"), state["solder_mask_to_copper_clearance"]):
