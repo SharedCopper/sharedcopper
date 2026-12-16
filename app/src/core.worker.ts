@@ -421,6 +421,8 @@ interface SurfaceState {
   /** A frame is due at the next tick (forced: even if the core thinks nothing changed). */
   due: boolean;
   force: boolean;
+  /** WhenDrawn answers waiting for the due frame. */
+  whenDrawn: (() => void)[];
   /** Camera ops that arrived while a viewer was being attached: applied to the new one. */
   heldOps: CameraOp[];
   renderer: Renderer;
@@ -452,6 +454,7 @@ function newSurface(id: Surface): SurfaceState {
     lastSeq: 0,
     due: false,
     force: false,
+    whenDrawn: [],
     heldOps: [],
     renderer: "cairo",
     canvasKey: 0,
@@ -466,6 +469,8 @@ const surfaceOf = (p: OnSurface | undefined) => surfaces[p?.surface === "sch" ? 
 /** The surface's viewer is gone (its document closed): forget its canvas and what was set on it. */
 function resetSurface(s: SurfaceState) {
   if (gpu && s.canvasKey) delete gpu.canvases[s.canvasKey];
+  // Nothing more is drawn for this viewer
+  for (const answer of s.whenDrawn.splice(0)) answer();
   surfaces[s.id] = newSurface(s.id);
 }
 
@@ -599,6 +604,8 @@ function scheduleFrame(s: SurfaceState, force = false) {
       surface.due = false;
       surface.force = false;
       if (f) present(surface, f);
+      // After the Frame event (or with none: the core had nothing new to draw)
+      for (const answer of surface.whenDrawn.splice(0)) answer();
     }
   });
 }
@@ -1738,6 +1745,13 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     c.viewerSetViewport(s.viewer, p.x0, p.y0, p.nmPerPixel);
     scheduleFrame(s, true);
     return { camera: camera(s) };
+  },
+
+  "sharedcopper.viewer.v1.WhenDrawn"(p) {
+    const s = surfaceOf(p);
+    // No frame due: the frames for what was answered before went out before this answer
+    if (!s.due) return {};
+    return new Promise<Record<string, never>>((resolve) => s.whenDrawn.push(() => resolve({})));
   },
 
   async "sharedcopper.viewer.v1.Snapshot"(p) {

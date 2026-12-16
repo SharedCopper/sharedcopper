@@ -128,6 +128,10 @@ const info = (c, k) => ev(c, (k) => window.sharedcopper.collab.info(k), k);
 const selectionIs = (c, want, timeout) =>
   waitIn(c, (w) => JSON.stringify([...window.sharedcopper.collab.tool.selection].sort()) === JSON.stringify([...w].sort()), want, timeout)
     .then(() => true, () => false);
+/** Wait until the tool has the core's answers to every pointer gesture so far (a click's, a box's, a drag's). */
+const inputSettled = (c) => ev(c, () => window.sharedcopper.collab.view.inputSettled());
+/** Wait until the frame with everything the core has answered so far is on the canvas. */
+const drawn = (c) => ev(c, () => window.sharedcopper.collab.view.drawn());
 const menuOpen = (c) => ev(c, () => window.sharedcopper.collab.tool.menu.isOpen);
 const menuLabels = (c) => ev(c, () => window.sharedcopper.collab.tool.menu.labels);
 
@@ -181,6 +185,7 @@ async function clickAt(c, p, modifiers = []) {
   for (const m of modifiers) await c.page.keyboard.down(m);
   await c.page.mouse.click(q.x, q.y);
   for (const m of modifiers) await c.page.keyboard.up(m);
+  await inputSettled(c);
 }
 
 async function dragBetween(c, p0, p1, modifiers = [], steps = 10) {
@@ -192,7 +197,7 @@ async function dragBetween(c, p0, p1, modifiers = [], steps = 10) {
   await c.page.waitForTimeout(80);
   await c.page.mouse.up();
   for (const m of modifiers) await c.page.keyboard.up(m);
-  await c.page.waitForTimeout(150);
+  await inputSettled(c);
 }
 
 async function longPress(c, p) {
@@ -226,7 +231,7 @@ try {
       const under = await stageShotWithout(A.page, "Tracks");
       await A.page.mouse.click(p.x, p.y);
       await selectionIs(A, [t.kiid]);
-      await A.page.waitForTimeout(300);
+      await drawn(A);
       const selectedShot = await stageShot(A.page);
       await shot(A, "s17-track-selected");
       const centre = horizontal ? [bx, by + bh / 2, bx + bw, by + bh / 2] : [bx + bw / 2, by, bx + bw / 2, by + bh];
@@ -337,11 +342,12 @@ try {
     await A.page.mouse.move(p0.x, p0.y);
     await A.page.mouse.down();
     for (let i = 1; i <= 10; i++) await A.page.mouse.move(p0.x + ((p1.x - p0.x) * i) / 10, p0.y + ((p1.y - p0.y) * i) / 10);
-    await A.page.waitForTimeout(150);
+    // Right to left: the core's answer to a move turns the box to "touching"
+    await waitIn(A, () => window.sharedcopper.collab.tool.box?.mode === "touching", null).catch(() => {});
     const boxShown = await ev(A, () => ({ ...window.sharedcopper.collab.tool.box }));
     await shot(A, "s3-crossing");
     await A.page.mouse.up();
-    await A.page.waitForTimeout(200);
+    await inputSettled(A);
     const crossing = (await sel(A)).includes(F.fp.kiid);
     let shiftAdds = true;
     if (F2) {
@@ -417,7 +423,6 @@ try {
     const allMixed = (await checked("all")) === "mixed";
     await A.page.evaluate(() => document.activeElement?.blur());
     await clickAt(A, F.body);
-    await A.page.waitForTimeout(300);
     const notFp = !(await sel(A)).includes(F.fp.kiid);
     await A.page.keyboard.press("Escape");
     await chip(A, "all").click(); // all on (it was mixed)
@@ -472,7 +477,6 @@ try {
     const before = await info(B, F.fp.kiid);
     const away = { x: F.body.x + F.fp.bbox[2] * 0.6, y: F.body.y + F.fp.bbox[3] * 0.3 };
     await dragBetween(A, F.body, away);
-    await A.page.waitForTimeout(300);
     const notMoved = (await info(A, F.fp.kiid)).x === before.x;
     await A.page.keyboard.press("Escape");
     await clickAt(A, F.body);

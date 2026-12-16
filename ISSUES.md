@@ -97,45 +97,17 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** the view after toggling an object layer isn't the view before; the hover-preview
   test has to compare against a toggled frame instead of the original.
 
-## The selection test is flaky on WebGPU (SwiftShader)
+## Browser test steps that failed once each, unexplained
 
-**In progress — [Fix: selection test S3/S17 fail every run](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:abe9249d-d615-4002-b918-1709ecf8822d)**
-
-- **What:** `RENDERER=webgpu bash scripts/selection-test.sh` fails one gesture step on the XB2 head copy
-  about every other run, a different one each time: S13 (`"fit":null`), S3 (`"shiftAdds":false`), S9
-  (`"anyMoved":false`); the next run passes. Cairo runs and vme-wren's gesture steps passed every time
-  (2026-11-24, sentinel tree `6945c008`, 5 WebGPU runs). The layout test's box drag did it once
-  too (B3 `"selected":0` on WebGPU, green on the rerun). Cairo too, once: S3 (`"shiftAdds":false`)
-  in M9 increment 5's `m9-all.sh` run (2026-11-25, sentinel tree `563fe3c3`, the machine busy with
-  another checkout's tests), green on the rerun. M10 a's `m10-all.sh` run (Cairo): S3
-  (`"windowOk":false`), then on a rerun S17 alone (`"drawn":15` of 281 sampled pixels of a selected
-  track), then green. M10 h's `m10-all.sh` run: the schematic's box drag too, `sch-collab-test.sh` T3
-  on WebGPU (`"selected":0` of 143), green on the rerun. M10 c's run (Cairo, XB2 head copy, 2026-11-27):
-  S3 (`"windowOk":false`), then S16 (`timed out in Bob waiting for ... i.locked === false` after the L
-  key), then S3 (`"shiftAdds":false`), then green: four runs. M10 d2's runs (2026-11-27, WebGPU, green on
-  the rerun each): `project-sync-test.sh` U4 (the duplicated symbol's footprint not added: `"added":[]`, so
-  U5's undo counts were off too) and `sch-symbols-test.sh` G6 (the pin's alternate function not set:
-  `"failedChecks":["changed"]`). M10 f's runs (2026-11-28, `faad0f2e`): selection S3 once, then green;
-  sch-symbols G6 on WebGPU twice in a row, then green. core-size's increment 2 gate (2026-11-29):
-  `project-sync-test.sh` U4 once (green on rerun) and sch-symbols G6; alternating runs of the same core
-  with and without the wx gut: G6 failed 2 of 5 with it and 1 of 5 without. M11 d2's runs (2026-11-29):
-  G6 failed 5 of 6 WebGPU runs and 1 of 3 Cairo runs, d1's core (`d4e8545`) 1 of 5 WebGPU runs; only
-  `"changed"` fails (the `lib_id` read from C104's text), while its pins already have the new symbol's
-  alternate functions and the alternate is set, so the change landed; `board-setup-test.sh` B10 on Cairo once
-  (Apply still disabled after a typed clearance), green on the rerun. **G6 fixed** (M11 d3, 2026-11-29, `a5b97f1`):
-  a test race, not the app's or the core's. The Change Symbols panel kept G5's report until its next run
-  finished, so G6's wait for a report returned at once and read C104 before Alice's change reached her copy
-  (pin 2 keeps its UUID through the change, so the pin loop still found the new symbol's functions). The panel
-  now empties its report as a run starts: 6 of 6 WebGPU runs green.
-  The rename to SharedCopper's names (2026-12-09, Cairo, sentinel tree `111754b9`): vme-wren's S3
-  (`"shiftAdds":false`) failed 4 runs in a row, then green on the fifth; XB2 head passed every run.
-  2026-12-14 (Cairo, `m10-all.sh`): S3 (`"windowOk":false`) and S17 (`"drawn":15` of 281) failed in both runs on the
-  placement-fix tree (`6ad93ab2`) and in M11 a's tree (`8dcf0a9a`, without that fix's patches): now steady, not
-  flaky.
-  M11 f6's gate (2026-12-16, Cairo, sentinel tree `05442b0f`): S3 (`"windowOk":false`, `"shiftAdds":false`) in the
-  run and again on the rerun; master's app (`15500f3`) on the same core: green, then S3 (`"windowOk":false`).
-- **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
-- **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
+- **What:** single failures, each green on the rerun, that the fix for the selection test's races
+  (`plans/selection-test-race.md`) does not explain:
+  `selection-test.sh` S9 (`"anyMoved":false`, WebGPU, 2026-11-24), S13 (`"fit":null`, WebGPU,
+  2026-11-24) and S16 (`timed out in Bob waiting for ... i.locked === false` after the L key, Cairo,
+  2026-11-27); `project-sync-test.sh` U4 (the duplicated symbol's footprint not added: `"added":[]`, WebGPU,
+  2026-11-27 and 2026-11-29); `board-setup-test.sh` B10 (Apply still disabled after a typed clearance, Cairo,
+  2026-11-29). None was seen in 20 selection runs on 2026-12-16.
+- **Repro:** none known; rerun the suite (`scripts/compare/m10-all.sh`) and look for these steps.
+- **Why it matters:** a red step that goes green on the rerun hides a real regression the same way.
 
 ## Core asserts in the browser console
 

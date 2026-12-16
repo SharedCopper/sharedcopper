@@ -224,7 +224,7 @@ export class SelectMoveTool implements ToolHandler {
     }
     if (!at || at.consumed || at.second) return;
     const mods = modsOf(e);
-    void this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
+    return this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
       this.core.request("sharedcopper.select.v1.Click", { x: world.x, y: world.y, mods }),
     );
   }

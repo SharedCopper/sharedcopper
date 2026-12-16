@@ -74,9 +74,13 @@ export interface ToolHandler {
   dragStart?(world: Point, e: PointerEvent): Promise<DragMode>;
   /** @a e: the pointer event, when there is one (an auto-pan step replays the last). */
   dragMove(world: Point, e?: PointerEvent): void;
-  dragEnd(world: Point, e?: PointerEvent): void;
+  /**
+   * The ends of a gesture (dragEnd, click, boxEnd) may return the promise of the tool's work on it,
+   * which BoardView.inputSettled() waits for.
+   */
+  dragEnd(world: Point, e?: PointerEvent): void | Promise<unknown>;
   /** Left click without a drag, at the press point (as KiCad's tool dispatcher reports it). */
-  click(world: Point, css: Point, e: PointerEvent): void;
+  click(world: Point, css: Point, e: PointerEvent): void | Promise<unknown>;
   /** The press ended without a click or a drag (cancelled, or moved before the tool decided). */
   pressEnded?(): void;
   /** The pointer moved with no button down (or a button down but not dragging yet). */
@@ -84,7 +88,7 @@ export interface ToolHandler {
   doubleClick?(world: Point, e: MouseEvent): void;
   /** A left drag on empty space draws a selection box instead of panning (KiCad's selection tool). */
   boxMove?(from: Point, to: Point): void;
-  boxEnd?(from: Point, to: Point, e: PointerEvent): void;
+  boxEnd?(from: Point, to: Point, e: PointerEvent): void | Promise<unknown>;
   /** Right click without a drag (a right drag pans the view). */
   contextMenu?(world: Point, css: Point, e: PointerEvent): void;
   /**
@@ -123,6 +127,8 @@ export class BoardView {
   private resizeQueued = false;
   private board = 0;
   private switching: Promise<RendererInfo> | null = null;
+  /** The tool's work on the last pointer gesture that ended (a click's, a drag's or a box's end). */
+  private gesture: Promise<unknown> = Promise.resolve();
   private readonly observer: ResizeObserver;
   private readonly unsubscribe: () => void;
 
@@ -278,6 +284,25 @@ export class BoardView {
       await drawn;
     } finally {
       off();
+    }
+  }
+
+  /**
+   * Resolves once the frame for everything the Worker has answered so far is on this canvas (what a
+   * selection, an edit or a layer toggle changed is on screen).
+   */
+  async drawn() {
+    await this.client.request("sharedcopper.viewer.v1.WhenDrawn", { surface: this.surface });
+  }
+
+  /**
+   * Resolves once the tool has finished with every pointer gesture that ended so far: what a click,
+   * a box or a drag did has its answer from the Worker (a selection, a committed move).
+   */
+  async inputSettled() {
+    for (let g = this.gesture; ; g = this.gesture) {
+      await g.catch(() => undefined);
+      if (g === this.gesture) return;
     }
   }
 
@@ -440,6 +465,8 @@ export class BoardView {
       toolTakes?: boolean;
       /** dragStart() was asked and has not answered yet. */
       starting?: boolean;
+      /** dragStart()'s answer, then the drag's end if it was released before that. */
+      decided?: Promise<unknown>;
       startWorld: Point;
       startCss: Point;
       last?: { clientX: number; clientY: number };
@@ -460,9 +487,9 @@ export class BoardView {
     };
     const finish = (d: Drag, e: PointerEvent) => {
       if (d.mode === "item") {
-        this.tool?.dragEnd(worldOf(e), e);
+        return this.tool?.dragEnd(worldOf(e), e);
       } else if (d.mode === "box") {
-        this.tool?.boxEnd?.(d.startWorld, worldOf(e), e);
+        return this.tool?.boxEnd?.(d.startWorld, worldOf(e), e);
       } else if (d.mode === "none" || d.mode === "undecided") {
         this.tool?.pressEnded?.();
       }
@@ -473,12 +500,12 @@ export class BoardView {
       if (d.button === 0 && tool?.dragStart) {
         if (d.starting || !e) return;
         d.starting = true;
-        void tool.dragStart(d.startWorld, e).then((mode) => {
+        d.decided = tool.dragStart(d.startWorld, e).then((mode) => {
           d.starting = false;
           d.mode = mode;
           if (mode === "item" && d.last) tool.dragMove(worldOf(d.last));
           else if (mode === "box" && d.last) tool.boxMove?.(d.startWorld, worldOf(d.last));
-          if (d.released) finish(d, d.released);
+          if (d.released) return finish(d, d.released);
         });
         return;
       }
@@ -578,11 +605,11 @@ export class BoardView {
       if (d.starting) {
         // The tool is still deciding what this drag does: it finishes once it has
         d.released = e;
+        this.gesture = d.decided ?? this.gesture;
       } else if (d.mode === "item" || d.mode === "box" || d.mode === "none") {
-        finish(d, e);
+        this.gesture = Promise.resolve(finish(d, e));
       } else if (!d.moved && d.button === 0) {
-        if (this.tool) this.tool.click(d.startWorld, d.startCss, e);
-        else void this.pick(d.startCss.x, d.startCss.y);
+        this.gesture = this.tool ? Promise.resolve(this.tool.click(d.startWorld, d.startCss, e)) : this.pick(d.startCss.x, d.startCss.y);
       } else if (!d.moved && d.button === 2) {
         if (this.tool?.contextMenu) this.tool.contextMenu(d.startWorld, d.startCss, e);
         else this.callbacks.onContextMenu?.(d.startWorld, d.startCss, e);

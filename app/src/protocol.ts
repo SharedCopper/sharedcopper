@@ -2287,6 +2287,11 @@ export interface Requests {
     { x0: number; y0: number; nmPerPixel: number; width: number; height: number } & OnSurface,
     { camera: Camera },
   ];
+  /**
+   * Answers once the surface's frame for everything answered before it has been sent (at once when
+   * none is due). The Frame event comes before this answer, so the UI has it by then.
+   */
+  "sharedcopper.viewer.v1.WhenDrawn": [OnSurface, Record<string, never>];
 
   /**
    * Load a project's schematic hierarchy (eeschema's engine) from its files: relative path -> bytes

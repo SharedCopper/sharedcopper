@@ -72,12 +72,13 @@ export function setViewLayer(page, name, visible) {
 
 /** The stage with the view layer named @a name ("Tracks") hidden, then shown again; base64 PNG. */
 export async function stageShotWithout(page, name) {
-  const set = (visible) => setViewLayer(page, name, visible);
+  const set = async (visible) => {
+    await setViewLayer(page, name, visible);
+    await page.evaluate(() => window.sharedcopper.collab.view.drawn());
+  };
   await set(false);
-  await page.waitForTimeout(400);
   const shot = await stageShot(page);
   await set(true);
-  await page.waitForTimeout(400);
   return shot;
 }
 

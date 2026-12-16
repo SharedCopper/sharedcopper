@@ -1452,7 +1452,8 @@ try {
     await A.page.waitForTimeout(100);
     await shot(A, "b3-box");
     await A.page.mouse.up();
-    await waitIn(A, () => window.sharedcopper.collab.tool.selection.length > 0, null, 5000).catch(() => {});
+    // The box's selection is the core's answer to its end
+    await ev(A, () => window.sharedcopper.collab.view.inputSettled());
     const selected = await ev(A, () => window.sharedcopper.collab.tool.selection);
     step({ name: "B3 a box drag from empty space selects what is inside it", ok: selected.length > 0, selected: selected.length,
       direction: corner.fx < 0.5 ? "window" : "crossing" });

@@ -377,7 +377,8 @@ try {
     await alice.page.mouse.down();
     for (let i = 1; i <= 6; i++) await alice.page.mouse.move(a.x + ((b.x - a.x) * i) / 6, a.y + ((b.y - a.y) * i) / 6);
     await alice.page.mouse.up();
-    await alice.page.waitForTimeout(600);
+    // The box's selection is the core's answer to its end
+    await alice.page.evaluate(() => window.sharedcopper.project.pane.view.inputSettled());
     const s = await sel();
     step({ name: "T3 a box from empty space selects what is inside", ok: s.length >= all.length / 2, selected: s.length, items: all.length });
     await alice.page.keyboard.press("Escape");
