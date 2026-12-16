@@ -12,8 +12,26 @@ import type { CoreClient } from "../client";
 import type { HighContrastMode, NetColorMode, ObjectOpacity, RatsnestMode } from "../protocol";
 import { Segmented, Slider } from "./controls";
 
-/** pcbnew's defaults (PCB_DISPLAY_OPTIONS). */
+/** pcbnew's defaults (PCB_DISPLAY_OPTIONS): fully opaque layers. */
 export const DEFAULT_OPACITY: ObjectOpacity = { tracks: 1, vias: 1, pads: 1, zones: 1, images: 1, shapes: 1 };
+
+/** Fully opaque preset (100% on every object layer). */
+export const OPAQUE_OPACITY: ObjectOpacity = { ...DEFAULT_OPACITY };
+
+/** Tasteful translucent preset: subtle on pads/vias, moderate on traces, deeper on copper pours. */
+export const TRANSLUCENT_OPACITY: ObjectOpacity = {
+  tracks: 0.75,
+  vias: 0.85,
+  pads: 0.9,
+  zones: 0.45,
+  images: 0.65,
+  shapes: 0.6,
+};
+
+/** Whether @a current matches @a preset across every object opacity slider. */
+export function matchesOpacityPreset(current: ObjectOpacity, preset: ObjectOpacity): boolean {
+  return (Object.keys(preset) as (keyof ObjectOpacity)[]).every((k) => Math.abs(current[k] - preset[k]) < 1e-6);
+}
 
 const OPACITY_LABELS: [keyof ObjectOpacity, string][] = [
   ["tracks", "Tracks"],
@@ -41,6 +59,8 @@ export class DisplayPanel {
   private readonly ratsnest: Segmented<RatsnestMode>;
   private readonly netColors: Segmented<NetColorMode>;
   private readonly sliders = new Map<keyof ObjectOpacity, Slider>();
+  private readonly opaqueBtn: HTMLButtonElement;
+  private readonly translucentBtn: HTMLButtonElement;
   private readonly hidden = document.createElement("div");
 
   constructor(
@@ -95,16 +115,43 @@ export class DisplayPanel {
       this.settings.netColorMode,
       (v) => void this.set({ netColorMode: v }),
     );
+    const opacityHead = document.createElement("div");
+    opacityHead.className = "opacity-head";
+    const presets = document.createElement("div");
+    presets.className = "opacity-presets";
+    presets.setAttribute("role", "group");
+    presets.setAttribute("aria-label", "Opacity presets");
+    const presetBtn = (id: string, text: string, title: string, values: ObjectOpacity) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.id = id;
+      b.textContent = text;
+      b.title = title;
+      b.addEventListener("click", () => void this.set({ opacity: { ...values } }));
+      return b;
+    };
+    this.opaqueBtn = presetBtn("opacity-opaque", "Opaque", "Fully opaque layers (100%)", OPAQUE_OPACITY);
+    this.translucentBtn = presetBtn(
+      "opacity-translucent",
+      "Translucent",
+      "Translucent layers (90% pads, 85% vias, 75% tracks, 45% zones)",
+      TRANSLUCENT_OPACITY,
+    );
+    presets.append(this.opaqueBtn, this.translucentBtn);
+    opacityHead.append(sub("Opacity"), presets);
+
     const sliders = document.createElement("div");
     sliders.className = "sliders";
     for (const [k, label] of OPACITY_LABELS) {
       const s = new Slider(label, this.settings.opacity[k], (v, final) => {
         this.settings.opacity = { ...this.settings.opacity, [k]: v };
+        this.syncOpacityPresets();
         void this.apply({ opacity: this.settings.opacity }, final);
       });
       this.sliders.set(k, s);
       sliders.append(s.el);
     }
+    this.syncOpacityPresets();
     this.hidden.className = "chips hidden-nets";
     this.hidden.setAttribute("role", "group");
     this.hidden.setAttribute("aria-label", "Hidden in the ratsnest");
@@ -117,7 +164,7 @@ export class DisplayPanel {
       this.hidden,
       sub("Net colors"),
       this.netColors.el,
-      sub("Opacity"),
+      opacityHead,
       sliders,
     );
   }
@@ -218,9 +265,17 @@ export class DisplayPanel {
     if (change.highContrast) this.contrast.set(change.highContrast);
     if (change.ratsnestMode) this.ratsnest.set(change.ratsnestMode);
     if (change.netColorMode) this.netColors.set(change.netColorMode);
-    if (change.opacity) for (const [k, s] of this.sliders) s.set(this.settings.opacity[k], false, false);
+    if (change.opacity) {
+      for (const [k, s] of this.sliders) s.set(this.settings.opacity[k], false, false);
+      this.syncOpacityPresets();
+    }
     if (change.hiddenNets || change.hiddenNetclasses) this.renderHidden();
     await this.apply(change, true);
+  }
+
+  private syncOpacityPresets() {
+    this.opaqueBtn.setAttribute("aria-pressed", String(matchesOpacityPreset(this.settings.opacity, OPAQUE_OPACITY)));
+    this.translucentBtn.setAttribute("aria-pressed", String(matchesOpacityPreset(this.settings.opacity, TRANSLUCENT_OPACITY)));
   }
 
   private async apply(change: Partial<DisplaySettings>, final: boolean) {
