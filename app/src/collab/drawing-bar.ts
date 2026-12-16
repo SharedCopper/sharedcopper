@@ -8,7 +8,18 @@
 // it is tuned (pcbnew's tuning status), with the spacing and amplitude steps and the settings.
 
 import type { LayerInfo, PcbArcMode, PcbDrawResult, PcbDrawToolName, PcbTuningState } from "../protocol";
-import { drawableLayers, isTuneTool, PCB_ARC_MODES, PCB_DRAW_TOOLS, PCB_TUNE_TOOLS, PCB_VIA_STITCH_TOOL, PCB_VIA_TOOL, type PcbDrawingTool } from "./drawing";
+import {
+  drawableLayers,
+  isDimensionTool,
+  isTuneTool,
+  PCB_ARC_MODES,
+  PCB_DIMENSION_TOOLS,
+  PCB_DRAW_TOOLS,
+  PCB_TUNE_TOOLS,
+  PCB_VIA_STITCH_TOOL,
+  PCB_VIA_TOOL,
+  type PcbDrawingTool,
+} from "./drawing";
 import { PopupMenu, type MenuItem } from "./menu";
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -37,6 +48,11 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   text: ["Click where the text goes (opens Text Properties)", "Click to place the text"],
   textBox: ["Click a corner", "Click the opposite corner (opens Text Box Properties)"],
   table: ["Click a corner", "Move to size the table, then click (opens Table Properties)"],
+  alignedDimension: ["Click the first point to measure", "Click the second point, then click to place the dimension line"],
+  orthogonalDimension: ["Click the first point to measure", "Click the second point, then click to place the dimension line"],
+  centerDimension: ["Click the center", "Click to set the size of the center mark"],
+  radialDimension: ["Click the center of the arc or circle", "Click a point on the arc or circle"],
+  leader: ["Click where the arrow points", "Click to place the text (opens Dimension Properties)"],
   tuneSingle: ["Click a track where the pattern starts", "Click where the pattern ends"],
   tuneDiffPair: ["Click a track of a differential pair where the pattern starts", "Click where the pattern ends"],
   tuneSkew: ["Click the track of a differential pair to lengthen, where the pattern starts", "Click where the pattern ends"],
@@ -59,7 +75,16 @@ export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
     accel: "",
     icon: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">${t.icon}</svg>`,
   });
-  return [...PCB_DRAW_TOOLS.map(item), "separator", ...PCB_TUNE_TOOLS.map(item), "separator", item(PCB_VIA_TOOL), item(PCB_VIA_STITCH_TOOL)];
+  return [
+    ...PCB_DRAW_TOOLS.map(item),
+    "separator",
+    ...PCB_DIMENSION_TOOLS.map(item),
+    "separator",
+    ...PCB_TUNE_TOOLS.map(item),
+    "separator",
+    item(PCB_VIA_TOOL),
+    item(PCB_VIA_STITCH_TOOL),
+  ];
 }
 
 const STATUS: Record<NonNullable<PcbTuningState["status"]>, string> = { short: "too short", long: "too long", tuned: "tuned" };
@@ -93,6 +118,7 @@ export class DrawingHint {
   private readonly status: HTMLSpanElement;
   private readonly tuneSteps: HTMLSpanElement;
   private readonly tuneSettings: HTMLButtonElement;
+  private readonly arrows: HTMLButtonElement;
   private readonly menu: PopupMenu;
   private layers: LayerInfo[] = [];
 
@@ -148,13 +174,15 @@ export class DrawingHint {
       button("+", () => void drawing.action("amplIncrease"), "Increase Amplitude"),
     );
     this.tuneSettings = button("Settings…", openTuningSettings, "Length Tuning Settings");
+    // pcbnew's Switch Dimension Arrows (the dimension tools' context menu)
+    this.arrows = button("Switch Arrows", () => void drawing.action("changeDimensionArrows"), "Switch Dimension Arrows");
     this.arcModeBtn = button("", () => this.openArcModes());
     this.arcModeBtn.setAttribute("aria-haspopup", "menu");
     this.undoPoint = button("Delete Last Point", () => void drawing.action("deleteLastPoint"));
     this.close = button("Close Outline", () => void drawing.action("closeOutline"));
     this.finish = button("Finish", () => void drawing.action("finish"));
     this.cancel = button("Cancel", () => void drawing.action("cancel"));
-    actions.append(this.layerBtn, width, this.arcModeBtn, this.tuneSteps, this.tuneSettings, this.undoPoint, this.close, this.finish, this.cancel);
+    actions.append(this.layerBtn, width, this.arcModeBtn, this.tuneSteps, this.tuneSettings, this.arrows, this.undoPoint, this.close, this.finish, this.cancel);
     this.el.append(this.text, this.status, actions);
     host.append(this.el);
   }
@@ -168,7 +196,7 @@ export class DrawingHint {
     }
     const busy = !!s.inProgress;
     const tuning = isTuneTool(s.tool);
-    const label = [...PCB_DRAW_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL].find((t) => t.tool === s.tool)?.label ?? "";
+    const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL].find((t) => t.tool === s.tool)?.label ?? "";
     const hint =
       s.tool === "arc" ? `${ARC_HINTS[s.arcMode ?? "center"]}${busy ? "; / switches direction" : ""}` : HINTS[s.tool][busy ? 1 : 0];
     this.text.textContent = `${label}: ${hint}`;
@@ -182,6 +210,8 @@ export class DrawingHint {
     this.widthGroup.hidden = !LINE_TOOLS.has(s.tool) || s.tool === "textBox";
     this.tuneSteps.hidden = !(tuning && busy);
     this.tuneSettings.hidden = !tuning;
+    // (a center mark's and a leader's arrows don't switch)
+    this.arrows.hidden = !(busy && isDimensionTool(s.tool) && s.tool !== "centerDimension" && s.tool !== "leader");
     this.layerBtn.textContent = `Layer: ${s.layerName ?? ""}`;
     this.widthText.textContent = s.width !== undefined ? formatMm(s.width) : "";
     this.arcModeBtn.hidden = s.tool !== "arc";

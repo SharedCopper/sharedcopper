@@ -35,7 +35,8 @@ import { TrackViaDialog } from "./track-via-dialog";
 import { CleanupDialog } from "./cleanup-dialog";
 import { TeardropsDialog } from "./teardrops-dialog";
 import { PadActions, PadDialog } from "./pad-dialog";
-import { BoardContextMenu, TEXT_CLASSES } from "./context-menu";
+import { BoardContextMenu, DIMENSION_CLASSES, TEXT_CLASSES } from "./context-menu";
+import { DimensionPropertiesDialog } from "./dimension-dialog";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
 import { MeasureTool } from "./measure";
@@ -240,7 +241,19 @@ const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measu
 };
 
 /** pcbnew's Ctrl+Shift keys of its drawing tools. */
-const DRAW_KEYS: Record<string, PcbDrawToolName> = { l: "line", a: "arc", c: "circle", p: "polygon", b: "bezier", t: "text", x: "via" };
+const DRAW_KEYS: Record<string, PcbDrawToolName> = {
+  l: "line",
+  a: "arc",
+  c: "circle",
+  p: "polygon",
+  b: "bezier",
+  t: "text",
+  x: "via",
+  h: "orthogonalDimension",
+};
+
+/** The drawing keys browsers keep with Ctrl+Shift (Ctrl+Shift+T reopens a tab; Firefox's Ctrl+Shift+H is its history), also on Alt+Shift, by e.code. */
+const ALT_DRAW_KEYS: Record<string, PcbDrawToolName> = { KeyT: "text", KeyH: "orthogonalDimension" };
 
 export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -917,12 +930,19 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onMessage: (text) => page.status(text),
     onSelection: () => void tool.refresh(),
     onTuningSettings: () => tuningDialog.open(drawing.state.tuning),
-    // pcbnew's dialog of the new text, text box or table, before it is placed
-    onDialog: (d, submit) => (d.kind === "viaStitch" ? viaStitchDialog.ask(d, submit) : textDialog.ask(d, submit)),
+    // pcbnew's dialog of the new text, text box or table, before it is placed (a new leader's, after)
+    onDialog: (d, submit) =>
+      d.kind === "viaStitch"
+        ? viaStitchDialog.ask(d, submit)
+        : d.kind === "dimension"
+          ? dimensionDialog.ask(d, submit)
+          : textDialog.ask(d, submit),
   });
   const tuningDialog = new TuningSettingsDialog(drawing, (text) => page.status(text));
   // pcbnew's Text Properties, Text Box Properties and Table Properties (Properties…, E; the drawing tools)
   const textDialog = new TextPropertiesDialog({ client: page.client, session, status: page.status });
+  // pcbnew's Dimension Properties (Properties…, E; a new leader)
+  const dimensionDialog = new DimensionPropertiesDialog({ client: page.client, session, status: page.status });
   const viaStitchDialog = new ViaStitchPropertiesDialog({ client: page.client, session, status: page.status });
   /** pcbnew's Exclude From Stitching (stitch vias) and Clear Via Stitching Exclusions (stitches): one op group each. */
   const stitchEdit = async (what: "sharedcopper.edit.v1.ExcludeStitchVias" | "sharedcopper.edit.v1.ClearStitchExclusions", kiids: string[]) => {
@@ -1147,6 +1167,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     focusProperties: () => inspector.focusPrimary(),
     setLayerPair: () => void layerPairs.dialog.open(),
     openTextProperties: (kiid) => void textDialog.open(kiid),
+    openDimensionProperties: (kiid) => void dimensionDialog.open(kiid),
     stitch: {
       open: (kiid) => void viaStitchDialog.open(kiid),
       exclude: (vias) => void stitchEdit("sharedcopper.edit.v1.ExcludeStitchVias", vias),
@@ -1602,8 +1623,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     const drawKey =
       mod && e.shiftKey && !e.altKey
         ? DRAW_KEYS[e.key.toLowerCase()]
-        : e.altKey && e.shiftKey && !mod && e.code === "KeyT"
-          ? "text"
+        : e.altKey && e.shiftKey && !mod
+          ? ALT_DRAW_KEYS[e.code]
           : undefined;
     if (drawKey) {
       e.preventDefault();
@@ -1721,6 +1742,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       const only = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
       if (only?.class === "PAD") void padDialog.open(only.kiid);
       else if (only && TEXT_CLASSES.has(only.class)) void textDialog.open(only.kiid);
+      else if (only && DIMENSION_CLASSES.has(only.class)) void dimensionDialog.open(only.kiid);
       // a via stitch's, or one of its vias': Via Stitching Properties
       else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
       else inspector.focusPrimary();
@@ -1868,6 +1890,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     teardrops,
     padDialog,
     textDialog,
+    dimensionDialog,
     viaStitchDialog,
     padActions,
     boardSetup,

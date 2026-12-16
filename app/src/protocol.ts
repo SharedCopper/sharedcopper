@@ -1170,11 +1170,15 @@ export type PcbDrawToolName =
   | "text"
   | "textBox"
   | "table"
+  /** pcbnew's dimension tools (Draw Aligned Dimensions, ... Draw Leaders). */
+  | PcbDimensionToolName
   /** pcbnew's Place Vias (Ctrl+Shift+X). */
   | "via"
   /** pcbnew's Draw Via Stitch area: its outline, then its properties dialog. */
   | "viaStitch"
   | PcbTuneToolName;
+
+export type PcbDimensionToolName = "alignedDimension" | "orthogonalDimension" | "centerDimension" | "radialDimension" | "leader";
 
 /** pcbnew's length tuning tools: Tune Length of a Single Track (7), of a Differential Pair (8), Tune Skew (9). */
 export type PcbTuneToolName = "tuneSingle" | "tuneDiffPair" | "tuneSkew";
@@ -1240,7 +1244,9 @@ export type PcbDrawAction =
   | "amplIncrease"
   | "amplDecrease"
   /** The via size changed (Place Vias' via takes it). */
-  | "trackViaSizeChanged";
+  | "trackViaSizeChanged"
+  /** A dimension being drawn: its arrows inward or outward (pcbnew's Switch Dimension Arrows). */
+  | "changeDimensionArrows";
 
 export type PcbDrawEvent =
   | { type: "motion" | "click" | "double"; x: number; y: number; mods?: number }
@@ -1273,8 +1279,8 @@ export interface PcbDrawResult {
   /** pcbnew's info bar warning (the tuning tools: a track inside another pattern, no meanders needed). */
   message?: string;
   tuning?: PcbTuningState;
-  /** The new text's, text box's, table's or via stitch's properties dialog the tool waits with (sharedcopper.pcbdraw.v1.Dialog). */
-  dialog?: TextDialog | ViaStitchDialog;
+  /** The new text's, text box's, table's, leader's or via stitch's properties dialog the tool waits with (sharedcopper.pcbdraw.v1.Dialog). */
+  dialog?: TextDialog | ViaStitchDialog | DimensionDialog;
   /** What the dialog showed and went on with. */
   warnings?: string[];
 }
@@ -1342,6 +1348,70 @@ export type TextDialog = {
   | { kind: "textbox"; fonts: string[]; controls: TextControls }
   | { kind: "table"; covered: boolean[][]; colWidths: number[]; rowHeights: number[]; controls: TableControls }
 );
+
+/** DIALOG_DIMENSION_PROPERTIES' controls (nm, degrees; core-harness/src/dimension_properties.h). */
+export interface DimensionControls {
+  /** The Value field (a leader's Text). */
+  value: string;
+  /** Aligned, orthogonal and radial dimensions. */
+  valueMode?: DimensionValueMode;
+  prefix: string;
+  suffix: string;
+  layer: number;
+  unitsMode: "in" | "mils" | "mm" | "auto";
+  /** 0: 1234, 1: 1234 mm, 2: 1234 (mm). */
+  unitsFormat: number;
+  /** The Precision choice's index (DIMENSION_PRECISIONS). */
+  precision: number;
+  suppressZeroes: boolean;
+  /** null: a font that is not found (left as it is). */
+  font: string | null;
+  width: number;
+  height: number;
+  autoThickness: boolean;
+  thickness: number;
+  /** The text's position: only manual positioning uses it. */
+  x: number;
+  y: number;
+  textPosition: "outside" | "inline" | "manual";
+  keepAligned: boolean;
+  orientation: number;
+  bold: boolean;
+  italic: boolean;
+  hAlign: "left" | "center" | "right" | "";
+  mirrored: boolean;
+  lineThickness: number;
+  arrowLength: number;
+  extensionOffset: number;
+  /** Aligned and orthogonal dimensions. */
+  extensionOvershoot?: number;
+  arrowDirection: "inward" | "outward";
+  /** Leaders: 0 none, 1 rectangle, 2 circle. */
+  textFrame?: number;
+}
+
+/** Driven: the value follows the geometry; driving: the geometry follows the value; arbitrary: the value is text. */
+export type DimensionValueMode = "driven" | "driving" | "arbitrary";
+
+/** pcbnew's Dimension Properties dialog. */
+export interface DimensionDialog {
+  ok: boolean;
+  error?: string;
+  kind: "dimension";
+  type: "aligned" | "orthogonal" | "center" | "radial" | "leader";
+  title: string;
+  layers: { id: number; name: string }[];
+  fonts: string[];
+  /** The value modes offered (driving only when both ends are bound to geometry). */
+  valueModes?: DimensionValueMode[];
+  /** The Value field's units (a driving length is read in them). */
+  units: "mm" | "in" | "mils";
+  /** The measured value. */
+  measured: string;
+  /** The text the dialog's Preview shows. */
+  preview: string;
+  controls: DimensionControls;
+}
 
 /** DIALOG_VIA_STITCH_PROPERTIES' controls (nm; core-harness/src/via_stitch.h). */
 export interface ViaStitchControls {
@@ -2376,6 +2446,9 @@ export interface Requests {
   /** pcbnew's text, text box and table dialogs (Properties…, E): one commit. */
   "sharedcopper.edit.v1.TextProperties": [{ kiid: string }, TextDialog];
   "sharedcopper.edit.v1.SetTextProperties": [{ kiid: string; controls: TextControls | TableControls }, EditResult & { warnings?: string[] }];
+  /** pcbnew's Dimension Properties dialog (Properties…, E): one commit; with preview, nothing changes (the text the dialog's Preview shows). */
+  "sharedcopper.edit.v1.DimensionProperties": [{ kiid: string }, DimensionDialog];
+  "sharedcopper.edit.v1.SetDimensionProperties": [{ kiid: string; controls: DimensionControls; preview?: boolean }, EditResult & { preview?: string }];
   "sharedcopper.edit.v1.SetPadProperties": [
     { kiid: string; controls: PadControls; check?: boolean },
     EditResult & { errors?: string[]; warnings?: string[]; controls?: PadControls; info?: PadDialogInfo },
@@ -2519,7 +2592,7 @@ export interface Requests {
   "sharedcopper.pcbdraw.v1.Layer": [{ layer: number }, PcbDrawResult];
   "sharedcopper.pcbdraw.v1.State": [Record<string, never>, PcbDrawResult];
   /** The dialog the drawing tool waits with: OK with its controls (an error keeps it open) or Cancel. */
-  "sharedcopper.pcbdraw.v1.Dialog": [{ ok: boolean; controls?: TextControls | TableControls | Partial<ViaStitchControls> }, PcbDrawResult];
+  "sharedcopper.pcbdraw.v1.Dialog": [{ ok: boolean; controls?: TextControls | TableControls | Partial<ViaStitchControls> | DimensionControls }, PcbDrawResult];
   "sharedcopper.pointedit.v1.Begin": [Record<string, never>, PointEditResult];
   "sharedcopper.pointedit.v1.Event": [PointEditEvent, PointEditResult];
   "sharedcopper.pointedit.v1.End": [Record<string, never>, Record<string, never>];

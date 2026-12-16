@@ -25,13 +25,34 @@
 // text box's second, the table's second): the tool waits, and the dialog's OK (its controls) or Cancel goes back
 // to it. After OK a text follows the pointer until a click places it.
 //
+// The dimension tools (M11 c4) run here too (pcbnew's DrawDimension()): Draw Aligned Dimensions, Draw Orthogonal
+// Dimensions (Ctrl+Shift+H), Draw Center Dimensions, Draw Radial Dimensions and Draw Leaders. A click sets the
+// origin, the next the end, and for aligned and orthogonal dimensions a third the height; a new leader opens its
+// Dimension Properties dialog after it is committed (its OK is an edit of its own, as pcbnew's).
+//
 // Place Vias (Ctrl+Shift+X) runs here too: a via in the current via size follows the pointer, snapping to
 // tracks, pads and graphics, and each click places one on the net of what it lands on (pcbnew's DrawVia()). Where
 // it lands on several nets' zone fills and nothing else, pcbnew's "Select Net:" menu opens at the pointer; while it
 // is open others' edits wait.
 
 import type { CoreClient } from "../client";
-import type { LayerInfo, PcbArcMode, PcbDrawAction, PcbDrawResult, PcbDrawToolName, PcbTuneToolName, PcbTuningSettings, TableControls, TextControls, TextDialog, ViaStitchControls, ViaStitchDialog } from "../protocol";
+import type {
+  DimensionControls,
+  DimensionDialog,
+  LayerInfo,
+  PcbArcMode,
+  PcbDimensionToolName,
+  PcbDrawAction,
+  PcbDrawResult,
+  PcbDrawToolName,
+  PcbTuneToolName,
+  PcbTuningSettings,
+  TableControls,
+  TextControls,
+  TextDialog,
+  ViaStitchControls,
+  ViaStitchDialog,
+} from "../protocol";
 import type { ToolHandler } from "../view";
 import { PopupMenu, type MenuItem } from "./menu";
 import { modsOf, MoveQueue } from "./route";
@@ -53,6 +74,17 @@ export const PCB_DRAW_TOOLS: { tool: Exclude<PcbDrawToolName, "">; label: string
   { tool: "textBox", label: "Draw Text Boxes", key: "", icon: `<rect x="1.5" y="2.5" width="13" height="11"/><path d="M5 5.5h6M8 5.5v5"/>` },
   { tool: "table", label: "Draw Tables", key: "", icon: `<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6.5h13M1.5 10h13M6 2.5v11"/>` },
 ];
+
+/** pcbnew's dimension tools and their keys (pcb_actions.cpp), in its Draw menu's order. */
+export const PCB_DIMENSION_TOOLS: { tool: PcbDimensionToolName; label: string; key: string; icon: string }[] = [
+  { tool: "alignedDimension", label: "Draw Aligned Dimensions", key: "", icon: `<path d="M2 13 13 2M4.5 14.5 1.5 11.5M14.5 4.5 11.5 1.5M5 8l3-3"/>` },
+  { tool: "orthogonalDimension", label: "Draw Orthogonal Dimensions", key: "Ctrl+Shift+H", icon: `<path d="M2 5h12M2 2.5v5M14 2.5v5M4 5l-2 0M5 9.5h6"/>` },
+  { tool: "centerDimension", label: "Draw Center Dimensions", key: "", icon: `<path d="M8 1.5v13M1.5 8h13"/><circle cx="8" cy="8" r="1.5"/>` },
+  { tool: "radialDimension", label: "Draw Radial Dimensions", key: "", icon: `<circle cx="6.5" cy="9.5" r="5"/><path d="M6.5 9.5 14.5 1.5"/>` },
+  { tool: "leader", label: "Draw Leaders", key: "", icon: `<path d="M2 14 8 6h6.5M2 14l1-3.5M2 14l3.5-1"/>` },
+];
+
+export const isDimensionTool = (tool: PcbDrawToolName): tool is PcbDimensionToolName => PCB_DIMENSION_TOOLS.some((t) => t.tool === tool);
 
 /** pcbnew's length tuning tools and their keys (pcb_actions.cpp). */
 export const PCB_TUNE_TOOLS: { tool: PcbTuneToolName; label: string; key: string; icon: string }[] = [
@@ -100,7 +132,10 @@ export interface PcbDrawingEvents {
    * A new item's properties dialog: show it until @a submit takes its controls ("" when done, else
    * the error to show) or it is cancelled (false).
    */
-  onDialog?(dialog: TextDialog | ViaStitchDialog, submit: (controls: TextControls | TableControls | Partial<ViaStitchControls>) => Promise<string>): Promise<boolean>;
+  onDialog?(
+    dialog: TextDialog | ViaStitchDialog | DimensionDialog,
+    submit: (controls: TextControls | TableControls | Partial<ViaStitchControls> | DimensionControls) => Promise<string>,
+  ): Promise<boolean>;
 }
 
 export class PcbDrawingTool implements ToolHandler {
@@ -249,6 +284,12 @@ export class PcbDrawingTool implements ToolHandler {
       this.menu.open({ at: css, label: "Place Vias", items: [items[0]], onChoose: () => void this.action("cancel") });
       return;
     }
+    if (isDimensionTool(s.tool)) {
+      // (DRAWING_TOOL's menu in dimension mode: Cancel, Switch Dimension Arrows)
+      items.push({ id: "changeDimensionArrows", label: "Switch Dimension Arrows", disabled: !s.inProgress });
+      this.menu.open({ at: css, label: "Dimensions", items, onChoose: (id) => void this.action(id as PcbDrawAction) });
+      return;
+    }
     if (s.tool === "polygon") items.push({ id: "closeOutline", label: "Close Outline", disabled: !s.inProgress });
     items.push({ id: "deleteLastPoint", label: "Delete Last Point", key: "Backspace", disabled: !s.inProgress });
     if (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier") items.push({ id: "finish", label: "Finish", key: "End", disabled: !s.inProgress });
@@ -392,7 +433,7 @@ export class PcbDrawingTool implements ToolHandler {
   }
 
   /** The dialog the tool waits with: its OK goes to the tool (an error keeps it open), or Cancel. */
-  private async showDialog(dialog: TextDialog | ViaStitchDialog) {
+  private async showDialog(dialog: TextDialog | ViaStitchDialog | DimensionDialog) {
     this.dialogOpen = true;
     try {
       const done = this.events.onDialog

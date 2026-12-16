@@ -309,8 +309,10 @@ Open placement tools from the toolbar's **Arrange** menu or by right-clicking a 
 
 Click **Draw** in the toolbar to choose **Draw Lines** (`Ctrl+Shift+L`), **Draw Arcs** (`Ctrl+Shift+A`), **Draw
 Rectangles**, **Draw Circles** (`Ctrl+Shift+C`), **Draw Polygons** (`Ctrl+Shift+P`), **Draw Bezier Curve**
-(`Ctrl+Shift+B`), **Draw Ellipse**, **Draw Elliptical Arcs**, **Draw Text** (`Ctrl+Shift+T`, or `Alt+Shift+T` when the browser reserves `Ctrl+Shift+T`), **Draw Text Boxes**, or
-**Draw Tables**. Pressing a shortcut starts the tool with its first point at the pointer.
+(`Ctrl+Shift+B`), **Draw Ellipse**, **Draw Elliptical Arcs**, **Draw Text** (`Ctrl+Shift+T`, or `Alt+Shift+T` when
+the browser reserves `Ctrl+Shift+T`), **Draw Text Boxes**, **Draw Tables**, **Draw Aligned Dimensions**, **Draw
+Orthogonal Dimensions** (`Ctrl+Shift+H`, or `Alt+Shift+H`), **Draw Center Dimensions**, **Draw Radial Dimensions**, or
+**Draw Leaders**. Pressing a shortcut starts the tool with its first point at the pointer.
 
 While a drawing tool is active, a hint card at the bottom of the canvas shows the active **Layer**, line width (`−` /
 `+`, or `Ctrl+-` / `Ctrl++`), arc **Mode** (**Center, Start, End**, **Start, End, Midpoint**, **Start, End, Center**,
@@ -338,6 +340,26 @@ or value) and choose **Properties…** (or select it and press `E`). **Text Prop
 the text, layer, font, size, thickness, style, justification, and orientation, plus the position of a text and the
 border of a text box. **Table Properties** sets the layer, cell contents, borders, and separators. Each placed item or
 dialog change is one undo step. A text box shows edit handles like a rectangle.
+
+### Dimensions and leaders
+
+With **Draw Aligned Dimensions** or **Draw Orthogonal Dimensions**, click the start and end points, move the pointer to
+offset the dimension line, and click to place it (or double-click the second point to place the line there). An
+orthogonal dimension measures horizontally or vertically depending on where you place its line. With **Draw Center
+Dimensions**, click the center, then click to set the mark's size. With **Draw Radial Dimensions**, click the center
+of an arc or circle, then click the point on its edge where the arrow attaches. While placing an aligned, orthogonal,
+or radial dimension, click **Switch Arrows** on the hint card (or choose **Switch Dimension Arrows** from the
+right-click menu) to flip its arrows inward or outward. Endpoints snap to points on other items and stay bound, so the
+dimension follows when those items move.
+
+With **Draw Leaders**, click where the arrow points, then click to place the text. **Dimension Properties** opens for
+the text and frame; **Cancel** keeps the leader with its default text.
+
+To edit a dimension later, right-click it and choose **Properties…** (or select it and press `E`). **Dimension
+Properties** sets the value (measured, fixed text, or, when both ends are bound, a driving length that moves the far
+end's items to match), units, precision, prefix and suffix, and layer, with a live preview of the text. It also sets
+the text's font, size, position, and orientation, and the line's thickness, arrow length, and arrow direction. A
+selected dimension shows pcbnew's edit handles. Each placed dimension, dialog change, or handle drag is one undo step.
 
 ## Properties, Pad Properties, and bulk text edits
 

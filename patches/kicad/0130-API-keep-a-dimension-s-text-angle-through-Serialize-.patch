@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 16 Dec 2026 10:55:03 -0800
+Subject: [PATCH] API: keep a dimension's text angle through
+ Serialize/Deserialize
+
+PCB_DIMENSION_BASE::Deserialize() let EDA_TEXT::Deserialize() set the
+text attributes directly, which leaves the library-frame angle (what
+GetTextAngle() reports and the file formatter writes) untouched: a
+dimension whose text is not kept aligned (Dimension Properties'
+orientation) came back at 0 degrees.  Set the angle through
+SetTextAngle(), as PCB_TEXT::Deserialize() does.
+
+Assisted-by: Claude Code
+---
+ pcbnew/pcb_dimension.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/pcbnew/pcb_dimension.cpp b/pcbnew/pcb_dimension.cpp
+index fc5cdf5a290e73948c60ec682f5f333e1cf2ed18..fe608c5e648ad73759265fe347a45371f5b239a1 100644
+--- a/pcbnew/pcb_dimension.cpp
++++ b/pcbnew/pcb_dimension.cpp
+@@ -397,6 +397,13 @@ bool PCB_DIMENSION_BASE::Deserialize( const google::protobuf::Any &aContainer )
+ 
+     EDA_TEXT::Deserialize( dimension.text(), pcbIUScale );
+ 
++    // EDA_TEXT::Deserialize() sets the attributes directly; route the angle through SetTextAngle()
++    // so the library-frame angle that GetTextAngle() reports (and the file formatter writes)
++    // follows it, as PCB_TEXT::Deserialize() does.  Without this, a dimension whose text is not
++    // kept aligned comes back at 0 degrees.
++    if( dimension.text().has_attributes() )
++        SetTextAngle( EDA_ANGLE( dimension.text().attributes().angle().value_degrees(), DEGREES_T ) );
++
+     SetOverrideTextEnabled( dimension.override_text_enabled() );
+     SetOverrideText( wxString::FromUTF8( dimension.override_text() ) );
+     SetPrefix( wxString::FromUTF8( dimension.prefix() ) );

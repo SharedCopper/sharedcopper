@@ -8,8 +8,10 @@
 #     by a double click and on the first corner), a closed path of lines, and undos; then (M11 c2, pcbnew's point
 #     editor, core-harness/src/point_edit.h) a rectangle's corner, a chained line's shared end (its constraint
 #     drags the other line along), a line's end with Ctrl, an arc's start and a circle's radius dragged, a drag
-#     cancelled, and a press away from every handle; every commit is an op group that converges on every copy,
-#     native == wasm.
+#     cancelled, and a press away from every handle; (M11 c3) texts, text boxes and tables with their dialogs;
+#     (M11 c4) dimensions of every type, a leader's dialog, Dimension Properties (a driving length moving a
+#     line's end), an orthogonal dimension's end dragged; every commit is an op group that converges on every
+#     copy, native == wasm.
 #  2. KiCad reading the result: the pristine kicad-cli's own save (`pcb upgrade --force`) of the final board is
 #     ours (ids aside), and differs from the original.
 #

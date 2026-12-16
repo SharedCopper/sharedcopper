@@ -49,6 +49,9 @@ export const IC = {
  *  table's, as Edit Table…). */
 export const TEXT_CLASSES = new Set(["PCB_TEXT", "PCB_FIELD", "PCB_TEXTBOX", "PCB_TABLE", "PCB_TABLECELL"]);
 
+/** The items whose Properties is pcbnew's Dimension Properties dialog. */
+export const DIMENSION_CLASSES = new Set(["PCB_DIM_ALIGNED", "PCB_DIM_ORTHOGONAL", "PCB_DIM_CENTER", "PCB_DIM_RADIAL", "PCB_DIM_LEADER"]);
+
 export interface ContextMenuDeps {
   client: CoreClient;
   view: BoardView;
@@ -64,6 +67,8 @@ export interface ContextMenuDeps {
   setLayerPair(): void;
   /** pcbnew's Properties of a text, footprint field, text box or table: its dialog (text-dialog.ts). */
   openTextProperties(kiid: string): void;
+  /** pcbnew's Properties of a dimension: its Dimension Properties dialog (dimension-dialog.ts). */
+  openDimensionProperties(kiid: string): void;
   /** pcbnew's via stitch actions (via-stitch-dialog.ts): its Properties, Exclude From Stitching, Clear Via Stitching Exclusions. */
   stitch: {
     open(kiid: string): void;
@@ -559,6 +564,7 @@ export class BoardContextMenu {
         // pcbnew: a pad's Properties is its Pad Properties dialog
         if (target && !Array.isArray(target) && target.class === "PAD") this.deps.pads.open(target.kiid);
         else if (target && !Array.isArray(target) && TEXT_CLASSES.has(target.class)) this.deps.openTextProperties(target.kiid);
+        else if (target && !Array.isArray(target) && DIMENSION_CLASSES.has(target.class)) this.deps.openDimensionProperties(target.kiid);
         // A via stitch's (or one of its vias'): Via Stitching Properties
         else if (target && !Array.isArray(target) && target.stitch) this.deps.stitch.open(target.stitch.kiid);
         else this.deps.focusProperties();

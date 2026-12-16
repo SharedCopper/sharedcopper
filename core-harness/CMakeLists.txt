@@ -260,6 +260,7 @@ add_library( core_harness_common STATIC
     src/selection.cpp
     src/selection_script.cpp
     src/text_properties.cpp
+    src/dimension_properties.cpp
     src/via_stitch.cpp
     src/track_edit.cpp
     src/pcb_drc.cpp

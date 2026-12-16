@@ -59,6 +59,7 @@ import type {
   PointEditResult,
   ProjectFootprintCatalog,
   TextDialog,
+  DimensionDialog,
   ViaStitchDialog,
   ViaStitchPreview,
   BoardRemovals,
@@ -166,6 +167,8 @@ interface KiCadCore {
   boardSetPadProperties(board: number, json: string): string;
   boardTextProperties(board: number, json: string): string;
   boardSetTextProperties(board: number, json: string): string;
+  boardDimensionProperties(board: number, json: string): string;
+  boardSetDimensionProperties(board: number, json: string): string;
   boardPadSettings(board: number, json: string): string;
   itemInfo(board: number, kiid: string): string;
   listRatsnest(board: number, limit: number): string;
@@ -1272,6 +1275,13 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.edit.v1.SetTextProperties"(request) {
     return edit((c, b) => c.boardSetTextProperties(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.DimensionProperties"(request) {
+    return JSON.parse(need().boardDimensionProperties(needBoard(), JSON.stringify(request))) as DimensionDialog;
+  },
+  "sharedcopper.edit.v1.SetDimensionProperties"(request) {
+    if (request.preview) return JSON.parse(need().boardSetDimensionProperties(needBoard(), JSON.stringify(request))) as EditResult & { preview?: string };
+    return edit((c, b) => c.boardSetDimensionProperties(b, JSON.stringify(request)));
   },
   "sharedcopper.edit.v1.PadSettings"(request) {
     return edit((c, b) => c.boardPadSettings(b, JSON.stringify(request)));

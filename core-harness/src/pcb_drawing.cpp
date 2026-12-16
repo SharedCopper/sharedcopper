@@ -8,6 +8,7 @@
 
 #include "pcb_drawing.h"
 #include "capture.h"
+#include "dimension_properties.h"
 #include "collab.h"
 #include "harness.h"
 #include "selection.h"
@@ -30,6 +31,7 @@
 #include <geometry/shape_poly_set.h>
 #include <geometry/shape_segment.h>
 #include <geometry/shape_simple.h>
+#include <pcb_dimension.h>
 #include <pcb_shape.h>
 #include <netinfo.h>
 #include <pcb_table.h>
@@ -88,6 +90,11 @@ const std::map<std::string, const TOOL_ACTION*>& toolActions()
         { "text", &PCB_ACTIONS::placeText },
         { "textBox", &PCB_ACTIONS::drawTextBox },
         { "table", &PCB_ACTIONS::drawTable },
+        { "alignedDimension", &PCB_ACTIONS::drawAlignedDimension },
+        { "orthogonalDimension", &PCB_ACTIONS::drawOrthogonalDimension },
+        { "centerDimension", &PCB_ACTIONS::drawCenterDimension },
+        { "radialDimension", &PCB_ACTIONS::drawRadialDimension },
+        { "leader", &PCB_ACTIONS::drawLeader },
         { "via", &PCB_ACTIONS::drawVia },
         { "viaStitch", &PCB_ACTIONS::drawViaStitchArea },
     };
@@ -723,6 +730,8 @@ json stateJson( int aBoard, STATE& st )
         {
             if( PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( item ) )
                 j["dialog"] = SHAREDCOPPER::ViaStitchDialogOf( board, stitch );
+            else if( BaseType( item->Type() ) == PCB_DIMENSION_T )
+                j["dialog"] = SHAREDCOPPER::DimensionDialogOf( board, static_cast<PCB_DIMENSION_BASE*>( item ) );
             else
                 j["dialog"] = SHAREDCOPPER::TextDialogOf( board, item );
         }
@@ -953,6 +962,7 @@ std::string SHAREDCOPPER::PcbDrawEvent( int aBoard, const std::string& aJson )
             { "amplIncrease", &PCB_ACTIONS::amplIncrease },
             { "amplDecrease", &PCB_ACTIONS::amplDecrease },
             { "trackViaSizeChanged", &PCB_ACTIONS::trackViaSizeChanged },
+            { "changeDimensionArrows", &PCB_ACTIONS::changeDimensionArrows },
         };
 
         const std::string  name = req.value( "action", "" );
@@ -1104,7 +1114,33 @@ std::string SHAREDCOPPER::PcbDrawDialog( int aBoard, const std::string& aJson )
     json warnings = json::array();
     bool ok = req.value( "ok", false );
 
-    if( PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( item ); ok && stitch )
+    if( BaseType( item->Type() ) == PCB_DIMENSION_T )
+    {
+        // A new leader's dialog: the leader is on the board, so its OK is a commit of its own (pcbnew's
+        // OnEditItemRequest() after the leader's commit)
+        if( ok )
+        {
+            BOARD*              board = GetBoard( aBoard );
+            PCB_DIMENSION_BASE* dim = static_cast<PCB_DIMENSION_BASE*>( item );
+            const json          controls = req.contains( "controls" ) ? req["controls"] : json();
+            TOOL_MANAGER*       tools = GetToolManager( aBoard );
+            std::string         error = DimensionDialogApply(
+                    board, dim, controls,
+                    [tools, &st]()
+                    {
+                        return MakeCaptureCommit( tools, &st.groups, &st.orphans );
+                    } );
+
+            if( !error.empty() )
+            {
+                json j = stateJson( aBoard, st );
+                j["ok"] = false;
+                j["error"] = error;
+                return j.dump();
+            }
+        }
+    }
+    else if( PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( item ); ok && stitch )
     {
         // A via stitch's dialog refuses before it changes anything
         const json  controls = req.contains( "controls" ) ? req["controls"] : json::object();

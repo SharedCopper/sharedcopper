@@ -13,6 +13,7 @@
 #include "point_edit.h"
 #include "selection.h"
 #include "text_properties.h"
+#include "dimension_properties.h"
 #include "track_edit.h"
 #include "cleanup_edit.h"
 #include "pcb_drc.h"
@@ -666,8 +667,9 @@ json drawStep( int aBoard, const json& aStep )
 
 /// M11 c3: a "textProps" step, {"select": [x, y] (a click there selects the item), "controls": {...}
 /// (changed from what the dialog shows; "layer" by name)}: pcbnew's Properties dialog of the text,
-/// text box or table (text_properties.h), OK'd. {"ok", "selection", "dialog", "groups"}.
-json textPropsStep( int aBoard, const json& aStep )
+/// text box or table (text_properties.h), OK'd. {"ok", "selection", "dialog", "groups"}. M11 c4: a "dimProps"
+/// step, the same with pcbnew's Dimension Properties dialog (dimension_properties.h).
+json textPropsStep( int aBoard, const json& aStep, bool aDimension )
 {
     using namespace SHAREDCOPPER;
 
@@ -700,7 +702,8 @@ json textPropsStep( int aBoard, const json& aStep )
         return out;
     }
 
-    json dialog = json::parse( BoardTextProperties( aBoard, json{ { "kiid", sel[0] } }.dump() ) );
+    json dialog = json::parse( aDimension ? BoardDimensionProperties( aBoard, json{ { "kiid", sel[0] } }.dump() )
+                                          : BoardTextProperties( aBoard, json{ { "kiid", sel[0] } }.dump() ) );
     out["dialog"] = dialog;
 
     if( !dialog.value( "ok", false ) )
@@ -717,11 +720,14 @@ json textPropsStep( int aBoard, const json& aStep )
     {
         if( k == "layer" && val.is_string() )
             controls[k] = (int) board->GetLayerID( wxString::FromUTF8( val.get<std::string>() ) );
+        else if( aDimension && ( k == "x" || k == "y" ) )   // a dimension's text position, mm from the origin
+            controls[k] = ( k == "x" ? origin.x : origin.y ) + val.get<double>() * 1e6;
         else
             controls[k] = val;
     }
 
-    json r = json::parse( BoardSetTextProperties( aBoard, json{ { "kiid", sel[0] }, { "controls", controls } }.dump() ) );
+    const std::string set = json{ { "kiid", sel[0] }, { "controls", controls } }.dump();
+    json r = json::parse( aDimension ? BoardSetDimensionProperties( aBoard, set ) : BoardSetTextProperties( aBoard, set ) );
 
     if( !r.value( "ok", false ) )
     {
@@ -3036,10 +3042,10 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
 
             stepOk = out["ok"];
         }
-        else if( what == "textProps" )
+        else if( what == "textProps" || what == "dimProps" )
         {
-            // M11 c3: a text's, text box's or table's Properties dialog on the copy that edits
-            json r = textPropsStep( aBoards[me], step );
+            // M11 c3: a text's, text box's or table's Properties dialog on the copy that edits (c4: a dimension's)
+            json r = textPropsStep( aBoards[me], step, what == "dimProps" );
             out["result"] = r;
             out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
             stepOk = out["ok"];

@@ -67,7 +67,8 @@
  *   boardTextAndGraphicsInfo(h), boardEditTextAndGraphics(h, json) -> ops; Pad Properties (pad_properties.h):
  *   boardPadProperties(h, kiid), boardSetPadProperties(h, json) -> ops, boardPadSettings(h, json) -> ops (copy,
  *   paste and push pad properties); the text dialogs (text_properties.h): boardTextProperties(h, json),
- *   boardSetTextProperties(h, json) -> ops; Edit Track & Via Properties and the size keys on selected tracks and vias
+ *   boardSetTextProperties(h, json) -> ops; the Dimension Properties dialog (dimension_properties.h):
+ *   boardDimensionProperties(h, json), boardSetDimensionProperties(h, json) -> ops; Edit Track & Via Properties and the size keys on selected tracks and vias
  *   (track_edit.h): boardTracksAndViasInfo(h), boardEditTracksAndVias(h, json) -> ops, boardStepTrackViaSize(h,
  *   json) -> ops; Cleanup Tracks & Vias and Edit Teardrops (cleanup_edit.h): boardCleanupTracksAndVias(h, json)
  *   -> the list of changes (and ops), boardTeardropsInfo(h), boardEditTeardrops(h, json) -> ops;
@@ -182,6 +183,7 @@
 #include "router.h"
 #include "model_scenes.h"
 #include "text_properties.h"
+#include "dimension_properties.h"
 #include "pcb_exports.h"
 #include "selection.h"
 #include "viewer.h"
@@ -547,6 +549,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardSetPadProperties", &SHAREDCOPPER::BoardSetPadProperties );
     emscripten::function( "boardTextProperties", &SHAREDCOPPER::BoardTextProperties );
     emscripten::function( "boardSetTextProperties", &SHAREDCOPPER::BoardSetTextProperties );
+    emscripten::function( "boardDimensionProperties", &SHAREDCOPPER::BoardDimensionProperties );
+    emscripten::function( "boardSetDimensionProperties", &SHAREDCOPPER::BoardSetDimensionProperties );
     emscripten::function( "boardPadSettings", &SHAREDCOPPER::BoardPadSettings );
     emscripten::function( "boardTracksAndViasInfo", &SHAREDCOPPER::BoardTracksAndViasInfo );
     emscripten::function( "boardEditTracksAndVias", &SHAREDCOPPER::BoardEditTracksAndVias );

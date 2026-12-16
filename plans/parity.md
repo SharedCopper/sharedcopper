@@ -1311,6 +1311,65 @@ Findings (increment c3):
 - Merging files across the rename: Windows checkouts are CRLF, `git show` is LF; merge all three sides as LF
   (`git merge-file` on extracted copies) or every line conflicts.
 
+Increments c4 (dimensions) and c5 (reference images, Import Graphics, outline from courtyards) — in progress,
+[M11c4+: dimensions, reference images, Import Graphics](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:0f869edb-75bb-4611-9f8d-539341cdd540).
+Worktree `C:\Users\camer\.t3\worktrees\SharedCopper\m11-c4-9dd43a3f1bff47d2` (branch `m11-c4`), KiCad clone in its
+`upstream/kicad` (branch `m11-c4-web`: the pin and `patches/kicad/` applied, then c4's patch), sentinel tree
+`~/build/SharedCopper-df2b7d74` (cold: f's tree `…-05442b0f` and the others were gone, GC'd; sentinel had 148G free).
+Checked against master `76e1dc4` (2026-12-16): no dimension tool, dialog or point editing on the board page; the
+Properties panel (d1) lists a dimension's properties; the point editor's host mode refused dimensions.
+
+Decisions (increment c4, Claude, 2026-12-16):
+- **DrawDimension() as a run** (KiCad patch 0129): DIMENSION_RUN, the loop body one event at a time as 0094's runs.
+  pcbnew opens a new leader's dialog right after the leader's commit (OnEditItemRequest()): a frameless run waits
+  (HostDialogItem() is the committed leader) and the host's OK is a commit of its own, so drawing a leader is two op
+  groups, as pcbnew's two undo steps. A double click's posted second click runs at once without an event loop.
+- **E while drawing a dimension** isn't offered frameless: pcbnew's loop opens the dialog on the dimension being
+  drawn and then `break`s out of the loop, which ends the tool and drops that dimension (a `break` meant for a switch,
+  it seems; an upstream candidate to report, not to copy).
+- **The dialog's transfers in the core** (`core-harness/src/dimension_properties.h`): DIALOG_DIMENSION_PROPERTIES'
+  TransferDataToWindow(), TransferDataFromWindow() and updatePreviewText(), with KiCad 11's value modes (Driven,
+  Driving where both ends are bound, Arbitrary): a driving length stages its constraint and the solve is folded into
+  the same op group (pcbnew's APPEND_UNDO). Requests `sharedcopper.edit.v1.DimensionProperties` /
+  `SetDimensionProperties` (`preview: true` is the dialog's Preview, nothing changes). The text dialogs' shared
+  controls moved behind `text_controls.h`.
+- **Point editing**: the point editor's host mode takes dimensions (pcbnew's own edit behaviours; same patch).
+- **Page**: the Draw menu gets pcbnew's five dimension tools after the text tools (Draw Orthogonal Dimensions is
+  Ctrl+Shift+H, and Alt+Shift+H: Firefox keeps Ctrl+Shift+H for its history); the context menu while one runs is
+  pcbnew's (Cancel, Switch Dimension Arrows), the hint card gets a Switch Arrows button; Properties… and E on a
+  dimension open `app/src/collab/dimension-dialog.ts`, showing the groups pcbnew's constructor shows per type.
+
+Steps (increment c4):
+1. [x] KiCad patch 0129 (DIMENSION_RUN, the point editor taking dimensions), `dimension_properties.cpp`, the drawing
+       tool's five tools and `changeDimensionArrows`, the leader's dialog; smoke steps (`scripts/pcb-drawing/steps.json`,
+       `dimProps`) — written
+2. [x] Both cores build; the drawing smoke green (56/56 on three boards), native == wasm, kicad-cli's re-save ours
+3. [x] The page (Draw menu, hint card, context menu, dialog, E, point editing); e2e `app/test/pcb-drawing.mjs`
+       D1-D18 18/18 on Cairo and WebGPU
+4. [x] Gemini 4 Neon review of the new copy (applied: the leader's hints, the driving note "Lengths without a unit
+       are in …", the guide section rewritten imperative); docs: guide, shortcuts, upstream list, m11-results
+5. [ ] Every suite (`m10-all.sh`; S3/S17 known red until the selection fix merges), merge (current)
+
+Plan (increment c5, to decide when c4 is merged): reference images (PlaceReferenceImage() as a run; the image from
+the person's file, embedded in the board as KiCad stores it; its dialog and the point editor's scaling), Import
+Graphics (DXF/SVG through the project's existing upload path, B3a; `pcbnew/import_gfx` comes back into the core or
+runs with the converter module, with a recorded reason), and the board outline from footprint courtyards (pcbnew has
+no command of that name: its way is to select the courtyard shapes and Create Lines / Create Polygon from Selection
+(CONVERT_TOOL) with Edge.Cuts as the active layer; to check against PCBJam's feature before building).
+
+Findings (increment c4):
+- KiCad's working tree on Windows is CRLF (`core.autocrlf`): scripted edits of its files read and write with
+  universal newlines and write `\r\n`, or every replacement misses.
+- pcbnew's E mid-dimension deletes it: the `PCB_ACTIONS::properties` branch of DrawDimension() opens the dialog,
+  then `break`s the loop, and the cleanup `if( step != SET_ORIGIN ) delete dimension;` drops it and the tool ends.
+  Listed in `docs/upstream/README.md` section 1 (not yet a patch).
+- First smoke (2026-12-16): steps 0-48 converge native and wasm; step 49 (an arbitrary value, manual position,
+  orientation 15) didn't: `boards differ (a vs s) ... (at -58.5076 53.4134 15)" vs "(at -58.5076 53.4134 0)`.
+  PCB_DIMENSION_BASE::Deserialize() had 0022's bug (the angle set straight into the attributes, not through
+  SetTextAngle()): patch 0130, its own commit (it applies to desktop KiCad's API too).
+- Patch 0129's first build: `no viable conversion from ... unique_ptr<DRAWING_TOOL::DIMENSION_RUN>` in makeRun():
+  a run's class must be declared above makeRun() (its methods may stay below).
+
 Increment f (inspection) — done 2026-12-16 (f1-f6 merged), [M11f: inspection](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:913513ae-1f9c-4ddd-91b9-b27e7ef3ab3a);
 worktree `C:\Users\camer\.t3\worktrees\SharedCopper\m11-f-8ea0591a85ad1567` (branch `m11-f`), KiCad clone in its
 `upstream/kicad` (branch `m11f-web`: the pin and `patches/kicad/` applied), sentinel tree `~/build/SharedCopper-05442b0f`

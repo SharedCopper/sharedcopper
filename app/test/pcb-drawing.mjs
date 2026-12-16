@@ -22,6 +22,13 @@
 //   D12 E on the selected text opens its Text Properties; a new height is one group, as Bob sees it
 //   D13 Draw Text Boxes: two clicks, then Text Box Properties (text, a border): one text box for Bob
 //   D14 Draw Tables: a click, the pointer sizes it, a click, then Table Properties (a cell's text): one table
+//   M11 c4 (dimensions; app/src/collab/dimension-dialog.ts; core-harness/src/dimension_properties.h):
+//   D15 the Draw menu lists pcbnew's five dimension tools; Draw Aligned Dimensions: start, end and height clicks make
+//       one dimension (one group) for Bob; pcbnew selects it
+//   D16 E on it opens Dimension Properties, whose preview follows a new prefix; OK is one group, in Bob's save
+//   D17 its end dragged with pcbnew's point editor is one group, as Bob sees it
+//   D18 Draw Leaders: two clicks, then the leader's Dimension Properties (its text): two groups (pcbnew commits the
+//       leader before its dialog), the text in Bob's save
 //
 //   node pcb-drawing.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                        --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -117,6 +124,8 @@ const graphics = async (p) => {
     text: count("gr_text"),
     textBox: count("gr_text_box"),
     table: count("table"),
+    dimension: count("dimension"),
+    leader: (text.match(/\(type leader\)/g) ?? []).length,
   };
 };
 /** The CSS point (page coordinates) of world point @a w on the canvas. */
@@ -602,6 +611,131 @@ try {
       ...checked({ cells: cells >= 2, one: (await seqOf(alice)) - s3 === 1, table: g3.table - g2.table === 1 && saved3.includes('"Ref"') }),
       cells,
       g3,
+    });
+  }
+
+  // M11 c4: dimensions, below the table
+  {
+    // D15: Draw Aligned Dimensions from the Draw menu: start, end, height
+    const g0 = await graphics(bob);
+    await alice.page.locator("#tool-draw").click();
+    const labels = await ev(alice, () => window.sharedcopper.collab.drawMenu.labels);
+    await chooseMenu(alice, "Draw Aligned Dimensions");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "alignedDimension", null, { timeout: 30000 });
+    const s0 = await seqOf(alice);
+    await clickAt(alice, pt(-20, 28));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.inProgress, null, { timeout: 30000 });
+    // (each click handled before the pointer moves on: the height follows the pointer once the end is set)
+    await moveTo(alice, pt(-4, 28));
+    await idle(alice);
+    await clickAt(alice, pt(-4, 28));
+    await idle(alice);
+    await moveTo(alice, pt(-12, 24));
+    await idle(alice);
+    await clickAt(alice, pt(-12, 24));
+    await idle(alice);
+    await settled([alice, bob]);
+    const g1 = await graphics(bob);
+    const selection = await ev(alice, () => window.sharedcopper.collab.tool.selection.slice());
+    await alice.page.screenshot({ path: join(out, "dimension.png") });
+    step({
+      name: "D15 Draw Aligned Dimensions: start, end and height clicks, one dimension in one group for Bob; pcbnew selects it",
+      ...checked({
+        menu: ["Draw Aligned Dimensions", "Draw Orthogonal Dimensions", "Draw Center Dimensions", "Draw Radial Dimensions", "Draw Leaders"].every((l) =>
+          labels.some((x) => x.startsWith(l)),
+        ),
+        one: (await seqOf(alice)) - s0 === 1,
+        dimension: g1.dimension - g0.dimension === 1,
+        selected: selection.length === 1,
+      }),
+      g1,
+    });
+    await key(alice, "Escape");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });
+
+    // D16: E on it opens Dimension Properties; a prefix is one group, in Bob's save
+    await ev(alice, () => window.sharedcopper.collab.tool.refresh());
+    await alice.page.keyboard.press("e");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.dimensionDialog.shown, null, { timeout: 30000 });
+    const type = await ev(alice, () => window.sharedcopper.collab.dimensionDialog.type);
+    const title = await alice.page.locator("#dim-props-title").textContent();
+    await alice.page.locator('#dim-props input[data-control="prefix"]').fill("L=");
+    await alice.page.waitForFunction(() => (window.sharedcopper.collab.dimensionDialog.preview ?? "").startsWith("L="), null, { timeout: 30000 });
+    const preview = await ev(alice, () => window.sharedcopper.collab.dimensionDialog.preview);
+    const s1 = await seqOf(alice);
+    await alice.page.locator("#dim-props button[type=submit]").click();
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.dimensionDialog.shown, null, { timeout: 30000 });
+    await settled([alice, bob]);
+    const saved = await ev(bob, () => window.sharedcopper.collab.boardText());
+    await alice.page.screenshot({ path: join(out, "dimension-props.png") });
+    step({
+      name: "D16 E on the dimension: Dimension Properties with a live preview; a prefix is one group, in Bob's save",
+      ...checked({ type: type === "aligned", title: title === "Dimension Properties", one: (await seqOf(alice)) - s1 === 1, prefix: saved.includes('(prefix "L=")') }),
+      type,
+      title,
+      preview,
+    });
+
+    // D17: the dimension's end (the measured point, not the dimension line's) dragged with pcbnew's point editor
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.pointEditor.state.active, null, { timeout: 30000 });
+    const kiid = await ev(alice, () => window.sharedcopper.collab.tool.selection[0]);
+    const before = await ev(alice, (k) => window.sharedcopper.collab.info(k), kiid);
+    await moveTo(alice, pt(-4, 28));
+    await ev(alice, () => window.sharedcopper.collab.pointEditor.idle());
+    const hovered = await ev(alice, () => window.sharedcopper.collab.pointEditor.hovered);
+    const s2 = await seqOf(alice);
+    const from = await at(alice, pt(-4, 28));
+    const to = await at(alice, pt(2, 28));
+    await shifted(alice, async () => {
+      await alice.page.mouse.down();
+      await alice.page.mouse.move((from.x + to.x) / 2, from.y, { steps: 4 });
+      await alice.page.mouse.move(to.x, to.y, { steps: 4 });
+      await alice.page.mouse.up();
+    });
+    await ev(alice, () => window.sharedcopper.collab.pointEditor.idle());
+    await settled([alice, bob]);
+    const after = await ev(bob, (k) => window.sharedcopper.collab.info(k), kiid);
+    const wider = (after?.bbox?.[2] ?? 0) - (before?.bbox?.[2] ?? 0);
+    await alice.page.screenshot({ path: join(out, "dimension-edit.png") });
+    step({
+      name: "D17 the dimension's handles: its end dragged 6 mm is one group, as Bob sees it",
+      ...checked({ hovered, one: (await seqOf(alice)) - s2 === 1, moved: Math.abs(wider - 6e6) < 0.3e6 }),
+      before: before?.bbox,
+      after: after?.bbox,
+    });
+    await key(alice, "Escape");
+
+    // D18: Draw Leaders: two clicks, then the leader's Dimension Properties (its text): two groups, as pcbnew commits
+    // the leader before its dialog
+    await ev(alice, () => window.sharedcopper.collab.startDrawing("leader"));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "leader", null, { timeout: 30000 });
+    const s3 = await seqOf(alice);
+    await clickAt(alice, pt(10, 36));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.inProgress, null, { timeout: 30000 });
+    await moveTo(alice, pt(18, 30));
+    await clickAt(alice, pt(18, 30));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.dimensionDialog.shown, null, { timeout: 30000 });
+    const leaderType = await ev(alice, () => window.sharedcopper.collab.dimensionDialog.type);
+    await alice.page.locator('#dim-props input[data-control="value"]').fill("Shared leader");
+    await alice.page.locator("#dim-props button[type=submit]").click();
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.dimensionDialog.shown, null, { timeout: 30000 });
+    await idle(alice);
+    await settled([alice, bob]);
+    const g2 = await graphics(bob);
+    const saved2 = await ev(bob, () => window.sharedcopper.collab.boardText());
+    await alice.page.screenshot({ path: join(out, "leader.png") });
+    await key(alice, "Escape");
+    await key(alice, "Escape");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });
+    step({
+      name: "D18 Draw Leaders: two clicks, then its Dimension Properties (text): the leader and its text, two groups for Bob",
+      ...checked({
+        type: leaderType === "leader",
+        two: (await seqOf(alice)) - s3 === 2,
+        leader: g2.leader - g1.leader === 1 && saved2.includes('"Shared leader"'),
+      }),
+      leaderType,
+      g2,
     });
   }
 

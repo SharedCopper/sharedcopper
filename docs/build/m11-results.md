@@ -493,6 +493,46 @@ creation helper and the constraint builder are now linked.
 2026-11-29 11:47 PM - 2026-11-30 2:29 AM PST (2026-11-30 07:47Z-10:29Z), the image and its deploy test included:
 all 55 steps green on the first run.
 
+## Increment c4: pcbnew's dimension tools
+
+KiCad patches 0129 and 0130. 0129 makes pcbnew's DrawDimension() a run (DIMENSION_RUN), as 0113 did for texts:
+aligned, orthogonal, center and radial dimensions and leaders one event at a time, driven by pcbnew's own loop and
+by a host, with Switch Dimension Arrows and a double click's height. Where pcbnew opens a new leader's properties
+dialog after committing it, a run without a frame waits for the host's dialog (HostDialogItem() / HostDialogDone()),
+so a leader with its text is two op groups. The point editor without a frame takes dimensions. Dimension Properties'
+transfers run in the core (`core-harness/src/dimension_properties.h`: what DIALOG_DIMENSION_PROPERTIES shows and
+applies, with KiCad 11's value modes: Driven, Arbitrary, and Driving where both ends are bound, whose length moves the
+far end's items as the dialog's constraint solve does; requests `sharedcopper.edit.v1.DimensionProperties` /
+`SetDimensionProperties`, `preview: true` for the dialog's live text). The page has the five tools in the Draw menu
+(Ctrl+Shift+H or Alt+Shift+H for orthogonal), the hint card's Switch Arrows, the context menu, the dialog
+(`app/src/collab/dimension-dialog.ts`) for a new leader and for Properties… and E on any dimension, and the point
+editor's handles on a selected dimension.
+
+Findings: 0130, PCB_DIMENSION_BASE::Deserialize() had 0022's bug for board text (the angle set straight into the
+attributes, not through SetTextAngle()), so a dimension whose text isn't kept aligned lost its angle on every other
+copy. pcbnew's E while drawing a dimension edits it, then ends the tool and deletes it (a `break` out of the loop);
+not offered here, listed as an upstream candidate.
+
+### Core (`scripts/pcb-drawing/smoke.sh`)
+
+c3's 40 steps and 16 more on pic_programmer, complex_hierarchy and video: an aligned dimension, an orthogonal one
+from a hotkey start, a center mark, a radial dimension on a circle, a leader with its dialog OK'd (two groups) and
+one cancelled (one), the arrows switched mid-draw with a double click's height, Dimension Properties three times
+(units, precision, prefix, suffix, arrows and line width; an arbitrary value with a manual text position at 15°; a
+leader's text, frame and layer), an orthogonal dimension's end dragged, and a dimension on a line's ends (snapped and
+bound) made driving at 20 mm, which moves the line's end; then an undo. 56/56 steps converge on every project, native
+== wasm, and the pristine kicad-cli's own save of each final board is ours.
+
+### Two browsers (`scripts/pcb-drawing-test.sh`, Cairo and WebGPU)
+
+D1-D18, 18/18 on both renderers: the Draw menu's five dimension tools, an aligned dimension from three clicks in one
+group, selected (D15); E on it, the preview following a new prefix, OK in one group (D16); its end dragged 6 mm with
+the point editor (D17); a leader and its text from Dimension Properties, two groups (D18).
+
+### Size
+
+`kicad-web-core.wasm` 45.65 MiB raw (47,865,289 bytes).
+
 ## Increment c3: pcbnew's text, text box and table tools
 
 KiCad patch 0113. pcbnew's PlaceText() and DrawTable() become runs (TEXT_RUN, TABLE_RUN) driven one event at a time,

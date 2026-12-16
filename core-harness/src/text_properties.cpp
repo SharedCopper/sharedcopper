@@ -8,6 +8,7 @@
  */
 
 #include "text_properties.h"
+#include "text_controls.h"
 #include "capture.h"
 #include "global_edit.h"
 #include "harness.h"
@@ -869,4 +870,45 @@ std::string SHAREDCOPPER::BoardSetTextProperties( int aBoard, const std::string&
         r["warnings"] = warnings;
 
     return r.dump();
+}
+
+
+json SHAREDCOPPER::TEXT_CONTROLS::LayersFor( BOARD* aBoard, PCB_LAYER_ID aItemLayer )
+{
+    return layersFor( aBoard, aItemLayer );
+}
+
+
+json SHAREDCOPPER::TEXT_CONTROLS::FontControl( const EDA_TEXT& aText )
+{
+    return fontControl( aText );
+}
+
+
+void SHAREDCOPPER::TEXT_CONTROLS::ApplyFont( EDA_TEXT& aText, const json& aControls )
+{
+    std::string fontName;
+
+    if( fontChosen( aControls, fontName ) )
+        aText.SetFont( fontOf( fontName, aControls.value( "bold", false ), aControls.value( "italic", false ) ) );
+}
+
+
+bool SHAREDCOPPER::TEXT_CONTROLS::LengthOf( const json& aControls, const char* aKey, int& aOut, std::string& aError,
+                                           const char* aLabel )
+{
+    return lengthOf( aControls, aKey, aOut, aError, aLabel );
+}
+
+
+bool SHAREDCOPPER::TEXT_CONTROLS::LayerOf( BOARD* aBoard, const json& aControls, PCB_LAYER_ID aCurrent,
+                                          PCB_LAYER_ID& aOut, std::string& aError )
+{
+    return layerOf( aBoard, aControls, aCurrent, aOut, aError );
+}
+
+
+const char* SHAREDCOPPER::TEXT_CONTROLS::HAlignId( GR_TEXT_H_ALIGN_T aAlign )
+{
+    return hAlignId( aAlign );
 }

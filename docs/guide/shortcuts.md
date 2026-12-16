@@ -31,6 +31,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+Shift+P` | Draw polygons starting at pointer |
 | `Ctrl+Shift+B` | Draw Bézier curves starting at pointer |
 | `Ctrl+Shift+T` or `Alt+Shift+T` | Draw text at pointer |
+| `Ctrl+Shift+H` or `Alt+Shift+H` | Draw orthogonal dimensions starting at pointer |
 | `Ctrl+Shift+M` or `Alt+Shift+M` | Measure Tool |
 | `7` | Tune the length of a single track |
 | `8` | Tune the length of a differential pair |

@@ -30,6 +30,12 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   ID, which a dry run hasn't changed yet. An update that keeps the footprint (replacement off, or locked) did mark it
   Do not place. Still in master as of `d38a98fc` (2026-12-13). Filed with Cameron's yes as
   [kicad#26297](https://gitlab.com/kicad/code/kicad/-/work_items/26297).
+- Not yet a patch: pressing `E` (Properties) while drawing a dimension opens Dimension Properties on it, then the
+  loop's `break` ends the tool and deletes the dimension (`DrawDimension()`, the `PCB_ACTIONS::properties` branch;
+  the `break` looks meant for a `switch`). SharedCopper's drawing doesn't offer `E` mid-dimension (plans/parity.md,
+  increment c4).
+- **0130** A dimension's text angle is lost through Serialize/Deserialize (0022's bug for board text, in
+  `PCB_DIMENSION_BASE::Deserialize()`): a dimension whose text isn't kept aligned comes back at 0°.
 - **0066** Assign Footprints hides an empty Footprint field before staging: undo doesn't show it again.
 - **0117** A via's and a pad's `operator=` leave out their zone layer overrides (conditional flashing, saved as
   `zone_layer_connections`): `CopyFrom()` and undo's `swapData()` keep the item's old flashing, and a pad's copy has
@@ -149,7 +155,10 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   warnings, settings dialog values and preview items without a frame), 0094 (the drawing tool's shapes one event
   at a time: lines, arcs, rectangles, circles, ellipses, Béziers and graphic polygons as "runs" that the tool's
   own loop and a host drive alike), 0096 (the point editor's steps one event at a time), 0113 (texts, text boxes
-  and tables as runs too: where pcbnew opens the new item's properties dialog the run waits for the host's), 0114
+  and tables as runs too: where pcbnew opens the new item's properties dialog the run waits for the host's), 0129
+  (dimensions and leaders as runs: aligned, orthogonal, center and radial dimensions and leaders one event at a time,
+  a double click's height at once, and a new leader's properties dialog the host's after its commit; the point
+  editor without a frame takes dimensions), 0114
   (Switch Track Width to Next / Previous and Increase / Decrease Via Size on a selection, the next or previous size
   of the board's lists, and the track width a segment gets from the design rules, as functions on a commit and the
   design settings in `tools/track_via_size_ops.cpp`: `BOARD_EDITOR_CONTROL` and

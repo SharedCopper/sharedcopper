@@ -1,0 +1,1048 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 16 Dec 2026 10:03:24 -0800
+Subject: [PATCH] pcbnew tools: draw dimensions and leaders one event at a time
+ without a frame
+
+DrawDimension() becomes DIMENSION_RUN, its loop body one event at a time as 0094's shape runs, so
+pcbnew's event loop and a host drive it alike. Without a frame a new leader's properties dialog,
+which pcbnew opens right after the leader's commit, is the host's: the run waits
+(HostDialogItem() is the committed leader, HostDialogDone() goes on). A double click's posted
+second click runs at once without an event loop. The point editor's host mode takes dimensions.
+---
+ pcbnew/tools/drawing_tool.cpp     | 850 +++++++++++++++++-------------
+ pcbnew/tools/drawing_tool.h       |   9 +-
+ pcbnew/tools/pcb_point_editor.cpp |   6 +-
+ 3 files changed, 490 insertions(+), 375 deletions(-)
+
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index 35398d225309775c7e954ee7c6c055721df30646..42c8e7e8e95764b9d546f4066aa0038331fe05a9 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -1479,6 +1479,94 @@ void DRAWING_TOOL::runShapes( RUN& aRun )
+ }
+ 
+ 
++/// DrawDimension(): aligned, orthogonal, center and radial dimensions and leaders one after another.
++/// A click sets the origin, the next the end, and (aligned and orthogonal) a third the height; a
++/// leader's text is set by its properties dialog right after it is committed.
++class DRAWING_TOOL::DIMENSION_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    DIMENSION_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            RUN( aTool, aEvent, MODE::DIMENSION ),
++            m_grid( aTool.m_toolMgr, aTool.magneticSettings() )
++    {
++    }
++
++    ~DIMENSION_RUN() override
++    {
++        if( m_step != SET_ORIGIN )
++            delete m_dimension;
++    }
++
++    bool Prepare() override
++    {
++        if( m_tool.m_isFootprintEditor && !m_tool.model() )
++            return false;
++
++        m_commit = m_tool.makeCommit();
++        m_tool.m_view->Add( &m_preview );
++        m_tool.clearSelection();
++        return true;
++    }
++
++    void Start() override;
++    void Begin() override {}
++    bool Event( TOOL_EVENT& aEvent ) override;
++    bool End( bool aShutdown ) override;
++
++    bool InProgress() const override { return m_step != SET_ORIGIN && m_dimension; }
++    const BOARD_ITEM* Item() const override { return InProgress() ? m_dimension : nullptr; }
++    BOARD_ITEM* DialogItem() const override { return m_dialogItem; }
++    void DialogDone( bool aOk ) override { m_dialogItem = nullptr; }
++    std::optional<VECTOR2D> Primed() const override { return m_primed; }
++
++private:
++    enum DIMENSION_STEPS
++    {
++        SET_ORIGIN = 0,
++        SET_END,
++        SET_HEIGHT,
++        FINISHED
++    };
++
++    void setCursor() { m_tool.setCursor( KICURSOR::MEASURE ); }
++
++    void cleanup()
++    {
++        KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++
++        controls->SetAutoPan( false );
++        controls->CaptureCursor( false );
++        controls->ForceCursorPosition( false );
++
++        m_preview.Clear();
++        m_tool.m_view->Update( &m_preview );
++
++        // Snap guides persist in the grid helper until the tool exits, so abandoning the
++        // dimension mid-draw must clear them or they linger on screen.
++        m_grid.FullReset();
++
++        delete m_dimension;
++        m_dimension = nullptr;
++        m_step = SET_ORIGIN;
++    }
++
++    /// A click: the next step (false when the tool ends)
++    bool click( TOOL_EVENT* evt, const VECTOR2I& cursorPos );
++
++    PCB_GRID_HELPER               m_grid;
++    std::unique_ptr<BOARD_COMMIT> m_commit;
++    PCB_SELECTION                 m_preview;   // A VIEW_GROUP that serves as a preview for the new item(s)
++    PCB_DIMENSION_BASE*           m_dimension = nullptr;
++    int                           m_step = SET_ORIGIN;
++    KICAD_T                       m_type = PCB_DIMENSION_T;
++    std::optional<VECTOR2D>       m_primed;
++
++    // A new leader whose dialog the host shows (it is on the board: the dialog's OK is its own
++    // commit, as pcbnew's OnEditItemRequest())
++    BOARD_ITEM* m_dialogItem = nullptr;
++};
++
++
+ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEvent )
+ {
+     if( aEvent.IsAction( &PCB_ACTIONS::drawLine ) )
+@@ -1520,6 +1608,13 @@ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEve
+     if( aEvent.IsAction( &PCB_ACTIONS::drawTable ) )
+         return std::make_unique<TABLE_RUN>( *this, aEvent );
+ 
++    if( aEvent.IsAction( &PCB_ACTIONS::drawAlignedDimension ) || aEvent.IsAction( &PCB_ACTIONS::drawOrthogonalDimension )
++        || aEvent.IsAction( &PCB_ACTIONS::drawCenterDimension ) || aEvent.IsAction( &PCB_ACTIONS::drawRadialDimension )
++        || aEvent.IsAction( &PCB_ACTIONS::drawLeader ) )
++    {
++        return std::make_unique<DIMENSION_RUN>( *this, aEvent );
++    }
++
+     // (with a frame DrawVia() runs doInteractiveItemPlacement() itself)
+     if( aEvent.IsAction( &PCB_ACTIONS::drawVia ) )
+         return std::make_unique<VIA_RUN>( *this, aEvent );
+@@ -3011,470 +3106,487 @@ int DRAWING_TOOL::DrawBarcode( const TOOL_EVENT& aEvent )
+ 
+ int DRAWING_TOOL::DrawDimension( const TOOL_EVENT& aEvent )
+ {
+-    if( m_isFootprintEditor && !m_frame->GetModel() )
+-        return 0;
+-
+-    if( m_inDrawingTool )
+-        return 0;
+-
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    return runDrawTool( aEvent );
++}
+ 
+-    enum DIMENSION_STEPS
+-    {
+-        SET_ORIGIN = 0,
+-        SET_END,
+-        SET_HEIGHT,
+-        FINISHED
+-    };
+ 
+-    PCB_DIMENSION_BASE*    dimension     = nullptr;
+-    BOARD_COMMIT           commit( m_frame );
+-    PCB_GRID_HELPER        grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
+-    BOARD_DESIGN_SETTINGS& boardSettings = m_board->GetDesignSettings();
+-    PCB_SELECTION          preview;   // A VIEW_GROUP that serves as a preview for the new item(s)
+-    SCOPED_DRAW_MODE       scopedDrawMode( m_mode, MODE::DIMENSION );
+-    int                    step = SET_ORIGIN;
+-    KICAD_T                t = PCB_DIMENSION_T;
++void DRAWING_TOOL::DIMENSION_RUN::Start()
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-    m_view->Add( &preview );
++    // Must be done after Activate() so that it gets set into the correct context
++    controls->ShowCursor( true );
++    controls->ForceCursorPosition( false );
++    // Set initial cursor
++    setCursor();
+ 
+-    auto cleanup =
+-            [&]()
+-            {
+-                m_controls->SetAutoPan( false );
+-                m_controls->CaptureCursor( false );
+-                m_controls->ForceCursorPosition( false );
++    // Without a frame no event loop runs: the host's next motion refreshes the preview, and the
++    // host clicks the starting point
++    if( m_tool.m_frame )
++    {
++        m_tool.m_toolMgr->PostAction( ACTIONS::refreshPreview );
+ 
+-                preview.Clear();
+-                m_view->Update( &preview );
++        if( m_event.HasPosition() )
++            m_tool.m_toolMgr->PrimeTool( m_event.Position() );
++    }
++    else if( m_event.HasPosition() )
++    {
++        m_primed = m_event.Position();
++    }
++}
+ 
+-                // Snap guides persist in the grid helper until the tool exits, so abandoning the
+-                // dimension mid-draw must clear them or they linger on screen.
+-                grid.FullReset();
+ 
+-                delete dimension;
+-                dimension = nullptr;
+-                step = SET_ORIGIN;
+-            };
++bool DRAWING_TOOL::DIMENSION_RUN::Event( TOOL_EVENT& aEvent )
++{
++    TOOL_EVENT*            evt = &aEvent;
++    KIGFX::VIEW_CONTROLS*  controls = m_tool.m_controls;
++    BOARD_DESIGN_SETTINGS& boardSettings = m_tool.m_board->GetDesignSettings();
++    PCB_DIMENSION_BASE*&   dimension = m_dimension;
++    int&                   step = m_step;
++    KICAD_T&               t = m_type;
+ 
+-    auto setCursor =
+-            [&]()
+-            {
+-                m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::MEASURE );
+-            };
++    m_primed.reset();
+ 
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    // The new leader's dialog is open (the host's): nothing else happens until it closes
++    if( m_dialogItem )
++        return true;
+ 
+-    TOOL_EVENT         originalEvent = aEvent;          // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, originalEvent );
++    if( step > SET_ORIGIN )
++        m_tool.setMsgPanel( dimension );
+ 
+-    Activate();
+-    // Must be done after Activate() so that it gets set into the correct context
+-    m_controls->ShowCursor( true );
+-    m_controls->ForceCursorPosition( false );
+-    // Set initial cursor
+     setCursor();
+ 
+-    m_toolMgr->PostAction( ACTIONS::refreshPreview );
++    m_grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    LEADER_MODE angleSnap = m_tool.GetAngleSnapMode();
+ 
+-    if( aEvent.HasPosition() )
+-        m_toolMgr->PrimeTool( aEvent.Position() );
++    if( evt->Modifier( MD_CTRL ) )
++        angleSnap = LEADER_MODE::DIRECT;
+ 
+-    // Main loop: keep receiving events
+-    while( TOOL_EVENT* evt = Wait() )
++    bool constrained = angleSnap != LEADER_MODE::DIRECT;
++    m_grid.SetUseGrid( m_tool.getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++
++    if( step == SET_HEIGHT && t != PCB_DIM_ORTHOGONAL_T )
+     {
+-        if( step > SET_ORIGIN )
+-            frame()->SetMsgPanel( dimension );
++        if( dimension->GetStart().x != dimension->GetEnd().x
++                && dimension->GetStart().y != dimension->GetEnd().y )
++        {
++            // Not cardinal.  Grid snapping doesn't make sense for height.
++            m_grid.SetUseGrid( false );
++        }
++    }
+ 
+-        setCursor();
++    VECTOR2I cursorPos = evt->HasPosition() ? evt->Position() : controls->GetMousePosition();
++    cursorPos = GetClampedCoords( m_grid.ResolveSnap( cursorPos, nullptr, GRID_GRAPHICS ).position, COORDS_PADDING );
+ 
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        LEADER_MODE angleSnap = GetAngleSnapMode();
++    controls->ForceCursorPosition( true, cursorPos );
+ 
+-        if( evt->Modifier( MD_CTRL ) )
+-            angleSnap = LEADER_MODE::DIRECT;
++    if( evt->IsCancelInteractive() || ( dimension && evt->IsAction( &ACTIONS::undo ) ) )
++    {
++        controls->SetAutoPan( false );
+ 
+-        bool constrained = angleSnap != LEADER_MODE::DIRECT;
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++        if( step != SET_ORIGIN )    // start from the beginning
++            cleanup();
++        else
++            return false;
++    }
++    else if( evt->IsActivate() )
++    {
++        if( step != SET_ORIGIN )
++            cleanup();
+ 
+-        if( step == SET_HEIGHT && t != PCB_DIM_ORTHOGONAL_T )
++        if( evt->IsPointEditor() )
+         {
+-            if( dimension->GetStart().x != dimension->GetEnd().x
+-                    && dimension->GetStart().y != dimension->GetEnd().y )
+-            {
+-                // Not cardinal.  Grid snapping doesn't make sense for height.
+-                grid.SetUseGrid( false );
+-            }
++            // don't exit (the point editor runs in the background)
++            return true;
+         }
+ 
+-        VECTOR2I cursorPos = evt->HasPosition() ? evt->Position() : m_controls->GetMousePosition();
+-        cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, nullptr, GRID_GRAPHICS ).position, COORDS_PADDING );
+-
+-        m_controls->ForceCursorPosition( true, cursorPos );
+-
+-        if( evt->IsCancelInteractive() || ( dimension && evt->IsAction( &ACTIONS::undo ) ) )
++        if( evt->IsMoveTool() && m_tool.m_frame )
+         {
+-            m_controls->SetAutoPan( false );
+-
+-            if( step != SET_ORIGIN )    // start from the beginning
+-                cleanup();
+-            else
+-                break;
++            // Make sure we come back after the move tool is done
++            m_tool.m_frame->PushTool( m_event );
+         }
+-        else if( evt->IsActivate() )
+-        {
+-            if( step != SET_ORIGIN )
+-                cleanup();
+-
+-            if( evt->IsPointEditor() )
+-            {
+-                // don't exit (the point editor runs in the background)
+-                continue;
+-            }
+-
+-            if( evt->IsMoveTool() )
+-            {
+-                // Make sure we come back after the move tool is done
+-                m_frame->PushTool( originalEvent );
+-            }
+ 
+-            break;
+-        }
+-        else if( evt->IsAction( &PCB_ACTIONS::incWidth ) && step != SET_ORIGIN )
+-        {
+-            m_stroke.SetWidth( m_stroke.GetWidth() + WIDTH_STEP );
+-            dimension->SetLineThickness( m_stroke.GetWidth() );
+-            m_view->Update( &preview );
+-            frame()->SetMsgPanel( dimension );
+-        }
+-        else if( evt->IsAction( &PCB_ACTIONS::decWidth ) && step != SET_ORIGIN )
++        return false;
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::incWidth ) && step != SET_ORIGIN )
++    {
++        m_tool.m_stroke.SetWidth( m_tool.m_stroke.GetWidth() + WIDTH_STEP );
++        dimension->SetLineThickness( m_tool.m_stroke.GetWidth() );
++        m_tool.m_view->Update( &m_preview );
++        m_tool.setMsgPanel( dimension );
++    }
++    else if( evt->IsAction( &PCB_ACTIONS::decWidth ) && step != SET_ORIGIN )
++    {
++        if( (unsigned) m_tool.m_stroke.GetWidth() > WIDTH_STEP )
+         {
+-            if( (unsigned) m_stroke.GetWidth() > WIDTH_STEP )
+-            {
+-                m_stroke.SetWidth( m_stroke.GetWidth() - WIDTH_STEP );
+-                dimension->SetLineThickness( m_stroke.GetWidth() );
+-                m_view->Update( &preview );
+-                frame()->SetMsgPanel( dimension );
+-            }
++            m_tool.m_stroke.SetWidth( m_tool.m_stroke.GetWidth() - WIDTH_STEP );
++            dimension->SetLineThickness( m_tool.m_stroke.GetWidth() );
++            m_tool.m_view->Update( &m_preview );
++            m_tool.setMsgPanel( dimension );
+         }
+-        else if( evt->IsClick( BUT_RIGHT ) )
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        if( m_tool.m_frame )
+         {
+             if( !dimension )
+-                m_toolMgr->VetoContextMenuMouseWarp();
++                m_tool.m_toolMgr->VetoContextMenuMouseWarp();
+ 
+-            m_menu->ShowContextMenu( selection() );
++            m_tool.m_menu->ShowContextMenu( m_tool.selection() );
+         }
+-        else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
+-                    || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
++                || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    {
++        return click( evt, cursorPos );
++    }
++    else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
++    {
++        switch( step )
+         {
+-            switch( step )
++        case SET_END:
++            dimension->SetEnd( cursorPos );
++
++            if( constrained || t == PCB_DIM_CENTER_T )
++                m_tool.constrainDimension( dimension );
++
++            if( t == PCB_DIM_ORTHOGONAL_T )
+             {
+-            case SET_ORIGIN:
++                PCB_DIM_ORTHOGONAL* ortho = static_cast<PCB_DIM_ORTHOGONAL*>( dimension );
++
++                BOX2I bounds( dimension->GetStart(),
++                              dimension->GetEnd() - dimension->GetStart() );
++
++                // Create a nice preview by measuring the longer dimension
++                bool vert = bounds.GetWidth() < bounds.GetHeight();
++
++                ortho->SetOrientation( vert ? PCB_DIM_ORTHOGONAL::DIR::VERTICAL
++                                            : PCB_DIM_ORTHOGONAL::DIR::HORIZONTAL );
++            }
++            else if( t == PCB_DIM_RADIAL_T )
+             {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
++                PCB_DIM_RADIAL* radialDim = static_cast<PCB_DIM_RADIAL*>( dimension );
++                VECTOR2I        textOffset( radialDim->GetArrowLength() * 10, 0 );
+ 
+-                PCB_LAYER_ID layer = m_frame->GetActiveLayer();
++                if( radialDim->GetEnd().x < radialDim->GetStart().x )
++                    textOffset = -textOffset;
+ 
+-                // Init the new item attributes
+-                auto setMeasurementAttributes =
+-                        [&]( PCB_DIMENSION_BASE* aDim )
+-                        {
+-                            aDim->SetUnitsMode( boardSettings.m_DimensionUnitsMode );
+-                            aDim->SetUnitsFormat( boardSettings.m_DimensionUnitsFormat );
+-                            aDim->SetPrecision( boardSettings.m_DimensionPrecision );
+-                            aDim->SetSuppressZeroes( boardSettings.m_DimensionSuppressZeroes );
+-                            aDim->SetTextPositionMode( boardSettings.m_DimensionTextPosition );
+-                            aDim->SetKeepTextAligned( boardSettings.m_DimensionKeepTextAligned );
+-                        };
++                radialDim->SetTextPos( radialDim->GetKnee() + textOffset );
++            }
++            else if( t == PCB_DIM_LEADER_T )
++            {
++                VECTOR2I textOffset( dimension->GetArrowLength() * 10, 0 );
+ 
+-                if( originalEvent.IsAction( &PCB_ACTIONS::drawAlignedDimension ) )
+-                {
+-                    dimension = new PCB_DIM_ALIGNED( m_frame->GetModel() );
+-                    setMeasurementAttributes( dimension );
+-                }
+-                else if( originalEvent.IsAction( &PCB_ACTIONS::drawOrthogonalDimension ) )
+-                {
+-                    dimension = new PCB_DIM_ORTHOGONAL( m_frame->GetModel() );
+-                    setMeasurementAttributes( dimension );
+-                }
+-                else if( originalEvent.IsAction( &PCB_ACTIONS::drawCenterDimension ) )
+-                {
+-                    dimension = new PCB_DIM_CENTER( m_frame->GetModel() );
+-                }
+-                else if( originalEvent.IsAction( &PCB_ACTIONS::drawRadialDimension ) )
+-                {
+-                    dimension = new PCB_DIM_RADIAL( m_frame->GetModel() );
+-                    setMeasurementAttributes( dimension );
+-                }
+-                else if( originalEvent.IsAction( &PCB_ACTIONS::drawLeader ) )
+-                {
+-                    dimension = new PCB_DIM_LEADER( m_frame->GetModel() );
+-                    dimension->SetTextPos( cursorPos );
+-                }
+-                else
+-                {
+-                    wxFAIL_MSG( wxT( "Unhandled action in DRAWING_TOOL::DrawDimension" ) );
+-                }
++                if( dimension->GetEnd().x < dimension->GetStart().x )
++                    textOffset = -textOffset;
+ 
+-                t = dimension->Type();
++                dimension->SetTextPos( dimension->GetEnd() + textOffset );
++            }
+ 
+-                dimension->SetLayer( layer );
+-                dimension->SetMirrored( m_board->IsBackLayer( layer ) );
+-                dimension->SetTextSize( boardSettings.GetTextSize( layer ) );
+-                dimension->SetTextThickness( boardSettings.GetTextThickness( layer ) );
+-                dimension->SetItalic( boardSettings.GetTextItalic( layer ) );
+-                dimension->SetLineThickness( boardSettings.GetLineThickness( layer ) );
+-                dimension->SetArrowLength( boardSettings.m_DimensionArrowLength );
+-                dimension->SetExtensionOffset( boardSettings.m_DimensionExtensionOffset );
+-                dimension->SetStart( cursorPos );
+-                dimension->SetEnd( cursorPos );
+-                dimension->Update();
++            dimension->Update();
++            break;
+ 
+-                if( !m_view->IsLayerVisible( layer ) )
+-                {
+-                    m_frame->GetAppearancePanel()->SetLayerVisible( layer, true );
+-                    m_frame->GetCanvas()->Refresh();
+-                }
++        case SET_HEIGHT:
++            if( t == PCB_DIM_ALIGNED_T )
++            {
++                PCB_DIM_ALIGNED* aligned = static_cast<PCB_DIM_ALIGNED*>( dimension );
+ 
+-                preview.Add( dimension );
+-                frame()->SetMsgPanel( dimension );
++                // Calculating the direction of travel perpendicular to the selected axis
++                double angle = aligned->GetAngle() + ( M_PI / 2 );
+ 
+-                m_controls->SetAutoPan( true );
+-                m_controls->CaptureCursor( true );
+-                break;
++                VECTOR2I delta( (VECTOR2I) cursorPos - dimension->GetEnd() );
++                double  height = ( delta.x * cos( angle ) ) + ( delta.y * sin( angle ) );
++                aligned->SetHeight( height );
++                aligned->Update();
+             }
++            else if( t == PCB_DIM_ORTHOGONAL_T )
++            {
++                PCB_DIM_ORTHOGONAL* ortho = static_cast<PCB_DIM_ORTHOGONAL*>( dimension );
++
++                BOX2I    bbox( dimension->GetStart(),
++                               dimension->GetEnd() - dimension->GetStart() );
++                VECTOR2I direction( cursorPos - bbox.Centre() );
++                bool     vert;
+ 
+-            case SET_END:
+-                // Dimensions that have origin and end in the same spot are not valid
+-                if( dimension->GetStart() == dimension->GetEnd() )
++                // Only change the orientation when we move outside the bbox
++                if( !bbox.Contains( cursorPos ) )
+                 {
+-                    --step;
+-                    break;
+-                }
++                    // If the dimension is horizontal or vertical, set correct orientation
++                    // otherwise, test if we're left/right of the bounding box or above/below it
++                    if( bbox.GetWidth() == 0 )
++                        vert = true;
++                    else if( bbox.GetHeight() == 0 )
++                        vert = false;
++                    else if( cursorPos.x > bbox.GetLeft() && cursorPos.x < bbox.GetRight() )
++                        vert = false;
++                    else if( cursorPos.y > bbox.GetTop() && cursorPos.y < bbox.GetBottom() )
++                        vert = true;
++                    else
++                        vert = std::abs( direction.y ) < std::abs( direction.x );
+ 
+-                if( t != PCB_DIM_CENTER_T && t != PCB_DIM_RADIAL_T && t != PCB_DIM_LEADER_T )
++                    ortho->SetOrientation( vert ? PCB_DIM_ORTHOGONAL::DIR::VERTICAL
++                                                : PCB_DIM_ORTHOGONAL::DIR::HORIZONTAL );
++                }
++                else
+                 {
+-                    break;
++                    vert = ortho->GetOrientation() == PCB_DIM_ORTHOGONAL::DIR::VERTICAL;
+                 }
+ 
+-                ++step;
+-                KI_FALLTHROUGH;
+-            case SET_HEIGHT:
+-                assert( dimension->GetStart() != dimension->GetEnd() );
+-                assert( dimension->GetLineThickness() > 0 );
+-
+-                preview.Remove( dimension );
+-
+-                commit.Add( dimension );
+-
+-                // Bind feature points to measured geometry so it tracks that geometry interactive draw only
+-                if( GetAutoConstraints() )
+-                    bindDimensionEndpoints( m_board, dimension, m_frame->GetModel(), commit );
++                VECTOR2I heightVector( cursorPos - dimension->GetStart() );
++                ortho->SetHeight( vert ? heightVector.x : heightVector.y );
++                ortho->Update();
++            }
+ 
+-                commit.Push( _( "Draw Dimension" ) );
++            break;
++        }
+ 
+-                // Run the edit immediately to set the leader text
+-                if( t == PCB_DIM_LEADER_T )
+-                    frame()->OnEditItemRequest( dimension );
++        // Show a preview of the item
++        m_tool.m_view->Update( &m_preview );
++    }
++    else if( dimension && evt->IsAction( &PCB_ACTIONS::layerChanged ) )
++    {
++        PCB_LAYER_ID layer = m_tool.activeLayer();
+ 
+-                m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, dimension );
++        if( !m_tool.m_view->IsLayerVisible( layer ) )
++            m_tool.showLayer( layer );
+ 
+-                break;
+-            }
++        dimension->SetLayer( layer );
++        dimension->SetTextSize( boardSettings.GetTextSize( layer ) );
++        dimension->SetTextThickness( boardSettings.GetTextThickness( layer ) );
++        dimension->SetItalic( boardSettings.GetTextItalic( layer ) );
++        dimension->SetLineThickness( boardSettings.GetLineThickness( layer ) );
++        dimension->Update();
+ 
+-            if( ++step >= FINISHED )
+-            {
+-                dimension = nullptr;
+-                step = SET_ORIGIN;
+-                m_controls->SetAutoPan( false );
+-                m_controls->CaptureCursor( false );
+-            }
+-            else if( evt->IsDblClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
+-            {
+-                m_toolMgr->PostAction( PCB_ACTIONS::cursorClick );
+-            }
++        m_tool.m_view->Update( &m_preview );
++        m_tool.setMsgPanel( dimension );
++    }
++    else if( dimension && evt->IsAction( &PCB_ACTIONS::properties ) && m_tool.m_frame )
++    {
++        if( step == SET_END || step == SET_HEIGHT )
++        {
++            m_tool.frame()->OnEditItemRequest( dimension );
++            dimension->Update();
++            m_tool.frame()->SetMsgPanel( dimension );
++            return false;
+         }
+-        else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
++        else
+         {
+-            switch( step )
+-            {
+-            case SET_END:
+-                dimension->SetEnd( cursorPos );
++            wxBell();
++        }
++    }
++    else if( dimension && evt->IsAction( &PCB_ACTIONS::changeDimensionArrows ) )
++    {
++        switch( dimension->Type() )
++        {
++        case PCB_DIM_ALIGNED_T:
++        case PCB_DIM_ORTHOGONAL_T:
++        case PCB_DIM_RADIAL_T:
++            if( dimension->GetArrowDirection() == DIM_ARROW_DIRECTION::INWARD )
++                dimension->SetArrowDirection( DIM_ARROW_DIRECTION::OUTWARD );
++            else
++                dimension->SetArrowDirection( DIM_ARROW_DIRECTION::INWARD );
++            break;
++        default:
++            // Other dimension types don't have arrows that can swap
++            if( m_tool.m_frame )
++                wxBell();
++        }
+ 
+-                if( constrained || t == PCB_DIM_CENTER_T )
+-                    constrainDimension( dimension );
++        m_tool.m_view->Update( &m_preview );
++    }
++    else if( dimension && ( ZONE_FILLER_TOOL::IsZoneFillAction( evt )
++                           || evt->IsAction( &ACTIONS::redo ) ) )
++    {
++        if( m_tool.m_frame )
++            wxBell();
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
+ 
+-                if( t == PCB_DIM_ORTHOGONAL_T )
+-                {
+-                    PCB_DIM_ORTHOGONAL* ortho = static_cast<PCB_DIM_ORTHOGONAL*>( dimension );
++    return true;
++}
+ 
+-                    BOX2I bounds( dimension->GetStart(),
+-                                  dimension->GetEnd() - dimension->GetStart() );
+ 
+-                    // Create a nice preview by measuring the longer dimension
+-                    bool vert = bounds.GetWidth() < bounds.GetHeight();
++bool DRAWING_TOOL::DIMENSION_RUN::click( TOOL_EVENT* evt, const VECTOR2I& cursorPos )
++{
++    KIGFX::VIEW_CONTROLS*  controls = m_tool.m_controls;
++    BOARD_DESIGN_SETTINGS& boardSettings = m_tool.m_board->GetDesignSettings();
++    PCB_DIMENSION_BASE*&   dimension = m_dimension;
++    int&                   step = m_step;
++    KICAD_T&               t = m_type;
++    BOARD_ITEM*            leader = nullptr;   // a leader just committed: its dialog follows
+ 
+-                    ortho->SetOrientation( vert ? PCB_DIM_ORTHOGONAL::DIR::VERTICAL
+-                                                : PCB_DIM_ORTHOGONAL::DIR::HORIZONTAL );
+-                }
+-                else if( t == PCB_DIM_RADIAL_T )
+-                {
+-                    PCB_DIM_RADIAL* radialDim = static_cast<PCB_DIM_RADIAL*>( dimension );
+-                    VECTOR2I        textOffset( radialDim->GetArrowLength() * 10, 0 );
++    switch( step )
++    {
++    case SET_ORIGIN:
++    {
++        m_tool.clearSelection();
+ 
+-                    if( radialDim->GetEnd().x < radialDim->GetStart().x )
+-                        textOffset = -textOffset;
++        PCB_LAYER_ID layer = m_tool.activeLayer();
+ 
+-                    radialDim->SetTextPos( radialDim->GetKnee() + textOffset );
+-                }
+-                else if( t == PCB_DIM_LEADER_T )
++        // Init the new item attributes
++        auto setMeasurementAttributes =
++                [&]( PCB_DIMENSION_BASE* aDim )
+                 {
+-                    VECTOR2I textOffset( dimension->GetArrowLength() * 10, 0 );
+-
+-                    if( dimension->GetEnd().x < dimension->GetStart().x )
+-                        textOffset = -textOffset;
++                    aDim->SetUnitsMode( boardSettings.m_DimensionUnitsMode );
++                    aDim->SetUnitsFormat( boardSettings.m_DimensionUnitsFormat );
++                    aDim->SetPrecision( boardSettings.m_DimensionPrecision );
++                    aDim->SetSuppressZeroes( boardSettings.m_DimensionSuppressZeroes );
++                    aDim->SetTextPositionMode( boardSettings.m_DimensionTextPosition );
++                    aDim->SetKeepTextAligned( boardSettings.m_DimensionKeepTextAligned );
++                };
+ 
+-                    dimension->SetTextPos( dimension->GetEnd() + textOffset );
+-                }
++        if( m_event.IsAction( &PCB_ACTIONS::drawAlignedDimension ) )
++        {
++            dimension = new PCB_DIM_ALIGNED( m_tool.model() );
++            setMeasurementAttributes( dimension );
++        }
++        else if( m_event.IsAction( &PCB_ACTIONS::drawOrthogonalDimension ) )
++        {
++            dimension = new PCB_DIM_ORTHOGONAL( m_tool.model() );
++            setMeasurementAttributes( dimension );
++        }
++        else if( m_event.IsAction( &PCB_ACTIONS::drawCenterDimension ) )
++        {
++            dimension = new PCB_DIM_CENTER( m_tool.model() );
++        }
++        else if( m_event.IsAction( &PCB_ACTIONS::drawRadialDimension ) )
++        {
++            dimension = new PCB_DIM_RADIAL( m_tool.model() );
++            setMeasurementAttributes( dimension );
++        }
++        else if( m_event.IsAction( &PCB_ACTIONS::drawLeader ) )
++        {
++            dimension = new PCB_DIM_LEADER( m_tool.model() );
++            dimension->SetTextPos( cursorPos );
++        }
++        else
++        {
++            wxFAIL_MSG( wxT( "Unhandled action in DRAWING_TOOL::DrawDimension" ) );
++        }
+ 
+-                dimension->Update();
+-                break;
++        t = dimension->Type();
+ 
+-            case SET_HEIGHT:
+-                if( t == PCB_DIM_ALIGNED_T )
+-                {
+-                    PCB_DIM_ALIGNED* aligned = static_cast<PCB_DIM_ALIGNED*>( dimension );
++        dimension->SetLayer( layer );
++        dimension->SetMirrored( m_tool.m_board->IsBackLayer( layer ) );
++        dimension->SetTextSize( boardSettings.GetTextSize( layer ) );
++        dimension->SetTextThickness( boardSettings.GetTextThickness( layer ) );
++        dimension->SetItalic( boardSettings.GetTextItalic( layer ) );
++        dimension->SetLineThickness( boardSettings.GetLineThickness( layer ) );
++        dimension->SetArrowLength( boardSettings.m_DimensionArrowLength );
++        dimension->SetExtensionOffset( boardSettings.m_DimensionExtensionOffset );
++        dimension->SetStart( cursorPos );
++        dimension->SetEnd( cursorPos );
++        dimension->Update();
+ 
+-                    // Calculating the direction of travel perpendicular to the selected axis
+-                    double angle = aligned->GetAngle() + ( M_PI / 2 );
++        if( !m_tool.m_view->IsLayerVisible( layer ) )
++            m_tool.showLayer( layer );
+ 
+-                    VECTOR2I delta( (VECTOR2I) cursorPos - dimension->GetEnd() );
+-                    double  height = ( delta.x * cos( angle ) ) + ( delta.y * sin( angle ) );
+-                    aligned->SetHeight( height );
+-                    aligned->Update();
+-                }
+-                else if( t == PCB_DIM_ORTHOGONAL_T )
+-                {
+-                    PCB_DIM_ORTHOGONAL* ortho = static_cast<PCB_DIM_ORTHOGONAL*>( dimension );
++        m_preview.Add( dimension );
++        m_tool.setMsgPanel( dimension );
+ 
+-                    BOX2I    bbox( dimension->GetStart(),
+-                                   dimension->GetEnd() - dimension->GetStart() );
+-                    VECTOR2I direction( cursorPos - bbox.Centre() );
+-                    bool     vert;
++        controls->SetAutoPan( true );
++        controls->CaptureCursor( true );
++        break;
++    }
+ 
+-                    // Only change the orientation when we move outside the bbox
+-                    if( !bbox.Contains( cursorPos ) )
+-                    {
+-                        // If the dimension is horizontal or vertical, set correct orientation
+-                        // otherwise, test if we're left/right of the bounding box or above/below it
+-                        if( bbox.GetWidth() == 0 )
+-                            vert = true;
+-                        else if( bbox.GetHeight() == 0 )
+-                            vert = false;
+-                        else if( cursorPos.x > bbox.GetLeft() && cursorPos.x < bbox.GetRight() )
+-                            vert = false;
+-                        else if( cursorPos.y > bbox.GetTop() && cursorPos.y < bbox.GetBottom() )
+-                            vert = true;
+-                        else
+-                            vert = std::abs( direction.y ) < std::abs( direction.x );
++    case SET_END:
++        // Dimensions that have origin and end in the same spot are not valid
++        if( dimension->GetStart() == dimension->GetEnd() )
++        {
++            --step;
++            break;
++        }
+ 
+-                        ortho->SetOrientation( vert ? PCB_DIM_ORTHOGONAL::DIR::VERTICAL
+-                                                    : PCB_DIM_ORTHOGONAL::DIR::HORIZONTAL );
+-                    }
+-                    else
+-                    {
+-                        vert = ortho->GetOrientation() == PCB_DIM_ORTHOGONAL::DIR::VERTICAL;
+-                    }
++        if( t != PCB_DIM_CENTER_T && t != PCB_DIM_RADIAL_T && t != PCB_DIM_LEADER_T )
++        {
++            break;
++        }
+ 
+-                    VECTOR2I heightVector( cursorPos - dimension->GetStart() );
+-                    ortho->SetHeight( vert ? heightVector.x : heightVector.y );
+-                    ortho->Update();
+-                }
++        ++step;
++        KI_FALLTHROUGH;
++    case SET_HEIGHT:
++        assert( dimension->GetStart() != dimension->GetEnd() );
++        assert( dimension->GetLineThickness() > 0 );
+ 
+-                break;
+-            }
++        m_preview.Remove( dimension );
+ 
+-            // Show a preview of the item
+-            m_view->Update( &preview );
+-        }
+-        else if( dimension && evt->IsAction( &PCB_ACTIONS::layerChanged ) )
+-        {
+-            PCB_LAYER_ID layer = m_frame->GetActiveLayer();
++        m_commit->Add( dimension );
+ 
+-            if( !m_view->IsLayerVisible( layer ) )
+-            {
+-                m_frame->GetAppearancePanel()->SetLayerVisible( layer, true );
+-                m_frame->GetCanvas()->Refresh();
+-            }
++        // Bind feature points to measured geometry so it tracks that geometry interactive draw only
++        if( m_tool.GetAutoConstraints() )
++            bindDimensionEndpoints( m_tool.m_board, dimension, m_tool.model(), *m_commit );
+ 
+-            dimension->SetLayer( layer );
+-            dimension->SetTextSize( boardSettings.GetTextSize( layer ) );
+-            dimension->SetTextThickness( boardSettings.GetTextThickness( layer ) );
+-            dimension->SetItalic( boardSettings.GetTextItalic( layer ) );
+-            dimension->SetLineThickness( boardSettings.GetLineThickness( layer ) );
+-            dimension->Update();
++        m_commit->Push( _( "Draw Dimension" ) );
+ 
+-            m_view->Update( &preview );
+-            frame()->SetMsgPanel( dimension );
+-        }
+-        else if( dimension && evt->IsAction( &PCB_ACTIONS::properties ) )
++        // Run the edit immediately to set the leader text (without a frame the host's dialog,
++        // which the run waits for: DialogItem())
++        if( t == PCB_DIM_LEADER_T )
+         {
+-            if( step == SET_END || step == SET_HEIGHT )
+-            {
+-                frame()->OnEditItemRequest( dimension );
+-                dimension->Update();
+-                frame()->SetMsgPanel( dimension );
+-                break;
+-            }
++            if( m_tool.m_frame )
++                m_tool.frame()->OnEditItemRequest( dimension );
+             else
+-            {
+-                wxBell();
+-            }
++                leader = dimension;
+         }
+-        else if( dimension && evt->IsAction( &PCB_ACTIONS::changeDimensionArrows ) )
+-        {
+-            switch( dimension->Type() )
+-            {
+-            case PCB_DIM_ALIGNED_T:
+-            case PCB_DIM_ORTHOGONAL_T:
+-            case PCB_DIM_RADIAL_T:
+-                if( dimension->GetArrowDirection() == DIM_ARROW_DIRECTION::INWARD )
+-                    dimension->SetArrowDirection( DIM_ARROW_DIRECTION::OUTWARD );
+-                else
+-                    dimension->SetArrowDirection( DIM_ARROW_DIRECTION::INWARD );
+-                break;
+-            default:
+-                // Other dimension types don't have arrows that can swap
+-                wxBell();
+-            }
+ 
+-            m_view->Update( &preview );
+-        }
+-        else if( dimension && ( ZONE_FILLER_TOOL::IsZoneFillAction( evt )
+-                               || evt->IsAction( &ACTIONS::redo ) ) )
++        m_tool.selectItem( dimension );
++
++        break;
++    }
++
++    if( ++step >= FINISHED )
++    {
++        dimension = nullptr;
++        step = SET_ORIGIN;
++        controls->SetAutoPan( false );
++        controls->CaptureCursor( false );
++    }
++    else if( evt->IsDblClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    {
++        if( m_tool.m_frame )
+         {
+-            wxBell();
++            m_tool.m_toolMgr->PostAction( PCB_ACTIONS::cursorClick );
+         }
+         else
+         {
+-            evt->SetPassEvent();
++            // Without an event loop the posted click is the host's next event: run it now
++            TOOL_EVENT next = ACTIONS::cursorClick.MakeEvent();
++            next.SetMousePosition( evt->HasPosition() ? evt->Position() : VECTOR2D( cursorPos ) );
++            return Event( next );
+         }
+     }
+ 
+-    if( step != SET_ORIGIN )
+-        delete dimension;
++    m_dialogItem = leader;
++    return true;
++}
+ 
+-    m_controls->SetAutoPan( false );
+-    m_controls->ForceCursorPosition( false );
+-    m_controls->CaptureCursor( false );
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
+ 
+-    m_view->Remove( &preview );
++bool DRAWING_TOOL::DIMENSION_RUN::End( bool aShutdown )
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-    if( selection().Empty() )
+-        m_frame->SetMsgPanel( board() );
++    m_preview.Clear();
+ 
+-    return 0;
++    if( m_step != SET_ORIGIN )
++        delete m_dimension;
++
++    m_dimension = nullptr;
++    m_step = SET_ORIGIN;
++    m_dialogItem = nullptr;
++
++    controls->SetAutoPan( false );
++    controls->ForceCursorPosition( false );
++    controls->CaptureCursor( false );
++    m_tool.setCursor( KICURSOR::ARROW );
++
++    m_tool.m_view->Remove( &m_preview );
++
++    if( m_tool.selection().Empty() )
++        m_tool.setMsgPanel( m_tool.board() );
++
++    return false;
+ }
+ 
+ 
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index 8701d40734282ec1be072927b119aae92a242367..8404cbc3370c45da7a1f529190c85d628c3325a9 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -296,7 +296,8 @@ public:
+     /*
+      * The shape tools one event at a time, for a host with no frame and no event loop (the
+      * SharedCopper core): lines, rectangles, circles, ellipses, arcs (in each arc mode), elliptical
+-     * arcs, Bezier curves, graphic polygons, texts, text boxes and tables, and the length tuning
++     * arcs, Bezier curves, graphic polygons, texts, text boxes, tables and dimensions (aligned,
++     * orthogonal, center, radial, leaders), and the length tuning
+      * tools (PlaceTuningPattern(), with the generator tool's router), and Place Vias (DrawVia()'s
+      * placement). HostStart() takes the tool's
+      * action event (with a position when it comes from a hotkey at the pointer), HostEvent() each
+@@ -308,7 +309,8 @@ public:
+      * Backspace after a pushed line asks the host to undo that push. Where a tool opens a new
+      * item's properties dialog (a text, a text box, a table) the run waits: HostDialogItem() is
+      * the item, which the host sets as the dialog would, and HostDialogDone() goes on as the
+-     * dialog's OK or Cancel does. Where Place Vias asks which net a via takes (it lands on
++     * dialog's OK or Cancel does. A new leader's dialog comes after its commit, as pcbnew's: the
++     * leader is on the board, and the host's OK is its own commit. Where Place Vias asks which net a via takes (it lands on
+      * several nets' zone fills) the run waits too: HostChoices() are the nets, HostChoose() the
+      * answer.
+      */
+@@ -357,7 +359,7 @@ public:
+     const BOARD_ITEM* HostItem() const;
+ 
+     /// The new item whose properties dialog the run waits for (a PCB_TEXT, PCB_TEXTBOX or
+-    /// PCB_TABLE), or nullptr.
++    /// PCB_TABLE, or a committed PCB_DIM_LEADER), or nullptr.
+     BOARD_ITEM* HostDialogItem() const;
+ 
+     /// The dialog of HostDialogItem() closed with OK (@a aOk) or Cancel.
+@@ -393,6 +395,7 @@ private:
+     class  TUNING_RUN;
+     class  TEXT_RUN;
+     class  TABLE_RUN;
++    class  DIMENSION_RUN;
+     class  VIA_PLACER;
+     class  VIA_RUN;
+ 
+diff --git a/pcbnew/tools/pcb_point_editor.cpp b/pcbnew/tools/pcb_point_editor.cpp
+index 6bd3d0eb5d0a6f73c255ed745048a1d9612d7850..c3dda653b9f0bd36d4f00dfd3bf535fca43e8283 100644
+--- a/pcbnew/tools/pcb_point_editor.cpp
++++ b/pcbnew/tools/pcb_point_editor.cpp
+@@ -5670,12 +5670,12 @@ bool PCB_POINT_EDITOR::HostBegin()
+     if( !m_selectionTool || m_inPointEditorTool || !editCanBegin() )
+         return false;
+ 
+-    // Graphic shapes, text boxes and generators (a tuning pattern's ends, a via stitch area's
+-    // outline) only: the other items' edits run actions and dialogs that need a frame
++    // Graphic shapes, text boxes, dimensions and generators (a tuning pattern's ends, a via
++    // stitch area's outline) only: the other items' edits run actions and dialogs that need a frame
+     for( EDA_ITEM* selItem : m_selectionTool->GetSelection() )
+     {
+         if( selItem->Type() != PCB_SHAPE_T && selItem->Type() != PCB_TEXTBOX_T
+-                && selItem->Type() != PCB_GENERATOR_T )
++                && selItem->Type() != PCB_GENERATOR_T && BaseType( selItem->Type() ) != PCB_DIMENSION_T )
+         {
+             return false;
+         }

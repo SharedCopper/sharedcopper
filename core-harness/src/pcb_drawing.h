@@ -9,7 +9,10 @@
  *
  * One tool runs at a time: "line" (Ctrl+Shift+L), "rectangle", "circle" (Ctrl+Shift+C),
  * "ellipse", "arc" (Ctrl+Shift+A), "ellipseArc", "bezier" (Ctrl+Shift+B), "polygon" (graphic
- * polygon, Ctrl+Shift+P), "text" (Ctrl+Shift+T), "textBox", "table", the length tuning tools
+ * polygon, Ctrl+Shift+P), "text" (Ctrl+Shift+T), "textBox", "table", the dimension tools (M11 c4)
+ * "alignedDimension", "orthogonalDimension" (Ctrl+Shift+H), "centerDimension", "radialDimension" and "leader"
+ * (a click sets the origin, the next the end, and for aligned and orthogonal ones a third the height; a center
+ * mark and a radial dimension take two clicks, a leader two and then its dialog), the length tuning tools
  * "tuneSingle" (7), "tuneDiffPair" (8) and "tuneSkew" (9) (PlaceTuningPattern(), with the board's
  * GENERATOR_TOOL: hover a track, click where the pattern starts, click where it ends), "via"
  * (Place Vias, Ctrl+Shift+X: a via in the current via size follows the pointer, snapping to tracks,
@@ -33,7 +36,8 @@
  * while placing "length" (or "skew") and "target"? (nm; ps in the time domain), "status"
  * ("short"|"long"|"tuned"), "ruleTarget" (the target is a rule's), "tracks" (the tuned path:
  * [{"layer", "width", "pts": [x0, y0, ...]}])}, "dialog"? (a new text's, text box's or table's
- * properties dialog, as text_properties.h describes it: the tool waits for PcbDrawDialog()).
+ * properties dialog, as text_properties.h describes it, or a new leader's, as dimension_properties.h: the tool
+ * waits for PcbDrawDialog()). A dimension being drawn is "inProgress" too ("preview": its lines and text).
  * A text or table being placed is "inProgress" too ("preview": its strokes or cells). Place Vias'
  * via is "preview" too (with "via": {"x", "y", "size", "drill"}), and where pcbnew asks which net
  * a via takes (it lands on several nets' zone fills and nothing else) "choices": [{"code", "name"}]
@@ -68,7 +72,8 @@ std::string PcbDrawTool( int aBoard, const std::string& aJson );
 /// "action": "cancel" (Esc)|"finish" (End)|"deleteLastPoint" (Backspace)|"closeOutline"|
 /// "arcPosture" (/)|"cycleArcMode"|"arcMode" (with "arcMode")|"incWidth" (Ctrl++)|"decWidth"
 /// (Ctrl+-)|"spacingIncrease" (1)|"spacingDecrease" (2)|"amplIncrease" (3)|"amplDecrease" (4)|
-/// "trackViaSizeChanged" (the via size changed: Place Vias' via takes it)}, {"type": "choose",
+/// "trackViaSizeChanged" (the via size changed: Place Vias' via takes it)|"changeDimensionArrows" (a dimension
+/// being drawn: its arrows inward or outward)}, {"type": "choose",
 /// "net": a code from "choices" or null (the menu cancelled: the via is not placed)},
 /// or {"type": "tuning", "settings"} (the tuning tool's settings dialog's OK: any of the "settings"
 /// fields, for the pattern being placed and the next ones). A cancel with nothing in progress ends
@@ -80,7 +85,8 @@ std::string PcbDrawEvent( int aBoard, const std::string& aJson );
 std::string PcbDrawLayer( int aBoard, int aLayer );
 
 /// The dialog the tool waits for closed: {"ok": true, "controls"} (its OK: an error leaves it
-/// open, "warnings"? is what it showed and went on with) or {"ok": false} (Cancel).
+/// open, "warnings"? is what it showed and went on with) or {"ok": false} (Cancel). A new leader's dialog
+/// (dimension_properties.h) comes after the leader is committed: its OK is a commit of its own.
 std::string PcbDrawDialog( int aBoard, const std::string& aJson );
 
 std::string PcbDrawState( int aBoard );
