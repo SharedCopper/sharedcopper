@@ -1548,6 +1548,32 @@ Findings (increment f5):
 - Set Layer Pair sends each preset's change on its own (`/pairs/<key>`, its name or Enabled), not the list, so a
   preset someone else changed while the dialog was open keeps their change (Gemini review).
 
+Decisions (increment f6, Claude, 2026-12-15; checked against master `63c5694`: Hide Net in Ratsnest exists (an item's
+menu; the Display panel's chips; view state `hiddenNets`, the viewer's `hiddenNets`); no net class hiding, no net or
+net class colors on the canvas (the viewer sets no net color map, so Board Setup's net class PCB Color shows nowhere),
+no net color mode):
+- **pcbnew's Appearance Nets tab, in the panels we have**: the Net Inspector's rows get a ratsnest visibility toggle
+  and a color swatch per net, and its net class group rows (Group by net class) the same per class; its row menu gets
+  Set Net Color…, Clear Net Color, Hide Other Nets in Ratsnest and Show All Nets in Ratsnest (APPEARANCE_CONTROLS'
+  net menu). The Display panel gets Net colors: All, Ratsnest, None (NET_COLOR_MODE). No new panel.
+- **Shared or each person's, as KiCad's files split them**: net colors are the project's (`.kicad_pro`
+  `net_settings.net_colors`: added to the shared `net-settings` piece; each color set or cleared is an op) and net
+  class colors already are (Board Setup's net class PCB Color). Hidden nets, hidden net classes and the net color mode
+  are each person's (`.kicad_prl` `board.hidden_nets`, `hidden_netclasses`, `net_color_mode`): view state.
+- **Hiding a net class is showNetclass's**: every net in the class hidden or shown in the ratsnest, and the class
+  remembered as hidden (a net added to the class later is not hidden, as in pcbnew).
+- **The viewer draws KiCad's way**: PCB_RENDER_SETTINGS' net color map, net class color map and net color mode from
+  the board's net settings and the person's mode, refreshed when the project's net settings change, on both renderers.
+
+Steps (increment f6):
+1. [ ] Core: `net_colors` in the `net-settings` piece, the viewer's net color mode and color maps (ViewerConfigure);
+   smoke: a net color set and cleared as ops on every copy, saved in `.kicad_pro` and read back by KiCad, the viewer's
+   render changing with each mode (copper and ratsnest in the net's color with All, ratsnest only with Ratsnest);
+   native == wasm
+2. [ ] The page: Net Inspector toggles, swatches and menu, net class rows, Display's Net colors; e2e (Cairo, WebGPU)
+3. [ ] Gemini 4 Neon review, docs
+4. [ ] Every suite, merge
+
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`
 (branch `m11a-web`: the pin and `patches/kicad/` applied). Done before it, in m4-followups (2026-12-12): differential
