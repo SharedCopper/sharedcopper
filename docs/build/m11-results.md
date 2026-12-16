@@ -934,3 +934,8 @@ entry, no op, and Bob's page with no ruler.
 ### Size
 
 `kicad-web-core.wasm` 45.57 MiB raw (47,786,641 bytes), built on master `283255f` (a4, a5, f2 and f3).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (73 steps, with measure and its smoke) on f4 over master's `283255f`, 2026-12-15
+4:10-7:09 PM PST (00:10Z-03:09Z, 2026-12-16): 73 green, every suite ISSUES.md listed as red included.
