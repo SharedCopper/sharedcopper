@@ -87,6 +87,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 
 ## The selection test is flaky on WebGPU (SwiftShader)
 
+**In progress — [Fix: selection test S3/S17 fail every run](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:abe9249d-d615-4002-b918-1709ecf8822d)**
+
 - **What:** `RENDERER=webgpu bash scripts/selection-test.sh` fails one gesture step on the XB2 head copy
   about every other run, a different one each time: S13 (`"fit":null`), S3 (`"shiftAdds":false`), S9
   (`"anyMoved":false`); the next run passes. Cairo runs and vme-wren's gesture steps passed every time
