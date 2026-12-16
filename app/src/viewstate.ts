@@ -27,6 +27,8 @@ export interface ViewState {
   hiddenNets?: string[];
   /** The active (routing) layer, by canonical name. */
   activeLayer?: string;
+  /** The current layer pair (pcbnew's Set Layer Pair), by canonical name. */
+  layerPair?: [string, string];
   selectionFilter?: SelectionFilter;
   renderer?: Renderer;
   /** Collapsed panels by element id. */

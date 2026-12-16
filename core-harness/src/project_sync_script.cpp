@@ -36,6 +36,7 @@
 #include "sch_viewer.h"
 
 #include <board.h>
+#include <board_design_settings.h>
 #include <footprint.h>
 #include <generators/pcb_via_stitch.h>
 #include <netinfo.h>
@@ -384,9 +385,13 @@ json padKiids( int aBoard, const json& aSel )
 /// choice fails) | ["message", text] (the last answer's info bar message is that)]} (M11 a4: a via
 /// stitch's dialog too, "net" and "guardedNet" by name) | ["tuning", settings] (M11 a5: the tuning
 /// tool's settings dialog's OK; "targetLongerBy": mm sets the target that much over the length the
-/// tool shows)}, points in mm from the board outline's top left corner, through a viewer of the drawing copy's own (as the page's: the view's scale sets pcbnew's
-/// snap and pick distances, so it is fixed here). The tool ends with the step. {"ok", "calls": the
-/// answers without their ops, "groups": each push's ops}.
+/// tool shows) | ["via", {"top", "bottom", "type"?}] (M11 f5: the via the last group added spans those
+/// layers, of that type: "through"|"blind"|"buried"|"micro")}, points in mm from the board outline's top
+/// left corner, through a viewer of the drawing copy's own (as the page's: the view's scale sets pcbnew's
+/// snap and pick distances, so it is fixed here). M11 f5: "layerPair"?: [top, bottom] by name (the tool's
+/// start's: Place Vias' pair), "viaType"?: "blind"|"buried"|"micro" (the board's current via type for the
+/// step, which Place Vias gives its vias: no control of pcbnew's sets it, so it is always "through" there).
+/// The tool ends with the step. {"ok", "calls": the answers without their ops, "groups": each push's ops}.
 json drawStep( int aBoard, const json& aStep )
 {
     using namespace SHAREDCOPPER;
@@ -452,6 +457,18 @@ json drawStep( int aBoard, const json& aStep )
         auto [x, y] = mm( aStep["at"][0], aStep["at"][1] );
         tool["at"] = { x, y };
     }
+
+    if( aStep.contains( "layerPair" ) )
+        tool["layerPair"] = { layerOf( aStep["layerPair"][0] ), layerOf( aStep["layerPair"][1] ) };
+
+    const std::map<std::string, VIATYPE> viaTypes = { { "through", VIATYPE::THROUGH },
+                                                      { "blind", VIATYPE::BLIND },
+                                                      { "buried", VIATYPE::BURIED },
+                                                      { "micro", VIATYPE::MICROVIA } };
+    BOARD_DESIGN_SETTINGS& bds = board->GetDesignSettings();
+
+    if( aStep.contains( "viaType" ) )
+        bds.m_CurrentViaType = viaTypes.at( aStep.value( "viaType", "" ) );
 
     take( PcbDrawTool( aBoard, tool.dump() ) );
 
@@ -527,6 +544,53 @@ json drawStep( int aBoard, const json& aStep )
 
             take( PcbDrawEvent( aBoard, req.dump() ) );
         }
+        else if( type == "via" )
+        {
+            // The via the last group added
+            const PCB_VIA* via = nullptr;
+
+            if( !out["groups"].empty() )
+            {
+                for( const json& op : out["groups"].back() )
+                {
+                    if( op.value( "kind", "" ) != "add" )
+                        continue;
+
+                    if( auto v = dynamic_cast<const PCB_VIA*>( board->ResolveItem( KIID( op.value( "kiid", "" ) ), true ) ) )
+                        via = v;
+                }
+            }
+
+            const std::string want = e[1].dump();
+
+            if( !via )
+            {
+                out["ok"] = false;
+                out["error"] = "no via added for " + want;
+            }
+            else
+            {
+                std::string type;
+
+                for( const auto& [name, t] : viaTypes )
+                {
+                    if( t == via->GetViaType() )
+                        type = name;
+                }
+
+                json got = { { "top", std::string( LSET::Name( via->TopLayer() ).utf8_str() ) },
+                             { "bottom", std::string( LSET::Name( via->BottomLayer() ).utf8_str() ) },
+                             { "type", type } };
+                out["via"] = got;
+
+                if( got["top"] != e[1].value( "top", json() ) || got["bottom"] != e[1].value( "bottom", json() )
+                    || ( e[1].contains( "type" ) && got["type"] != e[1]["type"] ) )
+                {
+                    out["ok"] = false;
+                    out["error"] = "expected the via " + want + ", got " + got.dump();
+                }
+            }
+        }
         else if( type == "message" )
         {
             if( message != e[1] )
@@ -591,6 +655,7 @@ json drawStep( int aBoard, const json& aStep )
 
     // The tool ends with the step (another tool, as the page's toolbar)
     take( PcbDrawTool( aBoard, R"({"tool":""})" ) );
+    bds.m_CurrentViaType = VIATYPE::THROUGH;
     return out;
 }
 
@@ -2041,6 +2106,14 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
             json rb = json::parse( BoardProjectPieceSet( aBoards[me], req.dump() ) );
             out["board"] = rb;
             out["ok"] = rb.value( "ok", false ) != step.value( "expectFail", false );
+
+            // M11 f5: the refusal's message
+            if( step.contains( "expectError" ) && rb.value( "error", json( "" ) ) != step["expectError"] )
+            {
+                out["ok"] = false;
+                out["expected"] = step["expectError"];
+            }
+
             stepOk = out["ok"];
 
             if( stepOk && !rb["ops"].empty() )
@@ -2634,7 +2707,8 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
 
                 for( const char* kiid : { "board-stackup", "board-layers", "board-finish", "board-mask-paste",
                                           "board-drill-chart", "board-formatting", "board-zones", "board-via-stacks",
-                                          "board-tuning-profiles", "board-component-classes", "board-embedded-files" } )
+                                          "board-tuning-profiles", "board-component-classes", "board-embedded-files",
+                                          "board-layer-pairs" } )
                 {
                     if( now[kiid] != loaded[kiid] )
                         differ.push_back( { { "kiid", kiid }, { "copy", now[kiid] }, { "file", loaded[kiid] } } );
@@ -2754,7 +2828,29 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
 
             out["pieces"] = first;
             out["ok"] = same;
-            stepOk = same;
+
+            // M11 f5: "expect": {"<kiid>": {"<JSON pointer>": value (null: absent)}} of the pieces
+            const json expect = step.value( "expect", json::object() );
+
+            for( const auto& [kiid, checks] : expect.items() )
+            {
+                for( const auto& [pointer, value] : checks.items() )
+                {
+                    json::json_pointer ptr( pointer );
+                    const json&        piece = first[kiid];
+                    bool               held = value.is_null() ? !piece.contains( ptr )
+                                                              : piece.contains( ptr ) && piece[ptr] == value;
+
+                    if( !held )
+                    {
+                        out["ok"] = false;
+                        out["differs"].push_back( { { "kiid", kiid }, { "pointer", pointer }, { "want", value },
+                                                    { "got", piece.contains( ptr ) ? piece[ptr] : json() } } );
+                    }
+                }
+            }
+
+            stepOk = out["ok"];
         }
         else if( what == "textProps" )
         {

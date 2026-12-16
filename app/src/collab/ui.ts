@@ -39,6 +39,7 @@ import { BoardContextMenu, TEXT_CLASSES } from "./context-menu";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
 import { MeasureTool } from "./measure";
+import { LayerPairs } from "./layer-pairs";
 import { TextPropertiesDialog } from "./text-dialog";
 import { ViaStitchPropertiesDialog } from "./via-stitch-dialog";
 import { PointEditor } from "./point-edit";
@@ -230,7 +231,7 @@ const MEASURE_PROMPT = "Measure: click start and end, or drag";
 
 const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measure", string> = {
   select: "R rotate · F flip · E properties · L lock · Right-click menu",
-  route: "V via · / posture · W width · +/- layer · End finish · Esc cancel",
+  route: "V via · Shift+V pair · / posture · W width · +/- layer · End finish · Esc cancel",
   zone: "/ 45°/free · Bksp undo corner · Double-click close · Esc cancel",
   draw: "Ctrl off grid, any angle (45° for rectangles, circles, ellipses) · Shift no snap to items · Bksp delete point · Ctrl++ / Ctrl+- width · Esc cancel",
   place: "Click to place · R rotate · F flip side · Esc cancel",
@@ -929,6 +930,23 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (!r.ok) page.status(r.error ?? "Could not update the via stitching.");
   };
   const drawHint = new DrawingHint(drawing, page.stage, () => view.layers, () => tuningDialog.open(drawing.state.tuning));
+  // pcbnew's layer pairs: the current pair is this person's (view state), the presets the project's
+  const layerPairButton = $<HTMLButtonElement>("route-layer-pair");
+  const layerPairs = new LayerPairs({
+    client: page.client,
+    session,
+    status: page.status,
+    layers: () => view.layers,
+    saved: () => viewState.state.layerPair,
+    save: (pair) => viewState.patch({ layerPair: pair }),
+    readOnly: () => watchOnly,
+    async apply(ids) {
+      drawing.layerPair = ids;
+      layerPairButton.textContent = layerPairs.describe(layerPairs.current);
+      await route.configure({ layerPair: ids });
+    },
+  });
+  layerPairButton.addEventListener("click", () => void layerPairs.dialog.open());
   const drawBtn = $<HTMLButtonElement>("tool-draw");
   const drawMenu = new PopupMenu(document.body);
   /** Start a drawing tool: from the menu, or from its key with the pointer @a at (its first point). */
@@ -1126,6 +1144,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     placement,
     setTool,
     focusProperties: () => inspector.focusPrimary(),
+    setLayerPair: () => void layerPairs.dialog.open(),
     openTextProperties: (kiid) => void textDialog.open(kiid),
     stitch: {
       open: (kiid) => void viaStitchDialog.open(kiid),
@@ -1509,6 +1528,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       return;
     }
     if (toolName === "measure" && measure.key(e)) return;
+    // pcbnew's Cycle Layer Pair Presets (Shift+V, any tool): the current pair is this person's, so watchers have it
+    if (e.shiftKey && !ctrl && !e.altKey && e.code === "KeyV") {
+      e.preventDefault();
+      void layerPairs.cycle();
+      return;
+    }
     // Watching only: nothing edits
     if (watchOnly) return;
     if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen || drawMenu.isOpen || drawing.menu.isOpen) return;
@@ -1747,6 +1772,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   if (!collapsed["history-panel"]) void history.open();
   if (saved.layers) await page.applyLayerVisibility(saved.layers);
   page.setLayersListener(() => viewState.patch({ layers: page.layerVisibility() }));
+  await layerPairs.restore();
   if (saved.activeLayer) {
     const l = view.layers.find((x) => x.kind === "copper" && x.canonical === saved.activeLayer);
     if (l && l.id !== route.activeLayer) await route.switchLayer(l.id);
@@ -1816,6 +1842,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     inspectReport,
     selectionKiids: () => tool.selection,
     measure,
+    /** pcbnew's layer pairs: the current pair, the presets, Set Layer Pair (layer-pairs.ts). */
+    layerPairs,
     /** pcbnew's Measure Tool (Ctrl+Shift+M). */
     startMeasure: () => setTool("measure"),
     downloadProjectFile: (anchor: HTMLElement) =>

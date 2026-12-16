@@ -1525,13 +1525,28 @@ so it is always F.Cu/B.Cu; Place Vias without a frame (patch 0116) takes F.Cu/B.
   LayerPresetFeedback shows (a status message here).
 
 Steps (increment f5):
-1. [ ] KiCad patch (DRAWING_TOOL's host layer pair), core piece `board-layer-pairs` (pairs read from and written to
+1. [x] KiCad patch 0128 (DRAWING_TOOL's host layer pair), core piece `board-layer-pairs` (pairs read from and written to
    the project file through PARAM_LAYER_PAIRS), Place Vias' pair from the host; smoke: presets added, renamed,
    disabled and deleted as ops on every copy, a duplicate and a non-copper pair refused with KiCad's rules, the
-   saved `.kicad_pro` read back by KiCad's PROJECT_FILE, a blind via between the host's pair; native == wasm
-2. [ ] The page: the current pair in view state and the router, Set Layer Pair card, Shift+V; e2e (Cairo, WebGPU)
-3. [ ] Gemini 4 Neon review, docs (guide, shortcuts)
-4. [ ] Every suite, merge
+   saved `.kicad_pro` read back by KiCad's PROJECT_FILE, a blind via between the host's pair; native == wasm (22/22, `scripts/layer-pairs/`)
+2. [x] The page: the current pair in view state and the router, Set Layer Pair card, Shift+V; e2e (Cairo, WebGPU; 6/6 each)
+3. [x] Gemini 4 Neon review, docs (guide, shortcuts)
+4. [ ] Every suite, merge — current
+
+Findings (increment f5):
+- pcbnew's Place Vias only places through vias: `BOARD_DESIGN_SETTINGS::m_CurrentViaType` is set in its constructor
+  (`m_CurrentViaType = VIATYPE::THROUGH;`) and nothing changes it, so VIA_PLACER's layer pair branch is dead code on
+  desktop too. Patch 0128 gives it the host's pair anyway (the smoke reaches it with a test-only `viaType`); the pair
+  shows in the router's vias (`V`, `Ctrl+V`, `Alt+Shift+V`).
+- KiCad enforces neither distinct layers nor unique presets: its dialog adds a one-layer pair with "Warning: top and
+  bottom layers are same.", and `AddLayerPair` drops a duplicate silently. The piece refuses both with a message.
+- `PARAM_LAYER_PAIRS::jsonToLayerPairs` returns early on an empty list (`if( aJson.empty() || !aJson.is_array() )
+  return;`), so deleting the last preset can't go through the parameter's load: the piece clears `m_LayerPairInfos`
+  itself. A whole project file loaded live with `[]` would keep a copy's old presets (an upstream patch candidate).
+- The server saves the project file only for ops on the pieces it lists (`server/src/model.ts` PROJECT_PIECE_KIIDS):
+  `board-layer-pairs` is one, or the presets would be lost on reload and download.
+- Set Layer Pair sends each preset's change on its own (`/pairs/<key>`, its name or Enabled), not the list, so a
+  preset someone else changed while the dialog was open keeps their change (Gemini review).
 
 Increment a (routing; what plans/m4-followups.md left) — in progress; worktree
 `C:\Users\camer\.t3\worktrees\SharedCopper\m11-a-fc25f34cd807d1f3` (branch `m11-a`), KiCad clone in its `upstream/kicad`

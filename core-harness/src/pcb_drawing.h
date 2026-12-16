@@ -56,7 +56,12 @@ namespace SHAREDCOPPER
 /// Make {"tool"} the running tool (anything in progress with the previous one is dropped), with
 /// "arcMode"?: "center"|"startEndMid"|"startEndCenter"|"tangent"|"startDirEnd" (the Draw Arc
 /// action of that mode; without one, the mode pcbnew last used), "at"?: [x, y] (started by the
-/// tool's hotkey with the pointer there, which pcbnew takes as the first point).
+/// tool's hotkey with the pointer there, which pcbnew takes as the first point), "layerPair"?:
+/// [top, bottom] (layer ids, as router.h's RouterConfigure(): the person's current pair, two
+/// different copper layers of the board; kept for later starts, F.Cu and B.Cu until one is given):
+/// Place Vias' blind and micro vias span from the active layer to the pair's top, or to its bottom
+/// when the active layer is the top (KiCad patch 0128; pcbnew's frame keeps the pair on its screen).
+/// Through vias span the board whatever the pair.
 std::string PcbDrawTool( int aBoard, const std::string& aJson );
 
 /// One event: {"type": "motion"|"click"|"double", "x", "y", "mods"} or {"type": "action",

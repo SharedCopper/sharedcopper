@@ -21,6 +21,17 @@
  *   "board-tuning-profiles"    Tuning Profiles (the project file's "tuning_profiles", keyed by name)
  *   "board-component-classes"  Component Classes (the project file's "component_class_settings")
  *   "board-embedded-files"     Embedded Files (the board file's; embedded_piece.h)
+ *   "board-layer-pairs"        the layer pair presets (the project file's "board.layer_pairs", PARAM_LAYER_PAIRS;
+ *                              pcbnew's Set Layer Pair dialog edits them, Shift+V cycles the enabled ones in order):
+ *                              {"pairs": {"<key>": {"top", "bottom" (canonical copper layer names, "In1.Cu"),
+ *                              "enabled", "order" (the list's place: ties in key order), "name"? (none: unnamed)}}}.
+ *                              <key> is the two names, the upper one in the stack (F.Cu, In1.Cu .. B.Cu) first,
+ *                              joined by "," ("F.Cu,B.Cu"), so a pair in either order is one preset and two people
+ *                              adding different pairs both keep theirs. An add sets "/pairs/<key>" whole ("order"
+ *                              and "enabled" may be left out: after the others, enabled); a pair that is a preset
+ *                              already is refused, as one naming a layer that is not one of the board's copper
+ *                              layers, or one layer twice. Edits set its fields ("/pairs/<key>/name", null to
+ *                              unname; "/pairs/<key>/enabled"); a delete sets "/pairs/<key>" to null.
  * and the pages kept in the board file (board_file_setup.h): "board-stackup", "board-layers",
  * "board-finish", "board-mask-paste", "board-drill-chart" (and "board-formatting"'s dashed lines and
  * "board-zones"' hatch offsets).
@@ -75,6 +86,11 @@ void BoardPieceNormalize( const std::string& aKiid, nlohmann::json& aState );
 /// With @a aBoard, layers a piece names must be the board's.
 std::string BoardPieceCheck( const std::string& aKiid, const nlohmann::json& aState, std::string* aInvalid,
                              BOARD* aBoard = nullptr );
+
+/// The checks of a change for what it replaces (@a aBefore the piece's state, @a aChanges Board
+/// Setup's {"<JSON pointer>": value}): a layer pair preset added again. KiCad's message, or "".
+std::string BoardPieceCheckChanges( const std::string& aKiid, const nlohmann::json& aBefore,
+                                    const nlohmann::json& aChanges, std::string* aInvalid );
 
 /// Violation Severity's rows (PANEL_SETUP_SEVERITIES over DRC_ITEM's items with severities):
 /// [{"key", "title", "heading"?}].

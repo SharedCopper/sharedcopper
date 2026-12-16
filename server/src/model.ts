@@ -100,6 +100,7 @@ export const PROJECT_PIECE_KIIDS = new Set([
   "board-via-stacks",
   "board-tuning-profiles",
   "board-component-classes",
+  "board-layer-pairs",
 ]);
 
 /** Board Setup's pieces kept in the board file (core-harness/src/board_file_setup.h), in the order the

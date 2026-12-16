@@ -60,6 +60,8 @@ export interface ContextMenuDeps {
   placement: PlacementActions;
   setTool(name: "select" | "route" | "zone" | "place"): void;
   focusProperties(): void;
+  /** pcbnew's Set Layer Pair... (layer-pairs.ts). */
+  setLayerPair(): void;
   /** pcbnew's Properties of a text, footprint field, text box or table: its dialog (text-dialog.ts). */
   openTextProperties(kiid: string): void;
   /** pcbnew's via stitch actions (via-stitch-dialog.ts): its Properties, Exclude From Stitching, Clear Via Stitching Exclusions. */
@@ -449,6 +451,7 @@ export class BoardContextMenu {
           { id: "via", label: "Place Through Via", key: "V", icon: IC.via },
           { id: "posture", label: "Flip Track Posture", key: "/", icon: IC.swap },
           { id: "next-layer", label: "Switch Layer", key: "+", icon: IC.layers },
+          { id: "layer-pair", label: "Set Layer Pair…", icon: IC.layers },
           ...(sizes ? [sizes] : []),
           "separator",
           { id: "cancel", label: "Cancel Route", key: "Esc", accel: "", danger: true, icon: IC.cancel },
@@ -456,6 +459,7 @@ export class BoardContextMenu {
       : [
           { id: "start", label: "Start Track Here", icon: IC.route },
           { id: "next-layer", label: "Switch Active Layer", key: "+", icon: IC.layers },
+          { id: "layer-pair", label: "Set Layer Pair…", icon: IC.layers },
           ...(sizes ? [sizes] : []),
           "separator",
           { id: "select-tool", label: "Return to Select Tool", key: "Esc", accel: "", icon: IC.cancel },
@@ -477,6 +481,7 @@ export class BoardContextMenu {
         else if (id === "via") void route.placeVia(0);
         else if (id === "posture") void route.flipPosture();
         else if (id === "next-layer") void route.switchLayer(-2);
+        else if (id === "layer-pair") this.deps.setLayerPair();
         else if (id === "cancel") void route.cancel();
         else if (id === "start") void route.clickAt({ x: world.x, y: world.y, mods: 0 });
         else if (id === "select-tool") this.deps.setTool("select");

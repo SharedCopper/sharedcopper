@@ -843,6 +843,31 @@ std::string SHAREDCOPPER::PcbDrawTool( int aBoard, const std::string& aJson )
             action = &PCB_ACTIONS::DrawArcForMode( m->second );
         }
 
+        // Place Vias' layer pair (the page's current one: pcbnew's frame keeps it on its screen)
+        if( req.contains( "layerPair" ) )
+        {
+            const json& pair = req["layerPair"];
+            BOARD*      board = SHAREDCOPPER::GetBoard( aBoard );
+            bool        valid = pair.is_array() && pair.size() == 2 && pair[0].is_number_integer()
+                         && pair[1].is_number_integer() && pair[0] != pair[1];
+
+            for( int i = 0; valid && i < 2; i++ )
+            {
+                int layer = pair[i].get<int>();
+                valid = IsCopperLayer( layer ) && board->IsLayerEnabled( ToLAYER_ID( layer ) );
+            }
+
+            if( !valid )
+            {
+                return json{ { "ok", false },
+                             { "error", "layerPair is two different copper layers of the board" },
+                             { "tool", "" } }
+                        .dump();
+            }
+
+            tool->SetHostLayerPair( ToLAYER_ID( pair[0].get<int>() ), ToLAYER_ID( pair[1].get<int>() ) );
+        }
+
         TOOL_EVENT evt = action->MakeEvent();
 
         // A hotkey's action has the pointer's position, a toolbar button's none

@@ -939,3 +939,35 @@ entry, no op, and Bob's page with no ruler.
 
 `scripts/compare/m10-all.sh` (73 steps, with measure and its smoke) on f4 over master's `283255f`, 2026-12-15
 4:10-7:09 PM PST (00:10Z-03:09Z, 2026-12-16): 73 green, every suite ISSUES.md listed as red included.
+
+## Increment f5: layer pairs
+
+KiCad patch 0128: without a frame, DRAWING_TOOL's Place Vias takes the host's layer pair for blind and micro vias
+(`SetHostLayerPair`; with a frame the screen's pair as before). The core: the project file's `board.layer_pairs` as the
+piece `board-layer-pairs` (`core-harness/src/board_setup.h`: presets keyed by pair, so either order is one preset and
+two people's adds both stay; duplicates, non-copper layers and one layer twice refused with a message), and Place Vias'
+`layerPair`. The page: `app/src/collab/layer-pairs.ts`: each person's current pair (view state, the router's
+`layerPair`), Set Layer Pair (the route card's Layer pair button, the route menu), and Shift+V (Cycle Layer Pair
+Presets).
+
+Findings: pcbnew's Place Vias only places through vias (`m_CurrentViaType` never changes), so the pair shows in the
+router's vias. KiCad's `PARAM_LAYER_PAIRS` can't load an empty list (it returns early), so the piece clears the presets
+itself.
+
+### Core (`scripts/layer-pairs/smoke.sh`)
+
+22 steps on video (4 copper layers): presets added, named, disabled and deleted as ops on two copies; a duplicate in
+either order, a non-copper layer, a layer the board lacks and one layer twice refused with their messages; the saved
+`.kicad_pro` read back through KiCad's PROJECT_FILE equal to the live state (3 presets, in order); blind vias from Place
+Vias between the host's pair (In1.Cu-In2.Cu, In1.Cu-B.Cu): 22/22 converge, native == wasm.
+
+### Two browsers (`scripts/layer-pairs-test.sh`, Cairo and WebGPU)
+
+L1-L6, 6/6 on both renderers: Set Layer Pair adding two presets (one named) in one op, the current pair in the router,
+the card and the view state; Bob seeing the presets and keeping his own pair; Shift+V cycling with the pair in the
+status bar; Add off for a preset in either order and one layer twice refused; Bob disabling a preset and Alice's
+Shift+V then asking for two; the route menu's entry, and a reload keeping Alice's pair.
+
+### Size
+
+`kicad-web-core.wasm` 45.60 MiB raw (47,815,633 bytes), +28,992 over f4's.

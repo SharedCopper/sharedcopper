@@ -105,6 +105,8 @@ export interface PcbDrawingEvents {
 
 export class PcbDrawingTool implements ToolHandler {
   state: PcbDrawResult = { ok: true, tool: "" };
+  /** The current layer pair (layer ids; layer-pairs.ts): Place Vias' blind and micro vias go between them. */
+  layerPair?: [number, number];
   /** The context menu while drawing (tests read its labels). */
   readonly menu: PopupMenu;
   private held = false;
@@ -155,6 +157,7 @@ export class PcbDrawingTool implements ToolHandler {
         this.core.request("sharedcopper.pcbdraw.v1.Tool", {
           tool,
           arcMode: opts.arcMode,
+          layerPair: tool === "via" ? this.layerPair : undefined,
           at: opts.at ? [opts.at.x, opts.at.y] : undefined,
         }),
       );

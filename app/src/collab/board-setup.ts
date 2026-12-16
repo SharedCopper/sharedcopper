@@ -248,7 +248,8 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
 
   protected fill(page: BoardSetupPage): HTMLElement[] {
     const sch = !!this.schematic;
-    const fill: Record<BoardSetupPage, () => HTMLElement[]> = {
+    // (the layer pair presets have no page: Set Layer Pair edits them, layer-pairs.ts)
+    const fill: Record<Exclude<BoardSetupPage, "board-layer-pairs">, () => HTMLElement[]> = {
       "net-settings": () =>
         this.netClassesPage(
           [
@@ -277,7 +278,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       "design-rules": () => this.rulesPage(),
       "board-severities": () => this.severityPage(this.severities),
     };
-    return fill[page]();
+    return page === "board-layer-pairs" ? [] : fill[page]();
   }
 
   // ---- Controls

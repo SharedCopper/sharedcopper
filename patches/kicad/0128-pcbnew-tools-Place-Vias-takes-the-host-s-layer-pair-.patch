@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 15 Dec 2026 16:18:21 -0800
+Subject: [PATCH] pcbnew tools: Place Vias takes the host's layer pair without
+ a frame
+
+Without a frame, VIA_PLACER's blind and micro vias spanned F_Cu and B_Cu
+(PCB_SCREEN's default pair): a host had no way to give the pair its user
+chose. SetHostLayerPair() sets the pair those vias span without a frame. With
+a frame nothing changes: the pair is its screen's m_Route_Layer_TOP and
+m_Route_Layer_BOTTOM.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pcbnew/tools/drawing_tool.cpp | 14 +++++++++++---
+ pcbnew/tools/drawing_tool.h   |  7 +++++++
+ 2 files changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index 8733f646c6e3836d91c8153401a93652c2d22bc2..35398d225309775c7e954ee7c6c055721df30646 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -1804,6 +1804,13 @@ void DRAWING_TOOL::HostChoose( std::optional<int> aNetCode )
+ }
+ 
+ 
++void DRAWING_TOOL::SetHostLayerPair( PCB_LAYER_ID aTop, PCB_LAYER_ID aBottom )
++{
++    m_hostPairTop = aTop;
++    m_hostPairBottom = aBottom;
++}
++
++
+ std::unique_ptr<BOARD_COMMIT> DRAWING_TOOL::makeCommit()
+ {
+     if( m_hostCommits )
+@@ -6178,9 +6185,10 @@ public:
+             PCB_LAYER_ID first_layer = m_tool.activeLayer();
+             PCB_LAYER_ID last_layer;
+ 
+-            // The layer pair (without a frame, PCB_SCREEN's default one)
+-            PCB_LAYER_ID pairTop = m_frame ? m_frame->GetScreen()->m_Route_Layer_TOP : F_Cu;
+-            PCB_LAYER_ID pairBottom = m_frame ? m_frame->GetScreen()->m_Route_Layer_BOTTOM : B_Cu;
++            // The layer pair (without a frame, the host's: SetHostLayerPair())
++            PCB_LAYER_ID pairTop = m_frame ? m_frame->GetScreen()->m_Route_Layer_TOP : m_tool.m_hostPairTop;
++            PCB_LAYER_ID pairBottom = m_frame ? m_frame->GetScreen()->m_Route_Layer_BOTTOM
++                                              : m_tool.m_hostPairBottom;
+ 
+             // prepare switch to new active layer:
+             if( first_layer != pairTop )
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index 797abbe5f8bc4d9a2c8871014e642961e02e46a2..8701d40734282ec1be072927b119aae92a242367 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -370,6 +370,11 @@ public:
+     /// not placed).
+     void HostChoose( std::optional<int> aNetCode );
+ 
++    /// The layer pair Place Vias' blind and micro vias span without a frame (with one, its
++    /// screen's m_Route_Layer_TOP and m_Route_Layer_BOTTOM, as before): F_Cu and B_Cu until the
++    /// host sets one.
++    void SetHostLayerPair( PCB_LAYER_ID aTop, PCB_LAYER_ID aBottom );
++
+ private:
+     struct SHAPE_LOOP;
+     struct MANAGED_LOOP;
+@@ -602,6 +607,8 @@ private:
+     HOST_COMMIT_FACTORY       m_hostCommits;
+     std::function<void()>     m_hostUndo;
+     wxString                  m_hostMessage;
++    PCB_LAYER_ID              m_hostPairTop = F_Cu;
++    PCB_LAYER_ID              m_hostPairBottom = B_Cu;
+ 
+     static const unsigned int WIDTH_STEP;          // Amount of width change for one -/+ key press
+     static const unsigned int COORDS_PADDING;      // Padding from coordinates limits for this tool

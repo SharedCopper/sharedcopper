@@ -140,6 +140,27 @@ With tracks or vias selected in the **Select** tool, `W` / `Shift+W` step the se
 pre-defined width, and `'` / `\` step the selected vias to the next or previous pre-defined size, as one undoable edit.
 Vias with a per-layer padstack keep their size.
 
+### Layer pairs
+
+The layer pair is the two copper layers a via goes between while you route: press `V` while routing to place a via
+and continue on the pair's other layer; with the **Route** tool idle, `V` switches to the other layer. It starts as
+`F.Cu` and `B.Cu`.
+
+**Layer pair** in **Routing & Grid** shows your current pair. Click it, or right-click in the **Route** tool and choose
+**Set Layer Pair…**, to open **Set Layer Pair**:
+
+- **Top/Front layer** and **Bottom/Back layer** set your current pair.
+- **Copper Layer Pair Presets** lists the project's presets. **Add current pair** adds the chosen layers (each pair can
+  be a preset only once, in either order). You can name a preset, turn **Enabled** off to skip it in `Shift+V`, or
+  delete it. Click a preset's layers to select them in the lists above. **OK** applies it all.
+
+Press `Shift+V` (pcbnew's Cycle Layer Pair Presets) in any tool to step your layer pair through the enabled presets;
+the status bar names the new pair. Cycling needs two or more enabled presets.
+
+Your layer pair is yours alone and is kept for the next time you open the board. The presets belong to the project:
+they are saved in its `.kicad_pro`, shared live with everyone on the board, and each **OK** that changes them is one
+undoable change. Watching only, you can still set your own pair, but not the presets.
+
 ### Length tuning
 
 KiCad's tuning patterns (meanders) lengthen a track to a target: press `7` for **Tune Length of a Single Track**, `8`
@@ -576,7 +597,7 @@ Your visual setup is private to you and never alters what teammates see:
 - **Per-user view state**: layer visibility, the **Display** panel (**Inactive layers**: **Normal**, **Dim**, or
   **Hide**; **Ratsnest**: **All layers** or **Visible layers**; nets hidden with right-click **Hide Net in Ratsnest**
   and restored via their `✕` chips; and **Opacity** sliders for **Tracks**, **Vias**, **Pads**, **Zones**, **Images**,
-  and **Filled shapes**), active copper layer, **Selection Filter**, **Renderer**, collapsed panels, **Grid**, **r·θ**
+  and **Filled shapes**), active copper layer, [layer pair](#layer-pairs), **Selection Filter**, **Renderer**, collapsed panels, **Grid**, **r·θ**
   polar display, and viewport position/zoom are saved on the server per account and board (or in your browser when
   signed out).
 - **Presence**: the toolbar shows a connection indicator and collaborator avatars; opening the **Settings** popover

@@ -1,0 +1,43 @@
+{
+  "comment": "M11 f5: the layer pair presets (board_setup.h's board-layer-pairs) and Place Vias' pair, on the video demo (four copper layers). Presets added by both people (keyed by pair, so both keep theirs; one given bottom-up), refused by KiCad's rules (a duplicate in either order, a layer that is not copper or not the board's, one layer twice), renamed, disabled, unnamed, deleted (all of them: the project file's empty list) and undone; the project file the drc step saves read back by KiCad's PROJECT_FILE (its reloadDiffers). Then blind vias with the host's pair: from In1.Cu with the pair In1.Cu/In2.Cu (to the pair's bottom), from B.Cu with In1.Cu/B.Cu (to the pair's top). (232, 64) is 3 mm from any track and 6 mm from any footprint, in both the GND (In1.Cu) and +5V (In2.Cu) fills.",
+  "steps": [
+    { "by": "a", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/F.Cu,In1.Cu": { "top": "F.Cu", "bottom": "In1.Cu", "name": "Top" } } },
+    { "by": "b", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/In1.Cu,In2.Cu": { "top": "In2.Cu", "bottom": "In1.Cu" } } },
+    { "by": "a", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/In2.Cu,B.Cu": { "top": "In2.Cu", "bottom": "B.Cu", "enabled": true, "order": 7 } } },
+    { "by": "a", "do": "piecesState", "expect": { "board-layer-pairs": {
+      "/pairs/F.Cu,In1.Cu": { "top": "F.Cu", "bottom": "In1.Cu", "name": "Top", "enabled": true, "order": 0 },
+      "/pairs/In1.Cu,In2.Cu": { "top": "In2.Cu", "bottom": "In1.Cu", "enabled": true, "order": 1 },
+      "/pairs/In2.Cu,B.Cu": { "top": "In2.Cu", "bottom": "B.Cu", "enabled": true, "order": 2 } } } },
+    { "by": "b", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/F.Cu,In1.Cu": { "top": "F.Cu", "bottom": "In1.Cu" } },
+      "expectFail": true, "expectError": "The layer pair F.Cu / In1.Cu is already a preset." },
+    { "by": "b", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/In1.Cu,F.Cu": { "top": "In1.Cu", "bottom": "F.Cu" } },
+      "expectFail": true, "expectError": "The layer pair F.Cu / In1.Cu is already a preset." },
+    { "by": "a", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/F.Cu,F.SilkS": { "top": "F.Cu", "bottom": "F.SilkS" } },
+      "expectFail": true, "expectError": "Layer pair presets are copper layers: F.SilkS is not one." },
+    { "by": "a", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/F.Cu,In3.Cu": { "top": "F.Cu", "bottom": "In3.Cu" } },
+      "expectFail": true, "expectError": "In3.Cu is not one of the board's copper layers." },
+    { "by": "b", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/In1.Cu,In1.Cu": { "top": "In1.Cu", "bottom": "In1.Cu" } },
+      "expectFail": true, "expectError": "The top and bottom layers of a layer pair preset must be different." },
+    { "by": "b", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/In1.Cu,In2.Cu/name": "Inner" } },
+    { "by": "a", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/F.Cu,In1.Cu/enabled": false } },
+    { "by": "a", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/F.Cu,In1.Cu/name": null } },
+    { "by": "b", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/In2.Cu,B.Cu": null } },
+    { "by": "a", "do": "piecesState", "expect": { "board-layer-pairs": {
+      "/pairs/F.Cu,In1.Cu": { "top": "F.Cu", "bottom": "In1.Cu", "enabled": false, "order": 0 },
+      "/pairs/In1.Cu,In2.Cu": { "top": "In2.Cu", "bottom": "In1.Cu", "name": "Inner", "enabled": true, "order": 1 },
+      "/pairs/In2.Cu,B.Cu": null } } },
+    { "by": "b", "do": "undo" },
+    { "by": "a", "do": "boardOnly", "kiid": "board-layer-pairs", "changes": { "/pairs/F.Cu,In1.Cu": null, "/pairs/In1.Cu,In2.Cu": null, "/pairs/In2.Cu,B.Cu": null } },
+    { "by": "a", "do": "piecesState", "expect": { "board-layer-pairs": { "/pairs": {} } } },
+    { "by": "a", "do": "undo" },
+    { "by": "b", "do": "piecesState", "expect": { "board-layer-pairs": {
+      "/pairs/F.Cu,In1.Cu": { "top": "F.Cu", "bottom": "In1.Cu", "enabled": false, "order": 0 },
+      "/pairs/In1.Cu,In2.Cu": { "top": "In2.Cu", "bottom": "In1.Cu", "name": "Inner", "enabled": true, "order": 1 },
+      "/pairs/In2.Cu,B.Cu": { "top": "In2.Cu", "bottom": "B.Cu", "enabled": true, "order": 2 } } } },
+    { "by": "a", "do": "draw", "tool": "via", "layer": "In1.Cu", "layerPair": ["In1.Cu", "In2.Cu"], "viaType": "blind", "expectGroups": 1, "events": [
+      ["click", 232, 64], ["choose", "GND"], ["via", { "top": "In1.Cu", "bottom": "In2.Cu", "type": "blind" }], ["action", "cancel"] ] },
+    { "by": "b", "do": "draw", "tool": "via", "layer": "B.Cu", "layerPair": ["In1.Cu", "B.Cu"], "viaType": "blind", "expectGroups": 1, "events": [
+      ["click", 234, 64], ["choose", "GND"], ["via", { "top": "In1.Cu", "bottom": "B.Cu", "type": "blind" }], ["action", "cancel"] ] },
+    { "by": "a", "do": "drc" }
+  ]
+}

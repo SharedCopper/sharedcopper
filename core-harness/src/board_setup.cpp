@@ -70,16 +70,20 @@ const char* const RULES_POINTER = "/sharedcopper/design_rules";
 const char* const TUNING_KIID = "board-tuning-profiles";
 const char* const CLASSES_KIID = "board-component-classes";
 const char* const EMBEDDED_KIID = "board-embedded-files";
+const char* const PAIRS_KIID = "board-layer-pairs";
 
 /// The tuning profiles' parameter (TUNING_PROFILES)
 const char* const TUNING_PARAM = "tuning_profiles_impedance_geometric";
+
+/// The layer pair presets' parameter (PROJECT_FILE's PARAM_LAYER_PAIRS)
+const char* const PAIRS_PATH = "board.layer_pairs";
 
 const std::vector<std::string> CLASSES_PATHS = { "sheet_component_classes", "assignments" };
 
 
 bool customIs( const std::string& aKiid )
 {
-    return aKiid == TUNING_KIID || aKiid == CLASSES_KIID || aKiid == EMBEDDED_KIID;
+    return aKiid == TUNING_KIID || aKiid == CLASSES_KIID || aKiid == EMBEDDED_KIID || aKiid == PAIRS_KIID;
 }
 
 
@@ -314,6 +318,214 @@ std::string checkClasses( const json& aState, std::string* aInvalid )
 
         if( !COMPONENT_CLASS_MANAGER::CompileAssignmentRule( data ) )
             return "Error with conditions for component class assignment " + name;
+    }
+
+    aInvalid->clear();
+    return "";
+}
+
+
+/// A layer's canonical name ("In1.Cu")
+std::string canonicalName( PCB_LAYER_ID aLayer )
+{
+    return std::string( LSET::Name( aLayer ).utf8_str() );
+}
+
+
+/// A layer pair preset's key: its layers' canonical names, the upper one in the stack (F.Cu, In1.Cu ..
+/// In30.Cu, B.Cu) first, so either order of one pair is one key (LAYER_PAIR::HasSameLayers())
+std::string pairKey( PCB_LAYER_ID aTop, PCB_LAYER_ID aBottom )
+{
+    if( IsCopperLayerLowerThan( aTop, aBottom ) )
+        std::swap( aTop, aBottom );
+
+    return canonicalName( aTop ) + "," + canonicalName( aBottom );
+}
+
+
+/// KiCad keeps the presets as a list (PARAM_LAYER_PAIRS: layer ids); the state keys them by pair, with
+/// canonical layer names ("order" keeps the list's). A copper pair named twice keeps its first entry.
+json pairsToState( const json& aParams )
+{
+    json                     pairs = json::object();
+    int                      order = 0;
+    const json::json_pointer ptr = SHAREDCOPPER::SettingsPointer( PAIRS_PATH );
+
+    if( aParams.contains( ptr ) && aParams[ptr].is_array() )
+    {
+        for( const json& entry : aParams[ptr] )
+        {
+            if( !entry.is_object() || !entry.contains( "topLayer" ) || !entry["topLayer"].is_number_integer()
+                || !entry.contains( "bottomLayer" ) || !entry["bottomLayer"].is_number_integer() )
+            {
+                continue;
+            }
+
+            int top = entry["topLayer"], bottom = entry["bottomLayer"];
+
+            if( !IsCopperLayer( top ) || !IsCopperLayer( bottom ) )
+                continue;
+
+            std::string key = pairKey( ToLAYER_ID( top ), ToLAYER_ID( bottom ) );
+
+            if( pairs.contains( key ) )
+                continue;
+
+            json pair = { { "top", canonicalName( ToLAYER_ID( top ) ) },
+                          { "bottom", canonicalName( ToLAYER_ID( bottom ) ) },
+                          { "enabled", !entry.contains( "enabled" ) || entry["enabled"] == true },
+                          { "order", order++ } };
+
+            if( entry.contains( "name" ) && entry["name"].is_string() )
+                pair["name"] = entry["name"];
+
+            pairs[key] = pair;
+        }
+    }
+
+    return json{ { "pairs", pairs } };
+}
+
+
+/// The state as PARAM_LAYER_PAIRS stores it: the list in "order" (ties in key order); what is not a pair
+/// of copper layers, or a pair already listed, left out
+json pairsFromState( const json& aState )
+{
+    std::vector<std::pair<double, json>> list;
+    std::set<std::string>                listed;
+
+    if( aState.contains( "pairs" ) && aState["pairs"].is_object() )
+    {
+        for( const auto& [key, pair] : aState["pairs"].items() )
+        {
+            if( !pair.is_object() || !pair.contains( "top" ) || !pair["top"].is_string() || !pair.contains( "bottom" )
+                || !pair["bottom"].is_string() )
+            {
+                continue;
+            }
+
+            int top = layerNamed( pair["top"] ), bottom = layerNamed( pair["bottom"] );
+
+            if( !IsCopperLayer( top ) || !IsCopperLayer( bottom )
+                || !listed.insert( pairKey( ToLAYER_ID( top ), ToLAYER_ID( bottom ) ) ).second )
+            {
+                continue;
+            }
+
+            json entry = { { "topLayer", top },
+                           { "bottomLayer", bottom },
+                           { "enabled", !pair.contains( "enabled" ) || pair["enabled"] == true } };
+
+            if( pair.contains( "name" ) && pair["name"].is_string() )
+                entry["name"] = pair["name"];
+
+            list.emplace_back( pair.contains( "order" ) && pair["order"].is_number() ? pair["order"].get<double>() : 1e9,
+                               entry );
+        }
+    }
+
+    std::stable_sort( list.begin(), list.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
+    json params = json::array();
+
+    for( const auto& [order, entry] : list )
+        params.push_back( entry );
+
+    return params;
+}
+
+
+json pairsJson( BOARD& aBoard )
+{
+    return pairsToState( SHAREDCOPPER::SettingsParamsJson( aBoard.GetProject()->GetProjectFile(), { PAIRS_PATH } ) );
+}
+
+
+std::set<std::string> pairsSet( BOARD& aBoard, const json& aState )
+{
+    PROJECT_FILE& file = aBoard.GetProject()->GetProjectFile();
+    json          params = pairsFromState( aState );
+
+    // (PARAM_LAYER_PAIRS' load leaves the presets as they are for an empty list: the last one deleted)
+    if( params.empty() )
+    {
+        if( file.m_LayerPairInfos.empty() )
+            return {};
+
+        file.m_LayerPairInfos.clear();
+        return { PAIRS_PATH };
+    }
+
+    json state = json::object();
+    state[SHAREDCOPPER::SettingsPointer( PAIRS_PATH )] = params;
+    return SHAREDCOPPER::SettingsParamsSet( file, { PAIRS_PATH }, state );
+}
+
+
+/// The duplicate's message: LAYER_PAIR_SETTINGS::AddLayerPair() keeps one preset of a pair, in either order
+std::string pairExists( const json& aPair )
+{
+    return "The layer pair " + aPair.value( "top", "" ) + " / " + aPair.value( "bottom", "" )
+           + " is already a preset.";
+}
+
+
+/// LAYER_PAIR_SETTINGS' rules (copper layers, two of them, one preset of a pair) and the Set Layer Pair
+/// dialog's (the board's copper layers), for the presets that differ from the board's now (@a aNow): a
+/// preset KiCad wrote that breaks them (its dialog adds a pair of one layer) stays as it is
+std::string checkPairs( BOARD* aBoard, const json& aState, const json& aNow, std::string* aInvalid )
+{
+    const json::json_pointer ptr( "/pairs" );
+
+    if( !aState.contains( ptr ) || !aState[ptr].is_object() )
+    {
+        *aInvalid = ptr.to_string();
+        return "Layer pair presets are kept by pair.";
+    }
+
+    const json& pairs = aState[ptr];
+
+    for( const auto& [key, pair] : pairs.items() )
+    {
+        *aInvalid = ( ptr / key ).to_string();
+
+        if( aNow.is_object() && aNow.contains( ptr / key ) && aNow[ptr / key] == pair )
+            continue;
+
+        if( !pair.is_object() || !pair.contains( "top" ) || !pair["top"].is_string() || !pair.contains( "bottom" )
+            || !pair["bottom"].is_string() || !pair.contains( "enabled" ) || !pair["enabled"].is_boolean()
+            || !pair.contains( "order" ) || !pair["order"].is_number()
+            || ( pair.contains( "name" ) && !pair["name"].is_string() ) )
+        {
+            return "A layer pair preset has \"top\" and \"bottom\" layers, \"enabled\", \"order\" and an optional "
+                   "\"name\".";
+        }
+
+        int layers[2] = { layerNamed( pair["top"] ), layerNamed( pair["bottom"] ) };
+
+        for( int i = 0; i < 2; i++ )
+        {
+            const std::string name = pair[i ? "bottom" : "top"].get<std::string>();
+
+            if( layers[i] == UNDEFINED_LAYER || !IsCopperLayer( layers[i] ) )
+                return "Layer pair presets are copper layers: " + name + " is not one.";
+
+            if( aBoard && !aBoard->IsLayerEnabled( ToLAYER_ID( layers[i] ) ) )
+                return name + " is not one of the board's copper layers.";
+        }
+
+        if( layers[0] == layers[1] )
+            return "The top and bottom layers of a layer pair preset must be different.";
+
+        const std::string canonical = pairKey( ToLAYER_ID( layers[0] ), ToLAYER_ID( layers[1] ) );
+
+        if( key != canonical )
+        {
+            if( pairs.contains( canonical ) )
+                return pairExists( pairs[canonical] );
+
+            return "The layer pair " + pair["top"].get<std::string>() + " / " + pair["bottom"].get<std::string>()
+                   + " is kept as \"" + canonical + "\".";
+        }
     }
 
     aInvalid->clear();
@@ -942,6 +1154,7 @@ const std::vector<std::string>& SHAREDCOPPER::BoardPieceKiids()
         out.push_back( TUNING_KIID );
         out.push_back( CLASSES_KIID );
         out.push_back( EMBEDDED_KIID );
+        out.push_back( PAIRS_KIID );
         out.push_back( RULES_KIID );
         out.push_back( NET_SETTINGS_KIID );
         out.push_back( TEXT_VARIABLES_KIID );
@@ -964,7 +1177,12 @@ const char* SHAREDCOPPER::BoardPieceType( const std::string& aKiid )
         return "DESIGN_RULES";
 
     if( customIs( aKiid ) )
-        return aKiid == TUNING_KIID ? "TUNING_PROFILES" : aKiid == CLASSES_KIID ? "COMPONENT_CLASSES" : "EMBEDDED_FILES";
+    {
+        return aKiid == TUNING_KIID    ? "TUNING_PROFILES"
+               : aKiid == CLASSES_KIID ? "COMPONENT_CLASSES"
+               : aKiid == PAIRS_KIID   ? "LAYER_PAIRS"
+                                       : "EMBEDDED_FILES";
+    }
 
     if( BoardFilePieceIs( aKiid ) )
         return BoardFilePieceType( aKiid );
@@ -998,6 +1216,9 @@ json SHAREDCOPPER::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
     if( aKiid == EMBEDDED_KIID )
         return EmbeddedJson( *aBoard.GetEmbeddedFiles() );
 
+    if( aKiid == PAIRS_KIID )
+        return pairsJson( aBoard );
+
     return ProjectPieceJson( *aBoard.GetProject(), aKiid );
 }
 
@@ -1017,6 +1238,9 @@ json SHAREDCOPPER::BoardPieceDefault( BOARD& aBoard, const std::string& aKiid )
 
     if( aKiid == CLASSES_KIID )
         return json{ { "sheet_component_classes", { { "enabled", false } } }, { "assignments", json::array() } };
+
+    if( aKiid == PAIRS_KIID )
+        return json{ { "pairs", json::object() } };
 
     // (the panel has no Reset to Defaults for embedded files)
     if( aKiid == EMBEDDED_KIID )
@@ -1071,6 +1295,9 @@ std::set<std::string> SHAREDCOPPER::BoardPieceSet( BOARD& aBoard, const std::str
 
     if( aKiid == EMBEDDED_KIID )
         return EmbeddedSet( *aBoard.GetEmbeddedFiles(), aState );
+
+    if( aKiid == PAIRS_KIID )
+        return pairsSet( aBoard, aState );
 
     if( !piece )
         return ProjectPieceSet( *aBoard.GetProject(), aKiid, aState );
@@ -1141,6 +1368,9 @@ std::vector<std::string> SHAREDCOPPER::BoardPiecePointers( const std::string& aK
     if( aKiid == EMBEDDED_KIID )
         return { "/files", "/embedded_fonts" };
 
+    if( aKiid == PAIRS_KIID )
+        return { "/pairs" };
+
     for( const std::string& path : piece ? piece->paths : ProjectPiecePaths( aKiid ) )
         out.push_back( SettingsPointer( path ).to_string() );
 
@@ -1153,6 +1383,35 @@ std::vector<std::string> SHAREDCOPPER::BoardPiecePointers( const std::string& aK
 
 void SHAREDCOPPER::BoardPieceNormalize( const std::string& aKiid, json& aState )
 {
+    if( aKiid == PAIRS_KIID )
+    {
+        // A preset added without them: enabled (LAYER_PAIR_SETTINGS' Add), after the others
+        if( !aState.contains( "pairs" ) || !aState["pairs"].is_object() )
+            return;
+
+        double last = -1;
+
+        for( const auto& [key, pair] : aState["pairs"].items() )
+        {
+            if( pair.is_object() && pair.contains( "order" ) && pair["order"].is_number() )
+                last = std::max( last, pair["order"].get<double>() );
+        }
+
+        for( auto& [key, pair] : aState["pairs"].items() )
+        {
+            if( !pair.is_object() )
+                continue;
+
+            if( !pair.contains( "order" ) )
+                pair["order"] = ++last;
+
+            if( !pair.contains( "enabled" ) )
+                pair["enabled"] = true;
+        }
+
+        return;
+    }
+
     if( aKiid == "board-zones" )
     {
         json::json_pointer zones( "/defaults/zones" );
@@ -1270,6 +1529,9 @@ std::string SHAREDCOPPER::BoardPieceCheck( const std::string& aKiid, const json&
     if( aKiid == EMBEDDED_KIID )
         return EmbeddedCheck( aState, aInvalid );
 
+    if( aKiid == PAIRS_KIID )
+        return checkPairs( aBoard, aState, aBoard ? pairsJson( *aBoard ) : json(), aInvalid );
+
     if( aKiid == "board-via-stacks" )
         return checkViaStacks( aBoard, aState, aInvalid );
 
@@ -1303,6 +1565,32 @@ std::string SHAREDCOPPER::BoardPieceCheck( const std::string& aKiid, const json&
 
     if( aKiid == "board-severities" )
         return checkSeverities( aState, aInvalid );
+
+    return "";
+}
+
+
+std::string SHAREDCOPPER::BoardPieceCheckChanges( const std::string& aKiid, const json& aBefore,
+                                                  const json& aChanges, std::string* aInvalid )
+{
+    if( aKiid != PAIRS_KIID || !aChanges.is_object() )
+        return "";
+
+    // A preset set whole is an add: a pair that is a preset already is refused (LAYER_PAIR_SETTINGS::
+    // AddLayerPair()); edits change its fields ("/pairs/<key>/name")
+    for( const auto& [pointer, value] : aChanges.items() )
+    {
+        if( value.is_null() || pointer.rfind( "/pairs/", 0 ) != 0 || pointer.find( '/', 7 ) != std::string::npos )
+            continue;
+
+        json::json_pointer ptr( pointer );
+
+        if( aBefore.contains( ptr ) )
+        {
+            *aInvalid = pointer;
+            return pairExists( aBefore[ptr] );
+        }
+    }
 
     return "";
 }

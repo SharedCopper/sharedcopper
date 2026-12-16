@@ -63,6 +63,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `V` | Place through via while routing; with the Route tool idle, switch to the other layer of the active pair |
 | `Ctrl+V` | Place microvia while routing; with the Route tool idle, switch the layer pair instead of pasting |
 | `Alt+Shift+V` | Place blind or buried via while routing; with the Route tool idle, switch the layer pair |
+| `Shift+V` | Cycle Layer Pair Presets: switch your layer pair to the next enabled preset (any tool) |
 | `/` | Flip track posture while routing |
 | `W` | Next track width (Route tool) |
 | `Shift+W` | Previous track width (Route tool) |

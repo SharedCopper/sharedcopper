@@ -1541,6 +1541,8 @@ export type BoardSetupPage =
   | "board-via-stacks"
   | "board-tuning-profiles"
   | "board-component-classes"
+  // the layer pair presets (M11 f5; no page of Board Setup: Set Layer Pair edits them)
+  | "board-layer-pairs"
   | "board-embedded-files"
   | "board-defaults"
   | "board-formatting"
@@ -2502,7 +2504,7 @@ export interface Requests {
   "sharedcopper.board.v1.Nets": [Record<string, never>, { nets: { code: number; name: string; netclass: string }[] }];
   "sharedcopper.zone.v1.Defaults": [{ layer: number }, { settings: ZoneSettings }];
   "sharedcopper.zone.v1.Info": [{ kiid: string }, { info: ZoneInfo | null }];
-  "sharedcopper.pcbdraw.v1.Tool": [{ tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt }, PcbDrawResult];
+  "sharedcopper.pcbdraw.v1.Tool": [{ tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt; layerPair?: [number, number] }, PcbDrawResult];
   "sharedcopper.pcbdraw.v1.Event": [PcbDrawEvent, PcbDrawResult];
   "sharedcopper.pcbdraw.v1.Layer": [{ layer: number }, PcbDrawResult];
   "sharedcopper.pcbdraw.v1.State": [Record<string, never>, PcbDrawResult];

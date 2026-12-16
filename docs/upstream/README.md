@@ -164,7 +164,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   generator's EditStart(), Update(), EditFinish() and EditCancel() are called directly rather than through
   GENERATOR_TOOL's actions, which a host's tool manager never dispatches), 0126 (the Measure tool's loop as a
   run with a step per event, which the tool's own loop and a host drive alike: the host gives the units, the
-  board editor's magnetic settings without a frame, and reads the ruler's origin, end and figures).
+  board editor's magnetic settings without a frame, and reads the ruler's origin, end and figures), 0128 (Place
+  Vias' blind and micro vias without a frame span the layer pair the host sets, where the frame's screen's
+  `m_Route_Layer_TOP` / `m_Route_Layer_BOTTOM` is the pair with one).
 - **Inspection reports without the frame:** 0123 (Clearance Resolution, Constraints Resolution and the DRC
   dialog's Inspect for a violation as functions in `tools/board_inspection_reports.cpp` taking the board, a units
   provider and the active layer, and adding the report's pages through a callback; `BOARD_INSPECTION_TOOL` keeps

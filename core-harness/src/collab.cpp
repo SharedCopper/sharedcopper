@@ -2077,6 +2077,9 @@ std::string SHAREDCOPPER::BoardProjectPieceSet( int aBoard, const std::string& a
     if( std::string problem = applyChanges( kiid, in["changes"], want, &where ); !problem.empty() )
         return fail( problem, where );
 
+    if( std::string problem = BoardPieceCheckChanges( kiid, before, in["changes"], &where ); !problem.empty() )
+        return fail( problem, where );
+
     BoardPieceNormalize( kiid, want );
 
     std::string invalid;
@@ -2094,9 +2097,9 @@ std::string SHAREDCOPPER::BoardProjectPieceSet( int aBoard, const std::string& a
 
     // The parameters' own ranges (PARAM's min and max: a value outside loads as the default), for the
     // board's pages (the shared ones' checks are the panels' alone, as in SchSetupSet(); lists the loader
-    // completes, as tuning profiles and component classes, differ by design)
+    // completes or renumbers, as tuning profiles, component classes and layer pairs, differ by design)
     if( !ProjectPieceIs( kiid ) && kiid != "board-tuning-profiles" && kiid != "board-component-classes"
-        && kiid != "board-drc-exclusions"
+        && kiid != "board-drc-exclusions" && kiid != "board-layer-pairs"
         && kiid != "board-embedded-files" )
     {
         for( const auto& [pointer, value] : in["changes"].items() )

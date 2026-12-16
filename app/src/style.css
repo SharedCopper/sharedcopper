@@ -892,6 +892,113 @@ body:not(.collab) .inspector {
   font-size: 11.5px;
 }
 
+/* Routing's layer pair (pcbnew's Set Layer Pair...), under the layer choice */
+.route-layer-pair {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.route-layer-pair button {
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 11.5px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Set Layer Pair: the top and bottom layer lists side by side, then the presets */
+.layer-pair-lists {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.layer-pair-column h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.segmented.layer-pair-list {
+  flex-direction: column;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.segmented.layer-pair-list button {
+  flex: 0 0 auto;
+  text-align: left;
+}
+
+.segmented.layer-pair-list button + button {
+  border-left: 0;
+  border-top: 1px solid var(--border);
+}
+
+.layer-pair-presets {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+
+.layer-pair-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.layer-pair-scroller {
+  overflow-x: auto;
+}
+
+/* (a table header for screen readers only) */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.layer-pair-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+}
+
+.layer-pair-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 2px 4px;
+}
+
+.layer-pair-table td {
+  padding: 2px 4px;
+}
+
+.layer-pair-table input {
+  width: 100%;
+  min-width: 6em;
+}
+
+.layer-pair-table .link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+}
+
 /* (a rule area hides the copper zone's fields) */
 .compact-form [hidden] {
   display: none;
@@ -2525,7 +2632,9 @@ dialog::backdrop {
 
   .chip,
   .segmented button,
-  .report-tab {
+  .report-tab,
+  .route-layer-pair button,
+  .layer-pair-table button {
     min-height: 30px;
   }
 }

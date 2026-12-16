@@ -349,7 +349,7 @@ export class RouteTool implements ToolHandler {
       void this.placeVia(1);
     } else if (k.toLowerCase() === "v" && mod) {
       void this.placeVia(2);
-    } else if (k.toLowerCase() === "v" && !mod) {
+    } else if (k.toLowerCase() === "v" && !mod && !e.shiftKey) {
       void this.placeVia(0);
     } else if (k === "/") {
       void this.flipPosture();
