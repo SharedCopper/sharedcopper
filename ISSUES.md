@@ -118,6 +118,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   2026-12-14 (Cairo, `m10-all.sh`): S3 (`"windowOk":false`) and S17 (`"drawn":15` of 281) failed in both runs on the
   placement-fix tree (`6ad93ab2`) and in M11 a's tree (`8dcf0a9a`, without that fix's patches): now steady, not
   flaky.
+  M11 f6's gate (2026-12-16, Cairo, sentinel tree `05442b0f`): S3 (`"windowOk":false`, `"shiftAdds":false`) in the
+  run and again on the rerun; master's app (`15500f3`) on the same core: green, then S3 (`"windowOk":false`).
 - **Repro:** run `RENDERER=webgpu bash scripts/selection-test.sh` a few times on sentinel.
 - **Why it matters:** a red WebGPU selection run doesn't tell a real regression from the flake.
 

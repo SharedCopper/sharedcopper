@@ -1096,7 +1096,7 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other sentinel checkouts of this repo with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; f1-f5 merged (worktree `.t3/worktrees/SharedCopper/m11-f-8ea0591a85ad1567`, branch `m11-f`, 2026-12-15); results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; f1-f6 merged (worktree `.t3/worktrees/SharedCopper/m11-f-8ea0591a85ad1567`, branch `m11-f`, 2026-12-15 and 16): **M11f done 2026-12-16**; results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
 Where to resume (Claude, 2026-12-14, after M11 c3):
 - **c3 is done**: texts, text boxes and tables with their properties dialogs (KiCad patch 0113,
@@ -1236,7 +1236,7 @@ Earlier note (after M11 e2):
   syntax check), teardrop and tuning defaults, severities, text variables, embedded files.
 - f. Inspection: DRC panel (markers, exclusions with comments, severities, rerun; schematic parity
   needs M10), net inspector, board statistics, clearance/constraint resolution reports, find,
-  measure tool, layer pair presets, show ratsnest per net/net class. — in progress, [M11f: inspection](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:913513ae-1f9c-4ddd-91b9-b27e7ef3ab3a)
+  measure tool, layer pair presets, show ratsnest per net/net class. — done 2026-12-16 (f1-f6 merged), [M11f: inspection](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:913513ae-1f9c-4ddd-91b9-b27e7ef3ab3a)
 - g. Fab outputs as server jobs, downloadable as a zip: Gerber (X2/X3), drill (Excellon, Gerber X2,
   drill map), footprint positions, IPC-2581, ODB++, IPC-D-356, STEP/VRML/GLB/STL, PDF/SVG/DXF plots,
   footprint report, BOM; KiCad jobsets (`.kicad_jobset`) run as server jobs.
@@ -1310,7 +1310,7 @@ Findings (increment c3):
 - Merging files across the rename: Windows checkouts are CRLF, `git show` is LF; merge all three sides as LF
   (`git merge-file` on extracted copies) or every line conflicts.
 
-Increment f (inspection) — in progress, [M11f: inspection](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:913513ae-1f9c-4ddd-91b9-b27e7ef3ab3a);
+Increment f (inspection) — done 2026-12-16 (f1-f6 merged), [M11f: inspection](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:913513ae-1f9c-4ddd-91b9-b27e7ef3ab3a);
 worktree `C:\Users\camer\.t3\worktrees\SharedCopper\m11-f-8ea0591a85ad1567` (branch `m11-f`), KiCad clone in its
 `upstream/kicad` (branch `m11f-web`: the pin and `patches/kicad/` applied), sentinel tree `~/build/SharedCopper-05442b0f`
 (c3's finished tree `…-de435a0a` moved there: sentinel's disk had 11G free). Checked against master 2026-12-14: DRC is
@@ -1572,7 +1572,7 @@ Steps (increment f6):
    native == wasm (17/17, `scripts/net-colors/`)
 2. [x] The page: Net Inspector toggles, swatches and menu, net class rows, Display's Net colors; e2e (Cairo, WebGPU; 6/6 each)
 3. [x] Gemini 4 Neon review, docs
-4. [ ] Every suite, merge
+4. [x] Every suite (76/77 over `15500f3`; selection S3, the known flake, also on master's app), merge (2026-12-16)
 
 Findings (increment f6):
 - KiCad writes a net color back as `COLOR4D::ToCSSString()` (`"#0dfa61"` reads back as `"rgb(13, 250, 97)"`), so the

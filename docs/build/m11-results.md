@@ -1011,3 +1011,9 @@ reaching Bob.
 ### Size
 
 `kicad-web-core.wasm` 45.61 MiB raw (47,822,399 bytes), +6,766 over f5's.
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (77 steps, with net-colors and its smoke) on f6 over master's `15500f3`, 2026-12-15
+11:00 PM-2026-12-16 1:59 AM PST (07:00Z-09:59Z, 2026-12-16): 76 green. selection S3 (the box drag, ISSUES.md's flake)
+failed, and again on a rerun; master's app on the same core failed S3 once in two runs, so it is not f6's.
