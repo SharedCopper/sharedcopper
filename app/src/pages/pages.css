@@ -74,6 +74,12 @@
   font-size: 13px;
 }
 
+.theme-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
 /* A member's handle beside their name */
 .handle {
   margin-left: 6px;

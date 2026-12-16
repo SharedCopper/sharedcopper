@@ -120,13 +120,23 @@ export class FootprintLibrary {
   }
 }
 
-const PREVIEW_COLORS: Record<string, string> = {
+const PREVIEW_COLORS_DARK: Record<string, string> = {
   courtyard: "#ff26e2",
   fab: "#afafaf",
   back: "#4d7fc4",
   copper: "#c83434",
   silk: "#f2eda1",
 };
+
+const PREVIEW_COLORS_LIGHT: Record<string, string> = {
+  courtyard: "#a82094",
+  fab: "#606670",
+  back: "#265eb2",
+  copper: "#c22a2a",
+  silk: "#84680c",
+};
+
+const previewLight = () => document.getElementById("stage")?.dataset.theme === "light";
 
 /** The chooser's and Change Footprint's list: one option per match (a project footprint says so). */
 export function matchOptions(found: FootprintMatch[]) {
@@ -146,7 +156,9 @@ export function matchCount(lib: FootprintLibrary, found: FootprintMatch[]) {
 /** Draw a footprint preview (polygons per layer class, nm) into a canvas, fitted. */
 export function drawPreview(canvas: HTMLCanvasElement, p: FootprintPreview | null) {
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#001023";
+  const light = previewLight();
+  const colors = light ? PREVIEW_COLORS_LIGHT : PREVIEW_COLORS_DARK;
+  ctx.fillStyle = light ? "#f6f6f3" : "#001023";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (!p?.ok) return;
   const [bx, by, bw, bh] = p.bbox;
@@ -154,7 +166,7 @@ export function drawPreview(canvas: HTMLCanvasElement, p: FootprintPreview | nul
   const ox = canvas.width / 2 - (bx + bw / 2) * k, oy = canvas.height / 2 - (by + bh / 2) * k;
   for (const cls of ["back", "copper", "fab", "silk", "courtyard"]) {
     const polys = p.layers[cls] ?? [];
-    ctx.fillStyle = PREVIEW_COLORS[cls] + (cls === "courtyard" || cls === "fab" ? "60" : "d0");
+    ctx.fillStyle = colors[cls] + (cls === "courtyard" || cls === "fab" ? "60" : "d0");
     for (const pts of polys) {
       ctx.beginPath();
       for (let i = 0; i + 1 < pts.length; i += 2) {
@@ -267,9 +279,10 @@ export class PlaceTool implements ToolHandler {
       const rx = mx * Math.cos(a) + y * Math.sin(a), ry = -mx * Math.sin(a) + y * Math.cos(a);
       return this.view.worldToCss(this.at!.x + rx, this.at!.y + ry);
     };
+    const colors = previewLight() ? PREVIEW_COLORS_LIGHT : PREVIEW_COLORS_DARK;
     ctx.save();
     for (const cls of ["courtyard", f.back ? "back" : "copper"]) {
-      ctx.strokeStyle = PREVIEW_COLORS[cls];
+      ctx.strokeStyle = colors[cls];
       ctx.lineWidth = 1.5;
       for (const pts of f.preview.layers[cls] ?? []) {
         ctx.beginPath();

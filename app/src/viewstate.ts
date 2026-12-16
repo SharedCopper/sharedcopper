@@ -16,6 +16,7 @@
 import { currentAccount } from "./account";
 import type { HighContrastMode, NetColorMode, ObjectOpacity, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
 import type { PersonalKind } from "./thumbnail-kinds";
+import type { ThemePrefs } from "./theme";
 
 export interface ViewState {
   /** Board layers by KiCad's canonical name ("F.Cu"), object toggles by their name ("Tracks"). */
@@ -47,6 +48,8 @@ export interface ViewState {
   /** What every list's project thumbnails show for this viewer (kept under LISTS_VIEW_KEY); none: each project's
    *  own choice. */
   thumbnail?: PersonalKind;
+  /** The viewer's PCB and schematic light/dark theme preferences (kept under PREFS_VIEW_KEY). */
+  themes?: ThemePrefs;
 }
 
 /** This user's view of a project's schematic. */

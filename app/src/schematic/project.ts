@@ -15,7 +15,7 @@ import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
 import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/ui";
-import type { ItemInfo, Renderer, SchAnnotateOptions, SheetInfo } from "../protocol";
+import type { CanvasTheme, ItemInfo, Renderer, SchAnnotateOptions, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import { ViewStateController, viewStateStore, type SchematicView } from "../viewstate";
 import { AnnotatePanel } from "./annotate-panel";
@@ -86,6 +86,7 @@ export async function openProject(opts: {
   color?: string;
   board: BoardSide | null;
   renderer: Renderer;
+  theme?: CanvasTheme;
   status(text: string): void;
   /** The project is gone: the page's notice ("This project was deleted"). */
   deleted(text: string): void;
@@ -224,7 +225,7 @@ export async function openProject(opts: {
     },
     !!board,
   );
-  await pane.attach(opened.sheets, opts.renderer);
+  await pane.attach(opened.sheets, opts.renderer, opts.theme);
   const tools = pane.enableEditing(session, $("sch-stage"));
   // eeschema's drawing tools: wires, buses, labels, flags, junctions, text
   drawingBar = new DrawingBar(tools.drawing, $("sch-draw"), $("sch-draw-hint"), $("sch-stage"));

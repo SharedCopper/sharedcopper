@@ -439,7 +439,7 @@ input[readonly] {
   position: absolute;
   right: 0;
   top: calc(100% + 6px);
-  width: 270px;
+  width: 288px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -477,6 +477,18 @@ input[readonly] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.popover-field {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.popover-label {
+  font-size: 12px;
+  color: var(--text);
 }
 
 .popover-meta {
@@ -1312,6 +1324,14 @@ body:not(.collab) .inspector {
   min-height: 0;
 }
 
+.stage[data-theme="light"] {
+  background: #f6f6f3;
+}
+
+.stage[data-theme="light"] .placeholder {
+  color: #4a5568;
+}
+
 .board-canvas {
   position: absolute;
   left: 0;
@@ -1387,6 +1407,10 @@ body:not(.collab) .inspector {
   flex-direction: column;
   /* eeschema's default theme background, until the first frame */
   background: #f5f4ef;
+}
+
+.sch-stage[data-theme="dark"] {
+  background: #12161c;
 }
 
 .sch-bar {
@@ -1781,6 +1805,43 @@ body.project:not(.showing-board) #selection-panel {
   display: grid;
   gap: 6px;
   margin-top: 6px;
+}
+
+.opacity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.opacity-head .dock-subhead {
+  margin-top: 0;
+}
+
+.opacity-presets {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.opacity-presets button {
+  padding: 1px 6px;
+  font-size: 11px;
+  border-radius: 4px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+}
+
+.opacity-presets button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.opacity-presets button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent-strong);
+  font-weight: 600;
 }
 
 .sliders {

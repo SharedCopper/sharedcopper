@@ -667,7 +667,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       if (!p || !q) return;
       ctx.save();
       ctx.fillStyle = b.additive ? "rgba(77, 179, 77, 0.3)" : b.subtractive ? "rgba(179, 77, 77, 0.3)" : "rgba(77, 77, 179, 0.3)";
-      ctx.strokeStyle = b.mode === "inside" ? "rgb(255, 255, 102)" : "rgb(102, 102, 255)";
+      ctx.strokeStyle = b.mode === "inside" ? (page.stage.dataset.theme === "light" ? "rgb(176, 126, 0)" : "rgb(255, 255, 102)") : "rgb(102, 102, 255)";
       ctx.lineWidth = 1;
       const x = Math.round(Math.min(p.x, q.x)) + 0.5, y = Math.round(Math.min(p.y, q.y)) + 0.5;
       const w = Math.round(Math.abs(q.x - p.x)), h = Math.round(Math.abs(q.y - p.y));

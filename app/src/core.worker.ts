@@ -1621,6 +1621,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
       if (st.schNet) c.schViewerHighlightNet(s.viewer, st.schNet);
       if (st.selected?.length) c.schSelectionSet(doc, JSON.stringify(st.selected));
     }
+    if (p.theme) s.state.options = { ...s.state.options, theme: p.theme };
     restoreViewer(c, s, previous, width, height);
     const held = s.heldOps;
     s.heldOps = [];

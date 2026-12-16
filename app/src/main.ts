@@ -9,7 +9,9 @@
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
 import { CoreClient } from "./client";
-import type { FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer } from "./protocol";
+import type { CanvasTheme, FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer } from "./protocol";
+import { ThemeController, type CanvasThemeMode } from "./theme";
+import { Segmented, Switch } from "./collab/controls";
 import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { CursorReadout } from "./coords";
 import { installTestHooks } from "./testing";
@@ -150,6 +152,74 @@ document.addEventListener("pointerdown", (e) => {
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !settingsPopover.hidden) setSettingsOpen(false);
 });
+
+// ---- Canvas light/dark themes (PCB default dark, schematic default light; optional system sync)
+const themes = new ThemeController();
+const schStage = $("sch-stage");
+let appliedPcbTheme: CanvasTheme | null = null;
+let appliedSchTheme: CanvasTheme | null = null;
+
+function applyStageThemeAttrs() {
+  const r = themes.resolved;
+  stage.dataset.theme = r.pcb;
+  schStage.dataset.theme = r.schematic;
+}
+applyStageThemeAttrs();
+
+const pcbThemeControl = new Segmented<CanvasThemeMode>(
+  "PCB canvas theme",
+  [
+    ["dark", "Dark"],
+    ["light", "Light"],
+    ["system", "System"],
+  ],
+  themes.current.pcb,
+  (v) => void themes.set({ pcb: v }),
+);
+const schThemeControl = new Segmented<CanvasThemeMode>(
+  "Schematic canvas theme",
+  [
+    ["light", "Light"],
+    ["dark", "Dark"],
+    ["system", "System"],
+  ],
+  themes.current.schematic,
+  (v) => void themes.set({ schematic: v }),
+);
+const syncThemeSwitch = new Switch("Sync both to system", themes.syncedToSystem, (on) => void themes.setSyncToSystem(on));
+$("theme-pcb").replaceWith(pcbThemeControl.el);
+$("theme-sch").replaceWith(schThemeControl.el);
+$("theme-sync").replaceWith(syncThemeSwitch.el);
+
+async function syncViewerThemes() {
+  const r = themes.resolved;
+  applyStageThemeAttrs();
+  if (view && appliedPcbTheme !== r.pcb) {
+    appliedPcbTheme = r.pcb;
+    try {
+      await client.request("sharedcopper.viewer.v1.Configure", { surface: "board", theme: r.pcb });
+      await refreshLayers();
+    } catch (err) {
+      status(`Theme update failed: ${err}`);
+    }
+  }
+  if (project && appliedSchTheme !== r.schematic) {
+    appliedSchTheme = r.schematic;
+    try {
+      await client.request("sharedcopper.viewer.v1.Configure", { surface: "sch", theme: r.schematic });
+    } catch (err) {
+      status(`Schematic theme update failed: ${err}`);
+    }
+  }
+}
+
+themes.subscribe((_resolved, prefs) => {
+  pcbThemeControl.set(prefs.pcb);
+  schThemeControl.set(prefs.schematic);
+  syncThemeSwitch.set(themes.syncedToSystem);
+  void syncViewerThemes();
+});
+void themes.hydrate();
 
 // ---- Renderer preference
 const RENDERER_KEY = "sharedcopper.renderer";
@@ -394,6 +464,8 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   const opened = await client.request("sharedcopper.board.v1.Open", { name, pcb, pro }, pro ? [pcb, pro] : [pcb]);
   board = opened.board;
   $("board-name").textContent = name.replace(/\.kicad_pcb$/, "");
+  const pcbTheme = themes.resolved.pcb;
+  appliedPcbTheme = pcbTheme;
   view = await BoardView.attach(
     client,
     stage,
@@ -451,7 +523,11 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
       },
     },
     wantedRenderer,
+    "board",
+    pcbTheme,
   );
+  // If account theme hydrated while attach was in flight, bring the new viewer in sync
+  if (themes.resolved.pcb !== appliedPcbTheme) void syncViewerThemes();
   renderLayers(view.layers);
   fitButton.disabled = false;
   status(`Loaded ${name.replace(/\.kicad_pcb$/, "")}`);
@@ -555,12 +631,15 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     $("board-name").textContent = info.title || info.name;
     document.title = `${info.name} · SharedCopper`;
   }
+  const schTheme = themes.resolved.schematic;
+  appliedSchTheme = schTheme;
   project = await openProject({
     client,
     project: info,
     user,
     board,
     renderer: wantedRenderer,
+    theme: schTheme,
     status,
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
@@ -568,6 +647,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
       if (r.fallback) status("WebGPU unavailable, using software canvas");
     },
   });
+  if (themes.resolved.schematic !== appliedSchTheme) void syncViewerThemes();
   // (Board Setup's net classes and text variables are the schematic's too: its Apply updates both)
   if (board) boardSetup?.setSchematic(project.session);
 }
@@ -910,4 +990,4 @@ loadMe().then(
   (e) => console.error("feedback: who is signed in is unknown:", e),
 );
 
-installTestHooks({ client, ready, openUrl, getView: () => view });
+installTestHooks({ client, ready, openUrl, getView: () => view, themes });

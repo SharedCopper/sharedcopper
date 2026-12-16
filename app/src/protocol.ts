@@ -392,11 +392,16 @@ export type RatsnestMode = "all" | "visible";
 /** pcbnew's net colors (NET_COLOR_MODE): on copper and the ratsnest, on the ratsnest only, or not at all. */
 export type NetColorMode = "all" | "ratsnest" | "off";
 
+/** Resolved canvas theme sent to the core viewer: "dark" (darkfield) or "light" (brightfield). */
+export type CanvasTheme = "dark" | "light";
+
 export interface ViewerOptions {
   /** Schematic: draw as kicad-cli plots (eeschema's printing mode), for the plot comparison. */
   print?: boolean;
   isolateLayer?: number;
   background?: string;
+  /** Canvas color theme ("dark" or "light"): PCB defaults to "dark", schematic to "light". */
+  theme?: CanvasTheme;
   drawingSheet?: boolean;
   ratsnest?: boolean;
   /** Schematic: the decoupling links overlay (core-harness/src/sch_decoupling.h; on by default). */
@@ -2097,7 +2102,7 @@ export interface Requests {
    * sent while it attaches apply to the new viewer.
    */
   "sharedcopper.viewer.v1.Attach": [
-    { board: number; width: number; height: number; renderer?: Renderer } & OnSurface,
+    { board: number; width: number; height: number; renderer?: Renderer; theme?: CanvasTheme } & OnSurface,
     { viewer: number; layers: LayerInfo[]; camera: Camera; renderer: Renderer; gpu?: string; fallback?: string },
   ];
   "sharedcopper.viewer.v1.Resize": [{ width: number; height: number } & OnSurface, Record<string, never>];

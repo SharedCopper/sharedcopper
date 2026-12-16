@@ -12,6 +12,7 @@
 
 import type { CoreClient } from "./client";
 import type { FrameEvent, Renderer, SheetInfo, ViewerOptions } from "./protocol";
+import type { ThemeController } from "./theme";
 import type { BoardView } from "./view";
 
 interface Hooks {
@@ -19,6 +20,7 @@ interface Hooks {
   ready: Promise<unknown>;
   openUrl(url: string): Promise<unknown>;
   getView(): BoardView | null;
+  themes?: ThemeController;
 }
 
 const NM_PER_INCH = 25.4e6;

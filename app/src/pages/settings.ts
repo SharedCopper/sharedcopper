@@ -8,10 +8,11 @@
 import type { ConnectedApp, Me, Settings, SignInMethods } from "../account-types";
 import { personalKind, setPersonalKind } from "../thumbnail";
 import { PERSONAL_KINDS, THUMBNAIL_HINTS, THUMBNAIL_LABELS, type PersonalKind } from "../thumbnail-kinds";
+import { isSyncedToSystem, loadThemePrefs, saveThemePrefs, withSystemSync, type CanvasThemeMode, type ThemePrefs } from "../theme";
 import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
 import { loginUrl } from "./menu";
-import { api, card, confirmInline, field, h, reveal, roleLabel, rowMain, segmented, statusLine, time, toSlug, unwrap } from "./ui";
+import { api, card, confirmInline, field, h, reveal, roleLabel, rowMain, segmented, statusLine, time, toSlug, toggle, unwrap } from "./ui";
 import { usageCard } from "./usage";
 
 interface Passkey {
@@ -80,6 +81,62 @@ export async function settingsPage(main: HTMLElement, me: Me) {
       ),
       user.handle ? h("p", { className: "muted small" }, "Your handle is ", h("a", { href: `/${user.handle}`, text: user.handle }), ". People invite you to their organizations with it.") : null,
       profileStatus.el,
+    ),
+  );
+
+  // ---- Editor appearance: PCB and schematic light/dark modes, and system sync (theme.ts)
+  let themePrefs: ThemePrefs = await loadThemePrefs();
+  const themeStatus = statusLine();
+  const applyThemePrefs = async (next: ThemePrefs) => {
+    themePrefs = next;
+    pcbTheme.set(next.pcb);
+    schTheme.set(next.schematic);
+    syncBoth.set(isSyncedToSystem(next));
+    try {
+      await saveThemePrefs(next);
+      themeStatus.set("Saved.");
+    } catch (err) {
+      themeStatus.set(`Not saved: ${(err as Error).message}`, true);
+    }
+  };
+  const syncBoth = toggle("Sync both editors to system light/dark mode", isSyncedToSystem(themePrefs), (on) => {
+    void applyThemePrefs(withSystemSync(on));
+  });
+  const pcbTheme = segmented<CanvasThemeMode>(
+    "PCB editor theme",
+    [
+      { value: "dark", label: "Dark (darkfield)" },
+      { value: "light", label: "Light (brightfield)" },
+      { value: "system", label: "System" },
+    ],
+    themePrefs.pcb,
+    (v) => void applyThemePrefs({ ...themePrefs, pcb: v }),
+  );
+  const schTheme = segmented<CanvasThemeMode>(
+    "Schematic editor theme",
+    [
+      { value: "light", label: "Light (brightfield)" },
+      { value: "dark", label: "Dark (darkfield)" },
+      { value: "system", label: "System" },
+    ],
+    themePrefs.schematic,
+    (v) => void applyThemePrefs({ ...themePrefs, schematic: v }),
+  );
+  main.append(
+    card(
+      "Editor appearance",
+      h("p", {
+        className: "muted",
+        text: "Choose darkfield or brightfield canvases for the PCB and schematic editors. By default, PCBs are dark and schematics are light.",
+      }),
+      syncBoth.el,
+      h(
+        "div",
+        { className: "theme-grid" },
+        h("div", { className: "field" }, h("span", { text: "PCB editor" }), pcbTheme.el),
+        h("div", { className: "field" }, h("span", { text: "Schematic editor" }), schTheme.el),
+      ),
+      themeStatus.el,
     ),
   );
 

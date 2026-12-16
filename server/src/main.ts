@@ -163,7 +163,7 @@ import { availableParallelism } from "node:os";
 import { checkGit, DbGitCommitStore, FileGitBridge, GIT_BRANCH } from "./git.ts";
 import { ProjectGitSource } from "./git-source.ts";
 import { Thumbnails } from "./thumbnails.ts";
-import { LISTS_VIEW_KEY } from "../../app/src/viewstate-keys.ts";
+import { USER_VIEW_KEYS } from "../../app/src/viewstate-keys.ts";
 import { isPersonalKind, isThumbnailKind, THUMBNAIL_IMAGE_MAX_BYTES } from "../../app/src/thumbnail-kinds.ts";
 import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
 import { githubWebhook, readWebhookSecret } from "./github-webhook.ts";
@@ -1632,7 +1632,7 @@ async function viewStateApi(req: IncomingMessage, res: ServerResponse, parts: st
   const docId = key.startsWith("project:") ? `${SCH_DOC_PREFIX}${key.slice("project:".length)}` : key;
   const viewer = await viewerOf(req);
   if (!viewer) return json(res, 401, { error: "sign in to keep your view on the server" });
-  if (key !== LISTS_VIEW_KEY) await allowed(req, docRepoId(docId), "read", key.startsWith("project:") ? "project" : "board");
+  if (!USER_VIEW_KEYS.has(key)) await allowed(req, docRepoId(docId), "read", key.startsWith("project:") ? "project" : "board");
   if (req.method === "GET") return json(res, 200, { state: (await accounts.viewState(viewer.userId, key)) ?? null });
   if (req.method === "PUT") {
     const body = await readJson(req, 64);

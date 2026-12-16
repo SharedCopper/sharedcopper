@@ -12,7 +12,7 @@
 // the ops not drawn yet, never one of them twice or neither.
 
 import type { CoreClient } from "./client";
-import type { Camera, CameraOp, FrameEvent, HitItem, LayerInfo, Renderer, Surface } from "./protocol";
+import type { Camera, CameraOp, CanvasTheme, FrameEvent, HitItem, LayerInfo, Renderer, Surface } from "./protocol";
 
 /** What a left drag does once it passes the drag threshold (ToolHandler.dragStart). */
 export type DragMode = "item" | "box" | "none";
@@ -168,10 +168,11 @@ export class BoardView {
     callbacks: ViewCallbacks = {},
     renderer: Renderer = "cairo",
     surface: Surface = "board",
+    theme?: CanvasTheme,
   ) {
     const view = new BoardView(client, host, callbacks, surface);
     view.board = board;
-    await view.attachViewer(renderer);
+    await view.attachViewer(renderer, theme);
     view.observer.observe(host);
     return view;
   }
@@ -213,7 +214,7 @@ export class BoardView {
     return p;
   }
 
-  private async attachViewer(renderer: Renderer) {
+  private async attachViewer(renderer: Renderer, theme?: CanvasTheme) {
     const { w, h } = this.pixelSize();
     this.size = { w, h };
     const res = await this.client.request("sharedcopper.viewer.v1.Attach", {
@@ -222,6 +223,7 @@ export class BoardView {
       height: h,
       renderer,
       surface: this.surface,
+      ...(theme ? { theme } : {}),
     });
     this.layers = res.layers;
     // Until the first frame lands, input maps through the viewer's camera
