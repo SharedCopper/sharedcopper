@@ -174,7 +174,28 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        with SharedCopper as its one backend now; a KiCad plugin (IPC API, `kicad-python`, KiCad 10) runs a local
        companion that serves the same `/mcad/<peer>/…` calls on loopback, reusing `server/src/mcad/` and the core:
        it reads the open board over IPC and applies accepted changes as one IPC commit (one undo step in KiCad).
-       After step 6.
+       **The plugin is deferred** (user, 2026-12-16: "defer the KiCad plugin. I just want our architecture to support
+       it"). Now: only the seam.
+   - [ ] Add-in: every server call goes through `IEcadLink` (link, baseline, pull, answer, propose, messages,
+         events), with `SharedCopperLink` its one backend; nothing else in the add-in knows URLs or link codes.
+   - [ ] Server: `server/src/mcad/` stays usable without the web server. `McadExchange` takes its board, store and
+         blob sides through interfaces (it mostly does: `McadBoardSide`, the DB, blobs, `DocHost`), so a loopback
+         companion could host it over a KiCad IPC board. Write down what a companion would implement, in this step.
+8. [ ] **Speed: a real board in SolidWorks as fast as Altium's** (user, 2026-12-16: "critical to get speed down. One
+       body/part per component seems to work. maybe we have options to simplify areas of the board? But Altium can
+       do it... we should be able to as well"). Now: 131 footprints, 703 pads take about 15 minutes to import (each pad
+       its own sketch and extrude), and a 100-pin connector's move is 101 in-place edits (88 s).
+       Targets on mcu-hil-carrier: import under 1 minute; a footprint move under 2 s; a board edit live under 5 s.
+   - Pads belong to their component: built into the component's part, so a footprint move is one transform, and
+     pads that moved rigidly with their footprint need no edit (the add-in, or the server's pull, skips them, as
+     `status()` already does).
+   - The rest of the read-only copper (tracks, vias, pads with no component, zone fills): one body per layer, not
+     per item, built without feature history (`IModeler` temporary bodies, unioned, inserted as one body feature,
+     or one sketch of merged loops per layer); a change rebuilds that layer's body. Mates never reference it.
+   - Copper areas and keepouts SolidWorks edits stay separate sketches (few, and they need identity).
+   - A copper detail setting (none / pads only / all copper), so dense boards can skip the copper they don't need.
+     Its words get a Neon review.
+   - Measure first (`SwHarness` bench on mcu-hil-carrier), keep mates-test, live-test and the prod e2e passing.
 
 ## Findings / gotchas
 
