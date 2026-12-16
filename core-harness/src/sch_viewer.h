@@ -111,6 +111,7 @@ std::string SchNetSheets( int aSchHandle, const std::string& aNet );
 ///   "print": bool          as kicad-cli's plots (eeschema's printing mode: no page limits, dangling
 ///                          ends, selection shadows or alternate pin icons), for the plot comparison
 ///   "background": "#rrggbb", "drawingSheet": bool, "antialias": "none" | "fast" | "good"
+///   "theme": "light" | "dark"   colour theme (default "light": KiCad's brightfield; "dark": darkfield)
 ///   "decoupling": bool     the decoupling links overlay (sch_decoupling.h; on by default)
 void SchViewerConfigure( int aViewer, const std::string& aJson );
 } // namespace SHAREDCOPPER

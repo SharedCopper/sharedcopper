@@ -34,6 +34,7 @@ set( SHAREDCOPPER_HARNESS_LIBS
 # WebGPU. Common code only (no pcbnew or eeschema headers).
 add_library( core_harness_view STATIC
     src/buffer_gal.cpp
+    src/color_themes.cpp
     src/gpu_canvas.cpp
     )
 

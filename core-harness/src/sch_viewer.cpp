@@ -15,6 +15,7 @@
 
 #include "sch_viewer.h"
 #include "buffer_gal.h"
+#include "color_themes.h"
 #include "sch_decoupling.h"
 #include "sch_selection.h"
 #include "gpu_canvas.h"
@@ -125,6 +126,7 @@ struct SCH_VIEWER
     wxString       highlightNet;   ///< eeschema's highlighted connection
 
     bool    printing = false;
+    bool    darkTheme = false;
     /// eeschema's "mark simulation exclusions" (an editor-only overlay), as it was before print mode
     std::optional<bool> markSimExclusions;
     bool    showSheet = true;
@@ -201,7 +203,7 @@ void applyRenderSettings( SCH_VIEWER& aViewer )
     const SCHEMATIC_SETTINGS& settings = aViewer.sch->Settings();
     EESCHEMA_SETTINGS*        cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
 
-    rs->LoadColors( ::GetColorSettings( DEFAULT_THEME ) );
+    rs->LoadColors( SHAREDCOPPER::SchColorSettings( aViewer.darkTheme && !aViewer.printing ) );
 
     rs->SetDefaultPenWidth( settings.m_DefaultLineWidth );
     rs->m_LabelSizeRatio = settings.m_LabelSizeRatio;
@@ -1284,6 +1286,18 @@ void SHAREDCOPPER::SchViewerConfigure( int aViewer, const std::string& aJson )
         redisplay = true;
     }
 
+    if( j.contains( "theme" ) && j["theme"].is_string() )
+    {
+        const bool wantDark = j["theme"].get<std::string>() == "dark";
+
+        if( wantDark != v->darkTheme )
+        {
+            v->darkTheme = wantDark;
+            applyRenderSettings( *v );
+            redisplay = true;
+        }
+    }
+
     if( j.contains( "drawingSheet" ) && j["drawingSheet"].is_boolean() )
     {
         v->showSheet = j["drawingSheet"].get<bool>();
@@ -1296,7 +1310,7 @@ void SHAREDCOPPER::SchViewerConfigure( int aViewer, const std::string& aJson )
         v->view->SetLayerVisible( SHAREDCOPPER::DECOUPLING_LAYER, v->showDecoupling );
     }
 
-    // What items draw changed (print mode): draw them again, keeping the camera
+    // What items draw changed (print mode or theme): draw them again, keeping the camera
     if( redisplay )
     {
         VECTOR2D center = v->view->GetCenter();
@@ -1304,6 +1318,7 @@ void SHAREDCOPPER::SchViewerConfigure( int aViewer, const std::string& aJson )
         displaySheet( *v, v->sheet );
         v->view->SetScale( scale );
         v->view->SetCenter( center );
+        v->view->MarkGeometryDirty();
     }
 
     v->view->MarkDirty();

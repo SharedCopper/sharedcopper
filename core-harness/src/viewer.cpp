@@ -12,6 +12,7 @@
 
 #include "viewer.h"
 #include "buffer_gal.h"
+#include "color_themes.h"
 #include "decoupling.h"
 #include "gpu_canvas.h"
 #include "harness.h"
@@ -121,6 +122,7 @@ struct VIEWER
     /// The history's visual diff (ViewerShowDiff), or null
     std::shared_ptr<KIGFX::VIEW_OVERLAY> diff;
     COLOR_SETTINGS*                     colors = nullptr;
+    bool                                lightTheme = false;
     COLOR4D                             background;
     bool                                customBackground = false;
     int                                 isolated = -1;
@@ -628,7 +630,7 @@ void applyVisibility( VIEWER& aViewer )
 /// The colour theme pcbnew's canvas would use without a frame (PCB_DRAW_PANEL_GAL::UpdateColors).
 void loadColors( VIEWER& aViewer )
 {
-    aViewer.colors = ::GetColorSettings( DEFAULT_THEME );
+    aViewer.colors = SHAREDCOPPER::PcbColorSettings( aViewer.lightTheme );
 
     auto* rs = static_cast<PCB_RENDER_SETTINGS*>( aViewer.painter->GetSettings() );
     rs->LoadColors( aViewer.colors );
@@ -1211,6 +1213,21 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
     // pcbnew's Appearance panel display options (what PCB_BASE_FRAME::SetDisplayOptions applies and
     // the project's .kicad_prl keeps): object opacities, inactive layers (high contrast), ratsnest
     bool recolour = false;
+    bool themeChanged = false;
+    bool ratsnestColours = false;
+
+    if( j.contains( "theme" ) && j["theme"].is_string() )
+    {
+        const bool wantLight = j["theme"].get<std::string>() == "light";
+
+        if( wantLight != v->lightTheme )
+        {
+            v->lightTheme = wantLight;
+            themeChanged = true;
+            recolour = true;
+            ratsnestColours = true;
+        }
+    }
 
     if( j.contains( "opacity" ) && j["opacity"].is_object() )
     {
@@ -1252,8 +1269,6 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
 
     // pcbnew's Appearance panel's Net colors (Nets tab): where the nets' and net classes' colors show
     // (PCB_DISPLAY_OPTIONS::m_NetColorMode; the project's .kicad_prl keeps it per person)
-    bool ratsnestColours = false;
-
     if( j.contains( "netColorMode" ) && j["netColorMode"].is_string() )
     {
         const std::string mode = j["netColorMode"].get<std::string>();
@@ -1286,15 +1301,31 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
         // A previewed layer's faded opacity is laid over these: take it off and put it back
         const int preview = v->previewLayer;
         showPreview( *v, false );
+
+        if( themeChanged )
+            loadColors( *v );
+
         static_cast<PCB_RENDER_SETTINGS*>( v->painter->GetSettings() )->LoadDisplayOptions( v->displayOptions );
         applyHighContrastLayers( *v );
 
         if( preview >= 0 )
             showPreview( *v, true );
 
-        // Colour, opacity and contrast recolour only (PCB_BASE_FRAME::displayOptionsRequireRecache);
-        // hidden inactive layers also change what is visible
-        v->view->UpdateAllLayersColorAndVisibility();
+        if( themeChanged )
+        {
+            v->view->UpdateAllItems( KIGFX::ALL );
+
+            if( v->decoupling )
+                v->view->Update( v->decoupling.get() );
+
+            v->view->MarkGeometryDirty();
+        }
+        else
+        {
+            // Colour, opacity and contrast recolour only (PCB_BASE_FRAME::displayOptionsRequireRecache);
+            // hidden inactive layers also change what is visible
+            v->view->UpdateAllLayersColorAndVisibility();
+        }
     }
 
     // (the ratsnest is one item drawn in its own colors, which a recolour leaves as they were)

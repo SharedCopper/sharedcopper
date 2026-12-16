@@ -104,6 +104,7 @@ std::string ViewerHighlight( int aViewer );
 ///                    vias and zones on it; no holes, net names, drawing sheet or ratsnest), for
 ///                    comparing against kicad-cli's single-layer plots; -1 restores the defaults
 ///   "background": "#rrggbb"            canvas colour
+///   "theme": "dark" | "light"          colour theme (default "dark": KiCad's darkfield; "light": brightfield)
 ///   "drawingSheet": bool, "ratsnest": bool
 ///   "opacity": {"tracks", "vias", "pads", "zones", "images", "shapes": 0..1}   pcbnew's object opacities
 ///   "highContrast": "normal" | "dimmed" | "hidden"   inactive layers (pcbnew's high contrast mode)
