@@ -3,6 +3,18 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
+## A dimension's end click can land where the next click is (Cairo, quick clicks)
+
+- **What:** in the first run of the drawing e2e's D15 (2026-12-16, Cairo only), Draw Aligned Dimensions with three
+  quick clicks (start, end 16 mm right, then the height 8 mm back and 4 mm up), each a Playwright move then click
+  with no wait between, made a diagonal dimension from the start to the third click's point, height 0 (bbox 11.4 by
+  4.9 mm, "0.4 in"), in one group. WebGPU drew the expected 16 mm dimension. Waiting for the drawing tool to go idle
+  after each click made Cairo right too.
+- **Repro:** in `app/test/pcb-drawing.mjs` D15, drop the `idle(alice)` waits between the clicks and run
+  `scripts/pcb-drawing-test.sh cairo` on sentinel; the step's screenshot is `dimension.png`.
+- **Why it matters:** a person clicking quickly while the page is busy rendering could get a different shape than
+  they clicked; the other drawing tools' tests (D1-D14) click the same way without waits and pass.
+
 ## The image build still fetches from hosts that aren't ours
 
 - **What:** after the issues sweep (2026-12-12) the image builds without the apt snapshots or the pinned downloads'
