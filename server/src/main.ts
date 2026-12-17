@@ -181,7 +181,7 @@ import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
-import { FeedbackDb, feedbackRoute, FeedbackUpstream, upstreamUrlFromEnv, type FeedbackHttp } from "./feedback.ts";
+import { FeedbackDb, feedbackRoute, FeedbackUpstream, peerReport, upstreamUrlFromEnv, type FeedbackHttp } from "./feedback.ts";
 import { supportRoute } from "./support.ts";
 import { bad, cacheHeaders, isolation, json, readBytes, readJson, sendFile, sendPage, types } from "./http.ts";
 import { folderAt, repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
@@ -990,10 +990,10 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
   if (fileDocs.has(id) && req.method === "DELETE" && parts[3] !== "history")
     return json(res, 400, { error: "a document from the command line (--doc) cannot be deleted" });
   // Its repo's access: deleting needs admin, MCAD's changes write, changing the board write (boardApi), the rest read
-  // An MCAD tool's own call (baseline, pull, answer, proposals, reading its messages and events) on an "api" peer: its link code
+  // An MCAD tool's own call (baseline, pull, answer, proposals, reports, reading its messages and events) on an "api" peer: its link code
   // is its credential, checked by the exchange (mcadPeerCall); it has no account, and its Bearer code is not an API key
   if (parts[3] === "mcad" && mcad && mcadPeerCall(mcad, req, id, parts.slice(4)))
-    return mcadApi(mcad, json, req, res, id, parts.slice(4), query, null);
+    return mcadApi(mcad, json, req, res, id, parts.slice(4), query, null, feedbackHttp && ((peer, rq, rs) => peerReport(feedbackHttp!, peer, rq, rs)));
   const deleting = req.method === "DELETE" && parts[3] !== "history" && parts[3] !== "mcad";
   const mutating = req.method !== "GET" && req.method !== "HEAD";
   const need: Level = deleting ? "admin" : parts[3] === "mcad" && mutating ? "write" : "read";

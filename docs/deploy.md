@@ -717,6 +717,8 @@ Core board and project endpoints (see the feature sections below for exports, au
 - `GET /api/feedback` (signed in: `{upstream}`), `POST /api/feedback` (signed in; multipart: `feedback` JSON,
   `screenshot-0`..`screenshot-2` WebP or PNG images of at most 2 MB, optional `file` of at most 20 MB; 10 an hour per
   user): `201 {id}`
+- `GET|POST /api/boards/<id>/mcad/<peer>/report` (an MCAD tool's problem reports, with its link code instead of an
+  account: [MCAD sync](#mcad-sync-solidworks-and-other-idx-tools)): as `/api/feedback`, 10 an hour per tool
 - Server admins: `GET /api/admin/feedback?status=new|read|done&before=<id>`, `GET|PATCH /api/admin/feedback/<id>`
   (`{status}`), `GET /api/admin/feedback/<id>/screenshot/<n>`, `GET /api/admin/feedback/<id>/file`
 - A support key (`Authorization: Bearer scp_...`, [above](#organizations-and-uploads)): `GET
@@ -818,7 +820,14 @@ GET    /mcad/<peer>/messages[/<n>]        as above, with its link code instead o
 GET    /mcad/<peer>/events                live sync, server-sent events: hello {seq, model, waiting}, board {seq}
                                           (at most one a second), answer {n, accepted, rejected}, unlinked {};
                                           a ": ping" comment every 20 s keeps proxies from closing it
+GET    /mcad/<peer>/report                whether the server takes problem reports, and copies for the developers
+POST   /mcad/<peer>/report                a problem report its user chose to send (multipart, as POST /api/feedback)
 ```
+
+**Problem reports:** when something breaks in SolidWorks, the add-in's **Report a problem** collects its log and the
+versions involved, shows them, and sends them only when the user says so. They land with the server's other feedback
+([Feedback](#feedback)), under the tool's name on its board; a copy goes to the SharedCopper developers only if the user
+asks for that too.
 
 ## Importing files into a project (B3a)
 

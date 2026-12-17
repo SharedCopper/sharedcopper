@@ -71,7 +71,8 @@ export interface FeedbackSubmit {
   /** The page's path and query. */
   page: string;
   picks: FeedbackPick[];
-  /** The details the sender left on, by section (app, browser, graphics, errors, collab). */
+  /** The details the sender left on, by section (app, browser, graphics, errors, collab; the SolidWorks add-in's:
+   *  solidworks, failures). */
   metadata: Record<string, unknown>;
   /** Send a copy to the SharedCopper developers. */
   upstream: boolean;
@@ -99,6 +100,8 @@ export interface FeedbackSummary {
   createdAt: number;
   status: FeedbackStatus;
   user: { id: string; name: string; handle: string | null } | null;
+  /** A report from an MCAD tool (the SolidWorks add-in), which has no user: the tool's name on its board. */
+  tool: string | null;
   screenshots: number;
   picks: number;
   hasFile: boolean;

@@ -47,5 +47,8 @@ shows the message, who sent it and from which page, the screenshots (select one 
 (**Show on the board** opens the board zoomed to that item, with it selected), the details they included, the
 attached file, and whether a copy went to the SharedCopper developers. Set **Done** once it's handled.
 
+Problem reports from the SolidWorks add-in are listed here too, under the tool's name on its board. They hold the
+SolidWorks, add-in, and Windows versions, the failures, and the add-in's log (the attached `.zip`).
+
 To stop offering the copy for the developers on your server, see `FEEDBACK_UPSTREAM_URL` in
 [Running SharedCopper as a service](../deploy.md#feedback).

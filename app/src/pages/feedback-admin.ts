@@ -15,7 +15,7 @@ import { api, card, crumbs, h, rowMain, segmented, statusLine, time } from "./ui
 const KIND: Record<FeedbackKind, string> = { bug: "Bug", idea: "Idea", question: "Question", other: "Other" };
 const STATUS: Record<FeedbackStatus, string> = { new: "New", read: "Read", done: "Done" };
 /** The dialog's names for the details a sender included (feedback/dialog.ts). */
-const DETAILS: Record<string, string> = { app: "App and page", browser: "Browser and device", graphics: "Graphics", errors: "Recent errors", collab: "Live session" };
+const DETAILS: Record<string, string> = { app: "App and page", browser: "Browser and device", graphics: "Graphics", errors: "Recent errors", collab: "Live session", peer: "MCAD tool", solidworks: "SolidWorks and add-in", failures: "Recent failures" };
 /** The developers' copy, in the list. */
 const COPY: Record<string, string> = { pending: "developer copy pending", sent: "sent to developers", failed: "developer copy failed" };
 
@@ -83,7 +83,7 @@ async function listPage(main: HTMLElement) {
         rowMain(
           [h("span", { className: "badge", text: KIND[f.kind] }), " ", h("a", { href, text: first.length > 120 ? `${first.slice(0, 119)}…` : first || "(no text)" })],
           [
-            f.user ? `${f.user.name}${f.user.handle ? ` (${f.user.handle})` : ""}` : "Deleted account",
+            f.user ? `${f.user.name}${f.user.handle ? ` (${f.user.handle})` : ""}` : (f.tool ?? "Deleted account"),
             time(f.createdAt),
             f.page,
             f.screenshots ? plural(f.screenshots, "screenshot") : null,
@@ -155,7 +155,7 @@ async function detailPage(main: HTMLElement, id: string) {
 
   const who = f.user
     ? h("span", {}, f.user.name, f.user.handle ? " " : null, f.user.handle ? h("span", { className: "handle", text: f.user.handle }) : null, " · ", h("a", { href: `mailto:${f.user.email}`, text: f.user.email }))
-    : h("span", { className: "muted", text: "Deleted account" });
+    : h("span", { className: "muted", text: f.tool ?? "Deleted account" });
 
   const shots = f.screenshots
     ? card(
@@ -207,7 +207,7 @@ async function detailPage(main: HTMLElement, id: string) {
           : `The copy for the SharedCopper developers couldn't be sent after ${plural(f.upstreamAttempts, "try", "tries")}: ${f.upstreamError ?? "no error details"}.`;
 
   main.replaceChildren(
-    crumbs([{ text: "Feedback received", href: "/admin/feedback" }, { text: `${KIND[f.kind]} from ${f.user?.name ?? "a deleted account"}` }]),
+    crumbs([{ text: "Feedback received", href: "/admin/feedback" }, { text: `${KIND[f.kind]} from ${f.user?.name ?? f.tool ?? "a deleted account"}` }]),
     h("section", { className: "card", id: "feedback-detail", "data-feedback": f.id },
       h("div", { className: "card-head" }, h("h2", {}, h("span", { className: "badge", text: KIND[f.kind] }), " ", time(f.createdAt)), statusControl.el),
       h("p", { className: "muted" }, who, " · from ", h("a", { href: f.page, text: f.page })),

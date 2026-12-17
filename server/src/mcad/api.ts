@@ -37,6 +37,8 @@
 //   GET    /mcad/<peer>/events                live sync: server-sent events `hello` {seq, model, waiting}, `board`
 //                                             {seq} (at most one a second), `answer` {n, accepted, rejected},
 //                                             `unlinked` {}; a `: ping` comment every 20 s
+//   GET    /mcad/<peer>/report                whether this server takes the peer's problem reports: {upstream}
+//   POST   /mcad/<peer>/report                a problem report its user chose to send (feedback.ts peerReport)
 //
 // A file peer ("file", no link code) has no program of its own: people download its baseline and changes and
 // upload its files on the board's page, so its calls come from the page.
@@ -56,6 +58,17 @@ const MAX_NAME = 100;
 const PING_MS = 20_000;
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
+
+/** Who a peer's problem report is from, as the server knows it. */
+export interface ReportingPeer {
+  id: string;
+  name: string;
+  board: string;
+  /** Who linked it, by name. */
+  linkedBy: string | null;
+}
+/** Answers GET and POST /mcad/<peer>/report (feedback.ts peerReport), the link code already checked. */
+export type PeerReport = (peer: ReportingPeer, req: IncomingMessage, res: ServerResponse) => Promise<void>;
 
 async function readText(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -108,8 +121,8 @@ function bearer(req: IncomingMessage) {
 
 /** Whether @a method on @a rest (the path after `mcad`) is one of the calls an "api" peer makes itself. */
 function peerCallPath(method: string | undefined, rest: string[]) {
-  if (method === "POST") return rest.length === 2 && ["baseline", "pull", "answer", "proposals"].includes(rest[1]);
-  return method === "GET" && ((rest[1] === "messages" && rest.length <= 3) || (rest[1] === "events" && rest.length === 2));
+  if (method === "POST") return rest.length === 2 && ["baseline", "pull", "answer", "proposals", "report"].includes(rest[1]);
+  return method === "GET" && ((rest[1] === "messages" && rest.length <= 3) || ((rest[1] === "events" || rest[1] === "report") && rest.length === 2));
 }
 
 /** A link code @a req carries for a peer that no longer exists (a Bearer that isn't an account's API key, scp_). */
@@ -120,9 +133,9 @@ function goneLink(exchange: McadExchange, req: IncomingMessage, board: string, r
 
 /**
  * Whether @a req, for @a rest (the path after `mcad`) of @a board, is an "api" peer's own call, which its link code
- * authorizes instead of an account: baseline, pull, answer and its proposals (POST; the code is checked in mcadApi,
- * so a missing or wrong one is 401 or 403), and reading its messages (GET, which is how it fetches the board's
- * answers) and events when it sends its code. A GET without the peer's code is the page's, under the board's
+ * authorizes instead of an account: baseline, pull, answer, its proposals and problem reports (POST; the code is
+ * checked in mcadApi, so a missing or wrong one is 401 or 403), and reading its messages (GET, which is how it fetches
+ * the board's answers), events and what a report may offer, when it sends its code. A GET without the peer's code is the page's, under the board's
  * access. A link code for a peer that was unlinked is the peer's call too, answered 410 (mcadApi).
  */
 export function mcadPeerCall(exchange: McadExchange, req: IncomingMessage, board: string, rest: string[]) {
@@ -163,7 +176,7 @@ async function events(exchange: McadExchange, req: IncomingMessage, res: ServerR
 }
 
 /** /api/boards/<board>/mcad/...: @a rest is the path after `mcad`; @a account, the signed-in author (null: none). */
-export async function mcadApi(exchange: McadExchange, json: Json, req: IncomingMessage, res: ServerResponse, board: string, rest: string[], query: URLSearchParams, account: string | null = null) {
+export async function mcadApi(exchange: McadExchange, json: Json, req: IncomingMessage, res: ServerResponse, board: string, rest: string[], query: URLSearchParams, account: string | null = null, report: PeerReport | null = null) {
   try {
     const method = req.method ?? "GET";
     const by = account ?? query.get("by") ?? "MCAD";
@@ -221,6 +234,12 @@ export async function mcadApi(exchange: McadExchange, json: Json, req: IncomingM
         return json(res, 200, await exchange.answerReview(board, peer, accept, proposals, author(b), gid));
       }
       return json(res, 405, { error: "method not allowed" });
+    }
+    if (what === "report" && rest.length === 2 && (method === "GET" || method === "POST")) {
+      const p = exchange.authorize(board, peer, bearer(req));
+      // A file peer has no program to report from: its people use the Feedback button
+      if (!p.tokenHash || !report) return json(res, 404, { error: "this server doesn't take problem reports from MCAD tools" });
+      return await report({ id: p.id, name: p.name, board, linkedBy: p.createdBy }, req, res);
     }
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });
     if (what === "upload") {

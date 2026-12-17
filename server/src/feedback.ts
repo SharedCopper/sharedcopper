@@ -10,6 +10,10 @@
 //   POST  /api/feedback                          signed in: multipart, `feedback` (JSON FeedbackSubmit),
 //                                                `screenshot-0`..`screenshot-2` (WebP or PNG), optional `file`;
 //                                                201 {id}. At most FEEDBACK_LIMITS.perHour per user per hour (429)
+//   GET, POST /api/boards/<board>/mcad/<peer>/report   the same two for an MCAD tool (the SolidWorks add-in's
+//                                                problem reports), with its link code instead of an account
+//                                                (mcad/api.ts). There is no user: metadata.peer, written here, says
+//                                                which tool; the page is its board's; perHour holds for each tool
 //   GET   /api/admin/feedback?status=&before=    server admins: the newest first (FeedbackSummary[]), 50 a page
 //   GET   /api/admin/feedback/<id>               server admins: one in full (FeedbackDetail)
 //   PATCH /api/admin/feedback/<id>               server admins: {status: new|read|done}
@@ -24,7 +28,7 @@
 // retry is safe); 400 or 413: failed for good; anything else (429, 5xx, 404 before the receiver is live, no
 // connection): tried again with backoff, until FeedbackUpstream.GIVE_UP_MS after it was sent here.
 
-import { and, asc, count, desc, eq, gt, lt, lte } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, isNull, lt, lte, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable, Transform } from "node:stream";
@@ -34,6 +38,7 @@ import type { BlobStore } from "./blobs.ts";
 import type { MetaDb } from "./db.ts";
 import * as t from "./db/schema.ts";
 import { bad, cacheHeaders, isolation, json, readJson } from "./http.ts";
+import type { ReportingPeer } from "./mcad/api.ts";
 
 /** The receiver's limits (plans/app-feedback.md "Upstream receiver"). */
 export const UPSTREAM_LIMITS = { json: 64 * 1024, fileBytes: 10 * 1024 * 1024 };
@@ -87,6 +92,12 @@ export class FeedbackDb {
   /** How many @a userId sent since @a since (ms). */
   async sentSince(userId: string, since: number): Promise<number> {
     return (await this.d.select({ n: count() }).from(t.feedback).where(and(eq(t.feedback.userId, userId), gt(t.feedback.createdAt, since))).get())!.n;
+  }
+
+  /** How many MCAD tool @a peerId sent since @a since (ms). */
+  async sentByPeerSince(peerId: string, since: number): Promise<number> {
+    const isPeer = sql`json_extract(${t.feedback.metadata}, '$.peer.id') = ${peerId}`;
+    return (await this.d.select({ n: count() }).from(t.feedback).where(and(isNull(t.feedback.userId), gt(t.feedback.createdAt, since), isPeer)).get())!.n;
   }
 
   async get(id: string): Promise<Row | null> {
@@ -179,12 +190,33 @@ async function submitOrConfig(d: FeedbackHttp, req: IncomingMessage, res: Server
   const now = (d.now ?? Date.now)();
   if ((await d.feedback.sentSince(viewer.userId, now - 3_600_000)) >= FEEDBACK_LIMITS.perHour)
     return json(res, 429, { error: `you've sent ${FEEDBACK_LIMITS.perHour} feedback reports in the last hour: try again later` });
+  await receive(d, req, res, now, (s) => {
+    // (metadata.peer is this server's own word for an MCAD tool: peerReport)
+    const { peer: _peer, ...metadata } = s.metadata;
+    return { ...s, metadata, userId: viewer.userId };
+  });
+}
 
+/**
+ * A problem report from MCAD tool @a peer (its link code already checked, mcad/api.ts). GET: what its form may offer;
+ * POST: the report, in the form the dialog sends.
+ */
+export async function peerReport(d: FeedbackHttp, peer: ReportingPeer, req: IncomingMessage, res: ServerResponse) {
+  if (req.method === "GET") return json(res, 200, { upstream: d.upstream !== null } satisfies FeedbackConfig);
+  const now = (d.now ?? Date.now)();
+  if ((await d.feedback.sentByPeerSince(peer.id, now - 3_600_000)) >= FEEDBACK_LIMITS.perHour)
+    return json(res, 429, { error: `this link has sent ${FEEDBACK_LIMITS.perHour} reports in the last hour: try again later` });
+  // (No account, so no email for a reply)
+  await receive(d, req, res, now, (s) => ({ ...s, reply: false, page: `/?doc=${encodeURIComponent(peer.board)}`, metadata: { ...s.metadata, peer }, userId: null }));
+}
+
+/** Read, check and keep one feedback; @a from says who sent it, whatever the form claims. */
+async function receive(d: FeedbackHttp, req: IncomingMessage, res: ServerResponse, now: number, from: (s: FeedbackSubmit) => FeedbackSubmit & { userId: string | null }) {
   const form = await readLimitedForm(req, FEEDBACK_LIMITS.screenshots * FEEDBACK_LIMITS.screenshotBytes + FEEDBACK_LIMITS.fileBytes + FEEDBACK_LIMITS.json + 256 * 1024);
   const raw = form.get("feedback");
   if (typeof raw !== "string") throw bad(400, "missing the feedback field (JSON)");
   if (Buffer.byteLength(raw) > FEEDBACK_LIMITS.json) throw bad(413, `your message and details are larger than ${FEEDBACK_LIMITS.json >> 10} KB: turn off some details and try again`);
-  const s = checkSubmit(raw);
+  const s = from(checkSubmit(raw));
   if (s.upstream && !d.upstream) throw bad(400, "this server doesn't send copies to the SharedCopper developers");
 
   const shots: { name: string; data: Uint8Array }[] = [];
@@ -213,7 +245,7 @@ async function submitOrConfig(d: FeedbackHttp, req: IncomingMessage, res: Server
   if (attached) await d.blobs.put(`feedback/${id}/file/${attached.name}`, attached.data);
   await d.feedback.insert({
     id,
-    userId: viewer.userId,
+    userId: s.userId,
     kind: s.kind,
     text: s.text,
     page: s.page,
@@ -294,6 +326,11 @@ async function readLimitedForm(req: IncomingMessage, max: number): Promise<FormD
   }
 }
 
+/** The MCAD tool a report came from, by its name on the board (null: a person's feedback). */
+function toolOf(row: Row): string | null {
+  return row.userId === null ? ((row.metadata.peer as ReportingPeer | undefined)?.name ?? null) : null;
+}
+
 /** One feedback in full (the admin page's, and support.ts's). */
 export async function feedbackDetail(db: FeedbackDb, row: Row): Promise<FeedbackDetail> {
   const u = row.userId ? (await db.users([row.userId])).get(row.userId) : undefined;
@@ -305,6 +342,7 @@ export async function feedbackDetail(db: FeedbackDb, row: Row): Promise<Feedback
     createdAt: row.createdAt,
     status: row.status,
     user: u && row.userId ? { id: row.userId, ...u } : null,
+    tool: toolOf(row),
     screenshots: row.screenshots.length,
     picks: row.picks.length,
     pickList: row.picks as FeedbackPick[],
@@ -344,6 +382,7 @@ async function admin(d: FeedbackHttp, req: IncomingMessage, res: ServerResponse,
         createdAt: r.createdAt,
         status: r.status,
         user: u && r.userId ? { id: r.userId, name: u.name, handle: u.handle } : null,
+        tool: toolOf(r),
         screenshots: r.screenshots.length,
         picks: r.picks.length,
         hasFile: r.fileName !== null,
@@ -559,7 +598,10 @@ export function upstreamJson(row: Row, o: { instance: string; revision: string |
     file: row.fileName ? { name: row.fileName, size: row.fileSize ?? 0 } : null,
     ...(o.fileOmitted ? { fileOmitted: o.fileOmitted } : {}),
   };
-  const full = JSON.stringify({ ...base, picks: row.picks, metadata: row.metadata });
+  // An MCAD tool's copy leaves out who linked it: the copies carry no names (docs/guide/feedback.md)
+  const { linkedBy: _linkedBy, ...peer } = (row.metadata.peer ?? {}) as Partial<ReportingPeer>;
+  const metadata = row.metadata.peer ? { ...row.metadata, peer } : row.metadata;
+  const full = JSON.stringify({ ...base, picks: row.picks, metadata });
   if (Buffer.byteLength(full) <= UPSTREAM_LIMITS.json) return full;
   const noMeta = JSON.stringify({ ...base, picks: row.picks, metadataOmitted: "too large for the copy: kept on the instance" });
   if (Buffer.byteLength(noMeta) <= UPSTREAM_LIMITS.json) return noMeta;

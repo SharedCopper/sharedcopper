@@ -11,6 +11,8 @@
 //  - the upstream outbox: what the copy holds (the email only when the sender let the developers reply), sent on
 //    201 with the receiver's id, retried with backoff on 5xx, 429 and no connection, failed for good on 400 and 413
 //    and after a day; the JSON kept under the receiver's 64 KB
+//  - an MCAD tool's problem reports (mcad/api.ts GET, POST /mcad/<peer>/report): its link code only, kept under the
+//    tool's name, its own hourly limit, and a copy that doesn't name who linked it
 //  - FEEDBACK_UPSTREAM_URL: the default, off, a bad value, and the need for PUBLIC_URL
 //
 //   node --test server/test/feedback-test.ts
@@ -26,7 +28,9 @@ import type { Viewer } from "../src/access.ts";
 import { FsBlobStore } from "../src/blobs.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
-import { DEFAULT_UPSTREAM_URL, FeedbackDb, feedbackRoute, FeedbackUpstream, imageType, safeFileName, upstreamJson, upstreamUrlFromEnv, uuidv7, type FeedbackHttp } from "../src/feedback.ts";
+import { DEFAULT_UPSTREAM_URL, FeedbackDb, feedbackRoute, FeedbackUpstream, imageType, peerReport, safeFileName, upstreamJson, upstreamUrlFromEnv, uuidv7, type FeedbackHttp } from "../src/feedback.ts";
+import { mcadApi, mcadPeerCall } from "../src/mcad/api.ts";
+import { McadError, type McadExchange } from "../src/mcad/exchange.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "sc-feedback-"));
 const meta = new MetaDb(join(dir, DB_FILE));
@@ -66,12 +70,32 @@ upstream.stop();
 const d: FeedbackHttp = { feedback, blobs, viewer, upstream, now: () => clock };
 let upstreamOn = true;
 
+/** Board b1's MCAD tools: what mcad/api.ts asks the exchange (its own tests: mcad-test.ts). */
+const peers: Record<string, { code: string | null; name: string }> = { sw: { code: "c0de", name: "SolidWorks on Bench" }, file: { code: null, name: "CircuitWorks" } };
+const exchange = {
+  isGone: (_b: string, p: string) => !(p in peers),
+  hasLinkCode: (_b: string, p: string) => !!peers[p]?.code,
+  isLinkCode: (_b: string, p: string, token: string | null) => !!token && peers[p]?.code === token,
+  authorize(board: string, p: string, token: string | null) {
+    if (peers[p].code && !token) throw new McadError(401, "no code");
+    if (peers[p].code && peers[p].code !== token) throw new McadError(403, "wrong code");
+    return { id: p, board, name: peers[p].name, createdBy: "Ada", tokenHash: peers[p].code };
+  },
+} as unknown as McadExchange;
+
 const http = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   const parts = url.pathname.split("/").filter(Boolean);
   void (async () => {
     try {
-      if (await feedbackRoute({ ...d, upstream: upstreamOn ? upstream : null }, req, res, parts, url.searchParams)) return;
+      const fd = { ...d, upstream: upstreamOn ? upstream : null };
+      if (await feedbackRoute(fd, req, res, parts, url.searchParams)) return;
+      if (parts[1] === "boards" && parts[3] === "mcad") {
+        const rest = parts.slice(4);
+        // As main.ts: not the tool's own call, so the board's access (here: nobody's)
+        if (!mcadPeerCall(exchange, req, parts[2], rest)) return void res.writeHead(404).end("{}");
+        return void (await mcadApi(exchange, (r, s, b) => void r.writeHead(s, { "content-type": "application/json" }).end(JSON.stringify(b)), req, res, parts[2], rest, url.searchParams, null, (p, rq, rs) => peerReport(fd, p, rq, rs)));
+      }
       res.writeHead(404).end();
     } catch (e) {
       const status = (e as { status?: number }).status ?? 500;
@@ -296,6 +320,56 @@ test("upstream: retried with backoff on 5xx, 429, 404 and no connection; failed 
   assert.equal(re.upstream, "failed");
   assert.equal(re.upstreamAttempts, 1);
   assert.equal(re.upstreamError, "400 Bad Request: text too long");
+});
+
+test("an MCAD tool's reports: its link code only, under its name, with their own limit and no names in the copy", async () => {
+  clock += 1000;
+  const at = `${base}/api/boards/b1/mcad`;
+  const call = async (peer: string, code: string | null, fb?: unknown, file?: string) => {
+    const form = new FormData();
+    if (fb) form.set("feedback", JSON.stringify(fb));
+    if (file) form.set("file", new Blob([file]), "sharedcopper-report.zip");
+    const r = await fetch(`${at}/${peer}/report`, { ...(fb ? { method: "POST", body: form } : {}), headers: code ? { authorization: `Bearer ${code}` } : {} });
+    return { status: r.status, body: JSON.parse((await r.text()) || "{}") as { id?: string; upstream?: boolean; error?: string } };
+  };
+  assert.deepEqual((await call("sw", "c0de")).body, { upstream: true });
+  assert.equal((await call("sw", null)).status, 404);
+  assert.equal((await call("file", null)).status, 404);
+  // What the form claims about the sender doesn't count: no reply, the board's page, the server's own peer
+  const report = body({ text: "Import stopped", page: "/elsewhere", upstream: true, reply: true, metadata: { solidworks: { revision: "31.5.0" }, peer: { id: "other", name: "Someone else" } } });
+  assert.equal((await call("sw", null, report)).status, 401);
+  assert.equal((await call("sw", "nope", report)).status, 403);
+  assert.equal((await call("gone", "c0de", report)).status, 410);
+  const r = await call("sw", "c0de", report, "zip");
+  assert.equal(r.status, 201, r.body.error);
+  const row = (await feedback.get(r.body.id!))!;
+  assert.equal(row.userId, null);
+  assert.equal(row.page, "/?doc=b1");
+  assert.equal(row.upstreamReply, false);
+  assert.deepEqual(row.metadata.peer, { id: "sw", name: "SolidWorks on Bench", board: "b1", linkedBy: "Ada" });
+  const detail = (await (await get(`/api/admin/feedback/${r.body.id}`, "root")).json()) as FeedbackDetail;
+  assert.equal(detail.user, null);
+  assert.equal(detail.tool, "SolidWorks on Bench");
+  assert.deepEqual(detail.file, { name: "sharedcopper-report.zip", size: 3 });
+  const list = (await (await get("/api/admin/feedback", "root")).json()) as { items: FeedbackSummary[] };
+  assert.equal(list.items[0].tool, "SolidWorks on Bench");
+  assert.equal(list.items.find((i) => i.user)!.tool, null);
+
+  sent.length = 0;
+  answer = () => new Response(JSON.stringify({ id: "r-sw" }), { status: 201 });
+  await upstream.sendNext();
+  const copy = copyJson(0);
+  assert.equal(copy.id, r.body.id);
+  assert.deepEqual((copy.metadata as { peer: unknown }).peer, { id: "sw", name: "SolidWorks on Bench", board: "b1" });
+  assert.ok(!JSON.stringify(copy).includes("Ada"));
+
+  // A person can't pass for a tool
+  const forged = await post("ada", body({ metadata: { peer: { id: "sw", name: "SolidWorks on Bench" } } }));
+  assert.equal("peer" in (await feedback.get(forged.body.id!))!.metadata, false);
+  for (let i = 1; i < 10; i++) assert.equal((await call("sw", "c0de", body({ text: `n${i}` }))).status, 201);
+  const over = await call("sw", "c0de", body());
+  assert.equal(over.status, 429);
+  assert.match(over.body.error!, /last hour/);
 });
 
 test("upstream JSON stays under the receiver's 64 KB", () => {
