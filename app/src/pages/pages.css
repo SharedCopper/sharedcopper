@@ -269,3 +269,344 @@
   width: 8em;
   order: -1;
 }
+
+/* ---- Settings subsections, profile handle, invites, sharing & org headers */
+
+.setting-block {
+  display: grid;
+  gap: 8px;
+}
+
+.setting-block + .setting-block {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.setting-block > h3 {
+  margin-top: 0;
+}
+
+.handle-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.handle-box-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.handle-box-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.handle-box-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.row-leading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 13em;
+  min-width: 0;
+}
+
+.row-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+.row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+.status-pill.ok {
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
+  background: color-mix(in srgb, var(--ok) 11%, var(--panel));
+  color: var(--ok);
+}
+
+.status-pill.pending {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Org & folder rich page headers */
+
+.entity-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.entity-head-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1 1 18em;
+  min-width: 0;
+}
+
+.entity-head-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.entity-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.entity-head-title h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 680;
+  overflow-wrap: anywhere;
+}
+
+.entity-head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.entity-head-meta .sep {
+  color: var(--border-strong);
+}
+
+.entity-head-actions {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.folder-icon-lg {
+  display: inline-grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  color: var(--accent);
+}
+
+.folder-icon-lg .ic {
+  width: 20px;
+  height: 20px;
+}
+
+/* Role permission guide in People & Invitations */
+
+.role-guide {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+
+.role-guide-item {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.role-guide-item strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text);
+  margin-bottom: 1px;
+}
+
+/* Pending invitation rows inside Settings */
+
+.invite-card-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.invite-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.invite-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 18em;
+  min-width: 0;
+}
+
+.invite-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Share & Access box in Repo settings */
+
+.share-links-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.share-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.share-link-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.access-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.access-summary-text {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 16em;
+  min-width: 0;
+}
+
+.access-summary-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.access-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quick-folder-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.quick-pick-chip {
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 999px;
+  border-color: var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+.quick-pick-chip:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.folder-entry-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.folder-entry-ic {
+  color: var(--accent);
+}
+
+@media (max-width: 640px) {
+  .role-guide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .entity-head {
+    padding: 14px 14px;
+  }
+
+  .entity-head-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+}

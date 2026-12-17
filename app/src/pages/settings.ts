@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// /settings: the signed-in user's account. Their name; passkeys (add, remove); the sign-in methods linked to it
-// (GitHub, Google, the server's OIDC providers: link, unlink); API tokens for git and scripts (made, shown once,
-// revoked); what the account uses of the server's quotas (usage.ts); and for server admins, sign-up invite links. Nothing here may leave the account without a way in:
-// the last passkey or linked method can't be removed.
+// /settings: the signed-in user's account, in a two-column layout with sticky sidebar navigation and quick search:
+// Profile (name & copyable handle), Appearance (editor light/dark themes + thumbnails), Signing in (passkeys &
+// linked accounts), Organizations & pending invitations, Usage & quotas, API tokens, Connected apps (OAuth/MCP),
+// and (for server admins) Sign-up invite links.
 
 import type { ConnectedApp, Me, Settings, SignInMethods } from "../account-types";
 import { personalKind, setPersonalKind } from "../thumbnail";
@@ -11,8 +11,29 @@ import { PERSONAL_KINDS, THUMBNAIL_HINTS, THUMBNAIL_LABELS, type PersonalKind } 
 import { isSyncedToSystem, loadThemePrefs, saveThemePrefs, withSystemSync, type CanvasThemeMode, type ThemePrefs } from "../theme";
 import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
+import { icon } from "./icons";
 import { loginUrl } from "./menu";
-import { api, card, confirmInline, field, h, reveal, roleLabel, rowMain, segmented, statusLine, time, toSlug, toggle, unwrap } from "./ui";
+import {
+  api,
+  avatarBadge,
+  confirmInline,
+  copyPill,
+  field,
+  h,
+  reveal,
+  roleArticle,
+  roleLabel,
+  rowMain,
+  sectionCard,
+  segmented,
+  settingsShell,
+  statusLine,
+  time,
+  toSlug,
+  toggle,
+  unwrap,
+  type SettingsNavGroup,
+} from "./ui";
 import { usageCard } from "./usage";
 
 interface Passkey {
@@ -51,15 +72,94 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   }
   document.title = "Settings · SharedCopper";
   const user = me.user;
+  const own = me.orgs.find((o) => o.personal);
   const methods = await api<SignInMethods>("/api/sign-in-methods");
-  main.append(h("header", { className: "page-head" }, h("h1", { text: "Settings" })));
+
+  main.classList.remove("narrow");
+  main.classList.add("wide");
+
+  main.append(
+    h(
+      "header",
+      { className: "page-head" },
+      h("h1", { text: "Account settings" }),
+      user.handle ? h("div", { className: "page-head-actions" }, h("a", { className: "btn small", href: `/${encodeURIComponent(user.handle)}`, text: "Open your page" })) : null,
+    ),
+  );
+
+  const invitesBadge = me.invitations.length ? h("span", { className: "invite-pill", text: String(me.invitations.length) }) : null;
+  const navGroups: SettingsNavGroup[] = [
+    {
+      heading: "Account",
+      items: [
+        { id: "profile", label: "Profile", icon: "user" },
+        { id: "appearance", label: "Appearance", icon: "palette" },
+        { id: "security", label: "Signing in", icon: "shield" },
+      ],
+    },
+    {
+      heading: "Workspace",
+      items: [
+        { id: "organizations", label: "Organizations", icon: "org", badge: invitesBadge },
+        ...(own ? [{ id: "usage", label: "Usage & quotas", icon: "gauge" as const }] : []),
+      ],
+    },
+    {
+      heading: "Developer & Agents",
+      items: [
+        { id: "tokens-section", label: "API tokens", icon: "key" },
+        { id: "apps", label: "Connected apps", icon: "plug" },
+      ],
+    },
+    ...(user.admin
+      ? [
+          {
+            heading: "Server admin",
+            items: [
+              { id: "invites-section", label: "Sign-up invites", icon: "mail" as const },
+              { href: "/admin/feedback", label: "Feedback received", icon: "feedback" as const },
+              { href: "/admin/names", label: "Name requests", icon: "tag" as const },
+            ],
+          },
+        ]
+      : []),
+  ];
+
+  const shell = settingsShell(navGroups, { filterPlaceholder: "Filter settings…" });
+  const content = shell.content;
+  main.append(shell.el);
 
   // ---- Profile
-  const name = field("Name", { id: "profile-name", value: user.name, maxlength: "100", autocomplete: "name" });
+  const name = field("Display name", { id: "profile-name", value: user.name, maxlength: "100", autocomplete: "name" });
   const profileStatus = statusLine();
-  main.append(
-    card(
-      "Profile",
+  const handleBox = user.handle
+    ? h(
+        "div",
+        { className: "handle-box" },
+        h(
+          "div",
+          { className: "handle-box-text" },
+          h("span", { className: "handle-box-title", text: "Your handle" }),
+          h("span", { className: "muted small", text: "Share this handle so teammates can invite you to organizations and folders." }),
+        ),
+        h(
+          "div",
+          { className: "handle-box-actions" },
+          copyPill(user.handle, `Copy handle ${user.handle}`, `@${user.handle}`),
+          h("a", { className: "btn quiet-btn small", href: `/${encodeURIComponent(user.handle)}`, text: "View page" }),
+        ),
+      )
+    : null;
+
+  content.append(
+    sectionCard(
+      {
+        id: "profile",
+        title: "Profile",
+        subtitle: "How your name and handle appear to collaborators across projects and organizations.",
+        icon: "user",
+        keywords: "name handle identity account",
+      },
       h(
         "form",
         {
@@ -79,12 +179,12 @@ export async function settingsPage(main: HTMLElement, me: Me) {
         name.el,
         h("button", { type: "submit", className: "primary", text: "Save" }),
       ),
-      user.handle ? h("p", { className: "muted small" }, "Your handle is ", h("a", { href: `/${user.handle}`, text: user.handle }), ". People invite you to their organizations with it.") : null,
+      handleBox,
       profileStatus.el,
     ),
   );
 
-  // ---- Editor appearance: PCB and schematic light/dark modes, and system sync (theme.ts)
+  // ---- Appearance: editor themes + project list thumbnails
   let themePrefs: ThemePrefs = await loadThemePrefs();
   const themeStatus = statusLine();
   const applyThemePrefs = async (next: ThemePrefs) => {
@@ -122,25 +222,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
     themePrefs.schematic,
     (v) => void applyThemePrefs({ ...themePrefs, schematic: v }),
   );
-  main.append(
-    card(
-      "Editor appearance",
-      h("p", {
-        className: "muted",
-        text: "Choose darkfield or brightfield canvases for the PCB and schematic editors. By default, PCBs are dark and schematics are light.",
-      }),
-      syncBoth.el,
-      h(
-        "div",
-        { className: "theme-grid" },
-        h("div", { className: "field" }, h("span", { text: "PCB editor" }), pcbTheme.el),
-        h("div", { className: "field" }, h("span", { text: "Schematic editor" }), schTheme.el),
-      ),
-      themeStatus.el,
-    ),
-  );
 
-  // ---- Thumbnails: what the lists' project thumbnails show for this user (thumbnail.ts)
   const mine = await personalKind();
   const thumbHint = h("p", { className: "muted small" });
   const thumbStatus = statusLine();
@@ -149,38 +231,75 @@ export async function settingsPage(main: HTMLElement, me: Me) {
       ? THUMBNAIL_HINTS[k] + (/^(iso|pcb)-/.test(k) ? " Projects without a PCB show Main part." : "")
       : "Each project shows the thumbnail chosen in its repository settings (Automatic by default).");
   sayThumb(mine);
-  main.append(
-    card(
-      "Thumbnails",
-      h("p", { className: "muted", text: "Choose what project thumbnails show in your project lists. Picking a view overrides each project's choice, including uploaded images." }),
-      segmented<"project" | PersonalKind>(
-        "Project thumbnails",
-        [{ value: "project", label: "Each project's choice" }, ...PERSONAL_KINDS.map((k) => ({ value: k, label: THUMBNAIL_LABELS[k] }))],
-        mine ?? "project",
-        async (v) => {
-          const k = v === "project" ? null : v;
-          try {
-            await setPersonalKind(k);
-            sayThumb(k);
-            thumbStatus.set("Saved.");
-          } catch (err) {
-            thumbStatus.set(`Not saved: ${(err as Error).message}`, true);
-          }
-        },
-      ).el,
-      thumbHint,
-      thumbStatus.el,
+
+  content.append(
+    sectionCard(
+      {
+        id: "appearance",
+        title: "Appearance",
+        subtitle: "Canvas color themes for the PCB and schematic editors, and how project thumbnails appear in your lists.",
+        icon: "palette",
+        keywords: "theme dark light darkfield brightfield system canvas thumbnail preview",
+      },
+      h(
+        "div",
+        { className: "setting-block" },
+        h("h3", { text: "Editor canvases" }),
+        h("p", {
+          className: "muted small",
+          text: "Choose darkfield or brightfield canvases for the PCB and schematic editors. By default, PCBs are dark and schematics are light.",
+        }),
+        syncBoth.el,
+        h(
+          "div",
+          { className: "theme-grid" },
+          h("div", { className: "field" }, h("span", { text: "PCB editor" }), pcbTheme.el),
+          h("div", { className: "field" }, h("span", { text: "Schematic editor" }), schTheme.el),
+        ),
+        themeStatus.el,
+      ),
+      h(
+        "div",
+        { className: "setting-block" },
+        h("h3", { text: "Project list thumbnails" }),
+        h("p", { className: "muted small", text: "Override what project thumbnails show across your repository lists, including uploaded images." }),
+        segmented<"project" | PersonalKind>(
+          "Project thumbnails",
+          [{ value: "project", label: "Each project's choice" }, ...PERSONAL_KINDS.map((k) => ({ value: k, label: THUMBNAIL_LABELS[k] }))],
+          mine ?? "project",
+          async (v) => {
+            const k = v === "project" ? null : v;
+            try {
+              await setPersonalKind(k);
+              sayThumb(k);
+              thumbStatus.set("Saved.");
+            } catch (err) {
+              thumbStatus.set(`Not saved: ${(err as Error).message}`, true);
+            }
+          },
+        ).el,
+        thumbHint,
+        thumbStatus.el,
+      ),
     ),
   );
 
-  // ---- Usage: the quotas of the user's own org (an org's members see its usage on its page)
-  const own = me.orgs.find((o) => o.personal);
-  if (own) main.append(usageCard(own.slug, "What your personal repos use on this server. Your organizations show theirs on their own pages. Reaching a limit never deletes or locks anything, and downloads always work."));
-
-  // ---- Sign-in: passkeys and linked providers, rendered together (the last one can't go)
+  // ---- Signing in: passkeys and linked providers (the last one can't go)
   const signIn = h("div");
   const signInStatus = statusLine();
-  main.append(card("Signing in", h("p", { className: "muted", text: "Passkeys and linked accounts you can sign in with. You always need at least one way in." }), signIn, signInStatus.el));
+  content.append(
+    sectionCard(
+      {
+        id: "security",
+        title: "Signing in",
+        subtitle: "Passkeys and linked providers for passwordless sign-in. You always keep at least one way in.",
+        icon: "shield",
+        keywords: "passkey webauthn github google oidc security login authentication",
+      },
+      signIn,
+      signInStatus.el,
+    ),
+  );
   const providerName = (id: string) => (id === "github" ? "GitHub" : id === "google" ? "Google" : (methods.oidc.find((p) => p.id === id)?.name ?? id));
 
   async function renderSignIn() {
@@ -205,13 +324,24 @@ export async function settingsPage(main: HTMLElement, me: Me) {
             await renderSignIn();
           },
         });
-      keys.append(h("li", { className: "row" }, rowMain(p.name || "Passkey", [h("span", {}, "Added ", time(ms(p.createdAt))), last ? keep : null]), remove));
+      keys.append(
+        h(
+          "li",
+          { className: "row" },
+          h(
+            "div",
+            { className: "row-leading" },
+            h("span", { className: "row-icon", "aria-hidden": "true" }, icon("key")),
+            rowMain(p.name || "Passkey", [h("span", {}, "Added ", time(ms(p.createdAt))), last ? keep : null]),
+          ),
+          remove,
+        ),
+      );
     }
     if (!passkeys.length) keys.append(h("li", { className: "row muted", text: "No passkeys yet." }));
     const add = h("button", {
       type: "button",
       id: "add-passkey",
-      text: "Add a passkey",
       onclick: async () => {
         signInStatus.set("Waiting for your passkey…");
         try {
@@ -222,14 +352,13 @@ export async function settingsPage(main: HTMLElement, me: Me) {
           signInStatus.set(`No passkey was added: ${(e as Error).message}`, true);
         }
       },
-    });
+    }, icon("plus"), h("span", { text: "Add a passkey" }));
 
     const available = [...(methods.github ? ["github"] : []), ...(methods.google ? ["google"] : []), ...methods.oidc.map((p) => p.id)];
     const accounts = h("ul", { className: "rows", id: "linked", "aria-label": "Linked accounts" });
     for (const id of available) {
       const a = providers.find((x) => x.providerId === id);
       if (a) {
-        // (better-auth keeps an account's last linked account whatever passkeys it has)
         const held = last ? keep : null;
         const unlink = h("button", { type: "button", className: "link-btn danger", text: "Unlink", disabled: !!held, "aria-label": `Unlink ${providerName(id)}` });
         if (!held)
@@ -241,11 +370,19 @@ export async function settingsPage(main: HTMLElement, me: Me) {
               await renderSignIn();
             },
           });
-        accounts.append(h("li", { className: "row" }, rowMain(providerName(id), [h("span", {}, "Linked ", time(ms(a.createdAt))), held]), unlink));
+        accounts.append(
+          h(
+            "li",
+            { className: "row" },
+            rowMain(providerName(id), [h("span", {}, "Linked ", time(ms(a.createdAt))), held]),
+            h("span", { className: "status-pill ok", text: "Connected" }),
+            unlink,
+          ),
+        );
       } else {
         const link = h("button", {
           type: "button",
-          className: "quiet-btn",
+          className: "quiet-btn small",
           text: `Link ${providerName(id)}`,
           onclick: async () => {
             try {
@@ -258,73 +395,189 @@ export async function settingsPage(main: HTMLElement, me: Me) {
         accounts.append(h("li", { className: "row" }, rowMain(providerName(id), ["Not linked"]), link));
       }
     }
-    // (Passkeys off: PUBLIC_URL isn't set; then nobody has one either)
     signIn.replaceChildren();
-    if (methods.passkey || passkeys.length) signIn.append(h("h3", { text: "Passkeys" }), keys);
-    if (methods.passkey) signIn.append(add);
-    if (available.length) signIn.append(h("h3", { text: "Linked accounts" }), accounts);
+    if (methods.passkey || passkeys.length) {
+      signIn.append(
+        h(
+          "div",
+          { className: "setting-block" },
+          h("div", { className: "card-head" }, h("h3", { text: "Passkeys" }), methods.passkey ? add : null),
+          keys,
+        ),
+      );
+    }
+    if (available.length) {
+      signIn.append(h("div", { className: "setting-block" }, h("h3", { text: "Linked accounts" }), accounts));
+    }
   }
   const linkError = new URLSearchParams(location.search).get("error");
   if (linkError) signInStatus.set(`Linking didn't finish (${linkError.replace(/_/g, " ")}).`, true);
   await renderSignIn();
 
-  // ---- Organizations: the user's, and a new shared one (POST /api/orgs: they become its owner)
+  // ---- Organizations & Invitations
+  const pendingBlock = me.invitations.length
+    ? h(
+        "div",
+        { className: "setting-block", id: "pending-invitations" },
+        h("h3", { text: `Pending invitations (${me.invitations.length})` }),
+        h(
+          "div",
+          { className: "invite-card-list" },
+          ...me.invitations.map((inv) => {
+            const err = h("span", { className: "row-error", role: "alert" });
+            const answer = (accept: boolean) => async () => {
+              const r = await fetch(`/api/auth/organization/${accept ? "accept" : "reject"}-invitation`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ invitationId: inv.id }),
+              });
+              if (!r.ok) return void (err.textContent = `That didn't work (${r.status} ${r.statusText}).`);
+              if (accept) location.href = `/${encodeURIComponent(inv.org.slug)}`;
+              else banner.remove();
+            };
+            const banner = h(
+              "div",
+              { className: "invite-banner" },
+              h(
+                "div",
+                { className: "invite-banner-main" },
+                avatarBadge(inv.org.name, { size: "md", shape: "rounded", seed: inv.org.slug }),
+                rowMain(
+                  [h("strong", { text: inv.org.name }), " ", h("span", { className: "badge", text: roleLabel[inv.role] })],
+                  [`Invited by ${inv.inviter} as ${roleArticle(inv.role)}`, h("span", {}, "Expires ", time(inv.expiresAt))],
+                ),
+              ),
+              h(
+                "div",
+                { className: "invite-banner-actions" },
+                h("button", { type: "button", className: "primary small", text: "Accept", onclick: answer(true) }),
+                h("button", { type: "button", className: "small", text: "Decline", onclick: answer(false) }),
+              ),
+              err,
+            );
+            return banner;
+          }),
+        ),
+      )
+    : null;
+
   const orgList = h("ul", { className: "rows", id: "orgs", "aria-label": "Your organizations" });
-  for (const o of me.orgs)
+  for (const o of me.orgs) {
+    const actions = h(
+      "div",
+      { className: "row-actions" },
+      h("span", { className: "badge", text: roleLabel[o.role] }),
+      o.role === "owner" ? h("a", { className: "btn quiet-btn small", href: `/${encodeURIComponent(o.slug)}#members`, text: "Members" }) : null,
+      o.role === "owner" ? h("a", { className: "btn quiet-btn small", href: `/${encodeURIComponent(o.slug)}#settings`, text: "Settings" }) : null,
+    );
     orgList.append(
       h(
         "li",
         { className: "row" },
-        rowMain([h("a", { href: `/${o.slug}`, text: o.name }), h("span", { className: "handle", text: o.slug })], o.personal ? ["Your personal organization"] : []),
-        h("span", { className: "badge", text: roleLabel[o.role] }),
+        h(
+          "div",
+          { className: "row-leading" },
+          avatarBadge(o.name, { size: "md", shape: o.personal ? "circle" : "rounded", seed: o.slug }),
+          rowMain([h("a", { href: `/${encodeURIComponent(o.slug)}`, text: o.name }), h("span", { className: "handle", text: o.slug })], o.personal ? ["Your personal organization"] : []),
+        ),
+        actions,
       ),
     );
+  }
+
+  const sharedFoldersBlock = me.folders.length
+    ? h(
+        "div",
+        { className: "setting-block" },
+        h("h3", { text: "Shared folders" }),
+        h(
+          "ul",
+          { className: "rows", "aria-label": "Shared folders" },
+          ...me.folders.map((f) =>
+            h(
+              "li",
+              { className: "row" },
+              h(
+                "div",
+                { className: "row-leading" },
+                h("span", { className: "row-icon", "aria-hidden": "true" }, icon("folder")),
+                rowMain([h("a", { href: f.url, text: f.name })], [`${f.org}/${f.path}`]),
+              ),
+              h("span", { className: "badge", text: roleLabel[f.role] }),
+            ),
+          ),
+        ),
+      )
+    : null;
+
   const orgName = field("Name", { id: "org-name", maxlength: "100", placeholder: "Acme Engineering" });
   const orgSlug = field("Slug", { id: "org-slug", maxlength: "39", placeholder: "acme-eng" });
   const orgStatus = statusLine();
-  // The slug follows the name until it's typed in itself
   let slugTyped = false;
   orgName.input.addEventListener("input", () => {
     if (!slugTyped) orgSlug.input.value = toSlug(orgName.input.value);
   });
   orgSlug.input.addEventListener("input", () => (slugTyped = orgSlug.input.value !== ""));
-  main.append(
-    h(
-      "section",
-      { className: "card", id: "organizations" },
-      h("h2", { text: "Organizations" }),
+
+  content.append(
+    sectionCard(
+      {
+        id: "organizations",
+        title: "Organizations & invitations",
+        subtitle: "Workspaces you belong to, shared folders, pending invites, and creating new team organizations.",
+        icon: "org",
+        badge: h("span", { className: "badge", text: `${me.orgs.length}` }),
+        keywords: "team org organization workspace folder invite invitation member",
+      },
+      pendingBlock,
       orgList,
-      h("h3", { text: "New organization" }),
-      h("p", { className: "muted", text: "A shared place for repositories, with its own members. You'll be its owner. Its slug is its address: /slug." }),
+      sharedFoldersBlock,
       h(
-        "form",
-        {
-          className: "inline-form",
-          id: "new-org",
-          onsubmit: async (e: Event) => {
-            e.preventDefault();
-            const name = orgName.input.value.trim();
-            if (!name) return orgStatus.set("Give it a name.", true);
-            orgStatus.set("Creating…");
-            try {
-              const made = await api<{ url: string }>("/api/orgs", { body: { name, slug: orgSlug.input.value.trim() } });
-              location.href = made.url;
-            } catch (err) {
-              orgStatus.set(`Not created: ${(err as Error).message}`, true);
-            }
+        "div",
+        { className: "setting-block" },
+        h("h3", { text: "New organization" }),
+        h("p", { className: "muted small", text: "A shared place for repositories, with its own members. You'll be its owner. Its slug is its address: /slug." }),
+        h(
+          "form",
+          {
+            className: "inline-form",
+            id: "new-org",
+            onsubmit: async (e: Event) => {
+              e.preventDefault();
+              const name = orgName.input.value.trim();
+              if (!name) return orgStatus.set("Give it a name.", true);
+              orgStatus.set("Creating…");
+              try {
+                const made = await api<{ url: string }>("/api/orgs", { body: { name, slug: orgSlug.input.value.trim() } });
+                location.href = made.url;
+              } catch (err) {
+                orgStatus.set(`Not created: ${(err as Error).message}`, true);
+              }
+            },
           },
-        },
-        orgName.el,
-        orgSlug.el,
-        h("button", { type: "submit", className: "primary", text: "Create organization" }),
+          orgName.el,
+          orgSlug.el,
+          h("button", { type: "submit", className: "primary", text: "Create organization" }),
+        ),
+        orgStatus.el,
       ),
-      orgStatus.el,
     ),
   );
   if (location.hash === "#new-org") orgName.input.focus();
 
+  // ---- Usage: the quotas of the user's own org
+  if (own) {
+    const usage = usageCard(
+      own.slug,
+      "What your personal repos use on this server. Your organizations show theirs on their own pages. Reaching a limit never deletes or locks anything, and downloads always work.",
+    );
+    usage.dataset.sectionCard = "usage";
+    usage.dataset.keywords = "usage quotas storage repos minutes limits";
+    content.append(usage);
+  }
+
   // ---- API tokens
-  const tokens =h("ul", { className: "rows", id: "tokens", "aria-label": "API tokens" });
+  const tokens = h("ul", { className: "rows", id: "tokens", "aria-label": "API tokens" });
   const shown = h("div", { id: "new-token", role: "status" });
   const tokenStatus = statusLine();
   const tokenName = field("Name", { id: "token-name", maxlength: "60", placeholder: "laptop git" });
@@ -341,7 +594,6 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   );
   async function renderTokens() {
     const r = unwrap(await authClient.apiKey.list()) as unknown as { apiKeys: Token[] };
-    // Each token's settings (agent review: plans/mcp-agents.md step 5a)
     const settings = await api<Record<string, Settings>>("/api/me/tokens");
     tokens.replaceChildren();
     for (const k of r.apiKeys) {
@@ -365,11 +617,16 @@ export async function settingsPage(main: HTMLElement, me: Me) {
         h(
           "li",
           { className: "row" },
-          rowMain(k.name ?? "Token", [
-            h("code", { text: `${k.start ?? "scp_"}…` }),
-            h("span", {}, k.expiresAt ? "Expires " : "Never expires", k.expiresAt ? time(ms(k.expiresAt)) : null),
-            h("span", {}, k.lastRequest ? "Last used " : "Not used yet", k.lastRequest ? time(ms(k.lastRequest)) : null),
-          ]),
+          h(
+            "div",
+            { className: "row-leading" },
+            h("span", { className: "row-icon", "aria-hidden": "true" }, icon("key")),
+            rowMain(k.name ?? "Token", [
+              h("code", { text: `${k.start ?? "scp_"}…` }),
+              h("span", {}, k.expiresAt ? "Expires " : "Never expires", k.expiresAt ? time(ms(k.expiresAt)) : null),
+              h("span", {}, k.lastRequest ? "Last used " : "Not used yet", k.lastRequest ? time(ms(k.lastRequest)) : null),
+            ]),
+          ),
           revoke,
           review.el,
         ),
@@ -377,46 +634,57 @@ export async function settingsPage(main: HTMLElement, me: Me) {
     }
     if (!r.apiKeys.length) tokens.append(h("li", { className: "row muted", text: "No tokens yet." }));
   }
-  main.append(
-    card(
-      "API tokens",
-      h("p", { className: "muted" }, "For Git over HTTPS (the token is the password), scripts (", h("code", { text: "Authorization: Bearer <token>" }), "), and agents over MCP. A token has the same access as your account."),
-      h("p", { className: "muted small", text: "With review on, an agent using that token can't change a board directly: each change becomes a proposal that an editor accepts or rejects in the board editor." }),
+
+  content.append(
+    sectionCard(
+      {
+        id: "tokens-section",
+        title: "API tokens",
+        subtitle: "Personal access tokens for Git over HTTPS, scripts, and MCP agents.",
+        icon: "key",
+        keywords: "api token bearer git https mcp agent review key",
+      },
+      h("p", { className: "muted small" }, "For Git over HTTPS (the token is the password), scripts (", h("code", { text: "Authorization: Bearer <token>" }), "), and agents over MCP. With review on, an agent's board edits become proposals."),
       tokens,
       shown,
       h(
-        "form",
-        {
-          className: "inline-form",
-          onsubmit: async (e: Event) => {
-            e.preventDefault();
-            const n = tokenName.input.value.trim();
-            if (!n) return tokenStatus.set("Name it after where it's used, so you know what to revoke later.", true);
-            tokenStatus.set("");
-            try {
-              const made = unwrap(
-                await authClient.apiKey.create({ name: n, expiresIn: days.value === "never" ? null : Number(days.value) * 86_400 }),
-              ) as unknown as { key: string };
-              const box = reveal("Your new token. Copy it now: it won't be shown again.", made.key, "Your new token");
-              shown.replaceChildren(box.el);
-              box.select();
-              tokenName.input.value = "";
-              await renderTokens();
-            } catch (err) {
-              tokenStatus.set(`Couldn't create a token: ${(err as Error).message}`, true);
-            }
+        "div",
+        { className: "setting-block" },
+        h("h3", { text: "Create a token" }),
+        h(
+          "form",
+          {
+            className: "inline-form",
+            onsubmit: async (e: Event) => {
+              e.preventDefault();
+              const n = tokenName.input.value.trim();
+              if (!n) return tokenStatus.set("Name it after where it's used, so you know what to revoke later.", true);
+              tokenStatus.set("");
+              try {
+                const made = unwrap(
+                  await authClient.apiKey.create({ name: n, expiresIn: days.value === "never" ? null : Number(days.value) * 86_400 }),
+                ) as unknown as { key: string };
+                const box = reveal("Your new token. Copy it now: it won't be shown again.", made.key, "Your new token");
+                shown.replaceChildren(box.el);
+                box.select();
+                tokenName.input.value = "";
+                await renderTokens();
+              } catch (err) {
+                tokenStatus.set(`Couldn't create a token: ${(err as Error).message}`, true);
+              }
+            },
           },
-        },
-        tokenName.el,
-        h("div", { className: "field" }, h("span", { text: "Expires" }), days.el),
-        h("button", { type: "submit", className: "primary", id: "make-token", text: "Create token" }),
+          tokenName.el,
+          h("div", { className: "field" }, h("span", { text: "Expires" }), days.el),
+          h("button", { type: "submit", className: "primary", id: "make-token", text: "Create token" }),
+        ),
+        tokenStatus.el,
       ),
-      tokenStatus.el,
     ),
   );
   await renderTokens();
 
-  // ---- Connected apps: agents that signed in through the browser (OAuth for MCP: plans/mcp-agents.md step 8)
+  // ---- Connected apps (OAuth for MCP)
   const apps = h("ul", { className: "rows", "aria-label": "Connected apps" });
   async function renderApps() {
     const list = await api<ConnectedApp[]>("/api/me/apps");
@@ -438,27 +706,44 @@ export async function settingsPage(main: HTMLElement, me: Me) {
           await renderApps();
         },
       });
-      // Its home page, linked only when it's https (it's the app's own claim)
       const home = httpsUrl(a.uri);
       const from = home ? h("a", { href: home.href, target: "_blank", rel: "noopener noreferrer", text: home.host }) : h("code", { text: a.clientId });
-      apps.append(h("li", { className: "row" }, rowMain(a.name, [from, h("span", {}, "Allowed ", time(a.since))]), disconnect, review.el));
+      apps.append(
+        h(
+          "li",
+          { className: "row" },
+          h(
+            "div",
+            { className: "row-leading" },
+            h("span", { className: "row-icon", "aria-hidden": "true" }, icon("plug")),
+            rowMain(a.name, [from, h("span", {}, "Allowed ", time(a.since))]),
+          ),
+          disconnect,
+          review.el,
+        ),
+      );
     }
     if (!list.length) apps.append(h("li", { className: "row muted" }, "No apps connected yet. ", h("a", { href: "/docs/agents#connect-an-agent", text: "Connect an agent" }), "."));
   }
-  const appsCard = card(
-    "Connected apps",
-    h("p", { className: "muted", text: "Agents you connected by signing in through the browser, such as Claude Code. Each has the same access as your account." }),
+  const appsCard = sectionCard(
+    {
+      id: "apps",
+      title: "Connected apps",
+      subtitle: "Agents connected through the browser over OAuth (such as Claude Code).",
+      icon: "plug",
+      keywords: "oauth connected apps claude mcp agent disconnect review",
+    },
     h("p", { className: "muted small", text: "With review on, an app's board edits become proposals for an editor to accept or reject, and its schematic edits are refused. Review turned on for an organization, folder, or repository still applies when this switch is off." }),
     apps,
   );
-  appsCard.id = "apps";
-  main.append(appsCard);
+  content.append(appsCard);
   await renderApps();
-  // Opened at /settings#apps (the consent page's link): bring it into view once it has its height
   if (location.hash === "#apps") appsCard.scrollIntoView({ block: "start" });
 
   // ---- Server admins: sign-up invites
-  if (user.admin) await invitesCard(main);
+  if (user.admin) await invitesCard(content);
+
+  shell.observe();
 }
 
 /** @a s as a URL when it's an https one, else null. */
@@ -473,7 +758,7 @@ function httpsUrl(s: string | null): URL | null {
 }
 
 /** A server admin's sign-up invite links (/api/invites): made (the link shown once), listed, deleted. */
-async function invitesCard(main: HTMLElement) {
+async function invitesCard(host: HTMLElement) {
   const list = h("ul", { className: "rows", id: "invites", "aria-label": "Invite links" });
   const shown = h("div", { id: "new-invite", role: "status" });
   const status = statusLine();
@@ -497,47 +782,64 @@ async function invitesCard(main: HTMLElement) {
         h(
           "li",
           { className: "row" },
-          rowMain(i.note || "Invite", [`${i.usesLeft} sign-up${i.usesLeft === 1 ? "" : "s"} left`, h("span", {}, "Expires ", time(i.expiresAt))]),
+          h(
+            "div",
+            { className: "row-leading" },
+            h("span", { className: "row-icon", "aria-hidden": "true" }, icon("mail")),
+            rowMain(i.note || "Invite", [`${i.usesLeft} sign-up${i.usesLeft === 1 ? "" : "s"} left`, h("span", {}, "Expires ", time(i.expiresAt))]),
+          ),
+          h("span", { className: "status-pill pending", text: `${i.usesLeft} left` }),
           del,
         ),
       );
     }
     if (!invites.length) list.append(h("li", { className: "row muted", text: "No invites open." }));
   }
-  main.append(
-    card(
-      "Invite people",
-      h("p", { className: "muted", text: "Sign-up is invite-only. Send someone a link: they open it and create their account." }),
+  host.append(
+    sectionCard(
+      {
+        id: "invites-section",
+        title: "Invite people",
+        subtitle: "Create single-use or multi-use sign-up links for this invite-only server.",
+        icon: "mail",
+        badge: h("span", { className: "badge public", text: "Admin" }),
+        keywords: "invite signup link admin join onboarding",
+      },
       list,
       shown,
       h(
-        "form",
-        {
-          className: "inline-form",
-          onsubmit: async (e: Event) => {
-            e.preventDefault();
-            status.set("");
-            try {
-              const made = await api<{ code: string; url: string | null }>("/api/invites", {
-                body: { uses: Number(uses.value), days: Number(days.value), note: note.input.value.trim() || null },
-              });
-              const url = made.url ?? `${location.origin}/join/${made.code}`;
-              const box = reveal("The invite link. Copy it now: it won't be shown again.", url, "The invite link");
-              shown.replaceChildren(box.el);
-              box.select();
-              note.input.value = "";
-              await render();
-            } catch (err) {
-              status.set(`Couldn't create an invite link: ${(err as Error).message}`, true);
-            }
+        "div",
+        { className: "setting-block" },
+        h("h3", { text: "Create an invite link" }),
+        h(
+          "form",
+          {
+            className: "inline-form",
+            onsubmit: async (e: Event) => {
+              e.preventDefault();
+              status.set("");
+              try {
+                const made = await api<{ code: string; url: string | null }>("/api/invites", {
+                  body: { uses: Number(uses.value), days: Number(days.value), note: note.input.value.trim() || null },
+                });
+                const url = made.url ?? `${location.origin}/join/${made.code}`;
+                const box = reveal("The invite link. Copy it now: it won't be shown again.", url, "The invite link");
+                shown.replaceChildren(box.el);
+                box.select();
+                note.input.value = "";
+                await render();
+              } catch (err) {
+                status.set(`Couldn't create an invite link: ${(err as Error).message}`, true);
+              }
+            },
           },
-        },
-        note.el,
-        h("div", { className: "field" }, h("span", { text: "Sign-ups" }), uses.el),
-        h("div", { className: "field" }, h("span", { text: "Valid for" }), days.el),
-        h("button", { type: "submit", className: "primary", id: "make-invite", text: "Create invite link" }),
+          note.el,
+          h("div", { className: "field" }, h("span", { text: "Sign-ups" }), uses.el),
+          h("div", { className: "field" }, h("span", { text: "Valid for" }), days.el),
+          h("button", { type: "submit", className: "primary", id: "make-invite", text: "Create invite link" }),
+        ),
+        status.el,
       ),
-      status.el,
     ),
   );
   await render();

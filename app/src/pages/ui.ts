@@ -5,6 +5,8 @@
 // alert/confirm/prompt); times in the viewer's zone with UTC one tap away; no title= tooltips (what a control
 // does is in its text or its aria-label).
 
+import { icon, type IconName } from "./icons";
+
 type Child = Node | string | null | undefined | false;
 type Attrs = Record<string, string | number | boolean | null | undefined | ((e: Event) => void)>;
 
@@ -184,19 +186,31 @@ export function caret() {
 
 let menus = 0;
 
+export type MenuNode = HTMLElement | "separator" | { heading: string };
+
 /**
- * A menu button (WAI-ARIA's menu button pattern): @a button opens @a items (links or buttons, each made a
- * menuitem) below it. Enter, Space or ArrowDown opens it on the first item, ArrowUp on the last; arrows, Home and
- * End move; Escape closes it and returns to the button; Tab, choosing an item, or a click elsewhere closes it.
- * @a notes: lines of text (not items) shown above the items.
+ * A menu button (WAI-ARIA's menu button pattern): @a button opens @a entries (interactive links/buttons,
+ * `"separator"`, or `{ heading }` labels) below it. Enter, Space or ArrowDown opens it on the first item,
+ * ArrowUp on the last; arrows, Home and End move; Escape closes it and returns to the button; Tab, choosing
+ * an item, or a click elsewhere closes it. @a notes: text lines or header elements shown above the items.
  */
-export function menuButton(button: HTMLButtonElement, items: HTMLElement[], notes: string[] = []) {
+export function menuButton(button: HTMLButtonElement, entries: MenuNode[], notes: (string | HTMLElement)[] = []) {
   const id = `menu-${++menus}`;
-  for (const i of items) {
-    i.setAttribute("role", "menuitem");
-    i.tabIndex = -1;
+  const items: HTMLElement[] = [];
+  const children: HTMLElement[] = notes.map((n) => (typeof n === "string" ? h("div", { className: "menu-note", role: "presentation", text: n }) : n));
+  for (const e of entries) {
+    if (e === "separator") {
+      children.push(h("div", { className: "menu-sep", role: "separator" }));
+    } else if ("heading" in e) {
+      children.push(h("div", { className: "menu-heading", role: "presentation", text: e.heading }));
+    } else {
+      e.setAttribute("role", "menuitem");
+      e.tabIndex = -1;
+      items.push(e);
+      children.push(e);
+    }
   }
-  const menu = h("div", { className: "menu", id, role: "menu", hidden: true }, ...notes.map((n) => h("div", { className: "menu-note", role: "presentation", text: n })), ...items);
+  const menu = h("div", { className: "menu", id, role: "menu", hidden: true }, ...children);
   if (!button.id) button.id = `${id}-button`;
   menu.setAttribute("aria-labelledby", button.id);
   button.setAttribute("aria-haspopup", "menu");
@@ -204,6 +218,7 @@ export function menuButton(button: HTMLButtonElement, items: HTMLElement[], note
   button.setAttribute("aria-controls", id);
   const wrap = h("span", { className: "menu-wrap" });
   const open = (focus: number) => {
+    if (!items.length) return;
     menu.hidden = false;
     button.setAttribute("aria-expanded", "true");
     items[(focus + items.length) % items.length].focus();
@@ -341,6 +356,289 @@ export function field(label: string, attrs: Attrs = {}) {
 /** A section card with a heading. */
 export function card(title: string, ...children: Child[]) {
   return h("section", { className: "card" }, h("h2", { text: title }), ...children);
+}
+
+export interface SectionCardOptions {
+  id?: string;
+  title: string;
+  subtitle?: string;
+  icon?: IconName;
+  badge?: Child;
+  action?: Child;
+  danger?: boolean;
+  /** Extra search terms matched by the settings sidebar filter. */
+  keywords?: string;
+}
+
+/** A structured section card with an optional icon, badge, action, and subtitle. */
+export function sectionCard(o: SectionCardOptions, ...children: Child[]) {
+  const titleWrap = h(
+    "div",
+    { className: "section-title-wrap" },
+    o.icon ? h("span", { className: "section-icon", "aria-hidden": "true" }, icon(o.icon)) : null,
+    h("div", { className: "section-title-text" }, h("div", { className: "section-title-line" }, h("h2", { text: o.title }), o.badge ?? null), o.subtitle ? h("p", { className: "section-subtitle", text: o.subtitle }) : null),
+  );
+  const head = h("div", { className: "card-head section-head" }, titleWrap, o.action ?? null);
+  return h(
+    "section",
+    {
+      className: `card section-card${o.danger ? " danger-zone" : ""}`,
+      id: o.id,
+      "data-section-card": o.id ?? "",
+      "data-keywords": `${o.title} ${o.subtitle ?? ""} ${o.keywords ?? ""}`.toLowerCase(),
+    },
+    head,
+    ...children,
+  );
+}
+
+/** A deterministic soft hue (0..359) from @a seed, for member/org avatars. */
+function seedHue(seed: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) hash = Math.imul(hash ^ seed.charCodeAt(i), 16777619);
+  return (hash >>> 0) % 360;
+}
+
+/** An initials avatar badge with a consistent subtle color for @a name. */
+export function avatarBadge(name: string, opts: { size?: "sm" | "md" | "lg"; shape?: "circle" | "rounded"; seed?: string } = {}) {
+  const size = opts.size ?? "md";
+  const shape = opts.shape ?? "circle";
+  const el = h("span", { className: `avatar-badge avatar-${size} avatar-${shape}`, "aria-hidden": "true", text: initials(name) });
+  el.style.setProperty("--avatar-hue", String(seedHue(opts.seed ?? name)));
+  return el;
+}
+
+/** A compact copyable value pill (handle, share URL, git clone URL) with check feedback. */
+export function copyPill(value: string, label: string, display = value) {
+  const btnIcon = h("span", { className: "copy-pill-icon", "aria-hidden": "true" }, icon("copy"));
+  const btnText = h("span", { className: "copy-pill-action", text: "Copy" });
+  const btn = h(
+    "button",
+    { type: "button", className: "copy-pill-btn", "aria-label": label },
+    btnIcon,
+    btnText,
+  );
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  btn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      btnIcon.replaceChildren(icon("check"));
+      btnText.textContent = "Copied";
+      btn.classList.add("copied");
+    } catch {
+      btnText.textContent = "Copy failed";
+    }
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      btnIcon.replaceChildren(icon("copy"));
+      btnText.textContent = "Copy";
+      btn.classList.remove("copied");
+    }, 1800);
+  });
+  return h("div", { className: "copy-pill" }, h("code", { className: "copy-pill-val", text: display }), btn);
+}
+
+/** A button that copies @a text with a crisp icon + check transition. */
+export function copyAction(text: string, label: string, ariaLabel = label) {
+  const ic = h("span", { className: "btn-ic-wrap", "aria-hidden": "true" }, icon("link"));
+  const txt = h("span", { text: label });
+  const b = h("button", { type: "button", className: "quiet-btn small", "aria-label": ariaLabel }, ic, txt);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  b.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      ic.replaceChildren(icon("check"));
+      txt.textContent = "Copied";
+      b.classList.add("copied");
+    } catch {
+      txt.textContent = "Failed";
+    }
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      ic.replaceChildren(icon("link"));
+      txt.textContent = label;
+      b.classList.remove("copied");
+    }, 1800);
+  });
+  return b;
+}
+
+export interface SettingsNavItem {
+  /** Target section element id (in-page jump), OR an external `href` to another page. */
+  id?: string;
+  href?: string;
+  label: string;
+  icon: IconName;
+  badge?: Child;
+  danger?: boolean;
+}
+
+export interface SettingsNavGroup {
+  heading: string;
+  items: SettingsNavItem[];
+}
+
+/**
+ * Two-column settings layout: sticky left sidebar with grouped section links, quick search filter, and
+ * IntersectionObserver scroll-spy, paired with a main content stack. Collapses to a compact top strip on narrow screens.
+ */
+export function settingsShell(groups: SettingsNavGroup[], options: { filterPlaceholder?: string } = {}) {
+  const content = h("div", { className: "settings-content" });
+  const nav = h("nav", { className: "settings-nav", "aria-label": "Settings sections" });
+  const links = new Map<string, HTMLAnchorElement>();
+
+  const filterInput = h("input", {
+    type: "search",
+    className: "settings-filter",
+    placeholder: options.filterPlaceholder ?? "Filter settings…",
+    "aria-label": "Filter settings",
+    spellcheck: "false",
+    autocomplete: "off",
+  });
+  const filterWrap = h("div", { className: "settings-filter-wrap" }, icon("search", "ic filter-ic"), filterInput);
+  const emptyFilter = h("p", { className: "muted settings-filter-empty", hidden: true, text: "No matching settings." });
+  nav.append(filterWrap);
+
+  for (const g of groups) {
+    if (!g.items.length) continue;
+    const ul = h("ul", { className: "settings-nav-list" });
+    for (const item of g.items) {
+      const href = item.href ?? `#${item.id}`;
+      const a = h(
+        "a",
+        {
+          href,
+          className: `settings-nav-link${item.danger ? " danger" : ""}`,
+          "data-nav-target": item.id ?? "",
+        },
+        icon(item.icon),
+        h("span", { className: "settings-nav-label", text: item.label }),
+        item.badge ? h("span", { className: "settings-nav-badge" }, item.badge) : null,
+      );
+      if (item.id) {
+        links.set(item.id, a);
+        a.addEventListener("click", (e) => {
+          const target = document.getElementById(item.id!);
+          if (!target) return;
+          e.preventDefault();
+          if (filterInput.value) {
+            filterInput.value = "";
+            applyFilter("");
+          }
+          setActive(item.id!);
+          history.replaceState(null, "", `#${item.id}`);
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }
+      ul.append(h("li", {}, a));
+    }
+    nav.append(h("div", { className: "settings-nav-group" }, h("div", { className: "settings-nav-heading", text: g.heading }), ul));
+  }
+
+  let activeId = "";
+  const setActive = (id: string) => {
+    if (id === activeId) return;
+    activeId = id;
+    for (const [k, a] of links) {
+      if (k === id) a.setAttribute("aria-current", "location");
+      else a.removeAttribute("aria-current");
+    }
+  };
+
+  const applyFilter = (raw: string) => {
+    const q = raw.trim().toLowerCase();
+    let shown = 0;
+    for (const cardEl of content.querySelectorAll<HTMLElement>(":scope > [data-section-card], :scope > section.card")) {
+      const hay = `${cardEl.dataset.keywords ?? ""} ${cardEl.textContent ?? ""}`.toLowerCase();
+      const match = !q || hay.includes(q);
+      cardEl.hidden = !match;
+      if (match) shown++;
+      const navLink = cardEl.id ? links.get(cardEl.id) : undefined;
+      if (navLink) navLink.parentElement!.hidden = !match;
+    }
+    emptyFilter.hidden = !q || shown > 0;
+  };
+  filterInput.addEventListener("input", () => applyFilter(filterInput.value));
+
+  const shell = h("div", { className: "settings-shell" }, h("aside", { className: "settings-sidebar" }, nav), content);
+  content.append(emptyFilter);
+
+  /** Wire scroll-spy once all cards have been appended to `content`. */
+  const observe = () => {
+    const firstId = [...links.keys()][0];
+    const hash = location.hash.slice(1);
+    setActive(hash && links.has(hash) ? hash : firstId ?? "");
+    if (typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length && visible[0].target.id) setActive(visible[0].target.id);
+      },
+      { rootMargin: "-72px 0px -65% 0px", threshold: 0 },
+    );
+    for (const id of links.keys()) {
+      const el = document.getElementById(id);
+      if (el) io.observe(el);
+    }
+  };
+
+  return { el: shell, content, observe, setActive };
+}
+
+export interface SectionTabItem {
+  id: string;
+  label: string;
+  icon: IconName;
+  count?: number | string;
+  accent?: boolean;
+}
+
+/** A sticky horizontal section jump bar for org/folder pages. */
+export function sectionTabs(items: SectionTabItem[]) {
+  const nav = h("nav", { className: "section-tabs", "aria-label": "Page sections" });
+  const links = new Map<string, HTMLAnchorElement>();
+  const setActive = (id: string) => {
+    for (const [k, a] of links) {
+      if (k === id) a.setAttribute("aria-current", "location");
+      else a.removeAttribute("aria-current");
+    }
+  };
+  for (const item of items) {
+    const a = h(
+      "a",
+      { href: `#${item.id}`, className: "section-tab" },
+      icon(item.icon),
+      h("span", { text: item.label }),
+      item.count !== undefined ? h("span", { className: `tab-count${item.accent ? " accent" : ""}`, text: String(item.count) }) : null,
+    );
+    links.set(item.id, a);
+    a.addEventListener("click", (e) => {
+      const target = document.getElementById(item.id);
+      if (!target) return;
+      e.preventDefault();
+      setActive(item.id);
+      history.replaceState(null, "", `#${item.id}`);
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    nav.append(a);
+  }
+  const observe = () => {
+    const hash = location.hash.slice(1);
+    setActive(hash && links.has(hash) ? hash : items[0]?.id ?? "");
+    if (typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length && visible[0].target.id) setActive(visible[0].target.id);
+      },
+      { rootMargin: "-120px 0px -60% 0px", threshold: 0 },
+    );
+    for (const item of items) {
+      const el = document.getElementById(item.id);
+      if (el) io.observe(el);
+    }
+  };
+  return { el: nav, observe, setActive };
 }
 
 /** Two letters of a name, for its avatar (no images: the pages load nothing from other origins). */
