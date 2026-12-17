@@ -2291,6 +2291,46 @@ Steps (increment g):
 4. [x] Every suite (`m10-all.sh`, now 46, on `89c0f35a`: 43 at once; project after its menu fix, sch-symbols and
        selection on reruns), merge
 
+Increment h runs in worktree `.t3/worktrees/SharedCopper/m11-h-116e365e196b474a` (branch `m11h-web`), KiCad clone in its
+`upstream/kicad` (branch `m11h-web` = the pin plus `patches/kicad/`), built and tested on sentinel. Pieces: **h1** the
+solver on moves and edits, and locking by pcbnew's rules; **h2** the constraint tools, values, the Constraints panel
+and the canvas badges.
+
+Decisions (increment h, Claude, 2026-12-17, from the source at the pinned commit):
+- **The solver runs only in the editing client's core, inside the edit's own commit.** Whatever it moves is staged on
+  the commit that holds the edit, before its push (pcbnew's move tool does this; its other edits push a second commit
+  with `APPEND_UNDO`, which gives the same board). So the edit and every item the solver moved are one op group: every
+  copy gets the same states, and one undo puts all of it back.
+- **Nobody solves someone else's group**: the server, the other clients, undo and redo only apply states. Two copies
+  that solved the same remote edit could differ (and would each send ops for it); applied states cannot.
+- **A concurrent edit of a constrained item merges as any edit does** (per property, last writer wins), so a
+  constraint can end unsatisfied when two people edit one cluster at once. That is the same on every copy, the
+  diagnosis shows it (Over-constrained / badge colour), and the next edit of the cluster solves it. Constraints are
+  never dropped or solved behind the users' backs.
+- **Where the solver runs is pcbnew's list**: moves (live, `BOARD_CONSTRAINT_MOVE_SESSION`), Rotate, Flip and Move
+  Exactly (`ReSolveShapeClusters`), property edits (`ReSolveShapeClustersHoldingEdited`), a driving dimension's value
+  (`ApplyConstraintImmediately`), point edits (c2 has them). Not align, distribute, position relative, arrays or
+  delete: pcbnew does not solve there either (a deleted member leaves the constraint with "Error (missing item)").
+- **A move the constraints do not allow** goes as far as they do: the offset is projected onto what the cluster can
+  reach (the session's `ResolveCandidates()`, as pcbnew's grid helper asks it), and a step with no solution is not
+  taken. R and F during a drag solve as they do outside one, then the session starts again from there (pcbnew's
+  session keeps its old baseline and would undo the turn on the next step).
+- **Locking** is one commit by `BOARD_EDITOR_CONTROL::modifyLockSelected()`'s rules: Toggle Lock unlocks when anything
+  selected is locked, else locks; pads are skipped; a generated item locks its generator; unlocking a footprint unlocks
+  its children; the item under the pointer when nothing is selected. One op group, one undo. (Until now the page sent
+  one group per item and locked a mixed selection.)
+
+Steps (increment h1):
+1. [ ] Core `constraint_solve.{h,cpp}`; drag, rotate, flip, move exactly, properties; `EditLock`
+2. [ ] Page: lock actions on `EditLock`; a held move's offset back to the page
+3. [ ] Smoke: native == wasm, kicad-cli re-save; e2e with two browsers (converge, one undo, a concurrent edit)
+4. [ ] Every suite, merge
+
+Steps (increment h2):
+1. [ ] KiCad patch: `CONSTRAINT_EDIT_TOOL` without a frame, one event per call
+2. [ ] Core module and requests; the page's tools, value entry, Constraints panel, badges
+3. [ ] Smoke, e2e, Gemini 4 Neon review, every suite, merge
+
 ### M12: libraries and library editors  [PCBJam: has]  (needs M9 inc. 4)
 - a. Library tables per project and per user (`sym-lib-table`, `fp-lib-table`), project libraries
   stored with the project; pinned kicad-symbols served like `fplib.lock`.
