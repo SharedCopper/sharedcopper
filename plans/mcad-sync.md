@@ -173,37 +173,58 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
          its history of these edits, each undone, and nothing else. The link Cameron made is gone (the unlink step).
          Two earlier runs were cut off by T3 restarts before their clean-up, each leaving the test's copper area (a
          4 mm F.Cu polygon): deleted by hand (board seq 5 and 11). Start it detached from the agent's shell.
-7. [ ] **Stretch: KiCad desktop as a peer** (user, 2026-12-14: "can we make this plugin work, or at least possibly
+7. [x] **Stretch: KiCad desktop as a peer: the seam** (user, 2026-12-14: "can we make this plugin work, or at least possibly
        work, with kicad directly (via a plugin there too)?"). The add-in's server link becomes a seam (`IEcadLink`)
        with SharedCopper as its one backend now; a KiCad plugin (IPC API, `kicad-python`, KiCad 10) runs a local
        companion that serves the same `/mcad/<peer>/…` calls on loopback, reusing `server/src/mcad/` and the core:
        it reads the open board over IPC and applies accepted changes as one IPC commit (one undo step in KiCad).
        **The plugin is deferred** (user, 2026-12-16: "defer the KiCad plugin. I just want our architecture to support
        it"). Now: only the seam.
-   - [ ] Add-in: every server call goes through `IEcadLink` (link, baseline, pull, answer, propose, messages,
-         events), with `SharedCopperLink` its one backend; nothing else in the add-in knows URLs or link codes.
+   - [x] Add-in (Quasar, 2026-12-17): every server call goes through `IEcadLink` (`src/Ecad/IEcadLink.cs`: baseline,
+         pull, answer, propose, messages, events, report settings and report, and whether the link is remembered and
+         live), with `SharedCopperLink` its one backend. `EcadLinks` picks the backend from the link's address; URLs,
+         link codes and HTTP are internal to `src/Ecad/`.
    - [x] Server (noook, 2026-12-16, b333a9d): `McadExchange` takes only interfaces, so a loopback companion could
          host it: `McadDocs` (open a board as a `McadDoc`: seq, name, snapshot, plan, apply as one group, changes
          since), `McadDb` (the peer, message and identifier rows), `BlobStore`, and `McadBoardSide` (the core's export
          and apply). The server passes `docHostDocs(host)`, `MetaDb`, its blobs and `jobs.mcad`. A KiCad companion
          would implement `McadDoc` over the IPC API (apply = one commit, one undo step), keep SQLite and a folder, run
          the core in process, and serve `mcadApi` on loopback. Comment at the top of `exchange.ts`.
-8. [ ] **Speed: a real board in SolidWorks as fast as Altium's** (user, 2026-12-16: "critical to get speed down. One
+8. [x] **Speed: a real board in SolidWorks as fast as Altium's** (user, 2026-12-16: "critical to get speed down. One
        body/part per component seems to work. maybe we have options to simplify areas of the board? But Altium can
-       do it... we should be able to as well"). Now: 131 footprints, 703 pads take about 15 minutes to import (each pad
-       its own sketch and extrude), and a 100-pin connector's move is 101 in-place edits (88 s).
+       do it... we should be able to as well"). It was: 131 footprints, 703 pads took about 15 minutes to import (each pad
+       its own sketch and extrude), and a 100-pin connector's move was 101 in-place edits (88 s).
        Targets on mcu-hil-carrier: import under 1 minute; a footprint move under 2 s; a board edit live under 5 s.
-   - Pads belong to their component: built into the component's part, so a footprint move is one transform, and
-     pads that moved rigidly with their footprint need no edit (the add-in, or the server's pull, skips them, as
-     `status()` already does).
-   - The rest of the read-only copper (tracks, vias, pads with no component, zone fills): one body per layer, not
-     per item, built without feature history (`IModeler` temporary bodies, unioned, inserted as one body feature,
-     or one sketch of merged loops per layer); a change rebuilds that layer's body. Mates never reference it.
-   - Copper areas and keepouts SolidWorks edits stay separate sketches (few, and they need identity).
-   - A copper detail setting (none / pads only / all copper), so dense boards can skip the copper they don't need.
-     Its words get a Neon review.
-   - Measure first (`SwHarness` bench on mcu-hil-carrier), keep mates-test, live-test and the prod e2e passing.
-9. [~] **Problem reports** (user, 2026-12-17, above; how: `mcad/solidworks/README.md` "Problem reports").
+   - [x] Built (Quasar, 2026-12-17; `src/Sync/SwBoard.Copper.cs`). Seconds, in a hidden SolidWorks 2026 on Quasar,
+         the add-in in process as from the pane (`test/bench.ts`, `SwHarness bench`). Synthetic: 131 footprints, 703
+         pads, two 100-pin connectors. Real: mcu-hil-carrier, rebuilt from an assembly imported before.
+
+         | | Synthetic, before | after | Real, after | Synthetic + 3000 tracks, after | Target |
+         |---|---|---|---|---|---|
+         | Import | 333 | 16.1 | 15.7 | 39.1 | 60 |
+         | A 100-pin connector moved (101 changes) | 55.3 | 1.2 | 1.2 | 2.3 | 2 |
+         | Board edit (a part and a zone's corner) | 22.5 | 2.0 | 1.0 | 4.5 | 5 |
+         | One pad resized | 20.2 | 2.8 | 2.8 | 5.3 | 5 |
+
+         "About 15 minutes" and 88 s were timed from another process, which is slower again (Findings). These leave out
+         the network, and live sync's own wait before it pulls.
+   - [x] Pads are in their component's part, so a footprint's move is one transform. Components of one package share
+         the part until their pads differ; then one gets its own copy, its mates kept. The server already names each
+         pad's component (`PIN_NUMBER=<ref>.<pad>`).
+   - [x] The rest (tracks, vias, fills, pads without a component) is in one part, `<name>-copper.SLDPRT`, a flat sheet
+         body per item. **Not one body per layer, as planned**: SolidWorks keeps no body made of separate pieces, and one
+         sketch per layer failed at 431 pads. Sheets instead of solids: 703 go in in 1.3 s, against 23 s, they don't
+         show up as interference, and a change replaces only its own.
+   - [x] Copper areas and keepouts stay separate, editable sketches.
+   - [x] **Copper to show** (None, Pads only, All), at import and per board; words reviewed by Neon.
+   - [x] Boards imported by an earlier add-in: the next change redraws their pads, tracks and fills, once (32 s on
+         mcu-hil-carrier, then 1.4 s a change), and the pane says so. Mates on that old copper break; all others hold
+         (checked on the real assembly from 2026-12-14). The old state doesn't say whose pad is whose, so a component's
+         pads join its part when the board next sends them.
+   - [x] roundtrip, link-test, live-test, mates-test, report-test and the new `copper-test.ts` pass.
+   - [ ] The prod e2e again: needs a new link code for a test board and its API key (the link was removed at the end
+         of the last run).
+9. [x] **Problem reports** (user, 2026-12-17, above; how: `mcad/solidworks/README.md` "Problem reports").
    - [x] Server: `GET|POST /mcad/<peer>/report` with the link code puts a report in the server's feedback (`feedback.ts`
          `peerReport`), read at `/admin/feedback` under the tool's name; 10 an hour per tool; a copy for the developers
          when the user asks, without naming who linked the tool. `server/test/feedback-test.ts` 11 pass.
@@ -215,7 +236,7 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
          mates-test still pass. An edit in place that SolidWorks can't rebuild throws nothing (a zone crossing itself:
          error 72), so `SwBoard.Rebuild` now logs what What's Wrong lists in the board part.
    - [x] Reinstalled on Quasar (2026-12-17); `SwHarness smoke` loads it.
-   - [ ] `IEcadLink` (step 7) takes `ReportSettings` and `Report` too.
+   - [x] `IEcadLink` (step 7) takes `ReportSettings` and `Report` too.
 
 ## Findings / gotchas
 
@@ -297,15 +318,21 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
   404; now 410, which the add-in takes as unlinked.
 - Contract (fixed, 270c58c and 53a04f3): a refused ECAD change came back in every pull, so a component held by
   mates was refused again on every `board` event. The server now leaves it out; the Pull button asks again.
-- A real board is slow to import: 131 footprints and 703 pads (each its own sketch and body) took 34 minutes;
-  about 15 with the tree and view paused (`SwBoard.Quiet`).
-- A footprint moved on the board is one change per pad too (a 100-pin connector: "101 accepted"). Each pad's
+- Fixed in step 8: a real board was slow to import: 131 footprints and 703 pads (each its own sketch and body) took 34
+  minutes; about 15 with the tree and view paused (`SwBoard.Quiet`).
+- Fixed in step 8 (still true of copper areas and keepouts, which are sketches): a footprint moved on the board is one change per pad too (a 100-pin connector: "101 accepted"). Each pad's
   in-place edit took 8.3 s, so live sync spent 14 minutes on one move: leaving a sketch with
   `InsertSketch(true)` rebuilds every feature after it (5.3 s on this part), `EditSketch` redrew the tree and
   view (0.7 s), and finding the feature walked the whole tree (0.4 s). Leaving with `InsertSketch(false)` (each
-  apply rebuilds once at the end), pausing the tree and view, and finding features by name: 0.93 s a pad
-  (`SwHarness bench-inplace`), 88 s for the connector's move. Turning the sketch's automatic solve off while
+  apply rebuilds once at the end), pausing the tree and view, and finding features by name: 0.93 s a pad, 88 s for the connector's move. Turning the sketch's automatic solve off while
   setting points saved only 0.2 s more: not worth the solver risk.
+- SolidWorks calls from another process, or from another thread of SolidWorks, are 20 to 200 times slower than on its
+  own thread. Harness times say nothing about what a person waits; `SwHarness bench` has the add-in time itself on
+  SolidWorks' thread (`AddIn.OnSolidWorksThread`).
+- `ReplaceComponents2` with the part a component already shows fails ("You cannot replace a component with another of
+  the same name"), and it renames the component after the new part; mates hold where the new part has the same faces
+  (a saved copy does, a new package's part may not). A component's new package is therefore tried after its move: one
+  that mates hold keeps its part and place.
 - A copper area without a net reaches the board as a filled `PCB_SHAPE` on its layer, not a `ZONE`.
 - With server 07dd12af, each copper area SolidWorks sent came back once as the board's change ("Applied the
   board's changes: 1 accepted" after every auto-applied send): the answer-by-identifier bug fixed in 3d77c38,
