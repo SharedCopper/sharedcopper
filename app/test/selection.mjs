@@ -664,7 +664,6 @@ try {
   // ---- S13 phone width
   {
     await A.page.setViewportSize({ width: 390, height: 844 });
-    await A.page.waitForTimeout(600);
     const layout = await ev(A, () => {
       const panel = document.getElementById("selection-filter").getBoundingClientRect();
       return { scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, panelRight: panel.right };

@@ -264,7 +264,10 @@ export class BoardView {
    * once the frame drawn with that camera is on the canvas.
    */
   async setViewport(x0: number, y0: number, nmPerCssPixel: number) {
-    const { w, h } = this.size;
+    // The host's size now: a resize the ResizeObserver has not passed on yet goes with this camera
+    // (queueResize() then finds nothing to do), else the camera would be set for the old size
+    const { w, h } = this.pixelSize();
+    this.size = { w, h };
     // The Worker draws the new camera in its next frame (forced), which follows the response
     let answered = false;
     let off = () => {};
