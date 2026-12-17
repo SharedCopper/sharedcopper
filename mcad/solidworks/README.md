@@ -200,6 +200,8 @@ loads the installed add-in (registered as above), calls it and unloads it. Run i
 unelevated: COM ignores per-user (HKCU) classes in an elevated process, so there
 the add-in isn't found ("not loaded"). From an elevated shell, start it through
 `explorer.exe` (a `.vbs` that runs it hidden), which runs it as the desktop user.
+SolidWorks saves the unload as "don't load at startup" when it exits, so run
+`tools\register.ps1` again after a smoke test (or any test that loads the add-in).
 2026-12-10, SolidWorks 2026 SP4.1: loads, answers `Ping`, unloads, and SolidWorks
 exits cleanly.
 
