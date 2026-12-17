@@ -154,16 +154,25 @@ namespace SharedCopper.SolidWorks.Harness
             foreach (var kv in env) Console.WriteLine($"  {kv.Key}: {new JavaScriptSerializer().Serialize(kv.Value)}");
             Check("every fact about SolidWorks and Windows could be read", !env.Values.Any(v => (v as string)?.StartsWith("failed") == true));
             Check("its release is read from its revision", (int)env["release"] >= 2025, env["release"].ToString());
-            // Something a board change needs is gone: the next change to it fails inside SolidWorks' calls
-            var zone = b.State.Entries.First(e => e.Agreed is Idx.CopperObj c && c.Editable);
-            var name = zone.FeatureName;
-            zone.FeatureId = 999999;
-            zone.FeatureName = "gone";
-            try { b.Changes(); Check("a broken board fails", false, "nothing thrown"); }
-            catch (Exception ex) { Diagnostics.Fail("reading the active board", ex); }
-            zone.FeatureName = name;
+            // Updates SolidWorks can't draw, a copper area whose outline crosses itself: in place, then as a new feature
+            var bad = Idx.IdxReader.ReadFile(baseline);
+            var zone = bad.Objects.OfType<Idx.CopperObj>().First(c => c.Editable);
+            var entry = b.State.Find(zone.Id) ?? b.State.FindKey(zone.Key);
+            Idx.Pt p0 = new Idx.Pt(0, 0), p1 = new Idx.Pt(10, 10), p2 = new Idx.Pt(10, 0), p3 = new Idx.Pt(0, 10);
+            zone.Regions = new List<Idx.Region> { new Idx.Region { Outer = Idx.Loop.Of(new[] { new Idx.Seg(p0, p1), new Idx.Seg(p1, p2), new Idx.Seg(p2, p3), new Idx.Seg(p3, p0) }) } };
+            Check("a board that rebuilds says nothing is wrong", !File.ReadAllText(Path.Combine(Log.Folder, "addin.log")).Contains("What's Wrong"));
+            try { b.Apply(bad); }
+            catch (Exception ex) { Console.WriteLine("  in place: " + ex.Message); }
+            var wrong = File.ReadAllLines(Path.Combine(Log.Folder, "addin.log")).Where(l => l.Contains("board part after rebuild")).ToList();
+            foreach (var l in wrong) Console.WriteLine("  " + l);
+            Check("a feature broken in place is named in the log", wrong.Any(l => l.Contains(entry.FeatureName)), entry.FeatureName);
+            (entry.FeatureId, entry.FeatureName) = (999999, "gone");
+            try { b.Apply(bad); Check("an update SolidWorks can't draw fails", false, "nothing thrown"); }
+            catch (Exception ex) { Diagnostics.Fail("updating the board", ex); }
             var f = Diagnostics.Failures.Last();
             Check("the failure has its call and the steps before it", f.Error.Contains("SwBoard") && f.Steps.Any(s => s.Contains("ensure")), f.Error);
+            Console.WriteLine("  " + f.Error.Split('\n')[0].Trim());
+            foreach (var l in f.SolidWorks) Console.WriteLine("  SolidWorks says: " + l);
             Check("SolidWorks could be asked what is wrong", !f.SolidWorks.Any(s => s.StartsWith("(")), string.Join(" | ", f.SolidWorks));
             Form(sw, b.AssemblyPath, work, link, code);
             b.Close();

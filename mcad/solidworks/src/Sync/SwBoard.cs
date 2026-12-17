@@ -314,6 +314,8 @@ namespace SharedCopper.SolidWorks.Sync
         {
             Trace("rebuild");
             _part.ForceRebuild3(false);
+            // An edit in place that SolidWorks can't rebuild throws nothing: noted here, for the log and a report
+            foreach (var l in Diagnostics.WhatsWrong(_part)) Trace("board part after rebuild: " + l);
             Activate(_asm);
             _asm.ForceRebuild3(false);
         }

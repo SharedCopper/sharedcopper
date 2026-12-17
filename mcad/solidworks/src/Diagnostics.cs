@@ -121,13 +121,21 @@ namespace SharedCopper.SolidWorks
             });
             Ask("GetWhatsWrong", () =>
             {
-                if (!(Sw.ActiveDoc is IModelDoc2 doc)) return;
-                doc.Extension.GetWhatsWrong(out var features, out var codes, out var warnings);
-                var f = features as object[] ?? new object[0];
-                if (f.Length > 0) said.Add($"What's Wrong lists {f.Length} feature(s)");
-                for (var i = 0; i < Math.Min(f.Length, 20); i++)
-                    said.Add($"{(f[i] as IFeature)?.Name}: {((codes as bool[])?.ElementAtOrDefault(i) is bool b ? b.ToString() : (codes as int[])?.ElementAtOrDefault(i).ToString())}{((warnings as bool[])?.ElementAtOrDefault(i) == true ? " (warning)" : "")}");
+                if (Sw.ActiveDoc is IModelDoc2 doc) said.AddRange(WhatsWrong(doc));
             });
+            return said;
+        }
+
+        /// <summary>What @doc's What's Wrong lists: each feature with its swFeatureError_e. Empty when all is well.</summary>
+        internal static List<string> WhatsWrong(IModelDoc2 doc)
+        {
+            var said = new List<string>();
+            if (doc.Extension.GetWhatsWrongCount() == 0) return said;
+            doc.Extension.GetWhatsWrong(out var features, out var codes, out var warnings);
+            var f = features as object[] ?? new object[0];
+            said.Add($"What's Wrong lists {f.Length} feature(s)");
+            for (var i = 0; i < Math.Min(f.Length, 20); i++)
+                said.Add($"{(f[i] as IFeature)?.Name}: error {(codes as int[])?.ElementAtOrDefault(i)}{((warnings as bool[])?.ElementAtOrDefault(i) == true ? " (warning)" : "")}");
             return said;
         }
 

@@ -211,7 +211,9 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
          (`Report.cs`), the pane's form (`Ui/ReportForm.cs`; copy reviewed by Neon), a status that fails no longer
          leaves the pane at "Working…". `tools/report.ps1` for an add-in that doesn't load.
    - [x] `test/report-test.ts` without SolidWorks: all pass against the server's own route.
-   - [ ] `test/report-test.ts` with a baseline, in a hidden SolidWorks 2026.
+   - [x] `test/report-test.ts` with a baseline, in a hidden SolidWorks 2026: all pass; link-test, live-test and
+         mates-test still pass. An edit in place that SolidWorks can't rebuild throws nothing (a zone crossing itself:
+         error 72), so `SwBoard.Rebuild` now logs what What's Wrong lists in the board part.
    - [ ] Reinstall the add-in on Quasar; `IEcadLink` (step 7) takes `ReportSettings` and `Report` too.
 
 ## Findings / gotchas
