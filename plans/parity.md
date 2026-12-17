@@ -1096,15 +1096,14 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other sentinel checkouts of this repo with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; f1-f6 merged (worktree `.t3/worktrees/SharedCopper/m11-f-8ea0591a85ad1567`, branch `m11-f`, 2026-12-15 and 16): **M11f done 2026-12-16**; results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; f1-f6 merged (worktree `.t3/worktrees/SharedCopper/m11-f-8ea0591a85ad1567`, branch `m11-f`, 2026-12-15 and 16): **M11f done 2026-12-16**; c4 and c5 merged (worktree `.t3/worktrees/SharedCopper/m11-c4-9dd43a3f1bff47d2`, branches `m11-c4`, `m11-c5`, 2026-12-16): **M11c done 2026-12-16**; results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
 Where to resume (Claude, 2026-12-14, after M11 c3):
 - **c3 is done**: texts, text boxes and tables with their properties dialogs (KiCad patch 0113,
   `core-harness/src/text_properties.h`, `app/src/collab/text-dialog.ts`). Left of c3: the table cell dialog, table
   cell selection and its point editor (column and row sizes), Properties while a text follows the pointer, the
   text's context menu while placing.
-- **Next in c: c4** (DrawDimension(): aligned, orthogonal, radial, leader, center), then c5 (reference images,
-  Import Graphics, outline from courtyards).
+- c4 and c5 merged 2026-12-16: **c is done** (see the c4/c5 section below).
 - Three gate steps are red on master (ISSUES.md: project-sync-oracle since 0111, exchange X2, placement P1 on
   vme-wren): judge a gate run against them.
 
@@ -1227,8 +1226,10 @@ Earlier note (after M11 e2):
 - c. Drawing: lines, arcs, rects, circles, polygons, Béziers, text, text boxes, tables, dimensions
   (aligned, orthogonal, radial, leader, centre), reference images, Import Graphics (DXF/SVG), board
   outline from footprint courtyard, point editors for each. (c1 and c2 merged 2026-11-30; c3, text, text boxes and
-  tables, merged 2026-12-14 as `0dd2ef8`.) c4 (dimensions) and c5 (reference images, Import Graphics, outline from
-  courtyards) — in progress, [M11c4+: dimensions, reference images, Import Graphics](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:0f869edb-75bb-4611-9f8d-539341cdd540)
+  tables, merged 2026-12-14 as `0dd2ef8`.) c4 (dimensions, `f9f7797`) and c5 (reference images, Import Graphics, Copy
+  Courtyard to Edge.Cuts, `d62c7b0`) merged 2026-12-16, [M11c4+: dimensions, reference images, Import Graphics](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:0f869edb-75bb-4611-9f8d-539341cdd540). **c done**;
+  left for later: bitmap tracing in Import Graphics, a user-defined origin, others seeing graphics being placed, SVG
+  text in the browser (ISSUES.md).
 - d. Properties: footprint properties (fields, pads, 3D model list, clearances), pad properties and
   padstacks, text/graphic properties, the property panel for multi-selection (KiCad's
   `PROPERTIES_PANEL` model), "Edit Text and Graphics Properties" (bulk).
@@ -1311,7 +1312,7 @@ Findings (increment c3):
 - Merging files across the rename: Windows checkouts are CRLF, `git show` is LF; merge all three sides as LF
   (`git merge-file` on extracted copies) or every line conflicts.
 
-Increments c4 (dimensions) and c5 (reference images, Import Graphics, outline from courtyards) — in progress,
+Increments c4 (dimensions) and c5 (reference images, Import Graphics, outline from courtyards) — merged 2026-12-16,
 [M11c4+: dimensions, reference images, Import Graphics](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:0f869edb-75bb-4611-9f8d-539341cdd540).
 Worktree `C:\Users\camer\.t3\worktrees\SharedCopper\m11-c4-9dd43a3f1bff47d2` (branch `m11-c4`), KiCad clone in its
 `upstream/kicad` (branch `m11-c4-web`: the pin and `patches/kicad/` applied, then c4's patch), sentinel tree
@@ -1415,7 +1416,7 @@ Steps (increment c5, branch `m11-c5` in the same worktree, off c4's `830ff1f`):
        e2e D1-D23 23/23 on Cairo and WebGPU (2026-12-17)
 3. [x] Gemini 4 Neon reviews of the new copy (c5a, c5b, c5c, and the browser's SVG-text warning: "SVG text was
        skipped because it isn't supported in the browser. Convert text to paths or outlines and import again.")
-4. [ ] Every suite (`m10-all.sh`), merge, CI
+4. [x] Every suite (`m10-all.sh` on `d62c7b0`, 2026-12-16 5:27-8:34 PM PST (01:27Z-04:34Z): 78/78 green), merged
 
 Findings (increment c5):
 - The drawing smoke's grouped Import Graphics steps threw `basic_string::_M_create` in the native save of the copy

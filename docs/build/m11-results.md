@@ -493,6 +493,58 @@ creation helper and the constraint builder are now linked.
 2026-11-29 11:47 PM - 2026-11-30 2:29 AM PST (2026-11-30 07:47Z-10:29Z), the image and its deploy test included:
 all 55 steps green on the first run.
 
+## Increment c5: reference images, Import Graphics, Copy Courtyard to Edge.Cuts
+
+KiCad patches 0131 and 0132. 0131 makes PlaceReferenceImage() a run (IMAGE_RUN): where pcbnew opens a file dialog, a
+run without a frame waits for the host's image, which then follows the pointer until a click places it, embedded in
+the board file. The point editor without a frame takes images. Reference Image Properties' transfers run in the core
+(`core-harness/src/reference_image_properties.h`). 0132 makes PlaceImportedGraphics() a run (IMPORT_RUN): the items
+are grouped and joined if asked, then placed at once (Place at) or following the pointer until a click.
+
+pcbnew's GRAPHICS_IMPORTER_PCBNEW, with the DXF and SVG plugins, runs in the importer module
+(`kicad-web-import.mjs`, `core-harness/src/import_graphics.h`) in the page's graphics worker. Its output is pcbnew's
+clipboard text, which the main core places. The file is read in the browser, not uploaded: B3a keeps only KiCad's own
+files, and pcbnew keeps no copy either. In the browser, SVG text is left out, because nanosvg has no fonts there; the
+dialog warns (ISSUES.md). Copy Courtyard to Edge.Cuts is a footprint menu command (pcbnew has no route to it). It
+copies the selected footprints' courtyard shapes onto Edge.Cuts, with the board's Edge.Cuts line width, as one commit.
+
+Findings:
+- Imported shapes off copper kept the clipboard board's freed nets (`PCB_SHAPE::IsConnected()` is copper-only). This
+  showed as a native `basic_string::_M_create` in the save.
+- A footprint shape's copy kept its footprint-relative geometry, which the save writes.
+- `SELECTION` keeps items in pointer order, so `SaveSelection()` wrote them in an order that differs from build to
+  build. The importer uses `SaveBoard()`.
+- A DXF without units reads as Inches, the dialog's default.
+
+### Core (`scripts/pcb-drawing/smoke.sh`, `scripts/import-graphics/suite.sh`)
+
+The drawing smoke runs c4's 56 steps and 10 more on pic_programmer, complex_hierarchy and video:
+- an image placed, one whose file pick is cancelled, and Reference Image Properties on the first;
+- Import Graphics interactive (grouped and joined), with Place at, and cancelled;
+- Copy Courtyard to Edge.Cuts on two footprints by two copies, the second undone, and on none (an error).
+
+All 66 steps converge on every project, native == wasm, and kicad-cli's own save of each final board is ours. The
+Import Graphics suite compares the native CLI, the wasm CLI and the importer module on six of KiCad's DXF and SVG
+test files, with different settings. All three sides make the same items, byte for byte, 6/6.
+
+### Two browsers (`scripts/pcb-drawing-test.sh`, Cairo and WebGPU)
+
+D1-D23, 23/23 on both renderers:
+- D19: Place Reference Images (a click picks the file; the image follows the pointer; a click places it), one group.
+- D20: E on the image, Reference Image Properties (Scale 2, Invert Colors), one group.
+- D21: a DXF read in the browser (Inches, then Millimeters), following the pointer, placed by a click, one group.
+- D22: Place at (50, 40) mm.
+- D23: Copy Courtyard to Edge.Cuts from a footprint's right-click menu.
+
+### Size
+
+`kicad-web-core.wasm` 45.73 MiB raw (47,948,410 bytes; +83 KB over c4).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` on c5 (`d62c7b0`, over c4's `830ff1f`), 2026-12-16 5:27-8:34 PM PST (01:27Z-04:34Z on
+2026-12-17). All 78 steps passed, including the new import-graphics step, board-setup, project-sync and placement.
+
 ## Increment c4: pcbnew's dimension tools
 
 KiCad patches 0129 and 0130. 0129 makes pcbnew's DrawDimension() a run (DIMENSION_RUN), as 0113 did for texts:
