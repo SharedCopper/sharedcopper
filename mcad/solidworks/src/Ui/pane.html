@@ -14,7 +14,7 @@
   textarea { min-height: 3em; resize: vertical; }
   button { font: inherit; padding: 5px 10px; margin: 6px 6px 0 0; cursor: pointer; }
   .row { display: flex; flex-wrap: wrap; }
-  #status { white-space: pre-wrap; padding: 8px; border-radius: 4px; background: rgba(127,127,127,.12); }
+  #status { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; border-radius: 4px; background: rgba(127,127,127,.12); }
   #out { white-space: pre-wrap; margin-top: 8px; }
   .err { color: #c62828; }
   .mono { font-family: Consolas, monospace; }
@@ -26,13 +26,25 @@
   .switch[aria-checked="true"] .track::after { left: 14px; }
   #liveState { opacity: .75; }
   .banner { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px; border-radius: 4px; background: rgba(255,179,0,.18); }
-  .banner button { margin: 0 0 0 auto; }
+  .banner button { margin: 0; }
+  .banner span { flex: 1; }
   #liveNote { margin-top: 6px; white-space: pre-wrap; }
+  .hint { opacity: .75; margin: 2px 0 8px; }
+  #report .switch { margin-top: 6px; text-align: left; }
+  .switch .track { flex: none; }
+  #reportTitle:focus { outline: none; }
+  #crash { margin: 0 0 8px; }
+  #reportTo, #reportOut { overflow-wrap: anywhere; }
+  #report pre { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; border-radius: 4px; background: rgba(127,127,127,.12); font: 11px/1.4 Consolas, monospace; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <h1>SharedCopper</h1>
+<div id="crash" class="banner" role="alert" hidden>
+  <span id="crashText"></span>
+  <button id="crashReport">Report…</button><button id="crashDismiss">Dismiss</button>
+</div>
 <div id="status" role="status" aria-live="polite">Looking at the active document…</div>
 
 <section id="linked" hidden>
@@ -79,19 +91,123 @@
 </section>
 
 <div id="out" role="log" aria-live="polite"></div>
+<div class="row"><button id="outReport" hidden>Report this problem…</button></div>
+
+<section id="help">
+  <h2>Help</h2>
+  <p id="version" class="hint"></p>
+  <p id="untested" class="hint" hidden></p>
+  <div class="row"><button id="reportOpen">Report a problem…</button></div>
+</section>
+
+<section id="report" aria-labelledby="reportTitle" hidden>
+  <h2 id="reportTitle" tabindex="-1">Report a problem</h2>
+  <label for="reportText">What happened? (optional)</label>
+  <textarea id="reportText" maxlength="5000" placeholder="The import stopped halfway through"></textarea>
+  <p class="hint">Includes recent errors, the add-in's log, and your SolidWorks and Windows versions. Folder paths and your Windows user name are removed. Board and file names are not.</p>
+  <details><summary>Show what's included</summary><pre id="reportDetails" tabindex="0"></pre></details>
+  <button id="reportDesign" class="switch" role="switch" aria-checked="false" aria-describedby="reportDesignHint"><span class="track" aria-hidden="true"></span>Include the SharedCopper board design</button>
+  <div id="reportDesignHint" class="hint">Helps reproduce the problem. PCB data only, not your SolidWorks files.</div>
+  <p id="reportTo"></p>
+  <div id="reportCopy" hidden>
+    <button id="reportUpstream" class="switch" role="switch" aria-checked="false" aria-describedby="reportUpstreamHint"><span class="track" aria-hidden="true"></span>Also send a copy to the SharedCopper developers</button>
+    <div id="reportUpstreamHint" class="hint"></div>
+  </div>
+  <div class="row">
+    <button id="reportSend">Send report</button>
+    <button id="reportSave">Save report…</button>
+    <button id="reportCancel">Cancel</button>
+  </div>
+</section>
+<div id="reportOut" role="status" aria-live="polite"></div>
 
 <script>
   const $ = (id) => document.getElementById(id);
+  const post = (cmd, args = {}) => window.chrome.webview.postMessage(JSON.stringify({ cmd, ...args }));
   const send = (cmd, args = {}) => {
     $("out").textContent = "Working…";
     $("out").className = "";
+    $("outReport").hidden = true;
     document.querySelectorAll("button").forEach((b) => (b.disabled = true));
-    window.chrome.webview.postMessage(JSON.stringify({ cmd, ...args }));
+    post(cmd, args);
   };
+
+  // ---- Report a problem (ReportForm.cs): nothing is sent until Send report
+  const isOn = (id) => $(id).getAttribute("aria-checked") === "true";
+  const setOn = (id, on) => $(id).setAttribute("aria-checked", String(on));
+  const say = (text, error) => {
+    $("reportOut").textContent = text;
+    $("reportOut").className = error ? "err" : "";
+  };
+  let host = null;
+  // Whether the board's server takes reports (it has said so)
+  let takes = false;
+  const openReport = () => {
+    say("");
+    post("reportOpen");
+  };
+  const closeReport = () => {
+    $("report").hidden = true;
+    $("help").hidden = false;
+  };
+  const onReport = (r) => {
+    if (r.open) {
+      host = r.host;
+      $("reportDetails").textContent = JSON.stringify(r.details, null, 2) + "\n\nand the add-in's log (addin.log)";
+      setOn("reportDesign", false);
+      setOn("reportUpstream", false);
+      $("help").hidden = true;
+      $("report").hidden = false;
+      $("reportTitle").focus();
+    }
+    if ("linked" in r) {
+      takes = r.linked === true;
+      $("reportSend").hidden = r.linked === false;
+      $("reportSend").disabled = !takes;
+      // The SharedCopper developers run this one: a copy for them would be the same report twice
+      const ours = host === "app.sharedcopper.com";
+      $("reportCopy").hidden = !r.upstream || ours;
+      $("reportUpstreamHint").textContent = `Sends the same details outside ${host}.`;
+      const issue = "attach it to an issue at github.com/SharedCopper/sharedcopper. Issues there are public, so check the file first.";
+      $("reportTo").textContent =
+        r.linked === true ? (ours ? `Goes to the SharedCopper developers (${host}).` : `Goes to the admins of ${host}.`)
+        : r.linked === null ? `Checking whether ${host} accepts reports…`
+        : !host ? `This board isn't linked to a SharedCopper server. Save the report, then ${issue}`
+        : `${host} can't accept this report (${r.why}). Save the report${ours ? ", then " : " for its admins, or "}${issue}`;
+    }
+    if (r.sending) {
+      $("reportSend").disabled = true;
+      say("Sending…");
+    }
+    if (r.sent) {
+      $("reportText").value = "";
+      closeReport();
+      say(`Report sent. Reference: ${r.sent}`);
+    }
+    if (r.saved) say(`Saved to ${r.saved}`);
+    if (r.error) {
+      $("reportSend").disabled = !takes;
+      say(r.sending === false ? `Couldn't send the report (${r.error}). Try again, or save it.` : r.error, true);
+    }
+  };
+  $("reportOpen").onclick = $("outReport").onclick = $("crashReport").onclick = openReport;
+  $("crashDismiss").onclick = () => post("crashDismiss");
+  for (const id of ["reportDesign", "reportUpstream"]) $(id).onclick = () => setOn(id, !isOn(id));
+  $("reportSend").onclick = () => post("reportSend", { text: $("reportText").value, design: String(isOn("reportDesign")), upstream: String(isOn("reportUpstream")) });
+  $("reportSave").onclick = () => post("reportSave", { design: String(isOn("reportDesign")) });
+  $("reportCancel").onclick = () => {
+    closeReport();
+    say("");
+    $("reportOpen").focus();
+  };
+
   window.chrome.webview.addEventListener("message", (e) => {
     const m = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
     // A command's reply carries `say`; live sync's updates carry only the status
-    if (m.say !== undefined) document.querySelectorAll("button").forEach((b) => (b.disabled = false));
+    if (m.say !== undefined) {
+      document.querySelectorAll("button").forEach((b) => (b.disabled = false));
+      $("reportSend").disabled = !takes;
+    }
     if (m.status) {
       $("status").textContent = m.status.text;
       $("linked").hidden = !m.status.linked;
@@ -103,6 +219,16 @@
       $("held").hidden = !live?.held;
       $("liveNote").textContent = live?.note ?? "";
     }
+    if (m.help) {
+      $("version").textContent = m.help.version;
+      $("untested").hidden = !m.help.untested;
+      $("untested").textContent = m.help.untested ?? "";
+      $("crash").hidden = !m.help.crash;
+      $("crashText").textContent = m.help.crash ?? "";
+    }
+    if (m.report) onReport(m.report);
+    // (Live sync's updates, without say, leave the last command's failure reportable)
+    if (m.error || m.status?.failed) $("outReport").hidden = false;
     if (m.say !== undefined) {
       $("out").textContent = m.say;
       $("out").className = m.error ? "err" : "";

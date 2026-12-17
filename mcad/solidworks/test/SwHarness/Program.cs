@@ -26,6 +26,7 @@ namespace SharedCopper.SolidWorks.Harness
     ///   SwHarness components &lt;assembly&gt;             the board's components: ref, x, y (board coordinates, y down), side
     ///   SwHarness mates-build-any &lt;assembly&gt; &lt;mates.txt&gt; &lt;ref&gt;   the same kinds of mates on any board
     ///                                               (MateFixture.BuildAny), a lid on component &lt;ref&gt;
+    ///   SwHarness report &lt;dir&gt; &lt;link&gt; &lt;code&gt; [baseline.idx]   problem reports (ReportHarness)
     ///   SwHarness live &lt;assembly&gt;                   live sync on a linked board, driven through stdin (LiveHarness)
     /// The add-in's code runs here, out of process: the same calls the task pane makes in SolidWorks.
     /// </summary>
@@ -81,6 +82,7 @@ namespace SharedCopper.SolidWorks.Harness
                             Console.WriteLine($"component {c.Ref} {Geo.Fmt(c.Placement.Tx)} {Geo.Fmt(-c.Placement.Ty)} {(c.Bottom ? "bottom" : "top")}");
                         return 0;
                     }
+                    case "report": return ReportHarness.Run(Path.GetFullPath(args[1]), args[2], args[3], args.Length > 4 ? Path.GetFullPath(args[4]) : null);
                     case "live": return LiveHarness.Run(args[1]);
                     case "bench-inplace": return BenchInPlace(args[1], int.Parse(args[2]));
                     default:

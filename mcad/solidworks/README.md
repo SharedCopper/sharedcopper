@@ -68,13 +68,37 @@ found by their transform, not their name (templates differ).
   allowed; a layer and a net the board has).
 - Files, offline: **Import a baseline**, **Write my changes**, **Open a change or
   answer**.
+- **Report a problem…** (also under any error, and after SolidWorks crashed during
+  the add-in's work): [Problem reports](#problem-reports).
 
 ## Supported SolidWorks
 
 The add-in embeds the interop types it uses (from `api\redist` of the local
-install), so one build serves several SolidWorks versions. Target: this year's
-and last year's release. Tested on SolidWorks 2026 SP4.1 (revision 34.4.1); 2025
-wasn't installed to test.
+install), so one build serves several SolidWorks versions. Tested on SolidWorks 2026
+only (`Report.TestedYear`). Other versions aren't blocked: the pane says they aren't
+tested, and a problem report has what we need to fix what breaks.
+
+## Problem reports
+
+For failures on a SolidWorks we don't have. Nothing leaves the computer until the user
+presses **Send report**.
+
+- `src/Diagnostics.cs` records the add-in's steps, each failure (the exception with its
+  HRESULT and line, the steps before it, and SolidWorks' own messages and What's Wrong),
+  and crashes: a file in `running\` while the add-in works in SolidWorks, which a
+  SolidWorks that dies leaves behind for the next start to find.
+- `src/Report.cs` adds the versions (add-in, its git revision and interop, SolidWorks,
+  Windows, .NET, WebView2, loaded assemblies), number format, templates, and the board's
+  counts; takes out folder paths, the Windows user name, and the computer's name; and makes
+  the file: `report.json`, `addin.log`, and the board's design (its sync state and last IDX
+  message) only if the user switches it on. Link codes are never in it.
+- `src/Ui/ReportForm.cs` shows it, then sends it to the board's server (`POST
+  <link>/report`, also for a link whose import just failed) or saves it. The server's
+  admins read it at `/admin/feedback`, under the tool's name; a copy goes to the SharedCopper
+  developers if the user asks for that too.
+- The add-in doesn't load at all: `tools\report.ps1` writes a similar zip (registration,
+  files, versions, SolidWorks crashes in Windows' event log, and the add-in's log) and sends
+  nothing.
 
 ## Build
 
@@ -150,6 +174,8 @@ node test\roundtrip.ts answer <work2>\answer.idx <dir>\sharedcopper-idx-4.5_chan
 node test\link-test.ts <work3>        # the server link over HTTP, against test\mock-server.ts
 node test\mates-test.ts <work4>       # board changes in place keep 7 mates (edges, faces, holes, components)
 node test\live-test.ts <work5>        # live sync: events, busy and Apply, sends after 2 s, reconnect, unlink
+node test\report-test.ts <work6> [<dir>\sharedcopper-idx-4.5_baseline_00.idx]  # problem reports, against the
+#   server's own report route; without the baseline it needs no SolidWorks
 ```
 
 The bottom-side check (required): `test\bottom-side\README.md`.
@@ -162,7 +188,7 @@ the add-in isn't found ("not loaded"). From an elevated shell, start it through
 2026-12-10, SolidWorks 2026 SP4.1: loads, answers `Ping`, unloads, and SolidWorks
 exits cleanly.
 
-Log: `%LOCALAPPDATA%\SharedCopper\SolidWorks\addin.log`.
+Log: `%LOCALAPPDATA%\SharedCopper\SolidWorks\addin.log` (at 5 MB it becomes `addin.1.log`).
 
 ## Not yet
 

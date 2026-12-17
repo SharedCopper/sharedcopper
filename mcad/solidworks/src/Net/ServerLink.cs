@@ -52,10 +52,12 @@ namespace SharedCopper.SolidWorks.Net
 
         public const string WrongCode = "the link code doesn't match this link (it is shown once, when the tool is linked: link again for a new one)";
 
-        async Task<HttpResponseMessage> Send(HttpMethod method, string path, string body = null)
+        Task<HttpResponseMessage> Send(HttpMethod method, string path, string body = null) =>
+            Send(method, path, body == null ? null : new StringContent(body, Encoding.UTF8, "application/xml"));
+
+        async Task<HttpResponseMessage> Send(HttpMethod method, string path, HttpContent content)
         {
-            var req = new HttpRequestMessage(method, Link + path);
-            if (body != null) req.Content = new StringContent(body, Encoding.UTF8, "application/xml");
+            var req = new HttpRequestMessage(method, Link + path) { Content = content };
             var res = await _http.SendAsync(req).ConfigureAwait(false);
             if (res.IsSuccessStatusCode) return res;
             var text = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -145,6 +147,27 @@ namespace SharedCopper.SolidWorks.Net
                 .Select(r => Int(r, "n")).DefaultIfEmpty(0).Max();
             if (answer == 0) return null;
             return await MessageOf(await Send(HttpMethod.Get, "/messages/" + answer).ConfigureAwait(false)).ConfigureAwait(false);
+        }
+
+        /// <summary>Whether the server takes problem reports (404: it doesn't), and whether it passes copies on to the
+        /// SharedCopper developers.</summary>
+        public async Task<bool> ReportSettings()
+        {
+            var res = await Send(HttpMethod.Get, "/report").ConfigureAwait(false);
+            return Json(await res.Content.ReadAsStringAsync().ConfigureAwait(false)).TryGetValue("upstream", out var u) && u is bool b && b;
+        }
+
+        /// <summary>A problem report its user chose to send (Report.Submit, Report.Zip): the server's reference for it.</summary>
+        public async Task<string> Report(string submit, byte[] zip)
+        {
+            var form = new MultipartFormDataContent();
+            form.Add(new StringContent(submit, Encoding.UTF8), "\"feedback\"");
+            // (Its own Content-Disposition: Add would also write a filename*, which some servers read with its quotes)
+            var file = new ByteArrayContent(zip);
+            file.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "\"file\"", FileName = "\"sharedcopper-report.zip\"" };
+            form.Add(file);
+            var res = await Send(HttpMethod.Post, "/report", form).ConfigureAwait(false);
+            return Str(Json(await res.Content.ReadAsStringAsync().ConfigureAwait(false)), "id");
         }
 
         static Dictionary<string, object> Json(string text) =>

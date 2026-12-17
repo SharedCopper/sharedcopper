@@ -29,7 +29,11 @@ What syncs:
 - Build it (user, 2026-12-08: "get started on implementing").
 - Copper defined in SolidWorks syncs to the board (user, same message).
 - IDX is the add-in's wire format (user, 2026-12-08: "I have no problem with IDX").
-- SolidWorks versions: Quasar's plus the previous year's; more as needed or opportunistically (user, 2026-12-08).
+- SolidWorks versions: tested on Quasar's (2026) only. Older ones aren't tested or blocked; the add-in records enough
+  to fix what breaks there, and sends it to us when the user approves (user, 2026-12-17: "i'm happy to not test old
+  versions. can we include enough debug so if people try it on old versions and something breaks we have enough to fix
+  it? maybe even report directly to our servers (with user approval)?"). Replaces "plus the previous year's"
+  (2026-12-08).
 - The MCAD review panel on the board page: yes, designed with Neon's help for UI/UX (user, 2026-12-08:
   "yes. get Neon's help for UI/UX design").
 - Merge to master (user, 2026-12-08: "yes").
@@ -199,6 +203,16 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
    - A copper detail setting (none / pads only / all copper), so dense boards can skip the copper they don't need.
      Its words get a Neon review.
    - Measure first (`SwHarness` bench on mcu-hil-carrier), keep mates-test, live-test and the prod e2e passing.
+9. [~] **Problem reports** (user, 2026-12-17, above; how: `mcad/solidworks/README.md` "Problem reports").
+   - [x] Server: `GET|POST /mcad/<peer>/report` with the link code puts a report in the server's feedback (`feedback.ts`
+         `peerReport`), read at `/admin/feedback` under the tool's name; 10 an hour per tool; a copy for the developers
+         when the user asks, without naming who linked the tool. `server/test/feedback-test.ts` 11 pass.
+   - [x] Add-in: steps, failures (with SolidWorks' own messages) and crashes (`Diagnostics.cs`), the report
+         (`Report.cs`), the pane's form (`Ui/ReportForm.cs`; copy reviewed by Neon), a status that fails no longer
+         leaves the pane at "Working…". `tools/report.ps1` for an add-in that doesn't load.
+   - [x] `test/report-test.ts` without SolidWorks: all pass against the server's own route.
+   - [ ] `test/report-test.ts` with a baseline, in a hidden SolidWorks 2026.
+   - [ ] Reinstall the add-in on Quasar; `IEcadLink` (step 7) takes `ReportSettings` and `Report` too.
 
 ## Findings / gotchas
 
@@ -295,6 +309,13 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
   not yet deployed then. Harmless (applied in place), 20 s each.
 - Some of this test board's parts sit off its outline (R44 at 174.71, 184.43 on a 100–140 × 100–155 board), so
   a centroid of the parts isn't on the board.
+
+- The add-in embeds one SolidWorks release's interfaces (`SwApiRedist`; on Quasar 2025's, 33.5.0.53). On an older
+  SolidWorks a method its interface doesn't have yet is a call past the end of the vtable: an access violation that can
+  take SolidWorks down, not an exception. Hence the crash file (`Diagnostics.Running`), and the interop's version in
+  each report.
+- `MultipartFormDataContent.Add(content, name, fileName)` with a quoted file name also writes `filename*` with the quotes
+  encoded in it, which the server read as the name ("_sharedcopper-report.zip_"): set `ContentDisposition` by hand.
 
 ## Open questions
 

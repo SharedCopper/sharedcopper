@@ -250,7 +250,8 @@ namespace SharedCopper.SolidWorks.Sync
             catch (Exception ex)
             {
                 Note = ex.Message;
-                Trace("failed: " + ex);
+                Trace("failed: " + ex.Message);
+                Diagnostics.Fail("running live sync", ex);
                 Changed();
             }
             finally { _working = false; }
@@ -259,7 +260,7 @@ namespace SharedCopper.SolidWorks.Sync
         T Self<T>(Func<T> f)
         {
             _self = true;
-            try { return f(); }
+            try { using (Diagnostics.Running("running live sync")) return f(); }
             finally { _self = false; }
         }
 

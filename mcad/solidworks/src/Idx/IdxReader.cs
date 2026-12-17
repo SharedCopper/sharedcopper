@@ -41,7 +41,11 @@ namespace SharedCopper.SolidWorks.Idx
             using (var r = new StreamReader(new MemoryStream(bytes))) return Read(r.ReadToEnd());
         }
 
-        public static IdxMessage Read(string text) => new IdxReader(text).Message();
+        public static IdxMessage Read(string text)
+        {
+            Diagnostics.LastMessage = text;
+            return new IdxReader(text).Message();
+        }
 
         IdxReader(string text)
         {

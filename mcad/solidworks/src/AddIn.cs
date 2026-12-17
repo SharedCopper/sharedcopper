@@ -84,10 +84,21 @@ namespace SharedCopper.SolidWorks
 
         public bool ConnectToSW(object ThisSW, int Cookie)
         {
-            _sw = (ISldWorks)ThisSW;
-            // What GetAddInObject hands out (scripts, tests)
-            _sw.SetAddinCallbackInfo2(0, this, Cookie);
-            Log.Info($"connect: SolidWorks {_sw.RevisionNumber()}, add-in {Version}");
+            Sync.SwBoard.Trace = Diagnostics.Step;
+            Diagnostics.FindCrash();
+            try
+            {
+                _sw = (ISldWorks)ThisSW;
+                Diagnostics.Sw = _sw;
+                // What GetAddInObject hands out (scripts, tests)
+                _sw.SetAddinCallbackInfo2(0, this, Cookie);
+                Log.Info($"connect: SolidWorks {_sw.RevisionNumber()}, add-in {Version} {Revision}");
+            }
+            catch (Exception ex)
+            {
+                Diagnostics.Fail("starting in SolidWorks", ex);
+                throw;
+            }
             try { Log.Info("xCAD: " + XCadBridge.Describe(ThisSW)); }
             catch (Exception ex) { Log.Info("xCAD: " + ex.Message); }
             try
@@ -101,7 +112,7 @@ namespace SharedCopper.SolidWorks
             }
             catch (Exception ex)
             {
-                Log.Info("connect: no task pane: " + ex);
+                Diagnostics.Fail("opening the task pane", ex);
             }
             return true;
         }
@@ -120,6 +131,7 @@ namespace SharedCopper.SolidWorks
             _view = null;
             _pane = null;
             _sw = null;
+            Diagnostics.Sw = null;
             GC.Collect();
             GC.WaitForPendingFinalizers();
             Log.Info("disconnect");
@@ -128,6 +140,9 @@ namespace SharedCopper.SolidWorks
 
         public string Ping() => $"SharedCopper {Version} in SolidWorks {_sw?.RevisionNumber()}";
 
-        internal static string Version => typeof(AddIn).Assembly.GetName().Version.ToString();
+        internal static string Version => typeof(AddIn).Assembly.GetName().Version.ToString(3);
+
+        /// <summary>The git revision it was built from (build.ps1).</summary>
+        internal static string Revision => typeof(AddIn).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
     }
 }

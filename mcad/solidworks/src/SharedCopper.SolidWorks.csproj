@@ -67,4 +67,20 @@
     </EmbeddedResource>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <!-- What a problem report says of the build: the git revision (build.ps1) and the SolidWorks interop's version,
+       whose interfaces the add-in embeds -->
+  <Target Name="WriteBuild" BeforeTargets="CoreCompile">
+    <GetAssemblyIdentity AssemblyFiles="$(SwApiRedist)SolidWorks.Interop.sldworks.dll">
+      <Output TaskParameter="Assemblies" ItemName="ScInterop" />
+    </GetAssemblyIdentity>
+    <PropertyGroup>
+      <ScRevision Condition=" '$(ScRevision)' == '' ">unknown</ScRevision>
+      <ScInteropVersion>%(ScInterop.Version)</ScInteropVersion>
+      <ScBuildFile>$(IntermediateOutputPath)Build.cs</ScBuildFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(ScBuildFile)" Overwrite="true" WriteOnlyWhenDifferent="true" Lines="[assembly: System.Reflection.AssemblyInformationalVersion(&quot;$(ScRevision)&quot;)]%0D%0A[assembly: System.Reflection.AssemblyMetadata(&quot;SolidWorksInterop&quot;, &quot;$(ScInteropVersion)&quot;)]" />
+    <ItemGroup>
+      <Compile Include="$(ScBuildFile)" />
+    </ItemGroup>
+  </Target>
 </Project>

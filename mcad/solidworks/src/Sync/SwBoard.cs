@@ -273,6 +273,7 @@ namespace SharedCopper.SolidWorks.Sync
                 catch (Exception ex)
                 {
                     Log.Add($"refused a change: {ex.Message}");
+                    if (!(ex is Refused)) Diagnostics.Fail("applying a board change", ex);
                     accepts[i] = false;
                     comments[i] = ex is Refused ? ex.Message : $"SolidWorks couldn't apply it: {ex.Message}";
                 }

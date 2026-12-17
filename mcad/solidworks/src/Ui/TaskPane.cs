@@ -35,6 +35,7 @@ namespace SharedCopper.SolidWorks.Ui
         readonly JavaScriptSerializer _json = new JavaScriptSerializer();
         readonly SynchronizationContext _ui;
         readonly Dictionary<string, LiveSync> _live = new Dictionary<string, LiveSync>(StringComparer.OrdinalIgnoreCase);
+        readonly ReportForm _report;
         Control _web;
         string _lastActive;
         bool _refreshing;
@@ -46,6 +47,7 @@ namespace SharedCopper.SolidWorks.Ui
             _sw = (ISldWorks)sw;
             // Control's constructor put WinForms' context on SolidWorks' thread
             _ui = SynchronizationContext.Current ?? throw new InvalidOperationException("the task pane needs SolidWorks' UI thread");
+            _report = new ReportForm(_sw, _ui, Post, BoardPath, name => PickFile("Problem report|*.zip", true, name));
             ((DSldWorksEvents_Event)_sw).ActiveDocChangeNotify += OnActiveDoc;
             try { StartWeb(); }
             catch (Exception ex) { Failed(ex); }
@@ -76,17 +78,41 @@ namespace SharedCopper.SolidWorks.Ui
                 var now = Active?.GetPathName();
                 if (string.Equals(now, _lastActive, StringComparison.OrdinalIgnoreCase)) return;
                 _lastActive = now;
-                try { Post(new { status = Status() }); }
-                catch (Exception ex) { Log.Info("task pane: status failed: " + ex); }
+                ShowStatus();
             }, null);
             return 0;
         }
 
+        /// <summary>The active board's status, as the pane shows it. One that fails says so: the pane must never be left
+        /// waiting, least of all on a SolidWorks we haven't tried.</summary>
+        object SafeStatus()
+        {
+            try { return Status(); }
+            catch (Exception ex)
+            {
+                Diagnostics.Fail("reading the active board", ex);
+                return new { text = "Couldn't read this board: " + ex.Message, linked = false, board = false, failed = true };
+            }
+        }
+
+        void ShowStatus()
+        {
+            try { Post(new { status = SafeStatus() }); }
+            catch (Exception ex) { Log.Error("task pane: showing the status failed", ex); }
+        }
+
         void Failed(Exception ex)
         {
-            Log.Info("task pane: WebView2 didn't start: " + ex);
+            Diagnostics.Fail("opening the task pane", ex);
             Controls.Clear();
+            var save = new Button { Dock = DockStyle.Bottom, AutoSize = true, Text = "Save a problem report…" };
+            save.Click += (s, e) =>
+            {
+                try { _report.SaveNow(); }
+                catch (Exception x) { Log.Error("saving a problem report failed", x); save.Text = "Couldn't save it: " + x.Message; }
+            };
             Controls.Add(new Label { Dock = DockStyle.Fill, Text = "SharedCopper's pane needs the Microsoft Edge WebView2 Runtime: " + ex.Message });
+            Controls.Add(save);
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -141,15 +167,34 @@ namespace SharedCopper.SolidWorks.Ui
             if (m == null) return;
             string Arg(string k) => m.TryGetValue(k, out var v) ? v as string : null;
             var cmd = Arg("cmd");
+            if (_report.Handle(cmd, Arg)) return;
+            var doing = Doing(cmd);
             try
             {
-                var say = SwBoard.KeepActive(_sw, () => Run(cmd, Arg));
-                Post(new { say, status = Status() });
+                string say;
+                using (Diagnostics.Running(doing)) say = SwBoard.KeepActive(_sw, () => Run(cmd, Arg));
+                Post(new { say, status = SafeStatus(), help = _report.Help() });
             }
             catch (Exception ex)
             {
-                Log.Info($"task pane: {cmd} failed: {ex}");
-                Post(new { say = ex.Message, error = true, status = Status() });
+                Diagnostics.Fail(doing, ex);
+                Post(new { say = ex.Message, error = true, status = SafeStatus(), help = _report.Help() });
+            }
+        }
+
+        /// <summary>What a command does, to follow "SharedCopper was" in a report.</summary>
+        static string Doing(string cmd)
+        {
+            switch (cmd)
+            {
+                case "status": return "starting";
+                case "link": case "importFile": return "importing a board";
+                case "pull": case "apply": case "applyFile": return "getting changes from the board";
+                case "send": case "writeProposal": return "sending your changes";
+                case "answers": return "getting the board's answers";
+                case "copper": return "making a copper area";
+                case "live": return "switching live sync";
+                default: return "running " + cmd;
             }
         }
 
@@ -198,7 +243,7 @@ namespace SharedCopper.SolidWorks.Ui
                 try { l = StartLive(b.AssemblyPath); }
                 catch (Exception ex)
                 {
-                    Log.Info("task pane: live sync didn't start: " + ex);
+                    Diagnostics.Fail("starting live sync", ex);
                     return new { on, state = "Live sync didn't start: " + ex.Message, note = (string)null, held = false };
                 }
             }
@@ -221,8 +266,7 @@ namespace SharedCopper.SolidWorks.Ui
             l.Changed = () =>
             {
                 if (!string.Equals(BoardPath(), l.AssemblyPath, StringComparison.OrdinalIgnoreCase)) return;
-                try { Post(new { status = Status() }); }
-                catch (Exception ex) { Log.Info("task pane: status failed: " + ex); }
+                ShowStatus();
             };
             l.Closed = () => StopLive(asm);
             _live[asm] = l;
@@ -271,6 +315,7 @@ namespace SharedCopper.SolidWorks.Ui
                     var folder = PickFolder("Where should the board's SolidWorks files go?");
                     if (folder == null) return "";
                     var name = Path.GetFileName(folder.TrimEnd('\\'));
+                    _report.Tried = (arg("link"), arg("code"));
                     var b = Session.LinkAndImport(_sw, arg("link"), arg("code"), folder, name, By);
                     return $"Imported {b.State.Board}.\n{b.Summary()}";
                 }

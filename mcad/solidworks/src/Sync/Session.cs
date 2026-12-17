@@ -52,6 +52,7 @@ namespace SharedCopper.SolidWorks.Sync
             var (yes, no) = server.Answer(answer).GetAwaiter().GetResult();
             b.Save();
             foreach (var l in b.InPlace) Log.Info("in place: " + l);
+            foreach (var l in b.Log) Log.Info("board: " + l);
             return $"Applied the board's changes: {yes} accepted{(no > 0 ? $", {no} refused ({string.Join("; ", b.Log)})" : "")}.";
         }
 

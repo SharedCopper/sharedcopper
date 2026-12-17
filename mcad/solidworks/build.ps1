@@ -16,7 +16,12 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
 if (-not $msbuild) { throw 'MSBuild not found: install Visual Studio 2022 or its Build Tools' }
 
+# What the add-in says of its build in a problem report
+$revision = git rev-parse --short HEAD
+if ($LASTEXITCODE) { throw 'no git revision: build from a git checkout' }
+if (git status --porcelain -- src) { $revision += '-changed' }
+
 foreach ($proj in 'src\SharedCopper.SolidWorks.csproj', 'test\SwHarness\SwHarness.csproj') {
-  & $msbuild $proj -nologo -v:minimal "-p:Configuration=$Configuration"
+  & $msbuild $proj -nologo -v:minimal "-p:Configuration=$Configuration" "-p:ScRevision=$revision"
   if ($LASTEXITCODE) { throw "build failed: $proj" }
 }
