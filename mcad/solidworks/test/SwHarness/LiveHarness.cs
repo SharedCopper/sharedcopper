@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 using SharedCopper.SolidWorks.Idx;
-using SharedCopper.SolidWorks.Net;
+using SharedCopper.SolidWorks.Ecad;
 using SharedCopper.SolidWorks.Sync;
 
 namespace SharedCopper.SolidWorks.Harness
@@ -85,7 +85,7 @@ namespace SharedCopper.SolidWorks.Harness
                 input.Start();
                 Application.Run();
                 live.Dispose();
-                Say($"stopped; link code {(LinkCodes.Load(live.Link) == null ? "forgotten" : "kept")}");
+                Say($"stopped; link code {(EcadLinks.TryOpen(live.Address) == null ? "forgotten" : "kept")}");
                 SwBoard.Open(sw.Sw, asm).Close();
             }
             return 0;

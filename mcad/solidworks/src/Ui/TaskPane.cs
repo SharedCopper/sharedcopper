@@ -8,7 +8,7 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using SharedCopper.SolidWorks.Idx;
-using SharedCopper.SolidWorks.Net;
+using SharedCopper.SolidWorks.Ecad;
 using SharedCopper.SolidWorks.Sync;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
@@ -236,7 +236,8 @@ namespace SharedCopper.SolidWorks.Ui
         /// <summary>Live sync for board @b: started if it's wanted and not running; what the pane shows of it.</summary>
         object LiveStatus(SwBoard b)
         {
-            var on = LinkCodes.Live(b.State.Link);
+            bool on;
+            using (var link = EcadLinks.TryOpen(b.State.Link)) on = link?.Live != false;
             _live.TryGetValue(b.AssemblyPath, out var l);
             if (on && l == null)
             {
@@ -299,7 +300,7 @@ namespace SharedCopper.SolidWorks.Ui
                 {
                     var b = Need();
                     var on = arg("on") == "true";
-                    LinkCodes.SetLive(b.State.Link ?? throw new InvalidOperationException("this board isn't linked to a SharedCopper server"), on);
+                    using (var link = Session.LinkOf(b)) link.Live = on;
                     if (!on) StopLive(b.AssemblyPath);
                     return on ? "Live is on." : "Live is off. Use the buttons to sync.";
                 }
@@ -315,8 +316,8 @@ namespace SharedCopper.SolidWorks.Ui
                     var folder = PickFolder("Where should the board's SolidWorks files go?");
                     if (folder == null) return "";
                     var name = Path.GetFileName(folder.TrimEnd('\\'));
-                    _report.Tried = (arg("link"), arg("code"));
-                    var b = Session.LinkAndImport(_sw, arg("link"), arg("code"), folder, name, By);
+                    var link = _report.Tried = EcadLinks.New(arg("link"), arg("code"));
+                    var b = Session.LinkAndImport(_sw, link, folder, name, By);
                     return $"Imported {b.State.Board}.\n{b.Summary()}";
                 }
                 case "importFile":

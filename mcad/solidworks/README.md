@@ -35,7 +35,7 @@ WebView2 task pane.
   removed items are deleted. A component that mates hold in place (anything but
   under-defined) is answered "no", with the mates' names, and so are its holes.
 - **Live** (`Sync/LiveSync.cs`): the board's event stream (`GET <link>/events`,
-  `Net/EventStream.cs`; reconnects with backoff and pulls once on each connect).
+  `Ecad/EventStream.cs`; reconnects with backoff and pulls once on each connect).
   A board change is pulled and applied in place when SolidWorks is idle (no
   command, open sketch or drag), else held for **Apply**. A rebuild or save of the
   board sends what changed once edits have settled for 2 s: the copper and keepouts
@@ -47,6 +47,9 @@ WebView2 task pane.
   agreed state and identifier and where it lives (feature id or component name).
   Link codes are kept per Windows user, encrypted with DPAPI, in
   `%APPDATA%\SharedCopper\SolidWorks\links.xml`: never beside the files people share.
+- **One seam to the ECAD side**: everything the add-in asks of a board goes through
+  `IEcadLink` (`Ecad/IEcadLink.cs`). `SharedCopperLink` is its one backend; nothing
+  else in the add-in knows URLs, link codes or HTTP.
 
 The board's frame is the part's model frame: X right, Y up, Z out of the board's
 top, z = 0 at its bottom face, mm in IDX (metres in SolidWorks). Sketch planes are

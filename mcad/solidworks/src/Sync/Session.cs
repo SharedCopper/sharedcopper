@@ -2,36 +2,28 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using SharedCopper.SolidWorks.Idx;
-using SharedCopper.SolidWorks.Net;
+using SharedCopper.SolidWorks.Ecad;
 
 namespace SharedCopper.SolidWorks.Sync
 {
     /// <summary>
-    /// What the task pane's buttons do with a board linked to a SharedCopper server: link and import the baseline,
+    /// What the task pane's buttons do with a linked board (IEcadLink): link and import the baseline,
     /// pull the board's changes (applied, then answered), send SolidWorks' changes, and take the board's answers.
     /// Offline, the same steps go through .idx files (SwBoard.Apply, SwBoard.Propose).
     /// </summary>
     public static class Session
     {
-        public static ServerLink LinkOf(SwBoard b)
-        {
-            var link = b.State.Link ?? throw new InvalidOperationException("this board isn't linked to a SharedCopper server");
-            var code = LinkCodes.Load(link) ?? throw new InvalidOperationException("no link code saved for this board on this computer: link it again");
-            return new ServerLink(link, code);
-        }
+        public static IEcadLink LinkOf(SwBoard b) => EcadLinks.Open(b.State.Link);
 
-        /// <summary>A new board in @folder from the server's baseline; the link code is kept for this Windows user.</summary>
-        public static SwBoard LinkAndImport(object sw, string link, string code, string folder, string name, string by, IEnumerable<string> modelFolders = null)
+        /// <summary>A new board in @folder from the link's baseline; the link is remembered for this Windows user.</summary>
+        public static SwBoard LinkAndImport(object sw, IEcadLink link, string folder, string name, string by)
         {
-            using (var server = new ServerLink(link, code))
-            {
-                var m = server.Baseline(by).GetAwaiter().GetResult();
-                var board = SwBoard.Create(sw, folder, name, IdxReader.Read(m.Text), modelFolders);
-                board.State.Link = server.Link;
-                LinkCodes.Save(server.Link, code);
-                board.Save();
-                return board;
-            }
+            var m = link.Baseline(by).GetAwaiter().GetResult();
+            var board = SwBoard.Create(sw, folder, name, IdxReader.Read(m.Text));
+            board.State.Link = link.Address;
+            link.Remember();
+            board.Save();
+            return board;
         }
 
         /// <summary>The board's changes since SolidWorks' model, applied and answered (per transaction). Returns what happened.</summary>
@@ -46,7 +38,7 @@ namespace SharedCopper.SolidWorks.Sync
         }
 
         /// <summary>The board's proposal (a pull's), applied in place and answered. Returns what happened.</summary>
-        public static string ApplyAndAnswer(SwBoard b, ServerLink server, string text, string by)
+        public static string ApplyAndAnswer(SwBoard b, IEcadLink server, string text, string by)
         {
             var answer = b.Apply(IdxReader.Read(text), by);
             var (yes, no) = server.Answer(answer).GetAwaiter().GetResult();
@@ -69,7 +61,7 @@ namespace SharedCopper.SolidWorks.Sync
             using (var server = LinkOf(b))
                 foreach (var (text, id, _) in proposals)
                 {
-                    ServerLink.Proposed r;
+                    EcadProposed r;
                     try { r = server.Propose(text).GetAwaiter().GetResult(); }
                     catch (Exception)
                     {
@@ -82,7 +74,7 @@ namespace SharedCopper.SolidWorks.Sync
         }
 
         /// <summary>Proposal @id reached the server as its message r.N: waiting for the board's answer. Returns what the server made of it.</summary>
-        public static string Sent(SwBoard b, string id, ServerLink.Proposed r)
+        public static string Sent(SwBoard b, string id, EcadProposed r)
         {
             var p = b.State.Pending.FirstOrDefault(x => x.Id == id);
             if (p != null) p.ServerN = r.N;

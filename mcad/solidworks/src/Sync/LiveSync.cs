@@ -4,7 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
-using SharedCopper.SolidWorks.Net;
+using SharedCopper.SolidWorks.Ecad;
 using SolidWorks.Interop.sldworks;
 
 namespace SharedCopper.SolidWorks.Sync
@@ -13,7 +13,7 @@ namespace SharedCopper.SolidWorks.Sync
     /// Live sync for one linked board (plans/mcad-sync.md step 6): changes cross in seconds, both ways, without
     /// pressing Get or Send.
     ///
-    /// - In: the board's event stream (EventStream). On hello and on board, pull; the board's proposal is applied in
+    /// - In: the board's events (IEcadEvents). On hello and on board, pull; the board's proposal is applied in
     ///   place and answered when SolidWorks is idle (no command, sketch or drag), else held as "Board changed" until
     ///   Apply. On answer, the board's answers to our proposals are taken (when idle).
     /// - Out: on a rebuild or save of the board's assembly or part, wait for edits to settle (2 s), diff against the
@@ -28,9 +28,10 @@ namespace SharedCopper.SolidWorks.Sync
         readonly SynchronizationContext _ui;
         readonly string _by;
         public string AssemblyPath { get; }
-        public string Link { get; private set; }
-        string _code;
-        EventStream _events;
+        /// <summary>The board's link, as its sync state names it.</summary>
+        public string Address { get; private set; }
+        IEcadLink _link;
+        IEcadEvents _events;
         System.Threading.Timer _tick;
         IModelDoc2 _asmDoc, _partDoc;
         readonly List<Action> _detach = new List<Action>();
@@ -89,14 +90,14 @@ namespace SharedCopper.SolidWorks.Sync
         {
             WithBoard(b =>
             {
-                Link = b.State.Link ?? throw new InvalidOperationException("this board isn't linked to a SharedCopper server");
+                Address = b.State.Link;
                 _asmDoc = b.AssemblyDoc;
                 _partDoc = b.BoardPart;
                 return 0;
             });
-            _code = LinkCodes.Load(Link) ?? throw new InvalidOperationException("no link code saved for this board on this computer: link it again");
+            _link = EcadLinks.Open(Address);
             Attach();
-            _events = new EventStream(Link, _code);
+            _events = _link.Events();
             if (Backoff != null) _events.Backoff = Backoff;
             _events.OnEvent = ev => _ui.Post(_ => OnEvent(ev), null);
             _events.OnState = (state, why) => _ui.Post(_ =>
@@ -118,6 +119,7 @@ namespace SharedCopper.SolidWorks.Sync
             _tick = null;
             _events?.Dispose();
             _events = null;
+            _link?.Dispose();
             foreach (var d in _detach) try { d(); } catch (COMException) { }
             _detach.Clear();
         }
@@ -160,7 +162,7 @@ namespace SharedCopper.SolidWorks.Sync
 
         // ---- The stream's events
 
-        void OnEvent(EventStream.Event ev)
+        void OnEvent(EcadEvent ev)
         {
             Trace($"event {ev.Name} {string.Join(", ", ev.Data.Select(kv => $"{kv.Key}={kv.Value}"))}");
             switch (ev.Name)
@@ -183,7 +185,7 @@ namespace SharedCopper.SolidWorks.Sync
                     Connection = "unlinked";
                     ConnectionNote = null;
                     Note = "This board was unlinked on SharedCopper. Link it again to sync.";
-                    LinkCodes.Forget(Link);
+                    _link.Forget();
                     Changed();
                     _ui.Post(_ => Stop(), null);
                     return;
@@ -214,8 +216,7 @@ namespace SharedCopper.SolidWorks.Sync
                     if (_boardDue)
                     {
                         _boardDue = false;
-                        var (link, code, by) = (Link, _code, _by);
-                        var m = await Task.Run(() => { using (var s = new ServerLink(link, code)) return s.Pull(by).GetAwaiter().GetResult(); });
+                        var m = await Task.Run(() => _link.Pull(_by));
                         if (m == null) Trace("pulled: nothing to apply");
                         else if (Busy() is string why)
                         {
@@ -266,10 +267,7 @@ namespace SharedCopper.SolidWorks.Sync
 
         void Apply(string text)
         {
-            Note = Self(() => WithBoard(b =>
-            {
-                using (var s = new ServerLink(Link, _code)) return Session.ApplyAndAnswer(b, s, text, _by);
-            }));
+            Note = Self(() => WithBoard(b => Session.ApplyAndAnswer(b, _link, text, _by)));
             Trace(Note);
         }
 
@@ -287,14 +285,12 @@ namespace SharedCopper.SolidWorks.Sync
                 Trace("edited: nothing to send");
                 return;
             }
-            var (link, code) = (Link, _code);
-            var sent = new List<(string id, ServerLink.Proposed r, Exception error)>();
-            await Task.Run(() =>
+            var sent = new List<(string id, EcadProposed r, Exception error)>();
+            await Task.Run(async () =>
             {
-                using (var s = new ServerLink(link, code))
-                    foreach (var (text, id, _) in proposals)
-                        try { sent.Add((id, s.Propose(text).GetAwaiter().GetResult(), null)); }
-                        catch (Exception ex) { sent.Add((id, null, ex)); }
+                foreach (var (text, id, _) in proposals)
+                    try { sent.Add((id, await _link.Propose(text).ConfigureAwait(false), null)); }
+                    catch (Exception ex) { sent.Add((id, null, ex)); }
             });
             var notes = Self(() => WithBoard(b =>
             {

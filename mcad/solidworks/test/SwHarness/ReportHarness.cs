@@ -122,7 +122,7 @@ namespace SharedCopper.SolidWorks.Harness
             Check("not linked: the form offers no server" + where, Wait("linked")["linked"] is false);
             lock (posts) posts.Clear();
 
-            form.Tried = (link, code);
+            form.Tried = Ecad.EcadLinks.New(link, code);
             form.Handle("reportOpen", _ => null);
             var open = Wait("open");
             Check("the form names the server it would send to" + where, open["host"] as string == new Uri(link).Authority, open["host"] as string);

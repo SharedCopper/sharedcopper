@@ -1,10 +1,9 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
-using SharedCopper.SolidWorks.Net;
+using SharedCopper.SolidWorks.Ecad;
 using SharedCopper.SolidWorks.Sync;
 using SolidWorks.Interop.sldworks;
 
@@ -16,7 +15,7 @@ namespace SharedCopper.SolidWorks.Ui
     /// for no server on SolidWorks' thread, so it works when the rest of the pane doesn't.
     ///
     /// Commands: reportOpen, reportSend {text, design, upstream}, reportSave {design}, crashDismiss.
-    /// It posts `report`, with some of {open, details, host, linked, upstream, why, sending, sent, saved, error}.
+    /// It posts `report`, with some of {open, details, host, ours, linked, upstream, why, sending, sent, saved, error}.
     /// </summary>
     internal sealed class ReportForm
     {
@@ -28,7 +27,7 @@ namespace SharedCopper.SolidWorks.Ui
 
         /// <summary>The link last tried: a board whose import failed isn't linked yet, and that is when a report matters
         /// most.</summary>
-        public (string link, string code)? Tried;
+        public IEcadLink Tried;
 
         /// <summary>Asks where to save a file of this name (tests answer themselves).</summary>
         public Func<string, string> PickFile;
@@ -87,19 +86,12 @@ namespace SharedCopper.SolidWorks.Ui
             _post(new { report = new { error = Words(ex) } });
         }
 
-        /// <summary>HttpClient's own message says only that sending failed; the one inside says why.</summary>
-        static string Words(Exception ex) =>
-            ex is TaskCanceledException ? "the server didn't answer in time" : (ex is HttpRequestException ? ex.InnerException ?? ex : ex).Message.TrimEnd('.');
+        static string Words(Exception ex) => ex.Message.TrimEnd('.');
 
-        /// <summary>The server to send to: the active board's, else the one last tried.</summary>
-        (string link, string code)? Server()
-        {
-            var link = Try(_board) is string asm ? Try(() => SyncState.Load(asm)?.Link) : null;
-            if (link != null && Try(() => LinkCodes.Load(link)) is string code) return (link, code);
-            return Tried;
-        }
+        /// <summary>The link to send through: the active board's, else the one last tried.</summary>
+        IEcadLink Link() => (Try(_board) is string asm ? Try(() => EcadLinks.TryOpen(SyncState.Load(asm)?.Link)) : null) ?? Tried;
 
-        static string Try(Func<string> f)
+        static T Try<T>(Func<T> f) where T : class
         {
             try { return f(); }
             catch (Exception ex)
@@ -114,12 +106,12 @@ namespace SharedCopper.SolidWorks.Ui
         void Open()
         {
             var r = Make();
-            var to = Server();
-            var host = to is var (link, _) ? new Uri(link).Authority : null;
+            var link = Link();
+            var host = link?.Host;
             // `linked`: null until the server has said whether it takes reports
-            _post(new { report = new { open = true, details = r.Details(), host, linked = host == null ? (bool?)false : null, upstream = false } });
-            if (!(to is var (l, c))) return;
-            Task.Run(async () => { using (var s = new ServerLink(l, c)) return await s.ReportSettings().ConfigureAwait(false); })
+            _post(new { report = new { open = true, details = r.Details(), host, ours = link?.RunByDevelopers == true, linked = host == null ? (bool?)false : null, upstream = false } });
+            if (link == null) return;
+            Task.Run(() => link.ReportSettings())
                 .ContinueWith(t => _ui.Post(_ =>
                 {
                     if (t.Exception == null) _post(new { report = new { linked = true, upstream = t.Result } });
@@ -134,12 +126,12 @@ namespace SharedCopper.SolidWorks.Ui
 
         void Send(string text, bool design, bool upstream)
         {
-            if (!(Server() is var (link, code))) throw new InvalidOperationException("This board isn't linked to a server: save the report as a file instead.");
+            var link = Link() ?? throw new InvalidOperationException("This board isn't linked to a server: save the report as a file instead.");
             var r = _report ?? Make();
             // Exactly what the form showed, made here; only the sending waits off this thread
             var (json, zip) = (r.Submit(text, upstream), r.Zip(design));
             _post(new { report = new { sending = true } });
-            Task.Run(async () => { using (var s = new ServerLink(link, code)) return await s.Report(json, zip).ConfigureAwait(false); })
+            Task.Run(() => link.Report(json, zip))
                 .ContinueWith(t => _ui.Post(_ =>
                 {
                     if (t.Exception != null)
@@ -149,7 +141,7 @@ namespace SharedCopper.SolidWorks.Ui
                         _post(new { report = new { sending = false, error = Words(ex) } });
                         return;
                     }
-                    Log.Info($"problem report sent to {new Uri(link).Authority}: {t.Result}");
+                    Log.Info($"problem report sent to {link.Host}: {t.Result}");
                     Diagnostics.ForgetCrash();
                     _report = null;
                     _post(new { report = new { sent = t.Result }, help = Help() });

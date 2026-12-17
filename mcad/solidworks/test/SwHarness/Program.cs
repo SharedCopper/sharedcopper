@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using SharedCopper.SolidWorks.Ecad;
 using SharedCopper.SolidWorks.Idx;
 using SharedCopper.SolidWorks.Sync;
 
@@ -57,7 +58,7 @@ namespace SharedCopper.SolidWorks.Harness
                     case "link-pull": return Linked(args[1], b => Session.Pull(b, "SwHarness", args.Length > 2 && args[2] == "again"));
                     case "link-send": return Linked(args[1], b => Session.Send(b, "SwHarness", args.Length > 2 ? args[2] : null), null);
                     case "link-answers": return Linked(args[1], b => Session.TakeAnswers(b), "answers");
-                    case "link-forget": SharedCopper.SolidWorks.Net.LinkCodes.Forget(args[1]); return 0;
+                    case "link-forget": EcadLinks.TryOpen(args[1])?.Forget(); return 0;
                     case "propose": return Propose(args[1], args[2]);
                     case "render": return Render(args[1], args[2], args.Length > 3 ? args[3] : "iso");
                     case "step": return Step(args[1], args[2]);
@@ -233,7 +234,7 @@ namespace SharedCopper.SolidWorks.Harness
         /// <summary>A call that needs the link code and no baseline (pull answers 409 without one): checks the code.</summary>
         static int LinkPing(string link, string code)
         {
-            using (var server = new SharedCopper.SolidWorks.Net.ServerLink(link, code))
+            using (var server = EcadLinks.New(link, code))
             {
                 try
                 {
@@ -241,12 +242,12 @@ namespace SharedCopper.SolidWorks.Harness
                     Console.WriteLine("link code accepted");
                     return 0;
                 }
-                catch (SharedCopper.SolidWorks.Net.ServerError e) when (e.Status == 409)
+                catch (ServerError e) when (e.Status == 409)
                 {
                     Console.WriteLine("link code accepted (" + e.Message + ")");
                     return 0;
                 }
-                catch (SharedCopper.SolidWorks.Net.ServerError e)
+                catch (ServerError e)
                 {
                     Console.WriteLine($"refused ({e.Status}): {e.Message}");
                     return 1;
@@ -258,7 +259,7 @@ namespace SharedCopper.SolidWorks.Harness
         {
             using (var sw = new HiddenSolidWorks())
             {
-                var b = Session.LinkAndImport(sw.Sw, link, code, dir, name, "SwHarness");
+                var b = Session.LinkAndImport(sw.Sw, EcadLinks.New(link, code), dir, name, "SwHarness");
                 Console.WriteLine(b.Summary());
                 var ok = CheckClean(b, "import");
                 b.Close();

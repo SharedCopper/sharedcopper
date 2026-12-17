@@ -12,39 +12,46 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Xml.Linq;
 
-namespace SharedCopper.SolidWorks.Net
+namespace SharedCopper.SolidWorks.Ecad
 {
     /// <summary>
-    /// The add-in's link to a board on a SharedCopper server (docs/deploy.md, "MCAD sync"): the link the board page
+    /// IEcadLink to a board on a SharedCopper server (docs/deploy.md, "MCAD sync"): the link the board page
     /// shows (https://host/api/boards/&lt;board&gt;/mcad/&lt;peer&gt;) and its link code, sent on each call as
     /// Authorization: Bearer &lt;code&gt;. Messages are IDX files both ways.
     /// </summary>
-    public sealed class ServerLink : IDisposable
+    internal sealed class SharedCopperLink : IEcadLink
     {
         readonly HttpClient _http;
-        public string Link { get; }
+        readonly string _code;
+        public string Address { get; }
+        public string Host => HostOf(Address);
+        public bool RunByDevelopers => Host == "app.sharedcopper.com";
 
-        public ServerLink(string link, string code, HttpMessageHandler handler = null)
+        public static string HostOf(string address) => new Uri(address).Authority;
+
+        public SharedCopperLink(string link, string code)
         {
             if (!Uri.TryCreate(link?.Trim().TrimEnd('/'), UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
                 throw new ArgumentException($"not a link: {link}");
             if (uri.Scheme == "http" && !uri.IsLoopback)
                 throw new ArgumentException("the link code would travel unencrypted: use the https link the board page shows");
-            Link = uri.ToString().TrimEnd('/');
-            _http = handler == null ? new HttpClient() : new HttpClient(handler);
+            Address = uri.ToString().TrimEnd('/');
+            _code = code?.Trim();
+            _http = new HttpClient();
             _http.Timeout = TimeSpan.FromMinutes(5);
             _http.DefaultRequestHeaders.UserAgent.ParseAdd($"SharedCopper-SolidWorks/{Idx.IdxWriter.Version}");
-            if (!string.IsNullOrWhiteSpace(code)) _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", code.Trim());
+            if (!string.IsNullOrEmpty(_code)) _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _code);
         }
 
         public void Dispose() => _http.Dispose();
 
-        /// <summary>An IDX message and the server's number for it.</summary>
-        public sealed class Message
-        {
-            public int N;
-            public string Text;
-        }
+        /// <summary>The link this Windows user linked @address with, or null.</summary>
+        public static SharedCopperLink Remembered(string address) => LinkCodes.Load(address) is string code ? new SharedCopperLink(address, code) : null;
+
+        public IEcadEvents Events() => new EventStream(Address, _code);
+        public bool Live { get => LinkCodes.Live(Address); set => LinkCodes.SetLive(Address, value); }
+        public void Remember() => LinkCodes.Save(Address, _code);
+        public void Forget() => LinkCodes.Forget(Address);
 
         static string Q(string by) => "?by=" + Uri.EscapeDataString(by ?? "SolidWorks");
 
@@ -57,42 +64,39 @@ namespace SharedCopper.SolidWorks.Net
 
         async Task<HttpResponseMessage> Send(HttpMethod method, string path, HttpContent content)
         {
-            var req = new HttpRequestMessage(method, Link + path) { Content = content };
-            var res = await _http.SendAsync(req).ConfigureAwait(false);
+            var req = new HttpRequestMessage(method, Address + path) { Content = content };
+            HttpResponseMessage res;
+            try { res = await _http.SendAsync(req).ConfigureAwait(false); }
+            // HttpClient's own messages say only that sending failed: the one inside says why
+            catch (HttpRequestException ex) { throw new IOException((ex.InnerException ?? ex).Message, ex); }
+            catch (TaskCanceledException ex) { throw new TimeoutException("the server didn't answer in time", ex); }
             if (res.IsSuccessStatusCode) return res;
             var text = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
             string why = null;
             try { why = (new JavaScriptSerializer().DeserializeObject(text) as Dictionary<string, object>)?["error"] as string; } catch (Exception) { }
             var status = (int)res.StatusCode;
             // The link was removed on the board page: its code is no use any more
-            if (status == 410) LinkCodes.Forget(Link);
+            if (status == 410) Forget();
             throw new ServerError(status, status == 401 ? "the server wants the link code: paste it from the board page"
                 : status == 410 ? why ?? Removed
                 : status == 403 ? WrongCode
                 : why ?? $"{status} {res.ReasonPhrase}");
         }
 
-        static async Task<Message> MessageOf(HttpResponseMessage res) => new Message
+        static async Task<EcadMessage> MessageOf(HttpResponseMessage res) => new EcadMessage
         {
             N = res.Headers.TryGetValues("X-SharedCopper-Message", out var v) && int.TryParse(v.FirstOrDefault(), out var n) ? n : 0,
             Text = await res.Content.ReadAsStringAsync().ConfigureAwait(false),
         };
 
-        /// <summary>The whole board (IDX baseline): the add-in takes it as its model.</summary>
-        public async Task<Message> Baseline(string by) => await MessageOf(await Send(HttpMethod.Post, "/baseline" + Q(by)).ConfigureAwait(false)).ConfigureAwait(false);
+        public async Task<EcadMessage> Baseline(string by) => await MessageOf(await Send(HttpMethod.Post, "/baseline" + Q(by)).ConfigureAwait(false)).ConfigureAwait(false);
 
-        /// <summary>What changed on the board since the add-in's model, as SharedCopper's proposal; null when nothing did.</summary>
-        /// <summary>
-        /// The board's changes since our model, as its proposal (null: none). The server leaves out what we refused
-        /// while it stays as refused; @again offers those again (a person pulling by hand, after freeing a part).
-        /// </summary>
-        public async Task<Message> Pull(string by, bool again = false)
+        public async Task<EcadMessage> Pull(string by, bool again = false)
         {
             var res = await Send(HttpMethod.Post, "/pull" + Q(by) + (again ? "&again=1" : "")).ConfigureAwait(false);
             return res.StatusCode == HttpStatusCode.NoContent ? null : await MessageOf(res).ConfigureAwait(false);
         }
 
-        /// <summary>Our answer to SharedCopper's newest proposal. Returns how many changes the server took.</summary>
         public async Task<(int accepted, int rejected)> Answer(string idx)
         {
             var res = await Send(HttpMethod.Post, "/answer", idx).ConfigureAwait(false);
@@ -100,44 +104,23 @@ namespace SharedCopper.SolidWorks.Net
             return (Int(o, "accepted"), Int(o, "rejected"));
         }
 
-        /// <summary>The server's reading of one change of a proposal of ours.</summary>
-        public sealed class Line
-        {
-            public string What;
-            public bool Ok;
-            public string Why;
-        }
-
-        /// <summary>What the server made of our proposal.</summary>
-        public sealed class Proposed
-        {
-            /// <summary>The server's number for it (where its answer is looked for).</summary>
-            public int N;
-            /// <summary>How it read each change (refused ones with why).</summary>
-            public List<Line> Lines;
-            /// <summary>Applied at once (every change was to copper or a keepout SolidWorks made): how many went in.</summary>
-            public (int accepted, int rejected)? Applied;
-        }
-
-        /// <summary>Our proposal, sent for the board's review (or applied at once, when it is only our own copper and keepouts).</summary>
-        public async Task<Proposed> Propose(string idx)
+        public async Task<EcadProposed> Propose(string idx)
         {
             var res = await Send(HttpMethod.Post, "/proposals", idx).ConfigureAwait(false);
             var o = Json(await res.Content.ReadAsStringAsync().ConfigureAwait(false));
-            var lines = new List<Line>();
+            var lines = new List<EcadProposed.Line>();
             if (o.TryGetValue("summary", out var s) && s is Dictionary<string, object> summary)
             {
                 foreach (var c in List(summary, "changes"))
-                    lines.Add(new Line { What = Str(c, "what") ?? Str(c, "label"), Ok = c.TryGetValue("ok", out var ok) && ok is bool b && b, Why = Str(c, "error") });
+                    lines.Add(new EcadProposed.Line { What = Str(c, "what") ?? Str(c, "label"), Ok = c.TryGetValue("ok", out var ok) && ok is bool b && b, Why = Str(c, "error") });
                 foreach (var c in List(summary, "refused"))
-                    lines.Add(new Line { What = Str(c, "what"), Ok = false, Why = Str(c, "why") });
+                    lines.Add(new EcadProposed.Line { What = Str(c, "what"), Ok = false, Why = Str(c, "why") });
             }
             var applied = o.TryGetValue("applied", out var ap) && ap is Dictionary<string, object> ad ? (Int(ad, "accepted"), Int(ad, "rejected")) : ((int, int)?)null;
-            return new Proposed { N = Int(o, "n"), Lines = lines, Applied = applied };
+            return new EcadProposed { N = Int(o, "n"), Lines = lines, Applied = applied };
         }
 
-        /// <summary>The board's answer to our proposal @n, once someone has answered it on the board page (null: not yet).</summary>
-        public async Task<Message> AnswerTo(int n)
+        public async Task<EcadMessage> AnswerTo(int n)
         {
             var res = await Send(HttpMethod.Get, "/messages").ConfigureAwait(false);
             var rows = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(await res.Content.ReadAsStringAsync().ConfigureAwait(false));
@@ -149,15 +132,12 @@ namespace SharedCopper.SolidWorks.Net
             return await MessageOf(await Send(HttpMethod.Get, "/messages/" + answer).ConfigureAwait(false)).ConfigureAwait(false);
         }
 
-        /// <summary>Whether the server takes problem reports (404: it doesn't), and whether it passes copies on to the
-        /// SharedCopper developers.</summary>
         public async Task<bool> ReportSettings()
         {
             var res = await Send(HttpMethod.Get, "/report").ConfigureAwait(false);
             return Json(await res.Content.ReadAsStringAsync().ConfigureAwait(false)).TryGetValue("upstream", out var u) && u is bool b && b;
         }
 
-        /// <summary>A problem report its user chose to send (Report.Submit, Report.Zip): the server's reference for it.</summary>
         public async Task<string> Report(string submit, byte[] zip)
         {
             var form = new MultipartFormDataContent();
@@ -178,7 +158,7 @@ namespace SharedCopper.SolidWorks.Net
             o.TryGetValue(k, out var v) && v is IEnumerable e && !(v is string) ? e.OfType<Dictionary<string, object>>() : Enumerable.Empty<Dictionary<string, object>>();
     }
 
-    public sealed class ServerError : Exception
+    internal sealed class ServerError : Exception
     {
         public int Status { get; }
         public ServerError(int status, string message) : base(message) { Status = status; }
@@ -188,7 +168,7 @@ namespace SharedCopper.SolidWorks.Net
     /// Link codes, per Windows user (%APPDATA%\SharedCopper\SolidWorks\links.xml), encrypted with DPAPI for the user:
     /// never beside the assembly, which people share.
     /// </summary>
-    public static class LinkCodes
+    internal static class LinkCodes
     {
         static string File_ => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SharedCopper", "SolidWorks", "links.xml");
         static readonly byte[] Entropy = Encoding.UTF8.GetBytes("SharedCopper SolidWorks link code");

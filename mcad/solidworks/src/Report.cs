@@ -120,13 +120,13 @@ namespace SharedCopper.SolidWorks
         static Dictionary<string, object> Board(string assembly)
         {
             var s = SyncState.Load(assembly);
-            var link = s?.Link != null ? new Uri(s.Link) : null;
+            var host = s?.Link != null ? Ecad.EcadLinks.HostOf(s.Link) : null;
             return new Dictionary<string, object>
             {
                 ["objects"] = s?.Entries.GroupBy(e => (e.Current ?? e.Agreed)?.GetType().Name ?? "none").ToDictionary(g => g.Key, g => (object)g.Count()),
                 ["waiting"] = s?.Pending.Count,
-                ["server"] = link?.Authority,
-                ["link"] = link?.AbsolutePath,
+                ["server"] = host,
+                ["link"] = s?.Link,
                 ["pathLength"] = assembly.Length,
                 ["network"] = assembly.StartsWith(@"\\", StringComparison.Ordinal) || new DriveInfo(Path.GetPathRoot(assembly)).DriveType == DriveType.Network,
                 ["oneDrive"] = assembly.IndexOf("OneDrive", StringComparison.OrdinalIgnoreCase) >= 0,

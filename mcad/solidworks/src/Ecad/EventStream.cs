@@ -9,7 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace SharedCopper.SolidWorks.Net
+namespace SharedCopper.SolidWorks.Ecad
 {
     /// <summary>
     /// The board's events for this peer (plans/mcad-sync.md step 6): GET &lt;link&gt;/events with the link code as
@@ -19,33 +19,25 @@ namespace SharedCopper.SolidWorks.Net
     /// connection but dropped the stream). It stops for good on unlinked (or 410: the link was removed while
     /// we weren't listening, heard as unlinked), when the server refuses the code, or when it doesn't know the link (404). Callbacks come on a thread-pool thread.
     /// </summary>
-    public sealed class EventStream : IDisposable
+    internal sealed class EventStream : IEcadEvents
     {
-        public sealed class Event
-        {
-            public string Name;
-            public Dictionary<string, object> Data;
-            public int Int(string k) => Data != null && Data.TryGetValue(k, out var v) && v != null ? Convert.ToInt32(v) : 0;
-        }
-
         readonly string _url;
         readonly HttpClient _http;
         CancellationTokenSource _cts;
         Task _run;
 
-        public Action<Event> OnEvent = _ => { };
-        /// <summary>connected, reconnecting (with why and the wait), stopped (with why): for the task pane.</summary>
-        public Action<string, string> OnState = (_, __) => { };
+        public Action<EcadEvent> OnEvent { get; set; } = _ => { };
+        public Action<string, string> OnState { get; set; } = (_, __) => { };
         /// <summary>No bytes for this long (pings come every 20 s): the connection is taken as dead.</summary>
         public TimeSpan Silence = TimeSpan.FromSeconds(60);
         /// <summary>The wait before reconnect attempt @n (1, 2, ...): 1 s doubling to a minute, ±20%.</summary>
-        public Func<int, TimeSpan> Backoff = n => TimeSpan.FromMilliseconds(Math.Min(60000, 1000 * Math.Pow(2, Math.Min(n - 1, 6))) * (0.8 + 0.4 * Jitter.NextDouble()));
+        public Func<int, TimeSpan> Backoff { get; set; } = n => TimeSpan.FromMilliseconds(Math.Min(60000, 1000 * Math.Pow(2, Math.Min(n - 1, 6))) * (0.8 + 0.4 * Jitter.NextDouble()));
         static readonly Random Jitter = new Random();
 
-        public EventStream(string link, string code, HttpMessageHandler handler = null)
+        public EventStream(string link, string code)
         {
             _url = link.TrimEnd('/') + "/events";
-            _http = handler == null ? new HttpClient() : new HttpClient(handler);
+            _http = new HttpClient();
             _http.Timeout = Timeout.InfiniteTimeSpan;
             _http.DefaultRequestHeaders.UserAgent.ParseAdd($"SharedCopper-SolidWorks/{Idx.IdxWriter.Version}");
             if (!string.IsNullOrWhiteSpace(code)) _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", code.Trim());
@@ -123,11 +115,11 @@ namespace SharedCopper.SolidWorks.Net
                     {
                         string why = null;
                         try { why = Parse(await res.Content.ReadAsStringAsync().ConfigureAwait(false)).TryGetValue("error", out var w) ? w as string : null; } catch (Exception) { }
-                        OnEvent(new Event { Name = "unlinked", Data = new Dictionary<string, object> { ["why"] = why ?? ServerLink.Removed } });
+                        OnEvent(new EcadEvent { Name = "unlinked", Data = new Dictionary<string, object> { ["why"] = why ?? SharedCopperLink.Removed } });
                         return "unlinked";
                     }
                     if (status == 401) return "the server no longer takes this link code: link again";
-                    if (status == 403) return ServerLink.WrongCode;
+                    if (status == 403) return SharedCopperLink.WrongCode;
                     // An older server has no stream
                     if (status == 404) return "the server doesn't know this link (or has no live sync)";
                     if (!res.IsSuccessStatusCode) throw new HttpRequestException($"{status} {res.ReasonPhrase}");
@@ -150,7 +142,7 @@ namespace SharedCopper.SolidWorks.Net
                             if (line.Length == 0)
                             {
                                 if (name == null && data.Length == 0) continue;
-                                var ev = new Event { Name = name ?? "message", Data = Parse(data.ToString()) };
+                                var ev = new EcadEvent { Name = name ?? "message", Data = Parse(data.ToString()) };
                                 name = null;
                                 data.Clear();
                                 if (ev.Name == "hello") connected();
