@@ -57,9 +57,29 @@ frames in the page. Both failures are test races; the app's answers are right.
 - [x] Commit `d24f0e1` (local, rebased on `b53de98`), ISSUES entry trimmed to the unexplained one-offs
 - [x] Second batch, WebGPU: run 1 failed S3 on both boards, run 2 green; stopped. Instrumented: the long click
   (above). Fixed in `LongClick`.
-- [ ] 10 Cairo + 10 WebGPU runs on the long-click fix, then the full gate (detached driver
-  `~/ephemeral/SharedCopper/fix-selection-test/gate.sh`, status in `proof-3/status`) ← current
-- [ ] Push to master
+- [x] Sanity WebGPU run on the long-click fix: S3, S4, S9 green; S13 `"fit":null` on the XB2 head: the
+  view's `setViewport` used the size cached at the ResizeObserver's next frame, which had not come yet
+  (screenshot: the footprint off the 390 px stage). Fixed: `setViewport` takes the host's size now.
+- [x] Rebased on `830ff1f` (M11 c4, themes: a core change), so the tree rebuilds the native harness and core.
+- [x] 10 of 10 Cairo and 10 of 10 WebGPU runs green, both boards, 37/37 steps each (2026-12-17 00:36–05:19Z,
+  tree `32c42a0b` = `f1892b7`). Logs: sentinel `~/ephemeral/SharedCopper/fix-selection-test/proof-3/`.
+- [x] Full gate (2026-12-17 05:19Z, tree `32c42a0b`): every browser suite green except three.
+  - `sch-collab` T3 (`"selected":0` of 143, both renderers): my regression. The schematic pane's tool
+    wrapper dropped `boxEnd`/`dragEnd`'s promises (`void tools.boxEnd(...)`), so `inputSettled` answered
+    before `AreaEnd`. Fixed: the wrapper returns them.
+  - `net-find` N1 (`"nets":0`, Cairo; WebGPU green): an older race. `refresh()` set `nets`, then awaited the
+    colors before `render()`, so the test's wait for `nets.length > 0` passed while the table was empty.
+    Fixed: both load together and `nets` is set just before `render()`.
+  - `board-setup` B9/B10: the known Board Setup entry in ISSUES.
+  - `convert` and the core-level smokes failed at once: this tree had no native oracle
+    (`missing .../build/native/oracle-install/bin/kicad-cli`). Built it (`build-native.sh oracle`).
+- [x] Rebased on `origin/master` (M11 c5: core patches); the rerun rebuilt the core and native harness, then
+  (2026-12-17 08:49–09:50Z, tree `4fe16c9b`) passed every step: typecheck; `selection` 37/37; `sch-collab`
+  61/61 and `net-find` 10/10 on both renderers; `convert`, the 12 core-level smokes and `project-sync-oracle`.
+  Logs: sentinel `~/ephemeral/SharedCopper/fix-selection-test/rerun-1/`.
+- [x] ISSUES: the entry keeps only S16 (the old one-offs are explained or have their own entries:
+  project-sync U4/U5, Board Setup)
+- [x] Push to master
 
 ## Things not to do
 

@@ -97,16 +97,13 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** the view after toggling an object layer isn't the view before; the hover-preview
   test has to compare against a toggled frame instead of the original.
 
-## Browser test steps that failed once each, unexplained
+## Selection test S16 failed once, unexplained
 
-- **What:** single failures, each green on the rerun, that the fix for the selection test's races
-  (`plans/selection-test-race.md`) does not explain:
-  `selection-test.sh` S9 (`"anyMoved":false`, WebGPU, 2026-11-24), S13 (`"fit":null`, WebGPU,
-  2026-11-24) and S16 (`timed out in Bob waiting for ... i.locked === false` after the L key, Cairo,
-  2026-11-27); `project-sync-test.sh` U4 (the duplicated symbol's footprint not added: `"added":[]`, WebGPU,
-  2026-11-27 and 2026-11-29); `board-setup-test.sh` B10 (Apply still disabled after a typed clearance, Cairo,
-  2026-11-29). None was seen in 20 selection runs on 2026-12-16.
-- **Repro:** none known; rerun the suite (`scripts/compare/m10-all.sh`) and look for these steps.
+- **What:** `selection-test.sh` S16 failed once on Cairo (2026-11-27): `timed out in Bob waiting for
+  ... i.locked === false` after the L key. The fixes for the test's other flaky steps
+  (`plans/selection-test-race.md`) don't explain it, and it wasn't seen in 20 runs (10 Cairo, 10 WebGPU)
+  on 2026-12-17.
+- **Repro:** none known; rerun `scripts/selection-test.sh` and look for S16.
 - **Why it matters:** a red step that goes green on the rerun hides a real regression the same way.
 
 ## Core asserts in the browser console
