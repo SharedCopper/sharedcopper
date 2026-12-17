@@ -14,7 +14,8 @@ set -euo pipefail
 tag=${1:-sharedcopper-core:local}
 out=$BUILD/wasm/kicad/extra/core-harness
 log "building the image's core stage as $tag"
-docker build --target core -t "$tag" "$ROOT" >&2
+# (the build host's cleanup removes images with this label once they are old)
+docker build --target core -t "$tag" --label sentinel.gc=ephemeral "$ROOT" >&2
 mkdir -p "$out"
 id=$(docker create "$tag" true)
 trap 'docker rm "$id" >/dev/null' EXIT
