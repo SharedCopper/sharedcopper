@@ -25,6 +25,9 @@ projects=("$@")
   demos/complex_hierarchy/complex_hierarchy.kicad_pcb
   demos/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb)
 
+# SIDES=native: a quick look while writing steps, with no comparison (and no wasm build)
+SIDES=${SIDES:-native wasm}
+[ "$SIDES" = native ] && WASM=$NATIVE
 for f in "$NATIVE" "$WASM" "$STEPS"; do [ -e "$f" ] || die "missing $f"; done
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -76,7 +79,7 @@ config_dir() { # name -> fresh KICAD_CONFIG_HOME
 status=0
 for pcb in "${projects[@]}"; do
   name=$(basename "$pcb" .kicad_pcb)
-  for side in native wasm; do
+  for side in $SIDES; do
     boards=()
     for c in a s b; do
       w=$OUT/runs/$side-$name-$c
@@ -96,5 +99,6 @@ for pcb in "${projects[@]}"; do
   done
 done
 
+[ "$SIDES" != native ] || exit "$status"
 in_image emsdk python3 -I "$ROOT/scripts/project-sync/summary.py" "$OUT" | tee "$OUT/summary.txt" || status=1
 exit "$status"
