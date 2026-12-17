@@ -166,13 +166,14 @@ export class NetInspectorPanel {
   /** The nets again from the core. */
   async refresh() {
     const seq = this.session.serverSeq;
-    const r = await this.core.request("sharedcopper.pcbnets.v1.List", {});
+    const [r, colors] = await Promise.all([this.core.request("sharedcopper.pcbnets.v1.List", {}), this.ui.colors.load()]);
     if (!r.ok) {
       this.status.textContent = r.error ?? "Could not load nets.";
       return;
     }
+    // The nets and the rows that show them change together
     this.nets = r.nets;
-    this.colors = await this.ui.colors.load();
+    this.colors = colors;
     this.listedAt = seq;
     this.render();
   }
