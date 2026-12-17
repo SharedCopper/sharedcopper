@@ -1222,7 +1222,7 @@ Earlier note (after M11 e2):
 - b. Zones: ~~cutouts~~ and holes, ~~rule areas (keepouts~~, placement rule areas), ~~multi-layer zones,
   automatic refill after edits that touch pours~~ (done 2026-12-12 in [m4-followups.md](m4-followups.md) items 1,
   9, 10), zone manager (priorities), copper thieving if master
-  has it.
+  has it. — in progress, [M11b: zone manager, zone holes, placement rule areas, thieving](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:f16ef53b-e24e-4ab7-9c0c-c79abaac7711)
 - c. Drawing: lines, arcs, rects, circles, polygons, Béziers, text, text boxes, tables, dimensions
   (aligned, orthogonal, radial, leader, centre), reference images, Import Graphics (DXF/SVG), board
   outline from footprint courtyard, point editors for each. (c1 and c2 merged 2026-11-30; c3, text, text boxes and
