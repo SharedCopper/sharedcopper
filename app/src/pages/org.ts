@@ -1,23 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// /<org>: an organization (a user's personal one is their handle's page). Its folders (folder.ts) and the repos at
-// its top level the viewer can read; for its
-// members, who is in it with which role; for its owners, changing roles, removing members, inviting people by
-// handle (they accept on their home page), and the org's settings: whether its repos may be public, and what a
-// new repo starts as; for its members (and server admins), what it uses of its quotas (usage.ts); for its owners and server admins, its names
-// (an owner asks for another, a server admin approves it: names-admin.ts). GET /api/orgs/<org> says what the viewer may see; the changes go through better-auth's
-// organization endpoints (and POST /api/orgs/<org>/invitations, which finds the person by handle).
+// /<org>: an organization (a user's personal one is their handle's page). Rich header with avatar, counts, and
+// quick actions; sticky section jump bar (Repositories, People & invitations, Usage, Settings); folders and repos
+// (with quick Copy link & Settings actions); unified Members & Invitations card with avatars, role permission guide,
+// and invite-by-handle form; Organization settings, Names/aliases, and AI training.
 
 import type { Me, OrgMember, OrgPage, OrgRole } from "../account-types";
 import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
 import { folderList, newFolderForm } from "./folder";
-import { repoList } from "./repo-list";
+import { canManageRepo, repoList } from "./repo-list";
 import { usageCard } from "./usage";
-import { api, card, cardWithAction, confirmInline, field, h, roleArticle, roleLabel, rowMain, segmented, statusLine, time, toggle, unwrap } from "./ui";
+import {
+  api,
+  avatarBadge,
+  confirmInline,
+  copyAction,
+  field,
+  h,
+  roleArticle,
+  roleLabel,
+  rowMain,
+  sectionCard,
+  sectionTabs,
+  segmented,
+  statusLine,
+  time,
+  toggle,
+  unwrap,
+  type SectionTabItem,
+} from "./ui";
 
 const ROLES: OrgRole[] = ["owner", "editor", "viewer"];
 const roleOptions = () => ROLES.map((r) => ({ value: r, label: roleLabel[r] }));
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export async function orgPage(main: HTMLElement, me: Me, slug: string) {
   let page: OrgPage;
@@ -31,66 +47,147 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
   }
   const { org, role } = page;
   const owner = role === "owner";
+  const canCreate = role === "owner" || role === "editor";
   // Asked by an alias: the address says the main name
   if (org.slug !== slug) history.replaceState(history.state, "", `/${encodeURIComponent(org.slug)}${location.search}${location.hash}`);
   document.title = `${org.name} · SharedCopper`;
+
+  main.classList.remove("narrow");
+  main.classList.add("wide");
+
+  const metaParts: (HTMLElement | string)[] = [h("code", { text: `/${org.slug}` })];
+  metaParts.push(plural(page.repos.length, "repository"));
+  if (page.folders.length) metaParts.push(plural(page.folders.length, "folder"));
+  if (page.members) metaParts.push(plural(page.members.length, "member"));
+  const metaLine = h("div", { className: "entity-head-meta" });
+  metaParts.forEach((p, i) => {
+    if (i) metaLine.append(h("span", { className: "sep", "aria-hidden": "true", text: "·" }));
+    metaLine.append(p);
+  });
+  if (org.aliases.length) {
+    metaLine.append(h("span", { className: "sep", "aria-hidden": "true", text: "·" }), h("span", { id: "aliases", text: `also ${org.aliases.join(", ")}` }));
+  }
+
+  const orgUrl = `${location.origin}/${encodeURIComponent(org.slug)}`;
+  const headerActions = h(
+    "div",
+    { className: "entity-head-actions" },
+    copyAction(orgUrl, "Copy link", `Copy link to ${org.name}`),
+    owner && page.invitations ? h("a", { className: "btn small", href: "#invite-handle", text: "Invite member" }) : null,
+    canCreate ? h("a", { className: "btn primary small", href: `/new?org=${encodeURIComponent(org.slug)}`, text: "New repository" }) : null,
+  );
+
   main.append(
     h(
       "header",
-      { className: "page-head" },
-      h("h1", { text: org.name }),
-      h("span", { className: "muted", text: org.slug }),
-      org.personal ? h("span", { className: "badge", text: "Personal" }) : null,
-      org.aliases.length ? h("span", { className: "muted small", id: "aliases", text: `also ${org.aliases.join(", ")}` }) : null,
+      { className: "entity-head" },
+      h(
+        "div",
+        { className: "entity-head-main" },
+        avatarBadge(org.name, { size: "lg", shape: org.personal ? "circle" : "rounded", seed: org.slug }),
+        h(
+          "div",
+          { className: "entity-head-text" },
+          h(
+            "div",
+            { className: "entity-head-title" },
+            h("h1", { text: org.name }),
+            org.personal ? h("span", { className: "badge", text: "Personal" }) : null,
+            role ? h("span", { className: "badge public", text: roleLabel[role] }) : null,
+          ),
+          metaLine,
+        ),
+      ),
+      headerActions,
     ),
   );
 
-  // ---- Folders and repos
-  const canCreate = role === "owner" || role === "editor";
-  if (page.folders.length || canCreate)
-    main.append(card("Folders", folderList(page.folders, canCreate ? null : "No folders you can see."), canCreate ? newFolderForm(org.slug, "") : null));
+  // ---- Sticky section jump tabs
+  const tabsList: SectionTabItem[] = [
+    { id: "repositories", label: "Repositories", icon: "repo", count: page.repos.length },
+    ...(page.folders.length || canCreate ? [{ id: "folders-section", label: "Folders", icon: "folder" as const, count: page.folders.length }] : []),
+    ...(page.members
+      ? [
+          {
+            id: "people",
+            label: owner && page.invitations ? "Members & invites" : "Members",
+            icon: "users" as const,
+            count: page.members.length + (page.invitations?.length ?? 0),
+            accent: (page.invitations?.length ?? 0) > 0,
+          },
+        ]
+      : []),
+    ...(role || me.user?.admin ? [{ id: "usage", label: "Usage", icon: "gauge" as const }] : []),
+    ...(owner ? [{ id: "settings", label: "Settings", icon: "settings" as const }] : []),
+    ...(owner || me.user?.admin ? [{ id: "names-section", label: "Names", icon: "tag" as const }] : []),
+  ];
+  const tabs = sectionTabs(tabsList);
+  main.append(tabs.el);
+
+  // ---- Repositories
   main.append(
-    cardWithAction(
-      "Repositories",
-      canCreate ? h("a", { className: "btn primary small", href: `/new?org=${encodeURIComponent(org.slug)}`, text: "New repository" }) : null,
-      repoList(page.repos, role ? "No repositories yet." : "No repositories you can see.", false),
+    sectionCard(
+      {
+        id: "repositories",
+        title: "Repositories",
+        subtitle: page.repos.length ? "Top-level repositories in this organization." : undefined,
+        icon: "repo",
+        badge: h("span", { className: "badge", text: String(page.repos.length) }),
+        action: canCreate ? h("a", { className: "btn primary small", href: `/new?org=${encodeURIComponent(org.slug)}`, text: "New repository" }) : null,
+      },
+      repoList(page.repos, role ? "No repositories yet." : "No repositories you can see.", {
+        showOrg: false,
+        canManage: (r) => owner || canManageRepo(me, r),
+      }),
     ),
   );
 
-  // ---- Usage (members, server admins)
-  if (role || me.user?.admin)
+  // ---- Folders
+  if (page.folders.length || canCreate) {
     main.append(
-      usageCard(
-        org.slug,
-        org.personal
-          ? `What ${org.name}'s repos use on this server. Reaching a limit never deletes or locks anything, and downloads always work.`
-          : `Shared by all of ${org.name}'s repos and members. Reaching a limit never deletes or locks anything, and downloads always work.`,
+      sectionCard(
+        {
+          id: "folders-section",
+          title: "Folders",
+          subtitle: "Group repositories and optionally share a folder with collaborators outside the organization.",
+          icon: "folder",
+          badge: h("span", { className: "badge", text: String(page.folders.length) }),
+        },
+        folderList(page.folders, canCreate ? null : "No folders you can see."),
+        canCreate
+          ? h("div", { className: "setting-block" }, h("h3", { text: "Create a folder" }), newFolderForm(org.slug, ""))
+          : null,
       ),
     );
+  }
 
-  // ---- Members
+  // ---- People: Members + Invitations unified in one cohesive sharing card
   if (page.members) {
-    const status = statusLine();
+    const memberStatus = statusLine();
     const list = h("ul", { className: "rows", id: "members", "aria-label": "Members" });
     const owners = page.members.filter((m) => m.role === "owner").length;
     const member = (m: OrgMember) => {
       const self = m.userId === me.user?.id;
       const lastOwner = m.role === "owner" && owners <= 1;
-      const who = rowMain(
-        [m.handle ? h("a", { href: `/${m.handle}`, text: m.name }) : m.name, m.handle ? h("span", { className: "handle", text: m.handle }) : null, self ? h("span", { className: "muted", text: " (you)" }) : null],
-        [h("span", {}, "Member since ", time(m.since))],
+      const who = h(
+        "div",
+        { className: "row-leading" },
+        avatarBadge(m.name, { size: "md", shape: "circle", seed: m.handle ?? m.userId }),
+        rowMain(
+          [m.handle ? h("a", { href: `/${m.handle}`, text: m.name }) : m.name, m.handle ? h("span", { className: "handle", text: `@${m.handle}` }) : null, self ? h("span", { className: "muted", text: " (you)" }) : null],
+          [h("span", {}, "Member since ", time(m.since))],
+        ),
       );
       const li = h("li", { className: "row", "data-member": m.handle ?? m.userId }, who);
       if (owner && !lastOwner) {
         const change = async (r: OrgRole) => {
           unwrap(await authClient.organization.updateMemberRole({ memberId: m.memberId, role: r, organizationId: org.id }));
           m.role = r;
-          status.set(`${m.name} is now ${roleArticle(r)}.`);
+          memberStatus.set(`${m.name} is now ${roleArticle(r)}.`);
         };
         const roles = segmented(`${m.name}'s role`, roleOptions(), m.role, async (r) => {
-          status.set("");
+          memberStatus.set("");
           if (self && r !== "owner") {
-            // Giving up ownership: asked inline first, and the page's owner-only parts go after it
             roles.set(m.role);
             const yes = h("button", { type: "button", className: "danger-btn", text: `Become ${roleArticle(r)}` });
             const no = h("button", { type: "button", className: "quiet-btn", text: "Cancel" });
@@ -104,7 +201,7 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
                 location.reload();
               } catch (e) {
                 ask.remove();
-                status.set(`Not changed: ${(e as Error).message}`, true);
+                memberStatus.set(`Not changed: ${(e as Error).message}`, true);
               }
             });
             return;
@@ -113,7 +210,7 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
             await change(r);
           } catch (e) {
             roles.set(m.role);
-            status.set(`Not changed: ${(e as Error).message}`, true);
+            memberStatus.set(`Not changed: ${(e as Error).message}`, true);
           }
         });
         const remove = h("button", { type: "button", className: "link-btn danger", text: self ? "Leave" : "Remove", "aria-label": self ? `Leave ${org.name}` : `Remove ${m.name}` });
@@ -126,7 +223,7 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
             else li.remove();
           },
         });
-        li.append(roles.el, remove);
+        li.append(h("div", { className: "row-actions" }, roles.el, remove));
       } else {
         li.append(h("span", { className: "badge", text: roleLabel[m.role] }));
       }
@@ -134,62 +231,75 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
       return li;
     };
     list.append(...page.members.map(member));
-    main.append(card("Members", list, status.el));
-  }
 
-  // ---- Owners: invitations and settings
-  if (owner && page.invitations) {
-    const pending = h("ul", { className: "rows", id: "invitations", "aria-label": "Open invitations" });
-    const status = statusLine();
-    const render = (list: NonNullable<OrgPage["invitations"]>) => {
-      pending.replaceChildren();
-      for (const i of list) {
-        const who = i.name ?? i.handle ?? "this person";
-        const withdraw = h("button", { type: "button", className: "link-btn danger", text: "Withdraw", "aria-label": `Withdraw invitation for ${who}` });
-        const li = h(
-          "li",
-          { className: "row" },
-          rowMain([i.name ?? "Someone", i.handle ? h("span", { className: "handle", text: i.handle }) : null], [`Invited as ${roleLabel[i.role].toLowerCase()}`, h("span", {}, "Open until ", time(i.expiresAt))]),
-          withdraw,
-        );
-        confirmInline(withdraw, {
-          prompt: `Withdraw ${who}'s invitation?`,
-          confirm: "Withdraw invitation",
-          run: async () => {
-            unwrap(await authClient.organization.cancelInvitation({ invitationId: i.id }));
-            li.remove();
-          },
-        });
-        pending.append(li);
-      }
-      if (!list.length) pending.append(h("li", { className: "row muted", text: "No invitations open." }));
-    };
-    render(page.invitations);
-    const handle = field("Handle", { id: "invite-handle", maxlength: "40", placeholder: "e.g. alice" });
-    let as: OrgRole = "editor";
-    const roles = segmented("Role", roleOptions(), as, (r) => (as = r));
-    main.append(
-      card(
-        "Invite someone",
-        h("p", { className: "muted", text: "They need a SharedCopper account: their handle is on their Settings page. They'll see the invitation on their home page." }),
-        h("p", { className: "muted small", text: "Viewers read the repositories. Editors also edit them and add new ones. Owners also manage members and settings." }),
-        pending,
+    const roleGuide = h(
+      "div",
+      { className: "role-guide" },
+      h("div", { className: "role-guide-item" }, h("strong", { text: "Viewer" }), h("span", { className: "muted", text: "Read and export repositories." })),
+      h("div", { className: "role-guide-item" }, h("strong", { text: "Editor" }), h("span", { className: "muted", text: "Edit boards/schematics and create repos." })),
+      h("div", { className: "role-guide-item" }, h("strong", { text: "Owner" }), h("span", { className: "muted", text: "Manage members, invites, and settings." })),
+    );
+
+    let inviteSection: HTMLElement | null = null;
+    if (owner && page.invitations) {
+      const pending = h("ul", { className: "rows", id: "invitations", "aria-label": "Open invitations" });
+      const inviteStatus = statusLine();
+      const renderInvites = (invList: NonNullable<OrgPage["invitations"]>) => {
+        pending.replaceChildren();
+        for (const i of invList) {
+          const who = i.name ?? i.handle ?? "this person";
+          const withdraw = h("button", { type: "button", className: "link-btn danger", text: "Withdraw", "aria-label": `Withdraw invitation for ${who}` });
+          const li = h(
+            "li",
+            { className: "row" },
+            h(
+              "div",
+              { className: "row-leading" },
+              avatarBadge(i.name ?? i.handle ?? "?", { size: "md", shape: "circle", seed: i.handle ?? i.id }),
+              rowMain(
+                [i.name ?? "Someone", i.handle ? h("span", { className: "handle", text: `@${i.handle}` }) : null],
+                [`Invited as ${roleLabel[i.role].toLowerCase()}`, h("span", {}, "Open until ", time(i.expiresAt))],
+              ),
+            ),
+            h("div", { className: "row-actions" }, h("span", { className: "status-pill pending", text: "Pending" }), withdraw),
+          );
+          confirmInline(withdraw, {
+            prompt: `Withdraw ${who}'s invitation?`,
+            confirm: "Withdraw invitation",
+            run: async () => {
+              unwrap(await authClient.organization.cancelInvitation({ invitationId: i.id }));
+              li.remove();
+            },
+          });
+          pending.append(li);
+        }
+        if (!invList.length) pending.append(h("li", { className: "row muted", text: "No invitations open." }));
+      };
+      renderInvites(page.invitations);
+      const handle = field("Handle", { id: "invite-handle", maxlength: "40", placeholder: "e.g. alice" });
+      let as: OrgRole = "editor";
+      const roles = segmented("Role", roleOptions(), as, (r) => (as = r));
+      inviteSection = h(
+        "div",
+        { className: "setting-block" },
+        h("h3", { text: "Invite someone" }),
+        h("p", { className: "muted small", text: "They need a SharedCopper account (their handle is in Settings). They'll see the invitation on their home page and in Settings." }),
         h(
           "form",
           {
             className: "inline-form",
             onsubmit: async (e: Event) => {
               e.preventDefault();
-              const who = handle.input.value.trim();
-              if (!who) return status.set("Type their handle.", true);
+              const who = handle.input.value.trim().replace(/^@/, "");
+              if (!who) return inviteStatus.set("Type their handle.", true);
               try {
                 await api(`/api/orgs/${encodeURIComponent(org.slug)}/invitations`, { body: { handle: who, role: as } });
                 handle.input.value = "";
-                status.set(`Invited ${who}.`);
+                inviteStatus.set(`Invited ${who}.`);
                 const fresh = await api<OrgPage>(`/api/orgs/${encodeURIComponent(org.slug)}`);
-                render(fresh.invitations ?? []);
+                renderInvites(fresh.invitations ?? []);
               } catch (err) {
-                status.set(`Couldn't invite them: ${(err as Error).message}`, true);
+                inviteStatus.set(`Couldn't invite them: ${(err as Error).message}`, true);
               }
             },
           },
@@ -197,11 +307,43 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
           h("div", { className: "field" }, h("span", { text: "Role" }), roles.el),
           h("button", { type: "submit", className: "primary", id: "invite", text: "Invite" }),
         ),
-        status.el,
+        inviteStatus.el,
+        h("h3", { text: "Open invitations" }),
+        pending,
+      );
+    }
+
+    main.append(
+      sectionCard(
+        {
+          id: "people",
+          title: owner && page.invitations ? "Members & invitations" : "Members",
+          subtitle: `People with access to ${org.name}'s repositories and folders.`,
+          icon: "users",
+          badge: h("span", { className: "badge", text: plural(page.members.length, "member") }),
+        },
+        roleGuide,
+        list,
+        memberStatus.el,
+        inviteSection,
       ),
     );
+  }
 
-    // Settings: public repos (the server must allow them too), and a new repo's visibility (public only while allowed)
+  // ---- Usage (members, server admins)
+  if (role || me.user?.admin) {
+    main.append(
+      usageCard(
+        org.slug,
+        org.personal
+          ? `What ${org.name}'s repos use on this server. Reaching a limit never deletes or locks anything, and downloads always work.`
+          : `Shared by all of ${org.name}'s repos and members. Reaching a limit never deletes or locks anything, and downloads always work.`,
+      ),
+    );
+  }
+
+  // ---- Owners: organization settings
+  if (owner) {
     const saved = statusLine();
     const update = async (data: { allowPublicRepos?: boolean; defaultVisibility?: "public" | "private" }) => {
       saved.set("");
@@ -230,7 +372,6 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
       "Repositories may be public (readable by anyone, signed in or not)",
       allowed,
       async (on) => {
-        // Turning it off: new repositories start private too
         if (!(await update(on ? { allowPublicRepos: true } : { allowPublicRepos: false, defaultVisibility: "private" }))) return allow.set(allowed);
         allowed = on;
         visibility.disable("public", on ? undefined : orgDenies);
@@ -238,26 +379,32 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
       },
       serverDenies,
     );
-    // Agents (plans/mcp-agents.md step 5a): review here holds every agent's edit in the org's repos for an editor
     const review = agentReviewControl(
       org.agentReview === "review",
       [],
       async (on) => {
-        // (an additional field of the org's: better-auth's client types don't list it)
         const data: { agentReview: "review" | "live" } = { agentReview: on ? "review" : "live" };
         unwrap(await authClient.organization.update({ data, organizationId: org.id }));
       },
       "An agent's change (over MCP, with an API token) to any repository here becomes a proposal that an editor accepts or rejects in the board editor.",
     );
     main.append(
-      h(
-        "section",
-        { className: "card", id: "settings" },
-        h("h2", { text: "Organization settings" }),
-        allow.el,
-        h("div", { className: "field" }, h("span", { text: "New repositories start as" }), visibility.el),
-        saved.el,
-        review.el,
+      sectionCard(
+        {
+          id: "settings",
+          title: "Organization settings",
+          subtitle: "Repository visibility policies and AI agent review rules for this organization.",
+          icon: "settings",
+        },
+        h(
+          "div",
+          { className: "setting-block" },
+          h("h3", { text: "Repository visibility" }),
+          allow.el,
+          h("div", { className: "field" }, h("span", { text: "New repositories start as" }), visibility.el),
+          saved.el,
+        ),
+        h("div", { className: "setting-block" }, h("h3", { text: "AI agents" }), review.el),
       ),
     );
   }
@@ -267,10 +414,11 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
 
   // ---- AI training (owners, server admins), where the server's terms reserve it
   if (org.aiTraining !== null && (owner || me.user?.admin)) main.append(aiTrainingCard(org.slug, org.aiTraining, !!me.user?.admin));
+
+  tabs.observe();
 }
 
-/** Whether the org's private repos may train SharedCopper's AI (server/src/terms.ts). Owners see it; a server admin
- *  changes it (off for a paid plan, or by agreement: PUT /api/orgs/<slug>/ai-training). */
+/** Whether the org's private repos may train SharedCopper's AI (server/src/terms.ts). */
 function aiTrainingCard(slug: string, on: boolean, admin: boolean) {
   const label = "Use private repositories to train and improve SharedCopper's AI";
   const status = statusLine();
@@ -286,8 +434,13 @@ function aiTrainingCard(slug: string, on: boolean, admin: boolean) {
     }
   };
   const control = admin ? toggle(label, on, (v) => void save(v)) : null;
-  const section = card(
-    "AI training",
+  return sectionCard(
+    {
+      id: "ai-training",
+      title: "AI training",
+      subtitle: "Whether private repositories in this organization may be used to improve SharedCopper's AI.",
+      icon: "sparkles",
+    },
     control ? control.el : state,
     h(
       "p",
@@ -298,24 +451,21 @@ function aiTrainingCard(slug: string, on: boolean, admin: boolean) {
     ),
     status.el,
   );
-  section.id = "ai-training";
-  return section;
 }
 
-/** Owners and server admins: the org's names. The main one is in its URLs; each alias sends its links there. Owners
- *  ask for a new one, which a server admin approves (here, or on /admin/names); admins add one directly. */
+/** Owners and server admins: the org's names. */
 function namesCard(org: OrgPage["org"], admin: boolean) {
   const status = statusLine();
   const list = h("ul", { className: "rows", id: "names", "aria-label": "Names" });
   const base = `/api/orgs/${encodeURIComponent(org.slug)}`;
   type Names = { aliases: string[]; aliasRequests: string[] };
   const render = (n: Names) => {
-    list.replaceChildren(h("li", { className: "row" }, rowMain([h("span", { className: "handle", text: org.slug })], ["Main name: used in this organization's links"])));
+    list.replaceChildren(h("li", { className: "row" }, rowMain([h("code", { text: `/${org.slug}` })], ["Main name: used in this organization's links"]), h("span", { className: "status-pill ok", text: "Primary" })));
     for (const a of n.aliases) {
-      const main = h("button", { type: "button", className: "link-btn", text: "Make main", "aria-label": `Make ${a} the main name` });
+      const mainBtn = h("button", { type: "button", className: "link-btn", text: "Make main", "aria-label": `Make ${a} the main name` });
       const remove = h("button", { type: "button", className: "link-btn danger", text: "Remove", "aria-label": `Remove the alias ${a}` });
-      const li = h("li", { className: "row", "data-alias": a }, rowMain([h("span", { className: "handle", text: a })], [`Alias: /${a} redirects to /${org.slug}`]), main, remove);
-      confirmInline(main, {
+      const li = h("li", { className: "row", "data-alias": a }, rowMain([h("code", { text: `/${a}` })], [`Alias: /${a} redirects to /${org.slug}`]), h("div", { className: "row-actions" }, mainBtn, remove));
+      confirmInline(mainBtn, {
         prompt: `Make ${a} the main name? Links change to /${a}, and /${org.slug} keeps working as an alias.`,
         confirm: `Make ${a} main`,
         run: async () => {
@@ -331,7 +481,8 @@ function namesCard(org: OrgPage["org"], admin: boolean) {
       list.append(li);
     }
     for (const a of n.aliasRequests) {
-      const li = h("li", { className: "row", "data-request": a }, rowMain([h("span", { className: "handle", text: a })], ["Requested: waiting for a server admin"]));
+      const li = h("li", { className: "row", "data-request": a }, rowMain([h("code", { text: `/${a}` })], ["Requested: waiting for a server admin"]));
+      const actions = h("div", { className: "row-actions" }, h("span", { className: "status-pill pending", text: "Pending" }));
       if (admin) {
         const approve = h("button", { type: "button", className: "link-btn", text: "Approve", "aria-label": `Approve ${a}` });
         approve.addEventListener("click", async () => {
@@ -344,7 +495,7 @@ function namesCard(org: OrgPage["org"], admin: boolean) {
             status.set(`Not approved: ${(err as Error).message}`, true);
           }
         });
-        li.append(approve);
+        actions.append(approve);
       }
       const drop = h("button", { type: "button", className: "link-btn danger", text: admin ? "Decline" : "Withdraw", "aria-label": `${admin ? "Decline" : "Withdraw"} the request for ${a}` });
       confirmInline(drop, {
@@ -352,20 +503,22 @@ function namesCard(org: OrgPage["org"], admin: boolean) {
         confirm: admin ? `Decline ${a}` : "Withdraw request",
         run: async () => render(await api<Names>(`${base}/alias-requests/${encodeURIComponent(a)}`, { method: "DELETE" })),
       });
-      li.append(drop);
+      actions.append(drop);
+      li.append(actions);
       list.append(li);
     }
   };
   render({ aliases: org.aliases, aliasRequests: org.aliasRequests ?? [] });
   const name = field("Another name", { id: "alias-slug", maxlength: "39", placeholder: "e.g. acme-labs" });
-  return card(
-    "Names",
-    h("p", {
-      className: "muted",
-      text: admin
-        ? "Other names (aliases) for this organization. Links using an alias redirect to the main name, and nobody else can take it."
-        : "Other names (aliases) for this organization. Links using an alias redirect to the main name, and nobody else can take it. A server admin approves each new name.",
-    }),
+  return sectionCard(
+    {
+      id: "names-section",
+      title: "Names & aliases",
+      subtitle: admin
+        ? "Additional URL names (aliases) for this organization. Links using an alias redirect to the main name."
+        : "Additional URL names (aliases) for this organization. Links redirect to the main name once approved by a server admin.",
+      icon: "tag",
+    },
     list,
     h(
       "form",

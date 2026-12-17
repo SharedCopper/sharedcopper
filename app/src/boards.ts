@@ -13,11 +13,12 @@ import "./feedback/errors";
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
 import { convertedBoard, importFailure, isOtherToolBoard, OTHER_TOOL_EXTENSIONS, type ImportReply } from "./convert-formats";
 import type { ConvertMessage, ConvertRequest } from "./convert.worker";
-import type { InvitationForMe, Me, RepoList } from "./account-types";
+import type { InvitationForMe, Me, RepoList, RepoSummary } from "./account-types";
+import { icon } from "./pages/icons";
 import { accountMenu, loadMe, loginUrl } from "./pages/menu";
-import { repoList } from "./pages/repo-list";
+import { canManageRepo, repoList } from "./pages/repo-list";
 import { thumbnailTile } from "./thumbnail";
-import { caret, h, menuButton, roleArticle, segmented, time } from "./pages/ui";
+import { avatarBadge, caret, h, menuButton, roleArticle, roleLabel, segmented, time } from "./pages/ui";
 
 interface BoardRow {
   id: string;
@@ -159,16 +160,117 @@ function invitations(list: InvitationForMe[]) {
         else row.remove();
       };
       const row = h(
-        "p",
+        "div",
         { className: "notice invitation" },
-        h("span", { className: "invitation-text" }, h("strong", { text: i.inviter }), ` invited you to join `, h("strong", { text: i.org.name }), ` as ${roleArticle(i.role)}.`),
-        h("button", { type: "button", className: "primary small", text: "Accept", onclick: answer(true) }),
-        h("button", { type: "button", className: "small", text: "Decline", onclick: answer(false) }),
+        avatarBadge(i.org.name, { size: "md", shape: "rounded", seed: i.org.slug }),
+        h(
+          "div",
+          { className: "invitation-text" },
+          h("div", {}, h("strong", { text: i.inviter }), ` invited you to join `, h("strong", { text: i.org.name }), ` as ${roleArticle(i.role)}.`),
+          h("div", { className: "muted small" }, h("span", { className: "badge", text: roleLabel[i.role] }), " · Expires ", time(i.expiresAt)),
+        ),
+        h(
+          "div",
+          { className: "invitation-actions" },
+          h("button", { type: "button", className: "primary small", text: "Accept", onclick: answer(true) }),
+          h("button", { type: "button", className: "small", text: "Decline", onclick: answer(false) }),
+        ),
         status,
       );
       return row;
     }),
   );
+}
+
+/** Quick-access strip for the user's organizations and shared folders on the home page. */
+function renderWorkspaces(me: Me) {
+  if (!me.user || (!me.orgs.length && !me.folders.length)) return;
+  const existing = document.getElementById("workspaces-strip");
+  existing?.remove();
+  const chips: HTMLElement[] = [
+    ...me.orgs.map((o) =>
+      h(
+        "a",
+        { className: "workspace-chip", href: `/${encodeURIComponent(o.slug)}` },
+        avatarBadge(o.name, { size: "sm", shape: o.personal ? "circle" : "rounded", seed: o.slug }),
+        h("span", { className: "workspace-chip-name", text: o.name }),
+        h("span", { className: "badge", text: o.personal ? "Personal" : roleLabel[o.role] }),
+      ),
+    ),
+    ...me.folders.map((f) =>
+      h(
+        "a",
+        { className: "workspace-chip", href: f.url },
+        icon("folder", "ic workspace-folder-ic"),
+        h("span", { className: "workspace-chip-name", text: `${f.org}/${f.path}` }),
+        h("span", { className: "badge", text: roleLabel[f.role] }),
+      ),
+    ),
+    h("a", { className: "workspace-chip workspace-chip-add", href: "/settings#new-org" }, icon("plus"), h("span", { text: "New org" })),
+  ];
+  const strip = h(
+    "section",
+    { className: "workspaces-strip", id: "workspaces-strip", "aria-label": "Your workspaces" },
+    h("span", { className: "workspaces-strip-label", text: "Workspaces" }),
+    h("div", { className: "workspaces-chips" }, ...chips),
+  );
+  $("repos-head").before(strip);
+}
+
+/** Render the home repository list with optional live search & org filter. */
+function renderRepoBrowser(me: Me | null, repos: RepoSummary[], empty: string | Node | null) {
+  const host = $("repos");
+  const listOpts = { showOrg: true, canManage: (r: RepoSummary) => canManageRepo(me, r) };
+  const orgNames = [...new Set(repos.map((r) => r.org))];
+  const showBar = !!me?.user && (repos.length >= 2 || orgNames.length >= 2);
+  if (!showBar) {
+    host.replaceChildren(repoList(repos, empty, listOpts));
+    return;
+  }
+
+  let query = "";
+  let orgFilter = "all";
+  const listWrap = h("div");
+  const draw = () => {
+    const q = query.trim().toLowerCase();
+    const filtered = repos.filter((r) => {
+      if (orgFilter !== "all" && r.org !== orgFilter) return false;
+      if (!q) return true;
+      return `${r.path} ${r.name} ${r.description ?? ""}`.toLowerCase().includes(q);
+    });
+    const noMatch = q || orgFilter !== "all" ? "No repositories match this filter." : empty;
+    listWrap.replaceChildren(repoList(filtered, noMatch, listOpts));
+  };
+
+  const search = h("input", {
+    type: "search",
+    className: "repo-filter-input",
+    placeholder: "Filter repositories…",
+    "aria-label": "Filter repositories",
+    spellcheck: "false",
+    autocomplete: "off",
+  });
+  search.addEventListener("input", () => {
+    query = search.value;
+    draw();
+  });
+
+  const orgSeg =
+    orgNames.length >= 2
+      ? segmented(
+          "Filter by organization",
+          [{ value: "all", label: `All (${repos.length})` }, ...orgNames.map((slug) => ({ value: slug, label: slug }))],
+          "all",
+          (v) => {
+            orgFilter = v;
+            draw();
+          },
+        ).el
+      : null;
+
+  const bar = h("div", { className: "repo-filter-bar" }, h("div", { className: "repo-search-wrap" }, icon("search", "ic repo-search-ic"), search), orgSeg);
+  draw();
+  host.replaceChildren(bar, listWrap);
 }
 
 async function account() {
@@ -191,6 +293,7 @@ async function account() {
     }
     return;
   }
+  if (me?.user) renderWorkspaces(me);
   // (Signed out: what this is, and the way in)
   $("sign-in-card").hidden = signedIn;
   $("new-repo").hidden = !can.length;
@@ -208,7 +311,7 @@ async function account() {
       ? h("span", {}, "No repositories yet. ", h("a", { href: "/new?start=empty", text: "Start an empty project" }), " or ", h("a", { href: "/new", text: "upload files" }), ".")
       : "No repositories yet. Ask an organization's owner to invite you."
     : null;
-  $("repos").replaceChildren(repoList(list.repos, empty));
+  renderRepoBrowser(me, list.repos, empty);
 }
 
 void account().catch((e) => ($("repos").textContent = `Couldn't load your account: ${(e as Error).message}`));

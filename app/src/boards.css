@@ -53,13 +53,135 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 10px 14px;
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
   background: var(--accent-soft);
 }
 
 .invitation-text {
+  display: grid;
+  gap: 3px;
   flex: 1 1 20em;
+  min-width: 0;
+}
+
+.invitation-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- Workspaces quick-access strip & repository filter bar */
+
+.workspaces-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.workspaces-strip-label {
+  font-size: 12px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.workspaces-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workspace-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 3px 10px 3px 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: var(--shadow);
+  transition:
+    border-color 0.12s,
+    background-color 0.12s;
+}
+
+.workspace-chip:hover {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+
+.workspace-chip-name {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-chip .badge {
+  min-height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.workspace-folder-ic {
+  margin-left: 3px;
+  color: var(--accent);
+}
+
+.workspace-chip-add {
+  padding: 3px 10px;
+  border-style: dashed;
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.workspace-chip-add:hover {
+  color: var(--accent);
+}
+
+.repo-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.repo-search-wrap {
+  position: relative;
+  flex: 1 1 14em;
+  min-width: 0;
+  max-width: 320px;
+}
+
+.repo-search-ic {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.repo-filter-input {
+  width: 100%;
+  height: 32px;
+  padding-left: 30px;
+  font-size: 13px;
 }
 
 /* ---- Upload (/new) */

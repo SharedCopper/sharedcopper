@@ -1,22 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// /<org>/<folder path>: a folder (plans/orgs-and-folders.md). What's in it the viewer can see: its folders and
-// repos; for who has a role there, its own members (people given a role in this folder alone, which reaches
-// everything inside it); for its owners (of it, a folder above it, or its org), adding and removing those members,
-// renaming or moving it (its old paths redirect), and deleting it once it's empty. GET /api/folders/<org>/<path>
-// says what the viewer may see; the changes go to the same path (PATCH, DELETE, /-/members/<handle>).
-//
-// The org's page (org.ts) shows its top-level folders with folderList and newFolderForm from here.
+// /<org>/<folder path>: a folder (plans/orgs-and-folders.md). Rich header with breadcrumbs, folder icon, counts,
+// and quick actions; sticky section jump tabs (Repositories, Subfolders, Shared access, Folder settings); folder
+// members with avatars and role controls; rename/move/agent-review settings and danger zone.
 
 import type { FolderEntry, FolderMember, FolderPage, Me, OrgRole } from "../account-types";
 import { agentReviewControl } from "./agent-review";
-import { repoList } from "./repo-list";
-import { api, card, cardWithAction, confirmInline, crumbs, field, h, roleArticle, roleLabel, rowMain, segmented, statusLine, time, toSlug } from "./ui";
+import { icon } from "./icons";
+import { canManageRepo, repoList } from "./repo-list";
+import {
+  api,
+  avatarBadge,
+  confirmInline,
+  copyAction,
+  crumbs,
+  field,
+  h,
+  roleArticle,
+  roleLabel,
+  rowMain,
+  sectionCard,
+  sectionTabs,
+  segmented,
+  statusLine,
+  time,
+  toSlug,
+  type SectionTabItem,
+} from "./ui";
 
 const ROLES: OrgRole[] = ["owner", "editor", "viewer"];
 const roleOptions = () => ROLES.map((r) => ({ value: r, label: roleLabel[r] }));
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 const canCreate = (role: OrgRole | null) => role === "owner" || role === "editor";
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** @a folders as a list of links to their pages. */
 export function folderList(folders: FolderEntry[], empty: string | null) {
@@ -25,7 +41,8 @@ export function folderList(folders: FolderEntry[], empty: string | null) {
     ul.append(
       h(
         "li",
-        { className: "repo", "data-folder": f.path },
+        { className: "repo folder-entry-row", "data-folder": f.path },
+        icon("folder", "ic folder-entry-ic"),
         h("a", { className: "repo-name", href: f.url, text: `${f.slug}/` }),
         f.name !== f.slug ? h("span", { className: "muted", text: f.name }) : null,
       ),
@@ -39,7 +56,6 @@ export function newFolderForm(org: string, parent: string) {
   const name = field("Name", { id: "folder-name", maxlength: "100", placeholder: "e.g. Customer projects" });
   const slug = field("URL name", { id: "folder-slug", maxlength: "40", placeholder: "customer-projects" });
   const status = statusLine();
-  // (The URL name follows the name until it's typed in)
   let typed = false;
   name.input.addEventListener("input", () => {
     if (!typed) slug.input.value = toSlug(name.input.value);
@@ -84,23 +100,90 @@ export async function folderPage(main: HTMLElement, me: Me, segs: string[]) {
   const { org, folder, role } = page;
   const owner = role === "owner" || !!me.user?.admin;
   const here = `/api/folders/${encodePath(`${org.slug}/${folder.path}`)}`;
+  const folderUrl = `${location.origin}${folder.url}`;
+  const newRepoHref = `/new?org=${encodeURIComponent(org.slug)}&folder=${encodeURIComponent(folder.path)}`;
   document.title = `${folder.name} · ${org.name} · SharedCopper`;
-  main.append(
-    crumbs([{ text: org.slug, href: `/${encodeURIComponent(org.slug)}` }, ...page.crumbs.map((c) => ({ text: c.slug, href: c.url })), { text: folder.slug }]),
-    h("header", { className: "page-head" }, h("h1", { text: folder.name }), h("span", { className: "muted", text: `${org.slug}/${folder.path}` })),
+
+  main.classList.remove("narrow");
+  main.classList.add("wide");
+
+  const metaLine = h(
+    "div",
+    { className: "entity-head-meta" },
+    h("code", { text: `/${org.slug}/${folder.path}` }),
+    h("span", { className: "sep", "aria-hidden": "true", text: "·" }),
+    h("span", { text: plural(page.repos.length, "repository") }),
+    page.folders.length ? h("span", { className: "sep", "aria-hidden": "true", text: "·" }) : null,
+    page.folders.length ? h("span", { text: plural(page.folders.length, "subfolder") }) : null,
   );
 
-  // ---- What's in it
   main.append(
-    card("Folders", folderList(page.folders, canCreate(role) ? null : "No folders here you can see."), canCreate(role) ? newFolderForm(org.slug, folder.path) : null),
-    cardWithAction(
-      "Repositories",
-      canCreate(role) ? h("a", { className: "btn primary small", href: `/new?org=${encodeURIComponent(org.slug)}&folder=${encodeURIComponent(folder.path)}`, text: "New repository" }) : null,
-      repoList(page.repos, role ? "No repositories in this folder yet." : "No repositories here you can see.", false),
+    crumbs([{ text: org.slug, href: `/${encodeURIComponent(org.slug)}` }, ...page.crumbs.map((c) => ({ text: c.slug, href: c.url })), { text: folder.slug }]),
+    h(
+      "header",
+      { className: "entity-head" },
+      h(
+        "div",
+        { className: "entity-head-main" },
+        h("span", { className: "folder-icon-lg", "aria-hidden": "true" }, icon("folder")),
+        h(
+          "div",
+          { className: "entity-head-text" },
+          h("div", { className: "entity-head-title" }, h("h1", { text: folder.name }), role ? h("span", { className: "badge public", text: roleLabel[role] }) : null),
+          metaLine,
+        ),
+      ),
+      h(
+        "div",
+        { className: "entity-head-actions" },
+        copyAction(folderUrl, "Copy link", `Copy link to ${folder.name}`),
+        canCreate(role) ? h("a", { className: "btn primary small", href: newRepoHref, text: "New repository" }) : null,
+      ),
     ),
   );
 
-  // ---- Its own members
+  // ---- Sticky section jump tabs
+  const tabsList: SectionTabItem[] = [
+    { id: "repositories", label: "Repositories", icon: "repo", count: page.repos.length },
+    { id: "subfolders", label: "Folders", icon: "folder", count: page.folders.length },
+    ...(page.members ? [{ id: "members", label: "Shared access", icon: "share" as const, count: page.members.length }] : []),
+    ...(owner ? [{ id: "folder-settings", label: "Settings", icon: "settings" as const }] : []),
+  ];
+  const tabs = sectionTabs(tabsList);
+  main.append(tabs.el);
+
+  // ---- Repositories
+  main.append(
+    sectionCard(
+      {
+        id: "repositories",
+        title: "Repositories",
+        icon: "repo",
+        badge: h("span", { className: "badge", text: String(page.repos.length) }),
+        action: canCreate(role) ? h("a", { className: "btn primary small", href: newRepoHref, text: "New repository" }) : null,
+      },
+      repoList(page.repos, role ? "No repositories in this folder yet." : "No repositories here you can see.", {
+        showOrg: false,
+        canManage: (r) => owner || canManageRepo(me, r),
+      }),
+    ),
+  );
+
+  // ---- Subfolders
+  main.append(
+    sectionCard(
+      {
+        id: "subfolders",
+        title: "Folders",
+        icon: "folder",
+        badge: h("span", { className: "badge", text: String(page.folders.length) }),
+      },
+      folderList(page.folders, canCreate(role) ? null : "No folders here you can see."),
+      canCreate(role) ? h("div", { className: "setting-block" }, h("h3", { text: "Create a subfolder" }), newFolderForm(org.slug, folder.path)) : null,
+    ),
+  );
+
+  // ---- Shared access (folder's own members)
   if (page.members) {
     const status = statusLine();
     const list = h("ul", { className: "rows", id: "folder-members", "aria-label": "Folder members" });
@@ -109,12 +192,18 @@ export async function folderPage(main: HTMLElement, me: Me, segs: string[]) {
       const li = h(
         "li",
         { className: "row", "data-member": m.handle ?? m.userId },
-        rowMain(
-          [m.handle ? h("a", { href: `/${m.handle}`, text: m.name }) : m.name, m.handle ? h("span", { className: "handle", text: m.handle }) : null, self ? h("span", { className: "muted", text: " (you)" }) : null],
-          [h("span", {}, "Member since ", time(m.since))],
+        h(
+          "div",
+          { className: "row-leading" },
+          avatarBadge(m.name, { size: "md", shape: "circle", seed: m.handle ?? m.userId }),
+          rowMain(
+            [m.handle ? h("a", { href: `/${m.handle}`, text: m.name }) : m.name, m.handle ? h("span", { className: "handle", text: `@${m.handle}` }) : null, self ? h("span", { className: "muted", text: " (you)" }) : null],
+            [h("span", {}, "Member since ", time(m.since))],
+          ),
         ),
       );
       const at = `${here}/-/members/${encodeURIComponent(m.handle ?? "")}`;
+      const actions = h("div", { className: "row-actions" });
       if (owner && m.handle) {
         const roles = segmented(`${m.name}'s role`, roleOptions(), m.role, async (r) => {
           status.set("");
@@ -127,8 +216,10 @@ export async function folderPage(main: HTMLElement, me: Me, segs: string[]) {
             status.set(`Not changed: ${(e as Error).message}`, true);
           }
         });
-        li.append(roles.el);
-      } else li.append(h("span", { className: "badge", text: roleLabel[m.role] }));
+        actions.append(roles.el);
+      } else {
+        actions.append(h("span", { className: "badge", text: roleLabel[m.role] }));
+      }
       if ((owner || self) && m.handle) {
         const remove = h("button", { type: "button", className: "link-btn danger", text: self ? "Leave" : "Remove", "aria-label": self ? `Leave ${folder.name}` : `Remove ${m.name}` });
         confirmInline(remove, {
@@ -140,8 +231,9 @@ export async function folderPage(main: HTMLElement, me: Me, segs: string[]) {
             else li.remove();
           },
         });
-        li.append(remove);
+        actions.append(remove);
       }
+      li.append(actions);
       return li;
     };
     const render = (members: FolderMember[]) => {
@@ -149,15 +241,16 @@ export async function folderPage(main: HTMLElement, me: Me, segs: string[]) {
       if (!members.length) list.append(h("li", { className: "row muted", text: `No members of this folder alone: ${org.name}'s members have their roles here.` }));
     };
     render(page.members);
-    const parts: (HTMLElement | null)[] = [
-      h("p", { className: "muted small", text: `A role here reaches every folder and repository inside it, and only adds to what someone's role in ${org.name} already gives them. They don't need to be in ${org.name}.` }),
-      list,
-    ];
+
+    let addForm: HTMLElement | null = null;
     if (owner) {
       const handle = field("Handle", { id: "folder-member-handle", maxlength: "40", placeholder: "e.g. alice" });
       let as: OrgRole = "viewer";
       const roles = segmented("Role", roleOptions(), as, (r) => (as = r));
-      parts.push(
+      addForm = h(
+        "div",
+        { className: "setting-block" },
+        h("h3", { text: "Share this folder with someone" }),
         h(
           "form",
           {
@@ -165,7 +258,7 @@ export async function folderPage(main: HTMLElement, me: Me, segs: string[]) {
             onsubmit: async (e: Event) => {
               e.preventDefault();
               status.set("");
-              const who = handle.input.value.trim();
+              const who = handle.input.value.trim().replace(/^@/, "");
               if (!who) return status.set("Type their handle.", true);
               try {
                 const r = await api<{ members: FolderMember[] }>(`${here}/-/members/${encodeURIComponent(who)}`, { method: "PUT", body: { role: as } });
@@ -183,10 +276,26 @@ export async function folderPage(main: HTMLElement, me: Me, segs: string[]) {
         ),
       );
     }
-    main.append(card("Members of this folder", ...parts, status.el));
+
+    main.append(
+      sectionCard(
+        {
+          id: "members",
+          title: "Members of this folder",
+          subtitle: `Grant access to everything inside ${folder.name} without adding someone to all of ${org.name}.`,
+          icon: "share",
+          badge: h("span", { className: "badge", text: plural(page.members.length, "member") }),
+          action: h("a", { className: "btn quiet-btn small", href: `/${encodeURIComponent(org.slug)}#people`, text: `${org.name} members` }),
+        },
+        h("p", { className: "muted small", text: `A role here reaches every folder and repository inside it, and only adds to what someone's role in ${org.name} already gives them. They don't need to be in ${org.name}.` }),
+        list,
+        addForm,
+        status.el,
+      ),
+    );
   }
 
-  // ---- Owners: rename, move, delete
+  // ---- Owners: rename, move, agent review, delete
   if (owner) {
     const name = field("Display name", { id: "folder-display-name", value: folder.name, maxlength: "100" });
     const slug = field("URL name", { id: "folder-url-name", value: folder.slug, maxlength: "40" });
@@ -236,8 +345,29 @@ export async function folderPage(main: HTMLElement, me: Me, segs: string[]) {
       "An agent's change (over MCP, with an API token) to any repository in this folder becomes a proposal that an editor accepts or rejects in the board editor.",
     );
     main.append(
-      card("Folder settings", save, review.el),
-      h("section", { className: "card danger-zone" }, h("h2", { text: "Delete" }), h("p", { className: "muted", text: "Only an empty folder can be deleted: move or delete the folders and repositories in it first." }), del),
+      sectionCard(
+        {
+          id: "folder-settings",
+          title: "Folder settings",
+          subtitle: "Rename or move this folder, and configure AI agent review for repositories inside it.",
+          icon: "settings",
+        },
+        h("div", { className: "setting-block" }, h("h3", { text: "Name & location" }), save),
+        h("div", { className: "setting-block" }, h("h3", { text: "AI agents" }), review.el),
+      ),
+      sectionCard(
+        {
+          id: "folder-danger",
+          title: "Delete folder",
+          subtitle: "Remove this folder once it no longer contains any subfolders or repositories.",
+          icon: "trash",
+          danger: true,
+        },
+        h("p", { className: "muted", text: "Only an empty folder can be deleted: move or delete the folders and repositories in it first." }),
+        del,
+      ),
     );
   }
+
+  tabs.observe();
 }
