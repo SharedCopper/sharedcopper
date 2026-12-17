@@ -582,6 +582,7 @@ namespace SharedCopper.SolidWorks.Idx
                     var m = Regex.Match(d, @"NET=\(?""?([^)"",]*)");
                     if (m.Success) { c.Net = m.Groups[1].Value; break; }
                 }
+            c.Pin = g.Descriptions.Select(d => Regex.Match(d, @"PIN_NUMBER=(.+)$")).FirstOrDefault(m => m.Success)?.Groups[1].Value.Trim();
             var purpose = Txt(Ref(Txt(shape.Third, "StratumTechnology")), "LayerPurpose");
             var area = gt == "COPPER_AREA" || (gt == "" && (purpose == "PowerOrGround" || c.UserArea));
             if (gt == "") c.GeometryType = area ? "COPPER_AREA" : purpose == "LandsOnly" ? "COPPER_PAD" : "COPPER_TRACE";

@@ -18,6 +18,13 @@
   #out { white-space: pre-wrap; margin-top: 8px; }
   .err { color: #c62828; }
   .mono { font-family: Consolas, monospace; }
+  .label { margin: 6px 0 2px; }
+  .choice { display: flex; }
+  .choice button { flex: 1; margin: 0; padding: 4px 6px; border: 1px solid rgba(127,127,127,.5); background: none; color: inherit; white-space: nowrap; }
+  .choice button + button { border-left: 0; }
+  .choice button:first-child { border-radius: 4px 0 0 4px; }
+  .choice button:last-child { border-radius: 0 4px 4px 0; }
+  .choice button[aria-checked="true"] { background: #2e7d32; border-color: #2e7d32; color: #fff; }
   .live { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
   .switch { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 4px 8px; }
   .switch .track { width: 26px; height: 14px; border-radius: 7px; background: rgba(127,127,127,.45); position: relative; transition: background .15s; }
@@ -65,6 +72,14 @@
 </section>
 
 <section id="board" hidden>
+  <h2>Copper from the board</h2>
+  <div id="copperNowLabel" class="label">Copper to show</div>
+  <div class="choice" role="radiogroup" aria-labelledby="copperNowLabel" aria-describedby="copperNowHint" id="copperNow">
+    <button role="radio" value="none" aria-checked="false" tabindex="-1">None</button>
+    <button role="radio" value="pads" aria-checked="false" tabindex="-1">Pads only</button>
+    <button role="radio" value="all" aria-checked="true" tabindex="0">All</button>
+  </div>
+  <p id="copperNowHint" class="hint">Dense boards are faster with less copper. Editable copper areas and keepouts always show.</p>
   <h2>Copper drawn in SolidWorks</h2>
   <label for="layer">Layer</label>
   <input id="layer" class="mono" value="F.Cu" spellcheck="false">
@@ -88,6 +103,14 @@
   <div class="row"><button id="linkBtn">Link and import…</button></div>
   <h2>Or from a file</h2>
   <div class="row"><button id="importFile">Import a baseline (.idx)…</button></div>
+  <h2>Either way</h2>
+  <div id="copperNewLabel" class="label">Copper to show</div>
+  <div class="choice" role="radiogroup" aria-labelledby="copperNewLabel" aria-describedby="copperNewHint" id="copperNew">
+    <button role="radio" value="none" aria-checked="false" tabindex="-1">None</button>
+    <button role="radio" value="pads" aria-checked="false" tabindex="-1">Pads only</button>
+    <button role="radio" value="all" aria-checked="true" tabindex="0">All</button>
+  </div>
+  <p id="copperNewHint" class="hint">Dense boards are faster with less copper. Editable copper areas and keepouts always show.</p>
 </section>
 
 <div id="out" role="log" aria-live="polite"></div>
@@ -140,6 +163,8 @@
     $("reportOut").className = error ? "err" : "";
   };
   let host = null;
+  // Whether the SharedCopper developers run that server: a copy for them would be the same report twice
+  let ours = false;
   // Whether the board's server takes reports (it has said so)
   let takes = false;
   const openReport = () => {
@@ -153,6 +178,7 @@
   const onReport = (r) => {
     if (r.open) {
       host = r.host;
+      ours = r.ours;
       $("reportDetails").textContent = JSON.stringify(r.details, null, 2) + "\n\nand the add-in's log (addin.log)";
       setOn("reportDesign", false);
       setOn("reportUpstream", false);
@@ -164,8 +190,6 @@
       takes = r.linked === true;
       $("reportSend").hidden = r.linked === false;
       $("reportSend").disabled = !takes;
-      // The SharedCopper developers run this one: a copy for them would be the same report twice
-      const ours = host === "app.sharedcopper.com";
       $("reportCopy").hidden = !r.upstream || ours;
       $("reportUpstreamHint").textContent = `Sends the same details outside ${host}.`;
       const issue = "attach it to an issue at github.com/SharedCopper/sharedcopper. Issues there are public, so check the file first.";
@@ -212,6 +236,7 @@
       $("status").textContent = m.status.text;
       $("linked").hidden = !m.status.linked;
       $("board").hidden = !m.status.board;
+      if (m.status.copper) choose("copperNow", m.status.copper);
       $("start").hidden = m.status.board;
       const live = m.status.live;
       $("live").setAttribute("aria-checked", String(!!live?.on));
@@ -234,6 +259,33 @@
       $("out").className = m.error ? "err" : "";
     }
   });
+  // ---- One of a few (arrow keys move between them, as radio buttons do)
+  const chosen = (id) => $(id).querySelector('[aria-checked="true"]').value;
+  const choose = (id, value) => {
+    for (const b of $(id).children) {
+      const on = b.value === value;
+      b.setAttribute("aria-checked", String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+  };
+  const choice = (id, changed) => {
+    const pick = (b) => {
+      if (b.getAttribute("aria-checked") === "true") return;
+      choose(id, b.value);
+      b.focus();
+      changed(b.value);
+    };
+    $(id).onclick = (e) => e.target.value && pick(e.target);
+    $(id).onkeydown = (e) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      const all = [...$(id).children];
+      pick(all[(all.indexOf(e.target) + step + all.length) % all.length]);
+    };
+  };
+  choice("copperNow", (copper) => send("copperDetail", { copper }));
+  choice("copperNew", () => {});
   $("live").onclick = () => send("live", { on: String($("live").getAttribute("aria-checked") !== "true") });
   $("apply").onclick = () => send("apply");
   $("pull").onclick = () => send("pull");
@@ -242,8 +294,8 @@
   $("copper").onclick = () => send("copper", { layer: $("layer").value, net: $("net").value });
   $("writeProposal").onclick = () => send("writeProposal", { comment: $("comment").value });
   $("applyFile").onclick = () => send("applyFile");
-  $("linkBtn").onclick = () => send("link", { link: $("link").value, code: $("code").value });
-  $("importFile").onclick = () => send("importFile");
+  $("linkBtn").onclick = () => send("link", { link: $("link").value, code: $("code").value, copper: chosen("copperNew") });
+  $("importFile").onclick = () => send("importFile", { copper: chosen("copperNew") });
   send("status");
 </script>
 </body>

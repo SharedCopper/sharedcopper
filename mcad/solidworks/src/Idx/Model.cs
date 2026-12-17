@@ -21,9 +21,9 @@ namespace SharedCopper.SolidWorks.Idx
         public IdxId WithSequence(int s) => new IdxId { Scope = Scope, Number = Number, Version = Version, Revision = Revision, Sequence = s.ToString() };
 
         /// <summary>The object, whatever its state: (scope, number, version, revision).</summary>
-        [XmlIgnore] public string Object => $"{Scope}\u001f{Number}\u001f{Version}\u001f{Revision}";
+        [XmlIgnore] public string Object => $"{Scope}::{Number} v{Version} r{Revision}";
         public bool SameState(IdxId o) => o != null && Object == o.Object && Sequence == o.Sequence;
-        public override string ToString() => $"{Scope}::{Number} v{Version} r{Revision} s{Sequence}";
+        public override string ToString() => $"{Object} s{Sequence}";
     }
 
     /// <summary>A name/value pair: UserProperties carried through so that what we send back says what we were sent.</summary>
@@ -57,21 +57,9 @@ namespace SharedCopper.SolidWorks.Idx
         [XmlIgnore] public virtual bool Editable => true;
 
         public string Prop(string key) => Props.FirstOrDefault(p => p.Key == key)?.Value;
-        public void SetProp(string key, string value)
-        {
-            Props.RemoveAll(p => p.Key == key);
-            if (value != null) Props.Add(new Prop(key, value));
-        }
 
-        public IdxObject Clone()
-        {
-            var s = new XmlSerializer(typeof(IdxObject));
-            using (var w = new System.IO.StringWriter())
-            {
-                s.Serialize(w, this);
-                using (var r = new System.IO.StringReader(w.ToString())) return (IdxObject)s.Deserialize(r);
-            }
-        }
+        /// <summary>A copy to give other values (its lists, outlines and placement are shared: replace them, don't change them).</summary>
+        public IdxObject Clone() => (IdxObject)MemberwiseClone();
     }
 
     public sealed class LayerInfo
@@ -161,19 +149,15 @@ namespace SharedCopper.SolidWorks.Idx
         /// <summary>Zone outlines and filled copper shapes: what MCAD may change. Tracks, pads and fills are read-only.</summary>
         [XmlAttribute] public bool IsEditable;
         [XmlAttribute] public string KicadClass;
+        /// <summary>A pad's pin, "J1.23" (PIN_NUMBER): which component it is on.</summary>
+        [XmlAttribute] public string Pin;
         /// <summary>The 3.0 form: a FunctionalItemShape user area (idx-reference.md §4.6).</summary>
         [XmlAttribute] public bool UserArea;
 
         public override ObjKind Kind => ObjKind.Copper;
         public override bool Editable => IsEditable;
-        public override string Label
-        {
-            get
-            {
-                var noun = GeometryType == "COPPER_TRACE" ? "track" : GeometryType == "COPPER_PAD" ? "pad" : Key?.StartsWith("fill:") == true ? "zone fill" : "copper area";
-                return $"{noun} on {Layer}{(string.IsNullOrEmpty(Net) ? "" : $" ({Net})")}";
-            }
-        }
+        public override string Label => $"{Noun} on {Layer}{(string.IsNullOrEmpty(Net) ? "" : $" ({Net})")}";
+        [XmlIgnore] public string Noun => GeometryType == "COPPER_TRACE" ? "track" : GeometryType == "COPPER_PAD" ? "pad" : Key?.StartsWith("fill:") == true ? "zone fill" : "copper area";
     }
 
     public sealed class KeepoutObj : IdxObject
@@ -212,12 +196,24 @@ namespace SharedCopper.SolidWorks.Idx
         /// <summary>Items a change names, by state: their Accept value in a response (null: none).</summary>
         public Dictionary<string, bool?> Accepts = new Dictionary<string, bool?>();
         /// <summary>Each object by its identifier's state (scope, number, version, revision, sequence).</summary>
-        public IdxObject Find(IdxId id) => Objects.FirstOrDefault(o => o.Id != null && o.Id.SameState(id));
+        public IdxObject Find(IdxId id)
+        {
+            if (id == null) return null;
+            if (_byState == null || _indexed != Objects.Count)
+            {
+                _byState = new Dictionary<string, IdxObject>();
+                foreach (var o in Objects) if (o.Id != null && !_byState.ContainsKey(StateKey(o.Id))) _byState[StateKey(o.Id)] = o;
+                _indexed = Objects.Count;
+            }
+            return _byState.TryGetValue(StateKey(id), out var found) ? found : null;
+        }
+        Dictionary<string, IdxObject> _byState;
+        int _indexed;
         /// <summary>A NewItem whose item has no instances: the object's deletion (idx-reference.md §5.1).</summary>
         public HashSet<string> Empty = new HashSet<string>();
 
         public BoardObj Board => Objects.OfType<BoardObj>().FirstOrDefault();
-        public static string StateKey(IdxId id) => id.Object + "\u001f" + id.Sequence;
+        public static string StateKey(IdxId id) => id.ToString();
     }
 
     public sealed class Transaction

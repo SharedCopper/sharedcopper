@@ -193,6 +193,7 @@ namespace SharedCopper.SolidWorks.Ui
                 case "send": case "writeProposal": return "sending your changes";
                 case "answers": return "getting the board's answers";
                 case "copper": return "making a copper area";
+                case "copperDetail": return "changing the copper shown";
                 case "live": return "switching live sync";
                 default: return "running " + cmd;
             }
@@ -211,7 +212,8 @@ namespace SharedCopper.SolidWorks.Ui
             if (doc.GetType() == (int)swDocumentTypes_e.swDocASSEMBLY && File.Exists(SyncState.PathFor(path))) return path;
             return Directory.GetFiles(Path.GetDirectoryName(path), "*.sharedcopper.xml")
                 .Select(f => f.Substring(0, f.Length - ".sharedcopper.xml".Length) + ".SLDASM")
-                .FirstOrDefault(a => File.Exists(a) && SyncState.Load(a)?.Entries.Any(e => e.Part != null && string.Equals(e.Part, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)) == true);
+                .FirstOrDefault(a => File.Exists(a) && SyncState.Load(a) is SyncState s &&
+                    s.Entries.Select(e => e.Part).Concat(s.Parts.Select(p => p.File)).Any(f => string.Equals(f, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)));
         }
 
         SwBoard Board() => BoardPath() is string asm ? SwBoard.Open(_sw, asm) : null;
@@ -229,6 +231,7 @@ namespace SharedCopper.SolidWorks.Ui
                        (waiting > 0 ? $"\n{waiting} proposal(s) waiting for the board's answer." : ""),
                 linked = b.State.Link != null,
                 board = true,
+                copper = b.Copper.ToString().ToLowerInvariant(),
                 live = b.State.Link != null ? LiveStatus(b) : null,
             };
         });
@@ -317,7 +320,7 @@ namespace SharedCopper.SolidWorks.Ui
                     if (folder == null) return "";
                     var name = Path.GetFileName(folder.TrimEnd('\\'));
                     var link = _report.Tried = EcadLinks.New(arg("link"), arg("code"));
-                    var b = Session.LinkAndImport(_sw, link, folder, name, By);
+                    var b = Session.LinkAndImport(_sw, link, folder, name, By, Detail(arg("copper")));
                     return $"Imported {b.State.Board}.\n{b.Summary()}";
                 }
                 case "importFile":
@@ -325,7 +328,7 @@ namespace SharedCopper.SolidWorks.Ui
                     var file = PickFile("IDX baseline|*.idx;*.idz", false);
                     if (file == null) return "";
                     var name = Path.GetFileNameWithoutExtension(file);
-                    var b = SwBoard.Create(_sw, Path.Combine(Path.GetDirectoryName(file), name), name, IdxReader.ReadFile(file), new[] { Path.GetDirectoryName(file) });
+                    var b = SwBoard.Create(_sw, Path.Combine(Path.GetDirectoryName(file), name), name, IdxReader.ReadFile(file), new[] { Path.GetDirectoryName(file) }, Detail(arg("copper")));
                     b.Save();
                     return $"Imported {name}.\n{b.Summary()}";
                 }
@@ -359,6 +362,16 @@ namespace SharedCopper.SolidWorks.Ui
                     if (out_ != null) File.WriteAllText(out_, answer);
                     return $"Applied the board's changes{(out_ != null ? $"; the answer is {out_}: upload it on the board page" : "")}.";
                 }
+                case "copperDetail":
+                {
+                    var b = Need();
+                    b.Copper = Detail(arg("copper"));
+                    b.Save();
+                    return string.Join("\n", new[]
+                    {
+                        b.Copper == CopperDetail.All ? "Showing all copper." : b.Copper == CopperDetail.Pads ? "Showing pads only." : "Pads, tracks, and fills are hidden. Copper areas and keepouts still show.",
+                    }.Concat(b.Log));
+                }
                 case "copper":
                 {
                     var b = Need();
@@ -379,6 +392,8 @@ namespace SharedCopper.SolidWorks.Ui
         }
 
         SwBoard Need() => Board() ?? throw new InvalidOperationException("Open the board's assembly first.");
+
+        static CopperDetail Detail(string s) => s == "none" ? CopperDetail.None : s == "pads" ? CopperDetail.Pads : CopperDetail.All;
 
         static string PickFolder(string what)
         {

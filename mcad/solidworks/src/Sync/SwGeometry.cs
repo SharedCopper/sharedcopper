@@ -275,16 +275,22 @@ namespace SharedCopper.SolidWorks.Sync
         public string UniqueName(string name)
         {
             name = name.Replace("@", "_").Replace("/", "_").Replace("\\", "_").Replace(":", "_").Replace("\"", "_");
-            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (var f = (IFeature)_doc.FirstFeature(); f != null; f = (IFeature)f.GetNextFeature())
+            if (_names == null)
             {
-                taken.Add(f.Name);
-                for (var sub = (IFeature)f.GetFirstSubFeature(); sub != null; sub = (IFeature)sub.GetNextSubFeature()) taken.Add(sub.Name);
+                // (Read once: walking the tree for each new feature is most of an import)
+                _names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (var f = (IFeature)_doc.FirstFeature(); f != null; f = (IFeature)f.GetNextFeature())
+                {
+                    _names.Add(f.Name);
+                    for (var sub = (IFeature)f.GetFirstSubFeature(); sub != null; sub = (IFeature)sub.GetNextSubFeature()) _names.Add(sub.Name);
+                }
             }
             var n = name;
-            for (var i = 2; taken.Contains(n); i++) n = $"{name} ({i})";
+            for (var i = 2; !_names.Add(n); i++) n = $"{name} ({i})";
             return n;
         }
+
+        HashSet<string> _names;
 
         /// <summary>Every feature by its id (IFeature.GetID).</summary>
         public Dictionary<int, IFeature> Features()

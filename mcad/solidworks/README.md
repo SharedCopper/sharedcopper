@@ -12,14 +12,18 @@ WebView2 task pane.
 - **Import** a board from an IDX baseline (a file, or the server over HTTPS): an
   assembly holding the board part and one component per footprint.
   - Board part: the outline sketch extruded to the board's thickness; drilled holes
-    as one cut; one body per copper item and keepout, each on its own sketch, from
-    its IDX z range (copper drawn 1–2 µm proud so it doesn't flicker against the
-    board; the sidecar keeps the exact range).
-  - Copper areas (zone outlines, filled copper shapes) and keepouts are editable;
-    tracks, pads and zone fills are read-only appearance bodies.
+    as one cut; one body per copper area (zone outlines, filled copper shapes) and
+    keepout, each on its own sketch, from its IDX z range (copper drawn 1–2 µm proud so
+    it doesn't flicker against the board; the sidecar keeps the exact range). These are
+    what SolidWorks can change.
+  - Read-only copper (tracks, pads, zone fills) is flat sheets without sketches
+    (`Sync/SwBoard.Copper.cs`): pads in their component's part, so a footprint's move is
+    one transform; the rest in `<name>-copper.SLDPRT`. **Copper to show** (none, pads
+    only, all) is set per board.
   - Footprints: a part per package (its outline extruded to its height, 1 mm when
-    SharedCopper doesn't know it), or the SolidWorks part named like the IDX 3D
-    model when one is found beside the baseline. Top side up at z = thickness;
+    SharedCopper doesn't know it; components of one package share it unless their pads
+    differ), or the SolidWorks part named like the IDX 3D model when one is found beside
+    the baseline (its pads are then in the copper part). Top side up at z = thickness;
     bottom side upside down at z = 0, R(θ)·diag(1, −1, −1) for IDX's R(θ)·diag(1, −1).
 - **Send** SolidWorks' changes as an IDX proposal: footprints moved, rotated or
   flipped; the board outline; copper areas and keepouts changed, added or removed.
@@ -33,7 +37,8 @@ WebView2 task pane.
   matched to the new outline and moved (`Sync/SketchEdit.cs`), so the faces and
   edges mates hold keep their names; a component moves by its transform; only
   removed items are deleted. A component that mates hold in place (anything but
-  under-defined) is answered "no", with the mates' names, and so are its holes.
+  under-defined) is answered "no", with the mates' names, and so are its holes and
+  pads.
 - **Live** (`Sync/LiveSync.cs`): the board's event stream (`GET <link>/events`,
   `Ecad/EventStream.cs`; reconnects with backoff and pulls once on each connect).
   A board change is pulled and applied in place when SolidWorks is idle (no
@@ -50,6 +55,9 @@ WebView2 task pane.
 - **One seam to the ECAD side**: everything the add-in asks of a board goes through
   `IEcadLink` (`Ecad/IEcadLink.cs`). `SharedCopperLink` is its one backend; nothing
   else in the add-in knows URLs, link codes or HTTP.
+- A board imported before 0.3 (a sketch and an extrude per pad) is redrawn the new way
+  by the next change the board sends, and says so; it needs no new import. Mates on
+  those old pads and tracks break; all others hold.
 
 The board's frame is the part's model frame: X right, Y up, Z out of the board's
 top, z = 0 at its bottom face, mm in IDX (metres in SolidWorks). Sketch planes are
@@ -67,6 +75,8 @@ found by their transform, not their name (templates differ).
 - **Get board changes** (also offers again what SolidWorks refused before, say a
   part since freed from its mates; live pulls leave those out), **Send my changes**
   (with a note for the reviewers), **Check answers**.
+- **Copper to show**: None, Pads only, or All, at import or later. Editable copper
+  areas and keepouts always show.
 - **Make a copper area from the selected sketch** (one closed outline, holes
   allowed; a layer and a net the board has).
 - Files, offline: **Import a baseline**, **Write my changes**, **Open a change or
@@ -177,6 +187,8 @@ node test\roundtrip.ts answer <work2>\answer.idx <dir>\sharedcopper-idx-4.5_chan
 node test\link-test.ts <work3>        # the server link over HTTP, against test\mock-server.ts
 node test\mates-test.ts <work4>       # board changes in place keep 7 mates (edges, faces, holes, components)
 node test\live-test.ts <work5>        # live sync: events, busy and Apply, sends after 2 s, reconnect, unlink
+node test\copper-test.ts <work7>      # read-only copper: every pad, track and fill where the board has it, after
+#   moves, edits, Copper to show, and on a board from an earlier add-in
 node test\report-test.ts <work6> [<dir>\sharedcopper-idx-4.5_baseline_00.idx]  # problem reports, against the
 #   server's own report route; without the baseline it needs no SolidWorks
 ```
@@ -193,11 +205,30 @@ exits cleanly.
 
 Log: `%LOCALAPPDATA%\SharedCopper\SolidWorks\addin.log` (at 5 MB it becomes `addin.1.log`).
 
+## Speed
+
+`test\bench.ts` writes a board the size of a real one (131 footprints, 703 pads, two
+100-pin connectors; `--tracks <n>` adds tracks) and changes to it; `SwHarness bench` times
+the installed add-in on them, inside a hidden SolidWorks:
+
+```powershell
+node test\bench.ts <dir>
+bin\harness\Debug\SwHarness.exe bench <addin>\SharedCopper.SolidWorks.dll <dir> <work>  # unelevated
+```
+
+`SwHarness bench-apply <dll> <assembly> <change.idx>` times one change on a board imported
+before, twice (the second time with the board already open).
+
+The add-in does the work on SolidWorks' own thread, as from the pane. That matters: the
+same calls from another process, or from another thread of SolidWorks, are 20 to 200 times
+slower, so times from the other tests say nothing about what a person waits. The add-in
+logs each import's and change's times by step. Numbers: `plans/mcad-sync.md` step 8.
+
+`AddIn.Import` and `AddIn.Apply` (late bound, from `GetAddInObject`) are what it calls;
+scripts can too.
+
 ## Not yet
 
 - 3D models: only a SolidWorks part named like the model is used; STEP import
   shows a dialog in a hidden SolidWorks, so STEP models aren't imported yet.
-- A track whose 180° end caps SolidWorks won't move in place is redrawn (a
-  read-only appearance body, logged). A component whose package changes is replaced
-  (`ReplaceComponents2`); that path isn't tested yet.
 - Board thickness and stackup changes from SharedCopper are logged, not rebuilt.

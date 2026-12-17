@@ -19,6 +19,12 @@ namespace SharedCopper.SolidWorks
     {
         /// <summary>Add-in version and the SolidWorks revision it is running in.</summary>
         string Ping();
+        /// <summary>A new board in @folder from an IDX baseline file, as the pane's "Import a baseline" makes it, and
+        /// how long each step took.</summary>
+        string Import(string idxFile, string folder, string name);
+        /// <summary>An IDX change file applied to a board's assembly, as the pane's "Open a change" does (its answer to
+        /// @answerFile unless empty), and how long each step took.</summary>
+        string Apply(string assembly, string idxFile, string answerFile);
     }
 
     /// <summary>
@@ -139,6 +145,41 @@ namespace SharedCopper.SolidWorks
         }
 
         public string Ping() => $"SharedCopper {Version} in SolidWorks {_sw?.RevisionNumber()}";
+
+        public string Import(string idxFile, string folder, string name) => OnSolidWorksThread("importing a board", () =>
+        {
+            var t = System.Diagnostics.Stopwatch.StartNew();
+            var msg = Idx.IdxReader.ReadFile(idxFile);
+            var read = t.Elapsed.TotalSeconds;
+            var b = Sync.SwBoard.Create(_sw, folder, name, msg, new[] { Path.GetDirectoryName(Path.GetFullPath(idxFile)) });
+            b.Save();
+            return $"{t.Elapsed.TotalSeconds:F2} s: read {read:F2}, {b.Times}";
+        });
+
+        public string Apply(string assembly, string idxFile, string answerFile) => OnSolidWorksThread("getting changes from the board", () =>
+        {
+            var t = System.Diagnostics.Stopwatch.StartNew();
+            var msg = Idx.IdxReader.ReadFile(idxFile);
+            var read = t.Elapsed.TotalSeconds;
+            var b = Sync.SwBoard.Open(_sw, assembly);
+            var answer = b.Apply(msg);
+            b.Save();
+            if (!string.IsNullOrEmpty(answerFile)) File.WriteAllText(answerFile, answer ?? "");
+            return $"{t.Elapsed.TotalSeconds:F2} s: read {read:F2}, {b.Times}{string.Concat(b.Log.Select(l => "\n" + l))}";
+        });
+
+        /// <summary>
+        /// @f on SolidWorks' thread: a call from outside reaches a .NET add-in on another thread, where each SolidWorks
+        /// call is marshalled (20 to 200 times slower).
+        /// </summary>
+        string OnSolidWorksThread(string doing, Func<string> f)
+        {
+            if (_pane == null) throw new InvalidOperationException("the add-in's pane isn't open");
+            return (string)_pane.Invoke(new Func<string>(() =>
+            {
+                using (Diagnostics.Running(doing)) return Sync.SwBoard.KeepActive(_sw, f);
+            }));
+        }
 
         internal static string Version => typeof(AddIn).Assembly.GetName().Version.ToString(3);
 

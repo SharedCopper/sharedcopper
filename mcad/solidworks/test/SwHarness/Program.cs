@@ -25,6 +25,7 @@ namespace SharedCopper.SolidWorks.Harness
     ///   SwHarness mates-build &lt;assembly&gt; &lt;mates.txt&gt;   the keeping-mates fixture (MateFixture), and its mates
     ///   SwHarness mates-pull &lt;assembly&gt; &lt;mates.txt&gt;    pull the board's changes; the mates must be as they were
     ///   SwHarness components &lt;assembly&gt;             the board's components: ref, x, y (board coordinates, y down), side
+    ///   SwHarness mates-check &lt;assembly&gt; &lt;mates.txt&gt;   the mates must be as they were then
     ///   SwHarness mates-build-any &lt;assembly&gt; &lt;mates.txt&gt; &lt;ref&gt;   the same kinds of mates on any board
     ///                                               (MateFixture.BuildAny), a lid on component &lt;ref&gt;
     ///   SwHarness report &lt;dir&gt; &lt;link&gt; &lt;code&gt; [baseline.idx]   problem reports (ReportHarness)
@@ -66,6 +67,7 @@ namespace SharedCopper.SolidWorks.Harness
                     case "probe": return Probe.Run(args[1]);
                     case "mates-build": return MatesBuild(args[1], args[2]);
                     case "mates-pull": return MatesPull(args[1], args[2]);
+                    case "mates-check": return MatesCheck(args[1], args[2]);
                     case "mates-build-any": return MatesBuild(args[1], args[2], args[3]);
                     case "components":
                     {
@@ -85,7 +87,9 @@ namespace SharedCopper.SolidWorks.Harness
                     }
                     case "report": return ReportHarness.Run(Path.GetFullPath(args[1]), args[2], args[3], args.Length > 4 ? Path.GetFullPath(args[4]) : null);
                     case "live": return LiveHarness.Run(args[1]);
-                    case "bench-inplace": return BenchInPlace(args[1], int.Parse(args[2]));
+                    case "copper": return CopperHarness.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+                    case "bench": return Bench(args[1], args[2], args[3]);
+                    case "bench-apply": return BenchApply(args[1], Path.GetFullPath(args[2]), Path.GetFullPath(args[3]));
                     default:
                         Console.Error.WriteLine("usage: see Program.cs");
                         return 2;
@@ -307,43 +311,64 @@ namespace SharedCopper.SolidWorks.Harness
                 Console.WriteLine(Session.Pull(b, "SwHarness"));
                 foreach (var l in b.InPlace) Console.WriteLine("in place: " + l);
                 foreach (var l in b.Log) Console.WriteLine("log: " + l);
-                var bad = MateFixture.Compare(b, MateFixture.Read(snapshot), MateFixture.Snapshot(b));
-                Console.WriteLine(bad.Count == 0 ? "ok   mates: same count, none in error, references unchanged" : $"FAIL mates: {string.Join("; ", bad)}");
-                var ok = CheckClean(b, "pull") & bad.Count == 0;
+                var ok = SameMates(b, snapshot) & CheckClean(b, "pull");
                 b.Close();
                 return ok ? 0 : 1;
             }
         }
 
-        /// <summary>
-        /// Times moving @n read-only copper items 0.1 mm in place (as a footprint move on the board does to its pads),
-        /// then the one rebuild, on an imported board. Nothing is saved.
-        /// </summary>
-        static int BenchInPlace(string asm, int n)
+        static int MatesCheck(string asm, string snapshot)
         {
             using (var sw = new HiddenSolidWorks())
             {
-                var b = SwBoard.Open(sw.Sw, Path.GetFullPath(asm));
-                var shift = new Affine { Tx = 0.1 };
-                var items = b.State.Entries.Select(e => e.Agreed).OfType<CopperObj>().Where(c => !c.Editable).Take(n).ToList();
-                b.Activate(b.BoardPart);
-                var t0 = DateTime.Now;
-                DateTime t1, t2;
-                using (b.Quiet())
-                {
-                    foreach (var c in items)
-                    {
-                        var moved = (CopperObj)c.Clone();
-                        moved.Regions = moved.Regions.Select(r => Geo.Transformed(r, shift)).ToList();
-                        b.Ensure(moved);
-                    }
-                    t1 = DateTime.Now;
-                    b.Rebuild();
-                    t2 = DateTime.Now;
-                }
-                Console.WriteLine($"bench: {items.Count} copper item(s) in place in {(t1 - t0).TotalSeconds:F1} s ({(t1 - t0).TotalSeconds / Math.Max(1, items.Count):F2} s each), then the rebuild {(t2 - t1).TotalSeconds:F1} s");
-                foreach (var l in b.Log) Console.WriteLine("log: " + l);
+                var b = SwBoard.Open(sw.Sw, asm);
+                var ok = SameMates(b, snapshot);
                 b.Close();
+                return ok ? 0 : 1;
+            }
+        }
+
+        static bool SameMates(SwBoard b, string snapshot)
+        {
+            var bad = MateFixture.Compare(b, MateFixture.Read(snapshot), MateFixture.Snapshot(b));
+            Console.WriteLine(bad.Count == 0 ? "ok   mates: same count, none in error, references unchanged" : $"FAIL mates: {string.Join("; ", bad)}");
+            return bad.Count == 0;
+        }
+
+        /// <summary>
+        /// The speed bench (README "Speed"): the add-in at @dll (registered), inside a hidden SolidWorks, imports @dir's
+        /// baseline.idx and applies its changes in order (test/bench.ts writes them). Times are as a person would wait:
+        /// the add-in runs in SolidWorks, on its thread, as from the pane.
+        /// </summary>
+        static int Bench(string dll, string dir, string work)
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var addIn = Loaded(sw, dll);
+                dir = Path.GetFullPath(dir);
+                work = Path.GetFullPath(work);
+                Console.WriteLine($"import: {(string)addIn.Import(Path.Combine(dir, "baseline.idx"), work, "bench")}");
+                foreach (var step in new[] { "move", "edit", "pads" })
+                    Console.WriteLine($"{step}: {(string)addIn.Apply(Path.Combine(work, "bench.SLDASM"), Path.Combine(dir, step + ".idx"), Path.Combine(work, step + "-answer.idx"))}");
+                return 0;
+            }
+        }
+
+        static dynamic Loaded(HiddenSolidWorks sw, string dll)
+        {
+            sw.Sw.LoadAddIn(dll);
+            dynamic addIn = sw.Sw.GetAddInObject(AddInId) ?? throw new InvalidOperationException("the add-in didn't load: register it, and run unelevated (README)");
+            Console.WriteLine((string)addIn.Ping());
+            return addIn;
+        }
+
+        /// <summary>As Bench, one change to a board imported before (twice: the second is with the board open).</summary>
+        static int BenchApply(string dll, string asm, string idx)
+        {
+            using (var sw = new HiddenSolidWorks())
+            {
+                var addIn = Loaded(sw, dll);
+                for (var i = 0; i < 2; i++) Console.WriteLine($"apply: {(string)addIn.Apply(asm, idx, Path.ChangeExtension(asm, ".answer.idx"))}");
                 return 0;
             }
         }

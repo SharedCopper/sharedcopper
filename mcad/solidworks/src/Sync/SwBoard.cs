@@ -14,9 +14,10 @@ namespace SharedCopper.SolidWorks.Sync
     /// component per footprint:
     ///
     /// - the board part: the board body (its outline sketch, extruded to the board's thickness), drilled holes as one
-    ///   cut, then one body per copper item and keepout, each on its own sketch, from its IDX z range. Copper areas
-    ///   (zone outlines, filled copper shapes) and keepouts are editable; tracks, pads and zone fills are read-only
-    ///   appearance bodies (idx-reference.md §4.7).
+    ///   cut, then one body per copper area (zone outlines, filled copper shapes) and keepout, each on its own sketch,
+    ///   from its IDX z range: what SolidWorks can change.
+    /// - read-only copper (tracks, pads, zone fills: idx-reference.md §4.7) as flat sheets, pads in their component's
+    ///   part and the rest in a copper part (SwBoard.Copper.cs).
     /// - footprints: a part per package (its outline extruded to its height), or the SolidWorks part named like the
     ///   IDX 3D model when one is found beside the baseline; placed top side up at z = thickness, or upside down at z = 0
     ///   (R(θ)·diag(1,-1,-1) for IDX's R(θ)·diag(1,-1), idx-reference.md §4.4).
@@ -24,7 +25,7 @@ namespace SharedCopper.SolidWorks.Sync
     /// The sidecar (SyncState) maps each IDX object to its feature or component and keeps the last agreed states, which
     /// is what a proposal is computed against.
     /// </summary>
-    public sealed class SwBoard
+    public sealed partial class SwBoard
     {
         readonly ISldWorks _sw;
         readonly IMathUtility _math;
@@ -40,7 +41,11 @@ namespace SharedCopper.SolidWorks.Sync
         readonly List<(Entry e, List<Loop> old)> _holesGone = new List<(Entry, List<Loop>)>();
         /// <summary>Mates by the component they hold (component name), found once per Apply.</summary>
         Dictionary<string, List<string>> _mates;
-        readonly Dictionary<string, string> _packages = new Dictionary<string, string>();
+        bool _partChanged;
+        /// <summary>Applying what the board sent (not putting a refused edit back).</summary>
+        bool _fromBoard;
+        /// <summary>Applying a baseline: the components it adds are placed together, by DrawCopper.</summary>
+        bool _placeTogether;
         readonly List<IModelDoc2> _opened = new List<IModelDoc2>();
         /// <summary>Folders searched for a SolidWorks part named like a component's 3D model.</summary>
         public List<string> ModelFolders { get; } = new List<string>();
@@ -49,6 +54,30 @@ namespace SharedCopper.SolidWorks.Sync
         public List<string> InPlace { get; } = new List<string>();
         /// <summary>Each step as it starts (tests: which call a prompt came from).</summary>
         public static Action<string> Trace = _ => { };
+
+        /// <summary>How long each kind of step took, in the order they first ran (the log, the speed bench).</summary>
+        public string Times => string.Join(", ", _times.Select(t => $"{t.what} {t.watch.Elapsed.TotalSeconds:F2}"));
+        readonly List<(string what, System.Diagnostics.Stopwatch watch)> _times = new List<(string, System.Diagnostics.Stopwatch)>();
+        System.Diagnostics.Stopwatch _timing;
+
+        /// <summary>Until disposed, time counts as @what (and not as whatever was being timed).</summary>
+        IDisposable Timed(string what)
+        {
+            var i = _times.FindIndex(t => t.what == what);
+            if (i < 0)
+            {
+                i = _times.Count;
+                _times.Add((what, new System.Diagnostics.Stopwatch()));
+            }
+            var (outer, mine) = (_timing, _times[i].watch);
+            outer?.Stop();
+            (_timing = mine).Start();
+            return new Done(() =>
+            {
+                mine.Stop();
+                (_timing = outer)?.Start();
+            });
+        }
 
         static readonly double[] BoardColor = { 0.1, 0.42, 0.22 };
         static readonly double[] AreaColor = { 0.93, 0.6, 0.25 };
@@ -101,36 +130,43 @@ namespace SharedCopper.SolidWorks.Sync
 
         /// <summary>A new board: an empty assembly and board part in @folder, then the baseline.</summary>
         /// <param name="modelFolders">Where to look for SolidWorks parts named like the IDX 3D models.</param>
-        public static SwBoard Create(object sw, string folder, string name, IdxMessage baseline, IEnumerable<string> modelFolders = null)
+        /// <param name="copper">The read-only copper to show.</param>
+        public static SwBoard Create(object sw, string folder, string name, IdxMessage baseline, IEnumerable<string> modelFolders = null, CopperDetail copper = CopperDetail.All)
         {
             folder = Path.GetFullPath(folder);
             Directory.CreateDirectory(folder);
-            var b = new SwBoard(sw) { AssemblyPath = Path.Combine(Path.GetFullPath(folder), name + ".SLDASM"), State = new SyncState { Board = name } };
+            var b = new SwBoard(sw) { AssemblyPath = Path.Combine(Path.GetFullPath(folder), name + ".SLDASM"), State = new SyncState { Board = name, Format = SyncState.CurrentFormat, Copper = copper } };
             if (modelFolders != null) b.ModelFolders.AddRange(modelFolders.Select(Path.GetFullPath));
             if (File.Exists(b.AssemblyPath)) throw new InvalidOperationException($"{b.AssemblyPath} exists");
-            Trace("new board part");
-            b._part = b.NewDoc(swUserPreferenceStringValue_e.swDefaultTemplatePart);
-            Trace("save board part");
-            b.SaveAs(b._part, Path.Combine(folder, b.BoardPartName));
-            b.Activate(b._part);
-            b._geo = new SwGeometry(b._part);
-            Trace("new assembly");
-            b._asm = b.NewDoc(swUserPreferenceStringValue_e.swDefaultTemplateAssembly);
-            Trace("save assembly");
-            b.SaveAs(b._asm, b.AssemblyPath);
-            Trace("add board part");
-            var asm = (IAssemblyDoc)b._asm;
-            var comp = b.AddComponent(b._part.GetPathName(), new double[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 })
-                       ?? throw new InvalidOperationException("couldn't place the board part in the assembly");
-            b._asm.ClearSelection2(true);
-            if (!comp.IsFixed())
-            {
-                comp.Select4(false, null, false);
-                asm.FixComponent();
-                b._asm.ClearSelection2(true);
-            }
+            using (b.Timed("new documents")) b.NewDocuments(folder);
             b.Apply(baseline);
             return b;
+        }
+
+        void NewDocuments(string folder)
+        {
+            Trace("new board part");
+            _part = NewDoc(swUserPreferenceStringValue_e.swDefaultTemplatePart);
+            Trace("save board part");
+            SaveAs(_part, Path.Combine(folder, BoardPartName));
+            Activate(_part);
+            _geo = new SwGeometry(_part);
+            Trace("new assembly");
+            _asm = NewDoc(swUserPreferenceStringValue_e.swDefaultTemplateAssembly);
+            Trace("save assembly");
+            SaveAs(_asm, AssemblyPath);
+            Trace("add board part");
+            Fix(AddComponent(_part.GetPathName(), Unmoved) ?? throw new InvalidOperationException("couldn't place the board part in the assembly"));
+        }
+
+        void Fix(Component2 comp)
+        {
+            if (comp.IsFixed()) return;
+            Activate(_asm);
+            _asm.ClearSelection2(true);
+            comp.Select4(false, null, false);
+            ((IAssemblyDoc)_asm).FixComponent();
+            _asm.ClearSelection2(true);
         }
 
         /// <summary>
@@ -186,10 +222,12 @@ namespace SharedCopper.SolidWorks.Sync
         public void Save()
         {
             Trace("save");
+            using var _ = Timed("save");
             int err = 0, warn = 0;
-            foreach (var d in new[] { _part }.Concat(_opened).Concat(new[] { _asm }))
+            foreach (var d in new[] { _part }.Concat(_opened).Concat(_changed).Distinct().Where(d => _changed.Contains(d) || d.GetSaveFlag()).Concat(new[] { _asm }))
                 d.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref err, ref warn);
-            State.Save(AssemblyPath);
+            _changed.Clear();
+            using (Timed("save state")) State.Save(AssemblyPath);
         }
 
         public void Close()
@@ -216,6 +254,15 @@ namespace SharedCopper.SolidWorks.Sync
 
         string ApplyCore(IdxMessage msg, string by)
         {
+            _fromBoard = true;
+            _placeTogether = msg.Kind == "baseline" || msg.Kind == "";
+            _refs = null;
+            try { return ApplyMessage(msg, by); }
+            finally { _fromBoard = _placeTogether = false; }
+        }
+
+        string ApplyMessage(IdxMessage msg, string by)
+        {
             if (msg.Kind == "baseline" || msg.Kind == "")
             {
                 if (msg.Board == null) Log.Add("baseline has no board outline: taken as a supplementary (copper) baseline");
@@ -230,6 +277,7 @@ namespace SharedCopper.SolidWorks.Sync
                 if (msg.Board != null)
                     foreach (var e in State.Entries.Where(e => e.Agreed != null && !seen.Contains(e)).ToList()) Remove(e);
                 FlushHoles();
+                DrawCopper();
                 Rebuild();
                 return null;
             }
@@ -260,6 +308,8 @@ namespace SharedCopper.SolidWorks.Sync
                         }
                         if (item is HoleObj h && h.Owner != null && held.Contains(h.Owner))
                             throw new Refused($"{h.Owner} is held in place by mates in SolidWorks, so its holes stay too");
+                        if (held.Count > 0 && item is CopperObj pad && OwnerOf(pad.Pin)?.Agreed is ComponentObj on && held.Contains(on.Ref))
+                            throw new Refused($"{on.Ref} is held in place by mates in SolidWorks, so its pads stay too");
                         try { Ensure(item); }
                         catch (Refused) when (item is ComponentObj cm)
                         {
@@ -272,12 +322,15 @@ namespace SharedCopper.SolidWorks.Sync
                 }
                 catch (Exception ex)
                 {
-                    Log.Add($"refused a change: {ex.Message}");
+                    // (Once: a connector held in place has a hundred pads)
+                    var line = $"refused a change: {ex.Message}";
+                    if (!Log.Contains(line)) Log.Add(line);
                     if (!(ex is Refused)) Diagnostics.Fail("applying a board change", ex);
                     accepts[i] = false;
                     comments[i] = ex is Refused ? ex.Message : $"SolidWorks couldn't apply it: {ex.Message}";
                 }
             }
+            DrawCopper();
             Rebuild();
             return IdxWriter.Answer(msg, accepts.ToList(), comments.ToList(), by);
         }
@@ -313,23 +366,39 @@ namespace SharedCopper.SolidWorks.Sync
         internal void Rebuild()
         {
             Trace("rebuild");
-            _part.ForceRebuild3(false);
-            // An edit in place that SolidWorks can't rebuild throws nothing: noted here, for the log and a report
-            foreach (var l in Diagnostics.WhatsWrong(_part)) Trace("board part after rebuild: " + l);
+            using var _ = Timed("rebuild");
+            if (_partChanged)
+            {
+                _part.ForceRebuild3(false);
+                // An edit in place that SolidWorks can't rebuild throws nothing: noted here, for the log and a report
+                foreach (var l in Diagnostics.WhatsWrong(_part)) Trace("board part after rebuild: " + l);
+            }
+            // Components only moved: the assembly's own rebuild (its mates) is enough
+            var parts = _partChanged || _changed.Count > 0;
+            _partChanged = false;
             Activate(_asm);
-            _asm.ForceRebuild3(false);
+            _asm.ForceRebuild3(!parts);
         }
 
         /// <summary>Make SolidWorks show @o (create or update), and record it as agreed.</summary>
         internal Entry Ensure(IdxObject o)
         {
             Trace($"ensure {o.Kind} {o.Id}");
+            using var _ = Timed(o.Kind.ToString().ToLowerInvariant());
             var e = State.Find(o.Id) ?? State.FindKey(o.Key);
-            if (e == null)
+            if (e != null) return Ensure(o, e);
+            State.Add(e = new Entry());
+            try { return Ensure(o, e); }
+            catch (Exception)
             {
-                e = new Entry();
-                State.Entries.Add(e);
+                State.Remove(e);
+                throw;
             }
+        }
+
+        Entry Ensure(IdxObject o, Entry e)
+        {
+            if (!(o is ComponentObj || o is CopperObj k0 && !k0.Editable)) _partChanged = true;
             switch (o)
             {
                 case BoardObj b: EnsureBoard(e, b); break;
@@ -345,19 +414,41 @@ namespace SharedCopper.SolidWorks.Sync
                     }
                     break;
                 }
-                case CopperObj c: EnsureBody(e, c, c.Kind, CopperLoops(c), Shown(c), c.Editable ? AreaColor : CopperColor, 0, $"{(c.Editable ? "Copper area" : "Copper")} {c.Layer}{(string.IsNullOrEmpty(c.Net) ? "" : " " + c.Net)}"); break;
+                case CopperObj c when !c.Editable:
+                {
+                    // Drawn with the rest of it, by DrawCopper
+                    if (e.Agreed is CopperObj was && was.Editable) DeleteFeature(e);
+                    if ((e.Agreed as CopperObj)?.Pin != c.Pin) e.Owner = null;
+                    if (_fromBoard) _padsSent.Add(e);
+                    _copperDirty = true;
+                    break;
+                }
+                case CopperObj c: EnsureBody(e, c, c.Kind, CopperLoops(c), Shown(c), AreaColor, 0, $"Copper area {c.Layer}{(string.IsNullOrEmpty(c.Net) ? "" : " " + c.Net)}"); break;
                 case KeepoutObj k: EnsureBody(e, k, k.Kind, k.Outline.SelectMany(r => new[] { r.Outer }.Concat(r.Holes)), KeepoutZ(k), KeepoutColor, 0.75, $"{(k.KeepIn ? "Keep-in" : "Keepout")}{(string.IsNullOrEmpty(k.KicadName) ? "" : " " + k.KicadName)}"); break;
-                case ComponentObj c: EnsureComponent(e, c); break;
+                case ComponentObj c:
+                    EnsureComponent(e, c);
+                    if (_fromBoard) e.PadsAt = c.Placement;
+                    _refs = null;
+                    break;
             }
             e.Id = o.Id;
-            e.Agreed = o.Clone();
-            e.Current = o.Clone();
+            e.Agreed = e.Current = o;
             e.Rejected = false;
+            State.Index(e);
             return e;
+        }
+
+        void DeleteFeature(Entry e)
+        {
+            if (_geo.Feature(e.FeatureId, e.FeatureName) is IFeature f) _geo.Delete(f);
+            (e.FeatureId, e.FeatureName, e.Part) = (0, null, null);
+            _partChanged = true;
         }
 
         void Remove(Entry e)
         {
+            _refs = null;
+            if (e.Agreed is CopperObj c && !c.Editable || e.Agreed is ComponentObj) _copperDirty = true;
             if (e.Component != null)
             {
                 var comp = ((IAssemblyDoc)_asm).GetComponentByName(e.Component);
@@ -377,8 +468,8 @@ namespace SharedCopper.SolidWorks.Sync
                 _holesGone.Add((e, HoleLoops(h)));
                 _holesDirty = true;
             }
-            else if (_geo.Feature(e.FeatureId, e.FeatureName) is IFeature f) _geo.Delete(f);
-            State.Entries.Remove(e);
+            else if (e.FeatureId != 0) DeleteFeature(e);
+            State.Remove(e);
         }
 
         double Thickness => State.Entries.Select(e => e.Agreed).OfType<BoardObj>().Select(b => b.Thickness).FirstOrDefault(t => t > 0) is var t && t > 0 ? t : 1.6;
@@ -485,7 +576,9 @@ namespace SharedCopper.SolidWorks.Sync
         {
             if (!_holesDirty) return;
             Trace("holes");
+            using var _ = Timed("hole");
             _holesDirty = false;
+            _partChanged = true;
             var holes = State.Entries.Where(e => e.Agreed is HoleObj || e.Current is HoleObj).ToList();
             var feats = _geo.Features();
             var id = holes.Concat(_holesGone.Select(x => x.e)).Select(e => e.FeatureId).FirstOrDefault(i => i != 0 && feats.ContainsKey(i));
@@ -598,29 +691,6 @@ namespace SharedCopper.SolidWorks.Sync
             return ModelFolders.Select(f => Path.Combine(f, stem + ".SLDPRT")).FirstOrDefault(File.Exists);
         }
 
-        string PackagePart(ComponentObj c)
-        {
-            var key = (c.PackageId?.ToString() ?? c.PackageName) + "|" + Geo.Fmt(c.Height) + "|" + string.Join(";", c.Outline.Select(r => string.Join(",", Geo.Flatten(r.Outer).Select(p => p.ToString()))));
-            if (_packages.TryGetValue(key, out var path) && File.Exists(path)) return path;
-            var safe = new string((c.PackageName ?? "package").Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_').ToArray());
-            var n = 1;
-            do path = Path.Combine(Folder, $"{Path.GetFileNameWithoutExtension(AssemblyPath)}-{safe}-{n++}.SLDPRT"); while (File.Exists(path));
-            var doc = NewDoc(swUserPreferenceStringValue_e.swDefaultTemplatePart);
-            // A new document isn't active when documents are hidden, and an untitled one can't be activated by name
-            SaveAs(doc, path);
-            Activate(doc);
-            var geo = new SwGeometry(doc);
-            var outline = c.Outline.Count > 0 ? c.Outline : new List<Region> { new Region { Outer = Loop.Of(new[] { new Seg(new Pt(-0.5, -0.5), new Pt(0.5, -0.5)), new Seg(new Pt(0.5, -0.5), new Pt(0.5, 0.5)), new Seg(new Pt(0.5, 0.5), new Pt(-0.5, 0.5)), new Seg(new Pt(-0.5, 0.5), new Pt(-0.5, -0.5)) }) } };
-            var f = geo.Extrude(geo.Sketch("Package outline", outline.SelectMany(r => new[] { r.Outer }.Concat(r.Holes)), false), 0, c.Height, "Package");
-            SwGeometry.Color(f, PackageColor[0], PackageColor[1], PackageColor[2]);
-            int err = 0, warn = 0;
-            doc.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref err, ref warn);
-            _opened.Add(doc);
-            _packages[key] = path;
-            Activate(_part);
-            return path;
-        }
-
         void EnsureComponent(Entry e, ComponentObj c)
         {
             var comp = ComponentOf(e);
@@ -628,36 +698,70 @@ namespace SharedCopper.SolidWorks.Sync
             var samePackage = old != null && old.PackageId?.SameState(c.PackageId) != false && Math.Abs(old.Height - c.Height) < 1e-9 && old.Model?.Identifier == c.Model?.Identifier;
             if (comp != null && !samePackage)
             {
-                // Another part in the same component (its name, and the mates on it, kept where its faces allow)
-                var before = comp.Transform2;
-                var path = PartFor(e, c);
-                Trace($"replace component {e.Component} with {path}");
-                Activate(_asm);
-                _asm.ClearSelection2(true);
-                comp.Select4(false, null, false);
-                var ok = ((IAssemblyDoc)_asm).ReplaceComponents2(path, "", false, (int)swReplaceComponentsConfiguration_e.swReplaceComponentsConfiguration_MatchName, true);
-                _asm.ClearSelection2(true);
-                Activate(_part);
-                var at = MatrixFor(e, c);
-                comp = !ok ? null : ComponentOf(e) ?? ((object[])((IAssemblyDoc)_asm).GetComponents(true) ?? new object[0]).Cast<Component2>()
-                    .FirstOrDefault(x => string.Equals(x.GetPathName(), path, StringComparison.OrdinalIgnoreCase) && SameMatrix(FromSw(x.Transform2), FromSw((MathTransform)before)));
-                if (comp != null) e.Component = comp.Name2;
-                if (comp == null) throw new InvalidOperationException($"SolidWorks couldn't swap {c.Ref}'s part for {Path.GetFileName(path)}");
+                // Another part in the same component (its name, and the mates on it, kept where its faces allow). Moved
+                // first: when mates hold it, the change is refused whole, and the component keeps its part and place
+                var (model, matrix, at) = (e.ModelPart, e.ModelMatrix, FromSw(comp.Transform2));
+                string path;
+                try
+                {
+                    e.ModelMatrix = FindModelPart(c) != null ? c.Model.Matrix : null;
+                    Move(e, comp, c);
+                    path = PartFor(e, c);
+                    if (!Shows(comp, path)) comp = Swap(e, c, comp, path);
+                }
+                catch (Exception)
+                {
+                    (e.ModelPart, e.ModelMatrix) = (model, matrix);
+                    if (ComponentOf(e) is Component2 still && !SameMatrix(FromSw(still.Transform2), at)) still.Transform2 = ToSw(at);
+                    throw;
+                }
+                _copperDirty = true;
                 Log.Add($"{c.Ref}: its package changed, so its part is now {Path.GetFileName(path)}: check the mates on it");
             }
             if (comp == null)
             {
+                _copperDirty = true;
+                e.Component = null;
+                if (_placeTogether) return;
                 var path = PartFor(e, c);
                 Trace($"add component {path}");
-                comp = AddComponent(path, MatrixFor(e, c)) ?? throw new InvalidOperationException($"couldn't place {c.Ref}");
-                try { comp.Name2 = c.Ref; } catch (Exception) { /* names follow file names in this SolidWorks: keep its own */ }
-                e.Component = comp.Name2;
-                comp.Transform2 = ToSw(MatrixFor(e, c));
+                Doc(path);
+                Placing(e, c, AddComponent(path, MatrixFor(e, c)) ?? throw new InvalidOperationException($"couldn't place {c.Ref}"));
                 Activate(_part);
                 return;
             }
             Move(e, comp, c);
         }
+
+        /// <summary>A component just put in the assembly: its name, and exactly where it goes.</summary>
+        void Placing(Entry e, ComponentObj c, Component2 comp)
+        {
+            try { comp.Name2 = c.Ref; } catch (Exception) { /* names follow file names in this SolidWorks: keep its own */ }
+            e.Component = comp.Name2;
+            var at = MatrixFor(e, c);
+            if (!SameMatrix(FromSw(comp.Transform2), at)) comp.Transform2 = ToSw(at);
+        }
+
+        /// <summary>Another part in the same component (its mates kept where the new part has the faces). Returns the component.</summary>
+        Component2 Swap(Entry e, ComponentObj c, Component2 comp, string path)
+        {
+            Trace($"replace component {e.Component} with {path}");
+            var before = FromSw(comp.Transform2);
+            Doc(path);
+            Activate(_asm);
+            _asm.ClearSelection2(true);
+            comp.Select4(false, null, false);
+            var ok = ((IAssemblyDoc)_asm).ReplaceComponents2(path, "", false, (int)swReplaceComponentsConfiguration_e.swReplaceComponentsConfiguration_MatchName, true);
+            _asm.ClearSelection2(true);
+            Activate(_part);
+            var now = !ok ? null : ComponentOf(e) is Component2 same && Shows(same, path) ? same
+                : ((object[])((IAssemblyDoc)_asm).GetComponents(true) ?? new object[0]).Cast<Component2>().FirstOrDefault(x => Shows(x, path) && SameMatrix(FromSw(x.Transform2), before));
+            if (now == null) throw new InvalidOperationException($"SolidWorks couldn't swap {c.Label}'s part for {Path.GetFileName(path)}");
+            e.Component = now.Name2;
+            return now;
+        }
+
+        static bool Shows(Component2 comp, string path) => string.Equals(comp?.GetPathName(), path, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>The part a component shows: the SolidWorks part named like its 3D model, else one made for its package.</summary>
         string PartFor(Entry e, ComponentObj c)
@@ -671,9 +775,11 @@ namespace SharedCopper.SolidWorks.Sync
             }
             e.ModelPart = model;
             e.ModelMatrix = c.Model.Matrix;
+            if (_docs.ContainsKey(model)) return model;
             int err = 0, warn = 0;
-            var doc = _sw.OpenDoc6(model, (int)swDocumentTypes_e.swDocPART, (int)swOpenDocOptions_e.swOpenDocOptions_Silent | (int)swOpenDocOptions_e.swOpenDocOptions_ReadOnly, "", ref err, ref warn);
+            var doc = Windowless(() => _sw.OpenDoc6(model, (int)swDocumentTypes_e.swDocPART, (int)swOpenDocOptions_e.swOpenDocOptions_Silent | (int)swOpenDocOptions_e.swOpenDocOptions_ReadOnly, "", ref err, ref warn));
             if (doc == null) throw new InvalidOperationException($"couldn't open the model {model}: error {err}");
+            _docs[model] = doc;
             return model;
         }
 
@@ -941,8 +1047,8 @@ namespace SharedCopper.SolidWorks.Sync
                 pending.Changes.Add(new PendingChange
                 {
                     NewItem = ed.Now?.Id ?? ed.Before.Id.WithSequence(ed.Before.Id.Seq + 1),
-                    Now = ed.Now?.Clone(),
-                    Before = ed.Before?.Clone(),
+                    Now = ed.Now,
+                    Before = ed.Before,
                 });
             State.Pending.Add(pending);
             return text;
@@ -978,11 +1084,11 @@ namespace SharedCopper.SolidWorks.Sync
                     if (ok)
                     {
                         yes++;
-                        if (pc.Now == null) { if (e != null) State.Entries.Remove(e); continue; }
+                        if (pc.Now == null) { if (e != null) State.Remove(e); continue; }
                         if (e == null) continue;
                         e.Id = pc.NewItem;
-                        e.Agreed = pc.Now.Clone();
-                        e.Current = pc.Now.Clone();
+                        e.Agreed = e.Current = pc.Now;
+                        State.Index(e);
                         continue;
                     }
                     no++;
@@ -992,6 +1098,7 @@ namespace SharedCopper.SolidWorks.Sync
                         // Our new object, refused: suppressed, kept for the person to delete or change
                         if (e != null && _geo.Feature(e.FeatureId, e.FeatureName) is IFeature f)
                             f.SetSuppression2((int)swFeatureSuppressionAction_e.swSuppressFeature, (int)swInConfigurationOpts_e.swAllConfiguration, null);
+                        _partChanged = true;
                         if (e != null) e.Rejected = true;
                         Log.Add($"{pc.Now?.Label}: refused by the board{(tr.Description != null ? $" ({tr.Description})" : "")}; its feature is suppressed");
                         continue;
@@ -1000,13 +1107,14 @@ namespace SharedCopper.SolidWorks.Sync
                     if (e == null)
                     {
                         e = new Entry();
-                        State.Entries.Add(e);
+                        State.Add(e);
                     }
                     Ensure(pc.Before);
                     Log.Add($"{pc.Before.Label}: refused by the board{(tr.Description != null ? $" ({tr.Description})" : "")}; put back");
                 }
             }
             FlushHoles();
+            DrawCopper();
             State.Pending.Remove(p);
             Rebuild();
             return (yes, no);
@@ -1032,7 +1140,8 @@ namespace SharedCopper.SolidWorks.Sync
             c.InstanceName = c.Id.Number;
             var e = new Entry { Id = c.Id, Current = c };
             EnsureBody(e, c, ObjKind.Copper, new[] { region.Outer }.Concat(region.Holes), Shown(c), AreaColor, 0, $"Copper area {layer}{(string.IsNullOrEmpty(net) ? "" : " " + net)}");
-            State.Entries.Add(e);
+            State.Add(e);
+            _partChanged = true;
             Rebuild();
             return e;
         }
@@ -1045,6 +1154,7 @@ namespace SharedCopper.SolidWorks.Sync
             Activate(_part);
             var f = _geo.Feature(e.FeatureId, e.FeatureName) ?? throw new KeyNotFoundException($"{e.FeatureName} is gone");
             _geo.Redraw(SwGeometry.SketchFeatureOf(f), regions.SelectMany(r => new[] { r.Outer }.Concat(r.Holes)), true);
+            _partChanged = true;
             Rebuild();
         }
 
@@ -1069,6 +1179,7 @@ namespace SharedCopper.SolidWorks.Sync
                     moved++;
                 }
             _part.SketchManager.InsertSketch(true);
+            _partChanged = true;
             Rebuild();
             return moved;
         }
@@ -1085,6 +1196,7 @@ namespace SharedCopper.SolidWorks.Sync
                 _asm.EditDelete();
             }
             else _geo.Delete(_geo.Feature(e.FeatureId, e.FeatureName) ?? throw new KeyNotFoundException($"{e.FeatureName} is gone"));
+            _partChanged = true;
             Rebuild();
         }
 
@@ -1100,7 +1212,7 @@ namespace SharedCopper.SolidWorks.Sync
                 $"components: {objs.OfType<ComponentObj>().Count()} ({string.Join(", ", State.Entries.Where(e => e.Component != null).Select(e => $"{((ComponentObj)(e.Agreed ?? e.Current)).Ref}{(((ComponentObj)(e.Agreed ?? e.Current)).Bottom ? " bottom" : "")}{(e.ModelPart != null ? " [model part]" : "")}"))})",
                 $"holes: {objs.OfType<HoleObj>().Count()} in one cut",
                 $"copper areas (editable): {string.Join(", ", copper.Where(c => c.Editable).Select(c => $"{c.Layer} {c.Net}"))}",
-                $"read-only copper: {string.Join(", ", copper.Where(c => !c.Editable).Select(c => c.Label))}",
+                $"read-only copper: {string.Join(", ", copper.Where(c => !c.Editable).GroupBy(c => c.Noun).Select(g => $"{g.Count()} {g.Key}{(g.Count() == 1 ? "" : "s")}"))}; shown: {State.Copper.ToString().ToLowerInvariant()}",
                 $"keepouts: {string.Join(", ", objs.OfType<KeepoutObj>().Select(k => $"{k.Label} [{string.Join("+", k.Purposes)}] {k.Layers}"))}",
             };
             return string.Join("\n", lines);

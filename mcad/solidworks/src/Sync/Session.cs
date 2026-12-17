@@ -16,13 +16,14 @@ namespace SharedCopper.SolidWorks.Sync
         public static IEcadLink LinkOf(SwBoard b) => EcadLinks.Open(b.State.Link);
 
         /// <summary>A new board in @folder from the link's baseline; the link is remembered for this Windows user.</summary>
-        public static SwBoard LinkAndImport(object sw, IEcadLink link, string folder, string name, string by)
+        public static SwBoard LinkAndImport(object sw, IEcadLink link, string folder, string name, string by, CopperDetail copper = CopperDetail.All)
         {
             var m = link.Baseline(by).GetAwaiter().GetResult();
-            var board = SwBoard.Create(sw, folder, name, IdxReader.Read(m.Text));
+            var board = SwBoard.Create(sw, folder, name, IdxReader.Read(m.Text), copper: copper);
             board.State.Link = link.Address;
             link.Remember();
             board.Save();
+            Log.Info($"imported {name}: {board.Times}");
             return board;
         }
 
@@ -45,6 +46,7 @@ namespace SharedCopper.SolidWorks.Sync
             b.Save();
             foreach (var l in b.InPlace) Log.Info("in place: " + l);
             foreach (var l in b.Log) Log.Info("board: " + l);
+            Log.Info("applied: " + b.Times);
             return $"Applied the board's changes: {yes} accepted{(no > 0 ? $", {no} refused ({string.Join("; ", b.Log)})" : "")}.";
         }
 
