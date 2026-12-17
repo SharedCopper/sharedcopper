@@ -31,6 +31,9 @@ import type { BoardStatsPanel } from "./collab/board-stats";
 import type { InspectReportPanel } from "./collab/inspect-report";
 import type { TeardropsDialog } from "./collab/teardrops-dialog";
 import { UpdateFilesDialog } from "./collab/update-files";
+import { ShareDialog } from "./collab/share-dialog";
+import { icon } from "./pages/icons";
+import type { Me } from "./account-types";
 import { IC } from "./collab/context-menu";
 import { resolveName, startCollab, type CollabPage } from "./collab/ui";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
@@ -67,9 +70,96 @@ const repoPage = parseRepoPage(location.pathname);
 const docParam = params.get("doc");
 /** The repo's whole path (<org>[/<folder path>]/<repo>), once its record has said (for feedback reports). */
 let repoPath: string | null = null;
+let repoInfo: RepoInfo | null = null;
+let shareDialog: ShareDialog | null = null;
+let signedInMe: Me | null = null;
+const shareBtn = $<HTMLButtonElement>("share-btn");
+
+function renderPopoverLinks() {
+  const host = $("popover-links-section");
+  const links: HTMLElement[] = [];
+  if (repoInfo) {
+    const a = document.createElement("a");
+    a.className = "popover-link";
+    a.href = `${repoInfo.url}/-/settings`;
+    a.append(icon("settings"), Object.assign(document.createElement("span"), { textContent: "Repository settings" }));
+    links.push(a);
+    const members = document.createElement("a");
+    members.className = "popover-link";
+    members.href = `/${encodeURIComponent(repoInfo.org)}#members`;
+    members.append(icon("users"), Object.assign(document.createElement("span"), { textContent: `${repoInfo.org} members` }));
+    links.push(members);
+  }
+  if (signedInMe?.user) {
+    const u = signedInMe.user;
+    const settingsLink = document.createElement("a");
+    settingsLink.className = "popover-link";
+    settingsLink.href = "/settings";
+    settingsLink.append(icon("user"), Object.assign(document.createElement("span"), { textContent: "Account settings" }));
+    links.push(settingsLink);
+    if (u.handle) {
+      const pageLink = document.createElement("a");
+      pageLink.className = "popover-link";
+      pageLink.href = `/${encodeURIComponent(u.handle)}`;
+      pageLink.append(icon("org"), Object.assign(document.createElement("span"), { textContent: `Your page (@${u.handle})` }));
+      links.push(pageLink);
+    }
+  }
+  if (!links.length) {
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  host.replaceChildren(
+    Object.assign(document.createElement("div"), { className: "popover-title", textContent: "Workspace & settings" }),
+    ...links,
+  );
+}
+
+function wireRepoChrome(info: RepoInfo) {
+  repoInfo = info;
+  // Clickable org / folder breadcrumbs beside the brand
+  const crumbsEl = $("repo-crumbs");
+  const encodeSeg = (s: string) => s.split("/").map(encodeURIComponent).join("/");
+  const parts: { text: string; href: string }[] = [{ text: info.org, href: `/${encodeURIComponent(info.org)}` }];
+  if (info.folder) {
+    const segs = info.folder.split("/");
+    segs.forEach((seg, i) => parts.push({ text: seg, href: `/${encodeSeg([info.org, ...segs.slice(0, i + 1)].join("/"))}` }));
+  }
+  crumbsEl.replaceChildren();
+  for (const p of parts) {
+    const sep = document.createElement("span");
+    sep.className = "repo-crumb-sep";
+    sep.setAttribute("aria-hidden", "true");
+    sep.textContent = "/";
+    const a = document.createElement("a");
+    a.className = "repo-crumb";
+    a.href = p.href;
+    a.textContent = p.text;
+    crumbsEl.append(sep, a);
+  }
+  const tailSep = document.createElement("span");
+  tailSep.className = "repo-crumb-sep";
+  tailSep.setAttribute("aria-hidden", "true");
+  tailSep.textContent = "/";
+  crumbsEl.append(tailSep);
+  crumbsEl.hidden = false;
+
+  const setShareVis = (isPublic: boolean) => {
+    shareBtn.classList.toggle("is-public", isPublic);
+    shareBtn.setAttribute("aria-label", isPublic ? "Share and access (Public)" : "Share and access (Private)");
+  };
+  setShareVis(info.visibility === "public");
+  shareDialog = new ShareDialog(info, setShareVis);
+  shareBtn.hidden = false;
+  shareBtn.addEventListener("click", () => void shareDialog?.open());
+  renderPopoverLinks();
+}
+
 const pageTarget: Promise<PageTarget | null> = repoPage
   ? fetchJson<RepoInfo>(`/api/repos/${repoPage.path.split("/").map(encodeURIComponent).join("/")}`).then((info) => {
       repoPath = info.path;
+      wireRepoChrome(info);
       const target = pageTargetOf(repoPage, info);
       if (!target) throw new Error("this repo has nothing to open at this address");
       return target;
@@ -807,6 +897,10 @@ function openDocMenu() {
         ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
       ],
       [
+        ...(shareDialog ? [{ id: "share", label: "Share & access…" }] : []),
+        ...(repoInfo ? [{ id: "repo-settings", label: "Repository settings" }] : []),
+      ],
+      [
         ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
         ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
         ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }] : []),
@@ -829,6 +923,8 @@ function openDocMenu() {
       else if (id === "cleanup") void cleanup?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
       else if (id === "mcad") mcad?.openLink();
+      else if (id === "share") void shareDialog?.open();
+      else if (id === "repo-settings" && repoInfo) location.href = `${repoInfo.url}/-/settings`;
       else if (id === "project-file") projectFileDownload?.();
       else if (id === "update-files") updateFilesDialog?.open();
       else dialog?.open();
@@ -984,9 +1080,13 @@ setFeedbackPage({
     return null;
   },
 });
-// The toolbar's Feedback button: signed-in users (a server without accounts has none)
+// The toolbar's Feedback button & settings popover links: signed-in users (a server without accounts has none)
 loadMe().then(
-  (me) => editorFeedbackButton(!!me?.user),
+  (me) => {
+    signedInMe = me;
+    editorFeedbackButton(!!me?.user);
+    renderPopoverLinks();
+  },
   (e) => console.error("feedback: who is signed in is unknown:", e),
 );
 

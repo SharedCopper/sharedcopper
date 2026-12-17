@@ -4366,3 +4366,323 @@ a.help-btn:focus-visible {
   display: block;
   margin-top: 4px;
 }
+
+/* ---- Editor repo breadcrumbs, Share button, settings popover links & Share dialog ---- */
+
+.repo-crumbs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.repo-crumbs[hidden] {
+  display: none;
+}
+
+.repo-crumb {
+  color: var(--muted);
+  text-decoration: none;
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.repo-crumb:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.repo-crumb-sep {
+  color: var(--border);
+  user-select: none;
+}
+
+.share-btn.is-public {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--accent);
+}
+
+.popover-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.popover-link:hover,
+.popover-link:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.popover-link .ic {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  flex: none;
+}
+
+.popover-link:hover .ic {
+  color: var(--accent);
+}
+
+.share-dialog {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  width: min(520px, calc(100vw - 24px));
+  max-width: 100%;
+}
+
+.share-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.share-shell {
+  display: grid;
+}
+
+.share-shell .dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.share-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-head-title .ic {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.share-head-title h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+}
+
+.share-close {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.share-body {
+  display: grid;
+  gap: 14px;
+  padding: 14px 16px;
+  max-height: min(72vh, 520px);
+  overflow-y: auto;
+}
+
+.share-section {
+  display: grid;
+  gap: 8px;
+}
+
+.share-section + .share-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.share-section-title {
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.share-row {
+  display: grid;
+  gap: 4px;
+}
+
+.share-row-label {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.share-input-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.share-url-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.share-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 4px 10px;
+}
+
+.share-copy-btn .ic {
+  width: 13px;
+  height: 13px;
+}
+
+.share-copy-btn.copied {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.share-vis-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.share-vis-label {
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.share-vis-readonly {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--panel-elev);
+  font-size: 12.5px;
+}
+
+.share-vis-readonly .ic {
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+  flex: none;
+}
+
+.share-people-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--panel-elev);
+}
+
+.share-people-bar .share-note {
+  margin-right: auto;
+}
+
+.share-inline-link {
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.share-inline-link:hover {
+  text-decoration: underline;
+}
+
+.share-invite-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.share-invite-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.share-invite-row input {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+
+.share-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.share-status {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.share-status:empty {
+  display: none;
+}
+
+.share-status.error {
+  color: var(--danger);
+}
+
+.share-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--panel-elev);
+  border-radius: 0 0 12px 12px;
+}
+
+.share-foot-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.share-foot-link:hover {
+  color: var(--text);
+}
+
+.share-foot-link .ic {
+  width: 14px;
+  height: 14px;
+}
+
+@media (max-width: 900px) {
+  .repo-crumbs {
+    display: none;
+  }
+}
