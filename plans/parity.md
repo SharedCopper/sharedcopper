@@ -1245,7 +1245,8 @@ Earlier note (after M11 e2):
 - h. ~~Groups~~ and locking as ops, ~~generators~~, Position Relative To / Array already done (M6); ~~paste
   preview follows the pointer, rotation angle setting, M/D keys~~ (done 2026-12-12 in
   [m4-followups.md](m4-followups.md) items 3-5, 12a; KiCad patch 0108); KiCad 11's geometric constraints (the
-  Constraints panel, the constraint tools, the solver when items move).
+  Constraints panel, the constraint tools, the solver when items move). — in progress, [M11h: KiCad 11 geometric
+  constraints, and locking as ops](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:6d17b7aa-df62-4cb4-bd2c-a4288c32afd0)
 
 Increment c3 (text, text boxes and tables with their properties dialogs) — merged 2026-12-14 (`0dd2ef8`),
 [M11c3](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:0cbaaad4-d535-4813-a427-ed01b4aec8ca); results in
