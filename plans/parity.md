@@ -2384,16 +2384,43 @@ Decisions (increment h, Claude, 2026-12-17, from the source at the pinned commit
   its children; the item under the pointer when nothing is selected. One op group, one undo. (Until now the page sent
   one group per item and locked a mixed selection.)
 
+- **h1 and h2 merge together**, after one full `m10-all.sh` run (about 3 hours on sentinel's shared lock): two runs
+  back to back would hold the lock from M11 b for twice as long.
+
 Steps (increment h1):
-1. [ ] Core `constraint_solve.{h,cpp}`; drag, rotate, flip, move exactly, properties; `EditLock`
-2. [ ] Page: lock actions on `EditLock`; a held move's offset back to the page
+1. [x] Core `constraint_solve.{h,cpp}`; drag, rotate, flip, move exactly, properties; `EditLock`
+2. [x] Page: lock actions on `EditLock`; a held move's offset back to the page
 3. [ ] Smoke: native == wasm, kicad-cli re-save; e2e with two browsers (converge, one undo, a concurrent edit)
 4. [ ] Every suite, merge
 
 Steps (increment h2):
-1. [ ] KiCad patch: `CONSTRAINT_EDIT_TOOL` without a frame, one event per call
-2. [ ] Core module and requests; the page's tools, value entry, Constraints panel, badges
-3. [ ] Smoke, e2e, Gemini 4 Neon review, every suite, merge
+1. [x] KiCad patches 0139 (overlay pick marker) and 0140 (`CONSTRAINT_EDIT_TOOL` without a frame, one event per
+       call); the frame side compiles (`constraint_edit_tool.cpp` and `constraint_overlay.cpp` without
+       `KICAD_WEB_CORE`, syntax only)
+2. [x] Core module (`pcb_constraints.{h,cpp}`) and requests; the page's tools, value entry, Constraints panel, badges
+3. [ ] Smoke (92 steps natively: pass), e2e H8-H16, Gemini 4 Neon review (done), every suite, merge
+
+Findings (increment h):
+- A paste dropped the clipboard board's constraints and points into freed memory: `BOARD::RemoveAll()`'s default
+  types leave out `PCB_CONSTRAINT_T` and `PCB_POINT_T`, so the clip's destructor freed the pasted items (a crash in
+  the next save). `EditPaste` removes those too. pcbnew's paste never deletes the clipboard board (it leaks it), so
+  desktop is not hit.
+- The steps' origin is the board outline's corner, which is not on the 0.1 mm grid drawing snaps to: anchors are
+  compared within 0.1 mm.
+- A circle's anchors are its centre only; an Equal Radius between two circles moves the bigger one (planegcs' choice),
+  so later steps point at the smaller radius.
+- Moving a footprint refills the zones it touches: a move of one footprint is 1 + the zones' ops.
+- native != wasm, two ways (first smoke on three boards): a group's drag, rotate, and flip staged its members in the
+  group's unordered-set order (memory order), so the ops came out in a different order (`StageMoving()` stages them in
+  id order); and a Parallel between two free lines solved about 4 µm apart, because Eigen vectorizes with SSE2 on
+  x86-64 and runs scalar in our wasm. Patch 0141 (`EIGEN_DONT_VECTORIZE` on the vendored Eigen): native then matched
+  the earlier wasm run step for step.
+- On video, footprint 0 is already locked, so locking it with a circle is one op, not two.
+- Gemini 4 Neon's review: took its pick hints (points, not endpoints; Tangent takes ellipses), the hint card's button
+  (Done only once a constraint was made), the panel's "with a problem", "Can't toggle the lock", the tool hint, and
+  the guide's lock, badge, Automatic Constraints and panel wording; kept KiCad's own names (no ellipsis on the valued
+  types, Show Geometric Constraints on Hover Only, Geometric Constraints…) and left out "locked items cannot be
+  deleted" (our Delete doesn't check the lock; whether it should is a question for another day).
 
 ### M12: libraries and library editors  [PCBJam: has]  (needs M9 inc. 4)
 - a. Library tables per project and per user (`sym-lib-table`, `fp-lib-table`), project libraries
