@@ -3,8 +3,9 @@
 # (patches/kicad/*.patch, in name order) as commits on branch `web`.
 #
 # Idempotent: if the checkout already holds exactly this commit + these patches and is clean,
-# it does nothing (so build trees keep their timestamps and rebuild incrementally). Any change
-# to kicad.lock or a patch resets the branch to the pinned commit and re-applies the series.
+# it does nothing (so build trees keep their timestamps and rebuild incrementally). A changed, new
+# or dropped patch re-applies the series from there on: the files only earlier patches touch keep
+# their timestamps. A change to kicad.lock resets the branch to the pinned commit.
 #
 #   scripts/fetch-kicad.sh [dest]        (default dest: build/src/kicad)
 #   KICAD_NO_PATCHES=1 scripts/fetch-kicad.sh build/src/kicad-pristine
@@ -32,6 +33,8 @@ fi
 
 want=$( { echo "$KICAD_COMMIT"; for p in "${patches[@]}"; do sha256sum <"$p"; done; } | sha256sum | cut -c1-16)
 stamp=$SRC/.git/sharedcopper-series
+# One line per applied patch: its sha256 and the commit it became
+applied=$SRC/.git/sharedcopper-applied
 
 g() { git -C "$SRC" -c user.name=SharedCopper -c user.email=build@sharedcopper.invalid "$@"; }
 
@@ -65,19 +68,37 @@ if ! g cat-file -e "$KICAD_COMMIT^{commit}" 2>/dev/null; then
   g fetch -q --depth 1 origin "$KICAD_COMMIT"
 fi
 
-log "resetting branch web to ${KICAD_COMMIT:0:12} and applying ${#patches[@]} patch(es)"
-g am --abort >/dev/null 2>&1 || true
-g checkout -q -f -B web "$KICAD_COMMIT"
-# Only this generated checkout is cleaned; nothing else lives in it.
-g clean -q -fdx
-rm -f "$stamp"
+# The patches already on the branch, in order: the series goes on from the last of them
+kept=0
+base=$KICAD_COMMIT
+lines=()
+if [ -f "$applied" ] && [ "$(head -1 "$applied")" = "$KICAD_COMMIT" ]; then
+  while read -r sum commit; do
+    [ "$kept" -lt "${#patches[@]}" ] || break
+    [ "$sum" = "$(sha256sum <"${patches[$kept]}" | cut -d' ' -f1)" ] || break
+    g cat-file -e "$commit^{commit}" 2>/dev/null || break
+    base=$commit
+    lines+=("$sum $commit")
+    kept=$((kept + 1))
+  done < <(tail -n +2 "$applied")
+fi
 
-for p in "${patches[@]}"; do
+log "setting branch web to ${base:0:12} (the pinned commit and $kept patch(es)) and applying $((${#patches[@]} - kept))"
+g am --abort >/dev/null 2>&1 || true
+g checkout -q -f -B web "$base"
+# Only this generated checkout is cleaned; nothing else lives in it. (What the build wrote into it stays while the
+# branch is continued.)
+if [ "$kept" -gt 0 ]; then g clean -q -fd; else g clean -q -fdx; fi
+rm -f "$stamp"
+printf '%s\n' "$KICAD_COMMIT" ${lines[@]+"${lines[@]}"} >"$applied"
+
+for p in "${patches[@]:$kept}"; do
   echo "  applying $(basename "$p")"
   if ! g am -q --keep-cr --committer-date-is-author-date "$p"; then
     g am --abort || true
     die "patch $(basename "$p") does not apply to ${KICAD_COMMIT:0:12}"
   fi
+  echo "$(sha256sum <"$p" | cut -d' ' -f1) $(g rev-parse HEAD)" >>"$applied"
 done
 
 echo "$want" >"$stamp"

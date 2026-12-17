@@ -600,7 +600,7 @@ Each helper script documents its purpose at the top:
 | Path | What |
 |---|---|
 | `kicad.lock` | Upstream KiCad commit our patches apply to |
-| `scripts/fetch-kicad.sh` | Fetches that commit into `build/src/kicad` and applies `patches/kicad/*.patch` on branch `web` (no-op when already applied) |
+| `scripts/fetch-kicad.sh` | Fetches that commit into `build/src/kicad` and applies `patches/kicad/*.patch` on branch `web` (no-op when already applied; a changed or new patch re-applies the series from there on) |
 | `patches/kicad/` | Our KiCad patch series (GPL, `git format-patch` files) |
 | `scripts/export-kicad-patches.sh` | Regenerates the series from a checkout's `web` branch (we edit in `upstream/kicad`) |
 | `docker/emsdk.Dockerfile` | The wasm toolchain image: `FROM` the toolchain base (`docker/base/toolchain.Dockerfile`: emsdk 6.0.13 by digest + autotools, meson, ninja, ccache, glslang, naga, and emdawnwebgpu) |
