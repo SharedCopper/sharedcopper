@@ -1,0 +1,1768 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 17 Dec 2026 12:51:44 -0800
+Subject: [PATCH] pcbnew tools: author geometric constraints one event at a
+ time without a frame
+
+A host with no PCB frame and no coroutine event loop (a headless core
+whose UI runs elsewhere) could not use pcbnew's own CONSTRAINT_EDIT_TOOL:
+its three pickers wait in the picker tool's loop, its messages go to the
+frame's info bar, a dimensional constraint asks for its value in a modal
+dialog, and its commits are the frame's.
+
+Fold the three pickers (whole shapes, horizontal/vertical, point types)
+into one PICK_RUN: what the next click takes, the click and the motion's
+preview. One pickConstraint() runs it in the picker tool's loop.
+commitConstraint() splits into the checks and value dialog, and the add.
+SetConstraintValue() (board_constraint_adapter) is what the value dialog
+does on OK.
+
+Add HostStart/HostEvent/HostStop: the same run one event at a time,
+snapped as the picker tool snaps. A constraint that needs a value waits
+in HostPending() for HostAnswer(); info bar messages wait in
+HostTakeNotice(); HostSetValue() edits a value; commits come from the
+host's factory (SetHostCommitFactory()). The badge selection, removal,
+hover, visibility and diagnosis calls work without a frame, and the
+badge icons can come from the host (CONSTRAINT_BADGE_ITEM::
+SetIconSource()) where there is no image archive.
+
+Under KICAD_WEB_CORE the tool registers no event handlers and leaves out
+the dialogs, the docked panel and the picker tool. No behaviour change
+with a frame.
+
+Assisted-by: Claude Code
+---
+ .../constraints/board_constraint_adapter.cpp  |   11 +
+ pcbnew/constraints/board_constraint_adapter.h |   12 +
+ pcbnew/dialogs/dialog_constraint_value.cpp    |   11 +-
+ pcbnew/tools/constraint_edit_tool.cpp         | 1070 ++++++++++-------
+ pcbnew/tools/constraint_edit_tool.h           |   89 +-
+ pcbnew/tools/constraint_overlay.cpp           |   19 +-
+ pcbnew/tools/constraint_overlay.h             |    7 +
+ 7 files changed, 795 insertions(+), 424 deletions(-)
+
+diff --git a/pcbnew/constraints/board_constraint_adapter.cpp b/pcbnew/constraints/board_constraint_adapter.cpp
+index 6a0067d708ad33e5639f36606e9bc1140ae0d81c..beb8e72b3c5466b92f99376ea332f683081c420f 100644
+--- a/pcbnew/constraints/board_constraint_adapter.cpp
++++ b/pcbnew/constraints/board_constraint_adapter.cpp
+@@ -59,6 +59,17 @@ static constexpr double STAY_PUT_WEIGHT = 1e-4;
+ static constexpr double CURSOR_WEIGHT = 1e-2;
+ 
+ 
++void SetConstraintValue( BOARD* aBoard, PCB_CONSTRAINT* aConstraint, double aValue, bool aDriving,
++                         const std::function<void( BOARD_ITEM* )>& aBeforeModify )
++{
++    aBeforeModify( aConstraint );
++    aConstraint->SetValue( aValue );
++    aConstraint->SetDriving( aDriving );
++
++    ApplyConstraintImmediately( aBoard, aConstraint, nullptr, aBeforeModify );
++}
++
++
+ bool BoardHasConstraints( BOARD* aBoard )
+ {
+     if( !aBoard )
+diff --git a/pcbnew/constraints/board_constraint_adapter.h b/pcbnew/constraints/board_constraint_adapter.h
+index 54970c6d0bd1541d2738f286cfc968cb6793c396..29c64b7869ac045adb6fa716d38ac39b9eb86514 100644
+--- a/pcbnew/constraints/board_constraint_adapter.h
++++ b/pcbnew/constraints/board_constraint_adapter.h
+@@ -671,6 +671,18 @@ CONSTRAINT_DIAGNOSIS ApplyConstraintImmediately( BOARD* aBoard, const PCB_CONSTR
+                                                  const std::set<KIID>&                     aFixedShapes = {} );
+ 
+ 
++/**
++ * Give @p aConstraint, which is on the board, a value and driving mode, and solve its cluster so the
++ * geometry follows, the way creation does -- otherwise a driving length/radius/angle change is stored
++ * but the shapes keep their old size.
++ *
++ * @param aBeforeModify invoked with the constraint and then each item just before it changes, so the
++ *                      caller can stage it in the commit.
++ */
++void SetConstraintValue( BOARD* aBoard, PCB_CONSTRAINT* aConstraint, double aValue, bool aDriving,
++                         const std::function<void( BOARD_ITEM* )>& aBeforeModify );
++
++
+ /// True if @p aBoard resolves at least one geometric constraint (see CollectResolvedConstraints()).
+ /// Cheap, short-circuiting guard so an unconstrained board pays nothing on every edit.
+ bool BoardHasConstraints( BOARD* aBoard );
+diff --git a/pcbnew/dialogs/dialog_constraint_value.cpp b/pcbnew/dialogs/dialog_constraint_value.cpp
+index cbfc7d5af56ac38aead7a598503461766ac86f6c..67160c0f261f4532922f3e6d4e628d2f0b287223 100644
+--- a/pcbnew/dialogs/dialog_constraint_value.cpp
++++ b/pcbnew/dialogs/dialog_constraint_value.cpp
+@@ -136,14 +136,9 @@ bool EditConstraintValue( PCB_BASE_FRAME* aFrame, PCB_CONSTRAINT* aConstraint, B
+     if( dlg.ShowModal() != wxID_OK )
+         return false;
+ 
+-    aCommit.Modify( aConstraint );
+-    aConstraint->SetValue( dlg.GetConstraintValue() );
+-    aConstraint->SetDriving( dlg.GetDriving() );
+-
+-    // Snap the geometry to the new value in the same commit, the way creation does -- otherwise a
+-    // driving length/radius/angle change is stored but the shapes keep their old size.
+-    ApplyConstraintImmediately( aFrame->GetBoard(), aConstraint, nullptr,
+-                                [&]( BOARD_ITEM* aItem ) { aCommit.Modify( aItem ); } );
++    // Snaps the geometry to the new value in the same commit
++    SetConstraintValue( aFrame->GetBoard(), aConstraint, dlg.GetConstraintValue(), dlg.GetDriving(),
++                        [&]( BOARD_ITEM* aItem ) { aCommit.Modify( aItem ); } );
+ 
+     aCommit.Push( _( "Edit Geometric Constraint" ) );
+     return true;
+diff --git a/pcbnew/tools/constraint_edit_tool.cpp b/pcbnew/tools/constraint_edit_tool.cpp
+index d4509912b5a12af8f297caf5314b77bca8fe0494..b9004c488f0ee906c5b27776a4561670ec994e83 100644
+--- a/pcbnew/tools/constraint_edit_tool.cpp
++++ b/pcbnew/tools/constraint_edit_tool.cpp
+@@ -23,6 +23,7 @@
+ #include <cmath>
+ #include <ranges>
+ #include <set>
++#include <utility>
+ 
+ #include <bitmaps.h>
+ #include <collectors.h>
+@@ -30,6 +31,7 @@
+ #include <tool/tool_manager.h>
+ #include <tool/conditional_menu.h>
+ #include <tool/selection_conditions.h>
++#include <tools/pcb_grid_helper.h>
+ #include <tools/pcb_picker_tool.h>
+ #include <pcb_shape.h>
+ #include <board.h>
+@@ -64,6 +66,353 @@
+ #include <geometry/seg.h>
+ 
+ 
++/**
++ * The picking of one constraint type's items on the canvas, a step per click and motion.  The picker
++ * tool's loop (pickConstraint()) and a host without one (HostStart()) drive it alike.
++ */
++class CONSTRAINT_EDIT_TOOL::PICK_RUN
++{
++public:
++    PICK_RUN( CONSTRAINT_EDIT_TOOL& aTool, PCB_CONSTRAINT_TYPE aType );
++
++    ~PICK_RUN() { clearPreview(); }
++
++    /// Returns false when the tool is done (the point types author one constraint per run).
++    bool Click( const VECTOR2I& aPos );
++
++    /// Outline the element the next click would take so the target is clear before clicking.
++    void Motion( const VECTOR2I& aPos );
++
++    /// True when the next click takes a point anchor (LINEAR's first may take a whole segment too).
++    bool NextIsPoint() const;
++
++    size_t PickedCount() const { return m_members.size(); }
++
++    /// True for the types that are always picked, never made from a selection.
++    bool IsPointType() const { return m_kind == KIND::POINTS; }
++
++private:
++    enum class KIND
++    {
++        SHAPES, ///< a number of whole shapes
++        LINEAR, ///< a whole segment, or two point anchors
++        POINTS  ///< the type's plan of point anchors and whole shapes
++    };
++
++    bool clickShape( const VECTOR2I& aPos );
++    bool clickLinear( const VECTOR2I& aPos );
++    bool clickPoint( const VECTOR2I& aPos );
++
++    void motionShape( const VECTOR2I& aPos );
++    void motionLinear( const VECTOR2I& aPos );
++    void motionPoint( const VECTOR2I& aPos );
++
++    void clearPreview()
++    {
++        if( m_tool.m_overlay )
++            m_tool.m_overlay->ClearPickPreview();
++    }
++
++    BOARD* board() const { return m_tool.board(); }
++
++    /// The constraint of the picked members, which start over.
++    std::unique_ptr<PCB_CONSTRAINT> takeMembers();
++
++    CONSTRAINT_EDIT_TOOL& m_tool;
++    PCB_CONSTRAINT_TYPE   m_type;
++    KIND                  m_kind = KIND::SHAPES;
++    size_t                m_count = 2;           ///< SHAPES: how many
++    bool                  m_allowCircle = false; ///< Whole shapes may be circles, arcs and ellipses.
++
++    /// POINTS: true means click a point anchor and false means click a whole segment.
++    std::vector<bool> m_plan;
++
++    std::vector<CONSTRAINT_MEMBER> m_members;
++    const double                   m_snapTol = pcbIUScale.mmToIU( 1.0 );
++};
++
++
++CONSTRAINT_EDIT_TOOL::PICK_RUN::PICK_RUN( CONSTRAINT_EDIT_TOOL& aTool, PCB_CONSTRAINT_TYPE aType ) :
++        m_tool( aTool ),
++        m_type( aType )
++{
++    switch( aType )
++    {
++    case PCB_CONSTRAINT_TYPE::HORIZONTAL:
++    case PCB_CONSTRAINT_TYPE::VERTICAL:
++        // These also accept two point anchors so levelling a corner needs no segment
++        m_kind = KIND::LINEAR;
++        break;
++
++    case PCB_CONSTRAINT_TYPE::FIXED_LENGTH:
++        m_count = 1;
++        break;
++
++    case PCB_CONSTRAINT_TYPE::FIXED_RADIUS:
++    case PCB_CONSTRAINT_TYPE::ARC_ANGLE:
++        m_count = 1;
++        m_allowCircle = true;
++        break;
++
++    case PCB_CONSTRAINT_TYPE::TANGENT:
++    case PCB_CONSTRAINT_TYPE::CONCENTRIC:
++    case PCB_CONSTRAINT_TYPE::EQUAL_RADIUS:
++        m_allowCircle = true;
++        break;
++
++    case PCB_CONSTRAINT_TYPE::FIXED_POSITION:
++        m_plan = { true };
++        break;
++
++    case PCB_CONSTRAINT_TYPE::COINCIDENT:
++        m_plan = { true, true };
++        break;
++
++    case PCB_CONSTRAINT_TYPE::POINT_ON_LINE:
++        m_plan = { true, false };
++        m_allowCircle = true;
++        break;
++
++    case PCB_CONSTRAINT_TYPE::MIDPOINT:
++        m_plan = { true, false };
++        break;
++
++    case PCB_CONSTRAINT_TYPE::SYMMETRIC:
++        m_plan = { true, true, false };
++        break;
++
++    default:
++        break;
++    }
++
++    if( !m_plan.empty() )
++        m_kind = KIND::POINTS;
++}
++
++
++bool CONSTRAINT_EDIT_TOOL::PICK_RUN::NextIsPoint() const
++{
++    switch( m_kind )
++    {
++    case KIND::LINEAR: return true;
++    case KIND::POINTS: return m_plan[m_members.size()];
++    default:           return false;
++    }
++}
++
++
++std::unique_ptr<PCB_CONSTRAINT> CONSTRAINT_EDIT_TOOL::PICK_RUN::takeMembers()
++{
++    std::unique_ptr<PCB_CONSTRAINT> constraint =
++            std::make_unique<PCB_CONSTRAINT>( m_tool.constraintParent(), m_type );
++
++    for( const CONSTRAINT_MEMBER& member : m_members )
++        constraint->AddMember( member.m_item, member.m_anchor, member.m_index );
++
++    m_members.clear();
++    return constraint;
++}
++
++
++bool CONSTRAINT_EDIT_TOOL::PICK_RUN::Click( const VECTOR2I& aPos )
++{
++    switch( m_kind )
++    {
++    case KIND::LINEAR: return clickLinear( aPos );
++    case KIND::POINTS: return clickPoint( aPos );
++    default:           return clickShape( aPos );
++    }
++}
++
++
++void CONSTRAINT_EDIT_TOOL::PICK_RUN::Motion( const VECTOR2I& aPos )
++{
++    if( !m_tool.m_overlay )
++        return;
++
++    switch( m_kind )
++    {
++    case KIND::LINEAR: motionLinear( aPos ); break;
++    case KIND::POINTS: motionPoint( aPos );  break;
++    default:           motionShape( aPos );  break;
++    }
++}
++
++
++bool CONSTRAINT_EDIT_TOOL::PICK_RUN::clickShape( const VECTOR2I& aPos )
++{
++    std::optional<KIID> target = NearestOutlineShape( board(), aPos, m_snapTol, m_allowCircle );
++
++    if( !target || alg::contains( m_members, CONSTRAINT_MEMBER( *target, CONSTRAINT_ANCHOR::WHOLE ) ) )
++        return true; // nothing new snapped, keep picking
++
++    m_members.emplace_back( *target, CONSTRAINT_ANCHOR::WHOLE );
++
++    if( m_members.size() < m_count )
++    {
++        // Clear the preview of the just consumed target
++        // Not advertised until the next motion event re-derives the pick
++        clearPreview();
++        return true; // need more
++    }
++
++    std::vector<BOARD_ITEM*> items;
++
++    for( const CONSTRAINT_MEMBER& member : m_members )
++    {
++        if( BOARD_ITEM* item = board()->ResolveItem( member.m_item, true ) )
++            items.push_back( item );
++    }
++
++    m_members.clear();
++
++    std::unique_ptr<PCB_CONSTRAINT> constraint =
++            BuildConstraintFromItems( m_tool.constraintParent(), m_type, items );
++
++    if( !constraint )
++    {
++        m_tool.notify( wxString::Format( _( "Cannot form a %s constraint from those items." ),
++                                         ConstraintTypeLabel( m_type ) ) );
++    }
++
++    m_tool.commitConstraint( std::move( constraint ) );
++    return true; // stay active so more can be placed, like the draw tools
++}
++
++
++void CONSTRAINT_EDIT_TOOL::PICK_RUN::motionShape( const VECTOR2I& aPos )
++{
++    std::optional<KIID> target = NearestOutlineShape( board(), aPos, m_snapTol, m_allowCircle );
++
++    // Mirror the click handler rejection so an already picked shape is not advertised
++    // as eligible for the remaining picks
++    if( target && alg::contains( m_members, CONSTRAINT_MEMBER( *target, CONSTRAINT_ANCHOR::WHOLE ) ) )
++        target.reset();
++
++    m_tool.m_overlay->SetPickPreview( target.value_or( niluuid ), true, std::nullopt );
++}
++
++
++bool CONSTRAINT_EDIT_TOOL::PICK_RUN::clickLinear( const VECTOR2I& aPos )
++{
++    // A point under the cursor wins over its segment so clicking a corner starts the two point path
++    // A segment middle has no anchor and takes the whole segment path
++    if( std::optional<CONSTRAINT_MEMBER> anchor =
++                NearestConstraintAnchor( board(), aPos, m_snapTol, m_members ) )
++    {
++        m_members.push_back( *anchor );
++
++        if( m_members.size() < 2 )
++        {
++            clearPreview();
++            return true;   // need the second point
++        }
++
++        m_tool.commitConstraint( takeMembers() );
++        return true;   // stay active so more can be placed, like the draw tools
++    }
++
++    // No anchor snapped before the first point a whole segment authors immediately
++    // Once a point is held only a second point completes the pair
++    if( m_members.empty() )
++    {
++        if( std::optional<KIID> target = NearestOutlineShape( board(), aPos, m_snapTol, false ) )
++        {
++            m_members.emplace_back( *target, CONSTRAINT_ANCHOR::WHOLE );
++            m_tool.commitConstraint( takeMembers() );
++        }
++    }
++
++    return true;
++}
++
++
++void CONSTRAINT_EDIT_TOOL::PICK_RUN::motionLinear( const VECTOR2I& aPos )
++{
++    // Mirror the click handler so the preview shows exactly what the next click takes.
++    if( std::optional<CONSTRAINT_MEMBER> anchor =
++                NearestConstraintAnchor( board(), aPos, m_snapTol, m_members ) )
++    {
++        m_tool.m_overlay->SetPickPreview( anchor->m_item, false,
++                                          ConstraintAnchorPosition( board(), *anchor ) );
++        return;
++    }
++
++    if( m_members.empty() )
++    {
++        if( std::optional<KIID> target = NearestOutlineShape( board(), aPos, m_snapTol, false ) )
++        {
++            m_tool.m_overlay->SetPickPreview( *target, true, std::nullopt );
++            return;
++        }
++    }
++
++    clearPreview();
++}
++
++
++bool CONSTRAINT_EDIT_TOOL::PICK_RUN::clickPoint( const VECTOR2I& aPos )
++{
++    if( NextIsPoint() )
++    {
++        // Exclude already picked handles so the same shape and anchor cannot repeat
++        // while a coincident but distinct endpoint stays reachable
++        std::optional<CONSTRAINT_MEMBER> anchor =
++                NearestConstraintAnchor( board(), aPos, m_snapTol, m_members );
++
++        if( !anchor )
++            return true;   // nothing snapped; keep picking
++
++        m_members.push_back( *anchor );
++    }
++    else // wants a whole shape
++    {
++        std::optional<KIID> target = NearestOutlineShape( board(), aPos, m_snapTol, m_allowCircle );
++
++        if( !target )
++            return true;
++
++        m_members.emplace_back( *target, CONSTRAINT_ANCHOR::WHOLE );
++    }
++
++    if( m_members.size() < m_plan.size() )
++    {
++        // Clear the preview of the just consumed target
++        // Not advertised until the next motion event re-derives the pick
++        clearPreview();
++        return true;   // need more picks
++    }
++
++    m_tool.commitConstraint( takeMembers() );
++    return false;   // done
++}
++
++
++void CONSTRAINT_EDIT_TOOL::PICK_RUN::motionPoint( const VECTOR2I& aPos )
++{
++    KIID                    element = niluuid;
++    bool                    whole = true;
++    std::optional<VECTOR2I> anchorPos;
++
++    if( NextIsPoint() )
++    {
++        if( std::optional<CONSTRAINT_MEMBER> anchor =
++                    NearestConstraintAnchor( board(), aPos, m_snapTol, m_members ) )
++        {
++            element = anchor->m_item;
++            whole = false;
++            anchorPos = ConstraintAnchorPosition( board(), *anchor );
++        }
++    }
++    else if( std::optional<KIID> target = NearestOutlineShape( board(), aPos, m_snapTol, m_allowCircle ) )
++    {
++        element = *target;
++    }
++
++    m_tool.m_overlay->SetPickPreview( element, whole, anchorPos );
++}
++
++
+ CONSTRAINT_EDIT_TOOL::CONSTRAINT_EDIT_TOOL() :
+         PCB_TOOL_BASE( "pcbnew.ConstraintEditor" ),
+         m_selectionTool( nullptr ),
+@@ -72,8 +421,92 @@ CONSTRAINT_EDIT_TOOL::CONSTRAINT_EDIT_TOOL() :
+ }
+ 
+ 
++CONSTRAINT_EDIT_TOOL::~CONSTRAINT_EDIT_TOOL() = default;
++
++
++std::unique_ptr<BOARD_COMMIT> CONSTRAINT_EDIT_TOOL::makeCommit()
++{
++    if( m_hostCommits )
++        return m_hostCommits();
++
++    return std::make_unique<BOARD_COMMIT>( this );
++}
++
++
++void CONSTRAINT_EDIT_TOOL::notify( const wxString& aMessage, bool aShowCloseButton )
++{
++    if( frame() )
++        frame()->ShowInfoBarWarning( aMessage, aShowCloseButton );
++    else
++        m_hostNotice = aMessage;
++}
++
++
++PCBNEW_SETTINGS::DISPLAY_OPTIONS* CONSTRAINT_EDIT_TOOL::constraintDisplay() const
++{
++    PCBNEW_SETTINGS* cfg = frame() ? frame()->GetPcbNewSettings()
++                                   : GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
++
++    return cfg ? &cfg->m_Display : nullptr;
++}
++
++
++#ifndef KICAD_WEB_CORE
++
++static PANEL_CONSTRAINTS* constraintsPanel( EDA_BASE_FRAME* aFrame )
++{
++    PCB_EDIT_FRAME* pcbFrame = dynamic_cast<PCB_EDIT_FRAME*>( aFrame );
++    return pcbFrame ? pcbFrame->GetConstraintsPanel() : nullptr;
++}
++
++
++bool CONSTRAINT_EDIT_TOOL::panelShown() const
++{
++    PANEL_CONSTRAINTS* panel = constraintsPanel( frame() );
++    return panel && panel->IsShownOnScreen();
++}
++
++
++void CONSTRAINT_EDIT_TOOL::panelSelect( const KIID& aId )
++{
++    if( PANEL_CONSTRAINTS* panel = constraintsPanel( frame() ) )
++        panel->SelectConstraint( aId );
++}
++
++
++void CONSTRAINT_EDIT_TOOL::panelRefresh( const BOARD_CONSTRAINT_DIAGNOSTICS& aDiag )
++{
++    if( PANEL_CONSTRAINTS* panel = constraintsPanel( frame() ) )
++        panel->RefreshList( aDiag );
++}
++
++#else
++
++// A core without pcbnew's windows: the host reads HostDiagnosis() for a panel of its own
++
++bool CONSTRAINT_EDIT_TOOL::panelShown() const
++{
++    return false;
++}
++
++
++void CONSTRAINT_EDIT_TOOL::panelSelect( const KIID& )
++{
++}
++
++
++void CONSTRAINT_EDIT_TOOL::panelRefresh( const BOARD_CONSTRAINT_DIAGNOSTICS& )
++{
++}
++
++#endif
++
++
+ void CONSTRAINT_EDIT_TOOL::Reset( RESET_REASON aReason )
+ {
++    // A host's picking draws in the overlay and refers to the board's items
++    HostStop();
++
+     // The board (and its view) is being torn down or reloaded; drop the overlay so it does not
+     // dangle on a stale view.
+     m_overlay.reset();
+@@ -96,12 +529,13 @@ void CONSTRAINT_EDIT_TOOL::Reset( RESET_REASON aReason )
+ 
+     // The overlay is long-lived so hover can reveal constraints at any time; the sticky setting only
+     // chooses whether it always shows everything (ALWAYS) or reveals on hover (HOVER).
+-    if( frame() && board() && getView() )
++    if( ( frame() || m_hostCommits ) && board() && getView() )
+     {
++        PCBNEW_SETTINGS::DISPLAY_OPTIONS* display = constraintDisplay();
++
+         m_overlay = std::make_unique<CONSTRAINT_OVERLAY>( board(), getView() );
+-        m_overlay->SetVisibilityMode( frame()->GetPcbNewSettings()->m_Display.m_ShowConstraints
+-                                              ? OVERLAY_MODE::ALWAYS
+-                                              : OVERLAY_MODE::HOVER );
++        m_overlay->SetVisibilityMode( display && display->m_ShowConstraints ? OVERLAY_MODE::ALWAYS
++                                                                            : OVERLAY_MODE::HOVER );
+     }
+ 
+     refreshDiagnostics();   // marks the diagnosis dirty and re-renders
+@@ -164,13 +598,7 @@ void CONSTRAINT_EDIT_TOOL::setSelectedConstraint( PCB_CONSTRAINT* aConstraint )
+     updateHighlightedConstraintMembers( aConstraint );
+ 
+     if( aConstraint )
+-    {
+-        if( PCB_EDIT_FRAME* pcbFrame = dynamic_cast<PCB_EDIT_FRAME*>( frame() ) )
+-        {
+-            if( PANEL_CONSTRAINTS* panel = pcbFrame->GetConstraintsPanel() )
+-                panel->SelectConstraint( aConstraint->m_Uuid );
+-        }
+-    }
++        panelSelect( aConstraint->m_Uuid );
+ 
+     updateConstraintMsgPanel( aConstraint );
+ }
+@@ -282,20 +710,13 @@ void CONSTRAINT_EDIT_TOOL::renderConstraintViews()
+     // The overlay tint/badges, the info bar, and the docked list all read the same board-wide
+     // diagnosis; solve it once here and hand the result to each so a model change costs one solve,
+     // not one per view.  Refresh the panel only while it is shown so a hidden pane costs nothing.
+-    PANEL_CONSTRAINTS* panel = nullptr;
+-
+-    if( PCB_EDIT_FRAME* pcbFrame = dynamic_cast<PCB_EDIT_FRAME*>( frame() ) )
+-        panel = pcbFrame->GetConstraintsPanel();
+-
+-    bool panelShown = panel && panel->IsShownOnScreen();
+-
+     // With a long-lived overlay, only actually solve when something reads the result: ALWAYS mode, an
+     // active hover, or the docked panel.  A HOVER-idle canvas costs nothing.
+     bool overlayActive = m_overlay
+                          && ( m_overlay->GetVisibilityMode() == OVERLAY_MODE::ALWAYS
+                               || m_overlay->GetHoverShape() != niluuid );
+ 
+-    if( !overlayActive && !panelShown )
++    if( !overlayActive && !panelShown() )
+     {
+         if( m_overlay )
+         {
+@@ -469,11 +890,8 @@ void CONSTRAINT_EDIT_TOOL::applyDiagnostics( const BOARD_CONSTRAINT_DIAGNOSTICS&
+     // The constraint shadow layer draws only for items in this set a constant time gate at draw time
+     updateConstrainedItems( aDiag );
+ 
+-    if( PCB_EDIT_FRAME* pcbFrame = dynamic_cast<PCB_EDIT_FRAME*>( frame() ) )
+-    {
+-        if( PANEL_CONSTRAINTS* panel = pcbFrame->GetConstraintsPanel(); panel && panel->IsShownOnScreen() )
+-            panel->RefreshList( aDiag );
+-    }
++    if( panelShown() )
++        panelRefresh( aDiag );
+ }
+ 
+ 
+@@ -488,9 +906,9 @@ void CONSTRAINT_EDIT_TOOL::removeConstraint( PCB_CONSTRAINT* aConstraint )
+             members.push_back( shape );
+     }
+ 
+-    BOARD_COMMIT commit( this );
+-    commit.Remove( aConstraint );
+-    commit.Push( _( "Remove Geometric Constraint" ) );
++    std::unique_ptr<BOARD_COMMIT> commit = makeCommit();
++    commit->Remove( aConstraint );
++    commit->Push( _( "Remove Geometric Constraint" ) );
+ 
+     SolveAfterMove( members );
+ 
+@@ -516,9 +934,11 @@ void CONSTRAINT_EDIT_TOOL::RemoveConstraintById( const KIID& aId )
+ 
+ void CONSTRAINT_EDIT_TOOL::editConstraint( PCB_CONSTRAINT* aConstraint )
+ {
+-    if( !aConstraint )
++    // Without a frame the host asks for the value (HostSetValue())
++    if( !aConstraint || !frame() )
+         return;
+ 
++#ifndef KICAD_WEB_CORE
+     BOARD_COMMIT commit( this );
+ 
+     if( EditConstraintValue( frame(), aConstraint, commit ) )
+@@ -533,6 +953,7 @@ void CONSTRAINT_EDIT_TOOL::editConstraint( PCB_CONSTRAINT* aConstraint )
+ 
+         refreshDiagnostics();
+     }
++#endif
+ }
+ 
+ 
+@@ -584,7 +1005,7 @@ void CONSTRAINT_EDIT_TOOL::HighlightConstraintMembers( const KIID& aId, int aMem
+         std::ranges::for_each( members, selectMember );
+ 
+     // Zoom to what we just selected so the affected items fill the view.
+-    if( !m_selectionTool->GetSelection().Empty() )
++    if( frame() && !m_selectionTool->GetSelection().Empty() )
+         m_toolMgr->RunAction( ACTIONS::zoomFitSelection );
+ 
+     // Set this after selecting, which clears the isolate.
+@@ -632,7 +1053,7 @@ void CONSTRAINT_EDIT_TOOL::finishConstraintCommit( BOARD_COMMIT& aCommit,
+ 
+     refreshDiagnostics();
+ 
+-    if( aAdded.empty() || !frame() )
++    if( aAdded.empty() || ( !frame() && !m_hostCommits ) )
+         return;
+ 
+     // A locked shape is a fixed reference the solver may not move.  If every referenced item is
+@@ -642,9 +1063,9 @@ void CONSTRAINT_EDIT_TOOL::finishConstraintCommit( BOARD_COMMIT& aCommit,
+     if( aAdded.front()->GetConstraintType() != PCB_CONSTRAINT_TYPE::FIXED_POSITION
+         && allMembersLocked( aAdded.front() ) )
+     {
+-        frame()->ShowInfoBarWarning( _( "All items referenced by this constraint are locked, so the constraint cannot "
+-                                        "move any geometry." ),
+-                                     true );
++        notify( _( "All items referenced by this constraint are locked, so the constraint cannot "
++                   "move any geometry." ),
++                true );
+         return;
+     }
+ 
+@@ -657,17 +1078,17 @@ void CONSTRAINT_EDIT_TOOL::finishConstraintCommit( BOARD_COMMIT& aCommit,
+     {
+         if( alg::contains( diag.conflicting, added->m_Uuid ) )
+         {
+-            frame()->ShowInfoBarWarning( _( "The new geometric constraint conflicts with existing constraints and "
+-                                            "could not be satisfied." ),
+-                                         true );
++            notify( _( "The new geometric constraint conflicts with existing constraints and "
++                       "could not be satisfied." ),
++                    true );
+             return;
+         }
+ 
+         if( alg::contains( diag.errored, added->m_Uuid ) )
+         {
+-            frame()->ShowInfoBarWarning( _( "The new geometric constraint could not be applied to the referenced "
+-                                            "items." ),
+-                                         true );
++            notify( _( "The new geometric constraint could not be applied to the referenced "
++                       "items." ),
++                    true );
+             return;
+         }
+     }
+@@ -727,20 +1148,20 @@ void CONSTRAINT_EDIT_TOOL::solveAddedConstraint( PCB_CONSTRAINT* aConstraint )
+     // This solve runs after the add was pushed because SolveCluster gathers the cluster from
+     // board->Constraints(), and BOARD_COMMIT only makes the constraint live at Push time.
+     // APPEND_UNDO folds the snap into the add so creating a constraint is a single undoable action.
+-    BOARD_COMMIT            commit( this );
+-    std::vector<PCB_SHAPE*> modified;
++    std::unique_ptr<BOARD_COMMIT> commit = makeCommit();
++    std::vector<PCB_SHAPE*>       modified;
+ 
+     ApplyConstraintImmediately(
+             board(), aConstraint, &modified,
+             [&]( BOARD_ITEM* aItem )
+             {
+-                commit.Modify( aItem );
++                commit->Modify( aItem );
+             },
+             ConstraintReferenceShapes( board(), aConstraint ) );
+ 
+     // Push if the snap moved a shape or re-measured a reference value in this cluster.
+-    if( !commit.Empty() )
+-        commit.Push( _( "Apply Geometric Constraint" ), APPEND_UNDO );
++    if( !commit->Empty() )
++        commit->Push( _( "Apply Geometric Constraint" ), APPEND_UNDO );
+ }
+ 
+ 
+@@ -749,17 +1170,17 @@ void CONSTRAINT_EDIT_TOOL::SolveAfterMove( const std::vector<PCB_SHAPE*>& aShape
+     if( aShapes.empty() || !board() || !BoardHasConstraints( board() ) )
+         return;
+ 
+-    BOARD_COMMIT            commit( this );
+-    std::vector<PCB_SHAPE*> modified;
++    std::unique_ptr<BOARD_COMMIT> commit = makeCommit();
++    std::vector<PCB_SHAPE*>       modified;
+ 
+     ReSolveShapeClusters( board(), aShapes, &modified,
+                           [&]( BOARD_ITEM* aItem )
+                           {
+-                              commit.Modify( aItem );
++                              commit->Modify( aItem );
+                           } );
+ 
+-    if( !commit.Empty() )
+-        commit.Push( _( "Apply Geometric Constraint" ), APPEND_UNDO );
++    if( !commit->Empty() )
++        commit->Push( _( "Apply Geometric Constraint" ), APPEND_UNDO );
+ 
+     DiagnoseAfterMove( aShapes );
+ }
+@@ -770,17 +1191,17 @@ void CONSTRAINT_EDIT_TOOL::SolveAfterEdit( const std::vector<PCB_SHAPE*>& aShape
+     if( aShapes.empty() || !board() || !BoardHasConstraints( board() ) )
+         return;
+ 
+-    BOARD_COMMIT            commit( this );
+-    std::vector<PCB_SHAPE*> modified;
++    std::unique_ptr<BOARD_COMMIT> commit = makeCommit();
++    std::vector<PCB_SHAPE*>       modified;
+ 
+     ReSolveShapeClustersHoldingEdited( board(), aShapes, &modified,
+                                        [&]( BOARD_ITEM* aItem )
+                                        {
+-                                           commit.Modify( aItem );
++                                           commit->Modify( aItem );
+                                        } );
+ 
+-    if( !commit.Empty() )
+-        commit.Push( _( "Apply Geometric Constraint" ), APPEND_UNDO );
++    if( !commit->Empty() )
++        commit->Push( _( "Apply Geometric Constraint" ), APPEND_UNDO );
+ 
+     DiagnoseAfterMove( aShapes );
+ }
+@@ -806,8 +1227,8 @@ void CONSTRAINT_EDIT_TOOL::DiagnoseAfterMove( const std::vector<PCB_SHAPE*>& aSh
+                 return it != diag.shapeStates.end() && it->second == CONSTRAINT_STATE::OVER_CONSTRAINED;
+             } );
+ 
+-    if( overConstrained && frame() )
+-        frame()->ShowInfoBarWarning( _( "A geometric constraint could not be satisfied by this edit." ), true );
++    if( overConstrained )
++        notify( _( "A geometric constraint could not be satisfied by this edit." ), true );
+ }
+ 
+ 
+@@ -827,8 +1248,8 @@ int CONSTRAINT_EDIT_TOOL::ShowConstraints( const TOOL_EVENT& aEvent )
+             m_overlay->SetHoverShape( niluuid );   // hover mode starts hidden until a hover
+ 
+         // Remember the choice so it persists across board reloads and sessions.
+-        if( frame() )
+-            frame()->GetPcbNewSettings()->m_Display.m_ShowConstraints = always;
++        if( PCBNEW_SETTINGS::DISPLAY_OPTIONS* display = constraintDisplay() )
++            display->m_ShowConstraints = always;
+     }
+ 
+     refreshDiagnostics();
+@@ -838,6 +1259,7 @@ int CONSTRAINT_EDIT_TOOL::ShowConstraints( const TOOL_EVENT& aEvent )
+ 
+ int CONSTRAINT_EDIT_TOOL::ManageConstraints( const TOOL_EVENT& )
+ {
++#ifndef KICAD_WEB_CORE
+     // In the board editor the constraint list is a dockable pane; the footprint editor (which has
+     // no such pane) falls back to the modal list dialog.
+     if( PCB_EDIT_FRAME* pcbFrame = dynamic_cast<PCB_EDIT_FRAME*>( frame() ) )
+@@ -862,6 +1284,7 @@ int CONSTRAINT_EDIT_TOOL::ManageConstraints( const TOOL_EVENT& )
+ 
+     DIALOG_CONSTRAINT_LIST dlg( frame(), board(), highlight, remove );
+     dlg.ShowModal();
++#endif
+ 
+     return 0;
+ }
+@@ -869,7 +1292,8 @@ int CONSTRAINT_EDIT_TOOL::ManageConstraints( const TOOL_EVENT& )
+ 
+ int CONSTRAINT_EDIT_TOOL::ToggleAutoConstraints( const TOOL_EVENT& )
+ {
+-    if( frame()->IsType( FRAME_PCB_EDITOR ) )
++    // Without a frame (a host's board editor tools), the board editor's setting, as GetAutoConstraints()
++    if( frame() ? frame()->IsType( FRAME_PCB_EDITOR ) : !m_isFootprintEditor )
+     {
+         PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
+         cfg->m_AutoConstraints = !cfg->m_AutoConstraints;
+@@ -901,6 +1325,10 @@ bool CONSTRAINT_EDIT_TOOL::Init()
+     if( !m_selectionTool )
+         return false;
+ 
++    // Without a frame (a host's tool) there is no context menu
++    if( !frame() )
++        return true;
++
+     using S_C = SELECTION_CONDITIONS;
+ 
+     static const std::vector<KICAD_T> segmentType = { PCB_SHAPE_LOCATE_SEGMENT_T };
+@@ -1061,47 +1489,52 @@ bool CONSTRAINT_EDIT_TOOL::Init()
+ }
+ 
+ 
+-int CONSTRAINT_EDIT_TOOL::AddConstraint( const TOOL_EVENT& aEvent )
++std::unique_ptr<PCB_CONSTRAINT> CONSTRAINT_EDIT_TOOL::constraintFromSelection( PCB_CONSTRAINT_TYPE aType )
+ {
+-    PCB_CONSTRAINT_TYPE  type = aEvent.Parameter<PCB_CONSTRAINT_TYPE>();
+-    const PCB_SELECTION& selection = m_selectionTool->GetSelection();
+-
+     std::vector<BOARD_ITEM*> items;
+ 
+-    for( EDA_ITEM* item : selection )
++    for( EDA_ITEM* item : m_selectionTool->GetSelection() )
+     {
+         if( item->IsBOARD_ITEM() )
+             items.push_back( static_cast<BOARD_ITEM*>( item ) );
+     }
+ 
+-    std::unique_ptr<PCB_CONSTRAINT> constraint =
+-            BuildConstraintFromItems( constraintParent(), type, items );
++    std::unique_ptr<PCB_CONSTRAINT> constraint = BuildConstraintFromItems( constraintParent(), aType, items );
+ 
+-    // A valid selection builds right away (the context-menu path).  Otherwise drop into click-to-pick
+-    // so the toolbar and hotkeys can author a constraint by clicking the items on the canvas.
+-    if( !constraint )
++    // Switching to click-to-pick silently reads as the tool ignoring the selection, so say what
++    // the type wanted.  Only when something was selected: an empty one is the normal toolbar path.
++    if( !constraint && !items.empty() )
+     {
+-        // Switching to click-to-pick silently reads as the tool ignoring the selection, so say what
+-        // the type wanted.  Only when something was selected: an empty one is the normal toolbar path.
+-        if( !items.empty() && frame() )
+-        {
+-            if( wxString hint = ConstraintSelectionHint( type ); !hint.IsEmpty() )
+-                frame()->ShowInfoBarWarning( hint );
+-        }
++        if( wxString hint = ConstraintSelectionHint( aType ); !hint.IsEmpty() )
++            notify( hint );
++    }
+ 
+-        // Horizontal and vertical also accept two point anchors so levelling a corner needs no segment
+-        // The linear picker offers both paths
+-        if( type == PCB_CONSTRAINT_TYPE::HORIZONTAL || type == PCB_CONSTRAINT_TYPE::VERTICAL )
+-            return pickLinearConstraint( type, aEvent );
++    return constraint;
++}
+ 
+-        return pickShapeConstraint( type, aEvent );
+-    }
++
++int CONSTRAINT_EDIT_TOOL::AddConstraint( const TOOL_EVENT& aEvent )
++{
++    PCB_CONSTRAINT_TYPE type = aEvent.Parameter<PCB_CONSTRAINT_TYPE>();
++
++    // A valid selection builds right away (the context-menu path).  Otherwise drop into click-to-pick
++    // so the toolbar and hotkeys can author a constraint by clicking the items on the canvas.
++    std::unique_ptr<PCB_CONSTRAINT> constraint = constraintFromSelection( type );
++
++    if( !constraint )
++        return pickConstraint( type, aEvent );
+ 
+     commitConstraint( std::move( constraint ) );
+     return 0;
+ }
+ 
+ 
++int CONSTRAINT_EDIT_TOOL::AddPointConstraint( const TOOL_EVENT& aEvent )
++{
++    return pickConstraint( aEvent.Parameter<PCB_CONSTRAINT_TYPE>(), aEvent );
++}
++
++
+ bool CONSTRAINT_EDIT_TOOL::commitConstraint( std::unique_ptr<PCB_CONSTRAINT> aConstraint )
+ {
+     if( !aConstraint )
+@@ -1109,9 +1542,7 @@ bool CONSTRAINT_EDIT_TOOL::commitConstraint( std::unique_ptr<PCB_CONSTRAINT> aCo
+ 
+     if( isDuplicateConstraint( aConstraint.get() ) )
+     {
+-        if( frame() )
+-            frame()->ShowInfoBarWarning( _( "An identical geometric constraint already exists." ) );
+-
++        notify( _( "An identical geometric constraint already exists." ) );
+         return false;
+     }
+ 
+@@ -1130,65 +1561,63 @@ bool CONSTRAINT_EDIT_TOOL::commitConstraint( std::unique_ptr<PCB_CONSTRAINT> aCo
+         if( auto it = m_lastConstraintDriving.find( type ); it != m_lastConstraintDriving.end() )
+             driving = it->second;
+ 
++        if( !frame() )
++        {
++            // The host asks for the value; HostAnswer() goes on from here
++            aConstraint->SetValue( initial );
++            aConstraint->SetDriving( driving );
++            m_hostPending = std::move( aConstraint );
++            return false;
++        }
++
++#ifndef KICAD_WEB_CORE
+         DIALOG_CONSTRAINT_VALUE dlg( frame(), type, initial, driving );
+ 
+         if( dlg.ShowModal() != wxID_OK )
+             return false;
+ 
+-        aConstraint->SetValue( dlg.GetConstraintValue() );
+-        aConstraint->SetDriving( dlg.GetDriving() );
+-
+-        m_lastConstraintValue[type] = dlg.GetConstraintValue();
+-        m_lastConstraintDriving[type] = dlg.GetDriving();
++        addValuedConstraint( std::move( aConstraint ), dlg.GetConstraintValue(), dlg.GetDriving() );
++#endif
++        return true;
+     }
+ 
+-    PCB_CONSTRAINT* added = aConstraint.get();
++    addConstraint( std::move( aConstraint ) );
++    return true;
++}
+ 
+-    BOARD_COMMIT commit( this );
+-    commit.Add( aConstraint.release() );
+-    finishConstraintCommit( commit, { added } );
+ 
+-    return true;
++void CONSTRAINT_EDIT_TOOL::addValuedConstraint( std::unique_ptr<PCB_CONSTRAINT> aConstraint, double aValue,
++                                                bool aDriving )
++{
++    aConstraint->SetValue( aValue );
++    aConstraint->SetDriving( aDriving );
++
++    m_lastConstraintValue[aConstraint->GetConstraintType()] = aValue;
++    m_lastConstraintDriving[aConstraint->GetConstraintType()] = aDriving;
++
++    addConstraint( std::move( aConstraint ) );
+ }
+ 
+ 
+-int CONSTRAINT_EDIT_TOOL::pickShapeConstraint( PCB_CONSTRAINT_TYPE aType, const TOOL_EVENT& aEvent )
++void CONSTRAINT_EDIT_TOOL::addConstraint( std::unique_ptr<PCB_CONSTRAINT> aConstraint )
+ {
+-    int  count = 2;
+-    bool allowCircle = false;
++    PCB_CONSTRAINT* added = aConstraint.get();
++
++    std::unique_ptr<BOARD_COMMIT> commit = makeCommit();
++    commit->Add( aConstraint.release() );
++    finishConstraintCommit( *commit, { added } );
++}
+ 
+-    switch( aType )
+-    {
+-    case PCB_CONSTRAINT_TYPE::HORIZONTAL:
+-    case PCB_CONSTRAINT_TYPE::VERTICAL:
+-    case PCB_CONSTRAINT_TYPE::FIXED_LENGTH:
+-        count = 1;
+-        allowCircle = false;
+-        break;
+-    case PCB_CONSTRAINT_TYPE::FIXED_RADIUS:
+-    case PCB_CONSTRAINT_TYPE::ARC_ANGLE:
+-        count = 1;
+-        allowCircle = true;
+-        break;
+-    case PCB_CONSTRAINT_TYPE::TANGENT:
+-    case PCB_CONSTRAINT_TYPE::CONCENTRIC:
+-    case PCB_CONSTRAINT_TYPE::EQUAL_RADIUS:
+-        count = 2;
+-        allowCircle = true;
+-        break;
+-    default:
+-        count = 2;
+-        allowCircle = false;
+-        break;
+-    }
+ 
++int CONSTRAINT_EDIT_TOOL::pickConstraint( PCB_CONSTRAINT_TYPE aType, const TOOL_EVENT& aEvent )
++{
++#ifndef KICAD_WEB_CORE
+     PCB_PICKER_TOOL* picker = m_toolMgr->GetTool<PCB_PICKER_TOOL>();
+ 
+     if( !picker )
+         return 0;
+ 
+-    std::vector<KIID> picked;
+-    const double      snapTol = pcbIUScale.mmToIU( 1.0 );
++    PICK_RUN run( *this, aType );
+ 
+     Activate();
+     picker->SetCursor( KICURSOR::BULLSEYE );
+@@ -1198,62 +1627,13 @@ int CONSTRAINT_EDIT_TOOL::pickShapeConstraint( PCB_CONSTRAINT_TYPE aType, const
+     picker->SetClickHandler(
+             [&]( const VECTOR2D& aPoint ) -> bool
+             {
+-                VECTOR2I            pos( KiROUND( aPoint.x ), KiROUND( aPoint.y ) );
+-                std::optional<KIID> target = NearestOutlineShape( board(), pos, snapTol, allowCircle );
+-
+-                if( !target || alg::contains( picked, *target ) )
+-                    return true; // nothing new snapped, keep picking
+-
+-                picked.push_back( *target );
+-
+-                if( static_cast<int>( picked.size() ) < count )
+-                {
+-                    // Clear the preview of the just consumed target
+-                    // Not advertised until the next motion event re-derives the pick
+-                    if( m_overlay )
+-                        m_overlay->ClearPickPreview();
+-
+-                    return true; // need more
+-                }
+-
+-                std::vector<BOARD_ITEM*> items;
+-
+-                for( const KIID& id : picked )
+-                {
+-                    if( BOARD_ITEM* item = board()->ResolveItem( id, true ) )
+-                        items.push_back( item );
+-                }
+-
+-                std::unique_ptr<PCB_CONSTRAINT> constraint =
+-                        BuildConstraintFromItems( constraintParent(), aType, items );
+-
+-                if( !constraint && frame() )
+-                {
+-                    frame()->ShowInfoBarWarning( wxString::Format( _( "Cannot form a %s constraint from those items." ),
+-                                                                   ConstraintTypeLabel( aType ) ) );
+-                }
+-
+-                commitConstraint( std::move( constraint ) );
+-                picked.clear();
+-                return true; // stay active so more can be placed, like the draw tools
++                return run.Click( VECTOR2I( KiROUND( aPoint.x ), KiROUND( aPoint.y ) ) );
+             } );
+ 
+-    // Outline the element the next pick would take so the target is clear before clicking
+     picker->SetMotionHandler(
+             [&]( const VECTOR2D& aPoint )
+             {
+-                if( !m_overlay )
+-                    return;
+-
+-                VECTOR2I            pos( KiROUND( aPoint.x ), KiROUND( aPoint.y ) );
+-                std::optional<KIID> target = NearestOutlineShape( board(), pos, snapTol, allowCircle );
+-
+-                // Mirror the click handler rejection so an already picked shape is not advertised
+-                // as eligible for the remaining picks
+-                if( target && alg::contains( picked, *target ) )
+-                    target.reset();
+-
+-                m_overlay->SetPickPreview( target.value_or( niluuid ), true, std::nullopt );
++                run.Motion( VECTOR2I( KiROUND( aPoint.x ), KiROUND( aPoint.y ) ) );
+             } );
+ 
+     bool done = false;
+@@ -1266,6 +1646,7 @@ int CONSTRAINT_EDIT_TOOL::pickShapeConstraint( PCB_CONSTRAINT_TYPE aType, const
+ 
+     m_toolMgr->RunAction( ACTIONS::pickerTool, &aEvent );
+ 
++    // RunAction returns before picking ends. Wait so the handlers' captures stay alive.
+     while( !done )
+     {
+         if( TOOL_EVENT* evt = Wait() )
+@@ -1275,287 +1656,155 @@ int CONSTRAINT_EDIT_TOOL::pickShapeConstraint( PCB_CONSTRAINT_TYPE aType, const
+     }
+ 
+     picker->ClearHandlers();
+-
+-    if( m_overlay )
+-        m_overlay->ClearPickPreview();
++#endif
+ 
+     return 0;
+ }
+ 
+ 
+-int CONSTRAINT_EDIT_TOOL::pickLinearConstraint( PCB_CONSTRAINT_TYPE aType, const TOOL_EVENT& aEvent )
++void CONSTRAINT_EDIT_TOOL::SetHostCommitFactory( std::function<std::unique_ptr<BOARD_COMMIT>()> aCommits )
+ {
+-    PCB_PICKER_TOOL* picker = m_toolMgr->GetTool<PCB_PICKER_TOOL>();
+-
+-    if( !picker )
+-        return 0;
+-
+-    // Empty until the first pick is a point then holds that point while the second is chosen
+-    std::vector<CONSTRAINT_MEMBER> members;
+-    const double                   snapTol = pcbIUScale.mmToIU( 1.0 );
+-
+-    Activate();
+-    picker->SetCursor( KICURSOR::BULLSEYE );
+-    picker->SetSnapping( true );
+-    picker->ClearHandlers();
+-
+-    auto commitPointPair = [&]()
+-    {
+-        std::unique_ptr<PCB_CONSTRAINT> constraint =
+-                std::make_unique<PCB_CONSTRAINT>( constraintParent(), aType );
+-
+-        for( const CONSTRAINT_MEMBER& member : members )
+-            constraint->AddMember( member.m_item, member.m_anchor, member.m_index );
+-
+-        commitConstraint( std::move( constraint ) );
+-    };
+-
+-    picker->SetClickHandler(
+-            [&]( const VECTOR2D& aPoint ) -> bool
+-            {
+-                VECTOR2I pos( KiROUND( aPoint.x ), KiROUND( aPoint.y ) );
+-
+-                // A point under the cursor wins over its segment so clicking a corner starts the two point path
+-                // A segment middle has no anchor and takes the whole segment path
+-                std::optional<CONSTRAINT_MEMBER> anchor =
+-                        NearestConstraintAnchor( board(), pos, snapTol, members );
+-
+-                if( anchor )
+-                {
+-                    members.push_back( *anchor );
+-
+-                    if( members.size() < 2 )
+-                    {
+-                        if( m_overlay )
+-                            m_overlay->ClearPickPreview();
+-
+-                        return true;   // need the second point
+-                    }
+-
+-                    commitPointPair();
+-                    members.clear();
+-                    return true;   // stay active so more can be placed, like the draw tools
+-                }
++    m_hostCommits = std::move( aCommits );
+ 
+-                // No anchor snapped before the first point a whole segment authors immediately
+-                // Once a point is held only a second point completes the pair
+-                if( members.empty() )
+-                {
+-                    if( std::optional<KIID> target = NearestOutlineShape( board(), pos, snapTol, false ) )
+-                    {
+-                        std::unique_ptr<PCB_CONSTRAINT> constraint =
+-                                std::make_unique<PCB_CONSTRAINT>( constraintParent(), aType );
+-                        constraint->AddMember( *target, CONSTRAINT_ANCHOR::WHOLE );
+-                        commitConstraint( std::move( constraint ) );
+-                    }
+-                }
+-
+-                return true;
+-            } );
+-
+-    picker->SetMotionHandler(
+-            [&]( const VECTOR2D& aPoint )
+-            {
+-                if( !m_overlay )
+-                    return;
++    if( !m_selectionTool )
++        m_selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
++}
+ 
+-                VECTOR2I pos( KiROUND( aPoint.x ), KiROUND( aPoint.y ) );
+ 
+-                // Mirror the click handler so the preview shows exactly what the next click takes.
+-                if( std::optional<CONSTRAINT_MEMBER> anchor =
+-                            NearestConstraintAnchor( board(), pos, snapTol, members ) )
+-                {
+-                    m_overlay->SetPickPreview( anchor->m_item, false,
+-                                               ConstraintAnchorPosition( board(), *anchor ) );
+-                }
+-                else if( members.empty() )
+-                {
+-                    if( std::optional<KIID> target = NearestOutlineShape( board(), pos, snapTol, false ) )
+-                        m_overlay->SetPickPreview( *target, true, std::nullopt );
+-                    else
+-                        m_overlay->ClearPickPreview();
+-                }
+-                else
+-                {
+-                    m_overlay->ClearPickPreview();
+-                }
+-            } );
+-
+-    bool done = false;
++bool CONSTRAINT_EDIT_TOOL::HostStart( PCB_CONSTRAINT_TYPE aType )
++{
++    HostStop();
+ 
+-    picker->SetFinalizeHandler(
+-            [&]( const int& )
+-            {
+-                done = true;
+-            } );
++    if( !m_hostCommits || !m_selectionTool || !board() || !getView() )
++        return false;
+ 
+-    m_toolMgr->RunAction( ACTIONS::pickerTool, &aEvent );
++    std::unique_ptr<PICK_RUN> run = std::make_unique<PICK_RUN>( *this, aType );
+ 
+-    while( !done )
++    // The point types are always picked; the others take a selection that fits (AddConstraint())
++    if( !run->IsPointType() )
+     {
+-        if( TOOL_EVENT* evt = Wait() )
+-            evt->SetPassEvent();
+-        else
+-            break;
++        if( std::unique_ptr<PCB_CONSTRAINT> constraint = constraintFromSelection( aType ) )
++        {
++            commitConstraint( std::move( constraint ) );
++            return false;
++        }
+     }
+ 
+-    picker->ClearHandlers();
+-
+-    if( m_overlay )
+-        m_overlay->ClearPickPreview();
+-
+-    return 0;
++    m_hostPick = std::move( run );
++    return true;
+ }
+ 
+ 
+-int CONSTRAINT_EDIT_TOOL::AddPointConstraint( const TOOL_EVENT& aEvent )
++bool CONSTRAINT_EDIT_TOOL::HostEvent( const TOOL_EVENT& aEvent )
+ {
+-    PCB_CONSTRAINT_TYPE type = aEvent.Parameter<PCB_CONSTRAINT_TYPE>();
+-
+-    // In the pick plan, true means click a point anchor and false means click a whole segment.
+-    std::vector<bool> plan;
++    if( !m_hostPick )
++        return false;
+ 
+-    switch( type )
++    if( aEvent.IsCancelInteractive() )
+     {
+-    case PCB_CONSTRAINT_TYPE::FIXED_POSITION: plan = { true }; break;
+-    case PCB_CONSTRAINT_TYPE::COINCIDENT:    plan = { true, true }; break;
+-    case PCB_CONSTRAINT_TYPE::POINT_ON_LINE:
+-    case PCB_CONSTRAINT_TYPE::MIDPOINT:      plan = { true, false }; break;
+-    case PCB_CONSTRAINT_TYPE::SYMMETRIC:     plan = { true, true, false }; break;
+-    default:                                 return 0;
++        HostStop();
++        return false;
+     }
+ 
+-    PCB_PICKER_TOOL* picker = m_toolMgr->GetTool<PCB_PICKER_TOOL>();
+-
+-    if( !picker )
+-        return 0;
+-
+-    std::vector<CONSTRAINT_MEMBER> members;
+-    const double                   snapTol = pcbIUScale.mmToIU( 1.0 );
++    // The value entry is modal, as its dialog
++    if( m_hostPending )
++        return true;
+ 
+-    Activate();
+-    picker->SetCursor( KICURSOR::BULLSEYE );
+-    picker->SetSnapping( true );
+-    picker->ClearHandlers();
++    // Snapped as PCB_PICKER_TOOL's loop snaps
++    PCBNEW_SETTINGS*  cfg = dynamic_cast<PCBNEW_SETTINGS*>( m_toolMgr->GetSettings() );
++    MAGNETIC_SETTINGS fallback;
++    PCB_GRID_HELPER   grid( m_toolMgr, cfg ? &cfg->m_MagneticItems : &fallback );
+ 
+-    picker->SetClickHandler(
+-            [&]( const VECTOR2D& aPoint ) -> bool
+-            {
+-                VECTOR2I pos( KiROUND( aPoint.x ), KiROUND( aPoint.y ) );
++    grid.SetSnap( !aEvent.Modifier( MD_SHIFT ) );
++    grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !aEvent.DisableGridSnapping() );
+ 
+-                if( plan[members.size()] )   // wants a point anchor
+-                {
+-                    // Exclude already picked handles so the same shape and anchor cannot repeat
+-                    // while a coincident but distinct endpoint stays reachable
+-                    std::optional<CONSTRAINT_MEMBER> anchor =
+-                            NearestConstraintAnchor( board(), pos, snapTol, members );
++    VECTOR2I pos = aEvent.HasPosition() ? VECTOR2I( aEvent.Position() )
++                                        : VECTOR2I( getViewControls()->GetMousePosition() );
+ 
+-                    if( !anchor )
+-                        return true;   // nothing snapped; keep picking
++    pos = grid.ResolveSnap( pos, nullptr ).position;
+ 
+-                    members.push_back( *anchor );
+-                }
+-                else // wants a whole shape
+-                {
+-                    std::optional<KIID> target =
+-                            NearestOutlineShape( board(), pos, snapTol, type == PCB_CONSTRAINT_TYPE::POINT_ON_LINE );
++    if( aEvent.IsClick( BUT_LEFT ) )
++    {
++        if( !m_hostPick->Click( pos ) )
++        {
++            m_hostPick.reset();
++            return false;
++        }
++    }
++    else if( aEvent.IsMotion() )
++    {
++        m_hostPick->Motion( pos );
++    }
+ 
+-                    if( !target )
+-                        return true;
++    return true;
++}
+ 
+-                    members.emplace_back( *target, CONSTRAINT_ANCHOR::WHOLE );
+-                }
+ 
+-                if( members.size() < plan.size() )
+-                {
+-                    // Clear the preview of the just consumed target
+-                    // Not advertised until the next motion event re-derives the pick
+-                    if( m_overlay )
+-                        m_overlay->ClearPickPreview();
++void CONSTRAINT_EDIT_TOOL::HostStop()
++{
++    m_hostPick.reset();
++    m_hostPending.reset();
++}
+ 
+-                    return true;   // need more picks
+-                }
+ 
+-                std::unique_ptr<PCB_CONSTRAINT> constraint =
+-                        std::make_unique<PCB_CONSTRAINT>( constraintParent(), type );
++bool CONSTRAINT_EDIT_TOOL::HostNextIsPoint() const
++{
++    return m_hostPick && m_hostPick->NextIsPoint();
++}
+ 
+-                for( const CONSTRAINT_MEMBER& member : members )
+-                    constraint->AddMember( member.m_item, member.m_anchor, member.m_index );
+ 
+-                if( isDuplicateConstraint( constraint.get() ) )
+-                {
+-                    if( frame() )
+-                        frame()->ShowInfoBarWarning( _( "An identical geometric constraint already exists." ) );
++size_t CONSTRAINT_EDIT_TOOL::HostPickedCount() const
++{
++    return m_hostPick ? m_hostPick->PickedCount() : 0;
++}
+ 
+-                    return false; // done
+-                }
+ 
+-                PCB_CONSTRAINT* added = constraint.get();
++bool CONSTRAINT_EDIT_TOOL::HostAnswer( const std::optional<std::pair<double, bool>>& aValueAndDriving )
++{
++    std::unique_ptr<PCB_CONSTRAINT> constraint = std::move( m_hostPending );
+ 
+-                BOARD_COMMIT commit( this );
+-                commit.Add( constraint.release() );
+-                finishConstraintCommit( commit, { added } );
++    if( !constraint || !aValueAndDriving )
++        return false;
+ 
+-                return false;   // done
+-            } );
++    addValuedConstraint( std::move( constraint ), aValueAndDriving->first, aValueAndDriving->second );
++    return true;
++}
+ 
+-    // Preview the next pick target before the click the point steps also mark the exact anchor
+-    picker->SetMotionHandler(
+-            [&]( const VECTOR2D& aPoint )
+-            {
+-                if( !m_overlay || members.size() >= plan.size() )
+-                    return;
+ 
+-                VECTOR2I pos( KiROUND( aPoint.x ), KiROUND( aPoint.y ) );
++bool CONSTRAINT_EDIT_TOOL::HostSetValue( const KIID& aId, double aValue, bool aDriving )
++{
++    PCB_CONSTRAINT* constraint = resolveConstraint( aId );
+ 
+-                KIID                    element = niluuid;
+-                bool                    whole = true;
+-                std::optional<VECTOR2I> anchorPos;
++    if( !constraint || !constraint->HasValue() )
++        return false;
+ 
+-                if( plan[members.size()] )   // wants a point anchor
+-                {
+-                    if( std::optional<CONSTRAINT_MEMBER> anchor =
+-                                NearestConstraintAnchor( board(), pos, snapTol, members ) )
+-                    {
+-                        element = anchor->m_item;
+-                        whole = false;
+-                        anchorPos = ConstraintAnchorPosition( board(), *anchor );
+-                    }
+-                }
+-                else if( std::optional<KIID> target = NearestOutlineShape(
+-                                 board(), pos, snapTol, type == PCB_CONSTRAINT_TYPE::POINT_ON_LINE ) )
+-                {
+-                    element = *target;
+-                }
++    std::unique_ptr<BOARD_COMMIT> commit = makeCommit();
+ 
+-                m_overlay->SetPickPreview( element, whole, anchorPos );
+-            } );
++    SetConstraintValue( board(), constraint, aValue, aDriving,
++                        [&]( BOARD_ITEM* aItem )
++                        {
++                            commit->Modify( aItem );
++                        } );
+ 
+-    bool done = false;
++    m_lastConstraintValue[constraint->GetConstraintType()] = aValue;
++    m_lastConstraintDriving[constraint->GetConstraintType()] = aDriving;
+ 
+-    picker->SetFinalizeHandler(
+-            [&]( const int& aFinalState )
+-            {
+-                done = true;
+-            } );
++    commit->Push( _( "Edit Geometric Constraint" ) );
+ 
+-    m_toolMgr->RunAction( ACTIONS::pickerTool, &aEvent );
++    refreshDiagnostics();
++    return true;
++}
+ 
+-    // RunAction returns before picking ends. Wait so the handlers' captures stay alive.
+-    while( !done )
+-    {
+-        if( TOOL_EVENT* evt = Wait() )
+-            evt->SetPassEvent();
+-        else
+-            break;
+-    }
+ 
+-    picker->ClearHandlers();
++wxString CONSTRAINT_EDIT_TOOL::HostTakeNotice()
++{
++    return std::exchange( m_hostNotice, wxString() );
++}
+ 
+-    if( m_overlay )
+-        m_overlay->ClearPickPreview();
+ 
+-    return 0;
++KIID CONSTRAINT_EDIT_TOOL::HostSelected() const
++{
++    return m_overlay ? m_overlay->GetSelected() : niluuid;
+ }
+ 
+ 
+@@ -1570,8 +1819,8 @@ int CONSTRAINT_EDIT_TOOL::RemoveConstraints( const TOOL_EVENT& aEvent )
+     if( selectedIds.empty() )
+         return 0;
+ 
+-    BOARD_COMMIT commit( this );
+-    bool         any = false;
++    std::unique_ptr<BOARD_COMMIT> commit = makeCommit();
++    bool                          any = false;
+ 
+     auto removeReferencing =
+             [&]( const CONSTRAINTS& aConstraints )
+@@ -1584,7 +1833,7 @@ int CONSTRAINT_EDIT_TOOL::RemoveConstraints( const TOOL_EVENT& aEvent )
+ 
+                     if( referenced )
+                     {
+-                        commit.Remove( constraint );
++                        commit->Remove( constraint );
+                         any = true;
+                     }
+                 }
+@@ -1599,7 +1848,7 @@ int CONSTRAINT_EDIT_TOOL::RemoveConstraints( const TOOL_EVENT& aEvent )
+     }
+ 
+     if( any )
+-        commit.Push( _( "Remove Geometric Constraints" ) );
++        commit->Push( _( "Remove Geometric Constraints" ) );
+ 
+     refreshDiagnostics();
+ 
+@@ -1609,6 +1858,8 @@ int CONSTRAINT_EDIT_TOOL::RemoveConstraints( const TOOL_EVENT& aEvent )
+ 
+ void CONSTRAINT_EDIT_TOOL::setTransitions()
+ {
++    // Under KICAD_WEB_CORE the host calls the tool (no event loop runs the handlers)
++#ifndef KICAD_WEB_CORE
+     Go( &CONSTRAINT_EDIT_TOOL::AddConstraint, PCB_ACTIONS::addConstraintParallel.MakeEvent() );
+     Go( &CONSTRAINT_EDIT_TOOL::AddConstraint, PCB_ACTIONS::addConstraintPerpendicular.MakeEvent() );
+     Go( &CONSTRAINT_EDIT_TOOL::AddConstraint, PCB_ACTIONS::addConstraintEqualLength.MakeEvent() );
+@@ -1649,4 +1900,5 @@ void CONSTRAINT_EDIT_TOOL::setTransitions()
+     // No other pcbnew tool registers a plain-motion transition (only one transition runs per mouse
+     // event), and waiting tools receive motion before this loop, so claiming it here is safe.
+     Go( &CONSTRAINT_EDIT_TOOL::onHoverMotion, TOOL_EVENT( TC_MOUSE, TA_MOUSE_MOTION ) );
++#endif
+ }
+diff --git a/pcbnew/tools/constraint_edit_tool.h b/pcbnew/tools/constraint_edit_tool.h
+index 852fdc0d62e7765a9a0a4ab48ff55729744cc765..63ae7f30c04a52177ab340d47eded39a4e08a6bb 100644
+--- a/pcbnew/tools/constraint_edit_tool.h
++++ b/pcbnew/tools/constraint_edit_tool.h
+@@ -20,14 +20,19 @@
+ #ifndef CONSTRAINT_EDIT_TOOL_H_
+ #define CONSTRAINT_EDIT_TOOL_H_
+ 
++#include <map>
++#include <functional>
+ #include <map>
+ #include <memory>
++#include <optional>
+ #include <unordered_set>
++#include <utility>
+ #include <vector>
+ 
+ #include <tools/pcb_tool_base.h>
+ #include <constraints/board_constraint_adapter.h>
+ 
++class BOARD_COMMIT;
+ class PCB_SHAPE;
+ class PCB_CONSTRAINT;
+ class PCB_SELECTION_TOOL;
+@@ -52,7 +57,7 @@ class CONSTRAINT_EDIT_TOOL : public PCB_TOOL_BASE
+ {
+ public:
+     CONSTRAINT_EDIT_TOOL();
+-    ~CONSTRAINT_EDIT_TOOL() override = default;
++    ~CONSTRAINT_EDIT_TOOL() override;
+ 
+     void Reset( RESET_REASON aReason ) override;
+     bool Init() override;
+@@ -109,9 +114,69 @@ public:
+     /// In HOVER mode, reveal the constraints of the shape under the cursor (nothing when none).
+     int onHoverMotion( const TOOL_EVENT& aEvent );
+ 
++    /**
++     * Authoring for a host with no frame and no coroutine event loop, one UI event per call.
++     *
++     * HostStart() is the add action of a type: a selection that fits it authors the constraint at
++     * once, else the items are picked on the canvas, each motion and click a HostEvent().  The type's
++     * value dialog is the host's: the constraint waits in HostPending() for HostAnswer(), and only a
++     * cancel is taken before that.  What the tool says in the info bar waits in HostTakeNotice().
++     * Commits come from the host's factory, the add's and its solve's one after the other.  The other
++     * public calls work without a frame too; a badge's value is edited with HostSetValue().
++     */
++    void SetHostCommitFactory( std::function<std::unique_ptr<BOARD_COMMIT>()> aCommits );
++
++    /// Returns true when the tool is now picking items.
++    bool HostStart( PCB_CONSTRAINT_TYPE aType );
++
++    /// A motion, a left click or a cancel; returns false when the tool ended.
++    bool HostEvent( const TOOL_EVENT& aEvent );
++
++    void HostStop();
++
++    bool HostPicking() const { return m_hostPick != nullptr; }
++
++    /// Whether the next click takes a point, and how many members the constraint being picked has.
++    bool   HostNextIsPoint() const;
++    size_t HostPickedCount() const;
++
++    /// The constraint waiting for its value (measured, or the last one given for its type), or nullptr.
++    const PCB_CONSTRAINT* HostPending() const { return m_hostPending.get(); }
++
++    /// The value dialog's OK; std::nullopt is its Cancel.  Returns true when the constraint was added.
++    bool HostAnswer( const std::optional<std::pair<double, bool>>& aValueAndDriving );
++
++    /// Edit a constraint's value as its dialog's OK does.  Returns false when it has none.
++    bool HostSetValue( const KIID& aId, double aValue, bool aDriving );
++
++    /// The last info bar message since the previous call.
++    wxString HostTakeNotice();
++
++    /// The badge-selected constraint, or niluuid.
++    KIID HostSelected() const;
++
++    /// The board's diagnosis (solved only when the board changed since the last call).
++    const BOARD_CONSTRAINT_DIAGNOSTICS& HostDiagnosis() { return ensureDiagnosis(); }
++
+ private:
++    class PICK_RUN;
++
+     void setTransitions() override;
+ 
++    /// The host's commit, or one of the tool's own.
++    std::unique_ptr<BOARD_COMMIT> makeCommit();
++
++    /// Warn in the info bar, or leave it for the host (HostTakeNotice()).
++    void notify( const wxString& aMessage, bool aShowCloseButton = false );
++
++    /// The board editor's display options (without a frame, the settings' own).
++    PCBNEW_SETTINGS::DISPLAY_OPTIONS* constraintDisplay() const;
++
++    /// The board editor's docked constraints panel, as far as there is one.
++    bool panelShown() const;
++    void panelSelect( const KIID& aId );
++    void panelRefresh( const BOARD_CONSTRAINT_DIAGNOSTICS& aDiag );
++
+     /// The owner a new constraint should be parented to (the footprint in the footprint editor).
+     BOARD_ITEM* constraintParent() const;
+ 
+@@ -122,12 +187,18 @@ private:
+     /// Confirm any value, reject a duplicate, and commit @p aConstraint. Returns true if it was added.
+     bool commitConstraint( std::unique_ptr<PCB_CONSTRAINT> aConstraint );
+ 
+-    /// Author a whole-shape constraint by clicking its items on the canvas (the no-selection path).
+-    int pickShapeConstraint( PCB_CONSTRAINT_TYPE aType, const TOOL_EVENT& aEvent );
++    /// Commit @p aConstraint with the value its dialog gave, remembered for the next of its type.
++    void addValuedConstraint( std::unique_ptr<PCB_CONSTRAINT> aConstraint, double aValue, bool aDriving );
++
++    /// Commit @p aConstraint as it is.
++    void addConstraint( std::unique_ptr<PCB_CONSTRAINT> aConstraint );
+ 
+-    /// Author a horizontal or vertical constraint from a whole segment or two point anchors
+-    /// Clicking a point first starts the two point path so a corner can be levelled
+-    int pickLinearConstraint( PCB_CONSTRAINT_TYPE aType, const TOOL_EVENT& aEvent );
++    /// The constraint of @p aType the selection makes, or nullptr; a selection that does not fit the
++    /// type is told what the type wants.
++    std::unique_ptr<PCB_CONSTRAINT> constraintFromSelection( PCB_CONSTRAINT_TYPE aType );
++
++    /// Author constraints by clicking their items on the canvas, until the picker ends.
++    int pickConstraint( PCB_CONSTRAINT_TYPE aType, const TOOL_EVENT& aEvent );
+ 
+     /// Solve a just-added constraint so the geometry snaps to satisfy it, in its own commit.
+     void solveAddedConstraint( PCB_CONSTRAINT* aConstraint );
+@@ -209,6 +280,12 @@ private:
+     /// Keyed by type so length and angle values never mix cleared on tool Reset
+     std::map<PCB_CONSTRAINT_TYPE, double>        m_lastConstraintValue;
+     std::map<PCB_CONSTRAINT_TYPE, bool>          m_lastConstraintDriving;
++
++    // A host's picking (HostStart()), its value entry and its message
++    std::function<std::unique_ptr<BOARD_COMMIT>()> m_hostCommits;
++    std::unique_ptr<PICK_RUN>                      m_hostPick;
++    std::unique_ptr<PCB_CONSTRAINT>                m_hostPending;
++    wxString                                       m_hostNotice;
+ };
+ 
+ #endif // CONSTRAINT_EDIT_TOOL_H_
+diff --git a/pcbnew/tools/constraint_overlay.cpp b/pcbnew/tools/constraint_overlay.cpp
+index a8dc0f961846d0fa171df4caaf18afc059195a0e..912612f2efc0dcee114ced477b5796cc590ceac3 100644
+--- a/pcbnew/tools/constraint_overlay.cpp
++++ b/pcbnew/tools/constraint_overlay.cpp
+@@ -597,6 +597,15 @@ CONSTRAINT_BADGE_ITEM::CONSTRAINT_BADGE_ITEM() :
+ CONSTRAINT_BADGE_ITEM::~CONSTRAINT_BADGE_ITEM() = default;
+ 
+ 
++static std::function<wxImage( PCB_CONSTRAINT_TYPE )> s_iconSource;
++
++
++void CONSTRAINT_BADGE_ITEM::SetIconSource( std::function<wxImage( PCB_CONSTRAINT_TYPE )> aSource )
++{
++    s_iconSource = std::move( aSource );
++}
++
++
+ BITMAP_BASE* CONSTRAINT_BADGE_ITEM::icon( PCB_CONSTRAINT_TYPE aType ) const
+ {
+     if( auto it = m_icons.find( aType ); it != m_icons.end() )
+@@ -604,7 +613,15 @@ BITMAP_BASE* CONSTRAINT_BADGE_ITEM::icon( PCB_CONSTRAINT_TYPE aType ) const
+ 
+     std::unique_ptr<BITMAP_BASE> base;
+ 
+-    if( BITMAPS id = ConstraintTypeBitmap( aType ); id != BITMAPS::INVALID_BITMAP )
++    if( s_iconSource )
++    {
++        if( wxImage image = s_iconSource( aType ); image.IsOk() )
++        {
++            base = std::make_unique<BITMAP_BASE>();
++            base->SetImage( image );
++        }
++    }
++    else if( BITMAPS id = ConstraintTypeBitmap( aType ); id != BITMAPS::INVALID_BITMAP )
+     {
+         if( wxBitmap bmp = KiBitmap( id ); bmp.IsOk() )
+         {
+diff --git a/pcbnew/tools/constraint_overlay.h b/pcbnew/tools/constraint_overlay.h
+index 1394fc2ad8a6931cdf43004e42d26e7ac6122ec4..c67e1539684fd04064beb8ca1a5f5328e45550d5 100644
+--- a/pcbnew/tools/constraint_overlay.h
++++ b/pcbnew/tools/constraint_overlay.h
+@@ -21,6 +21,8 @@
+ 
+ #include <cstdint>
+ #include <map>
++#include <functional>
++#include <map>
+ #include <memory>
+ #include <optional>
+ #include <vector>
+@@ -38,6 +40,7 @@
+ 
+ class BOARD;
+ class BITMAP_BASE;
++class wxImage;
+ 
+ namespace KIGFX
+ {
+@@ -77,6 +80,10 @@ public:
+         m_layoutScale = -1.0;   // invalidate the cached layout; the badge set changed
+     }
+ 
++    /// Where a host without the bitmap store's image archive gets the icons; an empty function goes back
++    /// to the store.  Set it before any badge is drawn (each item caches its icons).
++    static void SetIconSource( std::function<wxImage( PCB_CONSTRAINT_TYPE )> aSource );
++
+     /// Pick preview anchor drawn at constant on screen size like edit handles nullopt draws none
+     void SetPreviewAnchor( const std::optional<VECTOR2I>& aAnchor ) { m_previewAnchor = aAnchor; }
+ 

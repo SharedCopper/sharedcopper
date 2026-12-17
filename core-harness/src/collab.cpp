@@ -37,6 +37,7 @@
 #include "board_file_setup.h"
 #include "board_setup.h"
 #include "capture.h"
+#include "constraint_solve.h"
 #include "design_rules.h"
 #include "embedded_piece.h"
 #include "harness.h"
@@ -873,11 +874,15 @@ std::string errorJson( const std::string& aError, int aIndex = -1 )
 }
 
 
-std::string opsJson( const json& aOps )
+std::string opsJson( const json& aOps, const std::string& aNotice = "" )
 {
     json j;
     j["ok"] = true;
     j["ops"] = aOps;
+
+    if( !aNotice.empty() )
+        j["notice"] = aNotice;
+
     return j.dump();
 }
 
@@ -895,6 +900,12 @@ struct DRAG
     /// connected items that move and their own connectivity, moved along with them
     std::vector<BOARD_ITEM*>           ratsnestItems;
     std::unique_ptr<CONNECTIVITY_DATA> dynamic;
+
+    /// The geometric constraints of what moves (null without any)
+    std::unique_ptr<SHAREDCOPPER::CONSTRAINT_MOVE> constraints;
+
+    /// The offset last asked for, when the constraints held the items short of it
+    VECTOR2I asked;
 
     /// A paste that follows the pointer (EditPasteDrag): the paste's ops, held until the drop
     /// merges the move into them; a cancel takes the pasted items away again
@@ -1004,6 +1015,14 @@ void endDragFeedback( int aBoard, DRAG& aDrag )
 std::map<int, DRAG> g_drags;
 
 
+/// How far a drag's items are from the offset asked for (constraints hold them short of it)
+VECTOR2I heldBack( int aBoard )
+{
+    auto it = g_drags.find( aBoard );
+    return it == g_drags.end() ? VECTOR2I() : it->second.applied - it->second.asked;
+}
+
+
 /// R or F during a drag, as EDIT_TOOL::Rotate / Flip while EDIT_TOOL::doMoveSelection runs: the
 /// dragged items change within the drag's commit (no commit of their own), then
 /// BOARD_INSPECTION_TOOL::UpdateLocalRatsnest( VECTOR2I() ) builds the moving ratsnest again from
@@ -1028,12 +1047,23 @@ std::string dragTransform( int aBoard, const std::function<void( BOARD_ITEM& )>&
 
         if( item->Type() == PCB_FOOTPRINT_T )
             static_cast<FOOTPRINT*>( item )->InvalidateComponentClassCache();
+    }
 
+    // The constraints follow as after a turn outside a move. (pcbnew's move keeps solving from where it
+    // began, which takes the turn back at the next step.)
+    std::vector<BOARD_ITEM*> shown = drag.items;
+
+    if( drag.constraints )
+        drag.constraints->Transformed( drag.applied, shown );
+
+    for( BOARD_ITEM* item : shown )
+    {
         if( tools && tools->GetView() )
             tools->GetView()->Update( item );
-
-        bbox.Merge( item->GetBoundingBox() );
     }
+
+    for( BOARD_ITEM* item : drag.items )
+        bbox.Merge( item->GetBoundingBox() );
 
     drag.transformed = true;
     SHAREDCOPPER::ViewerItemsMoved( aBoard );
@@ -1065,7 +1095,8 @@ std::unique_ptr<BOARD_COMMIT> SHAREDCOPPER::MakeCaptureCommit( TOOL_MANAGER* aMg
 }
 
 
-json SHAREDCOPPER::PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage )
+json SHAREDCOPPER::PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage,
+                             const std::function<void( BOARD_COMMIT& )>& aThen )
 {
     std::vector<json>        groups;
     std::vector<BOARD_ITEM*> orphans;
@@ -1073,6 +1104,15 @@ json SHAREDCOPPER::PushEdit( int aBoard, const std::function<void( BOARD_COMMIT&
     {
         std::unique_ptr<BOARD_COMMIT> commit = MakeCaptureCommit( GetToolManager( aBoard ), &groups, &orphans );
         aEdit( *commit );
+
+        if( !commit->Empty() )
+            commit->Push( aMessage );
+    }
+
+    if( aThen && !groups.empty() )
+    {
+        std::unique_ptr<BOARD_COMMIT> commit = MakeCaptureCommit( GetToolManager( aBoard ), &groups, &orphans );
+        aThen( *commit );
 
         if( !commit->Empty() )
             commit->Push( aMessage );
@@ -1155,6 +1195,10 @@ json SHAREDCOPPER::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
         json& m = merged[kiid];
 
         if( !m.is_object() || !m.contains( "kind" ) )
+            continue;
+
+        // Put back by a later commit (a solver step): not an op, as in collect()
+        if( m["kind"] == "modify" && m.contains( "before" ) && m["before"] == m["after"] )
             continue;
 
         if( m["kind"] == "modify" && board && m.contains( "before" ) )
@@ -2227,8 +2271,10 @@ std::string SHAREDCOPPER::EditDragBegin( int aBoard, const std::string& aKiidsJs
         BOARD_ITEM* target = item->GetParentFootprint() ? item->GetParentFootprint() : item;
 
         if( staged.insert( target ).second )
-            drag.commit->Modify( target );
+            StageMoving( *drag.commit, target );
     }
+
+    drag.constraints = CONSTRAINT_MOVE::Create( board, drag.items, *drag.commit );
 
     // As pcbnew's move tool: the ratsnest of what moves is drawn from where it is now, its nets
     // highlighted (as the router highlights the net it routes)
@@ -2251,27 +2297,51 @@ std::string SHAREDCOPPER::EditDragBegin( int aBoard, const std::string& aKiidsJs
 }
 
 
-void SHAREDCOPPER::EditDragMove( int aBoard, double aDx, double aDy )
+std::string SHAREDCOPPER::EditDragMove( int aBoard, double aDx, double aDy )
 {
     auto it = g_drags.find( aBoard );
 
     if( it == g_drags.end() )
-        return;
+        return "";
 
     DRAG&    drag = it->second;
     VECTOR2I target( KiROUND( aDx ), KiROUND( aDy ) );
+    drag.asked = target;
+
+    auto at = [&]() -> std::string
+    {
+        return drag.constraints ? json( { drag.applied.x, drag.applied.y } ).dump() : "";
+    };
+
+    // As near as the items' geometric constraints let them come
+    if( drag.constraints )
+        target = drag.constraints->Reach( target );
+
     VECTOR2I delta = target - drag.applied;
 
     if( delta == VECTOR2I( 0, 0 ) )
-        return;
+        return at();
 
     TOOL_MANAGER* tools = GetToolManager( aBoard );
 
     for( BOARD_ITEM* item : drag.items )
-    {
         item->Move( delta );
 
-        if( tools && tools->GetView() )
+    // What is constrained to them moves along within the drag's commit; without a solution the step is
+    // not taken (EDIT_TOOL::doMoveSelection())
+    std::vector<BOARD_ITEM*> shown = drag.items;
+
+    if( drag.constraints && !drag.constraints->Solve( target, shown ) )
+    {
+        for( BOARD_ITEM* item : drag.items )
+            item->Move( -delta );
+
+        return at();
+    }
+
+    if( tools && tools->GetView() )
+    {
+        for( BOARD_ITEM* item : shown )
             tools->GetView()->Update( item );
     }
 
@@ -2285,13 +2355,16 @@ void SHAREDCOPPER::EditDragMove( int aBoard, double aDx, double aDy )
         board->GetConnectivity()->ComputeLocalRatsnest( drag.ratsnestItems, drag.dynamic.get() );
         ViewerLocalRatsnestChanged( aBoard );
     }
+
+    return at();
 }
 
 
 std::string SHAREDCOPPER::EditDragRotate( int aBoard, double aDegrees, double aX, double aY )
 {
-    // EDIT_TOOL::Rotate while dragging: about the move's reference point, the cursor
-    VECTOR2I  pivot( KiROUND( aX ), KiROUND( aY ) );
+    // EDIT_TOOL::Rotate while dragging: about the move's reference point, the cursor (where the
+    // constraints let it come)
+    VECTOR2I  pivot = VECTOR2I( KiROUND( aX ), KiROUND( aY ) ) + heldBack( aBoard );
     EDA_ANGLE angle( aDegrees, DEGREES_T );
 
     return dragTransform( aBoard,
@@ -2311,7 +2384,7 @@ std::string SHAREDCOPPER::EditDragFlip( int aBoard, double aX, double aY )
 
     // EDIT_TOOL::Flip while dragging: a lone item flips about the move's reference point (the
     // cursor), several about the centre of their box
-    VECTOR2I pivot( KiROUND( aX ), KiROUND( aY ) );
+    VECTOR2I pivot = VECTOR2I( KiROUND( aX ), KiROUND( aY ) ) + heldBack( aBoard );
 
     if( it->second.items.size() > 1 )
     {
@@ -2343,7 +2416,8 @@ std::string SHAREDCOPPER::EditDragEnd( int aBoard )
     DRAG drag = std::move( it->second );
     g_drags.erase( it );
     endDragFeedback( aBoard, drag );
-    json moved = json::array();
+    json        moved = json::array();
+    std::string notice;
 
     if( drag.applied == VECTOR2I( 0, 0 ) && !drag.transformed )
     {
@@ -2353,13 +2427,16 @@ std::string SHAREDCOPPER::EditDragEnd( int aBoard )
     else
     {
         moved = pushCaptured( aBoard, *drag.commit, wxS( "Move" ) );
+
+        if( drag.constraints )
+            notice = ConstraintNotice( GetBoard( aBoard ), drag.items );
     }
 
     // A paste that followed the pointer: one change, the items added where they were dropped
     if( drag.pasted.is_array() )
-        return opsJson( MergeOpGroups( aBoard, { drag.pasted, moved } ) );
+        return opsJson( MergeOpGroups( aBoard, { drag.pasted, moved } ), notice );
 
-    return opsJson( moved );
+    return opsJson( moved, notice );
 }
 
 
@@ -2522,7 +2599,87 @@ std::string SHAREDCOPPER::EditSetProps( int aBoard, const std::string& aKiid, co
         }
     }
 
-    return opsJson( pushCaptured( aBoard, commit, wxS( "Edit properties" ) ) );
+    SolveAfterEdit( board, { item }, commit );
+    json ops = pushCaptured( aBoard, commit, wxS( "Edit properties" ) );
+    return opsJson( ops, ConstraintNotice( board, { item } ) );
+}
+
+
+std::string SHAREDCOPPER::EditLock( int aBoard, const std::string& aKiidsJson, const std::string& aMode )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board || !GetToolManager( aBoard ) )
+        return errorJson( "bad board handle" );
+
+    json                     ids = json::parse( aKiidsJson, nullptr, false );
+    std::vector<BOARD_ITEM*> items;
+
+    if( !ids.is_array() || ids.empty() )
+        return errorJson( "lock: nothing selected" );
+
+    for( const json& id : ids )
+    {
+        BOARD_ITEM* item = id.is_string() ? board->ResolveItem( kiidFrom( id.get<std::string>() ), true ) : nullptr;
+
+        if( !item || item->Type() == PCB_MARKER_T || item->Type() == PCB_NETINFO_T || item->Type() == PCB_T )
+            return errorJson( "lock: no item " + id.dump() );
+
+        items.push_back( item );
+    }
+
+    if( aMode != "toggle" && aMode != "lock" && aMode != "unlock" )
+        return errorJson( "lock: unknown mode " + aMode );
+
+    // BOARD_EDITOR_CONTROL::modifyLockSelected()
+    const bool lock = aMode == "lock"
+                      || ( aMode == "toggle" && std::none_of( items.begin(), items.end(),
+                                                              []( BOARD_ITEM* i ) { return i->IsLocked(); } ) );
+    int count = 0;
+
+    CAPTURE_COMMIT commit( GetToolManager( aBoard ) );
+
+    for( BOARD_ITEM* item : items )
+    {
+        // Disallow locking free pads - it's confusing and not persisted through save/load anyway
+        if( item->Type() == PCB_PAD_T )
+            continue;
+
+        EDA_GROUP* parent = item->GetParentGroup();
+
+        if( parent && parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
+        {
+            PCB_GENERATOR* generator = static_cast<PCB_GENERATOR*>( parent->AsEdaItem() );
+
+            if( commit.GetStatus( generator ) != CHT_MODIFY )
+            {
+                commit.Modify( generator );
+                generator->SetLocked( lock );
+            }
+        }
+
+        commit.Modify( item );
+        item->SetLocked( lock );
+        count++;
+
+        if( !lock && item->Type() == PCB_FOOTPRINT_T )
+        {
+            item->RunOnChildren(
+                    []( BOARD_ITEM* aChild )
+                    {
+                        aChild->SetLocked( false );
+                    },
+                    RECURSE_MODE::RECURSE );
+        }
+    }
+
+    json j;
+    j["ok"] = true;
+    j["locked"] = lock;
+    j["count"] = count;
+    j["ops"] = commit.Empty() ? json::array()
+                              : pushCaptured( aBoard, commit, lock ? wxS( "Lock" ) : wxS( "Unlock" ), SKIP_TEARDROPS );
+    return j.dump();
 }
 
 

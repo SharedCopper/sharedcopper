@@ -51,7 +51,7 @@ KiCad's own pcbnew selection tool runs in your browser:
   **Zones**, **Rule Areas**, **Dimensions**, **Points**, **Other items**). Right-click any category chip for **Only
   …**. If a click hits only filtered-out items, the excluding chips flash. Under **Left drag**, choose **Select**,
   **Drag selected** (default), or **Drag any**.
-- **Move, rotate, flip, lock, and delete**: drag a selected footprint to move it (its ratsnest redraws live and its
+- **Move, rotate, and flip**: drag a selected footprint to move it (its ratsnest redraws live and its
   nets highlight until dropped); press `R` / `Shift+R` to rotate or `F` to flip either in place or while dragging.
   Press `M` to move the selection (or the item under the pointer) without holding the button: it follows the pointer
   until you click, and `Esc` puts it back. While you move, drag, route, draw, or place, holding the pointer near the
@@ -59,9 +59,9 @@ KiCad's own pcbnew selection tool runs in your browser:
 - **Rotation angle**: what `R` and `Shift+R` (and the rotate commands in menus and the inspector) turn by, 90° unless
   you pick 45°, 15°, 5°, or 1° under **Rotation angle** in the **Selection Filter** panel (pcbnew's Editing Options
   setting). This browser remembers it.
-  Press `L` to lock or unlock selected top-level items (locked items cannot move). Press `Delete` or `Backspace` to
-  delete (deleting a selected pad promotes the selection to its footprint first; press `Delete` again to delete the
-  footprint).
+- **Lock and delete**: press `L` to lock the selection, or the item under the pointer; if anything selected is already
+  locked, `L` unlocks all of it (locked items cannot be moved, rotated, or flipped). Press `Delete` or `Backspace` to delete (deleting a selected pad promotes the selection
+  to its footprint first; press `Delete` again to delete the footprint).
 - **Clipboard**: `Ctrl+C`, `Ctrl+V`, and `Ctrl+D` copy, paste at the pointer, and duplicate in KiCad's clipboard
   format, compatible with desktop pcbnew. As in pcbnew, the pasted copy follows the pointer until you click (press
   `R` / `F` on the way to turn or flip it); `Esc` takes it away. Collaborators see it once it lands, as one undoable
@@ -458,6 +458,41 @@ right-click the footprint and choose **Copy Courtyard to Edge.Cuts**. Its courty
 with the Edge.Cuts line width from **Board Setup > Defaults**, and the footprint is left as it is. With several
 footprints selected, **Copy Courtyards to Edge.Cuts** copies each footprint's courtyard shapes. The new shapes are one
 undo step. Desktop KiCad has no such command.
+
+## Geometric constraints
+
+A geometric constraint is a rule that drawn shapes keep: two lines stay parallel, two ends stay joined, a circle keeps
+its radius. When you move, rotate, flip, or edit a constrained shape, KiCad's solver moves the shapes tied to it. The
+edit and everything the solver moved are one undo step.
+
+To add a constraint, select the shapes, right-click, and open **Constraints**. The menu lists what the selection can
+make: **Parallel**, **Perpendicular**, **Equal Length**, **Collinear**, **Angular Dimension**, **Tangent**,
+**Horizontal**, **Vertical**, **Fixed Length**, **Concentric**, **Equal Radius**, **Fixed Radius**, or **Arc Angle**.
+**Coincident…**, **Point on Line…**, **Midpoint…**, **Symmetric…**, and **Fix in Place…** use points (ends, corners, or
+centers), so you click those on the board; a card says what to click next, and `Esc` stops. **Draw > Geometric
+Constraints** has every type and lets you click the shapes if nothing suitable is selected (for **Horizontal** and
+**Vertical**, a line or two points).
+
+**Fixed Length**, **Fixed Radius**, **Angular Dimension**, and **Arc Angle** ask for a value. Turn off **Driving (locks
+the geometry)** to keep the constraint as a reference: it shows the measured value and leaves the shape free.
+
+Each constraint has a badge on the board. Badges appear when you point at a constrained shape; choose **Always Show
+Geometric Constraints** from the **Constraints** menu to keep them all visible, and **Show Geometric Constraints on
+Hover Only** to go back. Click a badge to select its constraint, then press `Delete` to remove it, or `E` (or
+double-click the badge) to change its value if it has one. **Remove Geometric Constraints** removes all constraints
+from the selected shapes.
+
+**Automatic Constraints** (in the same menu, on by default) adds constraints as you draw, such as joining a line to the
+end it starts from. This setting and which badges show are yours alone.
+
+To see every constraint, open the `⋯` (**More actions**) menu and click **Geometric Constraints**. The list shows each
+constraint's items, its type and value, and its state: **OK**, **Redundant** (other constraints already ensure it),
+**Over-constrained** (it conflicts with other constraints), or **Error (missing item)** (a shape it used was deleted).
+Click an item to select it on the board, or the rest of the row to select all of the constraint's items. Double-click
+a row to change its value, or use its buttons to edit or delete it.
+
+If two people edit the same constrained shapes at the same moment, both edits are kept, which can leave a constraint
+unsatisfied. The next edit of those shapes solves it again.
 
 ## Properties, Pad Properties, and bulk text edits
 

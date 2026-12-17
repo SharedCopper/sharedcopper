@@ -807,7 +807,7 @@ try {
     });
     await p.click("#doc-menu-btn");
     // (the ⋯ menu's setup, inspection and editing entries, in their order)
-    const INSPECT = "Find…,Net Inspector,Zone Manager,Board Statistics,Clearance Resolution,Constraints Resolution,Measure Tool";
+    const INSPECT = "Find…,Net Inspector,Zone Manager,Geometric Constraints,Board Statistics,Clearance Resolution,Constraints Resolution,Measure Tool";
     const EDITS = `Board Setup…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Generate Placement Rule Areas…,Fabrication Outputs…`;
     const SHARE = "Link MCAD tool…,Share & access…,Repository settings";
     const projectMenu = await menuLabels(p);

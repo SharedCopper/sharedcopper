@@ -98,6 +98,22 @@ last **server-confirmed** state.
   the dragged items don't jump under the pointer. All core work (local edits, server groups,
   undo) goes through one queue.
 
+## Geometric constraints and locks
+
+- **The solver runs once, in the client that edits** (`core-harness/src/constraint_solve.h`): KiCad's constraint
+  solver (planegcs) moves what a constraint ties to the edited items inside the edit's own commit, where pcbnew
+  solves (a move as it goes, rotate, flip, Move Exactly, property edits). Those moves are ordinary `modify` ops of
+  the same group, so every copy takes them as states and one undo puts all of them back.
+- **Nobody else solves**: the server, other clients, undo, redo, and the journal's replay only set states. The
+  result never depends on two solvers agreeing.
+- **Two clients in one cluster** merge per property like any other items. The result can leave a constraint
+  unsatisfied, the same on every copy; the cluster's next edit solves it again.
+- A constraint (`PCB_CONSTRAINT`) is a board item of its own, so adding, changing, and removing one are ordinary ops.
+- An edit that leaves one of its items' constraints unsatisfied stands, and its answer carries `notice` (pcbnew's
+  warning) for the status bar. While constraints hold a drag short of the pointer, the presence box shows where the
+  items are, not where the pointer is.
+- **Toggle Lock** (`editLock`, pcbnew's `modifyLockSelected`) is one group for all the items it changes.
+
 ## Connection loss and resume
 
 A page left open must never need a manual refresh (`plans/collab-reconnect.md`).

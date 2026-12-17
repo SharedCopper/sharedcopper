@@ -122,7 +122,7 @@ interface KiCadCore {
   collabStateOf(board: number, kiid: string): string;
   collabFingerprint(board: number, kiid: string): string;
   editDragBegin(board: number, kiidsJson: string): string;
-  editDragMove(board: number, dx: number, dy: number): void;
+  editDragMove(board: number, dx: number, dy: number): string;
   editDragRotate(board: number, degrees: number, x: number, y: number): string;
   editDragFlip(board: number, x: number, y: number): string;
   editDragEnd(board: number): string;
@@ -157,6 +157,7 @@ interface KiCadCore {
   pcbNetRename(board: number, json: string): string;
   pcbNetDelete(board: number, json: string): string;
   pcbBoardStatistics(board: number, json: string): string;
+  pcbConstraints(board: number, json: string): string;
   pcbMeasureStart(board: number, json: string): string;
   pcbMeasureEvent(board: number, json: string): string;
   pcbMeasureStop(board: number): string;
@@ -263,6 +264,7 @@ interface KiCadCore {
   boardOutlineFromCourtyards(board: number, json: string): string;
   editRotate(board: number, kiidsJson: string, degrees: number): string;
   editFlip(board: number, kiidsJson: string): string;
+  editLock(board: number, kiidsJson: string, mode: string): string;
   editCopy(board: number, kiidsJson: string): string;
   editPaste(board: number, text: string, x: number, y: number): string;
   editPasteDrag(board: number, text: string, x: number, y: number): string;
@@ -450,6 +452,8 @@ interface SurfaceState {
     selected?: string[];
     /** The history's visual diff on the board shown (ShowDiff), for a new viewer of the same board. */
     diff?: { board: number; before: number; json: string };
+    /** The board's geometric constraint tool is up. */
+    constraints?: boolean;
   };
 }
 
@@ -1139,6 +1143,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.edit.v1.Flip"({ kiids }) {
     return edit((c, b) => c.editFlip(b, JSON.stringify(kiids)));
   },
+  "sharedcopper.edit.v1.Lock"({ kiids, mode }) {
+    return edit((c, b) => c.editLock(b, JSON.stringify(kiids), mode));
+  },
   "sharedcopper.edit.v1.Copy"({ kiids }) {
     return JSON.parse(need().editCopy(needBoard(), JSON.stringify(kiids)));
   },
@@ -1504,6 +1511,10 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return edit((c, b) => c.pcbDrawDialog(b, JSON.stringify(req)));
   },
   // (the ruler is in the board's view: a frame after each call)
+  "sharedcopper.constraints.v1.Do"(req) {
+    surfaces.board.state.constraints = true;
+    return edit((c, b) => c.pcbConstraints(b, JSON.stringify(req)));
+  },
   "sharedcopper.pcbmeasure.v1.Start"(req) {
     return edit((c, b) => c.pcbMeasureStart(b, JSON.stringify(req)));
   },
@@ -1693,6 +1704,8 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     }
     if (p.theme) s.state.options = { ...s.state.options, theme: p.theme };
     restoreViewer(c, s, previous, width, height);
+    // The constraint tool's badges belong to the viewer: a call brings them up in the new one
+    if (s.state.constraints && b === board) c.pcbConstraints(b, JSON.stringify({ do: "stop" }));
     const held = s.heldOps;
     s.heldOps = [];
     for (const op of held) applyCamera(op);
@@ -1916,7 +1929,11 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
   if (type === "sharedcopper.edit.v1.DragMove") {
     const { dx, dy } = payload as { dx: number; dy: number };
     try {
-      need().editDragMove(needBoard(), dx, dy);
+      const at = need().editDragMove(needBoard(), dx, dy);
+      if (at) {
+        const [x, y] = JSON.parse(at) as [number, number];
+        emit("sharedcopper.edit.v1.DragAt", { dx: x, dy: y });
+      }
       scheduleFrame(surfaces.board);
     } catch (e) {
       emit("sharedcopper.core.v1.Log", { level: "error", text: String(e) });

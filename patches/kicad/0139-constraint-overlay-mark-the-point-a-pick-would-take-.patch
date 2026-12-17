@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 17 Dec 2026 12:48:02 -0800
+Subject: [PATCH] constraint overlay: mark the point a pick would take with no
+ badges shown
+
+CONSTRAINT_BADGE_ITEM::ViewDraw() returned early when it had no badges,
+before drawing the pick preview's anchor marker. Badges show only on hover
+by default, so while picking the points of a coincident, midpoint or other
+point constraint the marker was missing on a board whose constraints were
+hidden, or that had none.
+
+Return early only when there is neither a badge nor an anchor to draw.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/constraint_overlay.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/pcbnew/tools/constraint_overlay.cpp b/pcbnew/tools/constraint_overlay.cpp
+index 6704298ec2a9f76865565b2737e8667e2f80e87b..a8dc0f961846d0fa171df4caaf18afc059195a0e 100644
+--- a/pcbnew/tools/constraint_overlay.cpp
++++ b/pcbnew/tools/constraint_overlay.cpp
+@@ -660,7 +660,7 @@ void CONSTRAINT_BADGE_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
+     KIGFX::GAL*  gal = aView->GetGAL();
+ 
+     // Returning before the scale is read keeps a retained overlay from treating this as zoom dependent
+-    if( m_badges.empty() )
++    if( m_badges.empty() && !m_previewAnchor )
+         return;
+ 
+     const double scale = gal->GetWorldScale();

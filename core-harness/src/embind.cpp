@@ -91,9 +91,11 @@
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
  *   collabFingerprint(h, kiid)
- *   editDragBegin(h, kiidsJson), editDragMove(h, dxNm, dyNm), editDragEnd(h) -> ops, editDragCancel(h)
+ *   editDragBegin(h, kiidsJson), editDragMove(h, dxNm, dyNm) -> "" or where constraints hold the items
+ *     ("[dx, dy]"), editDragEnd(h) -> ops, editDragCancel(h)
  *   editDragRotate(h, degrees, xNm, yNm), editDragFlip(h, xNm, yNm) -> {"ok","bbox"} (R / F mid-drag)
  *   editDelete(h, kiidsJson) -> ops; editSetProps(h, kiid, valuesJson) -> ops
+ *   editLock(h, kiidsJson, "toggle" | "lock" | "unlock") -> ops
  *   itemInfo(h, kiid) -> JSON|"null"; listItems(h, class, limit) -> JSON
  *   listRatsnest(h, limit), listLocalRatsnest(h) (the lines of what is being dragged) -> JSON
  *   fidelityReport(h, maxExamples) -> JSON
@@ -185,6 +187,7 @@
 #include "item_properties.h"
 #include "pad_properties.h"
 #include "pcb_drawing.h"
+#include "pcb_constraints.h"
 #include "pcb_measure.h"
 #include "point_edit.h"
 #include "router.h"
@@ -593,6 +596,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbMeasureEvent", &SHAREDCOPPER::PcbMeasureEvent );
     emscripten::function( "pcbMeasureStop", &SHAREDCOPPER::PcbMeasureStop );
 
+    // pcbnew's geometric constraint tool (pcb_constraints.h)
+    emscripten::function( "pcbConstraints", &SHAREDCOPPER::PcbConstraints );
+
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );
     emscripten::function( "viewerGpuError", &SHAREDCOPPER::ViewerGpuError );
@@ -628,6 +634,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editPasteDrag", &SHAREDCOPPER::EditPasteDrag );
     emscripten::function( "editDelete", &SHAREDCOPPER::EditDelete );
     emscripten::function( "editSetProps", &SHAREDCOPPER::EditSetProps );
+    emscripten::function( "editLock", &SHAREDCOPPER::EditLock );
     emscripten::function( "itemInfo", &SHAREDCOPPER::ItemInfo );
     emscripten::function( "fidelityReport", &SHAREDCOPPER::FidelityReport );
     emscripten::function( "listItems", &SHAREDCOPPER::ListItems );

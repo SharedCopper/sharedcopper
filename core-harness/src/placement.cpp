@@ -9,6 +9,7 @@
 
 #include "placement.h"
 #include "capture.h"
+#include "constraint_solve.h"
 #include "harness.h"
 #include "viewer.h"
 
@@ -337,14 +338,27 @@ std::string SHAREDCOPPER::EditMoveExact( int aBoard, const std::string& aKiidsJs
     VECTOR2I  localOrigin = pointFrom( opts, "localOrigin" );
     VECTOR2I  auxOrigin = board->GetDesignSettings().GetAuxOrigin();
 
-    return SHAREDCOPPER::PushEdit(
-                   aBoard,
-                   [&]( BOARD_COMMIT& c )
-                   {
-                       MoveExactly( selection, translation, rotation, anchor, localOrigin, auxOrigin, c );
-                   },
-                   _( "Move Exactly" ) )
-            .dump();
+    std::vector<BOARD_ITEM*> moved;
+
+    for( EDA_ITEM* item : selection )
+    {
+        if( item->IsBOARD_ITEM() )
+            moved.push_back( static_cast<BOARD_ITEM*>( item ) );
+    }
+
+    json r = SHAREDCOPPER::PushEdit(
+            aBoard,
+            [&]( BOARD_COMMIT& c )
+            {
+                MoveExactly( selection, translation, rotation, anchor, localOrigin, auxOrigin, c );
+                SolveAfterMove( board, moved, c );
+            },
+            _( "Move Exactly" ) );
+
+    if( std::string notice = ConstraintNotice( board, moved ); !notice.empty() )
+        r["notice"] = notice;
+
+    return r.dump();
 }
 
 

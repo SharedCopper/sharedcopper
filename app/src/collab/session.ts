@@ -515,6 +515,9 @@ export class CollabSession {
     return () => this.projectFileListeners.delete(l);
   }
 
+  /** A local edit stands, but pcbnew warns about it (EditResult.notice). */
+  onNotice: ((text: string) => void) | null = null;
+
   onChange(l: Listener) {
     this.listeners.add(l);
     return () => this.listeners.delete(l);
@@ -631,6 +634,7 @@ export class CollabSession {
       if (r.ok) r.ops = await this.refill(r.ops, opts.refill);
       if (r.ok) this.commitLocal(r.ops, "edit", r.source);
       else this.note(`edit refused: ${r.error}`);
+      if (r.ok && r.notice) this.onNotice?.(r.notice);
       // (this page's own change of the project settings: Schematic Setup's net classes on the board)
       if (r.ok && touchesProject(r.ops)) for (const l of this.projectFileListeners) l();
       return r;
@@ -653,6 +657,7 @@ export class CollabSession {
       this.dragging = false;
       if ("ops" in r && r.ok && origin === "edit") r.ops = await this.refill(r.ops);
       if ("ops" in r && r.ok) this.commitLocal(r.ops, origin);
+      if ("ops" in r && r.ok && r.notice) this.onNotice?.(r.notice);
       if ("ops" in r && (!r.ok || !r.ops.length)) this.note(`drag ended without a change${r.error ? `: ${r.error}` : ""}`);
       const deferred = this.deferred;
       this.deferred = [];

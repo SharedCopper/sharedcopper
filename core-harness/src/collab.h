@@ -62,7 +62,13 @@ std::string CollabFingerprint( int aBoard, const std::string& aKiid );
 /// what pcbnew's selection tool selects), move by a total offset from the start (nm; the items and
 /// the view follow live), then end (commit; returns the ops) or cancel.
 std::string EditDragBegin( int aBoard, const std::string& aKiidsJson );
-void        EditDragMove( int aBoard, double aDx, double aDy );
+/// Returns where the items are ("[dx, dy]", from where they began) when geometric constraints may hold them
+/// short of (@a aDx, @a aDy), else "".
+std::string EditDragMove( int aBoard, double aDx, double aDy );
+
+/// (Geometric constraints, constraint_solve.h: what is constrained to the items follows within the drag's
+/// commit, and the items stop where their constraints hold them. The drop's result then may carry "notice",
+/// pcbnew's warning about constraints the edit left unsatisfied, as may the edits below.)
 
 /// R and F during the drag, as in pcbnew's move: the dragged items turn by @a aDegrees
 /// (counter-clockwise) about the move's reference point (@a aX, @a aY: the cursor, nm), or flip
@@ -86,6 +92,12 @@ std::string EditDelete( int aBoard, const std::string& aKiidsJson );
 
 /// Set properties by KiCad property name, e.g. {"Reference":"R7","Value":"10k"}; returns the ops.
 std::string EditSetProps( int aBoard, const std::string& aKiid, const std::string& aValuesJson );
+
+/// pcbnew's Toggle Lock, Lock and Unlock (BOARD_EDITOR_CONTROL::modifyLockSelected()) of the items (JSON array
+/// of KIIDs) as one edit; @a aMode: "toggle" (unlocks when any is locked), "lock" or "unlock". Pads are left
+/// alone; a generated item takes its generator along; unlocking a footprint unlocks its children.
+/// {"ok", "ops", "locked": what they are now, "count"}.
+std::string EditLock( int aBoard, const std::string& aKiidsJson, const std::string& aMode );
 
 /// The item's type, reference/value (footprints), position, bounding box and its editable
 /// string properties, for the UI's properties panel; for a footprint's pad, field or text also its

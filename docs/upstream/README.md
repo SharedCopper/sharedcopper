@@ -36,6 +36,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   increment c4).
 - **0130** A dimension's text angle is lost through Serialize/Deserialize (0022's bug for board text, in
   `PCB_DIMENSION_BASE::Deserialize()`): a dimension whose text isn't kept aligned comes back at 0°.
+- **0139** Picking the points of a Coincident, Midpoint, or other point constraint shows no marker on the point the
+  click would take unless a badge is showing: `CONSTRAINT_BADGE_ITEM::ViewDraw()` returns early without badges, and
+  badges show only on hover by default.
 - **0066** Assign Footprints hides an empty Footprint field before staging: undo doesn't show it again.
 - **0117** A via's and a pad's `operator=` leave out their zone layer overrides (conditional flashing, saved as
   `zone_layer_connections`): `CopyFrom()` and undo's `swapData()` keep the item's old flashing, and a pad's copy has
@@ -71,6 +74,10 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   ranks in ascending order of their present priority and numbers them from the highest down, so zones that don't overlap
   swap places on every run (the multichannel mixer demo with a zone added on B.Cu; `scripts/zones/steps.json`).
 - **0061** Exchange Footprint breaks similarity ties by memory address: new UUIDs differ run to run.
+- **0141** The geometric constraint solver gives different answers on different builds: Eigen's SIMD paths (SSE2 on
+  every x86-64 build) sum in another order than its scalar path, and planegcs's iterations turn the last-bit
+  differences into solutions micrometres apart (a Parallel on two free lines: about 4 µm between an x86-64 build and a
+  build without SIMD). The patch keeps the vendored Eigen on its scalar path everywhere (`EIGEN_DONT_VECTORIZE`).
 - **0122** The router commits a route's new tracks in memory address order (NODE::GetUpdatedItems() walks two
   address-hashed sets), and they take their UUIDs in that order: the same route gives its tracks different UUIDs
   from run to run. A tuning pattern's commit adds and removes them in address order too, and a via stitch area's
@@ -192,7 +199,10 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   run with a step per event, which the tool's own loop and a host drive alike: the host gives the units, the
   board editor's magnetic settings without a frame, and reads the ruler's origin, end and figures), 0128 (Place
   Vias' blind and micro vias without a frame span the layer pair the host sets, where the frame's screen's
-  `m_Route_Layer_TOP` / `m_Route_Layer_BOTTOM` is the pair with one).
+  `m_Route_Layer_TOP` / `m_Route_Layer_BOTTOM` is the pair with one), 0140 (the geometric constraint tool: its pick
+  loop as a run with a step per event, which the tool's own loop and a host drive alike; the value dialog's answer, the
+  info bar's messages and the constraint panel are the host's without a frame, and its commits come from a factory the
+  host may set).
 - **Inspection reports without the frame:** 0123 (Clearance Resolution, Constraints Resolution and the DRC
   dialog's Inspect for a violation as functions in `tools/board_inspection_reports.cpp` taking the board, a units
   provider and the active layer, and adding the report's pages through a callback; `BOARD_INSPECTION_TOOL` keeps

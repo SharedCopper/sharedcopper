@@ -10,6 +10,7 @@
 #include "headless_app.h"
 #include "design_rules.h"
 #include "pcb_drawing.h"
+#include "pcb_constraints.h"
 #include "pcb_measure.h"
 #include "point_edit.h"
 #include "project_file.h"
@@ -621,6 +622,7 @@ void SHAREDCOPPER::SetSessionView( int aHandle, KIGFX::VIEW* aView )
         PcbDrawViewChanged( aHandle );
         PcbMeasureViewChanged( aHandle );
         PointEditViewChanged( aHandle );
+        ConstraintsViewChanged( aHandle );
         SelectionViewDetach( aHandle );
 
         // (after the drawing tool, which may have a tuning pattern of the generator tool's router in
@@ -683,6 +685,7 @@ void SHAREDCOPPER::FreeBoard( int aHandle )
     PcbDrawForget( aHandle );
     PcbMeasureForget( aHandle );
     PointEditForget( aHandle );
+    ConstraintsForget( aHandle );
     SelectionForget( aHandle );
     g_sessions.erase( aHandle );
 }

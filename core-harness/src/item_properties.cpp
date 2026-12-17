@@ -10,12 +10,17 @@
 
 #include "item_properties.h"
 #include "capture.h"
+#include "constraint_solve.h"
 #include "harness.h"
 
 #include <board.h>
 #include <board_commit.h>
 #include <board_connected_item.h>
 #include <board_item.h>
+#include <constraints/board_constraint_adapter.h>
+#include <constraints/constraint_builder.h>
+#include <constraints/pcb_constraint.h>
+#include <eda_units.h>
 #include <footprint.h>
 #include <geometry/eda_angle.h>
 #include <gal/color4d.h>
@@ -23,6 +28,7 @@
 #include <netinfo.h>
 #include <pad.h>
 #include <pcb_shape.h>
+#include <pcb_dimension.h>
 #include <pcb_field.h>
 #include <pcb_generator.h>
 #include <pcb_track.h>
@@ -273,6 +279,75 @@ bool valueOf( BOARD_ITEM& aItem, PROPERTY_BASE& aProp, json& aValue, std::string
     }
 
     return true;
+}
+
+
+/// PCB_PROPERTIES_PANEL::valueChanged(): a dimension's Value Mode, and its Value while driving, live in a
+/// length constraint on the board. False when @a aName is neither.
+bool setDimensionValue( BOARD& aBoard, BOARD_ITEM& aItem, const std::string& aName, const wxAny& aValue,
+                        BOARD_COMMIT& aCommit, std::vector<PCB_CONSTRAINT*>& aDriving )
+{
+    if( BaseType( aItem.Type() ) != PCB_DIMENSION_T )
+        return false;
+
+    PCB_DIMENSION_BASE* dim = static_cast<PCB_DIMENSION_BASE*>( &aItem );
+
+    if( aName == "Value Mode" )
+    {
+        int modeValue = 0;
+
+        if( !aValue.GetAs<int>( &modeValue ) )
+            return false;
+
+        const DIM_VALUE_MODE    mode = static_cast<DIM_VALUE_MODE>( modeValue );
+        std::optional<int>      length;
+        std::optional<wxString> text;
+
+        // Seed from the current display value so a mode switch alone does not move geometry
+        if( mode == DIM_VALUE_MODE::DRIVING )
+        {
+            PCB_CONSTRAINT* existing = FindDimensionLengthConstraint( &aBoard, dim );
+            length = existing && existing->GetValue() ? KiROUND( *existing->GetValue() ) : dim->GetMeasuredValue();
+        }
+
+        // Arbitrary keeps the measured text until edited
+        if( mode == DIM_VALUE_MODE::ARBITRARY && !dim->GetOverrideTextEnabled() )
+            text = dim->GetValueText();
+
+        PCB_CONSTRAINT* constraint = SetDimensionValueMode( &aBoard, dim, mode, length, text,
+                                                            [&]( BOARD_ITEM* i ) { aCommit.Modify( i ); },
+                                                            [&]( BOARD_ITEM* i ) { aCommit.Add( i ); },
+                                                            [&]( BOARD_ITEM* i ) { aCommit.Remove( i ); } );
+
+        if( constraint )
+            aDriving.push_back( constraint );
+
+        return true;
+    }
+
+    if( aName == "Value" && dim->GetValueMode() == DIM_VALUE_MODE::DRIVING )
+    {
+        wxString text;
+
+        if( !aValue.GetAs<wxString>( &text ) )
+            return false;
+
+        const double iu = EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, dim->GetUnits(), text );
+
+        if( iu > 0.0 )
+        {
+            if( PCB_CONSTRAINT* constraint = FindDimensionLengthConstraint( &aBoard, dim ) )
+            {
+                aCommit.Modify( constraint );
+                constraint->SetValue( KiROUND( iu ) );
+                aDriving.push_back( constraint );
+            }
+        }
+
+        return true;
+    }
+
+    return false;
 }
 
 
@@ -638,8 +713,10 @@ std::string SHAREDCOPPER::BoardSetItemProperties( int aBoard, const std::string&
     if( std::any_of( items.begin(), items.end(), inGenerator ) && !GetGeneratorTool( aBoard ) )
         return err( "the board has no generator tool" );
 
-    std::string failed;
-    json        result = SHAREDCOPPER::PushEdit(
+    std::string                  failed;
+    std::vector<PCB_CONSTRAINT*> driving; // the driving lengths this edit sets
+
+    json result = SHAREDCOPPER::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& aCommit )
             {
@@ -675,15 +752,36 @@ std::string SHAREDCOPPER::BoardSetItemProperties( int aBoard, const std::string&
 
                         wxAny any = anyOf( *item, *prop, value );
 
+                        if( setDimensionValue( *board, *item, name, any, aCommit, driving ) )
+                            continue;
+
                         if( !item->Set( prop, any ) )
                             failed = "set: property '" + name + "' rejected the value";
                     }
                 }
+
+                // The values set are exact: what is constrained to the items follows them
+                SolveAfterEdit( board, items, aCommit );
             },
-            wxS( "Edit Properties" ) );
+            wxS( "Edit Properties" ),
+            [&]( BOARD_COMMIT& aCommit )
+            {
+                // A driving length is on the board once pushed: the geometry it names follows it
+                for( PCB_CONSTRAINT* constraint : driving )
+                {
+                    ApplyConstraintImmediately( board, constraint, nullptr,
+                                                [&]( BOARD_ITEM* aItem )
+                                                {
+                                                    aCommit.Modify( aItem );
+                                                } );
+                }
+            } );
 
     if( !failed.empty() )
         return err( failed );
+
+    if( std::string notice = ConstraintNotice( board, items ); !notice.empty() )
+        result["notice"] = notice;
 
     return result.dump();
 }

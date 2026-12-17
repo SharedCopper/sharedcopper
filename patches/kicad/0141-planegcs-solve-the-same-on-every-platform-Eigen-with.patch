@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 17 Dec 2026 13:48:13 -0800
+Subject: [PATCH] planegcs: solve the same on every platform (Eigen without
+ SIMD)
+
+The geometric constraint solver's result depended on the build: x86-64
+builds vectorize Eigen with SSE2, which sums dot products and matrix
+products in a different order than the scalar code another target (or
+another instruction set) runs. planegcs's iterations carry those
+last-bit differences into solutions micrometres apart, so a board
+solved on one platform is not the board another platform would make.
+
+Define EIGEN_DONT_VECTORIZE for every consumer of the vendored Eigen
+(only planegcs uses it), so every build takes the scalar path.
+
+Assisted-by: Claude Code
+---
+ thirdparty/eigen/CMakeLists.txt | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/thirdparty/eigen/CMakeLists.txt b/thirdparty/eigen/CMakeLists.txt
+index 6f24874387f90a486f80c214aafde0c9f3895cee..b2f6cea379f711932ed4c486ba33219a99361589 100644
+--- a/thirdparty/eigen/CMakeLists.txt
++++ b/thirdparty/eigen/CMakeLists.txt
+@@ -4,3 +4,10 @@
+ add_library( eigen INTERFACE )
+ 
+ target_include_directories( eigen SYSTEM INTERFACE ${CMAKE_CURRENT_SOURCE_DIR} )
++
++# The geometric constraint solver must give the same result on every platform: a file solved on one
++# machine and re-solved on another should not move. Eigen's SIMD paths (SSE, AVX, NEON, WASM SIMD)
++# sum dot products and matrix products in a different order than its scalar path, and planegcs's
++# iterations amplify the last-bit differences into visibly different solutions (micrometres on an
++# under-constrained sketch). Keep every build on the scalar path.
++target_compile_definitions( eigen INTERFACE EIGEN_DONT_VECTORIZE )

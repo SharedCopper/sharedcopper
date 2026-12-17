@@ -9,6 +9,7 @@
 
 #include "basics.h"
 #include "capture.h"
+#include "constraint_solve.h"
 #include "harness.h"
 #include "viewer.h"
 
@@ -29,6 +30,7 @@
 #include <nlohmann/json.hpp>
 
 #include <functional>
+#include <map>
 
 using json = nlohmann::json;
 
@@ -49,8 +51,8 @@ json errorJson( const std::string& aWhy )
 
 /// What an edit can take: a top-level item, or a footprint's field or text (what pcbnew's selection
 /// tool selects inside a footprint in the board editor; PCB_SELECTION_TOOL::Selectable()), and for a
-/// copy its pads too.
-bool isEditable( const BOARD_ITEM* aItem, bool aAllowPads )
+/// copy its pads too. @a aAllowGroups: a group or a generator, which turns and flips with its members.
+bool isEditable( const BOARD_ITEM* aItem, bool aAllowPads, bool aAllowGroups )
 {
     if( !aItem )
         return false;
@@ -65,9 +67,10 @@ bool isEditable( const BOARD_ITEM* aItem, bool aAllowPads )
     {
     case PCB_MARKER_T:
     case PCB_NETINFO_T:
-    case PCB_GROUP_T:
-    case PCB_GENERATOR_T:
+    case PCB_CONSTRAINT_T:
     case PCB_T: return false;
+    case PCB_GROUP_T:
+    case PCB_GENERATOR_T: return aAllowGroups;
     default: return true;
     }
 }
@@ -81,9 +84,19 @@ BOARD_ITEM* stagedFor( BOARD_ITEM* aItem )
 }
 
 
+/// An edit's result with pcbnew's warning when it left a constraint of @a aItems unsatisfied ("notice")
+json& withNotice( json& aResult, BOARD* aBoard, const std::vector<BOARD_ITEM*>& aItems )
+{
+    if( std::string notice = SHAREDCOPPER::ConstraintNotice( aBoard, aItems ); !notice.empty() )
+        aResult["notice"] = notice;
+
+    return aResult;
+}
+
+
 /// Editable items named by a JSON array of KIIDs; "" when all exist and are unlocked, else why not.
 std::string resolveAll( BOARD* aBoard, const std::string& aKiidsJson, std::vector<BOARD_ITEM*>& aOut,
-                        bool aAllowLocked, bool aAllowPads = false )
+                        bool aAllowLocked, bool aAllowPads = false, bool aAllowGroups = false )
 {
     json ids = json::parse( aKiidsJson, nullptr, false );
 
@@ -95,7 +108,7 @@ std::string resolveAll( BOARD* aBoard, const std::string& aKiidsJson, std::vecto
         BOARD_ITEM* item = id.is_string() ? aBoard->ResolveItem( KIID( wxString::FromUTF8( id.get<std::string>() ) ), true )
                                           : nullptr;
 
-        if( !isEditable( item, aAllowPads ) )
+        if( !isEditable( item, aAllowPads, aAllowGroups ) )
             return "no editable item " + id.dump();
 
         if( item->IsLocked() && !aAllowLocked )
@@ -151,24 +164,27 @@ std::string SHAREDCOPPER::EditRotate( int aBoard, const std::string& aKiidsJson,
 
     std::vector<BOARD_ITEM*> items;
 
-    if( std::string err = resolveAll( board, aKiidsJson, items, false ); !err.empty() )
+    if( std::string err = resolveAll( board, aKiidsJson, items, false, false, true ); !err.empty() )
         return errorJson( "rotate: " + err ).dump();
 
     VECTOR2I  pivot = pivotOf( aBoard, items );
     EDA_ANGLE angle( aDegrees, DEGREES_T );
 
-    return SHAREDCOPPER::PushEdit(
-                   aBoard,
-                   [&]( BOARD_COMMIT& c )
-                   {
-                       for( BOARD_ITEM* item : items )
-                       {
-                           c.Modify( stagedFor( item ) );
-                           item->Rotate( pivot, angle );
-                       }
-                   },
-                   wxS( "Rotate" ) )
-            .dump();
+    json r = SHAREDCOPPER::PushEdit(
+            aBoard,
+            [&]( BOARD_COMMIT& c )
+            {
+                for( BOARD_ITEM* item : items )
+                {
+                    StageMoving( c, stagedFor( item ) );
+                    item->Rotate( pivot, angle );
+                }
+
+                SolveAfterMove( board, items, c );
+            },
+            wxS( "Rotate" ) );
+
+    return withNotice( r, board, items ).dump();
 }
 
 
@@ -181,24 +197,27 @@ std::string SHAREDCOPPER::EditFlip( int aBoard, const std::string& aKiidsJson )
 
     std::vector<BOARD_ITEM*> items;
 
-    if( std::string err = resolveAll( board, aKiidsJson, items, false ); !err.empty() )
+    if( std::string err = resolveAll( board, aKiidsJson, items, false, false, true ); !err.empty() )
         return errorJson( "flip: " + err ).dump();
 
     VECTOR2I       pivot = pivotOf( aBoard, items );
     FLIP_DIRECTION dir = SHAREDCOPPER::FlipDirectionOf( aBoard );
 
-    return SHAREDCOPPER::PushEdit(
-                   aBoard,
-                   [&]( BOARD_COMMIT& c )
-                   {
-                       for( BOARD_ITEM* item : items )
-                       {
-                           c.Modify( stagedFor( item ) );
-                           item->Flip( pivot, dir );
-                       }
-                   },
-                   wxS( "Change Side / Flip" ) )
-            .dump();
+    json r = SHAREDCOPPER::PushEdit(
+            aBoard,
+            [&]( BOARD_COMMIT& c )
+            {
+                for( BOARD_ITEM* item : items )
+                {
+                    StageMoving( c, stagedFor( item ) );
+                    item->Flip( pivot, dir );
+                }
+
+                SolveAfterMove( board, items, c );
+            },
+            wxS( "Change Side / Flip" ) );
+
+    return withNotice( r, board, items ).dump();
 }
 
 
@@ -280,6 +299,7 @@ std::string SHAREDCOPPER::EditPaste( int aBoard, const std::string& aText, doubl
         }
 
         clip->RemoveAll();
+        clip->RemoveAll( { PCB_CONSTRAINT_T, PCB_POINT_T } ); // (not among its defaults: they would die with the clip)
     }
     else if( parsed->Type() == PCB_FOOTPRINT_T )
     {
@@ -301,17 +321,35 @@ std::string SHAREDCOPPER::EditPaste( int aBoard, const std::string& aText, doubl
         return errorJson( "paste: nothing to place" ).dump();
 
     // New UUIDs (children too), then the copy's reference point (its origin) goes under the pointer
-    VECTOR2I offset( KiROUND( aX ), KiROUND( aY ) );
-    json     kiids = json::array();
+    // (PCB_CONTROL::placeBoardItems). A geometric constraint, on the clipboard when every item it names is,
+    // names the copies, and is no item to select.
+    VECTOR2I             offset( KiROUND( aX ), KiROUND( aY ) );
+    json                 kiids = json::array();
+    std::map<KIID, KIID> renamed;
+
+    auto rename = [&]( BOARD_ITEM* aItem )
+    {
+        const KIID old = aItem->m_Uuid;
+        aItem->ResetUuidDirect();
+        renamed[old] = aItem->m_Uuid;
+    };
 
     for( BOARD_ITEM* item : items )
     {
         item->SetParentGroup( nullptr );
         item->SetParent( board );
-        item->ResetUuidDirect();
-        item->RunOnChildren( []( BOARD_ITEM* c ) { c->ResetUuidDirect(); }, RECURSE_MODE::RECURSE );
+        rename( item );
+        item->RunOnChildren( rename, RECURSE_MODE::RECURSE );
         item->Move( offset );
-        kiids.push_back( utf8( item->m_Uuid.AsString() ) );
+
+        if( item->Type() != PCB_CONSTRAINT_T )
+            kiids.push_back( utf8( item->m_Uuid.AsString() ) );
+    }
+
+    for( BOARD_ITEM* item : items )
+    {
+        item->RemapKIIDs( renamed );
+        item->RunOnChildren( [&]( BOARD_ITEM* c ) { c->RemapKIIDs( renamed ); }, RECURSE_MODE::RECURSE );
     }
 
     json r = SHAREDCOPPER::PushEdit(

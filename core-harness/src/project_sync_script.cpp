@@ -6,6 +6,7 @@
 
 #include "project_sync_script.h"
 #include "collab.h"
+#include "constraint_steps.h"
 #include "global_edit.h"
 #include "item_properties.h"
 #include "pad_properties.h"
@@ -206,6 +207,29 @@ json schPlanned( const json& aOps )
     }
 
     return out;
+}
+
+
+/// The server's plan for ops computed before @a aOthers, another client's group it has already applied
+/// (server/src/session.ts plan()): an item both changed takes the op's own properties only
+json boardMerged( const json& aOps, const json& aOthers )
+{
+    json planned = boardPlanned( aOps );
+
+    for( size_t i = 0; i < aOps.size(); i++ )
+    {
+        const json& op = aOps[i];
+        const bool  both = std::any_of( aOthers.begin(), aOthers.end(),
+                                        [&]( const json& o ) { return o["kiid"] == op["kiid"]; } );
+
+        if( both && op.value( "kind", "" ) == "modify" && op.value( "complete", false ) && !op["props"].empty() )
+        {
+            planned[i]["kind"] = "props";
+            planned[i]["props"] = op["props"];
+        }
+    }
+
+    return planned;
 }
 
 
@@ -1856,6 +1880,8 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
     };
 
     std::string stage;
+
+    std::map<std::string, std::pair<json, std::string>> marks; // ("mark" steps: the board's fingerprint and text)
 
     // The DRC panel's last report on each copy (pcbDrc steps)
     std::map<int, json> drcReports;
@@ -3534,6 +3560,89 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
             if( stepOk && r.value( "ok", false ) && !r["ops"].empty() )
                 made.push_back( { false, r["ops"] } );
         }
+        else if( what == "constraintEdit" || what == "constraintTool" )
+        {
+            // M11 h: an edit of constrained items, or of locks, on the copy that edits; or calls of the
+            // constraint tool (constraint_steps.h)
+            json r = what == "constraintEdit" ? ConstraintStep( aBoards[me], step )
+                                              : ConstraintToolStep( aBoards[me], step );
+            out["result"] = r["result"];
+            out["constraints"] = r["constraints"];
+            out["ok"] = stepOk = r.value( "ok", false );
+
+            if( r.contains( "error" ) )
+                out["error"] = r["error"];
+
+            for( const json& g : r["groups"] )
+                made.push_back( { false, g } );
+        }
+        else if( what == "concurrent" )
+        {
+            // M11 h1: a and b edit before either has the other's group. The server takes a's first; each
+            // client rebases as the page's session does (app/src/collab/session.ts)
+            json ra = ConstraintStep( aBoards[0], step["a"] ), rb = ConstraintStep( aBoards[2], step["b"] );
+            out["result"] = { { "a", ra["result"] }, { "b", rb["result"] } };
+            out["constraints"] = ra["constraints"];
+            stepOk = ra.value( "ok", false ) && rb.value( "ok", false ) && ra["groups"].size() == 1 && rb["groups"].size() == 1;
+
+            if( !stepOk )
+            {
+                out["error"] = "a: " + ra.value( "error", "" ) + ", b: " + rb.value( "error", "" );
+            }
+            else
+            {
+                const json opsA = ra["groups"][0], opsB = rb["groups"][0];
+
+                auto apply = [&]( int aCopy, const json& aOps )
+                {
+                    json r = json::parse( CollabApply( aBoards[aCopy], aOps.dump(), true ) );
+
+                    if( !r.value( "ok", false ) )
+                    {
+                        stepOk = false;
+                        out["error"] = "copy " + std::to_string( aCopy ) + ": " + r.value( "error", "" );
+                        return json( json::array() );
+                    }
+
+                    return r["ops"];
+                };
+
+                const json serverA = apply( 1, boardPlanned( opsA ) );
+                const json serverB = apply( 1, boardMerged( opsB, serverA ) );
+
+                // b has its own group on the way: a's result, then its own properties again; then the echo
+                json pending = json::array();
+
+                for( const json& op : boardMerged( opsB, serverA ) )
+                {
+                    if( op["kind"] == "props" )
+                        pending.push_back( op );
+                }
+
+                apply( 2, boardPlanned( serverA ) );
+
+                if( !pending.empty() )
+                    apply( 2, pending );
+
+                apply( 2, boardPlanned( serverB ) );
+                apply( 0, boardPlanned( serverB ) );
+
+                out["groups"] = json::array( { { { "ops", opsA }, { "canonical", serverA } },
+                                               { { "ops", opsB }, { "canonical", serverB } } } );
+                out["both"] = pending.size();
+
+                if( step.contains( "expectBoth" ) && pending.size() != step["expectBoth"].get<size_t>() )
+                {
+                    stepOk = false;
+                    out["error"] = std::to_string( pending.size() ) + " items changed by both";
+                }
+
+                undo["a"].push_back( { { false, opsA } } );
+                undo["b"].push_back( { { false, opsB } } );
+            }
+
+            out["ok"] = stepOk;
+        }
         else if( what == "draw" )
         {
             // M11 c1: pcbnew's drawing tools, one event at a time on the copy that draws (drawStep())
@@ -3635,6 +3744,22 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
 
         if( previewDiffers )
             stepOk = false;
+
+        // "mark": names the board as this step leaves it; "restores": the board is as that step left it
+        if( step.contains( "mark" ) )
+            marks[step["mark"].get<std::string>()] = { boards[0], texts[0] };
+
+        if( step.contains( "restores" ) )
+        {
+            const auto& [print, text] = marks.at( step["restores"].get<std::string>() );
+
+            if( boards[0] != print )
+            {
+                out["error"] = "the board is not as \"" + step["restores"].get<std::string>() + "\" left it";
+                out["restoreDiff"] = lineDiff( text, texts[0] );
+                stepOk = false;
+            }
+        }
 
         out["ok"] = stepOk;
         ok &= stepOk;

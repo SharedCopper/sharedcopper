@@ -26,6 +26,7 @@ import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
 import type { TrackViaDialog } from "./collab/track-via-dialog";
 import type { CleanupDialog } from "./collab/cleanup-dialog";
 import type { BoardFindPanel } from "./collab/find-panel";
+import type { ConstraintsPanel } from "./collab/constraints-panel";
 import type { NetInspectorPanel } from "./collab/net-inspector";
 import type { PlacementAreasDialog } from "./collab/placement-areas-dialog";
 import type { ZoneManagerPanel } from "./collab/zone-manager";
@@ -791,6 +792,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   netInspector = api.netInspector;
   zoneManager = api.zoneManager;
   placementAreas = api.placementAreas;
+  constraintsPanel = api.constraintsPanel;
   boardStats = api.boardStats;
   inspectReport = api.inspectReport;
   startMeasure = api.startMeasure;
@@ -850,6 +852,7 @@ let boardFind: BoardFindPanel | null = null;
 let netInspector: NetInspectorPanel | null = null;
 let zoneManager: ZoneManagerPanel | null = null;
 let placementAreas: PlacementAreasDialog | null = null;
+let constraintsPanel: ConstraintsPanel | null = null;
 let boardStats: BoardStatsPanel | null = null;
 let inspectReport: InspectReportPanel | null = null;
 let startMeasure: (() => void) | null = null;
@@ -884,6 +887,7 @@ function openDocMenu() {
         ...(boardFind ? [{ id: "find", label: "Find…", key: "Ctrl+F", accel: "" }] : []),
         ...(netInspector ? [{ id: "net-inspector", label: "Net Inspector" }] : []),
         ...(zoneManager ? [{ id: "zone-manager", label: "Zone Manager" }] : []),
+        ...(constraintsPanel ? [{ id: "constraints", label: "Geometric Constraints" }] : []),
         ...(boardStats ? [{ id: "board-stats", label: "Board Statistics" }] : []),
         ...(inspectReport
           ? [
@@ -923,6 +927,7 @@ function openDocMenu() {
       else if (id === "net-inspector") void netInspector?.show();
       else if (id === "zone-manager") void zoneManager?.show();
       else if (id === "placement-areas") void placementAreas?.open();
+      else if (id === "constraints") void constraintsPanel?.show();
       else if (id === "board-stats") void boardStats?.show();
       else if (id === "inspect-clearance") void inspectReport?.clearance(selectionKiids());
       else if (id === "inspect-constraints") void inspectReport?.constraints(selectionKiids());

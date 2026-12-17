@@ -36,7 +36,7 @@ for name in names:
         print(f"  {side}: ok={r.get('ok')} steps={len(steps)} converged={conv}/{len(steps)}" + (f" error={r.get('error')}" if r.get("error") else ""))
         failed |= not r.get("ok")
         for i, s in enumerate(steps):
-            res = s.get("result", {})
+            res = s.get("result", {}) if isinstance(s.get("result"), dict) else {}
             groups = s.get("groups", [])
             ops = sum(len(g.get("ops", [])) for g in groups)
             report = res.get("report") or []
@@ -82,6 +82,19 @@ for name in names:
                 for c in checks:
                     if not c.get("ok"):
                         extra += f" FAILED@{c.get('event')}:{c.get('failed')} got={json.dumps(c.get('got'))[:300]}"
+            elif s.get("do") in ("constraintEdit", "concurrent"):
+                kinds = [c[0] for c in s.get("constraints", [])]
+                extra = " constraints=" + ",".join(f"{k}x{kinds.count(k)}" for k in sorted(set(kinds)))
+                for r in ([res.get("a", {}), res.get("b", {})] if s.get("do") == "concurrent" else [res]):
+                    extra += "".join(f" {k}={r[k]}" for k in ("held", "locked", "count", "notice") if r.get(k) is not None)
+                if "both" in s:
+                    extra += f" both={s['both']}"
+            elif s.get("do") == "constraintTool":
+                kinds = [c[0] for c in s.get("constraints", [])]
+                extra = " constraints=" + ",".join(f"{k}x{kinds.count(k)}" for k in sorted(set(kinds))) + f" calls={len(s.get('result', []))}"
+            if s.get("restoreDiff"):
+                d = s["restoreDiff"]
+                extra += f" restoring left {json.dumps(d['b'])[:300]} for {json.dumps(d['a'])[:300]}"
             if "previewMatches" in s:
                 extra += f" preview={'same' if s['previewMatches'] else 'DIFFERS'}"
             if side == "native":

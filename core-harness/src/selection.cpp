@@ -11,6 +11,7 @@
 
 #include "selection.h"
 #include "harness.h"
+#include "pcb_constraints.h"
 #include "view_controls.h"
 
 #include <base_units.h>
@@ -75,6 +76,7 @@ struct PENDING
 
 struct STATE
 {
+    int                            board = 0;
     PCB_SELECTION_TOOL*            tool = nullptr;
     KIGFX::VIEW*                   view = nullptr;   ///< the view the tool's overlays are in
     std::vector<KIID>              kiids;            ///< the selection, kept across replaced items
@@ -197,6 +199,8 @@ STATE* stateOf( int aBoard )
     if( !s )
         s = std::make_unique<STATE>();
 
+    s->board = aBoard;
+
     if( !s->tool )
     {
         s->tool = tools->GetTool<PCB_SELECTION_TOOL>();
@@ -296,6 +300,9 @@ json reply( STATE& s )
 {
     syncKiids( s );
 
+    // A board selection supersedes a constraint badge's (CONSTRAINT_EDIT_TOOL::onSelectionChanged())
+    json constraint = SHAREDCOPPER::ConstraintSelected( s.board, !s.kiids.empty() );
+
     // PCB_SELECTION_TOOL::updateSelection(): the selection's group is drawn again. The selection
     // hides its items in the board and draws them on the overlay; the GPU canvas keeps what its
     // overlay drew until that target is dirty, and selecting an item only on cached layers (a
@@ -313,6 +320,9 @@ json reply( STATE& s )
     // What pcbnew's message panel names for a lone item
     if( s.tool->GetSelection().GetSize() == 1 )
         j["description"] = utf8( s.tool->GetSelection().Front()->GetItemDescription( &unitsProvider(), true ) );
+
+    if( !constraint.is_null() )
+        j["constraint"] = constraint;
 
     if( s.pending )
         j["pending"] = { { "candidates", s.pending->candidates }, { "more", s.pending->more } };
@@ -479,7 +489,8 @@ json forAction( int aBoard, STATE& s, const std::string& aAction, double aX, dou
     {
         CLIENT_SELECTION_FILTER filter = actionFilter( aAction );
 
-        if( !filter )
+        // (BOARD_EDITOR_CONTROL::modifyLockSelected() asks without a filter: locked items are what it is for)
+        if( !filter && aAction != "lock" )
             return { { "ok", false }, { "error", "unknown action " + aAction } };
 
         sel = &tool.RequestSelection( filter );
@@ -654,6 +665,10 @@ std::string SHAREDCOPPER::SelectionConfigure( int aBoard, const std::string& aJs
 
 std::string SHAREDCOPPER::SelectionClick( int aBoard, double aX, double aY, int aMods )
 {
+    // PCB_SELECTION_TOOL::Main(): a click on a constraint's badge selects the constraint
+    if( ConstraintBadgeClick( aBoard, pt( aX, aY ) ) )
+        return SelectionGet( aBoard );
+
     return run( aBoard, aX, aY, aMods, std::nullopt,
                 []( STATE& s, const VECTOR2I& aWhere )
                 {
@@ -772,6 +787,10 @@ std::string SHAREDCOPPER::SelectionBrighten( int aBoard, const std::string& aKii
 
 std::string SHAREDCOPPER::SelectionDoubleClick( int aBoard, double aX, double aY, int aMods )
 {
+    // (Main(): a double-click on a badge edits its value, which the page asks for)
+    if( ConstraintBadgeClick( aBoard, pt( aX, aY ) ) )
+        return SelectionGet( aBoard );
+
     return run( aBoard, aX, aY, aMods, std::nullopt,
                 []( STATE& s, const VECTOR2I& aWhere ) -> json
                 {
@@ -869,7 +888,11 @@ std::string SHAREDCOPPER::SelectionCancel( int aBoard )
     // (PCBNEW_SETTINGS::m_ESCClearsNetHighlight, on by default)
     std::string cleared;
 
-    if( !s->tool->GetSelection().Empty() )
+    if( ConstraintBadgeClear( aBoard ) )
+    {
+        cleared = "constraint";
+    }
+    else if( !s->tool->GetSelection().Empty() )
     {
         s->tool->ClearSelection();
         cleared = "selection";

@@ -7,6 +7,7 @@
 import type { CoreClient } from "../client";
 import type { HitItem, ItemInfo, PointEditCorner } from "../protocol";
 import type { BoardView } from "../view";
+import { constraintMenu, type ConstraintTool } from "./constraints";
 import type { PlaceTool } from "./footprints";
 import { PopupMenu, type MenuItem } from "./menu";
 import { rotationAngle } from "./rotation";
@@ -65,6 +66,8 @@ export interface ContextMenuDeps {
   zoneTool: ZoneDrawTool;
   placeTool: PlaceTool;
   placement: PlacementActions;
+  /** pcbnew's geometric constraints (constraints.ts): the Constraints submenu. */
+  constraints: ConstraintTool;
   setTool(name: "select" | "route" | "zone" | "place"): void;
   focusProperties(): void;
   /** pcbnew's Set Layer Pair... (layer-pairs.ts). */
@@ -189,6 +192,8 @@ export class BoardContextMenu {
       tool.lastArea = inArea;
     }
 
+    // (which constraints the selection can make)
+    await this.deps.constraints.refresh();
     const selected = tool.selectedItems;
     const onEmpty = candidates.length === 0;
 
@@ -338,6 +343,8 @@ export class BoardContextMenu {
 
     items.push(
       "separator",
+      constraintMenu(this.deps.constraints.state, true),
+      "separator",
       { id: "duplicate", label: "Duplicate", key: "Ctrl+D", accel: "", icon: IC.dup },
       { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: IC.copy },
       { id: "paste", label: "Paste Here", key: "Ctrl+V", accel: "", icon: IC.paste },
@@ -366,7 +373,7 @@ export class BoardContextMenu {
   private openMultiMenu(world: Point, css: Point, selected: ItemInfo[], hasMore: boolean) {
     const fps = selected.filter((i) => i.class === "FOOTPRINT");
     const top = selected.filter((i) => !i.parent);
-    const anyUnlocked = top.some((i) => !i.locked);
+    const anyLocked = top.some((i) => i.locked);
     const items: MenuItem[] = [
       { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: IC.rotCCW },
       { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: IC.rotCW },
@@ -375,9 +382,9 @@ export class BoardContextMenu {
     if (top.length) {
       items.push({
         id: "lock",
-        label: anyUnlocked ? "Lock Selection" : "Unlock Selection",
+        label: anyLocked ? "Unlock Selection" : "Lock Selection",
         key: "L",
-        icon: anyUnlocked ? IC.lock : IC.unlock,
+        icon: anyLocked ? IC.unlock : IC.lock,
       });
     }
     // pcbnew's Align/Distribute submenu (ALIGN_DISTRIBUTE_TOOL::Init: more than one item selected)
@@ -424,6 +431,8 @@ export class BoardContextMenu {
     }
     items.push(
       "separator",
+      constraintMenu(this.deps.constraints.state, true),
+      "separator",
       { id: "duplicate", label: "Duplicate", key: "Ctrl+D", accel: "", icon: IC.dup },
       { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: IC.copy },
       { id: "delete", label: "Delete Selection", key: "Del", accel: "", danger: true, icon: IC.del },
@@ -458,6 +467,7 @@ export class BoardContextMenu {
     if (this.deps.view.highlightedNet) {
       items.push({ id: "clear-highlight", label: "Clear Net Highlight", key: "Esc", accel: "", icon: IC.net });
     }
+    items.push("separator", constraintMenu(this.deps.constraints.state, true));
     items.push("separator", { id: "fit", label: "Zoom to Fit", key: "Home", accel: "", icon: IC.fit });
     if (hasSelection) {
       items.push({ id: "clear-sel", label: "Clear Selection", key: "Esc", accel: "", icon: IC.cancel });
@@ -636,6 +646,7 @@ export class BoardContextMenu {
 
   private async runSelectAction(id: string, world: Point, css: Point, target: ItemInfo | ItemInfo[] | null) {
     const { tool, view } = this.deps;
+    if (this.deps.constraints.choose(id)) return;
     switch (id) {
       case "props":
         // pcbnew: a pad's Properties is its Pad Properties dialog

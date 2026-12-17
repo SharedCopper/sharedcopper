@@ -1,0 +1,12 @@
+// Written by core-harness/CMakeLists.txt from KiCad's resources/bitmaps_png/png/constraint_*_64.png
+
+struct CONSTRAINT_ICON
+{
+    const char*          token; ///< ConstraintTypeToken()
+    const unsigned char* data;
+    size_t               size;
+};
+
+@CONSTRAINT_ICON_ARRAYS@
+static const CONSTRAINT_ICON CONSTRAINT_ICONS[] = {
+@CONSTRAINT_ICON_ROWS@};

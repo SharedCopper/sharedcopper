@@ -12,6 +12,7 @@
 import type { CoreClient } from "../client";
 import type {
   ActionItems,
+  ConstraintRow,
   FilterCategory,
   HitItem,
   ItemInfo,
@@ -38,6 +39,8 @@ interface MoveDrag {
   dx: number;
   dy: number;
   hover: boolean;
+  /** Geometric constraints may hold the items short of the pointer: the core says where they are (DragAt). */
+  led?: boolean;
 }
 
 /** Moves snap to the page's grid setting (nm). */
@@ -127,6 +130,14 @@ export interface ToolCallbacks {
   onRejected?(categories: FilterCategory[]): void;
   /** A double click asks for the selection's properties. */
   onProperties?(): void;
+  /** A geometric constraint's badge is selected, or no longer (constraints.ts). */
+  onConstraint?(row: ConstraintRow | null): void;
+  /** A double click on a badge, or E with one selected: its value. */
+  onConstraintValue?(row: ConstraintRow): void;
+  /** Delete with a badge selected. */
+  onConstraintDelete?(): Promise<unknown>;
+  /** The pointer moved over the board with nothing held. */
+  onHover?(world: Point): void;
   /** Right click (without dragging) on the board canvas. */
   onContextMenu?(world: Point, css: Point, e: PointerEvent): void;
 }
@@ -148,6 +159,8 @@ export class SelectMoveTool implements ToolHandler {
   selection: string[] = [];
   /** Latest ItemInfo for every selected item. */
   selectedItems: ItemInfo[] = [];
+  /** The geometric constraint whose badge is selected; then no item is. */
+  constraint: ConstraintRow | null = null;
   /** pcbnew's point editor on selected graphic shapes and zones (set by the page). */
   pointEditor: PointEditor | null = null;
   /** The selection box being dragged (world nm), for the overlay. */
@@ -199,6 +212,11 @@ export class SelectMoveTool implements ToolHandler {
     const track = (e: KeyboardEvent) => (this.heldMods = modsOf(e));
     window.addEventListener("keydown", track, true);
     window.addEventListener("keyup", track, true);
+    core.on("sharedcopper.edit.v1.DragAt", ({ dx, dy }) => {
+      if (!this.drag) return;
+      this.drag.led = true;
+      this.showDrag(this.drag, dx, dy);
+    });
   }
 
   // ---- Pointer input (view.ts ToolHandler)
@@ -235,6 +253,7 @@ export class SelectMoveTool implements ToolHandler {
       this.dragMove(world);
       return;
     }
+    this.callbacks.onHover?.(world);
     this.pointEditor?.hover(world, this.heldMods);
   }
 
@@ -281,7 +300,8 @@ export class SelectMoveTool implements ToolHandler {
     ).then(async (r) => {
       // The properties panel shows the item once the selection is published
       await this.published;
-      if (r?.properties) this.callbacks.onProperties?.();
+      if (r?.constraint) this.callbacks.onConstraintValue?.(r.constraint);
+      else if (r?.properties) this.callbacks.onProperties?.();
     });
   }
 
@@ -364,11 +384,15 @@ export class SelectMoveTool implements ToolHandler {
     d.dx = snap(world.x - d.start.x);
     d.dy = snap(world.y - d.start.y);
     this.core.notify("sharedcopper.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+    if (!d.led) this.showDrag(d, d.dx, d.dy);
+  }
+
+  /** A move's items at (dx, dy) from where they began, to the other clients. */
+  private showDrag(d: MoveDrag, dx: number, dy: number) {
     const now = performance.now();
-    if (now - this.lastPresence > 30) {
-      this.lastPresence = now;
-      this.session.presence({ drag: { kiids: d.kiids, bbox: d.box, dx: d.dx, dy: d.dy } });
-    }
+    if (now - this.lastPresence <= 30) return;
+    this.lastPresence = now;
+    this.session.presence({ drag: { kiids: d.kiids, bbox: d.box, dx, dy } });
   }
 
   async dragEnd(world: Point) {
@@ -694,6 +718,12 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   async deleteSelection() {
+    // (EDIT_TOOL::Remove: a selected relation goes first)
+    if (this.constraint) {
+      await this.callbacks.onConstraintDelete?.();
+      await this.refresh();
+      return null;
+    }
     const a = await this.forAction("delete");
     if (!a) return null;
     if (a.promoted) {
@@ -715,27 +745,16 @@ export class SelectMoveTool implements ToolHandler {
     return r;
   }
 
-  /** L: toggle Locked on the selected top-level items (all unlocked -> lock; any locked -> unlock). */
-  async toggleLock(items: ItemInfo[] = this.selectedItems) {
-    const top = items.filter((i) => !i.parent);
-    if (!top.length) return null;
-    const nextLocked = top.some((i) => !i.locked);
-    let last = null;
-    for (const item of top) {
-      if (item.locked === nextLocked) continue;
-      last = await this.session.edit(() =>
-        this.core.request("sharedcopper.edit.v1.SetProps", { kiid: item.kiid, values: { Locked: nextLocked } }),
-      );
-      if (!last.ok) {
-        this.callbacks.onMessage?.(`Can't ${nextLocked ? "lock" : "unlock"}: ${last.error}`);
-        break;
-      }
-    }
-    await this.refresh();
-    if (last?.ok) {
-      this.callbacks.onMessage?.(`${nextLocked ? "Locked" : "Unlocked"} ${top.length} item${top.length === 1 ? "" : "s"}`);
-    }
-    return last;
+  /** L: pcbnew's Toggle Lock on the selection, or the item under the pointer (any locked: unlock; else lock). */
+  async toggleLock() {
+    const a = await this.forAction("lock");
+    if (!a?.items?.length) return null;
+    const kiids = a.items;
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.Lock", { kiids, mode: "toggle" }));
+    if (!r.ok) this.callbacks.onMessage?.(`Can't toggle the lock: ${r.error}`);
+    else if (r.count) this.callbacks.onMessage?.(`${r.locked ? "Locked" : "Unlocked"} ${r.count} item${r.count === 1 ? "" : "s"}`);
+    await this.endAction(!!a.hover);
+    return r;
   }
 
   /** Rotate specific KIIDs directly by a given angle (degrees), e.g. from the inspector. */
@@ -901,6 +920,8 @@ export class SelectMoveTool implements ToolHandler {
   /** Mirror the core's selection: presence (boxes for collaborators) and the page's panels. */
   private setSelection(r: SelectionResult) {
     this.selection = r.selection;
+    this.constraint = r.constraint ?? null;
+    this.callbacks.onConstraint?.(this.constraint);
     this.published = this.publish(r.selection);
   }
 

@@ -1194,3 +1194,43 @@ reaching Bob.
 `scripts/compare/m10-all.sh` (77 steps, with net-colors and its smoke) on f6 over master's `15500f3`, 2026-12-15
 11:00 PM-2026-12-16 1:59 AM PST (07:00Z-09:59Z, 2026-12-16): 76 green. selection S3 (the box drag, ISSUES.md's flake)
 failed, and again on a rerun; master's app on the same core failed S3 once in two runs, so it is not f6's.
+
+## Increment h: geometric constraints, and locking as ops
+
+KiCad patches 0139 (the constraint overlay marks the point a pick would take with no badges shown), 0140
+(`CONSTRAINT_EDIT_TOOL` without a frame, one event per call), and 0141 (the vendored Eigen without SIMD, so the solver
+gives the same answer on every build). The core: KiCad's solver inside the edit's own commit on a drag (live, held
+short of the pointer where the constraints stop it), Rotate, Flip, Move Exactly, and property edits
+(`core-harness/src/constraint_solve.h`); Toggle Lock by `modifyLockSelected()`'s rules in one commit (`EditLock`); the
+constraint tool's requests (`core-harness/src/pcb_constraints.h`: start, pick events, the pending value, set value,
+remove, highlight, list, badges always or on hover, Automatic Constraints). The page: the Constraints submenu in the
+right-click menus and Draw > Geometric Constraints, the hint card while picking, the value dialog, the Geometric
+Constraints panel, badges (click, double click, `E`, `Delete`), and the two settings in each person's view state
+(`app/src/collab/constraints.ts`, `constraints-panel.ts`).
+
+Findings: a paste with constraints left them in freed memory (`BOARD::RemoveAll()`'s default types leave out
+constraints and points); a group's members were staged in memory order, so its drag, rotate, and flip ops differed
+between copies; a Parallel between two free lines solved about 4 µm apart on native and wasm until 0141.
+
+### Core (`scripts/constraints/smoke.sh`)
+
+92 steps on pic_programmer, complex_hierarchy, and video: lines and circles joined by constraints, dragged (turned on
+the way, taken back), rotated, flipped, moved exactly, and edited in their properties, each with what the solver moved
+in the same group and one undo restoring the board byte for byte; two clients editing one constrained pair at once;
+Toggle Lock; a copy with its constraint; a group dragged, rotated, and flipped; then the constraint tool: made from a
+selection, picked point by point, a value asked for (zero refused), set, edited, removed, a conflict's notice, badges
+always and on hover. 92/92 converge on each board, native == wasm, and kicad-cli's own save of each final board is
+ours.
+
+### Two browsers (`scripts/constraints-test.sh`, Cairo and WebGPU)
+
+H1-H16, 16/16 on both renderers on complex_hierarchy: a dragged line takes the joined one along in one group and one
+undo; Bob's concurrent width change and both undos; a simultaneous move by both; a fixed circle that doesn't follow the
+pointer; the status bar's warning; Toggle Lock's rule and one group; a copied pair with a constraint of its own; the
+Constraints menu, picking with the hint card, the value dialog, the panel (select, edit, delete, Bob's list
+following), badges, hover, a conflict, Remove Geometric Constraints, the settings over a reload, and the hint card on a
+phone.
+
+### Size
+
+`kicad-web-core.wasm` 45.97 MiB raw (48,205,105 bytes).

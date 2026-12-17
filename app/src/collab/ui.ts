@@ -42,6 +42,8 @@ import { ReferenceImagePropertiesDialog } from "./image-dialog";
 import { ImportGraphicsDialog } from "./import-dialog";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
+import { ConstraintTool, constraintMenu } from "./constraints";
+import { ConstraintsPanel } from "./constraints-panel";
 import { MeasureTool } from "./measure";
 import { LayerPairs } from "./layer-pairs";
 import { escape as escapePointer, NO_COLOR } from "../setup/panel";
@@ -237,13 +239,14 @@ async function downloadProjectFile(doc: string, format: string, status: (text: s
 
 const MEASURE_PROMPT = "Measure: click start and end, or drag";
 
-const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measure", string> = {
+const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measure" | "constrain", string> = {
   select: "R rotate · F flip · E properties · L lock · Right-click menu",
   route: "V via · Shift+V pair · / posture · W width · +/- layer · End finish · Esc cancel",
   zone: "/ 45°/free · Bksp undo corner · Double-click close · Esc cancel",
   draw: "Ctrl off grid, any angle (45° for rectangles, circles, ellipses) · Shift no snap to items · Bksp delete point · Ctrl++ / Ctrl+- width · Esc cancel",
   place: "Click to place · R rotate · F flip side · Esc cancel",
   measure: `Click or drag · Shift 45°, no item snap · ${shownKey("Ctrl+").slice(0, -1)} off grid · ${shownKey("Ctrl+C")} copy · Esc clear / exit`,
+  constrain: `Click shapes or points · Shift no item snap · ${shownKey("Ctrl+").slice(0, -1)} off grid · Esc exit`,
 };
 
 /** pcbnew's Ctrl+Shift keys of its drawing tools. */
@@ -266,6 +269,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const doc = params.get("doc")!;
   const name = await resolveName(params);
   const session = new CollabSession(page.client, { doc, name, color: params.get("color") || colorFor(name) });
+  session.onNotice = (text) => page.status(text);
   const wsUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`;
 
   page.status("Connecting…");
@@ -317,7 +321,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const tool = new SelectMoveTool(page.client, view, session, page.stage, {
     onSelection(kiids, _info, items) {
       page.markSelectedLayers(items.map((i) => i.layer));
-      $<HTMLButtonElement>("delete").disabled = !kiids.length;
+      $<HTMLButtonElement>("delete").disabled = !kiids.length && !tool.constraint;
       inspector.update(items);
       page.onBoardSelection?.(items);
       inspectReport?.selected(kiids);
@@ -328,9 +332,25 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onBox: () => overlay.draw(),
     onRejected: (categories) => selectionPanel.flash(categories),
     onProperties: () => inspector.focusPrimary(),
+    onConstraint: (row) => constraints.badgeSelected(row),
+    onConstraintValue: (row) => void constraints.editValue(row).then(() => tool.refresh()),
+    onConstraintDelete: () => constraints.removeSelected(),
+    onHover: (world) => constraints.pointerAt(world),
     onContextMenu: (world, css) => void contextMenu.openSelect(world, css),
   });
   view.tool = tool;
+
+  // pcbnew's geometric constraints (constraints.ts): the Constraints menus, picking, badges and values
+  const constraints = new ConstraintTool(page.client, session, page.stage, {
+    onPicking: (picking) => {
+      if (picking) setTool("constrain");
+      else if (toolName === "constrain") setTool("select");
+    },
+    onMessage: (text) => page.status(text),
+    onSelection: (r) => tool.adopt(r.selection!),
+    onSettings: (always, auto) => viewState.patch({ constraints: { always, auto } }),
+    openPanel: () => void constraintsPanel.show(),
+  });
 
   // ---- Routing & Grid
   const routeStatus = $("route-status");
@@ -1145,10 +1165,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       at: { x: r.left, y: r.bottom + 2 },
       label: "Draw",
       returnFocus: drawBtn,
-      items: toolMenuItems(toolName === "draw" ? drawing.state.tool : ""),
+      // (pcbnew's Place menu: the constraints follow the drawing tools)
+      items: [...toolMenuItems(toolName === "draw" ? drawing.state.tool : ""), "separator", constraintMenu(constraints.state, false)],
       onChoose: (id) => {
         done();
-        if (id === "importGraphics") void importDialog.open();
+        if (id.startsWith("constraint")) {
+          if (id.startsWith("constraint:") && toolName !== "select") setTool("select");
+          constraints.choose(id);
+        } else if (id === "importGraphics") void importDialog.open();
         else startDrawing(id as PcbDrawToolName);
       },
       onCancel: done,
@@ -1162,7 +1186,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   page.setLayerActivator((layerId) => void (toolName === "draw" ? drawing.setLayer(layerId) : route.switchLayer(layerId)));
 
   // ---- Tool switching
-  type ToolName = "select" | "route" | "zone" | "draw" | "place" | "measure";
+  type ToolName = "select" | "route" | "zone" | "draw" | "place" | "measure" | "constrain";
   const TOOLS: ToolName[] = ["select", "route", "zone"];
   let toolName: ToolName = "select";
   const hintsEl = $("tool-hints");
@@ -1173,11 +1197,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (toolName === "zone") void zoneTool.cancel();
     if (toolName === "draw") void drawing.stop();
     if (toolName === "measure") void measure.stop();
+    if (toolName === "constrain" && constraints.picking) void constraints.stop();
     const leavingPlacement = toolName === "place" && placeTool.pending;
     toolName = next;
     if (leavingPlacement) placeTool.cancel(false);
     view.tool =
-      next === "route" ? route : next === "zone" ? zoneTool : next === "draw" ? drawing : next === "place" ? placeTool : next === "measure" ? measure : tool;
+      { select: tool, route, zone: zoneTool, draw: drawing, place: placeTool, measure, constrain: constraints }[next];
     if (next === "measure") void measure.start();
     page.stage.classList.toggle("routing-tool", next !== "select");
     for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === next || (n === "select" && next === "place")));
@@ -1192,7 +1217,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
             ? "Draw"
             : next === "measure"
               ? MEASURE_PROMPT
-              : "Select",
+              : next === "constrain"
+                ? "Constraints: click shapes or points"
+                : "Select",
     );
     if (next === "zone") {
       // (pcbnew's DrawZone clears the selection: the panel is the next zone's, not a selected one's)
@@ -1336,6 +1363,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zoneTool,
     placeTool,
     placement,
+    constraints,
     setTool,
     focusProperties: () => inspector.focusPrimary(),
     setLayerPair: () => void layerPairs.dialog.open(),
@@ -1673,10 +1701,18 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     readOnly: () => watchOnly,
   });
+  const constraintsHost = document.createElement("section");
+  constraintsHost.id = "constraints-list";
+  constraintsHost.className = "panel-card sch-panel constraints-list";
+  netsHost.after(constraintsHost);
+  const constraintsPanel = new ConstraintsPanel(constraints, session, constraintsHost, {
+    centre: ([x, y, w, h]) => centreOn({ x: x + w / 2, y: y + h / 2, bbox: [x, y, w, h] }),
+    readOnly: () => watchOnly,
+  });
   const statsHost = document.createElement("section");
   statsHost.id = "board-stats";
   statsHost.className = "panel-card sch-panel board-stats";
-  netsHost.after(statsHost);
+  constraintsHost.after(statsHost);
   const boardStats = new BoardStatsPanel(page.client, session, statsHost);
   const reportHost = document.createElement("section");
   reportHost.id = "inspect-report";
@@ -1868,6 +1904,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (toolName === "route" && route.key(e)) return;
     if (toolName === "zone" && zoneTool.key(e)) return;
     if (toolName === "place" && placeTool.key(e)) return;
+    if (toolName === "constrain" && constraints.key(e)) return;
     const k = e.key.toLowerCase();
     // pcbnew's Move Exactly (Shift+M; Ctrl+M as asked), Position Relative To (Shift+P), Create Array
     // (Ctrl+T, which most browsers keep for a new tab: Alt+T too, by e.code as well: macOS's Option changes e.key)
@@ -1968,7 +2005,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void stepSize(k === "w" ? "trackWidth" : "viaSize", k === "w" ? !e.shiftKey : e.key === "'");
       return;
     }
-    if (k === "e" && !mod && !e.shiftKey && toolName === "select") {
+    if (k === "e" && !mod && !e.shiftKey && toolName === "select" && tool.constraint) {
+      // (EDIT_TOOL::Properties: a selected relation's value)
+      e.preventDefault();
+      void constraints.editValue(tool.constraint).then(() => tool.refresh());
+    } else if (k === "e" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       // pcbnew: Properties on a pad opens its Pad Properties dialog, on a text, field, text box or table its
       // text dialog
@@ -2046,6 +2087,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     return r.ok ? r.nets.filter((n) => n.netclass.split(",").includes(netclass)).map((n) => n.name) : [];
   });
   await display.init();
+  await constraints.init(saved.constraints?.always ?? false, saved.constraints?.auto ?? true);
   const panels = new CollapsiblePanels(
     ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel", "history-panel", "mcad-panel", "proposals-panel"].map((id) => $(id)),
     (id, collapsed) => {
@@ -2134,6 +2176,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     drcPanel,
     find: findPanel,
     netInspector,
+    constraints,
+    constraintsPanel,
     boardStats,
     inspectReport,
     selectionKiids: () => tool.selection,

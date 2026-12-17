@@ -3025,9 +3025,10 @@ dialog::backdrop {
   flex-wrap: wrap;
 }
 
-/* pcbnew's Find and Net Inspector cards */
+/* pcbnew's Find, Net Inspector and Geometric Constraints cards */
 .board-find,
-.net-inspector {
+.net-inspector,
+.constraints-list {
   display: grid;
   gap: 6px;
 }
@@ -3132,6 +3133,16 @@ dialog::backdrop {
   .net-color-palette {
     grid-template-columns: repeat(5, 1fr);
   }
+}
+
+/* A geometric constraint the solver can't hold, or that adds nothing */
+.constraint-table [data-state="over"] td:nth-child(4),
+.constraint-table [data-state="missing"] td:nth-child(4) {
+  color: var(--danger);
+}
+
+.constraint-table [data-state="redundant"] td:nth-child(4) {
+  color: var(--warn);
 }
 
 /* A net's or net class's color (the Net Inspector; Set Net Color) */

@@ -40,7 +40,10 @@ std::vector<ZONE*> StaleZones( int aBoard, const nlohmann::json& aOps );
 
 /// Run @a aEdit on a capturing commit of the board, push it as @a aMessage if it staged anything (one
 /// op group, one undo step), free what it removed and refresh the board's viewers. {"ok": true, "ops"}.
-nlohmann::json PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage );
+/// @a aThen runs after the push on a commit of its own, merged into the edit's group (KiCad's APPEND_UNDO):
+/// for what needs the edit on the board, such as solving a constraint it added.
+nlohmann::json PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage,
+                         const std::function<void( BOARD_COMMIT& )>& aThen = {} );
 } // namespace SHAREDCOPPER
 
 #endif

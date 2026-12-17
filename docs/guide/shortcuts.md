@@ -42,13 +42,13 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 
 | Keys | Action |
 |---|---|
-| `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, or zone |
+| `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, reference image, via stitch area, or zone; with a geometric constraint's badge selected, change its value (if it has one) |
 | `M` | Move selection or item under pointer: it follows the pointer until you click (`Esc` puts it back) |
 | `D` | Drag with the router: tracks and vias drag 45°, a footprint's tracks follow it; anything else moves as with `M` |
 | `R` | Rotate counter-clockwise by the rotation angle, 90° unless changed (in place, while dragging, or while placing a footprint) |
 | `Shift+R` | Rotate clockwise by the rotation angle (in place, while dragging, or while placing a footprint) |
 | `F` | Flip to opposite side (in place, while dragging, or while placing a footprint) |
-| `L` | Lock or unlock selected top-level items |
+| `L` | Lock or unlock the selection or the item under the pointer (if anything selected is locked, unlock all of it) |
 | `Tab` | Add connected tracks on the same copper layer; press again to include vias and other layers |
 | `Delete` or `Backspace` | Delete hovered zone corner, selected items, or item under pointer |
 | `Ctrl+C` | Copy selection or item under pointer |

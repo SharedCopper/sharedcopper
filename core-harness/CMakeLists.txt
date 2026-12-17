@@ -233,6 +233,25 @@ target_link_libraries( core_harness_sch PUBLIC
 
 add_dependencies( core_harness_sch eeschema_kiface_objects )
 
+# The constraint badges' icons (pcb_constraints.cpp): KiCad's own images, which pcbnew reads from an image
+# archive this program does not have.
+set( CONSTRAINT_ICON_TYPES coincident horizontal vertical parallel perpendicular collinear symmetric equal_length
+     equal_radius point_on_line midpoint fixed_position fixed_length concentric fixed_radius angular_dimension
+     tangent arc_angle )
+set( CONSTRAINT_ICON_ARRAYS "" )
+set( CONSTRAINT_ICON_ROWS "" )
+
+foreach( type ${CONSTRAINT_ICON_TYPES} )
+    set( png ${CMAKE_SOURCE_DIR}/resources/bitmaps_png/png/constraint_${type}_64.png )
+    set_property( DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${png} )
+    file( READ ${png} bytes HEX )
+    string( REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${bytes}" )
+    string( APPEND CONSTRAINT_ICON_ARRAYS "static const unsigned char s_${type}[] = { ${bytes} };\n" )
+    string( APPEND CONSTRAINT_ICON_ROWS "    { \"${type}\", s_${type}, sizeof( s_${type} ) },\n" )
+endforeach()
+
+configure_file( src/constraint_icons.inc.in ${CMAKE_CURRENT_BINARY_DIR}/generated/constraint_icons.inc @ONLY )
+
 add_library( core_harness_common STATIC
     src/autoroute.cpp
     src/basics.cpp
@@ -240,6 +259,7 @@ add_library( core_harness_common STATIC
     src/board_setup.cpp
     src/cleanup_edit.cpp
     src/collab.cpp
+    src/constraint_solve.cpp
     src/cvpcb.cpp
     src/decoupling.cpp
     src/design_rules.cpp
@@ -250,6 +270,7 @@ add_library( core_harness_common STATIC
     src/item_properties.cpp
     src/mcad.cpp
     src/pad_properties.cpp
+    src/pcb_constraints.cpp
     src/pcb_drawing.cpp
     src/pcb_measure.cpp
     src/pcb_exports.cpp
@@ -258,6 +279,7 @@ add_library( core_harness_common STATIC
     src/project_decoupling.cpp
     src/project_libs.cpp
     src/project_sync.cpp
+    src/constraint_steps.cpp
     src/project_sync_script.cpp
     src/router.cpp
     src/selection.cpp
@@ -300,6 +322,7 @@ add_library( core_harness_common STATIC
 
 foreach( lib core_harness_base core_harness_import core_harness_common )
     target_include_directories( ${lib} PRIVATE
+        ${CMAKE_CURRENT_BINARY_DIR}/generated
         ${CMAKE_SOURCE_DIR}/include
         ${CMAKE_SOURCE_DIR}/pcbnew
         ${CMAKE_SOURCE_DIR}/common

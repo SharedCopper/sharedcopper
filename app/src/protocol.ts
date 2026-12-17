@@ -501,6 +501,8 @@ export interface SelectionResult {
   pending?: { candidates: SelectionCandidate[]; more: boolean };
   /** The selection filter took everything at the point (pcbnew flashes these boxes). */
   rejected?: FilterCategory[];
+  /** The geometric constraint whose badge is selected (then no item is). */
+  constraint?: ConstraintRow;
 }
 
 /** What an edit takes from the selection (EDIT_TOOL's RequestSelection filters). */
@@ -522,6 +524,7 @@ export type SelectionAction =
   | "delete"
   | "duplicate"
   | "copy"
+  | "lock"
   /** The placement tools' requests (core-harness/src/placement.h). */
   | "align"
   | "distribute"
@@ -664,6 +667,88 @@ export interface PcbBoardStats {
   json: unknown;
 }
 
+/** pcbnew's geometric constraint types, as its files name them. */
+export type ConstraintTypeName =
+  | "parallel"
+  | "perpendicular"
+  | "equal_length"
+  | "collinear"
+  | "angular_dimension"
+  | "tangent"
+  | "horizontal"
+  | "vertical"
+  | "fixed_length"
+  | "concentric"
+  | "equal_radius"
+  | "fixed_radius"
+  | "arc_angle"
+  | "coincident"
+  | "point_on_line"
+  | "midpoint"
+  | "symmetric"
+  | "fixed_position";
+
+/** What pcbnew's constraint value dialog starts from: nm (a length or radius) or degrees. */
+export interface ConstraintValue {
+  type: ConstraintTypeName;
+  label: string;
+  value: number;
+  /** It locks the geometry; else it reports it (a reference dimension). */
+  driving: boolean;
+  length: boolean;
+}
+
+/** A geometric constraint as the Constraints panel lists it. */
+export interface ConstraintRow extends Partial<Pick<ConstraintValue, "value" | "driving" | "length">> {
+  id: string;
+  type: ConstraintTypeName;
+  /** Its type with its value, e.g. "Fixed Length 10 mm". */
+  label: string;
+  /** Its items as KiCad describes them, and their KIIDs. */
+  items: string[];
+  members: string[];
+  state: "ok" | "redundant" | "over" | "missing";
+}
+
+/** One call of pcbnew's constraint tool (core-harness/src/pcb_constraints.h says what each does). */
+export type ConstraintCall =
+  | { do: "state" | "stop" | "removeSelected" | "removeFromSelection" | "list" }
+  | { do: "start"; type: ConstraintTypeName }
+  | { do: "event"; type: "motion" | "click" | "cancel"; x: number; y: number; mods: number }
+  | { do: "answer"; value?: number; driving?: boolean }
+  | { do: "setValue"; id: string; value: number; driving: boolean }
+  | { do: "remove"; id: string }
+  | { do: "highlight"; id: string; member: number }
+  | { do: "hover"; x: number; y: number }
+  | { do: "show"; always: boolean }
+  | { do: "auto"; on: boolean };
+
+export interface ConstraintResult {
+  ok: boolean;
+  error?: string;
+  /** The type whose items are being picked, how many are, and whether the next click takes a point. */
+  picking: { type: ConstraintTypeName; picked: number; point: boolean } | null;
+  /** A constraint waiting for its value ("answer"). */
+  pending: ConstraintValue | null;
+  /** The constraint whose badge is selected. */
+  selected: ConstraintRow | null;
+  /** What pcbnew's info bar says. */
+  notice?: string;
+  ops?: CapturedOp[];
+  /** Always Show Geometric Constraints, and Automatic Constraints. */
+  always: boolean;
+  auto: boolean;
+  /** The board has constraints. */
+  any: boolean;
+  /** "state": the types the selection can make, and whether one of its items is constrained. */
+  fits?: ConstraintTypeName[];
+  constrained?: boolean;
+  rows?: ConstraintRow[];
+  /** The board's selection, when the call changed it, and the box of what "highlight" selected (nm). */
+  selection?: SelectionResult;
+  box?: [number, number, number, number];
+}
+
 /** pcbnew's Measure tool: the ruler (nm), and its figures as KiCad writes them ("x: …", "y: …", "r: …", "θ: …"). */
 export interface MeasureResult {
   ok: boolean;
@@ -698,6 +783,8 @@ export interface EditResult {
   ok: boolean;
   error?: string;
   ops: CapturedOp[];
+  /** The edit stands, but pcbnew warns about it (a geometric constraint it could not satisfy). */
+  notice?: string;
   /** The document state the edit was computed from, when it came from another document (Update PCB
    *  from Schematic: the schematic's seq). Travels with the op group and is kept in the journal. */
   source?: OpSource;
@@ -2571,6 +2658,8 @@ export interface Requests {
   "sharedcopper.pcbinspect.v1.Constraints": [{ item: string; layer?: number }, InspectionReport];
   "sharedcopper.pcbinspect.v1.DrcItem": [{ key: string; layer?: number }, InspectionReport];
   "sharedcopper.pcbinspect.v1.DrcCodes": [Record<string, never>, Record<string, "clearance" | "constraints">];
+  /** pcbnew's geometric constraint tool, one call at a time. */
+  "sharedcopper.constraints.v1.Do": [ConstraintCall, ConstraintResult];
   /** pcbnew's Measure tool (core-harness/src/pcb_measure.h): the ruler, local to this page. */
   "sharedcopper.pcbmeasure.v1.Start": [{ units?: "mm" | "in" | "mils" }, MeasureResult];
   "sharedcopper.pcbmeasure.v1.Event": [{ type: "motion" | "click" | "down" | "up" | "cancel"; x: number; y: number; mods: number }, MeasureResult];
@@ -2636,6 +2725,9 @@ export interface Requests {
   /** Editing basics (core-harness/src/basics.h). */
   "sharedcopper.edit.v1.Rotate": [{ kiids: string[]; degrees: number }, EditResult];
   "sharedcopper.edit.v1.Flip": [{ kiids: string[] }, EditResult];
+  /** pcbnew's Toggle Lock, Lock and Unlock (BOARD_EDITOR_CONTROL::modifyLockSelected): one commit. Toggle
+   *  unlocks when any item is locked; locked and count say what it did. */
+  "sharedcopper.edit.v1.Lock": [{ kiids: string[]; mode: "toggle" | "lock" | "unlock" }, EditResult & { locked?: boolean; count?: number }];
   "sharedcopper.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
   "sharedcopper.edit.v1.Paste": [{ text: string; x: number; y: number }, EditResult & { kiids?: string[] }];
   /** Paste, the copy then following the pointer as a drag (edit.v1.DragMove / DragEnd / DragCancel): pcbnew's paste. */
@@ -2854,6 +2946,9 @@ export interface Events {
   /** The GPU canvas stopped drawing (device lost): attach a new canvas, which falls back to Cairo. */
   "sharedcopper.viewer.v1.RendererLost": { reason: string; surface: Surface };
   "sharedcopper.core.v1.Log": { level: "info" | "warn" | "error"; text: string };
+  /** Where a move's items are (nm from where they began) after a DragMove, when geometric constraints may hold
+   *  them short of the pointer. */
+  "sharedcopper.edit.v1.DragAt": { dx: number; dy: number };
 }
 
 export type RequestType = keyof Requests;

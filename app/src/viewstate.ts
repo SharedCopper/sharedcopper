@@ -43,6 +43,8 @@ export interface ViewState {
   /** The view's centre (nm) and zoom (nm per CSS pixel). */
   viewport?: { cx: number; cy: number; nmPerCssPixel: number };
   polar?: boolean;
+  /** pcbnew's Always Show Geometric Constraints (off), and Automatic Constraints while drawing (on). */
+  constraints?: { always: boolean; auto: boolean };
   /** A project's schematic (kept under the project's key, "project:<id>"). */
   schematic?: SchematicView;
   /** What every list's project thumbnails show for this viewer (kept under LISTS_VIEW_KEY); none: each project's

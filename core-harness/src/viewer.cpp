@@ -17,6 +17,7 @@
 #include "gpu_canvas.h"
 #include "harness.h"
 #include "headless_app.h"
+#include "pcb_constraints.h"
 #include "point_edit.h"
 #include "selection.h"
 
@@ -1389,6 +1390,9 @@ void SHAREDCOPPER::ViewerAfterCommit( int aBoardHandle )
 
     // The handles of the selected shapes follow them (point_edit.h)
     PointEditAfterCommit( aBoardHandle );
+
+    // The constraints' badges and what the solver thinks of them (pcb_constraints.h)
+    ConstraintsAfterCommit( aBoardHandle );
 
     // The project's schematic draws the links the board resolves (sch_decoupling.h), in a core that
     // has the schematic
