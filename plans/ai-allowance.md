@@ -8,7 +8,8 @@ in the ops repo's compose file, not here.
 
 ## Status
 
-**Not live; nothing built.** This is a plan only. Blocked on open question 1. See "Ready to go live?" below.
+**Not live; nothing built.** Questions answered 2026-12-16; next: Console setup (Cameron) and step 2 (build). See
+"Ready to go live?" below.
 
 ## Environment
 
@@ -23,6 +24,15 @@ in the ops repo's compose file, not here.
 
 - Every user gets a monthly AI allowance paid from a fixed monthly pool (Cameron, 2026-12-16). Amounts in the private
   business plan.
+- **Credits source (Cameron, 2026-12-16):** the monthly Claude API credits that come with his Ultra subscription,
+  delivered to a linked Console organization. They are ordinary API credits (Claude API, Managed Agents, Agent SDK),
+  spent through an API key; see Findings.
+- **First feature: design review** (read-only: read schematic and board, run DRC/ERC, explain, flag missing
+  decoupling and pull-ups). Natural-language edits come second, after B5's review step (Cameron, 2026-12-16).
+- **UI: a side panel in the editor** for the assistant (Cameron, 2026-12-16: yes to the new surface).
+- **Charged to the acting user's personal org**, whichever org's project they're in (Cameron, 2026-12-16).
+- **Pool smaller than the sum of allowances:** first come, first served until the pool pauses for the month, then
+  revisit the per-user amount (Cameron, 2026-12-16).
 - Business plan context (2026-11-25): AI is the first paid feature (Pro raises the allowance); bring-your-own key is
   free on the hosted service and the only option self-hosted; designs never train the provider's models (API terms).
 
@@ -63,7 +73,9 @@ in the ops repo's compose file, not here.
 
 No. Before launch:
 
-- [ ] Q1 answered: the credits are API credits that may serve other users.
+- [x] Credits are Console API credits (2026-12-16).
+- [ ] Console (Cameron): link the Ultra plan's API credits to a Console org; a `sharedcopper-app` workspace with a
+      spend limit at the pool; auto-reload off and no purchased credits; an API key in that workspace.
 - [ ] Built: provider seam, agent loop, metering, `ai-spend` quota, pool cap, Usage row, the first feature (Q2).
 - [ ] B5 step 5 (review of agent edits) merged, if the first feature edits designs.
 - [ ] Measured cost per run for the first feature, so the allowance means a known number of runs.
@@ -74,8 +86,8 @@ No. Before launch:
 
 ## Steps
 
-1. [ ] **(current)** Answer the open questions.
-2. [ ] Provider seam, `AI` config, metering table, `ai-spend` quota, pool cap (server only, stub provider in tests).
+1. [x] Answer the open questions (2026-12-16).
+2. [ ] **(current)** Provider seam, `AI` config, metering table, `ai-spend` quota, pool cap (server only, stub provider in tests).
 3. [ ] First feature (Q2) on the server, with the Usage row.
 4. [ ] UI surface (after Q3's yes), copy review.
 5. [ ] Measure cost per run on a few real boards (paid calls: Cameron's yes first).
@@ -83,22 +95,23 @@ No. Before launch:
 
 ## Open questions (recommendation first)
 
-1. **Where do the credits come from?** The plan needs Anthropic API (Console) credits, which can serve other
-   people's requests. A Claude subscription (such as Max) can't power an app for other users. If it's a
-   subscription, drop this plan and point users at B5 (they connect their own Claude).
-2. **First feature?** Recommend **design review** (the business plan's "can come earliest"): read the schematic and
-   board, run DRC/ERC, explain results, flag missing decoupling and pull-ups. It is read-only, so it doesn't wait
-   on B5's review step. Natural-language edits come second.
-3. **Where does it live in the UI?** Recommend a side panel in the editor (chat with the design open), which is a
-   new surface and needs a yes.
-4. **Charged to the user or the org?** Recommend the user's personal org, whichever project they're in: the
-   allowance is per person; org pools come with paid plans.
-5. **When the pool is smaller than the sum of allowances** (more active users than it covers), recommend
-   first come, first served until the pool pauses, then revisit the per-user amount.
+- (none open; answers are under Decisions)
 
 ## Findings / gotchas
 
-- (none yet)
+- **Subscriber API credits** ([docs](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers),
+  read 2026-12-16): delivered to one linked Console organization each billing cycle (the link can't be changed
+  yourself); no rollover; "API requests stop until your next monthly API credits arrive. Usage is never charged to
+  your Claude plan" (error: "Your credit balance is too low to access the Anthropic API"), unless the org has
+  purchased credits or auto-reload. To cap one project: "give it its own workspace and set that workspace's spend
+  limit." Credit usage counts toward the org's monthly spend cap.
+- **Reset mismatch:** credits refresh on the subscription's billing cycle; Console spend limits and our quotas reset
+  on the calendar month. The pool can run dry before the 1st. Map the "credit balance is too low" error to the same
+  "AI paused for the month" message as our pool cap, and alert server admins.
+- **Credit terms** ([Supplemental Credit Terms](https://www.anthropic.com/legal/credit-terms)): credits can't be
+  transferred or sold, and "may only be used by the holder of the Anthropic account". Our server calling the API
+  with our own key is our use; we never hand out the key or resell API access. Nothing in either page bars a
+  production app serving end users.
 
 ## Things not to do
 
