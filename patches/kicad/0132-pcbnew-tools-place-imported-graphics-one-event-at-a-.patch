@@ -1,0 +1,516 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 16 Dec 2026 15:35:46 -0800
+Subject: [PATCH] pcbnew tools: place imported graphics one event at a time
+ without a frame
+
+Import Graphics' placement as a drawing tool run, as the other drawing
+tools are: with a frame the run opens DIALOG_IMPORT_GRAPHICS and takes its
+items; without one the host gives the imported items as the action's
+parameter (IMPORTED_GRAPHICS: the items, group, fix discontinuities and
+its tolerance, interactive or placed at once).  The run groups the items
+if asked, joins their ends with ConnectBoardShapes(), then either commits
+"Import Graphics" at once or moves the preview with the pointer until a
+click commits it.  The loop's cleanup and cursor are the run's, so the
+tool's own loop and a host drive it alike.
+---
+ pcbnew/tools/drawing_tool.cpp | 341 ++++++++++++++++++++++------------
+ pcbnew/tools/drawing_tool.h   |  14 ++
+ 2 files changed, 239 insertions(+), 116 deletions(-)
+
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index 0aaff87a589413b4e0aff79b40699687a5390ad4..cc2cf075967ef1ce4bf4d363f467c7ef46f34282 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -1638,6 +1638,58 @@ private:
+ };
+ 
+ 
++/// Import Graphics: DIALOG_IMPORT_GRAPHICS' items (pcbnew's dialog; without a frame the host's,
++/// as the action's parameter) grouped and joined as the dialog asks, then placed where the dialog
++/// says, or following the pointer until a click places them.
++class DRAWING_TOOL::IMPORT_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    IMPORT_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            RUN( aTool, aEvent, MODE::DXF ),
++            m_grid( aTool.m_toolMgr, aTool.magneticSettings() )
++    {
++    }
++
++    ~IMPORT_RUN() override
++    {
++        discard();
++    }
++
++    bool Prepare() override;
++    void Start() override;
++    void Begin() override {}
++    bool Event( TOOL_EVENT& aEvent ) override;
++    bool End( bool aShutdown ) override;
++
++    bool InProgress() const override { return !m_newItems.empty(); }
++    std::optional<VECTOR2D> Primed() const override { return std::nullopt; }
++
++private:
++    /// The items not placed (Esc, or the host's tool ended): out of the preview and deleted
++    void discard()
++    {
++        m_preview.Clear();
++
++        for( BOARD_ITEM* item : m_newItems )
++            delete item;
++
++        m_newItems.clear();
++        m_selectedItems.clear();
++    }
++
++    /// The items to the pointer, by the preview's top left item
++    void moveTo( const VECTOR2I& aCursorPos );
++
++    PCB_GRID_HELPER          m_grid;
++    std::unique_ptr<BOARD_COMMIT> m_commit;
++    std::vector<BOARD_ITEM*> m_newItems;      // all new items, including group
++    std::vector<BOARD_ITEM*> m_selectedItems; // the group, or newItems if no group
++    PCB_SELECTION            m_preview;
++    PCB_LAYER_ID             m_layer = F_Cu;
++    bool                     m_inView = false;
++};
++
++
+ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEvent )
+ {
+     if( aEvent.IsAction( &PCB_ACTIONS::drawLine ) )
+@@ -1693,6 +1745,12 @@ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEve
+         return std::make_unique<IMAGE_RUN>( *this, aEvent );
+     }
+ 
++    if( aEvent.IsAction( &PCB_ACTIONS::placeImportedGraphics )
++        || aEvent.IsAction( &PCB_ACTIONS::ddImportGraphics ) )
++    {
++        return std::make_unique<IMPORT_RUN>( *this, aEvent );
++    }
++
+     if( aEvent.IsAction( &PCB_ACTIONS::drawVia ) )
+         return std::make_unique<VIA_RUN>( *this, aEvent );
+ 
+@@ -3885,44 +3943,66 @@ int DRAWING_TOOL::ConvertImageToOutlines( const TOOL_EVENT& aEvent )
+ 
+ int DRAWING_TOOL::PlaceImportedGraphics( const TOOL_EVENT& aEvent )
+ {
+-    if( !m_frame->GetModel() )
+-        return 0;
++    return runDrawTool( aEvent );
++}
+ 
+-    if( m_inDrawingTool )
+-        return 0;
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++bool DRAWING_TOOL::IMPORT_RUN::Prepare()
++{
++    if( !m_tool.model() )
++        return false;
++
++    // pcbnew's dialog makes the items; without a frame the host gives them
++    IMPORTED_GRAPHICS  fromDialog;
++    IMPORTED_GRAPHICS* import = nullptr;
++
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs (the host's, below)
++    if( m_tool.m_frame )
++    {
++        DIALOG_IMPORT_GRAPHICS dlg( m_tool.m_frame );
+ 
+-    DIALOG_IMPORT_GRAPHICS dlg( m_frame );
++        // Set filename on drag-and-drop
++        if( m_event.IsAction( &PCB_ACTIONS::ddImportGraphics ) && m_event.HasParameter() )
++            dlg.SetFilenameOverride( *m_event.Parameter<wxString*>() );
+ 
+-    // Set filename on drag-and-drop
+-    if( aEvent.HasParameter() )
+-        dlg.SetFilenameOverride( *aEvent.Parameter<wxString*>() );
++        if( dlg.ShowModal() != wxID_OK )
++            return false;
+ 
+-    int dlgResult = dlg.ShowModal();
++        fromDialog.items = std::move( dlg.GetImportedItems() );
++        fromDialog.group = dlg.ShouldGroupItems();
++        fromDialog.fixDiscontinuities = dlg.ShouldFixDiscontinuities();
++        fromDialog.tolerance = dlg.GetTolerance();
++        fromDialog.interactive = dlg.IsPlacementInteractive();
++        import = &fromDialog;
++    }
++    else
++#endif
++    if( m_event.IsAction( &PCB_ACTIONS::placeImportedGraphics ) && m_event.HasParameter() )
++    {
++        import = m_event.Parameter<IMPORTED_GRAPHICS*>();
++    }
+ 
+-    std::list<std::unique_ptr<EDA_ITEM>>& list = dlg.GetImportedItems();
++    if( !import )
++        return false;
+ 
+-    if( dlgResult != wxID_OK )
+-        return 0;
++    std::list<std::unique_ptr<EDA_ITEM>>& list = import->items;
+ 
+     // Ensure the list is not empty:
+     if( list.empty() )
+     {
+-        wxMessageBox( _( "No graphic items found in file.") );
+-        return 0;
++        if( m_tool.m_frame )
++            wxMessageBox( _( "No graphic items found in file." ) );
++
++        return false;
+     }
+ 
+-    m_toolMgr->RunAction( ACTIONS::cancelInteractive );
++    if( m_tool.m_frame )
++        m_tool.m_toolMgr->RunAction( ACTIONS::cancelInteractive );
+ 
+-    std::vector<BOARD_ITEM*> newItems;          // all new items, including group
+-    std::vector<BOARD_ITEM*> selectedItems;     // the group, or newItems if no group
+-    PCB_SELECTION            preview;
+-    BOARD_COMMIT             commit( m_frame );
+-    PCB_GROUP*               group = nullptr;
+-    PCB_LAYER_ID             layer = F_Cu;
++    m_commit = m_tool.makeCommit();
++    PCB_GROUP* group = nullptr;
+ 
+-    if( dlg.ShouldGroupItems() )
++    if( import->group )
+     {
+         size_t boardItemCount = std::count_if( list.begin(), list.end(),
+                                                []( const std::unique_ptr<EDA_ITEM>& ptr )
+@@ -3932,15 +4012,15 @@ int DRAWING_TOOL::PlaceImportedGraphics( const TOOL_EVENT& aEvent )
+ 
+         if( boardItemCount >= 2 )
+         {
+-            group = new PCB_GROUP( m_frame->GetModel() );
++            group = new PCB_GROUP( m_tool.model() );
+ 
+-            newItems.push_back( group );
+-            selectedItems.push_back( group );
+-            preview.Add( group );
++            m_newItems.push_back( group );
++            m_selectedItems.push_back( group );
++            m_preview.Add( group );
+         }
+     }
+ 
+-    if( dlg.ShouldFixDiscontinuities() )
++    if( import->fixDiscontinuities )
+     {
+         std::vector<PCB_SHAPE*> shapeList;
+ 
+@@ -3950,7 +4030,7 @@ int DRAWING_TOOL::PlaceImportedGraphics( const TOOL_EVENT& aEvent )
+                 shapeList.push_back( shape );
+         }
+ 
+-        ConnectBoardShapes( shapeList, dlg.GetTolerance() );
++        ConnectBoardShapes( shapeList, import->tolerance );
+     }
+ 
+     for( std::unique_ptr<EDA_ITEM>& ptr : list )
+@@ -3961,137 +4041,166 @@ int DRAWING_TOOL::PlaceImportedGraphics( const TOOL_EVENT& aEvent )
+         {
+             BOARD_ITEM* item = static_cast<BOARD_ITEM*>( eda_item );
+ 
+-            newItems.push_back( item );
++            m_newItems.push_back( item );
+ 
+             if( group )
+                 group->AddItem( item );
+             else
+-                selectedItems.push_back( item );
++                m_selectedItems.push_back( item );
+ 
+-            layer = item->GetLayer();
++            m_layer = item->GetLayer();
+         }
+ 
+-        preview.Add( eda_item );
++        m_preview.Add( eda_item );
+     }
+ 
++    list.clear();
++
+     // Clear the current selection then select the drawings so that edit tools work on them
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    m_tool.m_toolMgr->RunAction( ACTIONS::selectionClear );
+ 
+-    EDA_ITEMS selItems( selectedItems.begin(), selectedItems.end() );
+-    m_toolMgr->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &selItems );
++    EDA_ITEMS selItems( m_selectedItems.begin(), m_selectedItems.end() );
++    m_tool.m_toolMgr->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &selItems );
+ 
+-    if( !dlg.IsPlacementInteractive() )
++    if( !import->interactive )
+     {
+-        for( BOARD_ITEM* item : newItems )
+-            commit.Add( item );
++        for( BOARD_ITEM* item : m_newItems )
++            m_commit->Add( item );
+ 
+-        commit.Push( _( "Import Graphics" ) );
++        m_commit->Push( _( "Import Graphics" ) );
+ 
+-        return 0;
++        // (the commit owns them now)
++        m_preview.Clear();
++        m_newItems.clear();
++        m_selectedItems.clear();
++        return false;
+     }
+ 
+-    // Turn shapes on if they are off, so that the created object will be visible after completion
+-    m_frame->SetObjectVisible( LAYER_FILLED_SHAPES );
+-
+-    if( !m_view->IsLayerVisible( layer ) )
++#ifndef KICAD_WEB_CORE  // no appearance panel in the web core
++    if( m_tool.m_frame )
+     {
+-        m_frame->GetAppearancePanel()->SetLayerVisible( layer, true );
+-        m_frame->GetCanvas()->Refresh();
++        // Turn shapes on if they are off, so that the created object will be visible after completion
++        m_tool.m_frame->SetObjectVisible( LAYER_FILLED_SHAPES );
++
++        if( !m_tool.m_view->IsLayerVisible( m_layer ) )
++        {
++            m_tool.m_frame->GetAppearancePanel()->SetLayerVisible( m_layer, true );
++            m_tool.m_frame->GetCanvas()->Refresh();
++        }
+     }
++#endif
+ 
+-    m_view->Add( &preview );
++    m_tool.m_view->Add( &m_preview );
++    m_inView = true;
++    return true;
++}
+ 
+-    SCOPED_TOOL_PUSHER raii( m_frame, aEvent );
+ 
+-    auto setCursor =
+-            [&]()
+-            {
+-                m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::MOVING );
+-            };
++void DRAWING_TOOL::IMPORT_RUN::Start()
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-    Activate();
+     // Must be done after Activate() so that it gets set into the correct context
+-    m_controls->ShowCursor( true );
+-    m_controls->ForceCursorPosition( false );
+-    // Set initial cursor
+-    setCursor();
++    controls->ShowCursor( true );
++    controls->ForceCursorPosition( false );
+ 
+-    SCOPED_DRAW_MODE scopedDrawMode( m_mode, MODE::DXF );
+-    PCB_GRID_HELPER  grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
++    // Set initial cursor
++    m_tool.setCursor( KICURSOR::MOVING );
+ 
+     // Now move the new items to the current cursor position:
+-    VECTOR2I cursorPos = m_controls->GetCursorPosition( !aEvent.DisableGridSnapping() );
+-    VECTOR2I delta = cursorPos - static_cast<BOARD_ITEM*>( preview.GetTopLeftItem() )->GetPosition();
++    moveTo( controls->GetCursorPosition( !m_event.DisableGridSnapping() ) );
++}
++
+ 
+-    for( BOARD_ITEM* item : selectedItems )
++void DRAWING_TOOL::IMPORT_RUN::moveTo( const VECTOR2I& aCursorPos )
++{
++    VECTOR2I delta = aCursorPos - static_cast<BOARD_ITEM*>( m_preview.GetTopLeftItem() )->GetPosition();
++
++    for( BOARD_ITEM* item : m_selectedItems )
+         item->Move( delta );
+ 
+-    m_view->Update( &preview );
++    m_tool.m_view->Update( &m_preview );
++}
+ 
+-    // Main loop: keep receiving events
+-    while( TOOL_EVENT* evt = Wait() )
+-    {
+-        setCursor();
+ 
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+-        cursorPos = m_controls->GetMousePosition();
+-        cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, { layer }, GRID_GRAPHICS ).position, COORDS_PADDING );
+-        m_controls->ForceCursorPosition( true, cursorPos );
++bool DRAWING_TOOL::IMPORT_RUN::Event( TOOL_EVENT& aEvent )
++{
++    TOOL_EVENT*           evt = &aEvent;
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-        if( evt->IsCancelInteractive() || evt->IsActivate() )
+-        {
+-            m_toolMgr->RunAction( ACTIONS::selectionClear );
++    m_tool.setCursor( KICURSOR::MOVING );
+ 
+-            if( group )
+-                preview.Remove( group );
++    m_grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    m_grid.SetUseGrid( m_tool.getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    VECTOR2I cursorPos = controls->GetMousePosition();
++    cursorPos = GetClampedCoords( m_grid.ResolveSnap( cursorPos, { m_layer }, GRID_GRAPHICS ).position,
++                                  COORDS_PADDING );
++    controls->ForceCursorPosition( true, cursorPos );
+ 
+-            for( BOARD_ITEM* item : newItems )
+-                delete item;
++    if( evt->IsCancelInteractive() || evt->IsActivate() )
++    {
++        m_tool.m_toolMgr->RunAction( ACTIONS::selectionClear );
++        discard();
++        return false;
++    }
++    else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
++    {
++        moveTo( cursorPos );
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        if( m_tool.m_frame )
++            m_tool.m_menu->ShowContextMenu( m_tool.selection() );
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
++                || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    {
++        // Place the imported drawings
++        for( BOARD_ITEM* item : m_newItems )
++            m_commit->Add( item );
+ 
+-            break;
+-        }
+-        else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
+-        {
+-            delta = cursorPos - preview.GetTopLeftItem()->GetPosition();
++        m_commit->Push( _( "Import Graphics" ) );
+ 
+-            for( BOARD_ITEM* item : selectedItems )
+-                item->Move( delta );
++        // (the commit owns them now)
++        m_preview.Clear();
++        m_newItems.clear();
++        m_selectedItems.clear();
++        return false;   // This is a one-shot command, not a tool
++    }
++    else if( ZONE_FILLER_TOOL::IsZoneFillAction( evt ) )
++    {
++        if( m_tool.m_frame )
++            wxBell();
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
+ 
+-            m_view->Update( &preview );
+-        }
+-        else if( evt->IsClick( BUT_RIGHT ) )
+-        {
+-            m_menu->ShowContextMenu( selection() );
+-        }
+-        else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
+-                    || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
+-        {
+-            // Place the imported drawings
+-            for( BOARD_ITEM* item : newItems )
+-                commit.Add( item );
++    return true;
++}
+ 
+-            commit.Push( _( "Import Graphics" ) );
+ 
+-            break;   // This is a one-shot command, not a tool
+-        }
+-        else if( ZONE_FILLER_TOOL::IsZoneFillAction( evt ) )
+-        {
+-            wxBell();
+-        }
+-        else
+-        {
+-            evt->SetPassEvent();
+-        }
++bool DRAWING_TOOL::IMPORT_RUN::End( bool aShutdown )
++{
++    // A host's tool can end with the items in hand (another tool, the view goes)
++    if( !m_newItems.empty() )
++    {
++        m_tool.m_toolMgr->RunAction( ACTIONS::selectionClear );
++        discard();
+     }
+ 
+-    preview.Clear();
+-    m_view->Remove( &preview );
++    m_preview.Clear();
+ 
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
+-    m_controls->ForceCursorPosition( false );
++    if( m_inView )
++        m_tool.m_view->Remove( &m_preview );
+ 
+-    return 0;
++    m_inView = false;
++
++    m_tool.setCursor( KICURSOR::ARROW );
++    m_tool.m_controls->ForceCursorPosition( false );
++
++    return false;
+ }
+ 
+ 
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index 3edceb0ddee697764e2b0cdc8db7a9959a317f04..3faa7637778f66660ee54dfa9dc72f0553c627e4 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -24,6 +24,7 @@
+ #define __DRAWING_TOOL_H
+ 
+ #include <functional>
++#include <list>
+ #include <memory>
+ #include <stack>
+ #include <optional>
+@@ -58,6 +59,7 @@ class BOARD_ITEM_CONTAINER;
+ class APP_SETTINGS_BASE;
+ class PCB_CONSTRAINT;
+ class wxMemoryBuffer;
++class EDA_ITEM;
+ struct MAGNETIC_SETTINGS;
+ 
+ namespace PNS
+@@ -105,6 +107,17 @@ public:
+     /// @copydoc TOOL_INTERACTIVE::Reset()
+     void Reset( RESET_REASON aReason ) override;
+ 
++    /// What Import Graphics places: DIALOG_IMPORT_GRAPHICS' items and choices.  pcbnew's dialog
++    /// makes it; without a frame the host does, and gives it as placeImportedGraphics' parameter.
++    struct IMPORTED_GRAPHICS
++    {
++        std::list<std::unique_ptr<EDA_ITEM>> items;
++        bool group = false;              ///< ShouldGroupItems()
++        bool fixDiscontinuities = false; ///< ShouldFixDiscontinuities()
++        int  tolerance = 0;              ///< GetTolerance()
++        bool interactive = true;         ///< IsPlacementInteractive()
++    };
++
+     /// The possible drawing modes of DRAWING_TOOL
+     enum class MODE
+     {
+@@ -406,6 +419,7 @@ private:
+     class  TABLE_RUN;
+     class  DIMENSION_RUN;
+     class  IMAGE_RUN;
++    class  IMPORT_RUN;
+     class  VIA_PLACER;
+     class  VIA_RUN;
+ 

@@ -169,6 +169,9 @@ add_library( core_harness_base STATIC
 # links it also links pcbnew_core_importers, where the importers register.
 add_library( core_harness_import STATIC
     src/import_board.cpp
+    # pcbnew's Import Graphics, its file half (the importer of common/import_gfx's plugins)
+    src/import_graphics.cpp
+    ${CMAKE_SOURCE_DIR}/pcbnew/import_gfx/graphics_importer_pcbnew.cpp
     ${SHAREDCOPPER_CLI_DIR}/command_pcb_import.cpp
     )
 
@@ -261,6 +264,7 @@ add_library( core_harness_common STATIC
     src/selection_script.cpp
     src/text_properties.cpp
     src/dimension_properties.cpp
+    src/reference_image_properties.cpp
     src/via_stitch.cpp
     src/track_edit.cpp
     src/pcb_drc.cpp

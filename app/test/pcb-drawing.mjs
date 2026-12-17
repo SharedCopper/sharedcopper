@@ -29,6 +29,16 @@
 //   D17 its end dragged with pcbnew's point editor is one group, as Bob sees it
 //   D18 Draw Leaders: two clicks, then the leader's Dimension Properties (its text): two groups (pcbnew commits the
 //       leader before its dialog), the text in Bob's save
+//   M11 c5 (reference images; app/src/collab/image-dialog.ts; core-harness/src/reference_image_properties.h):
+//   D19 Place Reference Images: a click opens the file picker; the chosen PNG follows the pointer and the next click
+//       places it: one group, the image in Bob's save; pcbnew selects it
+//   D20 E on it opens Reference Image Properties: a scale of 2 doubles Width and Height; with Invert Colors, OK is one
+//       group, and Bob sees the image twice as wide
+//   D21 Import Graphics (the Draw menu's): a DXF chosen in its dialog is read in this browser (its size shows);
+//       after OK the graphics follow the pointer and a click places them: one group (a group of the lines and the
+//       circle), as Bob sees it
+//   D22 Import Graphics with Place at (50, 40) mm: placed at once, one group, the first line at (50, 40) in Bob's save
+//   D23 a footprint's right-click menu: Copy Courtyard to Edge.Cuts is one group; Bob sees more Edge.Cuts shapes
 //
 //   node pcb-drawing.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                        --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -126,6 +136,8 @@ const graphics = async (p) => {
     table: count("table"),
     dimension: count("dimension"),
     leader: (text.match(/\(type leader\)/g) ?? []).length,
+    image: count("image"),
+    group: count("group"),
   };
 };
 /** The CSS point (page coordinates) of world point @a w on the canvas. */
@@ -737,6 +749,210 @@ try {
       leaderType,
       g2,
     });
+  }
+
+  // M11 c5: a reference image, right of the leader
+  {
+    // D19: Place Reference Images: a click asks for the file; the image follows the pointer; a click places it
+    // (a 24 x 16 px checkerboard PNG)
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAJUlEQVR42mP4jwROaGjAEaniDMPYIEo0I4sPZ4NG09FoOqKCQQDTVA/uj1/8ogAAAABJRU5ErkJggg==", "base64");
+    const g0 = await graphics(bob);
+    await ev(alice, () => window.sharedcopper.collab.startDrawing("image"));
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "image", null, { timeout: 30000 });
+    const s0 = await seqOf(alice);
+    const chooser = alice.page.waitForEvent("filechooser", { timeout: 30000 });
+    await clickAt(alice, pt(30, 32));
+    await (await chooser).setFiles({ name: "checker.png", mimeType: "image/png", buffer: png });
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.drawing.pickingImage && window.sharedcopper.collab.drawing.state.inProgress, null, { timeout: 30000 });
+    await idle(alice);
+    await moveTo(alice, pt(32, 34));
+    await idle(alice);
+    await clickAt(alice, pt(32, 34));
+    await idle(alice);
+    await settled([alice, bob]);
+    const g1 = await graphics(bob);
+    const selection = await ev(alice, () => window.sharedcopper.collab.tool.selection.slice());
+    await alice.page.screenshot({ path: join(out, "image.png") });
+    step({
+      name: "D19 Place Reference Images: a click picks the file, the image follows the pointer, a click places it: one group for Bob; pcbnew selects it",
+      ...checked({ one: (await seqOf(alice)) - s0 === 1, image: g1.image - g0.image === 1, selected: selection.length === 1 }),
+      g1,
+    });
+    await key(alice, "Escape");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });
+
+    // D20: E on it opens Reference Image Properties: Scale 2 doubles Width and Height; Invert Colors; OK is one group
+    await ev(alice, () => window.sharedcopper.collab.tool.refresh());
+    const kiid = await ev(alice, () => window.sharedcopper.collab.tool.selection[0]);
+    const before = await ev(bob, (k) => window.sharedcopper.collab.info(k), kiid);
+    await alice.page.keyboard.press("e");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.imageDialog.shown, null, { timeout: 30000 });
+    const title = await alice.page.locator("#image-props-title").textContent();
+    const width0 = Number(await alice.page.locator('#image-props input[data-control="width"]').inputValue());
+    await alice.page.locator('#image-props input[data-control="scale"]').fill("2");
+    const width1 = Number(await alice.page.locator('#image-props input[data-control="width"]').inputValue());
+    await alice.page.locator("#image-props button", { hasText: "Invert Colors" }).click();
+    const s1 = await seqOf(alice);
+    await alice.page.locator("#image-props button[type=submit]").click();
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.imageDialog.shown, null, { timeout: 30000 });
+    await settled([alice, bob]);
+    const after = await ev(bob, (k) => window.sharedcopper.collab.info(k), kiid);
+    const w = (b) => b?.[2] ?? 0;
+    await alice.page.screenshot({ path: join(out, "image-props.png") });
+    step({
+      name: "D20 E on the image: Reference Image Properties; Scale 2 doubles Width; with Invert Colors, OK is one group and Bob sees it twice as wide",
+      ...checked({
+        title: title === "Reference Image Properties",
+        width: Math.abs(width1 - 2 * width0) < 0.01,
+        one: (await seqOf(alice)) - s1 === 1,
+        wider: Math.abs(w(after?.bbox) - 2 * w(before?.bbox)) < 0.05e6,
+      }),
+      width0,
+      width1,
+      before: before?.bbox,
+      after: after?.bbox,
+    });
+    await key(alice, "Escape");
+  }
+
+  // M11 c5: Import Graphics, a 10 x 8 mm rectangle of lines and a circle in a DXF without units (mm)
+  {
+    const ent = (type, codes) => ["0", type, "8", "0", ...codes.flatMap(([c, v]) => [String(c), String(v)])];
+    const line = (x1, y1, x2, y2) => ent("LINE", [[10, x1], [20, y1], [11, x2], [21, y2]]);
+    const dxf = Buffer.from(
+      [
+        ...["0", "SECTION", "2", "ENTITIES"],
+        ...line(0, 0, 10, 0),
+        ...line(10, 0, 10, 8),
+        ...line(10, 8, 0, 8),
+        ...line(0, 8, 0, 0),
+        ...ent("CIRCLE", [[10, 5], [20, 4], [40, 2]]),
+        ...["0", "ENDSEC", "0", "EOF"],
+      ].join("\n") + "\n",
+    );
+    const chooseDxf = async (name) => {
+      const chooser = alice.page.waitForEvent("filechooser", { timeout: 30000 });
+      await alice.page.locator("#import-gfx button", { hasText: "Choose File" }).click();
+      await (await chooser).setFiles({ name, mimeType: "application/dxf", buffer: dxf });
+      // (the importer module read it: its size shows)
+      await alice.page.waitForFunction(() => document.querySelector('#import-gfx input[data-control="width"]')?.value, null, { timeout: 120000 });
+    };
+
+    // D21: from the Draw menu; the graphics follow the pointer; a click places them
+    const g0 = await graphics(bob);
+    await alice.page.locator("#tool-draw").click();
+    await chooseMenu(alice, "Import Graphics");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.importDialog.shown, null, { timeout: 30000 });
+    const title = await alice.page.locator("#import-gfx-title").textContent();
+    await chooseDxf("outline.dxf");
+    // (the file names no units: pcbnew's dialog starts on Inches, so 10 x 8 reads as 254 x 203.2 mm; Millimeters
+    // reads it again)
+    const size = async () => [
+      Number(await alice.page.locator('#import-gfx input[data-control="width"]').inputValue()),
+      Number(await alice.page.locator('#import-gfx input[data-control="height"]').inputValue()),
+    ];
+    const [inchW, inchH] = await size();
+    await alice.page.locator('#import-gfx [data-chooser="DXF default units"]').click();
+    await alice.page.locator('.popup-menu [data-id="2"]').click();
+    await alice.page.waitForFunction(
+      () => Math.abs(Number(document.querySelector('#import-gfx input[data-control="width"]').value) - 10) < 0.01,
+      null,
+      { timeout: 30000 },
+    ).catch(() => {});
+    const [width, height] = await size();
+    const s0 = await seqOf(alice);
+    await alice.page.locator("#import-gfx button[type=submit]").click();
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.importDialog.shown, null, { timeout: 60000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "importGraphics" && window.sharedcopper.collab.drawing.state.inProgress, null, { timeout: 30000 });
+    await moveTo(alice, pt(40, 30));
+    await idle(alice);
+    await clickAt(alice, pt(40, 30));
+    await idle(alice);
+    await settled([alice, bob]);
+    const g1 = await graphics(bob);
+    await alice.page.screenshot({ path: join(out, "import-graphics.png") });
+    step({
+      name: "D21 Import Graphics: a DXF read in this browser (Inches, then Millimeters: 10 x 8 mm), its graphics follow the pointer, a click places them: one group for Bob",
+      ...checked({
+        title: title === "Import Graphics",
+        inches: Math.abs(inchW - 254) < 0.01 && Math.abs(inchH - 203.2) < 0.01,
+        size: Math.abs(width - 10) < 0.01 && Math.abs(height - 8) < 0.01,
+        one: (await seqOf(alice)) - s0 === 1,
+        items: g1.line - g0.line === 4 && g1.circle - g0.circle === 1 && g1.group - g0.group === 1,
+      }),
+      inchW,
+      inchH,
+      width,
+      height,
+      g1,
+    });
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 }).catch(() => {});
+
+    // D22: Place at (50, 40) mm: placed by OK, one group
+    await alice.page.keyboard.press("Control+Shift+F");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.importDialog.shown, null, { timeout: 30000 });
+    await chooseDxf("outline.dxf");
+    await alice.page.locator('#import-gfx [data-control="placeAt"]').click();
+    await alice.page.locator('#import-gfx input[data-control="x"]').fill("50");
+    await alice.page.locator('#import-gfx input[data-control="y"]').fill("40");
+    const s1 = await seqOf(alice);
+    await alice.page.locator("#import-gfx button[type=submit]").click();
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.importDialog.shown, null, { timeout: 60000 });
+    await idle(alice);
+    await settled([alice, bob]);
+    const g2 = await graphics(bob);
+    const saved = await ev(bob, () => window.sharedcopper.collab.boardText());
+    step({
+      name: "D22 Import Graphics with Place at (50, 40) mm: placed at once, one group, the first line at (50, 40) in Bob's save",
+      ...checked({
+        one: (await seqOf(alice)) - s1 === 1,
+        items: g2.line - g1.line === 4 && g2.group - g1.group === 1,
+        at: /\(gr_line\s+\(start 50 40\)/.test(saved),
+      }),
+      g2,
+    });
+  }
+
+  // D23: Copy Courtyard to Edge.Cuts from a footprint's right-click menu (the biggest footprints first: a
+  // right-click on the middle of one is on its body, not a pad)
+  {
+    const edges = async (p) => ((await ev(p, () => window.sharedcopper.collab.boardText())).match(/\(layer "Edge\.Cuts"\)/g) ?? []).length;
+    const e0 = await edges(bob);
+    const fps = (await ev(alice, () => window.sharedcopper.collab.list("FOOTPRINT"))).sort(
+      (p, q) => q.bbox[2] * q.bbox[3] - p.bbox[2] * p.bbox[3],
+    );
+    let ref = null;
+    for (const fp of fps.slice(0, 10)) {
+      const cx = fp.bbox[0] + fp.bbox[2] / 2;
+      const cy = fp.bbox[1] + fp.bbox[3] / 2;
+      await ev(alice, async ([x, y, w]) => {
+        const st = document.getElementById("stage").getBoundingClientRect();
+        const nmPerPx = (w * 1e6) / st.width;
+        await window.sharedcopper.collab.view.setViewport(x - (st.width / 2) * nmPerPx, y - (st.height / 2) * nmPerPx, nmPerPx);
+      }, [cx, cy, Math.max(4, (Math.max(fp.bbox[2], fp.bbox[3]) / 1e6) * 2.5)]);
+      await alice.page.waitForTimeout(150);
+      const q = await ev(alice, ([x, y]) => window.sharedcopper.collab.toClient(x, y), [cx, cy]);
+      await alice.page.mouse.click(q.x, q.y, { button: "right" });
+      await alice.page.waitForFunction(() => window.sharedcopper.collab.contextMenu.isOpen, null, { timeout: 5000 }).catch(() => {});
+      const labels = await ev(alice, () => window.sharedcopper.collab.contextMenu.menu.labels);
+      if (labels.includes("Copy Courtyard to Edge.Cuts")) {
+        ref = fp.ref ?? fp.kiid;
+        break;
+      }
+      await alice.page.keyboard.press("Escape");
+    }
+    const s1 = await seqOf(alice);
+    if (ref) await alice.page.locator('.popup-menu [data-id="courtyard-outline"]').click();
+    await settled([alice, bob]);
+    const e1 = await edges(bob);
+    step({
+      name: "D23 a footprint's right-click menu: Copy Courtyard to Edge.Cuts is one group; Bob sees more Edge.Cuts shapes",
+      ...checked({ menu: !!ref, one: (await seqOf(alice)) - s1 === 1, edges: e1 > e0 }),
+      ref,
+      e0,
+      e1,
+    });
+    await alice.page.keyboard.press("Escape");
   }
 
   // D7 phone width

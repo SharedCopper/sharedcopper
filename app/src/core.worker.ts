@@ -60,6 +60,7 @@ import type {
   ProjectFootprintCatalog,
   TextDialog,
   DimensionDialog,
+  ReferenceImageDialog,
   ViaStitchDialog,
   ViaStitchPreview,
   BoardRemovals,
@@ -169,6 +170,8 @@ interface KiCadCore {
   boardSetTextProperties(board: number, json: string): string;
   boardDimensionProperties(board: number, json: string): string;
   boardSetDimensionProperties(board: number, json: string): string;
+  boardReferenceImageProperties(board: number, json: string): string;
+  boardSetReferenceImageProperties(board: number, json: string): string;
   boardPadSettings(board: number, json: string): string;
   itemInfo(board: number, kiid: string): string;
   listRatsnest(board: number, limit: number): string;
@@ -207,6 +210,7 @@ interface KiCadCore {
   pcbDrawEvent(board: number, json: string): string;
   pcbDrawLayer(board: number, layer: number): string;
   pcbDrawState(board: number): string;
+  pcbImportGraphicsSetup(board: number): string;
   pcbDrawDialog(board: number, json: string): string;
   pointEditBegin(board: number): string;
   pointEditEvent(board: number, json: string): string;
@@ -247,6 +251,7 @@ interface KiCadCore {
   schBomPresetSave(sch: number, json: string): string;
   footprintInfo(board: number, kiidOrRef: string): string;
   footprintLibId(board: number, kiid: string): string;
+  boardOutlineFromCourtyards(board: number, json: string): string;
   editRotate(board: number, kiidsJson: string, degrees: number): string;
   editFlip(board: number, kiidsJson: string): string;
   editCopy(board: number, kiidsJson: string): string;
@@ -1264,6 +1269,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.edit.v1.ClearStitchExclusions"(request) {
     return edit((c, b) => c.boardClearStitchExclusions(b, JSON.stringify(request)));
   },
+  "sharedcopper.edit.v1.OutlineFromCourtyards"(request) {
+    return edit((c, b) => c.boardOutlineFromCourtyards(b, JSON.stringify(request)));
+  },
   "sharedcopper.edit.v1.PadProperties"({ kiid }) {
     return JSON.parse(need().boardPadProperties(needBoard(), kiid)) as PadProperties;
   },
@@ -1282,6 +1290,12 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.edit.v1.SetDimensionProperties"(request) {
     if (request.preview) return JSON.parse(need().boardSetDimensionProperties(needBoard(), JSON.stringify(request))) as EditResult & { preview?: string };
     return edit((c, b) => c.boardSetDimensionProperties(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.ReferenceImageProperties"(request) {
+    return JSON.parse(need().boardReferenceImageProperties(needBoard(), JSON.stringify(request))) as ReferenceImageDialog;
+  },
+  "sharedcopper.edit.v1.SetReferenceImageProperties"(request) {
+    return edit((c, b) => c.boardSetReferenceImageProperties(b, JSON.stringify(request)));
   },
   "sharedcopper.edit.v1.PadSettings"(request) {
     return edit((c, b) => c.boardPadSettings(b, JSON.stringify(request)));
@@ -1485,6 +1499,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.pcbdraw.v1.State"() {
     return JSON.parse(need().pcbDrawState(needBoard()));
+  },
+  "sharedcopper.pcbdraw.v1.ImportGraphicsSetup"() {
+    return JSON.parse(need().pcbImportGraphicsSetup(needBoard()));
   },
   "sharedcopper.pointedit.v1.Begin"() {
     // A frame only when handles show or go (a selection change of other items draws nothing new)

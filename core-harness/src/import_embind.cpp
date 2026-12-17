@@ -11,11 +11,15 @@
  *   importBoard(name, data, format) -> JSON (import_board.h's ImportBoard): data is the other tool's
  *                                 file as a Uint8Array, name its file name, format "auto" or
  *                                 kicad-cli's --format value
+ *   graphicsInfo(name, data, settings) -> JSON (import_graphics.h's GraphicsInfo): what pcbnew's
+ *                                 Import Graphics dialog reads of a DXF or SVG file
+ *   importGraphics(name, data, settings) -> JSON (ImportGraphics): its items, as pcbnew's clipboard
  *   version()
  */
 
 #include "headless_app.h"
 #include "import_board.h"
+#include "import_graphics.h"
 
 #include <build_version.h>
 #include <kiface_base.h>
@@ -103,6 +107,39 @@ std::string importBoard( std::string aName, val aData, std::string aFormat )
 }
 
 
+/// The file in the module's file system under its own name (whose extension picks the plugin)
+std::string graphicsFile( std::string aName, const val& aData )
+{
+    size_t slash = aName.find_last_of( "/\\" );
+
+    if( slash != std::string::npos )
+        aName = aName.substr( slash + 1 );
+
+    if( aName.empty() || aName == "." || aName == ".." )
+        aName = "graphics";
+
+    std::string dir = "/graphics-" + std::to_string( ++g_serial );
+    mkdir( dir.c_str(), 0755 );
+
+    std::vector<uint8_t> bytes = emscripten::convertJSArrayToNumberVector<uint8_t>( aData );
+    std::string          path = dir + "/" + aName;
+    std::ofstream( path, std::ios::binary ).write( reinterpret_cast<const char*>( bytes.data() ), bytes.size() );
+    return path;
+}
+
+
+std::string graphicsInfo( std::string aName, val aData, std::string aSettings )
+{
+    return SHAREDCOPPER::GraphicsInfo( graphicsFile( aName, aData ), aSettings );
+}
+
+
+std::string importGraphics( std::string aName, val aData, std::string aSettings )
+{
+    return SHAREDCOPPER::ImportGraphics( graphicsFile( aName, aData ), aSettings );
+}
+
+
 std::string version()
 {
     return std::string( GetBuildVersion().utf8_str() );
@@ -116,5 +153,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_import )
     emscripten::function( "setEnv", &setEnv );
     emscripten::function( "init", &init );
     emscripten::function( "importBoard", &importBoard );
+    emscripten::function( "graphicsInfo", &graphicsInfo );
+    emscripten::function( "importGraphics", &importGraphics );
     emscripten::function( "version", &version );
 }

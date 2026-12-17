@@ -41,7 +41,10 @@
  * A text or table being placed is "inProgress" too ("preview": its strokes or cells). Place Vias'
  * via is "preview" too (with "via": {"x", "y", "size", "drill"}), and where pcbnew asks which net
  * a via takes (it lands on several nets' zone fills and nothing else) "choices": [{"code", "name"}]
- * is its "Select Net:" menu: the tool waits for a "choose" event.
+ * is its "Select Net:" menu: the tool waits for a "choose" event. "image" (Place Reference Images,
+ * PlaceReferenceImage()): a click asks for the image's file, "wantsImage": true, as pcbnew opens
+ * its file dialog there; the tool waits for an "image" event, then the image (embedded in the
+ * board, as KiCad keeps it) follows the pointer ("inProgress") and the next click places it.
  *
  * The text tool's first click makes a text (with a hotkey's "at", or from the toolbar with pcbnew's
  * immediate actions, the tool's start does) and opens its dialog; after OK the text follows the
@@ -65,8 +68,18 @@ namespace SHAREDCOPPER
 /// different copper layers of the board; kept for later starts, F.Cu and B.Cu until one is given):
 /// Place Vias' blind and micro vias span from the active layer to the pair's top, or to its bottom
 /// when the active layer is the top (KiCad patch 0128; pcbnew's frame keeps the pair on its screen).
-/// Through vias span the board whatever the pair.
+/// Through vias span the board whatever the pair. "import"?: Import Graphics' ("importGraphics",
+/// M11 c5; KiCad's IMPORT_RUN): {"text": the items as pcbnew's clipboard (the importer module's
+/// import_graphics.h ImportGraphics()), "group", "fixDiscontinuities", "tolerance" (nm),
+/// "interactive"} as pcbnew's dialog gives them; the items follow the pointer from their top left
+/// item and a click places them, or with "interactive" false they are placed as they are by the
+/// start (the answer's group; the tool does not run). No items: pcbnew's "No graphic items found
+/// in file.".
 std::string PcbDrawTool( int aBoard, const std::string& aJson );
+
+/// What pcbnew's Import Graphics dialog takes from the board (M11 c5): {"ok", "origins": {"page", "aux",
+/// "grid"}: its From: choices as [x, y] (nm), "layers": [{"id", "name"}] its layer box lists}.
+std::string PcbImportGraphicsSetup( int aBoard );
 
 /// One event: {"type": "motion"|"click"|"double", "x", "y", "mods"} or {"type": "action",
 /// "action": "cancel" (Esc)|"finish" (End)|"deleteLastPoint" (Backspace)|"closeOutline"|
@@ -75,6 +88,9 @@ std::string PcbDrawTool( int aBoard, const std::string& aJson );
 /// "trackViaSizeChanged" (the via size changed: Place Vias' via takes it)|"changeDimensionArrows" (a dimension
 /// being drawn: its arrows inward or outward)}, {"type": "choose",
 /// "net": a code from "choices" or null (the menu cancelled: the via is not placed)},
+/// {"type": "image", "data": the file's bytes as base64, or null (cancelled), "name"?: the file's
+/// name} (the answer to "wantsImage"; pcbnew's "Could not load image from '<name>'." as "error"
+/// when KiCad can't read it: the tool waits for another click),
 /// or {"type": "tuning", "settings"} (the tuning tool's settings dialog's OK: any of the "settings"
 /// fields, for the pattern being placed and the next ones). A cancel with nothing in progress ends
 /// the tool ("tool" is "" after it).

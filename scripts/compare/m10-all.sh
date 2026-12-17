@@ -32,6 +32,7 @@ step convert bash "$S/convert/suite.sh"
 step convert-test bash "$S/convert-test.sh"
 # M11
 step pcb-drawing-smoke bash "$S/pcb-drawing/smoke.sh"
+step import-graphics bash "$S/import-graphics/suite.sh"
 step pcb-drawing bash "$S/pcb-drawing-test.sh" cairo webgpu
 step item-properties-smoke bash "$S/item-properties/smoke.sh"
 step item-properties bash "$S/item-properties-test.sh" cairo webgpu

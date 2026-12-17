@@ -1361,6 +1361,12 @@ Plan (increment c5, Claude, 2026-12-16; decided while c4's gate waits on the loc
   (CAIRO_GAL_BASE, GAL_MODERN::DrawBitmap). Then Reference Image Properties (scale, position, layer, lock) in the
   core as c3's dialogs, and the point editor's corner scaling on images (check PCB_POINT_EDITOR's image behavior
   without a frame). Page: Draw menu "Add Image" (pcbnew's label; check), a file picker, the dialog.
+  - c5a progress (2026-12-16, uncommitted in the c4 worktree until c4 merges): KiCad patch 0131 (IMAGE_RUN, the point
+    editor takes images), `reference_image_properties.cpp`, the `image` draw event, smoke steps 57-59, the page
+    (picker, hints, `image-dialog.ts`, Properties…/E, `session.edit` generic for the dialog's `confirm`), e2e D19-D20,
+    guide "### Reference images", Gemini review applied (hint "Click the board to …", queued edits as "Will …",
+    "apply it", the unreadable-file error names the formats; rejected: PPI as a size control, it is read-only).
+    Not built yet: sentinel's tree is held by c4's gate.
 - **c5b Import Graphics.** pcbnew's DIALOG_IMPORT_GRAPHICS + GRAPHICS_IMPORTER_PCBNEW (`pcbnew/import_gfx`, cut
   from the main core, plans/core-size.md) belong in the importer module (`kicad-web-import.mjs`,
   `core-harness/src/import_board.cpp`), which the page already runs in a worker (`app/src/convert.worker.ts`) and
@@ -1368,10 +1374,67 @@ Plan (increment c5, Claude, 2026-12-16; decided while c4's gate waits on the loc
   the parent asked; to check first: whether B3a keeps a non-KiCad file (DXF/SVG) as a project file, and the
   importer reads it back (`GET /api/projects/<id>/files/<path>`). The imported shapes come to the main core as
   serialized items and are placed as pcbnew places them (interactive move, or at the dialog's position).
+  - Checked 2026-12-16: B3a keeps only KiCad's own files (`server/src/projects.ts` `kindOf()`; anything else is
+    "skipped …: not a file KiCad opens with the project"), and pcbnew never keeps the graphics file either. So the
+    file is not uploaded: the page reads it and hands it to the importer module in the browser worker it already runs
+    for "In this browser" conversions (`app/src/convert.worker.ts`), as B3a's own in-browser path does. Report this
+    change from the parent's "upload through B3a" in the c5 summary.
+  - Design: in the importer module, pcbnew's `GRAPHICS_IMPORTER_PCBNEW` with `common/import_gfx`'s DXF, SVG and
+    bitmap plugins (DIALOG_IMPORT_GRAPHICS::TransferDataFromWindow()'s settings: scale, DXF units and default line
+    width, threshold / invert for bitmaps, place-at offset and origin, layer: current / single / DXF map) makes the
+    items on a scratch board; ConnectBoardShapes() when Fix discontinuities; the items go out as pcbnew's clipboard
+    text (the format `EditPaste()` reads). In the main core, an IMPORT_RUN (KiCad patch: PlaceImportedGraphics()'s
+    loop as a run; the host gives the items as `HostImport()`): group if asked, preview follows the pointer from the
+    top-left item, a click commits "Import Graphics"; "Place at" commits at once. DXF layer mapping: the page's
+    DIALOG_MAP_LAYERS after a first pass lists the source layers.
+  - Written (unbuilt): DXF/SVG only (bitmap tracing left for later), no user-defined origin (the view's, not the
+    board's), items being placed not shown to others. Gemini reviewed the copy: took the guide's file sentence (read in
+    the browser, only the shapes added), the length error naming units, the Place at note, the no-layers note, the
+    guide's control names and Esc, the shortcut row "Open Import Graphics dialog", the heading "Importing graphics".
 - **c5c board outline from courtyards.** pcbnew has no command of that name: select the courtyard shapes and
   Create Lines / Create Polygon from Selection (CONVERT_TOOL) with Edge.Cuts. The page has no CONVERT_TOOL yet; check
   PCBJam's feature (docs/research/prior-art-and-platform.md) before choosing between CONVERT_TOOL's actions and a
   named command.
+  - Checked 2026-12-16: pcbnew has no route at all. On the board a footprint's shapes are not selectable
+    (PCB_SELECTION_TOOL::Selectable(): "Most footprint children can only be selected in the footprint editor"), and
+    CONVERT_TOOL's makePolysFromClosedGraphics() takes shapes, zones, texts, barcodes and pads, not footprints. The
+    prior-art notes say nothing of PCBJam here; the private checklist's "Has: KC" is wrong for this checkout. So a
+    named command on the footprint menu, **Copy Courtyard to Edge.Cuts** (Gemini's name; first "Create Board Outline from
+    Courtyard"): the selected footprints' courtyard
+    shapes (F.Courtyard for a front footprint, B.Courtyard for a back one) copied onto Edge.Cuts as board shapes
+    (arcs and circles kept, KiCad's footprint shapes are in board coordinates), with the board's Edge.Cuts line
+    width, one commit; a footprint without a courtyard is an error. Harness code (no KiCad patch).
+  - Written (unbuilt): footprints.h BoardOutlineFromCourtyards, the sync step "courtyardOutline" (steps.json: two
+    footprints, one undone, and none), the footprint and selection menus' items, e2e D23, guide section "Board outline
+    from a courtyard". Gemini reviewed the copy (shorter labels, plural by count, the errors, the guide); applied.
+
+Steps (increment c5, branch `m11-c5` in the same worktree, off c4's `830ff1f`):
+1. [x] KiCad patches 0131 (IMAGE_RUN) and 0132 (IMPORT_RUN; pcbnew's dialog branch and appearance panel behind
+       `KICAD_WEB_CORE`), the harness, the page; both cores build
+2. [x] Drawing smoke 66/66 on three boards, native == wasm; Import Graphics suite 6/6 (native == wasm == module);
+       e2e D1-D23 23/23 on Cairo and WebGPU (2026-12-17)
+3. [x] Gemini 4 Neon reviews of the new copy (c5a, c5b, c5c, and the browser's SVG-text warning: "SVG text was
+       skipped because it isn't supported in the browser. Convert text to paths or outlines and import again.")
+4. [ ] Every suite (`m10-all.sh`), merge, CI
+
+Findings (increment c5):
+- The drawing smoke's grouped Import Graphics steps threw `basic_string::_M_create` in the native save of the copy
+  that ran the tool (wasm passed by luck). The imported shapes kept pointers to the clipboard board's nets, which
+  `RemoveAll()` frees: `PCB_SHAPE::IsConnected()` is true only on copper, so `if( item->IsConnected() ) SetNetCode()`
+  skipped them. Fixed by casting to BOARD_CONNECTED_ITEM. The group only changed the heap layout enough to show it.
+- A footprint's PCB_SHAPE keeps a second, footprint-relative copy of its geometry (`m_libStart` …,
+  `syncLibCoords()`), and the save writes that one. A `Duplicate()` re-parented to the board kept the footprint's, so
+  the copy that ran Copy Courtyard to Edge.Cuts saved footprint-local coordinates (`(start -2.45 -1.12)`) while the
+  others, parsing the op, had board ones. `Move( { 0, 0 } )` after `SetParent( board )` resyncs it.
+- `SELECTION::Add()` keeps items in pointer order, so `CLIPBOARD_IO::SaveSelection()` writes them in an order that
+  differs from build to build (native and wasm swapped two items). The importer saves its scratch board with
+  `SaveBoard()` (the file's order: geometry, then UUID).
+- Seeding KIIDs before the import gave the module three UUIDs more than the CLI (what a long-lived process makes on
+  first use): the importer seeds right before it gives the items their UUIDs, in the importer's order.
+- A DXF with no `$INSUNITS` reads in pcbnew's dialog default, Inches (`GetDxfImportUnitChoices()` index 0), so the
+  e2e's 10 x 8 file shows 254 x 203.2 mm until Millimeters is chosen.
+- The browser has no Fontconfig (`web/stubs/fontconfig_stub.c`), so nanosvg draws no SVG `<text>`: the browser
+  build warns (ISSUES.md "Import Graphics leaves out an SVG's text in the browser").
 
 Findings (increment c4):
 - KiCad's working tree on Windows is CRLF (`core.autocrlf`): scripted edits of its files read and write with

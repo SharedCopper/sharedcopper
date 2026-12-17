@@ -158,7 +158,10 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   and tables as runs too: where pcbnew opens the new item's properties dialog the run waits for the host's), 0129
   (dimensions and leaders as runs: aligned, orthogonal, center and radial dimensions and leaders one event at a time,
   a double click's height at once, and a new leader's properties dialog the host's after its commit; the point
-  editor without a frame takes dimensions), 0114
+  editor without a frame takes dimensions), 0131 (Place Reference Images as a run: the file dialog a click opens
+  is the host's without a frame, the image follows the pointer until the next click, and the point editor without
+  a frame takes reference images), 0132 (Import Graphics' placement as a run: the dialog's items, or without a
+  frame the host's, grouped and joined if asked, placed at once or following the pointer until a click), 0114
   (Switch Track Width to Next / Previous and Increase / Decrease Via Size on a selection, the next or previous size
   of the board's lists, and the track width a segment gets from the design rules, as functions on a commit and the
   design settings in `tools/track_via_size_ops.cpp`: `BOARD_EDITOR_CONTROL` and

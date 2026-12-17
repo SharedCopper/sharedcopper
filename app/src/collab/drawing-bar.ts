@@ -48,6 +48,8 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   text: ["Click where the text goes (opens Text Properties)", "Click to place the text"],
   textBox: ["Click a corner", "Click the opposite corner (opens Text Box Properties)"],
   table: ["Click a corner", "Move to size the table, then click (opens Table Properties)"],
+  image: ["Click the board to choose an image file", "Click to place the image"],
+  importGraphics: ["Click to place the imported graphics", "Click to place the imported graphics"],
   alignedDimension: ["Click the first point to measure", "Click the second point, then click to place the dimension line"],
   orthogonalDimension: ["Click the first point to measure", "Click the second point, then click to place the dimension line"],
   centerDimension: ["Click the center", "Click to set the size of the center mark"],
@@ -77,6 +79,8 @@ export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
   });
   return [
     ...PCB_DRAW_TOOLS.map(item),
+    // pcbnew's Import Graphics… (its dialog first: ui.ts opens it)
+    item({ tool: "importGraphics", label: "Import Graphics…", key: "Ctrl+Shift+F", icon: `<path d="M8 1.5v8M5 6.5l3 3 3-3M2.5 11v3h11v-3"/>` }),
     "separator",
     ...PCB_DIMENSION_TOOLS.map(item),
     "separator",

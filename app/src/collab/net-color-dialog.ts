@@ -2,8 +2,10 @@
 //
 // pcbnew's Set Net Color... (APPEARANCE_CONTROLS' net menu; DIALOG_COLOR_PICKER): a color for a net or a net class,
 // from a palette of KiCad's standard colors or as text (#rrggbb, rgb(), rgba()). The colors are the project's, so
-// the caller sends the choice as one change to the shared net settings.
+// the caller sends the choice as one change to the shared net settings. The same picker, without Clear color or the
+// note, is the reference image's Remove Background color (image-dialog.ts).
 
+import type { HelpTopic } from "../help";
 import { kicadColor } from "../setup/panel";
 import { DialogShell } from "./dialog-shell";
 
@@ -31,6 +33,27 @@ const PALETTE: [string, string][] = [
   ["rgb(255, 255, 255)", "White"],
 ];
 
+/** Where the picker is used: its dialog id, help topic, note, and whether it offers Clear color. */
+export interface ColorPickerOptions {
+  id: string;
+  help?: HelpTopic;
+  note?: string;
+  clearable: boolean;
+}
+
+const NET_COLORS: ColorPickerOptions = {
+  id: "net-color",
+  help: "net-colors",
+  note: "Saved to the project for everyone. Choose where colors appear under Display > Net colors.",
+  clearable: true,
+};
+
+/** A color as the core takes it ("#rrggbb", alpha dropped), from kicadColor()'s rgb()/rgba(). */
+export function hexColor(color: string): string {
+  const [r, g, b] = (color.match(/\d+(\.\d+)?/g) ?? []).slice(0, 3).map(Number);
+  return "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+}
+
 export class NetColorDialog {
   private readonly shell: DialogShell;
   private readonly palette = document.createElement("div");
@@ -39,8 +62,8 @@ export class NetColorDialog {
   private readonly clear = document.createElement("button");
   private apply: (color: string | null) => Promise<string | null> = async () => null;
 
-  constructor() {
-    this.shell = new DialogShell("net-color", "Set Net Color", "OK", () => this.submit(), "net-colors");
+  constructor(private readonly opts: ColorPickerOptions = NET_COLORS) {
+    this.shell = new DialogShell(opts.id, "Set Net Color", "OK", () => this.submit(), opts.help);
     this.palette.className = "net-color-palette";
     this.palette.setAttribute("role", "radiogroup");
     this.palette.setAttribute("aria-label", "Color palette");
@@ -70,17 +93,15 @@ export class NetColorDialog {
     label.className = "net-color-text";
     label.append("Color", this.text, this.preview);
     this.text.placeholder = "#rrggbb or rgb(r, g, b)";
-    this.text.setAttribute("aria-describedby", this.shell.error.id = "net-color-error");
+    this.text.setAttribute("aria-describedby", this.shell.error.id = `${opts.id}-error`);
     this.preview.className = "net-color-preview";
     this.preview.setAttribute("aria-hidden", "true");
     this.text.addEventListener("input", () => this.sync());
-    const note = document.createElement("p");
-    note.className = "dlg-note";
-    note.textContent = "Saved to the project for everyone. Choose where colors appear under Display > Net colors.";
     this.clear.type = "button";
     this.clear.textContent = "Clear color";
     this.clear.addEventListener("click", () => void this.send(null));
-    this.shell.body.append(this.palette, label, this.clear, note);
+    this.shell.body.append(this.palette, label, this.clear);
+    if (opts.note) this.shell.body.append(Object.assign(document.createElement("p"), { className: "dlg-note", textContent: opts.note }));
   }
 
   /** Opens with @a title, starting from @a color; @a apply sends the color, or null to clear it (an error, or null). */
@@ -88,7 +109,7 @@ export class NetColorDialog {
     this.apply = apply;
     this.shell.dialog.querySelector("h3")!.textContent = title;
     this.text.value = color ?? PALETTE[0][0];
-    this.clear.hidden = !color;
+    this.clear.hidden = !color || !this.opts.clearable;
     this.sync();
     this.shell.open();
     // (a color of the palette, else the text of a custom one)

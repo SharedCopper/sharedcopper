@@ -68,7 +68,9 @@
  *   boardPadProperties(h, kiid), boardSetPadProperties(h, json) -> ops, boardPadSettings(h, json) -> ops (copy,
  *   paste and push pad properties); the text dialogs (text_properties.h): boardTextProperties(h, json),
  *   boardSetTextProperties(h, json) -> ops; the Dimension Properties dialog (dimension_properties.h):
- *   boardDimensionProperties(h, json), boardSetDimensionProperties(h, json) -> ops; Edit Track & Via Properties and the size keys on selected tracks and vias
+ *   boardDimensionProperties(h, json), boardSetDimensionProperties(h, json) -> ops; Reference Image Properties
+ *   (reference_image_properties.h): boardReferenceImageProperties(h, json), boardSetReferenceImageProperties(h,
+ *   json) -> ops; Edit Track & Via Properties and the size keys on selected tracks and vias
  *   (track_edit.h): boardTracksAndViasInfo(h), boardEditTracksAndVias(h, json) -> ops, boardStepTrackViaSize(h,
  *   json) -> ops; Cleanup Tracks & Vias and Edit Teardrops (cleanup_edit.h): boardCleanupTracksAndVias(h, json)
  *   -> the list of changes (and ops), boardTeardropsInfo(h), boardEditTeardrops(h, json) -> ops;
@@ -109,7 +111,8 @@
  *   routerDragEnd(h, x, y, mods), routerDragCancel(h)
  *
  * Drawing tools (pcb_drawing.h; every call returns JSON {ok, tool, inProgress, layer, preview?, ops?, ...}):
- *   pcbDrawTool(h, json), pcbDrawEvent(h, json), pcbDrawLayer(h, layer), pcbDrawDialog(h, json), pcbDrawState(h)
+ *   pcbDrawTool(h, json), pcbDrawEvent(h, json), pcbDrawLayer(h, layer), pcbDrawDialog(h, json), pcbDrawState(h),
+ *   pcbImportGraphicsSetup(h) (Import Graphics' origins and layers; the items come from the importer module)
  * Point editing (point_edit.h; {ok, active, hovered, dragging, points, ops?}): pointEditBegin(h),
  *   pointEditEvent(h, json), pointEditEnd(h)
  *
@@ -130,7 +133,7 @@
  * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
  *   footprintPreview(libDir, name), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
  *   editExchangeFootprints(h, libRoot, requestJson) -> ops (Change/Update Footprints),
- *   footprintInfo(h, kiidOrRef), footprintLibId(h, kiid)
+ *   footprintInfo(h, kiidOrRef), footprintLibId(h, kiid), boardOutlineFromCourtyards(h, json) -> ops
  *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
  *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y), editPasteDrag(h, text, x, y) -> {kiids}
@@ -184,6 +187,7 @@
 #include "model_scenes.h"
 #include "text_properties.h"
 #include "dimension_properties.h"
+#include "reference_image_properties.h"
 #include "pcb_exports.h"
 #include "selection.h"
 #include "viewer.h"
@@ -551,6 +555,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardSetTextProperties", &SHAREDCOPPER::BoardSetTextProperties );
     emscripten::function( "boardDimensionProperties", &SHAREDCOPPER::BoardDimensionProperties );
     emscripten::function( "boardSetDimensionProperties", &SHAREDCOPPER::BoardSetDimensionProperties );
+    emscripten::function( "boardReferenceImageProperties", &SHAREDCOPPER::BoardReferenceImageProperties );
+    emscripten::function( "boardSetReferenceImageProperties", &SHAREDCOPPER::BoardSetReferenceImageProperties );
     emscripten::function( "boardPadSettings", &SHAREDCOPPER::BoardPadSettings );
     emscripten::function( "boardTracksAndViasInfo", &SHAREDCOPPER::BoardTracksAndViasInfo );
     emscripten::function( "boardEditTracksAndVias", &SHAREDCOPPER::BoardEditTracksAndVias );
@@ -654,6 +660,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbDrawLayer", &SHAREDCOPPER::PcbDrawLayer );
     emscripten::function( "pcbDrawDialog", &SHAREDCOPPER::PcbDrawDialog );
     emscripten::function( "pcbDrawState", &SHAREDCOPPER::PcbDrawState );
+    emscripten::function( "pcbImportGraphicsSetup", &SHAREDCOPPER::PcbImportGraphicsSetup );
     emscripten::function( "pointEditBegin", &SHAREDCOPPER::PointEditBegin );
     emscripten::function( "pointEditEvent", &SHAREDCOPPER::PointEditEvent );
     emscripten::function( "pointEditEnd", &SHAREDCOPPER::PointEditEnd );
@@ -684,6 +691,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editExchangeFootprints", &SHAREDCOPPER::EditExchangeFootprints );
     emscripten::function( "footprintInfo", &SHAREDCOPPER::FootprintInfo );
     emscripten::function( "footprintLibId", &SHAREDCOPPER::FootprintLibId );
+    emscripten::function( "boardOutlineFromCourtyards", &SHAREDCOPPER::BoardOutlineFromCourtyards );
 
     emscripten::function( "editRotate", &SHAREDCOPPER::EditRotate );
     emscripten::function( "editFlip", &SHAREDCOPPER::EditFlip );

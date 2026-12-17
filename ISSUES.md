@@ -306,3 +306,14 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   WebGPU 23/23.
 - **Repro:** `bash scripts/board-setup-test.sh cairo webgpu` on sentinel, a few times (intermittent).
 - **Why it matters:** a full-suite gate goes red for reasons unrelated to the change under test.
+
+## Import Graphics leaves out an SVG's text in the browser
+
+- **What:** 2026-12-16 (M11 c5b): KiCad's `qa/data/cli/basic_test/basic_test.svg` imports 3307 items in the native
+  core and 2969 in the browser's importer module and the wasm CLI: the 338 polygons of its 76 `<text>` elements are
+  missing. KiCad's nanosvg draws SVG text through Fontconfig, and the web build's stand-in
+  (`web/stubs/fontconfig_stub.c`) matches no font. The import says so in its warnings ("The file's text was not
+  imported. ...").
+- **Repro:** `core-harness import-graphics basic_test.svg '{"scale":1,"layerMode":"current","layer":17}' out.txt`,
+  native and `node core-harness.js` (wasm), on sentinel; count `(gr_poly` in each `out.txt`.
+- **Why it matters:** a logo or label drawn as SVG text comes in without its text, where desktop KiCad draws it.

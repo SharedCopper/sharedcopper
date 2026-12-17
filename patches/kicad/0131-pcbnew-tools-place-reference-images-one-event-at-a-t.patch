@@ -1,0 +1,739 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 16 Dec 2026 11:38:13 -0800
+Subject: [PATCH] pcbnew tools: place reference images one event at a time
+ without a frame
+
+Place Reference Images as a drawing tool run, as the dimension and text
+tools are: a click with no image yet asks for the file (pcbnew's file
+dialog, or, without a frame, the host through HostWantsImage() and
+HostImage()), the image then follows the pointer and the next click
+commits it.  A drag-and-dropped file starts the run with its image.  The
+loop's cleanup, auto-pan and cursor capture are the run's, so the tool's
+own loop and a host drive it alike.
+
+The point editor without a frame takes reference images too (their
+corner handles scale the image).
+---
+ pcbnew/tools/drawing_tool.cpp     | 558 +++++++++++++++++++-----------
+ pcbnew/tools/drawing_tool.h       |  10 +
+ pcbnew/tools/pcb_point_editor.cpp |   8 +-
+ 3 files changed, 379 insertions(+), 197 deletions(-)
+
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index 42c8e7e8e95764b9d546f4066aa0038331fe05a9..0aaff87a589413b4e0aff79b40699687a5390ad4 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -1567,6 +1567,77 @@ private:
+ };
+ 
+ 
++/// PlaceReferenceImage(): reference images one after another. A click asks for the image's file
++/// (pcbnew's file dialog; without a frame the host's, through HostImage()); the image then
++/// follows the pointer and the next click places it. An image given with the action (a paste, a
++/// dropped file) is placed once.
++class DRAWING_TOOL::IMAGE_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    IMAGE_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            RUN( aTool, aEvent, MODE::IMAGE ),
++            m_grid( aTool.m_toolMgr, aTool.magneticSettings() )
++    {
++    }
++
++    ~IMAGE_RUN() override
++    {
++        delete m_image;
++    }
++
++    bool Prepare() override;
++    void Start() override;
++    void Begin() override {}
++    bool Event( TOOL_EVENT& aEvent ) override;
++    bool End( bool aShutdown ) override;
++
++    bool InProgress() const override { return m_image != nullptr; }
++    const BOARD_ITEM* Item() const override { return m_image; }
++    std::optional<VECTOR2D> Primed() const override { return m_primed; }
++
++    /// Without a frame: a click asked for the image's file, which the host gives to Image()
++    bool WantsImage() const { return m_imagePending; }
++
++    /// The host's file for the click that asked: its bytes, or nullptr (the dialog cancelled).
++    /// False if they are not an image KiCad reads.
++    bool Image( wxMemoryBuffer* aData );
++
++private:
++    void setCursor()
++    {
++        m_tool.setCursor( m_image ? KICURSOR::MOVING : KICURSOR::ARROW );
++    }
++
++    /// The image in the view's preview and the selection, as it follows the pointer
++    void preview();
++
++    void cleanup()
++    {
++        m_tool.clearSelection();
++        m_tool.m_view->ClearPreview();
++        m_tool.m_view->RecacheAllItems();
++        delete m_image;
++        m_image = nullptr;
++    }
++
++    /// The rest of a click that made an image (after its file is read)
++    void taken( bool aPrime, const VECTOR2D& aPrimePos );
++
++    PCB_GRID_HELPER               m_grid;
++    std::unique_ptr<BOARD_COMMIT> m_commit;
++    PCB_REFERENCE_IMAGE*          m_image = nullptr;
++    bool                          m_immediateMode = false;
++    bool                          m_ignorePrimePosition = false;
++    std::optional<VECTOR2D>       m_primed;
++
++    // The click that asked the host for a file
++    bool     m_imagePending = false;
++    VECTOR2I m_pendingCursor;
++    bool     m_pendingPrime = false;
++    VECTOR2D m_pendingPrimePos;
++};
++
++
+ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEvent )
+ {
+     if( aEvent.IsAction( &PCB_ACTIONS::drawLine ) )
+@@ -1616,6 +1687,12 @@ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEve
+     }
+ 
+     // (with a frame DrawVia() runs doInteractiveItemPlacement() itself)
++    if( aEvent.IsAction( &PCB_ACTIONS::placeReferenceImage )
++        || aEvent.IsAction( &PCB_ACTIONS::ddPlaceReferenceImage ) )
++    {
++        return std::make_unique<IMAGE_RUN>( *this, aEvent );
++    }
++
+     if( aEvent.IsAction( &PCB_ACTIONS::drawVia ) )
+         return std::make_unique<VIA_RUN>( *this, aEvent );
+ 
+@@ -2094,277 +2171,370 @@ void DRAWING_TOOL::ZONE_RUN::DialogDone( bool aOk )
+ 
+ int DRAWING_TOOL::PlaceReferenceImage( const TOOL_EVENT& aEvent )
+ {
+-    if( m_inDrawingTool )
+-        return 0;
+-
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    return runDrawTool( aEvent );
++}
+ 
+-    PCB_REFERENCE_IMAGE* image = nullptr;
+ 
++bool DRAWING_TOOL::IMAGE_RUN::Prepare()
++{
+     // A dropped file arrives as its name.
+-    if( aEvent.IsAction( &PCB_ACTIONS::ddPlaceReferenceImage ) )
++    if( m_event.IsAction( &PCB_ACTIONS::ddPlaceReferenceImage ) )
+     {
+-        wxString* filename = aEvent.Parameter<wxString*>();
++        wxString* filename = m_event.Parameter<wxString*>();
+ 
+         if( !filename )
+-            return 0;
++            return false;
+ 
+-        image = new PCB_REFERENCE_IMAGE( m_frame->GetModel() );
++        m_image = new PCB_REFERENCE_IMAGE( m_tool.model() );
+ 
+-        if( !image->GetReferenceImage().ReadImageFile( *filename ) )
++        if( !m_image->GetReferenceImage().ReadImageFile( *filename ) )
+         {
+-            wxMessageBox( wxString::Format( _( "Could not load image from '%s'." ), *filename ) );
+-            delete image;
+-            return 0;
++            if( m_tool.m_frame )
++                wxMessageBox( wxString::Format( _( "Could not load image from '%s'." ), *filename ) );
++
++            delete m_image;
++            m_image = nullptr;
++            return false;
+         }
+     }
+-    else
++    else if( m_event.HasParameter() )
+     {
+-        image = aEvent.Parameter<PCB_REFERENCE_IMAGE*>();
++        m_image = m_event.Parameter<PCB_REFERENCE_IMAGE*>();
+     }
+ 
+-    bool                 immediateMode = image != nullptr;
+-    PCB_GRID_HELPER      grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
+-    bool                 ignorePrimePosition = false;
+-    COMMON_SETTINGS*     common_settings = Pgm().GetCommonSettings();
+-
+-    VECTOR2I             cursorPos = getViewControls()->GetCursorPosition();
+-    PCB_SELECTION_TOOL*  selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+-    BOARD_COMMIT         commit( m_frame );
+-    SCOPED_DRAW_MODE     scopedDrawMode( m_mode, MODE::IMAGE );
+-    TOOL_EVENT           originalEvent = aEvent;          // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER   raii( m_frame, originalEvent );
+-
+-
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    m_immediateMode = m_image != nullptr;
++    m_commit = m_tool.makeCommit();
++    m_tool.clearSelection();
+ 
+     // Add all the drawable symbols to preview
+-    if( image )
++    if( m_image )
+     {
+-        image->SetPosition( cursorPos );
+-        image->SetFlags( IS_NEW | IS_MOVING );
+-        image->SetLayer( m_frame->GetActiveLayer() );
++        m_image->SetPosition( m_tool.m_controls->GetCursorPosition() );
++        m_image->SetFlags( IS_NEW | IS_MOVING );
++        m_image->SetLayer( m_tool.activeLayer() );
+ 
+-        m_view->ClearPreview();
+-        m_view->AddToPreview( image, false );   // Add, but not give ownership
+-        m_view->RecacheAllItems();              // Bitmaps are cached in Opengl
+-        selectionTool->AddItemToSel( image, false );
+-    }
++        preview();
+ 
+-    auto setCursor =
+-            [&]()
+-            {
+-                if( image )
+-                    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::MOVING );
+-                else
+-                    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
+-            };
++        if( PCB_SELECTION_TOOL* selectionTool = m_tool.m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
++            selectionTool->AddItemToSel( m_image, false );
++    }
+ 
+-    auto cleanup =
+-            [&] ()
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
+-                m_view->ClearPreview();
+-                m_view->RecacheAllItems();
+-                delete image;
+-                image = nullptr;
+-            };
++    return true;
++}
+ 
+-    Activate();
+ 
++void DRAWING_TOOL::IMAGE_RUN::Start()
++{
+     // Must be done after Activate() so that it gets set into the correct context
+-    getViewControls()->ShowCursor( true );
++    m_tool.m_controls->ShowCursor( true );
+ 
+     // Set initial cursor
+     setCursor();
+ 
++    std::optional<VECTOR2D> prime;
++
+     // Prime the pump
+-    if( image )
++    if( m_image )
+     {
+-        m_toolMgr->PostAction( ACTIONS::refreshPreview );
++        // Without a frame no event loop runs: the host's next motion moves the image
++        if( m_tool.m_frame )
++            m_tool.m_toolMgr->PostAction( ACTIONS::refreshPreview );
++
++        return;
+     }
+-    else if( aEvent.HasPosition() )
++    else if( m_event.HasPosition() )
+     {
+-        m_toolMgr->PrimeTool( aEvent.Position() );
++        prime = m_event.Position();
+     }
+-    else if( common_settings->m_Input.immediate_actions && !aEvent.IsReactivate() )
++    else if( Pgm().GetCommonSettings()->m_Input.immediate_actions && !m_event.IsReactivate() )
+     {
+-        m_toolMgr->PrimeTool( { 0, 0 } );
+-        ignorePrimePosition = true;
++        prime = VECTOR2D( 0, 0 );
++        m_ignorePrimePosition = true;
+     }
+ 
+-    // Main loop: keep receiving events
+-    while( TOOL_EVENT* evt = Wait() )
++    // Without a frame no event loop runs: the host clicks the point
++    if( prime && m_tool.m_frame )
++        m_tool.m_toolMgr->PrimeTool( *prime );
++    else
++        m_primed = prime;
++}
++
++
++void DRAWING_TOOL::IMAGE_RUN::preview()
++{
++    KIGFX::VIEW* view = m_tool.m_view;
++
++    view->ClearPreview();
++    view->AddToPreview( m_image, false );   // Add, but not give ownership
++    view->RecacheAllItems();                // Bitmaps are cached in Opengl
++}
++
++
++bool DRAWING_TOOL::IMAGE_RUN::Event( TOOL_EVENT& aEvent )
++{
++    TOOL_EVENT*           evt = &aEvent;
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++
++    m_primed.reset();
++
++    // The host's file dialog is open: nothing else happens until it closes (Esc forgets the click)
++    if( m_imagePending )
+     {
+-        setCursor();
++        if( evt->IsCancelInteractive() )
++            m_imagePending = false;
+ 
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+-        cursorPos = m_controls->GetMousePosition();
++        return true;
++    }
+ 
+-        // Re-evaluate every iteration: the active layer can be changed mid-tool
+-        const LSET snapLayers = { m_frame->GetActiveLayer() };
++    setCursor();
+ 
+-        cursorPos = GetClampedCoords( grid.ResolveSnap( cursorPos, snapLayers, GRID_GRAPHICS ).position,
+-                                      COORDS_PADDING );
+-        m_controls->ForceCursorPosition( true, cursorPos );
++    m_grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    m_grid.SetUseGrid( m_tool.getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    VECTOR2I cursorPos = controls->GetMousePosition();
++
++    // Re-evaluate every iteration: the active layer can be changed mid-tool
++    const LSET snapLayers = { m_tool.activeLayer() };
++
++    cursorPos = GetClampedCoords( m_grid.ResolveSnap( cursorPos, snapLayers, GRID_GRAPHICS ).position,
++                                  COORDS_PADDING );
++    controls->ForceCursorPosition( true, cursorPos );
++
++    if( evt->IsCancelInteractive() || ( m_image && evt->IsAction( &ACTIONS::undo ) ) )
++    {
++        if( m_image )
++            cleanup();
++        else
++            return false;
+ 
+-        if( evt->IsCancelInteractive() || ( image && evt->IsAction( &ACTIONS::undo ) ) )
++        if( m_immediateMode )
++            return false;
++    }
++    else if( evt->IsActivate() )
++    {
++        if( m_image && evt->IsMoveTool() )
+         {
+-            if( image )
+-                cleanup();
+-            else
+-                break;
++            // We're already moving our own item; ignore the move tool
++            evt->SetPassEvent( false );
++            return true;
++        }
+ 
+-            if( immediateMode )
+-                break;
++        if( m_image )
++        {
++            if( m_tool.m_frame )
++                m_tool.m_frame->ShowInfoBarMsg( _( "Press <ESC> to cancel image creation." ) );
++
++            evt->SetPassEvent( false );
++            return true;
+         }
+-        else if( evt->IsActivate() )
++
++        if( evt->IsMoveTool() && m_tool.m_frame )
+         {
+-            if( image && evt->IsMoveTool() )
+-            {
+-                // We're already moving our own item; ignore the move tool
+-                evt->SetPassEvent( false );
+-                continue;
+-            }
++            // Make sure we come back after the move tool is done
++            m_tool.m_frame->PushTool( m_event );
++        }
++
++        return false;
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
++                || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    {
++        if( !m_image )
++        {
++            m_tool.clearSelection();
+ 
+-            if( image )
++            if( !m_tool.m_frame )
+             {
+-                m_frame->ShowInfoBarMsg( _( "Press <ESC> to cancel image creation." ) );
+-                evt->SetPassEvent( false );
+-                continue;
++                // The host asks for the file (HostWantsImage()); Image() goes on from here
++                m_imagePending = true;
++                m_pendingCursor = cursorPos;
++                m_pendingPrime = evt->IsPrime();
++                m_pendingPrimePos = evt->Position();
++                return true;
+             }
+ 
+-            if( evt->IsMoveTool() )
++            wxFileDialog dlg( m_tool.m_frame, _( "Choose Image" ), wxEmptyString, wxEmptyString,
++                              FILEEXT::ImageFileWildcard(), wxFD_OPEN );
++
++            KIPLATFORM::UI::AllowNetworkFileSystems( &dlg );
++
++            bool cancelled = false;
++
++            m_tool.RunMainStack(
++                    [&]()
++                    {
++                        cancelled = dlg.ShowModal() != wxID_OK;
++                    } );
++
++            if( cancelled )
++                return true;
++
++            wxString fullFilename = dlg.GetPath();
++
++            if( wxFileExists( fullFilename ) )
++                m_image = new PCB_REFERENCE_IMAGE( m_tool.model(), cursorPos );
++
++            if( !m_image || !m_image->GetReferenceImage().ReadImageFile( fullFilename ) )
+             {
+-                // Make sure we come back after the move tool is done
+-                m_frame->PushTool( originalEvent );
++                wxMessageBox( wxString::Format(_( "Could not load image from '%s'." ), fullFilename ) );
++                delete m_image;
++                m_image = nullptr;
++                return true;
+             }
+ 
+-            break;
++            taken( evt->IsPrime(), evt->Position() );
+         }
+-        else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
+-                    || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
++        else
+         {
+-            if( !image )
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
++            m_commit->Add( m_image );
++            m_commit->Push( _( "Place Image" ) );
+ 
+-                wxFileDialog dlg( m_frame, _( "Choose Image" ), wxEmptyString, wxEmptyString,
+-                                  FILEEXT::ImageFileWildcard(), wxFD_OPEN );
++            m_tool.selectItem( m_image );
+ 
+-                KIPLATFORM::UI::AllowNetworkFileSystems( &dlg );
++            m_image = nullptr;
+ 
+-                bool cancelled = false;
++            // Without a frame the host's point editor takes the selected image
++            if( m_tool.m_frame )
++                m_tool.m_toolMgr->PostAction( ACTIONS::activatePointEditor );
+ 
+-                RunMainStack(
+-                        [&]()
+-                        {
+-                            cancelled = dlg.ShowModal() != wxID_OK;
+-                        } );
++            m_tool.m_view->ClearPreview();
+ 
+-                if( cancelled )
+-                    continue;
++            if( m_immediateMode )
++                return false;
++        }
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        if( m_tool.m_frame )
++        {
++            // Warp after context menu only if dragging...
++            if( !m_image )
++                m_tool.m_toolMgr->VetoContextMenuMouseWarp();
+ 
+-                // If we started with a hotkey which has a position then warp back to that.
+-                // Otherwise update to the current mouse position pinned inside the autoscroll
+-                // boundaries.
+-                if( evt->IsPrime() && !ignorePrimePosition )
+-                {
+-                    cursorPos = grid.Align( evt->Position() );
+-                    getViewControls()->WarpMouseCursor( cursorPos, true );
+-                }
+-                else
+-                {
+-                    getViewControls()->PinCursorInsideNonAutoscrollArea( true );
+-                    cursorPos = getViewControls()->GetMousePosition();
+-                }
++            m_tool.m_menu->ShowContextMenu( m_tool.selection() );
++        }
++    }
++    else if( m_image && ( evt->IsAction( &ACTIONS::refreshPreview ) || evt->IsMotion() ) )
++    {
++        m_image->SetPosition( cursorPos );
++        preview();
++    }
++    else if( m_image && evt->IsAction( &ACTIONS::doDelete ) )
++    {
++        cleanup();
++    }
++    else if( m_image && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
++                         || evt->IsAction( &ACTIONS::redo ) ) )
++    {
++        if( m_tool.m_frame )
++            wxBell();
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
+ 
+-                cursorPos = getViewControls()->GetMousePosition( true );
++    // Enable autopanning and cursor capture only when there is an image to be placed
++    controls->SetAutoPan( m_image != nullptr );
++    controls->CaptureCursor( m_image != nullptr );
++    return true;
++}
+ 
+-                wxString fullFilename = dlg.GetPath();
+ 
+-                if( wxFileExists( fullFilename ) )
+-                    image = new PCB_REFERENCE_IMAGE( m_frame->GetModel(), cursorPos );
++void DRAWING_TOOL::IMAGE_RUN::taken( bool aPrime, const VECTOR2D& aPrimePos )
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++    VECTOR2I              cursorPos;
+ 
+-                if( !image || !image->GetReferenceImage().ReadImageFile( fullFilename ) )
+-                {
+-                    wxMessageBox( wxString::Format(_( "Could not load image from '%s'." ), fullFilename ) );
+-                    delete image;
+-                    image = nullptr;
+-                    continue;
+-                }
++    // If we started with a hotkey which has a position then warp back to that.
++    // Otherwise update to the current mouse position pinned inside the autoscroll
++    // boundaries.
++    if( aPrime && !m_ignorePrimePosition )
++    {
++        cursorPos = m_grid.Align( aPrimePos );
++        controls->WarpMouseCursor( cursorPos, true );
++    }
++    else
++    {
++        controls->PinCursorInsideNonAutoscrollArea( true );
++    }
+ 
+-                image->SetFlags( IS_NEW | IS_MOVING );
+-                image->SetLayer( m_frame->GetActiveLayer() );
++    cursorPos = controls->GetMousePosition( true );
+ 
+-                m_view->ClearPreview();
+-                m_view->AddToPreview( image, false );   // Add, but not give ownership
+-                m_view->RecacheAllItems(); // Bitmaps are cached in Opengl
+-                selectionTool->AddItemToSel( image, false );
++    m_image->SetPosition( cursorPos );
++    m_image->SetFlags( IS_NEW | IS_MOVING );
++    m_image->SetLayer( m_tool.activeLayer() );
+ 
+-                getViewControls()->SetCursorPosition( cursorPos, false );
+-                setCursor();
+-                m_view->ShowPreview( true );
+-            }
+-            else
+-            {
+-                commit.Add( image );
+-                commit.Push( _( "Place Image" ) );
++    preview();
+ 
+-                m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, image );
++    if( PCB_SELECTION_TOOL* selectionTool = m_tool.m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
++        selectionTool->AddItemToSel( m_image, false );
+ 
+-                image = nullptr;
+-                m_toolMgr->PostAction( ACTIONS::activatePointEditor );
++    controls->SetCursorPosition( cursorPos, false );
++    setCursor();
++    m_tool.m_view->ShowPreview( true );
++}
+ 
+-                m_view->ClearPreview();
+ 
+-                if( immediateMode )
+-                    break;
+-            }
+-        }
+-        else if( evt->IsClick( BUT_RIGHT ) )
+-        {
+-            // Warp after context menu only if dragging...
+-            if( !image )
+-                m_toolMgr->VetoContextMenuMouseWarp();
++bool DRAWING_TOOL::IMAGE_RUN::Image( wxMemoryBuffer* aData )
++{
++    if( !m_imagePending )
++        return false;
+ 
+-            m_menu->ShowContextMenu( selectionTool->GetSelection() );
+-        }
+-        else if( image && (   evt->IsAction( &ACTIONS::refreshPreview )
+-                           || evt->IsMotion() ) )
+-        {
+-            image->SetPosition( cursorPos );
+-            m_view->ClearPreview();
+-            m_view->AddToPreview( image, false );   // Add, but not give ownership
+-            m_view->RecacheAllItems(); // Bitmaps are cached in Opengl
+-        }
+-        else if( image && evt->IsAction( &ACTIONS::doDelete ) )
+-        {
+-            cleanup();
+-        }
+-        else if( image && (   ZONE_FILLER_TOOL::IsZoneFillAction( evt )
+-                           || evt->IsAction( &ACTIONS::redo ) ) )
+-        {
+-            wxBell();
+-        }
+-        else
+-        {
+-            evt->SetPassEvent();
+-        }
++    m_imagePending = false;
++
++    // The dialog cancelled: the tool waits for another click
++    if( !aData )
++        return true;
+ 
+-        // Enable autopanning and cursor capture only when there is an image to be placed
+-        getViewControls()->SetAutoPan( image != nullptr );
+-        getViewControls()->CaptureCursor( image != nullptr );
++    m_image = new PCB_REFERENCE_IMAGE( m_tool.model(), m_pendingCursor );
++
++    if( !m_image->GetReferenceImage().ReadImageFile( *aData ) )
++    {
++        delete m_image;
++        m_image = nullptr;
++        return false;
+     }
+ 
+-    getViewControls()->SetAutoPan( false );
+-    getViewControls()->CaptureCursor( false );
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++    taken( m_pendingPrime, m_pendingPrimePos );
+ 
+-    return 0;
++    m_tool.m_controls->SetAutoPan( true );
++    m_tool.m_controls->CaptureCursor( true );
++    return true;
+ }
+ 
++
++bool DRAWING_TOOL::IMAGE_RUN::End( bool aShutdown )
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
++
++    m_imagePending = false;
++
++    // A host's tool can end with an image in hand (another tool, the view goes)
++    if( m_image && !m_tool.m_frame )
++        cleanup();
++
++    controls->SetAutoPan( false );
++    controls->CaptureCursor( false );
++    m_tool.setCursor( KICURSOR::ARROW );
++
++    return false;
++}
++
++
++bool DRAWING_TOOL::HostWantsImage() const
++{
++    IMAGE_RUN* run = dynamic_cast<IMAGE_RUN*>( m_hostRun.get() );
++    return run && run->WantsImage();
++}
++
++
++bool DRAWING_TOOL::HostImage( wxMemoryBuffer* aData )
++{
++    IMAGE_RUN* run = dynamic_cast<IMAGE_RUN*>( m_hostRun.get() );
++    return run && run->Image( aData );
++}
++
++
+ struct POINT_PLACER : public INTERACTIVE_PLACER_BASE
+ {
+     POINT_PLACER( DRAWING_TOOL& aDrawingTool, PCB_BASE_EDIT_FRAME& aFrame ) :
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index 8404cbc3370c45da7a1f529190c85d628c3325a9..3edceb0ddee697764e2b0cdc8db7a9959a317f04 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -57,6 +57,7 @@ class BOARD_COMMIT;
+ class BOARD_ITEM_CONTAINER;
+ class APP_SETTINGS_BASE;
+ class PCB_CONSTRAINT;
++class wxMemoryBuffer;
+ struct MAGNETIC_SETTINGS;
+ 
+ namespace PNS
+@@ -365,6 +366,14 @@ public:
+     /// The dialog of HostDialogItem() closed with OK (@a aOk) or Cancel.
+     void HostDialogDone( bool aOk );
+ 
++    /// Place Reference Images without a frame: a click asked for the image's file (pcbnew's file
++    /// dialog), which the host gives to HostImage().
++    bool HostWantsImage() const;
++
++    /// The file's bytes, or nullptr (the dialog cancelled: the tool waits for another click). False
++    /// if they are not an image KiCad reads. The image then follows the pointer, as pcbnew's does.
++    bool HostImage( wxMemoryBuffer* aData );
++
+     /// The net codes Place Vias asks the host to choose from (its "Select Net:" menu), or none.
+     std::vector<int> HostChoices() const;
+ 
+@@ -396,6 +405,7 @@ private:
+     class  TEXT_RUN;
+     class  TABLE_RUN;
+     class  DIMENSION_RUN;
++    class  IMAGE_RUN;
+     class  VIA_PLACER;
+     class  VIA_RUN;
+ 
+diff --git a/pcbnew/tools/pcb_point_editor.cpp b/pcbnew/tools/pcb_point_editor.cpp
+index c3dda653b9f0bd36d4f00dfd3bf535fca43e8283..1d39993454dddb85489277a41d1bff961cbbde2e 100644
+--- a/pcbnew/tools/pcb_point_editor.cpp
++++ b/pcbnew/tools/pcb_point_editor.cpp
+@@ -5670,12 +5670,14 @@ bool PCB_POINT_EDITOR::HostBegin()
+     if( !m_selectionTool || m_inPointEditorTool || !editCanBegin() )
+         return false;
+ 
+-    // Graphic shapes, text boxes, dimensions and generators (a tuning pattern's ends, a via
+-    // stitch area's outline) only: the other items' edits run actions and dialogs that need a frame
++    // Graphic shapes, text boxes, dimensions, reference images and generators (a tuning pattern's
++    // ends, a via stitch area's outline) only: the other items' edits run actions and dialogs that
++    // need a frame
+     for( EDA_ITEM* selItem : m_selectionTool->GetSelection() )
+     {
+         if( selItem->Type() != PCB_SHAPE_T && selItem->Type() != PCB_TEXTBOX_T
+-                && selItem->Type() != PCB_GENERATOR_T && BaseType( selItem->Type() ) != PCB_DIMENSION_T )
++                && selItem->Type() != PCB_GENERATOR_T && BaseType( selItem->Type() ) != PCB_DIMENSION_T
++                && selItem->Type() != PCB_REFERENCE_IMAGE_T )
+         {
+             return false;
+         }

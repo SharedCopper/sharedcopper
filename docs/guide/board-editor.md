@@ -312,7 +312,8 @@ Rectangles**, **Draw Circles** (`Ctrl+Shift+C`), **Draw Polygons** (`Ctrl+Shift+
 (`Ctrl+Shift+B`), **Draw Ellipse**, **Draw Elliptical Arcs**, **Draw Text** (`Ctrl+Shift+T`, or `Alt+Shift+T` when
 the browser reserves `Ctrl+Shift+T`), **Draw Text Boxes**, **Draw Tables**, **Draw Aligned Dimensions**, **Draw
 Orthogonal Dimensions** (`Ctrl+Shift+H`, or `Alt+Shift+H`), **Draw Center Dimensions**, **Draw Radial Dimensions**, or
-**Draw Leaders**. Pressing a shortcut starts the tool with its first point at the pointer.
+**Draw Leaders**. Pressing a shortcut starts the tool with its first point at the pointer. The menu also has **Place
+Reference Images** and **Import Graphics…** (`Ctrl+Shift+F`).
 
 While a drawing tool is active, a hint card at the bottom of the canvas shows the active **Layer**, line width (`−` /
 `+`, or `Ctrl+-` / `Ctrl++`), arc **Mode** (**Center, Start, End**, **Start, End, Midpoint**, **Start, End, Center**,
@@ -360,6 +361,40 @@ Properties** sets the value (measured, fixed text, or, when both ends are bound,
 end's items to match), units, precision, prefix and suffix, and layer, with a live preview of the text. It also sets
 the text's font, size, position, and orientation, and the line's thickness, arrow length, and arrow direction. A
 selected dimension shows pcbnew's edit handles. Each placed dimension, dialog change, or handle drag is one undo step.
+
+### Reference images
+
+Use **Place Reference Images** to trace a mechanical drawing or a photo of an existing board. Click the board, choose
+a PNG, JPEG, or BMP file, position the image, and click to place it. The image is saved inside the board file so
+collaborators see it. It never appears in fabrication outputs.
+
+To edit an image, right-click it and choose **Properties…** (or select it and press `E`). In **Reference Image
+Properties**, set its position, layer, size (width, height, or scale), rotation, opacity, and lock state. **Convert to
+Greyscale**, **Invert Colors**, and **Remove Background** (which makes a chosen color transparent) are queued and
+applied when you click **OK**. Drag a selected image's corner handles to scale it. Placing an image, applying changes in
+**Reference Image Properties**, or dragging a handle is one undo step.
+
+### Importing graphics
+
+Use **Import Graphics…** to bring a DXF or SVG drawing, such as an enclosure outline or a logo, onto the board as
+lines, arcs, circles, and polygons. Choose a file in the dialog. Your browser reads it; the file is not uploaded or
+stored, and only the imported shapes are added to the board. Set **Import scale** (or **Imported width** or **Imported
+height**, which keep the aspect ratio), and for a DXF file, **DXF default line width** and **DXF default units**.
+Choose where the graphics go: **Current layer**, a **Single layer**, or, for a DXF file, **Map layers** to assign each
+of its layers to a board layer (set a layer to **Not imported** to skip it). **Group imported items** puts the graphics
+in one group, and **Fix discontinuities** joins endpoints closer than **Tolerance**.
+
+After **OK**, the graphics follow the pointer; click to place them (press `Esc` to cancel). Turn on **Place at** to
+place them at once at **X** and **Y** from the **Page origin**, the **Drill/place file origin**, or the **Grid
+origin**. Placing them is one undo step.
+
+### Board outline from a courtyard
+
+To match the board outline to a footprint (such as a carrier board for a module, or a board-shaped footprint),
+right-click the footprint and choose **Copy Courtyard to Edge.Cuts**. Its courtyard shapes are copied onto Edge.Cuts
+with the Edge.Cuts line width from **Board Setup > Defaults**, and the footprint is left as it is. With several
+footprints selected, **Copy Courtyards to Edge.Cuts** copies each footprint's courtyard shapes. The new shapes are one
+undo step. Desktop KiCad has no such command.
 
 ## Properties, Pad Properties, and bulk text edits
 

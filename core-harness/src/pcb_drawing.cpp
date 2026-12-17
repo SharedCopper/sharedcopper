@@ -12,14 +12,17 @@
 #include "collab.h"
 #include "harness.h"
 #include "selection.h"
+#include "text_controls.h"
 #include "text_properties.h"
 #include "via_stitch.h"
 #include "view_controls.h"
 #include "viewer.h"
 
 #include <board.h>
+#include <wx/base64.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
+#include <kicad_clipboard.h>
 #include <eda_units.h>
 #include <gal/painter.h>
 #include <generators/pcb_tuning_pattern.h>
@@ -32,6 +35,7 @@
 #include <geometry/shape_segment.h>
 #include <geometry/shape_simple.h>
 #include <pcb_dimension.h>
+#include <pcb_reference_image.h>
 #include <pcb_shape.h>
 #include <netinfo.h>
 #include <pcb_table.h>
@@ -95,6 +99,8 @@ const std::map<std::string, const TOOL_ACTION*>& toolActions()
         { "centerDimension", &PCB_ACTIONS::drawCenterDimension },
         { "radialDimension", &PCB_ACTIONS::drawRadialDimension },
         { "leader", &PCB_ACTIONS::drawLeader },
+        { "image", &PCB_ACTIONS::placeReferenceImage },
+        { "importGraphics", &PCB_ACTIONS::placeImportedGraphics },
         { "via", &PCB_ACTIONS::drawVia },
         { "viaStitch", &PCB_ACTIONS::drawViaStitchArea },
     };
@@ -725,6 +731,10 @@ json stateJson( int aBoard, STATE& st )
             j["choices"] = choices;
         }
 
+        // Place Reference Images' file dialog the tool waits for (PcbDrawEvent's "image")
+        if( tool->HostWantsImage() )
+            j["wantsImage"] = true;
+
         // A new text's, text box's, table's or via stitch's dialog the tool waits for
         if( BOARD_ITEM* item = tool->HostDialogItem() )
         {
@@ -879,6 +889,60 @@ std::string SHAREDCOPPER::PcbDrawTool( int aBoard, const std::string& aJson )
 
         TOOL_EVENT evt = action->MakeEvent();
 
+        // Import Graphics: the importer module's items (pcbnew's clipboard text) and the dialog's
+        // choices, which pcbnew's dialog gives the tool
+        DRAWING_TOOL::IMPORTED_GRAPHICS imported;
+
+        if( name == "importGraphics" )
+        {
+            const json& im = req.contains( "import" ) ? req["import"] : json();
+
+            if( !im.is_object() )
+                return json{ { "ok", false }, { "error", "importGraphics needs \"import\"" }, { "tool", "" } }.dump();
+
+            const std::string text = im.value( "text", std::string() );
+            CLIPBOARD_IO      io;
+            io.SetReader( [&]() { return wxString::FromUTF8( text ); } );
+            std::unique_ptr<BOARD_ITEM> parsed( text.empty() ? nullptr : io.Parse() );
+            BOARD*                      clip = parsed && parsed->Type() == PCB_T ? static_cast<BOARD*>( parsed.get() ) : nullptr;
+            BOARD*                      board = SHAREDCOPPER::GetBoard( aBoard );
+
+            if( clip )
+            {
+                for( BOARD_ITEM* item : clip->GetItemSet() )
+                {
+                    if( item->Type() == PCB_MARKER_T || item->Type() == PCB_GROUP_T || item->Type() == PCB_GENERATOR_T )
+                        continue;
+
+                    // New UUIDs, as a paste gives them; no net (the clipboard board's nets go with it:
+                    // RemoveAll() below frees them)
+                    item->SetParentGroup( nullptr );
+                    item->SetParent( board );
+                    item->ResetUuidDirect();
+
+                    // (every connected type, whatever its layer: a shape off copper is not
+                    // IsConnected() but still points at a net)
+                    if( BOARD_CONNECTED_ITEM* connected = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+                        connected->SetNetCode( NETINFO_LIST::UNCONNECTED );
+
+                    imported.items.emplace_back( item );
+                }
+
+                clip->RemoveAll();
+            }
+
+            imported.group = im.value( "group", false );
+            imported.fixDiscontinuities = im.value( "fixDiscontinuities", false );
+            imported.tolerance = KiROUND( im.value( "tolerance", 0.0 ) );
+            imported.interactive = im.value( "interactive", true );
+
+            // pcbnew's "No graphic items found in file."
+            if( imported.items.empty() )
+                return json{ { "ok", false }, { "error", "No graphic items found in file." }, { "tool", "" } }.dump();
+
+            evt.SetParameter( &imported );
+        }
+
         // A hotkey's action has the pointer's position, a toolbar button's none
         if( req.contains( "at" ) && req["at"].is_array() && req["at"].size() == 2 )
         {
@@ -892,7 +956,21 @@ std::string SHAREDCOPPER::PcbDrawTool( int aBoard, const std::string& aJson )
         }
 
         if( !tool->HostStart( evt ) )
+        {
+            // Import Graphics' Place at: placed by the start, the tool not running
+            if( name == "importGraphics" && !imported.interactive )
+            {
+                json j = stateJson( aBoard, st );
+
+                for( auto& [k, v] : out.items() )
+                    j[k] = v;
+
+                collect( aBoard, st, j );
+                return j.dump();
+            }
+
             return json{ { "ok", false }, { "error", "the tool did not start" }, { "tool", "" } }.dump();
+        }
 
         st.name = name;
     }
@@ -1013,6 +1091,46 @@ std::string SHAREDCOPPER::PcbDrawEvent( int aBoard, const std::string& aJson )
 
         json j = stateJson( aBoard, st );
         collect( aBoard, st, j );
+        return j.dump();
+    }
+    else if( type == "image" )
+    {
+        // Place Reference Images' file dialog closed: the file's bytes (base64), or null (cancelled)
+        if( !tool->HostWantsImage() )
+            return json{ { "ok", false }, { "error", "no image is asked for" }, { "tool", st.name } }.dump();
+
+        json data = req.value( "data", json() );
+
+        if( !data.is_string() && !data.is_null() )
+            return json{ { "ok", false }, { "error", "bad data" }, { "tool", st.name } }.dump();
+
+        wxMemoryBuffer bytes;
+
+        if( data.is_string() )
+        {
+            const std::string& text = data.get_ref<const std::string&>();
+            size_t             errorAt = 0;
+
+            bytes = wxBase64Decode( text.data(), text.size(), wxBase64DecodeMode_Strict, &errorAt );
+
+            if( bytes.IsEmpty() )
+                return json{ { "ok", false }, { "error", "bad data" }, { "tool", st.name } }.dump();
+        }
+
+        bool read = tool->HostImage( data.is_string() ? &bytes : nullptr );
+
+        json j = stateJson( aBoard, st );
+        collect( aBoard, st, j );
+
+        // pcbnew's message box, with the file's name the host gives, and the formats the page offers
+        if( !read )
+        {
+            j["ok"] = false;
+            j["error"] = utf8( wxString::Format( _( "Could not load image from '%s'." ),
+                                                 wxString::FromUTF8( req.value( "name", std::string() ) ) )
+                               + wxS( " Use a PNG, JPEG, or BMP file." ) );
+        }
+
         return j.dump();
     }
     else if( type == "tuning" )
@@ -1195,6 +1313,26 @@ std::string SHAREDCOPPER::PcbDrawState( int aBoard )
         return noViewer();
 
     return stateJson( aBoard, st ).dump();
+}
+
+
+std::string SHAREDCOPPER::PcbImportGraphicsSetup( int aBoard )
+{
+    BOARD* board = SHAREDCOPPER::GetBoard( aBoard );
+
+    if( !board )
+        return R"({"ok":false,"error":"bad board handle"})";
+
+    // DIALOG_IMPORT_GRAPHICS' From: choices (the frame's user defined origin is the page's view, not the board's)
+    // and the layers its layer box lists
+    const BOARD_DESIGN_SETTINGS& bds = board->GetDesignSettings();
+    json                         j;
+    j["ok"] = true;
+    j["origins"] = { { "page", { 0, 0 } },
+                     { "aux", { bds.GetAuxOrigin().x, bds.GetAuxOrigin().y } },
+                     { "grid", { bds.GetGridOrigin().x, bds.GetGridOrigin().y } } };
+    j["layers"] = SHAREDCOPPER::TEXT_CONTROLS::LayersFor( board, Edge_Cuts );
+    return j.dump();
 }
 
 

@@ -59,6 +59,12 @@ std::string FootprintInfo( int aBoard, const std::string& aKiidOrRef );
 
 /// The library a board footprint came from: {"lib", "name"} of its LIB_ID ("null" if absent).
 std::string FootprintLibId( int aBoard, const std::string& aKiid );
+
+/// Copy Courtyard to Edge.Cuts (M11 c5c, a board outline from courtyards; pcbnew has no such command): copies of the courtyard shapes
+/// (F.Courtyard and B.Courtyard) of the footprints named, request {"kiids": [footprint KIIDs]}, as board shapes
+/// on Edge.Cuts with the board's Edge.Cuts line width, unfilled and unlocked. One commit. {"ok", "ops", "count"};
+/// an error if none of the footprints has a courtyard shape.
+std::string BoardOutlineFromCourtyards( int aBoard, const std::string& aRequestJson );
 } // namespace SHAREDCOPPER
 
 #endif

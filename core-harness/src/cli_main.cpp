@@ -23,6 +23,9 @@
  *   core-harness import <other tool's board> <out dir> [<format>]
  *       = kicad-cli pcb import [--format <format>] (import_board.h), the converted files written into
  *       the (empty) <out dir>
+ *   core-harness import-graphics <file.dxf|svg> <settings.json text> <out.txt>
+ *       pcbnew's Import Graphics' items (import_graphics.h ImportGraphics), pcbnew's clipboard text
+ *       written to <out.txt>; with <out.txt> "-", what the dialog reads of the file (GraphicsInfo)
  *   core-harness ses <in.kicad_pcb> <in.ses> <out.kicad_pcb> [<options.json>] [<result.json>]
  *       a router's session applied as one commit (AutorouteImportSes), the board saved as
  *       `pcb drc --save-board` saves it
@@ -55,6 +58,7 @@
 #include "harness.h"
 #include "headless_app.h"
 #include "import_board.h"
+#include "import_graphics.h"
 #include "mcad.h"
 #include "pcb_exports.h"
 #include "project_sync_script.h"
@@ -700,6 +704,22 @@ int main( int argc, char** argv )
 
         rc = r.value( "ok", false ) ? 0 : 1;
         result = r.dump();
+    }
+    else if( cmd == "import-graphics" && argc == 5 )
+    {
+        if( std::string( argv[4] ) == "-" )
+        {
+            result = SHAREDCOPPER::GraphicsInfo( argv[2], argv[3] );
+            rc = nlohmann::json::parse( result ).value( "ok", false ) ? 0 : 1;
+        }
+        else
+        {
+            nlohmann::json r = nlohmann::json::parse( SHAREDCOPPER::ImportGraphics( argv[2], argv[3] ) );
+            std::ofstream( argv[4], std::ios::binary ) << r.value( "text", std::string() );
+            r.erase( "text" );
+            rc = r.value( "ok", false ) ? 0 : 1;
+            result = r.dump();
+        }
     }
     else if( cmd == "stats" && argc == 3 )
     {

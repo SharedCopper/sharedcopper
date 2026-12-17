@@ -3381,6 +3381,26 @@ dialog::backdrop {
   align-items: center;
 }
 
+/* Reference Image Properties (image-dialog.ts): the image buttons wrap; the queued changes are a short list */
+.image-actions {
+  flex-wrap: wrap;
+}
+
+.image-edits {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Import Graphics (import-dialog.ts): the DXF layers' map */
+.import-gfx-map {
+  display: grid;
+  gap: 4px;
+  max-height: 40vh;
+  overflow: auto;
+}
+
 .tp-text-wrap {
   display: grid;
   gap: 4px;

@@ -42,6 +42,7 @@ export const IC = {
   layers: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5 14 6 8 9.5 2 6z"/><path d="M2 9.5 8 13l6-3.5"/></svg>`,
   clarify: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="4.5" r="1"/><path d="M7 4.5h6"/><circle cx="4" cy="8" r="1"/><path d="M7 8h6"/><circle cx="4" cy="11.5" r="1"/><path d="M7 11.5h6"/></svg>`,
   undo: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7"/><path d="M6.5 4 4 6.5 6.5 9"/></svg>`,
+  outline: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="1"/><rect x="5.5" y="5.5" width="5" height="5" stroke-dasharray="1.5 1.5"/></svg>`,
   history: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.8 8a5.2 5.2 0 1 0 1.5-3.7"/><path d="M2.5 2.5v2.6h2.6"/><path d="M8 5v3.2l2 1.3"/></svg>`,
 };
 
@@ -51,6 +52,9 @@ export const TEXT_CLASSES = new Set(["PCB_TEXT", "PCB_FIELD", "PCB_TEXTBOX", "PC
 
 /** The items whose Properties is pcbnew's Dimension Properties dialog. */
 export const DIMENSION_CLASSES = new Set(["PCB_DIM_ALIGNED", "PCB_DIM_ORTHOGONAL", "PCB_DIM_CENTER", "PCB_DIM_RADIAL", "PCB_DIM_LEADER"]);
+
+/** A reference image: its Properties is pcbnew's Reference Image Properties dialog. */
+export const REFERENCE_IMAGE_CLASS = "PCB_REFERENCE_IMAGE";
 
 export interface ContextMenuDeps {
   client: CoreClient;
@@ -69,6 +73,10 @@ export interface ContextMenuDeps {
   openTextProperties(kiid: string): void;
   /** pcbnew's Properties of a dimension: its Dimension Properties dialog (dimension-dialog.ts). */
   openDimensionProperties(kiid: string): void;
+  /** pcbnew's Properties of a reference image: its Reference Image Properties dialog (image-dialog.ts). */
+  openImageProperties(kiid: string): void;
+  /** Copy Courtyard to Edge.Cuts: the footprints' courtyard shapes copied onto Edge.Cuts (a board outline) */
+  outlineFromCourtyards(kiids: string[]): void;
   /** pcbnew's via stitch actions (via-stitch-dialog.ts): its Properties, Exclude From Stitching, Clear Via Stitching Exclusions. */
   stitch: {
     open(kiid: string): void;
@@ -246,6 +254,7 @@ export class BoardContextMenu {
         "separator",
         { id: "change-fp", label: "Change Footprint…", icon: IC.swap, disabled: item.locked },
         { id: "update-fp", label: "Update from Library", icon: IC.refresh, disabled: item.locked },
+        { id: "courtyard-outline", label: "Copy Courtyard to Edge.Cuts", icon: IC.outline },
       );
     }
 
@@ -339,11 +348,11 @@ export class BoardContextMenu {
       });
     }
     if (fps.length) {
-      items.push("separator", {
-        id: "change-fp-multi",
-        label: `Change ${fps.length} Footprint${fps.length === 1 ? "" : "s"}…`,
-        icon: IC.swap,
-      });
+      items.push(
+        "separator",
+        { id: "change-fp-multi", label: `Change ${fps.length} Footprint${fps.length === 1 ? "" : "s"}…`, icon: IC.swap },
+        { id: "courtyard-outline-multi", label: `Copy Courtyard${fps.length === 1 ? "" : "s"} to Edge.Cuts`, icon: IC.outline },
+      );
     }
     items.push(
       "separator",
@@ -565,6 +574,7 @@ export class BoardContextMenu {
         if (target && !Array.isArray(target) && target.class === "PAD") this.deps.pads.open(target.kiid);
         else if (target && !Array.isArray(target) && TEXT_CLASSES.has(target.class)) this.deps.openTextProperties(target.kiid);
         else if (target && !Array.isArray(target) && DIMENSION_CLASSES.has(target.class)) this.deps.openDimensionProperties(target.kiid);
+        else if (target && !Array.isArray(target) && target.class === REFERENCE_IMAGE_CLASS) this.deps.openImageProperties(target.kiid);
         // A via stitch's (or one of its vias'): Via Stitching Properties
         else if (target && !Array.isArray(target) && target.stitch) this.deps.stitch.open(target.stitch.kiid);
         else this.deps.focusProperties();
@@ -621,6 +631,12 @@ export class BoardContextMenu {
         return;
       case "update-fp":
         if (target && !Array.isArray(target)) this.deps.updateFootprint(target.kiid);
+        return;
+      case "courtyard-outline":
+        if (target && !Array.isArray(target)) this.deps.outlineFromCourtyards([target.kiid]);
+        return;
+      case "courtyard-outline-multi":
+        if (Array.isArray(target)) this.deps.outlineFromCourtyards(target.filter((i) => i.class === "FOOTPRINT").map((i) => i.kiid));
         return;
       case "highlight-net":
         if (target && !Array.isArray(target) && target.net) await this.deps.highlightNetByName(target.net);

@@ -10,8 +10,9 @@
 #     drags the other line along), a line's end with Ctrl, an arc's start and a circle's radius dragged, a drag
 #     cancelled, and a press away from every handle; (M11 c3) texts, text boxes and tables with their dialogs;
 #     (M11 c4) dimensions of every type, a leader's dialog, Dimension Properties (a driving length moving a
-#     line's end), an orthogonal dimension's end dragged; every commit is an op group that converges on every
-#     copy, native == wasm.
+#     line's end), an orthogonal dimension's end dragged; (M11 c5) a reference image placed and edited in its
+#     dialog, Import Graphics (following the pointer, placed at once, cancelled), and Copy Courtyard to
+#     Edge.Cuts; every commit is an op group that converges on every copy, native == wasm.
 #  2. KiCad reading the result: the pristine kicad-cli's own save (`pcb upgrade --force`) of the final board is
 #     ours (ids aside), and differs from the original.
 #

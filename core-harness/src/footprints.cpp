@@ -17,12 +17,14 @@
 
 #include <board.h>
 #include <board_commit.h>
+#include <board_design_settings.h>
 #include <footprint.h>
 #include <footprint_exchange.h>
 #include <lib_id.h>
 #include <netlist_reader/pcb_netlist_utils.h>
 #include <pad.h>
 #include <pcb_field.h>
+#include <pcb_shape.h>
 #include <pcb_text.h>
 #include <zones.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
@@ -674,4 +676,71 @@ std::string SHAREDCOPPER::FootprintLibId( int aBoard, const std::string& aKiid )
 
     const LIB_ID& id = static_cast<FOOTPRINT*>( item )->GetFPID();
     return json( { { "lib", utf8( id.GetLibNickname() ) }, { "name", utf8( id.GetLibItemName() ) } } ).dump();
+}
+
+
+std::string SHAREDCOPPER::BoardOutlineFromCourtyards( int aBoard, const std::string& aRequestJson )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return errorJson( "bad board handle" ).dump();
+
+    json                    req = json::parse( aRequestJson, nullptr, false );
+    std::vector<FOOTPRINT*> footprints;
+
+    if( req.is_object() && req.contains( "kiids" ) && req["kiids"].is_array() )
+    {
+        for( const json& kiid : req["kiids"] )
+        {
+            BOARD_ITEM* item = kiid.is_string()
+                                       ? board->ResolveItem( KIID( wxString::FromUTF8( kiid.get<std::string>() ) ), true )
+                                       : nullptr;
+
+            if( item && item->Type() == PCB_FOOTPRINT_T )
+                footprints.push_back( static_cast<FOOTPRINT*>( item ) );
+        }
+    }
+
+    if( footprints.empty() )
+        return errorJson( "Select a footprint first." ).dump();
+
+    // (a footprint's shapes hold board coordinates, so a copy needs no transform; but a shape also keeps its
+    // geometry relative to its footprint, which a save writes: Move() redoes that for the board)
+    const int width = board->GetDesignSettings().GetLineThickness( Edge_Cuts );
+    int       count = 0;
+
+    json r = PushEdit(
+            aBoard,
+            [&]( BOARD_COMMIT& aCommit )
+            {
+                for( FOOTPRINT* fp : footprints )
+                {
+                    for( BOARD_ITEM* item : fp->GraphicalItems() )
+                    {
+                        if( item->Type() != PCB_SHAPE_T || ( item->GetLayer() != F_CrtYd && item->GetLayer() != B_CrtYd ) )
+                            continue;
+
+                        PCB_SHAPE* shape = static_cast<PCB_SHAPE*>( item->Duplicate( false ) );
+                        shape->SetParent( board );
+                        shape->SetParentGroup( nullptr );
+                        shape->Move( VECTOR2I( 0, 0 ) );
+                        shape->SetLayer( Edge_Cuts );
+                        shape->SetStroke( STROKE_PARAMS( width, LINE_STYLE::SOLID ) );
+                        shape->SetFilled( false );
+                        shape->SetLocked( false );
+                        aCommit.Add( shape );
+                        count++;
+                    }
+                }
+            },
+            _( "Copy Courtyard to Edge.Cuts" ) );
+
+    if( !count )
+        return errorJson( footprints.size() == 1 ? "This footprint has no courtyard."
+                                                 : "None of the selected footprints have a courtyard." )
+                .dump();
+
+    r["count"] = count;
+    return r.dump();
 }

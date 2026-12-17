@@ -14,6 +14,7 @@
 #include "selection.h"
 #include "text_properties.h"
 #include "dimension_properties.h"
+#include "reference_image_properties.h"
 #include "track_edit.h"
 #include "cleanup_edit.h"
 #include "pcb_drc.h"
@@ -25,6 +26,7 @@
 #include "viewer.h"
 #include "cvpcb.h"
 #include "decoupling.h"
+#include "footprints.h"
 #include "harness.h"
 #include "project_file.h"
 #include "project_pieces.h"
@@ -387,7 +389,8 @@ json padKiids( int aBoard, const json& aSel )
 /// box's or table's dialog the tool waits with, OK with the controls given changed; "x", "y" in mm as
 /// the points) | ["dialog", false] (its Cancel) | ["choose", net name | null] (M11 a3: Place Vias'
 /// "Select Net:" menu the tool waits with: that net, or its cancel; a step whose tool offers no such
-/// choice fails) | ["message", text] (the last answer's info bar message is that)]} (M11 a4: a via
+/// choice fails) | ["message", text] (the last answer's info bar message is that) | ["image", base64 | null]
+/// (M11 c5: Place Reference Images' file the tool waits for, as a PNG's bytes, or its cancel)]} (M11 a4: a via
 /// stitch's dialog too, "net" and "guardedNet" by name) | ["tuning", settings] (M11 a5: the tuning
 /// tool's settings dialog's OK; "targetLongerBy": mm sets the target that much over the length the
 /// tool shows) | ["via", {"top", "bottom", "type"?}] (M11 f5: the via the last group added spans those
@@ -396,6 +399,8 @@ json padKiids( int aBoard, const json& aSel )
 /// snap and pick distances, so it is fixed here). M11 f5: "layerPair"?: [top, bottom] by name (the tool's
 /// start's: Place Vias' pair), "viaType"?: "blind"|"buried"|"micro" (the board's current via type for the
 /// step, which Place Vias gives its vias: no control of pcbnew's sets it, so it is always "through" there).
+/// M11 c5: "import"?: Import Graphics' items and choices (the tool's start's, pcb_drawing.h), the items
+/// as pcbnew's clipboard text.
 /// The tool ends with the step. {"ok", "calls": the answers without their ops, "groups": each push's ops}.
 json drawStep( int aBoard, const json& aStep )
 {
@@ -462,6 +467,9 @@ json drawStep( int aBoard, const json& aStep )
         auto [x, y] = mm( aStep["at"][0], aStep["at"][1] );
         tool["at"] = { x, y };
     }
+
+    if( aStep.contains( "import" ) )
+        tool["import"] = aStep["import"];
 
     if( aStep.contains( "layerPair" ) )
         tool["layerPair"] = { layerOf( aStep["layerPair"][0] ), layerOf( aStep["layerPair"][1] ) };
@@ -604,6 +612,11 @@ json drawStep( int aBoard, const json& aStep )
                 out["error"] = "expected the message " + e[1].dump() + ", got " + message.dump();
             }
         }
+        else if( type == "image" )
+        {
+            json req = { { "type", "image" }, { "data", e.size() > 1 ? e[1] : json() }, { "name", "smoke.png" } };
+            take( PcbDrawEvent( aBoard, req.dump() ) );
+        }
         else if( type == "dialog" )
         {
             json req = { { "ok", false } };
@@ -668,8 +681,10 @@ json drawStep( int aBoard, const json& aStep )
 /// M11 c3: a "textProps" step, {"select": [x, y] (a click there selects the item), "controls": {...}
 /// (changed from what the dialog shows; "layer" by name)}: pcbnew's Properties dialog of the text,
 /// text box or table (text_properties.h), OK'd. {"ok", "selection", "dialog", "groups"}. M11 c4: a "dimProps"
-/// step, the same with pcbnew's Dimension Properties dialog (dimension_properties.h).
-json textPropsStep( int aBoard, const json& aStep, bool aDimension )
+/// step, the same with pcbnew's Dimension Properties dialog (dimension_properties.h); M11 c5: an "imageProps"
+/// step, with Reference Image Properties (reference_image_properties.h). A dimension's text position and an
+/// image's position ("x", "y") are mm from the board outline's top left corner.
+json textPropsStep( int aBoard, const json& aStep, const std::string& aKind )
 {
     using namespace SHAREDCOPPER;
 
@@ -702,8 +717,10 @@ json textPropsStep( int aBoard, const json& aStep, bool aDimension )
         return out;
     }
 
-    json dialog = json::parse( aDimension ? BoardDimensionProperties( aBoard, json{ { "kiid", sel[0] } }.dump() )
-                                          : BoardTextProperties( aBoard, json{ { "kiid", sel[0] } }.dump() ) );
+    const std::string get = json{ { "kiid", sel[0] } }.dump();
+    json dialog = json::parse( aKind == "dimProps"     ? BoardDimensionProperties( aBoard, get )
+                               : aKind == "imageProps" ? BoardReferenceImageProperties( aBoard, get )
+                                                       : BoardTextProperties( aBoard, get ) );
     out["dialog"] = dialog;
 
     if( !dialog.value( "ok", false ) )
@@ -720,14 +737,16 @@ json textPropsStep( int aBoard, const json& aStep, bool aDimension )
     {
         if( k == "layer" && val.is_string() )
             controls[k] = (int) board->GetLayerID( wxString::FromUTF8( val.get<std::string>() ) );
-        else if( aDimension && ( k == "x" || k == "y" ) )   // a dimension's text position, mm from the origin
+        else if( aKind != "textProps" && ( k == "x" || k == "y" ) )   // a dimension's text, an image: mm
             controls[k] = ( k == "x" ? origin.x : origin.y ) + val.get<double>() * 1e6;
         else
             controls[k] = val;
     }
 
     const std::string set = json{ { "kiid", sel[0] }, { "controls", controls } }.dump();
-    json r = json::parse( aDimension ? BoardSetDimensionProperties( aBoard, set ) : BoardSetTextProperties( aBoard, set ) );
+    json r = json::parse( aKind == "dimProps"     ? BoardSetDimensionProperties( aBoard, set )
+                          : aKind == "imageProps" ? BoardSetReferenceImageProperties( aBoard, set )
+                                                  : BoardSetTextProperties( aBoard, set ) );
 
     if( !r.value( "ok", false ) )
     {
@@ -3042,10 +3061,11 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
 
             stepOk = out["ok"];
         }
-        else if( what == "textProps" || what == "dimProps" )
+        else if( what == "textProps" || what == "dimProps" || what == "imageProps" )
         {
-            // M11 c3: a text's, text box's or table's Properties dialog on the copy that edits (c4: a dimension's)
-            json r = textPropsStep( aBoards[me], step, what == "dimProps" );
+            // M11 c3: a text's, text box's or table's Properties dialog on the copy that edits (c4: a dimension's,
+            // c5: a reference image's)
+            json r = textPropsStep( aBoards[me], step, what );
             out["result"] = r;
             out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
             stepOk = out["ok"];
@@ -3111,6 +3131,51 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
             out["result"] = r;
             out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
             stepOk = out["ok"];
+        }
+        else if( what == "courtyardOutline" )
+        {
+            // M11 c5c: Copy Courtyard to Edge.Cuts on the copy that edits: the "index"th footprint (by
+            // reference) with a courtyard shape, or none ("none": true); "expectCount" shapes made
+            BOARD*                                           board = GetBoard( aBoards[me] );
+            std::vector<std::pair<std::string, std::string>> refs;
+
+            for( FOOTPRINT* fp : board->Footprints() )
+            {
+                for( BOARD_ITEM* item : fp->GraphicalItems() )
+                {
+                    if( item->Type() == PCB_SHAPE_T && ( item->GetLayer() == F_CrtYd || item->GetLayer() == B_CrtYd ) )
+                    {
+                        refs.push_back( { fp->GetReference().ToStdString( wxConvUTF8 ), fp->m_Uuid.AsString().ToStdString() } );
+                        break;
+                    }
+                }
+            }
+
+            std::sort( refs.begin(), refs.end() );
+            json   kiids = json::array();
+            size_t i = step.value( "index", 0 );
+
+            if( !step.value( "none", false ) && i < refs.size() )
+            {
+                kiids.push_back( refs[i].second );
+                out["ref"] = refs[i].first;
+            }
+
+            json r = json::parse( BoardOutlineFromCourtyards( aBoards[me], json{ { "kiids", kiids } }.dump() ) );
+            out["result"] = { { "ok", r.value( "ok", false ) }, { "count", r.value( "count", 0 ) },
+                              { "error", r.value( "error", "" ) }, { "ops", r.value( "ops", json::array() ).size() } };
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false );
+
+            if( out["ok"].get<bool>() && step.contains( "expectCount" ) && r.value( "count", 0 ) != step.value( "expectCount", 0 ) )
+            {
+                out["ok"] = false;
+                out["error"] = "expected " + std::to_string( step.value( "expectCount", 0 ) ) + " shapes";
+            }
+
+            stepOk = out["ok"];
+
+            if( stepOk && r.value( "ok", false ) && !r["ops"].empty() )
+                made.push_back( { false, r["ops"] } );
         }
         else if( what == "draw" )
         {

@@ -624,8 +624,8 @@ export class CollabSession {
     return r.ops;
   }
 
-  /** Run a core edit that returns captured ops, and commit them. @a opts.refill: see refill(). */
-  edit(fn: () => Promise<EditResult>, opts: { refill?: string[] | false } = {}): Promise<EditResult> {
+  /** Run a core edit that returns captured ops, and commit them (its result as the core gave it). @a opts.refill: see refill(). */
+  edit<R extends EditResult>(fn: () => Promise<R>, opts: { refill?: string[] | false } = {}): Promise<R> {
     return this.run(async () => {
       const r = await fn();
       if (r.ok) r.ops = await this.refill(r.ops, opts.refill);

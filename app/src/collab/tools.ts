@@ -890,10 +890,12 @@ export class SelectMoveTool implements ToolHandler {
       await this.zoneEditor.show(alive.length === 1 && alive[0].class === "ZONE" ? alive[0].kiid : null);
     }
     this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null, alive);
-    // The selected shapes', dimensions' and generators' handles (the core shows them for graphic shapes, text
-    // boxes, dimensions, tuning patterns and via stitch areas only). Not awaited: the page's listeners (the
-    // schematic's cross-probe) take the selection as it is published
-    void this.pointEditor?.selectionChanged(alive.some((i) => i.class === "PCB_SHAPE" || i.class === "PCB_GENERATOR" || i.class.startsWith("PCB_DIM_")));
+    // The selected shapes', dimensions', reference images' and generators' handles (the core shows them for
+    // graphic shapes, text boxes, dimensions, reference images, tuning patterns and via stitch areas only). Not
+    // awaited: the page's listeners (the schematic's cross-probe) take the selection as it is published
+    void this.pointEditor?.selectionChanged(
+      alive.some((i) => i.class === "PCB_SHAPE" || i.class === "PCB_GENERATOR" || i.class === "PCB_REFERENCE_IMAGE" || i.class.startsWith("PCB_DIM_")),
+    );
   }
 
   private cssOf(world: Point): Point {

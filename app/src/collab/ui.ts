@@ -35,8 +35,10 @@ import { TrackViaDialog } from "./track-via-dialog";
 import { CleanupDialog } from "./cleanup-dialog";
 import { TeardropsDialog } from "./teardrops-dialog";
 import { PadActions, PadDialog } from "./pad-dialog";
-import { BoardContextMenu, DIMENSION_CLASSES, TEXT_CLASSES } from "./context-menu";
+import { BoardContextMenu, DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "./context-menu";
 import { DimensionPropertiesDialog } from "./dimension-dialog";
+import { ReferenceImagePropertiesDialog } from "./image-dialog";
+import { ImportGraphicsDialog } from "./import-dialog";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
 import { MeasureTool } from "./measure";
@@ -943,6 +945,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const textDialog = new TextPropertiesDialog({ client: page.client, session, status: page.status });
   // pcbnew's Dimension Properties (Properties…, E; a new leader)
   const dimensionDialog = new DimensionPropertiesDialog({ client: page.client, session, status: page.status });
+  const imageDialog = new ReferenceImagePropertiesDialog({ client: page.client, session, status: page.status });
   const viaStitchDialog = new ViaStitchPropertiesDialog({ client: page.client, session, status: page.status });
   /** pcbnew's Exclude From Stitching (stitch vias) and Clear Via Stitching Exclusions (stitches): one op group each. */
   const stitchEdit = async (what: "sharedcopper.edit.v1.ExcludeStitchVias" | "sharedcopper.edit.v1.ClearStitchExclusions", kiids: string[]) => {
@@ -975,6 +978,22 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     setTool("draw");
     void drawing.setTool(name, { at });
   };
+  // pcbnew's Import Graphics… (Ctrl+Shift+F): its dialog, then the drawing tool places what it read
+  const importDialog = new ImportGraphicsDialog({
+    client: page.client,
+    activeLayer: async () => {
+      // (the drawing tools' layer: pcbnew's active layer)
+      const s = await page.client.request("sharedcopper.pcbdraw.v1.State", {});
+      if (s.layer === undefined) throw new Error(s.error ?? "The board has no active layer.");
+      return s.layer;
+    },
+    place: async (imported) => {
+      setTool("draw");
+      const r = await drawing.setTool("importGraphics", { at: page.coords.last ?? tool.pointer, import: imported });
+      return r.ok ? "" : (r.error ?? "Could not place the graphics.");
+    },
+    status: page.status,
+  });
   const openDrawMenu = () => {
     const r = drawBtn.getBoundingClientRect();
     drawBtn.setAttribute("aria-expanded", "true");
@@ -986,7 +1005,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       items: toolMenuItems(toolName === "draw" ? drawing.state.tool : ""),
       onChoose: (id) => {
         done();
-        startDrawing(id as PcbDrawToolName);
+        if (id === "importGraphics") void importDialog.open();
+        else startDrawing(id as PcbDrawToolName);
       },
       onCancel: done,
     });
@@ -1168,6 +1188,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     setLayerPair: () => void layerPairs.dialog.open(),
     openTextProperties: (kiid) => void textDialog.open(kiid),
     openDimensionProperties: (kiid) => void dimensionDialog.open(kiid),
+    openImageProperties: (kiid) => void imageDialog.open(kiid),
+    outlineFromCourtyards: (kiids) =>
+      void session.edit(() => page.client.request("sharedcopper.edit.v1.OutlineFromCourtyards", { kiids })).then((r) => {
+        if (!r.ok) page.status(r.error ?? "Could not copy the courtyard to Edge.Cuts.");
+      }),
     stitch: {
       open: (kiid) => void viaStitchDialog.open(kiid),
       exclude: (vias) => void stitchEdit("sharedcopper.edit.v1.ExcludeStitchVias", vias),
@@ -1631,6 +1656,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       startDrawing(drawKey, page.coords.last ?? tool.pointer);
       return;
     }
+    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      void importDialog.open();
+      return;
+    }
     // Place Vias: ' / \ step the via size (BOARD_EDITOR_CONTROL's ViaSizeInc / Dec), and the via takes it
     if (toolName === "draw" && drawing.state.tool === "via" && (e.key === "'" || e.key === "\\") && !mod && !e.altKey && !e.shiftKey) {
       e.preventDefault();
@@ -1743,6 +1773,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       if (only?.class === "PAD") void padDialog.open(only.kiid);
       else if (only && TEXT_CLASSES.has(only.class)) void textDialog.open(only.kiid);
       else if (only && DIMENSION_CLASSES.has(only.class)) void dimensionDialog.open(only.kiid);
+      else if (only?.class === REFERENCE_IMAGE_CLASS) void imageDialog.open(only.kiid);
       // a via stitch's, or one of its vias': Via Stitching Properties
       else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
       else inspector.focusPrimary();
@@ -1891,6 +1922,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     padDialog,
     textDialog,
     dimensionDialog,
+    imageDialog,
+    importDialog,
     viaStitchDialog,
     padActions,
     boardSetup,

@@ -1170,6 +1170,10 @@ export type PcbDrawToolName =
   | "text"
   | "textBox"
   | "table"
+  /** pcbnew's Place Reference Images: a click asks for the image's file, then the image follows the pointer. */
+  | "image"
+  /** pcbnew's Import Graphics: the dialog's items follow the pointer until a click places them (or are placed at once). */
+  | "importGraphics"
   /** pcbnew's dimension tools (Draw Aligned Dimensions, ... Draw Leaders). */
   | PcbDimensionToolName
   /** pcbnew's Place Vias (Ctrl+Shift+X). */
@@ -1254,7 +1258,9 @@ export type PcbDrawEvent =
   /** The tuning tool's settings dialog's OK. */
   | { type: "tuning"; settings: Partial<Omit<PcbTuningSettings, "timeDomain">> }
   /** Place Vias' "Select Net:" menu closed: a code from the choices, or null (cancelled: the via is not placed). */
-  | { type: "choose"; net: number | null };
+  | { type: "choose"; net: number | null }
+  /** Place Reference Images' file dialog closed: the file's bytes (base64) and name, or null (cancelled). */
+  | { type: "image"; data: string | null; name?: string };
 
 export interface PcbDrawResult {
   ok: boolean;
@@ -1271,6 +1277,8 @@ export interface PcbDrawResult {
   preview?: { lines: Pt[][]; via?: { x: number; y: number; size: number; drill: number } };
   /** Place Vias asks which net the via takes (pcbnew's "Select Net:" menu): the tool waits for a choose event. */
   choices?: { code: number; name: string }[];
+  /** Place Reference Images asks for the image's file (pcbnew's file dialog): the tool waits for an image event. */
+  wantsImage?: boolean;
   /** What the call committed (one group). */
   ops?: CapturedOp[];
   /** The ops undo this person's last group (pcbnew's Backspace after a committed line). */
@@ -1411,6 +1419,85 @@ export interface DimensionDialog {
   /** The text the dialog's Preview shows. */
   preview: string;
   controls: DimensionControls;
+}
+
+/** The image editor's buttons (PANEL_IMAGE_EDITOR), in the order pressed. */
+export type ReferenceImageEdit = "greyscale" | "invert" | { removeBackground: string };
+
+/** What Import Graphics places (pcb_drawing.h's "import"): the items as pcbnew's clipboard text and the dialog's
+ *  choices (tolerance in nm). */
+export interface ImportedGraphics {
+  text: string;
+  group: boolean;
+  fixDiscontinuities: boolean;
+  tolerance: number;
+  interactive: boolean;
+}
+
+/** DIALOG_IMPORT_GRAPHICS' settings for the importer module (core-harness/src/import_graphics.h; lengths in nm). */
+export interface ImportGraphicsSettings {
+  dxfUnits: number;
+  lineWidth: number;
+  scale: number;
+  x: number;
+  y: number;
+  origin: [number, number];
+  layerMode: "current" | "single" | "map";
+  layer: number;
+  layerMap?: Record<string, number>;
+}
+
+/** What the dialog reads of the file (GraphicsInfo()). */
+export interface GraphicsInfo {
+  ok: boolean;
+  error?: string;
+  kind: "dxf" | "svg";
+  /** mm at scale 1 (0: no geometry) */
+  width: number;
+  height: number;
+  units: string[];
+  /** A DXF file's layers, with the layer pcbnew maps each to at first (-1: none). */
+  sourceLayers: { name: string; auto: number }[];
+}
+
+/** Import Graphics' items (ImportGraphics()). */
+export interface GraphicsImport {
+  ok: boolean;
+  error?: string;
+  count: number;
+  text: string;
+  warnings: string;
+}
+
+/** DIALOG_REFERENCE_IMAGE_PROPERTIES' controls (nm, degrees; core-harness/src/reference_image_properties.h). */
+export interface ReferenceImageControls {
+  x: number;
+  y: number;
+  rotation: number;
+  /** 0..1 */
+  opacity: number;
+  layer: number;
+  locked: boolean;
+  scale: number;
+  edits?: ReferenceImageEdit[];
+  /** The person said yes to pcbnew's "very large" question. */
+  confirmLarge?: boolean;
+}
+
+/** Reference Image Properties for a board's reference image. */
+export interface ReferenceImageDialog {
+  ok: boolean;
+  error?: string;
+  kind: "referenceImage";
+  title: string;
+  /** The footprint editor's: no Locked. */
+  footprintHolder: boolean;
+  pixels: [number, number];
+  ppi: number;
+  /** The image's size at scale 1 (nm): Width and Height are the scale times these. */
+  unitSize: [number, number];
+  layers: { id: number; name: string }[];
+  controls: ReferenceImageControls;
 }
 
 /** DIALOG_VIA_STITCH_PROPERTIES' controls (nm; core-harness/src/via_stitch.h). */
@@ -2449,6 +2536,9 @@ export interface Requests {
   /** pcbnew's Dimension Properties dialog (Properties…, E): one commit; with preview, nothing changes (the text the dialog's Preview shows). */
   "sharedcopper.edit.v1.DimensionProperties": [{ kiid: string }, DimensionDialog];
   "sharedcopper.edit.v1.SetDimensionProperties": [{ kiid: string; controls: DimensionControls; preview?: boolean }, EditResult & { preview?: string }];
+  "sharedcopper.edit.v1.ReferenceImageProperties": [{ kiid: string }, ReferenceImageDialog];
+  /** "confirm": pcbnew's "very large" question (nothing changed): asked again with confirmLarge. */
+  "sharedcopper.edit.v1.SetReferenceImageProperties": [{ kiid: string; controls: ReferenceImageControls }, EditResult & { confirm?: string }];
   "sharedcopper.edit.v1.SetPadProperties": [
     { kiid: string; controls: PadControls; check?: boolean },
     EditResult & { errors?: string[]; warnings?: string[]; controls?: PadControls; info?: PadDialogInfo },
@@ -2472,6 +2562,8 @@ export interface Requests {
   "sharedcopper.edit.v1.ExcludeStitchVias": [{ kiids: string[] }, EditResult];
   /** Clear Via Stitching Exclusions (stitches). */
   "sharedcopper.edit.v1.ClearStitchExclusions": [{ kiids: string[] }, EditResult];
+  /** Copy Courtyard to Edge.Cuts (core-harness/src/footprints.h BoardOutlineFromCourtyards): footprint KIIDs */
+  "sharedcopper.edit.v1.OutlineFromCourtyards": [{ kiids: string[] }, EditResult & { count?: number }];
   /** W / Shift+W, ' / \ on selected tracks and vias (only): one commit. */
   "sharedcopper.edit.v1.StepTrackViaSize": [
     { items: string[]; what: "trackWidth" | "viaSize"; increase: boolean },
@@ -2587,10 +2679,18 @@ export interface Requests {
   "sharedcopper.board.v1.Nets": [Record<string, never>, { nets: { code: number; name: string; netclass: string }[] }];
   "sharedcopper.zone.v1.Defaults": [{ layer: number }, { settings: ZoneSettings }];
   "sharedcopper.zone.v1.Info": [{ kiid: string }, { info: ZoneInfo | null }];
-  "sharedcopper.pcbdraw.v1.Tool": [{ tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt; layerPair?: [number, number] }, PcbDrawResult];
+  "sharedcopper.pcbdraw.v1.Tool": [
+    { tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt; layerPair?: [number, number]; import?: ImportedGraphics },
+    PcbDrawResult,
+  ];
   "sharedcopper.pcbdraw.v1.Event": [PcbDrawEvent, PcbDrawResult];
   "sharedcopper.pcbdraw.v1.Layer": [{ layer: number }, PcbDrawResult];
   "sharedcopper.pcbdraw.v1.State": [Record<string, never>, PcbDrawResult];
+  /** Import Graphics' From: choices (nm) and the layers its layer box lists. */
+  "sharedcopper.pcbdraw.v1.ImportGraphicsSetup": [
+    Record<string, never>,
+    { ok: boolean; error?: string; origins: Record<"page" | "aux" | "grid", [number, number]>; layers: { id: number; name: string }[] },
+  ];
   /** The dialog the drawing tool waits with: OK with its controls (an error keeps it open) or Cancel. */
   "sharedcopper.pcbdraw.v1.Dialog": [{ ok: boolean; controls?: TextControls | TableControls | Partial<ViaStitchControls> | DimensionControls }, PcbDrawResult];
   "sharedcopper.pointedit.v1.Begin": [Record<string, never>, PointEditResult];

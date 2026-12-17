@@ -10,6 +10,10 @@ export interface ImporterModule {
   setEnv(name: string, value: string): void;
   init(): number;
   importBoard(name: string, data: Uint8Array, format: string): string;
+  /** pcbnew's Import Graphics (core-harness/src/import_graphics.h): what its dialog reads of a DXF or SVG file. */
+  graphicsInfo(name: string, data: Uint8Array, settings: string): string;
+  /** Import Graphics' items, as pcbnew's clipboard text. */
+  importGraphics(name: string, data: Uint8Array, settings: string): string;
 }
 
 export interface ImportReply {
@@ -36,6 +40,33 @@ export const OTHER_TOOL_EXTENSIONS = [
 
 export const isOtherToolBoard = (name: string) => OTHER_TOOL_EXTENSIONS.some((x) => name.toLowerCase().endsWith(x));
 
+/** The importer module's settings and fonts, then its start: what every use of it does first. @a fonts: the files
+ *  (the server), or their index, the module fetching a file when a text uses it (a page: fonts.ts). */
+export function startImporter(
+  importer: ImporterModule,
+  fonts: { name: string; data: Uint8Array }[] | { index: string },
+  threads: number,
+) {
+  const cfg = "/home/web_user/.config/kicad";
+  for (const dir of [cfg, `${cfg}/10.99`]) {
+    importer.FS.mkdirTree(dir);
+    importer.FS.writeFile(`${dir}/kicad_advanced`, `MaximumThreads=${threads}\n`);
+    importer.FS.writeFile(`${dir}/fp-lib-table`, "(fp_lib_table\n  (version 7)\n)\n");
+    importer.FS.writeFile(`${dir}/sym-lib-table`, "(sym_lib_table\n  (version 7)\n)\n");
+  }
+  if ("index" in fonts) {
+    // as fonts.ts's installFontIndex (this file is the server's too, so it imports nothing)
+    importer.FS.mkdirTree("/fonts");
+    importer.FS.writeFile("/fonts/index.tsv", fonts.index);
+    importer.setEnv("KICAD_WEB_FONT_INDEX", "/fonts/index.tsv");
+  } else if (fonts.length) {
+    importer.FS.mkdirTree("/fonts");
+    for (const f of fonts) importer.FS.writeFile(`/fonts/${f.name}`, f.data);
+    importer.setEnv("KICAD_WEB_FONT_DIRS", "/fonts");
+  }
+  importer.init();
+}
+
 /** Run one conversion in a fresh module. @a fonts: the pinned font set (texts are measured with them):
  *  its files (the server), or its index, the module fetching a file when a text uses it (a page: fonts.ts). */
 export function convertWith(
@@ -47,24 +78,7 @@ export function convertWith(
     threads: number;
   },
 ): ImportReply {
-  const cfg = "/home/web_user/.config/kicad";
-  for (const dir of [cfg, `${cfg}/10.99`]) {
-    importer.FS.mkdirTree(dir);
-    importer.FS.writeFile(`${dir}/kicad_advanced`, `MaximumThreads=${input.threads}\n`);
-    importer.FS.writeFile(`${dir}/fp-lib-table`, "(fp_lib_table\n  (version 7)\n)\n");
-    importer.FS.writeFile(`${dir}/sym-lib-table`, "(sym_lib_table\n  (version 7)\n)\n");
-  }
-  if ("index" in input.fonts) {
-    // as fonts.ts's installFontIndex (this file is the server's too, so it imports nothing)
-    importer.FS.mkdirTree("/fonts");
-    importer.FS.writeFile("/fonts/index.tsv", input.fonts.index);
-    importer.setEnv("KICAD_WEB_FONT_INDEX", "/fonts/index.tsv");
-  } else if (input.fonts.length) {
-    importer.FS.mkdirTree("/fonts");
-    for (const f of input.fonts) importer.FS.writeFile(`/fonts/${f.name}`, f.data);
-    importer.setEnv("KICAD_WEB_FONT_DIRS", "/fonts");
-  }
-  importer.init();
+  startImporter(importer, input.fonts, input.threads);
   return withoutModulePaths(JSON.parse(importer.importBoard(input.name, input.data, "auto")) as ImportReply);
 }
 
