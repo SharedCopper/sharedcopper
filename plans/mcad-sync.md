@@ -214,7 +214,8 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
    - [x] `test/report-test.ts` with a baseline, in a hidden SolidWorks 2026: all pass; link-test, live-test and
          mates-test still pass. An edit in place that SolidWorks can't rebuild throws nothing (a zone crossing itself:
          error 72), so `SwBoard.Rebuild` now logs what What's Wrong lists in the board part.
-   - [ ] Reinstall the add-in on Quasar; `IEcadLink` (step 7) takes `ReportSettings` and `Report` too.
+   - [x] Reinstalled on Quasar (2026-12-17); `SwHarness smoke` loads it.
+   - [ ] `IEcadLink` (step 7) takes `ReportSettings` and `Report` too.
 
 ## Findings / gotchas
 
