@@ -29,6 +29,15 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `bash scripts/convert-test.sh` on sentinel; the step's screenshot is `build/convert-test/choice-phone.png`.
 - **Why it matters:** every page with this header scrolls sideways on a phone, and the gate's convert step stays red.
 
+## Groups and generated items don't copy
+
+- **What:** `Ctrl+C` with a group (or a tuning pattern or via stitch area) selected is refused ("copy: no editable
+  item …"), and a paste of pcbnew's clipboard that holds a group places its members without the group
+  (`EditCopy` and `EditPaste`, `core-harness/src/basics.cpp`). pcbnew copies and pastes the group itself.
+- **Repro:** group two lines, select the group, `Ctrl+C`, `Ctrl+V`; or copy a group in desktop pcbnew and paste it on
+  the board page.
+- **Why it matters:** repeated blocks are often groups; the copy has to be grouped again by hand.
+
 ## A dimension's end click can land where the next click is (Cairo, quick clicks)
 
 - **What:** in the first run of the drawing e2e's D15 (2026-12-16, Cairo only), Draw Aligned Dimensions with three
