@@ -1096,7 +1096,7 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other sentinel checkouts of this repo with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; f1-f6 merged (worktree `.t3/worktrees/SharedCopper/m11-f-8ea0591a85ad1567`, branch `m11-f`, 2026-12-15 and 16): **M11f done 2026-12-16**; c4 and c5 merged (worktree `.t3/worktrees/SharedCopper/m11-c4-9dd43a3f1bff47d2`, branches `m11-c4`, `m11-c5`, 2026-12-16): **M11c done 2026-12-16**; b1 and b2 merged (worktree `.t3/worktrees/SharedCopper/m11-b-1ebe0c09b6b26314`, branch `m11-b`, 2026-12-17): **M11b done 2026-12-17**; results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — **done 2026-12-18**: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; f1-f6 merged (worktree `.t3/worktrees/SharedCopper/m11-f-8ea0591a85ad1567`, branch `m11-f`, 2026-12-15 and 16): **M11f done 2026-12-16**; c4 and c5 merged (worktree `.t3/worktrees/SharedCopper/m11-c4-9dd43a3f1bff47d2`, branches `m11-c4`, `m11-c5`, 2026-12-16): **M11c done 2026-12-16**; b1 and b2 merged (worktree `.t3/worktrees/SharedCopper/m11-b-1ebe0c09b6b26314`, branch `m11-b`, 2026-12-17): **M11b done 2026-12-17**; h1 and h2 merged (worktree `.t3/worktrees/SharedCopper/m11-h-116e365e196b474a`, branch `m11-h`, 2026-12-18): **M11h done 2026-12-18, and with it M11**; results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
 Where to resume (Claude, 2026-12-14, after M11 c3):
 - **c3 is done**: texts, text boxes and tables with their properties dialogs (KiCad patch 0113,
@@ -1245,7 +1245,7 @@ Earlier note (after M11 e2):
 - h. ~~Groups~~ and locking as ops, ~~generators~~, Position Relative To / Array already done (M6); ~~paste
   preview follows the pointer, rotation angle setting, M/D keys~~ (done 2026-12-12 in
   [m4-followups.md](m4-followups.md) items 3-5, 12a; KiCad patch 0108); KiCad 11's geometric constraints (the
-  Constraints panel, the constraint tools, the solver when items move). — in progress, [M11h: KiCad 11 geometric
+  Constraints panel, the constraint tools, the solver when items move). — done 2026-12-18, [M11h: KiCad 11 geometric
   constraints, and locking as ops](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:6d17b7aa-df62-4cb4-bd2c-a4288c32afd0)
 
 Increment c3 (text, text boxes and tables with their properties dialogs) — merged 2026-12-14 (`0dd2ef8`),
@@ -2355,8 +2355,8 @@ Steps (increment g):
 4. [x] Every suite (`m10-all.sh`, now 46, on `89c0f35a`: 43 at once; project after its menu fix, sch-symbols and
        selection on reruns), merge
 
-Increment h runs in worktree `.t3/worktrees/SharedCopper/m11-h-116e365e196b474a` (branch `m11h-web`), KiCad clone in its
-`upstream/kicad` (branch `m11h-web` = the pin plus `patches/kicad/`), built and tested on sentinel. Pieces: **h1** the
+Increment h runs in worktree `.t3/worktrees/SharedCopper/m11-h-116e365e196b474a` (branch `m11-h`), KiCad clone in its
+`upstream/kicad` (branch `m11h-web2` = the pin plus `patches/kicad/`), built and tested on sentinel. Pieces: **h1** the
 solver on moves and edits, and locking by pcbnew's rules; **h2** the constraint tools, values, the Constraints panel
 and the canvas badges.
 
@@ -2390,15 +2390,18 @@ Decisions (increment h, Claude, 2026-12-17, from the source at the pinned commit
 Steps (increment h1):
 1. [x] Core `constraint_solve.{h,cpp}`; drag, rotate, flip, move exactly, properties; `EditLock`
 2. [x] Page: lock actions on `EditLock`; a held move's offset back to the page
-3. [ ] Smoke: native == wasm, kicad-cli re-save; e2e with two browsers (converge, one undo, a concurrent edit)
-4. [ ] Every suite, merge
+3. [x] Smoke: native == wasm, kicad-cli re-save (92/92 on three boards); e2e with two browsers (converge, one undo, a
+       concurrent edit), H1-H16 16/16 on Cairo and WebGPU
+4. [x] Every suite (`m10-all.sh` on `5c62896`, 2026-12-17 2:22-6:19 PM PST (22:22Z-02:19Z): 76 of 80; then, rebased
+       on M11 b, the four red ones with the constraint and zone suites, 2026-12-18 2:48-3:05 AM PST (10:48-11:05Z): all
+       green but convert C6, which is master's (ISSUES.md)), merge
 
 Steps (increment h2):
 1. [x] KiCad patches 0139 (overlay pick marker) and 0140 (`CONSTRAINT_EDIT_TOOL` without a frame, one event per
        call); the frame side compiles (`constraint_edit_tool.cpp` and `constraint_overlay.cpp` without
        `KICAD_WEB_CORE`, syntax only)
 2. [x] Core module (`pcb_constraints.{h,cpp}`) and requests; the page's tools, value entry, Constraints panel, badges
-3. [ ] Smoke (92 steps natively: pass), e2e H8-H16, Gemini 4 Neon review (done), every suite, merge
+3. [x] Smoke (92 steps, native == wasm), e2e H8-H16, Gemini 4 Neon review, every suite (with h1), merge
 
 Findings (increment h):
 - A paste dropped the clipboard board's constraints and points into freed memory: `BOARD::RemoveAll()`'s default
@@ -2416,6 +2419,12 @@ Findings (increment h):
   x86-64 and runs scalar in our wasm. Patch 0141 (`EIGEN_DONT_VECTORIZE` on the vendored Eigen): native then matched
   the earlier wasm run step for step.
 - On video, footprint 0 is already locked, so locking it with a circle is one op, not two.
+- The gate: place-vias and project P20 were h's (the constraint hint card had the drawing card's `board-draw-hint`
+  class, so the place-vias locators found two; the ⋯ menu gained Geometric Constraints). pcb-drawing D12 set a text
+  height of 2 on a text already 2 mm high (D11 places it on B.Cu): no change, so no group; master passed only because
+  the zone refill after the no-op edit moved the fills again. The step now sets 2.5 and reads the text's own height
+  (KiCad writes `(size height width)`; the old check read the width). M11 b took patches 0133-0138 meanwhile, so h's
+  are 0139-0141.
 - Gemini 4 Neon's review: took its pick hints (points, not endpoints; Tangent takes ellipses), the hint card's button
   (Done only once a constraint was made), the panel's "with a problem", "Can't toggle the lock", the tool hint, and
   the guide's lock, badge, Automatic Constraints and panel wording; kept KiCad's own names (no ellipsis on the valued

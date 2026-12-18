@@ -1234,3 +1234,12 @@ phone.
 ### Size
 
 `kicad-web-core.wasm` 45.97 MiB raw (48,205,105 bytes).
+
+### Every existing suite
+
+`scripts/compare/m10-all.sh` (80 steps) on `5c62896`, 2026-12-17 2:22-6:19 PM PST (22:22Z-02:19Z): 76 green. Red:
+place-vias and project P20 (h's: the hint card's class, the new menu entry), pcb-drawing D12 (a test that set the
+height the text already had), and convert C6 (master's, ISSUES.md). Rebased on M11 b and rerun with the constraint and
+zone suites, 2026-12-18 2:48-3:05 AM PST (10:48-11:05Z): pcb-drawing 23/23, place-vias 5/5, project 21/21, constraints
+smoke PASS, constraints 16/16, the zones smoke and zone edits (kicad-cli's save is ours), and Zone Manager 12/12 on Cairo and WebGPU; convert
+C6 still red, as on master.
