@@ -20,6 +20,15 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `rbuild -- bash scripts/mcad/panel-test.sh`; screenshots in `build/mcad/panel/`.
 - **Why it matters:** at desktop width the toolbar's controls sit on top of each other when the MCAD badge shows.
 
+## The site header is wider than a phone: the convert test's C6 fails
+
+- **What:** since the UX overhaul (`5610b03`), at 390 px wide the new-repository page scrolls sideways by 7 px: the
+  header's Repositories, Organizations and Guide links, the feedback button and the avatar don't fit, and the avatar is
+  cut off. `scripts/convert-test.sh` fails C6 ("the choice fits: overflow 7") on master; seen in the M11 h and M11 b
+  gates (2026-12-17).
+- **Repro:** `bash scripts/convert-test.sh` on sentinel; the step's screenshot is `build/convert-test/choice-phone.png`.
+- **Why it matters:** every page with this header scrolls sideways on a phone, and the gate's convert step stays red.
+
 ## A dimension's end click can land where the next click is (Cairo, quick clicks)
 
 - **What:** in the first run of the drawing e2e's D15 (2026-12-16, Cairo only), Draw Aligned Dimensions with three
