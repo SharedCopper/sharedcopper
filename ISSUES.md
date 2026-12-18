@@ -3,6 +3,23 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
+## The feedback test crashes: the pick banner covers the header's Guide link
+
+- **What:** `scripts/feedback-test.sh` on sentinel (2026-12-17 9:56 PM PST (05:56Z), master `ae83c4b`) passes F1 and F2,
+  then crashes at "Point at the header's Guide link": `page.click('.top-nav a[data-section="docs"]')` times out because
+  `<div role="region" data-feedback-ui class="fb fb-pick-banner" aria-label="Point at something">` intercepts the pointer.
+- **Repro:** `rbuild -- bash scripts/feedback-test.sh`; `build/feedback/results.json` has the call log.
+- **Why it matters:** a person pointing at something in the header can't reach it while the banner covers it, and no
+  check after F2 runs (the admin page, the copy for the developers).
+
+## The MCAD panel test: the presence pill and the tool select overlap in the board toolbar
+
+- **What:** `scripts/mcad/panel-test.sh` on sentinel (2026-12-17 9:57 PM PST (05:57Z), master `ae83c4b`, pic_programmer)
+  fails "desktop toolbar with the MCAD badge: no controls overlap" and "previewing: the toolbar's controls don't
+  overlap", both naming `presence-pill / tool-select`; its other 24 checks pass.
+- **Repro:** `rbuild -- bash scripts/mcad/panel-test.sh`; screenshots in `build/mcad/panel/`.
+- **Why it matters:** at desktop width the toolbar's controls sit on top of each other when the MCAD badge shows.
+
 ## A dimension's end click can land where the next click is (Cairo, quick clicks)
 
 - **What:** in the first run of the drawing e2e's D15 (2026-12-16, Cairo only), Draw Aligned Dimensions with three
