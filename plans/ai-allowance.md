@@ -111,7 +111,7 @@ No. Before launch:
 - [x] Built: the editor's Assistant panel (step 4; `app/src/collab/assistant-panel.ts`, `assistant-text.ts`, the guide's
       "The Assistant"), copy reviewed by Gemini 4 Neon (2026-12-18).
 - [ ] B5 step 5 (review of agent edits) merged, if the first feature edits designs.
-- [ ] Measured cost per run for the first feature, so the allowance means a known number of runs.
+- [x] Measured cost per run for the first feature, so the allowance means a known number of runs.
 - [ ] Ops (each change needs Cameron's yes): Console workspace and spend limit, the key in jackson's secrets,
       `AI` and `QUOTAS` in jackson's compose.
 - [x] Tests (`server/test/ai-test.ts`, 2026-12-18): config, pricing, the meter and pool, the loop on a scripted
@@ -125,8 +125,9 @@ No. Before launch:
 3. [x] First feature (Q2) on the server, with the Usage row, and `docs/deploy.md` (2026-12-18).
 4. [x] UI surface: the editor's Assistant panel (Q3: yes), copy review (2026-12-18).
 4a. [x] Merged to master (2026-12-18). No ops change first: without a key the assistant is off.
-5. [ ] **(current)** Measure cost per run on a few real boards (paid calls: Cameron's yes first).
-6. [ ] Ops changes, deploy, check `/health`, try it on app.sharedcopper.com. Then say in the
+5. [x] Measured cost per run on demo projects (paid, 2026-12-18; amounts aren't kept in this public repo). It
+   turned up two fixes: see Findings, "Tool output is the cost" and "The pool's holds".
+6. [ ] **(current)** Ops changes, deploy, check `/health`, try it on app.sharedcopper.com. Then say in the
    guide ("The assistant") that app.sharedcopper.com has it.
 
 ## Open questions (recommendation first)
@@ -161,6 +162,14 @@ No. Before launch:
   real backend at an in-process server that streams scripted answers: the real tools run on the board, no paid call.
 - **Turning it on:** `ANTHROPIC_API_KEY` and `AI` go into jackson's stack in the same change: the server doesn't start
   with only one of them.
+- **Tool output is the cost:** nearly all of a review's price is the first turn after the checks, which writes their
+  output to the cache. `run_erc` returned the editor's marker data (base64), about 80% of its size; without it, and with
+  compact JSON, a full review of the small demo board went from 204,000 tokens on that turn to 53,000. Most of what's
+  left of DRC and ERC is missing-library warnings (`ISSUES.md`), so fixing those makes it cheaper again.
+- **The pool's holds:** three questions at once held their worst cases and paused AI "until next month" with most of
+  the pool unspent. A call now waits for running ones, and is refused only if it wouldn't fit without them.
+- **The pool's tail:** a call is refused once its worst case doesn't fit, so the last of a pool (about one large call's
+  worst case) goes unspent. Harmless for a monthly pool; a tiny test pool ends early.
 - **Mid-answer spend stop** is its own `done` stop, `spend` (not `turns`), so the panel says which limit ended it.
 
 ## Things not to do
