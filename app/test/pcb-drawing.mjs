@@ -555,7 +555,8 @@ try {
     await alice.page.keyboard.press("e");
     await alice.page.waitForFunction(() => window.sharedcopper.collab.textDialog.kind === "text", null, { timeout: 30000 });
     const shownText = await alice.page.locator("#text-props .tp-text").inputValue();
-    await alice.page.locator('#text-props input[data-control="height"]').fill("2");
+    // (a height the text doesn't have: D11's text on B.Cu is already 2 mm high)
+    await alice.page.locator('#text-props input[data-control="height"]').fill("2.5");
     const s1 = await seqOf(alice);
     await alice.page.locator("#text-props button[type=submit]").click();
     await alice.page.waitForFunction(() => !window.sharedcopper.collab.textDialog.shown, null, { timeout: 30000 });
@@ -563,7 +564,7 @@ try {
     const saved2 = await ev(bob, () => window.sharedcopper.collab.boardText());
     step({
       name: "D12 E on the text: its Text Properties; a new height is one group, in Bob's save",
-      ...checked({ shown: shownText === "Hello SharedCopper", one: (await seqOf(alice)) - s1 === 1, height: /\(size [\d.]+ 2\)/.test(saved2) }),
+      ...checked({ shown: shownText === "Hello SharedCopper", one: (await seqOf(alice)) - s1 === 1, height: /"Hello SharedCopper"[\s\S]*?\(size ([\d.]+) /.exec(saved2)?.[1] === "2.5" }),
       shownText,
     });
 
