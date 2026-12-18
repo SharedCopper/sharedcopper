@@ -4,8 +4,8 @@
 and timings. Usage: summarize.py <build/compare dir>. Writes diffs next to the runs."""
 
 import csv
-import difflib
 import re
+import subprocess
 import hashlib
 import json
 import sys
@@ -14,6 +14,15 @@ from pathlib import Path
 root = Path(sys.argv[1])
 runs = root / "runs"
 SIDES = ["oracle", "native", "wasm"]
+
+
+def unified_diff(a: Path, b: Path, label_a: str, label_b: str, n: int):
+    """GNU diff's unified diff (Myers, linear in practice: Python's difflib took 10+ minutes on vme-wren)."""
+    r = subprocess.run(["diff", f"-U{n}", "--label", label_a, "--label", label_b, str(a), str(b)],
+                       capture_output=True, text=True, errors="replace")
+    if r.returncode > 1:
+        raise RuntimeError(f"diff {a} {b}: {r.stderr.strip()}")
+    return r.stdout.splitlines()
 
 
 def sha(p: Path):
@@ -82,9 +91,8 @@ for b in boards:
             elif h[s] == h["oracle"]:
                 verdict[s] = "IDENTICAL"
             else:
-                a = (runs / b / "oracle" / job / (b + ".kicad_pcb")).read_text(errors="replace").splitlines()
-                c = (runs / b / s / job / (b + ".kicad_pcb")).read_text(errors="replace").splitlines()
-                diff = list(difflib.unified_diff(a, c, "oracle", s, n=1, lineterm=""))
+                diff = unified_diff(runs / b / "oracle" / job / (b + ".kicad_pcb"),
+                                    runs / b / s / job / (b + ".kicad_pcb"), "oracle", s, n=1)
                 (runs / b / s / job / "vs-oracle.diff").write_text("\n".join(diff) + "\n")
                 verdict[s] = "DIFF:" + classify(diff)
         nw = "yes" if h["native"] and h["native"] == h["wasm"] else "no"

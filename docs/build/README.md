@@ -52,13 +52,17 @@ Every step is safe to re-run:
   `SHAREDCOPPER_SHARED_CACHE` moves it), capped at 20 GB, so a fresh checkout compiles warm. `CCACHE_BASEDIR` and
   `-ffile-prefix-map` keep the checkout's path out of the cache keys and the objects. The Dockerfile's KiCad stages
   use a BuildKit cache mount (`id=sharedcopper-ccache-wasm`, 6 GB), which CI keeps in its Actions cache.
+- **Shared oracles.** `scripts/build-native.sh oracle` (and `oracle-det`, `oracle-clipper`) builds each kicad-cli once
+  per host, into `~/.cache/sharedcopper/oracle/<variant>-<key>` (the key hashes the KiCad series, the recipe and the
+  native image), and links it into the checkout as `build/native/[<variant>-]oracle-install`. A checkout that needs
+  one another is building waits for it; installs unused for 30 days are removed.
 
 ### Native oracle and M0 comparison
 
 Native builds and comparison against `kicad-cli` (results: [m0-results.md](m0-results.md)):
 
 ```bash
-bash scripts/build-native.sh oracle    # kicad-cli from the pristine pinned commit (~23 min cold)
+bash scripts/build-native.sh oracle    # kicad-cli from the pristine pinned commit (~23 min cold, once per host)
 bash scripts/build-native.sh harness   # core-harness, native, from the patched tree
 bash scripts/compare/m0-suite.sh       # oracle vs native vs wasm on 10 boards, sizes, Embind test
 bash scripts/compare/run.sh demos/video/video.kicad_pcb   # one board

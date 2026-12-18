@@ -41,16 +41,22 @@ in_image native env "KICAD_STOCK_DATA_HOME=$ORACLE/share/kicad" "FONTCONFIG_FILE
   tee "$OUT/summary.txt" || status=1
 
 log "the wasm harness"
-KICAD_CONFIG_HOME=$OUT/cfg in_image emsdk env "KICAD_WEB_FONT_DIRS=$FONTS" bash -c '
-  set -u; first=1
-  printf "{" >"$2"
-  while IFS=$'"'"'\t'"'"' read -r pcb cmd opts dir; do
+# Side by side, each job with its own copy of the settings kicad-cli and the native harness left in $OUT/cfg
+# (scripts/compare/parallel-jobs.sh)
+in_image emsdk env "KICAD_WEB_FONT_DIRS=$FONTS" bash "$ROOT/scripts/compare/parallel-jobs.sh" \
+  "$OUT/jobs.tsv" "$OUT/cfg" "$((JOBS / 2))" node "$WASM" export
+{
+  first=1
+  printf "{"
+  while IFS=$'\t' read -r pcb cmd opts dir; do
     [ -n "$pcb" ] || continue
-    node "$0" export "$pcb" "$cmd" "$opts" "$dir" >/dev/null 2>"$dir.stderr"; rc=$?
-    [ $first = 1 ] || printf "," >>"$2"; first=0
-    printf "\n \"%s %s wasm\": %d" "$(basename "$(dirname "$dir")")" "${dir##*-}" "$rc" >>"$2"
-  done <"$1"
-  printf "\n}\n" >>"$2"' "$WASM" "$OUT/jobs.tsv" "$OUT/codes-wasm.json" | tee -a "$OUT/summary.txt" || status=1
+    rc=$(cat "$dir.rc")
+    [ $first = 1 ] || printf ","
+    first=0
+    printf '\n "%s %s wasm": %d' "$(basename "$(dirname "$dir")")" "${dir##*-}" "$rc"
+  done <"$OUT/jobs.tsv"
+  printf "\n}\n"
+} >"$OUT/codes-wasm.json"
 
 log "native == wasm == kicad-cli"
 in_image native python3 -I "$ROOT/scripts/pcb-exports/oracle.py" compare "$EXPORTS" "$OUT" "${boards[@]/#/$SRC/}" |

@@ -2,7 +2,8 @@
 # Native (Ubuntu 24.04) builds from the pinned KiCad commit. Runs INSIDE the sharedcopper-native image
 # (scripts/build-native.sh starts it).
 #
-#   kicad.sh oracle    full KiCad from the PRISTINE commit, installed to build/native/oracle-install
+#   kicad.sh oracle    full KiCad from the PRISTINE commit, installed to $ORACLE_INSTALL_PREFIX (scripts/build-native.sh:
+#                      the host's shared install, linked in as build/native/oracle-install)
 #                      (provides kicad-cli, the reference for byte comparisons)
 #   kicad.sh harness   KICAD_WEB_CORE=ON + core-harness from the PATCHED tree, native, to compare
 #                      the wasm build against the same code compiled natively
@@ -28,9 +29,10 @@ case ${1:-} in
     # commit plus one fix), installed to build/native/<name>-install.
     name=${1#oracle}; name=${name#-}
     src=$BUILD/src/kicad-${name:-pristine}
+    # Installed where scripts/build-native.sh says: the host's shared install of this series (it links it in here)
     b=$N/${name:+$name-}oracle
-    prefix=$N/${name:+$name-}oracle-install
-    [ -f "$b/build.ninja" ] ||
+    prefix=${ORACLE_INSTALL_PREFIX:?set by scripts/build-native.sh}
+    grep -qxF "CMAKE_INSTALL_PREFIX:PATH=$prefix" "$b/CMakeCache.txt" 2>/dev/null ||
       cmake -S "$src" -B "$b" "${common_flags[@]}" -DCMAKE_INSTALL_PREFIX="$prefix" \
         -DCMAKE_C_FLAGS="$prefix_map" -DCMAKE_CXX_FLAGS="$prefix_map"
     ninja -C "$b" -j "$JOBS"

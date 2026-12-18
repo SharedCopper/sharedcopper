@@ -47,6 +47,7 @@ web/** -> all
 *.lock -> all
 
 # The corpus comparisons and their tools
+scripts/compare/parallel-jobs.sh -> pcb-exports-smoke sch-exports-smoke
 scripts/compare/sch-* -> sch schview
 scripts/compare/m0-suite.sh -> m0 plotrefs
 scripts/compare/plot-refs.sh -> plotrefs

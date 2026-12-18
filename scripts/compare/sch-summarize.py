@@ -5,11 +5,12 @@ netlist equality (oracle kicad-cli vs native vs wasm harness), the connection gr
 timings. Usage: sch-summarize.py <build/compare-sch dir>. Writes diffs next to the runs."""
 
 import csv
-import difflib
 import hashlib
 import json
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 root = Path(sys.argv[1])
@@ -63,8 +64,16 @@ def diff_kind(a: bytes, b: bytes):
 
 
 def write_diff(a: str, b: str, name_a: str, name_b: str, out: Path):
-    diff = difflib.unified_diff(a.splitlines(), b.splitlines(), name_a, name_b, n=2, lineterm="")
-    out.write_text("\n".join(diff) + "\n")
+    """GNU diff's unified diff (Myers, linear in practice: Python's difflib takes minutes on the big sheets)."""
+    with tempfile.TemporaryDirectory() as t:
+        pa, pb = Path(t) / "a", Path(t) / "b"
+        pa.write_text(a)
+        pb.write_text(b)
+        r = subprocess.run(["diff", "-U2", "--label", name_a, "--label", name_b, str(pa), str(pb)],
+                           capture_output=True, text=True, errors="replace")
+    if r.returncode > 1:
+        raise RuntimeError(f"diff {name_a} {name_b}: {r.stderr.strip()}")
+    out.write_text(r.stdout if r.stdout.endswith("\n") else r.stdout + "\n")
 
 
 rows = list(csv.DictReader(open(root / "results.tsv"), delimiter="\t"))

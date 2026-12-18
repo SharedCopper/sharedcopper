@@ -47,12 +47,15 @@ in_image native env "KICAD_STOCK_DATA_HOME=$ORACLE/share/kicad" "FONTCONFIG_FILE
   tee -a "$OUT/summary.txt" || status=1
 
 log "the wasm harness on the final files"
-KICAD_CONFIG_HOME=$OUT/oracle/cfg in_image emsdk env "KICAD_WEB_FONT_DIRS=$FONTS" bash -c '
-  set -u; rc=0
-  while IFS=$'"'"'\t'"'"' read -r sch kind opts dir; do
-    node "$0" sch export "$sch" "$kind" "$opts" "$dir" >/dev/null || { echo "  wasm $kind $opts on $sch failed"; rc=1; }
-  done <"$1"
-  exit $rc' "$WASM" "$OUT/oracle/jobs.tsv" | tee -a "$OUT/summary.txt" || status=1
+# Side by side, each job with its own copy of the settings kicad-cli and the native harness left in $OUT/oracle/cfg
+# (scripts/compare/parallel-jobs.sh)
+in_image emsdk env "KICAD_WEB_FONT_DIRS=$FONTS" bash "$ROOT/scripts/compare/parallel-jobs.sh" \
+  "$OUT/oracle/jobs.tsv" "$OUT/oracle/cfg" "$((JOBS / 2))" node "$WASM" sch export
+failed=$(while IFS=$'\t' read -r sch kind opts dir; do
+  [ -n "$sch" ] || continue
+  [ "$(cat "$dir.rc")" = 0 ] || echo "  wasm $kind $opts on $sch failed: $(tail -c 300 "$dir.stderr")"
+done <"$OUT/oracle/jobs.tsv")
+[ -z "$failed" ] || { printf '%s\n' "$failed" | tee -a "$OUT/summary.txt"; status=1; }
 
 log "native == wasm == kicad-cli"
 in_image native python3 -I "$ROOT/scripts/sch-exports/oracle.py" compare "$EXPORTS" "$OUT/oracle" "${projects[@]/#/$SRC/}" |

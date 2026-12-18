@@ -15,6 +15,8 @@
 #   $SHARED_CACHE/ccache   ccache for the native and wasm builds run with in_image (CCACHE_BASEDIR=$ROOT: paths
 #                          in the tree hash relative to it; the builds map $ROOT out of __FILE__ with
 #                          -ffile-prefix-map, so a hit from another tree is the same object). Size: CCACHE_MAXSIZE.
+#   $SHARED_CACHE/oracle   the kicad-cli oracles, one install per KiCad series and recipe (scripts/build-native.sh)
+# (in_image mounts $SHARED_CACHE at the same path.)
 
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
 BUILD=$ROOT/build
@@ -57,9 +59,9 @@ in_image() {
   docker run --rm --init \
     -u "$(id -u):$(id -g)" \
     -v "$ROOT:$ROOT" -w "$ROOT" \
-    -v "$SHARED_CACHE/ccache:$SHARED_CACHE/ccache" \
+    -v "$SHARED_CACHE:$SHARED_CACHE" \
     -e ROOT="$ROOT" -e JOBS="$JOBS" -e HOME="$CACHE/home" -e FORCE -e KEEP_GOING \
-    -e KICAD_CONFIG_HOME -e KICAD_WEB_FONT_DIRS -e LC_ALL -e TZ \
+    -e KICAD_CONFIG_HOME -e KICAD_WEB_FONT_DIRS -e LC_ALL -e TZ -e ORACLE_INSTALL_PREFIX \
     -e CCACHE_DIR="$SHARED_CACHE/ccache" -e CCACHE_MAXSIZE="$CCACHE_SHARED_MAXSIZE" -e CCACHE_BASEDIR="$ROOT" \
     -e CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
     ${DOCKER_EXTRA_ARGS:-} \

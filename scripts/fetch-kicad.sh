@@ -32,6 +32,8 @@ if [ -n "${KICAD_ONLY_PATCHES:-}" ]; then
 fi
 
 want=$( { echo "$KICAD_COMMIT"; for p in "${patches[@]}"; do sha256sum <"$p"; done; } | sha256sum | cut -c1-16)
+# KICAD_SERIES_ONLY=1: print the series' hash and stop (scripts/build-native.sh keys the shared oracles on it)
+[ -z "${KICAD_SERIES_ONLY:-}" ] || { echo "$want"; exit 0; }
 stamp=$SRC/.git/sharedcopper-series
 # One line per applied patch: its sha256 and the commit it became
 applied=$SRC/.git/sharedcopper-applied
