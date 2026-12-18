@@ -183,8 +183,11 @@ ISSUES.md).
 
 Run 2 (snapshot `90464070`: rebased on master `cae0a5e`, M11 b's core and KiCad patch changes since run 1), tree A:
 native harness 7 min 22 s (incremental), oracles 1 s each (shared), `core-image.sh` 7 min 39 s (ccache mount).
-Tiered gate (35 steps, the lock per step with no wrapper): 35 of 35 passed, 63 min 29 s (11:22–12:25Z). Full gate
-following.
+Tiered gate (35 steps, the lock per step with no wrapper): 35 of 35 passed, 63 min 29 s (11:22–12:25Z).
+
+Full gate on the same snapshot, split in two by a power cut (Progress): **79 of 80 passed**, red only `convert-test` C6
+(master's, ISSUES.md). Part 1 12:25–13:33Z (53 steps), part 2 21:16–22:24Z (27 steps): 2 h 16 min together, against
+M11 h's 3 h 56 min. `image` took 2 s on the recorded core (22 min).
 
 ## Open questions
 
