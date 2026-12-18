@@ -3,14 +3,6 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
-## The MCAD panel test: the presence pill and the tool select overlap in the board toolbar (in progress — branch fix-ui-overlaps)
-
-- **What:** `scripts/mcad/panel-test.sh` on sentinel (2026-12-17 9:57 PM PST (05:57Z), master `ae83c4b`, pic_programmer)
-  fails "desktop toolbar with the MCAD badge: no controls overlap" and "previewing: the toolbar's controls don't
-  overlap", both naming `presence-pill / tool-select`; its other 24 checks pass.
-- **Repro:** `rbuild -- bash scripts/mcad/panel-test.sh`; screenshots in `build/mcad/panel/`.
-- **Why it matters:** at desktop width the toolbar's controls sit on top of each other when the MCAD badge shows.
-
 ## The site header is wider than a phone: the convert test's C6 fails
 
 - **What:** since the UX overhaul (`5610b03`), at 390 px wide the new-repository page scrolls sideways by 7 px: the

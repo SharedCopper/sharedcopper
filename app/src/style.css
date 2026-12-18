@@ -55,7 +55,8 @@ body {
 
 body {
   display: grid;
-  grid-template-rows: 44px 1fr 28px;
+  /* (The toolbar's row grows when its controls wrap: toolbar-fit.ts) */
+  grid-template-rows: auto 1fr 28px;
 }
 
 .mono {
@@ -76,6 +77,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-height: 44px;
   padding: 0 14px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
@@ -105,18 +107,26 @@ body {
   flex: 0 0 auto;
 }
 
-/* Not wide enough for every label: the right-hand buttons show their icon and badge (each has its name) */
-@media (max-width: 1440px) {
-  .toolbar-right .drc-btn > span:not(.drc-badge) {
-    display: none;
-  }
+/* Fitting the controls (toolbar-fit.ts measures which step fits). 1: the right-hand buttons show their icon and
+   badge (each has its name). 2: the tools' labels go too. 3: the toolbar and its groups wrap onto more rows. */
+.toolbar:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .toolbar-right .drc-btn > span:not(.drc-badge),
+.toolbar:is([data-fit="2"], [data-fit="3"]) .tool-group button span {
+  display: none;
 }
 
-/* Narrower: the tools' labels go too */
-@media (max-width: 1180px) {
-  .tool-group button span {
-    display: none;
-  }
+.toolbar[data-fit="3"] {
+  flex-wrap: wrap;
+  padding-block: 6px;
+  row-gap: 6px;
+}
+
+.toolbar[data-fit="3"] :is(.collab-tools, .toolbar-right) {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.toolbar[data-fit="3"] .toolbar-right {
+  margin-left: auto;
 }
 
 .toolbar-sep {
@@ -2738,7 +2748,8 @@ dialog::backdrop {
     order: 2;
     border-left: 0;
     border-top: 1px solid var(--border);
-    max-height: 240px;
+    /* (Its whole height, for a proposal's card: the inspector gives way when the toolbar wraps) */
+    height: 240px;
     overflow-y: auto;
   }
 

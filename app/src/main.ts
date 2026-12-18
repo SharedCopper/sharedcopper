@@ -47,12 +47,14 @@ import { editorFeedbackButton } from "./feedback/button";
 import type { FeedbackPick } from "./feedback-types";
 import type { CollabSession } from "./collab/session";
 import { loadMe } from "./pages/menu";
+import { fitToolbar } from "./toolbar-fit";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
 const stage = $("stage");
 const layersEl = $("layers");
 const fitButton = $<HTMLButtonElement>("fit");
+fitToolbar(document.querySelector<HTMLElement>(".toolbar")!);
 /** The status bar's coordinates: X/Y, dx/dy/dist from the local origin, r/θ when polar is on. */
 const coords = new CursorReadout($("cursor"), $<HTMLButtonElement>("polar-toggle"));
 
