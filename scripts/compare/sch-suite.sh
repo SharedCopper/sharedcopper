@@ -15,7 +15,8 @@
 # Then the Embind API (kicad-web-core.mjs, core-harness/test/sch-embind-smoke.mjs) on a few
 # hierarchies against the oracle's outputs, and module sizes.
 # Results: build/compare-sch/results.tsv, summary.txt (scripts/compare/sch-summarize.py),
-# embind.jsonl, sizes.txt.
+# embind.jsonl, sizes.txt. Schematics run $SCH_AT_ONCE at a time (default 4: each command may use $THREADS
+# threads), each into its own rows, joined in corpus order; the wall times are taken under that load.
 # Environment pinned on all sides as scripts/compare/run.sh: empty fp/sym library tables (symbols
 # come from each schematic's embedded lib_symbols), MaximumThreads=$THREADS, LC_ALL=C, TZ=UTC, and
 # the pinned font set (scripts/fonts.sh).
@@ -23,6 +24,7 @@ set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"
 
 THREADS=${THREADS:-8}
+SCH_AT_ONCE=${SCH_AT_ONCE:-4}
 SRC=$BUILD/src/kicad
 C=${COMPARE_DIR:-$BUILD/compare-sch}
 ORACLE_PREFIX=${ORACLE_PREFIX:-$BUILD/native/oracle-install}
@@ -91,14 +93,17 @@ run() { # project side job file workdir -> runs one command, records a row
   ms=$(( $(now_ms) - t0 ))
   result=$(grep -o '^RESULT .*' "$w/log-$(basename "$file" .kicad_sch).txt" | sed 's/^RESULT //' || true)
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$project" "$side" "$job" "$file" \
-    "$([ $rc = 0 ] && echo ok || echo "rc=$rc")" "$ms" "${result:--}" >>"$C/results.tsv"
+    "$([ $rc = 0 ] && echo ok || echo "rc=$rc")" "$ms" "${result:--}" >>"$C/runs/$project/results.tsv"
   echo "  $project $side $job $file rc=$rc ${ms}ms" >&2
 }
 
-for root in "${schematics[@]}"; do
+one_schematic() { # root
+  local root=$1 project rootfile side job w f
   project=$(basename "$root" .kicad_sch)
   rootfile=$(basename "$root")
   log "schematic $root"
+  mkdir -p "$C/runs/$project"
+  : >"$C/runs/$project/results.tsv"
   for side in $SIDES; do
     # upgrade: every sheet file of the project, each loaded as its own root (kicad-cli saves only
     # the file it is given), each in a fresh copy of the project (upgrade/<file>/<file>).
@@ -116,7 +121,17 @@ for root in "${schematics[@]}"; do
       run "$project" "$side" "$job" "$rootfile" "$w"
     done
   done
+  log "schematic $root done"
+}
+
+failed=0
+for root in "${schematics[@]}"; do
+  while [ "$(jobs -rp | wc -l)" -ge "$SCH_AT_ONCE" ]; do wait -n || failed=1; done
+  one_schematic "$root" &
 done
+for pid in $(jobs -p); do wait "$pid" || failed=1; done
+[ "$failed" = 0 ] || die "a schematic's run stopped early (its log above)"
+for root in "${schematics[@]}"; do cat "$C/runs/$(basename "$root" .kicad_sch)/results.tsv" >>"$C/results.tsv"; done
 
 # The Embind API on hierarchies, checked against the oracle's outputs.
 bash "$ROOT/scripts/compare/sch-embind.sh" "$C" >/dev/null || true

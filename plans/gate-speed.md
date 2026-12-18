@@ -76,7 +76,28 @@ core stage ~17 min.
    - [x] `m10-all.sh` refuses an unknown step name (it used to skip it silently)
    - [x] parity.md "Gate" section, docs/build/README.md
    - [ ] Own tiered run, then one full run
-3. [ ] Long steps
+3. [ ] Long steps (`285eed5` and the sch-suite change; none run on sentinel yet)
+
+## Long steps: causes, fixes, estimates
+
+From M11h's logs (`~/build/SharedCopper-20fc50b9/build/logs/m10-all-<step>.log`, file times in `build/`):
+
+| step | M11h | why | fix | expected |
+|---|---|---|---|---|
+| convert | 32 min | 27 min building `oracle-det` in the fresh tree (convert builds it on demand), 4 min converting | [x] oracles once per host (`build-native.sh`) | ~4 min (after the host has it) |
+| (before the gate) | 55 min | `native-oracle` 1703 s + `native-oracle-det` 1619 s per fresh tree | [x] same | 0 after the first tree |
+| pcb-exports-smoke | 22.5 min | 203 wasm export jobs one after another (17 min), kicad-cli + native 3 min | [x] wasm jobs 12 at a time | ~6 min |
+| image | 22.5 min | `__pycache__` busted `COPY scripts/lib`: deps, KiCad, core rebuilt | [x] `.dockerignore`, core from core-image.sh | ~3 min |
+| sch | 21.5 min | 21 schematics one after another (~35 s each, vme-wren 5.5 min), then difflib in the summary (~4 min) | [x] 4 at a time; GNU diff | ~7 min |
+| m0 | 21 min | difflib on vme-wren's boards in `summarize.py`: 14 min | [x] GNU diff | ~7 min |
+| schview | 14 min | references (kicad-cli plots + Node check) 7 min serial per project; browser comparisons 2 × 2 min | [ ] references per project in parallel, as sch | ~9 min (est.) |
+| selection-smoke | 9.5 min | plan on esp-xb2-head 3.5 min, grid of clicks on vme-wren 5.5 min | [ ] native and wasm sides at once (they share no ports) | ~5 min (est.) |
+| sch-exports-smoke | 9.5 min | wasm jobs one after another 5 min | [x] 12 at a time | ~5 min |
+| placement | 7 min | browser test on two boards + the KiCad 10.0.8 round trip | [ ] none clear (browser, fixed ports) | 7 min |
+
+Parallel runs change the suites' recorded wall times (informational, not checked). Expected full gate on a warm host:
+~2 h 15 min (from 3 h 56 min); a tiered run that skips the corpus ~1 h 45 min; plus ~25 min less building before the
+gate (oracles shared, ccache warm).
 
 ## Tiered gate on history (`gate-steps.py --base <c>^ --head <c>`)
 
