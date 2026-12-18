@@ -3,7 +3,7 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
-## The feedback test crashes: the pick banner covers the header's Guide link
+## The feedback test crashes: the pick banner covers the header's Guide link (in progress — branch fix-ui-overlaps)
 
 - **What:** `scripts/feedback-test.sh` on sentinel (2026-12-17 9:56 PM PST (05:56Z), master `ae83c4b`) passes F1 and F2,
   then crashes at "Point at the header's Guide link": `page.click('.top-nav a[data-section="docs"]')` times out because
@@ -12,7 +12,7 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** a person pointing at something in the header can't reach it while the banner covers it, and no
   check after F2 runs (the admin page, the copy for the developers).
 
-## The MCAD panel test: the presence pill and the tool select overlap in the board toolbar
+## The MCAD panel test: the presence pill and the tool select overlap in the board toolbar (in progress — branch fix-ui-overlaps)
 
 - **What:** `scripts/mcad/panel-test.sh` on sentinel (2026-12-17 9:57 PM PST (05:57Z), master `ae83c4b`, pic_programmer)
   fails "desktop toolbar with the MCAD badge: no controls overlap" and "previewing: the toolbar's controls don't
