@@ -124,8 +124,8 @@ No. Before launch:
 2. [x] Provider seam, `AI` config, metering table, `ai-spend` quota, pool cap (server only, stub provider in tests).
 3. [x] First feature (Q2) on the server, with the Usage row, and `docs/deploy.md` (2026-12-18).
 4. [x] UI surface: the editor's Assistant panel (Q3: yes), copy review (2026-12-18).
-4a. [ ] **(current)** Merge to master. No ops change first: without a key the assistant is off.
-5. [ ] Measure cost per run on a few real boards (paid calls: Cameron's yes first).
+4a. [x] Merged to master (2026-12-18). No ops change first: without a key the assistant is off.
+5. [ ] **(current)** Measure cost per run on a few real boards (paid calls: Cameron's yes first).
 6. [ ] Ops changes, deploy, check `/health`, try it on app.sharedcopper.com. Then say in the
    guide ("The assistant") that app.sharedcopper.com has it.
 
