@@ -17,6 +17,8 @@ set -euo pipefail
 image=${1:-sharedcopper:dev}
 board=${2:-$ROOT/.cache/testboards/esp-xb2-head/esp-xb2-head.kicad_pcb}
 [ -f "$board" ] || die "missing $board"
+# deploy.mjs imports the server's test helpers (server/test/test-org.ts)
+(cd "$ROOT/server" && bun install --frozen-lockfile >/dev/null)
 OUT=$BUILD/deploy-test
 rm -rf "$OUT"
 mkdir -p "$OUT"
