@@ -209,3 +209,15 @@ following.
   `gate-speed-backup-pre-rebase`), added M11 b's zone steps to the map (`9046407`). Run 2 queued behind run 1:
   `~/ephemeral/sharedcopper/gate-speed/run2.sh` (status `status2`): incremental builds, tiered gate, full gate, the
   lock per step (no wrapper).
+- 2026-12-18 5:34 AM PST (13:34:59Z): **sentinel lost power (a popped breaker, per the user)** during run 2's full
+  gate, in `project`; back at 1:11 PM PST (21:11Z). **So that full gate is split in two.** Part 1 (12:25-13:33Z): 52
+  steps passed, 1 red (`convert-test` C6, "overflow 7", master's: ISSUES.md). Part 2 (from 21:16Z): `project` and the 26
+  steps after it, same snapshot (`90464070`), tree, and builds. Checked before resuming: the checkout passes `git
+  fsck`, the core module still has its recorded sum, the only files the cut left empty are `project`'s own output
+  (rewritten by the rerun), and nothing had written the shared ccache in the 10 minutes before.
+- 2026-12-18 1:16 PM PST (21:16Z): rebased on master with M11 h (`0a66b965`, sentinel `refs/keep/gate-speed-3`; backup
+  ref `gate-speed-backup-pre-rebase-2`), `constraints` steps in the map. Run 3
+  (`~/ephemeral/sharedcopper/gate-speed/run3.sh`, status `status3`): part 2, then the rebased branch's builds and a
+  tiered gate: the always set (36) plus `constraints`, `project-sync`, and `project`. `gate-steps.py` itself asks for all 82
+  (this branch changes shared infrastructure); the full gate above, on the base before M11 h, stands in for that, as
+  the coordinator asked. If sentinel goes down again: stop and report.
