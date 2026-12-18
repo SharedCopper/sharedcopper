@@ -223,6 +223,9 @@ bash scripts/router/smoke.sh           # core-level: KiCad's router on the ESP-X
                                        # drag 45°, a footprint dragged with its tracks (D), a differential
                                        # pair; a project-file op (net class, presets) routed on
                                        # at once; 3 copies converge; router timings
+bash scripts/zones/edits.sh            # M11 b: zone priorities, merging, corners and holes, every setting, thieving
+                                       # and placement areas on three copies, native == wasm, kicad-cli's save
+bash scripts/zone-manager-test.sh cairo webgpu   # M11 b in two browsers: the Zone Manager, zone properties, corners
 bash scripts/zones/smoke.sh            # core-level: draw a zone, settings, corners, fills, a fill job, automatic
                                        # refill of the zones an edit leaves stale, zone cutouts (a hole, a
                                        # split), a rule area and its keepouts, a fill that changes a via's

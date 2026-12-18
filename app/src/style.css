@@ -1037,8 +1037,95 @@ body:not(.collab) .inspector {
   font-size: 11.5px;
 }
 
-.zone-autofill {
+.zone-autofill,
+#zone-manager-open {
   align-self: flex-start;
+}
+
+/* pcbnew's Zone Manager card */
+.zone-manager {
+  display: grid;
+  gap: 6px;
+}
+
+.zone-manager-filters,
+.zone-manager-tools,
+.zone-manager-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.zone-manager-tools button:not(.icon-btn),
+.zone-manager-confirm button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.zone-manager-confirm[hidden],
+.zone-manager[hidden] {
+  display: none;
+}
+
+/* (fixed columns: a long rule area name doesn't push the net and layers out of the card) */
+.zone-table {
+  table-layout: fixed;
+}
+
+/* (a table row, not the flex .net-row of the net lists) */
+.zone-table .zone-row {
+  display: table-row;
+}
+
+.zone-table th,
+.zone-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zone-table thead th:nth-child(1) {
+  width: 40%;
+}
+
+.zone-table thead th:nth-child(2) {
+  width: 28%;
+}
+
+/* pcbnew's zone and rule area properties */
+.zone-dialog [hidden] {
+  display: none;
+}
+
+.zone-offsets {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.placement-areas-list {
+  display: grid;
+  gap: 4px;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.placement-area {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  text-align: left;
+}
+
+.placement-area small {
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
+.zone-offset-layer {
+  align-self: center;
+  min-width: 5em;
 }
 
 .zone-details {

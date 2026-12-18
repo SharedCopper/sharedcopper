@@ -12,6 +12,7 @@ import type {
   ItemInfo,
   PcbDrawToolName,
   PcbFindShown,
+  PointEditCorner,
   RelativeReference,
   Renderer,
   RouterConfig,
@@ -69,8 +70,11 @@ import { mountRotationAngle, rotationAngle } from "./rotation";
 import { SelectionPanel } from "./selection-panel";
 import { CollabSession } from "./session";
 import { followViewOnly } from "./view-only";
-import { SelectMoveTool, setMoveGrid } from "./tools";
-import { ZoneDrawTool, ZoneEditor } from "./zone";
+import { SelectMoveTool, setMoveGrid, platformName } from "./tools";
+import { ZoneDrawTool } from "./zone";
+import { ZonePropertiesDialog } from "./zone-dialog";
+import { PlacementAreasDialog } from "./placement-areas-dialog";
+import { ZoneManagerPanel } from "./zone-manager";
 
 /** KiCad's PCB editor grid list (APP_SETTINGS_BASE::DefaultGridSizeList), nm. */
 const GRIDS: [string, number][] = [
@@ -307,6 +311,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   let inspector!: PropertiesInspector;
   let contextMenu!: BoardContextMenu;
   let zoneSelectedHook: (kiid: string | null) => Promise<void> = async () => {};
+  let zoneManagerSelection = () => {};
   let inspectReport: InspectReportPanel | null = null;
 
   const tool = new SelectMoveTool(page.client, view, session, page.stage, {
@@ -316,6 +321,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       inspector.update(items);
       page.onBoardSelection?.(items);
       inspectReport?.selected(kiids);
+      zoneManagerSelection();
     },
     onDescribe: (text) => ($("pick").textContent = text),
     onMessage: (text) => page.status(text),
@@ -524,6 +530,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         b.textContent = l.name;
         b.addEventListener("click", () => {
           const on = zoneLayers.includes(l.id);
+          // A copper thieving zone has one layer
+          if (zoneThieving && !on) zoneLayers = [];
           if (on && zoneLayers.length === 1) {
             page.status("A zone needs at least one layer");
             return;
@@ -548,35 +556,44 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   ] as const;
   type Keepout = NonNullable<ZoneSettings["keepout"]>;
   const COPPER_ONLY = ["net", "priority", "clearance", "minWidth", "padConnection", "thermalGap", "thermalSpokeWidth", "fillMode"];
+  /** What a copper thieving zone (no net, stamps for even plating) has none of. */
+  const NOT_THIEVING = ["net", "priority", "padConnection", "thermalGap", "thermalSpokeWidth", "fillMode"];
   let zoneRuleArea = false;
+  let zoneThieving = false;
+  /** The next new zone's settings beyond the card's fields (All settings…). */
+  let newZoneExtra: ZoneSettings = {};
   let zoneKeepout: Keepout = { tracks: true, vias: true, pads: true, zoneFills: false, footprints: false };
   const zoneKindEl = $("zone-kind");
+  type ZoneKind = "copper" | "rule" | "thieving";
+  const ZONE_KINDS: [ZoneKind, string][] = [
+    ["copper", "Copper zone"],
+    ["rule", "Rule area"],
+    ["thieving", "Thieving"],
+  ];
+  const zoneKind = (): ZoneKind => (zoneRuleArea ? "rule" : zoneThieving ? "thieving" : "copper");
   const renderZoneKind = () => {
-    const kinds = [
-      [false, "Copper zone"],
-      [true, "Rule area"],
-    ] as const;
     zoneKindEl.replaceChildren(
-      ...kinds.map(([rule, label], i) => {
+      ...ZONE_KINDS.map(([kind, label], i) => {
         const b = document.createElement("button");
         b.type = "button";
         b.setAttribute("role", "radio");
-        b.dataset.kind = rule ? "rule" : "copper";
+        b.dataset.kind = kind;
         b.textContent = label;
-        b.setAttribute("aria-checked", String(zoneRuleArea === rule));
-        b.tabIndex = zoneRuleArea === rule ? 0 : -1;
+        b.setAttribute("aria-checked", String(zoneKind() === kind));
+        b.tabIndex = zoneKind() === kind ? 0 : -1;
         b.disabled = !!selectedZone;
-        b.addEventListener("click", () => setZoneKind(rule));
+        b.addEventListener("click", () => setZoneKind(kind));
         b.addEventListener("keydown", (e) => {
-          if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+          const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+          if (!step) return;
           e.preventDefault();
-          setZoneKind(kinds[(i + 1) % 2][0]);
+          setZoneKind(ZONE_KINDS[(i + step + ZONE_KINDS.length) % ZONE_KINDS.length][0]);
           (zoneKindEl.querySelector(`[aria-checked="true"]`) as HTMLElement | null)?.focus();
         });
         return b;
       }),
     );
-    for (const n of COPPER_ONLY) (zf<HTMLElement>(n).closest("label") as HTMLElement).hidden = zoneRuleArea;
+    for (const n of COPPER_ONLY) (zf<HTMLElement>(n).closest("label") as HTMLElement).hidden = zoneRuleArea || (zoneThieving && NOT_THIEVING.includes(n));
     $("zone-keepout-row").hidden = !zoneRuleArea;
     $("zone-keepout").replaceChildren(
       ...KEEPOUTS.map(([k, label]) => {
@@ -597,9 +614,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     );
   };
   /** The next zone's kind (an existing zone's is fixed, as in pcbnew). */
-  const setZoneKind = (rule: boolean) => {
-    if (selectedZone || zoneRuleArea === rule) return;
-    zoneRuleArea = rule;
+  const setZoneKind = (kind: ZoneKind) => {
+    if (selectedZone || zoneKind() === kind) return;
+    zoneRuleArea = kind === "rule";
+    zoneThieving = kind === "thieving";
+    newZoneExtra = {};
+    // A copper thieving zone has one layer (pcbnew's Draw Copper Thieving Zone)
+    if (zoneThieving && zoneLayers.length > 1) {
+      zoneLayers = [zoneLayers.includes(route.activeLayer) ? route.activeLayer : zoneLayers[0]];
+      renderZoneLayers();
+    }
     renderZoneKind();
   };
 
@@ -617,6 +641,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zoneLayers = s.layers?.length ? [...s.layers] : [route.activeLayer];
     renderZoneLayers();
     zoneRuleArea = !!s.ruleArea;
+    zoneThieving = !s.ruleArea && s.fillMode === "thieving";
     if (s.keepout) zoneKeepout = { ...s.keepout };
     renderZoneKind();
     zf<HTMLInputElement>("priority").value = String(s.priority ?? 0);
@@ -628,53 +653,61 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zf<HTMLSelectElement>("fillMode").value = s.fillMode ?? "solid";
     zf<HTMLInputElement>("name").value = s.name ?? "";
   };
-  const readZoneSettings = (): ZoneSettings => ({
-    net: zf<HTMLSelectElement>("net").value,
-    layers: [...zoneLayers],
-    ruleArea: zoneRuleArea,
-    ...(zoneRuleArea ? { keepout: { ...zoneKeepout } } : {}),
-    priority: Number(zf<HTMLInputElement>("priority").value) || 0,
-    clearance: nm(zf<HTMLInputElement>("clearance").value),
-    minWidth: nm(zf<HTMLInputElement>("minWidth").value),
-    padConnection: zf<HTMLSelectElement>("padConnection").value as ZoneSettings["padConnection"],
-    thermalGap: nm(zf<HTMLInputElement>("thermalGap").value),
-    thermalSpokeWidth: nm(zf<HTMLInputElement>("thermalSpokeWidth").value),
-    fillMode: zf<HTMLSelectElement>("fillMode").value as ZoneSettings["fillMode"],
-    name: zf<HTMLInputElement>("name").value,
-  });
-  showZoneSettings((await page.client.request("sharedcopper.zone.v1.Defaults", { layer: route.activeLayer })).settings);
+  const readZoneSettings = (): ZoneSettings => {
+    const common = { layers: [...zoneLayers], name: zf<HTMLInputElement>("name").value };
+    if (zoneRuleArea) return { ...common, ruleArea: true, keepout: { ...zoneKeepout } };
+    const sizes = { clearance: nm(zf<HTMLInputElement>("clearance").value), minWidth: nm(zf<HTMLInputElement>("minWidth").value) };
+    if (zoneThieving) return { ...common, ...sizes, ruleArea: false, fillMode: "thieving" };
+    const priority = zf<HTMLInputElement>("priority").value.trim();
+    const pads = zf<HTMLSelectElement>("padConnection").value as ZoneSettings["padConnection"];
+    return {
+      ...common,
+      ...sizes,
+      net: zf<HTMLSelectElement>("net").value,
+      ruleArea: false,
+      // (empty: a new zone gets the lowest priority no other has, as pcbnew's)
+      ...(priority ? { priority: Number(priority) || 0 } : {}),
+      ...(pads === "inherited" ? {} : { padConnection: pads }),
+      thermalGap: nm(zf<HTMLInputElement>("thermalGap").value),
+      thermalSpokeWidth: nm(zf<HTMLInputElement>("thermalSpokeWidth").value),
+      fillMode: zf<HTMLSelectElement>("fillMode").value as ZoneSettings["fillMode"],
+    };
+  };
+  /** The card's fields a new zone doesn't take from the one shown before: its place in the order and its name. */
+  const clearNewZone = () => {
+    zf<HTMLInputElement>("priority").value = "";
+    zf<HTMLInputElement>("name").value = "";
+  };
+  const zoneDefaults = (await page.client.request("sharedcopper.zone.v1.Defaults", { layer: route.activeLayer })).settings;
+  showZoneSettings(zoneDefaults);
+  clearNewZone();
 
   const snapToGrid = (p: { x: number; y: number }) => {
     const g = Number(gridSelect.value) || 100_000;
     return { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
   };
-  const zoneEditor = new ZoneEditor(page.client, view, session, snapToGrid);
-  tool.zoneEditor = zoneEditor;
-  // pcbnew's point editor on selected graphic shapes: the core draws the handles
+  // pcbnew's point editor on selected graphic shapes and zones: the core draws the handles
   const pointEditor = new PointEditor(page.client, session, (s) => {
-    if (!zoneEditor.zone) view.canvas.style.cursor = s.active && s.hovered ? "move" : "";
+    view.canvas.style.cursor = s.active && s.hovered ? "move" : "";
   });
   tool.pointEditor = pointEditor;
   const zoneTool = new ZoneDrawTool(page.client, view, session, {
-    newZoneSettings: readZoneSettings,
+    newZoneSettings: () => ({ ...newZoneExtra, ...readZoneSettings() }),
     onState(s, message) {
       zoneStatus.textContent = s?.drawing
         ? `Drawing ${zoneTool.cutoutOf ? "cutout" : zoneRuleArea ? "rule area" : "zone"}: ${s.points?.length ?? 0} corners (${s.mode === "free" ? "free" : "45°"})${message ? ` · ${message}` : ""}`
         : message ?? "";
       overlay.draw();
     },
-    onCreated: (kiid) =>
+    onCreated: () =>
       page.status(
-        zoneTool.cutoutOf
-          ? `Cutout taken out of zone ${kiid.slice(-8)}, refilled`
-          : `${zoneRuleArea ? "Rule area" : "Zone"} ${kiid.slice(-8)} added${zoneRuleArea ? "" : " and filled"}`,
+        zoneTool.cutoutOf ? "Zone cutout applied" : zoneTool.similarTo ? "Similar zone added" : zoneRuleArea ? "Rule area added" : "Zone added and filled",
       ),
     onContextMenu: (world, css) => contextMenu.openZone(world, css),
   });
 
   overlay.painters.push(
     (ctx) => zoneTool.paint(ctx),
-    (ctx) => zoneEditor.paint(ctx),
     (ctx) => {
       const b = tool.box;
       if (!b) return;
@@ -692,17 +725,28 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
   );
 
+  // (the card is the selected zone's once its settings are in: a change before that is the next zone's, not
+  // one of the selected zone's settings mixed with the next zone's)
+  let zoneShown: string | null = null;
   const zoneSelected = async (kiid: string | null) => {
-    selectedZone = kiid;
-    zoneTitle.textContent = kiid ? "Selected zone settings" : "New zone settings";
-    renderZoneKind();
+    zoneShown = kiid;
     if (kiid) {
-      zoneFormWrap.open = true;
       const { info } = await page.client.request("sharedcopper.zone.v1.Info", { kiid });
+      if (zoneShown !== kiid) return;
+      selectedZone = kiid;
+      zoneTitle.textContent = "Selected zone settings";
+      renderZoneKind();
+      zoneFormWrap.open = true;
       if (info) showZoneSettings(info.settings);
+      return;
     }
+    selectedZone = null;
+    zoneTitle.textContent = "New zone settings";
+    renderZoneKind();
+    clearNewZone();
   };
   zoneSelectedHook = zoneSelected;
+  let zoneManager: ZoneManagerPanel;
 
   // A change to the selected zone's settings applies at once (refilled); with none selected, the next zone's
   function applyZoneSettings() {
@@ -712,8 +756,107 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       .edit(() => page.client.request("sharedcopper.zone.v1.SetSettings", { kiid, settings: readZoneSettings(), refill: true }), {
         refill: [kiid],
       })
-      .then((r) => page.status(r.ok ? "Zone updated and refilled" : `Zone update refused: ${r.error}`));
+      .then((r) => page.status(r.ok ? (zoneRuleArea ? "Rule area updated" : "Zone updated and refilled") : `Could not update zone: ${r.error}`));
   }
+
+  // pcbnew's Copper Zone Properties and Rule Area Properties (Properties…, E; All settings…)
+  const zoneDialog = new ZonePropertiesDialog({ client: page.client, layers: () => route.info?.copperLayers ?? [] });
+  const asSentence = (error: string | undefined, otherwise: string) =>
+    error ? `${error[0].toUpperCase()}${error.slice(1)}${/[.!?]$/.test(error) ? "" : "."}` : otherwise;
+  const openZoneProperties = async (kiid: string) => {
+    const { info } = await page.client.request("sharedcopper.zone.v1.Info", { kiid });
+    if (!info) return;
+    const done = await zoneDialog.ask(info.settings, async (settings) => {
+      const r = await session.edit(() => page.client.request("sharedcopper.zone.v1.SetSettings", { kiid, settings, refill: true }), { refill: [kiid] });
+      return r.ok ? "" : asSentence(r.error, "Could not change the zone.");
+    });
+    if (done && selectedZone === kiid) await zoneSelected(kiid);
+  };
+  $("zone-all-settings").addEventListener("click", () => {
+    if (selectedZone) {
+      void openZoneProperties(selectedZone);
+      return;
+    }
+    void zoneDialog.ask(
+      { ...zoneDefaults, ...newZoneExtra, ...readZoneSettings() },
+      async (settings) => {
+        const priority = zf<HTMLInputElement>("priority").value;
+        showZoneSettings({ ...zoneDefaults, ...settings });
+        zf<HTMLInputElement>("priority").value = priority;
+        newZoneExtra = settings;
+        return "";
+      },
+      { copper: "New Copper Zone Properties", rule: "New Rule Area Properties", thieving: "New Copper Thieving Zone Properties" }[zoneKind()],
+    );
+  });
+  /** pcbnew's Duplicate Zone onto Layer…: the zone's settings to change, then the copy. */
+  const duplicateZone = async (kiid: string) => {
+    const { info } = await page.client.request("sharedcopper.zone.v1.Info", { kiid });
+    if (!info) return;
+    let copy: string | undefined;
+    const done = await zoneDialog.ask(
+      info.settings,
+      async (settings) => {
+        const r = await session.edit(async () => {
+          const d = await page.client.request("sharedcopper.zone.v1.Duplicate", { kiid, settings });
+          copy = d.kiid;
+          return d;
+        });
+        return r.ok ? "" : asSentence(r.error, "Could not duplicate the zone.");
+      },
+      info.settings.ruleArea ? "Duplicate Rule Area onto Layer" : "Duplicate Zone onto Layer",
+    );
+    if (done && copy) await tool.select([copy]);
+  };
+  /** KiCad's sentences about the zones left out of a merge, one per zone (MergeableZones()), as short reasons. */
+  const mergeReasons = (skipped: string[]) => {
+    const short: [RegExp, string][] = [
+      [/netcodes/, "different nets"],
+      [/rule areas/, "rule areas"],
+      [/layer sets/, "different layers"],
+      [/intersect/, "no overlap"],
+    ];
+    return [...new Set(skipped.map((s) => short.find(([re]) => re.test(s))?.[1] ?? s))].join(", ");
+  };
+  /** pcbnew's Merge Zones: into the first one selected. */
+  const mergeZones = async (kiids: string[]) => {
+    let merged: string | undefined;
+    let skipped: string[] = [];
+    const r = await session.edit(async () => {
+      const m = await page.client.request("sharedcopper.zone.v1.Merge", { kiids });
+      merged = m.kiid;
+      skipped = m.skipped ?? [];
+      return m;
+    });
+    if (r.ok && merged) {
+      await tool.select([merged]);
+      page.status(skipped.length ? `Zones merged; skipped others (${mergeReasons(skipped)})` : "Zones merged");
+    } else page.status(`Could not merge zones: ${mergeReasons(skipped) || (r.error ?? "unknown error")}`);
+    return r;
+  };
+  /** pcbnew's Zone Priority menu: above or below the zones it overlaps. */
+  const moveZonePriority = async (kiid: string, move: "top" | "raise" | "lower" | "bottom") => {
+    const r = await session.edit(() => page.client.request("sharedcopper.zone.v1.Priority", { kiid, move }));
+    page.status(
+      !r.ok
+        ? (r.error ?? "Could not change the zone's priority")
+        : r.ops?.length
+          ? "Zone priority changed"
+          : `No overlapping zone has a ${move === "top" || move === "raise" ? "higher" : "lower"} priority`,
+    );
+    if (r.ok && selectedZone === kiid) await zoneSelected(kiid);
+    return r;
+  };
+  const fillSelected = async (kiids: string[], unfill: boolean) => {
+    const r = await session.edit(() => page.client.request("sharedcopper.zone.v1.Fill", { kiids, unfill }), { refill: false });
+    page.status(r.ok ? `${unfill ? "Unfilled" : "Filled"} ${kiids.length} zone${kiids.length === 1 ? "" : "s"}` : `Fill failed: ${r.error}`);
+  };
+  /** pcbnew's Create Corner, Remove Corner and Chamfer Corner on the selected zone, polygon or line. */
+  const editCorner = async (action: PointEditCorner, at: { x: number; y: number }) => {
+    const r = await pointEditor.corner(action, at);
+    if (!r.ok) page.status(r.error ?? "Could not change the corner");
+    return r;
+  };
   zoneForm.addEventListener("change", applyZoneSettings);
   zoneForm.addEventListener("submit", (e) => e.preventDefault());
 
@@ -1058,14 +1201,24 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void zoneSelected(null);
     } else {
       zoneTool.cutoutOf = null;
+      zoneTool.similarTo = null;
     }
   };
   /** pcbnew's Add Zone Cutout (Shift+C): the zone tool draws outlines taken out of the zone. */
   const startZoneCutout = (kiid: string) => {
     setTool("zone");
+    zoneTool.similarTo = null;
     zoneTool.cutoutOf = kiid;
-    zoneStatus.textContent = "Zone cutout: click the corners of the area to take out";
-    page.status("Zone cutout: click the corners of the area to take out of the zone (Esc to stop)");
+    zoneStatus.textContent = "Zone cutout: click corners, double-click to close";
+    page.status("Zone cutout: click corners to cut out, double-click to close (Esc to stop)");
+  };
+  /** pcbnew's Add a Similar Zone: the zone tool draws zones with that one's settings. */
+  const startSimilarZone = (kiid: string) => {
+    setTool("zone");
+    zoneTool.cutoutOf = null;
+    zoneTool.similarTo = kiid;
+    zoneStatus.textContent = "Similar zone: click corners, double-click to close";
+    page.status("Similar zone: click corners to outline, double-click to close (Esc to stop)");
   };
   hintsEl.textContent = TOOL_HINTS.select;
   for (const n of TOOLS) $(`tool-${n}`).addEventListener("click", () => setTool(n));
@@ -1209,7 +1362,17 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     openChangeFootprint: (target) => void exchangeDialog.open(target),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
     fillZones: (unfill) => void fillAll(unfill),
-    zoneCutout: (kiid) => startZoneCutout(kiid),
+    zones: {
+      properties: (kiid) => void openZoneProperties(kiid),
+      fill: (kiids, unfill) => void fillSelected(kiids, unfill),
+      merge: (kiids) => void mergeZones(kiids),
+      duplicate: (kiid) => void duplicateZone(kiid),
+      cutout: (kiid) => startZoneCutout(kiid),
+      similar: (kiid) => startSimilarZone(kiid),
+      priority: (kiid, move) => void moveZonePriority(kiid, move),
+      manager: () => void zoneManager.show(),
+    },
+    editCorner: (action, at) => void editCorner(action, at),
     highlightNetByName,
     isNetHidden: (net) => display.isNetHidden(net),
     setNetHidden: async (net, hidden) => {
@@ -1420,7 +1583,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   // pcbnew's Find and Net Inspector: cards under the DRC panel (the ⋯ menu opens them; Ctrl+F opens Find).
   // A hit is centred as FindItem does: the view zooms out (never in) until it fits half the view.
-  const centreOn = async (s: PcbFindShown) => {
+  const centreOn = async (s: Pick<PcbFindShown, "x" | "y" | "bbox">) => {
     if (s.x === undefined || s.y === undefined) return;
     const r = page.stage.getBoundingClientRect();
     const [, , w, h] = s.bbox ?? [0, 0, 0, 0];
@@ -1437,6 +1600,40 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     selected: (s) => tool.adopt(s),
     onMessage: page.status,
   });
+  const zonesHost = document.createElement("section");
+  zonesHost.id = "zone-manager";
+  zonesHost.className = "panel-card sch-panel zone-manager";
+  findHost.after(zonesHost);
+  zoneManager = new ZoneManagerPanel(page.client, session, zonesHost, {
+    async select(kiid) {
+      await tool.select([kiid]);
+      const { info } = await page.client.request("sharedcopper.edit.v1.ItemInfo", { kiid });
+      if (!info) return;
+      // Into view, if it isn't (pcbnew's manager shows the zone in its preview)
+      const [x, y, w, h] = info.bbox;
+      const a = view.worldToCss(x, y), b = view.worldToCss(x + w, y + h);
+      const r = page.stage.getBoundingClientRect();
+      const inView = a && b && Math.max(a.x, b.x) > 0 && Math.min(a.x, b.x) < r.width && Math.max(a.y, b.y) > 0 && Math.min(a.y, b.y) < r.height;
+      if (!inView) await centreOn({ x: x + w / 2, y: y + h / 2, bbox: info.bbox });
+    },
+    selected: () => tool.selectedItems.filter((i) => i.class === "ZONE").map((i) => i.kiid),
+    properties: (kiid) => void openZoneProperties(kiid),
+    layers: () => route.info?.copperLayers ?? [],
+    layerName: (id) => view.layers.find((l) => l.id === id)?.name ?? String(id),
+    onMessage: page.status,
+    readOnly: () => watchOnly,
+  });
+  zoneManagerSelection = () => zoneManager.selectionChanged();
+  // pcbnew's Generate Placement Rule Areas (Tools > Multi-Channel; here the ⋯ menu): one op group
+  const placementAreas = new PlacementAreasDialog({
+    client: page.client,
+    edit: (run) => session.edit(run),
+    onMade: async (kiids, message) => {
+      await tool.select(kiids);
+      page.status(message);
+    },
+  });
+  $("zone-manager-open").addEventListener("click", () => void zoneManager.show());
   const netsHost = document.createElement("section");
   netsHost.id = "net-inspector";
   netsHost.className = "panel-card sch-panel net-inspector";
@@ -1730,7 +1927,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (k === "k" && mod && e.shiftKey && !e.altKey) {
       e.preventDefault();
       setTool("zone");
-      setZoneKind(true);
+      setZoneKind("rule");
+      return;
+    }
+    // pcbnew's Create Corner (Insert, F1 on macOS) on the selected zone, polygon or line
+    if ((e.key === "Insert" || (e.key === "F1" && platformName() === "mac")) && !mod && !e.shiftKey && !e.altKey && toolName === "select" && pointEditor.state.active) {
+      e.preventDefault();
+      void editCorner("add", tool.pointer);
       return;
     }
     // pcbnew's Add Zone Cutout (Shift+C) on the selected zone
@@ -1776,6 +1979,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       else if (only?.class === REFERENCE_IMAGE_CLASS) void imageDialog.open(only.kiid);
       // a via stitch's, or one of its vias': Via Stitching Properties
       else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
+      else if (only?.class === "ZONE") void openZoneProperties(only.kiid);
       else inspector.focusPrimary();
     } else if (k === "l" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
@@ -1948,7 +2152,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     decouplingCandidates: () => page.client.request("sharedcopper.board.v1.DecouplingCandidates", {}).then((r) => r.caps),
     setFields: (changes: FieldChange[]) => session.edit(() => page.client.request("sharedcopper.edit.v1.SetFields", { changes })),
     zoneTool,
-    zoneEditor,
+    zoneDialog,
+    zoneManager,
+    placementAreas,
     drawing,
     drawMenu,
     startDrawing,

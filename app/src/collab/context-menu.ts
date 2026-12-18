@@ -5,14 +5,14 @@
 // stay inside the canvas bounds and work with keyboard navigation.
 
 import type { CoreClient } from "../client";
-import type { HitItem, ItemInfo } from "../protocol";
+import type { HitItem, ItemInfo, PointEditCorner } from "../protocol";
 import type { BoardView } from "../view";
 import type { PlaceTool } from "./footprints";
 import { PopupMenu, type MenuItem } from "./menu";
 import { rotationAngle } from "./rotation";
 import { alignMenuItems, PLACEMENT_ICONS, type PlacementActions, positionMenuItems } from "./placement";
 import type { RouteTool } from "./route";
-import type { SelectMoveTool } from "./tools";
+import { platformName, type SelectMoveTool } from "./tools";
 import type { ZoneDrawTool } from "./zone";
 
 type Point = { x: number; y: number };
@@ -95,8 +95,20 @@ export interface ContextMenuDeps {
   openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
   updateFootprint(kiid: string): void;
   fillZones(unfill?: boolean): void;
-  /** pcbnew's Add Zone Cutout (Shift+C) on this zone. */
-  zoneCutout(kiid: string): void;
+  /** pcbnew's Zones and Zone Priority menus. */
+  zones: {
+    properties(kiid: string): void;
+    fill(kiids: string[], unfill: boolean): void;
+    merge(kiids: string[]): void;
+    duplicate(kiid: string): void;
+    /** Add Zone Cutout (Shift+C) on this zone. */
+    cutout(kiid: string): void;
+    similar(kiid: string): void;
+    priority(kiid: string, move: "top" | "raise" | "lower" | "bottom"): void;
+    manager(): void;
+  };
+  /** pcbnew's Create Corner, Remove Corner and Chamfer Corner on the selected zone, polygon or line. */
+  editCorner(action: PointEditCorner, at: Point): void;
   highlightNetByName(name: string): Promise<void>;
   /** Whether a net is left out of the ratsnest (the Display panel's hidden nets). */
   isNetHidden(name: string): boolean;
@@ -115,6 +127,9 @@ function historyItems(tool: SelectMoveTool, selected: ItemInfo[]): MenuItem[] {
   if (selected.length) items.push({ id: "restore-selection", label: "Restore Selection to Version…", icon: IC.history });
   return items.length ? ["separator", ...items] : [];
 }
+
+const zonesOf = (target: ItemInfo | ItemInfo[] | null) =>
+  (Array.isArray(target) ? target : target ? [target] : []).filter((i) => i.class === "ZONE").map((i) => i.kiid);
 
 function titleOf(item: ItemInfo): string {
   if (item.class === "FOOTPRINT") {
@@ -201,6 +216,12 @@ export class BoardContextMenu {
       { id: "props", label: "Properties…", key: "E", icon: IC.props },
     ];
 
+    // pcbnew's point editor entries: what it can do to the corner or edge under the pointer
+    const corners = isZone || item.class === "PCB_SHAPE" ? await tool.pointEditor?.probe(world) : null;
+    if (corners?.add) items.push("separator", { id: "corner:add", label: "Create Corner", key: platformName() === "mac" ? "F1" : "Ins", accel: "", icon: IC.outline });
+    if (corners?.remove) items.push({ id: "corner:remove", label: "Remove Corner", icon: IC.outline });
+    if (corners?.chamfer) items.push({ id: "corner:chamfer", label: "Chamfer Corner", icon: IC.outline });
+
     if (item.stitch?.member) {
       // PCB_VIA_STITCH's child context menu
       items.push({ id: "stitch-exclude", label: "Exclude From Stitching", icon: IC.del });
@@ -275,11 +296,43 @@ export class BoardContextMenu {
     }
 
     if (isZone) {
+      const settings = (await client.request("sharedcopper.zone.v1.Info", { kiid: item.kiid })).info?.settings;
+      const filled = !!settings && !settings.ruleArea;
+      const ordered = filled && settings.fillMode !== "thieving";
       items.push(
         "separator",
-        { id: "zone-cutout", label: "Add Zone Cutout", key: "Shift+C", accel: "", icon: IC.zone },
-        { id: "fill-zones", label: "Fill All Zones", key: "B", icon: IC.zone },
-        { id: "unfill-zones", label: "Unfill All Zones", key: "Ctrl+B", accel: "", icon: IC.zone },
+        {
+          id: "zones-menu",
+          label: "Zones",
+          icon: IC.zone,
+          submenu: [
+            { id: "zone-fill", label: "Fill Selected Zone", disabled: !filled },
+            { id: "zone-unfill", label: "Unfill Selected Zone", disabled: !filled },
+            { id: "fill-zones", label: "Fill All Zones", key: "B" },
+            { id: "unfill-zones", label: "Unfill All Zones", key: "Ctrl+B", accel: "" },
+            "separator",
+            { id: "zone-duplicate", label: "Duplicate Zone onto Layer…" },
+            { id: "zone-cutout", label: "Add a Zone Cutout", key: "Shift+C", accel: "" },
+            { id: "zone-similar", label: "Add a Similar Zone" },
+            "separator",
+            { id: "zone-manager", label: "Zone Manager" },
+          ],
+        },
+        ...(ordered
+          ? [
+              {
+                id: "zone-priority-menu",
+                label: "Zone Priority",
+                icon: IC.layers,
+                submenu: [
+                  { id: "zone-priority:top", label: "Move to Top" },
+                  { id: "zone-priority:raise", label: "Raise" },
+                  { id: "zone-priority:lower", label: "Lower" },
+                  { id: "zone-priority:bottom", label: "Move to Bottom" },
+                ],
+              },
+            ]
+          : []),
       );
     }
 
@@ -338,6 +391,21 @@ export class BoardContextMenu {
     if (selected.some((i) => i.stitch?.member)) items.push("separator", { id: "stitch-exclude-multi", label: "Exclude From Stitching", icon: IC.del });
     if (selected.some((i) => !i.stitch?.member && i.stitch?.hasExclusions))
       items.push("separator", { id: "stitch-clear-multi", label: "Clear Via Stitching Exclusions", icon: IC.refresh });
+    const zones = selected.filter((i) => i.class === "ZONE");
+    if (zones.length) {
+      items.push("separator", {
+        id: "zones-menu",
+        label: "Zones",
+        icon: IC.zone,
+        submenu: [
+          { id: "zone-fill", label: zones.length > 1 ? "Fill Selected Zones" : "Fill Selected Zone" },
+          { id: "zone-unfill", label: zones.length > 1 ? "Unfill Selected Zones" : "Unfill Selected Zone" },
+          ...(zones.length > 1 ? [{ id: "zone-merge", label: "Merge Zones" }] : []),
+          "separator",
+          { id: "zone-manager", label: "Zone Manager" },
+        ],
+      });
+    }
     const pads = selected.filter((i) => i.class === "PAD");
     if (pads.length) {
       items.push("separator", {
@@ -526,7 +594,7 @@ export class BoardContextMenu {
     this.menu.open({
       at: css,
       label: "Zone actions",
-      header: zoneTool.cutoutOf ? (drawing ? "Drawing Zone Cutout" : "Zone Cutout Tool") : drawing ? "Drawing Zone" : "Filled Zone Tool",
+      header: zoneTool.cutoutOf ? (drawing ? "Drawing Zone Cutout" : "Zone Cutout Tool") : zoneTool.similarTo && !drawing ? "Similar Zone Tool" : drawing ? "Drawing Zone" : "Filled Zone Tool",
       items,
       onChoose: (id) => {
         if (id === "finish") void zoneTool.finish();
@@ -577,6 +645,7 @@ export class BoardContextMenu {
         else if (target && !Array.isArray(target) && target.class === REFERENCE_IMAGE_CLASS) this.deps.openImageProperties(target.kiid);
         // A via stitch's (or one of its vias'): Via Stitching Properties
         else if (target && !Array.isArray(target) && target.stitch) this.deps.stitch.open(target.stitch.kiid);
+        else if (target && !Array.isArray(target) && target.class === "ZONE") this.deps.zones.properties(target.kiid);
         else this.deps.focusProperties();
         return;
       case "stitch-exclude":
@@ -652,7 +721,34 @@ export class BoardContextMenu {
         this.deps.fillZones(false);
         return;
       case "zone-cutout":
-        if (target && !Array.isArray(target)) this.deps.zoneCutout(target.kiid);
+        if (target && !Array.isArray(target)) this.deps.zones.cutout(target.kiid);
+        return;
+      case "zone-fill":
+      case "zone-unfill":
+        this.deps.zones.fill(zonesOf(target), id === "zone-unfill");
+        return;
+      case "zone-merge":
+        this.deps.zones.merge(zonesOf(target));
+        return;
+      case "zone-duplicate":
+        if (target && !Array.isArray(target)) this.deps.zones.duplicate(target.kiid);
+        return;
+      case "zone-similar":
+        if (target && !Array.isArray(target)) this.deps.zones.similar(target.kiid);
+        return;
+      case "zone-priority:top":
+      case "zone-priority:raise":
+      case "zone-priority:lower":
+      case "zone-priority:bottom":
+        if (target && !Array.isArray(target)) this.deps.zones.priority(target.kiid, id.slice(14) as "top" | "raise" | "lower" | "bottom");
+        return;
+      case "zone-manager":
+        this.deps.zones.manager();
+        return;
+      case "corner:add":
+      case "corner:remove":
+      case "corner:chamfer":
+        this.deps.editCorner(id.slice(7) as PointEditCorner, world);
         return;
       case "unfill-zones":
         this.deps.fillZones(true);

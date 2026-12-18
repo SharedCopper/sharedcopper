@@ -27,6 +27,8 @@ import type { TrackViaDialog } from "./collab/track-via-dialog";
 import type { CleanupDialog } from "./collab/cleanup-dialog";
 import type { BoardFindPanel } from "./collab/find-panel";
 import type { NetInspectorPanel } from "./collab/net-inspector";
+import type { PlacementAreasDialog } from "./collab/placement-areas-dialog";
+import type { ZoneManagerPanel } from "./collab/zone-manager";
 import type { BoardStatsPanel } from "./collab/board-stats";
 import type { InspectReportPanel } from "./collab/inspect-report";
 import type { TeardropsDialog } from "./collab/teardrops-dialog";
@@ -787,6 +789,8 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   boardSetup = api.boardSetup;
   boardFind = api.find;
   netInspector = api.netInspector;
+  zoneManager = api.zoneManager;
+  placementAreas = api.placementAreas;
   boardStats = api.boardStats;
   inspectReport = api.inspectReport;
   startMeasure = api.startMeasure;
@@ -844,6 +848,8 @@ let teardrops: TeardropsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
 let boardFind: BoardFindPanel | null = null;
 let netInspector: NetInspectorPanel | null = null;
+let zoneManager: ZoneManagerPanel | null = null;
+let placementAreas: PlacementAreasDialog | null = null;
 let boardStats: BoardStatsPanel | null = null;
 let inspectReport: InspectReportPanel | null = null;
 let startMeasure: (() => void) | null = null;
@@ -877,6 +883,7 @@ function openDocMenu() {
       [
         ...(boardFind ? [{ id: "find", label: "Find…", key: "Ctrl+F", accel: "" }] : []),
         ...(netInspector ? [{ id: "net-inspector", label: "Net Inspector" }] : []),
+        ...(zoneManager ? [{ id: "zone-manager", label: "Zone Manager" }] : []),
         ...(boardStats ? [{ id: "board-stats", label: "Board Statistics" }] : []),
         ...(inspectReport
           ? [
@@ -891,6 +898,7 @@ function openDocMenu() {
         ...(teardrops ? [{ id: "teardrops", label: "Edit Teardrops…" }] : []),
         ...(cleanup ? [{ id: "cleanup", label: "Cleanup Tracks & Vias…" }] : []),
         ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
+        ...(placementAreas ? [{ id: "placement-areas", label: "Generate Placement Rule Areas…" }] : []),
       ],
       [
         ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
@@ -913,6 +921,8 @@ function openDocMenu() {
       if (id === "board-setup") void boardSetup?.show();
       else if (id === "find") boardFind?.show();
       else if (id === "net-inspector") void netInspector?.show();
+      else if (id === "zone-manager") void zoneManager?.show();
+      else if (id === "placement-areas") void placementAreas?.open();
       else if (id === "board-stats") void boardStats?.show();
       else if (id === "inspect-clearance") void inspectReport?.clearance(selectionKiids());
       else if (id === "inspect-constraints") void inspectReport?.constraints(selectionKiids());

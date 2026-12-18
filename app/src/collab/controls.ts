@@ -206,6 +206,10 @@ export class Entry {
     return this.kindNow;
   }
 
+  get label() {
+    return this.labelEl.textContent ?? "";
+  }
+
   setLabel(text: string) {
     this.labelEl.textContent = text;
   }

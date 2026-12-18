@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Zone tools on top of the core (core-harness/src/zones.h):
+// The zone tool on top of the core (core-harness/src/zones.h):
 //
 //  - ZoneDrawTool (KiCad's "Add Filled Zone", Ctrl+Shift+Z): each click adds a corner, the leader
 //    follows the pointer with KiCad's polygon geometry manager (45° or free; / toggles), a click on
 //    the first corner or a double click closes the outline and creates the zone with the settings
 //    in the zone panel, filled (or a rule area, Ctrl+Shift+K). Backspace removes the last corner,
 //    Escape abandons the outline. With cutoutOf set (pcbnew's Add Zone Cutout, Shift+C), the
-//    outline is taken out of that zone instead, and the next cutout comes out of what is left.
-//  - ZoneEditor: corner handles on the selected zone (KiCad's point editor): drag a corner to move
-//    it, drag an edge's midpoint to add a corner, Delete removes the hovered corner; the zone is
-//    refilled in the same commit.
+//    outline is taken out of that zone instead, and the next cutout comes out of what is left. With
+//    similarTo set (pcbnew's Add a Similar Zone), the new zones have that zone's settings.
 //
-// The outline in progress is drawn on the overlay and sent as presence; creating or editing a zone
-// is one commit in the core, so one op group for the collaborators (the fill travels with it).
+// The outline in progress is drawn on the overlay and sent as presence; creating a zone is one commit
+// in the core, so one op group for the collaborators (the fill travels with it). A zone's corners are
+// edited by pcbnew's point editor (point-edit.ts).
 
 import type { CoreClient } from "../client";
-import type { EditResult, Pt, ZoneDrawState, ZoneInfo, ZoneSettings } from "../protocol";
+import type { EditResult, Pt, ZoneDrawState, ZoneSettings } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
 import { modsOf, MoveQueue } from "./route";
 import type { CollabSession } from "./session";
@@ -49,6 +48,8 @@ export class ZoneDrawTool implements ToolHandler {
   mode: "45" | "free" = "45";
   /** pcbnew's Add Zone Cutout: the zone the next outline is cut out of. */
   cutoutOf: string | null = null;
+  /** pcbnew's Add a Similar Zone: the zone whose settings the next ones get. */
+  similarTo: string | null = null;
   private busy: Promise<unknown> = Promise.resolve();
   private readonly moves: MoveQueue;
   private lastPresence = 0;
@@ -106,7 +107,11 @@ export class ZoneDrawTool implements ToolHandler {
         const r = await this.core.request("sharedcopper.zone.v1.DrawBegin", {
           x: p.x,
           y: p.y,
-          settings: this.cutoutOf ? { cutout: this.cutoutOf, mode: this.mode } : { ...this.callbacks.newZoneSettings(), mode: this.mode },
+          settings: this.cutoutOf
+            ? { cutout: this.cutoutOf, mode: this.mode }
+            : this.similarTo
+              ? { similar: this.similarTo, mode: this.mode }
+              : { ...this.callbacks.newZoneSettings(), mode: this.mode },
         });
         this.update(r);
         return r;
@@ -211,121 +216,5 @@ export class ZoneDrawTool implements ToolHandler {
         polygon: { layerName: "", points: r.points ?? [], leader: [...(r.leader ?? []), ...(r.loop ?? [])] },
       });
     }
-  }
-}
-
-/** Corner editing of the selected zone (pcbnew's point editor for zones). */
-export class ZoneEditor {
-  zone: ZoneInfo | null = null;
-  /** The outline while a handle is dragged (drawn instead of the zone's). */
-  private dragged: Pt[] | null = null;
-  private drag: { index: number; insert: boolean } | null = null;
-  hover = -1;
-
-  constructor(
-    private readonly core: CoreClient,
-    private readonly view: BoardView,
-    private readonly session: CollabSession,
-    private readonly snap: (p: Point) => Point,
-  ) {}
-
-  async show(kiid: string | null) {
-    this.zone = kiid ? (await this.core.request("sharedcopper.zone.v1.Info", { kiid })).info : null;
-    this.dragged = null;
-    this.drag = null;
-  }
-
-  /** Handles: corners, then edge midpoints, in CSS pixels. */
-  private handles(): { x: number; y: number; index: number; insert: boolean }[] {
-    const pts = this.dragged ?? this.zone?.outline ?? [];
-    const out: { x: number; y: number; index: number; insert: boolean }[] = [];
-    pts.forEach(([x, y], i) => {
-      const p = this.view.worldToCss(x, y);
-      if (p) out.push({ ...p, index: i, insert: false });
-    });
-    pts.forEach(([x, y], i) => {
-      const [nx, ny] = pts[(i + 1) % pts.length];
-      const p = this.view.worldToCss((x + nx) / 2, (y + ny) / 2);
-      if (p) out.push({ ...p, index: i + 1, insert: true });
-    });
-    return out;
-  }
-
-  /** The handle under a CSS point (corners first), or null. */
-  handleAt(css: Point) {
-    if (!this.zone) return null;
-    let best: { index: number; insert: boolean; d: number } | null = null;
-    for (const h of this.handles()) {
-      const d = Math.hypot(h.x - css.x, h.y - css.y);
-      if (d <= 7 && (!best || d < best.d || (best.insert && !h.insert))) best = { index: h.index, insert: h.insert, d };
-    }
-    return best;
-  }
-
-  begin(handle: { index: number; insert: boolean }) {
-    if (!this.zone) return;
-    this.drag = handle;
-    this.dragged = this.zone.outline.map((p) => [p[0], p[1]] as Pt);
-    if (handle.insert) this.dragged.splice(handle.index, 0, this.dragged[handle.index - 1]);
-  }
-
-  move(world: Point) {
-    if (!this.drag || !this.dragged) return;
-    const p = this.snap(world);
-    this.dragged[this.drag.index] = [p.x, p.y];
-    this.session.presence({ polygon: { layerName: "", points: [...this.dragged, this.dragged[0]], leader: [] } });
-  }
-
-  async end(world: Point) {
-    if (!this.drag || !this.dragged || !this.zone) return null;
-    this.move(world);
-    const outline = this.dragged;
-    const kiid = this.zone.kiid;
-    this.drag = null;
-    const r = await this.session.edit(
-      () => this.core.request("sharedcopper.zone.v1.SetOutline", { kiid, outline, holes: this.zone?.holes ?? [], refill: true }),
-      { refill: [kiid] },
-    );
-    this.session.presence({ polygon: null });
-    await this.show(kiid);
-    return r;
-  }
-
-  /** Delete the corner under the pointer (a zone keeps at least 3). */
-  async deleteCorner(index: number) {
-    if (!this.zone || this.zone.outline.length <= 3) return null;
-    const outline = this.zone.outline.filter((_, i) => i !== index);
-    const kiid = this.zone.kiid;
-    const r = await this.session.edit(
-      () => this.core.request("sharedcopper.zone.v1.SetOutline", { kiid, outline, holes: this.zone?.holes ?? [], refill: true }),
-      { refill: [kiid] },
-    );
-    await this.show(kiid);
-    return r;
-  }
-
-  get dragging() {
-    return !!this.drag;
-  }
-
-  paint(ctx: CanvasRenderingContext2D) {
-    if (!this.zone) return;
-    ctx.save();
-    if (this.dragged) {
-      ctx.strokeStyle = this.session.color;
-      ctx.setLineDash([6, 4]);
-      ctx.lineWidth = 1.5;
-      strokeWorld(ctx, this.view, this.dragged, true);
-      ctx.setLineDash([]);
-    }
-    for (const h of this.handles()) {
-      ctx.fillStyle = h.insert ? "#ffffff80" : "#ffffff";
-      ctx.strokeStyle = "#000000";
-      ctx.lineWidth = 1;
-      const s = h.insert ? 3 : 4;
-      ctx.fillRect(h.x - s, h.y - s, 2 * s, 2 * s);
-      ctx.strokeRect(h.x - s, h.y - s, 2 * s, 2 * s);
-    }
-    ctx.restore();
   }
 }

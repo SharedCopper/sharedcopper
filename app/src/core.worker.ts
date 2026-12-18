@@ -226,6 +226,15 @@ interface KiCadCore {
   zoneSetOutline(board: number, kiid: string, outlineJson: string, refill: boolean): string;
   zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
   zoneRefillStale(board: number, opsJson: string, exceptJson: string): string;
+  zoneList(board: number): string;
+  zonePriority(board: number, kiid: string, move: string): string;
+  zoneReorder(board: number, kiid: string, move: string, amongJson: string): string;
+  zoneAutoPriorities(board: number): string;
+  zoneMerge(board: number, kiidsJson: string): string;
+  zoneDuplicate(board: number, kiid: string, settingsJson: string): string;
+  zonePlacementSources(board: number): string;
+  zonePotentialAreas(board: number): string;
+  zoneGenerateAreas(board: number, json: string): string;
   footprintPreview(libDir: string, name: string): string;
   editAddFootprint(board: number, libDir: string, name: string, x: number, y: number, optsJson: string): string;
   editExchangeFootprints(board: number, libRoot: string, requestJson: string): string;
@@ -1560,6 +1569,33 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.zone.v1.RefillStale"({ ops, except }) {
     return edit((c, b) => c.zoneRefillStale(b, JSON.stringify(ops), JSON.stringify(except ?? [])));
+  },
+  "sharedcopper.zone.v1.List"() {
+    return JSON.parse(need().zoneList(needBoard()));
+  },
+  "sharedcopper.zone.v1.Priority"({ kiid, move }) {
+    return edit((c, b) => c.zonePriority(b, kiid, move));
+  },
+  "sharedcopper.zone.v1.Reorder"({ kiid, move, among }) {
+    return edit((c, b) => c.zoneReorder(b, kiid, move, JSON.stringify(among)));
+  },
+  "sharedcopper.zone.v1.AutoPriorities"() {
+    return edit((c, b) => c.zoneAutoPriorities(b));
+  },
+  "sharedcopper.zone.v1.Merge"({ kiids }) {
+    return edit((c, b) => c.zoneMerge(b, JSON.stringify(kiids)));
+  },
+  "sharedcopper.zone.v1.Duplicate"({ kiid, settings }) {
+    return edit((c, b) => c.zoneDuplicate(b, kiid, JSON.stringify(settings)));
+  },
+  "sharedcopper.zone.v1.PlacementSources"() {
+    return JSON.parse(need().zonePlacementSources(needBoard()));
+  },
+  "sharedcopper.zone.v1.PotentialAreas"() {
+    return JSON.parse(need().zonePotentialAreas(needBoard()));
+  },
+  "sharedcopper.zone.v1.GenerateAreas"(req) {
+    return edit((c, b) => c.zoneGenerateAreas(b, JSON.stringify(req)));
   },
 
   // KiCad's selection tool in the core (selection.h); the core keeps the selection across canvases

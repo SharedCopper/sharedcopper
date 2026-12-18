@@ -1451,6 +1451,64 @@ Findings (increment c4):
 - Patch 0129's first build: `no viable conversion from ... unique_ptr<DRAWING_TOOL::DIMENSION_RUN>` in makeRun():
   a run's class must be declared above makeRun() (its methods may stay below).
 
+**Increment b (zones)**, started 2026-12-17, Claude. Worktree
+`C:\Users\camer\.t3\worktrees\SharedCopper\m11-b-1ebe0c09b6b26314` (branch `m11-b`), KiCad clone in its `upstream/kicad`
+(branch `m11b-web`), sentinel tree `~/build/SharedCopper-432d498c`. Checked against master 2026-12-17: cutouts, keepout rule
+areas, multi-layer zones and automatic refill are there (2026-12-12, `plans/m4-followups.md` items 1, 9 and 10). Missing:
+the zone manager and priorities beyond the number field; a hole's corners (the page's own corner handles edited only the
+outline); most of the zone dialog's settings; Merge, Duplicate and Add a Similar Zone; placement rule areas; copper
+thieving, which the pinned KiCad has (`ZONE_FILL_MODE::COPPER_THIEVING`), so it is in.
+
+Sub-increments (Claude, 2026-12-17):
+- **b1 Zone manager, holes, and the zone dialog**: the manager, the Zone Priority menu, pcbnew's point editor on zones
+  (outline and holes) with Create, Remove and Chamfer Corner, every setting of Copper Zone Properties, Merge Zones,
+  Duplicate Zone onto Layer, Add a Similar Zone, fill and unfill the selected zones, unique names and automatic priorities.
+- **b2 Placement rule areas and copper thieving**: the rule area dialog's placement source, Generate Placement Rule
+  Areas, the thieving tool and its settings. (The core functions and the KiCad patches for it are in b1.)
+
+Decisions (Claude, 2026-12-17):
+- The Zone Manager is a card beside the board, not a modal draft: each action is one op group, refilled with it, and one
+  undo step. A draft held by one person while others edit would overwrite their changes on OK.
+- Its moves keep KiCad's rule: every copper zone is numbered afresh, the last 0. The Zone Priority menu's moves are
+  relative to the zones it overlaps, as pcbnew's.
+- The page's own zone corner editor (`ZoneEditor`) is gone: pcbnew's point editor draws and drags the handles, as it does
+  for graphic shapes since c2. An edge's handle now moves the edge, as in pcbnew; Insert (or the menu) adds a corner.
+  Delete on a hovered corner stays (the web's own).
+- A new zone with Priority blank gets the lowest priority no other zone has, as pcbnew's.
+
+- b1 and b2 share one `m10-all.sh` run: a full run takes about 3 hours of sentinel's shared test lock, which M11 h needs
+  too, and b2 is page code only. They merge together, as a core commit and a page commit.
+- The thermal relief gap and spoke width stay editable whatever the zone's pad connection, as in KiCad (a pad or footprint
+  can ask for reliefs the zone doesn't).
+
+Steps (b1):
+- [x] KiCad patches 0133 to 0138 (renumber if another thread takes 0133 first)
+- [x] Core (`zones.h`, `point_edit.h`), protocol, page (`zone-manager.ts`, `zone-dialog.ts`)
+- [x] `scripts/zones/edits.sh`: three copies, native == wasm, kicad-cli's save is ours (65/65)
+- [x] `scripts/zone-manager-test.sh` (two browsers, Cairo and WebGPU, 12/12); layout Z1 to Z8
+- [x] Gemini 4 Neon review of the new UI text and the guide
+- [ ] Every suite (`m10-all.sh`), merge, CI
+
+Steps (b2):
+- [x] The rule area dialog's placement; Generate Placement Rule Areas; Draw Copper Thieving Zone and its settings
+- [x] Gemini 4 Neon review
+- [x] Two-browser steps for them (M11, M12)
+- [ ] Every suite, merge, CI
+
+Findings (b, 2026-12-17; details in `docs/build/m11-results.md`):
+- KiCad's Auto-assign swaps zones that nothing ranks on every run; kept as KiCad's (`docs/upstream/README.md`).
+- Generated placement areas were on all 32 copper layers until a reload: listed so, and kicad-cli's re-save sorted the
+  zones differently (`scripts/zones/edits.sh`: "kicad-cli's save DIFFERS", zones CH2/CH3 swapped). Fixed in 0136.
+- The Copper Zones card took a layer chip clicked before the selected zone's settings arrived as the next zone's (layout
+  Z1m: the zone ended on F.Cu only). The card is the selected zone's once they are in.
+- native != wasm in `edits.sh` (step 19, after the second Auto-assign: "s19/result/refilled 5 | 4", then other KIIDs
+  from step 46): the board's zone bounding-box cache is keyed by address, and the before-states `StaleZones` builds are
+  freed and made again at one address, so later ones read the first one's box. 0138 drops the entry when a zone is made.
+- The Zone Manager's rows had the net lists' `.net-row { display: flex }`, so the table's columns didn't line up.
+
+Left for later (not in b): Multi-Channel Repeat Layout and linked layouts; pcbnew's graphic zones on non-copper layers;
+Create Zone from Selection and Create Rule Area from Selection.
+
 Increment f (inspection) — done 2026-12-16 (f1-f6 merged), [M11f: inspection](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:913513ae-1f9c-4ddd-91b9-b27e7ef3ab3a);
 worktree `C:\Users\camer\.t3\worktrees\SharedCopper\m11-f-8ea0591a85ad1567` (branch `m11-f`), KiCad clone in its
 `upstream/kicad` (branch `m11f-web`: the pin and `patches/kicad/` applied), sentinel tree `~/build/SharedCopper-05442b0f`

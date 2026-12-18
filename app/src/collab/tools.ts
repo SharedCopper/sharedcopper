@@ -25,7 +25,6 @@ import type { CollabSession } from "./session";
 import { PopupMenu, type MenuItem } from "./menu";
 import { MoveQueue, routePresence } from "./route";
 import type { PointEditor } from "./point-edit";
-import type { ZoneEditor } from "./zone";
 
 type Point = { x: number; y: number };
 type Box = [number, number, number, number];
@@ -149,9 +148,7 @@ export class SelectMoveTool implements ToolHandler {
   selection: string[] = [];
   /** Latest ItemInfo for every selected item. */
   selectedItems: ItemInfo[] = [];
-  /** Corner handles of a selected zone (set by the page). */
-  zoneEditor: ZoneEditor | null = null;
-  /** pcbnew's point editor on selected graphic shapes (set by the page). */
+  /** pcbnew's point editor on selected graphic shapes and zones (set by the page). */
   pointEditor: PointEditor | null = null;
   /** The selection box being dragged (world nm), for the overlay. */
   box: SelectionBox | null = null;
@@ -171,8 +168,7 @@ export class SelectMoveTool implements ToolHandler {
   private readonly longPress = new LongClick();
   /** Modifiers held now (the long click reads them when it fires, as pcbnew's wxGetMouseState). */
   private heldMods = 0;
-  private handleDrag: { index: number; insert: boolean } | null = null;
-  /** A press on a shape's handle: the point editor drags it. */
+  /** A press on a shape's or zone's handle: the point editor drags it. */
   private pointDrag = false;
   private drag: MoveDrag | null = null;
   private rdrag: { began: Promise<boolean>; moves: MoveQueue; hover: boolean } | null = null;
@@ -217,10 +213,8 @@ export class SelectMoveTool implements ToolHandler {
       void this.dropKeyboardDrag(world);
       return Promise.resolve(false);
     }
-    this.handleDrag = this.zoneEditor?.handleAt(css) ?? null;
     // The second press of a double click is not a click of its own (wx reports a double click)
     this.pressAt = { world, css, consumed: false, second: e.detail >= 2 };
-    if (this.handleDrag) return Promise.resolve(true);
     // pcbnew's point editor takes a press on the handle under the pointer
     if (this.pointEditor?.hovered && !this.pressAt.second) {
       this.pointDrag = true;
@@ -242,15 +236,6 @@ export class SelectMoveTool implements ToolHandler {
       return;
     }
     this.pointEditor?.hover(world, this.heldMods);
-    if (!this.zoneEditor?.zone) return;
-    // Relative to the stage (worldToCss's frame), not the canvas, which moves with pending zooms and pans
-    const r = this.view.canvas.parentElement!.getBoundingClientRect();
-    const h = this.zoneEditor.handleAt({ x: e.clientX - r.left, y: e.clientY - r.top });
-    const idx = h && !h.insert ? h.index : -1;
-    if (idx !== this.zoneEditor.hover) {
-      this.zoneEditor.hover = idx;
-      this.view.canvas.style.cursor = idx >= 0 || h ? "move" : "";
-    }
   }
 
   click(world: Point, css: Point, e: PointerEvent) {
@@ -266,10 +251,6 @@ export class SelectMoveTool implements ToolHandler {
     this.pressAt = null;
     if (this.swallowClick) {
       this.swallowClick = false;
-      return;
-    }
-    if (this.handleDrag) {
-      this.handleDrag = null;
       return;
     }
     if (this.pointDrag) {
@@ -339,7 +320,7 @@ export class SelectMoveTool implements ToolHandler {
     this.longPress.stop();
     const at = this.pressAt;
     this.pressAt = null;
-    if (this.handleDrag || this.pointDrag) return "item";
+    if (this.pointDrag) return "item";
     if (!at || at.consumed) return "none";
     const start = at.world;
     const mods = modsOf(e);
@@ -374,11 +355,6 @@ export class SelectMoveTool implements ToolHandler {
       this.pointEditor?.drag(world, this.heldMods);
       return;
     }
-    if (this.handleDrag && this.zoneEditor) {
-      if (!this.zoneEditor.dragging) this.zoneEditor.begin(this.handleDrag);
-      this.zoneEditor.move(world);
-      return;
-    }
     if (this.rdrag) {
       this.rdrag.moves.push({ x: world.x, y: world.y });
       return;
@@ -399,12 +375,6 @@ export class SelectMoveTool implements ToolHandler {
     if (this.pointDrag) {
       this.pointDrag = false;
       await this.pointEditor?.up(world, this.heldMods);
-      return;
-    }
-    if (this.handleDrag && this.zoneEditor) {
-      this.handleDrag = null;
-      await this.zoneEditor.end(world);
-      await this.refresh();
       return;
     }
     if (this.rdrag) {
@@ -521,8 +491,6 @@ export class SelectMoveTool implements ToolHandler {
       this.rdrag ||
       this.kbd ||
       this.box ||
-      this.handleDrag ||
-      this.zoneEditor?.dragging ||
       this.pointEditor?.dragging
     );
   }
@@ -718,11 +686,9 @@ export class SelectMoveTool implements ToolHandler {
 
   /** Delete: the zone corner under the pointer, else what EDIT_TOOL::Remove takes. */
   async deleteAtPointer() {
-    if (this.zoneEditor?.zone && this.zoneEditor.hover >= 0) {
-      const r = await this.zoneEditor.deleteCorner(this.zoneEditor.hover);
-      this.zoneEditor.hover = -1;
-      await this.refresh();
-      return r;
+    const zone = this.selectedItems.length === 1 && this.selectedItems[0].class === "ZONE";
+    if (zone && this.pointEditor?.hovered && (await this.pointEditor.probe(this.pointer))?.remove) {
+      return this.pointEditor.corner("remove", this.pointer);
     }
     return this.deleteSelection();
   }
@@ -944,15 +910,12 @@ export class SelectMoveTool implements ToolHandler {
     const alive = infos.filter((i): i is ItemInfo => !!i);
     this.selectedItems = alive;
     this.session.presence({ selection: this.selection, boxes: alive.map((i) => i.bbox) });
-    if (this.zoneEditor && !this.zoneEditor.dragging) {
-      await this.zoneEditor.show(alive.length === 1 && alive[0].class === "ZONE" ? alive[0].kiid : null);
-    }
     this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null, alive);
-    // The selected shapes', dimensions', reference images' and generators' handles (the core shows them for
-    // graphic shapes, text boxes, dimensions, reference images, tuning patterns and via stitch areas only). Not
+    // The selected shapes', zones', dimensions', reference images' and generators' handles (the core shows them for
+    // graphic shapes, zones, text boxes, dimensions, reference images, tuning patterns and via stitch areas only). Not
     // awaited: the page's listeners (the schematic's cross-probe) take the selection as it is published
     void this.pointEditor?.selectionChanged(
-      alive.some((i) => i.class === "PCB_SHAPE" || i.class === "PCB_GENERATOR" || i.class === "PCB_REFERENCE_IMAGE" || i.class.startsWith("PCB_DIM_")),
+      alive.some((i) => i.class === "PCB_SHAPE" || i.class === "ZONE" || i.class === "PCB_GENERATOR" || i.class === "PCB_REFERENCE_IMAGE" || i.class.startsWith("PCB_DIM_")),
     );
   }
 

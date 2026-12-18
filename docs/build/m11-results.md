@@ -435,6 +435,74 @@ and its deploy test included: all 53 steps green on the first run, sch-symbols G
 `5ff86de` was stopped after the item-properties smoke showed kicad-cli's re-save of a front/inner/back padstack
 differing: patch 0093 and the smoke's round padstack.)
 
+## Increment b: zones (the Zone Manager, holes, placement rule areas, copper thieving)
+
+KiCad patches 0133-0138. 0133 gives pcbnew's point editor zones without a frame: their outline and holes, and Create,
+Remove and Chamfer Corner under the conditions its menu offers them. The page's own zone corner editor is gone. 0134
+orders AutoAssignZonePriorities()'s ties by UUID. 0135 moves the Zone Priority moves, Merge Zones, and the first unused
+priority into `zone_edits.cpp`, taking the board and a commit. 0136 moves Generate Placement Rule Areas' search and
+generation out of the multichannel tool. 0137 keeps a zone's hatch smoothing level and a linked placement area through
+the IPC API's round trip, which the ops use. 0138 keeps a new zone from reading a freed zone's bounding box.
+
+The core (`core-harness/src/zones.h`): every setting of Copper Zone Properties and Rule Area Properties, with the
+placement source and the thieving pattern. Also the Zone Manager's list, moves, and Auto-assign; the Zone Priority
+menu; Merge Zones; Duplicate Zone onto Layer; Add a Similar Zone; fill and unfill of the selected zones; unique names;
+and Generate Placement Rule Areas. Each is one op group, with the automatic refill in it. The page: the Zone Manager
+(`app/src/collab/zone-manager.ts`, a card), the zone dialog (`zone-dialog.ts`), Generate Placement Rule Areas
+(`placement-areas-dialog.ts`), the Thieving kind, and the Zones and Zone Priority menus.
+
+Findings:
+- KiCad's Auto-assign doesn't settle: zones nothing ranks swap on every run (an upstream candidate). The page keeps
+  KiCad's result and says what it did.
+- An area made by Generate Placement Rule Areas was on all 32 copper layers in memory, but on the board's own after a
+  reload. The Zone Manager listed 32 layers, and kicad-cli's re-save sorted the zones differently. 0136 puts it on the
+  board's copper layers.
+- Duplicate Zone onto Layer gives the copy the original's UUID in pcbnew (`make_unique<ZONE>( *oldZone )`). The core
+  gives it a new one (an upstream candidate).
+- Native and wasm refilled different zones after Auto-assign (5 against 4). The board caches zone bounding boxes by
+  address until the next commit, and the before-states the core builds to find what an edit touched are freed and
+  made again, often at one address, so each read the first one's box; which address comes back depends on the
+  allocator. 0138 drops the entry when a zone is made (an upstream candidate).
+- A new zone with Priority blank gets the lowest priority no copper zone has (often 0, at the bottom), as in pcbnew.
+- The Copper Zones card took a layer click made before the selected zone's settings arrived as the next zone's. It
+  now becomes the selected zone's card only once they are in (layout Z1m).
+
+### Core (`scripts/zones/edits.sh`)
+
+65 steps on three copies of the multichannel mixer demo, native and wasm. They cover zones drawn, one similar to
+another; the Zone Priority menu; the Zone Manager's moves, with and without a filter; Auto-assign twice; and Merge
+Zones, refused, merged, undone, and over three zones. Also a cutout whose corners are added, dragged, chamfered, and
+removed until the hole goes; every setting of the zone dialog, with its refusals; Duplicate Zone; fill and unfill;
+and a thieving zone, its pattern changed, and a refused second layer. And a rule area placing a sheet's footprints,
+then a group's, and Generate Placement Rule Areas, replacing, grouping, and refused. All 65 converge, native ==
+wasm, and kicad-cli's own save of the final board is ours.
+
+### Two browsers (`scripts/zone-manager-test.sh`, Cairo and WebGPU)
+
+M1-M12, 12/12 on both renderers:
+- M1: the Zone Manager and its filters.
+- M2: a zone with Priority blank.
+- M3: Move up and Move to top, Bob's list following.
+- M4: Auto-assign.
+- M5: Copper Zone Properties, with a refusal that keeps it open.
+- M6: Duplicate Zone onto Layer.
+- M7: a cutout's corners with the mouse, Insert, and the menu.
+- M8: Add a Similar Zone and Merge Zones.
+- M9: Zone Priority from the menu.
+- M11: Rule Area Properties' placement and Generate Placement Rule Areas.
+- M12: a copper thieving zone.
+- M10: Delete, confirmed inline.
+
+Each change is one op group, and Bob has the same board. Layout Z1-Z8 pass with pcbnew's point editor on zones.
+
+### Size
+
+`kicad-web-core.wasm` 45.89 MiB raw (48,118,415 bytes), +170,005 over c5's.
+
+### Every existing suite
+
+PENDING
+
 ## Increment c1: pcbnew's drawing tools for graphic shapes
 
 KiCad patches 0094-0095. pcbnew's own DRAWING_TOOL runs in the core one UI event per call

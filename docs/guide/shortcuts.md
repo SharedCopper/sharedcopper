@@ -42,7 +42,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 
 | Keys | Action |
 |---|---|
-| `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, or table |
+| `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, or zone |
 | `M` | Move selection or item under pointer: it follows the pointer until you click (`Esc` puts it back) |
 | `D` | Drag with the router: tracks and vias drag 45°, a footprint's tracks follow it; anything else moves as with `M` |
 | `R` | Rotate counter-clockwise by the rotation angle, 90° unless changed (in place, while dragging, or while placing a footprint) |
@@ -89,9 +89,11 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+B` | Unfill all copper zones |
 | `/` or `Shift+Space` | Toggle 45° or free angle while drawing a zone |
 | `Backspace` | Undo last zone corner while drawing |
-| `End` | Close and fill zone while drawing |
+| `End` | Close the outline while drawing (fills copper zones) |
 | `Ctrl+Shift+K` | Draw a rule area (keepout) |
 | `Shift+C` | Add a cutout to the selected zone |
+| `Insert` or `F1` | Create Corner on the edge of the selected zone, polygon, or line at the pointer (`F1` on macOS only) |
+| `Delete` or `Backspace` | Remove Corner: the selected zone's corner at the pointer |
 
 ### Length tuning
 

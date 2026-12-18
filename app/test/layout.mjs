@@ -801,7 +801,8 @@ try {
     await A.page.keyboard.press("Escape");
     await waitIn(A, () => document.getElementById("tool-select").getAttribute("aria-pressed") === "true");
     await ev(A, (k) => window.sharedcopper.collab.selectZone(k), Z);
-    await waitIn(A, () => document.querySelector('#zone-layers [data-layer="2"]')?.getAttribute("aria-checked") === "true", null, 5000).catch(() => {});
+    // (the card is Z's once its settings are in)
+    await waitIn(A, () => document.getElementById("zone-title").textContent === "Selected zone settings", null, 5000).catch(() => {});
     await A.page.click('#zone-layers [data-layer="0"]');
     await waitIn(B, (k) => window.sharedcopper.collab.zoneInfo(k).then((i) => i.settings.layers.length === 2), Z, 8000).catch(() => {});
     await settle();
@@ -821,13 +822,13 @@ try {
       layers: both.settings.layers, filled: both.filled, banner, back: back.settings.layers, ...(await converged("Z1m")) });
   }
 
-  // ---- Z2: Alice drags a corner of the zone (select tool, corner handles)
+  // ---- Z2: Alice drags a corner of the zone (select tool, pcbnew's point editor)
   {
     await A.page.evaluate(() => document.activeElement?.blur());
     await A.page.keyboard.press("Escape");
     await waitIn(A, () => document.getElementById("tool-select").getAttribute("aria-pressed") === "true");
     await ev(A, (k) => window.sharedcopper.collab.selectZone(k), Z);
-    await waitIn(A, () => !!window.sharedcopper.collab.zoneEditor.zone);
+    await waitIn(A, () => window.sharedcopper.collab.pointEditor.state.active);
     const before = await ev(B, (k) => window.sharedcopper.collab.zoneInfo(k), Z);
     const [cx, cy] = before.outline[2];
     const p = await toClient(A, cx, cy);
@@ -911,7 +912,7 @@ try {
     step({ name: "Z6 Alice draws a zone over Z: Z refilled by Alice in the same op group (refill on by default)",
       ok: onByDefault && oneStep && group.some((o) => o.kind === "add" && o.type === "ZONE") && group.some((o) => o.kiid === Z && o.kind === "modify"),
       onByDefault, oneStep, otherNet, group, ...(await converged("Z6")) });
-    await A.page.fill('#zone-form input[name="priority"]', "0");
+    await A.page.fill('#zone-form input[name="priority"]', "");
 
     await A.page.evaluate(() => document.activeElement?.blur());
     await A.page.keyboard.press("Escape");

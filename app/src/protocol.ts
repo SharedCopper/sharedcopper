@@ -1120,12 +1120,63 @@ export interface ZoneSettings {
   padConnection?: "thermal" | "solid" | "none" | "pth" | "inherited";
   thermalGap?: number;
   thermalSpokeWidth?: number;
-  fillMode?: "solid" | "hatch";
+  /** "thieving": copper stamps for even plating (no net, one layer). */
+  fillMode?: "solid" | "hatch" | "thieving";
+  locked?: boolean;
+  cornerSmoothing?: "none" | "chamfer" | "fillet";
+  cornerRadius?: number;
+  /** How the outline is drawn ("invisible": as a file has it, not offered). */
+  borderStyle?: "none" | "edge" | "full" | "invisible";
+  borderPitch?: number;
+  hatchThickness?: number;
+  hatchGap?: number;
+  /** Degrees. */
+  hatchOrientation?: number;
+  hatchSmoothingLevel?: number;
+  hatchSmoothingValue?: number;
+  /** The layers whose hatch is moved (all of them: the others' offsets go). */
+  hatchOffsets?: { layer: number; x: number; y: number }[];
+  thieving?: {
+    pattern?: "dots" | "squares" | "hatch";
+    elementSize?: number;
+    gap?: number;
+    lineWidth?: number;
+    stagger?: boolean;
+    orientation?: number;
+  };
   islandRemoval?: "always" | "never" | "area";
   minIslandArea?: number;
   /** A rule area (pcbnew's Draw Rule Area): no net, not filled; what it keeps out. */
   ruleArea?: boolean;
   keepout?: { tracks?: boolean; vias?: boolean; pads?: boolean; zoneFills?: boolean; footprints?: boolean };
+  /** A placement rule area: whose footprints it holds (a sheet's, a component class's or a group's). */
+  placement?: { enabled?: boolean; sourceType?: ZonePlacementType; source?: string };
+}
+
+export type ZonePlacementType = "sheet" | "class" | "group" | "block";
+
+/** A zone in the Zone Manager. Only "copper" ones have a priority among the others, highest first. */
+export interface ZoneRow {
+  kiid: string;
+  kind: "copper" | "rule" | "thieving" | "teardrop" | "graphic";
+  name: string;
+  net: string;
+  layers: number[];
+  priority: number;
+  filled: boolean;
+  locked: boolean;
+  placement?: { sourceType: ZonePlacementType; source: string };
+}
+
+/** A placement rule area that Generate Placement Rule Areas could make. */
+export interface ZonePotentialArea {
+  sourceType: ZonePlacementType;
+  source: string;
+  /** A sheet's file. */
+  sheetFile: string;
+  footprints: number;
+  /** The board has an area for it. */
+  exists: boolean;
 }
 
 export type Pt = [number, number];
@@ -1552,12 +1603,20 @@ export interface PointEditResult {
   dragging: boolean;
   /** The handles (nm). */
   points: Pt[];
+  /** The corner actions pcbnew's context menu offers at the pointer (zones, polygons and lines). */
+  corners?: Record<PointEditCorner, boolean>;
+  /** A zone's outline while it is dragged. */
+  outline?: Pt[];
   /** A drag's commit (one group). */
   ops?: CapturedOp[];
 }
 
+/** pcbnew's Create Corner, Remove Corner and Chamfer Corner. */
+export type PointEditCorner = "add" | "remove" | "chamfer";
+
 export type PointEditEvent =
   | { type: "motion" | "down" | "drag" | "up"; x: number; y: number; mods?: number }
+  | { type: "corner"; action: PointEditCorner; x: number; y: number; mods?: number }
   | { type: "cancel" };
 
 /** The footprint libraries' search index (scripts/fplib/bundle.mjs). */
@@ -2701,8 +2760,12 @@ export interface Requests {
   "sharedcopper.pointedit.v1.Begin": [Record<string, never>, PointEditResult];
   "sharedcopper.pointedit.v1.Event": [PointEditEvent, PointEditResult];
   "sharedcopper.pointedit.v1.End": [Record<string, never>, Record<string, never>];
-  /** settings.cutout: pcbnew's Add Zone Cutout, the outline is taken out of that zone. */
-  "sharedcopper.zone.v1.DrawBegin":[{ x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free"; cutout?: string } }, ZoneDrawState];
+  /** settings.cutout: pcbnew's Add Zone Cutout, the outline is taken out of that zone. settings.similar: its
+   *  Add a Similar Zone, the new zone has that one's settings. */
+  "sharedcopper.zone.v1.DrawBegin": [
+    { x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free"; cutout?: string; similar?: string } },
+    ZoneDrawState,
+  ];
   "sharedcopper.zone.v1.DrawMove": [RouterPoint, ZoneDrawState];
   "sharedcopper.zone.v1.DrawClick": [RouterPoint, ZoneDrawState];
   "sharedcopper.zone.v1.DrawUndo": [Record<string, never>, ZoneDrawState];
@@ -2712,6 +2775,27 @@ export interface Requests {
   "sharedcopper.zone.v1.SetSettings": [{ kiid: string; settings: ZoneSettings; refill: boolean }, EditResult];
   "sharedcopper.zone.v1.SetOutline": [{ kiid: string; outline: Pt[]; holes?: Pt[][]; refill: boolean }, EditResult];
   "sharedcopper.zone.v1.Fill": [{ kiids: string[]; unfill?: boolean }, EditResult & { ms?: number; zones?: number }];
+  /** The Zone Manager's zones, its order first. */
+  "sharedcopper.zone.v1.List": [Record<string, never>, { ok: boolean; error?: string; zones: ZoneRow[] }];
+  /** pcbnew's Zone Priority menu: above or below the zones it overlaps. */
+  "sharedcopper.zone.v1.Priority": [{ kiid: string; move: "top" | "raise" | "lower" | "bottom" }, EditResult];
+  /** The Zone Manager's moves, among the zones its filters show. */
+  "sharedcopper.zone.v1.Reorder": [{ kiid: string; move: "up" | "down" | "top" | "bottom"; among: string[] }, EditResult];
+  "sharedcopper.zone.v1.AutoPriorities": [Record<string, never>, EditResult];
+  /** Merge Zones: into the first (kiid); skipped: why others were left out. */
+  "sharedcopper.zone.v1.Merge": [{ kiids: string[] }, EditResult & { kiid?: string; skipped?: string[] }];
+  /** Duplicate Zone onto Layer: a copy with these settings, not filled. */
+  "sharedcopper.zone.v1.Duplicate": [{ kiid: string; settings: ZoneSettings }, EditResult & { kiid?: string }];
+  "sharedcopper.zone.v1.PlacementSources": [
+    Record<string, never>,
+    { ok: boolean; error?: string; sheets: string[]; classes: string[]; groups: string[] },
+  ];
+  /** pcbnew's Generate Placement Rule Areas: what it could make, and making some (kiids). */
+  "sharedcopper.zone.v1.PotentialAreas": [Record<string, never>, { ok: boolean; error?: string; areas: ZonePotentialArea[] }];
+  "sharedcopper.zone.v1.GenerateAreas": [
+    { areas: { sourceType: ZonePlacementType; source: string }[]; replaceExisting: boolean; groupItems: boolean },
+    EditResult & { kiids?: string[] },
+  ];
   /** pcbnew's "Automatically refill zones": the zones a local edit's @a ops left stale (but @a except),
    *  filled and merged with them into one op group. */
   "sharedcopper.zone.v1.RefillStale": [

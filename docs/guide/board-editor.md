@@ -232,9 +232,10 @@ cancel. Each drag is one undo step.
 ## Copper zones
 
 1. Click **Zone** in the toolbar or press `Z`.
-2. In the **Copper Zones** card (left sidebar), **New zone settings** opens so you can configure **Net**, **Layers**
-   (click the copper layers the zone is on: one or more, as in pcbnew's zone dialog), **Priority**, **Clearance**, **Min width**, **Pads** (**Thermal reliefs**, **Solid**, **Thermal for PTH**, **None**,
-   **Inherited**), **Relief gap**, **Spoke width**, **Fill** (**Solid** or **Hatched**), and **Name**.
+2. In the **Copper Zones** card (left sidebar), **New zone settings** opens. Set **Net**, **Layers** (one or more copper
+   layers), **Priority** (leave it blank for the lowest unused priority), **Clearance**, **Min width**, **Pads**,
+   **Relief gap**, **Spoke width**, **Fill** (**Solid** or **Hatched**), and **Name**, or click **All settings…** for
+   the full dialog (see [Zone properties](#zone-properties)).
 3. Click each corner of the outline (`/` or `Shift+Space` toggles 45° or free angle; `Backspace` removes the last
    corner). Double-click, press `End`, or click the first corner to close and fill the zone.
 
@@ -242,13 +243,33 @@ cancel. Each drag is one undo step.
 settings, and draw the outline the same way. A rule area has no net and isn't filled; under **Keep out**, choose what
 it keeps out (**Tracks**, **Vias**, **Pads**, **Zone fills**, **Footprints**), which DRC and the zone filler respect.
 
-**Zone cutouts**: select a zone and press `Shift+C` (or right-click it and choose **Add Zone Cutout**), then draw the
+**Copper thieving**: pick **Thieving** under **Kind** to fill an empty part of one layer with small copper shapes that
+even out plating (pcbnew's Draw Copper Thieving Zone). A thieving zone has no net. In **All settings…** or
+**Properties…** (`E`), choose **Dots**, **Squares**, or **Hatch** under **Thieving Pattern**. Dots and squares have an
+**Element size** and can **Stagger rows**, a hatch has a **Line width**, and all have a **Gap** and an **Orientation**.
+Boards with thieving zones can't be downloaded in **KiCad 10** format; choose **Nightly**.
+
+**Zone cutouts**: select a zone and press `Shift+C` (or right-click it and choose **Zones** > **Add a Zone Cutout**), then draw the
 area to take out of it. A cutout inside the zone leaves a hole; one across it leaves two zones. The zone is refilled,
 and you can draw more cutouts until you press `Esc`.
 
 Selecting an existing zone opens **Selected zone settings** in the **Copper Zones** card; changing any field updates
-and refills the zone immediately. Drag a corner handle to move a corner, drag an edge midpoint handle to insert a new
-corner, or hover a corner and press `Delete` to remove it.
+and refills the zone immediately.
+
+**Corners, edges, and holes**: a selected zone shows handles on its outline and on its holes. Drag a corner handle to
+move the corner, or an edge's middle handle to move the edge. Others see the outline move as you drag; `Esc` puts it
+back. With the pointer on an edge, press `Insert` (`F1` on macOS) or right-click and choose **Create Corner** to add a
+corner there. Right-click a corner for **Remove Corner** and **Chamfer Corner**, or hover it and press `Delete` to
+remove it. Removing a corner of a three-cornered hole removes the hole.
+
+**More zones from one**: right-click a zone and open **Zones**:
+
+- **Duplicate Zone onto Layer…** opens the zone's properties for the copy: choose its layers and click **OK**. With
+  **Refill zones after edits** on, the copy fills at once; otherwise it stays unfilled until you fill it. A copy on the
+  same layers is offset by 1 mm.
+- **Add a Similar Zone** starts the zone tool with this zone's settings.
+- **Merge Zones** (with two or more zones selected) joins overlapping zones that match the first one's net,
+  layers, and kind.
 
 Zones refill automatically: after any edit of yours that touches a pour (a route, a moved footprint or track, a
 deleted zone), the zones it touched are refilled in the same change, so collaborators get the new fills with it and
@@ -260,6 +281,48 @@ Use the buttons in **Copper Zones** (or the right-click menu) to refill by hand:
 - **Fill all** (`B`): fills all zones locally and broadcasts the fill data to collaborators.
 - **Unfill** (`Ctrl+B`): unfills all zones.
 - **Server fill**: runs zone filling on the server as a shared job and updates every connected browser.
+
+To fill or unfill only some zones, select them, right-click, and choose **Zones** > **Fill Selected Zones** or
+**Unfill Selected Zones**.
+
+### Zone properties
+
+Select a zone and press `E`, or right-click it and choose **Properties…**, to open **Copper Zone Properties**: net,
+name, **Locked**, layers, clearance, minimum width, pad connections and thermal reliefs, corner smoothing (**Chamfer**
+or **Fillet**), island removal, hatched fill (width, gap, orientation, smoothing, and an offset per layer), and outline
+display. **OK** applies the changes in one undo step and refills the zone. A name another zone already has gets a number
+added. For a rule area, **Rule Area Properties** has its name, **Locked**, layers, what it keeps out, its
+[placement](#placement-rule-areas), and outline display.
+
+### Placement rule areas
+
+A rule area can also say which footprints belong in it: those of a schematic sheet, a component class, or a named
+group. KiCad's **Repeat Layout** copies a layout between such areas. Open the rule area's **Properties…** (`E`) and
+choose the source under **Placement**, or **No placement**.
+
+To generate these areas around footprints already on the board, open the `⋯` (**More actions**) menu in the toolbar and
+choose **Generate Placement Rule Areas…**. Select sheets, component classes, or named groups, and click **Generate**.
+Items that already have an area are skipped unless **Replace existing placement rule areas** is on. For sheets and
+component classes, **Group footprints with their placement rule areas** puts each area in a group with its footprints,
+so they move together. Generating areas is one undo step.
+
+### Zone Manager
+
+Where zones of different nets overlap, the higher-priority zone fills first and the others keep clear of it. Open the
+**Zone Manager** from the **Copper Zones** card, the `⋯` (**More actions**) menu, or a zone's right-click menu
+(**Zones** > **Zone Manager**) to see every zone with its net and layers, highest priority first. Rule areas are listed below, under **No priority**.
+
+- Filter the list by zone name, net, or layer. Click a row to select its zone on the board, or double-click it to open
+  its properties. A zone you select on the board is selected in the list.
+- The arrow buttons move the zone up, down, to the top, or to the bottom of the rows shown. **Auto-assign** sets
+  priorities from the pads and vias inside each overlap (the smaller zone first when tied), as in KiCad.
+- **Properties…** and **Delete** act on the selected row.
+
+Each action changes the board at once, refills the zones it affects, and is one undo step. In KiCad, the Zone Manager
+is a dialog that applies your changes on **OK**.
+
+To move a zone above or below only the zones it overlaps, right-click it and choose **Zone Priority** > **Move to Top**,
+**Raise**, **Lower**, or **Move to Bottom**.
 
 ## Placing and exchanging footprints
 
