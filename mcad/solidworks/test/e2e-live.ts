@@ -8,8 +8,8 @@
 // SC_CODE_FILE holds the link's code, SC_TOKEN_FILE an API token (Settings, API keys) of an account that can edit
 // the board: it stands in for the person on the board page (the review's answer, the Auto-apply switch, Unlink:
 // the MCAD panel's calls) and moves a footprint as an editor would (MCP move_items). SC_ASM skips the import and uses an
-// assembly already imported from this link (link-import) and still in sync with the board: a real board can take half
-// an hour to import (131 footprints and 703 pads: 34 minutes).
+// assembly already imported from this link (link-import) and still in sync with the board (131 footprints and 703 pads
+// import in about a minute through the harness).
 //
 //  1. link and import; mates on the board's side, top, a top edge, a hole and a component (MateFixture.BuildAny)
 //  2. pull (nothing new); SolidWorks moves component S: it goes for review, the review accepts it, the answer comes
@@ -107,7 +107,7 @@ async function review(accept: boolean) {
 const lines: { t: number; text: string }[] = [];
 let seen = 0;
 const waiters: (() => void)[] = [];
-// A footprint's move brings each of its pads too (a 100-pin connector: 101 changes, a minute and a half to apply)
+// A footprint's move brings each of its pads too (a 100-pin connector: 101 changes, a few seconds to apply)
 function waitFor(re: RegExp, ms = 600_000): Promise<{ t: number; text: string } | null> {
   return new Promise((done) => {
     const from = seen;

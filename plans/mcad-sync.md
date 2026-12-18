@@ -222,8 +222,14 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
          (checked on the real assembly from 2026-12-14). The old state doesn't say whose pad is whose, so a component's
          pads join its part when the board next sends them.
    - [x] roundtrip, link-test, live-test, mates-test, report-test and the new `copper-test.ts` pass.
-   - [ ] The prod e2e again: needs a new link code for a test board and its API key (the link was removed at the end
-         of the last run).
+   - [x] The prod e2e again (Quasar, 2026-12-17 8:23–8:26 PM PST (04:23–04:26Z), server and add-in d9e5027;
+         `test/e2e-live.ts`, 22 checks, all pass) on mcu-hil-carrier, linked by Cameron. The whole run took 3.5 minutes
+         (34 minutes of import alone before). Live, through the harness from another process (slower than the pane):
+         import 60 s from the link (the add-in's own steps 49 s, copper 33 s of it); J1's move from the board, event to
+         applied in SolidWorks (101 changes), 3.6 s, and 3.7 s back, every mate kept; a new copper area from SolidWorks,
+         drawn to applied on the board, 5.1 s (2 s of it the settle wait), and its deletion 5.4 s. Put back as before:
+         J1, J2, the area deleted, Auto-apply on, the board's footprints, zones and shapes as they were; unlink
+         removed the link.
 9. [x] **Problem reports** (user, 2026-12-17, above; how: `mcad/solidworks/README.md` "Problem reports").
    - [x] Server: `GET|POST /mcad/<peer>/report` with the link code puts a report in the server's feedback (`feedback.ts`
          `peerReport`), read at `/admin/feedback` under the tool's name; 10 an hour per tool; a copy for the developers
