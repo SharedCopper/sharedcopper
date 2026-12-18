@@ -6,7 +6,8 @@
 Reads the paths changed since the merge base with --base (default origin/master): committed, staged, unstaged and
 untracked; with --head, only what that commit changed (to see what a past increment would have run). Changed patches in patches/kicad/ count as the KiCad files they touch (`kicad:<path>`). Each path takes
 the first rule in scripts/compare/gate-map.txt that matches it; a path no rule matches selects every step. A chosen
-step brings the steps it `needs` (their output is its input: a fresh checkout has none). Prints
+step brings the steps it `needs` (their output is its input: a fresh checkout has none). A script a step of
+m10-all.sh runs by name selects that step too, whatever the rules say. Prints
 the steps in m10-all.sh's order on one line, for `bash scripts/compare/m10-all.sh $(...)`; --explain says why on
 stderr. Fails (exit 2) when the map and m10-all.sh disagree: a step in no area or two, or a rule naming no step.
 """
@@ -55,6 +56,15 @@ def gate_steps():
     if not steps:
         fail(f"no steps in {GATE}")
     return steps
+
+
+def step_scripts():
+    """scripts/<path> -> the steps whose command names $S/<path>"""
+    out = {}
+    for name, rest in re.findall(r"^step (\S+) (.*)$", GATE.read_text(encoding="utf-8"), re.M):
+        for path in re.findall(r"\$S/([\w./-]+)", rest):
+            out.setdefault(f"scripts/{path}", set()).add(name)
+    return out
 
 
 def read_map(steps):
@@ -179,6 +189,7 @@ def main():
     steps = gate_steps()
     known = set(steps)
     areas, always, rules, needs = read_map(steps)
+    runs = step_scripts()
     merge_base, paths, added_only, gate_diff = changed_paths(args.base, args.head)
     say = (lambda *a: print(*a, file=sys.stderr)) if args.explain else (lambda *a: None)
 
@@ -198,6 +209,9 @@ def main():
                 chosen |= set(added)
                 say(f"  {p}  [steps added] -> {' '.join(added) or 'none'}")
             continue
+        if p in runs:
+            say(f"  {p}  [run by m10-all.sh] -> {' '.join(sorted(runs[p]))}")
+            chosen |= runs[p]
         for n, glob, rx, only_added, targets in rules:
             m = rx.match(p)
             if not m or (only_added and p not in added_only):
