@@ -175,7 +175,16 @@ Gate steps, full run on that snapshot vs M11h's baseline: `convert` 4 min 14 s (
 `pcb-exports-smoke` 4 min 27 s (17; failed, see Findings), `schview` 13 min 56 s (14, unchanged). Tiered run (the
 always set, 34 steps): 50 min 19 s, with four failures: the two export smokes (parallel jobs shared a temp folder),
 `collab-smoke` (needs `m0`'s boards) and `deploy` (`better-auth` not found from the playwright image, not seen again
-by hand: watching run 2).
+by hand; the full run's `deploy` passed).
+
+Run 1's full gate: 2 h 34 min (08:32–11:06Z; M11h's was 3 h 56 min), `m0` 7 min 19 s (21). Red: the two export smokes
+(fixed since) and `convert-test` C6 and `project` P20, master's at `d9e5027` (M11 b's merge fixes P20; C6 is in
+ISSUES.md).
+
+Run 2 (snapshot `90464070`: rebased on master `cae0a5e`, M11 b's core and KiCad patch changes since run 1), tree A:
+native harness 7 min 22 s (incremental), oracles 1 s each (shared), `core-image.sh` 7 min 39 s (ccache mount).
+Tiered gate (35 steps, the lock per step with no wrapper): 35 of 35 passed, 63 min 29 s (11:22–12:25Z). Full gate
+following.
 
 ## Open questions
 
