@@ -8,8 +8,9 @@ in the ops repo's compose file, not here.
 
 ## Status
 
-**Not live; nothing built.** Questions answered 2026-12-16; next: Console setup (Cameron) and step 2 (build). See
-"Ready to go live?" below.
+**Building** (2026-12-18, Cameron: "start the build"; he'll hand over an API key from the org the credits are
+linked to). Worktree `.claude/worktrees/ai-allowance` (branch `worktree-ai-allowance`, off `origin/master` `cae0a5e`);
+lands on master step by step. Not live. See "Ready to go live?" below.
 
 ## Environment
 
@@ -69,13 +70,43 @@ in the ops repo's compose file, not here.
    is a new surface: it needs a yes (Q3). Copy gets a Gemini 4 Neon review.
 9. **Org controls:** an org setting turns AI off for the org's projects (the business plan's org-wide AI off switch).
 
+## Build layout (2026-12-18)
+
+- `server/src/ai/backend.ts`: the seam. `AiBackend.turn({ system, tools, transcript, maxTokens, onText, signal })`
+  → `{ content, stop, toolCalls, usage[] }`; the backend owns the transcript's shape (`userText`, `assistant`,
+  `toolResults`), so the loop never sees a provider's types. `usage[]` is one entry per attempt (a refusal fallback
+  adds one), each with its model and token counts.
+- `server/src/ai/anthropic.ts`: the one real backend (`@anthropic-ai/sdk`, `client.beta.messages.stream`, prompt
+  caching, `fallbacks: "default"`, adaptive thinking, effort per feature). `server/test/ai-stub.ts`: the scripted
+  backend tests use.
+- `server/src/ai/pricing.ts`: list prices per model ($/MTok: input, output, cache write 5 min, cache read) → integer
+  micro-dollars. An unknown model is priced at the dearest known one and logged loudly.
+- `server/src/ai/config.ts`: `AI` = `off`, or `provider=anthropic,model=claude-opus-5-5,pool=$N`; with it on,
+  `ANTHROPIC_API_KEY` is required. Bad or missing fails at start.
+- `server/src/ai/meter.ts` (`AiMeter`): `ai_spend` (org, month, micros) and `ai_calls` (one row per model call);
+  reservations in memory (per org and for the pool) so parallel runs can't overspend; checks the org's
+  `aiCents` quota and the pool before each call.
+- Quotas: `QuotaLimits.aiCents` (whole US cents; `QUOTAS` `ai-spend=$10` or `$2.50`), shown in the Usage card as
+  dollars; the admin form edits it in dollars.
+- `server/src/ai/tools.ts`: the agent's tools are B5's MCP server in-process (`InMemoryTransport` + MCP `Client`),
+  read-only ones only for design review: `board_summary`, `find_items`, `get_item`, `run_drc`, `run_erc`,
+  `render_board`, `schematic_summary`.
+- `server/src/ai/agent.ts`: the loop (manual, streaming): reserve → turn → charge → run tools → repeat, at most N
+  turns; events out (`text`, `tool`, `tool_done`, `spend`, `done`, `error`).
+- HTTP: `GET /api/ai` (is it on here, this user's allowance and the pool's state), `POST /api/ai/chat` (SSE: one
+  question about a document; conversation kept on the server for a while, by id).
+- App: an "Assistant" dock section in the editor (`app/src/collab/assistant-panel.ts`), and the AI row in the Usage
+  card.
+- Deferred: the org-wide AI off switch (an org column and its toggle; design item 9), conversation persistence
+  across server restarts, admin alerts beyond the log.
+
 ## Ready to go live?
 
 No. Before launch:
 
 - [x] Credits are Console API credits (2026-12-16).
-- [ ] Console (Cameron): link the Ultra plan's API credits to a Console org; a `sharedcopper-app` workspace with a
-      spend limit at the pool; auto-reload off and no purchased credits; an API key in that workspace.
+- [ ] Console (Cameron): an API key from the org the Ultra credits are linked to (he'll provide it; 2026-12-18).
+      Recommended there too: a `sharedcopper-app` workspace with a spend limit at the pool, and auto-reload off.
 - [ ] Built: provider seam, agent loop, metering, `ai-spend` quota, pool cap, Usage row, the first feature (Q2).
 - [ ] B5 step 5 (review of agent edits) merged, if the first feature edits designs.
 - [ ] Measured cost per run for the first feature, so the allowance means a known number of runs.
