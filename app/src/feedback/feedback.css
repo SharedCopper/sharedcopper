@@ -509,10 +509,11 @@ dialog.fb::backdrop {
 
 /* ---- Pointing at things */
 
+/* At the bottom: the header and the board's toolbar, the rows people most often point at, stay uncovered */
 .fb-pick-banner {
   position: fixed;
   z-index: 2147483646;
-  top: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   display: flex;

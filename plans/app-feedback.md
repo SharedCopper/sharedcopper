@@ -125,7 +125,8 @@ to a copy for the SharedCopper developers.
        copy states, a filter name, link names per pick, a space before the handle; guide fixed to match (schematic
        picks, the file has no preview, **All**, only a new one is marked read). Kept: the server's lowercase errors
        (every API's style). A longer pick banner covered the top nav (F2 failed), so it stays short: "Click what you
-       mean, then Done (or Esc)." `scripts/feedback-test.sh` on sentinel: server 10/10, browser F1-F6.
+       mean, then Done (or Esc)." It still covered the nav after the header overhaul, so it sits at the bottom now
+       (2026-12-18, `plans/ui-overlaps.md`). `scripts/feedback-test.sh` on sentinel: server 10/10, browser F1-F6.
 
 ## Findings / gotchas
 
