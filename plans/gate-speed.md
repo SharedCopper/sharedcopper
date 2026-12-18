@@ -57,6 +57,18 @@ core stage ~17 min.
 - sentinel disk 2026-12-18 04:00Z: 1.8T, 106 GB free (under the 150 GB floor). Old `sharedcopper-core:*` and
   `sharedcopper:*` images (≈ 8 GB / 2 GB each, layers partly shared) go back 3 weeks; not mine, listed for the user.
 
+- **A push to `cinderblock/ops` deploys it at once** (2026-12-18). The approved apply was "in my gate run, once M11b
+  and M11h are done"; pushing ops `7dc5ded6` at 05:28Z ran Server Deploys, whose sentinel job restarted dockerd at
+  05:29:58Z, mid M11b's full gate. Its `placement` step (vme-wren half) failed with `error waiting for container:
+  unexpected EOF`; M11b reruns it (the coordinator forwarded it). From now on a push to ops counts as applying the
+  change: hold it until the approved moment. (Steamboat's job in the same run failed on a ghcr.io TLS handshake
+  timeout, unrelated.)
+- **The per-step lock must not deadlock old-style wrappers.** Gate scripts so far run `flock ~/build/.m10-run.lock
+  bash -c '... m10-all.sh'`; a `step()` that takes the same lock on a new open file would wait on its own parent
+  forever. `step()` skips the lock when the holder (from `/proc/locks`) is one of its ancestors.
+- **The service image tag was global** (`sharedcopper:m10`): with steps of two gates interleaving, another tree could
+  retag it between `image` and `deploy`. Now per tree (`sharedcopper:gate-<tree>`, labelled for the GC).
+
 ## Plan
 
 1. [ ] Incremental compilation (`4bdb676`; measuring is current, needs the lock)
@@ -70,11 +82,17 @@ core stage ~17 min.
          local image replaces the stage)
    - [ ] Measure: cold (empty shared ccache) then warm in a second fresh tree: native harness, oracle, core-image.sh,
          the gate's image step. Check the gcc PCH doesn't defeat cross-tree hits (see open question 3)
-2. [ ] Tiered gate (written, not committed yet)
+2. [ ] Tiered gate (`33b03bf`)
    - [x] `scripts/compare/gate-map.txt` (areas, always set, path rules, `+>` for add-only registration lists) and
          `scripts/compare/gate-steps.py` (`--base`, `--head`, `--explain`; refuses a step in no area)
    - [x] `m10-all.sh` refuses an unknown step name (it used to skip it silently)
    - [x] parity.md "Gate" section, docs/build/README.md
+   - [x] Per-step gate lock (approved 2026-12-18): `m10-all.sh` queues for `~/build/.m10-run.lock` before each step,
+         first come, first served (tickets in `~/build/.m10-run.queue`); an ancestor's whole-run hold (old-style
+         wrappers, this plan's `run.sh`) counts as its own. Image tag per checkout. Tested on sentinel with a scratch
+         lock: a 2-step run started during a 4-step one went right after the current step; a wrapper-held run didn't
+         deadlock; a dead run's ticket is cleared. Doesn't touch M11b's or M11h's runs (their trees run their own
+         `m10-all.sh` under their wrappers).
    - [ ] Own tiered run, then one full run
 3. [ ] Long steps (`285eed5` and the sch-suite change; none run on sentinel yet)
 
@@ -110,13 +128,13 @@ would under-select).
 
 ## Proposals needing a yes
 
-1. **BuildKit GC on sentinel** (`/etc/docker/daemon.json`, `builder.gc`): today `defaultMinFreeSpace: 200GB` while
+1. **BuildKit GC on sentinel** (approved, applied 2026-12-18 05:29Z: see Findings) (`/etc/docker/daemon.json`, `builder.gc`): today `defaultMinFreeSpace: 200GB` while
    the disk has ~106 GB free, so each GC pass prunes toward the 20 GB reserve and the KiCad layers and cache mount
    don't survive. Proposed: only `defaultReservedSpace: "20GB"` → `"60GB"` (GC still frees disk, but keeps the
    60 GB most recently used: a few core chains (~8 GB each) and the ccache mount), then `sudo systemctl restart
    docker` between gates (live-restore keeps containers up, but a running `docker build` or `docker run` step would
-   fail). Not changed.
-2. **Short reruns waiting behind a full gate** (the lock itself: not changed). Today every gate script holds
+   fail). Applied (ops `7dc5ded6`).
+2. **Short reruns waiting behind a full gate** (approved 2026-12-18; built as a per-step FIFO queue, see Plan). Today every gate script holds
    `~/build/.m10-run.lock` for its whole run (builds + all steps), so a 4-suite rerun waits up to 4 h. Proposed: the
    lock per step instead of per gate. `m10-all.sh`'s `step()` takes `flock ~/build/.m10-run.lock` around each step
    (a gate script then doesn't hold it, and builds run outside it, at low priority as now); a rerun script touches
@@ -130,7 +148,7 @@ would under-select).
 
 ## Open questions
 
-1. (1) and (2) above: yes/no.
+1. ~~(1) and (2) above~~: both yes (2026-12-18).
 2. Should `image`/`deploy` stay in the always set? ~3 min with the core reused; they catch Dockerfile and server
    start-up breakage. Recommendation: yes.
 3. If gcc's PCH defeats cross-tree ccache hits for the native harness (the `.gch` differs per tree), turn
@@ -145,3 +163,5 @@ would under-select).
   done and nothing else waits on `~/build/.m10-run.lock`, then: cold harness, oracle, oracle-det, core-image; a second
   fresh tree (`.../gate-speed/tree-b`) warm harness, shared oracle, core-image after a patch-subject change; the
   tiered gate (always set, 34 steps); the full gate. ~5 h.
+- 2026-12-17 9:30 PM PST (05:30Z): the ops push for the BuildKit reserve deployed at once and restarted dockerd mid
+  M11b's gate (Findings). Per-step lock written and tested; snapshot for the queued run moved to include it.

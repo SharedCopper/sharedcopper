@@ -29,6 +29,10 @@ As `plans/prototype.md` ("Environment / context"): builds and browser tests on `
   infrastructure (the map sends those paths to `all`: the gate scripts, `scripts/lib`, the Dockerfile, the wasm and
   native build scripts, `web/`, the locks), and whenever the tiered list comes out full anyway.
 - Write which it was in the increment's "Every suite" line (tiered: the step count and `gate-steps.py`'s base).
+- **The lock is per step** (since 2026-12-18): `m10-all.sh` queues for `~/build/.m10-run.lock` before each step, first
+  come, first served, so a rerun goes ahead at the next step boundary. A gate script takes only its tree's rbuild lock
+  (`~/build/.locks/<tree>`), checks out its snapshot, builds, and runs `m10-all.sh`: don't wrap it in
+  `flock ~/build/.m10-run.lock` (that still works, but holds every other run off for the whole gate).
 - Fresh trees start warm: one ccache per host (`~/.cache/sharedcopper/ccache`) and a ccache mount in the image's
   KiCad stages (docs/build/README.md "Compiler cache"); the gate's `image` step reuses `core-image.sh`'s core.
 

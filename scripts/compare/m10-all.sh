@@ -19,13 +19,54 @@ known=$(sed -n 's/^step \([^ ]*\) .*/\1/p' "$0")
 for w in "${wanted[@]}"; do
   grep -qx -- "$w" <<<"$known" || { echo "m10-all.sh: no step named $w" | tee -a "$status" >&2; exit 2; }
 done
+# The host's gate lock, one step at a time: the browser tests use fixed ports, so steps never overlap, but builds and
+# other runs' waits do. Runs queue first come, first served for each step (a ticket per waiting step in
+# $GATE_QUEUE), so a short rerun goes ahead at the next step boundary instead of waiting out a full gate. A run
+# started under a wrapper that holds the lock for its whole run (`flock ~/build/.m10-run.lock ...`, the old way) uses
+# its wrapper's hold rather than waiting on it.
+GATE_LOCK=$HOME/build/.m10-run.lock
+GATE_QUEUE=$HOME/build/.m10-run.queue
+mkdir -p "$GATE_QUEUE"
+exec 8>>"$GATE_LOCK"
+lock_held_above() { # is the gate lock held by this run's own wrapper (an ancestor process)?
+  local ino holder p
+  ino=$(stat -c %i "$GATE_LOCK")
+  holder=$(awk -v ino="$ino" '$2 == "FLOCK" { n = split($6, f, ":"); if (f[n] == ino) print $5 }' /proc/locks)
+  [ -n "$holder" ] || return 1
+  p=$PPID
+  while [ "$p" -gt 1 ]; do
+    grep -qx "$p" <<<"$holder" && return 0
+    p=$(ps -o ppid= -p "$p" | tr -d ' ')
+    [ -n "$p" ] || return 1
+  done
+  return 1
+}
+gate_acquire() { # name
+  local me t first
+  lock_held_above && return 0
+  me=$GATE_QUEUE/$(date +%s%N)-$$
+  : >"$me"
+  until
+    for t in "$GATE_QUEUE"/*; do grep -qa m10-all.sh "/proc/${t##*-}/cmdline" 2>/dev/null || rm -f "$t"; done
+    first=$(ls "$GATE_QUEUE" | sort | head -1)
+    [ "$GATE_QUEUE/$first" = "$me" ] && flock -n 8
+  do
+    [ -n "${waiting:-}" ] || { waiting=1; echo "$1 waiting $(date -u +%TZ)" >>"$status"; }
+    sleep 2
+  done
+  rm -f "$me"
+  unset waiting
+}
+trap 'rm -f "$GATE_QUEUE"/*-$$' EXIT
 step() { # name command...
   local name=$1 rc
   shift
   if [ ${#wanted[@]} -gt 0 ] && [[ " ${wanted[*]} " != *" $name "* ]]; then return 0; fi
+  gate_acquire "$name"
   echo "$name running $(date -u +%TZ)" >>"$status"
-  "$@" >"$LOGS/m10-all-$name.log" 2>&1
+  "$@" >"$LOGS/m10-all-$name.log" 2>&1 8>&-
   rc=$?
+  flock -u 8
   echo "$name $rc $(date -u +%TZ)" >>"$status"
   return 0
 }
@@ -39,10 +80,10 @@ image_build() { # tag
     [ "$(sha256sum "$BUILD/wasm/kicad/extra/core-harness/kicad-web-core.wasm" 2>/dev/null | cut -d' ' -f1)" = "$sum" ] &&
     docker image inspect "$ref" >/dev/null 2>&1; then
     echo "image: core stage from $ref (scripts/core-image.sh's, the core the suites ran)"
-    docker build --build-context core=docker-image://"$ref" -t "$1" "$ROOT"
+    docker build --label sentinel.gc=ephemeral --build-context core=docker-image://"$ref" -t "$1" "$ROOT"
   else
     echo "image: no recorded core-image.sh core matches build/wasm/kicad/extra/core-harness: building the core stage"
-    docker build -t "$1" "$ROOT"
+    docker build --label sentinel.gc=ephemeral -t "$1" "$ROOT"
   fi
 }
 
@@ -138,6 +179,8 @@ step gpu bash "$S/gpu-test.sh"
 step decoupling bash "$S/decoupling-test.sh"
 step exchange bash "$S/exchange-test.sh"
 # the service image
-step image image_build sharedcopper:m10
-step deploy bash "$S/deploy-test.sh" sharedcopper:m10
+# per checkout: another run's steps may come between image and deploy
+IMAGE=sharedcopper:gate-$(basename "$ROOT" | tr '[:upper:]' '[:lower:]')
+step image image_build "$IMAGE"
+step deploy bash "$S/deploy-test.sh" "$IMAGE"
 echo "done $(date -u +%TZ)" >>"$status"
