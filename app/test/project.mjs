@@ -807,8 +807,9 @@ try {
     });
     await p.click("#doc-menu-btn");
     // (the ⋯ menu's setup, inspection and editing entries, in their order)
-    const INSPECT = "Find…,Net Inspector,Board Statistics,Clearance Resolution,Constraints Resolution,Measure Tool";
-    const EDITS = `Board Setup…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Fabrication Outputs…`;
+    const INSPECT = "Find…,Net Inspector,Zone Manager,Board Statistics,Clearance Resolution,Constraints Resolution,Measure Tool";
+    const EDITS = `Board Setup…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Generate Placement Rule Areas…,Fabrication Outputs…`;
+    const SHARE = "Link MCAD tool…,Share & access…,Repository settings";
     const projectMenu = await menuLabels(p);
     await p.keyboard.press("Escape");
     const projectMenuClosed = (await menuLabels(p)).length === 0;
@@ -853,7 +854,7 @@ try {
     await b.ctx.close();
     step({
       name: "P20 editor menu (Board Setup…, the inspection tools, the bulk edits and Fabrication Outputs… first): Delete project… on a project, Delete board… (dialog, Esc) with a second page open: both pages say so, with a link back",
-      ok: projectMenu.join() === `${EDITS},Link MCAD tool…,Update Files…,Delete project…` && projectMenuClosed && boardMenu.join() === `${EDITS},Link MCAD tool…,Download Project File,Delete board…` &&
+      ok: projectMenu.join() === `${EDITS},${SHARE},Update Files…,Delete project…` && projectMenuClosed && boardMenu.join() === `${EDITS},${SHARE},Download Project File,Delete board…` &&
         asked?.open && asked.title === "Delete board" && asked.ok === "Delete board" &&
         asked.text === 'Delete "Menu board"? This removes it for everyone.' && asked.focused === "Cancel" &&
         escaped.dialog?.open === false && escaped.still === 200 && s.status === 200 && s.dialogAfter?.open === false &&
