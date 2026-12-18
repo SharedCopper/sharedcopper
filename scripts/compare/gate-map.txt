@@ -16,7 +16,7 @@
 # Targets: step names, `@area`, `all`, `none`. Paths under `kicad:` are KiCad's files that the changed patches in
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
-area pcb: pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke zones-smoke zone-edits zone-manager basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
+area pcb: pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
 area sch: project-sync-smoke project-sync-oracle project-sync cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area corpus: convert convert-test sch m0 plotrefs
 area service: jobs image deploy
@@ -89,6 +89,7 @@ core-harness/src/dimension_properties.cpp -> pcb-drawing
 core-harness/src/text_properties.cpp -> pcb-drawing
 core-harness/src/reference_image_properties.cpp -> pcb-drawing
 core-harness/src/import_graphics.cpp -> import-graphics pcb-drawing
+core-harness/src/constraint_steps.* -> constraints
 core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus
 core-harness/src/cvpcb.cpp -> cvpcb
 core-harness/src/sch_find.* -> sch-find
@@ -109,6 +110,7 @@ app/src/collab/drawing.ts -> pcb-drawing place-vias via-stitch import-graphics
 app/src/collab/drawing-bar.ts -> pcb-drawing place-vias via-stitch import-graphics
 app/src/collab/point-edit.ts -> pcb-drawing generator-edit
 app/src/collab/measure.ts -> measure
+app/src/collab/constraints-panel.ts -> constraints
 app/src/collab/layer-pairs.ts -> layer-pairs
 app/src/collab/inspect-report.ts -> inspect
 app/src/collab/drc-panel.ts -> drc
