@@ -31,6 +31,7 @@ pass in full. Branch `fix-ui-overlaps` (worktree `SharedCopper.worktrees/fix-ui-
 - [x] Claim both ISSUES entries (e465605)
 - [x] Banner to the bottom
 - [x] Toolbar fit, with the phone row and the dock's height
-- [ ] Browser tests on the final code: feedback, MCAD panel, and the others that use the header, the board toolbar
-      or a phone-width board page
-- [ ] ISSUES entries removed, pushed to `master`
+- [x] Browser tests on the final code: feedback 11/11, MCAD panel 26/26, and 19 others that use the header, the board
+      toolbar or a phone-width board page. `history` fails as it does on master: its logged B1b revert check, and a
+      page crash on WebGPU (logged in `ISSUES.md`).
+- [x] ISSUES entries removed, pushed to `master`

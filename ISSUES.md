@@ -86,6 +86,16 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** remote compute needs the same answer wherever a job runs, and a report that changes between
   two runs of the same board looks like a change to collaborators.
 
+## The history test's page crashes partway on WebGPU
+
+- **What:** the `webgpu` step of `scripts/history-test.sh` stops with `page.evaluate: Target crashed` in all five runs on
+  sentinel (2026-12-18, 2:34–2:38 PM PST (22:34–22:38Z)), two of them on plain master `e5b0e8b`. It gets 27 to 32 steps
+  in, during the B1b operations (revert, replay, and the DRC report after them), at a different call each time. The
+  `cairo` step runs to the end.
+- **Repro:** `rbuild -- bash scripts/history-test.sh webgpu` (needs the `bench` and `ops` steps' output in
+  `build/history/` first).
+- **Why it matters:** the WebGPU history checks after that point don't run, and a person's page might crash the same way.
+
 ## History browser test: B1b revert skips a zone too since zones refill automatically
 
 - **What:** `app/test/history.mjs` (cairo, 2026-12-12 on sentinel, after `a8344e6` "Zones refill automatically"):
