@@ -247,6 +247,9 @@ export interface QuotaLimits {
   jobMinutes: number | null;
   /** Its documents open in a page at once. */
   openDocs: number | null;
+  /** US cents its AI use (the assistant) may cost the server this calendar month (UTC). A user's AI use is charged to
+   *  their personal org (plans/ai-allowance.md). */
+  aiCents: number | null;
 }
 
 export type QuotaKind = keyof QuotaLimits;
@@ -260,6 +263,11 @@ export interface OrgUsage {
   /** The month the job minutes count (UTC): ms since the epoch of its start and of the next month's. */
   month: { start: number; resets: number };
   openDocs: number;
+  /** What its AI use cost this month (the job minutes' month), in US cents (fractional). */
+  aiCents: number;
+  /** Whether AI use is charged here: the server has AI on and this is a personal org (a user's AI use is charged to
+   *  theirs, not to the org whose design it's about). */
+  ai: boolean;
   /** For server admins: the limits without the org's own (the server's; none for an admin's personal org). */
   base?: QuotaLimits;
   /** For server admins: the org's own limits over the server's (PUT /api/orgs/<slug>/quota), or null. */

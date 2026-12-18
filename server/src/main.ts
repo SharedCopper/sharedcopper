@@ -49,7 +49,12 @@
 //                                              out, cached at the edge, when its org allows it too) or deny (access.ts)
 //   QUOTAS / --quotas                          required with a data dir: off (no limits) or each org's limits, e.g.
 //                                              private-repos=3,storage=500MB,job-minutes=120,open-docs=10 (a quota left
-//                                              out has no limit; quotas.ts, docs/deploy.md)
+//                                              out has no limit; quotas.ts, docs/deploy.md); ai-spend=$5 is each user's
+//                                              AI allowance a month
+//   AI / --ai                                  required with a data dir: off, or the AI assistant's provider, model
+//                                              and monthly pool, e.g. provider=anthropic,model=claude-opus-5-5,pool=$50
+//                                              (ai/config.ts, plans/ai-allowance.md)
+//   ANTHROPIC_API_KEY                          required with AI's provider=anthropic: the key its calls are paid with
 //   TERMS_DIR                                  the operator's Terms of Service and Privacy Policy (terms.md and
 //                                              privacy.md there; terms.ts): every user accepts them before anything
 //                                              else. Unset: no terms. Needs a data dir
@@ -187,6 +192,13 @@ import { bad, cacheHeaders, isolation, json, readBytes, readJson, sendFile, send
 import { folderAt, repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import { slugProblem } from "./slugs.ts";
 import { describeLimits, FsStorageMeter, Quotas, quotasPolicy } from "./quotas.ts";
+import { Assistant, type AiSubject } from "./ai/agent.ts";
+import { AnthropicBackend } from "./ai/anthropic.ts";
+import { aiConfig } from "./ai/config.ts";
+import { aiRoute, type AiHttp } from "./ai/http.ts";
+import { AiMeter } from "./ai/meter.ts";
+import { formatMicros } from "./ai/pricing.ts";
+import { assistantTools, REVIEW_TOOLS } from "./ai/tools.ts";
 import { loadLegal, Terms } from "./terms.ts";
 import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
@@ -207,6 +219,7 @@ const { values } = parseArgs({
     "allowed-hosts": { type: "string" },
     "public-repos": { type: "string" },
     quotas: { type: "string" },
+    ai: { type: "string" },
     journal: { type: "string" },
     resume: { type: "boolean", default: false },
     doc: { type: "string", multiple: true, default: [] },
@@ -321,6 +334,11 @@ let quotas: Quotas | null = null;
 // The operator's terms (terms.ts; TERMS_DIR), with accounts
 let terms: Terms | null = null;
 if (env.TERMS_DIR && !db) throw new Error("TERMS_DIR needs a data dir: terms are accepted by accounts");
+// The AI assistant (ai/; AI), with accounts: its meter (each user's allowance, the server's pool) and the assistant
+let aiMeter: AiMeter | null = null;
+let assistant: Assistant | null = null;
+const aiSetting = values.ai ?? env.AI;
+if (!db && aiSetting?.trim() && aiSetting.trim() !== "off") throw new Error("AI needs a data dir: the assistant is for signed-in users");
 if (db) {
   const oauth = (prefix: string) => {
     const id = env[`${prefix}_CLIENT_ID`] || null;
@@ -339,8 +357,10 @@ if (db) {
   accounts = new AccountsDb(db);
   const publicRepos = publicReposPolicy(values["public-repos"] ?? env.PUBLIC_REPOS);
   access = new Access(accounts, { publicRepos });
+  const ai = aiConfig({ ...env, AI: aiSetting });
   const q = (quotas = new Quotas({
     limits: quotasPolicy(values.quotas ?? env.QUOTAS),
+    ai: ai !== null,
     accounts,
     db,
     meter: new FsStorageMeter(resolve(cfg.dataDir!)),
@@ -348,6 +368,11 @@ if (db) {
     docRepo: docRepoId,
   }));
   console.log(`quotas: ${describeLimits(q.server)} per org (QUOTAS)`);
+  if (ai) {
+    aiMeter = new AiMeter({ accounts, quotas: q, poolMicros: ai.poolMicros });
+    assistant = new Assistant({ backend: new AnthropicBackend({ apiKey: ai.apiKey, model: ai.model }), meter: aiMeter });
+    console.log(`ai: the assistant is on (${ai.provider}, ${ai.model}); pool ${formatMicros(ai.poolMicros)} a month (AI); each user's allowance is the ai-spend quota`);
+  } else console.log("ai: off (AI=off)");
   // Each document's jobs count for its repo's org; its edits change the repo's size
   const metered = (doc: string) => jobs.metered(q.docMeter(doc));
   if (store) store.jobsFor = metered;
@@ -639,6 +664,29 @@ const mcpHost: McpHost | null =
         revision: cfg.revision,
       }
     : null;
+
+// The AI assistant's routes (ai/http.ts): with accounts, using agents' tools (mcp.ts) in-process
+const aiHttp: AiHttp | null =
+  accounts && mcpHost
+    ? { assistant, meter: aiMeter, accounts, viewer: viewerOf, docLevel, subject: aiSubject, tools: (req, viewer) => assistantTools(mcpHost, req, viewer, REVIEW_TOOLS) }
+    : null;
+
+/** The design document @a docId is part of, for the assistant: its project (a schematic's, or a board's project) and
+ *  its board; null for no such document, or one in the trash. */
+function aiSubject(docId: string): AiSubject | null {
+  if (!db) return null;
+  const named = (x: { id: string; name: string; title?: string }) => ({ id: x.id, name: x.title || x.name });
+  if (docId.startsWith(SCH_DOC_PREFIX)) {
+    const p = db.project(docId.slice(SCH_DOC_PREFIX.length));
+    if (!p) return null;
+    const b = p.board ? db.board(p.board) : undefined;
+    return { doc: docId, project: named(p), board: b ? named(b) : null };
+  }
+  const b = db.board(docId);
+  if (!b) return null;
+  const p = b.project ? db.project(b.project) : undefined;
+  return { doc: docId, project: p ? named(p) : null, board: named(b) };
+}
 
 /** Projects with their page's URL, their board's alone, and their git remote (repo-urls.ts). */
 async function projectsWithUrls<T extends { id: string; repo: string }>(list: T[]) {
@@ -1701,6 +1749,11 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return githubWebhook(req, res, webhookSecret, mirrors);
   }
   if (feedbackHttp && (await feedbackRoute(feedbackHttp, req, res, parts, url.searchParams))) return;
+  // The AI assistant (ai/http.ts): its status for a document, and answers
+  if (parts[0] === "api" && parts[1] === "ai") {
+    if (!aiHttp) return json(res, 404, { error: "this server has no data dir; accounts (and the AI assistant) are off" });
+    if (await aiRoute(aiHttp, req, res, parts, url.searchParams)) return;
+  }
   // A support tool (the SharedCopper CRM) with a support key: accounts and feedback, read only (support.ts)
   if (auth && accounts && (await supportRoute({ auth, accounts, feedback: feedbackHttp?.feedback ?? null, publicUrl: cfg.publicUrl }, req, res, parts, url.searchParams))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);

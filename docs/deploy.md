@@ -15,6 +15,7 @@ repo, where Renovate bumps the pin); this repo never deploys anything.
   - [Access and visibility](#access-and-visibility)
   - [Caching](#caching)
   - [Usage quotas](#usage-quotas)
+  - [The AI assistant](#the-ai-assistant)
 - [Using SharedCopper](#using-sharedcopper)
   - [Routes, uploads, and downloads](#routes-uploads-and-downloads)
   - [Schematic editor](#schematic-editor)
@@ -87,7 +88,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 | Variable | Default | Description |
 |---|---|---|
 | `PUBLIC_REPOS` | Required with `DATA_DIR` | `allow` or `deny`: whether this server allows public repos readable by anyone signed out ([Access](#access-and-visibility)). Required (a server with a data dir stops at startup without it) |
-| `QUOTAS` | Required with `DATA_DIR` | `off` (no limits), or each org's limits: `private-repos=<n>,storage=<size>,job-minutes=<n>,open-docs=<n>`, any of them (a quota left out has no limit; sizes in SI units, `500MB`, `2GB`). [Usage quotas](#usage-quotas). Required (a server with a data dir stops at startup without it, or with anything it can't read) |
+| `QUOTAS` | Required with `DATA_DIR` | `off` (no limits), or each org's limits: `private-repos=<n>,storage=<size>,job-minutes=<n>,open-docs=<n>,ai-spend=$<dollars>`, any of them (a quota left out has no limit; sizes in SI units, `500MB`, `2GB`; dollars like `$5` or `$2.50`). [Usage quotas](#usage-quotas). Required (a server with a data dir stops at startup without it, or with anything it can't read) |
 | `CACHE_PURGE` | Required when `PUBLIC_REPOS=allow` | `cloudflare` or `none`: how a change of who may read a repo signed out reaches the edge cache, which keeps public repos' answers for up to a minute ([Caching](#caching)). `none`: there is no shared cache in front of the server (or you accept a minute of stale public answers) |
 | `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | (none; required with `CACHE_PURGE=cloudflare`) | The zone the server's hostname is in (its 32-character ID on the zone's overview page) and an account API token with the permission Zone › Cache Purge on that zone only: the server purges by `Cache-Tag`. `CLOUDFLARE_API_URL` (default `https://api.cloudflare.com/client/v4`) is for tests |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_WEBHOOK_SECRET_FILE`, `GITHUB_API_URL`, `GITHUB_URL`, `MIRROR_KEY_FILE`, `GIT_MIRROR_EVERY_H` | (none) | Projects' mirrors on GitHub or another git host: [Mirrors](#mirrors-github-or-another-git-host-b3c) |
@@ -102,6 +103,13 @@ All environment variables are optional unless noted; the image sets the bundled 
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: `kicad-footprints` 10.0.8), served at `/fplib/` |
 | `SYMLIB_DIR` | `/app/symlib` | KiCad's official symbol libraries, bundled at image build (`symlib.lock`: `kicad-symbols` 10.0.8), served at `/symlib/` |
 | `SHAREDCOPPER_SOURCE`, `SHAREDCOPPER_REVISION` | Build args `SOURCE_URL`, `GIT_SHA` (CI sets both) | The source offer: `GET /source` redirects to `<SOURCE>/tree/<REVISION>`, and every page links to it. Without both, it answers `503` and the server logs a warning at startup |
+
+#### AI assistant
+
+| Variable | Default | Description |
+|---|---|---|
+| `AI` | Required with `DATA_DIR` | `off` (no assistant), or `provider=anthropic,model=<model>,pool=$<dollars>`: the provider, the model it asks, and the most the whole server spends on AI in a calendar month (UTC). The model must have a price in `server/src/ai/pricing.ts`. [The AI assistant](#the-ai-assistant). Required (a server with a data dir stops at startup without it, or with anything it can't read) |
+| `ANTHROPIC_API_KEY` | (none; required with `provider=anthropic`) | The Claude API key the server's AI calls are billed to (a key from the Claude Console) |
 
 #### Feedback
 
@@ -255,6 +263,7 @@ below):
 | `storage` | The bytes of its repos' documents, files, history, git, and thumbnails, outside the trash (measured from the data dir, again after a change or after 10 minutes) | Uploads, imports, git pushes, and moving a repo in that wouldn't fit. Editing open documents goes on |
 | `job-minutes` | Time its jobs ran on the server this calendar month (UTC): DRC, ERC, exports, 3D renders and models, zone fills, MCAD, and autoroutes (the router's run, not the wait for a slot), charged to the document's repo's org (an autoroute through `POST /api/autoroute`: the requester's own org) | New jobs, until the month resets |
 | `open-docs` | Its documents open in a page at once | Opening one more in a page (a document already open in another page always opens) |
+| `ai-spend` | What its user's questions to the [AI assistant](#the-ai-assistant) cost this calendar month (UTC), on any organization's designs (only a personal organization has AI spend) | New questions, until the month resets (the answer being written when it runs out stops after the model call it is in) |
 
 Going over a limit never takes anything away: nothing is deleted or locked, and downloads, git clones and fetches, and
 the server's own work (thumbnails, README renders, mirror syncs) are never counted or refused. A refusal is a 403 whose
@@ -266,6 +275,28 @@ message names the quota, the usage, and `/<org>#usage`, where the org's members 
   own limits over the server's (a number, or `null` for no limit; a key left out keeps the server's);
   `{"limits": null}` removes them. A server admin sets the same in the Usage card on the org's page (a user's own
   repos: their page, `/<handle>`): each limit the default (the server's), none, or a number.
+
+### The AI assistant
+
+With `AI` on, the editor has an assistant that reviews the open design (`server/src/ai/`, `plans/ai-allowance.md`):
+it reads the design and runs DRC, ERC, and renders with the signed-in user's own access (the [MCP](#http-api-overview)
+tools an agent of theirs could use, read-only ones only), and answers in the editor's side panel.
+
+- **Who pays:** a question is charged to the asking user's personal organization (its `ai-spend` quota), whichever
+  organization's design it is about. A question is admitted while some of the allowance is left, so the last one of a
+  month may go over by at most one model call.
+- **The pool:** `AI`'s `pool=` caps the whole server's AI spend a month. A model call is admitted only if its worst
+  case (all its input, its whole output limit) still fits under the pool, counting every call still running at its
+  worst case too. Once the pool is spent the assistant is paused for everyone until the month resets, and the server
+  logs it once. The provider saying the credit is gone pauses answers the same way.
+- **What it costs:** each call is charged from the tokens the provider reports, at the list prices in
+  `server/src/ai/pricing.ts`, one row per call in the `ai_calls` table (with the provider's message id, to reconcile
+  with its bill). Members see the month's spend in the Usage card (`/<handle>#usage`).
+- `GET /api/ai?doc=<id>`: whether the assistant is on for the signed-in user on that document, and their allowance.
+  `POST /api/ai/chat` `{"doc", "question", "conversation"?}`: the answer as server-sent events.
+
+Set a spend limit on the provider's side too (a Claude Console workspace limit for the key's workspace): the pool is
+the server's own count, and the provider's limit backs it.
 
 ### Caching
 

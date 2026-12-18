@@ -580,6 +580,54 @@ export const jobTime = sqliteTable(
   (t) => [primaryKey({ columns: [t.orgId, t.month] })],
 );
 
+/** What an org's AI use cost the server (ai/meter.ts; the ai-spend quota), per calendar month (UTC). The pool's spend
+ *  is the month's rows summed. */
+export const aiSpend = sqliteTable(
+  "ai_spend",
+  {
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** "YYYY-MM" (UTC) */
+    month: text().notNull(),
+    /** US dollars × 1,000,000 */
+    micros: integer().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.month] })],
+);
+
+/** Every call to the AI provider (ai/meter.ts): who, for what, the tokens, and what it cost, for reconciling with the
+ *  provider's bill. Kept when the user or org goes (their ids are set null), as a bill's lines are. */
+export const aiCalls = sqliteTable(
+  "ai_calls",
+  {
+    id: integer().primaryKey({ autoIncrement: true }),
+    /** ms since the epoch */
+    at: real().notNull(),
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    /** The org charged (the user's personal org). */
+    orgId: text("org_id").references(() => organization.id, { onDelete: "set null" }),
+    /** The document it was about, as the server names it (a board's id, or sch:<project>). */
+    doc: text(),
+    /** The feature that made it ("design-review"). */
+    feature: text().notNull(),
+    /** The conversation it was part of. */
+    conversation: text(),
+    /** The model the request named, and each model that ran (a refusal's fallback adds one), comma-separated. */
+    model: text().notNull(),
+    served: text().notNull(),
+    inputTokens: integer("input_tokens").notNull(),
+    outputTokens: integer("output_tokens").notNull(),
+    cacheWriteTokens: integer("cache_write_tokens").notNull(),
+    cacheReadTokens: integer("cache_read_tokens").notNull(),
+    /** US dollars × 1,000,000 */
+    micros: integer().notNull(),
+    /** The provider's id for the response. */
+    providerId: text("provider_id"),
+  },
+  (t) => [index("ai_calls_at").on(t.at), index("ai_calls_org").on(t.orgId, t.at)],
+);
+
 /** A user's acceptance of the server's terms (terms.ts; TERMS_DIR): one row per pair of documents they accepted, kept
  *  as the record of it. The pair is named by the documents' effective dates. */
 export const termsAcceptances = sqliteTable(

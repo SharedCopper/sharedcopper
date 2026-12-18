@@ -110,7 +110,9 @@ const itemOut = (i: ItemRow) => ({
   ...(i.bbox ? { bboxMm: i.bbox.map((v) => mm(v)) } : {}),
 });
 
-function server(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
+/** The MCP server for @a viewer, answering @a req (its host makes links absolute). The in-app assistant uses it too,
+ *  in-process (ai/tools.ts). */
+export function mcpServer(d: McpHost, req: IncomingMessage, viewer: Viewer): McpServer {
   const mcp = new McpServer(
     { name: "SharedCopper", version: d.revision ?? "dev" },
     {
@@ -739,7 +741,7 @@ export async function mcpRoute(d: McpHost, req: IncomingMessage, res: ServerResp
   // Stateless: no sessions to resume, so GET (a server-to-client stream) and DELETE (end a session) have nothing to do
   if (req.method !== "POST") return json(res, 405, { error: "POST MCP messages here (Streamable HTTP, stateless)" }, { Allow: "POST" });
 
-  const mcp = server(d, req, viewer);
+  const mcp = mcpServer(d, req, viewer);
   const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     void transport.close();

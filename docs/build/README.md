@@ -277,6 +277,13 @@ bash scripts/feedback-test.sh          # server unit tests, then server + headle
                                        # received by a mock (build/feedback/)
 ```
 
+**AI assistant** ([plan](../../plans/ai-allowance.md)): the `AI` setting, prices, the allowance and the pool, the
+answer loop, the Anthropic backend, and the routes, with a scripted backend and a stand-in API (no paid calls):
+
+```bash
+cd server && node --test test/ai-test.ts test/quotas-test.ts
+```
+
 **Decoupling links** ([plan](../../plans/decoupling-links.md)): the "Decouples" field drawn as a line from each bypass
 capacitor to its part's pin (`core-harness/src/decoupling.h`), and the schematic suggester
 (`app/src/collab/schematic.ts`, `decoupling.ts`):

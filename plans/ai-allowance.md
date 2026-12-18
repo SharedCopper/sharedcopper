@@ -86,7 +86,7 @@ lands on master step by step. Not live. See "Ready to go live?" below.
 - `server/src/ai/meter.ts` (`AiMeter`): `ai_spend` (org, month, micros) and `ai_calls` (one row per model call);
   reservations in memory (per org and for the pool) so parallel runs can't overspend; checks the org's
   `aiCents` quota and the pool before each call.
-- Quotas: `QuotaLimits.aiCents` (whole US cents; `QUOTAS` `ai-spend=$10` or `$2.50`), shown in the Usage card as
+- Quotas: `QuotaLimits.aiCents` (whole US cents; `QUOTAS` `ai-spend=$5` or `$2.50`), shown in the Usage card as
   dollars; the admin form edits it in dollars.
 - `server/src/ai/tools.ts`: the agent's tools are B5's MCP server in-process (`InMemoryTransport` + MCP `Client`),
   read-only ones only for design review: `board_summary`, `find_items`, `get_item`, `run_drc`, `run_erc`,
@@ -107,20 +107,23 @@ No. Before launch:
 - [x] Credits are Console API credits (2026-12-16).
 - [ ] Console (Cameron): an API key from the org the Ultra credits are linked to (he'll provide it; 2026-12-18).
       Recommended there too: a `sharedcopper-app` workspace with a spend limit at the pool, and auto-reload off.
-- [ ] Built: provider seam, agent loop, metering, `ai-spend` quota, pool cap, Usage row, the first feature (Q2).
+- [x] Built on the server: provider seam, agent loop, metering, `ai-spend` quota, pool cap, Usage row, the first
+      feature (Q2), its routes (2026-12-18).
+- [ ] Built: the editor's Assistant panel (step 4).
 - [ ] B5 step 5 (review of agent edits) merged, if the first feature edits designs.
 - [ ] Measured cost per run for the first feature, so the allowance means a known number of runs.
 - [ ] Ops (each change needs Cameron's yes): Console workspace and spend limit, the key in jackson's secrets,
       `AI` and `QUOTAS` in jackson's compose.
-- [ ] Tests: metering math, reservation and refusal at the limit, pool pause, `AI=off`; an e2e run against a
-      stub provider (no paid calls in CI).
+- [x] Tests (`server/test/ai-test.ts`, 2026-12-18): config, pricing, the meter and pool, the loop on a scripted
+      backend, the Anthropic backend against a stand-in API, the routes over HTTP. No paid calls.
+- [ ] An e2e run of the panel against a stub provider (with step 4).
 
 ## Steps
 
 1. [x] Answer the open questions (2026-12-16).
-2. [ ] **(current)** Provider seam, `AI` config, metering table, `ai-spend` quota, pool cap (server only, stub provider in tests).
-3. [ ] First feature (Q2) on the server, with the Usage row.
-4. [ ] UI surface (after Q3's yes), copy review.
+2. [x] Provider seam, `AI` config, metering table, `ai-spend` quota, pool cap (server only, stub provider in tests).
+3. [x] First feature (Q2) on the server, with the Usage row, and `docs/deploy.md` (2026-12-18).
+4. [ ] **(current)** UI surface: the editor's Assistant panel (Q3: yes), copy review.
 5. [ ] Measure cost per run on a few real boards (paid calls: Cameron's yes first).
 6. [ ] Ops changes, deploy, check `/health`, try it on app.sharedcopper.com.
 
@@ -143,6 +146,11 @@ No. Before launch:
   transferred or sold, and "may only be used by the holder of the Anthropic account". Our server calling the API
   with our own key is our use; we never hand out the key or resell API access. Nothing in either page bars a
   production app serving end users.
+
+- **A refused first question** empties a new conversation: the next question in it must name the design again
+  (`agent.ts` prefixes the description whenever the transcript is empty, not only for a new conversation).
+- **SDK 1.22** sends beta calls to plain `/v1/messages` with the `anthropic-beta` header (no `?beta=true`).
+- **Example amounts** in code, tests, and docs are neutral (`pool=$50`, `ai-spend=$5`), not ours.
 
 ## Things not to do
 

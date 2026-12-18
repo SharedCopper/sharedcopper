@@ -14,11 +14,13 @@
     "auth:schema": "auth generate --config scripts/auth-schema.ts --output src/db/auth-schema.ts --adapter drizzle --dialect sqlite -y && node scripts/auth-schema-post.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.22.0",
     "@better-auth/api-key": "1.7.30",
     "@better-auth/cimd": "1.7.30",
     "@better-auth/mcp": "1.7.30",
     "@better-auth/oauth-provider": "1.7.30",
     "@better-auth/passkey": "1.7.30",
+    "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.5.0",
     "@octokit/auth-app": "8.3.1",
@@ -34,7 +36,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
     "@types/node": "22.18.13",
     "@types/ws": "8.18.1",
     "auth": "1.7.30",

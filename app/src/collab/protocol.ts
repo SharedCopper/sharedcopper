@@ -188,6 +188,41 @@ export interface ErcResult {
   ms: number;
 }
 
+/** GET /api/ai?doc=<id> (server/src/ai/http.ts, plans/ai-allowance.md): whether the AI assistant is on for this
+ *  viewer and document, and what they've spent of their allowance this month. */
+export type AiStatus =
+  | {
+      on: false;
+      /** off: the server has no AI; signed-out; no-doc: no such document or they can't read it; no-org: their account
+       *  has no personal org to charge. */
+      why: "off" | "signed-out" | "no-doc" | "no-org";
+    }
+  | {
+      on: true;
+      model: string;
+      /** Their personal org's slug (its page's #usage shows the allowance). */
+      org: string;
+      /** This month, US cents (fractional); a limit of null is none. */
+      spentCents: number;
+      limitCents: number | null;
+      /** When the month resets, ms since the epoch. */
+      resets: number;
+      /** Paused for everyone until then: the server's AI budget for the month is spent. */
+      paused: boolean;
+    };
+
+/** POST /api/ai/chat's server-sent events (server/src/ai/agent.ts AiEvent, and `error`), by event name. */
+export interface AiStreamEvents {
+  conversation: { id: string };
+  text: { text: string };
+  tool: { name: string; input: unknown };
+  tool_done: { name: string; ok: boolean };
+  /** What this question has cost so far, micro-dollars. */
+  spend: { micros: number };
+  done: { stop: "end" | "tool_use" | "max_tokens" | "refusal" | "other" | "turns" | "gone" };
+  error: { kind: "allowance" | "paused" | "busy" | "failed"; message: string; resets?: number };
+}
+
 /**
  * An agent's edit waiting for a person (plans/mcp-agents.md step 5; server/src/mcp.ts): what it would change, made
  * against the board at `baseSeq`; accepting applies it as one group if nothing it touches changed since.
