@@ -51,10 +51,10 @@
 //                                              private-repos=3,storage=500MB,job-minutes=120,open-docs=10 (a quota left
 //                                              out has no limit; quotas.ts, docs/deploy.md); ai-spend=$5 is each user's
 //                                              AI allowance a month
-//   AI / --ai                                  required with a data dir: off, or the AI assistant's provider, model
-//                                              and monthly pool, e.g. provider=anthropic,model=claude-opus-5-5,pool=$50
+//   ANTHROPIC_API_KEY                          the key the AI assistant's calls are paid with. Unset: no assistant
+//   AI / --ai                                  required with ANTHROPIC_API_KEY: the assistant's provider, model and
+//                                              monthly pool, e.g. provider=anthropic,model=claude-opus-5-5,pool=$50
 //                                              (ai/config.ts, plans/ai-allowance.md)
-//   ANTHROPIC_API_KEY                          required with AI's provider=anthropic: the key its calls are paid with
 //   TERMS_DIR                                  the operator's Terms of Service and Privacy Policy (terms.md and
 //                                              privacy.md there; terms.ts): every user accepts them before anything
 //                                              else. Unset: no terms. Needs a data dir
@@ -334,11 +334,11 @@ let quotas: Quotas | null = null;
 // The operator's terms (terms.ts; TERMS_DIR), with accounts
 let terms: Terms | null = null;
 if (env.TERMS_DIR && !db) throw new Error("TERMS_DIR needs a data dir: terms are accepted by accounts");
-// The AI assistant (ai/; AI), with accounts: its meter (each user's allowance, the server's pool) and the assistant
+// The AI assistant (ai/; ANTHROPIC_API_KEY, AI), with accounts: its meter (each user's allowance, the server's pool) and the assistant
 let aiMeter: AiMeter | null = null;
 let assistant: Assistant | null = null;
 const aiSetting = values.ai ?? env.AI;
-if (!db && aiSetting?.trim() && aiSetting.trim() !== "off") throw new Error("AI needs a data dir: the assistant is for signed-in users");
+if (!db && aiSetting?.trim()) throw new Error("AI needs a data dir: the assistant is for signed-in users");
 if (db) {
   const oauth = (prefix: string) => {
     const id = env[`${prefix}_CLIENT_ID`] || null;
@@ -372,7 +372,7 @@ if (db) {
     aiMeter = new AiMeter({ accounts, quotas: q, poolMicros: ai.poolMicros });
     assistant = new Assistant({ backend: new AnthropicBackend({ apiKey: ai.apiKey, model: ai.model }), meter: aiMeter });
     console.log(`ai: the assistant is on (${ai.provider}, ${ai.model}); pool ${formatMicros(ai.poolMicros)} a month (AI); each user's allowance is the ai-spend quota`);
-  } else console.log("ai: off (AI=off)");
+  } else console.log("ai: off (no ANTHROPIC_API_KEY)");
   // Each document's jobs count for its repo's org; its edits change the repo's size
   const metered = (doc: string) => jobs.metered(q.docMeter(doc));
   if (store) store.jobsFor = metered;

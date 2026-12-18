@@ -85,7 +85,7 @@ const server = spawn(
   process.execPath,
   [serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--symlib", opt("symlib"), "--app", opt("app"),
     "--port", String(port), "--data", dataDir, "--public-repos", "deny"],
-  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "site-shots", QUOTAS: "off", AI: "off" } },
+  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "site-shots", QUOTAS: "off" } },
 );
 const serverLog = [];
 server.stdout.on("data", (d) => serverLog.push(String(d)));

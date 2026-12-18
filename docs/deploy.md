@@ -108,8 +108,8 @@ All environment variables are optional unless noted; the image sets the bundled 
 
 | Variable | Default | Description |
 |---|---|---|
-| `AI` | Required with `DATA_DIR` | `off` (no assistant), or `provider=anthropic,model=<model>,pool=$<dollars>`: the provider, the model it asks, and the most the whole server spends on AI in a calendar month (UTC). The model must have a price in `server/src/ai/pricing.ts`. [The AI assistant](#the-ai-assistant). Required (a server with a data dir stops at startup without it, or with anything it can't read) |
-| `ANTHROPIC_API_KEY` | (none; required with `provider=anthropic`) | The Claude API key the server's AI calls are billed to (a key from the Claude Console) |
+| `ANTHROPIC_API_KEY` | (none) | The Claude API key the AI assistant's calls are billed to (a key from the Claude Console). Unset: there is no assistant. [The AI assistant](#the-ai-assistant) |
+| `AI` | Required with `ANTHROPIC_API_KEY` | `provider=anthropic,model=<model>,pool=$<dollars>`: the provider, the model it asks, and the most the whole server spends on AI in a calendar month (UTC). The model must have a price in `server/src/ai/pricing.ts`. The server stops at startup with only one of the two set, or with an `AI` it can't read |
 
 #### Feedback
 
@@ -278,7 +278,7 @@ message names the quota, the usage, and `/<org>#usage`, where the org's members 
 
 ### The AI assistant
 
-With `AI` on, the editor has an assistant that reviews the open design (`server/src/ai/`, `plans/ai-allowance.md`):
+With `ANTHROPIC_API_KEY` and `AI` set, the editor has an assistant that reviews the open design (`server/src/ai/`, `plans/ai-allowance.md`):
 it reads the design and runs DRC, ERC, and renders with the signed-in user's own access (the [MCP](#http-api-overview)
 tools an agent of theirs could use, read-only ones only), and answers in the editor's side panel.
 

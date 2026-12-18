@@ -42,9 +42,8 @@ lands on master step by step. Not live. See "Ready to go live?" below.
 1. **Seam:** a `ModelProvider` interface in the server (`complete(stream, tools, budget) → events + usage`), with
    one real backend: the Anthropic Messages API through `@anthropic-ai/sdk`. Bring-your-own key later is a second
    credential source for the same backend, not a second backend.
-2. **Config:** `AI` is required: `off` (self-hosted default: the feature is hidden) or
-   `provider=anthropic,model=…,pool=$N`. The key comes from `ANTHROPIC_API_KEY`. Unset or malformed fails at start,
-   as `QUOTAS` does.
+2. **Config:** no `ANTHROPIC_API_KEY`, no assistant: there is no off setting (Cameron, 2026-12-18). With the key,
+   `AI` is required: `provider=anthropic,model=…,pool=$N`. One without the other, or a malformed `AI`, fails at start.
 3. **The agent loop runs on our server** (Messages API with tool use), not Managed Agents. Its tools are the
    handlers B5's MCP tools already call (`EditBackend`, `run_drc`, `run_erc`, `render_*`, reads), acting with the
    signed-in user's access. Edits land as a named collaborator ("Claude · <user>", `source: "agent"`) through B5's
@@ -81,8 +80,8 @@ lands on master step by step. Not live. See "Ready to go live?" below.
   backend tests use.
 - `server/src/ai/pricing.ts`: list prices per model ($/MTok: input, output, cache write 5 min, cache read) → integer
   micro-dollars. An unknown model is priced at the dearest known one and logged loudly.
-- `server/src/ai/config.ts`: `AI` = `off`, or `provider=anthropic,model=claude-opus-5-5,pool=$N`; with it on,
-  `ANTHROPIC_API_KEY` is required. Bad or missing fails at start.
+- `server/src/ai/config.ts`: `AI` = `provider=anthropic,model=claude-opus-5-5,pool=$N`, with `ANTHROPIC_API_KEY`.
+  Neither set: no assistant. One alone, or a bad `AI`, fails at start.
 - `server/src/ai/meter.ts` (`AiMeter`): `ai_spend` (org, month, micros) and `ai_calls` (one row per model call);
   reservations in memory (per org and for the pool) so parallel runs can't overspend; checks the org's
   `aiCents` quota and the pool before each call.
@@ -125,8 +124,7 @@ No. Before launch:
 2. [x] Provider seam, `AI` config, metering table, `ai-spend` quota, pool cap (server only, stub provider in tests).
 3. [x] First feature (Q2) on the server, with the Usage row, and `docs/deploy.md` (2026-12-18).
 4. [x] UI surface: the editor's Assistant panel (Q3: yes), copy review (2026-12-18).
-4a. [ ] **(current)** Merge to master: first `AI: "off"` in jackson's compose and the pin's smoke env (ops; needs
-    Cameron's yes): the new image won't start without `AI`, and Renovate deploys it on its own.
+4a. [ ] **(current)** Merge to master. No ops change first: without a key the assistant is off.
 5. [ ] Measure cost per run on a few real boards (paid calls: Cameron's yes first).
 6. [ ] Ops changes, deploy, check `/health`, try it on app.sharedcopper.com.
 
@@ -160,8 +158,8 @@ No. Before launch:
 
 - **A stand-in API for the e2e:** the SDK reads `ANTHROPIC_BASE_URL`, so `app/test/assistant-panel.mjs` points the
   real backend at an in-process server that streams scripted answers: the real tools run on the board, no paid call.
-- **`AI` is required (like `QUOTAS`):** an image with this change refuses to start without it. Order: add `AI` to
-  jackson's compose and `pin.json`'s smoke env first (the old image ignores it), then merge.
+- **Turning it on:** `ANTHROPIC_API_KEY` and `AI` go into jackson's stack in the same change: the server doesn't start
+  with only one of them.
 - **Mid-answer spend stop** is its own `done` stop, `spend` (not `turns`), so the panel says which limit ended it.
 
 ## Things not to do

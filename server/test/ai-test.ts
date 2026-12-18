@@ -3,7 +3,7 @@
 // The AI assistant's server side (server/src/ai/, plans/ai-allowance.md), on a fresh database, without the core and
 // without paid calls (a scripted backend, and a stand-in for the Anthropic API):
 //
-//  - AI: off, a provider, model and pool, and what it refuses; the key required with it on
+//  - AI: no key and no setting is off; a provider, model and pool, and what it refuses; the key and AI go together
 //  - prices: a call's cost from its tokens (cache writes and reads included), the worst case, unknown models
 //  - the meter: a call charged to its org's month and recorded; the allowance refuses once used up (one call may go
 //    over); the pool refuses a call whose worst case doesn't fit, counting running calls; usage() shows the spend
@@ -58,8 +58,9 @@ function meter(o: { aiCents?: number | null; poolMicros: number; now: () => numb
 
 const DEC = Date.UTC(2026, 11, 18, 12);
 
-test("AI: off, a provider, model and pool, and what it refuses", () => {
-  assert.equal(aiConfig({ AI: "off" }), null);
+test("AI: off with no key, a provider, model and pool, and what it refuses", () => {
+  assert.equal(aiConfig({}), null);
+  assert.equal(aiConfig({ AI: " ", ANTHROPIC_API_KEY: "" }), null);
   assert.deepEqual(aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$50", ANTHROPIC_API_KEY: "sk-test" }), {
     provider: "anthropic",
     model: "claude-opus-5-5",
@@ -67,15 +68,16 @@ test("AI: off, a provider, model and pool, and what it refuses", () => {
     apiKey: "sk-test",
   });
   assert.equal(aiConfig({ AI: " pool=$2.50 , model=claude-opus-5-5, provider=anthropic", ANTHROPIC_API_KEY: "k" })?.poolMicros, 2_500_000);
-  assert.throws(() => aiConfig({}), /AI must be "off" or like.*not set/);
+  assert.throws(() => aiConfig({ ANTHROPIC_API_KEY: "k" }), /ANTHROPIC_API_KEY is set, so AI must be too: AI must be like/);
+  assert.throws(() => aiConfig({ AI: "off", ANTHROPIC_API_KEY: "k" }), /AI must be like/);
   assert.throws(() => aiConfig({ AI: "provider=openai,model=x,pool=$1", ANTHROPIC_API_KEY: "k" }), /provider must be anthropic/);
   assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-unknown,pool=$1", ANTHROPIC_API_KEY: "k" }), /has no price/);
   assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5", ANTHROPIC_API_KEY: "k" }), /pool must be dollars/);
   assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=200 dollars", ANTHROPIC_API_KEY: "k" }), /AI must be/);
   assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$1,pool=$2", ANTHROPIC_API_KEY: "k" }), /names pool twice/);
   assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$1,speed=fast", ANTHROPIC_API_KEY: "k" }), /no setting "speed"/);
-  assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$1" }), /ANTHROPIC_API_KEY must be set/);
-  assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$1", ANTHROPIC_API_KEY: " " }), /ANTHROPIC_API_KEY must be set/);
+  assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$1" }), /ANTHROPIC_API_KEY must be too/);
+  assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$1", ANTHROPIC_API_KEY: " " }), /ANTHROPIC_API_KEY must be too/);
   assert.equal(parseDollars("$0.01"), 10_000);
   assert.equal(parseDollars("12"), 12_000_000);
   assert.equal(parseDollars("$1.234"), null);
