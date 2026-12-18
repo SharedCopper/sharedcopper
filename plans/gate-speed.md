@@ -36,6 +36,18 @@ core stage ~17 min.
 
 ## Findings / gotchas
 
+- **Parallel wasm exports collided in /tmp** (run 1): the core writes each export into
+  `GetTempDir()/sharedcopper-pcb-export-<n>` (`sharedcopper-plot-<n>` for schematics), `<n>` counting per process, and
+  the wasm harness (NODERAWFS) writes the container's real /tmp, so every job wrote `sharedcopper-pcb-export-1`:
+  `BadZipFile`, empty or foreign files (`wasm: ['video.cad', 'video.d356', 'video.gbr']` for one Gerber job).
+  `parallel-jobs.sh` now gives each job its own `TMPDIR` (the wasm harness reads it: checked by hand). The service
+  is unaffected (each worker has its own in-memory filesystem).
+- **Steps read other steps' output**: `collab-smoke` and `plotrefs` read `m0`'s oracle-saved boards
+  (`build/compare/runs`), which a fresh checkout doesn't have (`FileNotFoundError ... build/collab/smoke.json`).
+  The map now says `collab-smoke needs: m0`, so the tiered set is 35 steps.
+- **A KiCad core change maps to every step** (no `kicad:pcbnew/zone.cpp` rule): M11 b's core commit selects all 80.
+  Kept: when in doubt, run the step.
+
 - **Why `image` took 22 min after the core was built** (`m10-all-image.log`): the `deps` stage's first step,
   `COPY scripts/lib scripts/lib`, missed the cache, so deps (535 s), kicad-libs (196 s) and core (288 s) all rebuilt.
   `scripts/lib/__pycache__/` appears during the gate (written 23:16Z, by the suites importing
@@ -94,7 +106,7 @@ core stage ~17 min.
          deadlock; a dead run's ticket is cleared. Doesn't touch M11b's or M11h's runs (their trees run their own
          `m10-all.sh` under their wrappers).
    - [ ] Own tiered run, then one full run
-3. [ ] Long steps (`285eed5` and the sch-suite change; none run on sentinel yet)
+3. [ ] Long steps (`285eed5`, the sch-suite change; run 1 measured them, run 2 checks the export fix)
 
 ## Long steps: causes, fixes, estimates
 
@@ -146,13 +158,31 @@ would under-select).
    M11b `SharedCopper-432d498c` 3.4 GB: theirs, ask first). Old `sharedcopper-core:*` / `sharedcopper:*` images
    (3 weeks, not labelled for the GC) are the bigger part; the user decides.
 
+## Measurements (sentinel, run 1, 2026-12-18, snapshot `079340bb` on master `d9e5027`)
+
+Builds, tree A (`SharedCopper-66afff95`) with an empty shared ccache, then tree B (a fresh clone at another path):
+
+| build | cold (tree A) | second tree (B) |
+|---|---|---|
+| native harness | 20 min 27 s (1787 misses) | 57 s (1787 of 1787 hits) |
+| oracle (pristine kicad-cli) | 19 min 5 s | 1 s (shared install) |
+| oracle-det | 15 min 37 s | shared too (not rebuilt) |
+| `core-image.sh` (deps, kicad-libs, core) | 19 min 31 s | 7 min 10 s after a KiCad patch change (ccache mount) |
+
+A fresh tree's builds went from ~75 min to ~8 min. ccache size after all three native builds: 2.0 GB.
+
+Gate steps, full run on that snapshot vs M11h's baseline: `convert` 4 min 14 s (32 min), `sch` 9 min 22 s (22),
+`pcb-exports-smoke` 4 min 27 s (17; failed, see Findings), `schview` 13 min 56 s (14, unchanged). Tiered run (the
+always set, 34 steps): 50 min 19 s, with four failures: the two export smokes (parallel jobs shared a temp folder),
+`collab-smoke` (needs `m0`'s boards) and `deploy` (`better-auth` not found from the playwright image, not seen again
+by hand: watching run 2).
+
 ## Open questions
 
 1. ~~(1) and (2) above~~: both yes (2026-12-18).
 2. Should `image`/`deploy` stay in the always set? ~3 min with the core reused; they catch Dockerfile and server
    start-up breakage. Recommendation: yes.
-3. If gcc's PCH defeats cross-tree ccache hits for the native harness (the `.gch` differs per tree), turn
-   `KICAD_USE_PCH` off for native builds when measuring shows it. Recommendation: decide from the numbers.
+3. ~~PCH vs cross-tree hits~~: no problem, the second tree's harness hit 1787 of 1787 (Measurements).
 
 ## Progress
 
@@ -165,3 +195,8 @@ would under-select).
   tiered gate (always set, 34 steps); the full gate. ~5 h.
 - 2026-12-17 9:30 PM PST (05:30Z): the ops push for the BuildKit reserve deployed at once and restarted dockerd mid
   M11b's gate (Findings). Per-step lock written and tested; snapshot for the queued run moved to include it.
+- 2026-12-18 2:10 AM PST (10:10Z): run 1's builds and tiered gate done (Measurements); its full gate is near the end.
+  Fixed the four tiered failures' causes (`bd18a02`), rebased on master (M11 b's merge; backup ref
+  `gate-speed-backup-pre-rebase`), added M11 b's zone steps to the map (`9046407`). Run 2 queued behind run 1:
+  `~/ephemeral/sharedcopper/gate-speed/run2.sh` (status `status2`): incremental builds, tiered gate, full gate, the
+  lock per step (no wrapper).
