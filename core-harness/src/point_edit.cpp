@@ -18,10 +18,12 @@
 #include <board_commit.h>
 #include <tool/edit_points.h>
 #include <tool/tool_manager.h>
+#include <tools/pcb_actions.h>
 #include <tools/pcb_tool_base.h>
 #include <tools/pcb_point_editor.h>
 #include <tools/pcb_selection_tool.h>
 #include <view/view.h>
+#include <zone.h>
 
 #include <nlohmann/json.hpp>
 
@@ -116,6 +118,29 @@ json stateJson( STATE& st )
     }
 
     j["points"] = points;
+
+    if( editor && editor->HostDragging() && editor->HostPoints() )
+    {
+        const ZONE* zone = dynamic_cast<const ZONE*>( editor->HostPoints()->GetParent() );
+
+        if( zone && zone->Outline()->OutlineCount() > 0 )
+        {
+            json outline = json::array();
+
+            for( const VECTOR2I& pt : zone->Outline()->COutline( 0 ).CPoints() )
+                outline.push_back( { pt.x, pt.y } );
+
+            j["outline"] = outline;
+        }
+    }
+
+    if( editor && editor->HostActive() && !editor->HostDragging() )
+    {
+        j["corners"] = { { "add", editor->HostCanCorner( PCB_ACTIONS::pointEditorAddCorner ) },
+                         { "remove", editor->HostCanCorner( PCB_ACTIONS::pointEditorRemoveCorner ) },
+                         { "chamfer", editor->HostCanCorner( PCB_ACTIONS::pointEditorChamferCorner ) } };
+    }
+
     return j;
 }
 
@@ -189,7 +214,7 @@ std::string SHAREDCOPPER::PointEditEvent( int aBoard, const std::string& aJson )
     const VECTOR2D    pos( req.value( "x", 0.0 ), req.value( "y", 0.0 ) );
     TOOL_EVENT        evt;
 
-    if( type == "motion" )
+    if( type == "motion" || type == "corner" )
         evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_MOTION, BUT_NONE | mods );
     else if( type == "down" )
         evt = TOOL_EVENT( TC_MOUSE, TA_MOUSE_DOWN, BUT_LEFT | mods );
@@ -210,9 +235,32 @@ std::string SHAREDCOPPER::PointEditEvent( int aBoard, const std::string& aJson )
             c->SetMouse( pos );
     }
 
-    editor->HostEvent( evt );
+    editor->HostEvent( evt ); // (for a corner: what is under the pointer)
+
+    bool offered = true;
+
+    if( type == "corner" )
+    {
+        const std::string action = req.value( "action", "" );
+
+        if( action == "add" )
+            offered = editor->HostCorner( PCB_ACTIONS::pointEditorAddCorner );
+        else if( action == "remove" )
+            offered = editor->HostCorner( PCB_ACTIONS::pointEditorRemoveCorner );
+        else if( action == "chamfer" )
+            offered = editor->HostCorner( PCB_ACTIONS::pointEditorChamferCorner );
+        else
+            offered = false;
+    }
 
     json j = stateJson( st );
+
+    if( !offered )
+    {
+        j["ok"] = false;
+        j["error"] = "there is no corner to change here";
+    }
+
     collect( aBoard, st, j );
     return j.dump();
 }

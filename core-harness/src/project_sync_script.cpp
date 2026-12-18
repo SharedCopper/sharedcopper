@@ -24,6 +24,7 @@
 #include "pcb_inspect.h"
 #include "pcb_measure.h"
 #include "viewer.h"
+#include "zones.h"
 #include "cvpcb.h"
 #include "decoupling.h"
 #include "footprints.h"
@@ -69,6 +70,12 @@ using json = nlohmann::json;
 
 namespace
 {
+
+std::string utf8Of( const wxString& aStr )
+{
+    return std::string( aStr.utf8_str() );
+}
+
 
 std::string fnv( const std::string& aText )
 {
@@ -922,13 +929,323 @@ json viaStitchStep( int aBoard, const json& aStep )
 }
 
 
+/// The zone (or rule area) of that name; the first by its position when several have it.
+std::string zoneKiid( int aBoard, const std::string& aName )
+{
+    ZONE* found = nullptr;
+
+    for( ZONE* zone : SHAREDCOPPER::GetBoard( aBoard )->Zones() )
+    {
+        const VECTOR2I p = zone->GetPosition();
+
+        if( utf8Of( zone->GetZoneName() ) == aName
+            && ( !found || p.x < found->GetPosition().x
+                 || ( p.x == found->GetPosition().x && p.y < found->GetPosition().y ) ) )
+        {
+            found = zone;
+        }
+    }
+
+    return found ? utf8Of( found->m_Uuid.AsString() ) : "";
+}
+
+
+/// M11 b: a "zone" step (zones.h), zones by name, layers by name, points in mm from the board outline's top left
+/// corner. "call":
+///   "name": the "index"th zone of the manager's list gets the name "to" (to set up)
+///   "draw": {"points", "settings", "cutout"? | "similar"?: zone}: the zone tool, free angle, closed by its finish
+///   "settings": {"zone", "settings"}; "duplicate": {"zone", "settings"}
+///   "priority": {"zone", "move"}; "reorder": {"zone", "move", "among"?: [zones]}; "auto"
+///   "merge" | "fill" | "unfill": {"zones": [names]} (fill, unfill: none = all)
+///   "sources" | "areas": what placement areas can hold; "generate": {"request"} (ZoneGenerateAreas())
+///   "list": nothing but the checks
+/// "refill": true fills what the edit left stale in the same group, as the page's automatic refill.
+/// "expect": {zone: null (gone) | {"settings"?: {some of them}, "corners"?: n, "holes"?: [corners of each],
+/// "filled"?: bool}}; "expectOrder": [zones] (the manager's order of those named there); "expectError": text.
+/// {"ok", "error", "answer" (without its ops), "groups", "list": the manager's rows, "failed"?: [what]}.
+json zoneStep( int aBoard, const json& aStep )
+{
+    using namespace SHAREDCOPPER;
+
+    BOARD* board = GetBoard( aBoard );
+    int    v = ViewerOfBoard( aBoard );
+
+    if( !v )
+        v = ViewerCreate( aBoard, 1200, 900 );
+
+    BOX2I bb = board->GetBoardEdgesBoundingBox();
+
+    if( bb.GetWidth() == 0 )
+        bb = board->GetBoundingBox();
+
+    const VECTOR2I origin = bb.GetOrigin();
+    ViewerSetViewport( v, origin.x - 5e6, origin.y - 5e6, 20000 );
+    ViewerSetGrid( v, 100000, 100000, 0, 0, false, false );
+
+    json out = { { "ok", true }, { "groups", json::array() } };
+    json failed = json::array();
+
+    auto layerId = [&]( const json& aLayer ) -> json
+    {
+        if( aLayer.is_string() )
+            return (int) board->GetLayerID( wxString::FromUTF8( aLayer.get<std::string>() ) );
+
+        return aLayer;
+    };
+
+    // Settings with their layers by number
+    auto settings = [&]( json aSettings ) -> json
+    {
+        if( aSettings.contains( "layers" ) )
+        {
+            for( json& layer : aSettings["layers"] )
+                layer = layerId( layer );
+        }
+
+        if( aSettings.contains( "hatchOffsets" ) )
+        {
+            for( json& offset : aSettings["hatchOffsets"] )
+                offset["layer"] = layerId( offset["layer"] );
+        }
+
+        return aSettings;
+    };
+
+    auto kiids = [&]( const char* aKey )
+    {
+        json ids = json::array();
+
+        for( const json& name : aStep.value( aKey, json::array() ) )
+            ids.push_back( zoneKiid( aBoard, name.get<std::string>() ) );
+
+        return ids.dump();
+    };
+
+    const std::string call = aStep.value( "call", "" );
+    const std::string zone = aStep.contains( "zone" ) ? zoneKiid( aBoard, aStep["zone"].get<std::string>() ) : "";
+    json              r;
+    json              filled = json::array();   // (those the call filled itself)
+
+    if( call == "list" )
+    {
+        r = { { "ok", true } };
+    }
+    else if( call == "name" )
+    {
+        const json   rows = json::parse( ZoneList( aBoard ) )["zones"];
+        const size_t i = aStep.value( "index", 0 );
+
+        if( i >= rows.size() )
+            r = { { "ok", false }, { "error", "no such zone" } };
+        else
+            r = json::parse( ZoneSetSettings( aBoard, rows[i]["kiid"], json{ { "name", aStep["to"] } }.dump(), false ) );
+    }
+    else if( call == "draw" )
+    {
+        json cfg = settings( aStep.value( "settings", json::object() ) );
+        cfg["mode"] = "free";
+
+        for( const char* key : { "cutout", "similar" } )
+        {
+            if( aStep.contains( key ) )
+                cfg[key] = zoneKiid( aBoard, aStep[key].get<std::string>() );
+        }
+
+        const json points = aStep.at( "points" );
+
+        for( size_t i = 0; i < points.size(); i++ )
+        {
+            const double x = origin.x + points[i][0].get<double>() * 1e6;
+            const double y = origin.y + points[i][1].get<double>() * 1e6;
+            r = json::parse( i == 0 ? ZoneDrawBegin( aBoard, x, y, cfg.dump() ) : ZoneDrawClick( aBoard, x, y, 0 ) );
+
+            if( !r.value( "ok", false ) )
+                break;
+        }
+
+        if( r.value( "ok", false ) )
+            r = json::parse( ZoneDrawFinish( aBoard ) );
+        else
+            ZoneDrawCancel( aBoard );
+
+        if( r.contains( "filled" ) )
+            filled = r["filled"];
+        else if( r.contains( "kiid" ) )
+            filled.push_back( r["kiid"] );
+    }
+    else if( call == "settings" )
+    {
+        r = json::parse( ZoneSetSettings( aBoard, zone, settings( aStep.at( "settings" ) ).dump(), true ) );
+        filled.push_back( zone );
+    }
+    else if( call == "duplicate" )
+    {
+        r = json::parse( ZoneDuplicate( aBoard, zone, settings( aStep.value( "settings", json::object() ) ).dump() ) );
+    }
+    else if( call == "priority" )
+    {
+        r = json::parse( ZonePriority( aBoard, zone, aStep.value( "move", "" ) ) );
+    }
+    else if( call == "reorder" )
+    {
+        r = json::parse( ZoneReorder( aBoard, zone, aStep.value( "move", "" ), kiids( "among" ) ) );
+    }
+    else if( call == "auto" )
+    {
+        r = json::parse( ZoneAutoPriorities( aBoard ) );
+    }
+    else if( call == "merge" )
+    {
+        r = json::parse( ZoneMerge( aBoard, kiids( "zones" ) ) );
+    }
+    else if( call == "fill" || call == "unfill" )
+    {
+        r = json::parse( ZoneFill( aBoard, kiids( "zones" ), call == "unfill" ) );
+        r.erase( "ms" );
+    }
+    else if( call == "sources" )
+    {
+        r = json::parse( ZonePlacementSources( aBoard ) );
+    }
+    else if( call == "areas" )
+    {
+        r = json::parse( ZonePotentialAreas( aBoard ) );
+    }
+    else if( call == "generate" )
+    {
+        r = json::parse( ZoneGenerateAreas( aBoard, aStep.at( "request" ).dump() ) );
+    }
+    else
+    {
+        r = { { "ok", false }, { "error", "unknown call " + call } };
+    }
+
+    if( r.value( "ok", false ) && r.contains( "ops" ) )
+    {
+        json ops = r["ops"];
+
+        if( aStep.value( "refill", false ) && !ops.empty() )
+        {
+            json refill = json::parse( ZoneRefillStale( aBoard, ops.dump(), filled.dump() ) );
+            out["refilled"] = refill.value( "refilled", 0 );
+
+            if( refill.value( "ok", false ) )
+                ops = refill["ops"];
+            else
+                failed.push_back( "refill: " + refill.value( "error", "" ) );
+        }
+
+        if( !ops.empty() )
+            out["groups"].push_back( ops );
+
+        r.erase( "ops" );
+    }
+
+    out["answer"] = r;
+    out["ok"] = r.value( "ok", false );
+    out["error"] = r.value( "error", "" );
+
+    // What is there now
+    const json list = json::parse( ZoneList( aBoard ) )["zones"];
+    out["list"] = list;
+
+    const json expect = aStep.value( "expect", json::object() );
+
+    for( auto& [name, want] : expect.items() )
+    {
+        const json info = json::parse( ZoneInfo( aBoard, zoneKiid( aBoard, name ) ) );
+
+        if( info.is_null() != want.is_null() )
+        {
+            failed.push_back( name + ( want.is_null() ? " is still there" : " is gone" ) );
+            continue;
+        }
+
+        if( want.is_null() )
+            continue;
+
+        const json wanted = settings( want.value( "settings", json::object() ) );
+
+        for( auto& [k, val] : wanted.items() )
+        {
+            const json is = info["settings"].value( k, json() );
+
+            // (an object: the keys given)
+            if( val.is_object() && is.is_object() )
+            {
+                json some = is;
+                some.merge_patch( val );
+
+                if( some == is )
+                    continue;
+            }
+
+            if( is != val )
+                failed.push_back( name + "." + k + " is " + is.dump() + ", not " + val.dump() );
+        }
+
+        json holes = json::array();
+
+        for( const json& hole : info.value( "holes", json::array() ) )
+            holes.push_back( hole.size() );
+
+        const size_t corners = info.value( "outline", json::array() ).size();
+
+        if( want.contains( "corners" ) && corners != want["corners"].get<size_t>() )
+            failed.push_back( name + " has " + std::to_string( corners ) + " corners" );
+
+        if( want.contains( "holes" ) && holes != want["holes"] )
+            failed.push_back( name + " has holes " + holes.dump() );
+
+        if( want.contains( "filled" ) && info["filled"] != want["filled"] )
+            failed.push_back( name + ".filled is " + info["filled"].dump() );
+    }
+
+    if( aStep.contains( "expectOrder" ) )
+    {
+        const json order = aStep["expectOrder"];
+        json       is = json::array();
+
+        for( const json& row : list )
+        {
+            if( std::find( order.begin(), order.end(), row["name"] ) != order.end() )
+                is.push_back( row["name"] );
+        }
+
+        if( is != order )
+            failed.push_back( "the order is " + is.dump() );
+    }
+
+    if( aStep.contains( "expectError" )
+        && out["error"].get<std::string>().find( aStep["expectError"].get<std::string>() ) == std::string::npos )
+    {
+        failed.push_back( "the error is " + out["error"].dump() );
+    }
+
+    // "expectAnswer": {key: value} of the call's answer (the sources, the areas)
+    const json answer = aStep.value( "expectAnswer", json::object() );
+
+    for( auto& [k, val] : answer.items() )
+    {
+        if( r.value( k, json() ) != val )
+            failed.push_back( k + " is " + r.value( k, json() ).dump() );
+    }
+
+    if( !failed.empty() )
+        out["failed"] = failed;
+
+    return out;
+}
+
+
 /// M11 c2: a "pointEdit" step, {"select": [x, y] (a click there selects the shape), "grid"?: mm,
 /// "events": [["motion"|"down"|"drag"|"up", x, y, mods?] | ["cancel"]]}: the shape edited with
 /// pcbnew's point editor, points in mm from the board outline's top left corner, through the
 /// drawing copy's viewer (as drawStep()). {"ok", "selection", "calls", "groups"}. M11 a5: an
 /// event's point may be {"handle": n, "dx"?, "dy"?} instead of x, y: handle n as the editor showed
 /// it when the step began, moved by dx, dy mm (a generator's handles are not on the grid); and
-/// "generator": type instead of "select" selects the board's first generator of that type.
+/// "generator": type instead of "select" selects the board's first generator of that type. M11 b: "zone":
+/// name selects that zone, and ["corner", "add"|"remove"|"chamfer", x, y] is the context menu's action there.
 json pointEditStep( int aBoard, const json& aStep )
 {
     using namespace SHAREDCOPPER;
@@ -999,6 +1316,14 @@ json pointEditStep( int aBoard, const json& aStep )
         if( kiids.empty() )
             out["ok"] = false;
     }
+    else if( aStep.contains( "zone" ) )
+    {
+        // M11 b: a zone by its name
+        json kiids = json::array();
+        kiids.push_back( zoneKiid( aBoard, aStep["zone"].get<std::string>() ) );
+        SelectionSet( aBoard, kiids.dump() );
+        out["selection"] = kiids;
+    }
     else
     {
         // The shape is selected as a click there selects it (pcbnew's selection tool)
@@ -1019,7 +1344,13 @@ json pointEditStep( int aBoard, const json& aStep )
         const std::string type = e[0];
         json              req = { { "type", type } };
 
-        if( e.size() > 1 && e[1].is_object() )
+        if( type == "corner" )
+        {
+            req["action"] = e[1];
+            req["x"] = origin.x + e[2].get<double>() * 1e6;
+            req["y"] = origin.y + e[3].get<double>() * 1e6;
+        }
+        else if( e.size() > 1 && e[1].is_object() )
         {
             const size_t n = e[1].value( "handle", 0 );
 
@@ -3116,6 +3447,32 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                 stepOk = false;
             }
         }
+        else if( what == "zone" )
+        {
+            // M11 b: zones, their priorities and placement areas on the copy that edits (zoneStep())
+            json r = zoneStep( aBoards[me], step );
+            out["result"] = r;
+            out["ok"] = r.value( "ok", false ) != step.value( "expectFail", false ) && !r.contains( "failed" );
+
+            for( const json& g : r["groups"] )
+                made.push_back( { false, g } );
+
+            if( step.contains( "expectGroups" ) && (int) r["groups"].size() != step.value( "expectGroups", 0 ) )
+            {
+                out["ok"] = false;
+                out["error"] = "expected " + std::to_string( step.value( "expectGroups", 0 ) ) + " groups";
+            }
+            else if( r.contains( "failed" ) )
+            {
+                out["error"] = r["failed"].dump();
+            }
+            else if( !out["ok"].get<bool>() )
+            {
+                out["error"] = r.value( "error", "" );
+            }
+
+            stepOk = out["ok"];
+        }
         else if( what == "netColorView" )
         {
             // M11 f6: the nets' and net classes' colors on copy `me`'s viewer per net color mode (netColorViewStep())
@@ -3237,7 +3594,8 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
             stepOk = false;
         }
 
-        if( stepOk && what != "undo" )
+        // (a zone step whose checks fail still made its groups: the copies stay equal for the next step)
+        if( ( stepOk || what == "zone" ) && what != "undo" )
         {
             for( const GROUP& g : made )
                 stepOk &= distribute( out, me, g.sch, g.ops );

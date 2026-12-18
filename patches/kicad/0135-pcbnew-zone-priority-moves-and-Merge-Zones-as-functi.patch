@@ -1,0 +1,1279 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 17 Dec 2026 12:31:56 -0800
+Subject: [PATCH] pcbnew: zone priority moves and Merge Zones as functions of
+ their own
+
+The Zone Priority actions (move to top, raise, lower, move to bottom),
+Merge Zones and a new zone's priority only need the board and a commit.
+Move them out of BOARD_EDITOR_CONTROL and ZONE_CREATE_HELPER into
+zone_edits.cpp, so a caller without the board editor can use them; the
+tools keep the selection, the messages and the commit.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt                 |   1 +
+ pcbnew/tools/board_editor_control.cpp | 478 ++-----------------------
+ pcbnew/tools/board_editor_control.h   |   4 +
+ pcbnew/tools/zone_create_helper.cpp   |  34 +-
+ pcbnew/tools/zone_create_helper.h     |   7 -
+ pcbnew/zone_edits.cpp                 | 497 ++++++++++++++++++++++++++
+ pcbnew/zone_edits.h                   |  69 ++++
+ 7 files changed, 604 insertions(+), 486 deletions(-)
+ create mode 100644 pcbnew/zone_edits.cpp
+ create mode 100644 pcbnew/zone_edits.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index 487717866603f0bf9559b62531beb893cba2c4e6..ff6c96b2abe99cc25aadf0de2693087f0b391835 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -507,6 +507,7 @@ set( PCBNEW_CLASS_SRCS
+     zone_filler.cpp
+     zone_settings_bag.cpp
+     edit_zone_helpers.cpp
++    zone_edits.cpp
+ 
+     api/api_handler_board.cpp
+     api/api_handler_fp_libraries.cpp
+diff --git a/pcbnew/tools/board_editor_control.cpp b/pcbnew/tools/board_editor_control.cpp
+index 93f8331d1950ab5be2f54802f5af80cc8c71fcec..3f159ad91c23c49cae97094c9f78fd072e7a4549 100644
+--- a/pcbnew/tools/board_editor_control.cpp
++++ b/pcbnew/tools/board_editor_control.cpp
+@@ -46,6 +46,7 @@
+ #include <pcb_target.h>
+ #include <pcb_track.h>
+ #include <zone.h>
++#include <zone_edits.h>
+ #include <pcb_marker.h>
+ #include <confirm.h>
+ #include <dialogs/dialog_page_settings.h>
+@@ -93,117 +94,6 @@
+ using namespace std::placeholders;
+ 
+ 
+-namespace
+-{
+-
+-using ZonePriorityMap = std::map<unsigned, std::vector<ZONE*>>;
+-
+-
+-std::vector<ZONE*> getOverlappingZones( BOARD* aBoard, ZONE* aZone )
+-{
+-    std::vector<ZONE*> overlapping;
+-    BOX2I              bbox = aZone->GetBoundingBox();
+-
+-    for( ZONE* candidate : aBoard->Zones() )
+-    {
+-        if( candidate == aZone )
+-            continue;
+-
+-        if( candidate->GetIsRuleArea() || candidate->IsTeardropArea() )
+-            continue;
+-
+-        if( !( candidate->GetLayerSet() & aZone->GetLayerSet() ).any() )
+-            continue;
+-
+-        if( !candidate->GetBoundingBox().Intersects( bbox ) )
+-            continue;
+-
+-        // Check edge collision and containment (one zone entirely inside another)
+-        SHAPE_POLY_SET aOutline = aZone->GetBoardOutline();
+-        SHAPE_POLY_SET candidateOutline = candidate->GetBoardOutline();
+-
+-        if( aOutline.Collide( &candidateOutline )
+-            || ( candidateOutline.TotalVertices() > 0 && aOutline.Contains( candidateOutline.CVertex( 0 ) ) )
+-            || ( aOutline.TotalVertices() > 0 && candidateOutline.Contains( aOutline.CVertex( 0 ) ) ) )
+-        {
+-            overlapping.push_back( candidate );
+-        }
+-    }
+-
+-    return overlapping;
+-}
+-
+-
+-ZonePriorityMap buildPriorityMap( BOARD* aBoard, ZONE* aExclude )
+-{
+-    ZonePriorityMap byPriority;
+-
+-    for( ZONE* z : aBoard->Zones() )
+-    {
+-        if( z == aExclude || z->GetIsRuleArea() || z->IsTeardropArea() )
+-            continue;
+-
+-        byPriority[z->GetAssignedPriority()].push_back( z );
+-    }
+-
+-    return byPriority;
+-}
+-
+-
+-/**
+- * Find the contiguous chain of zones that must shift to free a priority slot.
+- *
+- * Starting at aFromPriority, walks in the given direction collecting all zones
+- * at each consecutive occupied priority until an empty slot is found. Each
+- * collected zone would need its priority adjusted by +1 (up) or -1 (down)
+- * to open the starting slot.
+- *
+- * @param aViable set to true if the cascade terminates at a gap, false if it
+- *                hits the unsigned boundary (0 or UINT_MAX) while still occupied.
+- *                A non-viable cascade cannot be executed without underflow/overflow.
+- */
+-std::vector<ZONE*> findCascadeZones( const ZonePriorityMap& aByPriority,
+-                                     unsigned aFromPriority, bool aCascadeUp,
+-                                     bool& aViable )
+-{
+-    std::vector<ZONE*> result;
+-    unsigned           p = aFromPriority;
+-    aViable = true;
+-
+-    for( auto it = aByPriority.find( p ); it != aByPriority.end();
+-         it = aByPriority.find( p ) )
+-    {
+-        for( ZONE* z : it->second )
+-            result.push_back( z );
+-
+-        if( aCascadeUp )
+-        {
+-            if( p == UINT_MAX )
+-            {
+-                aViable = false;
+-                break;
+-            }
+-
+-            p++;
+-        }
+-        else
+-        {
+-            if( p == 0 )
+-            {
+-                aViable = false;
+-                break;
+-            }
+-
+-            p--;
+-        }
+-    }
+-
+-    return result;
+-}
+-
+-} // anonymous namespace
+-
+-
+ class ZONE_PRIORITY_CONTEXT_MENU : public ACTION_MENU
+ {
+ public:
+@@ -243,7 +133,7 @@ protected:
+             if( zone && !zone->GetIsRuleArea() && !zone->IsTeardropArea() )
+             {
+                 BOARD*              board = zone->GetBoard();
+-                std::vector<ZONE*>  overlapping = getOverlappingZones( board, zone );
++                std::vector<ZONE*>  overlapping = OverlappingZones( board, zone );
+ 
+                 for( ZONE* other : overlapping )
+                 {
+@@ -1535,54 +1425,6 @@ int BOARD_EDITOR_CONTROL::modifyLockSelected( MODIFY_MODE aMode )
+ }
+ 
+ 
+-static bool mergeZones( EDA_DRAW_FRAME* aFrame, BOARD_COMMIT& aCommit,
+-                        std::vector<ZONE*>& aOriginZones, std::vector<ZONE*>& aMergedZones )
+-{
+-    aCommit.Modify( aOriginZones[0] );
+-
+-    aOriginZones[0]->Outline()->ClearArcs();
+-
+-    for( unsigned int i = 1; i < aOriginZones.size(); i++ )
+-    {
+-        SHAPE_POLY_SET otherOutline = aOriginZones[i]->Outline()->CloneDropTriangulation();
+-        otherOutline.ClearArcs();
+-        aOriginZones[0]->Outline()->BooleanAdd( otherOutline );
+-    }
+-
+-    aOriginZones[0]->Outline()->Simplify();
+-
+-    // We should have one polygon, possibly with holes.  If we end up with two polygons (either
+-    // because the intersection was a single point or because the intersection was within one of
+-    // the zone's holes) then we can't merge.
+-    if( aOriginZones[0]->Outline()->IsSelfIntersecting() || aOriginZones[0]->Outline()->OutlineCount() > 1 )
+-    {
+-        DisplayErrorMessage( aFrame, _( "Zones have insufficient overlap for merging." ) );
+-        aCommit.Revert();
+-        return false;
+-    }
+-
+-    // Adopt the highest priority from all merged zones so the result maintains
+-    // the most aggressive fill ordering.
+-    unsigned highestPriority = aOriginZones[0]->GetAssignedPriority();
+-
+-    for( unsigned int i = 1; i < aOriginZones.size(); i++ )
+-    {
+-        highestPriority = std::max( highestPriority, aOriginZones[i]->GetAssignedPriority() );
+-        aCommit.Remove( aOriginZones[i] );
+-    }
+-
+-    aOriginZones[0]->SetAssignedPriority( highestPriority );
+-
+-    aMergedZones.push_back( aOriginZones[0] );
+-
+-    aOriginZones[0]->SetLocalFlags( 1 );
+-    aOriginZones[0]->HatchBorder();
+-    aOriginZones[0]->CacheTriangulation();
+-
+-    return true;
+-}
+-
+-
+ int BOARD_EDITOR_CONTROL::ZoneMerge( const TOOL_EVENT& aEvent )
+ {
+     const PCB_SELECTION& selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
+@@ -1592,71 +1434,33 @@ int BOARD_EDITOR_CONTROL::ZoneMerge( const TOOL_EVENT& aEvent )
+     if( selection.Size() < 2 )
+         return 0;
+ 
+-    int netcode = -1;
+-
+-    ZONE* firstZone = nullptr;
+-    std::vector<ZONE*> toMerge, merged;
++    std::vector<ZONE*> zones;
+ 
+     for( EDA_ITEM* item : selection )
+     {
+-        ZONE* curr_area = dynamic_cast<ZONE*>( item );
+-
+-        if( !curr_area )
+-            continue;
+-
+-        if( !firstZone )
+-            firstZone = curr_area;
+-
+-        netcode = curr_area->GetNetCode();
+-
+-        if( firstZone->GetNetCode() != netcode )
+-        {
+-            wxLogMessage( _( "Some zone netcodes did not match and were not merged." ) );
+-            continue;
+-        }
+-
+-        if( curr_area->GetIsRuleArea() != firstZone->GetIsRuleArea() )
+-        {
+-            wxLogMessage( _( "Some zones were rule areas and were not merged." ) );
+-            continue;
+-        }
+-
+-        if( curr_area->GetLayerSet() != firstZone->GetLayerSet() )
+-        {
+-            wxLogMessage( _( "Some zone layer sets did not match and were not merged." ) );
+-            continue;
+-        }
+-
+-        bool intersects = curr_area == firstZone;
+-
+-        for( ZONE* candidate : toMerge )
+-        {
+-            if( intersects )
+-                break;
+-
+-            if( board->TestZoneIntersection( curr_area, candidate ) )
+-                intersects = true;
+-        }
+-
+-        if( !intersects )
+-        {
+-            wxLogMessage( _( "Some zones did not intersect and were not merged." ) );
+-            continue;
+-        }
+-
+-        toMerge.push_back( curr_area );
++        if( ZONE* zone = dynamic_cast<ZONE*>( item ) )
++            zones.push_back( zone );
+     }
+ 
++    std::vector<ZONE*> toMerge = MergeableZones( board, zones,
++                                                 []( const wxString& aReason )
++                                                 {
++                                                     wxLogMessage( aReason );
++                                                 } );
++
+     m_toolMgr->RunAction( ACTIONS::selectionClear );
+ 
+     if( !toMerge.empty() )
+     {
+-        if( mergeZones( m_frame, commit, toMerge, merged ) )
++        if( MergeZones( toMerge, commit ) )
+         {
+             commit.Push( _( "Merge Zones" ) );
+-
+-            for( EDA_ITEM* item : merged )
+-                m_toolMgr->RunAction( ACTIONS::selectItem, item );
++            m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, toMerge[0] );
++        }
++        else
++        {
++            commit.Revert();
++            DisplayErrorMessage( m_frame, _( "Zones have insufficient overlap for merging." ) );
+         }
+     }
+ 
+@@ -1716,269 +1520,49 @@ int BOARD_EDITOR_CONTROL::ZoneDuplicate( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-int BOARD_EDITOR_CONTROL::ZonePriorityMoveToTop( const TOOL_EVENT& aEvent )
++void BOARD_EDITOR_CONTROL::moveZonePriority( ZONE_PRIORITY_MOVE aMove, const wxString& aMessage )
+ {
+     const PCB_SELECTION& selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
+ 
+     if( selection.Size() != 1 )
+-        return 0;
++        return;
+ 
+     ZONE* zone = dynamic_cast<ZONE*>( selection[0] );
+ 
+-    if( !zone || zone->GetIsRuleArea() || zone->IsTeardropArea() )
+-        return 0;
+-
+-    std::vector<ZONE*> overlapping = getOverlappingZones( board(), zone );
+-
+-    unsigned maxOverlapping = zone->GetAssignedPriority();
+-
+-    for( ZONE* other : overlapping )
+-        maxOverlapping = std::max( maxOverlapping, other->GetAssignedPriority() );
+-
+-    if( zone->GetAssignedPriority() >= maxOverlapping )
+-        return 0;
+-
+-    // Two options to place our zone above all overlapping zones.
+-    // Pick whichever viable option displaces fewer other zones.
+-    ZonePriorityMap byPriority = buildPriorityMap( board(), zone );
+-
+-    // Option A: take maxOverlapping, cascade displaced zones down
+-    bool               cascadeDownViable = false;
+-    std::vector<ZONE*> cascadeDown =
+-            findCascadeZones( byPriority, maxOverlapping, false, cascadeDownViable );
+-
+-    // Option B: take maxOverlapping + 1, cascade displaced zones up
+-    bool               cascadeUpViable = false;
+-    std::vector<ZONE*> cascadeUp;
+-    bool               canCascadeUp = ( maxOverlapping < UINT_MAX );
+-
+-    if( canCascadeUp )
+-        cascadeUp = findCascadeZones( byPriority, maxOverlapping + 1, true, cascadeUpViable );
+-
+-    if( !cascadeDownViable && !cascadeUpViable )
+-        return 0;
++    if( !zone )
++        return;
+ 
+     BOARD_COMMIT commit( m_frame );
+-    commit.Modify( zone );
+-
+-    bool useDown = cascadeDownViable
+-                   && ( !cascadeUpViable || cascadeDown.size() <= cascadeUp.size() );
+-
+-    if( useDown )
+-    {
+-        zone->SetAssignedPriority( maxOverlapping );
+-
+-        for( ZONE* z : cascadeDown )
+-        {
+-            commit.Modify( z );
+-            z->SetAssignedPriority( z->GetAssignedPriority() - 1 );
+-            z->SetNeedRefill( true );
+-        }
+-    }
+-    else
+-    {
+-        zone->SetAssignedPriority( maxOverlapping + 1 );
+ 
+-        for( ZONE* z : cascadeUp )
+-        {
+-            commit.Modify( z );
+-            z->SetAssignedPriority( z->GetAssignedPriority() + 1 );
+-            z->SetNeedRefill( true );
+-        }
+-    }
++    if( MoveZonePriority( board(), zone, aMove, commit ) )
++        commit.Push( aMessage );
++}
+ 
+-    zone->SetNeedRefill( true );
+-    commit.Push( _( "Move Zone to Top Priority" ) );
+ 
++int BOARD_EDITOR_CONTROL::ZonePriorityMoveToTop( const TOOL_EVENT& aEvent )
++{
++    moveZonePriority( ZONE_PRIORITY_MOVE::TOP, _( "Move Zone to Top Priority" ) );
+     return 0;
+ }
+ 
+ 
+ int BOARD_EDITOR_CONTROL::ZonePriorityRaise( const TOOL_EVENT& aEvent )
+ {
+-    const PCB_SELECTION& selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
+-
+-    if( selection.Size() != 1 )
+-        return 0;
+-
+-    ZONE* zone = dynamic_cast<ZONE*>( selection[0] );
+-
+-    if( !zone || zone->GetIsRuleArea() || zone->IsTeardropArea() )
+-        return 0;
+-
+-    std::vector<ZONE*> overlapping = getOverlappingZones( board(), zone );
+-
+-    // Find the overlapping zone with the lowest priority still above ours
+-    ZONE*    target = nullptr;
+-    unsigned zonePriority = zone->GetAssignedPriority();
+-
+-    for( ZONE* other : overlapping )
+-    {
+-        if( other->GetAssignedPriority() > zonePriority )
+-        {
+-            if( !target || other->GetAssignedPriority() < target->GetAssignedPriority() )
+-                target = other;
+-        }
+-    }
+-
+-    if( !target )
+-        return 0;
+-
+-    BOARD_COMMIT commit( m_frame );
+-    commit.Modify( zone );
+-
+-    // Place our zone just above the target without modifying any other zone
+-    if( target->GetAssignedPriority() < UINT_MAX )
+-    {
+-        zone->SetAssignedPriority( target->GetAssignedPriority() + 1 );
+-    }
+-    else
+-    {
+-        // Can't go above UINT_MAX; swap as last resort
+-        commit.Modify( target );
+-        zone->SetAssignedPriority( UINT_MAX );
+-        target->SetAssignedPriority( zonePriority );
+-        target->SetNeedRefill( true );
+-    }
+-
+-    zone->SetNeedRefill( true );
+-    commit.Push( _( "Raise Zone Priority" ) );
+-
++    moveZonePriority( ZONE_PRIORITY_MOVE::RAISE, _( "Raise Zone Priority" ) );
+     return 0;
+ }
+ 
+ 
+ int BOARD_EDITOR_CONTROL::ZonePriorityLower( const TOOL_EVENT& aEvent )
+ {
+-    const PCB_SELECTION& selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
+-
+-    if( selection.Size() != 1 )
+-        return 0;
+-
+-    ZONE* zone = dynamic_cast<ZONE*>( selection[0] );
+-
+-    if( !zone || zone->GetIsRuleArea() || zone->IsTeardropArea() )
+-        return 0;
+-
+-    std::vector<ZONE*> overlapping = getOverlappingZones( board(), zone );
+-
+-    // Find the overlapping zone with the highest priority still below ours
+-    ZONE*    target = nullptr;
+-    unsigned zonePriority = zone->GetAssignedPriority();
+-
+-    for( ZONE* other : overlapping )
+-    {
+-        if( other->GetAssignedPriority() < zonePriority )
+-        {
+-            if( !target || other->GetAssignedPriority() > target->GetAssignedPriority() )
+-                target = other;
+-        }
+-    }
+-
+-    if( !target )
+-        return 0;
+-
+-    BOARD_COMMIT commit( m_frame );
+-    commit.Modify( zone );
+-
+-    // Place our zone just below the target without modifying any other zone
+-    if( target->GetAssignedPriority() > 0 )
+-    {
+-        zone->SetAssignedPriority( target->GetAssignedPriority() - 1 );
+-    }
+-    else
+-    {
+-        // Can't go below 0; swap as last resort
+-        commit.Modify( target );
+-        zone->SetAssignedPriority( 0 );
+-        target->SetAssignedPriority( zonePriority );
+-        target->SetNeedRefill( true );
+-    }
+-
+-    zone->SetNeedRefill( true );
+-    commit.Push( _( "Lower Zone Priority" ) );
+-
++    moveZonePriority( ZONE_PRIORITY_MOVE::LOWER, _( "Lower Zone Priority" ) );
+     return 0;
+ }
+ 
+ 
+ int BOARD_EDITOR_CONTROL::ZonePriorityMoveToBottom( const TOOL_EVENT& aEvent )
+ {
+-    const PCB_SELECTION& selection = m_toolMgr->GetTool<PCB_SELECTION_TOOL>()->GetSelection();
+-
+-    if( selection.Size() != 1 )
+-        return 0;
+-
+-    ZONE* zone = dynamic_cast<ZONE*>( selection[0] );
+-
+-    if( !zone || zone->GetIsRuleArea() || zone->IsTeardropArea() )
+-        return 0;
+-
+-    std::vector<ZONE*> overlapping = getOverlappingZones( board(), zone );
+-
+-    unsigned minOverlapping = zone->GetAssignedPriority();
+-
+-    for( ZONE* other : overlapping )
+-        minOverlapping = std::min( minOverlapping, other->GetAssignedPriority() );
+-
+-    if( zone->GetAssignedPriority() <= minOverlapping )
+-        return 0;
+-
+-    // Two options to place our zone below all overlapping zones.
+-    // Pick whichever viable option displaces fewer other zones.
+-    ZonePriorityMap byPriority = buildPriorityMap( board(), zone );
+-
+-    // Option A: take minOverlapping, cascade displaced zones up
+-    bool               cascadeUpViable = false;
+-    std::vector<ZONE*> cascadeUp =
+-            findCascadeZones( byPriority, minOverlapping, true, cascadeUpViable );
+-
+-    // Option B: take minOverlapping - 1, cascade displaced zones down
+-    bool               cascadeDownViable = false;
+-    std::vector<ZONE*> cascadeDown;
+-    bool               canCascadeDown = ( minOverlapping > 0 );
+-
+-    if( canCascadeDown )
+-    {
+-        cascadeDown =
+-                findCascadeZones( byPriority, minOverlapping - 1, false, cascadeDownViable );
+-    }
+-
+-    if( !cascadeUpViable && !cascadeDownViable )
+-        return 0;
+-
+-    BOARD_COMMIT commit( m_frame );
+-    commit.Modify( zone );
+-
+-    bool useUp = cascadeUpViable
+-                 && ( !cascadeDownViable || cascadeUp.size() <= cascadeDown.size() );
+-
+-    if( useUp )
+-    {
+-        zone->SetAssignedPriority( minOverlapping );
+-
+-        for( ZONE* z : cascadeUp )
+-        {
+-            commit.Modify( z );
+-            z->SetAssignedPriority( z->GetAssignedPriority() + 1 );
+-            z->SetNeedRefill( true );
+-        }
+-    }
+-    else
+-    {
+-        zone->SetAssignedPriority( minOverlapping - 1 );
+-
+-        for( ZONE* z : cascadeDown )
+-        {
+-            commit.Modify( z );
+-            z->SetAssignedPriority( z->GetAssignedPriority() - 1 );
+-            z->SetNeedRefill( true );
+-        }
+-    }
+-
+-    zone->SetNeedRefill( true );
+-    commit.Push( _( "Move Zone to Bottom Priority" ) );
+-
++    moveZonePriority( ZONE_PRIORITY_MOVE::BOTTOM, _( "Move Zone to Bottom Priority" ) );
+     return 0;
+ }
+ 
+diff --git a/pcbnew/tools/board_editor_control.h b/pcbnew/tools/board_editor_control.h
+index 9559c527f2c580c54e27aaa30541cf04bd5fd2a4..bcea2e93a3ec77cfec490d08f9b98bf6a785e2ef 100644
+--- a/pcbnew/tools/board_editor_control.h
++++ b/pcbnew/tools/board_editor_control.h
+@@ -31,6 +31,7 @@ namespace KIGFX {
+ }
+ 
+ class PCB_EDIT_FRAME;
++enum class ZONE_PRIORITY_MOVE;
+ 
+ /**
+  * Handle actions specific to the board editor in PcbNew.
+@@ -170,6 +171,9 @@ private:
+ 
+     int modifyLockSelected( MODIFY_MODE aMode );
+ 
++    /// Move the selected zone's priority and push the commit, if anything changes
++    void moveZonePriority( ZONE_PRIORITY_MOVE aMove, const wxString& aMessage );
++
+     /// Set up handlers for various events.
+     void setTransitions() override;
+ 
+diff --git a/pcbnew/tools/zone_create_helper.cpp b/pcbnew/tools/zone_create_helper.cpp
+index 238739202b9b869e2ae003ddaa9dc92594b8914e..67d5a78c6274e07ec787a1bd39fc16ef46012d3b 100644
+--- a/pcbnew/tools/zone_create_helper.cpp
++++ b/pcbnew/tools/zone_create_helper.cpp
+@@ -23,6 +23,7 @@
+ #include <tools/zone_create_helper.h>
+ #include <tool/tool_manager.h>
+ #include <zone.h>
++#include <zone_edits.h>
+ #include <pcb_shape.h>
+ #include <footprint.h>
+ #include <board_commit.h>
+@@ -52,37 +53,6 @@ ZONE_CREATE_HELPER::~ZONE_CREATE_HELPER()
+ }
+ 
+ 
+-void ZONE_CREATE_HELPER::setUniquePriority( ZONE_SETTINGS& aZoneInfo )
+-{
+-    BOARD*                board = m_tool.board();
+-
+-    // By default, new zones get the first unused priority
+-    std::set<unsigned> priorities;
+-
+-    for( ZONE* zone : board->Zones() )
+-    {
+-        if( zone->GetTeardropAreaType() == TEARDROP_TYPE::TD_NONE
+-                && ( zone->GetLayerSet() & LSET::AllCuMask() ).any()
+-                && !zone->GetIsRuleArea() )
+-        {
+-            priorities.insert( zone->GetAssignedPriority() );
+-        }
+-    }
+-
+-    unsigned priority = 0;
+-
+-    for( unsigned exist_priority : priorities )
+-    {
+-        if( priority != exist_priority )
+-            break;
+-
+-        ++priority;
+-    }
+-
+-    aZoneInfo.m_ZonePriority = priority;
+-}
+-
+-
+ std::unique_ptr<ZONE> ZONE_CREATE_HELPER::createNewZone( bool aKeepout )
+ {
+     PCB_BASE_EDIT_FRAME*  frame = m_tool.getEditFrame<PCB_BASE_EDIT_FRAME>();
+@@ -111,7 +81,7 @@ std::unique_ptr<ZONE> ZONE_CREATE_HELPER::createNewZone( bool aKeepout )
+     if( m_params.m_mode != ZONE_MODE::GRAPHIC_POLYGON && m_params.m_mode != ZONE_MODE::STITCH
+         && ( zoneInfo.m_Layers & LSET::AllCuMask() ).any() )
+     {
+-        setUniquePriority( zoneInfo );
++        zoneInfo.m_ZonePriority = FirstUnusedZonePriority( board );
+     }
+ 
+     // If we don't have a net from highlighting, maybe we can get one from the selection
+diff --git a/pcbnew/tools/zone_create_helper.h b/pcbnew/tools/zone_create_helper.h
+index 355840742f7663f48032c4436eb41428a910de78..d5fd1339ff4d1b43b80189d2976f4f84efda6836 100644
+--- a/pcbnew/tools/zone_create_helper.h
++++ b/pcbnew/tools/zone_create_helper.h
+@@ -134,13 +134,6 @@ private:
+     /// Create @a aStitch on the board (its vias generated) as one commit, and select it.
+     void createStitch( std::unique_ptr<PCB_VIA_STITCH> aStitch );
+ 
+-    /**
+-     * Choose a new priority for @a aZoneInfo.  This will be the lowest unused zone priority number.
+-     *
+-     * @param aZoneInfo ZONE_SETTINGS to apply the new priority number to
+-     */
+-    void setUniquePriority( ZONE_SETTINGS& aZoneInfo );
+-
+     DRAWING_TOOL& m_tool;
+ 
+     /// Parameters of the zone to be drawn
+diff --git a/pcbnew/zone_edits.cpp b/pcbnew/zone_edits.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a66ff4f4e246a2012432e11d3cd88a3cf6327040
+--- /dev/null
++++ b/pcbnew/zone_edits.cpp
+@@ -0,0 +1,497 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 3
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "zone_edits.h"
++
++#include <board.h>
++#include <commit.h>
++#include <geometry/shape_poly_set.h>
++#include <i18n_utility.h>
++#include <zone.h>
++
++#include <algorithm>
++#include <climits>
++#include <map>
++#include <set>
++
++
++std::vector<ZONE*> OverlappingZones( BOARD* aBoard, ZONE* aZone )
++{
++    std::vector<ZONE*> overlapping;
++    BOX2I              bbox = aZone->GetBoundingBox();
++
++    for( ZONE* candidate : aBoard->Zones() )
++    {
++        if( candidate == aZone )
++            continue;
++
++        if( candidate->GetIsRuleArea() || candidate->IsTeardropArea() )
++            continue;
++
++        if( !( candidate->GetLayerSet() & aZone->GetLayerSet() ).any() )
++            continue;
++
++        if( !candidate->GetBoundingBox().Intersects( bbox ) )
++            continue;
++
++        // Check edge collision and containment (one zone entirely inside another)
++        SHAPE_POLY_SET aOutline = aZone->GetBoardOutline();
++        SHAPE_POLY_SET candidateOutline = candidate->GetBoardOutline();
++
++        if( aOutline.Collide( &candidateOutline )
++            || ( candidateOutline.TotalVertices() > 0 && aOutline.Contains( candidateOutline.CVertex( 0 ) ) )
++            || ( aOutline.TotalVertices() > 0 && candidateOutline.Contains( aOutline.CVertex( 0 ) ) ) )
++        {
++            overlapping.push_back( candidate );
++        }
++    }
++
++    return overlapping;
++}
++
++
++namespace
++{
++
++using ZonePriorityMap = std::map<unsigned, std::vector<ZONE*>>;
++
++
++ZonePriorityMap buildPriorityMap( BOARD* aBoard, ZONE* aExclude )
++{
++    ZonePriorityMap byPriority;
++
++    for( ZONE* z : aBoard->Zones() )
++    {
++        if( z == aExclude || z->GetIsRuleArea() || z->IsTeardropArea() )
++            continue;
++
++        byPriority[z->GetAssignedPriority()].push_back( z );
++    }
++
++    return byPriority;
++}
++
++
++/**
++ * Find the contiguous chain of zones that must shift to free a priority slot.
++ *
++ * Starting at aFromPriority, walks in the given direction collecting all zones
++ * at each consecutive occupied priority until an empty slot is found. Each
++ * collected zone would need its priority adjusted by +1 (up) or -1 (down)
++ * to open the starting slot.
++ *
++ * @param aViable set to true if the cascade terminates at a gap, false if it
++ *                hits the unsigned boundary (0 or UINT_MAX) while still occupied.
++ *                A non-viable cascade cannot be executed without underflow/overflow.
++ */
++std::vector<ZONE*> findCascadeZones( const ZonePriorityMap& aByPriority,
++                                     unsigned aFromPriority, bool aCascadeUp,
++                                     bool& aViable )
++{
++    std::vector<ZONE*> result;
++    unsigned           p = aFromPriority;
++    aViable = true;
++
++    for( auto it = aByPriority.find( p ); it != aByPriority.end();
++         it = aByPriority.find( p ) )
++    {
++        for( ZONE* z : it->second )
++            result.push_back( z );
++
++        if( aCascadeUp )
++        {
++            if( p == UINT_MAX )
++            {
++                aViable = false;
++                break;
++            }
++
++            p++;
++        }
++        else
++        {
++            if( p == 0 )
++            {
++                aViable = false;
++                break;
++            }
++
++            p--;
++        }
++    }
++
++    return result;
++}
++
++} // anonymous namespace
++
++
++static bool moveToTop( BOARD* aBoard, ZONE* aZone, COMMIT& aCommit )
++{
++    std::vector<ZONE*> overlapping = OverlappingZones( aBoard, aZone );
++
++    unsigned maxOverlapping = aZone->GetAssignedPriority();
++
++    for( ZONE* other : overlapping )
++        maxOverlapping = std::max( maxOverlapping, other->GetAssignedPriority() );
++
++    if( aZone->GetAssignedPriority() >= maxOverlapping )
++        return false;
++
++    // Two options to place our zone above all overlapping zones.
++    // Pick whichever viable option displaces fewer other zones.
++    ZonePriorityMap byPriority = buildPriorityMap( aBoard, aZone );
++
++    // Option A: take maxOverlapping, cascade displaced zones down
++    bool               cascadeDownViable = false;
++    std::vector<ZONE*> cascadeDown =
++            findCascadeZones( byPriority, maxOverlapping, false, cascadeDownViable );
++
++    // Option B: take maxOverlapping + 1, cascade displaced zones up
++    bool               cascadeUpViable = false;
++    std::vector<ZONE*> cascadeUp;
++    bool               canCascadeUp = ( maxOverlapping < UINT_MAX );
++
++    if( canCascadeUp )
++        cascadeUp = findCascadeZones( byPriority, maxOverlapping + 1, true, cascadeUpViable );
++
++    if( !cascadeDownViable && !cascadeUpViable )
++        return false;
++
++    aCommit.Modify( aZone );
++
++    bool useDown = cascadeDownViable
++                   && ( !cascadeUpViable || cascadeDown.size() <= cascadeUp.size() );
++
++    if( useDown )
++    {
++        aZone->SetAssignedPriority( maxOverlapping );
++
++        for( ZONE* z : cascadeDown )
++        {
++            aCommit.Modify( z );
++            z->SetAssignedPriority( z->GetAssignedPriority() - 1 );
++            z->SetNeedRefill( true );
++        }
++    }
++    else
++    {
++        aZone->SetAssignedPriority( maxOverlapping + 1 );
++
++        for( ZONE* z : cascadeUp )
++        {
++            aCommit.Modify( z );
++            z->SetAssignedPriority( z->GetAssignedPriority() + 1 );
++            z->SetNeedRefill( true );
++        }
++    }
++
++    aZone->SetNeedRefill( true );
++    return true;
++}
++
++
++static bool raisePriority( BOARD* aBoard, ZONE* aZone, COMMIT& aCommit )
++{
++    std::vector<ZONE*> overlapping = OverlappingZones( aBoard, aZone );
++
++    // Find the overlapping zone with the lowest priority still above ours
++    ZONE*    target = nullptr;
++    unsigned zonePriority = aZone->GetAssignedPriority();
++
++    for( ZONE* other : overlapping )
++    {
++        if( other->GetAssignedPriority() > zonePriority )
++        {
++            if( !target || other->GetAssignedPriority() < target->GetAssignedPriority() )
++                target = other;
++        }
++    }
++
++    if( !target )
++        return false;
++
++    aCommit.Modify( aZone );
++
++    // Place our zone just above the target without modifying any other zone
++    if( target->GetAssignedPriority() < UINT_MAX )
++    {
++        aZone->SetAssignedPriority( target->GetAssignedPriority() + 1 );
++    }
++    else
++    {
++        // Can't go above UINT_MAX; swap as last resort
++        aCommit.Modify( target );
++        aZone->SetAssignedPriority( UINT_MAX );
++        target->SetAssignedPriority( zonePriority );
++        target->SetNeedRefill( true );
++    }
++
++    aZone->SetNeedRefill( true );
++    return true;
++}
++
++
++static bool lowerPriority( BOARD* aBoard, ZONE* aZone, COMMIT& aCommit )
++{
++    std::vector<ZONE*> overlapping = OverlappingZones( aBoard, aZone );
++
++    // Find the overlapping zone with the highest priority still below ours
++    ZONE*    target = nullptr;
++    unsigned zonePriority = aZone->GetAssignedPriority();
++
++    for( ZONE* other : overlapping )
++    {
++        if( other->GetAssignedPriority() < zonePriority )
++        {
++            if( !target || other->GetAssignedPriority() > target->GetAssignedPriority() )
++                target = other;
++        }
++    }
++
++    if( !target )
++        return false;
++
++    aCommit.Modify( aZone );
++
++    // Place our zone just below the target without modifying any other zone
++    if( target->GetAssignedPriority() > 0 )
++    {
++        aZone->SetAssignedPriority( target->GetAssignedPriority() - 1 );
++    }
++    else
++    {
++        // Can't go below 0; swap as last resort
++        aCommit.Modify( target );
++        aZone->SetAssignedPriority( 0 );
++        target->SetAssignedPriority( zonePriority );
++        target->SetNeedRefill( true );
++    }
++
++    aZone->SetNeedRefill( true );
++    return true;
++}
++
++
++static bool moveToBottom( BOARD* aBoard, ZONE* aZone, COMMIT& aCommit )
++{
++    std::vector<ZONE*> overlapping = OverlappingZones( aBoard, aZone );
++
++    unsigned minOverlapping = aZone->GetAssignedPriority();
++
++    for( ZONE* other : overlapping )
++        minOverlapping = std::min( minOverlapping, other->GetAssignedPriority() );
++
++    if( aZone->GetAssignedPriority() <= minOverlapping )
++        return false;
++
++    // Two options to place our zone below all overlapping zones.
++    // Pick whichever viable option displaces fewer other zones.
++    ZonePriorityMap byPriority = buildPriorityMap( aBoard, aZone );
++
++    // Option A: take minOverlapping, cascade displaced zones up
++    bool               cascadeUpViable = false;
++    std::vector<ZONE*> cascadeUp =
++            findCascadeZones( byPriority, minOverlapping, true, cascadeUpViable );
++
++    // Option B: take minOverlapping - 1, cascade displaced zones down
++    bool               cascadeDownViable = false;
++    std::vector<ZONE*> cascadeDown;
++    bool               canCascadeDown = ( minOverlapping > 0 );
++
++    if( canCascadeDown )
++    {
++        cascadeDown =
++                findCascadeZones( byPriority, minOverlapping - 1, false, cascadeDownViable );
++    }
++
++    if( !cascadeUpViable && !cascadeDownViable )
++        return false;
++
++    aCommit.Modify( aZone );
++
++    bool useUp = cascadeUpViable
++                 && ( !cascadeDownViable || cascadeUp.size() <= cascadeDown.size() );
++
++    if( useUp )
++    {
++        aZone->SetAssignedPriority( minOverlapping );
++
++        for( ZONE* z : cascadeUp )
++        {
++            aCommit.Modify( z );
++            z->SetAssignedPriority( z->GetAssignedPriority() + 1 );
++            z->SetNeedRefill( true );
++        }
++    }
++    else
++    {
++        aZone->SetAssignedPriority( minOverlapping - 1 );
++
++        for( ZONE* z : cascadeDown )
++        {
++            aCommit.Modify( z );
++            z->SetAssignedPriority( z->GetAssignedPriority() - 1 );
++            z->SetNeedRefill( true );
++        }
++    }
++
++    aZone->SetNeedRefill( true );
++    return true;
++}
++
++
++bool MoveZonePriority( BOARD* aBoard, ZONE* aZone, ZONE_PRIORITY_MOVE aMove, COMMIT& aCommit )
++{
++    if( aZone->GetIsRuleArea() || aZone->IsTeardropArea() )
++        return false;
++
++    switch( aMove )
++    {
++    case ZONE_PRIORITY_MOVE::TOP:    return moveToTop( aBoard, aZone, aCommit );
++    case ZONE_PRIORITY_MOVE::RAISE:  return raisePriority( aBoard, aZone, aCommit );
++    case ZONE_PRIORITY_MOVE::LOWER:  return lowerPriority( aBoard, aZone, aCommit );
++    case ZONE_PRIORITY_MOVE::BOTTOM: return moveToBottom( aBoard, aZone, aCommit );
++    }
++
++    return false;
++}
++
++
++std::vector<ZONE*> MergeableZones( BOARD* aBoard, const std::vector<ZONE*>& aZones,
++                                   const std::function<void( const wxString& )>& aSkipped )
++{
++    ZONE*              firstZone = nullptr;
++    std::vector<ZONE*> toMerge;
++
++    for( ZONE* curr_area : aZones )
++    {
++        if( !firstZone )
++            firstZone = curr_area;
++
++        if( firstZone->GetNetCode() != curr_area->GetNetCode() )
++        {
++            aSkipped( _( "Some zone netcodes did not match and were not merged." ) );
++            continue;
++        }
++
++        if( curr_area->GetIsRuleArea() != firstZone->GetIsRuleArea() )
++        {
++            aSkipped( _( "Some zones were rule areas and were not merged." ) );
++            continue;
++        }
++
++        if( curr_area->GetLayerSet() != firstZone->GetLayerSet() )
++        {
++            aSkipped( _( "Some zone layer sets did not match and were not merged." ) );
++            continue;
++        }
++
++        bool intersects = curr_area == firstZone;
++
++        for( ZONE* candidate : toMerge )
++        {
++            if( intersects )
++                break;
++
++            if( aBoard->TestZoneIntersection( curr_area, candidate ) )
++                intersects = true;
++        }
++
++        if( !intersects )
++        {
++            aSkipped( _( "Some zones did not intersect and were not merged." ) );
++            continue;
++        }
++
++        toMerge.push_back( curr_area );
++    }
++
++    return toMerge;
++}
++
++
++bool MergeZones( const std::vector<ZONE*>& aOriginZones, COMMIT& aCommit )
++{
++    aCommit.Modify( aOriginZones[0] );
++
++    aOriginZones[0]->Outline()->ClearArcs();
++
++    for( unsigned int i = 1; i < aOriginZones.size(); i++ )
++    {
++        SHAPE_POLY_SET otherOutline = aOriginZones[i]->Outline()->CloneDropTriangulation();
++        otherOutline.ClearArcs();
++        aOriginZones[0]->Outline()->BooleanAdd( otherOutline );
++    }
++
++    aOriginZones[0]->Outline()->Simplify();
++
++    // We should have one polygon, possibly with holes.  If we end up with two polygons (either
++    // because the intersection was a single point or because the intersection was within one of
++    // the zone's holes) then we can't merge.
++    if( aOriginZones[0]->Outline()->IsSelfIntersecting() || aOriginZones[0]->Outline()->OutlineCount() > 1 )
++        return false;
++
++    // Adopt the highest priority from all merged zones so the result maintains
++    // the most aggressive fill ordering.
++    unsigned highestPriority = aOriginZones[0]->GetAssignedPriority();
++
++    for( unsigned int i = 1; i < aOriginZones.size(); i++ )
++    {
++        highestPriority = std::max( highestPriority, aOriginZones[i]->GetAssignedPriority() );
++        aCommit.Remove( aOriginZones[i] );
++    }
++
++    aOriginZones[0]->SetAssignedPriority( highestPriority );
++
++    aOriginZones[0]->SetLocalFlags( 1 );
++    aOriginZones[0]->HatchBorder();
++    aOriginZones[0]->CacheTriangulation();
++
++    return true;
++}
++
++
++unsigned FirstUnusedZonePriority( const BOARD* aBoard )
++{
++    // By default, new zones get the first unused priority
++    std::set<unsigned> priorities;
++
++    for( ZONE* zone : aBoard->Zones() )
++    {
++        if( zone->GetTeardropAreaType() == TEARDROP_TYPE::TD_NONE
++                && ( zone->GetLayerSet() & LSET::AllCuMask() ).any()
++                && !zone->GetIsRuleArea() )
++        {
++            priorities.insert( zone->GetAssignedPriority() );
++        }
++    }
++
++    unsigned priority = 0;
++
++    for( unsigned exist_priority : priorities )
++    {
++        if( priority != exist_priority )
++            break;
++
++        ++priority;
++    }
++
++    return priority;
++}
+diff --git a/pcbnew/zone_edits.h b/pcbnew/zone_edits.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..228aeea45295a72875167092bb608f1a635f243e
+--- /dev/null
++++ b/pcbnew/zone_edits.h
+@@ -0,0 +1,69 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 3
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <functional>
++#include <vector>
++
++#include <wx/string.h>
++
++class BOARD;
++class COMMIT;
++class ZONE;
++
++/// Where the Zone Priority actions move a zone among those it overlaps.
++enum class ZONE_PRIORITY_MOVE
++{
++    TOP,
++    RAISE,
++    LOWER,
++    BOTTOM
++};
++
++/// The copper zones that overlap @p aZone on a layer they share.
++std::vector<ZONE*> OverlappingZones( BOARD* aBoard, ZONE* aZone );
++
++/**
++ * Move a copper zone's priority above or below the zones it overlaps, changing as few others' as possible.
++ *
++ * The zones whose priority changes are staged in @p aCommit, which the caller pushes.
++ *
++ * @return false if nothing changed (a rule area or teardrop, or already there).
++ */
++bool MoveZonePriority( BOARD* aBoard, ZONE* aZone, ZONE_PRIORITY_MOVE aMove, COMMIT& aCommit );
++
++/**
++ * The zones of @p aZones that can merge into the first: same net, layers and kind, and overlapping it or one taken
++ * before them.
++ *
++ * @param aSkipped is told why each other zone is left out.
++ */
++std::vector<ZONE*> MergeableZones( BOARD* aBoard, const std::vector<ZONE*>& aZones,
++                                   const std::function<void( const wxString& )>& aSkipped );
++
++/**
++ * Merge zones into the first, which takes the highest priority of them; the others are removed.
++ *
++ * @return false if the outlines don't make one polygon (the caller reverts the commit).
++ */
++bool MergeZones( const std::vector<ZONE*>& aZones, COMMIT& aCommit );
++
++/// The lowest priority no copper zone of the board has, which a new zone gets.
++unsigned FirstUnusedZonePriority( const BOARD* aBoard );

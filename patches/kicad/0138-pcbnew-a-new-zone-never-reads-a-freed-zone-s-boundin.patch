@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 17 Dec 2026 14:26:18 -0800
+Subject: [PATCH] pcbnew: a new zone never reads a freed zone's bounding box
+
+The board caches zone bounding boxes by address and clears that cache only when its timestamp moves.
+A zone freed before then leaves its box behind, and the next zone made at the same address (a
+detached copy built to compare or to find what an edit touched, say) reads that box instead of its
+own. Which address comes back depends on the allocator, so two builds of the same code disagree on
+which zones an edit touched.
+
+A zone now drops the board's entry for its address when it is made or copied into, and when it
+reads a new outline from the API.
+
+Assisted-by: Claude Code
+---
+ pcbnew/zone.cpp | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/pcbnew/zone.cpp b/pcbnew/zone.cpp
+index 8565c312281ac5deb00722977ce99ef10bb9a2ec..5d88128c328c8b7716eededb3bcbb4bf7fd11779 100644
+--- a/pcbnew/zone.cpp
++++ b/pcbnew/zone.cpp
+@@ -90,6 +90,9 @@ ZONE::ZONE( BOARD_ITEM_CONTAINER* aParent ) :
+         ZONE_SETTINGS().ExportSetting( *this, false );
+ 
+     m_needRefill = false;   // True only after edits.
++
++    // The board's cache is keyed by address: a zone freed here before left its box behind
++    invalidateBoundingBoxCache();
+ }
+ 
+ 
+@@ -213,8 +216,9 @@ void ZONE::InitDataFromSrcInCopyCtor( const ZONE& aZone, PCB_LAYER_ID aLayer )
+     m_area                    = aZone.m_area;
+     m_outlinearea             = aZone.m_outlinearea;
+ 
+-    // Fresh outline; lock-free bbox cache starts invalid.
+-    m_bboxCacheTimeStamp.store( -1, std::memory_order_relaxed );
++    // Fresh outline: neither the lock-free copy nor the board's entry for this address (left by a
++    // zone freed here, or this zone's old outline) holds its box
++    invalidateBoundingBoxCache();
+ }
+ 
+ 
+@@ -596,6 +600,9 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
+ 
+     HatchBorder();
+ 
++    // A new outline: drop the box cached for the old one
++    invalidateBoundingBoxCache();
++
+     return true;
+ }
+ 

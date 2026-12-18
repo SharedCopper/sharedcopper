@@ -1,0 +1,1305 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 17 Dec 2026 12:31:56 -0800
+Subject: [PATCH] pcbnew: generate placement rule areas without the
+ multichannel tool
+
+Finding what a board's placement rule areas could be made for (its sheets,
+component classes and named groups) and making them only need the board and
+a commit.  Move both, and the queries and outline they share with Repeat
+Layout, out of MULTICHANNEL_TOOL into placement_area_generator.cpp; the
+tool keeps the dialog and the commit.
+
+A new area is on the board's copper layers rather than all 32: the file
+keeps only the board's, so the area read back had another layer set, which
+the Zone Manager listed and the next save sorted elsewhere.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt                     |   1 +
+ pcbnew/tools/multichannel_tool.cpp        | 499 +--------------------
+ pcbnew/tools/multichannel_tool.h          |   8 -
+ pcbnew/tools/placement_area_generator.cpp | 522 ++++++++++++++++++++++
+ pcbnew/tools/placement_area_generator.h   |  68 +++
+ 5 files changed, 606 insertions(+), 492 deletions(-)
+ create mode 100644 pcbnew/tools/placement_area_generator.cpp
+ create mode 100644 pcbnew/tools/placement_area_generator.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index ff6c96b2abe99cc25aadf0de2693087f0b391835..ef5f9316898aad24edb4667ca47559299cd84b24 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -574,6 +574,7 @@ set( PCBNEW_CLASS_SRCS
+     tools/generator_tool.cpp
+     tools/generator_tool_pns_proxy.cpp
+     tools/multichannel_tool.cpp
++    tools/placement_area_generator.cpp
+ 
+     footprint_preview_panel.cpp
+     footprint_tree_pane.cpp
+diff --git a/pcbnew/tools/multichannel_tool.cpp b/pcbnew/tools/multichannel_tool.cpp
+index ffc7c9550565509e599bdfb7946643bbbc2f80ed..b986b324e355ee771be37df5e98612ee296ab791 100644
+--- a/pcbnew/tools/multichannel_tool.cpp
++++ b/pcbnew/tools/multichannel_tool.cpp
+@@ -33,6 +33,7 @@
+ #include <dialogs/dialog_multichannel_repeat_layout.h>
+ 
+ #include "multichannel_tool.h"
++#include "placement_area_generator.h"
+ 
+ #include <pcbexpr_evaluator.h>
+ 
+@@ -158,31 +159,6 @@ static void ShowTopologyMismatchReasons( wxWindow* aParent, const wxString& aSum
+ }
+ 
+ 
+-static void collectGroupFootprints( EDA_GROUP* aGroup, std::set<FOOTPRINT*>& aOut )
+-{
+-    for( EDA_ITEM* item : aGroup->GetItems() )
+-    {
+-        if( item->Type() == PCB_FOOTPRINT_T )
+-            aOut.insert( static_cast<FOOTPRINT*>( item ) );
+-        else if( item->Type() == PCB_GROUP_T )
+-            collectGroupFootprints( static_cast<PCB_GROUP*>( item ), aOut );
+-    }
+-}
+-
+-
+-static void collectGroupBoardItems( EDA_GROUP* aGroup, std::set<BOARD_ITEM*>& aOut )
+-{
+-    for( EDA_ITEM* item : aGroup->GetItems() )
+-    {
+-        // A generator's own bounding box already covers its children (meander arcs).
+-        if( item->Type() == PCB_GROUP_T )
+-            collectGroupBoardItems( static_cast<PCB_GROUP*>( item ), aOut );
+-        else if( item->IsBOARD_ITEM() )
+-            aOut.insert( static_cast<BOARD_ITEM*>( item ) );
+-    }
+-}
+-
+-
+ // A linked channel made with its items grouped is exactly its group, so an update repeats what the first copy did
+ static EDA_GROUP* linkedChannelGroup( const BOARD* aBoard, const RULE_AREA* aArea )
+ {
+@@ -221,21 +197,6 @@ void MULTICHANNEL_TOOL::Reset( RESET_REASON aReason )
+         closeRepeatDialog();
+ }
+ 
+-static void makePlacementArea( ZONE* aZone, const SHAPE_LINE_CHAIN& aOutline )
+-{
+-    aZone->SetIsRuleArea( true );
+-    aZone->SetLayerSet( LSET::AllCuMask() );
+-    aZone->SetPlacementAreaEnabled( true );
+-    aZone->SetDoNotAllowZoneFills( false );
+-    aZone->SetDoNotAllowVias( false );
+-    aZone->SetDoNotAllowTracks( false );
+-    aZone->SetDoNotAllowPads( false );
+-    aZone->SetDoNotAllowFootprints( false );
+-    aZone->AddPolygon( aOutline );
+-    aZone->SetHatchStyle( ZONE_BORDER_DISPLAY_STYLE::NO_HATCH );
+-}
+-
+-
+ // Touching edges do not count, so channels may share a border
+ static bool outlinesOverlap( const SHAPE_POLY_SET& aA, const SHAPE_POLY_SET& aB )
+ {
+@@ -587,7 +548,7 @@ bool MULTICHANNEL_TOOL::findOtherItemsInRuleArea( RULE_AREA* aRuleArea, std::set
+     if( EDA_GROUP* group = linkedChannelGroup( board(), aRuleArea ) )
+     {
+         std::set<BOARD_ITEM*> members;
+-        collectGroupBoardItems( group, members );
++        CollectGroupBoardItems( group, members );
+ 
+         for( BOARD_ITEM* boardItem : members )
+         {
+@@ -630,7 +591,7 @@ bool MULTICHANNEL_TOOL::findOtherItemsInRuleArea( RULE_AREA* aRuleArea, std::set
+             if( group )
+             {
+                 std::set<BOARD_ITEM*> members;
+-                collectGroupBoardItems( group, members );
++                CollectGroupBoardItems( group, members );
+ 
+                 for( BOARD_ITEM* boardItem : members )
+                 {
+@@ -697,59 +658,6 @@ bool MULTICHANNEL_TOOL::findOtherItemsInRuleArea( RULE_AREA* aRuleArea, std::set
+ }
+ 
+ 
+-std::set<FOOTPRINT*> MULTICHANNEL_TOOL::queryComponentsInSheet( wxString aSheetName ) const
+-{
+-    std::set<FOOTPRINT*> rv;
+-
+-    if( aSheetName.EndsWith( wxT( "/" ) ) )
+-        aSheetName.RemoveLast();
+-
+-    wxString childPrefix = aSheetName + wxT( "/" );
+-
+-    for( FOOTPRINT* fp : board()->Footprints() )
+-    {
+-        auto sn = fp->GetSheetname();
+-
+-        if( sn.EndsWith( wxT( "/" ) ) )
+-            sn.RemoveLast();
+-
+-        if( sn == aSheetName || sn.StartsWith( childPrefix ) )
+-            rv.insert( fp );
+-    }
+-
+-    return rv;
+-}
+-
+-
+-std::set<FOOTPRINT*>
+-MULTICHANNEL_TOOL::queryComponentsInComponentClass( const wxString& aComponentClassName ) const
+-{
+-    std::set<FOOTPRINT*> rv;
+-
+-    for( FOOTPRINT* fp : board()->Footprints() )
+-    {
+-        if( fp->GetComponentClass()->ContainsClassName( aComponentClassName ) )
+-            rv.insert( fp );
+-    }
+-
+-    return rv;
+-}
+-
+-
+-std::set<FOOTPRINT*> MULTICHANNEL_TOOL::queryComponentsInGroup( const wxString& aGroupName ) const
+-{
+-    std::set<FOOTPRINT*> rv;
+-
+-    for( PCB_GROUP* group : board()->Groups() )
+-    {
+-        if( group->GetName().Matches( aGroupName ) )
+-            collectGroupFootprints( group, rv );
+-    }
+-
+-    return rv;
+-}
+-
+-
+ PCB_GROUP* MULTICHANNEL_TOOL::findPlacementGroup( const wxString& aGroupName ) const
+ {
+     PCB_GROUP* found = nullptr;
+@@ -769,187 +677,9 @@ PCB_GROUP* MULTICHANNEL_TOOL::findPlacementGroup( const wxString& aGroupName ) c
+ }
+ 
+ 
+-std::set<BOARD_ITEM*> MULTICHANNEL_TOOL::queryBoardItemsInGroup( const wxString& aGroupName ) const
+-{
+-    std::set<BOARD_ITEM*> rv;
+-
+-    for( PCB_GROUP* group : board()->Groups() )
+-    {
+-        if( !group->GetName().Matches( aGroupName ) )
+-            continue;
+-
+-        for( EDA_ITEM* item : group->GetItems() )
+-        {
+-            if( item->IsBOARD_ITEM() )
+-                rv.insert( static_cast<BOARD_ITEM*>( item ) );
+-        }
+-    }
+-
+-    return rv;
+-}
+-
+-
+-const SHAPE_LINE_CHAIN MULTICHANNEL_TOOL::buildRAOutline( std::set<FOOTPRINT*>& aFootprints, int aMargin )
+-{
+-    std::vector<VECTOR2I> bbCorners;
+-    bbCorners.reserve( aFootprints.size() * 4 );
+-
+-    for( FOOTPRINT* fp : aFootprints )
+-    {
+-        const BOX2I bb = fp->GetBoundingBox( false ).GetInflated( aMargin );
+-        KIGEOM::CollectBoxCorners( bb, bbCorners );
+-    }
+-
+-    std::vector<VECTOR2I> hullVertices;
+-    BuildConvexHull( hullVertices, bbCorners );
+-
+-    SHAPE_LINE_CHAIN hull( hullVertices );
+-
+-    // Make the newly computed convex hull use only 90 degree segments
+-    return KIGEOM::RectifyPolygon( hull );
+-}
+-
+-const SHAPE_LINE_CHAIN MULTICHANNEL_TOOL::buildRAOutline( const std::set<BOARD_ITEM*>& aItems, int aMargin )
+-{
+-    std::vector<VECTOR2I> bbCorners;
+-    bbCorners.reserve( aItems.size() * 4 );
+-
+-    for( BOARD_ITEM* item : aItems )
+-    {
+-        BOX2I bb = item->GetBoundingBox();
+-
+-        if( item->Type() == PCB_FOOTPRINT_T )
+-            bb = static_cast<FOOTPRINT*>( item )->GetBoundingBox( false );
+-
+-        KIGEOM::CollectBoxCorners( bb.GetInflated( aMargin ), bbCorners );
+-    }
+-
+-    std::vector<VECTOR2I> hullVertices;
+-    BuildConvexHull( hullVertices, bbCorners );
+-
+-    SHAPE_LINE_CHAIN hull( hullVertices );
+-
+-    // Make the newly computed convex hull use only 90 degree segments
+-    return KIGEOM::RectifyPolygon( hull );
+-}
+-
+-
+-// Returns each parent sheet path above aSheetName, e.g. "/A/B/C/" -> { "/A/", "/A/B/" }.
+-// The root and the sheet itself are left out.
+-static std::vector<wxString> getParentSheetPaths( const wxString& aSheetName )
+-{
+-    std::vector<wxString> segments;
+-    wxString              cur;
+-
+-    for( wxUniChar ch : aSheetName )
+-    {
+-        if( ch == '/' )
+-        {
+-            if( !cur.IsEmpty() )
+-                segments.push_back( cur );
+-
+-            cur.clear();
+-        }
+-        else
+-        {
+-            cur += ch;
+-        }
+-    }
+-
+-    if( !cur.IsEmpty() )
+-        segments.push_back( cur );
+-
+-    std::vector<wxString> rv;
+-    wxString              prefix = wxT( "/" );
+-
+-    for( size_t i = 0; i + 1 < segments.size(); ++i )
+-    {
+-        prefix += segments[i] + wxT( "/" );
+-        rv.push_back( prefix );
+-    }
+-
+-    return rv;
+-}
+-
+-
+ void MULTICHANNEL_TOOL::GeneratePotentialRuleAreas()
+ {
+-    // Sheet path -> sheet file. Container sheets that only hold subsheets have no file of
+-    // their own, so they map to an empty string.
+-    std::map<wxString, wxString> uniqueSheets;
+-    std::set<wxString>           uniqueComponentClasses;
+-    std::set<wxString>           uniqueGroups;
+-
+-    m_areas.m_areas.clear();
+-
+-    for( const FOOTPRINT* fp : board()->Footprints() )
+-    {
+-        uniqueSheets[fp->GetSheetname()] = fp->GetSheetfile();
+-
+-        // Offer the parent sheets as channels too, not just the deepest one.
+-        for( const wxString& parent : getParentSheetPaths( fp->GetSheetname() ) )
+-            uniqueSheets.emplace( parent, wxString() );
+-
+-        const COMPONENT_CLASS* compClass = fp->GetComponentClass();
+-
+-        for( const COMPONENT_CLASS* singleClass : compClass->GetConstituentClasses() )
+-            uniqueComponentClasses.insert( singleClass->GetName() );
+-
+-        // Offer every named group up the chain, not just the immediate parent, so a
+-        // channel group wrapping several sub-groups can be picked too.
+-        for( EDA_GROUP* grp = fp->GetParentGroup(); grp; grp = grp->AsEdaItem()->GetParentGroup() )
+-        {
+-            if( !grp->GetName().IsEmpty() )
+-                uniqueGroups.insert( grp->GetName() );
+-        }
+-    }
+-
+-    for( const auto& [sheetPath, sheetFile] : uniqueSheets )
+-    {
+-        RULE_AREA ent;
+-
+-        ent.m_sourceType = PLACEMENT_SOURCE_T::SHEETNAME;
+-        ent.m_generateEnabled = false;
+-        ent.m_sheetPath = sheetPath;
+-        ent.m_sheetName = sheetFile;
+-        ent.m_components = queryComponentsInSheet( ent.m_sheetPath );
+-        m_areas.m_areas.push_back( ent );
+-
+-        wxLogTrace( traceMultichannelTool, wxT("found sheet '%s' @ '%s' s %d\n"),
+-                    ent.m_sheetName,
+-                    ent.m_sheetPath,
+-                    (int) m_areas.m_areas.size() );
+-    }
+-
+-    for( const wxString& compClass : uniqueComponentClasses )
+-    {
+-        RULE_AREA ent;
+-
+-        ent.m_sourceType = PLACEMENT_SOURCE_T::COMPONENT_CLASS;
+-        ent.m_generateEnabled = false;
+-        ent.m_componentClass = compClass;
+-        ent.m_components = queryComponentsInComponentClass( ent.m_componentClass );
+-        m_areas.m_areas.push_back( ent );
+-
+-        wxLogTrace( traceMultichannelTool, wxT( "found component class '%s' s %d\n" ),
+-                    ent.m_componentClass,
+-                    static_cast<int>( m_areas.m_areas.size() ) );
+-    }
+-
+-    for( const wxString& groupName : uniqueGroups )
+-    {
+-        RULE_AREA ent;
+-
+-        ent.m_sourceType = PLACEMENT_SOURCE_T::GROUP_PLACEMENT;
+-        ent.m_generateEnabled = false;
+-        ent.m_groupName = groupName;
+-        ent.m_components = queryComponentsInGroup( ent.m_groupName );
+-        m_areas.m_areas.push_back( ent );
+-
+-        wxLogTrace( traceMultichannelTool, wxT( "found group '%s' s %d\n" ),
+-                    ent.m_componentClass,
+-                    static_cast<int>( m_areas.m_areas.size() ) );
+-    }
++    FindPotentialPlacementAreas( board(), m_areas );
+ }
+ 
+ 
+@@ -1353,7 +1083,7 @@ void MULTICHANNEL_TOOL::StartRepeatFromSelection( const std::vector<EDA_ITEM*>&
+     for( EDA_ITEM* item : aItems )
+     {
+         if( item->Type() == PCB_GROUP_T )
+-            collectGroupBoardItems( static_cast<PCB_GROUP*>( item ), m_areas.m_selectedItems );
++            CollectGroupBoardItems( static_cast<PCB_GROUP*>( item ), m_areas.m_selectedItems );
+         else if( item->IsBOARD_ITEM() && !static_cast<BOARD_ITEM*>( item )->GetParentFootprint() )
+             m_areas.m_selectedItems.insert( static_cast<BOARD_ITEM*>( item ) );
+     }
+@@ -1552,7 +1282,7 @@ void MULTICHANNEL_TOOL::DiscoverRepeatCandidates( bool aLoose )
+ 
+                 m_areas.m_scratchItems.emplace_back( zone );
+                 m_areas.m_scratchItems.emplace_back( group );
+-                makePlacementArea( zone, aOutline );
++                MakePlacementArea( zone, aOutline );
+ 
+                 RULE_AREA& area = m_areas.m_areas.emplace_back();
+                 area.m_zone = zone;
+@@ -1564,7 +1294,7 @@ void MULTICHANNEL_TOOL::DiscoverRepeatCandidates( bool aLoose )
+             };
+ 
+     // The selection is copied as given, like a design block, rather than by what its area encloses
+-    addArea( buildRAOutline( m_areas.m_selectedItems, 100000 ), selected, PLACEMENT_SOURCE_T::DESIGN_BLOCK )
++    addArea( PlacementAreaOutline( m_areas.m_selectedItems, 100000 ), selected, PLACEMENT_SOURCE_T::DESIGN_BLOCK )
+             .m_fromSelection = true;
+ 
+     for( const RULE_AREA_COMPAT_DATA& candidate : found )
+@@ -1574,7 +1304,7 @@ void MULTICHANNEL_TOOL::DiscoverRepeatCandidates( bool aLoose )
+         for( const auto& [ref, target] : candidate.m_discovered )
+             targets.insert( target );
+ 
+-        addArea( buildRAOutline( targets, 100000 ), targets, PLACEMENT_SOURCE_T::GROUP_PLACEMENT );
++        addArea( PlacementAreaOutline( targets, 100000 ), targets, PLACEMENT_SOURCE_T::GROUP_PLACEMENT );
+     }
+ 
+     m_areas.m_refRA = &m_areas.m_areas.front();
+@@ -1725,7 +1455,7 @@ int MULTICHANNEL_TOOL::expandSelection( bool aLargest )
+         if( item->Type() == PCB_FOOTPRINT_T )
+             seed.insert( static_cast<FOOTPRINT*>( item ) );
+         else if( item->Type() == PCB_GROUP_T )
+-            collectGroupFootprints( static_cast<PCB_GROUP*>( item ), seed );
++            CollectGroupFootprints( static_cast<PCB_GROUP*>( item ), seed );
+     }
+ 
+     if( seed.empty() )
+@@ -1903,7 +1633,7 @@ int MULTICHANNEL_TOOL::applySelectionRepeat()
+ 
+         // A channel that is exactly one sheet instance keeps following the schematic
+         wxString sheet = anchor->GetSheetname();
+-        bool     wholeSheet = queryComponentsInSheet( sheet ) == area->m_components;
++        bool     wholeSheet = FootprintsInSheet( board(), sheet ) == area->m_components;
+ 
+         area->m_zone->SetPlacementAreaSourceType( wholeSheet ? PLACEMENT_SOURCE_T::SHEETNAME
+                                                              : PLACEMENT_SOURCE_T::GROUP_PLACEMENT );
+@@ -2609,7 +2339,7 @@ int MULTICHANNEL_TOOL::applyRepeat( BOARD_COMMIT& aCommit )
+             }
+             else
+             {
+-                pruneExistingGroups( aCommit, compatData.m_affectedItems );
++                RemoveFromGroups( board(), aCommit, compatData.m_affectedItems );
+ 
+                 group = new PCB_GROUP( board() );
+                 aCommit.Add( group->AsEdaItem() );
+@@ -2980,7 +2710,7 @@ int MULTICHANNEL_TOOL::findRoutingInRuleArea( RULE_AREA* aRuleArea, std::set<BOA
+     if( EDA_GROUP* group = linkedChannelGroup( board(), aRuleArea ) )
+     {
+         std::set<BOARD_ITEM*> members;
+-        collectGroupBoardItems( group, members );
++        CollectGroupBoardItems( group, members );
+ 
+         for( BOARD_ITEM* member : members )
+         {
+@@ -3284,7 +3014,7 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
+         if( aTargetArea->m_group )
+         {
+             std::set<BOARD_ITEM*> members;
+-            collectGroupBoardItems( aTargetArea->m_group, members );
++            CollectGroupBoardItems( aTargetArea->m_group, members );
+ 
+             for( BOARD_ITEM* member : members )
+             {
+@@ -3461,7 +3191,7 @@ void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aT
+                 [&]( EDA_GROUP* aGroup, std::vector<PCB_GENERATOR*>& aOut )
+                 {
+                     std::set<BOARD_ITEM*> members;
+-                    collectGroupBoardItems( aGroup, members );
++                    CollectGroupBoardItems( aGroup, members );
+ 
+                     for( BOARD_ITEM* member : members )
+                     {
+@@ -4193,40 +3923,6 @@ bool MULTICHANNEL_TOOL::resolveConnectionTopology( RULE_AREA* aRefArea, RULE_ARE
+ }
+ 
+ 
+-bool MULTICHANNEL_TOOL::pruneExistingGroups( COMMIT& aCommit,
+-                                             const std::unordered_set<BOARD_ITEM*>& aItemsToRemove )
+-{
+-    // Note: groups are only collections, not "real" hierarchy.  A group's members are still parented
+-    // by the board (and therefore nested groups are still in the board's list of groups).
+-    for( PCB_GROUP* group : board()->Groups() )
+-    {
+-        std::vector<EDA_ITEM*> pruneList;
+-
+-        for( EDA_ITEM* refItem : group->GetItems() )
+-        {
+-            for( BOARD_ITEM* testItem : aItemsToRemove )
+-            {
+-                if( refItem->m_Uuid == testItem->m_Uuid )
+-                    pruneList.push_back( refItem );
+-            }
+-        }
+-
+-        if( !pruneList.empty() )
+-        {
+-            aCommit.Modify( group );
+-
+-            for( EDA_ITEM* item : pruneList )
+-                group->RemoveItem( item );
+-
+-            if( group->GetItems().size() < 2 )
+-                aCommit.Remove( group );
+-        }
+-    }
+-
+-    return false;
+-}
+-
+-
+ int MULTICHANNEL_TOOL::AutogenerateRuleAreas( const TOOL_EVENT& aEvent )
+ {
+     closeRepeatDialog();
+@@ -4255,172 +3951,7 @@ int MULTICHANNEL_TOOL::AutogenerateRuleAreas( const TOOL_EVENT& aEvent )
+ 
+     BOARD_COMMIT commit( GetManager(), true, false );
+ 
+-    for( RULE_AREA& ra : m_areas.m_areas )
+-    {
+-        // Clear the result so skipped candidates are not grouped below.
+-        ra.m_zone = nullptr;
+-
+-        if( !ra.m_generateEnabled )
+-            continue;
+-
+-        if( ra.m_components.empty() )
+-            continue;
+-
+-        wxString source;
+-        wxString existingAreaTraceFormat;
+-
+-        if( ra.m_sourceType == PLACEMENT_SOURCE_T::SHEETNAME )
+-        {
+-            source = ra.m_sheetPath;
+-            existingAreaTraceFormat = wxT( "Placement rule area for sheet '%s' already exists as '%s'\n" );
+-        }
+-        else if( ra.m_sourceType == PLACEMENT_SOURCE_T::COMPONENT_CLASS )
+-        {
+-            source = ra.m_componentClass;
+-            existingAreaTraceFormat = wxT( "Placement rule area for component class '%s' already exists as '%s'\n" );
+-        }
+-        else
+-        {
+-            source = ra.m_groupName;
+-            existingAreaTraceFormat = wxT( "Placement rule area for group '%s' already exists as '%s'\n" );
+-        }
+-
+-        std::unique_ptr<ZONE> newZone( new ZONE( board() ) );
+-        newZone->SetZoneName( wxString::Format( wxT( "auto-placement-area-%s" ), source ) );
+-        newZone->SetPlacementAreaSourceType( ra.m_sourceType );
+-        newZone->SetPlacementAreaSource( source );
+-
+-        std::vector<ZONE*> oldZones;
+-
+-        for( ZONE* zone : board()->Zones() )
+-        {
+-            if( !zone->GetIsRuleArea() || !zone->GetPlacementAreaEnabled() )
+-                continue;
+-
+-            if( zone->GetPlacementAreaSourceType() != newZone->GetPlacementAreaSourceType()
+-                || zone->GetPlacementAreaSource() != newZone->GetPlacementAreaSource() )
+-            {
+-                continue;
+-            }
+-
+-            wxLogTrace( traceMultichannelTool, existingAreaTraceFormat, source, zone->GetZoneName() );
+-
+-            oldZones.push_back( zone );
+-        }
+-
+-        if( !oldZones.empty() && !m_areas.m_replaceExisting )
+-            continue;
+-
+-        SHAPE_LINE_CHAIN raOutline;
+-
+-        // Groups are a way for the user to more explicitly provide a list of items to include in
+-        // the multichannel tool, as opposed to inferring them based on sheet structure or component classes.
+-        // So for group-based RAs, we build the RA outline based everything in the group, not just components.
+-        if( ra.m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT )
+-        {
+-            std::set<BOARD_ITEM*> groupItems = queryBoardItemsInGroup( ra.m_groupName );
+-
+-            if( groupItems.empty() )
+-            {
+-                wxLogTrace( traceMultichannelTool,
+-                            wxT( "Skipping placement rule area generation for source group '%s': group has no board items." ),
+-                            ra.m_groupName );
+-                continue;
+-            }
+-
+-            raOutline = buildRAOutline( groupItems, 100000 );
+-        }
+-        else
+-        {
+-            // Start from the footprints, then also take everything in the design-block groups
+-            // they belong to (recursively) so routing and meanders that extend past the
+-            // footprints land inside the outline. Group membership keeps it bounded to this channel.
+-            std::set<BOARD_ITEM*> outlineItems;
+-            std::set<EDA_GROUP*>  groups;
+-            std::set<int>         channelNets;
+-
+-            for( FOOTPRINT* fp : ra.m_components )
+-            {
+-                outlineItems.insert( fp );
+-
+-                for( PAD* pad : fp->Pads() )
+-                    channelNets.insert( pad->GetNetCode() );
+-
+-                for( EDA_GROUP* g = fp->GetParentGroup(); g; g = g->AsEdaItem()->GetParentGroup() )
+-                    groups.insert( g );
+-            }
+-
+-            for( EDA_GROUP* g : groups )
+-                collectGroupBoardItems( g, outlineItems );
+-
+-            // Also include tracks and vias on nets local to this channel (all pads on the net
+-            // belong to the channel), so loose connections between blocks land in the outline.
+-            std::set<int> foreignNets;
+-
+-            for( FOOTPRINT* fp : board()->Footprints() )
+-            {
+-                if( ra.m_components.count( fp ) )
+-                    continue;
+-
+-                for( PAD* pad : fp->Pads() )
+-                    foreignNets.insert( pad->GetNetCode() );
+-            }
+-
+-            for( PCB_TRACK* track : board()->Tracks() )
+-            {
+-                int net = track->GetNetCode();
+-
+-                if( net > 0 && channelNets.count( net ) && !foreignNets.count( net ) )
+-                    outlineItems.insert( track );
+-            }
+-
+-            raOutline = buildRAOutline( outlineItems, 100000 );
+-        }
+-
+-        wxLogTrace( traceMultichannelTool, wxT( "Generated rule area '%s' (%d components)\n" ),
+-                    newZone->GetZoneName(),
+-                    (int) ra.m_components.size() );
+-
+-        makePlacementArea( newZone.get(), raOutline );
+-
+-        for( ZONE* oldZone : oldZones )
+-            commit.Remove( oldZone );
+-
+-        ra.m_zone = newZone.release();
+-        commit.Add( ra.m_zone );
+-    }
+-
+-    // fixme: handle corner cases where the items belonging to a Rule Area already
+-    // belong to other groups.
+-
+-    if( m_areas.m_options.m_groupItems )
+-    {
+-        for( RULE_AREA& ra : m_areas.m_areas )
+-        {
+-            if( !ra.m_zone )
+-                continue;
+-
+-            std::unordered_set<BOARD_ITEM*> toPrune;
+-
+-            std::copy( ra.m_components.begin(), ra.m_components.end(), std::inserter( toPrune, toPrune.begin() ) );
+-
+-            pruneExistingGroups( commit, toPrune );
+-
+-            PCB_GROUP* group = new PCB_GROUP( board() );
+-
+-            commit.Add( group );
+-
+-            commit.Modify( ra.m_zone );
+-            group->AddItem( ra.m_zone );
+-
+-            for( FOOTPRINT* fp : ra.m_components )
+-            {
+-                commit.Modify( fp );
+-                group->AddItem( fp );
+-            }
+-        }
+-    }
+-
++    GeneratePlacementAreas( board(), m_areas, commit );
+     commit.Push( _( "Auto-generate Placement Rule Areas" ) );
+ 
+     return true;
+diff --git a/pcbnew/tools/multichannel_tool.h b/pcbnew/tools/multichannel_tool.h
+index d23147e7fe1057fcd6a316936223d4a7efe83f24..9330b9aef516936f546e8a6cea0facb7cd4c36ee 100644
+--- a/pcbnew/tools/multichannel_tool.h
++++ b/pcbnew/tools/multichannel_tool.h
+@@ -223,13 +223,6 @@ private:
+                                BOARD_COMMIT* aCommit, REPEAT_LAYOUT_OPTIONS aOpts,
+                                RULE_AREA_COMPAT_DATA& aCompatData );
+ 
+-    const SHAPE_LINE_CHAIN buildRAOutline( std::set<FOOTPRINT*>& aFootprints, int aMargin );
+-    const SHAPE_LINE_CHAIN buildRAOutline( const std::set<BOARD_ITEM*>& aItems, int aMargin );
+-
+-    std::set<FOOTPRINT*> queryComponentsInSheet( wxString aSheetName ) const;
+-    std::set<FOOTPRINT*> queryComponentsInComponentClass( const wxString& aComponentClassName ) const;
+-    std::set<FOOTPRINT*> queryComponentsInGroup( const wxString& aGroupName ) const;
+-    std::set<BOARD_ITEM*> queryBoardItemsInGroup( const wxString& aGroupName ) const;
+     PCB_GROUP*            findPlacementGroup( const wxString& aGroupName ) const;
+ 
+     bool       resolveConnectionTopology( RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
+@@ -254,7 +247,6 @@ private:
+      * @return false if the user cancelled.
+      */
+     bool       resolveTopologies( const wxString& aTitle, const std::vector<TOPOLOGY_JOB>& aJobs );
+-    bool       pruneExistingGroups( COMMIT& aCommit, const std::unordered_set<BOARD_ITEM*>& aItemsToCheck );
+ 
+     std::unique_ptr<REPORTER> m_reporter;
+     RULE_AREAS_DATA           m_areas;
+diff --git a/pcbnew/tools/placement_area_generator.cpp b/pcbnew/tools/placement_area_generator.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..592e1224dc619ab2422586075aeee02974f55c76
+--- /dev/null
++++ b/pcbnew/tools/placement_area_generator.cpp
+@@ -0,0 +1,522 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 3
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "placement_area_generator.h"
++#include "multichannel_tool.h"
++
++#include <board.h>
++#include <commit.h>
++#include <component_classes/component_class.h>
++#include <eda_group.h>
++#include <footprint.h>
++#include <geometry/convex_hull.h>
++#include <geometry/shape_utils.h>
++#include <pad.h>
++#include <pcb_group.h>
++#include <pcb_track.h>
++#include <zone.h>
++
++#include <algorithm>
++#include <wx/log.h>
++
++
++static const wxString traceMultichannelTool = wxT( "MULTICHANNEL_TOOL" );
++
++
++void CollectGroupFootprints( EDA_GROUP* aGroup, std::set<FOOTPRINT*>& aOut )
++{
++    for( EDA_ITEM* item : aGroup->GetItems() )
++    {
++        if( item->Type() == PCB_FOOTPRINT_T )
++            aOut.insert( static_cast<FOOTPRINT*>( item ) );
++        else if( item->Type() == PCB_GROUP_T )
++            CollectGroupFootprints( static_cast<PCB_GROUP*>( item ), aOut );
++    }
++}
++
++
++void CollectGroupBoardItems( EDA_GROUP* aGroup, std::set<BOARD_ITEM*>& aOut )
++{
++    for( EDA_ITEM* item : aGroup->GetItems() )
++    {
++        // A generator's own bounding box already covers its children (meander arcs).
++        if( item->Type() == PCB_GROUP_T )
++            CollectGroupBoardItems( static_cast<PCB_GROUP*>( item ), aOut );
++        else if( item->IsBOARD_ITEM() )
++            aOut.insert( static_cast<BOARD_ITEM*>( item ) );
++    }
++}
++
++
++void MakePlacementArea( ZONE* aZone, const SHAPE_LINE_CHAIN& aOutline )
++{
++    const BOARD* board = aZone->GetBoard();
++
++    aZone->SetIsRuleArea( true );
++
++    // The board's copper layers: the file keeps only those, so an area on all of them would read back as
++    // another layer set (and sort elsewhere in the next save)
++    aZone->SetLayerSet( board ? LSET::AllCuMask( board->GetCopperLayerCount() ) : LSET::AllCuMask() );
++    aZone->SetPlacementAreaEnabled( true );
++    aZone->SetDoNotAllowZoneFills( false );
++    aZone->SetDoNotAllowVias( false );
++    aZone->SetDoNotAllowTracks( false );
++    aZone->SetDoNotAllowPads( false );
++    aZone->SetDoNotAllowFootprints( false );
++    aZone->AddPolygon( aOutline );
++    aZone->SetHatchStyle( ZONE_BORDER_DISPLAY_STYLE::NO_HATCH );
++}
++
++
++std::set<FOOTPRINT*> FootprintsInSheet( const BOARD* aBoard, wxString aSheetName )
++{
++    std::set<FOOTPRINT*> rv;
++
++    if( aSheetName.EndsWith( wxT( "/" ) ) )
++        aSheetName.RemoveLast();
++
++    wxString childPrefix = aSheetName + wxT( "/" );
++
++    for( FOOTPRINT* fp : aBoard->Footprints() )
++    {
++        auto sn = fp->GetSheetname();
++
++        if( sn.EndsWith( wxT( "/" ) ) )
++            sn.RemoveLast();
++
++        if( sn == aSheetName || sn.StartsWith( childPrefix ) )
++            rv.insert( fp );
++    }
++
++    return rv;
++}
++
++
++std::set<FOOTPRINT*> FootprintsInComponentClass( const BOARD* aBoard, const wxString& aComponentClassName )
++{
++    std::set<FOOTPRINT*> rv;
++
++    for( FOOTPRINT* fp : aBoard->Footprints() )
++    {
++        if( fp->GetComponentClass()->ContainsClassName( aComponentClassName ) )
++            rv.insert( fp );
++    }
++
++    return rv;
++}
++
++
++std::set<FOOTPRINT*> FootprintsInGroup( const BOARD* aBoard, const wxString& aGroupName )
++{
++    std::set<FOOTPRINT*> rv;
++
++    for( PCB_GROUP* group : aBoard->Groups() )
++    {
++        if( group->GetName().Matches( aGroupName ) )
++            CollectGroupFootprints( group, rv );
++    }
++
++    return rv;
++}
++
++
++std::set<BOARD_ITEM*> BoardItemsInGroup( const BOARD* aBoard, const wxString& aGroupName )
++{
++    std::set<BOARD_ITEM*> rv;
++
++    for( PCB_GROUP* group : aBoard->Groups() )
++    {
++        if( !group->GetName().Matches( aGroupName ) )
++            continue;
++
++        for( EDA_ITEM* item : group->GetItems() )
++        {
++            if( item->IsBOARD_ITEM() )
++                rv.insert( static_cast<BOARD_ITEM*>( item ) );
++        }
++    }
++
++    return rv;
++}
++
++
++SHAPE_LINE_CHAIN PlacementAreaOutline( const std::set<FOOTPRINT*>& aFootprints, int aMargin )
++{
++    std::vector<VECTOR2I> bbCorners;
++    bbCorners.reserve( aFootprints.size() * 4 );
++
++    for( FOOTPRINT* fp : aFootprints )
++    {
++        const BOX2I bb = fp->GetBoundingBox( false ).GetInflated( aMargin );
++        KIGEOM::CollectBoxCorners( bb, bbCorners );
++    }
++
++    std::vector<VECTOR2I> hullVertices;
++    BuildConvexHull( hullVertices, bbCorners );
++
++    SHAPE_LINE_CHAIN hull( hullVertices );
++
++    // Make the newly computed convex hull use only 90 degree segments
++    return KIGEOM::RectifyPolygon( hull );
++}
++
++
++SHAPE_LINE_CHAIN PlacementAreaOutline( const std::set<BOARD_ITEM*>& aItems, int aMargin )
++{
++    std::vector<VECTOR2I> bbCorners;
++    bbCorners.reserve( aItems.size() * 4 );
++
++    for( BOARD_ITEM* item : aItems )
++    {
++        BOX2I bb = item->GetBoundingBox();
++
++        if( item->Type() == PCB_FOOTPRINT_T )
++            bb = static_cast<FOOTPRINT*>( item )->GetBoundingBox( false );
++
++        KIGEOM::CollectBoxCorners( bb.GetInflated( aMargin ), bbCorners );
++    }
++
++    std::vector<VECTOR2I> hullVertices;
++    BuildConvexHull( hullVertices, bbCorners );
++
++    SHAPE_LINE_CHAIN hull( hullVertices );
++
++    // Make the newly computed convex hull use only 90 degree segments
++    return KIGEOM::RectifyPolygon( hull );
++}
++
++
++// Returns each parent sheet path above aSheetName, e.g. "/A/B/C/" -> { "/A/", "/A/B/" }.
++// The root and the sheet itself are left out.
++static std::vector<wxString> getParentSheetPaths( const wxString& aSheetName )
++{
++    std::vector<wxString> segments;
++    wxString              cur;
++
++    for( wxUniChar ch : aSheetName )
++    {
++        if( ch == '/' )
++        {
++            if( !cur.IsEmpty() )
++                segments.push_back( cur );
++
++            cur.clear();
++        }
++        else
++        {
++            cur += ch;
++        }
++    }
++
++    if( !cur.IsEmpty() )
++        segments.push_back( cur );
++
++    std::vector<wxString> rv;
++    wxString              prefix = wxT( "/" );
++
++    for( size_t i = 0; i + 1 < segments.size(); ++i )
++    {
++        prefix += segments[i] + wxT( "/" );
++        rv.push_back( prefix );
++    }
++
++    return rv;
++}
++
++
++void FindPotentialPlacementAreas( const BOARD* aBoard, RULE_AREAS_DATA& aAreas )
++{
++    // Sheet path -> sheet file. Container sheets that only hold subsheets have no file of
++    // their own, so they map to an empty string.
++    std::map<wxString, wxString> uniqueSheets;
++    std::set<wxString>           uniqueComponentClasses;
++    std::set<wxString>           uniqueGroups;
++
++    aAreas.m_areas.clear();
++
++    for( const FOOTPRINT* fp : aBoard->Footprints() )
++    {
++        uniqueSheets[fp->GetSheetname()] = fp->GetSheetfile();
++
++        // Offer the parent sheets as channels too, not just the deepest one.
++        for( const wxString& parent : getParentSheetPaths( fp->GetSheetname() ) )
++            uniqueSheets.emplace( parent, wxString() );
++
++        const COMPONENT_CLASS* compClass = fp->GetComponentClass();
++
++        for( const COMPONENT_CLASS* singleClass : compClass->GetConstituentClasses() )
++            uniqueComponentClasses.insert( singleClass->GetName() );
++
++        // Offer every named group up the chain, not just the immediate parent, so a
++        // channel group wrapping several sub-groups can be picked too.
++        for( EDA_GROUP* grp = fp->GetParentGroup(); grp; grp = grp->AsEdaItem()->GetParentGroup() )
++        {
++            if( !grp->GetName().IsEmpty() )
++                uniqueGroups.insert( grp->GetName() );
++        }
++    }
++
++    for( const auto& [sheetPath, sheetFile] : uniqueSheets )
++    {
++        RULE_AREA ent;
++
++        ent.m_sourceType = PLACEMENT_SOURCE_T::SHEETNAME;
++        ent.m_generateEnabled = false;
++        ent.m_sheetPath = sheetPath;
++        ent.m_sheetName = sheetFile;
++        ent.m_components = FootprintsInSheet( aBoard, ent.m_sheetPath );
++        aAreas.m_areas.push_back( ent );
++
++        wxLogTrace( traceMultichannelTool, wxT("found sheet '%s' @ '%s' s %d\n"),
++                    ent.m_sheetName,
++                    ent.m_sheetPath,
++                    (int) aAreas.m_areas.size() );
++    }
++
++    for( const wxString& compClass : uniqueComponentClasses )
++    {
++        RULE_AREA ent;
++
++        ent.m_sourceType = PLACEMENT_SOURCE_T::COMPONENT_CLASS;
++        ent.m_generateEnabled = false;
++        ent.m_componentClass = compClass;
++        ent.m_components = FootprintsInComponentClass( aBoard, ent.m_componentClass );
++        aAreas.m_areas.push_back( ent );
++
++        wxLogTrace( traceMultichannelTool, wxT( "found component class '%s' s %d\n" ),
++                    ent.m_componentClass,
++                    static_cast<int>( aAreas.m_areas.size() ) );
++    }
++
++    for( const wxString& groupName : uniqueGroups )
++    {
++        RULE_AREA ent;
++
++        ent.m_sourceType = PLACEMENT_SOURCE_T::GROUP_PLACEMENT;
++        ent.m_generateEnabled = false;
++        ent.m_groupName = groupName;
++        ent.m_components = FootprintsInGroup( aBoard, ent.m_groupName );
++        aAreas.m_areas.push_back( ent );
++
++        wxLogTrace( traceMultichannelTool, wxT( "found group '%s' s %d\n" ),
++                    ent.m_componentClass,
++                    static_cast<int>( aAreas.m_areas.size() ) );
++    }
++}
++
++
++void RemoveFromGroups( BOARD* aBoard, COMMIT& aCommit, const std::unordered_set<BOARD_ITEM*>& aItemsToRemove )
++{
++    // Note: groups are only collections, not "real" hierarchy.  A group's members are still parented
++    // by the board (and therefore nested groups are still in the board's list of groups).
++    for( PCB_GROUP* group : aBoard->Groups() )
++    {
++        std::vector<EDA_ITEM*> pruneList;
++
++        for( EDA_ITEM* refItem : group->GetItems() )
++        {
++            for( BOARD_ITEM* testItem : aItemsToRemove )
++            {
++                if( refItem->m_Uuid == testItem->m_Uuid )
++                    pruneList.push_back( refItem );
++            }
++        }
++
++        if( !pruneList.empty() )
++        {
++            aCommit.Modify( group );
++
++            for( EDA_ITEM* item : pruneList )
++                group->RemoveItem( item );
++
++            if( group->GetItems().size() < 2 )
++                aCommit.Remove( group );
++        }
++    }
++}
++
++
++void GeneratePlacementAreas( BOARD* aBoard, RULE_AREAS_DATA& aAreas, COMMIT& aCommit )
++{
++    for( RULE_AREA& ra : aAreas.m_areas )
++    {
++        // Clear the result so skipped candidates are not grouped below.
++        ra.m_zone = nullptr;
++
++        if( !ra.m_generateEnabled )
++            continue;
++
++        if( ra.m_components.empty() )
++            continue;
++
++        wxString source;
++        wxString existingAreaTraceFormat;
++
++        if( ra.m_sourceType == PLACEMENT_SOURCE_T::SHEETNAME )
++        {
++            source = ra.m_sheetPath;
++            existingAreaTraceFormat = wxT( "Placement rule area for sheet '%s' already exists as '%s'\n" );
++        }
++        else if( ra.m_sourceType == PLACEMENT_SOURCE_T::COMPONENT_CLASS )
++        {
++            source = ra.m_componentClass;
++            existingAreaTraceFormat = wxT( "Placement rule area for component class '%s' already exists as '%s'\n" );
++        }
++        else
++        {
++            source = ra.m_groupName;
++            existingAreaTraceFormat = wxT( "Placement rule area for group '%s' already exists as '%s'\n" );
++        }
++
++        std::unique_ptr<ZONE> newZone( new ZONE( aBoard ) );
++        newZone->SetZoneName( wxString::Format( wxT( "auto-placement-area-%s" ), source ) );
++        newZone->SetPlacementAreaSourceType( ra.m_sourceType );
++        newZone->SetPlacementAreaSource( source );
++
++        std::vector<ZONE*> oldZones;
++
++        for( ZONE* zone : aBoard->Zones() )
++        {
++            if( !zone->GetIsRuleArea() || !zone->GetPlacementAreaEnabled() )
++                continue;
++
++            if( zone->GetPlacementAreaSourceType() != newZone->GetPlacementAreaSourceType()
++                || zone->GetPlacementAreaSource() != newZone->GetPlacementAreaSource() )
++            {
++                continue;
++            }
++
++            wxLogTrace( traceMultichannelTool, existingAreaTraceFormat, source, zone->GetZoneName() );
++
++            oldZones.push_back( zone );
++        }
++
++        if( !oldZones.empty() && !aAreas.m_replaceExisting )
++            continue;
++
++        SHAPE_LINE_CHAIN raOutline;
++
++        // Groups are a way for the user to more explicitly provide a list of items to include in
++        // the multichannel tool, as opposed to inferring them based on sheet structure or component classes.
++        // So for group-based RAs, we build the RA outline based everything in the group, not just components.
++        if( ra.m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT )
++        {
++            std::set<BOARD_ITEM*> groupItems = BoardItemsInGroup( aBoard, ra.m_groupName );
++
++            if( groupItems.empty() )
++            {
++                wxLogTrace( traceMultichannelTool,
++                            wxT( "Skipping placement rule area generation for source group '%s': group has no board items." ),
++                            ra.m_groupName );
++                continue;
++            }
++
++            raOutline = PlacementAreaOutline( groupItems, 100000 );
++        }
++        else
++        {
++            // Start from the footprints, then also take everything in the design-block groups
++            // they belong to (recursively) so routing and meanders that extend past the
++            // footprints land inside the outline. Group membership keeps it bounded to this channel.
++            std::set<BOARD_ITEM*> outlineItems;
++            std::set<EDA_GROUP*>  groups;
++            std::set<int>         channelNets;
++
++            for( FOOTPRINT* fp : ra.m_components )
++            {
++                outlineItems.insert( fp );
++
++                for( PAD* pad : fp->Pads() )
++                    channelNets.insert( pad->GetNetCode() );
++
++                for( EDA_GROUP* g = fp->GetParentGroup(); g; g = g->AsEdaItem()->GetParentGroup() )
++                    groups.insert( g );
++            }
++
++            for( EDA_GROUP* g : groups )
++                CollectGroupBoardItems( g, outlineItems );
++
++            // Also include tracks and vias on nets local to this channel (all pads on the net
++            // belong to the channel), so loose connections between blocks land in the outline.
++            std::set<int> foreignNets;
++
++            for( FOOTPRINT* fp : aBoard->Footprints() )
++            {
++                if( ra.m_components.count( fp ) )
++                    continue;
++
++                for( PAD* pad : fp->Pads() )
++                    foreignNets.insert( pad->GetNetCode() );
++            }
++
++            for( PCB_TRACK* track : aBoard->Tracks() )
++            {
++                int net = track->GetNetCode();
++
++                if( net > 0 && channelNets.count( net ) && !foreignNets.count( net ) )
++                    outlineItems.insert( track );
++            }
++
++            raOutline = PlacementAreaOutline( outlineItems, 100000 );
++        }
++
++        wxLogTrace( traceMultichannelTool, wxT( "Generated rule area '%s' (%d components)\n" ),
++                    newZone->GetZoneName(),
++                    (int) ra.m_components.size() );
++
++        MakePlacementArea( newZone.get(), raOutline );
++
++        for( ZONE* oldZone : oldZones )
++            aCommit.Remove( oldZone );
++
++        ra.m_zone = newZone.release();
++        aCommit.Add( ra.m_zone );
++    }
++
++    // fixme: handle corner cases where the items belonging to a Rule Area already
++    // belong to other groups.
++
++    if( aAreas.m_options.m_groupItems )
++    {
++        for( RULE_AREA& ra : aAreas.m_areas )
++        {
++            if( !ra.m_zone )
++                continue;
++
++            std::unordered_set<BOARD_ITEM*> toPrune;
++
++            std::copy( ra.m_components.begin(), ra.m_components.end(), std::inserter( toPrune, toPrune.begin() ) );
++
++            RemoveFromGroups( aBoard, aCommit, toPrune );
++
++            PCB_GROUP* group = new PCB_GROUP( aBoard );
++
++            aCommit.Add( group );
++
++            aCommit.Modify( ra.m_zone );
++            group->AddItem( ra.m_zone );
++
++            for( FOOTPRINT* fp : ra.m_components )
++            {
++                aCommit.Modify( fp );
++                group->AddItem( fp );
++            }
++        }
++    }
++}
+diff --git a/pcbnew/tools/placement_area_generator.h b/pcbnew/tools/placement_area_generator.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d43a16d451ceb7fbe5fade0b123f3027eb00a2a0
+--- /dev/null
++++ b/pcbnew/tools/placement_area_generator.h
+@@ -0,0 +1,68 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 3
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <set>
++#include <unordered_set>
++
++#include <geometry/shape_line_chain.h>
++#include <wx/string.h>
++
++class BOARD;
++class BOARD_ITEM;
++class COMMIT;
++class EDA_GROUP;
++class FOOTPRINT;
++class ZONE;
++
++struct RULE_AREAS_DATA;
++
++/*
++ * Placement rule areas from a board's sheets, component classes and groups: what Generate Placement Rule Areas
++ * does, apart from MULTICHANNEL_TOOL and its dialogs.
++ */
++
++/// Every sheet, component class and named group of the board an area could be made for, none of them enabled.
++void FindPotentialPlacementAreas( const BOARD* aBoard, RULE_AREAS_DATA& aAreas );
++
++/// Make the areas enabled in @p aAreas (and their groups, if its options say so), staged in @p aCommit.
++void GeneratePlacementAreas( BOARD* aBoard, RULE_AREAS_DATA& aAreas, COMMIT& aCommit );
++
++/// The footprints of a sheet and the sheets below it, of a component class, or of the groups of a name.
++std::set<FOOTPRINT*> FootprintsInSheet( const BOARD* aBoard, wxString aSheetName );
++std::set<FOOTPRINT*> FootprintsInComponentClass( const BOARD* aBoard, const wxString& aComponentClassName );
++std::set<FOOTPRINT*> FootprintsInGroup( const BOARD* aBoard, const wxString& aGroupName );
++
++/// The direct members of the groups of a name.
++std::set<BOARD_ITEM*> BoardItemsInGroup( const BOARD* aBoard, const wxString& aGroupName );
++
++/// The footprints, or all board items but the groups themselves, of a group and the groups in it.
++void CollectGroupFootprints( EDA_GROUP* aGroup, std::set<FOOTPRINT*>& aOut );
++void CollectGroupBoardItems( EDA_GROUP* aGroup, std::set<BOARD_ITEM*>& aOut );
++
++/// A right-angled outline around items, with a margin.
++SHAPE_LINE_CHAIN PlacementAreaOutline( const std::set<FOOTPRINT*>& aFootprints, int aMargin );
++SHAPE_LINE_CHAIN PlacementAreaOutline( const std::set<BOARD_ITEM*>& aItems, int aMargin );
++
++/// Make a zone a placement rule area with an outline, on every copper layer of its board and keeping nothing out.
++void MakePlacementArea( ZONE* aZone, const SHAPE_LINE_CHAIN& aOutline );
++
++/// Take items out of the groups they are in; a group left with fewer than two members goes.
++void RemoveFromGroups( BOARD* aBoard, COMMIT& aCommit, const std::unordered_set<BOARD_ITEM*>& aItemsToRemove );

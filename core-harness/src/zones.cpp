@@ -3,8 +3,11 @@
  *
  * SharedCopper zone tools (see zones.h). Outline drawing follows pcbnew's zone tool
  * (DRAWING_TOOL::DrawZone + ZONE_CREATE_HELPER::OnComplete), fills follow
- * ZONE_FILLER_TOOL::FillAllZones. Derived from KiCad sources (Copyright The KiCad Developers,
- * GPL-3.0-or-later).
+ * ZONE_FILLER_TOOL::FillAllZones, the Zone Manager's order follows ZONE_SETTINGS_BAG and
+ * MODEL_ZONES_OVERVIEW, the settings' limits follow PANEL_ZONE_PROPERTIES and
+ * DIALOG_RULE_AREA_PROPERTIES; priorities, merging and placement areas are pcbnew's own functions
+ * (zone_edits.h, zone_utils.h, placement_area_generator.h). Derived from KiCad sources (Copyright
+ * The KiCad Developers, GPL-3.0-or-later).
  */
 
 #include "zones.h"
@@ -15,20 +18,31 @@
 #include <board.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
+#include <component_classes/component_class.h>
+#include <component_classes/component_class_manager.h>
+#include <footprint.h>
 #include <gal/graphics_abstraction_layer.h>
 #include <lset.h>
 #include <netinfo.h>
 #include <netclass.h>
+#include <pcb_group.h>
 #include <preview_items/polygon_geom_manager.h>
 #include <tool/tool_manager.h>
+#include <tools/multichannel_tool.h>
+#include <tools/placement_area_generator.h>
 #include <view/view.h>
 #include <zone.h>
+#include <zone_edits.h>
 #include <zone_filler.h>
 #include <zone_settings.h>
+#include <zone_utils.h>
+#include <zones.h>
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <climits>
 #include <map>
 #include <set>
 #include <memory>
@@ -71,6 +85,81 @@ const char* padConnectionName( ZONE_CONNECTION aConn )
 }
 
 
+const char* placementSourceName( PLACEMENT_SOURCE_T aType )
+{
+    switch( aType )
+    {
+    case PLACEMENT_SOURCE_T::COMPONENT_CLASS: return "class";
+    case PLACEMENT_SOURCE_T::GROUP_PLACEMENT: return "group";
+    case PLACEMENT_SOURCE_T::DESIGN_BLOCK: return "block";
+    default: return "sheet";
+    }
+}
+
+
+std::optional<PLACEMENT_SOURCE_T> placementSource( const std::string& aName )
+{
+    if( aName == "sheet" )
+        return PLACEMENT_SOURCE_T::SHEETNAME;
+    else if( aName == "class" )
+        return PLACEMENT_SOURCE_T::COMPONENT_CLASS;
+    else if( aName == "group" )
+        return PLACEMENT_SOURCE_T::GROUP_PLACEMENT;
+    else if( aName == "block" )
+        return PLACEMENT_SOURCE_T::DESIGN_BLOCK;
+
+    return std::nullopt;
+}
+
+
+const char* fillModeName( ZONE_FILL_MODE aMode )
+{
+    switch( aMode )
+    {
+    case ZONE_FILL_MODE::HATCH_PATTERN: return "hatch";
+    case ZONE_FILL_MODE::COPPER_THIEVING: return "thieving";
+    default: return "solid";
+    }
+}
+
+
+/// What the Zone Manager's rows tell apart: only "copper" zones have a place in its order.
+const char* kindName( const ZONE* aZone )
+{
+    if( aZone->GetIsRuleArea() )
+        return "rule";
+    else if( aZone->IsTeardropArea() )
+        return "teardrop";
+    else if( aZone->IsCopperThieving() )
+        return "thieving";
+    else if( !aZone->IsOnCopperLayer() )
+        return "graphic";
+
+    return "copper";
+}
+
+
+/// The zones the Zone Manager orders (ZONE_SETTINGS_BAG), highest priority first.
+std::vector<ZONE*> orderedZones( BOARD* aBoard )
+{
+    std::vector<ZONE*> zones;
+
+    for( ZONE* zone : aBoard->Zones() )
+    {
+        if( std::string( "copper" ) == kindName( zone ) )
+            zones.push_back( zone );
+    }
+
+    std::sort( zones.begin(), zones.end(),
+               []( const ZONE* l, const ZONE* r )
+               {
+                   return l->HigherPriority( r );
+               } );
+
+    return zones;
+}
+
+
 json settingsJson( BOARD* aBoard, const ZONE_SETTINGS& aZs )
 {
     json j;
@@ -91,7 +180,57 @@ json settingsJson( BOARD* aBoard, const ZONE_SETTINGS& aZs )
     j["padConnection"] = padConnectionName( aZs.GetPadConnection() );
     j["thermalGap"] = aZs.m_ThermalReliefGap;
     j["thermalSpokeWidth"] = aZs.m_ThermalReliefSpokeWidth;
-    j["fillMode"] = aZs.m_FillMode == ZONE_FILL_MODE::HATCH_PATTERN ? "hatch" : "solid";
+    j["fillMode"] = fillModeName( aZs.m_FillMode );
+    j["locked"] = aZs.m_Locked;
+
+    switch( aZs.GetCornerSmoothingType() )
+    {
+    case ZONE_SETTINGS::CORNER_SMOOTHING::CHAMFER: j["cornerSmoothing"] = "chamfer"; break;
+    case ZONE_SETTINGS::CORNER_SMOOTHING::FILLET: j["cornerSmoothing"] = "fillet"; break;
+    default: j["cornerSmoothing"] = "none"; break;
+    }
+
+    j["cornerRadius"] = aZs.GetCornerRadius();
+
+    switch( aZs.m_ZoneBorderDisplayStyle )
+    {
+    case ZONE_BORDER_DISPLAY_STYLE::NO_HATCH: j["borderStyle"] = "none"; break;
+    case ZONE_BORDER_DISPLAY_STYLE::DIAGONAL_FULL: j["borderStyle"] = "full"; break;
+    case ZONE_BORDER_DISPLAY_STYLE::INVISIBLE_BORDER: j["borderStyle"] = "invisible"; break;
+    default: j["borderStyle"] = "edge"; break;
+    }
+
+    j["borderPitch"] = aZs.m_BorderHatchPitch;
+
+    j["hatchThickness"] = aZs.m_HatchThickness;
+    j["hatchGap"] = aZs.m_HatchGap;
+    j["hatchOrientation"] = aZs.m_HatchOrientation.AsDegrees();
+    j["hatchSmoothingLevel"] = aZs.m_HatchSmoothingLevel;
+    j["hatchSmoothingValue"] = aZs.m_HatchSmoothingValue;
+
+    json offsets = json::array();
+
+    for( const auto& [layer, props] : aZs.m_LayerProperties )
+    {
+        if( props.hatching_offset )
+        {
+            offsets.push_back( { { "layer", (int) layer },
+                                 { "x", props.hatching_offset->x },
+                                 { "y", props.hatching_offset->y } } );
+        }
+    }
+
+    j["hatchOffsets"] = offsets;
+
+    const THIEVING_SETTINGS& thieving = aZs.m_ThievingSettings;
+    j["thieving"] = { { "pattern", thieving.pattern == THIEVING_PATTERN::SQUARES ? "squares"
+                                   : thieving.pattern == THIEVING_PATTERN::HATCH ? "hatch"
+                                                                                 : "dots" },
+                      { "elementSize", thieving.element_size },
+                      { "gap", thieving.gap },
+                      { "lineWidth", thieving.line_width },
+                      { "stagger", thieving.stagger },
+                      { "orientation", thieving.orientation.GetAngle().AsDegrees() } };
 
     switch( aZs.GetIslandRemovalMode() )
     {
@@ -107,6 +246,9 @@ json settingsJson( BOARD* aBoard, const ZONE_SETTINGS& aZs )
                      { "pads", aZs.GetDoNotAllowPads() },
                      { "zoneFills", aZs.GetDoNotAllowZoneFills() },
                      { "footprints", aZs.GetDoNotAllowFootprints() } };
+    j["placement"] = { { "enabled", aZs.GetPlacementAreaEnabled() },
+                       { "sourceType", placementSourceName( aZs.GetPlacementAreaSourceType() ) },
+                       { "source", utf8( aZs.GetPlacementAreaSource() ) } };
     return j;
 }
 
@@ -157,28 +299,42 @@ std::string applySettings( BOARD* aBoard, const json& aJ, ZONE_SETTINGS& aZs )
         aZs.m_Layers = layers;
     }
 
-    auto num = [&]( const char* aKey, auto& aField, long long aMin, long long aMax ) -> std::string
+    // (what an error calls a setting: the page shows it)
+    auto num = [&]( const char* aKey, const char* aName, auto& aField, long long aMin,
+                    long long aMax ) -> std::string
     {
         if( !aJ.contains( aKey ) )
             return "";
 
         if( !aJ[aKey].is_number() )
-            return std::string( aKey ) + " must be a number";
+            return std::string( aName ) + " must be a number";
 
         long long v = aJ[aKey].get<long long>();
 
         if( v < aMin || v > aMax )
-            return std::string( aKey ) + " out of range";
+            return std::string( aName ) + " is out of range";
 
         aField = static_cast<std::remove_reference_t<decltype( aField )>>( v );
         return "";
     };
 
-    for( std::string err : { num( "priority", aZs.m_ZonePriority, 0, 1000000 ),
-                             num( "clearance", aZs.m_ZoneClearance, 0, 100000000 ),
-                             num( "minWidth", aZs.m_ZoneMinThickness, 1000, 100000000 ),
-                             num( "thermalGap", aZs.m_ThermalReliefGap, 0, 100000000 ),
-                             num( "thermalSpokeWidth", aZs.m_ThermalReliefSpokeWidth, 1000, 100000000 ) } )
+    const int maxSize = pcbIUScale.mmToIU( ZONE_CLEARANCE_MAX_VALUE_MM );
+    unsigned  cornerRadius = aZs.GetCornerRadius();
+
+    for( std::string err : { num( "priority", "priority", aZs.m_ZonePriority, 0, 1000000 ),
+                             num( "clearance", "clearance", aZs.m_ZoneClearance, 0, maxSize ),
+                             num( "minWidth", "minimum width", aZs.m_ZoneMinThickness,
+                                  pcbIUScale.mmToIU( ZONE_THICKNESS_MIN_VALUE_MM ), maxSize ),
+                             num( "thermalGap", "thermal relief gap", aZs.m_ThermalReliefGap, 0, maxSize ),
+                             num( "thermalSpokeWidth", "thermal spoke width", aZs.m_ThermalReliefSpokeWidth, 0,
+                                  maxSize ),
+                             num( "cornerRadius", "corner radius", cornerRadius, 0, maxSize ),
+                             num( "borderPitch", "outline hatch pitch", aZs.m_BorderHatchPitch,
+                                  pcbIUScale.mmToIU( ZONE_BORDER_HATCH_MINDIST_MM ),
+                                  pcbIUScale.mmToIU( ZONE_BORDER_HATCH_MAXDIST_MM ) ),
+                             num( "hatchThickness", "hatch width", aZs.m_HatchThickness, 1, maxSize ),
+                             num( "hatchGap", "hatch gap", aZs.m_HatchGap, 1, maxSize ),
+                             num( "hatchSmoothingLevel", "smoothing effort", aZs.m_HatchSmoothingLevel, 0, 3 ) } )
     {
         if( !err.empty() )
             return err;
@@ -207,7 +363,125 @@ std::string applySettings( BOARD* aBoard, const json& aJ, ZONE_SETTINGS& aZs )
     }
 
     if( aJ.contains( "fillMode" ) && aJ["fillMode"].is_string() )
-        aZs.m_FillMode = aJ["fillMode"] == "hatch" ? ZONE_FILL_MODE::HATCH_PATTERN : ZONE_FILL_MODE::POLYGONS;
+    {
+        std::string m = aJ["fillMode"];
+
+        if( m == "solid" )
+            aZs.m_FillMode = ZONE_FILL_MODE::POLYGONS;
+        else if( m == "hatch" )
+            aZs.m_FillMode = ZONE_FILL_MODE::HATCH_PATTERN;
+        else if( m == "thieving" )
+            aZs.m_FillMode = ZONE_FILL_MODE::COPPER_THIEVING;
+        else
+            return "fillMode must be solid, hatch or thieving";
+    }
+
+    if( aJ.contains( "locked" ) && aJ["locked"].is_boolean() )
+        aZs.m_Locked = aJ["locked"].get<bool>();
+
+    if( aJ.contains( "cornerSmoothing" ) && aJ["cornerSmoothing"].is_string() )
+    {
+        std::string c = aJ["cornerSmoothing"];
+
+        if( c == "none" )
+            aZs.SetCornerSmoothingType( ZONE_SETTINGS::CORNER_SMOOTHING::NO_SMOOTHING );
+        else if( c == "chamfer" )
+            aZs.SetCornerSmoothingType( ZONE_SETTINGS::CORNER_SMOOTHING::CHAMFER );
+        else if( c == "fillet" )
+            aZs.SetCornerSmoothingType( ZONE_SETTINGS::CORNER_SMOOTHING::FILLET );
+        else
+            return "cornerSmoothing must be none, chamfer or fillet";
+    }
+
+    if( aZs.GetCornerSmoothingType() == ZONE_SETTINGS::CORNER_SMOOTHING::NO_SMOOTHING )
+        cornerRadius = 0;
+
+    aZs.SetCornerRadius( (int) cornerRadius );
+
+    if( aJ.contains( "borderStyle" ) && aJ["borderStyle"].is_string() )
+    {
+        std::string b = aJ["borderStyle"];
+
+        if( b == "none" )
+            aZs.m_ZoneBorderDisplayStyle = ZONE_BORDER_DISPLAY_STYLE::NO_HATCH;
+        else if( b == "edge" )
+            aZs.m_ZoneBorderDisplayStyle = ZONE_BORDER_DISPLAY_STYLE::DIAGONAL_EDGE;
+        else if( b == "full" )
+            aZs.m_ZoneBorderDisplayStyle = ZONE_BORDER_DISPLAY_STYLE::DIAGONAL_FULL;
+        else if( b != "invisible" ) // kept as it is: the dialogs have no such choice
+            return "borderStyle must be none, edge or full";
+    }
+
+    if( aJ.contains( "hatchOrientation" ) && aJ["hatchOrientation"].is_number() )
+        aZs.m_HatchOrientation = EDA_ANGLE( aJ["hatchOrientation"].get<double>(), DEGREES_T ).Normalize180();
+
+    if( aJ.contains( "hatchSmoothingValue" ) && aJ["hatchSmoothingValue"].is_number() )
+    {
+        double v = aJ["hatchSmoothingValue"];
+
+        if( v < 0.0 || v > 1.0 )
+            return "smoothing amount must be from 0 to 1";
+
+        aZs.m_HatchSmoothingValue = v;
+    }
+
+    if( aJ.contains( "hatchOffsets" ) && aJ["hatchOffsets"].is_array() )
+    {
+        // As PANEL_ZONE_PROPERTIES: the overrides there were go, then those listed are set
+        for( auto& [layer, props] : aZs.m_LayerProperties )
+            props.hatching_offset = std::nullopt;
+
+        for( const json& o : aJ["hatchOffsets"] )
+        {
+            const int layer = o.is_object() ? o.value( "layer", -1 ) : -1;
+
+            if( layer < 0 || layer >= PCB_LAYER_ID_COUNT || !IsCopperLayer( layer ) )
+                return "hatch offsets are for copper layers only";
+
+            aZs.m_LayerProperties[ToLAYER_ID( layer )].hatching_offset =
+                    VECTOR2I( KiROUND( o.value( "x", 0.0 ) ), KiROUND( o.value( "y", 0.0 ) ) );
+        }
+    }
+
+    if( aJ.contains( "thieving" ) && aJ["thieving"].is_object() )
+    {
+        const json&        t = aJ["thieving"];
+        THIEVING_SETTINGS& thieving = aZs.m_ThievingSettings;
+
+        if( t.contains( "pattern" ) && t["pattern"].is_string() )
+        {
+            std::string pattern = t["pattern"];
+
+            if( pattern == "dots" )
+                thieving.pattern = THIEVING_PATTERN::DOTS;
+            else if( pattern == "squares" )
+                thieving.pattern = THIEVING_PATTERN::SQUARES;
+            else if( pattern == "hatch" )
+                thieving.pattern = THIEVING_PATTERN::HATCH;
+            else
+                return "thieving pattern must be dots, squares, or hatch";
+        }
+
+        for( auto& [key, name, field] : std::initializer_list<std::tuple<const char*, const char*, int*>>{
+                     { "elementSize", "element size", &thieving.element_size },
+                     { "gap", "gap", &thieving.gap },
+                     { "lineWidth", "line width", &thieving.line_width } } )
+        {
+            if( !t.contains( key ) )
+                continue;
+
+            if( !t[key].is_number() || t[key].get<double>() < 1.0 || t[key].get<double>() > maxSize )
+                return std::string( name ) + " is out of range";
+
+            *field = KiROUND( t[key].get<double>() );
+        }
+
+        if( t.contains( "stagger" ) && t["stagger"].is_boolean() )
+            thieving.stagger = t["stagger"].get<bool>();
+
+        if( t.contains( "orientation" ) && t["orientation"].is_number() )
+            thieving.orientation = EDA_ANGLE( t["orientation"].get<double>(), DEGREES_T );
+    }
 
     if( aJ.contains( "islandRemoval" ) && aJ["islandRemoval"].is_string() )
     {
@@ -237,8 +511,58 @@ std::string applySettings( BOARD* aBoard, const json& aJ, ZONE_SETTINGS& aZs )
         flag( "footprints", &ZONE_SETTINGS::SetDoNotAllowFootprints );
     }
 
+    if( aJ.contains( "placement" ) && aJ["placement"].is_object() )
+    {
+        const json& pl = aJ["placement"];
+
+        if( pl.contains( "sourceType" ) && pl["sourceType"].is_string() )
+        {
+            std::optional<PLACEMENT_SOURCE_T> type = placementSource( pl["sourceType"].get<std::string>() );
+
+            if( !type )
+                return "placement sourceType must be sheet, class or group";
+
+            aZs.SetPlacementAreaSourceType( *type );
+        }
+
+        if( pl.contains( "source" ) && pl["source"].is_string() )
+            aZs.SetPlacementAreaSource( wxString::FromUTF8( pl["source"].get<std::string>() ) );
+
+        if( pl.contains( "enabled" ) && pl["enabled"].is_boolean() )
+            aZs.SetPlacementAreaEnabled( pl["enabled"].get<bool>() );
+    }
+
     if( aZs.GetIsRuleArea() )
+    {
         aZs.m_Netcode = 0;
+        aZs.m_ZonePriority = 0;
+        return "";
+    }
+
+    if( aZs.m_FillMode == ZONE_FILL_MODE::COPPER_THIEVING )
+    {
+        // ZONE_CREATE_HELPER::createNewZone: no net, no thermals, one layer (ZONE::SetFillMode)
+        aZs.m_Netcode = 0;
+        aZs.SetPadConnection( ZONE_CONNECTION::NONE );
+
+        if( aZs.m_Layers.count() > 1 )
+            return "a thieving zone has one layer";
+
+        return "";
+    }
+
+    // Without a net every island would go (PANEL_ZONE_PROPERTIES turns the choice off)
+    if( aZs.m_Netcode <= 0 )
+        aZs.SetIslandRemovalMode( ISLAND_REMOVAL_MODE::NEVER );
+
+    if( aZs.m_FillMode == ZONE_FILL_MODE::HATCH_PATTERN
+        && ( aZs.m_HatchThickness < aZs.m_ZoneMinThickness || aZs.m_HatchGap < aZs.m_ZoneMinThickness ) )
+    {
+        return "the hatch width and gap can't be smaller than the minimum width";
+    }
+
+    if( aZs.m_ThermalReliefSpokeWidth < aZs.m_ZoneMinThickness )
+        return "the thermal spoke width can't be smaller than the minimum width";
 
     return "";
 }
@@ -328,6 +652,8 @@ struct ZONE_DRAW : public POLYGON_GEOM_MANAGER::CLIENT
     SHAPE_LINE_CHAIN     outline;
     /// pcbnew's Add Zone Cutout: the zone the outline is cut out of
     std::optional<KIID>  cutout;
+    /// A new zone gets the first unused priority, unless its settings or the zone it copies have one
+    bool                 ownPriority = false;
 
     bool OnFirstPoint( POLYGON_GEOM_MANAGER& ) override { return true; }
     void OnGeometryChange( const POLYGON_GEOM_MANAGER& ) override {}
@@ -502,6 +828,12 @@ json createZone( int aBoard, ZONE_DRAW& aDraw )
     if( aDraw.outline.PointCount() < 3 )
         return errorJson( "a zone needs at least 3 corners" );
 
+    // ZONE_CREATE_HELPER::createNewZone, createZoneFromExisting
+    if( !aDraw.ownPriority && !aDraw.settings.GetIsRuleArea() )
+        aDraw.settings.m_ZonePriority = FirstUnusedZonePriority( board );
+
+    aDraw.settings.m_Name = board->GetUniqueZoneName( aDraw.settings.m_Name );
+
     auto zone = std::make_unique<ZONE>( board );
     aDraw.settings.ExportSetting( *zone );
     zone->Outline()->NewOutline();
@@ -629,6 +961,17 @@ std::string SHAREDCOPPER::ZoneDrawBegin( int aBoard, double aX, double aY, const
         draw->cutout = source->m_Uuid;
         draw->settings << *source;
     }
+    else if( cfg.is_object() && cfg.contains( "similar" ) && cfg["similar"].is_string() )
+    {
+        // pcbnew's Add a Similar Zone (ZONE_MODE::SIMILAR): the zone's own settings
+        ZONE* source = zoneOf( board, cfg["similar"].get<std::string>() );
+
+        if( !source )
+            return errorJson( "select a zone to copy the settings of" ).dump();
+
+        draw->settings << *source;
+        draw->ownPriority = true;
+    }
     else if( std::string err = applySettings( board, cfg, draw->settings ); !err.empty() )
     {
         return errorJson( err ).dump();
@@ -636,6 +979,9 @@ std::string SHAREDCOPPER::ZoneDrawBegin( int aBoard, double aX, double aY, const
 
     if( draw->settings.m_Layers.none() )
         return errorJson( "a zone needs a layer" ).dump();
+
+    if( cfg.is_object() && cfg.contains( "priority" ) )
+        draw->ownPriority = true;
 
     draw->mgr.SetLeaderMode( cfg.value( "mode", "45" ) == "free" ? LEADER_MODE::DIRECT : LEADER_MODE::DEG45 );
     draw->mgr.AddPoint( snap( aBoard, aX, aY, 0 ) );
@@ -757,6 +1103,10 @@ std::string SHAREDCOPPER::ZoneSetSettings( int aBoard, const std::string& aKiid,
     if( std::string err = applySettings( board, json::parse( aSettingsJson, nullptr, false ), zs ); !err.empty() )
         return errorJson( err ).dump();
 
+    // Only a name that changed is made unique (DIALOG_RULE_AREA_PROPERTIES)
+    if( zs.m_Name != zone->GetZoneName() )
+        zs.m_Name = board->GetUniqueZoneName( zs.m_Name, zone );
+
     EDIT edit{ aBoard, tools };
 
     {
@@ -854,6 +1204,480 @@ std::string SHAREDCOPPER::ZoneSetOutline( int aBoard, const std::string& aKiid, 
         fillZones( edit, board, { zone }, false, &err );
 
     return edit.finish().dump();
+}
+
+
+std::string SHAREDCOPPER::ZoneList( int aBoard )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return errorJson( "bad board handle" ).dump();
+
+    std::vector<ZONE*> zones = orderedZones( board );
+    std::set<ZONE*>    ordered( zones.begin(), zones.end() );
+    std::vector<ZONE*> others;
+
+    for( ZONE* zone : board->Zones() )
+    {
+        if( !ordered.count( zone ) )
+            others.push_back( zone );
+    }
+
+    std::sort( others.begin(), others.end(),
+               []( const ZONE* l, const ZONE* r )
+               {
+                   return l->m_Uuid < r->m_Uuid;
+               } );
+
+    zones.insert( zones.end(), others.begin(), others.end() );
+
+    json rows = json::array();
+
+    for( ZONE* zone : zones )
+    {
+        json layers = json::array();
+
+        for( PCB_LAYER_ID l : zone->GetLayerSet().Seq() )
+            layers.push_back( (int) l );
+
+        json row = { { "kiid", utf8( zone->m_Uuid.AsString() ) },
+                     { "kind", kindName( zone ) },
+                     { "name", utf8( zone->GetZoneName() ) },
+                     { "net", utf8( zone->GetNetname() ) },
+                     { "layers", layers },
+                     { "priority", zone->GetAssignedPriority() },
+                     { "filled", zone->IsFilled() },
+                     { "locked", zone->IsLocked() } };
+
+        if( zone->GetIsRuleArea() && zone->GetPlacementAreaEnabled() )
+        {
+            row["placement"] = { { "sourceType", placementSourceName( zone->GetPlacementAreaSourceType() ) },
+                                 { "source", utf8( zone->GetPlacementAreaSource() ) } };
+        }
+
+        rows.push_back( row );
+    }
+
+    return json{ { "ok", true }, { "zones", rows } }.dump();
+}
+
+
+std::string SHAREDCOPPER::ZonePriority( int aBoard, const std::string& aKiid, const std::string& aMove )
+{
+    BOARD*        board = GetBoard( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+    ZONE*         zone = zoneOf( board, aKiid );
+
+    if( !zone || !tools )
+        return errorJson( "no zone " + aKiid ).dump();
+
+    ZONE_PRIORITY_MOVE move;
+    wxString           message;
+
+    if( aMove == "top" )
+    {
+        move = ZONE_PRIORITY_MOVE::TOP;
+        message = _( "Move Zone to Top Priority" );
+    }
+    else if( aMove == "raise" )
+    {
+        move = ZONE_PRIORITY_MOVE::RAISE;
+        message = _( "Raise Zone Priority" );
+    }
+    else if( aMove == "lower" )
+    {
+        move = ZONE_PRIORITY_MOVE::LOWER;
+        message = _( "Lower Zone Priority" );
+    }
+    else if( aMove == "bottom" )
+    {
+        move = ZONE_PRIORITY_MOVE::BOTTOM;
+        message = _( "Move Zone to Bottom Priority" );
+    }
+    else
+    {
+        return errorJson( "a zone's priority moves to top, raise, lower or bottom" ).dump();
+    }
+
+    return PushEdit( aBoard,
+                     [&]( BOARD_COMMIT& aCommit )
+                     {
+                         MoveZonePriority( board, zone, move, aCommit );
+                     },
+                     message )
+            .dump();
+}
+
+
+std::string SHAREDCOPPER::ZoneReorder( int aBoard, const std::string& aKiid, const std::string& aMove,
+                                       const std::string& aAmongJson )
+{
+    BOARD*        board = GetBoard( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+    ZONE*         zone = zoneOf( board, aKiid );
+
+    if( !zone || !tools )
+        return errorJson( "no zone " + aKiid ).dump();
+
+    std::vector<ZONE*> zones = orderedZones( board );
+    std::set<ZONE*>    shown;
+    json               among = json::parse( aAmongJson, nullptr, false );
+
+    if( among.is_array() )
+    {
+        for( const json& id : among )
+        {
+            if( ZONE* z = id.is_string() ? zoneOf( board, id.get<std::string>() ) : nullptr )
+                shown.insert( z );
+        }
+    }
+
+    // The rows the list shows, as places in the whole order: a move swaps the zone with the next row
+    std::vector<size_t> rows;
+    size_t              at = SIZE_MAX;
+
+    for( size_t i = 0; i < zones.size(); i++ )
+    {
+        if( zones[i] == zone )
+            at = rows.size();
+
+        if( zones[i] == zone || shown.empty() || shown.count( zones[i] ) )
+            rows.push_back( i );
+    }
+
+    if( at == SIZE_MAX )
+        return errorJson( "only copper zones have an order" ).dump();
+
+    const std::vector<ZONE*> before = zones;
+    const bool               up = aMove == "up" || aMove == "top";
+    const bool               far = aMove == "top" || aMove == "bottom";
+
+    if( !up && aMove != "down" && aMove != "bottom" )
+        return errorJson( "a zone moves up, down, top or bottom" ).dump();
+
+    while( up ? at > 0 : at + 1 < rows.size() )
+    {
+        const size_t to = up ? at - 1 : at + 1;
+        std::swap( zones[rows[at]], zones[rows[to]] );
+        at = to;
+
+        if( !far )
+            break;
+    }
+
+    return PushEdit( aBoard,
+                     [&]( BOARD_COMMIT& aCommit )
+                     {
+                         if( zones == before )
+                             return;
+
+                         // ZONE_SETTINGS_BAG numbers every zone, the last one 0
+                         for( size_t i = 0; i < zones.size(); i++ )
+                         {
+                             const unsigned priority = zones.size() - 1 - i;
+
+                             if( zones[i]->GetAssignedPriority() != priority )
+                             {
+                                 aCommit.Modify( zones[i] );
+                                 zones[i]->SetAssignedPriority( priority );
+                             }
+                         }
+                     },
+                     _( "Modify Zones" ) )
+            .dump();
+}
+
+
+std::string SHAREDCOPPER::ZoneAutoPriorities( int aBoard )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board || !GetToolManager( aBoard ) )
+        return errorJson( "bad board handle" ).dump();
+
+    // AutoAssignZonePriorities() sets the board's zones: take what it found, then set it in a commit
+    std::map<ZONE*, unsigned> before;
+    std::map<ZONE*, unsigned> after;
+
+    for( ZONE* zone : board->Zones() )
+        before[zone] = zone->GetAssignedPriority();
+
+    AutoAssignZonePriorities( board );
+
+    for( auto& [zone, priority] : before )
+    {
+        after[zone] = zone->GetAssignedPriority();
+        zone->SetAssignedPriority( priority );
+    }
+
+    return PushEdit( aBoard,
+                     [&]( BOARD_COMMIT& aCommit )
+                     {
+                         for( ZONE* zone : board->Zones() )
+                         {
+                             if( after[zone] != before[zone] )
+                             {
+                                 aCommit.Modify( zone );
+                                 zone->SetAssignedPriority( after[zone] );
+                             }
+                         }
+                     },
+                     _( "Auto-assign Zone Priorities" ) )
+            .dump();
+}
+
+
+std::string SHAREDCOPPER::ZoneMerge( int aBoard, const std::string& aKiidsJson )
+{
+    BOARD*        board = GetBoard( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+
+    if( !board || !tools )
+        return errorJson( "bad board handle" ).dump();
+
+    std::vector<ZONE*> zones;
+    json               ids = json::parse( aKiidsJson, nullptr, false );
+
+    if( ids.is_array() )
+    {
+        for( const json& id : ids )
+        {
+            if( ZONE* z = id.is_string() ? zoneOf( board, id.get<std::string>() ) : nullptr )
+                zones.push_back( z );
+        }
+    }
+
+    json               skipped = json::array();
+    std::vector<ZONE*> merge;
+
+    if( zones.size() > 1 )
+    {
+        merge = MergeableZones( board, zones,
+                                [&]( const wxString& aWhy )
+                                {
+                                    skipped.push_back( utf8( aWhy ) );
+                                } );
+    }
+
+    if( merge.size() < 2 )
+    {
+        json r = errorJson( "select two or more overlapping zones with the same net, layers, and kind" );
+        r["skipped"] = skipped;
+        return r.dump();
+    }
+
+    EDIT edit{ aBoard, tools };
+
+    {
+        std::unique_ptr<BOARD_COMMIT> commit = edit.commit();
+
+        if( !MergeZones( merge, *commit ) )
+        {
+            commit->Revert();
+            ViewerAfterCommit( aBoard );
+            json r = errorJson( "the zones don't overlap enough to merge" );
+            r["skipped"] = skipped;
+            return r.dump();
+        }
+
+        commit->Push( _( "Merge Zones" ) );
+    }
+
+    json r = edit.finish();
+    r["kiid"] = utf8( merge[0]->m_Uuid.AsString() );
+    r["skipped"] = skipped;
+    return r.dump();
+}
+
+
+std::string SHAREDCOPPER::ZoneDuplicate( int aBoard, const std::string& aKiid, const std::string& aSettingsJson )
+{
+    BOARD*        board = GetBoard( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+    ZONE*         zone = zoneOf( board, aKiid );
+
+    if( !zone || !tools )
+        return errorJson( "no zone " + aKiid ).dump();
+
+    ZONE_SETTINGS zs;
+    zs << *zone;
+
+    if( std::string err = applySettings( board, json::parse( aSettingsJson, nullptr, false ), zs ); !err.empty() )
+        return errorJson( err ).dump();
+
+    // BOARD_EDITOR_CONTROL::ZoneDuplicate()
+    std::unique_ptr<ZONE> copy( static_cast<ZONE*>( zone->Duplicate( false ) ) );
+    copy->ClearSelected();
+    copy->UnFill();
+    zs.m_Name = board->GetUniqueZoneName( zs.m_Name );
+    zs.ExportSetting( *copy );
+
+    // On the same layers, offset it a bit so it can be picked
+    if( zone->GetLayerSet() == zs.m_Layers )
+        copy->Move( VECTOR2I( pcbIUScale.IU_PER_MM, pcbIUScale.IU_PER_MM ) );
+
+    copy->HatchBorder();
+
+    const std::string kiid = utf8( copy->m_Uuid.AsString() );
+    json              r = PushEdit( aBoard,
+                                    [&]( BOARD_COMMIT& aCommit )
+                                    {
+                                        aCommit.Add( copy.release() );
+                                    },
+                                    _( "Duplicate Zone" ) );
+    r["kiid"] = kiid;
+    return r.dump();
+}
+
+
+std::string SHAREDCOPPER::ZonePlacementSources( int aBoard )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return errorJson( "bad board handle" ).dump();
+
+    // DIALOG_RULE_AREA_PROPERTIES::TransferDataToWindow()
+    std::set<wxString> sheets;
+    std::set<wxString> classes;
+    std::set<wxString> groups;
+
+    for( FOOTPRINT* fp : board->Footprints() )
+    {
+        sheets.insert( fp->GetSheetname() );
+
+        for( EDA_GROUP* group = fp->GetParentGroup(); group; group = group->AsEdaItem()->GetParentGroup() )
+        {
+            if( !group->GetName().IsEmpty() )
+                groups.insert( group->GetName() );
+        }
+    }
+
+    for( const wxString& name : board->GetComponentClassManager().GetClassNames() )
+        classes.insert( name );
+
+    auto list = []( const std::set<wxString>& aNames )
+    {
+        json out = json::array();
+
+        for( const wxString& name : aNames )
+            out.push_back( utf8( name ) );
+
+        return out;
+    };
+
+    return json{ { "ok", true }, { "sheets", list( sheets ) }, { "classes", list( classes ) },
+                 { "groups", list( groups ) } }
+            .dump();
+}
+
+
+namespace
+{
+
+/// A candidate area's source: what its zone's placement source will be.
+wxString areaSource( const RULE_AREA& aArea )
+{
+    switch( aArea.m_sourceType )
+    {
+    case PLACEMENT_SOURCE_T::COMPONENT_CLASS: return aArea.m_componentClass;
+    case PLACEMENT_SOURCE_T::GROUP_PLACEMENT: return aArea.m_groupName;
+    default: return aArea.m_sheetPath;
+    }
+}
+
+} // namespace
+
+
+std::string SHAREDCOPPER::ZonePotentialAreas( int aBoard )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return errorJson( "bad board handle" ).dump();
+
+    RULE_AREAS_DATA data;
+    FindPotentialPlacementAreas( board, data );
+
+    json areas = json::array();
+
+    for( const RULE_AREA& area : data.m_areas )
+    {
+        const wxString source = areaSource( area );
+        bool           exists = false;
+
+        for( const ZONE* zone : board->Zones() )
+        {
+            exists |= zone->GetIsRuleArea() && zone->GetPlacementAreaEnabled()
+                      && zone->GetPlacementAreaSourceType() == area.m_sourceType
+                      && zone->GetPlacementAreaSource() == source;
+        }
+
+        areas.push_back( { { "sourceType", placementSourceName( area.m_sourceType ) },
+                           { "source", utf8( source ) },
+                           { "sheetFile", utf8( area.m_sheetName ) },
+                           { "footprints", area.m_components.size() },
+                           { "exists", exists } } );
+    }
+
+    return json{ { "ok", true }, { "areas", areas } }.dump();
+}
+
+
+std::string SHAREDCOPPER::ZoneGenerateAreas( int aBoard, const std::string& aJson )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board || !GetToolManager( aBoard ) )
+        return errorJson( "bad board handle" ).dump();
+
+    json req = json::parse( aJson, nullptr, false );
+
+    if( !req.is_object() || !req.contains( "areas" ) || !req["areas"].is_array() )
+        return errorJson( "areas: [{sourceType, source}]" ).dump();
+
+    RULE_AREAS_DATA data;
+    FindPotentialPlacementAreas( board, data );
+    data.m_replaceExisting = req.value( "replaceExisting", false );
+    data.m_options.m_groupItems = req.value( "groupItems", false );
+
+    for( const json& a : req["areas"] )
+    {
+        const std::string type = a.is_object() ? a.value( "sourceType", "" ) : "";
+        const std::string source = a.is_object() ? a.value( "source", "" ) : "";
+        bool              found = false;
+
+        for( RULE_AREA& area : data.m_areas )
+        {
+            if( type == placementSourceName( area.m_sourceType ) && source == utf8( areaSource( area ) ) )
+            {
+                area.m_generateEnabled = true;
+                found = true;
+            }
+        }
+
+        if( !found )
+            return errorJson( "nothing on the board for '" + source + "'" ).dump();
+    }
+
+    json r = PushEdit( aBoard,
+                       [&]( BOARD_COMMIT& aCommit )
+                       {
+                           GeneratePlacementAreas( board, data, aCommit );
+                       },
+                       _( "Auto-generate Placement Rule Areas" ) );
+
+    json made = json::array();
+
+    for( const RULE_AREA& area : data.m_areas )
+    {
+        if( area.m_generateEnabled && area.m_zone )
+            made.push_back( utf8( area.m_zone->m_Uuid.AsString() ) );
+    }
+
+    r["kiids"] = made;
+    return r.dump();
 }
 
 

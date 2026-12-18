@@ -56,6 +56,20 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0042, 0043, 0044, 0051** Output that depends on the C++ standard library (`std::sort` ties):
   netlist pins, a package's units, a unit's pins by position, schematic clean-up line order.
   Linux, macOS, and Windows builds can write different netlists for the same schematic.
+- **0134** Zone priorities depend on the platform: `AutoAssignZonePriorities()` sorts the zones by their assigned
+  priority alone, so zones of equal priority come out in whatever order the standard library's `std::sort` leaves
+  ties, and the same board can get different priorities on Linux and Windows. The patch orders ties by UUID.
+- **0137** IPC API: a zone's hatch smoothing level (its holes come back square and it fills differently) and a linked
+  placement rule area's link set and repeat options (it comes back unlinked) are lost through Serialize/Deserialize.
+- **0138** The board caches zone bounding boxes by address until its timestamp moves, so a zone made where a freed
+  one was (a detached copy, say) reads the freed zone's box. Which address comes back depends on the allocator, so
+  two builds disagree on which zones an edit touched.
+- Not yet a patch: Duplicate Zone onto Layer gives the copy the original zone's UUID
+  (`BOARD_EDITOR_CONTROL::ZoneDuplicate()` uses `make_unique<ZONE>( *oldZone )`, which copies `m_Uuid`), so the saved
+  board has two items with one id. Found by reading; `Duplicate()` gives a new one.
+- Not yet a patch: the Zone Manager's Auto-Assign never settles. `assignPrioritiesFromGraph()` takes the zones nothing
+  ranks in ascending order of their present priority and numbers them from the highest down, so zones that don't overlap
+  swap places on every run (the multichannel mixer demo with a zone added on B.Cu; `scripts/zones/steps.json`).
 - **0061** Exchange Footprint breaks similarity ties by memory address: new UUIDs differ run to run.
 - **0122** The router commits a route's new tracks in memory address order (NODE::GetUpdatedItems() walks two
   address-hashed sets), and they take their UUIDs in that order: the same route gives its tracks different UUIDs
@@ -183,6 +197,13 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   dialog's Inspect for a violation as functions in `tools/board_inspection_reports.cpp` taking the board, a units
   provider and the active layer, and adding the report's pages through a callback; `BOARD_INSPECTION_TOOL` keeps
   the picking, info bar messages and dialogs, and builds its layer chooser from the per-layer reports).
+- **Zones without the frame:** 0133 (the point editor on zones for a host without a frame, 0096's split, and Create,
+  Remove and Chamfer Corner under the conditions the context menu offers them), 0135 (the Zone
+  Priority moves, Merge Zones' checks and merge, and the first unused priority as functions in `zone_edits.cpp` taking
+  the board and a commit, messages through a callback), 0136 (Generate Placement Rule Areas' search and generation as
+  functions in `tools/placement_area_generator.cpp`; the Multichannel tool keeps its dialogs. A new area is on the
+  board's copper layers, not all 32: the file keeps only the board's, so the area read back had another layer set,
+  which the next save sorted elsewhere).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

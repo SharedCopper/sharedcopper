@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 17 Dec 2026 12:32:38 -0800
+Subject: [PATCH] API: a zone's hatch smoothing and linked layout survive a
+ round trip
+
+ZONE::Serialize() left out the hatch smoothing level, so a hatched zone
+with smoothed holes came back with square ones and filled differently, and
+a linked placement rule area's link set and repeat options, so it came back
+unlinked.  Pack both.
+
+Assisted-by: Claude Code
+---
+ api/proto/board/board_types.proto | 26 +++++++++++++++++++++
+ pcbnew/zone.cpp                   | 38 +++++++++++++++++++++++++++++++
+ 2 files changed, 64 insertions(+)
+
+diff --git a/api/proto/board/board_types.proto b/api/proto/board/board_types.proto
+index 07c5a751532dc73d6a421c99123bb2571f286590..e507de454c22ef9eec93dfc500de8a7b23c3409a 100644
+--- a/api/proto/board/board_types.proto
++++ b/api/proto/board/board_types.proto
+@@ -868,6 +868,11 @@ message HatchFillSettings
+   double hatch_smoothing_ratio = 4;
+   double hatch_hole_min_area_ratio = 5;
+   ZoneHatchFillBorderMode border_mode = 6;
++
++  // How the holes' corners are smoothed: 0 not at all, 1 chamfered, 2 and 3 rounded.
++  // Absent: left as it was.
++  // Since: 11.0
++  optional int32 hatch_smoothing_level = 7;
+ }
+ 
+ enum ThievingPattern
+@@ -979,6 +984,23 @@ enum PlacementRuleSourceType
+   PRST_DESIGN_BLOCK = 4;
+ }
+ 
++// A placement rule area linked with others that repeat its layout, and the options an update of them copies with
++message LinkedLayoutSettings
++{
++  // The same for every area of a link set
++  kiapi.common.types.KIID link_set = 1;
++
++  bool copy_routing = 2;
++  bool connected_routing_only = 3;
++  bool copy_placement = 4;
++  bool copy_other_items = 5;
++  bool group_items = 6;
++  bool include_locked_items = 7;
++
++  // This area's anchor footprint. Absent: the area's center.
++  kiapi.common.types.KIID anchor = 8;
++}
++
+ message RuleAreaSettings
+ {
+   bool keepout_copper = 1;
+@@ -995,6 +1017,10 @@ message RuleAreaSettings
+   // stops being a rule area. Absent: left as they were.
+   // Since: 11.0
+   CopperZoneSettings copper_settings = 9;
++
++  // Absent: not linked.
++  // Since: 11.0
++  LinkedLayoutSettings linked_layout = 10;
+ }
+ 
+ enum ZoneBorderStyle
+diff --git a/pcbnew/zone.cpp b/pcbnew/zone.cpp
+index afdf827d9ec1c8a300c016806a2656bb88fe0597..8565c312281ac5deb00722977ce99ef10bb9a2ec 100644
+--- a/pcbnew/zone.cpp
++++ b/pcbnew/zone.cpp
+@@ -340,6 +340,7 @@ void ZONE::Serialize( google::protobuf::Any& aContainer ) const
+                 hatch->mutable_thickness()->set_value_nm( m_hatchThickness );
+                 hatch->mutable_gap()->set_value_nm( m_hatchGap );
+                 hatch->mutable_orientation()->set_value_degrees( m_hatchOrientation.GetAngle().AsDegrees() );
++                hatch->set_hatch_smoothing_level( m_hatchSmoothingLevel );
+                 hatch->set_hatch_smoothing_ratio( m_hatchSmoothingValue );
+                 hatch->set_hatch_hole_min_area_ratio( m_hatchHoleMinArea );
+ 
+@@ -378,6 +379,21 @@ void ZONE::Serialize( google::protobuf::Any& aContainer ) const
+         ra->set_placement_source_type( ToProtoEnum<PLACEMENT_SOURCE_T,
+                                                    types::PlacementRuleSourceType>( m_placementAreaSourceType ) );
+ 
++        if( m_linkSet != niluuid )
++        {
++            types::LinkedLayoutSettings* link = ra->mutable_linked_layout();
++            link->mutable_link_set()->set_value( m_linkSet.AsStdString() );
++            link->set_copy_routing( m_repeatOptions.m_copyRouting );
++            link->set_connected_routing_only( m_repeatOptions.m_connectedRoutingOnly );
++            link->set_copy_placement( m_repeatOptions.m_copyPlacement );
++            link->set_copy_other_items( m_repeatOptions.m_copyOtherItems );
++            link->set_group_items( m_repeatOptions.m_groupItems );
++            link->set_include_locked_items( m_repeatOptions.m_includeLockedItems );
++
++            if( m_repeatOptions.m_anchor != niluuid )
++                link->mutable_anchor()->set_value( m_repeatOptions.m_anchor.AsStdString() );
++        }
++
+         packCopper( ra->mutable_copper_settings() );
+     }
+     else
+@@ -468,6 +484,10 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
+                 m_hatchGap = cu.hatch_settings().gap().value_nm();
+                 m_hatchOrientation = EDA_ANGLE( cu.hatch_settings().orientation().value_degrees(), DEGREES_T );
+                 m_hatchSmoothingValue = cu.hatch_settings().hatch_smoothing_ratio();
++
++                if( cu.hatch_settings().has_hatch_smoothing_level() )
++                    m_hatchSmoothingLevel = cu.hatch_settings().hatch_smoothing_level();
++
+                 m_hatchHoleMinArea = cu.hatch_settings().hatch_hole_min_area_ratio();
+ 
+                 switch( cu.hatch_settings().border_mode() )
+@@ -515,6 +535,24 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
+         m_placementAreaSource = wxString::FromUTF8( ra.placement_source() );
+         m_placementAreaSourceType = FromProtoEnum<PLACEMENT_SOURCE_T>( ra.placement_source_type() );
+ 
++        m_linkSet = niluuid;
++        m_repeatOptions = REPEAT_LAYOUT_OPTIONS();
++
++        if( ra.has_linked_layout() )
++        {
++            const types::LinkedLayoutSettings& link = ra.linked_layout();
++            m_linkSet = KIID( link.link_set().value() );
++            m_repeatOptions.m_copyRouting = link.copy_routing();
++            m_repeatOptions.m_connectedRoutingOnly = link.connected_routing_only();
++            m_repeatOptions.m_copyPlacement = link.copy_placement();
++            m_repeatOptions.m_copyOtherItems = link.copy_other_items();
++            m_repeatOptions.m_groupItems = link.group_items();
++            m_repeatOptions.m_includeLockedItems = link.include_locked_items();
++
++            if( link.has_anchor() )
++                m_repeatOptions.m_anchor = KIID( link.anchor().value() );
++        }
++
+         if( ra.has_copper_settings() )
+             unpackCopper( ra.copper_settings() );
+     }

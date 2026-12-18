@@ -120,7 +120,11 @@
  *   zoneDrawBegin(h, x, y, settingsJson), zoneDrawMove(h, x, y, mods), zoneDrawClick(h, x, y, mods),
  *   zoneDrawUndo(h), zoneDrawFinish(h), zoneDrawCancel(h), zoneDrawMode(h, "45"|"free"),
  *   zoneSetSettings(h, kiid, json, refill), zoneSetOutline(h, kiid, json, refill),
- *   zoneFill(h, kiidsJson, unfill) -> ops, zoneRefillStale(h, opsJson, exceptJson) -> ops
+ *   zoneFill(h, kiidsJson, unfill) -> ops, zoneRefillStale(h, opsJson, exceptJson) -> ops,
+ *   zoneList(h), zonePriority(h, kiid, "top"|"raise"|"lower"|"bottom") -> ops,
+ *   zoneReorder(h, kiid, "up"|"down"|"top"|"bottom", amongJson) -> ops, zoneAutoPriorities(h) -> ops,
+ *   zoneMerge(h, kiidsJson) -> ops, zoneDuplicate(h, kiid, settingsJson) -> ops,
+ *   zonePlacementSources(h), zonePotentialAreas(h), zoneGenerateAreas(h, json) -> ops
  *
  * Autorouting, the board side (autoroute.h; the router runs outside the core):
  *   autorouteExportDsn(h, optsJson) -> {dsn, ignoreClasses, routable}, autorouteImportSes(h, ses,
@@ -679,6 +683,15 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "zoneSetOutline", &SHAREDCOPPER::ZoneSetOutline );
     emscripten::function( "zoneFill", &SHAREDCOPPER::ZoneFill );
     emscripten::function( "zoneRefillStale", &SHAREDCOPPER::ZoneRefillStale );
+    emscripten::function( "zoneList", &SHAREDCOPPER::ZoneList );
+    emscripten::function( "zonePriority", &SHAREDCOPPER::ZonePriority );
+    emscripten::function( "zoneReorder", &SHAREDCOPPER::ZoneReorder );
+    emscripten::function( "zoneAutoPriorities", &SHAREDCOPPER::ZoneAutoPriorities );
+    emscripten::function( "zoneMerge", &SHAREDCOPPER::ZoneMerge );
+    emscripten::function( "zoneDuplicate", &SHAREDCOPPER::ZoneDuplicate );
+    emscripten::function( "zonePlacementSources", &SHAREDCOPPER::ZonePlacementSources );
+    emscripten::function( "zonePotentialAreas", &SHAREDCOPPER::ZonePotentialAreas );
+    emscripten::function( "zoneGenerateAreas", &SHAREDCOPPER::ZoneGenerateAreas );
 
     emscripten::function( "autorouteExportDsn", &SHAREDCOPPER::AutorouteExportDsn );
     emscripten::function( "autorouteImportSes", &SHAREDCOPPER::AutorouteImportSes );

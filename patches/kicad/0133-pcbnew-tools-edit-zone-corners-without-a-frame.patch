@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 17 Dec 2026 12:28:36 -0800
+Subject: [PATCH] pcbnew tools: edit zone corners without a frame
+
+HostBegin() takes zones too (their outline and holes), and HostCorner()
+runs the Create Corner, Remove Corner and Chamfer Corner actions under the
+conditions the context menu offers them.  The three actions make their
+commit as the point drag does, so a host's commit factory gets them.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/pcb_point_editor.cpp | 72 +++++++++++++++++++++++--------
+ pcbnew/tools/pcb_point_editor.h   |  6 +++
+ 2 files changed, 61 insertions(+), 17 deletions(-)
+
+diff --git a/pcbnew/tools/pcb_point_editor.cpp b/pcbnew/tools/pcb_point_editor.cpp
+index 1d39993454dddb85489277a41d1bff961cbbde2e..bb7b34bebe82597c8beca385b00083358b05803e 100644
+--- a/pcbnew/tools/pcb_point_editor.cpp
++++ b/pcbnew/tools/pcb_point_editor.cpp
+@@ -5670,14 +5670,14 @@ bool PCB_POINT_EDITOR::HostBegin()
+     if( !m_selectionTool || m_inPointEditorTool || !editCanBegin() )
+         return false;
+ 
+-    // Graphic shapes, text boxes, dimensions, reference images and generators (a tuning pattern's
+-    // ends, a via stitch area's outline) only: the other items' edits run actions and dialogs that
+-    // need a frame
++    // Graphic shapes, text boxes, dimensions, reference images, zones and generators (a tuning
++    // pattern's ends, a via stitch area's outline) only: the other items' edits run actions and
++    // dialogs that need a frame
+     for( EDA_ITEM* selItem : m_selectionTool->GetSelection() )
+     {
+         if( selItem->Type() != PCB_SHAPE_T && selItem->Type() != PCB_TEXTBOX_T
+                 && selItem->Type() != PCB_GENERATOR_T && BaseType( selItem->Type() ) != PCB_DIMENSION_T
+-                && selItem->Type() != PCB_REFERENCE_IMAGE_T )
++                && selItem->Type() != PCB_REFERENCE_IMAGE_T && selItem->Type() != PCB_ZONE_T )
+         {
+             return false;
+         }
+@@ -5728,6 +5728,43 @@ bool PCB_POINT_EDITOR::HostDragging() const
+ }
+ 
+ 
++bool PCB_POINT_EDITOR::HostCanCorner( const TOOL_ACTION& aAction )
++{
++    if( !m_hostLoop || m_hostLoop->inDrag || !m_editPoints )
++        return false;
++
++    const TOOL_EVENT evt = aAction.MakeEvent();
++
++    // The context menu's conditions (EDIT_TOOL::Init())
++    if( evt.IsAction( &PCB_ACTIONS::pointEditorAddCorner ) )
++        return CanAddCorner( *m_editPoints->GetParent() );
++    else if( evt.IsAction( &PCB_ACTIONS::pointEditorRemoveCorner ) )
++        return CanRemoveCorner( m_selectionTool->GetSelection() );
++    else if( evt.IsAction( &PCB_ACTIONS::pointEditorChamferCorner ) )
++        return HasCorner() && CanChamferCorner( *m_editPoints->GetParent() );
++
++    return false;
++}
++
++
++bool PCB_POINT_EDITOR::HostCorner( const TOOL_ACTION& aAction )
++{
++    if( !HostCanCorner( aAction ) )
++        return false;
++
++    const TOOL_EVENT evt = aAction.MakeEvent();
++
++    if( evt.IsAction( &PCB_ACTIONS::pointEditorAddCorner ) )
++        addCorner( evt );
++    else if( evt.IsAction( &PCB_ACTIONS::pointEditorRemoveCorner ) )
++        removeCorner( evt );
++    else
++        chamferCorner( evt );
++
++    return true;
++}
++
++
+ std::unique_ptr<BOARD_COMMIT> PCB_POINT_EDITOR::makeCommit()
+ {
+     if( m_hostCommits )
+@@ -6347,16 +6384,17 @@ int PCB_POINT_EDITOR::addCorner( const TOOL_EVENT& aEvent )
+     if( !m_editPoints )
+         return 0;
+ 
+-    EDA_ITEM*            item = m_editPoints->GetParent();
+-    PCB_BASE_EDIT_FRAME* frame = getEditFrame<PCB_BASE_EDIT_FRAME>();
+-    const VECTOR2I&      cursorPos = getViewControls()->GetCursorPosition();
++    EDA_ITEM*       item = m_editPoints->GetParent();
++    const VECTOR2I& cursorPos = getViewControls()->GetCursorPosition();
+ 
+     // called without an active edited polygon
+     if( !item || !CanAddCorner( *item ) )
+         return 0;
+ 
+     PCB_SHAPE* graphicItem = dynamic_cast<PCB_SHAPE*>( item );
+-    BOARD_COMMIT commit( frame );
++
++    std::unique_ptr<BOARD_COMMIT> commitPtr = makeCommit();
++    BOARD_COMMIT&                 commit = *commitPtr;
+ 
+     if( item->Type() == PCB_ZONE_T || ( graphicItem && graphicItem->GetShape() == SHAPE_T::POLY ) )
+     {
+@@ -6427,7 +6465,7 @@ int PCB_POINT_EDITOR::addCorner( const TOOL_EVENT& aEvent )
+         // past new vertex issue 2329 members only exist on hole free polys index past outline count is a hole vertex
+         if( graphicItem && nextNearestIdx < (unsigned) zoneOutline->COutline( 0 ).PointCount() )
+         {
+-            RemapPolygonVertexMembers( frame->GetBoard(), graphicItem->m_Uuid, (int) nextNearestIdx, 1,
++            RemapPolygonVertexMembers( board(), graphicItem->m_Uuid, (int) nextNearestIdx, 1,
+                                        [&]( BOARD_ITEM* aConstraint ) { commit.Modify( aConstraint ); },
+                                        [&]( BOARD_ITEM* aConstraint ) { commit.Remove( aConstraint ); } );
+         }
+@@ -6522,8 +6560,8 @@ int PCB_POINT_EDITOR::removeCorner( const TOOL_EVENT& aEvent )
+     if( !polygon )
+         return 0;
+ 
+-    PCB_BASE_FRAME* frame = getEditFrame<PCB_BASE_FRAME>();
+-    BOARD_COMMIT commit( frame );
++    std::unique_ptr<BOARD_COMMIT> commitPtr = makeCommit();
++    BOARD_COMMIT&                 commit = *commitPtr;
+     auto vertex = findVertex( *polygon, *m_editedPoint );
+ 
+     if( vertex.first )
+@@ -6541,7 +6579,7 @@ int PCB_POINT_EDITOR::removeCorner( const TOOL_EVENT& aEvent )
+             // index removed vertex member retires its constraint later ordinals shift down issue 2329
+             if( item->Type() == PCB_SHAPE_T && vertexIdx.m_contour == 0 )
+             {
+-                RemapPolygonVertexMembers( frame->GetBoard(), item->m_Uuid, vertexIdx.m_vertex, -1,
++                RemapPolygonVertexMembers( board(), item->m_Uuid, vertexIdx.m_vertex, -1,
+                                            [&]( BOARD_ITEM* aConstraint ) { commit.Modify( aConstraint ); },
+                                            [&]( BOARD_ITEM* aConstraint ) { commit.Remove( aConstraint ); } );
+             }
+@@ -6610,9 +6648,9 @@ int PCB_POINT_EDITOR::chamferCorner( const TOOL_EVENT& aEvent )
+ 
+     // Search the best outline corner to break
+ 
+-    PCB_BASE_FRAME* frame = getEditFrame<PCB_BASE_FRAME>();
+-    BOARD_COMMIT    commit( frame );
+-    const VECTOR2I& cursorPos = getViewControls()->GetCursorPosition();
++    std::unique_ptr<BOARD_COMMIT> commitPtr = makeCommit();
++    BOARD_COMMIT&                 commit = *commitPtr;
++    const VECTOR2I&               cursorPos = getViewControls()->GetCursorPosition();
+ 
+     unsigned int nearestIdx = 0;
+     unsigned int nearestDist = INT_MAX;
+@@ -6665,8 +6703,8 @@ int PCB_POINT_EDITOR::chamferCorner( const TOOL_EVENT& aEvent )
+                 auto modify = [&]( BOARD_ITEM* aConstraint ) { commit.Modify( aConstraint ); };
+                 auto remove = [&]( BOARD_ITEM* aConstraint ) { commit.Remove( aConstraint ); };
+ 
+-                RemapPolygonVertexMembers( frame->GetBoard(), item->m_Uuid, (int) nearestIdx + 1, 2, modify, remove );
+-                RemapPolygonVertexMembers( frame->GetBoard(), item->m_Uuid, (int) nearestIdx, -1, modify, remove );
++                RemapPolygonVertexMembers( board(), item->m_Uuid, (int) nearestIdx + 1, 2, modify, remove );
++                RemapPolygonVertexMembers( board(), item->m_Uuid, (int) nearestIdx, -1, modify, remove );
+             }
+         }
+     }
+diff --git a/pcbnew/tools/pcb_point_editor.h b/pcbnew/tools/pcb_point_editor.h
+index b366dca09be44467c9aaea25047f7345b8a3b483..fa12b554d65fb1eb4d8fbcf3c1eb836a83aaf6f8 100644
+--- a/pcbnew/tools/pcb_point_editor.h
++++ b/pcbnew/tools/pcb_point_editor.h
+@@ -111,6 +111,12 @@ public:
+     bool HostEvent( const TOOL_EVENT& aEvent );
+     void HostEnd();
+     bool HostActive() const { return m_hostLoop != nullptr; }
++
++    /// The corner actions (pointEditorAddCorner, pointEditorRemoveCorner, pointEditorChamferCorner) on
++    /// the item being edited, at the cursor, and whether the context menu would offer them.
++    bool HostCanCorner( const TOOL_ACTION& aAction );
++    bool HostCorner( const TOOL_ACTION& aAction );
++
+     bool HostDragging() const;
+ 
+     /// The points being edited (the handles), or nullptr.

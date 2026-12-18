@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 17 Dec 2026 12:29:53 -0800
+Subject: [PATCH] pcbnew: auto-assign zone priorities in the same order on
+ every build
+
+AutoAssignZonePriorities() sorts zones by their assigned priority alone, so
+zones of equal priority came out in whatever order the standard library's
+std::sort() leaves ties: compare their UUIDs.
+
+Assisted-by: Claude Code
+---
+ pcbnew/zone_utils.cpp | 34 ++++++++++++++--------------------
+ 1 file changed, 14 insertions(+), 20 deletions(-)
+
+diff --git a/pcbnew/zone_utils.cpp b/pcbnew/zone_utils.cpp
+index b3e0c416d028e8adf4cc245702333fe370748b74..4446dcdb3b8593a06b80f67003ec4ed57cc0895b 100644
+--- a/pcbnew/zone_utils.cpp
++++ b/pcbnew/zone_utils.cpp
+@@ -373,6 +373,16 @@ static std::optional<ZONE_PRIORITY_EDGE> computeConstraint( const ZONE_OVERLAP_P
+ }
+ 
+ 
++/// Ascending priority; equal ones by UUID, so that every build's std::sort() gives the same order
++static bool lowerPriorityFirst( const ZONE* a, const ZONE* b )
++{
++    if( a->GetAssignedPriority() != b->GetAssignedPriority() )
++        return a->GetAssignedPriority() < b->GetAssignedPriority();
++
++    return a->m_Uuid < b->m_Uuid;
++}
++
++
+ static void assignPrioritiesFromGraph( const std::vector<ZONE_PRIORITY_EDGE>& aEdges, std::vector<ZONE*>& aAllZones )
+ {
+     std::unordered_map<ZONE*, std::vector<ZONE*>> adj;
+@@ -413,11 +423,7 @@ static void assignPrioritiesFromGraph( const std::vector<ZONE_PRIORITY_EDGE>& aE
+             queue.push_back( z );
+     }
+ 
+-    std::sort( queue.begin(), queue.end(),
+-               []( const ZONE* a, const ZONE* b )
+-               {
+-                   return a->GetAssignedPriority() < b->GetAssignedPriority();
+-               } );
++    std::sort( queue.begin(), queue.end(), lowerPriorityFirst );
+ 
+     std::vector<ZONE*> topoOrder;
+     topoOrder.reserve( aAllZones.size() );
+@@ -430,11 +436,7 @@ static void assignPrioritiesFromGraph( const std::vector<ZONE_PRIORITY_EDGE>& aE
+ 
+         auto& neighbors = adj[current];
+ 
+-        std::sort( neighbors.begin(), neighbors.end(),
+-                   []( const ZONE* a, const ZONE* b )
+-                   {
+-                       return a->GetAssignedPriority() < b->GetAssignedPriority();
+-                   } );
++        std::sort( neighbors.begin(), neighbors.end(), lowerPriorityFirst );
+ 
+         for( ZONE* neighbor : neighbors )
+         {
+@@ -444,11 +446,7 @@ static void assignPrioritiesFromGraph( const std::vector<ZONE_PRIORITY_EDGE>& aE
+                 queue.push_back( neighbor );
+         }
+ 
+-        std::sort( queue.begin(), queue.end(),
+-                   []( const ZONE* a, const ZONE* b )
+-                   {
+-                       return a->GetAssignedPriority() < b->GetAssignedPriority();
+-                   } );
++        std::sort( queue.begin(), queue.end(), lowerPriorityFirst );
+     }
+ 
+     // Zones stuck in cycles get appended sorted by their current priority
+@@ -463,11 +461,7 @@ static void assignPrioritiesFromGraph( const std::vector<ZONE_PRIORITY_EDGE>& aE
+                 remaining.push_back( z );
+         }
+ 
+-        std::sort( remaining.begin(), remaining.end(),
+-                   []( const ZONE* a, const ZONE* b )
+-                   {
+-                       return a->GetAssignedPriority() < b->GetAssignedPriority();
+-                   } );
++        std::sort( remaining.begin(), remaining.end(), lowerPriorityFirst );
+ 
+         for( ZONE* z : remaining )
+             topoOrder.push_back( z );
