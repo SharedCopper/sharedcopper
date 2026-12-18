@@ -4,6 +4,7 @@
 #
 #   area <name>: <step>...     every step of m10-all.sh is in exactly one area (checked: a new step must be added)
 #   always: <step or glob>...  run on every tiered gate
+#   <step> needs: <step>...    steps whose output the step reads (a fresh checkout has none): run with it
 #   <glob> -> <target>...      a changed path's steps; the first rule that matches wins
 #   <glob> +> <target>...      the same, but only when the change adds lines and removes none but comments (a
 #                              registration list every increment appends to); otherwise the next rule decides
@@ -21,6 +22,10 @@ area service: jobs image deploy
 
 # app: the viewer in two browsers, a minute: a wasm module that won't start shows here
 always: *-smoke jobs app image deploy
+
+# the corpus boards as the oracle saved them (build/compare/runs)
+collab-smoke needs: m0
+plotrefs needs: m0
 
 # Words, not code
 docs/guide/** -> app image deploy

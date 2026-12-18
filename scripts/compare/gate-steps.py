@@ -5,7 +5,8 @@
 
 Reads the paths changed since the merge base with --base (default origin/master): committed, staged, unstaged and
 untracked; with --head, only what that commit changed (to see what a past increment would have run). Changed patches in patches/kicad/ count as the KiCad files they touch (`kicad:<path>`). Each path takes
-the first rule in scripts/compare/gate-map.txt that matches it; a path no rule matches selects every step. Prints
+the first rule in scripts/compare/gate-map.txt that matches it; a path no rule matches selects every step. A chosen
+step brings the steps it `needs` (their output is its input: a fresh checkout has none). Prints
 the steps in m10-all.sh's order on one line, for `bash scripts/compare/m10-all.sh $(...)`; --explain says why on
 stderr. Fails (exit 2) when the map and m10-all.sh disagree: a step in no area or two, or a rule naming no step.
 """
@@ -57,7 +58,7 @@ def gate_steps():
 
 
 def read_map(steps):
-    areas, always, rules = {}, [], []
+    areas, always, rules, needs = {}, [], [], {}
     for n, raw in enumerate(MAP.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -66,6 +67,8 @@ def read_map(steps):
             areas[m[1]] = m[2].split()
         elif m := re.fullmatch(r"always: (.+)", line):
             always = m[1].split()
+        elif m := re.fullmatch(r"(\S+) needs: (.+)", line):
+            needs[m[1]] = m[2].split()
         elif m := re.fullmatch(r"(\S+) ([-+])> (.+)", line):
             rules.append((n, m[1], glob_regex(m[1]), m[2] == "+", m[3].split()))
         else:
@@ -81,13 +84,17 @@ def read_map(steps):
             seen[s] = area
     if missing := [s for s in steps if s not in seen]:
         fail(f"{MAP.name}: m10-all.sh steps in no area (add them): {' '.join(missing)}")
+    for step, before in needs.items():
+        for s in [step, *before]:
+            if s not in known:
+                fail(f"{MAP.name}: `{step} needs` names {s}, which m10-all.sh doesn't run")
     for n, glob, _, _, targets in rules:
         for t in targets:
             if t.startswith("@") and t[1:] not in areas:
                 fail(f"{MAP.name}:{n}: no area {t[1:]}")
             if not t.startswith("@") and t not in ("all", "none", "{name}") and t not in known:
                 fail(f"{MAP.name}:{n}: {glob} names {t}, which m10-all.sh doesn't run")
-    return areas, always, rules
+    return areas, always, rules, needs
 
 
 def changed_paths(base, head):
@@ -171,7 +178,7 @@ def main():
 
     steps = gate_steps()
     known = set(steps)
-    areas, always, rules = read_map(steps)
+    areas, always, rules, needs = read_map(steps)
     merge_base, paths, added_only, gate_diff = changed_paths(args.base, args.head)
     say = (lambda *a: print(*a, file=sys.stderr)) if args.explain else (lambda *a: None)
 
@@ -219,6 +226,13 @@ def main():
     if everything:
         say("full gate: a change maps to every step")
         chosen = known
+    todo = sorted(chosen)
+    while todo:
+        for s in needs.get(todo.pop(), []):
+            if s not in chosen:
+                say(f"  {s}  [needed by a chosen step]")
+                chosen.add(s)
+                todo.append(s)
     print(" ".join(s for s in steps if s in chosen))
 
 
