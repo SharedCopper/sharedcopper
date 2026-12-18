@@ -14,10 +14,8 @@ approved: "sounds reasonable. can we also do incremental compilation?"). Three p
 ## Environment
 
 - Branch `gate-speed`, worktree `C:\Users\camer\.t3\worktrees\SharedCopper\gate-speed-18074acb5c7ea054` (noook).
-- sentinel through `rbuild` (sentinel-build skill). Gates queue on `~/build/.m10-run.lock` (`flock`), each in its own
-  rbuild tree `~/build/SharedCopper-<hash>`, scripted as `~/build/<name>-gate.sh` (e.g. `f6-gate.sh`).
-- Tonight (2026-12-17): M11b's full gate holds the lock (until ~9:20 PM PST, 05:20Z), then M11h's 4-suite rerun
-  (~30 min). Script/Dockerfile work only until both finish; don't touch their trees or status files.
+- sentinel through `rbuild` (sentinel-build skill), tree `~/build/SharedCopper-66afff95`. `m10-all.sh` takes
+  `~/build/.m10-run.lock` per step. Run scripts, statuses, and logs: `~/ephemeral/sharedcopper/gate-speed/`.
 
 ## Decisions already made (don't re-ask)
 
@@ -36,6 +34,11 @@ core stage ~17 min.
 
 ## Findings / gotchas
 
+- **`deploy` needed packages another step installs**: `app/test/deploy.mjs` imports `server/test/test-org.ts`, but
+  `deploy-test.sh` didn't install the server's packages, so in a fresh checkout it failed (`Cannot find package
+  'better-auth'`) unless a browser suite had run first. Run 1's tiered gate hit it; `convert-test` installed them four
+  minutes later, which hid it from then on. Fixed, and checked in tree B (never had them): fails before, passes after.
+
 - **Parallel wasm exports collided in /tmp** (run 1): the core writes each export into
   `GetTempDir()/sharedcopper-pcb-export-<n>` (`sharedcopper-plot-<n>` for schematics), `<n>` counting per process, and
   the wasm harness (NODERAWFS) writes the container's real /tmp, so every job wrote `sharedcopper-pcb-export-1`:
@@ -44,7 +47,7 @@ core stage ~17 min.
   is unaffected (each worker has its own in-memory filesystem).
 - **Steps read other steps' output**: `collab-smoke` and `plotrefs` read `m0`'s oracle-saved boards
   (`build/compare/runs`), which a fresh checkout doesn't have (`FileNotFoundError ... build/collab/smoke.json`).
-  The map now says `collab-smoke needs: m0`, so the tiered set is 35 steps.
+  The map now says `collab-smoke needs: m0`. The always set is 36 steps since M11 h.
 - **A KiCad core change maps to every step** (no `kicad:pcbnew/zone.cpp` rule): M11 b's core commit selects all 80.
   Kept: when in doubt, run the step.
 
@@ -83,7 +86,7 @@ core stage ~17 min.
 
 ## Plan
 
-1. [ ] Incremental compilation (`4bdb676`; measuring is current, needs the lock)
+1. [x] Incremental compilation
    - [x] `.dockerignore`: `**/__pycache__`, `*.pyc`
    - [x] `common.sh`: shared ccache outside the checkout (`~/.cache/sharedcopper/ccache`, 20 GB), mounted into
          `in_image`, `CCACHE_BASEDIR=$ROOT`; native and wasm configures add `-ffile-prefix-map=$ROOT/=`
@@ -92,9 +95,9 @@ core stage ~17 min.
    - [x] `core-image.sh` tags its core by content and records it (`build/wasm/core-image`); the gate's `image` step
          builds with `--build-context core=docker-image://<that tag>` (tested on sentinel with a toy Dockerfile: the
          local image replaces the stage)
-   - [ ] Measure: cold (empty shared ccache) then warm in a second fresh tree: native harness, oracle, core-image.sh,
-         the gate's image step. Check the gcc PCH doesn't defeat cross-tree hits (see open question 3)
-2. [ ] Tiered gate (`33b03bf`)
+   - [x] Measured cold, then warm in a second fresh tree (Measurements)
+   - [ ] CI: the ccache mount's round trip through the Actions cache (a warm "Build image" run)
+2. [x] Tiered gate
    - [x] `scripts/compare/gate-map.txt` (areas, always set, path rules, `+>` for add-only registration lists) and
          `scripts/compare/gate-steps.py` (`--base`, `--head`, `--explain`; refuses a step in no area)
    - [x] `m10-all.sh` refuses an unknown step name (it used to skip it silently)
@@ -105,8 +108,8 @@ core stage ~17 min.
          lock: a 2-step run started during a 4-step one went right after the current step; a wrapper-held run didn't
          deadlock; a dead run's ticket is cleared. Doesn't touch M11b's or M11h's runs (their trees run their own
          `m10-all.sh` under their wrappers).
-   - [ ] Own tiered run, then one full run
-3. [ ] Long steps (`285eed5`, the sch-suite change; run 1 measured them, run 2 checks the export fix)
+   - [x] Own tiered runs (35 of 35; 39 of 39 rebased), one full run (79 of 80, C6 is master's)
+3. [x] Long steps: the clear wins are in. Left, with estimates below: `schview`, `selection-smoke`
 
 ## Long steps: causes, fixes, estimates
 
@@ -138,7 +141,7 @@ nearly always all run: increments touch shared app files (`ui.ts`, `protocol.ts`
 pages import `collab/session`, `controls`, `menu`. Narrowing that needs per-suite import tracing (not done; a guess
 would under-select).
 
-## Proposals needing a yes
+## Proposals
 
 1. **BuildKit GC on sentinel** (approved, applied 2026-12-18 05:29Z: see Findings) (`/etc/docker/daemon.json`, `builder.gc`): today `defaultMinFreeSpace: 200GB` while
    the disk has ~106 GB free, so each GC pass prunes toward the 20 GB reserve and the KiCad layers and cache mount
@@ -146,16 +149,10 @@ would under-select).
    60 GB most recently used: a few core chains (~8 GB each) and the ccache mount), then `sudo systemctl restart
    docker` between gates (live-restore keeps containers up, but a running `docker build` or `docker run` step would
    fail). Applied (ops `7dc5ded6`).
-2. **Short reruns waiting behind a full gate** (approved 2026-12-18; built as a per-step FIFO queue, see Plan). Today every gate script holds
-   `~/build/.m10-run.lock` for its whole run (builds + all steps), so a 4-suite rerun waits up to 4 h. Proposed: the
-   lock per step instead of per gate. `m10-all.sh`'s `step()` takes `flock ~/build/.m10-run.lock` around each step
-   (a gate script then doesn't hold it, and builds run outside it, at low priority as now); a rerun script touches
-   `~/build/.m10-run.rerun-<name>` while it waits, and `step()` waits while any such file exists before taking the
-   lock. A rerun then waits at most one step (usually ~1 min, at worst `convert`'s 32 min) and the long gate pauses
-   for it. Ports stay serialized (one step at a time), so no port changes. Alternative: a second lane on other ports
-   (every test script would need a port base), and two browser suites at once raise the flake rate.
-3. Disk: retire the per-checkout `.cache/ccache` dirs once no gate uses them (M11h `SharedCopper-20fc50b9` 2.2 GB,
-   M11b `SharedCopper-432d498c` 3.4 GB: theirs, ask first). Old `sharedcopper-core:*` / `sharedcopper:*` images
+2. **Short reruns waiting behind a full gate** (approved 2026-12-18, built): the lock per step, first come, first
+   served, instead of per gate. A rerun waits at most one step. Alternative not taken: a second lane on other ports
+   (every test script would need a port base, and two browser suites at once raise the flake rate).
+3. Disk: the per-checkout `.cache/ccache` dirs are gone (checked 2026-12-18 4 PM PST; not removed by this thread). Old `sharedcopper-core:*` / `sharedcopper:*` images
    (3 weeks, not labelled for the GC) are the bigger part; the user decides.
 
 ## Measurements (sentinel, run 1, 2026-12-18, snapshot `079340bb` on master `d9e5027`)
@@ -189,11 +186,15 @@ Full gate on the same snapshot, split in two by a power cut (Progress): **79 of 
 (master's, ISSUES.md). Part 1 12:25–13:33Z (53 steps), part 2 21:16–22:24Z (27 steps): 2 h 16 min together, against
 M11 h's 3 h 56 min. `image` took 2 s on the recorded core (22 min).
 
+Run 3 (`0a66b965`: rebased on M11 h): native harness 8 min 12 s, oracles 1 s each, `core-image.sh` 9 min 30 s after M11 h's
+core and patch changes. Tiered gate, the always set plus `constraints`, `project-sync`, and `project`: **39 of 39**,
+73 min 29 s (22:42–23:55Z). `pcb-exports-smoke` 6 min 51 s (22.5), `sch-exports-smoke` 4 min 56 s (9.5), `m0` 8 min 20 s.
+
 ## Open questions
 
 1. ~~(1) and (2) above~~: both yes (2026-12-18).
-2. Should `image`/`deploy` stay in the always set? ~3 min with the core reused; they catch Dockerfile and server
-   start-up breakage. Recommendation: yes.
+2. `image`/`deploy` stay in the always set: up to ~5 min with the core reused, and they catch Dockerfile and server
+   start-up breakage (and caught the missing install above).
 3. ~~PCH vs cross-tree hits~~: no problem, the second tree's harness hit 1787 of 1787 (Measurements).
 
 ## Progress
@@ -224,3 +225,6 @@ M11 h's 3 h 56 min. `image` took 2 s on the recorded core (22 min).
   tiered gate: the always set (36) plus `constraints`, `project-sync`, and `project`. `gate-steps.py` itself asks for all 82
   (this branch changes shared infrastructure); the full gate above, on the base before M11 h, stands in for that, as
   the coordinator asked. If sentinel goes down again: stop and report.
+- 2026-12-18 3:57 PM PST (23:57Z): **merged to master** (`2d7e4651`), rebased over the AI assistant merge (it touches no
+  gate, build script, or Dockerfile; only docs/build/README.md overlapped). CI "Build image" run 50414281706, cold
+  ccache. The `deploy-test.sh` fix follows it.
