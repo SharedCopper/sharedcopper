@@ -233,10 +233,10 @@ try {
   const project = (await pres.json()) as { id: string };
   const listedProject = ((await call(c2, "list_projects")).structuredContent?.projects as { id: string; board: string | null }[]).find((p) => p.id === project.id);
   const erc = await call(c2, "run_erc", { project: project.id });
-  const er = erc.structuredContent as { errors: number; warnings: number; violations: { code: string; severity: string; sheet: string }[] } | undefined;
+  const er = erc.structuredContent as { errors: number; warnings: number; violations: { code: string; severity: string; sheet: string; xMm: number; marker?: string; key?: string }[] } | undefined;
   check(
     "M14 run_erc: eeschema's counts and violations; list_projects lists the project and its board",
-    pres.status === 201 && !!listedProject?.board && !erc.isError && typeof er?.errors === "number" && er.violations.length <= 200 && er.violations.every((v) => !!v.code && !!v.severity),
+    pres.status === 201 && !!listedProject?.board && !erc.isError && typeof er?.errors === "number" && er.violations.length <= 200 && er.violations.every((v) => !!v.code && !!v.severity && typeof v.xMm === "number" && v.marker === undefined && v.key === undefined),
     { status: pres.status, listedProject, errors: er?.errors, warnings: er?.warnings, first: er?.violations[0], error: erc.isError ? text(erc) : undefined },
   );
   // ---- M25–M26: the project's schematic

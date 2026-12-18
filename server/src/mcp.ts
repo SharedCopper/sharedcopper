@@ -21,7 +21,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Viewer } from "./access.ts";
 import type { AgentReviewRule } from "./accounts-db.ts";
-import type { DrcMarker } from "../../app/src/collab/protocol.ts";
+import type { DrcMarker, ErcViolation } from "../../app/src/collab/protocol.ts";
 import type { KiCadCore } from "./core.ts";
 import type { DocHost } from "./doc-host.ts";
 import type { ItemRow } from "./model.ts";
@@ -73,7 +73,8 @@ const json = (res: ServerResponse, status: number, body: unknown, headers: Recor
 };
 
 /** A tool's answer: the data as JSON text and as structured content. */
-const result = (data: Record<string, unknown>) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }], structuredContent: data });
+/** A tool's answer. Its text is compact: a model pays for every token of it, indentation included. */
+const result = (data: Record<string, unknown>) => ({ content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: data });
 
 /** A tool's refusal or failure, said to the agent (MCP's isError: the model reads it and can try again). */
 class ToolError extends Error {}
@@ -265,6 +266,19 @@ export function mcpServer(d: McpHost, req: IncomingMessage, viewer: Viewer): Mcp
   );
 
   const by = `agent:${agentName(viewer)}`;
+  /** An ERC violation without what only the editor uses (its exclusion key and its marker's protobuf are most of it). */
+  const ercOut = (v: ErcViolation) => ({
+    code: v.code,
+    severity: v.severity,
+    description: v.description,
+    sheet: v.sheetName,
+    page: v.page,
+    xMm: mm(v.x),
+    yMm: mm(v.y),
+    items: v.items.map((i) => ({ kiid: i.kiid, description: i.description, ...(i.sheet !== undefined && i.sheet !== v.sheet ? { sheet: i.sheet } : {}) })),
+    ...(v.excluded ? { excluded: true } : {}),
+    ...(v.comment ? { comment: v.comment } : {}),
+  });
   const marker = (m: DrcMarker) => ({ type: m.type, severity: m.severity, description: m.description, xMm: mm(m.x), yMm: mm(m.y), items: m.items });
 
   mcp.registerTool(
@@ -303,7 +317,7 @@ export function mcpServer(d: McpHost, req: IncomingMessage, viewer: Viewer): Mcp
     {
       title: "Run ERC",
       description:
-        "eeschema's electrical rules check on a project's schematic as it is now (on the server; the report also shows in the editor for everyone). Each violation with its code, severity, description, and sheet.",
+        "eeschema's electrical rules check on a project's schematic as it is now (on the server; the report also shows in the editor for everyone). Each violation with its code, severity, description, sheet, position (mm), and the items involved.",
       inputSchema: z.object({
         project: z.string().describe("The project's id (list_projects)"),
         limit: z.number().int().min(1).max(2000).default(200).describe("At most this many violations listed"),
@@ -320,7 +334,7 @@ export function mcpServer(d: McpHost, req: IncomingMessage, viewer: Viewer): Mcp
           errors: r.errors,
           warnings: r.warnings,
           excluded: r.excluded,
-          violations: shown.slice(0, limit),
+          violations: shown.slice(0, limit).map(ercOut),
           truncated: shown.length > limit,
           ms: r.ms,
         });
