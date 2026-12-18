@@ -16,6 +16,22 @@ As `plans/prototype.md` ("Environment / context"): builds and browser tests on `
 `upstream/kicad`. Each milestone runs in its own worktree with its own sentinel checkout. Push to
 `master` and deploy without asking (repo `CLAUDE.md`).
 
+### Gate: how an increment is checked (since 2026-12-17, [gate-speed.md](gate-speed.md))
+
+- **Each increment: the tiered gate.** Build the native harness and the wasm core (`scripts/build-native.sh
+  harness`, `WITH_CLI=1 scripts/core-image.sh`), then run the steps its changes need:
+  `bash scripts/compare/m10-all.sh $(python3 scripts/compare/gate-steps.py)`. Pick the steps in the worktree (it
+  needs `origin/master`) and pass them to the gate script on sentinel; `--explain` says why each runs. Every smoke,
+  `jobs`, `app`, `image` and `deploy` always run; a change runs the suites `scripts/compare/gate-map.txt` maps it to,
+  and a path the map doesn't know runs everything. An increment that adds a step adds it to an `area` in the map (the
+  script refuses a step in none) and, for its own code, a line naming its steps.
+- **The full `m10-all.sh`** (no arguments): once when a milestone finishes, before merging any change to shared
+  infrastructure (the map sends those paths to `all`: the gate scripts, `scripts/lib`, the Dockerfile, the wasm and
+  native build scripts, `web/`, the locks), and whenever the tiered list comes out full anyway.
+- Write which it was in the increment's "Every suite" line (tiered: the step count and `gate-steps.py`'s base).
+- Fresh trees start warm: one ccache per host (`~/.cache/sharedcopper/ccache`) and a ccache mount in the image's
+  KiCad stages (docs/build/README.md "Compiler cache"); the gate's `image` step reuses `core-image.sh`'s core.
+
 ## Decisions already made (don't re-ask)
 
 - PCB first, schematic second: confirmed by the user 2026-11-24 ("Yes. Keep going").

@@ -1,0 +1,155 @@
+# Which m10-all.sh steps an increment's changes need (scripts/compare/gate-steps.py reads this; docs: plans/parity.md
+# "Gate", docs/build/README.md). The full m10-all.sh still runs when a milestone finishes and before any change to
+# shared infrastructure (those paths map to `all` below).
+#
+#   area <name>: <step>...     every step of m10-all.sh is in exactly one area (checked: a new step must be added)
+#   always: <step or glob>...  run on every tiered gate
+#   <glob> -> <target>...      a changed path's steps; the first rule that matches wins
+#   <glob> +> <target>...      the same, but only when the change adds lines and removes none but comments (a
+#                              registration list every increment appends to); otherwise the next rule decides
+#   scripts/compare/m10-all.sh itself: steps it adds run; any other change to it runs everything
+#
+# Globs: `*` within one path segment, `**` any number of segments, `{name}` part of one segment, whose value names
+# steps: `{name}`, `{name}-smoke`, `{name}-oracle` (`_` read as `-`); if none of them exists the rule doesn't match.
+# Targets: step names, `@area`, `all`, `none`. Paths under `kicad:` are KiCad's files that the changed patches in
+# patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
+
+area pcb: pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke zones-smoke basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
+area sch: project-sync-smoke project-sync-oracle project-sync cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
+area corpus: convert convert-test sch m0 plotrefs
+area service: jobs image deploy
+
+# app: the viewer in two browsers, a minute: a wasm module that won't start shows here
+always: *-smoke jobs app image deploy
+
+# Words, not code
+docs/guide/** -> app image deploy
+docs/legal/** -> image deploy
+docs/** -> none
+plans/** -> none
+*.md -> none
+**/README.md -> none
+LICENSE -> none
+.github/** -> none
+mcad/** -> none
+
+# Shared infrastructure: the full gate. (This map only picks steps; editing it runs none.)
+scripts/compare/gate-map.txt -> none
+scripts/compare/gate-steps.py -> all
+.dockerignore -> all
+scripts/lib/** -> all
+scripts/wasm/** -> all
+scripts/native/** -> all
+scripts/inputs/** -> all
+Dockerfile -> all
+docker/** -> all
+web/** -> all
+*.lock -> all
+
+# The corpus comparisons and their tools
+scripts/compare/sch-* -> sch schview
+scripts/compare/m0-suite.sh -> m0 plotrefs
+scripts/compare/plot-refs.sh -> plotrefs
+scripts/compare/** -> @corpus
+scripts/convert/** -> convert convert-test
+scripts/convert-test.sh -> convert-test
+scripts/sch-view-test.sh -> schview
+scripts/app-test.sh -> app app-webgpu
+scripts/fplib/** -> image deploy cvpcb project-sync
+scripts/symlib/** -> image deploy @sch
+
+# A feature's tests: its steps
+scripts/{name}/** -> {name}
+scripts/{name}-test.sh -> {name}
+app/test/{name}.mjs -> {name}
+core-harness/test/{name}-smoke.mjs -> {name}
+server/test/jobs-test.ts -> jobs
+server/test/jobs-test-worker.ts -> jobs
+
+# A feature's own code: its steps. Only modules nothing else builds on (core-harness: headers included by no other
+# feature); add a feature's lines with its step. Anything else in core-harness runs everything.
+core-harness/src/pcb_inspect.* -> inspect
+core-harness/src/pcb_find.* -> net-find
+core-harness/src/pcb_measure.cpp -> measure
+core-harness/src/via_stitch.cpp -> via-stitch
+core-harness/src/track_edit.* -> track-via
+core-harness/src/cleanup_edit.* -> cleanup-teardrops
+core-harness/src/item_properties.* -> item-properties
+core-harness/src/board_setup.cpp -> board-setup
+core-harness/src/pcb_drc.cpp -> drc board-setup inspect layer-pairs net-colors
+core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch import-graphics
+core-harness/src/dimension_properties.cpp -> pcb-drawing
+core-harness/src/text_properties.cpp -> pcb-drawing
+core-harness/src/reference_image_properties.cpp -> pcb-drawing
+core-harness/src/import_graphics.cpp -> import-graphics pcb-drawing
+core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus
+core-harness/src/cvpcb.cpp -> cvpcb
+core-harness/src/sch_find.* -> sch-find
+core-harness/src/sch_setup.cpp -> sch-setup
+core-harness/src/sch_fields_table.cpp -> fields-table
+core-harness/src/sch_symbols.cpp -> sch-symbols
+core-harness/src/sch_exports.cpp -> sch-exports sch
+core-harness/src/sch_decoupling.cpp -> sch-decoupling
+core-harness/src/decoupling.cpp -> decoupling
+app/src/collab/{name}-dialog.ts -> {name}
+app/src/collab/net-color-dialog.ts -> net-colors
+app/src/collab/cleanup-dialog.ts -> cleanup-teardrops
+app/src/collab/teardrops-dialog.ts -> cleanup-teardrops
+app/src/collab/text-dialog.ts -> pcb-drawing
+app/src/collab/dimension-dialog.ts -> pcb-drawing
+app/src/collab/image-dialog.ts -> pcb-drawing
+app/src/collab/drawing.ts -> pcb-drawing place-vias via-stitch import-graphics
+app/src/collab/drawing-bar.ts -> pcb-drawing place-vias via-stitch import-graphics
+app/src/collab/point-edit.ts -> pcb-drawing generator-edit
+app/src/collab/measure.ts -> measure
+app/src/collab/layer-pairs.ts -> layer-pairs
+app/src/collab/inspect-report.ts -> inspect
+app/src/collab/drc-panel.ts -> drc
+app/src/collab/board-setup*.ts -> board-setup
+app/src/collab/export-report.ts -> pcb-exports
+app/src/collab/fab-outputs.ts -> pcb-exports
+app/src/collab/find-panel.ts -> net-find
+app/src/collab/item-properties.ts -> item-properties
+app/src/schematic/find-panel.ts -> sch-find
+app/src/schematic/export-panel.ts -> sch-exports
+app/src/schematic/fields-panel.ts -> fields-table
+app/src/schematic/setup-panel.ts -> sch-setup
+app/src/schematic/footprints-panel.ts -> cvpcb
+app/src/schematic/decoupling-panel.ts -> sch-decoupling
+app/src/schematic/update-panel.ts -> project-sync
+app/src/schematic/symbol-chooser.ts -> sch-symbols
+app/src/schematic/change-symbols-panel.ts -> sch-symbols
+
+# Lists every feature registers in: lines only added
+core-harness/src/embind.cpp +> none
+core-harness/src/embind_sch.cpp +> none
+core-harness/src/project_sync_script.cpp +> none
+core-harness/src/sch_edit_script.cpp +> none
+core-harness/CMakeLists.txt +> none
+
+# What the corpus comparisons run (cli_main's upgrade, drc, sch save/erc/netlist/nets, import; m0's and sch's
+# Embind smokes): everything. The rest of core-harness: every suite but the corpus ones.
+core-harness/CMakeLists.txt -> all
+core-harness/src/cli_main.cpp -> all
+core-harness/src/harness.* -> all
+core-harness/src/headless_* -> all
+core-harness/src/schematic.* -> all
+core-harness/src/sch_erc.* -> all
+core-harness/src/sch_netlist.* -> all
+core-harness/src/sch_hierarchy.* -> all
+core-harness/src/import_* -> all
+core-harness/src/embind* -> all
+core-harness/src/** -> @pcb @sch @service
+
+# Shared app and server code: every browser suite
+app/src/schematic/** -> @sch image deploy
+app/** -> @pcb @sch image deploy
+server/** -> @pcb @sch @service
+
+# KiCad: the editors' tools and dialogs (one event at a time, frameless) reach their editor's suites; anything else
+# in KiCad (models, I/O, plotting, DRC, fills) can change every comparison
+kicad:pcbnew/tools/** -> @pcb project-sync
+kicad:pcbnew/dialogs/** -> @pcb
+kicad:common/preview_items/** -> @pcb @sch
+kicad:eeschema/tools/** -> @sch
+kicad:eeschema/dialogs/** -> @sch

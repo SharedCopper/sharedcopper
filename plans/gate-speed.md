@@ -59,21 +59,61 @@ core stage ~17 min.
 
 ## Plan
 
-1. [ ] Incremental compilation (current)
-   - [ ] `.dockerignore`: `**/__pycache__`, `*.pyc`
-   - [ ] `common.sh`: shared ccache outside the checkout (`$XDG_CACHE_HOME/sharedcopper/ccache`), mounted into
-         `in_image`, `CCACHE_BASEDIR=$ROOT`, size cap; native flags `-ffile-prefix-map`
-   - [ ] Dockerfile: `RUN --mount=type=cache` ccache for deps/kicad-libs/core; CI keeps it across runs
-   - [ ] `core-image.sh` tags its core by content; the gate's `image` step builds with
-         `--build-context core=docker-image://…` (the core the suites ran on)
-   - [ ] Measure cold, then warm in a second fresh tree
-2. [ ] Tiered gate: `scripts/compare/gate-map.*` + `m10-all.sh` selection; parity.md and the threads' docs
+1. [ ] Incremental compilation (`4bdb676`; measuring is current, needs the lock)
+   - [x] `.dockerignore`: `**/__pycache__`, `*.pyc`
+   - [x] `common.sh`: shared ccache outside the checkout (`~/.cache/sharedcopper/ccache`, 20 GB), mounted into
+         `in_image`, `CCACHE_BASEDIR=$ROOT`; native and wasm configures add `-ffile-prefix-map=$ROOT/=`
+   - [x] Dockerfile: `RUN --mount=type=cache,id=sharedcopper-ccache-wasm` for kicad-libs and core (6 GB); CI keeps
+         it in the Actions cache (`reproducible-containers/buildkit-cache-dance` v3.4.0, `actions/cache` v6.1.0)
+   - [x] `core-image.sh` tags its core by content and records it (`build/wasm/core-image`); the gate's `image` step
+         builds with `--build-context core=docker-image://<that tag>` (tested on sentinel with a toy Dockerfile: the
+         local image replaces the stage)
+   - [ ] Measure: cold (empty shared ccache) then warm in a second fresh tree: native harness, oracle, core-image.sh,
+         the gate's image step. Check the gcc PCH doesn't defeat cross-tree hits (see open question 3)
+2. [ ] Tiered gate (written, not committed yet)
+   - [x] `scripts/compare/gate-map.txt` (areas, always set, path rules, `+>` for add-only registration lists) and
+         `scripts/compare/gate-steps.py` (`--base`, `--head`, `--explain`; refuses a step in no area)
+   - [x] `m10-all.sh` refuses an unknown step name (it used to skip it silently)
+   - [x] parity.md "Gate" section, docs/build/README.md
+   - [ ] Own tiered run, then one full run
 3. [ ] Long steps
+
+## Tiered gate on history (`gate-steps.py --base <c>^ --head <c>`)
+
+Always set: 34 steps (31 smokes, jobs, app, image, deploy); full: 78. M11 increments: f6, f5, f2, f1 and c3 select 73
+(everything but the corpus: convert, convert-test, sch, m0, plotrefs ≈ 76 min); c5, c4, f4, f3, a1-a5 select all
+78 (they change KiCad model files, `harness.cpp`, `cli_main.cpp` or `import_*`, which the corpus runs). Browser suites
+nearly always all run: increments touch shared app files (`ui.ts`, `protocol.ts`, `style.css`), and the schematic
+pages import `collab/session`, `controls`, `menu`. Narrowing that needs per-suite import tracing (not done; a guess
+would under-select).
 
 ## Proposals needing a yes
 
-1. BuildKit GC on sentinel (`/etc/docker/daemon.json`): TBD exact values.
-2. Reruns waiting behind a 4-hour gate: TBD.
+1. **BuildKit GC on sentinel** (`/etc/docker/daemon.json`, `builder.gc`): today `defaultMinFreeSpace: 200GB` while
+   the disk has ~106 GB free, so each GC pass prunes toward the 20 GB reserve and the KiCad layers and cache mount
+   don't survive. Proposed: only `defaultReservedSpace: "20GB"` → `"60GB"` (GC still frees disk, but keeps the
+   60 GB most recently used: a few core chains (~8 GB each) and the ccache mount), then `sudo systemctl restart
+   docker` between gates (live-restore keeps containers up, but a running `docker build` or `docker run` step would
+   fail). Not changed.
+2. **Short reruns waiting behind a full gate** (the lock itself: not changed). Today every gate script holds
+   `~/build/.m10-run.lock` for its whole run (builds + all steps), so a 4-suite rerun waits up to 4 h. Proposed: the
+   lock per step instead of per gate. `m10-all.sh`'s `step()` takes `flock ~/build/.m10-run.lock` around each step
+   (a gate script then doesn't hold it, and builds run outside it, at low priority as now); a rerun script touches
+   `~/build/.m10-run.rerun-<name>` while it waits, and `step()` waits while any such file exists before taking the
+   lock. A rerun then waits at most one step (usually ~1 min, at worst `convert`'s 32 min) and the long gate pauses
+   for it. Ports stay serialized (one step at a time), so no port changes. Alternative: a second lane on other ports
+   (every test script would need a port base), and two browser suites at once raise the flake rate.
+3. Disk: retire the per-checkout `.cache/ccache` dirs once no gate uses them (M11h `SharedCopper-20fc50b9` 2.2 GB,
+   M11b `SharedCopper-432d498c` 3.4 GB: theirs, ask first). Old `sharedcopper-core:*` / `sharedcopper:*` images
+   (3 weeks, not labelled for the GC) are the bigger part; the user decides.
+
+## Open questions
+
+1. (1) and (2) above: yes/no.
+2. Should `image`/`deploy` stay in the always set? ~3 min with the core reused; they catch Dockerfile and server
+   start-up breakage. Recommendation: yes.
+3. If gcc's PCH defeats cross-tree ccache hits for the native harness (the `.gch` differs per tree), turn
+   `KICAD_USE_PCH` off for native builds when measuring shows it. Recommendation: decide from the numbers.
 
 ## Progress
 

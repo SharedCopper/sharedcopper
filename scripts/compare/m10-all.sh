@@ -4,6 +4,8 @@
 # the M11 and M10 tests, then every existing suite, then the service image and its end-to-end test. Steps run
 # one after another (the browser tests use fixed ports).
 #   scripts/compare/m10-all.sh [step ...]     (default: all; names below)
+# An increment runs the steps its changes need (the tiered gate, plans/parity.md "Gate"): the list
+# scripts/compare/gate-steps.py prints from scripts/compare/gate-map.txt. A new step goes in that map's areas too.
 # Logs: build/logs/m10-all-<step>.log; exit codes in build/logs/m10-all.status ("done" at the end).
 # Meant to run detached (setsid nohup), so it survives the caller going away.
 set -uo pipefail
@@ -13,6 +15,10 @@ status=$LOGS/m10-all.status
 mkdir -p "$LOGS"
 : >"$status"
 wanted=("$@")
+known=$(sed -n 's/^step \([^ ]*\) .*/\1/p' "$0")
+for w in "${wanted[@]}"; do
+  grep -qx -- "$w" <<<"$known" || { echo "m10-all.sh: no step named $w" | tee -a "$status" >&2; exit 2; }
+done
 step() { # name command...
   local name=$1 rc
   shift

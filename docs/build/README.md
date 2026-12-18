@@ -407,7 +407,16 @@ bash scripts/project-sync/oracle.sh build/project-sync/fplib
 bash scripts/project-sync-test.sh cairo webgpu   # two browsers: the panels, F8, undo, phone width, and the
                                        # KiCad 10.0.8 round trip of the project (sheets + ERC, board + DRC)
 bash scripts/compare/m10-all.sh        # the M10 tests and every suite before them, then the image + deploy test
+bash scripts/compare/m10-all.sh $(python3 scripts/compare/gate-steps.py)   # the tiered gate: the steps this
+                                       # branch's changes need (scripts/compare/gate-map.txt; --explain says why)
 ```
+
+**Tiered gate** (plans/parity.md "Gate"): `scripts/compare/gate-steps.py` reads what changed since the merge base with
+`origin/master` (`--base`), committed or not, and prints the `m10-all.sh` steps to run: every smoke, `jobs`, `app`,
+`image` and `deploy`, plus what `scripts/compare/gate-map.txt` maps each changed path to. KiCad patches count as the
+KiCad files they touch. A path the map doesn't know runs every step. Run it in a worktree with `origin/master` and pass
+the list to the gate on the build host. The full `m10-all.sh` still runs at milestone ends and before changes to shared
+infrastructure.
 
 **Assign Footprints** (M10 b; KiCad patches 0064–0066): CvPcb's model without its frame (`core-harness/src/cvpcb.h`):
 CvPcb's symbol list from eeschema's netlist, KiCad's `FOOTPRINT_FILTER` configured as CvPcb's list box does over a list
