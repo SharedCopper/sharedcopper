@@ -287,7 +287,7 @@ tools an agent of theirs could use, read-only ones only), and answers in the edi
   month may go over by at most one model call.
 - **The pool:** `AI`'s `pool=` caps the whole server's AI spend a month. A model call is admitted only if its worst
   case (all its input, its whole output limit) still fits under the pool, counting every call still running at its
-  worst case too. Once the pool is spent the assistant is paused for everyone until the month resets, and the server
+  worst case too; a call that only the running ones leave no room for waits for them. Once the pool is spent the assistant is paused for everyone until the month resets, and the server
   logs it once. The provider saying the credit is gone pauses answers the same way.
 - **What it costs:** each call is charged from the tokens the provider reports, at the list prices in
   `server/src/ai/pricing.ts`, one row per call in the `ai_calls` table (with the provider's message id, to reconcile

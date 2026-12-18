@@ -164,6 +164,11 @@ export class Assistant {
           this.log(`ai: stopped ${o.userId}'s answer after ${turn} turns: ${(e as Error).message}`);
           return o.emit({ type: "done", stop: "spend" });
         }
+        // (it may have waited for other people's calls)
+        if (!o.listening()) {
+          hold.release();
+          return o.emit({ type: "done", stop: "gone" });
+        }
         let t;
         try {
           t = await backend.turn({ ...request, maxTokens: o.feature.maxTokens, effort: o.feature.effort, user: o.userId, onText: (text) => o.emit({ type: "text", text }) });

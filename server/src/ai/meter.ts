@@ -8,7 +8,8 @@
 //    at a time: agent.ts).
 //  - The pool is the server's: the most all AI use may cost in a calendar month (UTC; AI's pool=). It's real money,
 //    so a call is admitted only if its worst case (all its input, its whole max_tokens out) still fits under it, with
-//    every call still running counted at its worst case too.
+//    every call still running counted at its worst case too. A call that only the running ones leave no room for waits
+//    for them (they nearly always cost far less than their worst case); one that wouldn't fit without them is refused.
 //  - A call's cost is charged from what the provider reports it used (pricing.ts), one ai_calls row each (for
 //    reconciling with the provider's bill) and the org's month in ai_spend.
 
@@ -79,6 +80,8 @@ export class AiMeter {
   private readonly log: (msg: string) => void;
   /** The worst case of every call running now, micro-dollars. */
   private poolHeld = 0;
+  /** Calls waiting for a running one to let go of its hold. */
+  private waiting: (() => void)[] = [];
   /** The month the pool was last seen spent, so the log says so once. */
   private pausedMonth: string | null = null;
 
@@ -107,13 +110,37 @@ export class AiMeter {
       spentMicros: await this.opts.quotas.aiMicros(orgId, now),
       limitMicros: cents === null ? null : cents * 10_000,
       resets: monthOf(now).resets,
-      paused: (await this.poolSpent(now)) + this.poolHeld >= this.opts.poolMicros,
+      paused: (await this.poolSpent(now)) >= this.opts.poolMicros,
     };
   }
 
-  /** Admit a call charged to org @a orgId that may cost up to @a boundMicros. Throws QuotaError when the org's
-   *  allowance is used up, AiPausedError when the pool can't cover the call. */
+  /** Admit a call charged to org @a orgId that may cost up to @a boundMicros, once the running calls leave room for it.
+   *  Throws QuotaError when the org's allowance is used up, AiPausedError when the pool can't cover the call. */
   async admit(orgId: string, boundMicros: number): Promise<AiReservation> {
+    while (!(await this.fits(orgId, boundMicros))) await new Promise<void>((r) => this.waiting.push(r));
+    this.poolHeld += boundMicros;
+    let held = true;
+    const release = () => {
+      if (!held) return;
+      held = false;
+      this.poolHeld -= boundMicros;
+      for (const go of this.waiting.splice(0)) go();
+    };
+    return {
+      release,
+      charge: async (call) => {
+        try {
+          return await this.charge(call);
+        } finally {
+          release();
+        }
+      },
+    };
+  }
+
+  /** Whether a call of org @a orgId that may cost up to @a boundMicros fits the pool now (false: not until a running one
+   *  ends). Throws as admit() does. Nothing is awaited after the pool's holds are read, so the caller can act on it. */
+  private async fits(orgId: string, boundMicros: number): Promise<boolean> {
     const now = this.now();
     const month = monthOf(now);
     const s = await this.standing(orgId);
@@ -126,33 +153,17 @@ export class AiMeter {
       );
     }
     const spent = await this.poolSpent(now);
-    if (spent + this.poolHeld + boundMicros > this.opts.poolMicros) {
+    if (spent + boundMicros > this.opts.poolMicros) {
       if (this.pausedMonth !== month.key) {
         this.pausedMonth = month.key;
-        this.log(`ai: the pool is spent for ${month.key}: ${formatMicros(spent)} of ${formatMicros(this.opts.poolMicros)} (with ${formatMicros(this.poolHeld)} held by running calls); AI is paused for everyone until it resets`);
+        this.log(`ai: the pool is spent for ${month.key}: ${formatMicros(spent)} of ${formatMicros(this.opts.poolMicros)}, and a call may cost ${formatMicros(boundMicros)}; AI is paused for everyone until it resets`);
       }
       throw new AiPausedError(
         `Claude is paused for everyone until ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC: this server's monthly budget is spent.`,
         month.resets,
       );
     }
-    this.poolHeld += boundMicros;
-    let held = true;
-    const release = () => {
-      if (!held) return;
-      held = false;
-      this.poolHeld -= boundMicros;
-    };
-    return {
-      release,
-      charge: async (call) => {
-        try {
-          return await this.charge(call);
-        } finally {
-          release();
-        }
-      },
-    };
+    return spent + this.poolHeld + boundMicros <= this.opts.poolMicros;
   }
 
   /** Record @a call and add its cost to its org's month; its cost, micro-dollars. */

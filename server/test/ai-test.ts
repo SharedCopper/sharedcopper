@@ -6,7 +6,7 @@
 //  - AI: no key and no setting is off; a provider, model and pool, and what it refuses; the key and AI go together
 //  - prices: a call's cost from its tokens (cache writes and reads included), the worst case, unknown models
 //  - the meter: a call charged to its org's month and recorded; the allowance refuses once used up (one call may go
-//    over); the pool refuses a call whose worst case doesn't fit, counting running calls; usage() shows the spend
+//    over); the pool refuses a call whose worst case doesn't fit, and one that only running calls leave no room for waits; usage() shows the spend
 //  - the loop: tools run between turns and each turn is charged; a refusal takes the question back; the allowance
 //    running out mid-answer ends it; a page gone stops it after the call; one question at a time per user; a
 //    follow-up continues the conversation (only its owner's, on the same document); a turn cut off with tool calls
@@ -153,20 +153,27 @@ test("the meter: charged per org and month, the allowance and the pool", async (
   assert.equal(await quotas.aiMicros(who.orgId), 0);
 });
 
-test("the pool: a call whose worst case doesn't fit is refused, running calls counted", async () => {
+test("the pool: a call waits for running ones to leave room, and is refused when it wouldn't fit without them", async () => {
   const a = await org("ai-pool-a");
   const b = await org("ai-pool-b");
   const now = Date.UTC(2026, 10, 5);
   const { meter: m } = meter({ aiCents: null, poolMicros: 2_000_000, now: () => now });
   // Running: $1.50 held of the $2 pool
   const held = await m.admit(a.orgId, 1_500_000);
-  await assert.rejects(m.admit(b.orgId, 600_000), (e) => e instanceof AiPausedError && e.status === 503 && /paused for everyone until 2026-12-01 00:00 UTC/.test(e.message));
+  assert.equal((await m.standing(b.orgId)).paused, false);
   await m.admit(b.orgId, 400_000).then((h) => h.release());
-  // It cost $0.50: the rest is free again
+  // $1.50 more would only fit without the running call: it waits (another call coming and going isn't enough)
+  let admitted = false;
+  const waits = m.admit(b.orgId, 1_500_000).then((h) => ((admitted = true), h));
+  await m.admit(b.orgId, 100_000).then((h) => h.release());
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(admitted, false);
+  // More than the pool has left whatever runs: refused at once
+  await assert.rejects(m.admit(b.orgId, 2_100_000), (e) => e instanceof AiPausedError && e.status === 503 && /paused for everyone until 2026-12-01 00:00 UTC/.test(e.message));
+  // It cost $0.50: the rest is free again, and the waiting call runs
   await held.charge(call(a, 25_000));
   assert.equal(await m.poolSpent(), 500_000);
-  const h = await m.admit(b.orgId, 1_500_000);
-  assert.equal((await m.standing(b.orgId)).paused, true);
+  const h = await waits;
   await h.charge(call(b, 75_000));
   // Spent: paused for everyone, whoever's allowance
   assert.equal(await m.poolSpent(), 2_000_000);
