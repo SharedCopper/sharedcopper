@@ -139,3 +139,9 @@ would under-select).
 ## Progress
 
 - 2026-12-17 8:15 PM PST (04:15Z): baseline read, the two cache-busting causes found.
+- 2026-12-17 8:35 PM PST (04:35Z): steps 1-3 committed (`4bdb676`, `33b03bf`, `285eed5`, `8d7d885`). Measurement and
+  gate run queued on sentinel: `~/ephemeral/sharedcopper/gate-speed/run.sh` (status: `.../gate-speed/status`, logs
+  beside it), tree `SharedCopper-66afff95` at `refs/keep/gate-speed`. It waits until M11b's gate and M11h's rerun are
+  done and nothing else waits on `~/build/.m10-run.lock`, then: cold harness, oracle, oracle-det, core-image; a second
+  fresh tree (`.../gate-speed/tree-b`) warm harness, shared oracle, core-image after a patch-subject change; the
+  tiered gate (always set, 34 steps); the full gate. ~5 h.
