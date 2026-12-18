@@ -11,6 +11,10 @@ docs
 !docs/guide
 !docs/legal
 **/node_modules
+# Python's bytecode, written next to the scripts when the suites import them: it carries the source's mtime, so
+# it would change `COPY scripts/lib` (the deps stage's first step) between runs and trees and rebuild everything
+**/__pycache__
+*.pyc
 app/dist
 app/public/core
 app/public/fonts

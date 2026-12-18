@@ -5,7 +5,7 @@ Design and rationale: [m0-recipe.md](m0-recipe.md). Progress and findings:
 
 Everything runs in Docker on a Linux build host (we use `sentinel` through `rbuild`). Nothing needs to be installed on
 the host besides Docker, git, bash, and curl. All outputs go to git-ignored `build/` and `.cache/` directories in the
-checkout.
+checkout; only the compiler cache is shared between checkouts (below).
 
 ## Contents
 
@@ -45,7 +45,13 @@ Every step is safe to re-run:
   `build/logs/timings.log`.
 - To pull a prebuilt wasm core from the image's `core` stage in a checkout without its own KiCad build (only
   `core-harness/` rebuilds), run `bash scripts/core-image.sh` (outputs to `build/wasm/kicad/extra/core-harness`;
-  `WITH_CLI=1` also builds the command-line harness the comparisons run, `core-harness.js`).
+  `WITH_CLI=1` also builds the command-line harness the comparisons run, `core-harness.js`). It records which image
+  that core came from (`build/wasm/core-image`), and the gate's `image` step builds the service image on that core.
+- **Compiler cache.** The builds that run in our images (`in_image`: the native harness and oracles, the wasm build
+  above) share one ccache per host, outside any checkout: `~/.cache/sharedcopper/ccache` (`$XDG_CACHE_HOME`;
+  `SHAREDCOPPER_SHARED_CACHE` moves it), capped at 20 GB, so a fresh checkout compiles warm. `CCACHE_BASEDIR` and
+  `-ffile-prefix-map` keep the checkout's path out of the cache keys and the objects. The Dockerfile's KiCad stages
+  use a BuildKit cache mount (`id=sharedcopper-ccache-wasm`, 6 GB), which CI keeps in its Actions cache.
 
 ### Native oracle and M0 comparison
 

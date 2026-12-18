@@ -24,6 +24,22 @@ step() { # name command...
   return 0
 }
 
+# The service image. Its core is the one the suites ran: scripts/core-image.sh's image (build/wasm/core-image) as the
+# Dockerfile's `core` stage, when the tree's module is still that one; otherwise (a core built in the tree, or none
+# recorded) the image builds its own core stage, as it says first in the step's log.
+image_build() { # tag
+  local ref sum
+  if read -r ref sum 2>/dev/null <"$BUILD/wasm/core-image" &&
+    [ "$(sha256sum "$BUILD/wasm/kicad/extra/core-harness/kicad-web-core.wasm" 2>/dev/null | cut -d' ' -f1)" = "$sum" ] &&
+    docker image inspect "$ref" >/dev/null 2>&1; then
+    echo "image: core stage from $ref (scripts/core-image.sh's, the core the suites ran)"
+    docker build --build-context core=docker-image://"$ref" -t "$1" "$ROOT"
+  else
+    echo "image: no recorded core-image.sh core matches build/wasm/kicad/extra/core-harness: building the core stage"
+    docker build -t "$1" "$ROOT"
+  fi
+}
+
 S=$ROOT/scripts
 # the server's job runner (no core)
 step jobs in_image playwright node "$ROOT/server/test/jobs-test.ts"
@@ -116,6 +132,6 @@ step gpu bash "$S/gpu-test.sh"
 step decoupling bash "$S/decoupling-test.sh"
 step exchange bash "$S/exchange-test.sh"
 # the service image
-step image docker build -t sharedcopper:m10 "$ROOT"
+step image image_build sharedcopper:m10
 step deploy bash "$S/deploy-test.sh" sharedcopper:m10
 echo "done $(date -u +%TZ)" >>"$status"

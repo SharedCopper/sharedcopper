@@ -10,13 +10,19 @@
 #   build/wasm/kicad       KiCad CMake build tree (wasm)
 #   build/logs/            per-step logs and timings.log
 #   .cache/downloads       verified tarballs
-#   .cache/ccache, .cache/emcache-<ver>, .cache/home
+#   .cache/emcache-<ver>, .cache/home
+# Outside the checkout, shared by every checkout of this repo on the host (so a fresh tree compiles warm):
+#   $SHARED_CACHE/ccache   ccache for the native and wasm builds run with in_image (CCACHE_BASEDIR=$ROOT: paths
+#                          in the tree hash relative to it; the builds map $ROOT out of __FILE__ with
+#                          -ffile-prefix-map, so a hit from another tree is the same object). Size: CCACHE_MAXSIZE.
 
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
 BUILD=$ROOT/build
 CACHE=$ROOT/.cache
 LOGS=$BUILD/logs
 JOBS=${JOBS:-$(nproc)}
+SHARED_CACHE=${SHAREDCOPPER_SHARED_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/sharedcopper}
+CCACHE_SHARED_MAXSIZE=20G
 
 EMSDK_VERSION=6.0.13
 
@@ -47,13 +53,14 @@ in_image() {
   local name=$1 tag
   shift
   tag=$(ensure_image "$name")
-  mkdir -p "$CACHE/home" "$CACHE/ccache" "$CACHE/emcache-$EMSDK_VERSION" "$LOGS"
+  mkdir -p "$CACHE/home" "$SHARED_CACHE/ccache" "$CACHE/emcache-$EMSDK_VERSION" "$LOGS"
   docker run --rm --init \
     -u "$(id -u):$(id -g)" \
     -v "$ROOT:$ROOT" -w "$ROOT" \
+    -v "$SHARED_CACHE/ccache:$SHARED_CACHE/ccache" \
     -e ROOT="$ROOT" -e JOBS="$JOBS" -e HOME="$CACHE/home" -e FORCE -e KEEP_GOING \
     -e KICAD_CONFIG_HOME -e KICAD_WEB_FONT_DIRS -e LC_ALL -e TZ \
-    -e CCACHE_DIR="$CACHE/ccache" -e CCACHE_MAXSIZE=30G \
+    -e CCACHE_DIR="$SHARED_CACHE/ccache" -e CCACHE_MAXSIZE="$CCACHE_SHARED_MAXSIZE" -e CCACHE_BASEDIR="$ROOT" \
     -e CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
     ${DOCKER_EXTRA_ARGS:-} \
     "$tag" env EM_CACHE="$CACHE/emcache-$EMSDK_VERSION" nice -n 10 "$@"

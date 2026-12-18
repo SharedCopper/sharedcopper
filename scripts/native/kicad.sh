@@ -12,6 +12,9 @@ set -euo pipefail
 N=$BUILD/native
 mkdir -p "$N"
 
+# Sources live in the tree ($ROOT), and the ccache is shared between trees (lib/common.sh): keep $ROOT out of
+# __FILE__ and debug info, so an object from the cache is the one this tree would compile
+prefix_map="-ffile-prefix-map=$ROOT/="
 common_flags=(
   -G Ninja -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
@@ -28,7 +31,8 @@ case ${1:-} in
     b=$N/${name:+$name-}oracle
     prefix=$N/${name:+$name-}oracle-install
     [ -f "$b/build.ninja" ] ||
-      cmake -S "$src" -B "$b" "${common_flags[@]}" -DCMAKE_INSTALL_PREFIX="$prefix"
+      cmake -S "$src" -B "$b" "${common_flags[@]}" -DCMAKE_INSTALL_PREFIX="$prefix" \
+        -DCMAKE_C_FLAGS="$prefix_map" -DCMAKE_CXX_FLAGS="$prefix_map"
     ninja -C "$b" -j "$JOBS"
     ninja -C "$b" install >/dev/null
     LD_LIBRARY_PATH="$prefix/lib" "$prefix/bin/kicad-cli" version ;;
@@ -49,8 +53,8 @@ case ${1:-} in
       # drag in (see core-harness/CMakeLists.txt); wasm objects have that granularity anyway.
       cmake -S "$src" -B "$b" "${common_flags[@]}" "${compiler[@]}" -DKICAD_WEB_CORE=ON \
         -DKICAD_WEB_LAYER="$ROOT/web" -DKICAD_EXTRA_SUBDIRS="$ROOT/core-harness" \
-        -DCMAKE_C_FLAGS="-ffunction-sections -fdata-sections" \
-        -DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections"
+        -DCMAKE_C_FLAGS="-ffunction-sections -fdata-sections $prefix_map" \
+        -DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections $prefix_map"
       echo "$want" >"$b/.sharedcopper-configure"
     fi
     ninja -C "$b" -j "$JOBS" core-harness ;;

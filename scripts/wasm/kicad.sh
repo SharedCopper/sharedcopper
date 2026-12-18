@@ -52,8 +52,8 @@ configure() {
     -DCMAKE_PROJECT_INCLUDE="$ROOT/web/cmake/WebCoreProject.cmake" \
     -DCMAKE_PREFIX_PATH="$SYSROOT" \
     -DCMAKE_FIND_ROOT_PATH="$SYSROOT" \
-    -DCMAKE_C_FLAGS="$EMFLAGS" \
-    -DCMAKE_CXX_FLAGS="$EMFLAGS -Xclang -fno-pch-timestamp" \
+    -DCMAKE_C_FLAGS="$EMFLAGS -ffile-prefix-map=$ROOT/=" \
+    -DCMAKE_CXX_FLAGS="$EMFLAGS -ffile-prefix-map=$ROOT/= -Xclang -fno-pch-timestamp" \
     -DCMAKE_EXE_LINKER_FLAGS="$EM_LDFLAGS" \
     -DwxWidgets_CONFIG_EXECUTABLE="$SYSROOT/bin/wx-config" \
     -DLEMON_EXE="$HOST/bin/lemon" \

@@ -50,7 +50,13 @@ COPY scripts/fetch-kicad.sh scripts/fetch-kicad.sh
 COPY scripts/wasm/kicad.sh scripts/wasm/kicad.sh
 COPY web web
 RUN bash scripts/fetch-kicad.sh && rm -rf build/src/kicad/.git
-RUN KICAD_EXTRA_SUBDIRS= bash scripts/wasm/kicad.sh build \
+# The KiCad stages compile through ccache in a BuildKit cache mount (kept by the build host's BuildKit; by CI in
+# its Actions cache, .github/workflows/build.yml), so a patches/kicad or harness change recompiles only what it
+# touched. Everything else in the build keeps ccache off (CCACHE_DISABLE above: meson would use it on its own).
+RUN --mount=type=cache,id=sharedcopper-ccache-wasm,target=/ccache \
+    env -u CCACHE_DISABLE CCACHE_DIR=/ccache CCACHE_MAXSIZE=6G \
+      CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
+      KICAD_EXTRA_SUBDIRS= bash scripts/wasm/kicad.sh build \
  && rm -rf build/logs
 
 # ---- core: the harness on top, then the module the browsers and the server load, the board module (it
@@ -59,7 +65,10 @@ RUN KICAD_EXTRA_SUBDIRS= bash scripts/wasm/kicad.sh build \
 # (kicad-web-core-mcad: the 3D model exports, plans/pcb-3d-export-b3d3.md)
 FROM kicad-libs AS core
 COPY core-harness core-harness
-RUN KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-board kicad-web-import kicad-web-models kicad-web-core-mcad \
+RUN --mount=type=cache,id=sharedcopper-ccache-wasm,target=/ccache \
+    env -u CCACHE_DISABLE CCACHE_DIR=/ccache CCACHE_MAXSIZE=6G \
+      CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
+      KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-board kicad-web-import kicad-web-models kicad-web-core-mcad \
  && mkdir -p /out/core \
  && for m in kicad-web-core kicad-web-board kicad-web-import kicad-web-models kicad-web-core-mcad; do \
       cp build/wasm/kicad/extra/core-harness/$m.mjs build/wasm/kicad/extra/core-harness/$m.wasm /out/core/ || exit 1; \

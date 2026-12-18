@@ -4,6 +4,10 @@
 # only the harness. The module lands where the tests look for it
 # (build/wasm/kicad/extra/core-harness/kicad-web-core.{mjs,wasm}).
 #
+# It records the core it copied out (build/wasm/core-image: a tag naming the image by its content, and the module's
+# sha256), so the gate's image step (scripts/compare/m10-all.sh) puts this very core in the service image instead of
+# building the stage again. Images it builds carry sentinel's GC label (pruned 5 days after they were built).
+#
 # With WITH_CLI=1 it also builds the command-line harness (core-harness.{js,wasm}) in that stage's build tree, for
 # the comparisons that run it (scripts/compare/run.sh, scripts/project-sync/smoke.sh).
 #
@@ -20,6 +24,10 @@ mkdir -p "$out"
 id=$(docker create "$tag" true)
 trap 'docker rm "$id" >/dev/null' EXIT
 docker cp "$id:/out/core/." "$out/"
+image_id=$(docker image inspect -f '{{.Id}}' "$tag")
+ref=sharedcopper-core:id-$(printf '%s' "${image_id#sha256:}" | cut -c1-12)
+docker tag "$tag" "$ref"
+printf '%s %s\n' "$ref" "$(sha256sum "$out/kicad-web-core.wasm" | cut -d' ' -f1)" >"$BUILD/wasm/core-image"
 if [ "${WITH_CLI-}" = 1 ]; then
   log "building the command-line harness in $tag"
   docker run --rm -v "$out:/out-host" "$tag" bash -c \
