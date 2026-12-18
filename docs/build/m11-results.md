@@ -501,7 +501,16 @@ Each change is one op group, and Bob has the same board. Layout Z1-Z8 pass with 
 
 ### Every existing suite
 
-PENDING
+`m10-all.sh` over the two b commits on `d9e5027`, 2026-12-17 6:19-9:56 PM PST (02:19-05:56Z on 12-18): 77 of 80
+green, zone-edits and zone-manager among them. The three that weren't:
+- project P20: the test's ⋯ menu list lacked the Zone Manager and Generate Placement Rule Areas…, and the UX
+  overhaul's Share & access… and Repository settings (red on master too). The list is fixed; 21/21 on Cairo and
+  WebGPU alone (10:03-10:06 PM PST (06:03-06:06Z)).
+- placement: its vme-wren half failed with `error waiting for container: unexpected EOF` at 05:29:52Z, when the ops
+  deploy restarted dockerd on sentinel. Every step passes alone (10:06-10:13 PM PST (06:06-06:13Z)). viewstate, the
+  only other step running then, passed.
+- convert-test C6: the site header is 7 px wider than a 390 px phone since the UX overhaul (`5610b03`); red in M11 h's
+  gate too. In ISSUES.md.
 
 ## Increment c1: pcbnew's drawing tools for graphic shapes
 

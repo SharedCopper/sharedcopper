@@ -1096,7 +1096,7 @@ Keep using `~/build/m10-run.sh <sha> [command]` (sha from `rbuild -- 'git rev-pa
 before d1's suite run; the other sentinel checkouts of this repo with outputs belong to other threads' plans: B1/B1b/B3a/B3b,
 hosting, the GPU and collab-reconnect work).
 
-### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; f1-f6 merged (worktree `.t3/worktrees/SharedCopper/m11-f-8ea0591a85ad1567`, branch `m11-f`, 2026-12-15 and 16): **M11f done 2026-12-16**; c4 and c5 merged (worktree `.t3/worktrees/SharedCopper/m11-c4-9dd43a3f1bff47d2`, branches `m11-c4`, `m11-c5`, 2026-12-16): **M11c done 2026-12-16**; results: [docs/build/m11-results.md](../docs/build/m11-results.md)
+### M11: the rest of pcbnew  [PCBJam: has]  (M4 follow-ups in `plans/prototype.md` M4 item 5 move here) — in progress: g merged (branch `worktree-agent-acd19ca375da85ce0`, 2026-11-28), e1 merged (branch `worktree-agent-aca59240318f872fb`, 2026-11-28), e2a merged (branch `worktree-agent-a64c97fc7cfee07f8`, 2026-11-28), e2b merged (branch `m11-e2b`, same worktree); e3a, e3b and d1 merged (worktree `.claude/worktrees/agent-a8edb80e1c9e2aef2`, branches `m11-e3a`, `m11-e3b`, `worktree-agent-a8edb80e1c9e2aef2`, 2026-11-29); d2 merged (worktree `.claude/worktrees/agent-a22c65f4393d4b15e`, branch `m11-d2`, 2026-11-29); d3 merged (worktree `.claude/worktrees/agent-a65910b1cea4fa03c`, branch `worktree-agent-a65910b1cea4fa03c`, 2026-11-29); c1 and c2 merged (worktree `.claude/worktrees/agent-a733be578796e67d5`, branch `worktree-agent-a733be578796e67d5`, 2026-11-30); c3 merged (worktree `.t3/worktrees/SharedCopper/m11-c3-28c8f0a745774017`, branch `m11-c3`, 2026-12-14); a1, a2 and a3 merged (worktree `.t3/worktrees/SharedCopper/m11-a-fc25f34cd807d1f3`, branch `m11-a`, 2026-12-14); a4 and a5 merged (same worktree and branch, 2026-12-15): **M11a done 2026-12-15**; f1-f6 merged (worktree `.t3/worktrees/SharedCopper/m11-f-8ea0591a85ad1567`, branch `m11-f`, 2026-12-15 and 16): **M11f done 2026-12-16**; c4 and c5 merged (worktree `.t3/worktrees/SharedCopper/m11-c4-9dd43a3f1bff47d2`, branches `m11-c4`, `m11-c5`, 2026-12-16): **M11c done 2026-12-16**; b1 and b2 merged (worktree `.t3/worktrees/SharedCopper/m11-b-1ebe0c09b6b26314`, branch `m11-b`, 2026-12-17): **M11b done 2026-12-17**; results: [docs/build/m11-results.md](../docs/build/m11-results.md)
 
 Where to resume (Claude, 2026-12-14, after M11 c3):
 - **c3 is done**: texts, text boxes and tables with their properties dialogs (KiCad patch 0113,
@@ -1222,7 +1222,7 @@ Earlier note (after M11 e2):
 - b. Zones: ~~cutouts~~ and holes, ~~rule areas (keepouts~~, placement rule areas), ~~multi-layer zones,
   automatic refill after edits that touch pours~~ (done 2026-12-12 in [m4-followups.md](m4-followups.md) items 1,
   9, 10), zone manager (priorities), copper thieving if master
-  has it. — in progress, [M11b: zone manager, zone holes, placement rule areas, thieving](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:f16ef53b-e24e-4ab7-9c0c-c79abaac7711)
+  has it. — done 2026-12-17, [M11b: zone manager, zone holes, placement rule areas, thieving](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:f16ef53b-e24e-4ab7-9c0c-c79abaac7711)
 - c. Drawing: lines, arcs, rects, circles, polygons, Béziers, text, text boxes, tables, dimensions
   (aligned, orthogonal, radial, leader, centre), reference images, Import Graphics (DXF/SVG), board
   outline from footprint courtyard, point editors for each. (c1 and c2 merged 2026-11-30; c3, text, text boxes and
@@ -1487,13 +1487,16 @@ Steps (b1):
 - [x] `scripts/zones/edits.sh`: three copies, native == wasm, kicad-cli's save is ours (65/65)
 - [x] `scripts/zone-manager-test.sh` (two browsers, Cairo and WebGPU, 12/12); layout Z1 to Z8
 - [x] Gemini 4 Neon review of the new UI text and the guide
-- [ ] Every suite (`m10-all.sh`), merge, CI
+- [x] Every suite (`m10-all.sh`, 2026-12-17 6:19-9:56 PM PST (02:19-05:56Z on 12-18)): 77/80. project P20 was the
+  test's menu list (also red on master: the UX overhaul's two entries), fixed; placement failed when the ops deploy
+  restarted dockerd (05:29Z), and both pass alone (06:03-06:13Z); convert-test C6 is master's header at phone width
+  (ISSUES.md, red in M11 h's gate too). Merge, CI
 
 Steps (b2):
 - [x] The rule area dialog's placement; Generate Placement Rule Areas; Draw Copper Thieving Zone and its settings
 - [x] Gemini 4 Neon review
 - [x] Two-browser steps for them (M11, M12)
-- [ ] Every suite, merge, CI
+- [x] Every suite, merge, CI (with b1)
 
 Findings (b, 2026-12-17; details in `docs/build/m11-results.md`):
 - KiCad's Auto-assign swaps zones that nothing ranks on every run; kept as KiCad's (`docs/upstream/README.md`).
@@ -1507,7 +1510,10 @@ Findings (b, 2026-12-17; details in `docs/build/m11-results.md`):
 - The Zone Manager's rows had the net lists' `.net-row { display: flex }`, so the table's columns didn't line up.
 
 Left for later (not in b): Multi-Channel Repeat Layout and linked layouts; pcbnew's graphic zones on non-copper layers;
-Create Zone from Selection and Create Rule Area from Selection.
+Create Zone from Selection and Create Rule Area from Selection. Upstream candidates (`docs/upstream/README.md`): 0134,
+0138, Duplicate Zone onto Layer keeping the UUID, and Auto-assign never settling.
+
+**M11b done 2026-12-17.**
 
 Increment f (inspection) — done 2026-12-16 (f1-f6 merged), [M11f: inspection](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:913513ae-1f9c-4ddd-91b9-b27e7ef3ab3a);
 worktree `C:\Users\camer\.t3\worktrees\SharedCopper\m11-f-8ea0591a85ad1567` (branch `m11-f`), KiCad clone in its
