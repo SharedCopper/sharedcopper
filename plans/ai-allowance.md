@@ -109,21 +109,24 @@ No. Before launch:
       Recommended there too: a `sharedcopper-app` workspace with a spend limit at the pool, and auto-reload off.
 - [x] Built on the server: provider seam, agent loop, metering, `ai-spend` quota, pool cap, Usage row, the first
       feature (Q2), its routes (2026-12-18).
-- [ ] Built: the editor's Assistant panel (step 4).
+- [x] Built: the editor's Assistant panel (step 4; `app/src/collab/assistant-panel.ts`, `assistant-text.ts`, the guide's
+      "The Assistant"), copy reviewed by Gemini 4 Neon (2026-12-18).
 - [ ] B5 step 5 (review of agent edits) merged, if the first feature edits designs.
 - [ ] Measured cost per run for the first feature, so the allowance means a known number of runs.
 - [ ] Ops (each change needs Cameron's yes): Console workspace and spend limit, the key in jackson's secrets,
       `AI` and `QUOTAS` in jackson's compose.
 - [x] Tests (`server/test/ai-test.ts`, 2026-12-18): config, pricing, the meter and pool, the loop on a scripted
       backend, the Anthropic backend against a stand-in API, the routes over HTTP. No paid calls.
-- [ ] An e2e run of the panel against a stub provider (with step 4).
+- [x] An e2e run of the panel against a stand-in Messages API (`scripts/assistant-panel-test.sh`, sentinel, 2026-12-18).
 
 ## Steps
 
 1. [x] Answer the open questions (2026-12-16).
 2. [x] Provider seam, `AI` config, metering table, `ai-spend` quota, pool cap (server only, stub provider in tests).
 3. [x] First feature (Q2) on the server, with the Usage row, and `docs/deploy.md` (2026-12-18).
-4. [ ] **(current)** UI surface: the editor's Assistant panel (Q3: yes), copy review.
+4. [x] UI surface: the editor's Assistant panel (Q3: yes), copy review (2026-12-18).
+4a. [ ] **(current)** Merge to master: first `AI: "off"` in jackson's compose and the pin's smoke env (ops; needs
+    Cameron's yes): the new image won't start without `AI`, and Renovate deploys it on its own.
 5. [ ] Measure cost per run on a few real boards (paid calls: Cameron's yes first).
 6. [ ] Ops changes, deploy, check `/health`, try it on app.sharedcopper.com.
 
@@ -149,8 +152,17 @@ No. Before launch:
 
 - **A refused first question** empties a new conversation: the next question in it must name the design again
   (`agent.ts` prefixes the description whenever the transcript is empty, not only for a new conversation).
-- **SDK 1.22** sends beta calls to plain `/v1/messages` with the `anthropic-beta` header (no `?beta=true`).
+- **SDK 1.22** sends beta calls to plain `/v1/messages` with the `anthropic-beta` header (no `?beta=true`), and the
+  key as `Authorization: Bearer` (not `x-api-key`).
+- **Reset time in the panel:** the month resets at 00:00 UTC, the afternoon before in the Americas, so the panel shows
+  the local date and time with its zone ("Dec 31, 4:00 PM PST"), not a bare date.
 - **Example amounts** in code, tests, and docs are neutral (`pool=$50`, `ai-spend=$5`), not ours.
+
+- **A stand-in API for the e2e:** the SDK reads `ANTHROPIC_BASE_URL`, so `app/test/assistant-panel.mjs` points the
+  real backend at an in-process server that streams scripted answers: the real tools run on the board, no paid call.
+- **`AI` is required (like `QUOTAS`):** an image with this change refuses to start without it. Order: add `AI` to
+  jackson's compose and `pin.json`'s smoke env first (the old image ignores it), then merge.
+- **Mid-answer spend stop** is its own `done` stop, `spend` (not `turns`), so the panel says which limit ended it.
 
 ## Things not to do
 

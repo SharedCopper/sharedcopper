@@ -125,3 +125,30 @@ on. A folder's and a repository's switches say when review is already on above t
 settings, however it's connected; only a person signed in through the browser can.
 
 Schematic edits can't be held for review yet: with review on, an agent can only try schematic edits with `dryRun`.
+
+## The assistant
+
+On a server with the assistant turned on (app.sharedcopper.com has it), the board editor has an **Assistant** section
+in its right-hand panel, where you ask Claude about the board you have open. Open it from its heading.
+
+Claude can read the board and its project's schematic, run DRC and ERC, and look at a render of the board, using your
+permissions: it has the same read and check tools as your own agents (see
+[What an agent can do](#what-an-agent-can-do)). It's read-only and suggests changes for you to make. Any DRC or ERC it
+runs appears in the editor's report for everyone under `Claude · <your name>`.
+
+- Type a question and press **Ask** (or Enter; Shift+Enter starts a new line), or pick a suggested question. The
+  answer appears as Claude writes it, under a list of what it checked.
+- Ask a follow-up in the same box: Claude remembers the chat for a couple of hours. **New chat** starts over.
+- **Stop** ends the answer. The step Claude was on still finishes, and counts toward your allowance.
+
+Claude can be wrong: check its answers against the design before you act on them.
+
+### Your allowance
+
+The server pays for the assistant, and gives each person a monthly allowance, in US dollars. Every question counts
+toward yours, whichever organization's board it's about. The top of the section shows how much you've used and when it
+resets, and each answer shows what it used. The **Usage** card on your page (`/<your handle>#usage`) shows your monthly total and reset date too.
+
+You can ask while some of your allowance is left, so your last question of the month can go a little over. Once it's
+used up, you can ask again when the month resets (on the 1st, UTC). The server also has a monthly budget: if that runs
+out, the assistant pauses for everyone until the month resets.

@@ -219,7 +219,8 @@ export interface AiStreamEvents {
   tool_done: { name: string; ok: boolean };
   /** What this question has cost so far, micro-dollars. */
   spend: { micros: number };
-  done: { stop: "end" | "tool_use" | "max_tokens" | "refusal" | "other" | "turns" | "gone" };
+  /** turns: it took the most steps one question may; spend: the allowance or the server's budget ran out mid-answer. */
+  done: { stop: "end" | "tool_use" | "max_tokens" | "refusal" | "other" | "turns" | "spend" | "gone" };
   error: { kind: "allowance" | "paused" | "busy" | "failed"; message: string; resets?: number };
 }
 

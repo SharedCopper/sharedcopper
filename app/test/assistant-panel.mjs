@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The Assistant panel test (plans/ai-allowance.md step 4). Runs in the Playwright image on the build host, headless;
+// nothing opens on any screen, and no paid model calls: the server's Anthropic backend talks to a stand-in Messages
+// API in this process (ANTHROPIC_BASE_URL) that answers from a script. Starts the document server with a data dir,
+// AI on and a 5-cent allowance, uploads a board, opens it as "Alice" and:
+//   - the Assistant section is there (collapsed), and opens on the allowance and the starter questions
+//   - a starter question: the stand-in asks for run_drc, the server runs it on the real board (the tool's answer
+//     goes back to the model), and the answer streams in, Markdown shown as headings and lists; what it cost, and
+//     the allowance after it
+//   - what the server sent: the design named in the first message, the review tools, adaptive thinking, effort,
+//     caching, the fallback beta, the user
+//   - the allowance used up: the question box says when it's back; the server refuses before any model call
+//   - New chat clears the log; phone width: no sideways scroll
+// Writes results.json and screenshots to --out.
+//
+//   node assistant-panel.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
+//                            --out <dir> [--port 8799]
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
+import { createRequire } from "node:module";
+import { LOG_FLAGS } from "./webgpu-flags.mjs";
+import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? dflt : args[i + 1];
+};
+const out = opt("out");
+const boardPath = opt("board");
+const port = Number(opt("port", "8799"));
+await mkdir(out, { recursive: true });
+const dataDir = join(out, "data");
+
+// ---- The stand-in Messages API: each request recorded, each answer from the script (by what the last message is)
+const requests = [];
+function sse(message) {
+  const events = [
+    { type: "message_start", message: { id: message.id, type: "message", role: "assistant", model: "claude-opus-5-5", content: [], stop_reason: null, stop_sequence: null, usage: { ...message.usage, output_tokens: 1 } } },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    // (the text in pieces, as a stream has it)
+    ...message.text.match(/[\s\S]{1,12}/g).map((t) => ({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: t } })),
+    { type: "content_block_stop", index: 0 },
+    ...(message.tools ?? []).flatMap((t, n) => [
+      { type: "content_block_start", index: n + 1, content_block: { type: "tool_use", id: t.id, name: t.name, input: {} } },
+      { type: "content_block_delta", index: n + 1, delta: { type: "input_json_delta", partial_json: JSON.stringify(t.input) } },
+      { type: "content_block_stop", index: n + 1 },
+    ]),
+    { type: "message_delta", delta: { stop_reason: message.stop, stop_sequence: null }, usage: message.usage },
+    { type: "message_stop" },
+  ];
+  return events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("");
+}
+let boardId = "";
+const ANSWER = "## DRC\n\nKiCad's DRC found the board's issues. The ones to fix first:\n\n- **Clearance** near the connector\n- Unconnected items\n\nRun it again after you fix them.";
+const api = createServer((req, res) => {
+  let body = "";
+  req.on("data", (d) => (body += d));
+  req.on("end", () => {
+    const json = JSON.parse(body);
+    requests.push({ url: req.url, headers: req.headers, body: json });
+    const last = json.messages.at(-1).content;
+    const afterTool = Array.isArray(last) && last.some((c) => c.type === "tool_result");
+    // Turn 1: 0.4 cents (500 in at $4/MTok, 100 out at $20); turn 2: 5.4 cents (1,000 in, 2,500 out)
+    const message = afterTool
+      ? { id: "msg_2", text: ANSWER, stop: "end_turn", usage: { input_tokens: 1000, output_tokens: 2500, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+      : { id: "msg_1", text: "Running DRC.", tools: [{ id: "toolu_1", name: "run_drc", input: { board: boardId } }], stop: "tool_use", usage: { input_tokens: 500, output_tokens: 100, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } };
+    res.writeHead(200, { "content-type": "text/event-stream", "request-id": `req_${requests.length}` });
+    res.end(sse(message));
+  });
+});
+await new Promise((r) => api.listen(0, "127.0.0.1", r));
+const apiUrl = `http://127.0.0.1:${api.address().port}`;
+
+const serverLog = [];
+const server = spawn(
+  process.execPath,
+  withTestAccount([
+    opt("server"),
+    ...["--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir],
+    ...["--quotas", "ai-spend=$0.05", "--ai", "provider=anthropic,model=claude-opus-5-5,pool=$50"],
+  ]),
+  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "assistant-panel-test", ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_BASE_URL: apiUrl } },
+);
+server.stdout.on("data", (d) => serverLog.push(String(d)));
+server.stderr.on("data", (d) => serverLog.push(String(d)));
+await new Promise((resolve, reject) => {
+  const check = setInterval(() => {
+    if (serverLog.join("").includes("listening on")) {
+      clearInterval(check);
+      resolve();
+    }
+  }, 50);
+  server.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
+  setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
+});
+const base = `http://127.0.0.1:${port}`;
+
+const form = new FormData();
+form.set("pcb", new Blob([await readFile(boardPath)]), basename(boardPath));
+const proPath = boardPath.replace(/\.kicad_pcb$/, ".kicad_pro");
+if (existsSync(proPath)) form.set("pro", new Blob([await readFile(proPath)]), basename(proPath));
+form.set("org", TEST_ORG);
+const up = await fetch(`${base}/api/boards`, { method: "POST", body: form });
+if (!up.ok) throw new Error(`upload failed: ${up.status} ${await up.text()}`);
+const { id, url: boardUrl } = await up.json();
+boardId = id;
+
+const result = { board: basename(boardPath), id, steps: [] };
+const browser = await chromium.launch({ headless: true, args: [...LOG_FLAGS] });
+result.browser = `chromium ${browser.version()}`;
+
+const context = await browser.newContext(signedIn({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" }, "Alice"));
+const page = await context.newPage();
+const logs = [];
+page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
+page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
+await page.goto(`${base}${boardUrl}?core=full`);
+await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
+
+const ev = (fn, arg) => page.evaluate(fn, arg);
+const step = (s) => {
+  result.steps.push(s);
+  console.error(`${s.ok === false ? "FAIL" : "ok  "} ${s.name}${s.note ? ` (${s.note})` : ""}`);
+};
+const shot = (name, selector) => (selector ? page.locator(selector).screenshot({ path: join(out, `${name}.png`) }) : page.screenshot({ path: join(out, `${name}.png`) }));
+const text = (sel) => ev((s) => document.querySelector(s)?.textContent ?? null, sel);
+const ended = () => !!document.querySelector("#assistant-body .assistant-exchange:last-child :is(.assistant-cost, .assistant-error, .assistant-end)") && document.querySelector("#assistant-body .assistant-row button:first-child")?.textContent === "Ask";
+
+try {
+  // ---- 1. the section, collapsed; open: the allowance and the starters
+  await page.waitForFunction(() => !document.getElementById("assistant-panel").hidden, null, { timeout: 30000 });
+  const startsCollapsed = await ev(() => document.getElementById("assistant-panel").classList.contains("collapsed"));
+  await page.locator("#assistant-panel .panel-toggle").click();
+  const meter0 = await text("#assistant-body .assistant-meter");
+  const starters = await ev(() => [...document.querySelectorAll("#assistant-body .assistant-starters button")].map((b) => b.textContent));
+  await shot("open", "#assistant-panel");
+  step({
+    name: "the Assistant section: collapsed at first; open, the allowance and questions to start from",
+    ok: startsCollapsed && /^\$0\.00 of \$0\.05 allowance used · resets [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} · Usage$/.test(meter0 ?? "") && starters.includes("Review this board"),
+    note: JSON.stringify({ startsCollapsed, meter0, starters }),
+  });
+
+  // ---- 2. a starter question: a tool on the real board, the answer streamed and shown
+  await page.locator("#assistant-body .assistant-starters button", { hasText: "Review this board" }).click();
+  await page.waitForFunction(ended, null, { timeout: 120000 });
+  const shown = await ev(() => ({
+    question: document.querySelector("#assistant-body .assistant-question")?.textContent,
+    steps: [...document.querySelectorAll("#assistant-body .assistant-steps li")].map((l) => l.textContent),
+    heading: document.querySelector("#assistant-body .assistant-answer h4")?.textContent,
+    bullets: [...document.querySelectorAll("#assistant-body .assistant-answer ul li")].map((l) => l.textContent),
+    strong: document.querySelector("#assistant-body .assistant-answer strong")?.textContent,
+    first: document.querySelector("#assistant-body .assistant-answer p")?.textContent,
+    cost: document.querySelector("#assistant-body .assistant-cost")?.textContent,
+  }));
+  await page.waitForFunction(() => /^\$0\.05 allowance used/.test(document.querySelector("#assistant-body .assistant-meter")?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {});
+  const meter1 = await text("#assistant-body .assistant-meter");
+  await shot("answer", "#assistant-panel");
+  step({
+    name: "a starter question: DRC run on the board, the answer streamed with its headings and lists, its cost and the allowance after",
+    ok:
+      shown.question === "Review this board" &&
+      shown.steps.join("|") === "Ran DRC" &&
+      shown.first === "Running DRC." &&
+      shown.heading === "DRC" &&
+      shown.bullets.join("|") === "Clearance near the connector|Unconnected items" &&
+      shown.strong === "Clearance" &&
+      shown.cost === "This answer: $0.06" &&
+      /^\$0\.05 allowance used · resets [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} · Usage$/.test(meter1 ?? ""),
+    note: JSON.stringify({ shown, meter1 }),
+  });
+
+  // ---- 3. what the server sent the provider
+  const [r1, r2] = requests;
+  const firstText = r1?.body.messages[0].content[0].text ?? "";
+  const toolResult = r2?.body.messages.at(-1).content.find((c) => c.type === "tool_result");
+  const resultText = (toolResult?.content ?? []).map((c) => c.text ?? "").join("");
+  const toolNames = (r1?.body.tools ?? []).map((t) => t.name).sort();
+  const checks = {
+    two: requests.length === 2,
+    url: r1?.url,
+    named: firstText.startsWith("The design I have open:") && firstText.endsWith("\n\nReview this board"),
+    tools: toolNames.join(",") === "board_summary,find_items,get_item,render_board,run_drc,run_erc,schematic_summary",
+    thinking: r1?.body.thinking?.type === "adaptive",
+    effort: r1?.body.output_config?.effort === "high",
+    cache: r1?.body.cache_control?.type === "ephemeral",
+    fallbacks: r1?.body.fallbacks === "default",
+    beta: String(r1?.headers["anthropic-beta"]),
+    // (SDK 1.x sends the key as a bearer token)
+    key: r1?.headers.authorization === "Bearer sk-ant-test" || r1?.headers["x-api-key"] === "sk-ant-test",
+    user: typeof r1?.body.metadata?.user_id === "string",
+    toolResult: toolResult?.tool_use_id === "toolu_1" && toolResult.is_error === false,
+    drc: /violations/.test(resultText),
+  };
+  step({
+    name: "the requests: the design named, the review tools, adaptive thinking at high effort, caching, the fallback beta, the user; DRC's real answer sent back",
+    ok: Object.entries(checks).every(([k, v]) => (k === "url" ? /^\/v1\/messages(\?beta=true)?$/.test(v ?? "") : k === "beta" ? v.includes("server-side-fallback-2026-07-01") : v === true)),
+    note: JSON.stringify({ checks, firstText: firstText.slice(0, 200), result: resultText.slice(0, 120) }),
+  });
+
+  // ---- 4. the allowance used up: the question box says when it's back, and nothing more is sent
+  const blocked = await ev(() => {
+    const input = document.querySelector("#assistant-body .assistant-input");
+    const ask = document.querySelector("#assistant-body .assistant-row button:first-child");
+    return { disabled: input.disabled, placeholder: input.placeholder, ask: ask.disabled };
+  });
+  const cookie = signedIn({}, "Alice").storageState.cookies.filter((c) => c.domain === "127.0.0.1").map((c) => `${c.name}=${c.value}`).join("; ");
+  const refused = await fetch(`${base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ doc: id, question: "And the ERC?" }) }).then((r) => r.text());
+  await shot("allowance", "#assistant-panel");
+  step({
+    name: "the allowance used up: the question box disabled, saying when it's back; the server refuses before any model call",
+    ok: blocked.disabled && blocked.ask && /^You can ask again from [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5}$/.test(blocked.placeholder) && /"kind":"allowance"/.test(refused) && requests.length === 2,
+    note: JSON.stringify({ blocked, refused: refused.slice(-300), requests: requests.length }),
+  });
+
+  // ---- 5. New chat; phone width
+  await page.locator("#assistant-body button", { hasText: /^New chat$/ }).click();
+  const cleared = await ev(() => ({ exchanges: document.querySelectorAll("#assistant-body .assistant-exchange").length, intro: !!document.querySelector("#assistant-body .assistant-intro"), focused: document.activeElement?.classList.contains("assistant-input"), disabled: document.querySelector("#assistant-body .assistant-input").disabled }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(500);
+  const phone = await ev(() => ({ width: window.innerWidth, scroll: document.documentElement.scrollWidth }));
+  await shot("phone");
+  step({ name: "New chat clears the log and focuses the question; phone width: no sideways scroll", ok: cleared.exchanges === 0 && cleared.intro && (cleared.focused || cleared.disabled) && phone.scroll <= phone.width, note: JSON.stringify({ cleared, phone }) });
+} catch (e) {
+  result.error = String(e?.stack ?? e);
+  console.error(`FAIL ${result.error}`);
+  await shot("error").catch(() => {});
+}
+
+result.console = logs.filter((l) => /error|warn/i.test(l)).slice(-20);
+result.serverLog = serverLog.join("").split("\n").slice(-40);
+result.ok = !result.error && result.steps.every((s) => s.ok !== false);
+await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
+console.log(JSON.stringify({ ok: result.ok, error: result.error, steps: result.steps.map((s) => [s.name, s.ok !== false]) }));
+await browser.close();
+server.kill("SIGTERM");
+api.close();
+process.exit(result.ok ? 0 : 1);

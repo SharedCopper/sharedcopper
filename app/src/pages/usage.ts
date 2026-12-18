@@ -86,11 +86,11 @@ const rows = (u: OrgUsage) => [
 const aiRow = (u: OrgUsage) =>
   quotaRow({
     kind: "aiCents",
-    label: "AI assistant this month",
+    label: "Assistant usage this month",
     used: u.aiCents,
     limit: u.limits.aiCents,
     show: dollars,
-    note: h("span", {}, "What your questions to the assistant cost, on any organization's designs. Resets ", time(u.month.resets), "."),
+    note: h("span", {}, "What your questions to Claude used, on any organization's designs. This server pays for it; usage resets ", time(u.month.resets), "."),
   });
 
 /** How each limit is set in the admin's form: its label, and its unit in the box (storage in MB). */

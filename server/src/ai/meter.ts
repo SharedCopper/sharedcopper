@@ -122,7 +122,7 @@ export class AiMeter {
       const slug = org?.slug ?? orgId;
       throw new QuotaError(
         "aiCents",
-        `You've used all ${formatMicros(s.limitMicros)} of your AI assistant allowance this month; it resets ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC (usage: /${slug}#usage)`,
+        `You've used your ${formatMicros(s.limitMicros)} AI assistant allowance for this month; it resets ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC (usage: /${slug}#usage)`,
       );
     }
     const spent = await this.poolSpent(now);
@@ -132,7 +132,7 @@ export class AiMeter {
         this.log(`ai: the pool is spent for ${month.key}: ${formatMicros(spent)} of ${formatMicros(this.opts.poolMicros)} (with ${formatMicros(this.poolHeld)} held by running calls); AI is paused for everyone until it resets`);
       }
       throw new AiPausedError(
-        `The AI assistant is paused for everyone until ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC: this server's AI budget for the month is spent.`,
+        `Claude is paused for everyone until ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC: this server's monthly budget is spent.`,
         month.resets,
       );
     }

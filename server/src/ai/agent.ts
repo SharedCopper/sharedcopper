@@ -24,7 +24,9 @@ export type AiEvent =
   | { type: "tool"; name: string; input: unknown }
   | { type: "tool_done"; name: string; ok: boolean }
   | { type: "spend"; micros: number }
-  | { type: "done"; stop: AiStop | "turns" | "gone" };
+  /** turns: it took the most turns a question may; spend: the allowance or the pool ran out mid-answer; gone: the
+   *  page went away. */
+  | { type: "done"; stop: AiStop | "turns" | "spend" | "gone" };
 
 /** A feature the assistant offers: its instructions, how hard it thinks, and its tools. */
 export interface AiFeature {
@@ -106,7 +108,7 @@ export class Assistant {
    * Answer @a question from user @a userId (charged to org @a orgId) about @a subject with @a feature, telling @a emit
    * as it goes. Continues conversation @a conversationId if it's theirs and still kept (a new one otherwise).
    * Throws QuotaError or AiPausedError before the first turn when the user can't spend (later turns end the answer
-   * with done "turns" instead, after the text so far), AiBusyError while they have another question going.
+   * with done "spend" instead, after the text so far), AiBusyError while they have another question going.
    */
   async ask(o: {
     userId: string;
@@ -120,7 +122,7 @@ export class Assistant {
     /** Whether the page asking is still there (checked between turns). */
     listening: () => boolean;
   }): Promise<void> {
-    if (this.asking.has(o.userId)) throw new AiBusyError("You already have a question being answered: wait for it to finish.");
+    if (this.asking.has(o.userId)) throw new AiBusyError("Claude is still answering another question of yours. Wait for it to finish.");
     this.asking.add(o.userId);
     try {
       await this.run(o);
@@ -160,7 +162,7 @@ export class Assistant {
             throw e;
           }
           this.log(`ai: stopped ${o.userId}'s answer after ${turn} turns: ${(e as Error).message}`);
-          return o.emit({ type: "done", stop: "turns" });
+          return o.emit({ type: "done", stop: "spend" });
         }
         let t;
         try {

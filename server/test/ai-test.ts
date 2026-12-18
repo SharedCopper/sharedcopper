@@ -135,7 +135,7 @@ test("the meter: charged per org and month, the allowance and the pool", async (
   // Used up: refused, naming the allowance, its reset and where usage is shown
   await assert.rejects(
     m.admit(who.orgId, 1),
-    (e) => e instanceof QuotaError && e.quota === "aiCents" && /used all \$1\.00 of your AI assistant allowance this month; it resets 2027-01-01 00:00 UTC \(usage: \/ai-meter#usage\)/.test(e.message),
+    (e) => e instanceof QuotaError && e.quota === "aiCents" && /used your \$1\.00 AI assistant allowance for this month; it resets 2027-01-01 00:00 UTC \(usage: \/ai-meter#usage\)/.test(e.message),
   );
   const usage = await quotas.usage(who.orgId);
   assert.equal(usage.aiCents, 120);
@@ -300,7 +300,7 @@ test("the loop: a refusal, the allowance running out, a page gone, one question 
   // The allowance runs out after the first turn: the answer ends there, its tool calls answered
   script.push(() => ({ text: "Checking.", stop: "tool_use", toolCalls: [{ id: "t1", name: "run_drc", input: {} }] }));
   const ran = await ask(a, who, "review");
-  assert.deepEqual(ran.events.at(-1), { type: "done", stop: "turns" });
+  assert.deepEqual(ran.events.at(-1), { type: "done", stop: "spend" });
   // ...and the next question is refused before any call
   const before = backend.sent.length;
   await assert.rejects(ask(a, who, "more", { conversation: ran.id }), (e) => e instanceof QuotaError && e.quota === "aiCents");
@@ -584,7 +584,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   // The allowance used up: an error event naming it
   assert.deepEqual(await events(await ask("ada", { doc: "b1", question: "More?", conversation: answer[0].data.id })), [
     { event: "conversation", data: { id: answer[0].data.id } },
-    { event: "error", data: { kind: "allowance", message: "You've used all $0.01 of your AI assistant allowance this month; it resets 2027-01-01 00:00 UTC (usage: /ai-http-ada#usage)" } },
+    { event: "error", data: { kind: "allowance", message: "You've used your $0.01 AI assistant allowance for this month; it resets 2027-01-01 00:00 UTC (usage: /ai-http-ada#usage)" } },
   ]);
 
   // The provider says the credit is gone: paused
@@ -594,7 +594,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   };
   d.assistant = new Assistant({ backend, meter: d.meter, log: () => {} });
   const [, credit] = await events(await ask("ada", { doc: "b1", question: "hi" }));
-  assert.deepEqual(credit, { event: "error", data: { kind: "paused", message: "The AI assistant is paused: this server's AI credit is used up for now." } });
+  assert.deepEqual(credit, { event: "error", data: { kind: "paused", message: "Claude is paused: this server is out of API credit." } });
 
   // The pool spent: paused, until the month resets
   d.meter = meter({ aiCents: null, poolMicros: 1, now: () => DEC }).meter;

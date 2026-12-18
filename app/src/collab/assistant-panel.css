@@ -1,0 +1,156 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The Assistant (right dock, under Agent proposals; assistant-panel.ts, plans/ai-allowance.md). */
+
+.assistant-panel:not(.collapsed) {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 60%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* It is the board's: on a project page, shown with the board (as History) */
+body.project:not(.showing-board) #assistant-panel {
+  display: none;
+}
+
+.assistant-body {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.assistant-body p {
+  margin: 0;
+}
+
+.assistant-meter,
+.assistant-note,
+.assistant-cost {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.assistant-meter.paused {
+  color: var(--warn);
+}
+
+.assistant-log {
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.assistant-intro {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.assistant-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.assistant-exchange {
+  display: grid;
+  gap: 6px;
+}
+
+.assistant-question {
+  justify-self: end;
+  max-width: 90%;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.assistant-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.assistant-steps li::before {
+  content: "· ";
+}
+
+.assistant-steps li.failed {
+  color: var(--danger);
+}
+
+.assistant-answer {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.assistant-answer h3,
+.assistant-answer h4,
+.assistant-answer h5 {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+.assistant-answer ul,
+.assistant-answer ol {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.assistant-answer code {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--panel-elev);
+}
+
+.assistant-answer pre {
+  margin: 0;
+  padding: 6px;
+  border-radius: 6px;
+  background: var(--panel-elev);
+  overflow-x: auto;
+}
+
+.assistant-answer pre code {
+  padding: 0;
+  background: none;
+}
+
+.assistant-thinking,
+.assistant-end {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.assistant-error {
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.assistant-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: 12px;
+}
+
+.assistant-row {
+  display: flex;
+  gap: 6px;
+}

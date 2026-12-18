@@ -134,11 +134,11 @@ function errorEvent(e: unknown, slug: string): { kind: string; message: string; 
     console.error(`ai: ${e.kind}: ${e.message}`);
     if (e.kind === "credit") {
       console.error("ai: the provider says our credit is used up: AI answers fail until it's topped up or renews (plans/ai-allowance.md, Findings)");
-      return { kind: "paused", message: "The AI assistant is paused: this server's AI credit is used up for now." };
+      return { kind: "paused", message: "Claude is paused: this server is out of API credit." };
     }
-    if (e.kind === "busy") return { kind: "busy", message: "The AI provider is busy right now: try again in a minute." };
-    return { kind: "failed", message: "The assistant couldn't answer: the server's AI setup has a problem (its admins have the details in the log)." };
+    if (e.kind === "busy") return { kind: "busy", message: "Claude is busy right now. Try again in a minute." };
+    return { kind: "failed", message: "Claude couldn't answer: this server's setup has a problem. Server admins can find details in the server log." };
   }
   console.error(`ai: answering for ${slug} failed:`, e);
-  return { kind: "failed", message: `The assistant couldn't answer: ${(e as Error).message ?? e}` };
+  return { kind: "failed", message: `Claude couldn't answer: ${(e as Error).message ?? e}` };
 }

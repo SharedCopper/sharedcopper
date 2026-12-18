@@ -57,6 +57,7 @@ import { drawPreview, FootprintLibrary, matchCount, matchOptions, PlaceTool } fr
 import { HistoryPanel } from "./history-panel";
 import { McadPanel } from "./mcad-panel";
 import { ProposalsPanel } from "./proposals-panel";
+import { AssistantPanel } from "./assistant-panel";
 import { PropertiesInspector } from "./inspector";
 import { ItemProperties } from "./item-properties";
 import { PopupMenu } from "./menu";
@@ -1809,6 +1810,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
   });
 
+  // ---- The AI assistant (plans/ai-allowance.md): questions about the design, under the proposals; shown where the
+  // server has AI on for this user
+  const assistant = new AssistantPanel({ section: $("assistant-panel"), root: $("assistant-body"), doc, status: page.status });
+
   followViewOnly(session, (on) => {
     watchOnly = on;
     applyReadOnly();
@@ -2089,17 +2094,18 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   await display.init();
   await constraints.init(saved.constraints?.always ?? false, saved.constraints?.auto ?? true);
   const panels = new CollapsiblePanels(
-    ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel", "history-panel", "mcad-panel", "proposals-panel"].map((id) => $(id)),
+    ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel", "history-panel", "mcad-panel", "proposals-panel", "assistant-panel"].map((id) => $(id)),
     (id, collapsed) => {
       viewState.patch({ collapsed: { ...viewState.state.collapsed, [id]: collapsed } });
       if (id === "history-panel" && !collapsed) void history.open();
       if (id === "mcad-panel" && !collapsed) void mcad.load();
       if (id === "proposals-panel" && !collapsed) void proposals.load();
+      if (id === "assistant-panel" && !collapsed) void assistant.load();
     },
   );
-  // The Display and History panels start collapsed (the layer list needs the room) until the user
+  // The Display, History and Assistant panels start collapsed (the layer list needs the room) until the user
   // opens them; the history loads when its panel opens
-  const collapsed = { "display-panel": true, "history-panel": true, ...saved.collapsed };
+  const collapsed = { "display-panel": true, "history-panel": true, "assistant-panel": true, ...saved.collapsed };
   panels.apply(collapsed);
   // (its heading's count goes in the disclosure button made just now)
   mcad.render();
