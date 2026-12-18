@@ -126,7 +126,8 @@ No. Before launch:
 4. [x] UI surface: the editor's Assistant panel (Q3: yes), copy review (2026-12-18).
 4a. [ ] **(current)** Merge to master. No ops change first: without a key the assistant is off.
 5. [ ] Measure cost per run on a few real boards (paid calls: Cameron's yes first).
-6. [ ] Ops changes, deploy, check `/health`, try it on app.sharedcopper.com.
+6. [ ] Ops changes, deploy, check `/health`, try it on app.sharedcopper.com. Then say in the
+   guide ("The assistant") that app.sharedcopper.com has it.
 
 ## Open questions (recommendation first)
 
