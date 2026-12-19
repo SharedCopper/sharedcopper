@@ -2453,7 +2453,9 @@ Findings (increment h):
 
 ### M12: libraries and library editors  [PCBJam: has]  (needs M9 inc. 4)
 - a. Library tables per project and per user (`sym-lib-table`, `fp-lib-table`), project libraries
-  stored with the project; pinned kicad-symbols served like `fplib.lock`. — in progress,
+  stored with the project. (The pinned kicad-symbols have been served like `fplib.lock` since M9, and the
+  core has read a project's tables since M10; left were the table dialogs, users' own tables and
+  libraries, and live updates: [library-tables.md](library-tables.md).) — in progress,
   [M12a: library tables per project and per user, project libraries](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:aee124d0-5990-40a2-a711-385410078c3f)
   (branch `m12-a`, 2026-12-18)
 - b. Symbol editor (eeschema's `SYMBOL_EDIT_FRAME` tools, frameless): pins (pin table), units, body
