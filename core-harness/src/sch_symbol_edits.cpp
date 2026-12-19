@@ -14,18 +14,15 @@
 #include "sch_collab.h"
 #include "sch_erc.h"
 #include "sch_fields_table.h"
-#include "project_uri.h"
 #include "sch_project_items.h"
 #include "sch_setup.h"
+#include "lib_tables.h"
 #include "sch_symbols.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 
 #include <change_symbols.h>
 #include <eeschema_settings.h>
-#include <env_vars.h>
-#include <libraries/library_manager.h>
-#include <libraries/library_table.h>
 #include <lib_symbol.h>
 #include <pgm_base.h>
 #include <project.h>
@@ -39,8 +36,6 @@
 #include <settings/settings_manager.h>
 #include <string_utils.h>
 #include <template_fieldnames.h>
-
-#include <wx/filename.h>
 
 #include <nlohmann/json.hpp>
 
@@ -79,78 +74,31 @@ EESCHEMA_SETTINGS* settings()
 }
 
 
-/**
- * Where library symbols come from: the project's symbol library table first (its enabled rows that
- * are not the official library of the same name through ${KICAD10_SYMBOL_DIR}), then the official
- * libraries the page fetched (<root>/<nickname>.kicad_symdir), as LIBRARY_SOURCE does for footprints.
- */
+/// Library symbols, from the libraries of the project and the user (lib_tables.h)
 class SYMBOL_LIBS
 {
 public:
     SYMBOL_LIBS( SCHEMATIC& aSch, const std::string& aRoot ) :
-            m_root( aRoot )
+            m_libs( SHAREDCOPPER::LIB_KIND::SYMBOL, &aSch.Project(), aRoot )
     {
-        PROJECT&   prj = aSch.Project();
-        wxFileName path( prj.GetProjectPath(), wxS( "sym-lib-table" ) );
-
-        if( !path.FileExists() )
-            return;
-
-        LIBRARY_TABLE  table( path, LIBRARY_TABLE_SCOPE::PROJECT );
-        const wxString officialVar =
-                wxS( "${" ) + ENV_VAR::GetVersionedEnvVarName( wxS( "SYMBOL_DIR" ) ) + wxS( "}" );
-
-        for( const LIBRARY_TABLE_ROW& row : table.Rows() )
-        {
-            if( row.Disabled() )
-                continue;
-
-            wxString uri = row.URI();
-
-            if( uri.StartsWith( officialVar ) )
-            {
-                wxString rest = uri.Mid( officialVar.length() );
-
-                if( rest == wxS( "/" ) + row.Nickname() + wxS( ".kicad_sym" )
-                    || rest == wxS( "/" ) + row.Nickname() + wxS( ".kicad_symdir" ) )
-                {
-                    continue; // the official library of that name
-                }
-            }
-
-            // ${KIPRJMOD} is this schematic's project directory (project_uri.h)
-            m_rows[row.Nickname()] = utf8( SHAREDCOPPER::ExpandProjectUri( uri, prj ) );
-        }
     }
 
-    bool InProject( const wxString& aNickname ) const { return m_rows.count( aNickname ) > 0; }
-
-    std::string Path( const wxString& aNickname ) const
-    {
-        auto it = m_rows.find( aNickname );
-        return it != m_rows.end() ? it->second : m_root + "/" + utf8( aNickname ) + ".kicad_symdir";
-    }
-
-    bool Available( const wxString& aNickname ) const
-    {
-        wxString p = wx( Path( aNickname ) );
-        return wxFileName::DirExists( p ) || wxFileName::FileExists( p );
-    }
+    const SHAREDCOPPER::LIBRARIES& Libraries() const { return m_libs; }
 
     /// The flattened library symbol (CHANGE_SYMBOLS flattens it again: a copy), or nullptr.
     LIB_SYMBOL* Get( const LIB_ID& aId ) const
     {
-        if( !aId.IsValid() || !Available( aId.GetLibNickname() ) )
+        if( !aId.IsValid() || !m_libs.Available( aId.GetLibNickname() ) )
             return nullptr;
 
-        const LIB_SYMBOL* sym = SHAREDCOPPER::SchLibSymbol( Path( aId.GetLibNickname() ), utf8( aId.GetLibNickname() ),
+        const LIB_SYMBOL* sym = SHAREDCOPPER::SchLibSymbol( m_libs.Path( aId.GetLibNickname() ),
+                                                            utf8( aId.GetLibNickname() ),
                                                             utf8( aId.GetLibItemName() ), nullptr );
         return const_cast<LIB_SYMBOL*>( sym );
     }
 
 private:
-    std::string                     m_root;
-    std::map<wxString, std::string> m_rows;
+    SHAREDCOPPER::LIBRARIES m_libs;
 };
 
 
@@ -416,11 +364,7 @@ std::string SHAREDCOPPER::SchChangeSymbolsInfo( int aSch, const std::string& aJs
     json libs = json::array();
 
     for( const wxString& nick : nicknames )
-    {
-        libs.push_back( { { "nickname", utf8( nick ) },
-                          { "project", req.libs->InProject( nick ) },
-                          { "available", req.libs->Available( nick ) } } );
-    }
+        libs.push_back( json::parse( SHAREDCOPPER::LibNeed( req.libs->Libraries(), nick ) ) );
 
     j["libraries"] = libs;
     return j.dump();

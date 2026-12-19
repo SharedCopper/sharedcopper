@@ -9,10 +9,11 @@
 #ifndef SHAREDCOPPER_PROJECT_LIBS_H
 #define SHAREDCOPPER_PROJECT_LIBS_H
 
+#include "lib_tables.h"
+
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
 
-#include <map>
 #include <optional>
 #include <string>
 
@@ -24,40 +25,24 @@ class PROJECT;
 
 namespace SHAREDCOPPER
 {
-/// Where library footprints come from: the project's footprint library table first (as KiCad's
-/// project table hides a global library of the same name), then the official libraries' root
-/// (@a aLibRoot/<nickname>.pretty, the libraries the page fetched).
+/// Library footprints as the boards' commands load them, from the libraries of the project and the user
+/// (lib_tables.h). @a aProject: nullptr without one. @a aLibRoot holds the official libraries the page fetched.
 class LIBRARY_SOURCE
 {
 public:
-    LIBRARY_SOURCE( PROJECT* aProject, const std::string& aLibRoot );
-
-    bool InProject( const wxString& aNickname ) const { return m_project_rows.count( aNickname ) > 0; }
-
-    /// The library's folder in the core's filesystem.
-    std::string Dir( const wxString& aNickname ) const;
-
-    bool Available( const wxString& aNickname ) const;
-
-    /// The project's own libraries (enabled rows of its fp-lib-table that are not the official
-    /// library of the same name through ${KICAD10_FOOTPRINT_DIR}): nickname -> folder.
-    const std::map<wxString, std::string>& ProjectRows() const { return m_project_rows; }
-
-    /// A project library's URI as its table writes it.
-    std::string ProjectUri( const wxString& aNickname ) const
+    LIBRARY_SOURCE( PROJECT* aProject, const std::string& aLibRoot ) :
+            m_libs( LIB_KIND::FOOTPRINT, aProject, aLibRoot )
     {
-        auto it = m_project_uris.find( aNickname );
-        return it != m_project_uris.end() ? it->second : std::string();
     }
 
+    const LIBRARIES& Libraries() const { return m_libs; }
+
     /// A library footprint as LoadFootprintFromProject() gives it: new UUIDs, the library's
-    /// nickname, no nets, made ready for @a aBoard. nullptr if there is none.
-    FOOTPRINT* Load( BOARD* aBoard, const LIB_ID& aId ) const;
+    /// nickname, no nets, made ready for @a aBoard. nullptr (with @a aError) if there is none.
+    FOOTPRINT* Load( BOARD* aBoard, const LIB_ID& aId, std::string* aError = nullptr ) const;
 
 private:
-    std::string                     m_libRoot;
-    std::map<wxString, std::string> m_project_rows;
-    std::map<wxString, std::string> m_project_uris;
+    LIBRARIES m_libs;
 };
 
 /// The schematic's netlist as pcbnew (FetchNetlistFromSchematic()) and CvPcb (readSchematicNetlist())

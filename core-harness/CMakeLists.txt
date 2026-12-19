@@ -31,11 +31,12 @@ set( SHAREDCOPPER_HARNESS_LIBS
     )
 
 # The canvases both viewers draw through: KiCad's Cairo GAL into a pixel buffer, and GAL_MODERN on
-# WebGPU. Common code only (no pcbnew or eeschema headers).
+# WebGPU; and the library tables both halves read. Common code only (no pcbnew or eeschema headers).
 add_library( core_harness_view STATIC
     src/buffer_gal.cpp
     src/color_themes.cpp
     src/gpu_canvas.cpp
+    src/lib_tables.cpp
     )
 
 target_include_directories( core_harness_view PRIVATE
@@ -51,6 +52,7 @@ target_link_libraries( core_harness_view PUBLIC
     kicommon
     core
     kimath
+    nlohmann_json
     ${wxWidgets_LIBRARIES}
     Boost::headers
     )
@@ -264,6 +266,7 @@ add_library( core_harness_common STATIC
     src/decoupling.cpp
     src/design_rules.cpp
     src/footprints.cpp
+    src/fp_catalog.cpp
     src/global_edit.cpp
     src/harness.cpp
     src/headless_faces.cpp

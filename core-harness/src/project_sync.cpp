@@ -151,10 +151,7 @@ std::string SHAREDCOPPER::ProjectFootprintLibs( int aSch, const std::string& aLi
     json libs = json::array();
 
     for( const wxString& nick : nicknames )
-    {
-        libs.push_back( { { "nickname", utf8( nick ) }, { "project", source.InProject( nick ) },
-                          { "available", source.Available( nick ) } } );
-    }
+        libs.push_back( json::parse( LibNeed( source.Libraries(), nick ) ) );
 
     return json( { { "ok", true }, { "libs", libs } } ).dump();
 }

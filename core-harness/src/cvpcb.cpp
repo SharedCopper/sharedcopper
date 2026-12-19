@@ -5,6 +5,7 @@
  */
 
 #include "cvpcb.h"
+#include "fp_catalog.h"
 #include "project_libs.h"
 #include "sch_netlist.h"
 
@@ -14,8 +15,6 @@
 #include <footprint_info.h>
 #include <lib_id.h>
 #include <netlist_reader/pcb_netlist.h>
-#include <pad.h>
-#include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <project.h>
 #include <project/project_file.h>
 #include <richio.h>
@@ -147,87 +146,7 @@ std::optional<json> readCvpcbNetlist( int aSch, bool aAllowDuplicateSheetNames, 
 }
 
 
-/// The pad kinds a footprint has, as the official libraries' index names them (scripts/fplib/bundle.mjs):
-/// "smd", "tht", "mixed" or "".
-const char* padKind( const FOOTPRINT& aFp )
-{
-    bool smd = false, tht = false;
-
-    for( const PAD* pad : aFp.Pads() )
-    {
-        smd |= pad->GetAttribute() == PAD_ATTRIB::SMD;
-        tht |= pad->GetAttribute() == PAD_ATTRIB::PTH;
-    }
-
-    return smd ? ( tht ? "mixed" : "smd" ) : tht ? "tht" : "";
-}
-
-
-/// FOOTPRINT_INFO_IMPL::load() on every footprint of a library folder, one reader for the folder
-/// (@a aKind: each row also has the footprint's padKind()).
-json footprintInfoRows( const std::string& aLibDir, std::string* aError, bool aKind = false )
-{
-    json rows = json::array();
-
-    try
-    {
-        PCB_IO_KICAD_SEXPR io;
-        wxArrayString      names;
-        wxString           path = wx( aLibDir );
-
-        io.FootprintEnumerate( names, path, false );
-
-        // KiCad's footprint order within a library (FOOTPRINT_INFO's operator<)
-        std::vector<wxString> sorted( names.begin(), names.end() );
-        std::sort( sorted.begin(), sorted.end(),
-                   []( const wxString& a, const wxString& b )
-                   {
-                       return StrNumCmp( a, b, CMP_T::CASE_SENSITIVE ) < 0;
-                   } );
-
-        for( const wxString& name : sorted )
-        {
-            const FOOTPRINT* fp = io.GetEnumeratedFootprint( path, name );
-
-            if( !fp ) // FOOTPRINT_INFO_IMPL::load(): a malformed footprint has no pads
-            {
-                rows.push_back( { utf8( name ), "", "", 0 } );
-
-                if( aKind )
-                    rows.back().push_back( "" );
-
-                continue;
-            }
-
-            rows.push_back( { utf8( name ), utf8( fp->GetLibDescription() ), utf8( fp->GetKeywords() ),
-                              fp->GetNumberedPadCount() } );
-
-            if( aKind )
-                rows.back().push_back( padKind( *fp ) );
-        }
-    }
-    catch( const IO_ERROR& e )
-    {
-        *aError = utf8( e.What() );
-        return nullptr;
-    }
-
-    return rows;
-}
-
 } // namespace
-
-
-std::string SHAREDCOPPER::FootprintInfoRows( const std::string& aLibDir )
-{
-    std::string err;
-    json        rows = footprintInfoRows( aLibDir, &err );
-
-    if( rows.is_null() )
-        return errorReply( err ).dump();
-
-    return json( { { "ok", true }, { "footprints", rows } } ).dump();
-}
 
 
 std::string SHAREDCOPPER::CvpcbSetFootprintInfo( const std::string& aJson )
@@ -264,49 +183,50 @@ std::string SHAREDCOPPER::CvpcbSymbols( int aSch, const std::string& aLibRoot, b
     if( std::optional<json> err = readCvpcbNetlist( aSch, aAllowDuplicateSheetNames, *netlist ) )
         return err->dump();
 
-    // The footprint list (CVPCB_MAINFRAME::LoadFootprintFiles()): the project's own libraries, then
-    // the official ones the project table does not hide
-    PROJECT*        project = SchProject( aSch );
-    LIBRARY_SOURCE  source( project, aLibRoot );
-    auto            list = std::make_unique<CACHED_FOOTPRINT_LIST>();
-    json            errors = json::array();
+    // The footprint list (CVPCB_MAINFRAME::LoadFootprintFiles()): the project's and the user's own libraries, then
+    // the official ones under the nicknames the tables give them
+    PROJECT*              project = SchProject( aSch );
+    LIBRARIES             libs( LIB_KIND::FOOTPRINT, project, aLibRoot );
+    auto                  list = std::make_unique<CACHED_FOOTPRINT_LIST>();
+    json                  errors = json::array();
+    std::vector<wxString> nicknames;
 
-    for( const auto& [nickname, dir] : source.ProjectRows() )
+    for( const LIBRARY_ENTRY& lib : libs.Own() )
     {
-        // (KiCad's own message, with the URI as the table writes it: the folder it expands to
-        // depends on where the core runs)
-        if( !source.Available( nickname ) )
-        {
-            errors.push_back( { { "library", utf8( nickname ) },
-                                { "error", utf8( wxString::Format( _( "Footprint library '%s' not found." ),
-                                                                   wx( source.ProjectUri( nickname ) ) ) ) } } );
-            continue;
-        }
+        nicknames.push_back( lib.nickname );
 
-        std::string err;
-        json        rows = footprintInfoRows( dir, &err );
+        // (the message names the URI as the table writes it: the folder it expands to depends on where the core
+        // runs)
+        std::string err = utf8( lib.error );
+        json        rows = err.empty() ? FootprintRows( lib.path, &err ) : json();
 
         if( rows.is_null() )
         {
-            errors.push_back( { { "library", utf8( nickname ) }, { "error", err } } );
+            errors.push_back( { { "library", utf8( lib.nickname ) }, { "error", LibMessage( lib, err ) } } );
             continue;
         }
 
         for( const json& r : rows )
         {
-            list->Add( nickname, wx( r[0].get<std::string>() ), wx( r[1].get<std::string>() ),
+            list->Add( lib.nickname, wx( r[0].get<std::string>() ), wx( r[1].get<std::string>() ),
                        wx( r[2].get<std::string>() ), r[3].get<unsigned>() );
         }
     }
 
-    std::set<wxString> official;
+    std::map<wxString, std::vector<wxString>> official;
 
     for( const OFFICIAL_ROW& r : g_official )
     {
-        official.insert( r.nickname );
+        auto [it, added] = official.try_emplace( r.nickname );
 
-        if( !source.InProject( r.nickname ) )
-            list->Add( r.nickname, r.name, r.doc, r.keywords, r.pads );
+        if( added )
+        {
+            it->second = libs.NicknamesOf( r.nickname );
+            nicknames.insert( nicknames.end(), it->second.begin(), it->second.end() );
+        }
+
+        for( const wxString& nickname : it->second )
+            list->Add( nickname, r.name, r.doc, r.keywords, r.pads );
     }
 
     list->Sort();
@@ -334,10 +254,7 @@ std::string SHAREDCOPPER::CvpcbSymbols( int aSch, const std::string& aLibRoot, b
             others.insert( aNickname );
     };
 
-    for( const auto& [nickname, dir] : source.ProjectRows() )
-        process( nickname );
-
-    for( const wxString& nickname : official )
+    for( const wxString& nickname : nicknames )
         process( nickname );
 
     json libraries = json::array();
@@ -346,8 +263,13 @@ std::string SHAREDCOPPER::CvpcbSymbols( int aSch, const std::string& aLibRoot, b
     {
         for( const wxString& nickname : *set )
         {
-            libraries.push_back( { { "nickname", utf8( nickname ) }, { "project", source.InProject( nickname ) },
-                                   { "pinned", set == &pinned } } );
+            LIBRARY_ENTRY entry;
+            const char*   scope = "official";
+
+            if( libs.Find( nickname, &entry ) && !entry.stock )
+                scope = entry.scope == LIB_SCOPE::PROJECT ? "project" : "user";
+
+            libraries.push_back( { { "nickname", utf8( nickname ) }, { "scope", scope }, { "pinned", set == &pinned } } );
         }
     }
 
@@ -485,53 +407,4 @@ std::string SHAREDCOPPER::CvpcbAssign( int aSch, const std::string& aRequestJson
     netlist.FormatCvpcbNetlist( &sf );
 
     return SchAssignFootprints( aSch, sf.GetString() );
-}
-
-
-std::string SHAREDCOPPER::CvpcbLibraryDir( int aSch, const std::string& aLibRoot, const std::string& aNickname )
-{
-    LIBRARY_SOURCE source( SchProject( aSch ), aLibRoot );
-    return source.Dir( wx( aNickname ) );
-}
-
-
-std::string SHAREDCOPPER::ProjectFootprintCatalog( int aSch, const std::string& aLibRoot )
-{
-    PROJECT* project = SchProject( aSch );
-
-    if( !project )
-        return errorReply( "bad schematic handle" ).dump();
-
-    // Read again on each call: the project's libraries are its files, which change under the page
-    LIBRARY_SOURCE source( project, aLibRoot );
-    json           libs = json::array();
-
-    for( const auto& [nickname, dir] : source.ProjectRows() )
-    {
-        json lib = { { "nickname", utf8( nickname ) }, { "uri", source.ProjectUri( nickname ) } };
-
-        if( !source.Available( nickname ) )
-        {
-            // (KiCad's own message, as Assign Footprints gives it)
-            lib["error"] = utf8( wxString::Format( _( "Footprint library '%s' not found." ),
-                                                   wx( source.ProjectUri( nickname ) ) ) );
-            lib["footprints"] = json::array();
-            libs.push_back( lib );
-            continue;
-        }
-
-        std::string err;
-        json        rows = footprintInfoRows( dir, &err, true );
-
-        if( rows.is_null() )
-        {
-            lib["error"] = err;
-            rows = json::array();
-        }
-
-        lib["footprints"] = rows;
-        libs.push_back( lib );
-    }
-
-    return json( { { "ok", true }, { "libs", libs } } ).dump();
 }

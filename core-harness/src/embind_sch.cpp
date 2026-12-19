@@ -66,10 +66,13 @@
  *   the board, projectUpdateSchematicDefaults(), projectUpdateSchematic(sch, h, optsJson, dryRun) ->
  *   ops on the schematic, projectRelinkFootprints(h, sch, libRoot) -> ops on the board
  *
- * Assign Footprints (cvpcb.h; CvPcb's model): footprintInfoRows(libDir), cvpcbSetFootprintInfo(json),
+ * Assign Footprints (cvpcb.h; CvPcb's model): cvpcbSetFootprintInfo(json),
  *   cvpcbSymbols(sch, libRoot, allowDuplicateSheetNames), cvpcbFootprints(sch, requestJson),
- *   cvpcbAssign(sch, requestJson) -> ops on the schematic, cvpcbLibraryDir(sch, libRoot, nickname),
- *   projectFootprintCatalog(sch, libRoot) (the board's footprint chooser and Change Footprint)
+ *   cvpcbAssign(sch, requestJson) -> ops on the schematic
+ *
+ * Symbol libraries (sch_symbols.h; the tables and footprint libraries are in embind.cpp):
+ *   libSymbolCatalog(sch, libRoot), libFilesChanged() (their files changed), schProjectDir(sch) (the
+ *   project's folder, for the files of its libraries)
  *
  * Symbol Fields Table and BOM (sch_fields_table.h; the dialog's model, kicad-cli's BOM jobs):
  *   schFieldsTableOpen(sch, requestJson), schFieldsTableView(sch), schFieldsTableDo(sch, actionsJson)
@@ -204,6 +207,14 @@ void schFree( int aHandle )
 
     g_schDirs.erase( aHandle );
     g_schRoots.erase( aHandle );
+}
+
+
+/// The project's folder in the virtual filesystem (the files schLoad() wrote)
+std::string schProjectDir( int aHandle )
+{
+    auto it = g_schDirs.find( aHandle );
+    return it != g_schDirs.end() ? it->second : std::string();
 }
 
 
@@ -347,13 +358,14 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "projectUpdateSchematic", &SHAREDCOPPER::ProjectUpdateSchematic );
     emscripten::function( "projectRelinkFootprints", &SHAREDCOPPER::ProjectRelinkFootprints );
     // Assign Footprints (cvpcb.h)
-    emscripten::function( "footprintInfoRows", &SHAREDCOPPER::FootprintInfoRows );
     emscripten::function( "cvpcbSetFootprintInfo", &SHAREDCOPPER::CvpcbSetFootprintInfo );
     emscripten::function( "cvpcbSymbols", &SHAREDCOPPER::CvpcbSymbols );
     emscripten::function( "cvpcbFootprints", &SHAREDCOPPER::CvpcbFootprints );
     emscripten::function( "cvpcbAssign", &SHAREDCOPPER::CvpcbAssign );
-    emscripten::function( "cvpcbLibraryDir", &SHAREDCOPPER::CvpcbLibraryDir );
-    emscripten::function( "projectFootprintCatalog", &SHAREDCOPPER::ProjectFootprintCatalog );
+    // Library tables, the symbol half (lib_tables.h, sch_symbols.h)
+    emscripten::function( "libSymbolCatalog", &SHAREDCOPPER::LibSymbolCatalog );
+    emscripten::function( "libFilesChanged", &SHAREDCOPPER::LibFilesChanged );
+    emscripten::function( "schProjectDir", &schProjectDir );
     // Symbol Fields Table and BOM (sch_fields_table.h)
     emscripten::function( "schFieldsTableOpen", &SHAREDCOPPER::SchFieldsTableOpen );
     emscripten::function( "schFieldsTableView", &SHAREDCOPPER::SchFieldsTableView );

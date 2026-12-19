@@ -25,8 +25,8 @@ namespace SHAREDCOPPER
 /// false, "overrideLocks": false, "updateFields": true, "removeExtraFields": false}.
 std::string ProjectUpdatePcbDefaults();
 
-/// The footprint libraries the schematic's symbols name: {"ok", "libs": [{"nickname", "project":
-/// bool (the project's table names it), "available": bool}]} or the netlist's error (as below).
+/// The footprint libraries the schematic's symbols name: {"ok", "libs": [{"nickname", "available": bool,
+/// "official"? (the served library it is), "error"? (why there is none)}]} or the netlist's error (as below).
 std::string ProjectFootprintLibs( int aSch, const std::string& aLibRoot );
 
 /// Update PCB from Schematic: the schematic's netlist into the board through BOARD_NETLIST_UPDATER

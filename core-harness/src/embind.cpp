@@ -136,6 +136,11 @@
  *   mcadExport(h, optsJson) -> the board's mechanical and copper geometry,
  *   mcadApply(h, changesJson) -> ops (one commit) and each change's result
  *
+ * Library tables (lib_tables.h; kind "symbol" | "footprint", sch 0 without a project, the user's tables in
+ * $SHAREDCOPPER_USER_LIBS): libTableRead(kind, text) -> rows, libTableWrite(kind, rowsJson) -> text or the row to
+ *   correct, libTableStatus(kind, sch, libRoot, rowsJson), libCheck(kind, path), libTableRowFor(kind, uri), libFind(kind, sch, libRoot,
+ *   nickname) -> path; libFootprintCatalog(sch, libRoot), footprintInfoRows(libDir) (fp_catalog.h)
+ *
  * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
  *   footprintPreview(libDir, name), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
  *   editExchangeFootprints(h, libRoot, requestJson) -> ops (Change/Update Footprints),
@@ -172,6 +177,7 @@
 #include "collab.h"
 #include "decoupling.h"
 #include "footprints.h"
+#include "fp_catalog.h"
 #include "design_rules.h"
 #include "project_file.h"
 #include "harness.h"
@@ -537,6 +543,15 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "version", &version );
     emscripten::function( "freeBoard", &freeBoard );
     emscripten::function( "setEnv", &setEnv );
+    // Library tables and the footprints of libraries (lib_tables.h, fp_catalog.h)
+    emscripten::function( "libTableRead", &SHAREDCOPPER::LibTableRead );
+    emscripten::function( "libTableWrite", &SHAREDCOPPER::LibTableWrite );
+    emscripten::function( "libTableStatus", &SHAREDCOPPER::LibTableStatus );
+    emscripten::function( "libCheck", &SHAREDCOPPER::LibCheck );
+    emscripten::function( "libTableRowFor", &SHAREDCOPPER::LibTableRowFor );
+    emscripten::function( "libFind", &SHAREDCOPPER::LibFind );
+    emscripten::function( "libFootprintCatalog", &SHAREDCOPPER::LibFootprintCatalog );
+    emscripten::function( "footprintInfoRows", &SHAREDCOPPER::FootprintInfoRows );
     emscripten::function( "fontIndex", &fontIndex );
 
     emscripten::function( "projectFileWithBoard", &SHAREDCOPPER::ProjectFileWithBoard );

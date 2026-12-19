@@ -540,37 +540,20 @@ std::string SHAREDCOPPER::EditExchangeFootprints( int aBoard, const std::string&
         return errorJson( "the request needs exchanges or match" ).dump();
     }
 
-    // As PCB_BASE_FRAME::LoadFootprint: the library footprint as the library adapter loads it
-    // (new UUIDs, the library's nickname, no nets), made ready for this board. With the project's
-    // schematic open in this core ("sch": its handle), its footprint library table first, as
-    // pcbnew's project table hides a global library of the same name (project_libs.h)
-    std::string                     loadError;
-    std::optional<LIBRARY_SOURCE>   source;
-    int                             schHandle = req.value( "sch", 0 );
-
-    // (through headless_app.h: the board module has no schematic)
-    PROJECT* schProject = schHandle && HeadlessFaces().schProject ? HeadlessFaces().schProject( schHandle ) : nullptr;
-
-    if( schProject )
-        source.emplace( schProject, aLibRoot );
+    // As PCB_BASE_FRAME::LoadFootprint: the library footprint as the library adapter loads it (new UUIDs, the
+    // library's nickname, no nets), made ready for this board, from the libraries of the project whose schematic
+    // is open in this core ("sch": its handle) and the user (project_libs.h)
+    std::string    loadError;
+    LIBRARY_SOURCE source( LibProject( req.value( "sch", 0 ) ), aLibRoot );
 
     auto loader = [&]( const LIB_ID& aId ) -> FOOTPRINT*
     {
-        std::string dir = source ? source->Dir( aId.GetLibNickname() )
-                                 : aLibRoot + "/" + utf8( aId.GetLibNickname() ) + ".pretty";
-        std::unique_ptr<FOOTPRINT> fp = loadFootprint( dir, utf8( aId.GetLibItemName() ), &loadError );
+        FOOTPRINT* fp = source.Load( board, aId, &loadError );
 
-        if( !fp )
-            return nullptr;
+        if( fp )
+            fp->ClearAllNets();
 
-        LIB_ID id = fp->GetFPID();
-        id.SetLibNickname( aId.GetLibNickname() );
-        fp->SetFPID( id );
-        fp->SetParent( nullptr );
-        fp->SetParentGroup( nullptr );
-        fp->ClearAllNets();
-        PrepareLibraryFootprint( board, fp.get() );
-        return fp.release();
+        return fp;
     };
 
     // Every library footprint must exist before anything changes (the dialog would skip a missing

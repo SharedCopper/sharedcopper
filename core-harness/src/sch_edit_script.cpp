@@ -1140,10 +1140,10 @@ std::string SHAREDCOPPER::RunSchEditScript( int aA, int aS, int aB, const std::s
 
             for( const json& lib : info.value( "libraries", json::array() ) )
             {
-                if( !lib.value( "available", false ) && !lib.value( "project", false ) )
+                if( !lib.value( "available", false ) && lib.contains( "official" ) )
                 {
                     std::string error;
-                    symlibPath( lib.value( "nickname", "" ), &error );
+                    symlibPath( lib["official"], &error );
                 }
             }
 

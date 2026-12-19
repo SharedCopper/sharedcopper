@@ -1,0 +1,279 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Fri, 18 Dec 2026 19:13:05 -0800
+Subject: [PATCH] Library tables: check a table's rows without the grid
+
+The library table dialogs tidy and check a table before they save it: rows
+without a library path go, nicknames and paths are trimmed, and every row
+needs a legal nickname of its own. The checks read and wrote the grid and
+put up a message box from inside the loop.
+
+Move them to LIBRARY_TABLE::Verify(), which says which row is wrong and
+why. LIB_TABLE_GRID_TRICKS::VerifyTable() calls it and keeps the dialog.
+A duplicate nickname's row is now reported on the nickname column, as the
+other nickname errors are (it was the Enable column since the column
+order changed).
+
+Assisted-by: Claude Code
+---
+ common/lib_table_grid_tricks.cpp        | 66 +++----------------------
+ common/libraries/library_table.cpp      | 57 +++++++++++++++++++++
+ include/libraries/library_table.h       | 17 +++++++
+ qa/tests/common/test_library_tables.cpp | 44 +++++++++++++++++
+ 4 files changed, 126 insertions(+), 58 deletions(-)
+
+diff --git a/common/lib_table_grid_tricks.cpp b/common/lib_table_grid_tricks.cpp
+index efb655a58571db475f58fb735892275a1ddfe82b..93b51ebb444167b844dbc236cefb19affafd1d7c 100644
+--- a/common/lib_table_grid_tricks.cpp
++++ b/common/lib_table_grid_tricks.cpp
+@@ -24,7 +24,6 @@
+ #include <wx/clipbrd.h>
+ #include <wx/log.h>
+ #include <wx/msgdlg.h>
+-#include <lib_id.h>
+ 
+ 
+ static bool isGridReadOnly( WX_GRID* aGrid )
+@@ -525,71 +524,22 @@ void LIB_TABLE_GRID_TRICKS::MoveDownHandler( WX_GRID* aGrid )
+ bool LIB_TABLE_GRID_TRICKS::VerifyTable( WX_GRID* aGrid, bool aSupportsVisibilityColumn,
+                                          std::function<void( int aRow, int aCol )> aErrorHandler )
+ {
+-    wxWindow*                  topLevelParent = wxGetTopLevelParent( aGrid );
+     LIB_TABLE_GRID_DATA_MODEL* model = static_cast<LIB_TABLE_GRID_DATA_MODEL*>( aGrid->GetTable() );
+-    wxString                   msg;
+ 
+-    for( int r = 0; r < model->GetNumberRows(); )
++    // The grid has to know about the rows Verify() would drop
++    for( int r = model->GetNumberRows() - 1; r >= 0; --r )
+     {
+-        wxString nick = model->GetValue( r, COL_NICKNAME ).Trim( false ).Trim();
+-        wxString uri  = model->GetValue( r, COL_URI ).Trim( false ).Trim();
+-        unsigned illegalCh = 0;
+-
+-        if( !uri )
+-        {
+-            // Silently nuke rows that have no libraray URI
++        if( model->GetValue( r, COL_URI ).Trim( false ).Trim().IsEmpty() )
+             model->DeleteRows( r, 1 );
+-        }
+-        else if( !nick || ( illegalCh = LIB_ID::FindIllegalLibraryNameChar( nick ) ) )
+-        {
+-            if( !nick )
+-                msg = _( "Library must have a nickname." );
+-            else
+-                msg = wxString::Format( _( "Illegal character '%c' in nickname '%s'." ), illegalCh, nick );
+-
+-            aErrorHandler( r, COL_NICKNAME );
+-
+-            KICAD_MESSAGE_DIALOG errdlg( topLevelParent, msg, _( "Library Nickname Error" ) );
+-            errdlg.ShowModal();
+-            return false;
+-        }
+-        else
+-        {
+-            // set the trimmed values back into the table so they get saved to disk.
+-            model->SetValue( r, COL_NICKNAME, nick );
+-            model->SetValue( r, COL_URI, uri );
+-
+-            if( !aSupportsVisibilityColumn )
+-            {
+-            // Make sure to not save an inappropriate hidden flag
+-                model->SetValue( r, COL_VISIBLE, wxS( "1" ) );
+-            }
+-
+-            ++r;        // this row was OK.
+-        }
+     }
+ 
+-    // check for duplicate nickNames
+-    for( int r1 = 0; r1 < model->GetNumberRows() - 1; ++r1 )
++    if( std::optional<LIBRARY_TABLE_PROBLEM> problem = model->Table().Verify( aSupportsVisibilityColumn ) )
+     {
+-        wxString nick1 = model->GetValue( r1, COL_NICKNAME );
+-
+-        for( int r2 = r1 + 1; r2 < model->GetNumberRows(); ++r2 )
+-        {
+-            wxString nick2 = model->GetValue( r2, COL_NICKNAME );
++        aErrorHandler( (int) problem->row, COL_NICKNAME );
+ 
+-            if( nick1 == nick2 )
+-            {
+-                msg = wxString::Format( _( "Multiple libraries cannot share the same nickname ('%s')." ), nick1 );
+-
+-                // go to the lower of the two rows, it is technically the duplicate:
+-                aErrorHandler( r2, 1 );
+-
+-                KICAD_MESSAGE_DIALOG errdlg( topLevelParent, msg, _( "Library Nickname Error" ) );
+-                errdlg.ShowModal();
+-                return false;
+-            }
+-        }
++        KICAD_MESSAGE_DIALOG errdlg( wxGetTopLevelParent( aGrid ), problem->message, _( "Library Nickname Error" ) );
++        errdlg.ShowModal();
++        return false;
+     }
+ 
+     return true;
+diff --git a/common/libraries/library_table.cpp b/common/libraries/library_table.cpp
+index 6c981304b128cc7a1855d60932d0052356773f8d..8bbc8c38aa4bde74fb0668e5d4d43fedb3c81eb8 100644
+--- a/common/libraries/library_table.cpp
++++ b/common/libraries/library_table.cpp
+@@ -24,6 +24,7 @@
+ #include <limits>
+ 
+ #include <kiplatform/io.h>
++#include <lib_id.h>
+ #include <libraries/library_table.h>
+ #include <libraries/library_table_parser.h>
+ #include <richio.h>
+@@ -240,6 +241,62 @@ LIBRARY_TABLE_ROW& LIBRARY_TABLE::InsertRow()
+ }
+ 
+ 
++std::optional<LIBRARY_TABLE_PROBLEM> LIBRARY_TABLE::Verify( bool aSupportsHidden )
++{
++    for( size_t r = 0; r < m_rows.size(); )
++    {
++        LIBRARY_TABLE_ROW& row = m_rows[r];
++        wxString           nick = UnescapeString( row.Nickname() ).Trim( false ).Trim();
++        wxString           uri = wxString( row.URI() ).Trim( false ).Trim();
++
++        if( uri.IsEmpty() )
++        {
++            // Silently nuke rows that have no library URI
++            m_rows.erase( m_rows.begin() + r );
++            continue;
++        }
++
++        if( nick.IsEmpty() )
++            return LIBRARY_TABLE_PROBLEM{ r, _( "Library must have a nickname." ) };
++
++        if( unsigned illegalCh = LIB_ID::FindIllegalLibraryNameChar( nick ) )
++        {
++            return LIBRARY_TABLE_PROBLEM{
++                r, wxString::Format( _( "Illegal character '%c' in nickname '%s'." ), illegalCh, nick )
++            };
++        }
++
++        // set the trimmed values back into the table so they get saved to disk.
++        row.SetNickname( EscapeString( nick, CTX_LIBID ) );
++        row.SetURI( uri );
++
++        // Make sure to not save an inappropriate hidden flag
++        if( !aSupportsHidden )
++            row.SetHidden( false );
++
++        ++r;
++    }
++
++    // check for duplicate nickNames
++    for( size_t r1 = 0; r1 < m_rows.size(); ++r1 )
++    {
++        for( size_t r2 = r1 + 1; r2 < m_rows.size(); ++r2 )
++        {
++            if( m_rows[r1].Nickname() == m_rows[r2].Nickname() )
++            {
++                // the lower of the two rows is technically the duplicate
++                return LIBRARY_TABLE_PROBLEM{
++                    r2, wxString::Format( _( "Multiple libraries cannot share the same nickname ('%s')." ),
++                                          UnescapeString( m_rows[r1].Nickname() ) )
++                };
++            }
++        }
++    }
++
++    return std::nullopt;
++}
++
++
+ bool LIBRARY_TABLE::HasRow( const wxString& aNickname ) const
+ {
+     for( const LIBRARY_TABLE_ROW& row : m_rows )
+diff --git a/include/libraries/library_table.h b/include/libraries/library_table.h
+index 872e3c0da8dfe281970580c8e4d12b1341c42a3f..ac2a78004623edc35a064b5122858726a031a44e 100644
+--- a/include/libraries/library_table.h
++++ b/include/libraries/library_table.h
+@@ -148,6 +148,14 @@ typedef std::deque<LIBRARY_TABLE_ROW>::iterator       LIBRARY_TABLE_ROWS_ITER;
+ typedef std::deque<LIBRARY_TABLE_ROW>::const_iterator LIBRARY_TABLE_ROWS_CITER;
+ 
+ 
++/// Why a library table can't be saved as it stands
++struct KICOMMON_API LIBRARY_TABLE_PROBLEM
++{
++    size_t   row; ///< the row to correct
++    wxString message;
++};
++
++
+ class KICOMMON_API LIBRARY_TABLE
+ {
+ public:
+@@ -232,6 +240,15 @@ public:
+     std::optional<LIBRARY_TABLE_ROW*> Row( const wxString& aNickname );
+     std::optional<const LIBRARY_TABLE_ROW*> Row( const wxString& aNickname ) const;
+ 
++    /**
++     * Tidies and checks the rows before the table is saved, as the library table dialogs do: a row without a library
++     * path is dropped, nicknames and paths are trimmed, and each row needs a legal nickname of its own.
++     *
++     * @param aSupportsHidden is false when this type of library has no visibility setting: a hidden flag is cleared
++     * @return the first row that can't be saved, or nullopt when the table is good
++     */
++    std::optional<LIBRARY_TABLE_PROBLEM> Verify( bool aSupportsHidden );
++
+     /// @param aOverwriteChanged writes even when the file changed on disk since it was loaded
+     LIBRARY_RESULT<void> Save( bool aOverwriteChanged = false );
+ 
+diff --git a/qa/tests/common/test_library_tables.cpp b/qa/tests/common/test_library_tables.cpp
+index 52dcbcb457325b23fde1d2893404ebd01477f088..ef79ff007497cd75339d50344f6be47773449072 100644
+--- a/qa/tests/common/test_library_tables.cpp
++++ b/qa/tests/common/test_library_tables.cpp
+@@ -910,4 +910,48 @@ BOOST_AUTO_TEST_CASE( QuotedTextRoundTripsEscapes )
+ }
+ 
+ 
++/**
++ * The library table dialogs' checks before a table is saved, without their grid.
++ */
++BOOST_AUTO_TEST_CASE( VerifyTidiesAndChecksRows )
++{
++    LIBRARY_TABLE table( true, wxEmptyString, LIBRARY_TABLE_SCOPE::PROJECT );
++    table.SetType( LIBRARY_TABLE_TYPE::FOOTPRINT );
++
++    auto add = [&]( const wxString& aNickname, const wxString& aUri )
++    {
++        LIBRARY_TABLE_ROW& row = table.InsertRow();
++        row.SetNickname( aNickname );
++        row.SetURI( aUri );
++        row.SetHidden( true );
++    };
++
++    add( wxS( "dropped" ), wxS( "  " ) );
++    add( wxS( " one " ), wxS( " ${KIPRJMOD}/one.pretty " ) );
++    add( wxS( "two" ), wxS( "${KIPRJMOD}/two.pretty" ) );
++
++    BOOST_CHECK( !table.Verify( false ) );
++    BOOST_REQUIRE_EQUAL( table.Rows().size(), 2 );
++    BOOST_CHECK_EQUAL( table.Rows()[0].Nickname(), wxS( "one" ) );
++    BOOST_CHECK_EQUAL( table.Rows()[0].URI(), wxS( "${KIPRJMOD}/one.pretty" ) );
++    BOOST_CHECK( !table.Rows()[0].Hidden() );
++
++    add( wxS( "two" ), wxS( "${KIPRJMOD}/again.pretty" ) );
++    std::optional<LIBRARY_TABLE_PROBLEM> problem = table.Verify( true );
++    BOOST_REQUIRE( problem );
++    BOOST_CHECK_EQUAL( problem->row, 2 );
++    BOOST_CHECK( table.Rows()[2].Hidden() );
++
++    table.Rows()[2].SetNickname( wxS( "a:b" ) );
++    problem = table.Verify( true );
++    BOOST_REQUIRE( problem );
++    BOOST_CHECK_EQUAL( problem->row, 2 );
++
++    table.Rows()[0].SetNickname( wxEmptyString );
++    problem = table.Verify( true );
++    BOOST_REQUIRE( problem );
++    BOOST_CHECK_EQUAL( problem->row, 0 );
++}
++
++
+ BOOST_AUTO_TEST_SUITE_END()

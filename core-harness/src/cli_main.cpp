@@ -55,6 +55,7 @@
 #include "autoroute.h"
 #include "cvpcb.h"
 #include "footprints.h"
+#include "fp_catalog.h"
 #include "harness.h"
 #include "headless_app.h"
 #include "import_board.h"
@@ -65,6 +66,7 @@
 #include "sch_collab.h"
 #include "sch_edit_script.h"
 #include "sch_exports.h"
+#include "sch_symbols.h"
 #include "schematic.h"
 #include "selection_script.h"
 #include "viewer.h"
@@ -113,7 +115,8 @@ static int usage()
                      "sch netlist IN OUT.net | sch nets IN OUT.json | sch fidelity IN OUT.json | "
                      "sch edit SCRIPT OUT A S B | "
                      "project sync SCRIPT OUT LIBROOT A.kicad_pcb S.kicad_pcb B.kicad_pcb | "
-                     "fplib info LIBROOT OUT.json VERSION\n" );
+                     "fplib info LIBROOT OUT.json VERSION | "
+                     "libs SCRIPT.json OUT.json FPROOT SYMROOT [PROJECT.kicad_sch]\n" );
     return 2;
 }
 
@@ -417,6 +420,50 @@ int main( int argc, char** argv )
         std::ofstream( argv[4], std::ios::binary )
                 << nlohmann::json{ { "version", argv[5] }, { "footprints", rows } }.dump();
         result = nlohmann::json{ { "ok", true }, { "libraries", libs.size() }, { "footprints", rows.size() } }.dump();
+    }
+    else if( cmd == "libs" && ( argc == 6 || argc == 7 ) )
+    {
+        // The library tables' calls (lib_tables.h), as the page makes them: [{"call", "kind", "text" | "rows" |
+        // "uri" | "nickname" | "path"}], one answer each
+        int h = argc == 7 ? SHAREDCOPPER::SchLoad( wxString::FromUTF8( argv[6] ), true, &err ) : 0;
+
+        if( argc == 7 && !h )
+        {
+            fprintf( stderr, "load failed: %s\n", err.ToStdString().c_str() );
+            return 1;
+        }
+
+        nlohmann::json script = nlohmann::json::parse( readText( argv[2] ) );
+        nlohmann::json answers = nlohmann::json::array();
+
+        for( const nlohmann::json& step : script )
+        {
+            const std::string call = step.at( "call" ), kind = step.value( "kind", "footprint" );
+            const char*       root = kind == "symbol" ? argv[5] : argv[4];
+            std::string       r;
+
+            if( call == "read" )
+                r = SHAREDCOPPER::LibTableRead( kind, step.at( "text" ) );
+            else if( call == "write" )
+                r = SHAREDCOPPER::LibTableWrite( kind, step.at( "rows" ).dump() );
+            else if( call == "status" )
+                r = SHAREDCOPPER::LibTableStatus( kind, h, root, step.at( "rows" ).dump() );
+            else if( call == "check" )
+                r = SHAREDCOPPER::LibCheck( kind, step.at( "path" ) );
+            else if( call == "rowFor" )
+                r = SHAREDCOPPER::LibTableRowFor( kind, step.at( "uri" ) );
+            else if( call == "find" )
+                r = SHAREDCOPPER::LibFind( kind, h, root, step.at( "nickname" ) );
+            else if( call == "catalog" )
+                r = kind == "symbol" ? SHAREDCOPPER::LibSymbolCatalog( h, root ) : SHAREDCOPPER::LibFootprintCatalog( h, root );
+            else
+                r = "{\"ok\": false, \"error\": \"unknown call\"}";
+
+            answers.push_back( nlohmann::json::parse( r ) );
+        }
+
+        std::ofstream( argv[3], std::ios::binary ) << answers.dump( 1 ) << "\n";
+        result = nlohmann::json{ { "ok", true }, { "calls", answers.size() } }.dump();
     }
     else if( cmd == "sch" && argc >= 4 )
     {

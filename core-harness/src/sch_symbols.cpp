@@ -7,6 +7,7 @@
  * symbol editor's Export SVG). Compiled against eeschema's headers only (as schematic.cpp).
  */
 
+#include "lib_tables.h"
 #include "sch_symbols.h"
 
 #include <default_values.h>
@@ -14,6 +15,7 @@
 #include <ki_exception.h>
 #include <lib_id.h>
 #include <lib_symbol.h>
+#include <libraries/library_manager.h>
 #include <locale_io.h>
 #include <pgm_base.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
@@ -29,7 +31,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <map>
+#include <vector>
 
 using json = nlohmann::json;
 
@@ -51,13 +55,103 @@ std::map<std::string, std::unique_ptr<LIB_SYMBOL>>& cache()
 
 
 /// One plugin for every library: its cache holds the library last read
-SCH_IO_KICAD_SEXPR& plugin()
+std::unique_ptr<SCH_IO_KICAD_SEXPR>& plugin()
 {
-    static SCH_IO_KICAD_SEXPR io;
+    static std::unique_ptr<SCH_IO_KICAD_SEXPR> io;
+
+    if( !io )
+        io = std::make_unique<SCH_IO_KICAD_SEXPR>();
+
     return io;
 }
 
+
+/// Every symbol of a library: rows of [name, description, keywords, units, power], by name. null with
+/// @a aError set if the library can't be read.
+json symbolRows( const std::string& aLibPath, std::string* aError )
+{
+    json rows = json::array();
+
+    try
+    {
+        // (a reader of its own: this one's cache is the library last drawn from)
+        SCH_IO_KICAD_SEXPR       io;
+        std::vector<LIB_SYMBOL*> symbols;
+        io.EnumerateSymbolLib( symbols, wxString::FromUTF8( aLibPath ) );
+
+        for( const LIB_SYMBOL* sym : symbols )
+        {
+            rows.push_back( { utf8( sym->GetName() ), utf8( sym->GetDescription() ), utf8( sym->GetKeyWords() ),
+                              sym->GetUnitCount(), sym->IsPower() } );
+        }
+    }
+    catch( const IO_ERROR& e )
+    {
+        *aError = utf8( e.What() );
+        return nullptr;
+    }
+
+    std::sort( rows.begin(), rows.end(),
+               []( const json& a, const json& b )
+               {
+                   return a[0] < b[0];
+               } );
+    return rows;
+}
+
+
+/// The library table dialog's status for a symbol library
+std::string checkLibrary( const std::string& aPath )
+{
+    std::string err;
+    return symbolRows( aPath, &err ).is_null() ? err : std::string();
+}
+
+
+[[maybe_unused]] const bool g_registered =
+        SHAREDCOPPER::SetLibraryCheck( SHAREDCOPPER::LIB_KIND::SYMBOL, checkLibrary );
+
 } // namespace
+
+
+void SHAREDCOPPER::LibFilesChanged()
+{
+    cache().clear();
+    plugin().reset();
+
+    // (ERC and DRC read the active project's tables through KiCad's manager)
+    Pgm().GetLibraryManager().ProjectChanged();
+}
+
+
+std::string SHAREDCOPPER::LibSymbolCatalog( int aSch, const std::string& aLibRoot )
+{
+    LIBRARIES tables( LIB_KIND::SYMBOL, LibProject( aSch ), aLibRoot );
+    json      libs = json::array(), errors = json::array();
+
+    for( const LIBRARY_ENTRY& entry : tables.Own() )
+    {
+        std::string err = utf8( entry.error );
+        json        rows = err.empty() ? symbolRows( entry.path, &err ) : json();
+        json        lib = { { "nickname", utf8( entry.nickname ) },
+                            { "scope", entry.scope == LIB_SCOPE::PROJECT ? "project" : "user" },
+                            { "uri", utf8( entry.uri ) },
+                            { "hidden", entry.hidden },
+                            { "symbols", rows.is_null() ? json::array() : rows } };
+
+        if( rows.is_null() )
+            lib["error"] = LibMessage( entry, err );
+
+        libs.push_back( lib );
+    }
+
+    for( const wxString& e : tables.TableErrors() )
+        errors.push_back( utf8( e ) );
+
+    return json( { { "ok", true }, { "libs", libs }, { "official", json::parse( tables.OfficialJson() ) },
+                   { "tableErrors", errors } } )
+            .dump();
+}
 
 
 const LIB_SYMBOL* SHAREDCOPPER::SchLibSymbol( const std::string& aLibPath, const std::string& aLib,
@@ -71,7 +165,7 @@ const LIB_SYMBOL* SHAREDCOPPER::SchLibSymbol( const std::string& aLibPath, const
 
     try
     {
-        LIB_SYMBOL* sym = plugin().LoadSymbol( wxString::FromUTF8( aLibPath ), wxString::FromUTF8( aName ) );
+        LIB_SYMBOL* sym = plugin()->LoadSymbol( wxString::FromUTF8( aLibPath ), wxString::FromUTF8( aName ) );
 
         if( !sym )
         {

@@ -20,9 +20,17 @@ class LIB_SYMBOL;
 namespace SHAREDCOPPER
 {
 /// The flattened library symbol @a aName of the library @a aLib (its nickname) at @a aLibPath, or
-/// null with *aError set. Cached by path and name (the library files do not change).
+/// null with *aError set. Cached by path and name until LibFilesChanged().
 const LIB_SYMBOL* SchLibSymbol( const std::string& aLibPath, const std::string& aLib, const std::string& aName,
                                 std::string* aError );
+
+/// The library files changed: read them again.
+void LibFilesChanged();
+
+/// The project's and the user's own symbol libraries with their symbols, as LibFootprintCatalog()
+/// (fp_catalog.h) gives footprints: "libs": [{"nickname", "scope", "uri", "hidden", "error"?, "symbols": [[name,
+/// description, keywords, units, power]]}].
+std::string LibSymbolCatalog( int aSch, const std::string& aLibRoot );
 
 /// What the chooser shows of a symbol: {"ok", "lib", "name", "description", "keywords", "value",
 /// "footprint", "datasheet", "units", "unitNames": [...], "bodyStyles", "bodyStyleNames": [...] (De
