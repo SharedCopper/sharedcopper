@@ -28,7 +28,8 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 export LC_ALL=C TZ=UTC
 
-# KiCad's global footprint table names the official libraries where SharedCopper's page has them
+# KiCad's global footprint table names the official libraries where SharedCopper's page has them, and so does its
+# variable for them, as an install sets it (a project's table may name them through an older version's: video's)
 cfg=$OUT/cfg
 for v in "$cfg" "$cfg/10.99"; do
   mkdir -p "$v"
@@ -42,7 +43,7 @@ for v in "$cfg" "$cfg/10.99"; do
   } >"$v/fp-lib-table"
   printf '(sym_lib_table\n  (version 7)\n)\n' >"$v/sym-lib-table"
 done
-ocli() { in_image native env "KICAD_CONFIG_HOME=$cfg" "LD_LIBRARY_PATH=$ORACLE/lib" "$ORACLE/bin/kicad-cli" "$@"; }
+ocli() { in_image native env "KICAD_CONFIG_HOME=$cfg" "KICAD10_FOOTPRINT_DIR=$LIBROOT" "LD_LIBRARY_PATH=$ORACLE/lib" "$ORACLE/bin/kicad-cli" "$@"; }
 
 status=0
 for pcb in "${projects[@]}"; do
@@ -80,7 +81,7 @@ EOF
   printf '# kiapi.common.commands.SaveDocument\ndocument { type: DOCTYPE_PCB board_filename: "%s.kicad_pcb" }\n' "$name" >"$d/save.txt"
   sock=$d/api.sock
   in_image native bash -c "
-    export KICAD_CONFIG_HOME='$cfg' LD_LIBRARY_PATH='$ORACLE/lib'
+    export KICAD_CONFIG_HOME='$cfg' KICAD10_FOOTPRINT_DIR='$LIBROOT' LD_LIBRARY_PATH='$ORACLE/lib'
     '$ORACLE/bin/kicad-cli' api-server --socket '$sock' '$d/kicad/$name.kicad_pcb' >'$d/server.log' 2>&1 &
     srv=\$!
     python3 -I '$ROOT/scripts/project-sync/api_client.py' '$sock' '$SRC/api/proto' '$d/import.txt' '$d/save.txt' >'$d/api.txt' 2>&1

@@ -909,9 +909,13 @@ try {
       await alice.page.fill("#sch-symbol-chooser input[type=search]", "GND");
       await alice.page.waitForTimeout(400);
       // eeschema's P filters by the power flag (most power symbols are in the power library, not all)
-      const onlyPower = await alice.page.evaluate(() => {
+      // (the project's own power symbols too, marked)
+      const onlyPower = await alice.page.evaluate(async () => {
+        const symbols = window.sharedcopper.project.symbols;
         const listed = [...window.sharedcopper.project.chooser.list.querySelectorAll(".sym-name")].map((e) => e.textContent);
-        const power = new Set(window.sharedcopper.project.symbols.index.symbols.filter((s) => s[5]).map((s) => `${s[0]}:${s[1]}`));
+        const power = new Set(symbols.index.symbols.filter((s) => s[5]).map((s) => `${s[0]}:${s[1]}`));
+        const own = (await symbols.core.request("sharedcopper.libs.v1.Symbols", {})).libs;
+        for (const l of own) for (const [name, , , , isPower] of l.symbols) if (isPower) power.add(`${l.nickname}:${name} · ${l.scope}`);
         return listed.length > 0 && listed.every((n) => power.has(n)) && listed.includes("power:GND");
       });
       await pickSymbol("power", "GND");
