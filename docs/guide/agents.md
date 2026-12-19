@@ -128,8 +128,8 @@ Schematic edits can't be held for review yet: with review on, an agent can only 
 
 ## The assistant
 
-On a server with the assistant turned on, the board editor has an **Assistant** section in its right-hand panel, where
-you ask Claude about the board you have open. Open it from its heading.
+On a server with the assistant turned on (app.sharedcopper.com has it), the board editor has an **Assistant** section
+in its right-hand panel, where you ask Claude about the board you have open. Open it from its heading.
 
 Claude can read the board and its project's schematic, run DRC and ERC, and look at a render of the board, using your
 permissions: it has the same read and check tools as your own agents (see

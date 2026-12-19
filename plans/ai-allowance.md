@@ -8,9 +8,9 @@ in the ops repo's compose file, not here.
 
 ## Status
 
-**Building** (2026-12-18, Cameron: "start the build"; he'll hand over an API key from the org the credits are
-linked to). Worktree `.claude/worktrees/ai-allowance` (branch `worktree-ai-allowance`, off `origin/master` `cae0a5e`);
-lands on master step by step. Not live. See "Ready to go live?" below.
+**On at app.sharedcopper.com** since 2026-12-18 4:57 PM PST (ops `10aee29e`, image `e3548811`): signed out, `GET /api/ai`
+answers `signed-out`, not `off`. Not yet tried there with a real question (step 7). Built in the worktree
+`.claude/worktrees/ai-allowance` (branch `worktree-ai-allowance`).
 
 ## Environment
 
@@ -101,19 +101,18 @@ lands on master step by step. Not live. See "Ready to go live?" below.
 
 ## Ready to go live?
 
-No. Before launch:
+It is live (2026-12-18). The launch list:
 
 - [x] Credits are Console API credits (2026-12-16).
-- [ ] Console (Cameron): an API key from the org the Ultra credits are linked to (he'll provide it; 2026-12-18).
-      Recommended there too: a `sharedcopper-app` workspace with a spend limit at the pool, and auto-reload off.
+- [x] Console (Cameron): an API key for jackson only (2026-12-18).
+- [ ] Recommended there too (Cameron, optional): a `sharedcopper-app` workspace with a spend limit at the pool, and auto-reload off.
 - [x] Built on the server: provider seam, agent loop, metering, `ai-spend` quota, pool cap, Usage row, the first
       feature (Q2), its routes (2026-12-18).
 - [x] Built: the editor's Assistant panel (step 4; `app/src/collab/assistant-panel.ts`, `assistant-text.ts`, the guide's
       "The Assistant"), copy reviewed by Gemini 4 Neon (2026-12-18).
 - [ ] B5 step 5 (review of agent edits) merged, if the first feature edits designs.
 - [x] Measured cost per run for the first feature, so the allowance means a known number of runs.
-- [ ] Ops (each change needs Cameron's yes): Console workspace and spend limit, the key in jackson's secrets,
-      `AI` and `QUOTAS` in jackson's compose.
+- [x] Ops: the key in jackson's secrets, `AI` and `QUOTAS` in jackson's compose (2026-12-18).
 - [x] Tests (`server/test/ai-test.ts`, 2026-12-18): config, pricing, the meter and pool, the loop on a scripted
       backend, the Anthropic backend against a stand-in API, the routes over HTTP. No paid calls.
 - [x] An e2e run of the panel against a stand-in Messages API (`scripts/assistant-panel-test.sh`, sentinel, 2026-12-18).
@@ -127,8 +126,9 @@ No. Before launch:
 4a. [x] Merged to master (2026-12-18). No ops change first: without a key the assistant is off.
 5. [x] Measured cost per run on demo projects (paid, 2026-12-18; amounts aren't kept in this public repo). It
    turned up two fixes: see Findings, "Tool output is the cost" and "The pool's holds".
-6. [ ] **(current)** Ops changes, deploy, check `/health`, try it on app.sharedcopper.com. Then say in the
-   guide ("The assistant") that app.sharedcopper.com has it.
+6. [x] Ops changes, deploy, `/health` checked, and the guide ("The assistant") says app.sharedcopper.com has it
+   (2026-12-18).
+7. [ ] **(current)** Try one real review on app.sharedcopper.com (a paid call: Cameron's yes first).
 
 ## Open questions (recommendation first)
 
