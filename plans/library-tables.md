@@ -31,10 +31,10 @@ KiCad's hides it); a library change reaching open pages without reloading them.
    opened: KiCad's "changed on disk" question (`ConfirmOverwrite`), asked inline.
 2. **Open pages take the new files in place.** An import that only changes libraries and library tables sends the files
    into each page's core and drops its library caches; anything else reloads the page, as before.
-3. **A user's tables are stored with their account** (`user_library_tables`, `user_library_files`, blobs under
-   `users/<id>/`): `sym-lib-table` and `fp-lib-table` in KiCad's format, the libraries they uploaded, and the switches
-   for single official libraries (KiCad's `m_LibOverrides`). Files count in their personal storage quota and go with the
-   account. No table yet: KiCad's default global table (one nested row "KiCad" naming the stock table).
+3. **A user's tables are stored with their account** (`user_library_files`, blobs under `users/<id>/blobs/`): `sym-lib-table` and `fp-lib-table` in KiCad's format, the libraries they uploaded, and the switches
+   for single official libraries (KiCad's `m_LibOverrides`). Files count in their personal storage quota, and their rows go
+   with the account. The page takes them in one request (`GET /api/me/libraries?contents=1`), when it first uses a
+   library. No table yet: KiCad's default global table (one nested row "KiCad" naming the stock table).
 4. **Precedence is KiCad's** (`LIBRARY_MANAGER::listRows`): the user's rows in order, the nested KiCad table, then the
    project's rows replacing a global one of the same nickname, disabled or not. Only then is a disabled row dropped.
 5. **A project opened by someone without the library** (its row is only in another user's table): as desktop KiCad.
@@ -49,14 +49,28 @@ KiCad's hides it); a library change reaching open pages without reloading them.
 
 ## Steps
 
-- [ ] KiCad patch 0142: `LIB_TABLE_GRID_TRICKS::VerifyTable`'s checks as `LIBRARY_TABLE::Verify` (no GUI)
-- [ ] Core: `lib_tables.{h,cpp}` (the one resolver; parse, verify and format, row status), both callers moved to it,
-      symbol catalog, cache reset, files into an open project
-- [ ] Smoke: precedence, refusals, KiCad's round trip of a saved table; native == wasm
-- [ ] Server: `expect` on imports; users' libraries (API, quota, account deletion); tests
-- [ ] App: Manage Symbol Libraries…, Manage Footprint Libraries…; in-place library updates; choosers read every scope
-- [ ] Two-client test on Cairo and WebGPU; gate steps and map
-- [ ] Gemini 4 Neon review; guide, deploy and protocol docs
-- [ ] Tiered gate, merge, CI image build, parity.md
+- [x] KiCad patch 0142: `LIB_TABLE_GRID_TRICKS::VerifyTable`'s checks as `LIBRARY_TABLE::Verify` (no GUI)
+- [x] Core: `lib_tables.{h,cpp}` (the one resolver; parse, verify and format, row status), both callers moved to it,
+      `fp_catalog`, symbol catalog, cache reset, upload check
+- [x] Smoke `scripts/library-tables/smoke.sh`: precedence, refusals, pristine kicad-cli finds the same libraries;
+      native == wasm. `scripts/project-libs-test.sh` (its script moved to the new calls)
+- [x] Server: `expect` on imports; users' libraries (`user-libs.ts`, `/api/me/libraries`, quota); unit tests
+- [x] `scripts/import-test.sh`, every step (three `expect` checks in it)
+- [x] App written: `libraries.ts`, `collab/library-tables-dialog.ts`, choosers and panels, in-place updates
+- [x] `scripts/library-tables-test.sh cairo webgpu` (T1-T11, 12/12 on both); `update-files` (no reload for libraries now)
+- [ ] Gemini 4 Neon review: failed 2026-12-18 7:45 PM PST, Antigravity quota used up (resets about 1:50 PM PST 2026-12-19); run it again, no other model; guide page `libraries.md`, deploy, protocol, build and upstream docs written
+- [ ] Full gate, merge, CI image build, parity.md
 
 ## Findings
+
+- The first smoke run (2026-12-18) failed 71 of 992 checks, with native == wasm and the pristine kicad-cli's ERC
+  agreeing: an unknown nickname came back as an official library when KiCad's own table was in the core.
+  `LIBRARIES::Find()` now guesses an official library from its name only while that table isn't there, and a page loads
+  KiCad's two tables before it reads any library, so "isn't in the project's library table or in yours" is right.
+- KiCad's demo `simulation/amplifier-ac` has a `sym-lib-table` without rows: a table may be empty.
+- `gate-steps.py` picks every step for this change (`cli_main.cpp`, embind, `project_libs`), so its gate is the full suite.
+- `app/src/collab/session.ts` also runs in Node (`update-pcb.ts`), so it may import only types: an extensionless runtime
+  import fails there (`ERR_MODULE_NOT_FOUND`) while the app builds. `scripts/import-test.sh flow text annotation` catches it;
+  the gate doesn't run it.
+- `scripts/testboards/esp-xb2-import.sh` makes a `new/` without the project file and Castellated_1x1, so import-test's
+  store, flow and browser steps fail on it; a complete fixture is needed.
