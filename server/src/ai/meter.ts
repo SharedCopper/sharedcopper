@@ -3,21 +3,22 @@
 // What AI use costs, and who may spend more (plans/ai-allowance.md). Every model call is admitted first and charged
 // after:
 //
-//  - Each user's allowance is their personal org's ai-spend quota (quotas.ts): a call is admitted while the org has
+//  - Each user's allowance is their personal org's ai-credits quota (quotas.ts): a call is admitted while the org has
 //    some of it left, so the last call of a month may go over by at most one call's cost (a user runs one question
 //    at a time: agent.ts).
 //  - The pool is the server's: the most all AI use may cost in a calendar month (UTC; AI's pool=). It's real money,
 //    so a call is admitted only if its worst case (all its input, its whole max_tokens out) still fits under it, with
 //    every call still running counted at its worst case too. A call that only the running ones leave no room for waits
 //    for them (they nearly always cost far less than their worst case); one that wouldn't fit without them is refused.
-//  - A call's cost is charged from what the provider reports it used (pricing.ts), one ai_calls row each (for
-//    reconciling with the provider's bill) and the org's month in ai_spend.
+//  - A call's cost is worked out from what the provider reports it used (pricing.ts), in dollars, and charged to the
+//    org in credits (AI's credit=, config.ts): one ai_calls row each with both (the dollars for the pool and for
+//    reconciling with the provider's bill), and the org's month in ai_credits. Users only ever see credits.
 
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import type { AccountsDb } from "../accounts-db.ts";
 import * as t from "../db/schema.ts";
 import { monthOf, QuotaError, type Quotas } from "../quotas.ts";
-import { costMicros, formatMicros, type AttemptUsage } from "./pricing.ts";
+import { costMicros, formatCredits, formatMicros, type AttemptUsage } from "./pricing.ts";
 
 /** AI is paused for everyone until the month resets: the pool is spent (or the provider says our credit is). */
 export class AiPausedError extends Error {
@@ -48,18 +49,19 @@ export interface AiCall {
 
 /** An admitted call's hold on the allowance and the pool, until it's charged or released. */
 export interface AiReservation {
-  /** Charge what the call used (and let go of its hold); its cost in micro-dollars. */
+  /** Charge what the call used (and let go of its hold); the credits charged. */
   charge(call: AiCall): Promise<number>;
   /** Let go of the hold without charging (the call never reached the provider). */
   release(): void;
 }
 
-/** A user's AI standing: what they've spent of their allowance this month, and whether AI is paused for everyone. */
+/** A user's AI standing: what they've used of their allowance this month, and whether AI is paused for everyone. */
 export interface AiStanding {
-  spentMicros: number;
-  /** Null: no limit. */
-  limitMicros: number | null;
-  /** When the month's spend resets (ms since the epoch). */
+  /** Credits (fractional). */
+  used: number;
+  /** Credits. Null: no limit. */
+  limit: number | null;
+  /** When the month's use resets (ms since the epoch). */
   resets: number;
   /** AI is paused for everyone until then: the pool is spent. */
   paused: boolean;
@@ -70,6 +72,8 @@ export interface AiMeterOptions {
   quotas: Quotas;
   /** The pool: the most the server spends on AI in a calendar month (UTC), micro-dollars. */
   poolMicros: number;
+  /** How much of the provider's price one credit covers, micro-dollars. */
+  creditMicros: number;
   now?: () => number;
   log?: (msg: string) => void;
 }
@@ -105,10 +109,9 @@ export class AiMeter {
   /** Org @a orgId's standing now. */
   async standing(orgId: string): Promise<AiStanding> {
     const now = this.now();
-    const cents = (await this.opts.quotas.limits(orgId)).aiCents;
     return {
-      spentMicros: await this.opts.quotas.aiMicros(orgId, now),
-      limitMicros: cents === null ? null : cents * 10_000,
+      used: await this.opts.quotas.aiCredits(orgId, now),
+      limit: (await this.opts.quotas.limits(orgId)).aiCredits,
       resets: monthOf(now).resets,
       paused: (await this.poolSpent(now)) >= this.opts.poolMicros,
     };
@@ -144,12 +147,12 @@ export class AiMeter {
     const now = this.now();
     const month = monthOf(now);
     const s = await this.standing(orgId);
-    if (s.limitMicros !== null && s.spentMicros >= s.limitMicros) {
+    if (s.limit !== null && s.used >= s.limit) {
       const org = await this.opts.accounts.orgById(orgId);
       const slug = org?.slug ?? orgId;
       throw new QuotaError(
-        "aiCents",
-        `You've used your ${formatMicros(s.limitMicros)} AI assistant allowance for this month; it resets ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC (usage: /${slug}#usage)`,
+        "aiCredits",
+        `You've used your ${formatCredits(s.limit)} for the AI assistant this month; they reset ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC (usage: /${slug}#usage)`,
       );
     }
     const spent = await this.poolSpent(now);
@@ -166,10 +169,12 @@ export class AiMeter {
     return spent + this.poolHeld + boundMicros <= this.opts.poolMicros;
   }
 
-  /** Record @a call and add its cost to its org's month; its cost, micro-dollars. */
+  /** Record @a call and add its credits to its org's month; the credits. */
   private async charge(call: AiCall): Promise<number> {
     const at = this.now();
     const micros = call.attempts.reduce((sum, a) => sum + costMicros(a, this.log), 0);
+    // (rounded up to a thousandth of a credit)
+    const milliCredits = Math.ceil((micros * 1000) / this.opts.creditMicros);
     const sumOf = (k: keyof Omit<AttemptUsage, "model">) => call.attempts.reduce((n, a) => n + a[k], 0);
     const d = this.opts.accounts.drizzle;
     await d
@@ -188,18 +193,19 @@ export class AiMeter {
         cacheWriteTokens: sumOf("cacheWrite5m") + sumOf("cacheWrite1h"),
         cacheReadTokens: sumOf("cacheRead"),
         micros,
+        milliCredits,
         providerId: call.providerId,
       })
       .run();
-    if (micros > 0) {
+    if (milliCredits > 0) {
       const month = monthOf(at).key;
       await d
-        .insert(t.aiSpend)
-        .values({ orgId: call.orgId, month, micros })
-        .onConflictDoUpdate({ target: [t.aiSpend.orgId, t.aiSpend.month], set: { micros: sql`${t.aiSpend.micros} + ${micros}` } })
+        .insert(t.aiCredits)
+        .values({ orgId: call.orgId, month, milliCredits })
+        .onConflictDoUpdate({ target: [t.aiCredits.orgId, t.aiCredits.month], set: { milliCredits: sql`${t.aiCredits.milliCredits} + ${milliCredits}` } })
         .run();
     }
-    return micros;
+    return milliCredits / 1000;
   }
 
   /** Org @a orgId's calls this month (for the server's admin and tests). */

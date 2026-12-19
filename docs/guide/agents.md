@@ -139,16 +139,20 @@ runs appears in the editor's report for everyone under `Claude · <your name>`.
 - Type a question and press **Ask** (or Enter; Shift+Enter starts a new line), or pick a suggested question. The
   answer appears as Claude writes it, under a list of what it checked.
 - Ask a follow-up in the same box: Claude remembers the chat for a couple of hours. **New chat** starts over.
-- **Stop** ends the answer. The step Claude was on still finishes, and counts toward your allowance.
+- **Stop** ends the answer. The step Claude was on still finishes, and uses credits.
 
 Claude can be wrong: check its answers against the design before you act on them.
 
-### Your allowance
+### Your credits
 
-The server pays for the assistant, and gives each person a monthly allowance, in US dollars. Every question counts
-toward yours, whichever organization's board it's about. The top of the section shows how much you've used and when it
-resets, and each answer shows what it used. The **Usage** card on your page (`/<your handle>#usage`) shows your monthly total and reset date too.
+Each person gets a number of credits to use every month. Every question uses some of yours, whichever organization's
+board it's about: big boards, and questions that take more checking, use more. The top of the section shows how many
+you've used and when they reset, and each answer shows what it used. The **Usage** card on your page
+(`/<your handle>#usage`) shows your monthly total and reset date too.
 
-You can ask while some of your allowance is left, so your last question of the month can go a little over. Once it's
-used up, you can ask again when the month resets (on the 1st, UTC). The server also has a monthly budget: if that runs
-out, the assistant pauses for everyone until the month resets.
+You can ask while you have credits left, so your last question of the month can go a little over. Once they're used up,
+you can ask again when the month resets (on the 1st, UTC). The server also has a monthly budget: if that runs out, the
+assistant pauses for everyone until the month resets.
+
+Credits aren't money. They can't be bought, transferred, or exchanged for cash, and unused ones don't carry over to the
+next month. How many you get, and how many a question uses, can change.

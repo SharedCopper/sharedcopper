@@ -2,7 +2,7 @@
 // The Assistant panel test (plans/ai-allowance.md step 4). Runs in the Playwright image on the build host, headless;
 // nothing opens on any screen, and no paid model calls: the server's Anthropic backend talks to a stand-in Messages
 // API in this process (ANTHROPIC_BASE_URL) that answers from a script. Starts the document server with a data dir,
-// AI on and a 5-cent allowance, uploads a board, opens it as "Alice" and:
+// AI on and 5 credits of 1 cent, uploads a board, opens it as "Alice" and:
 //   - the Assistant section is there (collapsed), and opens on the allowance and the starter questions
 //   - a starter question: the stand-in asks for run_drc, the server runs it on the real board (the tool's answer
 //     goes back to the model), and the answer streams in, Markdown shown as headings and lists; what it cost, and
@@ -83,7 +83,7 @@ const server = spawn(
   withTestAccount([
     opt("server"),
     ...["--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir],
-    ...["--quotas", "ai-spend=$0.05", "--ai", "provider=anthropic,model=claude-opus-5-5,pool=$50"],
+    ...["--quotas", "ai-credits=5", "--ai", "provider=anthropic,model=claude-opus-5-5,pool=$50,credit=$0.01"],
   ]),
   { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "assistant-panel-test", ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_BASE_URL: apiUrl } },
 );
@@ -142,7 +142,7 @@ try {
   await shot("open", "#assistant-panel");
   step({
     name: "the Assistant section: collapsed at first; open, the allowance and questions to start from",
-    ok: startsCollapsed && /^\$0\.00 of \$0\.05 allowance used · resets [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} · Usage$/.test(meter0 ?? "") && starters.includes("Review this board"),
+    ok: startsCollapsed && /^0 of 5 credits used · resets [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} · Usage$/.test(meter0 ?? "") && starters.includes("Review this board"),
     note: JSON.stringify({ startsCollapsed, meter0, starters }),
   });
 
@@ -158,7 +158,7 @@ try {
     first: document.querySelector("#assistant-body .assistant-answer p")?.textContent,
     cost: document.querySelector("#assistant-body .assistant-cost")?.textContent,
   }));
-  await page.waitForFunction(() => /^\$0\.05 allowance used/.test(document.querySelector("#assistant-body .assistant-meter")?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {});
+  await page.waitForFunction(() => /^All 5 credits used/.test(document.querySelector("#assistant-body .assistant-meter")?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {});
   const meter1 = await text("#assistant-body .assistant-meter");
   await shot("answer", "#assistant-panel");
   step({
@@ -170,8 +170,8 @@ try {
       shown.heading === "DRC" &&
       shown.bullets.join("|") === "Clearance near the connector|Unconnected items" &&
       shown.strong === "Clearance" &&
-      shown.cost === "This answer: $0.06" &&
-      /^\$0\.05 allowance used · resets [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} · Usage$/.test(meter1 ?? ""),
+      shown.cost === "This answer: 5 credits" &&
+      /^All 5 credits used · resets [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} · Usage$/.test(meter1 ?? ""),
     note: JSON.stringify({ shown, meter1 }),
   });
 

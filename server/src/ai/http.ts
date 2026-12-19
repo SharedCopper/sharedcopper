@@ -69,8 +69,8 @@ async function status(d: AiHttp, req: IncomingMessage, doc: string): Promise<AiS
     on: true,
     model: d.assistant.model,
     org: org.slug,
-    spentCents: s.spentMicros / 10_000,
-    limitCents: s.limitMicros === null ? null : s.limitMicros / 10_000,
+    usedCredits: s.used,
+    limitCredits: s.limit,
     resets: s.resets,
     paused: s.paused,
   };

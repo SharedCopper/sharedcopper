@@ -2,7 +2,8 @@
 //
 // What a model call costs (plans/ai-allowance.md): the provider's list prices per model, in US dollars per million
 // tokens, turned into integer micro-dollars (1 USD = 1,000,000) so sums never drift. A model missing from the table is
-// priced at the dearest one here and logged: an allowance may run out early, but it never runs over.
+// priced at the dearest one here and logged: an allowance may run out early, but it never runs over. Users are charged
+// in credits (meter.ts), never shown these.
 
 /** One model's list prices, USD per million tokens. */
 export interface ModelPrice {
@@ -62,7 +63,10 @@ export function boundMicros(model: string, inputTokens: number, maxOutput: numbe
   return Math.ceil(inputTokens * Math.max(p.input, p.cacheWrite5m, p.cacheWrite1h) + maxOutput * p.output);
 }
 
-/** Micro-dollars as dollars and cents ("$1.23"; under a cent: "<$0.01"). */
+/** An allowance in words ("1 credit", "1,500 credits"). */
+export const formatCredits = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "credit" : "credits"}`;
+
+/** Micro-dollars as dollars and cents ("$1.23"; under a cent: "<$0.01"), for the server's log. */
 export function formatMicros(micros: number): string {
   if (micros > 0 && micros < 10_000) return "<$0.01";
   return `$${(micros / 1e6).toFixed(2)}`;

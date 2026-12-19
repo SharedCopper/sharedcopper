@@ -31,6 +31,8 @@ answers `signed-out`, not `off`. Not yet tried there with a real question (step 
 - **First feature: design review** (read-only: read schematic and board, run DRC/ERC, explain, flag missing
   decoupling and pull-ups). Natural-language edits come second, after B5's review step (Cameron, 2026-12-16).
 - **UI: a side panel in the editor** for the assistant (Cameron, 2026-12-16: yes to the new surface).
+- **Credits, not dollars (Cameron, 2026-12-18):** users' allowances and use are in credits, so their worth can change
+  and nothing of monetary value is held for anyone. The pool stays in dollars: it's what we pay.
 - **Charged to the acting user's personal org**, whichever org's project they're in (Cameron, 2026-12-16).
 - **Pool smaller than the sum of allowances:** first come, first served until the pool pauses for the month, then
   revisit the per-user amount (Cameron, 2026-12-16).
@@ -55,7 +57,7 @@ answers `signed-out`, not `off`. Not yet tried there with a real question (step 
 5. **Metering:** each response's `usage` (input, output, cache write, cache read) × a price table in config →
    integer micro-dollars, one row per request (user, org, project, feature, model, tokens, cost, time UTC). Once a
    month, reconcile the total against the Anthropic Usage and Cost API.
-6. **Allowance = a fifth quota**, `ai-spend`, in `QUOTAS` (`ai-spend=$N`), with the existing per-org overrides
+6. **Allowance = a fifth quota**, `ai-credits`, in `QUOTAS` (`ai-credits=N`), with the existing per-org overrides
    (admins, testers). It resets on the UTC calendar month like job minutes. It is charged to the **acting user's
    personal org**, whichever org's project they're in (Q4). Before each model call, the cost of
    `max_tokens` is reserved; when the call ends, the reservation becomes the actual cost. A run that hits the limit
@@ -82,11 +84,13 @@ answers `signed-out`, not `off`. Not yet tried there with a real question (step 
   micro-dollars. An unknown model is priced at the dearest known one and logged loudly.
 - `server/src/ai/config.ts`: `AI` = `provider=anthropic,model=claude-opus-5-5,pool=$N`, with `ANTHROPIC_API_KEY`.
   Neither set: no assistant. One alone, or a bad `AI`, fails at start.
-- `server/src/ai/meter.ts` (`AiMeter`): `ai_spend` (org, month, micros) and `ai_calls` (one row per model call);
+- `server/src/ai/meter.ts` (`AiMeter`): `ai_credits` (org, month, credits × 1,000) and `ai_calls` (one row per model call);
   reservations in memory (per org and for the pool) so parallel runs can't overspend; checks the org's
-  `aiCents` quota and the pool before each call.
-- Quotas: `QuotaLimits.aiCents` (whole US cents; `QUOTAS` `ai-spend=$5` or `$2.50`), shown in the Usage card as
-  dollars; the admin form edits it in dollars.
+  `aiCredits` quota and the pool before each call.
+- Quotas: `QuotaLimits.aiCredits` (whole credits; `QUOTAS` `ai-credits=500`), shown and edited in the Usage card as
+  credits. `AI`'s `credit=$0.02` is how much of the provider's price a credit covers; nothing sent to a page has
+  dollars in it. Credits used are kept as counted (`ai_credits`, thousandths), so a new `credit=` changes only later
+  answers.
 - `server/src/ai/tools.ts`: the agent's tools are B5's MCP server in-process (`InMemoryTransport` + MCP `Client`),
   read-only ones only for design review: `board_summary`, `find_items`, `get_item`, `run_drc`, `run_erc`,
   `render_board`, `schematic_summary`.
@@ -129,6 +133,11 @@ It is live (2026-12-18). The launch list:
 6. [x] Ops changes, deploy, `/health` checked, and the guide ("The assistant") says app.sharedcopper.com has it
    (2026-12-18).
 7. [ ] **(current)** Try one real review on app.sharedcopper.com (a paid call: Cameron's yes first).
+8. [ ] Credits instead of dollars: built and tested 2026-12-18; its copy still needs the Gemini 4 Neon review (its
+   quota was used up; back about 2026-12-19 2 PM PST). The server still reads the old settings (`ai-spend=$N`, and `AI`
+   without `credit=`, at 1 credit = 1 cent), because Renovate ships an image before jackson's settings can change, and
+   the image check doesn't run with jackson's `AI` and `QUOTAS`. Then: ops names `ai-credits` and `credit=` (Cameron's
+   yes first), and the old forms go (`OLD_CREDIT_MICROS` in `ai/config.ts`, `ai-spend` in `quotas.ts`, their tests).
 
 ## Open questions (recommendation first)
 
@@ -156,7 +165,7 @@ It is live (2026-12-18). The launch list:
   key as `Authorization: Bearer` (not `x-api-key`).
 - **Reset time in the panel:** the month resets at 00:00 UTC, the afternoon before in the Americas, so the panel shows
   the local date and time with its zone ("Dec 31, 4:00 PM PST"), not a bare date.
-- **Example amounts** in code, tests, and docs are neutral (`pool=$50`, `ai-spend=$5`), not ours.
+- **Example amounts** in code, tests, and docs are neutral (`pool=$50`, `credit=$0.02`, `ai-credits=500`), not ours.
 
 - **A stand-in API for the e2e:** the SDK reads `ANTHROPIC_BASE_URL`, so `app/test/assistant-panel.mjs` points the
   real backend at an in-process server that streams scripted answers: the real tools run on the board, no paid call.

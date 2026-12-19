@@ -580,24 +580,23 @@ export const jobTime = sqliteTable(
   (t) => [primaryKey({ columns: [t.orgId, t.month] })],
 );
 
-/** What an org's AI use cost the server (ai/meter.ts; the ai-spend quota), per calendar month (UTC). The pool's spend
- *  is the month's rows summed. */
-export const aiSpend = sqliteTable(
-  "ai_spend",
+/** The credits an org's AI use took (ai/meter.ts; the ai-credits quota), per calendar month (UTC). */
+export const aiCredits = sqliteTable(
+  "ai_credits",
   {
     orgId: text("org_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
     /** "YYYY-MM" (UTC) */
     month: text().notNull(),
-    /** US dollars × 1,000,000 */
-    micros: integer().notNull(),
+    /** Credits × 1,000 */
+    milliCredits: integer("milli_credits").notNull(),
   },
   (t) => [primaryKey({ columns: [t.orgId, t.month] })],
 );
 
-/** Every call to the AI provider (ai/meter.ts): who, for what, the tokens, and what it cost, for reconciling with the
- *  provider's bill. Kept when the user or org goes (their ids are set null), as a bill's lines are. */
+/** Every call to the AI provider (ai/meter.ts): who, for what, the tokens, the credits it took, and the provider's price
+ *  for it, for the pool and for reconciling with the provider's bill. Kept when the user or org goes (their ids are set null), as a bill's lines are. */
 export const aiCalls = sqliteTable(
   "ai_calls",
   {
@@ -620,8 +619,10 @@ export const aiCalls = sqliteTable(
     outputTokens: integer("output_tokens").notNull(),
     cacheWriteTokens: integer("cache_write_tokens").notNull(),
     cacheReadTokens: integer("cache_read_tokens").notNull(),
-    /** US dollars × 1,000,000 */
+    /** What the provider bills us for it: US dollars × 1,000,000 */
     micros: integer().notNull(),
+    /** What its org was charged: credits × 1,000, at the credit of the time (AI's credit=). */
+    milliCredits: integer("milli_credits").notNull().default(0),
     /** The provider's id for the response. */
     providerId: text("provider_id"),
   },

@@ -3,10 +3,11 @@
 // The AI assistant's server side (server/src/ai/, plans/ai-allowance.md), on a fresh database, without the core and
 // without paid calls (a scripted backend, and a stand-in for the Anthropic API):
 //
-//  - AI: no key and no setting is off; a provider, model and pool, and what it refuses; the key and AI go together
+//  - AI: no key and no setting is off; a provider, model, pool and credit, and what it refuses; the key and AI go together
 //  - prices: a call's cost from its tokens (cache writes and reads included), the worst case, unknown models
 //  - the meter: a call charged to its org's month and recorded; the allowance refuses once used up (one call may go
-//    over); the pool refuses a call whose worst case doesn't fit, and one that only running calls leave no room for waits; usage() shows the spend
+//    over); the pool refuses a call whose worst case doesn't fit, and one that only running calls leave no room for waits; usage() shows the credits;
+//    a credit's worth changing counts for later calls only
 //  - the loop: tools run between turns and each turn is charged; a refusal takes the question back; the allowance
 //    running out mid-answer ends it; a page gone stops it after the call; one question at a time per user; a
 //    follow-up continues the conversation (only its owner's, on the same document); a turn cut off with tool calls
@@ -50,26 +51,30 @@ async function org(slug: string) {
   return { userId, orgId: await accounts.createPersonalOrg({ userId, name: slug, slug }) };
 }
 
-/** The meter over a Quotas with @a aiCents for every org, at time @a now(). */
-function meter(o: { aiCents?: number | null; poolMicros: number; now: () => number }) {
-  const quotas = new Quotas({ limits: { ...NO_LIMITS, aiCents: o.aiCents ?? null }, accounts, db: meta, meter: { bytes: async () => 0 }, inUse: () => [], docRepo: () => null, now: o.now, ai: true });
-  return { quotas, meter: new AiMeter({ accounts, quotas, poolMicros: o.poolMicros, now: o.now, log: () => {} }) };
+/** The meter over a Quotas with @a aiCredits for every org, a credit covering @a creditMicros (1 cent), at time @a now(). */
+function meter(o: { aiCredits?: number | null; poolMicros: number; creditMicros?: number; now: () => number }) {
+  const quotas = new Quotas({ limits: { ...NO_LIMITS, aiCredits: o.aiCredits ?? null }, accounts, db: meta, meter: { bytes: async () => 0 }, inUse: () => [], docRepo: () => null, now: o.now, ai: true });
+  return { quotas, meter: new AiMeter({ accounts, quotas, poolMicros: o.poolMicros, creditMicros: o.creditMicros ?? 10_000, now: o.now, log: () => {} }) };
 }
 
 const DEC = Date.UTC(2026, 11, 18, 12);
 
-test("AI: off with no key, a provider, model and pool, and what it refuses", () => {
+test("AI: off with no key, a provider, model, pool and credit, and what it refuses", () => {
   assert.equal(aiConfig({}), null);
   assert.equal(aiConfig({ AI: " ", ANTHROPIC_API_KEY: "" }), null);
-  assert.deepEqual(aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$50", ANTHROPIC_API_KEY: "sk-test" }), {
+  assert.deepEqual(aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$50,credit=$0.02", ANTHROPIC_API_KEY: "sk-test" }), {
     provider: "anthropic",
     model: "claude-opus-5-5",
     poolMicros: 50_000_000,
+    creditMicros: 20_000,
     apiKey: "sk-test",
   });
   assert.equal(aiConfig({ AI: " pool=$2.50 , model=claude-opus-5-5, provider=anthropic", ANTHROPIC_API_KEY: "k" })?.poolMicros, 2_500_000);
   assert.throws(() => aiConfig({ ANTHROPIC_API_KEY: "k" }), /ANTHROPIC_API_KEY is set, so AI must be too: AI must be like/);
   assert.throws(() => aiConfig({ AI: "off", ANTHROPIC_API_KEY: "k" }), /AI must be like/);
+  // (no credit: 1 cent, until no server's settings leave it out)
+  assert.equal(aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$1", ANTHROPIC_API_KEY: "k" })?.creditMicros, 10_000);
+  for (const credit of ["$0", "2 cents", "0.001"]) assert.throws(() => aiConfig({ AI: `provider=anthropic,model=claude-opus-5-5,pool=$1,credit=${credit}`, ANTHROPIC_API_KEY: "k" }), /AI must be/);
   assert.throws(() => aiConfig({ AI: "provider=openai,model=x,pool=$1", ANTHROPIC_API_KEY: "k" }), /provider must be anthropic/);
   assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-unknown,pool=$1", ANTHROPIC_API_KEY: "k" }), /has no price/);
   assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5", ANTHROPIC_API_KEY: "k" }), /pool must be dollars/);
@@ -106,12 +111,12 @@ const call = (who: { userId: string; orgId: string }, output: number) => ({ ...w
 test("the meter: charged per org and month, the allowance and the pool", async () => {
   const who = await org("ai-meter");
   let now = DEC;
-  // $1 allowance, $5 pool
-  const { meter: m, quotas } = meter({ aiCents: 100, poolMicros: 5_000_000, now: () => now });
+  // 100 credits of 1 cent, $5 pool
+  const { meter: m, quotas } = meter({ aiCredits: 100, poolMicros: 5_000_000, now: () => now });
   const hold = await m.admit(who.orgId, 1_000_000);
   // 40,000 tokens out at $20/MTok: $0.80
-  assert.equal(await hold.charge(call(who, 40_000)), 800_000);
-  assert.equal(await quotas.aiMicros(who.orgId), 800_000);
+  assert.equal(await hold.charge(call(who, 40_000)), 80);
+  assert.equal(await quotas.aiCredits(who.orgId), 80);
   const rows = await m.calls(who.orgId);
   assert.equal(rows.length, 1);
   assert.deepEqual({ ...rows[0], id: 0 }, {
@@ -129,35 +134,50 @@ test("the meter: charged per org and month, the allowance and the pool", async (
     cacheWriteTokens: 0,
     cacheReadTokens: 0,
     micros: 800_000,
+    milliCredits: 80_000,
     providerId: "msg_1",
   });
   // Some allowance left: admitted, and that one call may take it over
   await (await m.admit(who.orgId, 1_000_000)).charge(call(who, 20_000));
-  assert.equal(await quotas.aiMicros(who.orgId), 1_200_000);
+  assert.equal(await quotas.aiCredits(who.orgId), 120);
   // Used up: refused, naming the allowance, its reset and where usage is shown
   await assert.rejects(
     m.admit(who.orgId, 1),
-    (e) => e instanceof QuotaError && e.quota === "aiCents" && /used your \$1\.00 AI assistant allowance for this month; it resets 2027-01-01 00:00 UTC \(usage: \/ai-meter#usage\)/.test(e.message),
+    (e) => e instanceof QuotaError && e.quota === "aiCredits" && /used your 100 credits for the AI assistant this month; they reset 2027-01-01 00:00 UTC \(usage: \/ai-meter#usage\)/.test(e.message),
   );
   const usage = await quotas.usage(who.orgId);
-  assert.equal(usage.aiCents, 120);
-  assert.equal(usage.limits.aiCents, 100);
+  assert.equal(usage.aiCredits, 120);
+  assert.equal(usage.limits.aiCredits, 100);
   assert.equal(usage.ai, true);
-  assert.deepEqual(await m.standing(who.orgId), { spentMicros: 1_200_000, limitMicros: 1_000_000, resets: Date.UTC(2027, 0, 1), paused: false });
+  assert.deepEqual(await m.standing(who.orgId), { used: 120, limit: 100, resets: Date.UTC(2027, 0, 1), paused: false });
   // The next month starts again
   now = Date.UTC(2027, 0, 1);
-  assert.equal(await quotas.aiMicros(who.orgId), 0);
+  assert.equal(await quotas.aiCredits(who.orgId), 0);
   await (await m.admit(who.orgId, 1)).charge(call(who, 0));
   // A released hold charges nothing
   (await m.admit(who.orgId, 1)).release();
-  assert.equal(await quotas.aiMicros(who.orgId), 0);
+  assert.equal(await quotas.aiCredits(who.orgId), 0);
+});
+
+test("a credit's worth: what a call is charged follows it, and changing it leaves what's been used alone", async () => {
+  const who = await org("ai-credit-worth");
+  const now = Date.UTC(2026, 11, 18);
+  // $0.80 of tokens, with a credit covering 1 cent, then 5 cents, then 3 (rounded up to a thousandth)
+  for (const [creditMicros, charged, used] of [[10_000, 80, 80], [50_000, 16, 96], [30_000, 26.667, 122.667]]) {
+    const { meter: m, quotas } = meter({ poolMicros: 5_000_000, creditMicros, now: () => now });
+    assert.equal(await (await m.admit(who.orgId, 1000)).charge(call(who, 40_000)), charged);
+    assert.equal(await quotas.aiCredits(who.orgId), used);
+  }
+  // The pool counts the provider's price, whatever a credit is worth
+  const { meter: m } = meter({ poolMicros: 5_000_000, now: () => now });
+  assert.deepEqual((await m.calls(who.orgId)).map((c) => c.micros), [800_000, 800_000, 800_000]);
 });
 
 test("the pool: a call waits for running ones to leave room, and is refused when it wouldn't fit without them", async () => {
   const a = await org("ai-pool-a");
   const b = await org("ai-pool-b");
   const now = Date.UTC(2026, 10, 5);
-  const { meter: m } = meter({ aiCents: null, poolMicros: 2_000_000, now: () => now });
+  const { meter: m } = meter({ aiCredits: null, poolMicros: 2_000_000, now: () => now });
   // Running: $1.50 held of the $2 pool
   const held = await m.admit(a.orgId, 1_500_000);
   assert.equal((await m.standing(b.orgId)).paused, false);
@@ -248,7 +268,7 @@ async function ask(a: Assistant, who: { userId: string; orgId: string }, questio
 
 test("the loop: tools between turns, each turn charged, a follow-up continues", async () => {
   const who = await org("ai-loop");
-  const { meter: m, quotas } = meter({ aiCents: 1000, poolMicros: 100_000_000, now: () => DEC });
+  const { meter: m, quotas } = meter({ aiCredits: 1000, poolMicros: 100_000_000, now: () => DEC });
   const backend = new ScriptedBackend([
     () => ({ text: "Running DRC.", stop: "tool_use", toolCalls: [{ id: "t1", name: "run_drc", input: { board: "b1" } }, { id: "t2", name: "explode", input: {} }] }),
     () => ({ text: "Two clearance errors near U3.", stop: "end" }),
@@ -258,13 +278,13 @@ test("the loop: tools between turns, each turn charged, a follow-up continues", 
   const first = await ask(a, who, "Review the board");
   assert.deepEqual(
     first.events.map((e) => e.type),
-    ["conversation", "text", "spend", "tool", "tool_done", "tool", "tool_done", "text", "spend", "done"],
+    ["conversation", "text", "used", "tool", "tool_done", "tool", "tool_done", "text", "used", "done"],
   );
   assert.deepEqual(first.events.filter((e) => e.type === "tool_done"), [{ type: "tool_done", name: "run_drc", ok: true }, { type: "tool_done", name: "explode", ok: false }]);
   assert.deepEqual(first.events.at(-1), { type: "done", stop: "end" });
   // Two turns of 1,000 tokens out at $20/MTok
-  assert.deepEqual(first.events.filter((e) => e.type === "spend"), [{ type: "spend", micros: 20_000 }, { type: "spend", micros: 40_000 }]);
-  assert.equal(await quotas.aiMicros(who.orgId), 40_000);
+  assert.deepEqual(first.events.filter((e) => e.type === "used"), [{ type: "used", credits: 2 }, { type: "used", credits: 4 }]);
+  assert.equal(await quotas.aiCredits(who.orgId), 4);
   assert.equal(first.tools.closed(), 1);
   // The first message names the design; the tools' answers (a failure said as one) follow the turn that asked
   assert.deepEqual(backend.sent[1].transcript, [
@@ -284,8 +304,8 @@ test("the loop: tools between turns, each turn charged, a follow-up continues", 
 test("the loop: a refusal, the allowance running out, a page gone, one question at a time", async () => {
   const who = await org("ai-limits");
   const other = await org("ai-limits-other");
-  // 2 cents: one turn of 1,000 tokens out ($0.02) uses it up
-  const { meter: m } = meter({ aiCents: 2, poolMicros: 100_000_000, now: () => DEC });
+  // 2 credits: one turn of 1,000 tokens out ($0.02) uses them up
+  const { meter: m } = meter({ aiCredits: 2, poolMicros: 100_000_000, now: () => DEC });
   const script: ((r: AiTurnRequest) => Partial<AiTurn>)[] = [];
   const backend = new ScriptedBackend(script);
   const a = new Assistant({ backend, meter: m, log: () => {} });
@@ -312,12 +332,12 @@ test("the loop: a refusal, the allowance running out, a page gone, one question 
   assert.deepEqual(ran.events.at(-1), { type: "done", stop: "spend" });
   // ...and the next question is refused before any call
   const before = backend.sent.length;
-  await assert.rejects(ask(a, who, "more", { conversation: ran.id }), (e) => e instanceof QuotaError && e.quota === "aiCents");
+  await assert.rejects(ask(a, who, "more", { conversation: ran.id }), (e) => e instanceof QuotaError && e.quota === "aiCredits");
   assert.equal(backend.sent.length, before);
 
   // A page gone: stopped after the call it was in (charged), before the next
   const third = await org("ai-limits-third");
-  const { meter: m3 } = meter({ aiCents: null, poolMicros: 100_000_000, now: () => DEC });
+  const { meter: m3 } = meter({ aiCredits: null, poolMicros: 100_000_000, now: () => DEC });
   const b3 = new ScriptedBackend([() => ({ stop: "tool_use", toolCalls: [{ id: "t1", name: "run_drc", input: {} }] })]);
   const a3 = new Assistant({ backend: b3, meter: m3, log: () => {} });
   let listening = true;
@@ -352,7 +372,7 @@ test("the loop: a refusal, the allowance running out, a page gone, one question 
 
 test("the loop: a turn cut off with tool calls gets them answered as stopped; turns are capped", async () => {
   const who = await org("ai-cutoff");
-  const { meter: m } = meter({ aiCents: null, poolMicros: 100_000_000, now: () => DEC });
+  const { meter: m } = meter({ aiCredits: null, poolMicros: 100_000_000, now: () => DEC });
   const backend = new ScriptedBackend([
     () => ({ stop: "max_tokens", toolCalls: [{ id: "t9", name: "run_drc", input: {} }] }),
     () => ({ stop: "tool_use", toolCalls: [{ id: "t1", name: "run_drc", input: {} }] }),
@@ -545,7 +565,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
     stranger: { userId: "user-stranger", name: "Stranger", admin: false, via: "session" },
   };
   // 1 cent: the first answer (a turn of 1,000 tokens out: 2 cents) uses it up
-  const { meter: m } = meter({ aiCents: 1, poolMicros: 100_000_000, now: () => DEC });
+  const { meter: m } = meter({ aiCredits: 1, poolMicros: 100_000_000, now: () => DEC });
   const backend = new ScriptedBackend([() => ({ text: "Looks fine.", stop: "end" })]);
   const d: AiHttp = {
     assistant: new Assistant({ backend, meter: m, log: () => {} }),
@@ -566,7 +586,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   assert.deepEqual(await status(null, "b1"), { on: false, why: "signed-out" });
   assert.deepEqual(await status("ada", "b2"), { on: false, why: "no-doc" });
   assert.deepEqual(await status("stranger", "b1"), { on: false, why: "no-doc" });
-  assert.deepEqual(await status("ada", "b1"), { on: true, model: "claude-opus-5-5", org: "ai-http-ada", spentCents: 0, limitCents: 1, resets: Date.UTC(2027, 0, 1), paused: false });
+  assert.deepEqual(await status("ada", "b1"), { on: true, model: "claude-opus-5-5", org: "ai-http-ada", usedCredits: 0, limitCredits: 1, resets: Date.UTC(2027, 0, 1), paused: false });
 
   // Who may ask, and what
   const refused = async (r: Response, code: number, message: RegExp) => {
@@ -586,18 +606,18 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   assert.equal(r.status, 200);
   assert.match(r.headers.get("content-type") ?? "", /^text\/event-stream/);
   const answer = await events(r);
-  assert.deepEqual(answer.map((e) => e.event), ["conversation", "text", "spend", "done"]);
-  assert.deepEqual(answer.slice(1), [{ event: "text", data: { text: "Looks fine." } }, { event: "spend", data: { micros: 20_000 } }, { event: "done", data: { stop: "end" } }]);
-  assert.equal((await status("ada", "b1")).spentCents, 2);
+  assert.deepEqual(answer.map((e) => e.event), ["conversation", "text", "used", "done"]);
+  assert.deepEqual(answer.slice(1), [{ event: "text", data: { text: "Looks fine." } }, { event: "used", data: { credits: 2 } }, { event: "done", data: { stop: "end" } }]);
+  assert.equal((await status("ada", "b1")).usedCredits, 2);
 
   // The allowance used up: an error event naming it
   assert.deepEqual(await events(await ask("ada", { doc: "b1", question: "More?", conversation: answer[0].data.id })), [
     { event: "conversation", data: { id: answer[0].data.id } },
-    { event: "error", data: { kind: "allowance", message: "You've used your $0.01 AI assistant allowance for this month; it resets 2027-01-01 00:00 UTC (usage: /ai-http-ada#usage)" } },
+    { event: "error", data: { kind: "allowance", message: "You've used your 1 credit for the AI assistant this month; they reset 2027-01-01 00:00 UTC (usage: /ai-http-ada#usage)" } },
   ]);
 
   // The provider says the credit is gone: paused
-  d.meter = meter({ aiCents: null, poolMicros: 100_000_000, now: () => DEC }).meter;
+  d.meter = meter({ aiCredits: null, poolMicros: 100_000_000, now: () => DEC }).meter;
   backend.turn = async () => {
     throw new AiProviderError("credit", "the provider's billing refused the call: no credit");
   };
@@ -606,7 +626,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   assert.deepEqual(credit, { event: "error", data: { kind: "paused", message: "Claude is paused: this server is out of API credit." } });
 
   // The pool spent: paused, until the month resets
-  d.meter = meter({ aiCents: null, poolMicros: 1, now: () => DEC }).meter;
+  d.meter = meter({ aiCredits: null, poolMicros: 1, now: () => DEC }).meter;
   d.assistant = new Assistant({ backend, meter: d.meter, log: () => {} });
   const [, paused] = await events(await ask("ada", { doc: "b1", question: "hi" }));
   assert.equal(paused.data.kind, "paused");

@@ -49,11 +49,12 @@
 //                                              out, cached at the edge, when its org allows it too) or deny (access.ts)
 //   QUOTAS / --quotas                          required with a data dir: off (no limits) or each org's limits, e.g.
 //                                              private-repos=3,storage=500MB,job-minutes=120,open-docs=10 (a quota left
-//                                              out has no limit; quotas.ts, docs/deploy.md); ai-spend=$5 is each user's
-//                                              AI allowance a month
+//                                              out has no limit; quotas.ts, docs/deploy.md); ai-credits=500 is each
+//                                              user's AI allowance a month
 //   ANTHROPIC_API_KEY                          the key the AI assistant's calls are paid with. Unset: no assistant
-//   AI / --ai                                  required with ANTHROPIC_API_KEY: the assistant's provider, model and
-//                                              monthly pool, e.g. provider=anthropic,model=claude-opus-5-5,pool=$50
+//   AI / --ai                                  required with ANTHROPIC_API_KEY: the assistant's provider, model,
+//                                              monthly pool, and what a credit covers, e.g.
+//                                              provider=anthropic,model=claude-opus-5-5,pool=$50,credit=$0.02
 //                                              (ai/config.ts, plans/ai-allowance.md)
 //   TERMS_DIR                                  the operator's Terms of Service and Privacy Policy (terms.md and
 //                                              privacy.md there; terms.ts): every user accepts them before anything
@@ -369,9 +370,9 @@ if (db) {
   }));
   console.log(`quotas: ${describeLimits(q.server)} per org (QUOTAS)`);
   if (ai) {
-    aiMeter = new AiMeter({ accounts, quotas: q, poolMicros: ai.poolMicros });
+    aiMeter = new AiMeter({ accounts, quotas: q, poolMicros: ai.poolMicros, creditMicros: ai.creditMicros });
     assistant = new Assistant({ backend: new AnthropicBackend({ apiKey: ai.apiKey, model: ai.model }), meter: aiMeter });
-    console.log(`ai: the assistant is on (${ai.provider}, ${ai.model}); pool ${formatMicros(ai.poolMicros)} a month (AI); each user's allowance is the ai-spend quota`);
+    console.log(`ai: the assistant is on (${ai.provider}, ${ai.model}); pool ${formatMicros(ai.poolMicros)} a month, a credit covers ${formatMicros(ai.creditMicros)} (AI); each user's allowance is the ai-credits quota`);
   } else console.log("ai: off (no ANTHROPIC_API_KEY)");
   // Each document's jobs count for its repo's org; its edits change the repo's size
   const metered = (doc: string) => jobs.metered(q.docMeter(doc));

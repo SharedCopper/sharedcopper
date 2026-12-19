@@ -23,7 +23,8 @@ export type AiEvent =
   | { type: "text"; text: string }
   | { type: "tool"; name: string; input: unknown }
   | { type: "tool_done"; name: string; ok: boolean }
-  | { type: "spend"; micros: number }
+  /** The credits the question has used so far. */
+  | { type: "used"; credits: number }
   /** turns: it took the most turns a question may; spend: the allowance or the pool ran out mid-answer; gone: the
    *  page went away. */
   | { type: "done"; stop: AiStop | "turns" | "spend" | "gone" };
@@ -146,7 +147,7 @@ export class Assistant {
     c.transcript.push(backend.userText(asked === 0 ? `${describe(o.subject)}\n\n${o.question}` : o.question));
     const tools = await o.tools();
     try {
-      let spent = 0;
+      let credits = 0;
       for (let turn = 0; ; turn++) {
         if (turn >= o.feature.maxTurns) return o.emit({ type: "done", stop: "turns" });
         if (!o.listening()) return o.emit({ type: "done", stop: "gone" });
@@ -177,7 +178,7 @@ export class Assistant {
           if (turn === 0) c.transcript.length = asked;
           throw e;
         }
-        spent += await hold.charge({
+        credits += await hold.charge({
           userId: o.userId,
           orgId: o.orgId,
           doc: o.subject.doc,
@@ -187,7 +188,7 @@ export class Assistant {
           attempts: t.attempts,
           providerId: t.providerId,
         });
-        o.emit({ type: "spend", micros: spent });
+        o.emit({ type: "used", credits });
         if (t.stop === "refusal") {
           // A refusal's turn isn't kept (nor the question, if nothing else was said): the next question goes on from
           // the last good answer

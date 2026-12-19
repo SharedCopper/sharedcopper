@@ -189,7 +189,7 @@ export interface ErcResult {
 }
 
 /** GET /api/ai?doc=<id> (server/src/ai/http.ts, plans/ai-allowance.md): whether the AI assistant is on for this
- *  viewer and document, and what they've spent of their allowance this month. */
+ *  viewer and document, and what they've used of their allowance this month. */
 export type AiStatus =
   | {
       on: false;
@@ -202,9 +202,9 @@ export type AiStatus =
       model: string;
       /** Their personal org's slug (its page's #usage shows the allowance). */
       org: string;
-      /** This month, US cents (fractional); a limit of null is none. */
-      spentCents: number;
-      limitCents: number | null;
+      /** This month, in credits (the use is fractional); a limit of null is none. */
+      usedCredits: number;
+      limitCredits: number | null;
       /** When the month resets, ms since the epoch. */
       resets: number;
       /** Paused for everyone until then: the server's AI budget for the month is spent. */
@@ -217,8 +217,8 @@ export interface AiStreamEvents {
   text: { text: string };
   tool: { name: string; input: unknown };
   tool_done: { name: string; ok: boolean };
-  /** What this question has cost so far, micro-dollars. */
-  spend: { micros: number };
+  /** The credits this question has used so far (fractional). */
+  used: { credits: number };
   /** turns: it took the most steps one question may; spend: the allowance or the server's budget ran out mid-answer. */
   done: { stop: "end" | "tool_use" | "max_tokens" | "refusal" | "other" | "turns" | "spend" | "gone" };
   error: { kind: "allowance" | "paused" | "busy" | "failed"; message: string; resets?: number };

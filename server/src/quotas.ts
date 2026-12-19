@@ -8,8 +8,8 @@
 //   job-minutes    the time its jobs ran on the server's job worker (DRC, ERC, exports, renders, zone fills, MCAD)
 //                  or its router (an autoroute), per calendar month (UTC); not their wait in a queue
 //   open-docs      its documents open in a page at once (a WebSocket client on them)
-//   ai-spend       what its AI use cost the server, per calendar month (UTC), in dollars (ai/meter.ts charges it and
-//                  checks it; a user's AI use is charged to their personal org, plans/ai-allowance.md)
+//   ai-credits     the credits its AI use took, per calendar month (UTC) (ai/meter.ts charges them and checks them; a
+//                  user's AI use is charged to their personal org, plans/ai-allowance.md)
 //
 // The limits are the server's (QUOTAS: "off", or e.g. "private-repos=3,storage=500MB,job-minutes=120,open-docs=10";
 // a quota left out has no limit; a server admin's personal org has none of them), and a server admin may set an
@@ -30,16 +30,16 @@ import type { MetaDb } from "./db.ts";
 import * as t from "./db/schema.ts";
 import type { JobMeter } from "./jobs.ts";
 
-export const NO_LIMITS: QuotaLimits = { privateRepos: null, storageBytes: null, jobMinutes: null, openDocs: null, aiCents: null };
+export const NO_LIMITS: QuotaLimits = { privateRepos: null, storageBytes: null, jobMinutes: null, openDocs: null, aiCredits: null };
 
 /** QUOTAS's names for the quotas. */
-const NAMES: Record<string, QuotaKind> = { "private-repos": "privateRepos", storage: "storageBytes", "job-minutes": "jobMinutes", "open-docs": "openDocs", "ai-spend": "aiCents" };
+const NAMES: Record<string, QuotaKind> = { "private-repos": "privateRepos", storage: "storageBytes", "job-minutes": "jobMinutes", "open-docs": "openDocs", "ai-credits": "aiCredits" };
 
 /** Storage sizes, in SI units (1 MB = 1,000,000 bytes). */
 const UNITS: Record<string, number> = { B: 1, KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12 };
 
 const QUOTAS_FORMAT =
-  'QUOTAS must be "off" (no limits) or limits like "private-repos=3,storage=500MB,job-minutes=120,open-docs=10,ai-spend=$5" (a quota left out has no limit)';
+  'QUOTAS must be "off" (no limits) or limits like "private-repos=3,storage=500MB,job-minutes=120,open-docs=10,ai-credits=500" (a quota left out has no limit)';
 
 /** The server's limits from QUOTAS (required: "off" says there are none). Throws for anything else. */
 export function quotasPolicy(value: string | undefined): QuotaLimits {
@@ -47,7 +47,11 @@ export function quotasPolicy(value: string | undefined): QuotaLimits {
   if (value.trim() === "off") return { ...NO_LIMITS };
   const limits = { ...NO_LIMITS };
   const seen = new Set<string>();
-  for (const part of value.split(",")) {
+  for (const written of value.split(",")) {
+    // TEMPORARY: ai-spend=$N, the quota's name and unit before credits, is its cents in credits (ai/config.ts
+    // OLD_CREDIT_MICROS). Goes once app.sharedcopper.com's settings name credits (plans/ai-allowance.md step 8).
+    const old = /^\s*ai-spend\s*=\s*\$(\d+(?:\.\d{1,2})?)\s*$/.exec(written);
+    const part = old ? `ai-credits=${Math.round(Number(old[1]) * 100)}` : written;
     const m = /^\s*([a-z-]+)\s*=\s*(\S+)\s*$/.exec(part);
     const kind = m ? NAMES[m[1]] : undefined;
     if (!m || !kind) throw new Error(`${QUOTAS_FORMAT} (got ${JSON.stringify(part.trim())})`);
@@ -57,10 +61,6 @@ export function quotasPolicy(value: string | undefined): QuotaLimits {
       const s = /^(\d+(?:\.\d+)?)(B|KB|MB|GB|TB)$/i.exec(m[2]);
       if (!s) throw new Error(`QUOTAS storage must be a size like 500MB or 2GB (got ${JSON.stringify(m[2])})`);
       limits.storageBytes = Math.round(Number(s[1]) * UNITS[s[2].toUpperCase()]);
-    } else if (kind === "aiCents") {
-      const d = /^\$(\d+(?:\.\d{1,2})?)$/.exec(m[2]);
-      if (!d) throw new Error(`QUOTAS ai-spend must be dollars like $5 or $2.50 (got ${JSON.stringify(m[2])})`);
-      limits.aiCents = Math.round(Number(d[1]) * 100);
     } else {
       if (!/^\d+$/.test(m[2])) throw new Error(`QUOTAS ${m[1]} must be a whole number (got ${JSON.stringify(m[2])})`);
       limits[kind] = Number(m[2]);
@@ -78,7 +78,7 @@ export function describeLimits(l: QuotaLimits): string {
     one("storage", l.storageBytes, formatBytes),
     one("job minutes a month", l.jobMinutes),
     one("open documents", l.openDocs),
-    one("AI spend a month", l.aiCents, (c) => `$${(c / 100).toFixed(2)}`),
+    one("AI credits a month", l.aiCredits),
   ].join(", ");
 }
 
@@ -148,7 +148,7 @@ export interface QuotasOptions {
   inUse: () => Iterable<string>;
   /** The repo document @a docId is in (main.ts docRepoId), or null. */
   docRepo: (docId: string) => string | null;
-  /** Whether the server has AI on (AI; plans/ai-allowance.md): personal orgs' usage shows their AI spend. */
+  /** Whether the server has AI on (AI; plans/ai-allowance.md): personal orgs' usage shows their AI credits. */
   ai?: boolean;
   /** A repo's measured size is kept this long before it's measured again, unless it changed (ms). */
   storageTtlMs?: number;
@@ -261,14 +261,14 @@ export class Quotas {
       .run();
   }
 
-  /** What org @a orgId's AI use cost in the month that time @a at is in, in micro-dollars (ai/meter.ts charges it). */
-  async aiMicros(orgId: string, at = this.now()): Promise<number> {
+  /** The credits org @a orgId's AI use took in the month that time @a at is in (ai/meter.ts charges them). */
+  async aiCredits(orgId: string, at = this.now()): Promise<number> {
     const row = await this.opts.accounts.drizzle
-      .select({ micros: t.aiSpend.micros })
-      .from(t.aiSpend)
-      .where(and(eq(t.aiSpend.orgId, orgId), eq(t.aiSpend.month, monthOf(at).key)))
+      .select({ milli: t.aiCredits.milliCredits })
+      .from(t.aiCredits)
+      .where(and(eq(t.aiCredits.orgId, orgId), eq(t.aiCredits.month, monthOf(at).key)))
       .get();
-    return row?.micros ?? 0;
+    return (row?.milli ?? 0) / 1000;
   }
 
   /** The org document @a docId's repo is in, or null (no such document, or a --doc one). */
@@ -295,7 +295,7 @@ export class Quotas {
       jobMinutes: (await this.jobMs(orgId, now)) / 60_000,
       month: { start: month.start, resets: month.resets },
       openDocs: await this.openDocs(orgId),
-      aiCents: (await this.aiMicros(orgId, now)) / 10_000,
+      aiCredits: await this.aiCredits(orgId, now),
       ai: !!this.opts.ai && !!(await this.opts.accounts.orgById(orgId))?.personalOf,
     };
   }

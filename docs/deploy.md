@@ -88,7 +88,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 | Variable | Default | Description |
 |---|---|---|
 | `PUBLIC_REPOS` | Required with `DATA_DIR` | `allow` or `deny`: whether this server allows public repos readable by anyone signed out ([Access](#access-and-visibility)). Required (a server with a data dir stops at startup without it) |
-| `QUOTAS` | Required with `DATA_DIR` | `off` (no limits), or each org's limits: `private-repos=<n>,storage=<size>,job-minutes=<n>,open-docs=<n>,ai-spend=$<dollars>`, any of them (a quota left out has no limit; sizes in SI units, `500MB`, `2GB`; dollars like `$5` or `$2.50`). [Usage quotas](#usage-quotas). Required (a server with a data dir stops at startup without it, or with anything it can't read) |
+| `QUOTAS` | Required with `DATA_DIR` | `off` (no limits), or each org's limits: `private-repos=<n>,storage=<size>,job-minutes=<n>,open-docs=<n>,ai-credits=<n>`, any of them (a quota left out has no limit; sizes in SI units, `500MB`, `2GB`). [Usage quotas](#usage-quotas). Required (a server with a data dir stops at startup without it, or with anything it can't read) |
 | `CACHE_PURGE` | Required when `PUBLIC_REPOS=allow` | `cloudflare` or `none`: how a change of who may read a repo signed out reaches the edge cache, which keeps public repos' answers for up to a minute ([Caching](#caching)). `none`: there is no shared cache in front of the server (or you accept a minute of stale public answers) |
 | `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | (none; required with `CACHE_PURGE=cloudflare`) | The zone the server's hostname is in (its 32-character ID on the zone's overview page) and an account API token with the permission Zone › Cache Purge on that zone only: the server purges by `Cache-Tag`. `CLOUDFLARE_API_URL` (default `https://api.cloudflare.com/client/v4`) is for tests |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_WEBHOOK_SECRET_FILE`, `GITHUB_API_URL`, `GITHUB_URL`, `MIRROR_KEY_FILE`, `GIT_MIRROR_EVERY_H` | (none) | Projects' mirrors on GitHub or another git host: [Mirrors](#mirrors-github-or-another-git-host-b3c) |
@@ -109,7 +109,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 | Variable | Default | Description |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | (none) | The Claude API key the AI assistant's calls are billed to (a key from the Claude Console). Unset: there is no assistant. [The AI assistant](#the-ai-assistant) |
-| `AI` | Required with `ANTHROPIC_API_KEY` | `provider=anthropic,model=<model>,pool=$<dollars>`: the provider, the model it asks, and the most the whole server spends on AI in a calendar month (UTC). The model must have a price in `server/src/ai/pricing.ts`. The server stops at startup with only one of the two set, or with an `AI` it can't read |
+| `AI` | Required with `ANTHROPIC_API_KEY` | `provider=anthropic,model=<model>,pool=$<dollars>,credit=$<dollars>`: the provider, the model it asks, the most the whole server spends on AI in a calendar month (UTC), and how much of the provider's price one credit covers (at least `$0.01`). The model must have a price in `server/src/ai/pricing.ts`. The server stops at startup with only one of the two set, or with an `AI` it can't read |
 
 #### Feedback
 
@@ -263,7 +263,7 @@ below):
 | `storage` | The bytes of its repos' documents, files, history, git, and thumbnails, outside the trash (measured from the data dir, again after a change or after 10 minutes) | Uploads, imports, git pushes, and moving a repo in that wouldn't fit. Editing open documents goes on |
 | `job-minutes` | Time its jobs ran on the server this calendar month (UTC): DRC, ERC, exports, 3D renders and models, zone fills, MCAD, and autoroutes (the router's run, not the wait for a slot), charged to the document's repo's org (an autoroute through `POST /api/autoroute`: the requester's own org) | New jobs, until the month resets |
 | `open-docs` | Its documents open in a page at once | Opening one more in a page (a document already open in another page always opens) |
-| `ai-spend` | What its user's questions to the [AI assistant](#the-ai-assistant) cost this calendar month (UTC), on any organization's designs (only a personal organization has AI spend) | New questions, until the month resets (the answer being written when it runs out stops after the model call it is in) |
+| `ai-credits` | The credits its user's questions to the [AI assistant](#the-ai-assistant) used this calendar month (UTC), on any organization's designs (only a personal organization uses credits) | New questions, until the month resets (the answer being written when it runs out stops after the model call it is in) |
 
 Going over a limit never takes anything away: nothing is deleted or locked, and downloads, git clones and fetches, and
 the server's own work (thumbnails, README renders, mirror syncs) are never counted or refused. A refusal is a 403 whose
@@ -282,16 +282,19 @@ With `ANTHROPIC_API_KEY` and `AI` set, the editor has an assistant that reviews 
 it reads the design and runs DRC, ERC, and renders with the signed-in user's own access (the [MCP](#http-api-overview)
 tools an agent of theirs could use, read-only ones only), and answers in the editor's side panel.
 
-- **Who pays:** a question is charged to the asking user's personal organization (its `ai-spend` quota), whichever
+- **Who pays:** a question is charged to the asking user's personal organization (its `ai-credits` quota), whichever
   organization's design it is about. A question is admitted while some of the allowance is left, so the last one of a
   month may go over by at most one model call.
 - **The pool:** `AI`'s `pool=` caps the whole server's AI spend a month. A model call is admitted only if its worst
   case (all its input, its whole output limit) still fits under the pool, counting every call still running at its
   worst case too; a call that only the running ones leave no room for waits for them. Once the pool is spent the assistant is paused for everyone until the month resets, and the server
   logs it once. The provider saying the credit is gone pauses answers the same way.
-- **What it costs:** each call is charged from the tokens the provider reports, at the list prices in
-  `server/src/ai/pricing.ts`, one row per call in the `ai_calls` table (with the provider's message id, to reconcile
-  with its bill). Members see the month's spend in the Usage card (`/<handle>#usage`).
+- **Credits, not money:** users see only credits. Each call's price is worked out from the tokens the provider reports,
+  at the list prices in `server/src/ai/pricing.ts`, and divided by `AI`'s `credit=`. Change `credit=` to change how far
+  an allowance goes, or `ai-credits` to change how much everyone gets; credits already used stay as they were counted.
+- **The record:** one row per call in the `ai_calls` table, with the provider's price (the pool adds these up, and the
+  provider's message id reconciles them with its bill) and the credits charged. Members see the month's credits in the
+  Usage card (`/<handle>#usage`).
 - `GET /api/ai?doc=<id>`: whether the assistant is on for the signed-in user on that document, and their allowance.
   `POST /api/ai/chat` `{"doc", "question", "conversation"?}`: the answer as server-sent events.
 

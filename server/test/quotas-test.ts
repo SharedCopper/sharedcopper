@@ -62,10 +62,11 @@ const refused = (quota: string, message: RegExp) => (e: unknown) => e instanceof
 
 test("QUOTAS: off, limits, and what it refuses", () => {
   assert.deepEqual(quotasPolicy("off"), NO_LIMITS);
-  assert.deepEqual(quotasPolicy("private-repos=3,storage=500MB,job-minutes=120,open-docs=10"), { privateRepos: 3, storageBytes: 500e6, jobMinutes: 120, openDocs: 10, aiCents: null });
-  assert.deepEqual(quotasPolicy("ai-spend=$5"), { ...NO_LIMITS, aiCents: 500 });
-  assert.deepEqual(quotasPolicy("ai-spend=$2.50"), { ...NO_LIMITS, aiCents: 250 });
-  assert.deepEqual(quotasPolicy("ai-spend=$0"), { ...NO_LIMITS, aiCents: 0 });
+  assert.deepEqual(quotasPolicy("private-repos=3,storage=500MB,job-minutes=120,open-docs=10"), { privateRepos: 3, storageBytes: 500e6, jobMinutes: 120, openDocs: 10, aiCredits: null });
+  assert.deepEqual(quotasPolicy("ai-credits=500"), { ...NO_LIMITS, aiCredits: 500 });
+  assert.deepEqual(quotasPolicy("ai-credits=0"), { ...NO_LIMITS, aiCredits: 0 });
+  // (the name and unit before credits, until no server's settings use them)
+  assert.deepEqual(quotasPolicy("open-docs=1,ai-spend=$2.50"), { ...NO_LIMITS, openDocs: 1, aiCredits: 250 });
   assert.deepEqual(quotasPolicy(" storage = 1.5GB "), { ...NO_LIMITS, storageBytes: 1.5e9 });
   assert.deepEqual(quotasPolicy("private-repos=0"), { ...NO_LIMITS, privateRepos: 0 });
   assert.throws(() => quotasPolicy(undefined), /QUOTAS must be "off".*not set/);
@@ -75,8 +76,8 @@ test("QUOTAS: off, limits, and what it refuses", () => {
   assert.throws(() => quotasPolicy("storage=500"), /storage must be a size/);
   assert.throws(() => quotasPolicy("job-minutes=1.5"), /job-minutes must be a whole number/);
   assert.throws(() => quotasPolicy("job-minutes=-1"), /QUOTAS must be|whole number/);
-  assert.throws(() => quotasPolicy("ai-spend=10"), /ai-spend must be dollars like \$5/);
-  assert.throws(() => quotasPolicy("ai-spend=$1.234"), /ai-spend must be dollars/);
+  assert.throws(() => quotasPolicy("ai-credits=$5"), /ai-credits must be a whole number/);
+  assert.throws(() => quotasPolicy("ai-credits=1,ai-spend=$1"), /names ai-credits twice/);
 });
 
 test("sizes and months", () => {
@@ -129,7 +130,7 @@ test("a server admin's personal org: none of the server's limits, its own still 
   assert.deepEqual(await q.limits(o), { ...NO_LIMITS, privateRepos: 2 });
   // Not an admin: the server's
   const other = await org("quota-member");
-  assert.deepEqual(await q.limits(other), { privateRepos: 0, storageBytes: 1, jobMinutes: 0, openDocs: 0, aiCents: null });
+  assert.deepEqual(await q.limits(other), { privateRepos: 0, storageBytes: 1, jobMinutes: 0, openDocs: 0, aiCredits: null });
 });
 
 test("storage: summed per org, measured again after a change, refused when full or too big", async () => {
@@ -239,14 +240,14 @@ test("usage: what an org uses of each quota, with its limits", async () => {
   await q.charge(o, 90_000);
   await q.setOverride(o, { openDocs: 5 }, null);
   assert.deepEqual(await q.usage(o), {
-    limits: { privateRepos: 3, storageBytes: 500e6, jobMinutes: null, openDocs: 5, aiCents: null },
+    limits: { privateRepos: 3, storageBytes: 500e6, jobMinutes: null, openDocs: 5, aiCredits: null },
     privateRepos: 1,
     storageBytes: 1234,
     jobMinutes: 1.5,
     month: { start: Date.UTC(2026, 11, 1), resets: Date.UTC(2027, 0, 1) },
     openDocs: 1,
     // (AI is off for this Quotas: ai-test.ts covers its row)
-    aiCents: 0,
+    aiCredits: 0,
     ai: false,
   });
 });

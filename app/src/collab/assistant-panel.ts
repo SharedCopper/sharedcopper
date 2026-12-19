@@ -9,6 +9,7 @@
 // left. The answer streams from POST /api/ai/chat as server-sent events (server/src/ai/http.ts); Stop drops the
 // stream, and the server finishes (and charges) the model call it's in, then stops.
 
+import { creditsNumber, creditsText } from "../credits";
 import { answerNodes, parseAnswer } from "./assistant-text";
 import type { AiStatus, AiStreamEvents } from "./protocol";
 import "./assistant-panel.css";
@@ -28,7 +29,7 @@ interface Exchange {
   answer: string;
   /** Tools run for it, in order; ok is null while one runs. */
   tools: { name: string; ok: boolean | null }[];
-  micros: number;
+  credits: number;
   /** Set when it's over; usage: the note ends with a link to the Usage card. */
   end: { note: string | null; error: boolean; usage?: boolean } | null;
 }
@@ -60,9 +61,6 @@ const STARTERS = ["Review this board", "Check decoupling", "Explain DRC errors"]
 
 /** The longest question (the server's limit). */
 const MAX_QUESTION = 8000;
-
-/** US cents as dollars ("$1.23"; under a cent: "<$0.01"). */
-const dollars = (cents: number) => (cents > 0 && cents < 1 ? "<$0.01" : `$${(cents / 100).toFixed(2)}`);
 
 /** A moment, in the viewer's time zone ("Dec 31, 4:00 PM PST": the month resets at 00:00 UTC, the day before in the
  *  Americas). */
@@ -161,16 +159,16 @@ export class AssistantPanel {
   /** Whether the user's allowance is used up for the month. */
   private spent() {
     const s = this.state;
-    return !!s?.on && s.limitCents !== null && s.spentCents >= s.limitCents;
+    return !!s?.on && s.limitCredits !== null && s.usedCredits >= s.limitCredits;
   }
 
   private renderMeter(s: Extract<AiStatus, { on: true }>) {
     const paused = s.paused || this.spent();
     this.meter.classList.toggle("paused", paused);
     if (s.paused) this.meter.replaceChildren(`Paused for everyone until ${day(s.resets)}: this server's monthly budget is spent · `, this.usageLink());
-    else if (s.limitCents === null) this.meter.replaceChildren(`${dollars(s.spentCents)} used this month · `, this.usageLink());
-    else if (paused) this.meter.replaceChildren(`${dollars(s.limitCents)} allowance used · resets ${day(s.resets)} · `, this.usageLink());
-    else this.meter.replaceChildren(`${dollars(s.spentCents)} of ${dollars(s.limitCents)} allowance used · resets ${day(s.resets)} · `, this.usageLink());
+    else if (s.limitCredits === null) this.meter.replaceChildren(`${creditsText(s.usedCredits)} used this month · `, this.usageLink());
+    else if (paused) this.meter.replaceChildren(`All ${creditsText(s.limitCredits)} used · resets ${day(s.resets)} · `, this.usageLink());
+    else this.meter.replaceChildren(`${creditsNumber(s.usedCredits)} of ${creditsText(s.limitCredits)} used · resets ${day(s.resets)} · `, this.usageLink());
   }
 
   private renderLog() {
@@ -205,7 +203,7 @@ export class AssistantPanel {
     sec.append(answer);
     if (last) this.answerEl = answer;
     if (x.end?.note) sec.append(el("p", { className: x.end.error ? "assistant-error" : "assistant-end" }, x.end.note, ...(x.end.usage ? [" ", this.usageLink("View usage")] : [])));
-    if (x.end && x.micros > 0) sec.append(el("p", { className: "assistant-cost" }, `This answer: ${dollars(x.micros / 10_000)}`));
+    if (x.end && x.credits > 0) sec.append(el("p", { className: "assistant-cost" }, `This answer: ${creditsText(x.credits)}`));
     return sec;
   }
 
@@ -241,7 +239,7 @@ export class AssistantPanel {
   /** Ask @a question (or what's typed), going on from the conversation so far. */
   async ask(question = this.input.value.trim()) {
     if (this.asking || !question || !this.state?.on || this.state.paused || this.spent()) return;
-    const x: Exchange = { question, answer: "", tools: [], micros: 0, end: null };
+    const x: Exchange = { question, answer: "", tools: [], credits: 0, end: null };
     this.exchanges.push(x);
     if (question === this.input.value.trim()) this.input.value = "";
     const abort = (this.asking = new AbortController());
@@ -297,8 +295,8 @@ export class AssistantPanel {
         this.renderLog();
         return;
       }
-      case "spend":
-        x.micros = (e as AiStreamEvents["spend"]).micros;
+      case "used":
+        x.credits = (e as AiStreamEvents["used"]).credits;
         return;
       case "done":
         finish(endNote((e as AiStreamEvents["done"]).stop));
@@ -307,7 +305,7 @@ export class AssistantPanel {
         const err = e as AiStreamEvents["error"];
         const s = this.state?.on ? this.state : null;
         // (the page's own words where it knows more: dates in the viewer's time zone, a link to Usage)
-        if (err.kind === "allowance" && s?.limitCents != null) finish(`You've used your ${dollars(s.limitCents)} allowance for this month. You can ask again from ${day(s.resets)}.`, true, true);
+        if (err.kind === "allowance" && s?.limitCredits != null) finish(`You've used your ${creditsText(s.limitCredits)} for this month. You can ask again from ${day(s.resets)}.`, true, true);
         else if (err.kind === "paused" && err.resets) finish(`Claude is paused for everyone until ${day(err.resets)}: this server's monthly budget is spent.`, true);
         else finish(err.message, true);
         return;

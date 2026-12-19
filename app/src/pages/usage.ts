@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // An org's usage of its quotas (server/src/quotas.ts, plans/usage-quotas.md): a card with a meter per quota (private
-// repos, storage, job minutes this month, open documents, and a personal org's AI assistant spend this month when the
+// repos, storage, job minutes this month, open documents, and a personal org's AI assistant credits this month when the
 // server has AI on), each "used of limit" or "no limit". On Settings (the
 // user's own org) and on an org's page for its members, with the id "usage" (the server's refusals point at
 // /<org>#usage). GET /api/orgs/<org>/usage. A server admin also sets the org's own limits there (PUT
@@ -9,13 +9,11 @@
 
 import type { OrgUsage, QuotaKind, QuotaLimits } from "../account-types";
 import { formatBytes } from "../bytes";
+import { creditsNumber } from "../credits";
 import { api, card, field, h, segmented, statusLine, time } from "./ui";
 
 /** Minutes, to a tenth below 10. */
 const minutes = (n: number) => (n < 10 ? (Math.round(n * 10) / 10).toString() : Math.round(n).toString());
-
-/** US cents as dollars ("$1.23"); some use under a cent reads "<$0.01", not "$0.00". */
-const dollars = (cents: number) => (cents > 0 && cents < 1 ? "<$0.01" : `$${(cents / 100).toFixed(2)}`);
 
 interface Row {
   kind: QuotaKind;
@@ -62,7 +60,7 @@ const FULL: Record<QuotaKind, string> = {
   storageBytes: "Full: uploads, imports, and pushes stop until something is deleted. Editing and downloads still work.",
   jobMinutes: "Used up: DRC, ERC, exports, renders, zone fills, and autoroutes stop until it resets. Downloads still work.",
   openDocs: "At the limit: one must close, yours or a teammate's, before another opens.",
-  aiCents: "Used up: the assistant stops until it resets.",
+  aiCredits: "Used up: the assistant stops until it resets.",
 };
 
 /** The rows of usage @a u. */
@@ -85,12 +83,13 @@ const rows = (u: OrgUsage) => [
 /** The AI assistant's row: a personal org's, on a server with AI on. */
 const aiRow = (u: OrgUsage) =>
   quotaRow({
-    kind: "aiCents",
-    label: "Assistant usage this month",
-    used: u.aiCents,
-    limit: u.limits.aiCents,
-    show: dollars,
-    note: h("span", {}, "What your questions to Claude used, on any organization's designs. This server pays for it; usage resets ", time(u.month.resets), "."),
+    kind: "aiCredits",
+    label: "Assistant credits this month",
+    used: u.aiCredits,
+    limit: u.limits.aiCredits,
+    show: creditsNumber,
+    unit: "credits",
+    note: h("span", {}, "What your questions to Claude used, on any organization's designs. Credits reset ", time(u.month.resets), "."),
   });
 
 /** How each limit is set in the admin's form: its label, and its unit in the box (storage in MB). */
@@ -99,7 +98,7 @@ const LIMITS: { kind: QuotaKind; label: string; unit: string; scale: number; sho
   { kind: "storageBytes", label: "Storage", unit: "MB", scale: 1e6, show: formatBytes },
   { kind: "jobMinutes", label: "Server job minutes per month", unit: "minutes", scale: 1, show: String },
   { kind: "openDocs", label: "Open documents at once", unit: "documents", scale: 1, show: String },
-  { kind: "aiCents", label: "AI assistant per month", unit: "US dollars", scale: 100, show: dollars },
+  { kind: "aiCredits", label: "AI assistant per month", unit: "credits", scale: 1, show: creditsNumber },
 ];
 
 type Mode = "server" | "none" | "own";
@@ -107,7 +106,7 @@ type Mode = "server" | "none" | "own";
 /** A server admin's form for org @a slug's own limits; @a done gets the usage the server answers with. */
 function limitsForm(slug: string, u: OrgUsage & { base: QuotaLimits }, done: (u: OrgUsage) => void) {
   const status = statusLine();
-  const controls = LIMITS.filter((l) => l.kind !== "aiCents" || u.ai).map((l) => {
+  const controls = LIMITS.filter((l) => l.kind !== "aiCredits" || u.ai).map((l) => {
     const own = u.override?.[l.kind];
     const mode: Mode = own === undefined ? "server" : own === null ? "none" : "own";
     const base = u.base[l.kind];
