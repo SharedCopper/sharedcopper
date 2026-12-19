@@ -57,7 +57,7 @@ KiCad's hides it); a library change reaching open pages without reloading them.
 - [x] Server: `expect` on imports; users' libraries (`user-libs.ts`, `/api/me/libraries`, quota); unit tests
 - [x] `scripts/import-test.sh`, every step (three `expect` checks in it)
 - [x] App written: `libraries.ts`, `collab/library-tables-dialog.ts`, choosers and panels, in-place updates
-- [x] `scripts/library-tables-test.sh cairo webgpu` (T1-T11, 12/12 on both); `update-files` (no reload for libraries now)
+- [x] `scripts/library-tables-test.sh cairo webgpu` (T1-T12); `update-files` (no reload for libraries now)
 - [ ] Gemini 4 Neon review: failed 2026-12-18 7:45 PM PST, Antigravity quota used up (resets about 1:50 PM PST 2026-12-19); run it again, no other model; guide page `libraries.md`, deploy, protocol, build and upstream docs written
 - [ ] Full gate, merge, CI image build, parity.md
 
@@ -80,3 +80,6 @@ KiCad's hides it); a library change reaching open pages without reloading them.
   weren't found). The oracle's KiCad had no such folder set. S2 compared P's list with KiCad's index only; the chooser now
   lists the project's own power symbols too.
 - parity.md's list of steps red on master is out of date: `project-sync-oracle` has been green since placement-p1-undo.
+- The gate's `layout` F1 found a real bug: a board without a project loads the smaller `kicad-web-board`, which has no
+  `libFilesChanged` (it's in the schematic half), so the footprint chooser didn't open there ("libFilesChanged is not a
+  function"). The worker calls it only where it exists; T12 tests such a board.
