@@ -1,5 +1,7 @@
 # Gate speed: less time waiting on sentinel per increment
 
+**Done 2026-12-18.** Left as ideas, not started: `schview` and `selection-smoke` (Long steps), the CI links below.
+
 ## Goal
 
 Cut the time each SharedCopper increment spends waiting on sentinel (lead thread's brief, 2026-12-17, user
@@ -96,7 +98,7 @@ core stage ~17 min.
          builds with `--build-context core=docker-image://<that tag>` (tested on sentinel with a toy Dockerfile: the
          local image replaces the stage)
    - [x] Measured cold, then warm in a second fresh tree (Measurements)
-   - [ ] CI: the ccache mount's round trip through the Actions cache (a warm "Build image" run)
+   - [x] CI: the ccache mount's round trip through the Actions cache (Measurements)
 2. [x] Tiered gate
    - [x] `scripts/compare/gate-map.txt` (areas, always set, path rules, `+>` for add-only registration lists) and
          `scripts/compare/gate-steps.py` (`--base`, `--head`, `--explain`; refuses a step in no area)
@@ -152,8 +154,8 @@ would under-select).
 2. **Short reruns waiting behind a full gate** (approved 2026-12-18, built): the lock per step, first come, first
    served, instead of per gate. A rerun waits at most one step. Alternative not taken: a second lane on other ports
    (every test script would need a port base, and two browser suites at once raise the flake rate).
-3. Disk: the per-checkout `.cache/ccache` dirs are gone (checked 2026-12-18 4 PM PST; not removed by this thread). Old `sharedcopper-core:*` / `sharedcopper:*` images
-   (3 weeks, not labelled for the GC) are the bigger part; the user decides.
+3. Disk: the per-checkout `.cache/ccache` dirs are gone (checked 2026-12-18 4 PM PST; not removed by this thread). Old,
+   unlabelled `sharedcopper-core:*` / `sharedcopper:*` images stay: the disk has 299 GB free.
 
 ## Measurements (sentinel, run 1, 2026-12-18, snapshot `079340bb` on master `d9e5027`)
 
@@ -189,6 +191,17 @@ M11 h's 3 h 56 min. `image` took 2 s on the recorded core (22 min).
 Run 3 (`0a66b965`: rebased on M11 h): native harness 8 min 12 s, oracles 1 s each, `core-image.sh` 9 min 30 s after M11 h's
 core and patch changes. Tiered gate, the always set plus `constraints`, `project-sync`, and `project`: **39 of 39**,
 73 min 29 s (22:42–23:55Z). `pcb-exports-smoke` 6 min 51 s (22.5), `sch-exports-smoke` 4 min 56 s (9.5), `m0` 8 min 20 s.
+
+CI "Build image", the core stage's 246 steps (it rebuilds on every push: the runners don't keep its layer):
+
+| run | compiling the first 217 | whole stage |
+|---|---|---|
+| `e3548811`, before the merge | 12 min 37 s | 27 min 16 s |
+| `2d7e4651`, the merge, empty ccache (saved 445 MB) | 13 min 44 s | 27 min 44 s |
+| `c1584ffe`, ccache restored | 8 s | 18 min 59 s |
+
+What's left there is linking the wasm modules, which ccache can't help. `kicad-libs` took 35 min with an empty ccache; it
+has its layer cached until a KiCad patch changes, and then it compiles from the ccache too (not seen in CI yet).
 
 ## Open questions
 
@@ -228,3 +241,6 @@ core and patch changes. Tiered gate, the always set plus `constraints`, `project
 - 2026-12-18 3:57 PM PST (23:57Z): **merged to master** (`2d7e4651`), rebased over the AI assistant merge (it touches no
   gate, build script, or Dockerfile; only docs/build/README.md overlapped). CI "Build image" run 50414281706, cold
   ccache. The `deploy-test.sh` fix follows it.
+- 2026-12-18 6:48 PM PST (2026-12-19 02:48Z): CI green for the merge (50414281706, 2 h 18 min from an empty ccache, the
+  dependencies rebuilt too) and for `c1584ffe` (50421987041, 33 min), which has the `deploy-test.sh` fix. Test images,
+  snapshot refs, and backup branches removed; `tree-b` goes with sentinel's 7-day cleanup of `~/ephemeral`.
