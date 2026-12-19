@@ -61,7 +61,7 @@ SharedCopper only accepts fast-forward pushes to `master`:
   representing the latest live state. SharedCopper imports your changed KiCad files through the same path as **Update
   Files…**, adding at most one schematic version and one PCB version (only for what changed), labelled `Update files
   (git push <12-character sha>)` by your commit's author. Your commit becomes `master` so your local clone stays clean,
-  and connected editors see the update right away (reloading automatically if libraries changed).
+  and connected editors see the update right away (reloading automatically if settings such as `.kicad_dru` changed).
 - **Non-KiCad-only pushes**: a push that changes only non-KiCad files is accepted even while collaborators are making
   live edits; their edits appear in SharedCopper's next commit on top of yours.
 - **Refused pushes**: SharedCopper prints the reason in `remote: ...` output and refuses the push if:

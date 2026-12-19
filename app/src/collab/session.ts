@@ -188,6 +188,8 @@ export class CollabSession {
    * catch up).
    */
   reloadReason: "updated" | "files" | "reset" | null = null;
+  /** Takes an import that changed only libraries into this page (project.ts); null: it changed more, so the page reloads. */
+  libraryFiles: ((change: { import: number; files: string[]; by: string }) => Promise<void> | null) | null = null;
   /** The import that changed the project's files (B3a), when reloadReason is "files". */
   filesChange: { import: number; files: string[]; by: string } | null = null;
   /**
@@ -934,13 +936,26 @@ export class CollabSession {
       case "proposals":
         for (const l of this.proposalListeners) l(msg.id, msg.status);
         return;
-      case "files":
-        // Libraries and settings this page's core read when it opened (B3a): reload them
+      case "files": {
+        // Libraries: into the core as they are, when the page has the project open (libraries.ts)
+        const taken = this.libraryFiles?.({ import: msg.import, files: msg.files, by: msg.by });
+        if (taken) {
+          const reload = (e: unknown) => {
+            this.note(`import ${msg.import}'s libraries: ${e}; reloading`);
+            this.reloadReason ??= "files";
+            this.filesChange = { import: msg.import, files: msg.files, by: msg.by };
+            this.changed();
+          };
+          void taken.catch(reload);
+          return;
+        }
+        // Settings this page's core read when it opened (B3a): reload them
         this.filesChange = { import: msg.import, files: msg.files, by: msg.by };
         if (!this.reloadReason) this.reloadReason = "files";
         this.note(`import ${msg.import} by ${msg.by} changed ${msg.files.length} project file(s): reloading once settled`);
         this.changed();
         return;
+      }
       case "error":
         this.note(`server error: ${msg.error}`);
         if (this.connected) return;

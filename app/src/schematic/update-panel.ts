@@ -223,12 +223,13 @@ export class UpdatePcbPanel {
     };
   }
 
-  /** The official libraries the symbols name, in the core before the updater asks for them. */
+  /** The libraries the symbols name, in the core before the updater asks for them. */
   private async ensureLibraries() {
+    await this.fplib.libraries.ready();
     const libs = await this.deps.core.request("sharedcopper.project.v1.FootprintLibs", {});
     if (!libs.ok || !libs.libs) return;
     // A library the server does not have stays missing: the updater reports its footprints
-    await Promise.all(libs.libs.filter((l) => !l.project && !l.available).map((l) => this.fplib.ensure(l.nickname).catch(() => undefined)));
+    await Promise.all(libs.libs.filter((l) => l.official && !l.available).map((l) => this.fplib.fetch(l.official!).catch(() => undefined)));
   }
 
   /** KiCad's question or error before the dialog (annotation, duplicate sheet names). */

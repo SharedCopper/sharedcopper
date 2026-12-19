@@ -14,7 +14,7 @@ import type { CoreClient } from "../client";
 import { Switch } from "../collab/controls";
 import { drawPreview, FootprintLibrary } from "../collab/footprints";
 import type { CollabSession } from "../collab/session";
-import type { CvpcbFilters, CvpcbFootprintList, CvpcbSymbol, CvpcbSymbols, EditResult, FootprintPreview } from "../protocol";
+import type { CvpcbFilters, CvpcbFootprintList, CvpcbSymbol, CvpcbSymbols, EditResult, FootprintPreview, LibraryScope } from "../protocol";
 import { helpLink } from "../help";
 
 /** Rows the footprint list shows at once (CvPcb's list is virtual; this one grows on request). */
@@ -147,7 +147,7 @@ export class FootprintsPanel {
   private readonly status: HTMLDivElement;
   private readonly confirm: HTMLDivElement;
   private readonly symbols: ListBox<CvpcbSymbol>;
-  private readonly libraries: ListBox<{ nickname: string; project: boolean; pinned: boolean }>;
+  private readonly libraries: ListBox<{ nickname: string; scope: LibraryScope; pinned: boolean }>;
   private readonly footprints: ListBox<FootprintRow>;
   private readonly search: HTMLInputElement;
   private readonly count: HTMLSpanElement;
@@ -170,7 +170,6 @@ export class FootprintsPanel {
   list: CvpcbSymbols | null = null;
   shownFootprints: CvpcbFootprintList | null = null;
   preview: FootprintPreview | null = null;
-  private projectLibs = new Set<string>();
   private limit = PAGE;
   private listSeq = 0;
   private previewSeq = 0;
@@ -181,6 +180,7 @@ export class FootprintsPanel {
     private readonly host: HTMLElement,
   ) {
     this.fplib = new FootprintLibrary(deps.core, new URL("/fplib/", location.href).href);
+    this.fplib.libraries.onChange(() => void this.refresh());
     host.setAttribute("aria-labelledby", "sch-cvpcb-title");
     const head = el("div", "panel-head");
     const h = el("h3", "", "Assign Footprints");
@@ -239,7 +239,7 @@ export class FootprintsPanel {
       "Footprint libraries",
       (l, row) => {
         row.append(el("span", "cv-name", `${l.pinned ? "★ " : ""}${l.nickname}`));
-        if (l.project) row.append(el("span", "cv-tag", "Project"));
+        if (l.scope !== "official") row.append(el("span", "cv-tag", l.scope === "project" ? "Project" : "Yours"));
       },
       () => {
         if (this.byLibrary.get()) {
@@ -351,6 +351,7 @@ export class FootprintsPanel {
     if (this.host.hidden) return;
     this.status.textContent = "Loading…";
     try {
+      await this.fplib.libraries.ready();
       await this.deps.core.request("sharedcopper.cvpcb.v1.Load", { url: new URL("fp-info.json", this.fplib.base).href });
     } catch (e) {
       this.status.textContent = `Footprint libraries unavailable: ${String(e)}`;
@@ -361,7 +362,6 @@ export class FootprintsPanel {
     if (!r.ok) return this.refused(r);
     this.confirm.hidden = true;
     this.status.textContent = r.libraryErrors?.length ? r.libraryErrors.map((e) => `${e.library}: ${e.error}`).join("; ") : "";
-    this.projectLibs = new Set((r.libraries ?? []).filter((l) => l.project).map((l) => l.nickname));
     const lib = this.libraries.selected?.nickname;
     this.libraries.set(r.libraries ?? [], (l) => l.nickname === lib);
     // A symbol someone else removed loses its pending assignment
@@ -473,11 +473,9 @@ export class FootprintsPanel {
     const mine = ++this.previewSeq;
     this.syncButtons();
     try {
-      const project = this.projectLibs.has(lib);
-      if (!project) await this.fplib.ensure(lib);
-      const r = await this.deps.core.request("sharedcopper.cvpcb.v1.Preview", { lib, name, project });
+      const preview = await this.fplib.preview(lib, name);
       if (mine !== this.previewSeq) return;
-      this.drawPreview(r.preview);
+      this.drawPreview(preview);
       this.info.replaceChildren(
         ...[`${lib}:${name}`, descr, `${pads} pad${pads === 1 ? "" : "s"}`]
           .filter(Boolean)

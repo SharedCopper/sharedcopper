@@ -9,16 +9,15 @@
 // no library). "Update from library" replaces a board footprint with its library version, as
 // pcbnew's Update Footprint from Library does.
 //
-// A project's own libraries (its fp-lib-table, with the project's schematic open) come first, as in
-// pcbnew: the core reads the table again each time the chooser or Change Footprint opens, a project
-// library hides the official one of the same nickname, and its footprints are in the project's
-// files already (nothing to fetch).
+// The project's own libraries (its fp-lib-table, with the project's schematic open) and the user's come
+// first, as in pcbnew: libraries.ts.
 //
 // The libraries are CC-BY-SA 4.0 with the KiCad libraries exception; the chooser says so and links
 // the release.
 
 import type { CoreClient } from "../client";
-import type { FootprintPreview, FpIndex, ProjectFootprintCatalog } from "../protocol";
+import { LibraryList } from "../libraries";
+import type { FootprintPreview, FpIndex, LibraryScope } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
 import type { CollabSession } from "./session";
 import { modsOf } from "./route";
@@ -36,82 +35,32 @@ export interface FootprintMatch {
   tags: string;
   pads: number;
   kind: string;
-  /** From the project's own libraries. */
-  project: boolean;
+  scope: LibraryScope;
   score: number;
 }
 
-/** The libraries' search index, fetched once, and the project's own libraries, read on each open. */
-export class FootprintLibrary {
-  index: FpIndex | null = null;
-  private loading: Promise<FpIndex> | null = null;
-  /** The project's libraries by nickname (empty without the project's schematic). */
-  private projectLibs = new Map<string, ProjectFootprintCatalog["libs"][number]>();
-  private projectRows: FpRow[] = [];
-
-  constructor(
-    private readonly core: CoreClient,
-    readonly base: string,
-  ) {}
-
-  load(): Promise<FpIndex> {
-    this.loading ??= fetch(new URL("index.json", this.base)).then(async (r) => {
-      if (!r.ok) throw new Error(`footprint libraries unavailable (HTTP ${r.status})`);
-      this.index = (await r.json()) as FpIndex;
-      return this.index;
-    });
-    return this.loading;
+/** The footprint libraries a chooser lists and a command names (libraries.ts). */
+export class FootprintLibrary extends LibraryList<FpRow, FpIndex> {
+  constructor(core: CoreClient, base: string) {
+    super(core, base, "footprint");
   }
 
-  /**
-   * The project's own libraries, read again from its files (they change under the page). The ones
-   * missing or unreadable come back as KiCad's messages.
-   */
-  async loadProject(): Promise<string[]> {
-    const r = await this.core.request("sharedcopper.fplib.v1.Project", {});
-    if (!r.ok) throw new Error(`project footprint libraries: ${r.error}`);
-    this.projectLibs = new Map(r.libs.map((l) => [l.nickname, l]));
-    this.projectRows = r.libs.flatMap((l) => l.footprints.map(([name, descr, tags, pads, kind]): FpRow => [l.nickname, name, descr, tags, pads, kind]));
-    return r.libs.filter((l) => l.error).map((l) => l.error!);
+  protected rowsOf(index: FpIndex) {
+    return index.footprints;
   }
 
-  isProject(lib: string) {
-    return this.projectLibs.has(lib);
+  protected async readOwn() {
+    const catalog = await this.core.request("sharedcopper.libs.v1.Footprints", {});
+    const rows = (catalog.libs ?? []).flatMap((l) => l.footprints.map((f): FpRow => [l.nickname, ...f]));
+    return { catalog, rows, hidden: new Set<string>() };
   }
 
-  has(lib: string) {
-    return this.isProject(lib) || !!this.index?.libs.some((l) => l.name === lib);
+  protected fetchOfficial(lib: string, url: string) {
+    return this.core.request("sharedcopper.fplib.v1.Ensure", { url, lib });
   }
 
-  /** Every footprint the chooser can list: the project's, then the official ones its table doesn't hide. */
-  get total() {
-    return this.projectRows.length + (this.index?.footprints.filter(([lib]) => !this.projectLibs.has(lib)).length ?? 0);
-  }
-
-  /** Footprints matching every word of @a query (library:name, description, keywords), best first (the project's first among equals). */
   search(query: string, limit = 200): FootprintMatch[] {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const out: FootprintMatch[] = [];
-    const scan = (rows: FpRow[], project: boolean) => {
-      for (const [lib, name, descr, tags, pads, kind] of rows) {
-        if (!project && this.projectLibs.has(lib)) continue;
-        const id = `${lib}:${name}`.toLowerCase();
-        const text = `${id} ${descr} ${tags}`.toLowerCase();
-        if (!words.every((w) => text.includes(w))) continue;
-        const score = words.reduce((s, w) => s + (name.toLowerCase() === w ? 8 : id.includes(w) ? 3 : 1), 0);
-        out.push({ lib, name, descr, tags, pads, kind, project, score });
-      }
-    };
-    scan(this.projectRows, true);
-    scan(this.index?.footprints ?? [], false);
-    out.sort((a, b) => b.score - a.score || +b.project - +a.project || a.name.length - b.name.length || a.name.localeCompare(b.name));
-    return out.slice(0, limit);
-  }
-
-  /** The library's files in the core (an official library is fetched once; a project's are there already). */
-  async ensure(lib: string) {
-    if (this.isProject(lib)) return;
-    await this.core.request("sharedcopper.fplib.v1.Ensure", { url: new URL(`libs/${encodeURIComponent(lib)}.json`, this.base).href, lib });
+    return this.match(query, limit).map(({ row: [lib, name, descr, tags, pads, kind], scope, score }) => ({ lib, name, descr, tags, pads, kind, scope, score }));
   }
 
   async preview(lib: string, name: string): Promise<FootprintPreview> {
@@ -138,19 +87,22 @@ const PREVIEW_COLORS_LIGHT: Record<string, string> = {
 
 const previewLight = () => document.getElementById("stage")?.dataset.theme === "light";
 
-/** The chooser's and Change Footprint's list: one option per match (a project footprint says so). */
+/** How a list marks a library that isn't an official one. */
+export const scopeTag = (scope: LibraryScope) => (scope === "project" ? " · project" : scope === "user" ? " · yours" : "");
+
+/** The chooser's and Change Footprint's list: one option per match (one from the project's or the user's own library says so). */
 export function matchOptions(found: FootprintMatch[]) {
   return found.map((f) =>
     Object.assign(document.createElement("option"), {
       value: `${f.lib}:${f.name}`,
-      textContent: f.project ? `${f.lib}:${f.name} · project` : `${f.lib}:${f.name}`,
+      textContent: `${f.lib}:${f.name}${scopeTag(f.scope)}`,
     }),
   );
 }
 
 /** "12 of 14,000" (200+ when the list is cut). */
 export function matchCount(lib: FootprintLibrary, found: FootprintMatch[]) {
-  return `${found.length}${found.length === 200 ? "+" : ""} of ${lib.total}`;
+  return `${found.length}${found.length === 200 ? "+" : ""} of ${lib.total()}`;
 }
 
 /** Draw a footprint preview (polygons per layer class, nm) into a canvas, fitted. */

@@ -30,6 +30,7 @@ export const HELP = {
   inspection: "board-editor#clearance-and-constraints-resolution",
   mcad: "board-editor#mcad-sync",
   history: "history",
+  libraries: "libraries#manage-libraries",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",
   annotate: "schematic-editor#annotate-schematic",
   erc: "schematic-editor#electrical-rules-checker-erc-and-exclusions",

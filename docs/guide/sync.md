@@ -67,11 +67,11 @@ Click **Assign Footprints** in the schematic edit toolbar to open KiCad's CvPcb 
 1. Select a symbol in the **Symbols** list (shows reference, value, and current footprint; symbols without a footprint
    are tagged **No footprint**, footprints not found in any library are tagged **Not in any library**, and staged
    assignments are tagged **Not applied**).
-2. Filter the **Footprints** list (which includes both the project's own libraries from `fp-lib-table` and KiCad's
+2. Filter the **Footprints** list (which includes the project's own [libraries](libraries.md), yours, and KiCad's
    official footprint libraries) using any combination of:
    - **Use symbol footprint filters**
    - **Filter by pin count**
-   - **Filter by library** (pick a library under **Libraries**; project libraries are tagged `Project`)
+   - **Filter by library** (pick a library under **Libraries**; project libraries are tagged `Project`, your own `Yours`)
    - **Filter footprints** search box
 3. Click a footprint in **Footprints** to preview it in the footprint viewer below the list (click **Show More** if
    more than 300 footprints match).

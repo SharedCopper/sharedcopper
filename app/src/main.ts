@@ -9,7 +9,7 @@
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
 import { CoreClient } from "./client";
-import type { CanvasTheme, FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer } from "./protocol";
+import type { CanvasTheme, FrameEvent, FrameGpuEvent, HitItem, LayerInfo, LibraryKind, Renderer } from "./protocol";
 import { ThemeController, type CanvasThemeMode } from "./theme";
 import { Segmented, Switch } from "./collab/controls";
 import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
@@ -839,11 +839,13 @@ function failed(err: unknown, what: string) {
 }
 
 // ---- The page's document menu (⋯ in the toolbar): Board Setup…, Find…, Net Inspector, Edit Track & Via Properties…, Edit Text and Graphics Properties…,
-// Fabrication Outputs… and Link MCAD tool… (a live board), Update Files… (a project), Delete board… or Delete project…
+// Fabrication Outputs… and Link MCAD tool… (a live board), Manage Symbol and Footprint Libraries… and Update Files… (a project), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
 let updateFilesDialog: UpdateFilesDialog | null = null;
+/** Manage Symbol Libraries and Manage Footprint Libraries (a project's page). */
+let manageLibraries: ((kind: LibraryKind) => void) | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
 let textGraphics: TextGraphicsDialog | null = null;
 let trackVia: TrackViaDialog | null = null;
@@ -911,6 +913,14 @@ function openDocMenu() {
         ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
       ],
       [
+        ...(manageLibraries
+          ? [
+              { id: "symbol-libraries", label: "Manage Symbol Libraries…" },
+              { id: "footprint-libraries", label: "Manage Footprint Libraries…" },
+            ]
+          : []),
+      ],
+      [
         ...(shareDialog ? [{ id: "share", label: "Share & access…" }] : []),
         ...(repoInfo ? [{ id: "repo-settings", label: "Repository settings" }] : []),
       ],
@@ -943,6 +953,8 @@ function openDocMenu() {
       else if (id === "share") void shareDialog?.open();
       else if (id === "repo-settings" && repoInfo) location.href = `${repoInfo.url}/-/settings`;
       else if (id === "project-file") projectFileDownload?.();
+      else if (id === "symbol-libraries") manageLibraries?.("symbol");
+      else if (id === "footprint-libraries") manageLibraries?.("footprint");
       else if (id === "update-files") updateFilesDialog?.open();
       else dialog?.open();
     },
@@ -967,6 +979,7 @@ async function startProject(id: string) {
   const info = await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(id)}`);
   feedbackProject = info;
   offerDelete(projectTarget(info));
+  manageLibraries = (kind) => void project?.manageLibraries(kind);
   updateFilesDialog = new UpdateFilesDialog({
     project: { id: info.id, name: info.title || info.name, hasBoard: !!info.board },
     user: () => pageUser,

@@ -968,13 +968,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   const updateFootprintById = async (kiid: string) => {
     const { id } = await page.client.request("sharedcopper.edit.v1.FootprintLibId", { kiid });
-    await fplib.load().catch(() => null);
-    await fplib.loadProject();
-    if (!id || !fplib.has(id.lib)) {
-      page.status(`${id ? `${id.lib}:${id.name}` : "This footprint"}: not in the project's libraries or KiCad's official ones`);
-      return;
+    if (!id) return page.status("This footprint isn't from a library");
+    try {
+      await fplib.ensure(id.lib);
+    } catch (e) {
+      return page.status(`${id.lib}:${id.name}: ${e instanceof Error ? e.message : e}`);
     }
-    await fplib.ensure(id.lib);
     const r = await session.edit(() => page.client.request("sharedcopper.edit.v1.UpdateFootprint", { kiid }));
     const ref = inspector.shownFootprint?.reference ?? "";
     page.status(r.ok ? `Updated ${ref} from ${id.lib}:${id.name}` : `Update failed: ${r.error}`);
@@ -1040,7 +1039,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         textContent: "CC-BY-SA 4.0 with the KiCad libraries exception",
       });
       $("fp-license").append(a, document.createTextNode(", "), license);
-      const missing = await fplib.loadProject();
+      const missing = await fplib.refresh();
       if (missing.length) page.status(missing.join(" "));
     } catch (e) {
       page.status(String(e));

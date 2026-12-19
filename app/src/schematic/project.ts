@@ -15,7 +15,7 @@ import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
 import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/ui";
-import type { CanvasTheme, ItemInfo, Renderer, SchAnnotateOptions, SheetInfo } from "../protocol";
+import type { CanvasTheme, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import { ViewStateController, viewStateStore, type SchematicView } from "../viewstate";
 import { AnnotatePanel } from "./annotate-panel";
@@ -33,6 +33,9 @@ import { FieldsPanel } from "./fields-panel";
 import { UpdatePcbPanel, UpdateSchematicPanel } from "./update-panel";
 import { SchematicFilterPanel } from "./filter-panel";
 import { SchematicInspector } from "./inspector";
+import { FootprintLibrary } from "../collab/footprints";
+import { LibraryTablesDialog } from "../collab/library-tables-dialog";
+import { isLibraryFile, PageLibraries } from "../libraries";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { describeHit, SchematicPane, type Viewport } from "./pane";
 
@@ -118,6 +121,14 @@ export async function openProject(opts: {
   if (!welcome.board) throw new Error("the server's first welcome has no schematic");
   const sheetsB64 = welcome.board;
   session.reloadWhenNeeded(opts.status, opts.deleted);
+  // An import that changed only libraries: into this page's core, once though both documents tell of it
+  const libraries = PageLibraries.of(client);
+  const libraryFiles = (change: { import: number; files: string[]; by: string }) =>
+    change.files.every(isLibraryFile)
+      ? libraries.projectFilesChanged(project.id, change).then(() => opts.status(`${change.by || "Someone"} updated the project's libraries`))
+      : null;
+  session.libraryFiles = libraryFiles;
+  if (board) board.session.libraryFiles = libraryFiles;
   // Loaded inside the session's queue: the edits that follow the welcome apply after it
   const opened = await session.exclusive(async () => {
     const enc = new TextEncoder();
@@ -354,13 +365,25 @@ export async function openProject(opts: {
     {
       core: client,
       schematic: session,
-      ensureLibrary: (lib) => symbols.ensure(lib),
+      library: symbols,
       chooseSymbol: () => chooser.choose(false),
       selectedSymbol: () => (inspector?.actions?.symbols ? (tools.selection[0] ?? null) : null),
       onMessage: opts.status,
     },
     panelHost("sch-change-symbols"),
   );
+  // KiCad's Manage Symbol Libraries and Manage Footprint Libraries
+  const manage = new Map<LibraryKind, LibraryTablesDialog>();
+  const manageLibraries = (kind: LibraryKind) => {
+    let d = manage.get(kind);
+    if (!d) {
+      const official = { symbol: symbols, footprint: new FootprintLibrary(client, new URL("/fplib/", location.href).href) };
+      d = new LibraryTablesDialog({ core: client, project: { id: project.id, readOnly: () => session.readOnly }, official, user: () => opts.user, status: opts.status }, kind);
+      manage.set(kind, d);
+    }
+    void d.open();
+    return d;
+  };
   // KiCad 10's design variants: the project's, and the one this browser shows
   const variants = new VariantsPanel(
     {
@@ -665,6 +688,8 @@ export async function openProject(opts: {
     /** eeschema's symbol chooser and the symbol libraries' index. */
     chooser,
     symbols,
+    /** The page's libraries (the project's, the user's): `version` moves when they change. */
+    libraries,
     /** The Properties panel of the selected item. */
     inspector,
     /** eeschema's Annotate dialog and Sync Sheet Pins dialog, as the dock's panels. */
@@ -674,6 +699,7 @@ export async function openProject(opts: {
     ercPanel,
     /** pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB. */
     updatePcb,
+    manageLibraries,
     updateSch,
     /** eeschema's Assign Footprints (CvPcb). */
     footprints,

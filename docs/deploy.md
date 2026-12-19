@@ -434,8 +434,8 @@ their own undo. Everyone's pointer, selection, and in-progress moves show on the
   flags (`Q` again removes one), `J` junctions, and `Z` wire-to-bus entries. Clicking a free pin or wire end starts a
   wire there. `Esc` cancels what is in progress, then exits the tool. On a phone, the hint line under the toolbar provides
   Finish, Undo Segment, and Cancel.
-- **Symbols and properties**: `A` (or the Symbol tool) opens eeschema's chooser over KiCad's official symbol libraries
-  (served at `/symlib/`, pinned in `symlib.lock`) with search, preview, unit selection, body style (De Morgan's
+- **Symbols and properties**: `A` (or the Symbol tool) opens eeschema's chooser over the project's symbol libraries, the
+  user's own, and KiCad's official ones (served at `/symlib/`, pinned in `symlib.lock`) with search, preview, unit selection, body style (De Morgan's
   Standard or Alternate), Keep Symbol, and Place All Units; the symbol follows the pointer (`R`, `X`, and `Y` turn it)
   and a click places it, annotated. `P` does the same for power symbols. With one item selected, the **Properties**
   panel (right dock) shows its properties and fields: edit a value and press Enter, toggle yes/no settings, pick a
@@ -486,7 +486,7 @@ their own undo. Everyone's pointer, selection, and in-progress moves show on the
   wildcards), which fields to update, and KiCad's update options. **Update** applies the change as a single edit for
   everyone and displays KiCad's report. Switch the panel to **Change Symbols** to replace symbols with a different
   library symbol: enter `library:symbol` or use **Choose…** (the project's own libraries are searched first, then
-  KiCad's official libraries). When symbols are selected, the Properties panel also offers **Change Symbol…** and
+  the user's and KiCad's official ones). When symbols are selected, the Properties panel also offers **Change Symbol…** and
   **Update Symbol…** (plural when several symbols are selected), **Swap** (or `Alt+S`) to swap the selected items'
   positions, **Swap Unit Labels** when two or more units of the same multi-unit symbol are selected, and the
   **Attributes** switches (Do not Populate, Exclude from Simulation, Exclude from Bill of Materials, Exclude from Board,
@@ -559,7 +559,7 @@ Everyone who can write to the repo edits the same live board under their account
     first corner closes). The zone panel holds settings (applied immediately to a selected zone, whose corners drag in
     the select tool); **Fill all** (`B`), **Unfill** (`Ctrl+B`), or **Fill on server** (a server job whose fills reach
     everyone).
-  - **Footprint…** (`A`): search KiCad's official libraries, preview, and place (`R` rotates, `F` flips to back side,
+  - **Footprint…** (`A`): search the project's, your own, and KiCad's official libraries, preview, and place (`R` rotates, `F` flips to back side,
     click places). A selected footprint has **Update from library** in the properties panel.
   - **Basics and display**: Dragging a part redraws its ratsnest as it moves (pcbnew's move tool) and highlights its
     nets until dropped. `R` / `Shift+R` rotate, `F` flips, middle or right button or wheel pans, `Ctrl+C` / `Ctrl+V` /
@@ -880,8 +880,8 @@ Files edited in desktop KiCad go into a live project as edits via `POST /api/pro
 - **Libraries, library tables, and settings** (`.kicad_sym`, `.pretty/*.kicad_mod`, `sym-lib-table`, `fp-lib-table`,
   `.kicad_dru`, and similar): replace the project's files. Every version is kept (`blobs/<sha256>`), and the import log
   (`GET /api/projects/<id>/imports`) records which import placed each version and the document versions it created: a
-  version's libraries are those of the newest import at or below it. Open pages reload them once their own edits reach
-  the server.
+  version's libraries are those of the newest import at or below it. Open pages take changed libraries and library
+  tables in as they are; for anything else they reload once their own edits reach the server.
 
 Paths are relative to the `.kicad_pro`'s directory; a zip or folder with the project's directory at the top works as
 is, and a file sent by name alone resolves to the project's single file of that name (`ESP-XB2.kicad_sym` resolves to
@@ -898,6 +898,7 @@ path), plus:
 | `source` | What the files are, for the history: `Update files (ESP-XB2@9e93807)` |
 | `author` (or `by`) | Who, for the history |
 | `remove` | JSON list of library or settings paths to remove |
+| `expect` | JSON `{"<path>": "<sha256>" or null}`: files as they were when the changes were made (`null`: not there). If one is different now, nothing is imported, whatever `force` says: `409` with `changed`, the paths. Manage Symbol Libraries and Manage Footprint Libraries save a library table this way |
 
 Response (`200`; `409` and `422` carry the same body with `error`):
 
@@ -1013,7 +1014,7 @@ git push                                          # your commits, imported as ed
   commit for the live state: SharedCopper imports the pushed project files (as `POST .../files` does) as one version of
   the schematic and one of the PCB, by the pushed commit's author, labelled `Update files (git push <sha>)`, and
   `master` becomes your commit so your clone stays clean. Everyone editing live sees the change immediately (pages
-  reload for library changes). A push that changes only non-KiCad files is taken as is, even while others edit live
+  reload for settings changes). A push that changes only non-KiCad files is taken as is, even while others edit live
   (their edits appear in SharedCopper's next commit on top of yours).
 - **Refused pushes** explain the reason in git's output (`remote: ...`):
   - The push changes the project and SharedCopper has changes you do not have yet (an edit since your last pull, even
@@ -1161,6 +1162,7 @@ organization's settings for an org-owned App):
   `base.json`, every sheet file at seq 0 and `.kicad_pro` for its ERC exclusions, `journal.jsonl`, and the newest
   snapshot, matching a board's layout; projects from before M9 receive their `sch/` on first open), and `git/` (below).
   The project's board is stored as a board like any other.
+- `users/<id>/blobs/<sha256>`: each user's own library tables and libraries (M12 a; the metadata database lists them).
 - `models3d/`: cache for the git renders' 3D models (B3d-2): `packages3D/<commit>/` (KiCad library models fetched so
   far, in the library's layout) and `scenes/<build>/` (each model converted into KiCad's `.3dc` scene by this image's
   models module, keyed by the model file's SHA-256). Safe to delete while the server is stopped; models are fetched and

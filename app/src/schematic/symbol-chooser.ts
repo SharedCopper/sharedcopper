@@ -9,12 +9,19 @@
 // commit, so one op group carrying the symbol with its library definition (collaborators need no
 // library). Then eeschema's next unit, or another copy with Keep Symbol, follows the pointer.
 //
+// The project's own libraries (its sym-lib-table) and the user's come first: libraries.ts.
+//
 // The libraries are CC-BY-SA 4.0 with the KiCad libraries exception; the chooser says so and links
 // the release.
 
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
-import type { SchSymbolPick, SymbolPreview, SymIndex } from "../protocol";
+import { scopeTag } from "../collab/footprints";
+import { LibraryList } from "../libraries";
+import type { LibraryScope, SchSymbolPick, SymbolPreview, SymIndex } from "../protocol";
+
+/** A symbol the chooser lists (SymIndex's, and the own libraries', which have no value or footprint). */
+type SymRow = [string, string, string, string, number, boolean, ...string[]];
 
 export interface SymbolHit {
   lib: string;
@@ -23,58 +30,33 @@ export interface SymbolHit {
   keywords: string;
   units: number;
   power: boolean;
+  scope: LibraryScope;
   score: number;
 }
 
-/** The libraries' search index, fetched once. */
-export class SymbolLibrary {
-  index: SymIndex | null = null;
-  private loading: Promise<SymIndex> | null = null;
-  private readonly paths = new Map<string, Promise<string>>();
-
-  constructor(
-    private readonly core: CoreClient,
-    readonly base: string,
-  ) {}
-
-  load(): Promise<SymIndex> {
-    this.loading ??= fetch(new URL("index.json", this.base)).then(async (r) => {
-      if (!r.ok) throw new Error(`symbol libraries unavailable (HTTP ${r.status})`);
-      this.index = (await r.json()) as SymIndex;
-      return this.index;
-    });
-    return this.loading;
+/** The symbol libraries a chooser lists and a command names (libraries.ts). */
+export class SymbolLibrary extends LibraryList<SymRow, SymIndex> {
+  constructor(core: CoreClient, base: string) {
+    super(core, base, "symbol");
   }
 
-  /** Symbols matching every word of @a query (library:name, description, keywords), best first. */
+  protected rowsOf(index: SymIndex) {
+    return index.symbols;
+  }
+
+  protected async readOwn() {
+    const catalog = await this.core.request("sharedcopper.libs.v1.Symbols", {});
+    const libs = catalog.libs ?? [];
+    const rows = libs.flatMap((l) => l.symbols.map((s): SymRow => [l.nickname, ...s]));
+    return { catalog, rows, hidden: new Set(libs.filter((l) => l.hidden).map((l) => l.nickname)) };
+  }
+
+  protected fetchOfficial(lib: string, url: string) {
+    return this.core.request("sharedcopper.symlib.v1.Ensure", { url, lib });
+  }
+
   search(query: string, power: boolean, limit = 200): SymbolHit[] {
-    const idx = this.index;
-    if (!idx) return [];
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const out: SymbolHit[] = [];
-    for (const [lib, name, descr, keywords, units, isPower] of idx.symbols) {
-      if (power && !isPower) continue;
-      const id = `${lib}:${name}`.toLowerCase();
-      const text = `${id} ${descr} ${keywords}`.toLowerCase();
-      if (!words.every((w) => text.includes(w))) continue;
-      const score = words.reduce((s, w) => s + (name.toLowerCase() === w ? 8 : id.includes(w) ? 3 : 1), 0);
-      out.push({ lib, name, descr, keywords, units, power: isPower, score });
-    }
-    out.sort((a, b) => b.score - a.score || a.name.length - b.name.length || a.name.localeCompare(b.name));
-    return out.slice(0, limit);
-  }
-
-  /** The library's files in the core (fetched once per library); its path there. */
-  ensure(lib: string) {
-    let p = this.paths.get(lib);
-    if (!p) {
-      p = this.core
-        .request("sharedcopper.symlib.v1.Ensure", { url: new URL(`libs/${encodeURIComponent(lib)}.json`, this.base).href, lib })
-        .then((r) => r.path);
-      p.catch(() => this.paths.delete(lib));
-      this.paths.set(lib, p);
-    }
-    return p;
+    return this.match(query, limit, (r) => !power || r[5]).map(({ row: [lib, name, descr, keywords, units, isPower], scope, score }) => ({ lib, name, descr, keywords, units, power: isPower, scope, score }));
   }
 
   async preview(lib: string, name: string, unit = 1, bodyStyle = 1): Promise<SymbolPreview> {
@@ -199,12 +181,13 @@ export class SymbolChooser {
   /** Open it (@a power: power symbols only, eeschema's P); the pick, or null (cancelled). */
   async choose(power: boolean): Promise<SchSymbolPick | null> {
     const idx = await this.library.load();
+    const problems = await this.library.refresh();
     this.power = power;
     this.title.textContent = power ? "Add Power Symbol" : "Add Symbol";
     this.search.placeholder = power
       ? "Search power symbols: name, description, or keywords (e.g. GND, +3V3)"
       : "Search symbols: name, description, or keywords (e.g. resistor, op amp)";
-    this.error.textContent = "";
+    this.error.textContent = problems.join("\n");
     // A fresh search each time, as eeschema's chooser opens
     this.search.value = "";
     const release = Object.assign(document.createElement("a"), { href: idx.source, target: "_blank", rel: "noopener", textContent: `KiCad symbol libraries ${idx.version}` });
@@ -235,7 +218,7 @@ export class SymbolChooser {
   private fill() {
     this.hits = this.library.search(this.search.value, this.power);
     this.active = -1;
-    const total = this.library.index?.symbols.filter((s) => !this.power || s[5]).length ?? 0;
+    const total = this.library.total((s) => !this.power || s[5]);
     this.count.textContent = `${this.hits.length}${this.hits.length === 200 ? "+" : ""} of ${total.toLocaleString("en-US")}`;
     this.list.replaceChildren(
       ...this.hits.map((h, i) => {
@@ -244,7 +227,7 @@ export class SymbolChooser {
         o.id = `${this.list.id}-${i}`;
         o.setAttribute("role", "option");
         o.setAttribute("aria-selected", "false");
-        const name = Object.assign(document.createElement("span"), { className: "sym-name", textContent: `${h.lib}:${h.name}` });
+        const name = Object.assign(document.createElement("span"), { className: "sym-name", textContent: `${h.lib}:${h.name}${scopeTag(h.scope)}` });
         const descr = Object.assign(document.createElement("span"), { className: "sym-descr", textContent: h.descr });
         o.append(name, descr);
         o.addEventListener("click", () => void this.select(i));

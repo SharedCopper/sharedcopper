@@ -36,8 +36,8 @@ in the app), or press `?` in either editor for keyboard shortcuts.
   click, box, and drag selection, modifiers, the clarification menu, and the selection filter behave as in pcbnew.
 - **Routing, zones, and footprints** (M4, in progress, [results](docs/build/m4-results.md)): Route with KiCad's
   push-and-shove router and draw zones with KiCad's filler (fills are shared as data); everyone sees routes and
-  outlines as they are drawn. Place footprints from the project's own libraries and KiCad's official libraries
-  (pinned release, fetched one library at a time).
+  outlines as they are drawn. Place footprints from the project's own libraries, yours, and KiCad's official
+  libraries (pinned release, fetched one library at a time).
 - **Placement** (M6, [results](docs/build/m6-results.md)): pcbnew's Align/Distribute, Move Exactly, Position Relative
   To, and Create Array run KiCad's own code, with polar entry, the local origin, and polar coordinates in the status
   bar.
@@ -79,8 +79,8 @@ in the app), or press `?` in either editor for keyboard shortcuts.
     connected wires, rotate, mirror, and delete.
   - Draw wires, buses, and lines, and place labels, net class directives, junctions, no-connect flags, bus entries, and
     text using eeschema's hotkeys (junctions are added and wires break or merge automatically).
-  - Place and auto-annotate symbols and power symbols from KiCad's official libraries with a symbol chooser (search,
-    preview, every unit of a multi-unit part, and De Morgan bodies).
+  - Place and auto-annotate symbols and power symbols from the project's, your own, and KiCad's official libraries with a
+    symbol chooser (search, preview, every unit of a multi-unit part, and De Morgan bodies).
   - Edit item properties and symbol fields in the Properties panel; cut, copy, paste, and duplicate in KiCad's
     clipboard format (between sheets, projects, and KiCad itself).
   - Annotate with the Annotate dialog's options; add hierarchical sheets with a new or existing sheet file and sync
@@ -117,6 +117,9 @@ in the app), or press `?` in either editor for keyboard shortcuts.
 - **Assign Footprints** (M10): Works like KiCad's CvPcb: filter official and project footprint libraries by symbol
   footprint filters, pin count, library, or search text; preview footprints; and apply all assignments as a single
   edit.
+- **Library tables** (M12): Manage Symbol Libraries and Manage Footprint Libraries work like KiCad's, for the project's
+  tables and for your own, which apply to every project you open. Upload a library to a project and everyone in it has
+  it right away, in the project's download and Git repository too.
 - **Decoupling links on the schematic** (M10): Decoupling links appear on the schematic too; link a capacitor by
   clicking it, then the pin it decouples.
 

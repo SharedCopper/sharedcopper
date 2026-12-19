@@ -866,7 +866,7 @@ export interface CvpcbSymbols {
   annotationErrors?: string[];
   duplicateSheetNames?: number;
   symbols?: CvpcbSymbol[];
-  libraries?: { nickname: string; project: boolean; pinned: boolean }[];
+  libraries?: { nickname: string; scope: LibraryScope; pinned: boolean }[];
   /** Footprints in the list (the official libraries and the project's). */
   footprints?: number;
   libraryErrors?: { library: string; error: string }[];
@@ -1813,7 +1813,7 @@ export interface ChangeSymbolsInfo {
   options: ChangeSymbolsOptions;
   fields: { name: string; mandatory: boolean; checked: boolean }[];
   matches: { kiid: string; references: string[]; libId: string }[];
-  libraries: { nickname: string; project: boolean; available: boolean }[];
+  libraries: LibraryNeed[];
 }
 
 /** The project's design variants and the one this browser views ("" is KiCad's default). */
@@ -2237,19 +2237,72 @@ export interface FpIndex {
   footprints: [string, string, string, string, number, string][];
 }
 
-/** The project's own footprint libraries (core-harness/src/cvpcb.h ProjectFootprintCatalog). */
-export interface ProjectFootprintCatalog {
+export type LibraryKind = "symbol" | "footprint";
+
+/** Whose library table a library is in: the project's or the user's own ("official": KiCad's, which the user's nests). */
+export type LibraryScope = "project" | "user" | "official";
+
+/** A library table's row, as KiCad's dialogs edit it (core-harness/src/lib_tables.h; the nickname as shown). */
+export interface LibraryTableRow {
+  nickname: string;
+  uri: string;
+  /** "KiCad", or "Table" for a nested table. */
+  type: string;
+  options: string;
+  descr: string;
+  enabled: boolean;
+  visible: boolean;
+}
+
+/** What a row names here: nothing wrong when empty. */
+export interface LibraryRowStatus {
+  error?: string;
+  /** The official library it is (the page knows which ones are served). */
+  official?: string;
+  /** Another table. */
+  nested?: boolean;
+}
+
+/** What the tables make of the official libraries, for lists that have them from their index. */
+export interface OfficialLibraries {
+  /** KiCad's own table is on and shown. */
+  stock: boolean;
+  /** Names that mean no library here, or another one. */
+  off: string[];
+  /** Names not to list. */
+  hidden: string[];
+  /** Rows that give an official library a nickname (or list it without KiCad's table). */
+  aliases: { nickname: string; official: string; hidden: boolean }[];
+}
+
+/** The project's and the user's own libraries, in their tables' order, with what's in them. */
+export type LibraryCatalog<Content> = {
   ok: boolean;
   error?: string;
-  libs: {
+  libs: ({
     nickname: string;
-    /** As the project's fp-lib-table writes it. */
+    scope: "project" | "user";
+    /** As its table writes it. */
     uri: string;
-    /** Missing or unreadable. */
+    /** Why it can't be used (missing, unreadable, outside the project). */
     error?: string;
-    /** [footprint, description, keywords, pad count, "smd" | "tht" | "mixed" | ""] */
-    footprints: [string, string, string, number, string][];
-  }[];
+  } & Content)[];
+  official: OfficialLibraries;
+  /** Tables that can't be read. */
+  tableErrors: string[];
+};
+
+/** Footprints: [name, description, keywords, pad count, "smd" | "tht" | "mixed" | ""] */
+export type FootprintCatalog = LibraryCatalog<{ footprints: [string, string, string, number, string][] }>;
+/** Symbols: [name, description, keywords, units, power] */
+export type SymbolCatalog = LibraryCatalog<{ hidden: boolean; symbols: [string, string, string, number, boolean][] }>;
+
+/** A library a command names: in the core, an official one to fetch, or missing (@a error says why). */
+export interface LibraryNeed {
+  nickname: string;
+  available: boolean;
+  official?: string;
+  error?: string;
 }
 
 /** A library footprint's shapes for the chooser's preview (core-harness/src/footprints.h), nm. */
@@ -2599,7 +2652,7 @@ export interface Requests {
   /** pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB on the project's
    *  board and schematic (core-harness/src/project_sync.h). A dry run is the dialog's preview. */
   "sharedcopper.project.v1.UpdatePcbDefaults": [Record<string, never>, UpdatePcbOptions];
-  "sharedcopper.project.v1.FootprintLibs": [Record<string, never>, { ok: boolean; error?: string; annotation?: boolean; annotationErrors?: string[]; libs?: { nickname: string; project: boolean; available: boolean }[] }];
+  "sharedcopper.project.v1.FootprintLibs": [Record<string, never>, { ok: boolean; error?: string; annotation?: boolean; annotationErrors?: string[]; libs?: LibraryNeed[] }];
   "sharedcopper.project.v1.UpdatePcb": [{ options: Partial<UpdatePcbOptions>; dryRun: boolean }, UpdatePcbResult];
   "sharedcopper.project.v1.UpdateSchematicDefaults": [Record<string, never>, UpdateSchematicOptions];
   "sharedcopper.project.v1.UpdateSchematic": [{ options: Partial<UpdateSchematicOptions>; dryRun: boolean }, UpdateSchematicResult];
@@ -2611,7 +2664,6 @@ export interface Requests {
   "sharedcopper.cvpcb.v1.Load": [{ url: string }, { count: number; cached: boolean }];
   "sharedcopper.cvpcb.v1.Symbols": [{ allowDuplicateSheetNames?: boolean }, CvpcbSymbols];
   "sharedcopper.cvpcb.v1.Footprints": [CvpcbFootprintRequest, CvpcbFootprintList];
-  "sharedcopper.cvpcb.v1.Preview": [{ lib: string; name: string; project: boolean }, { preview: FootprintPreview }];
   "sharedcopper.cvpcb.v1.Assign": [{ assignments: { ref: string; fpid: string }[] }, EditResult & { changed?: boolean }];
   /** eeschema's Symbol Fields Table (core-harness/src/sch_fields_table.h): open it (a view preset, a
    *  scope), the table as it is now, its actions, Apply (one op group), the Export tab's text, close;
@@ -2897,13 +2949,26 @@ export interface Requests {
 
   /** Footprint libraries (core-harness/src/footprints.h): a library's bundle into the virtual FS. */
   "sharedcopper.fplib.v1.Ensure": [{ url: string; lib: string }, { count: number; cached: boolean }];
-  "sharedcopper.symlib.v1.Ensure": [{ url: string; lib: string }, { count: number; path: string; cached: boolean }];
+  "sharedcopper.symlib.v1.Ensure": [{ url: string; lib: string }, { count: number; cached: boolean }];
   "sharedcopper.symlib.v1.Preview": [{ lib: string; name: string; unit?: number; bodyStyle?: number }, { preview: SymbolPreview }];
   "sharedcopper.schprops.v1.Get": [{ kiid: string }, SchProperties];
   "sharedcopper.schedit.v1.SetField": [{ kiid: string; field: { name: string; text?: string; visible?: boolean } }, EditResult];
-  /** The project's own footprint libraries (its fp-lib-table, read again on each call; none without the schematic). */
-  "sharedcopper.fplib.v1.Project": [Record<string, never>, ProjectFootprintCatalog];
-  /** A footprint's preview; with the project's schematic open, a project library of that nickname first. */
+  /**
+   * Library tables and own libraries (core-harness/src/lib_tables.h; libraries.ts). Files: library files into the core,
+   * the open project's, the user's, or KiCad's own table of a kind's official libraries. Read, Write: a table's text and
+   * its rows (Write refuses what KiCad's dialogs refuse: the row and why). Status: what each row names. Check: an
+   * uploaded library can be read. RowFor: the row KiCad adds for a library's path. Find: the library a nickname means.
+   */
+  "sharedcopper.libs.v1.Files": [{ scope: "project" | "user" | LibraryKind; files: Record<string, ArrayBuffer>; remove: string[] }, Record<string, never>];
+  "sharedcopper.libs.v1.Read": [{ kind: LibraryKind; text: string }, { ok: boolean; error?: string; rows?: LibraryTableRow[] }];
+  "sharedcopper.libs.v1.Write": [{ kind: LibraryKind; rows: LibraryTableRow[] }, { ok: boolean; error?: string; row?: number; text?: string }];
+  "sharedcopper.libs.v1.Status": [{ kind: LibraryKind; rows: LibraryTableRow[] }, { ok: boolean; error?: string; rows?: LibraryRowStatus[] }];
+  "sharedcopper.libs.v1.Check": [{ kind: LibraryKind; files: Record<string, ArrayBuffer>; library: string }, { ok: boolean; error?: string }];
+  "sharedcopper.libs.v1.RowFor": [{ kind: LibraryKind; uri: string }, { ok: boolean; error?: string; row: LibraryTableRow }];
+  "sharedcopper.libs.v1.Find": [{ kind: LibraryKind; nickname: string }, { ok: boolean; error?: string; path?: string; scope?: LibraryScope; official?: string }];
+  "sharedcopper.libs.v1.Footprints": [Record<string, never>, FootprintCatalog];
+  "sharedcopper.libs.v1.Symbols": [Record<string, never>, SymbolCatalog];
+  /** A footprint's preview, from the library its nickname means (an official one must be ensured). */
   "sharedcopper.fplib.v1.Preview": [{ lib: string; name: string }, { preview: FootprintPreview }];
   "sharedcopper.edit.v1.AddFootprint": [
     { lib: string; name: string; x: number; y: number; rotation?: number; side?: "front" | "back" },

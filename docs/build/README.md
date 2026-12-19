@@ -294,6 +294,19 @@ answer loop, the Anthropic backend, and the routes, with a scripted backend and 
 cd server && node --test test/ai-test.ts test/quotas-test.ts
 ```
 
+**Library tables** ([plan](../../plans/library-tables.md)): the project's and each user's own (M12 a; KiCad patch 0142):
+which library a nickname means, with KiCad's precedence (`core-harness/src/lib_tables.h`), and the Manage Symbol
+Libraries and Manage Footprint Libraries dialogs:
+
+```bash
+bash scripts/library-tables/smoke.sh   # tables written and read back, KiCad's demos' tables, precedence, what is
+                                       # refused (native == wasm), and the pristine kicad-cli finding the same library
+                                       # for every nickname -> build/library-tables/summary.txt
+bash scripts/library-tables-test.sh cairo webgpu   # server unit tests, then two browsers: libraries added to the
+                                       # project and to one user's own, two people editing one table, a viewer, phone
+                                       # width, and the KiCad 10.0.8 round trip
+```
+
 **Decoupling links** ([plan](../../plans/decoupling-links.md)): the "Decouples" field drawn as a line from each bypass
 capacitor to its part's pin (`core-harness/src/decoupling.h`), and the schematic suggester
 (`app/src/collab/schematic.ts`, `decoupling.ts`):
@@ -514,7 +527,7 @@ bash scripts/sch-exports-test.sh cairo webgpu # two browsers: Plot All / Current
 
 **Symbol edits, swaps, and design variants** (M10 g; KiCad patches 0070–0071; `core-harness/src/sch_symbol_edits.h`):
 Change Symbols / Update Symbols from Library use the dialog's logic moved into `CHANGE_SYMBOLS` by patch 0070, drawing
-library symbols from the project's `sym-lib-table` and then the official libraries fetched by the page. Swap, Swap
+library symbols through the library tables (`lib_tables.h`), the official libraries fetched by the page. Swap, Swap
 Pins, Swap Pin Labels, Swap Unit Labels, and Attributes toggles (DNP, exclude from BOM / board / simulation / position
 files) are `SCH_EDIT_TOOL`'s own, run without a frame on the caller's commit (patch 0071). A pin's alternate function
 uses `SetAltPinFunction()`. Design variants use `SCHEMATIC`'s calls, with the variant list stored as a project item
@@ -654,6 +667,7 @@ Each helper script documents its purpose at the top:
 | `core-harness/src/collab.cpp` | Ops captured from / applied through `BOARD_COMMIT`, edits for the UI tools, and fidelity report |
 | `core-harness/src/sch_collab.cpp` | The same for a schematic (`SCH_COMMIT`, protobuf or s-expression states), hierarchy save, and KiCad 10 export; `sch_selection.cpp`: eeschema's selection, move, and edit tools one event per call; `sch_drawing.cpp`: its drawing tools; `sch_edit_script.cpp`: the three-copy edit script |
 | `core-harness/src/project_sync.cpp`, `sch_netlist.cpp` | Update PCB from Schematic / Update Schematic from PCB (board side and schematic side); `project_sync_script.cpp`: the three-copy script (`core-harness project sync`); `project_libs.h`: netlist and library lookup shared with Assign Footprints |
+| `core-harness/src/lib_tables.cpp` | Library tables: the project's, the user's, and KiCad's own combined with KiCad's precedence, rows read and written, and which paths may be opened; `fp_catalog.cpp`: the footprints in the project's and the user's own libraries |
 | `core-harness/src/cvpcb.cpp` | Assign Footprints: CvPcb's symbol list, filtered footprint list, and Apply; `FootprintInfoRows()` (`core-harness fplib info`, `server/scripts/fp-info.mjs`) |
 | `core-harness/src/sch_fields_table.cpp` | Symbol Fields Table (the dialog's model, its actions, and Apply), BOM export (Export tab and `kicad-cli` jobs), and project BOM presets; `sch_project_items.h`: the `.kicad_pro` pieces that are document items |
 | `core-harness/src/sch_symbol_edits.cpp` | Change Symbols / Update Symbols from Library, pin alternate functions, design variants, and the `variants` project item |

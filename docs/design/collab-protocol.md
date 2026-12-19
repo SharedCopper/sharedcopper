@@ -387,7 +387,10 @@ what: "Update files (<source>)"}`), checked first on a copy: it must apply as on
 as the imported files do (else the answer says where not). Libraries and other files replace the project's
 (its file list: each path's version, a blob by SHA-256), every version kept, with the import log (the metadata
 database since hosting phase 1; `imports.jsonl` before), and every open page gets
-`files {import, files, by}` and reloads once its edits are on the server (its core read them at open).
+`files {import, files, by}`. When every file in it is a library or a library table, the page puts the files as they are
+now into its core (`app/src/libraries.ts`, M12 a); otherwise it reloads once its edits are on the server (its core read
+them at open). Library tables are project files, not ops: a save of one is an import with `expect` (the table's SHA-256
+when it was read), refused with 409 when someone changed it since.
 
 - **Same item**: compared by `fp` (KiCad's s-expression of the item), not by the state: a board item's
   protobuf state also names the board it was loaded into, a new id on every load. Junctions, wires and

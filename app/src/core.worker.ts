@@ -57,7 +57,7 @@ import type {
   TeardropsInfo,
   PadProperties,
   PointEditResult,
-  ProjectFootprintCatalog,
+  LibraryKind,
   TextDialog,
   DimensionDialog,
   ReferenceImageDialog,
@@ -85,6 +85,10 @@ interface KiCadCore {
   FS: {
     mkdirTree(path: string): void;
     writeFile(path: string, data: string | Uint8Array): void;
+    unlink(path: string): void;
+    rmdir(path: string): void;
+    readdir(path: string): string[];
+    analyzePath(path: string): { exists: boolean };
   };
   init(configJson: string): number;
   version(): string;
@@ -249,8 +253,16 @@ interface KiCadCore {
   cvpcbSymbols(sch: number, libRoot: string, allowDuplicateSheetNames: boolean): string;
   cvpcbFootprints(sch: number, requestJson: string): string;
   cvpcbAssign(sch: number, requestJson: string): string;
-  cvpcbLibraryDir(sch: number, libRoot: string, nickname: string): string;
-  projectFootprintCatalog(sch: number, libRoot: string): string;
+  libTableRead(kind: string, text: string): string;
+  libTableWrite(kind: string, rowsJson: string): string;
+  libTableStatus(kind: string, sch: number, libRoot: string, rowsJson: string): string;
+  libTableRowFor(kind: string, uri: string): string;
+  libCheck(kind: string, path: string): string;
+  libFind(kind: string, sch: number, libRoot: string, nickname: string): string;
+  libFootprintCatalog(sch: number, libRoot: string): string;
+  libSymbolCatalog(sch: number, libRoot: string): string;
+  libFilesChanged(): void;
+  schProjectDir(sch: number): string;
   schFieldsTableOpen(sch: number, requestJson: string): string;
   schFieldsTableView(sch: number): string;
   schFieldsTableDo(sch: number, actionsJson: string): string;
@@ -386,19 +398,44 @@ interface KiCadCore {
   schErcExclude(sch: number, json: string): string;
 }
 
-/** Symbol libraries already written into the virtual FS (/symlib/<lib>.kicad_symdir, KiCad 10's form). */
+/** The official libraries' folders in the virtual FS: /symlib/<lib>.kicad_symdir (KiCad 10's form) and
+ *  /fplib/<lib>.pretty, each written when it's first used. */
+const LIB_ROOT: Record<LibraryKind, string> = { symbol: "/symlib", footprint: "/fplib" };
 const symlibs = new Map<string, number>();
-const symlibDir = (lib: string) => `/symlib/${lib}.kicad_symdir`;
-
-/** Footprint libraries already written into the virtual FS (/fplib/<lib>.pretty). */
 const fplibs = new Map<string, number>();
-const FPLIB_ROOT = "/fplib";
+/** The user's own library tables and libraries (libraries.ts), as core-harness/src/lib_tables.h looks for them. */
+const USER_LIBS = "/userlibs";
 /** Footprints of the official libraries' info the core has (Assign Footprints), once loaded. */
 let fpInfoCount: number | null = null;
-const libDir = (lib: string) => `${FPLIB_ROOT}/${lib}.pretty`;
-/** A footprint library's folder for the board: with the project's schematic open, its own table first
- * (a project library hides the official one of the same nickname, as pcbnew's project table does). */
-const fpDir = (c: KiCadCore, lib: string) => (sch ? c.cvpcbLibraryDir(sch, FPLIB_ROOT, lib) : libDir(lib));
+
+/** The library a nickname means: the project's, the user's, or an official one. */
+function findLib(kind: LibraryKind, nickname: string) {
+  return JSON.parse(need().libFind(kind, sch, LIB_ROOT[kind], nickname)) as ResponseOf<"sharedcopper.libs.v1.Find">;
+}
+
+/** Its path in the core, for a command that reads it. */
+function libPath(kind: LibraryKind, nickname: string) {
+  const r = findLib(kind, nickname);
+  if (!r.ok) throw new Error(r.error);
+  return r.path!;
+}
+
+/** Library files into a folder of the virtual FS; a folder the removed ones leave empty goes too (an empty one would
+ *  still be a library). */
+function putFiles(root: string, files: Record<string, ArrayBuffer>, remove: string[]) {
+  const { FS } = need();
+  const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/"));
+  for (const [path, data] of Object.entries(files)) {
+    FS.mkdirTree(dirOf(`${root}/${path}`));
+    FS.writeFile(`${root}/${path}`, new Uint8Array(data));
+  }
+  for (const path of remove) {
+    const full = `${root}/${path}`;
+    if (!FS.analyzePath(full).exists) continue;
+    FS.unlink(full);
+    for (let d = dirOf(full); d.length > root.length && FS.readdir(d).length === 2; d = dirOf(d)) FS.rmdir(d);
+  }
+}
 
 let core: KiCadCore | null = null;
 let board = 0;
@@ -706,6 +743,8 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     t = performance.now();
     // KiCad's render loop reads it at its first present
     if (loseGpuAt) c.setEnv("KICAD_RHI_LOSE_DEVICE", String(loseGpuAt));
+    c.FS.mkdirTree(USER_LIBS);
+    c.setEnv("SHAREDCOPPER_USER_LIBS", USER_LIBS);
     c.init("{}");
     core = c;
     return {
@@ -867,10 +906,10 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return schEdit((c, s) => c.schEditSetPinAlt(s, kiid, alt));
   },
   "sharedcopper.schchange.v1.Info"(request) {
-    return JSON.parse(need().schChangeSymbolsInfo(needSch(), JSON.stringify({ ...request, libRoot: "/symlib" })));
+    return JSON.parse(need().schChangeSymbolsInfo(needSch(), JSON.stringify({ ...request, libRoot: LIB_ROOT.symbol })));
   },
   "sharedcopper.schchange.v1.Apply"(request) {
-    return schEdit((c, s) => c.schChangeSymbols(s, JSON.stringify({ ...request, libRoot: "/symlib" })));
+    return schEdit((c, s) => c.schChangeSymbols(s, JSON.stringify({ ...request, libRoot: LIB_ROOT.symbol })));
   },
   "sharedcopper.schvariant.v1.List"() {
     return JSON.parse(need().schVariants(needSch()));
@@ -1004,10 +1043,10 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return JSON.parse(need().projectUpdatePcbDefaults()) as UpdatePcbOptions;
   },
   "sharedcopper.project.v1.FootprintLibs"() {
-    return JSON.parse(need().projectFootprintLibs(needSch(), FPLIB_ROOT));
+    return JSON.parse(need().projectFootprintLibs(needSch(), LIB_ROOT.footprint));
   },
   "sharedcopper.project.v1.UpdatePcb"({ options, dryRun }) {
-    const r = edit<UpdatePcbResult>((c, b) => c.projectUpdatePcb(b, needSch(), FPLIB_ROOT, JSON.stringify(options), dryRun));
+    const r = edit<UpdatePcbResult>((c, b) => c.projectUpdatePcb(b, needSch(), LIB_ROOT.footprint, JSON.stringify(options), dryRun));
     return { ...r, ops: r.ops ?? [] };
   },
   "sharedcopper.project.v1.UpdateSchematicDefaults"() {
@@ -1018,7 +1057,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { ...r, ops: r.ops ?? [] };
   },
   "sharedcopper.project.v1.RelinkFootprints"() {
-    const r = edit<EditResult>((c, b) => c.projectRelinkFootprints(b, needSch(), FPLIB_ROOT));
+    const r = edit<EditResult>((c, b) => c.projectRelinkFootprints(b, needSch(), LIB_ROOT.footprint));
     return { ...r, ops: r.ops ?? [] };
   },
   async "sharedcopper.cvpcb.v1.Load"({ url }) {
@@ -1031,15 +1070,10 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return { count: fpInfoCount, cached: false };
   },
   "sharedcopper.cvpcb.v1.Symbols"({ allowDuplicateSheetNames }) {
-    return JSON.parse(need().cvpcbSymbols(needSch(), FPLIB_ROOT, !!allowDuplicateSheetNames)) as CvpcbSymbols;
+    return JSON.parse(need().cvpcbSymbols(needSch(), LIB_ROOT.footprint, !!allowDuplicateSheetNames)) as CvpcbSymbols;
   },
   "sharedcopper.cvpcb.v1.Footprints"(req) {
     return JSON.parse(need().cvpcbFootprints(needSch(), JSON.stringify(req))) as CvpcbFootprintList;
-  },
-  "sharedcopper.cvpcb.v1.Preview"({ lib, name, project }) {
-    // A project library is in the project's folder; an official one was fetched (fplib Ensure)
-    const dir = project ? need().cvpcbLibraryDir(needSch(), FPLIB_ROOT, lib) : libDir(lib);
-    return { preview: JSON.parse(need().footprintPreview(dir, name)) };
   },
   "sharedcopper.cvpcb.v1.Assign"({ assignments }) {
     const r = schEdit<EditResult & { changed?: boolean }>((c, s) => c.cvpcbAssign(s, JSON.stringify({ assignments })));
@@ -1432,27 +1466,29 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     const res = await fetch(url);
     if (!res.ok) throw new Error(`library ${lib}: HTTP ${res.status}`);
     const bundle = (await res.json()) as { footprints: Record<string, string> };
-    c.FS.mkdirTree(libDir(lib));
+    const dir = `${LIB_ROOT.footprint}/${lib}.pretty`;
+    c.FS.mkdirTree(dir);
     const names = Object.keys(bundle.footprints);
-    for (const name of names) c.FS.writeFile(`${libDir(lib)}/${name}.kicad_mod`, bundle.footprints[name]);
+    for (const name of names) c.FS.writeFile(`${dir}/${name}.kicad_mod`, bundle.footprints[name]);
     fplibs.set(lib, names.length);
     return { count: names.length, cached: false };
   },
   async "sharedcopper.symlib.v1.Ensure"({ url, lib }) {
     const c = need();
     const have = symlibs.get(lib);
-    if (have !== undefined) return { count: have, path: symlibDir(lib), cached: true };
+    if (have !== undefined) return { count: have, cached: true };
     const res = await fetch(url);
     if (!res.ok) throw new Error(`library ${lib}: HTTP ${res.status}`);
     const bundle = (await res.json()) as { symbols: Record<string, string> };
-    c.FS.mkdirTree(symlibDir(lib));
+    const dir = `${LIB_ROOT.symbol}/${lib}.kicad_symdir`;
+    c.FS.mkdirTree(dir);
     const names = Object.keys(bundle.symbols);
-    for (const name of names) c.FS.writeFile(`${symlibDir(lib)}/${name}.kicad_sym`, bundle.symbols[name]);
+    for (const name of names) c.FS.writeFile(`${dir}/${name}.kicad_sym`, bundle.symbols[name]);
     symlibs.set(lib, names.length);
-    return { count: names.length, path: symlibDir(lib), cached: false };
+    return { count: names.length, cached: false };
   },
   "sharedcopper.symlib.v1.Preview"({ lib, name, unit, bodyStyle }) {
-    return { preview: JSON.parse(need().schLibSymbolPreview(symlibDir(lib), lib, name, unit ?? 1, bodyStyle ?? 1)) };
+    return { preview: JSON.parse(need().schLibSymbolPreview(libPath("symbol", lib), lib, name, unit ?? 1, bodyStyle ?? 1)) };
   },
   "sharedcopper.schprops.v1.Get"({ kiid }) {
     return JSON.parse(need().schItemProperties(needSch(), kiid));
@@ -1460,27 +1496,58 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.schedit.v1.SetField"({ kiid, field }) {
     return schEdit((c, s) => c.schEditSetField(s, kiid, JSON.stringify(field)));
   },
-  "sharedcopper.fplib.v1.Project"() {
-    // No schematic open: no project, so no project libraries (the official ones only)
-    if (!sch) return { ok: true, libs: [] };
-    return JSON.parse(need().projectFootprintCatalog(sch, FPLIB_ROOT)) as ProjectFootprintCatalog;
+  "sharedcopper.libs.v1.Files"({ scope, files, remove }) {
+    const c = need();
+    const root = scope === "user" ? USER_LIBS : scope === "project" ? c.schProjectDir(needSch()) : LIB_ROOT[scope];
+    putFiles(root, files, remove);
+    c.libFilesChanged();
+    return {};
+  },
+  "sharedcopper.libs.v1.Read"({ kind, text }) {
+    return JSON.parse(need().libTableRead(kind, text));
+  },
+  "sharedcopper.libs.v1.Write"({ kind, rows }) {
+    return JSON.parse(need().libTableWrite(kind, JSON.stringify(rows)));
+  },
+  "sharedcopper.libs.v1.Status"({ kind, rows }) {
+    return JSON.parse(need().libTableStatus(kind, sch, LIB_ROOT[kind], JSON.stringify(rows)));
+  },
+  "sharedcopper.libs.v1.Check"({ kind, files, library }) {
+    const root = "/libcheck";
+    putFiles(root, files, []);
+    try {
+      return JSON.parse(need().libCheck(kind, `${root}/${library}`));
+    } finally {
+      putFiles(root, {}, Object.keys(files));
+    }
+  },
+  "sharedcopper.libs.v1.RowFor"({ kind, uri }) {
+    return JSON.parse(need().libTableRowFor(kind, uri));
+  },
+  "sharedcopper.libs.v1.Find"({ kind, nickname }) {
+    return findLib(kind, nickname);
+  },
+  // (without a schematic open there is no project: the user's own libraries)
+  "sharedcopper.libs.v1.Footprints"() {
+    return JSON.parse(need().libFootprintCatalog(sch, LIB_ROOT.footprint));
+  },
+  "sharedcopper.libs.v1.Symbols"() {
+    return JSON.parse(need().libSymbolCatalog(sch, LIB_ROOT.symbol));
   },
   "sharedcopper.fplib.v1.Preview"({ lib, name }) {
-    const c = need();
-    const preview = JSON.parse(c.footprintPreview(fpDir(c, lib), name)) as FootprintPreview;
-    // (the core names the library by its folder; a project library's nickname can differ)
+    const preview = JSON.parse(need().footprintPreview(libPath("footprint", lib), name)) as FootprintPreview;
+    // (the core names the library by its folder; its nickname can differ)
     return { preview: preview.ok ? { ...preview, lib } : preview };
   },
   "sharedcopper.edit.v1.AddFootprint"({ lib, name, x, y, rotation, side }) {
-    return edit((c, b) => c.editAddFootprint(b, fpDir(c, lib), name, x, y, JSON.stringify({ lib, rotation: rotation ?? 0, side: side ?? "front" })));
+    return edit((c, b) => c.editAddFootprint(b, libPath("footprint", lib), name, x, y, JSON.stringify({ lib, rotation: rotation ?? 0, side: side ?? "front" })));
   },
-  // With the project's schematic open, its footprint library table is searched first (the project's
-  // own libraries, as pcbnew's project table)
+  // (with the project's schematic open, its libraries too: lib_tables.h)
   "sharedcopper.edit.v1.UpdateFootprint"({ kiid }) {
-    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ mode: "update", exchanges: [{ kiid }], ...(sch ? { sch } : {}) })));
+    return edit((c, b) => c.editExchangeFootprints(b, LIB_ROOT.footprint, JSON.stringify({ mode: "update", exchanges: [{ kiid }], ...(sch ? { sch } : {}) })));
   },
   "sharedcopper.edit.v1.ExchangeFootprints"(request) {
-    return edit((c, b) => c.editExchangeFootprints(b, FPLIB_ROOT, JSON.stringify({ ...request, ...(sch ? { sch } : {}) })));
+    return edit((c, b) => c.editExchangeFootprints(b, LIB_ROOT.footprint, JSON.stringify({ ...request, ...(sch ? { sch } : {}) })));
   },
   "sharedcopper.edit.v1.FootprintInfo"(who) {
     return { info: JSON.parse(need().footprintInfo(needBoard(), "kiid" in who ? who.kiid : who.ref)) };

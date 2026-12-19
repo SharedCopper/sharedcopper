@@ -4,21 +4,22 @@
 // panel: which symbols (all, the selection, by reference, value or library identifier, KiCad's
 // wildcards), the symbol to change to, which fields to update and the dialog's options, with its
 // labels and its defaults for each mode. The change itself is KiCad's code in the core
-// (core-harness/src/sch_symbol_edits.h): library symbols come from the project's own libraries, then
-// the official ones, which the page fetches first; it is one edit of the schematic's collaboration
+// (core-harness/src/sch_symbol_edits.h): library symbols come from the project's own libraries, the
+// user's, then the official ones, which the page fetches first; it is one edit of the schematic's collaboration
 // session (one undo step), and KiCad's report lines are listed under it.
 
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
 import type { ChangeSymbolsInfo, ChangeSymbolsOptions, ChangeSymbolsRequest, ReportLine, SchSymbolPick } from "../protocol";
+import type { SymbolLibrary } from "./symbol-chooser";
 import { ReportView, group, panelFrame } from "./update-panel";
 
 export interface ChangeSymbolsDeps {
   core: CoreClient;
   schematic: CollabSession;
-  /** The official symbol libraries' files into the core (the chooser's library). */
-  ensureLibrary(lib: string): Promise<unknown>;
+  /** The chooser's symbol libraries. */
+  library: SymbolLibrary;
   /** eeschema's symbol chooser (for the new symbol). */
   chooseSymbol(): Promise<SchSymbolPick | null>;
   /** The symbol selected now, if one is (the dialog's symbol). */
@@ -256,15 +257,16 @@ export class ChangeSymbolsPanel {
     this.refEntry.hidden = m !== "reference";
     this.valEntry.hidden = m !== "value";
     this.libEntry.hidden = m !== "libId";
+    await this.deps.library.libraries.ready();
     let info = await this.deps.core.request("sharedcopper.schchange.v1.Info", this.request());
     if (!info.ok) {
       this.status.textContent = info.error ?? "";
       return;
     }
-    const missing = info.libraries.filter((l) => !l.project && !l.available);
+    const missing = info.libraries.filter((l) => l.official && !l.available);
     if (missing.length) {
       // (a library the release does not have stays missing: KiCad reports its symbols as not found)
-      await Promise.all(missing.map((l) => this.deps.ensureLibrary(l.nickname).catch(() => undefined)));
+      await Promise.all(missing.map((l) => this.deps.library.fetch(l.official!).catch(() => undefined)));
       info = await this.deps.core.request("sharedcopper.schchange.v1.Info", this.request());
     }
     const first = !this.info || resetOptions;

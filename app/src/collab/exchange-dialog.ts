@@ -49,8 +49,7 @@ export class ChangeFootprintDialog {
     drawPreview(this.previewCanvas, null);
 
     try {
-      await this.deps.fplib.load();
-      const missing = await this.deps.fplib.loadProject();
+      const missing = await this.deps.fplib.refresh();
       if (missing.length) this.deps.status(missing.join(" "));
     } catch (e) {
       this.deps.status(String(e));

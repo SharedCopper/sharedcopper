@@ -150,8 +150,9 @@ changes back into a live SharedCopper project without replacing the repository:
      Changes to `.kicad_pro` design rules and net classes apply immediately to the live board and schematic.
 5. Click **Update Files** to apply the import.
 
-If libraries or settings changed, SharedCopper reloads open browser sessions for that project so every collaborator's
-core loads the updated libraries. After the import finishes (and after any reload), the dialog offers an **Update PCB
+Changed libraries reach everyone who has the project open right away. If settings changed, such as `.kicad_dru` rules or
+a drawing sheet, SharedCopper reloads their pages. To add or edit libraries in SharedCopper itself, see [Symbol and
+footprint libraries](libraries.md). After the import finishes (and after any reload), the dialog offers an **Update PCB
 from Schematic…** button if schematic sheets or libraries changed on a project that has a board.
 
 Paths are matched relative to the `.kicad_pro` directory. Sending a single file by name alone (for example,

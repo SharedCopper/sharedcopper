@@ -1,0 +1,673 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// KiCad's Manage Symbol Libraries and Manage Footprint Libraries (M12 a, plans/library-tables.md): the project's
+// library table, and the user's own, which applies to every project they open. Rows are KiCad's (nickname, path, options,
+// description, enabled, and Show for symbols), read, checked and written by KiCad's code in the core.
+//
+// A library is added by uploading it: into the project's files (libs/), where the project's download and commits have it
+// and everyone gets it, or into the user's own, kept with their account. Save is one import of the project's files (POST
+// /api/projects/<id>/files) or one save of the user's (POST /api/me/libraries), with the table as it was when the dialog
+// read it: if someone changed it since, nothing is saved and the dialog says so.
+
+import type { CoreClient } from "../client";
+import type { HelpTopic } from "../help";
+import { PageLibraries, sha256Hex, TABLE_FILE } from "../libraries";
+import type { FpIndex, LibraryKind, LibraryRowStatus, LibraryTableRow, SymIndex } from "../protocol";
+import { Segmented, Switch } from "./controls";
+import { DialogShell } from "./dialog-shell";
+import { readEntry, type Chosen } from "./update-files";
+
+type Side = "project" | "user";
+type Bytes = Uint8Array<ArrayBuffer>;
+
+/** The served index of the official libraries (a LibraryList has it). */
+interface Official {
+  index: FpIndex | SymIndex | null;
+  load(): Promise<FpIndex | SymIndex>;
+}
+
+export interface LibraryTablesDeps {
+  core: CoreClient;
+  /** The open project (null: a board alone, where only the user's own libraries apply). */
+  project: { id: string; readOnly(): boolean } | null;
+  official: Record<LibraryKind, Official>;
+  /** The name this page goes by (the history's author). */
+  user(): string;
+  status(text: string): void;
+}
+
+/** A library as files: "Parts.kicad_sym", or a folder ("Parts.pretty", "Parts.kicad_symdir") with files in it. */
+interface Library {
+  name: string;
+  files: Map<string, Bytes>;
+}
+
+/** One table being edited. */
+interface Table {
+  /** The table file's SHA-256 as it was read (null: there is none yet). */
+  sha: string | null;
+  /** Its rows then, as JSON, for "has it changed". */
+  saved: string;
+  rows: LibraryTableRow[];
+  /** The library files there are. */
+  files: Set<string>;
+  /** Uploads to save, by path. */
+  add: Map<string, Bytes>;
+  /** Libraries whose row was removed, with their files: deleted too when asked. */
+  removed: { library: string; row: LibraryTableRow; at: number; deleteFiles: boolean }[];
+  /** The table can't be read (KiCad's message). */
+  error: string | null;
+  /** Nothing here can be changed, and why. */
+  locked: string | null;
+}
+
+interface Override {
+  disabled?: boolean;
+  hidden?: boolean;
+}
+type Overrides = Partial<Record<LibraryKind, Record<string, Override>>>;
+
+const OVERRIDES = "overrides.json";
+const ROOT: Record<Side, string> = { project: "${KIPRJMOD}", user: "${SHAREDCOPPER_USER_LIBS}" };
+/** KiCad's default global table: one row that nests its table of the official libraries. */
+const stockRow = (kind: LibraryKind): LibraryTableRow => ({
+  nickname: "KiCad",
+  uri: `\${KICAD10_TEMPLATE_DIR}/${TABLE_FILE[kind]}`,
+  type: "Table",
+  options: "",
+  descr: "",
+  enabled: true,
+  visible: true,
+});
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "") => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+};
+
+const button = (text: string, run: () => void, cls = "") => {
+  const b = el("button", cls, text);
+  b.type = "button";
+  b.addEventListener("click", run);
+  return b;
+};
+
+/** The library a path is part of: the file itself, or the folder it is in ("libs/Parts.pretty"); null if it isn't one's. */
+export function libraryOf(kind: LibraryKind, path: string): string | null {
+  const m = (kind === "symbol" ? /^((?:.*\/)?[^/]+\.kicad_symdir)\/[^/]+\.kicad_sym$/i : /^((?:.*\/)?[^/]+\.pretty)\/[^/]+\.kicad_mod$/i).exec(path);
+  if (m) return m[1];
+  return kind === "symbol" && /\.kicad_sym$/i.test(path) ? path : null;
+}
+
+/** The path under its side's folder a row's URI names, or null (an official library, or somewhere else). */
+export function pathOf(side: Side, uri: string): string | null {
+  const m = (side === "project" ? /^\$[{(]KIPRJMOD[)}]\/(.+?)\/*$/ : /^\$\{SHAREDCOPPER_USER_LIBS\}\/(.+?)\/*$/).exec(uri);
+  return m && !m[1].split("/").includes("..") ? m[1] : null;
+}
+
+const inLibrary = (library: string, path: string) => path === library || path.startsWith(`${library}/`);
+
+export class LibraryTablesDialog {
+  readonly shell: DialogShell;
+  private readonly tabs: Segmented<Side> | null;
+  private readonly note = el("p", "dlg-note");
+  private readonly list = el("div", "lib-rows");
+  private readonly tools = el("div", "lib-tools");
+  private readonly conflict = el("div", "dlg-confirm");
+  private readonly stock = el("details", "lib-stock");
+  private readonly files: HTMLInputElement;
+  private readonly folder: HTMLInputElement;
+  private readonly libraries: PageLibraries;
+  private side: Side;
+  /** The tables as edited (tests read them). */
+  tables: Partial<Record<Side, Table>> = {};
+  private overrides: Overrides = {};
+  private savedOverrides = "{}";
+  private overridesSha: string | null = null;
+  private status: LibraryRowStatus[] = [];
+  private seq = 0;
+  private statusTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What the last save, or adding files, did (tests). */
+  busy: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly deps: LibraryTablesDeps,
+    readonly kind: LibraryKind,
+  ) {
+    const title = kind === "symbol" ? "Manage Symbol Libraries" : "Manage Footprint Libraries";
+    const help: HelpTopic = "libraries";
+    this.shell = new DialogShell(`${kind}-libraries-dialog`, title, "Save", () => this.save(), help);
+    this.shell.dialog.classList.add("library-tables-dialog");
+    this.libraries = PageLibraries.of(deps.core);
+    this.side = deps.project ? "project" : "user";
+    this.tabs = deps.project
+      ? new Segmented<Side>("Library table", [["project", "This Project"], ["user", "All My Projects"]], "project", (s) => {
+          this.side = s;
+          this.render();
+        })
+      : null;
+    this.list.setAttribute("role", "list");
+    this.list.setAttribute("aria-label", title.replace("Manage ", ""));
+    this.conflict.hidden = true;
+    this.files = Object.assign(el("input"), { type: "file", multiple: true, hidden: true, accept: ".kicad_sym" });
+    this.folder = Object.assign(el("input"), { type: "file", multiple: true, hidden: true });
+    this.folder.setAttribute("webkitdirectory", "");
+    for (const input of [this.files, this.folder])
+      input.addEventListener("change", () => {
+        this.busy = this.upload([...(input.files ?? [])].map((file) => ({ file, path: file.webkitRelativePath || file.name })));
+        input.value = "";
+      });
+    if (this.tabs) this.shell.body.append(this.tabs.el);
+    this.shell.body.append(this.note, this.list, this.tools, this.stock, this.conflict, this.files, this.folder);
+    this.shell.dialog.addEventListener("dragover", (e) => e.preventDefault());
+    this.shell.dialog.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const out: Chosen[] = [];
+      const entries = [...(e.dataTransfer?.items ?? [])].map((i) => i.webkitGetAsEntry?.()).filter((x): x is FileSystemEntry => !!x);
+      this.busy = Promise.all(entries.map((x) => readEntry(x, out))).then(() => this.upload(out));
+    });
+    // Someone else's change to the table, or this user's in another tab: shown if nothing is being edited here
+    this.libraries.onChange(() => {
+      if (this.shell.dialog.open && !this.changed()) void this.load().then(() => this.render());
+    });
+  }
+
+  async open() {
+    this.tables = {};
+    this.shell.ok.disabled = true;
+    this.conflict.hidden = true;
+    this.note.textContent = "Loading…";
+    this.list.replaceChildren();
+    this.tools.replaceChildren();
+    this.stock.hidden = true;
+    this.shell.open();
+    try {
+      await this.load();
+      this.render();
+    } catch (e) {
+      this.note.textContent = "";
+      this.shell.error.textContent = `Couldn't load the libraries: ${e instanceof Error ? e.message : e}`;
+    }
+  }
+
+  private get table() {
+    return this.tables[this.side]!;
+  }
+
+  private get official() {
+    return this.deps.official[this.kind];
+  }
+
+  // ---- Reading
+
+  private async load() {
+    await Promise.all([this.libraries.ready(), this.official.load()]);
+    const [project, user] = await Promise.all([this.loadProject(), this.loadUser()]);
+    this.tables = { ...(project ? { project } : {}), user };
+  }
+
+  private async read(text: string | null): Promise<Pick<Table, "rows" | "error">> {
+    const r = await this.deps.core.request("sharedcopper.libs.v1.Read", { kind: this.kind, text: text ?? "" });
+    return { rows: r.rows ?? [], error: r.ok ? null : (r.error ?? "unreadable") };
+  }
+
+  private async loadProject(): Promise<Table | null> {
+    const p = this.deps.project;
+    if (!p) return null;
+    const api = `/api/projects/${encodeURIComponent(p.id)}`;
+    const [info, file] = await Promise.all([fetch(api), fetch(`${api}/files/${TABLE_FILE[this.kind]}`)]);
+    if (!info.ok) throw new Error(`HTTP ${info.status}`);
+    if (!file.ok && file.status !== 404) throw new Error(`${TABLE_FILE[this.kind]}: HTTP ${file.status}`);
+    const data = file.ok ? await file.arrayBuffer() : null;
+    const { files } = (await info.json()) as { files: { path: string }[] };
+    const { rows, error } = await this.read(data && new TextDecoder().decode(data));
+    return {
+      sha: data && (await sha256Hex(data)),
+      saved: JSON.stringify(rows),
+      rows,
+      files: new Set(files.map((f) => f.path).filter((f) => libraryOf(this.kind, f))),
+      add: new Map(),
+      removed: [],
+      error,
+      locked: p.readOnly() ? "You can view this project but not change it." : null,
+    };
+  }
+
+  private async loadUser(): Promise<Table> {
+    const { user, text } = this.libraries;
+    const own = text.get(TABLE_FILE[this.kind]);
+    const { rows, error } = own === undefined ? { rows: [stockRow(this.kind)], error: null } : await this.read(own);
+    const overrides = text.get(OVERRIDES);
+    this.overridesSha = user?.get(OVERRIDES) ?? null;
+    this.overrides = overrides ? (JSON.parse(overrides) as Overrides) : {};
+    this.savedOverrides = JSON.stringify(this.overrides);
+    return {
+      sha: user?.get(TABLE_FILE[this.kind]) ?? null,
+      saved: JSON.stringify(rows),
+      rows,
+      files: new Set([...(user?.keys() ?? [])].filter((f) => libraryOf(this.kind, f))),
+      add: new Map(),
+      removed: [],
+      error,
+      locked: user ? null : "Sign in to add libraries of your own to every project you open.",
+    };
+  }
+
+  private tableChanged(t: Table | undefined) {
+    return !!t && (t.add.size > 0 || t.removed.length > 0 || JSON.stringify(t.rows) !== t.saved);
+  }
+
+  private changed() {
+    return this.tableChanged(this.tables.project) || this.tableChanged(this.tables.user) || JSON.stringify(this.overrides) !== this.savedOverrides;
+  }
+
+  // ---- Showing
+
+  private render() {
+    const t = this.table;
+    if (!t) return;
+    this.note.textContent =
+      t.locked ??
+      (this.side === "project"
+        ? "Stored with the project, so everyone who opens it has them. They replace libraries of the same name in your own table."
+        : "Kept with your account and available in every project you open. Others don't have them: add a library to the project to share it.");
+    this.list.replaceChildren(...t.rows.map((r, i) => this.row(r, i)), ...t.removed.map((r) => this.removedRow(r)));
+    if (t.error) this.list.prepend(el("p", "dlg-note update-warning", `This library table can't be read: ${t.error}`));
+    else if (!t.rows.length && !t.removed.length) this.list.append(el("p", "dlg-note", "No libraries yet."));
+    this.renderTools();
+    this.renderStock();
+    this.shell.ok.disabled = !!this.tables.user?.locked && (!this.tables.project || !!this.tables.project.locked);
+    void this.refreshStatus();
+  }
+
+  private renderTools() {
+    const t = this.table;
+    this.tools.replaceChildren();
+    this.tools.hidden = !!t.locked;
+    if (t.locked) return;
+    if (t.error) {
+      this.tools.append(button("Start a New Table", () => this.reset()));
+      return;
+    }
+    const bar = el("div", "lib-bar");
+    if (this.kind === "symbol") bar.append(button("Add Libraries…", () => this.files.click()));
+    else bar.append(button("Add Library Folder…", () => this.folder.click()));
+    bar.append(
+      button("Add Empty Row", () => {
+        t.rows.push({ nickname: "", uri: "", type: "KiCad", options: "", descr: "", enabled: true, visible: true });
+        this.render();
+        this.list.querySelector<HTMLInputElement>(`[data-row="${t.rows.length - 1}"] input`)?.focus();
+      }),
+    );
+    if (this.side === "user") bar.append(button("Reset to Default", () => this.reset()));
+    this.tools.append(
+      bar,
+      el(
+        "p",
+        "dlg-note",
+        this.kind === "symbol"
+          ? "Add .kicad_sym files, or drop them here. Adding a library again replaces its symbols."
+          : "Choose a .pretty folder, or drop it here. Adding a library again replaces its footprints.",
+      ),
+    );
+    // Libraries among the files that no row names
+    const named = new Set(t.rows.map((r) => pathOf(this.side, r.uri)));
+    const removed = new Set(t.removed.map((r) => r.library));
+    const loose = [...new Set([...t.files].map((f) => libraryOf(this.kind, f)!))].filter((l) => !named.has(l) && !removed.has(l)).sort();
+    if (loose.length) {
+      const box = el("div", "lib-loose");
+      box.append(el("span", "dlg-note", this.side === "project" ? "In the project's files, but not in this table:" : "Uploaded, but not in this table:"));
+      for (const l of loose) box.append(button(`Add ${l.split("/").at(-1)}`, () => (this.busy = this.addRow(l).then(() => this.render())), "lib-chip"));
+      this.tools.append(box);
+    }
+  }
+
+  private row(r: LibraryTableRow, i: number) {
+    const t = this.table;
+    const box = el("div", "lib-row");
+    box.setAttribute("role", "listitem");
+    box.dataset.row = String(i);
+    const name = r.nickname || "new library";
+    const input = (label: string, key: "nickname" | "uri" | "options" | "descr") => {
+      const wrap = el("label", `lib-field lib-${key}`);
+      const x = el("input");
+      x.type = "text";
+      x.value = r[key];
+      x.spellcheck = false;
+      x.autocomplete = "off";
+      x.disabled = !!t.locked;
+      x.addEventListener("input", () => {
+        r[key] = x.value;
+        x.removeAttribute("aria-invalid");
+        if (key === "uri" || key === "nickname") this.statusSoon();
+      });
+      wrap.append(el("span", "", label), x);
+      return wrap;
+    };
+    const toggle = (label: string, key: "enabled" | "visible") => {
+      const s = new Switch(label, r[key], (on) => {
+        r[key] = on;
+        box.classList.toggle("off", !r.enabled);
+      });
+      s.el.disabled = !!t.locked;
+      return s.el;
+    };
+    const icon = (label: string, path: string, run: () => void, disabled = false) => {
+      const b = button("", run, "icon-btn");
+      b.setAttribute("aria-label", `${label} ${name}`);
+      b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="${path}"/></svg>`;
+      b.disabled = disabled || !!t.locked;
+      return b;
+    };
+    const move = (step: number) => {
+      t.rows.splice(i + step, 0, ...t.rows.splice(i, 1));
+      this.render();
+      const b = this.list.querySelectorAll<HTMLButtonElement>(`[data-row="${i + step}"] .icon-btn`);
+      (b[step < 0 ? 0 : 1].disabled ? b[step < 0 ? 1 : 0] : b[step < 0 ? 0 : 1]).focus();
+    };
+    // (together on one line, also where a phone wraps them)
+    const order = el("span", "lib-order");
+    order.append(
+      icon("Move up", "M8 13V3M4 7l4-4 4 4", () => move(-1), i === 0),
+      icon("Move down", "M8 3v10M4 9l4 4 4-4", () => move(1), i === t.rows.length - 1),
+      icon("Remove", "M4 4l8 8M12 4l-8 8", () => this.remove(i)),
+    );
+    const head = el("div", "lib-head");
+    head.append(
+      toggle("Enabled", "enabled"),
+      ...(this.kind === "symbol" ? [toggle("Show in chooser", "visible")] : []),
+      ...(r.type === "KiCad" ? [] : [el("span", "cv-tag", r.type === "Table" ? "Nested table" : r.type)]),
+      order,
+    );
+    const main = el("div", "lib-main");
+    main.append(input("Nickname", "nickname"), input("Path", "uri"));
+    const more = el("details", "lib-more");
+    more.append(el("summary", "", "Description and options"), input("Description", "descr"), input("Options", "options"));
+    const state = el("div", "lib-state");
+    state.setAttribute("role", "status");
+    box.classList.toggle("off", !r.enabled);
+    box.append(head, main, state, more);
+    return box;
+  }
+
+  private removedRow(r: Table["removed"][number]) {
+    const t = this.table;
+    const box = el("div", "lib-row lib-removed");
+    box.setAttribute("role", "listitem");
+    const del = new Switch("Delete its files too", r.deleteFiles, (on) => (r.deleteFiles = on));
+    box.append(
+      el("span", "", `${r.row.nickname || r.library} will be removed`),
+      del.el,
+      button("Undo", () => {
+        t.removed.splice(t.removed.indexOf(r), 1);
+        t.rows.splice(r.at, 0, r.row);
+        this.render();
+      }),
+    );
+    return box;
+  }
+
+  /** KiCad's own libraries, with the user's switches for each (LIBRARY_MANAGER's overrides). */
+  private renderStock() {
+    const t = this.table;
+    const open = this.stock.open;
+    const listed = t.rows.some((r) => r.type === "Table" && r.enabled);
+    this.stock.hidden = this.side !== "user" || !!t.locked || !listed;
+    if (this.stock.hidden) return;
+    const index = this.official.index!;
+    const mine = (this.overrides[this.kind] ??= {});
+    const off = () => Object.values(mine).filter((o) => o.disabled).length;
+    const summary = el("summary", "", "");
+    const title = () => (summary.textContent = `KiCad's libraries (${index.libs.length.toLocaleString("en-US")}${off() ? `, ${off()} turned off` : ""})`);
+    title();
+    const search = el("input");
+    search.type = "search";
+    search.placeholder = "Filter libraries";
+    search.setAttribute("aria-label", "Filter KiCad's libraries");
+    const list = el("div", "lib-stock-list");
+    const set = (name: string, key: keyof Override, on: boolean) => {
+      const o = { ...mine[name], [key]: on };
+      if (!o.disabled && !o.hidden) delete mine[name];
+      else mine[name] = { disabled: !!o.disabled, hidden: !!o.hidden };
+      title();
+    };
+    const fill = () => {
+      const q = search.value.trim().toLowerCase();
+      list.replaceChildren(
+        ...index.libs
+          .filter((l) => l.name.toLowerCase().includes(q))
+          .map((l) => {
+            const line = el("div", "lib-stock-row");
+            line.dataset.library = l.name;
+            line.append(new Switch(l.name, !mine[l.name]?.disabled, (on) => set(l.name, "disabled", !on)).el);
+            if (this.kind === "symbol") line.append(new Switch("Show in chooser", !mine[l.name]?.hidden, (on) => set(l.name, "hidden", !on)).el);
+            return line;
+          }),
+      );
+    };
+    search.addEventListener("input", fill);
+    this.stock.replaceChildren(summary, search, list);
+    this.stock.ontoggle = () => this.stock.open && !list.childElementCount && fill();
+    this.stock.open = open;
+    if (open) fill();
+  }
+
+  private statusSoon() {
+    if (this.statusTimer) clearTimeout(this.statusTimer);
+    this.statusTimer = setTimeout(() => void this.refreshStatus(), 250);
+  }
+
+  /** What each row names now, under it. */
+  private async refreshStatus() {
+    const t = this.table;
+    const mine = ++this.seq;
+    const r = await this.deps.core.request("sharedcopper.libs.v1.Status", { kind: this.kind, rows: t.rows });
+    if (mine !== this.seq || t !== this.table) return;
+    this.status = r.rows ?? [];
+    const index = this.official.index!;
+    const names = new Set(this.side === "user" ? (this.tables.project?.rows ?? []).map((x) => x.nickname) : []);
+    t.rows.forEach((row, i) => {
+      const s = this.status[i] ?? {};
+      const state = this.list.querySelector(`[data-row="${i}"] .lib-state`);
+      if (!state) return;
+      const library = pathOf(this.side, row.uri);
+      const fresh = library ? [...t.add.keys()].filter((p) => inLibrary(library, p)).length : 0;
+      let text = "", bad = false;
+      if (fresh) text = "Uploads when you save.";
+      else if (!row.uri) text = "Enter a path, or remove this row.";
+      else if (s.official && !index.libs.some((l) => l.name === s.official)) [text, bad] = [`KiCad's libraries ${index.version} have no ${s.official}.`, true];
+      else if (s.error) [text, bad] = [s.error, true];
+      if (!text && names.has(row.nickname)) text = "This project has a library of this name and uses that one.";
+      state.textContent = text;
+      state.classList.toggle("bad", bad);
+    });
+  }
+
+  // ---- Editing
+
+  private remove(i: number) {
+    const t = this.table;
+    const [row] = t.rows.splice(i, 1);
+    const library = pathOf(this.side, row.uri);
+    if (library) {
+      const uploads = [...t.add.keys()].filter((p) => inLibrary(library, p));
+      for (const p of uploads) t.add.delete(p);
+      // (its files are there, and no other row names them)
+      if ([...t.files].some((p) => inLibrary(library, p)) && !t.rows.some((r) => pathOf(this.side, r.uri) === library))
+        t.removed.push({ library, row, at: i, deleteFiles: this.side === "user" });
+    }
+    this.render();
+  }
+
+  /** KiCad's default table (the user's); an empty one (a project's that can't be read). */
+  private reset() {
+    const t = this.table;
+    t.rows = this.side === "user" ? [stockRow(this.kind)] : [];
+    t.error = null;
+    t.add.clear();
+    t.removed = [];
+    if (this.side === "user") this.overrides[this.kind] = {};
+    // (an unreadable table is replaced even if nothing else is changed)
+    t.saved = "";
+    this.render();
+  }
+
+  /** The row KiCad adds for the library at @a library, unless one names it already. */
+  private async addRow(library: string) {
+    const t = this.table;
+    if (t.rows.some((r) => pathOf(this.side, r.uri) === library)) return;
+    const r = await this.deps.core.request("sharedcopper.libs.v1.RowFor", { kind: this.kind, uri: `${ROOT[this.side]}/${library}` });
+    if (!r.ok) throw new Error(r.error);
+    t.rows.push(r.row);
+  }
+
+  /** The libraries among chosen or dropped files. */
+  private async grouped(chosen: Chosen[]): Promise<Library[]> {
+    const out = new Map<string, Library>();
+    for (const c of chosen) {
+      const path = c.path || c.file.name;
+      const library = libraryOf(this.kind, path);
+      if (!library) continue;
+      const name = library.split("/").at(-1)!;
+      let l = out.get(library);
+      if (!l) out.set(library, (l = { name, files: new Map() }));
+      l.files.set(path === library ? name : `${name}/${path.slice(library.length + 1)}`, new Uint8Array(await c.file.arrayBuffer()));
+    }
+    return [...out.values()];
+  }
+
+  /** Add the libraries among @a chosen: checked by KiCad's reader first, saved with the table. */
+  private async upload(chosen: Chosen[]) {
+    const t = this.table;
+    this.shell.error.textContent = "";
+    if (!chosen.length || t.locked || t.error) return;
+    const libraries = await this.grouped(chosen);
+    const problems: string[] = [];
+    if (!libraries.length)
+      problems.push(this.kind === "symbol" ? "None of these files is a symbol library (.kicad_sym)." : "There is no footprint library here. Choose a folder whose name ends in .pretty.");
+    for (const l of libraries) {
+      const files = Object.fromEntries([...l.files].map(([p, d]) => [p, d.slice().buffer]));
+      const check = await this.deps.core.request("sharedcopper.libs.v1.Check", { kind: this.kind, files, library: l.name });
+      if (!check.ok) {
+        problems.push(`${l.name}: ${check.error}`);
+        continue;
+      }
+      // Where a library of this file name is already, or libs/
+      const same = [...new Set([...t.files, ...t.add.keys()].map((f) => libraryOf(this.kind, f)!))].filter((f) => f.split("/").at(-1) === l.name);
+      const library = same.length === 1 ? same[0] : `libs/${l.name}`;
+      t.removed = t.removed.filter((r) => r.library !== library);
+      for (const p of [...t.add.keys()]) if (inLibrary(library, p)) t.add.delete(p);
+      for (const [p, data] of l.files) t.add.set(library + p.slice(l.name.length), data);
+      await this.addRow(library);
+    }
+    this.render();
+    this.shell.error.textContent = problems.join("\n");
+  }
+
+  // ---- Saving
+
+  private async save(): Promise<boolean> {
+    await this.busy;
+    this.conflict.hidden = true;
+    for (const side of ["project", "user"] as const) {
+      const t = this.tables[side];
+      if (!t || t.locked || t.error) continue;
+      const table = this.tableChanged(t);
+      if (!table && (side === "project" || JSON.stringify(this.overrides) === this.savedOverrides)) continue;
+      const files = new Map(t.add);
+      const expect: Record<string, string | null> = {};
+      if (table) {
+        // (KiCad drops rows without a path)
+        t.rows = t.rows.filter((r) => r.uri.trim());
+        const w = await this.deps.core.request("sharedcopper.libs.v1.Write", { kind: this.kind, rows: t.rows });
+        if (!w.ok) {
+          this.show(side);
+          this.shell.error.textContent = w.error ?? "";
+          const input = this.list.querySelector<HTMLInputElement>(`[data-row="${w.row}"] .lib-nickname input`);
+          input?.setAttribute("aria-invalid", "true");
+          input?.focus();
+          return false;
+        }
+        files.set(TABLE_FILE[this.kind], new TextEncoder().encode(w.text));
+        expect[TABLE_FILE[this.kind]] = t.sha;
+      }
+      // A removed library's files, and the ones a replaced library no longer has
+      const gone = t.removed.filter((r) => r.deleteFiles).map((r) => r.library);
+      const replaced = [...new Set([...t.add.keys()].map((p) => libraryOf(this.kind, p)!))];
+      const remove = [...t.files].filter((p) => !files.has(p) && [...gone, ...replaced].some((l) => inLibrary(l, p)));
+      if (side === "user" && JSON.stringify(this.overrides) !== this.savedOverrides) {
+        files.set(OVERRIDES, new TextEncoder().encode(JSON.stringify(this.overrides, null, 2)));
+        expect[OVERRIDES] = this.overridesSha;
+      }
+      if (!(side === "project" ? await this.saveProject(files, remove, expect) : await this.libraries.saveUser(files, remove, expect))) {
+        this.show(side);
+        this.refused(side);
+        return false;
+      }
+      // (saved: the other table may still be refused)
+      Object.assign(t, { add: new Map(), removed: [], saved: JSON.stringify(t.rows) });
+      if (side === "user") this.savedOverrides = JSON.stringify(this.overrides);
+    }
+    this.deps.status(this.kind === "symbol" ? "Symbol libraries saved" : "Footprint libraries saved");
+    return true;
+  }
+
+  private show(side: Side) {
+    this.side = side;
+    this.tabs?.set(side);
+    this.render();
+  }
+
+  /** One import of the project's files; false if its table changed since it was read. */
+  private async saveProject(files: Map<string, Bytes>, remove: string[], expect: Record<string, string | null>) {
+    const { id } = this.deps.project!;
+    const form = new FormData();
+    for (const [path, data] of files) form.append("files", new Blob([data]), path.split("/").at(-1));
+    form.append("paths", JSON.stringify([...files.keys()]));
+    form.append("remove", JSON.stringify(remove));
+    form.append("expect", JSON.stringify(expect));
+    form.append("author", this.deps.user());
+    const res = await fetch(`/api/projects/${encodeURIComponent(id)}/files`, { method: "POST", body: form });
+    const body = (await res.json().catch(() => ({}))) as { import?: number | null; files?: { path: string; action: string }[]; changed?: string[]; error?: string };
+    if (res.status === 409 && body.changed) return false;
+    if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+    // (this page is told of it too, as everyone: libraries.ts takes it in once)
+    const changed = (body.files ?? []).filter((f) => f.action !== "unchanged").map((f) => f.path);
+    if (body.import && changed.length) await this.libraries.projectFilesChanged(id, { import: body.import, files: changed });
+    return true;
+  }
+
+  /** The table changed since it was read: take the new one, or replace it. */
+  private refused(side: Side) {
+    const reread = async (keep: boolean) => {
+      this.conflict.hidden = true;
+      const mine = this.tables[side]!;
+      const overrides = this.overrides;
+      if (side === "user") await this.libraries.refreshUser();
+      const now = side === "project" ? (await this.loadProject())! : await this.loadUser();
+      if (keep) {
+        this.overrides = overrides;
+        // (its content is replaced, whatever it says now)
+        this.tables[side] = { ...mine, sha: now.sha, files: now.files, saved: "" };
+        this.shell.form.requestSubmit();
+      } else {
+        this.tables[side] = now;
+        this.render();
+      }
+    };
+    const fail = (e: unknown) => (this.shell.error.textContent = `${e instanceof Error ? e.message : e}`);
+    const actions = el("div", "dlg-actions");
+    actions.append(
+      button("Load the New Version", () => void reread(false).catch(fail)),
+      button("Save Mine Instead", () => void reread(true).catch(fail)),
+    );
+    this.conflict.replaceChildren(
+      el("p", "dlg-question", side === "project" ? "Someone changed this project's library table while you were editing it. Nothing was saved." : "Your libraries changed in another tab while you were editing them. Nothing was saved."),
+      actions,
+    );
+    this.conflict.hidden = false;
+    actions.querySelector("button")!.focus();
+  }
+}

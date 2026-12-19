@@ -2177,6 +2177,146 @@ body.project:not(.showing-board) #selection-panel {
   color: var(--warn);
 }
 
+/* Manage Symbol Libraries / Manage Footprint Libraries (M12 a) */
+.library-tables-dialog {
+  width: min(760px, 94vw);
+}
+
+.library-tables-dialog .dlg-note,
+.library-tables-dialog .dlg-question {
+  margin: 0;
+}
+
+.library-tables-dialog .dlg-error {
+  white-space: pre-line;
+}
+
+.lib-rows {
+  display: grid;
+  gap: 8px;
+  max-height: 42vh;
+  overflow: auto;
+}
+
+.lib-row {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--panel-elev);
+  font-size: 12.5px;
+}
+
+.lib-row.off .lib-main {
+  opacity: 0.6;
+}
+
+.lib-removed {
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  border-style: dashed;
+}
+
+.lib-head,
+.lib-bar,
+.lib-loose,
+.lib-stock-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lib-order {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.lib-main {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(180px, 2.4fr);
+  gap: 8px;
+}
+
+.lib-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lib-field span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.lib-field input {
+  width: 100%;
+  min-width: 0;
+}
+
+.lib-field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.lib-more .lib-field {
+  margin-top: 6px;
+}
+
+.lib-more summary,
+.lib-stock summary {
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.lib-state {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.lib-state:empty {
+  display: none;
+}
+
+.lib-state.bad {
+  color: var(--warn);
+}
+
+.lib-tools {
+  display: grid;
+  gap: 8px;
+}
+
+.lib-chip {
+  font-size: 11.5px;
+}
+
+.lib-stock input[type="search"] {
+  width: 100%;
+  margin: 8px 0;
+}
+
+.lib-stock-list {
+  display: grid;
+  gap: 4px;
+  max-height: 24vh;
+  overflow: auto;
+}
+
+.lib-stock-row {
+  justify-content: space-between;
+}
+
+@media (max-width: 560px) {
+  .lib-main,
+  .lib-removed {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Delete board / Delete project */
 .delete-dialog {
   width: min(380px, 94vw);

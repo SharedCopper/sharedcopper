@@ -73,7 +73,9 @@ While a drawing tool is active, a hint bar at the bottom of the sheet shows inst
 ### Symbols and power symbols
 
 Press `A` (or click **Symbol**) to open **Add Symbol**, or press `P` (or click **Power Symbol**) to open **Add Power
-Symbol** over KiCad's official symbol libraries (fetched one library at a time on demand).
+Symbol** over the project's own symbol libraries (marked **project** in the list), yours (marked **yours**), and KiCad's
+official ones (fetched one library at a time on demand). See [Symbol and footprint libraries](libraries.md) to add
+libraries.
 
 1. Search by library, name, description, or keywords, and use arrow keys or click to preview a symbol.
 2. For multi-unit symbols, pick the unit under the preview; for symbols with alternate body styles (such as De Morgan),
@@ -162,8 +164,8 @@ dock — to open the **Update Symbols from Library** (or **Change Symbols**) pan
 2. Under **Symbols**, choose which symbols to target: all symbols (Update mode only), selected symbols, or symbols
    matching a reference designator, value, or library identifier (supporting `*` and `?` wildcards).
 3. In **Change Symbols** mode, enter the **New library identifier** (`library:symbol`) or click **Choose…** to pick one
-   from KiCad's official libraries. An identifier you type is looked up in the project's own libraries first, then
-   KiCad's official libraries.
+   from the project's libraries, yours, or KiCad's official ones. An identifier you type is looked up in the project's
+   own libraries first, then in [your library table](libraries.md).
 4. Choose which fields and update options to apply, then click **Update** or **Change**. The panel displays KiCad's
    report and applies the change as one undoable edit for everyone.
 

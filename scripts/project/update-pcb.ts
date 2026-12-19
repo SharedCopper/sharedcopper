@@ -166,15 +166,15 @@ if (!libs.ok || !libs.libs)
       ? `the schematic is not fully annotated: ${libs.error} Annotate it in KiCad (Tools > Annotate Schematic) and send the files again. A reference counts as annotated only when it ends in a number ("J6" is, "J6_A" and "J?" are not).${annotationErrors(libs.annotationErrors)}`
       : `the project's footprint libraries: ${libs.error}`,
   );
-for (const l of libs.libs.filter((x) => !x.project && !x.available)) {
-  const res = await fetch(new URL(`/fplib/libs/${encodeURIComponent(l.nickname)}.json`, origin), { method: "HEAD" });
-  if (!res.ok) {
-    notes.push(`library ${l.nickname} is not on the server (its footprints stay missing)`);
+for (const l of libs.libs.filter((x) => !x.available)) {
+  const url = l.official ? new URL(`/fplib/libs/${encodeURIComponent(l.official)}.json`, origin) : null;
+  if (!url || !(await fetch(url, { method: "HEAD" })).ok) {
+    notes.push(l.error ? `${l.error} Its footprints stay missing.` : `library ${l.nickname} is not on the server (its footprints stay missing)`);
     continue;
   }
-  await client.request("sharedcopper.fplib.v1.Ensure", { url: new URL(`/fplib/libs/${encodeURIComponent(l.nickname)}.json`, origin).href, lib: l.nickname });
+  await client.request("sharedcopper.fplib.v1.Ensure", { url: url.href, lib: l.official! });
 }
-log(`libraries: ${libs.libs.map((l) => `${l.nickname}${l.project ? " (project)" : ""}`).join(", ")}`);
+log(`libraries: ${libs.libs.map((l) => `${l.nickname}${l.official ? "" : " (project)"}`).join(", ")}`);
 
 const report = (title: string, lines: { severity: string; text: string }[]) => {
   console.log(`  ${title}:`);

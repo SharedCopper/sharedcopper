@@ -6,10 +6,11 @@
 // go on to Update PCB from Schematic, as in KiCad after editing the schematic. The API is
 // POST /api/projects/<id>/files (server/src/projects.ts importFiles, docs/deploy.md).
 //
-// The page reloads after an import that replaced libraries or settings (its core read them when it
-// opened); the URL's #after-import=<n> brings this dialog back on its last step after the reload,
+// Open pages take replaced libraries in as they are (libraries.ts). They reload after an import that
+// replaced settings (their cores read them when they opened); the URL's #after-import=<n> brings this dialog back on its last step after the reload,
 // with import n from the project's import log.
 
+import { isLibraryFile } from "../libraries";
 import { DialogShell } from "./dialog-shell";
 
 /** A dry run's or an import's answer (server/src/import.ts ImportResult), the parts shown here. */
@@ -43,7 +44,7 @@ interface ImportRecord {
   versions: { schematic?: number; board?: number };
 }
 
-interface Chosen {
+export interface Chosen {
   file: File;
   /** Its path in a dropped or chosen folder ("" for a file chosen alone). */
   path: string;
@@ -77,7 +78,7 @@ export function willDo(summary: string) {
 const FILE_VERB: Record<FileAction, string> = { added: "Add", replaced: "Replace", removed: "Remove", unchanged: "Keep" };
 
 /** Every file under a dropped folder, with its path. */
-async function readEntry(entry: FileSystemEntry, out: Chosen[]) {
+export async function readEntry(entry: FileSystemEntry, out: Chosen[]) {
   if (entry.isFile) {
     const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject));
     out.push({ file, path: entry.fullPath.replace(/^\//, "") });
@@ -300,6 +301,11 @@ export class UpdateFilesDialog {
     return (p.documents.schematic?.ops ?? 0) + (p.documents.board?.ops ?? 0) + p.files.filter((f) => f.action !== "unchanged").length;
   }
 
+  /** Whether open pages reload for it: files their cores read as they opened, not libraries. */
+  private reloads(p: ImportAnswer) {
+    return p.files.some((f) => f.action !== "unchanged" && !isLibraryFile(f.path));
+  }
+
   /** The project file among the chosen files, if any (it is in both documents, shown as a file). */
   private chosenPro() {
     return this.chosen.find((c) => /\.kicad_pro$/i.test(c.file.name));
@@ -359,8 +365,7 @@ export class UpdateFilesDialog {
       rows.push(box);
     }
     if (!this.changes(p)) rows.push(this.note("These files already match the project. Nothing to update."));
-    else if (p.files.some((f) => f.action !== "unchanged"))
-      rows.push(this.note("Library changes will reload this project for everyone currently viewing it.", "dlg-note update-warning"));
+    else if (this.reloads(p)) rows.push(this.note("Settings changes will reload this project for everyone currently viewing it.", "dlg-note update-warning"));
     for (const w of p.warnings) rows.push(this.note(w, "dlg-note update-warning"));
     this.preview.replaceChildren(...rows);
   }
@@ -374,8 +379,8 @@ export class UpdateFilesDialog {
     this.step = "applying";
     this.shell.ok.disabled = true;
     this.shell.ok.textContent = "Updating…";
-    // An import that replaces libraries or settings reloads this page: come back to the last step
-    const reloads = this.plan.files.some((f) => f.action !== "unchanged");
+    // An import that reloads this page: come back to the last step
+    const reloads = this.reloads(this.plan);
     if (reloads) history.replaceState(null, "", AFTER_IMPORT);
     try {
       const r = await this.post(false);
@@ -409,7 +414,7 @@ export class UpdateFilesDialog {
     this.shell.ok.textContent = "Close";
     const made = [o.versions.schematic !== undefined ? `schematic version ${o.versions.schematic}` : "", o.versions.board !== undefined ? `PCB version ${o.versions.board}` : ""].filter(Boolean);
     const what = made.length ? `Files updated: ${made.join(" and ")}.` : o.libraries ? "Files updated: libraries and settings replaced." : "Files updated.";
-    this.preview.replaceChildren(this.note(o.reloaded ? `${what} The page reloaded for library changes.` : what, "dlg-question"));
+    this.preview.replaceChildren(this.note(o.reloaded ? `${what} The page reloaded for the new settings.` : what, "dlg-question"));
     this.next.replaceChildren();
     this.next.hidden = true;
     const schematic = o.versions.schematic !== undefined;

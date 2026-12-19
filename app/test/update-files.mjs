@@ -5,8 +5,8 @@
 //   - Alice opens ⋯ > Update Files… and chooses the desktop commit's files one by one (the libraries
 //     by their names only: the server finds them in the project); the dry run's summary names the
 //     new parts, the PCB's project settings and the replaced libraries, and nothing changes yet
-//   - Update: one schematic version and one PCB version by Alice; both pages reload the project's
-//     files (Bob's on his own), Alice's comes back on the last step; both converge on the server
+//   - Update: one schematic version and one PCB version by Alice; both pages take the
+//     replaced libraries in without reloading; both converge on the server
 //   - Update PCB from Schematic… opens pcbnew's Update PCB panel with KiCad's report
 //   - undo: restoring the versions before the import (B1) brings the sheets and the rules back
 //   - screenshots of the summary and the last step, desktop and phone width
@@ -160,37 +160,28 @@ try {
       /Schematic/.test(preview) && /Adds .*U8/.test(preview) && /C33/.test(preview) && /^Edits \d+ symbols/m.test(preview) &&
       /Replace esp-xb2-head\.kicad_pro \(the PCB's design rules/.test(preview) &&
       /Replace lib\/ESP-XB2\.kicad_sym/.test(preview) && /Replace lib\/ESP-XB2\.pretty\/Castellated_1x1\.kicad_mod/.test(preview) &&
-      /will update lib\/ESP-XB2\.kicad_sym/.test(preview) && /reload this project for everyone/.test(preview) && i0.schSeq === 0 && i0.seq === 0,
+      /will update lib\/ESP-XB2\.kicad_sym/.test(preview) && !/reload this project/.test(preview) && i0.schSeq === 0 && i0.seq === 0,
     note: preview.replace(/\s+/g, " ").slice(0, 400),
   });
   await A.page.locator("#update-files-dialog").screenshot({ path: join(out, "summary.png") });
 
-  // ---- confirm: the import, the reloads, the last step
+  // ---- confirm: the import (its libraries are taken into the open pages as they are: no reload), the last step
   for (const c of [A, B]) await ev(c, () => (window.__beforeImport = true));
   await A.page.click("#update-files-dialog .primary-btn");
-  // Alice's page shows the last step, reloads (the libraries changed), and comes back on it
-  await waitIn(
-    A,
-    () =>
-      window.__beforeImport === undefined && /The page reloaded/.test(document.querySelector("#update-files-dialog[open]")?.innerText ?? "") &&
-      !!document.querySelector("#update-files-dialog .update-next button") && window.sharedcopper?.project?.session?.connected && window.sharedcopper?.collab?.session?.connected,
-    null,
-    180000,
-  );
-  await ready(B);
-  await waitIn(B, () => window.__beforeImport === undefined && window.sharedcopper?.project?.session?.connected, null, 180000);
+  await waitIn(A, () => /Files updated/.test(document.querySelector("#update-files-dialog[open]")?.innerText ?? "") && !!document.querySelector("#update-files-dialog .update-next button"), null, 180000);
+  for (const c of [A, B]) await waitIn(c, () => window.sharedcopper.project.libraries.version > 0, null, 60000);
   const i1 = await info();
   const hist = await (await fetch(`${base}/api/projects/${id}/schematic/history?limit=1`)).json();
   const bhist = await (await fetch(`${base}/api/boards/${boardId}/history?limit=1`)).json();
   step({
-    name: "import: one schematic and one PCB version by Alice; both pages reloaded the files",
-    ok: i1.schSeq === 1 && i1.seq === 1 && hist.versions[0].author === "Alice" && /^Update files: /.test(hist.versions[0].summary) && bhist.versions[0].summary === "Update files: changed the project settings",
+    name: "import: one schematic and one PCB version by Alice; both pages took the libraries in without reloading",
+    ok: (await Promise.all([A, B].map((c) => ev(c, () => window.__beforeImport === true)))).every(Boolean) && i1.schSeq === 1 && i1.seq === 1 && hist.versions[0].author === "Alice" && /^Update files: /.test(hist.versions[0].summary) && bhist.versions[0].summary === "Update files: changed the project settings",
     note: `${hist.versions[0].summary} | ${bhist.versions[0].summary}`,
   });
   const last = await ev(A, () => document.querySelector("#update-files-dialog").innerText);
   step({
-    name: "after the reload: what the import made, and Update PCB from Schematic next",
-    ok: /Files updated: schematic version 1 and PCB version 1\. The page reloaded for library changes\./.test(last) && /Next, run Update PCB from Schematic/.test(last),
+    name: "the last step: what the import made, and Update PCB from Schematic next",
+    ok: /Files updated: schematic version 1 and PCB version 1\./.test(last) && /Next, run Update PCB from Schematic/.test(last),
     note: last.replace(/\s+/g, " ").slice(0, 300),
   });
   await A.page.locator("#update-files-dialog").screenshot({ path: join(out, "done.png") });
