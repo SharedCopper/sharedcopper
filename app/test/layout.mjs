@@ -1072,7 +1072,7 @@ try {
         await api.tool.select([f.kiid]);
         await new Promise((r) => setTimeout(r, 30));
         const lib = document.getElementById("prop-libid").textContent.split(":")[0];
-        if (lib && api.fplib.has(lib) && f.ref !== "REF**") return { kiid: f.kiid, libid: document.getElementById("prop-libid").textContent, x: f.x, y: f.y };
+        if (lib && api.fplib.index.libs.some((l) => l.name === lib) && f.ref !== "REF**") return { kiid: f.kiid, libid: document.getElementById("prop-libid").textContent, x: f.x, y: f.y };
       }
       return null;
     }, fps);
