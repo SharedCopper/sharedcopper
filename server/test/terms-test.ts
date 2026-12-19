@@ -116,6 +116,9 @@ test("the hosted service's documents load, and their links between them land on 
       checked++;
     }
   assert.ok(checked >= 3, `only ${checked} links to sections`);
+  // (The Assistant panel links to the section on credits, where the terms have one)
+  assert.equal(new Terms({ db: meta, accounts, viewer, publicUrl: null }, docs).creditTerms, "/terms#ai-credits");
+  assert.equal(terms.creditTerms, null);
 });
 
 test("what a user who hasn't accepted may still reach", () => {

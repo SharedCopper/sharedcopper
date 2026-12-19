@@ -13,7 +13,7 @@
 //   - New chat clears the log; phone width: no sideways scroll
 // Writes results.json and screenshots to --out.
 //
-//   node assistant-panel.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb>
+//   node assistant-panel.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --legal <docs/legal> --board <pcb>
 //                            --out <dir> [--port 8799]
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -22,7 +22,7 @@ import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 import { LOG_FLAGS } from "./webgpu-flags.mjs";
-import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
+import { TEST_ORG, signedIn, testSession, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -85,7 +85,7 @@ const server = spawn(
     ...["--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir],
     ...["--quotas", "ai-credits=5", "--ai", "provider=anthropic,model=claude-opus-5-5,pool=$50,credit=$0.01"],
   ]),
-  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "assistant-panel-test", ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_BASE_URL: apiUrl } },
+  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_REVISION: "assistant-panel-test", ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_BASE_URL: apiUrl, TERMS_DIR: opt("legal") } },
 );
 server.stdout.on("data", (d) => serverLog.push(String(d)));
 server.stderr.on("data", (d) => serverLog.push(String(d)));
@@ -100,6 +100,17 @@ await new Promise((resolve, reject) => {
   setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
 });
 const base = `http://127.0.0.1:${port}`;
+
+// The terms, accepted by Test (who uploads the board) and Alice (who opens it)
+const legal = await (await fetch(`${base}/api/legal`)).json();
+for (const name of ["Test", "Alice"]) {
+  const r = await fetch(`${base}/api/legal/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: testSession(name).cookie },
+    body: JSON.stringify({ terms: legal.terms.effective, privacy: legal.privacy.effective }),
+  });
+  if (!r.ok) throw new Error(`${name} accepting the terms failed: ${r.status} ${await r.text()}`);
+}
 
 const form = new FormData();
 form.set("pcb", new Blob([await readFile(boardPath)]), basename(boardPath));
@@ -139,11 +150,12 @@ try {
   await page.locator("#assistant-panel .panel-toggle").click();
   const meter0 = await text("#assistant-body .assistant-meter");
   const starters = await ev(() => [...document.querySelectorAll("#assistant-body .assistant-starters button")].map((b) => b.textContent));
+  const creditTerms = await ev(() => document.querySelector("#assistant-body .assistant-note a")?.getAttribute("href") ?? null);
   await shot("open", "#assistant-panel");
   step({
-    name: "the Assistant section: collapsed at first; open, the allowance and questions to start from",
-    ok: startsCollapsed && /^0 of 5 credits used · resets [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} · Usage$/.test(meter0 ?? "") && starters.includes("Review this board"),
-    note: JSON.stringify({ startsCollapsed, meter0, starters }),
+    name: "the Assistant section: collapsed at first; open, the allowance, questions to start from, and the credit terms",
+    ok: startsCollapsed && /^0 of 5 credits used · resets [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} · Usage$/.test(meter0 ?? "") && starters.includes("Review this board") && creditTerms === "/terms#ai-credits",
+    note: JSON.stringify({ startsCollapsed, meter0, starters, creditTerms }),
   });
 
   // ---- 2. a starter question: a tool on the real board, the answer streamed and shown

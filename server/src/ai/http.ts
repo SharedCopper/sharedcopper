@@ -25,6 +25,8 @@ export interface AiHttp {
   /** Null: AI is off here. */
   assistant: Assistant | null;
   meter: AiMeter | null;
+  /** Where the server's terms cover credits (terms.ts creditTerms), or null. */
+  creditTerms: string | null;
   accounts: AccountsDb;
   viewer(req: IncomingMessage): Promise<Viewer | null>;
   docLevel(viewer: Viewer | null, docId: string): Promise<"read" | "write" | null>;
@@ -73,6 +75,7 @@ async function status(d: AiHttp, req: IncomingMessage, doc: string): Promise<AiS
     limitCredits: s.limit,
     resets: s.resets,
     paused: s.paused,
+    creditTerms: d.creditTerms,
   };
 }
 

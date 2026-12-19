@@ -146,6 +146,11 @@ export class Terms {
     this.privacy = docs.privacy;
   }
 
+  /** The terms' section on AI credits (a heading "AI credits"), which the Assistant panel links to; null without one. */
+  get creditTerms(): string | null {
+    return this.terms.html.includes('id="ai-credits"') ? "/terms#ai-credits" : null;
+  }
+
   /** Whether @a userId accepted the current pair. */
   async accepted(userId: string): Promise<boolean> {
     if (this.ok.has(userId)) return true;

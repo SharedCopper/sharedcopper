@@ -24,4 +24,4 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 log "assistant panel test"
 in_image playwright node "$ROOT/app/test/assistant-panel.mjs" --server "$ROOT/server/src/main.ts" --core "$CORE" --fonts "$FONTS" \
-  --app "$ROOT/app/dist" --board "$pcb" --out "$OUT"
+  --app "$ROOT/app/dist" --legal "$ROOT/docs/legal" --board "$pcb" --out "$OUT"

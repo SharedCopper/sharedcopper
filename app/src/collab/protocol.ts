@@ -209,6 +209,8 @@ export type AiStatus =
       resets: number;
       /** Paused for everyone until then: the server's AI budget for the month is spent. */
       paused: boolean;
+      /** The page with the server's terms for credits, or null where it has none. */
+      creditTerms: string | null;
     };
 
 /** POST /api/ai/chat's server-sent events (server/src/ai/agent.ts AiEvent, and `error`), by event name. */

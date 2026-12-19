@@ -570,6 +570,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   const d: AiHttp = {
     assistant: new Assistant({ backend, meter: m, log: () => {} }),
     meter: m,
+    creditTerms: "/terms#ai-credits",
     accounts,
     viewer: async (req) => viewers[String(req.headers["x-test-user"] ?? "")] ?? null,
     docLevel: async (v, doc) => (v?.userId === ada.userId && doc === "b1" ? "write" : null),
@@ -586,7 +587,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   assert.deepEqual(await status(null, "b1"), { on: false, why: "signed-out" });
   assert.deepEqual(await status("ada", "b2"), { on: false, why: "no-doc" });
   assert.deepEqual(await status("stranger", "b1"), { on: false, why: "no-doc" });
-  assert.deepEqual(await status("ada", "b1"), { on: true, model: "claude-opus-5-5", org: "ai-http-ada", usedCredits: 0, limitCredits: 1, resets: Date.UTC(2027, 0, 1), paused: false });
+  assert.deepEqual(await status("ada", "b1"), { on: true, model: "claude-opus-5-5", org: "ai-http-ada", usedCredits: 0, limitCredits: 1, resets: Date.UTC(2027, 0, 1), paused: false, creditTerms: "/terms#ai-credits" });
 
   // Who may ask, and what
   const refused = async (r: Response, code: number, message: RegExp) => {

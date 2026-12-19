@@ -133,8 +133,10 @@ It is live (2026-12-18). The launch list:
 6. [x] Ops changes, deploy, `/health` checked, and the guide ("The assistant") says app.sharedcopper.com has it
    (2026-12-18).
 7. [ ] **(current)** Try one real review on app.sharedcopper.com (a paid call: Cameron's yes first).
-8. [ ] Credits instead of dollars: built and tested 2026-12-18; its copy still needs the Gemini 4 Neon review (its
-   quota was used up; back about 2026-12-19 2 PM PST). The server still reads the old settings (`ai-spend=$N`, and `AI`
+8. [ ] Credits instead of dollars: on master 2026-12-18 (Cameron: push before the review). Its copy, and the credit
+   terms, still need the Gemini 4 Neon review (its quota was used up; back about 2026-12-19 2 PM PST). Credit terms: the
+   "AI credits" section of `docs/legal/terms.md`, with the Terms' effective date kept so no one has to accept again; the
+   panel's note links to it and says asking agrees to it (Cameron, 2026-12-18: "just have terms on the credits"). The server still reads the old settings (`ai-spend=$N`, and `AI`
    without `credit=`, at 1 credit = 1 cent), because Renovate ships an image before jackson's settings can change, and
    the image check doesn't run with jackson's `AI` and `QUOTAS`. Then: ops names `ai-credits` and `credit=` (Cameron's
    yes first), and the old forms go (`OLD_CREDIT_MICROS` in `ai/config.ts`, `ai-spend` in `quotas.ts`, their tests).

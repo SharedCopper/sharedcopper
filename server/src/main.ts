@@ -669,7 +669,7 @@ const mcpHost: McpHost | null =
 // The AI assistant's routes (ai/http.ts): with accounts, using agents' tools (mcp.ts) in-process
 const aiHttp: AiHttp | null =
   accounts && mcpHost
-    ? { assistant, meter: aiMeter, accounts, viewer: viewerOf, docLevel, subject: aiSubject, tools: (req, viewer) => assistantTools(mcpHost, req, viewer, REVIEW_TOOLS) }
+    ? { assistant, meter: aiMeter, creditTerms: terms?.creditTerms ?? null, accounts, viewer: viewerOf, docLevel, subject: aiSubject, tools: (req, viewer) => assistantTools(mcpHost, req, viewer, REVIEW_TOOLS) }
     : null;
 
 /** The design document @a docId is part of, for the assistant: its project (a schematic's, or a board's project) and

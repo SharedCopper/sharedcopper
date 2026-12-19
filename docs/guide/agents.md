@@ -155,4 +155,5 @@ you can ask again when the month resets (on the 1st, UTC). The server also has a
 assistant pauses for everyone until the month resets.
 
 Credits aren't money. They can't be bought, transferred, or exchanged for cash, and unused ones don't carry over to the
-next month. How many you get, and how many a question uses, can change.
+next month. How many you get, and how many a question uses, can change. On app.sharedcopper.com, the
+[credit terms](https://app.sharedcopper.com/terms#ai-credits) apply.

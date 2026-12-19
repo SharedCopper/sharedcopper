@@ -97,7 +97,7 @@ export class AssistantPanel {
   private readonly input: HTMLTextAreaElement;
   private readonly askBtn = el("button", { type: "button", className: "primary-btn" }, "Ask");
   private readonly newBtn = el("button", { type: "button" }, "New chat");
-  private readonly note = el("p", { className: "assistant-note" }, "Claude is read-only and can be wrong: check its answers against the design.");
+  private readonly note = el("p", { className: "assistant-note" });
 
   constructor(private readonly deps: AssistantDeps) {
     // (a native textarea: the one control the browser has for typing a question)
@@ -147,6 +147,7 @@ export class AssistantPanel {
     this.deps.section.hidden = !s?.on;
     if (!s?.on) return;
     this.renderMeter(s);
+    this.renderNote(s);
     this.renderLog();
     this.renderControls();
   }
@@ -160,6 +161,11 @@ export class AssistantPanel {
   private spent() {
     const s = this.state;
     return !!s?.on && s.limitCredits !== null && s.usedCredits >= s.limitCredits;
+  }
+
+  private renderNote(s: Extract<AiStatus, { on: true }>) {
+    this.note.replaceChildren("Claude is read-only and can be wrong: check its answers against the design.");
+    if (s.creditTerms) this.note.append(" By asking, you agree to the ", el("a", { href: s.creditTerms, target: "_blank", rel: "noopener" }, "credit terms"), ".");
   }
 
   private renderMeter(s: Extract<AiStatus, { on: true }>) {
