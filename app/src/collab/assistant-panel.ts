@@ -179,7 +179,7 @@ export class AssistantPanel {
 
   private renderLog() {
     if (!this.exchanges.length) {
-      const intro = el("p", { className: "assistant-intro" }, "Ask Claude about this design. It can read the board and schematic, run DRC and ERC, and look at a render of the board." + (this.state?.on && this.state.limitCredits ? " Questions use your free monthly credits." : ""));
+      const intro = el("p", { className: "assistant-intro" }, "Ask Claude about this design. It reads the board and schematic, and runs DRC and ERC." + (this.state?.on && this.state.limitCredits ? " Questions use your free monthly credits." : ""));
       const starters = el("div", { className: "assistant-starters" });
       starters.setAttribute("role", "group");
       starters.setAttribute("aria-label", "Questions to start from");

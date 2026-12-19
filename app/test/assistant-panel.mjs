@@ -151,11 +151,12 @@ try {
   const meter0 = await text("#assistant-body .assistant-meter");
   const starters = await ev(() => [...document.querySelectorAll("#assistant-body .assistant-starters button")].map((b) => b.textContent));
   const creditTerms = await ev(() => document.querySelector("#assistant-body .assistant-note a")?.getAttribute("href") ?? null);
+  const fits = await ev(() => ((l) => l.scrollHeight <= l.clientHeight)(document.querySelector("#assistant-body .assistant-log")));
   await shot("open", "#assistant-panel");
   step({
-    name: "the Assistant section: collapsed at first; open, the allowance, questions to start from, and the credit terms",
-    ok: startsCollapsed && /^0 of 5 credits used · resets [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} · Usage$/.test(meter0 ?? "") && starters.includes("Review this board") && creditTerms === "/terms#ai-credits",
-    note: JSON.stringify({ startsCollapsed, meter0, starters, creditTerms }),
+    name: "the Assistant section: collapsed at first; open, the allowance, questions to start from (all in view), and the credit terms",
+    ok: startsCollapsed && fits && /^0 of 5 credits used · resets [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} · Usage$/.test(meter0 ?? "") && starters.includes("Review this board") && creditTerms === "/terms#ai-credits",
+    note: JSON.stringify({ startsCollapsed, fits, meter0, starters, creditTerms }),
   });
 
   // ---- 2. a starter question: a tool on the real board, the answer streamed and shown
