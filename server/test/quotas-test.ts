@@ -65,8 +65,6 @@ test("QUOTAS: off, limits, and what it refuses", () => {
   assert.deepEqual(quotasPolicy("private-repos=3,storage=500MB,job-minutes=120,open-docs=10"), { privateRepos: 3, storageBytes: 500e6, jobMinutes: 120, openDocs: 10, aiCredits: null });
   assert.deepEqual(quotasPolicy("ai-credits=500"), { ...NO_LIMITS, aiCredits: 500 });
   assert.deepEqual(quotasPolicy("ai-credits=0"), { ...NO_LIMITS, aiCredits: 0 });
-  // (the name and unit before credits, until no server's settings use them)
-  assert.deepEqual(quotasPolicy("open-docs=1,ai-spend=$2.50"), { ...NO_LIMITS, openDocs: 1, aiCredits: 250 });
   assert.deepEqual(quotasPolicy(" storage = 1.5GB "), { ...NO_LIMITS, storageBytes: 1.5e9 });
   assert.deepEqual(quotasPolicy("private-repos=0"), { ...NO_LIMITS, privateRepos: 0 });
   assert.throws(() => quotasPolicy(undefined), /QUOTAS must be "off".*not set/);
@@ -77,7 +75,7 @@ test("QUOTAS: off, limits, and what it refuses", () => {
   assert.throws(() => quotasPolicy("job-minutes=1.5"), /job-minutes must be a whole number/);
   assert.throws(() => quotasPolicy("job-minutes=-1"), /QUOTAS must be|whole number/);
   assert.throws(() => quotasPolicy("ai-credits=$5"), /ai-credits must be a whole number/);
-  assert.throws(() => quotasPolicy("ai-credits=1,ai-spend=$1"), /names ai-credits twice/);
+  assert.throws(() => quotasPolicy("ai-spend=$1"), /QUOTAS must be/);
 });
 
 test("sizes and months", () => {

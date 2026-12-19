@@ -27,10 +27,6 @@ export interface AiConfig {
 
 const AI_FORMAT = 'AI must be like "provider=anthropic,model=claude-opus-5-5,pool=$50,credit=$0.02"';
 
-/** A credit when AI doesn't say: 1 cent, the unit usage was counted in before credits. TEMPORARY, with quotas.ts's
- *  ai-spend: both go once app.sharedcopper.com's settings name credits (plans/ai-allowance.md step 8). */
-const OLD_CREDIT_MICROS = 10_000;
-
 /** Dollars as written in a setting ("$50", "$2.50", "50") in micro-dollars, or null if it isn't one. */
 export function parseDollars(v: string): number | null {
   const m = /^\$?(\d+(?:\.\d{1,2})?)$/.exec(v.trim());
@@ -61,7 +57,7 @@ export function aiConfig(env: Record<string, string | undefined>): AiConfig | nu
   const poolMicros = pool === undefined ? null : parseDollars(pool);
   if (poolMicros === null) throw new Error(`${AI_FORMAT}: pool must be dollars, like $50 (got ${JSON.stringify(pool ?? null)})`);
   const credit = fields.get("credit");
-  const creditMicros = credit === undefined ? OLD_CREDIT_MICROS : parseDollars(credit);
-  if (!creditMicros) throw new Error(`${AI_FORMAT}: credit must be dollars, at least $0.01 (got ${JSON.stringify(credit)})`);
+  const creditMicros = credit === undefined ? null : parseDollars(credit);
+  if (!creditMicros) throw new Error(`${AI_FORMAT}: credit must be dollars, at least $0.01 (got ${JSON.stringify(credit ?? null)})`);
   return { provider, model, poolMicros, creditMicros, apiKey };
 }

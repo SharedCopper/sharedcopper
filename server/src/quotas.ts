@@ -47,11 +47,7 @@ export function quotasPolicy(value: string | undefined): QuotaLimits {
   if (value.trim() === "off") return { ...NO_LIMITS };
   const limits = { ...NO_LIMITS };
   const seen = new Set<string>();
-  for (const written of value.split(",")) {
-    // TEMPORARY: ai-spend=$N, the quota's name and unit before credits, is its cents in credits (ai/config.ts
-    // OLD_CREDIT_MICROS). Goes once app.sharedcopper.com's settings name credits (plans/ai-allowance.md step 8).
-    const old = /^\s*ai-spend\s*=\s*\$(\d+(?:\.\d{1,2})?)\s*$/.exec(written);
-    const part = old ? `ai-credits=${Math.round(Number(old[1]) * 100)}` : written;
+  for (const part of value.split(",")) {
     const m = /^\s*([a-z-]+)\s*=\s*(\S+)\s*$/.exec(part);
     const kind = m ? NAMES[m[1]] : undefined;
     if (!m || !kind) throw new Error(`${QUOTAS_FORMAT} (got ${JSON.stringify(part.trim())})`);

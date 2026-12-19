@@ -69,11 +69,10 @@ test("AI: off with no key, a provider, model, pool and credit, and what it refus
     creditMicros: 20_000,
     apiKey: "sk-test",
   });
-  assert.equal(aiConfig({ AI: " pool=$2.50 , model=claude-opus-5-5, provider=anthropic", ANTHROPIC_API_KEY: "k" })?.poolMicros, 2_500_000);
+  assert.equal(aiConfig({ AI: " pool=$2.50 , credit=$0.02, model=claude-opus-5-5, provider=anthropic", ANTHROPIC_API_KEY: "k" })?.poolMicros, 2_500_000);
   assert.throws(() => aiConfig({ ANTHROPIC_API_KEY: "k" }), /ANTHROPIC_API_KEY is set, so AI must be too: AI must be like/);
   assert.throws(() => aiConfig({ AI: "off", ANTHROPIC_API_KEY: "k" }), /AI must be like/);
-  // (no credit: 1 cent, until no server's settings leave it out)
-  assert.equal(aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$1", ANTHROPIC_API_KEY: "k" })?.creditMicros, 10_000);
+  assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-opus-5-5,pool=$1", ANTHROPIC_API_KEY: "k" }), /credit must be dollars/);
   for (const credit of ["$0", "2 cents", "0.001"]) assert.throws(() => aiConfig({ AI: `provider=anthropic,model=claude-opus-5-5,pool=$1,credit=${credit}`, ANTHROPIC_API_KEY: "k" }), /AI must be/);
   assert.throws(() => aiConfig({ AI: "provider=openai,model=x,pool=$1", ANTHROPIC_API_KEY: "k" }), /provider must be anthropic/);
   assert.throws(() => aiConfig({ AI: "provider=anthropic,model=claude-unknown,pool=$1", ANTHROPIC_API_KEY: "k" }), /has no price/);

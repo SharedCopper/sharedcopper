@@ -132,15 +132,14 @@ It is live (2026-12-18). The launch list:
    turned up two fixes: see Findings, "Tool output is the cost" and "The pool's holds".
 6. [x] Ops changes, deploy, `/health` checked, and the guide ("The assistant") says app.sharedcopper.com has it
    (2026-12-18).
-7. [ ] **(current)** Try one real review on app.sharedcopper.com (a paid call: Cameron said yes to one,
-   2026-12-18). After the credits image and the ops change, so it checks those too.
-8. [ ] Credits instead of dollars: on master 2026-12-18 (Cameron: push before the review). Its copy, and the credit
-   terms, still need the Gemini 4 Neon review (its quota was used up; back about 2026-12-19 2 PM PST). Credit terms: the
-   "AI credits" section of `docs/legal/terms.md`, with the Terms' effective date kept so no one has to accept again; the
-   panel's note links to it and says asking agrees to it (Cameron, 2026-12-18: "just have terms on the credits"). The server still reads the old settings (`ai-spend=$N`, and `AI`
-   without `credit=`, at 1 credit = 1 cent), because Renovate ships an image before jackson's settings can change, and
-   the image check doesn't run with jackson's `AI` and `QUOTAS`. Then: ops names `ai-credits` and `credit=` (Cameron's
-   yes 2026-12-18; committed on ops' local branch `sharedcopper-credits`, pushed once `/health` shows `b3520569` or later), and the old forms go (`OLD_CREDIT_MICROS` in `ai/config.ts`, `ai-spend` in `quotas.ts`, their tests).
+7. [x] One real review on app.sharedcopper.com (2026-12-19): the tools, the streamed answer, the credits, and the terms
+   link all work there. It used about twice what the small demo board did (see Findings, "A real board").
+8. [x] Credits instead of dollars (2026-12-19): live, with jackson's settings naming `ai-credits` and `credit=`; the old
+   forms (`ai-spend=$N`, and `AI` without `credit=`) are gone. Credit terms: the "AI credits" section of
+   `docs/legal/terms.md`, with the Terms' effective date kept so no one has to accept again; the panel's note links to it
+   and says asking agrees to it (Cameron, 2026-12-18: "just have terms on the credits").
+9. [ ] **(current)** The Gemini 4 Neon review of the credits copy and the credit terms (Cameron: push before the review).
+   Its quota is back about 2026-12-19 2 PM PST.
 
 ## Open questions (recommendation first)
 
@@ -178,6 +177,10 @@ It is live (2026-12-18). The launch list:
   output to the cache. `run_erc` returned the editor's marker data (base64), about 80% of its size; without it, and with
   compact JSON, a full review of the small demo board went from 204,000 tokens on that turn to 53,000. Most of what's
   left of DRC and ERC is missing-library warnings (`ISSUES.md`), so fixing those makes it cheaper again.
+- **A real board** (ESP-XB2 head, unrouted, 107 DRC violations) used about twice the small demo board's review: 28 tool
+  calls, 20 of them "Inspected an item" (one item each), and 164 s.
+- **A server admin's own orgs have no limits** (`quotas.ts` `adminsOwn`), credits included: only the pool caps them, and
+  the panel then shows no "of N".
 - **The pool's holds:** three questions at once held their worst cases and paused AI "until next month" with most of
   the pool unspent. A call now waits for running ones, and is refused only if it wouldn't fit without them.
 - **The pool's tail:** a call is refused once its worst case doesn't fit, so the last of a pool (about one large call's
