@@ -138,8 +138,10 @@ It is live (2026-12-18). The launch list:
    forms (`ai-spend=$N`, and `AI` without `credit=`) are gone. Credit terms: the "AI credits" section of
    `docs/legal/terms.md`, with the Terms' effective date kept so no one has to accept again; the panel's note links to it
    and says asking agrees to it (Cameron, 2026-12-18: "just have terms on the credits").
-9. [ ] **(current)** The Gemini 4 Neon review of the credits copy and the credit terms (Cameron: push before the review).
-   Its quota is back about 2026-12-19 2 PM PST.
+9. [x] The Gemini 4 Neon review of the credits copy and the credit terms (2026-12-19). Users now read "credits" and a
+   "shared monthly limit", never "allowance" or "budget is spent"; the panel and the Usage card say credits are free.
+   The Terms' effective date is kept: the changes are wording only. Not taken: "aren't property" (a new legal claim).
+   Known and left: an allowance set to 0 still reads "All 0 credits used".
 
 ## Open questions (recommendation first)
 

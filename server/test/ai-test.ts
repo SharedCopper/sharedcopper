@@ -623,7 +623,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   };
   d.assistant = new Assistant({ backend, meter: d.meter, log: () => {} });
   const [, credit] = await events(await ask("ada", { doc: "b1", question: "hi" }));
-  assert.deepEqual(credit, { event: "error", data: { kind: "paused", message: "Claude is paused: this server is out of API credit." } });
+  assert.deepEqual(credit, { event: "error", data: { kind: "paused", message: "The assistant is paused for everyone: this server reached its AI provider's limit." } });
 
   // The pool spent: paused, until the month resets
   d.meter = meter({ aiCredits: null, poolMicros: 1, now: () => DEC }).meter;

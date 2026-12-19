@@ -162,7 +162,7 @@ export class AiMeter {
         this.log(`ai: the pool is spent for ${month.key}: ${formatMicros(spent)} of ${formatMicros(this.opts.poolMicros)}, and a call may cost ${formatMicros(boundMicros)}; AI is paused for everyone until it resets`);
       }
       throw new AiPausedError(
-        `Claude is paused for everyone until ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC: this server's monthly budget is spent.`,
+        `The assistant is paused for everyone until ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC: this server reached its shared monthly limit.`,
         month.resets,
       );
     }

@@ -95,15 +95,16 @@ tell you first. We'll never charge you without your agreement.
 
 ## AI credits
 
-Some AI features use credits. Each month we may give you some at no charge.
+Some AI features use credits, a monthly usage allowance we may give you at no charge.
 
-- **Credits aren't money.** They have no cash value. We don't sell them, and you can't sell them, transfer them, or
+- **Credits aren't money.** They have no monetary value. We don't sell them, and you can't sell them, transfer them, or
   exchange them for cash or anything else. They only measure how much you can use these features.
-- **They expire.** Unused credits don't carry over to the next month, and any you have left end when your account closes.
-- **We may change them at any time:** how many you get, how many a feature uses, and which features use them. We may
-  also stop offering them.
-- **They don't guarantee access.** We may limit or pause AI features, such as when the Service's monthly AI budget runs
-  out, even if you have credits left. We don't owe you anything for credits you can't use.
+- **They expire.** Unused credits don't carry over to the next month, and any you have left expire when your account
+  closes.
+- **We may change them or stop offering them at any time.** That includes how many you get, how many a feature uses,
+  and which features use them.
+- **They don't guarantee access.** We may limit or pause AI features, such as when the Service's shared monthly AI
+  limit is reached, even if you have credits left. We don't owe you anything for credits you can't use.
 
 ## Ending your use
 

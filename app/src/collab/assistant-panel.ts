@@ -74,7 +74,7 @@ function endNote(stop: AiStreamEvents["done"]["stop"]): string | null {
     case "turns":
       return "Claude hit the step limit for one question. Ask it to continue, or narrow your question.";
     case "spend":
-      return "Claude stopped: your allowance or this server's monthly budget ran out.";
+      return "Claude stopped: your credits are used up, or this server reached its shared monthly limit.";
     case "refusal":
       return "Claude declined to answer that.";
     default:
@@ -171,7 +171,7 @@ export class AssistantPanel {
   private renderMeter(s: Extract<AiStatus, { on: true }>) {
     const paused = s.paused || this.spent();
     this.meter.classList.toggle("paused", paused);
-    if (s.paused) this.meter.replaceChildren(`Paused for everyone until ${day(s.resets)}: this server's monthly budget is spent · `, this.usageLink());
+    if (s.paused) this.meter.replaceChildren(`Paused for everyone until ${day(s.resets)}: this server reached its shared monthly limit · `, this.usageLink());
     else if (s.limitCredits === null) this.meter.replaceChildren(`${creditsText(s.usedCredits)} used this month · `, this.usageLink());
     else if (paused) this.meter.replaceChildren(`All ${creditsText(s.limitCredits)} used · resets ${day(s.resets)} · `, this.usageLink());
     else this.meter.replaceChildren(`${creditsNumber(s.usedCredits)} of ${creditsText(s.limitCredits)} used · resets ${day(s.resets)} · `, this.usageLink());
@@ -179,7 +179,7 @@ export class AssistantPanel {
 
   private renderLog() {
     if (!this.exchanges.length) {
-      const intro = el("p", { className: "assistant-intro" }, "Ask Claude about this design. It can read the board and schematic, run DRC and ERC, and look at a render of the board.");
+      const intro = el("p", { className: "assistant-intro" }, "Ask Claude about this design. It can read the board and schematic, run DRC and ERC, and look at a render of the board." + (this.state?.on && this.state.limitCredits ? " Questions use your free monthly credits." : ""));
       const starters = el("div", { className: "assistant-starters" });
       starters.setAttribute("role", "group");
       starters.setAttribute("aria-label", "Questions to start from");
@@ -221,7 +221,7 @@ export class AssistantPanel {
     this.askBtn.className = asking ? "" : "primary-btn";
     this.askBtn.disabled = !asking && (paused || !this.input.value.trim());
     this.input.disabled = paused;
-    this.input.placeholder = s?.on && paused ? `You can ask again from ${day(s.resets)}` : "Ask about this design";
+    this.input.placeholder = s?.on && paused ? `You can ask again after ${day(s.resets)}` : "Ask about this design";
     this.newBtn.hidden = !this.exchanges.length;
     this.newBtn.disabled = asking;
     for (const b of this.log.querySelectorAll<HTMLButtonElement>(".assistant-starters button")) b.disabled = asking || paused;
@@ -268,7 +268,7 @@ export class AssistantPanel {
       await readEvents(res.body, (event, data) => this.heard(x, event, data, finish));
       finish(null);
     } catch (e) {
-      if (abort.signal.aborted) finish("Stopped. The step Claude was on still counts toward your usage.");
+      if (abort.signal.aborted) finish("Stopped. The step Claude was on still uses credits.");
       else finish(`Claude couldn't answer: ${e instanceof Error ? e.message : e}`, true);
     }
     this.asking = null;
@@ -311,8 +311,8 @@ export class AssistantPanel {
         const err = e as AiStreamEvents["error"];
         const s = this.state?.on ? this.state : null;
         // (the page's own words where it knows more: dates in the viewer's time zone, a link to Usage)
-        if (err.kind === "allowance" && s?.limitCredits != null) finish(`You've used your ${creditsText(s.limitCredits)} for this month. You can ask again from ${day(s.resets)}.`, true, true);
-        else if (err.kind === "paused" && err.resets) finish(`Claude is paused for everyone until ${day(err.resets)}: this server's monthly budget is spent.`, true);
+        if (err.kind === "allowance" && s?.limitCredits != null) finish(`You've used your ${creditsText(s.limitCredits)} for this month. They reset ${day(s.resets)}.`, true, true);
+        else if (err.kind === "paused" && err.resets) finish(`The assistant is paused for everyone until ${day(err.resets)}: this server reached its shared monthly limit.`, true);
         else finish(err.message, true);
         return;
       }

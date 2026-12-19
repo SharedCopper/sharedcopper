@@ -60,7 +60,7 @@ const FULL: Record<QuotaKind, string> = {
   storageBytes: "Full: uploads, imports, and pushes stop until something is deleted. Editing and downloads still work.",
   jobMinutes: "Used up: DRC, ERC, exports, renders, zone fills, and autoroutes stop until it resets. Downloads still work.",
   openDocs: "At the limit: one must close, yours or a teammate's, before another opens.",
-  aiCredits: "Used up: the assistant stops until it resets.",
+  aiCredits: "Used up: the assistant stops until your credits reset.",
 };
 
 /** The rows of usage @a u. */
@@ -89,7 +89,7 @@ const aiRow = (u: OrgUsage) =>
     limit: u.limits.aiCredits,
     show: creditsNumber,
     unit: "credits",
-    note: h("span", {}, "What your questions to Claude used, on any organization's designs. Credits reset ", time(u.month.resets), "."),
+    note: h("span", {}, "Free credits your questions to Claude used, on any organization's designs. Unused ones don't carry over. Resets ", time(u.month.resets), "."),
   });
 
 /** How each limit is set in the admin's form: its label, and its unit in the box (storage in MB). */
@@ -98,7 +98,7 @@ const LIMITS: { kind: QuotaKind; label: string; unit: string; scale: number; sho
   { kind: "storageBytes", label: "Storage", unit: "MB", scale: 1e6, show: formatBytes },
   { kind: "jobMinutes", label: "Server job minutes per month", unit: "minutes", scale: 1, show: String },
   { kind: "openDocs", label: "Open documents at once", unit: "documents", scale: 1, show: String },
-  { kind: "aiCredits", label: "AI assistant per month", unit: "credits", scale: 1, show: creditsNumber },
+  { kind: "aiCredits", label: "Assistant credits per month", unit: "credits", scale: 1, show: creditsNumber },
 ];
 
 type Mode = "server" | "none" | "own";

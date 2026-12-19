@@ -226,7 +226,7 @@ try {
   await shot("allowance", "#assistant-panel");
   step({
     name: "the allowance used up: the question box disabled, saying when it's back; the server refuses before any model call",
-    ok: blocked.disabled && blocked.ask && /^You can ask again from [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5}$/.test(blocked.placeholder) && /"kind":"allowance"/.test(refused) && requests.length === 2,
+    ok: blocked.disabled && blocked.ask && /^You can ask again after [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5}$/.test(blocked.placeholder) && /"kind":"allowance"/.test(refused) && requests.length === 2,
     note: JSON.stringify({ blocked, refused: refused.slice(-300), requests: requests.length }),
   });
 

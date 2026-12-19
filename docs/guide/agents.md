@@ -128,8 +128,8 @@ Schematic edits can't be held for review yet: with review on, an agent can only 
 
 ## The assistant
 
-On a server with the assistant turned on (app.sharedcopper.com has it), the board editor has an **Assistant** section
-in its right-hand panel, where you ask Claude about the board you have open. Open it from its heading.
+On a server with the assistant turned on (app.sharedcopper.com has it), signed-in users have an **Assistant** section
+in the board editor's right-hand panel, where you ask Claude about the board you have open. Open it from its heading.
 
 Claude can read the board and its project's schematic, run DRC and ERC, and look at a render of the board, using your
 permissions: it has the same read and check tools as your own agents (see
@@ -145,15 +145,15 @@ Claude can be wrong: check its answers against the design before you act on them
 
 ### Your credits
 
-Each person gets a number of credits to use every month. Every question uses some of yours, whichever organization's
+Each person gets free credits to use every month. Every question uses some of yours, whichever organization's
 board it's about: big boards, and questions that take more checking, use more. The top of the section shows how many
 you've used and when they reset, and each answer shows what it used. The **Usage** card on your page
-(`/<your handle>#usage`) shows your monthly total and reset date too.
+(`/<your handle>#usage`) shows your use, monthly limit, and reset time too.
 
 You can ask while you have credits left, so your last question of the month can go a little over. Once they're used up,
-you can ask again when the month resets (on the 1st, UTC). The server also has a monthly budget: if that runs out, the
-assistant pauses for everyone until the month resets.
+you can ask again when credits reset, at 00:00 UTC on the 1st (the app shows it in your time zone). The server also has
+a shared monthly limit: when it's reached, the assistant pauses for everyone until the next reset.
 
-Credits aren't money. They can't be bought, transferred, or exchanged for cash, and unused ones don't carry over to the
-next month. How many you get, and how many a question uses, can change. On app.sharedcopper.com, the
-[credit terms](https://app.sharedcopper.com/terms#ai-credits) apply.
+Credits aren't money and have no monetary value. They can't be bought, sold, transferred, or exchanged for cash, and
+unused ones don't carry over to the next month. How many you get, and how many a question uses, can change. On
+app.sharedcopper.com, the [credit terms](https://app.sharedcopper.com/terms#ai-credits) apply.
