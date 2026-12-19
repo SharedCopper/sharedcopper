@@ -616,7 +616,7 @@ export class ProjectStore {
     // somewhere else ("ESP-XB2.kicad_sym" is "lib/ESP-XB2.kicad_sym")
     files = new Map(
       [...files].map(([p, d]) => {
-        if (p.includes("/") || meta.files.some((f) => f.path === p)) return [p, d];
+        if (p.includes("/") || meta.files.some((f) => f.path === p) || (input.expect && p in input.expect)) return [p, d];
         const same = meta.files.filter((f) => posix.basename(f.path) === p && f.kind !== "board" && f.kind !== "project");
         if (same.length !== 1) return [p, d];
         warnings.push(`${p} will update ${same[0].path} (the only file with that name in the project)`);
@@ -660,6 +660,10 @@ export class ProjectStore {
       if (b === undefined) continue;
       if (!Number.isInteger(b) || b < 0 || !s || b > s.seq) throw new ImportError(400, `bad base for the ${doc}: ${b} (it is at ${s?.seq ?? "none"})`);
     }
+
+    const changed = Object.entries(input.expect ?? {}).filter(([p, sha]) => (stored.get(p)?.sha256 ?? null) !== sha).map(([p]) => p);
+    if (changed.length)
+      throw new ImportError(409, `${changed.join(", ")} changed since you opened ${changed.length > 1 ? "them" : "it"}`, { changed });
 
     // ---- The other files: added, replaced or unchanged; the new set the documents load with
     const fileChanges: FileChange[] = [];

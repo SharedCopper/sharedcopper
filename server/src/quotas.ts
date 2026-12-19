@@ -229,11 +229,23 @@ export class Quotas {
     this.sizes.delete(repoId);
   }
 
-  /** Org @a orgId's storage: its repos' bytes, outside the trash. */
+  /** Org @a orgId's storage: its repos' bytes, outside the trash, and for a personal org its user's own libraries
+   *  (user-libs.ts). */
   async storage(orgId: string): Promise<number> {
-    let total = 0;
+    let total = await this.libraryBytes(orgId);
     for (const r of await this.opts.accounts.orgRepos(orgId)) total += await this.repoBytes(r.id);
     return total;
+  }
+
+  /** The bytes of the libraries of the user whose personal org @a orgId is. */
+  private async libraryBytes(orgId: string): Promise<number> {
+    const row = await this.opts.accounts.drizzle
+      .select({ bytes: sql`coalesce(sum(${t.userLibraryFiles.bytes}), 0)`.mapWith(Number) })
+      .from(t.userLibraryFiles)
+      .innerJoin(t.organization, eq(t.organization.personalOf, t.userLibraryFiles.userId))
+      .where(eq(t.organization.id, orgId))
+      .get();
+    return row?.bytes ?? 0;
   }
 
   /** The ms org @a orgId's jobs ran in the month that time @a at is in. */

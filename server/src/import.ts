@@ -53,6 +53,9 @@ export interface ImportInput {
   remove?: string[];
   /** The document seqs the files were made from: a document that changed since is a conflict. */
   base?: { schematic?: number; board?: number };
+  /** Files as the import's maker last saw them (path -> SHA-256, null: not there): when one is different now,
+   *  nothing is imported (409), whatever `force` says. A library table's save (KiCad's "changed on disk"). */
+  expect?: Record<string, string | null>;
   /** What the files are, for the history: "ESP-XB2@9e93807". */
   source?: string;
   author?: string;

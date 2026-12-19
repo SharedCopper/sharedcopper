@@ -160,6 +160,22 @@ export const viewStates = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.key] })],
 );
 
+/** Each user's own library tables and libraries (user-libs.ts): the files, their content in the blob store. */
+export const userLibraryFiles = sqliteTable(
+  "user_library_files",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    path: text().notNull(),
+    sha256: text().notNull(),
+    bytes: integer().notNull(),
+    /** ms since the epoch */
+    updatedAt: real("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.path] })],
+);
+
 /** An org's other names: /<slug>/... answers as the org's main slug (accounts-db.ts orgAliases). Org slugs and
  *  aliases are one namespace. */
 export const orgSlugAliases = sqliteTable("org_slug_aliases", {

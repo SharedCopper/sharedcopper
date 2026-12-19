@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Each user's own libraries (server/src/user-libs.ts, plans/library-tables.md), on a fresh database, without the core:
+//
+//  - files added, replaced and removed, read back, one user's never another's; a blob no file is any more goes
+//  - `expect`: a save made from files that changed since is a 409 and saves nothing; two saves at once run in turn
+//  - only library tables, the switches and library files, by clean paths
+//  - their bytes count in the user's personal org, and go with the account
+//
+//   node --test server/test/user-libs-test.ts
+
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { AccountsDb } from "../src/accounts-db.ts";
+import { FsBlobStore, sha256 } from "../src/blobs.ts";
+import { DB_FILE, MetaDb } from "../src/db.ts";
+import * as t from "../src/db/schema.ts";
+import { ImportError } from "../src/import.ts";
+import { NO_LIMITS, QuotaError, Quotas } from "../src/quotas.ts";
+import { isUserLibraryPath, UserLibraries } from "../src/user-libs.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "sc-user-libs-"));
+const meta = new MetaDb(join(dir, DB_FILE));
+const accounts = new AccountsDb(meta);
+const blobs = new FsBlobStore(dir);
+const libs = new UserLibraries({ accounts, blobs });
+
+async function user(slug: string) {
+  const userId = `user-${slug}`;
+  const now = new Date();
+  meta.drizzle.insert(t.user).values({ id: userId, name: slug, email: `${slug}@example.com`, emailVerified: false, createdAt: now, updatedAt: now }).run();
+  return { userId, org: await accounts.createPersonalOrg({ userId, name: slug, slug }) };
+}
+const bytes = (s: string) => new TextEncoder().encode(s);
+const files = (o: Record<string, string>) => new Map(Object.entries(o).map(([p, s]) => [p, bytes(s)]));
+const refused = (status: number, message: RegExp) => (e: unknown) => e instanceof ImportError && e.status === status && message.test(e.message);
+const text = async (userId: string, path: string) => (await libs.contents(userId)).find((f) => f.path === path)?.text ?? null;
+
+test("files: added, replaced, removed, each user's own", async () => {
+  const a = await user("files-a");
+  const b = await user("files-b");
+  assert.deepEqual(await libs.files(a.userId), []);
+  const saved = await libs.save(a.userId, { files: files({ "sym-lib-table": "one", "libs/Mine.kicad_sym": "lib", "libs/F P.pretty/X.kicad_mod": "lib" }) });
+  assert.deepEqual(saved.map((f) => f.path), ["libs/F P.pretty/X.kicad_mod", "libs/Mine.kicad_sym", "sym-lib-table"]);
+  assert.deepEqual(await libs.files(a.userId), saved);
+  assert.equal(saved[2].sha256, sha256(bytes("one")));
+  assert.equal(await text(a.userId, "sym-lib-table"), "one");
+  assert.equal(await text(a.userId, "fp-lib-table"), null);
+  assert.deepEqual(await libs.files(b.userId), []);
+  assert.equal(await text(b.userId, "sym-lib-table"), null);
+
+  // Replaced: the old table's blob goes; one of two files with the same content leaves the blob
+  await libs.save(a.userId, { files: files({ "sym-lib-table": "two" }), remove: ["libs/Mine.kicad_sym", "libs/Not there.kicad_sym"] });
+  assert.equal(await text(a.userId, "sym-lib-table"), "two");
+  assert.equal(await text(a.userId, "libs/F P.pretty/X.kicad_mod"), "lib");
+  assert.equal(await text(a.userId, "libs/Mine.kicad_sym"), null);
+  assert.deepEqual((await blobs.list(`users/${a.userId}/blobs/`)).map((k) => k.split("/").at(-1)).sort(), [sha256(bytes("two")), sha256(bytes("lib"))].sort());
+});
+
+test("expect: what changed since is a 409, and saves nothing", async () => {
+  const { userId } = await user("expect");
+  const none = { "sym-lib-table": null };
+  const [first, second] = await Promise.allSettled([
+    libs.save(userId, { files: files({ "sym-lib-table": "first" }), expect: none }),
+    libs.save(userId, { files: files({ "sym-lib-table": "second", "libs/B.kicad_sym": "b" }), expect: none }),
+  ]);
+  assert.equal(first.status, "fulfilled");
+  assert.ok(second.status === "rejected" && refused(409, /changed in another tab/)(second.reason));
+  assert.deepEqual((second as PromiseRejectedResult).reason.body.changed, ["sym-lib-table"]);
+  assert.deepEqual((await libs.files(userId)).map((f) => f.path), ["sym-lib-table"]);
+  await libs.save(userId, { files: files({ "sym-lib-table": "second" }), expect: { "sym-lib-table": sha256(bytes("first")) } });
+  assert.equal(await text(userId, "sym-lib-table"), "second");
+});
+
+test("paths: library tables, switches and library files only", async () => {
+  for (const p of ["sym-lib-table", "fp-lib-table", "overrides.json", "libs/A.kicad_sym", "libs/R&D µ.pretty/R 0402.kicad_mod"]) assert.ok(isUserLibraryPath(p), p);
+  const { userId } = await user("paths");
+  for (const p of ["../x.kicad_sym", "libs/../sym-lib-table", "/sym-lib-table", "libs\\A.kicad_sym", "libs/a/A.kicad_sym", "libs/A.txt", "libs/.pretty/../A.kicad_sym", "x/sym-lib-table", "A.kicad_sym", "libs/A.pretty/B/C.kicad_mod", "libs/~A.kicad_sym"])
+    await assert.rejects(libs.save(userId, { files: files({ "libs/Good.kicad_sym": "x", [p]: "x" }) }), refused(400, /isn't a library table or a library file/), p);
+  assert.deepEqual(await libs.files(userId), []);
+});
+
+test("storage: in the personal org, gone with the account", async () => {
+  const { userId, org } = await user("storage");
+  const other = await user("storage-other");
+  const meter = { bytes: async () => 0 };
+  const q = new Quotas({ limits: { ...NO_LIMITS, storageBytes: 10 }, accounts, db: meta, meter, inUse: () => [], docRepo: () => null });
+  await libs.save(userId, { files: files({ "libs/A.kicad_sym": "1234567", "sym-lib-table": "12" }) });
+  assert.equal(await q.storage(org), 9);
+  assert.equal(await q.storage(other.org), 0);
+  await q.checkStorage(org, 1);
+  await assert.rejects(q.checkStorage(org, 2), (e) => e instanceof QuotaError && e.quota === "storageBytes");
+  await accounts.deleteUser(userId);
+  assert.deepEqual(await libs.files(userId), []);
+});

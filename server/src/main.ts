@@ -89,6 +89,8 @@
 // dir there are no accounts: only the --doc documents, which anyone who reaches the server may edit.
 //
 // HTTP: GET /health; GET /source (302 to the exact commit served);
+// GET/POST /api/me/libraries (?contents: with each file's text; the user's own library tables and libraries:
+// user-libs.ts);
 // GET/PUT /api/viewstate/<key> (signed in: a page's view state, per user; JSON);
 // accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link), GET /setup/<code>
 // (the first account's setup link),
@@ -205,6 +207,7 @@ import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
 import { mcadApi, mcadPeerCall } from "./mcad/api.ts";
 import { docHostDocs, McadExchange } from "./mcad/exchange.ts";
+import { UserLibraries } from "./user-libs.ts";
 import "./mcad/idx.ts"; // registers the IDX formats (format.ts)
 
 const { values } = parseArgs({
@@ -332,6 +335,8 @@ let access: Access | null = null;
 let purger: CachePurger | null = null;
 // Usage quotas (quotas.ts), with accounts: per org, the server's limits (QUOTAS) and an admin's per org
 let quotas: Quotas | null = null;
+// Each user's own libraries (user-libs.ts), with accounts
+let userLibraries: UserLibraries | null = null;
 // The operator's terms (terms.ts; TERMS_DIR), with accounts
 let terms: Terms | null = null;
 if (env.TERMS_DIR && !db) throw new Error("TERMS_DIR needs a data dir: terms are accepted by accounts");
@@ -356,6 +361,7 @@ if (db) {
     signup: signupPolicy(env.SIGNUP),
   };
   accounts = new AccountsDb(db);
+  userLibraries = new UserLibraries({ accounts, blobs: blobs! });
   const publicRepos = publicReposPolicy(values["public-repos"] ?? env.PUBLIC_REPOS);
   access = new Access(accounts, { publicRepos });
   const ai = aiConfig({ ...env, AI: aiSetting });
@@ -1310,10 +1316,32 @@ async function readFormFiles(form: FormData, namesArePaths: boolean) {
   return files;
 }
 
+/** A multipart field of @a form that holds JSON (undefined: not sent). */
+function formJson(form: FormData, k: string): unknown {
+  const v = form.get(k);
+  if (typeof v !== "string" || v === "") return undefined;
+  try {
+    return JSON.parse(v) as unknown;
+  } catch {
+    throw bad(400, `${k} is not JSON: ${v.slice(0, 80)}`);
+  }
+}
+
+/** The fields of @a form that go with the files it changes: `remove` (JSON list of paths) and `expect` (JSON {path:
+ *  SHA-256 or null}, the files as the sender last saw them). */
+function readFileChange(form: FormData) {
+  const remove = formJson(form, "remove");
+  if (remove !== undefined && (!Array.isArray(remove) || remove.some((r) => typeof r !== "string"))) throw bad(400, "remove is a JSON list of paths");
+  const expect = formJson(form, "expect");
+  if (expect !== undefined && (typeof expect !== "object" || expect === null || Array.isArray(expect) || Object.values(expect).some((v) => v !== null && typeof v !== "string")))
+    throw bad(400, 'expect is {"<path>": "<SHA-256>" or null}');
+  return { remove: remove as string[] | undefined, expect: expect as Record<string, string | null> | undefined };
+}
+
 /**
  * An import's request (B3a, POST /api/projects/<id>/files): multipart with the files (readFormFiles)
  * and `base` (JSON {"schematic": seq, "board": seq}), `source`, `author` (or `by`), `force`, `dryRun`
- * (also ?dryRun=1), `remove` (JSON list of paths).
+ * (also ?dryRun=1), `remove` (JSON list of paths), `expect` (JSON {path: SHA-256 or null}).
  */
 async function readImport(req: IncomingMessage, query: URLSearchParams): Promise<ImportInput> {
   const form = await readForm(req);
@@ -1322,22 +1350,12 @@ async function readImport(req: IncomingMessage, query: URLSearchParams): Promise
     return typeof v === "string" ? v : undefined;
   };
   const flag = (k: string) => /^(1|true|yes)$/i.test(text(k) ?? query.get(k) ?? "");
-  const parse = (k: string) => {
-    const v = text(k);
-    if (v === undefined || v === "") return undefined;
-    try {
-      return JSON.parse(v) as unknown;
-    } catch {
-      throw bad(400, `${k} is not JSON: ${v.slice(0, 80)}`);
-    }
-  };
-  const base = parse("base");
+  const base = formJson(form, "base");
   if (base !== undefined && (typeof base !== "object" || base === null || Array.isArray(base)))
     throw bad(400, 'base is {"schematic": <seq>, "board": <seq>} (either may be left out)');
   for (const [k, v] of Object.entries(base ?? {}))
     if ((k !== "schematic" && k !== "board") || !Number.isInteger(v)) throw bad(400, `bad base ${k}: ${JSON.stringify(v)}`);
-  const remove = parse("remove");
-  if (remove !== undefined && (!Array.isArray(remove) || remove.some((r) => typeof r !== "string"))) throw bad(400, "remove is a JSON list of paths");
+  const { remove, expect } = readFileChange(form);
   return {
     files: await readFormFiles(form, true),
     base: base as ImportInput["base"],
@@ -1345,7 +1363,8 @@ async function readImport(req: IncomingMessage, query: URLSearchParams): Promise
     author: text("author") ?? text("by"),
     force: flag("force"),
     dryRun: flag("dryRun"),
-    remove: remove as string[] | undefined,
+    remove,
+    expect,
   };
 }
 
@@ -1693,6 +1712,31 @@ async function viewStateApi(req: IncomingMessage, res: ServerResponse, parts: st
   return json(res, 405, { error: "method not allowed" });
 }
 
+/**
+ * The signed-in user's own library tables and libraries (user-libs.ts): GET /api/me/libraries ({files: [{path, bytes,
+ * sha256}]}); with ?contents each has its `text`; POST /api/me/libraries (multipart as an import's: files + paths,
+ * remove, expect), the files after it or a 409 when one isn't as `expect` says.
+ */
+async function userLibrariesApi(req: IncomingMessage, res: ServerResponse, parts: string[], contents: boolean) {
+  if (!userLibraries || !accounts) return json(res, 400, { error: "this server has no data dir; accounts are off" });
+  const viewer = await viewerOf(req);
+  if (!viewer) return json(res, 401, { error: "sign in to keep your own libraries" });
+  if (parts.length === 3 && req.method === "GET") return json(res, 200, { files: contents ? await userLibraries.contents(viewer.userId) : await userLibraries.files(viewer.userId) });
+  if (parts.length === 3 && req.method === "POST") {
+    const form = await readForm(req);
+    const change = { files: form.has("files") ? await readFormFiles(form, true) : new Map<string, Uint8Array>(), ...readFileChange(form) };
+    const org = await accounts.personalOrg(viewer.userId);
+    if (org && change.files.size) await quotas?.checkStorage(org.id, [...change.files.values()].reduce((n, d) => n + d.length, 0));
+    try {
+      return json(res, 200, { files: await userLibraries.save(viewer.userId, change) });
+    } catch (e) {
+      if (e instanceof ImportError) return json(res, e.status, e.body);
+      throw e;
+    }
+  }
+  return json(res, parts.length === 3 ? 405 : 404, { error: parts.length === 3 ? "method not allowed" : "unknown endpoint" });
+}
+
 async function route(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? "/", "http://x");
   const path = decodeURIComponent(url.pathname);
@@ -1744,6 +1788,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   }
   // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
   if (auth && accounts && access && setup && quotas && (await accountsRoute({ auth, accounts, access, thumbnailOf, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged, quotas, terms }, req, res, parts))) return;
+  if (parts[0] === "api" && parts[1] === "me" && parts[2] === "libraries") return userLibrariesApi(req, res, parts, url.searchParams.has("contents"));
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
   if (parts[0] === "api" && parts[1] === "github" && parts[2] === "webhook" && parts.length === 3) {
     if (!webhookSecret || !mirrors) return json(res, 404, { error: "this server has no GitHub webhook (GITHUB_WEBHOOK_SECRET_FILE)" });

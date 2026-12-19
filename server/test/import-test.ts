@@ -14,7 +14,7 @@
 //  3. undo: restoring the versions before the import, as one group each, gives the documents back
 //     (sheets, and the board's project file)
 //  4. 409: an import whose base is older than the schematic is refused with what changed; force
-//     takes it
+//     takes it; `expect` refuses one made from a file that changed since
 //  5. a board file: one board group (a footprint's value changed in the file); 409 on a stale base
 //  6. sheets: removing a sheet from a hierarchy and adding it back (KiCad's complex_hierarchy demo)
 //
@@ -27,6 +27,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import type { CanonicalOp, CapturedOp, ClientMessage } from "../../app/src/collab/protocol.ts";
+import { sha256 } from "../src/blobs.ts";
 import { loadCore, type KiCadCore } from "../src/core.ts";
 import { ImportError, type ImportInput, type ImportResult } from "../src/import.ts";
 import { JobRunner } from "../src/jobs.ts";
@@ -275,6 +276,26 @@ try {
   check("conflict: nothing changed", sch.seq === 2 && projects.imports(id).length === 1);
   const forced = await importOrError(projects, id, { ...input, base: { schematic: 1, board: 1 }, force: true });
   check("conflict: with force the import goes in", !(forced instanceof ImportError) && forced.versions.schematic === 3 && proRules(board.pro!).min_clearance === 0.09, forced instanceof ImportError ? forced.body : forced.versions);
+
+  // `expect` (a library table's save): a file that isn't as its editor last saw it refuses the import, even forced
+  const table = { files: new Map([["fp-lib-table", new TextEncoder().encode("(fp_lib_table\n  (version 7)\n)\n")]]), author: "Bob", force: true };
+  const listed = async (p: string) => {
+    const d = await projects.file(id, p);
+    return d ? sha256(d) : null;
+  };
+  const tableNow = await listed("fp-lib-table");
+  const logged = projects.imports(id).length;
+  const moved = await importOrError(projects, id, { ...table, expect: { "fp-lib-table": "0".repeat(64) } });
+  check(
+    "expect: a library table changed since is refused (409), and nothing is imported",
+    moved instanceof ImportError && moved.status === 409 && J(JSON.stringify(moved.body.changed)).join() === "fp-lib-table" && (await listed("fp-lib-table")) === tableNow && projects.imports(id).length === logged,
+    moved instanceof ImportError ? moved.body : "accepted",
+  );
+  const saved = await importOrError(projects, id, { ...table, expect: { "fp-lib-table": tableNow } });
+  check("expect: the table as its editor last saw it: saved", !(saved instanceof ImportError) && (await listed("fp-lib-table")) === sha256(table.files.get("fp-lib-table")!), saved instanceof ImportError ? saved.body : saved.files);
+  const putBack: ImportInput = { files: new Map<string, Uint8Array>(), remove: ["fp-lib-table"], expect: { "fp-lib-table": sha256(table.files.get("fp-lib-table")!) } };
+  if (tableNow) putBack.files.set("fp-lib-table", (await projects.blob(id, tableNow))!), (putBack.remove = []);
+  check("expect: the table as it was, put back", !((await importOrError(projects, id, putBack)) instanceof ImportError) && (await listed("fp-lib-table")) === tableNow);
 
   // ---- 5. a board file
   const copy = board.copyNow("edit");
