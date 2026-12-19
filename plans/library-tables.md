@@ -59,7 +59,10 @@ KiCad's hides it); a library change reaching open pages without reloading them.
 - [x] App written: `libraries.ts`, `collab/library-tables-dialog.ts`, choosers and panels, in-place updates
 - [x] `scripts/library-tables-test.sh cairo webgpu` (T1-T12); `update-files` (no reload for libraries now)
 - [ ] Gemini 4 Neon review: failed 2026-12-18 7:45 PM PST, Antigravity quota used up (resets about 1:50 PM PST 2026-12-19); run it again, no other model; guide page `libraries.md`, deploy, protocol, build and upstream docs written
-- [ ] Full gate, merge, CI image build, parity.md
+- [ ] Full gate (every step; base `6956cec7`): on `c1742caf`, 2026-12-18 8:05-10:38 PM PST (04:05-06:38Z), all green but
+      convert-test C6 (master's), project-sync-oracle, sch-collab, project, layout, and exchange; rerun on master's
+      `f1ed48b5` from 10:38 PM PST (06:38Z) with jobs, library-tables, app, image, and deploy: see Findings
+- [ ] Merge (after the Gemini review: master deploys), CI image build, parity.md
 
 ## Findings
 
@@ -83,3 +86,7 @@ KiCad's hides it); a library change reaching open pages without reloading them.
 - The gate's `layout` F1 found a real bug: a board without a project loads the smaller `kicad-web-board`, which has no
   `libFilesChanged` (it's in the schematic half), so the footprint chooser didn't open there ("libFilesChanged is not a
   function"). The worker calls it only where it exists; T12 tests such a board.
+- `exchange` failed on the same missing `libFilesChanged` as `layout`. Then `layout` F2 called `fplib.has`, which went away with
+  `LibraryList`: the test now looks in the chooser's index.
+- Master gained two migrations meanwhile (AI credits). After the rebase `user_library_files` was generated again
+  (`20261219063253`, the same SQL), so its snapshot follows theirs; `drizzle-kit check` is clean.
