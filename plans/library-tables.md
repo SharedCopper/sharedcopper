@@ -59,9 +59,10 @@ KiCad's hides it); a library change reaching open pages without reloading them.
 - [x] App written: `libraries.ts`, `collab/library-tables-dialog.ts`, choosers and panels, in-place updates
 - [x] `scripts/library-tables-test.sh cairo webgpu` (T1-T12); `update-files` (no reload for libraries now)
 - [ ] Gemini 4 Neon review: failed 2026-12-18 7:45 PM PST, Antigravity quota used up (resets about 1:50 PM PST 2026-12-19); run it again, no other model; guide page `libraries.md`, deploy, protocol, build and upstream docs written
-- [ ] Full gate (every step; base `6956cec7`): on `c1742caf`, 2026-12-18 8:05-10:38 PM PST (04:05-06:38Z), all green but
-      convert-test C6 (master's), project-sync-oracle, sch-collab, project, layout, and exchange; rerun on master's
-      `f1ed48b5` from 10:38 PM PST (06:38Z) with jobs, library-tables, app, image, and deploy: see Findings
+- [x] Full gate (every step; base `6956cec7`): on `c1742caf`, 2026-12-18 8:05-10:38 PM PST (04:05-06:38Z), all green but
+      convert-test C6 (master's, ISSUES.md), project-sync-oracle, sch-collab, project, layout, and exchange. Those five, with
+      jobs, library-tables, app, image, and deploy, are green on the branch rebased on master's `f1ed48b5`, 10:38-10:54 PM PST
+      (06:38-06:54Z); the core's inputs are the same in both
 - [ ] Merge (after the Gemini review: master deploys), CI image build, parity.md
 
 ## Findings
