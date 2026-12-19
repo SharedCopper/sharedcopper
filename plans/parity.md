@@ -1124,8 +1124,8 @@ Where to resume (Claude, 2026-12-14, after M11 c3):
   cell selection and its point editor (column and row sizes), Properties while a text follows the pointer, the
   text's context menu while placing.
 - c4 and c5 merged 2026-12-16: **c is done** (see the c4/c5 section below).
-- Three gate steps are red on master (ISSUES.md: project-sync-oracle since 0111, exchange X2, placement P1 on
-  vme-wren): judge a gate run against them.
+- One gate step is red on master: `convert-test` C6 (ISSUES.md). Judge a gate run against it. (project-sync-oracle,
+  exchange X2 and placement P1, red when this was written, are green since 2026-12-18 or before.)
 
 Earlier note (Claude, 2026-11-30, after M11 c2; each increment's decisions and steps are below the list):
 - **c2 is done**: PCB_POINT_EDITOR on graphic shapes one event per call (KiCad patch 0096,
@@ -1327,7 +1327,8 @@ Findings (increment c3):
 - A fresh sentinel tree needs both test boards: `…-80de24ec`'s `.cache/testboards` has only `esp-xb2-import`, and
   12 suites (router, zones, basics, selection, placement smokes; layout, selection, placement, viewstate, zoom, gpu,
   exchange, deploy) stop at once on a missing `esp-xb2-head` (copy it from `…-603bc109`).
-- `project-sync-oracle` fails since patch 0111 (stock kicad-cli marks swapped footprints DNP; ISSUES.md).
+- `project-sync-oracle` failed from patch 0111 (stock kicad-cli marks swapped footprints DNP) until that was counted as
+  known ([placement-p1-undo.md](placement-p1-undo.md)).
 - sentinel's saved ghcr.io login is still refused (ISSUES.md): `scripts/core-image.sh` runs with `DOCKER_CONFIG`
   pointing at an empty config in the tree (`build/docker-anon`, links to `~/.docker/cli-plugins` and `buildx`).
 - Merging files across the rename: Windows checkouts are CRLF, `git show` is LF; merge all three sides as LF

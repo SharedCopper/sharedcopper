@@ -74,3 +74,9 @@ KiCad's hides it); a library change reaching open pages without reloading them.
   the gate doesn't run it.
 - `scripts/testboards/esp-xb2-import.sh` makes a `new/` without the project file and Castellated_1x1, so import-test's
   store, flow and browser steps fail on it; a complete fixture is needed.
+- Full gate on `c1742caf` (2026-12-18 8:05 PM PST): `project-sync-oracle` and `sch-collab` S2 went red with this change, both
+  in the tests. KiCad's `video` demo names the official footprint libraries through `${KICAD6_FOOTPRINT_DIR}`; KiCad expands
+  that to the installed version's folder (`common.cpp`, `KICAD*_FOOTPRINT_DIR`) and so do we now (before, those rows
+  weren't found). The oracle's KiCad had no such folder set. S2 compared P's list with KiCad's index only; the chooser now
+  lists the project's own power symbols too.
+- parity.md's list of steps red on master is out of date: `project-sync-oracle` has been green since placement-p1-undo.
