@@ -261,7 +261,8 @@ interface KiCadCore {
   libFind(kind: string, sch: number, libRoot: string, nickname: string): string;
   libFootprintCatalog(sch: number, libRoot: string): string;
   libSymbolCatalog(sch: number, libRoot: string): string;
-  libFilesChanged(): void;
+  /** Not in kicad-web-board, which has no schematic half: only that keeps what it read of a library. */
+  libFilesChanged?(): void;
   schProjectDir(sch: number): string;
   schFieldsTableOpen(sch: number, requestJson: string): string;
   schFieldsTableView(sch: number): string;
@@ -1500,7 +1501,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     const c = need();
     const root = scope === "user" ? USER_LIBS : scope === "project" ? c.schProjectDir(needSch()) : LIB_ROOT[scope];
     putFiles(root, files, remove);
-    c.libFilesChanged();
+    c.libFilesChanged?.();
     return {};
   },
   "sharedcopper.libs.v1.Read"({ kind, text }) {

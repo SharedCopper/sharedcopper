@@ -17,6 +17,7 @@
 //   T9  Vera sees the project's table and can't change it, or save through the API
 //   T10 removing a library with its files; the project's download has the table and the libraries
 //   T11 phone width (390 px): the dialog fits
+//   T12 a board without a project (the smaller core, kicad-web-board): Alice's own footprint library and KiCad's
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
 //
 //   node library-tables.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
@@ -535,6 +536,57 @@ try {
     await cancel(phone, "symbol");
     await phone.ctx.close();
     step("T11 phone width: the dialog fits", { fits: fit.left >= 0 && fit.right <= fit.width + 1 && fit.bottom <= fit.height + 1 && fit.inner && fit.scroll <= fit.width }, fit);
+  }
+
+  // T12 a board alone: its page has the core without the schematic half
+  {
+    const pcb = new FormData();
+    pcb.append("pcb", new Blob([await readFile(join(opt("demos"), PROJECT, `${PROJECT}.kicad_pcb`))]), "alone.kicad_pcb");
+    pcb.append("title", "Alone");
+    pcb.set("org", TEST_ORG);
+    const res = await fetch(`${base}/api/boards`, { method: "POST", body: pcb });
+    const board = await res.json();
+    if (!res.ok) throw new Error(`board upload: ${res.status} ${JSON.stringify(board)}`);
+    const saved = await ev(alice, async (text) => {
+      const table = `(fp_lib_table\n  (version 7)\n  (lib (name "KiCad") (type "Table") (uri "\${KICAD10_TEMPLATE_DIR}/fp-lib-table") (options "") (descr ""))\n` +
+        `  (lib (name "Own") (type "KiCad") (uri "\${SHAREDCOPPER_USER_LIBS}/libs/Own.pretty") (options "") (descr ""))\n)\n`;
+      const form = new FormData();
+      form.append("files", new Blob([table]), "fp-lib-table");
+      form.append("files", new Blob([text]), "X.kicad_mod");
+      form.append("paths", JSON.stringify(["fp-lib-table", "libs/Own.pretty/X.kicad_mod"]));
+      return (await fetch("/api/me/libraries", { method: "POST", body: form })).status;
+    }, footprint(9));
+    const page = await alice.ctx.newPage();
+    page.on("pageerror", (e) => logs.push(`Alice (board) pageerror: ${e.message}`));
+    const cores = [];
+    page.on("request", (r) => /kicad-web-[a-z]+\.wasm/.test(r.url()) && cores.push(r.url().match(/kicad-web-[a-z]+/)[0]));
+    const a = { page };
+    await page.goto(`${base}${board.url}?name=Alice&renderer=${renderer}`);
+    await page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 });
+    await ev(a, () => document.getElementById("add-footprint").click());
+    await page.waitForFunction(() => document.getElementById("fp-chooser").open, null, { timeout: 30000 });
+    const find = async (query, value) => {
+      await page.fill("#fp-search", query);
+      await page.waitForFunction((v) => [...document.getElementById("fp-results").options].some((o) => o.value === v), value, { timeout: 10000 });
+      return ev(a, (v) => [...document.getElementById("fp-results").options].find((o) => o.value === v).textContent, value);
+    };
+    const official = await find("R_0603_1608Metric resistor", "Resistor_SMD:R_0603_1608Metric");
+    const own = await find("Own:X", "Own:X");
+    await page.selectOption("#fp-results", "Own:X");
+    await page.waitForFunction(() => document.getElementById("fp-info").textContent.includes("library test part 9"), null, { timeout: 30000 });
+    await page.click("#fp-place");
+    await page.waitForFunction(() => !!window.sharedcopper.collab.placeTool.pending);
+    const placed = await ev(a, () => window.sharedcopper.collab.placeTool.placeAt({ x: 250e6, y: 40e6 }).then((r) => r?.ok));
+    const libId = await ev(a, () => window.sharedcopper.collab.footprintInfo("REF**").then((f) => f?.libId));
+    await page.close();
+    step("T12 a board without a project, in the smaller core: the chooser has Alice's own footprint library and KiCad's, and places from hers", {
+      saved: saved === 200,
+      core: cores.includes("kicad-web-board") && !cores.includes("kicad-web-core"),
+      official: official === "Resistor_SMD:R_0603_1608Metric",
+      own: own === "Own:X · yours",
+      placed: placed === true,
+      libId: libId === "Own:X",
+    }, { saved, cores, official, own, libId });
   }
 
   // The project for KiCad 10.0, for the round trip
