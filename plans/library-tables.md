@@ -71,7 +71,7 @@ KiCad's hides it); a library change reaching open pages without reloading them.
       `import-test.sh store flow cairo webgpu`, all green. The steps are what `gate-steps.py` maps the wording commits to,
       but for `update-files.ts`, whose two changed messages `import-test.sh` covers. `library-tables` T5 was red once on WebGPU
       (the test read a row's first message too early) and green with the test corrected
-- [ ] Merge, CI image build, parity.md
+- [x] Merged as `b3abd9d1`; CI's "Build image" green 2026-12-19 7:37 PM PST (2026-12-20 03:37Z); parity.md
 
 ## Findings
 
