@@ -11,9 +11,9 @@ Libraries come from three places:
   KiCad's Global Libraries. You need to be signed in to have any. Lists mark them **yours**.
 - **KiCad's official libraries**, at the release named in **Add Symbol** and **Add Footprint**. Everyone has them.
 
-When two libraries have the same nickname, the project's is used, then yours or KiCad's, whichever is later in your
-table. As in KiCad, a library turned off in the project's table also hides the one with that nickname in yours, or
-KiCad's.
+When two libraries have the same nickname, the project's replaces yours and KiCad's. Between yours and KiCad's, the one
+later in your table is used. As in KiCad, a library turned off in the project's table still hides the others with that
+nickname.
 
 ## Manage libraries
 
@@ -24,15 +24,16 @@ your own.
 Each row is one library:
 
 - **Enabled**: turn a library off without removing it.
-- **Show in chooser** (symbols only): a library that isn't shown still works for symbols already placed from it.
+- **Show in chooser** (symbols only): turn it off to leave a library out of **Add Symbol** and **Add Power Symbol**. It
+  still works for symbols already placed from it.
 - **Nickname**: the name symbols and footprints refer to. Placed items keep the old name if you change it.
 - **Path**: where the library is. `${KIPRJMOD}` is the project's folder, and `${SHAREDCOPPER_USER_LIBS}` is where your
   own libraries are kept.
 - **Description and options**: KiCad's other two columns.
 - The arrows move a row up or down. In **All My Projects**, put a row below **KiCad** to use your library instead of
   KiCad's with the same nickname.
-- **×** removes a row. **Delete its files too** also deletes the library itself: it starts on for your own libraries and
-  off for the project's. **Undo** brings the row back.
+- **×** removes a row. If its library's files are stored here, **Delete its files too** also deletes them when you save:
+  it starts on for your own libraries and off for the project's. **Undo** brings such a row back.
 
 **Add Empty Row** is for typing a path yourself. A row without a path isn't saved.
 
@@ -61,18 +62,18 @@ If there are library files that aren't in the table, the dialog lists them with 
 
 ### Edit a table together
 
-Saved changes reach everyone who has the project open right away, without a reload. If someone else saved the same
-table while you were editing it, yours isn't saved yet. Choose **Discard Mine and Load** to drop your edits and start from
-theirs, or **Overwrite with Mine** to replace theirs. The same question appears if your own table changed elsewhere, such
-as in another tab.
+Saved changes reach everyone who has the project open right away, without a reload. If someone else saved the same table
+while you were editing it, your changes to it aren't saved. Choose **Discard Mine and Load** to drop your edits and
+start from theirs, or **Overwrite with Mine** to replace theirs. The same question appears if your own table changed
+elsewhere, such as in another tab.
 
-People who can only view a project see its table but can't change it.
+People who can only view a project see its table but can't change it. They can still edit their own.
 
 ### Turn off KiCad's libraries
 
-Under **All My Projects**, open **KiCad's libraries** to turn single libraries off. For symbols, **Show in chooser** hides
-a library from **Add Symbol** without turning it off. Turn off the **KiCad** row to turn all of them off; the list of
-single libraries is then hidden too.
+Under **All My Projects**, open **KiCad's libraries** to turn single libraries off. For symbols, turn off **Show in
+chooser** to leave a library out of **Add Symbol** without turning it off. Turn off the **KiCad** row to turn all of
+them off; the list of single libraries is then hidden too.
 
 **Reset to Default** removes your own rows and turns all of KiCad's libraries back on. Your uploaded files are kept.
 
@@ -81,18 +82,21 @@ These are your own settings. They don't change what others see.
 ## Share a project that uses your own libraries
 
 A symbol or footprint placed from your own library is stored in the schematic or board, so others see it, edit it, and
-check it as usual. They can't update it from its library, because they don't have the library. **Update Symbols from
-Library** and **Update PCB from Schematic** then report that the library isn't found.
+check it as usual. They can't place another one or update it from its library, because they don't have the library.
+**Update Symbols from Library** then reports that the library isn't found, and so does **Update PCB from Schematic** for
+a footprint that isn't on the board yet.
 
 To fix that, add the library under **This Project** with the same nickname. ERC and DRC read only the project's
 libraries and KiCad's, so everyone gets the same results.
 
 ## Paths that work here
 
-A path can name a library in the project (`${KIPRJMOD}/…`), in your own libraries, or in KiCad's official ones
-(`${KICAD10_SYMBOL_DIR}/…`, `${KICAD10_FOOTPRINT_DIR}/…`, and the equivalent variables from earlier KiCad versions). Other
-paths, such as a folder on your computer or a web address, can't be opened here. Their rows stay in the table for desktop
-KiCad. To use such a library in SharedCopper, add its files under **This Project** or **All My Projects**.
+A path can name a library in the project (`${KIPRJMOD}/…`), in your own libraries (`${SHAREDCOPPER_USER_LIBS}/…`), or in
+KiCad's official ones (`${KICAD10_SYMBOL_DIR}/…`, `${KICAD10_FOOTPRINT_DIR}/…`, and the equivalent variables from
+earlier KiCad versions). Other paths, such as a folder on your computer or a web address, can't be opened here. Their
+rows stay in the table for desktop KiCad. To use such a library in SharedCopper, add its files under **This Project** or
+**All My Projects**. If the old row is in the project's table, remove it first: it would still hide yours, and a table
+can't have the same nickname twice.
 
-Libraries must be in KiCad's own format. Open a library in another format in desktop KiCad and save it as a KiCad library
-first.
+Libraries must be in KiCad's own format. Open a library in another format in desktop KiCad and save it as a KiCad
+library first.

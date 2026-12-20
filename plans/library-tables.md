@@ -59,7 +59,7 @@ KiCad's hides it); a library change reaching open pages without reloading them.
 - [x] App written: `libraries.ts`, `collab/library-tables-dialog.ts`, choosers and panels, in-place updates
 - [x] `scripts/library-tables-test.sh cairo webgpu` (T1-T12); `update-files` (no reload for libraries now)
 - [x] Guide page `libraries.md`; deploy, protocol, build, and upstream docs
-- [x] Gemini 4 Neon review of the dialogs' text, the screenshots, and the guide (2026-12-19, two passes). Applied: most of its
+- [x] Gemini 4 Neon review of the dialogs' text, the screenshots, and the guide (2026-12-19, three passes). Applied: most of its
       rewrites and guide fixes, and Save waits while a conflict is unanswered. Not applied: rewording "The library table is
       of wrong type" and "Symbol library '%s' not found." (KiCad's own messages); "only yours" for **yours**; moving
       **KiCad's libraries** next to the **KiCad** row

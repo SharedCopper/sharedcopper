@@ -315,7 +315,7 @@ export class LibraryTablesDialog {
         "dlg-note",
         this.kind === "symbol"
           ? "Choose .kicad_sym files, or drop them here. Adding a file with the same name replaces the existing library."
-          : "Choose a .pretty folder (or a folder containing them), or drop it here. Adding a folder with the same name replaces the existing library.",
+          : "Choose a .pretty folder (or a folder of .pretty folders), or drop it here. Adding a folder with the same name replaces the existing library.",
       ),
     );
     // Libraries among the files that no row names
@@ -675,7 +675,7 @@ export class LibraryTablesDialog {
         "p",
         "dlg-question",
         // (the project's table is saved first, so it may be saved already when the user's is refused)
-        `${side === "project" ? "Someone else saved this project's library table while you were editing it. Nothing was saved." : "Your library table changed elsewhere while you were editing it. Changes on this tab weren't saved."} Discard your edits and load the new version, or overwrite it with yours.`,
+        `${side === "project" ? "Someone else saved this project's library table while you were editing it. Nothing was saved." : "Your own library table changed elsewhere while you were editing it. Your changes to it weren't saved."} Discard your edits and load the new version, or overwrite it with yours.`,
       ),
       actions,
     );
