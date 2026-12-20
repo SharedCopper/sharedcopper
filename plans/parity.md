@@ -2456,9 +2456,16 @@ Findings (increment h):
 - a. Library tables per project and per user (`sym-lib-table`, `fp-lib-table`), project libraries
   stored with the project. (The pinned kicad-symbols have been served like `fplib.lock` since M9, and the
   core has read a project's tables since M10; left were the table dialogs, users' own tables and
-  libraries, and live updates: [library-tables.md](library-tables.md).) — in progress,
-  [M12a: library tables per project and per user, project libraries](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:aee124d0-5990-40a2-a711-385410078c3f)
-  (branch `m12-a`, 2026-12-18)
+  libraries, and live updates: [library-tables.md](library-tables.md).) **Done** 2026-12-19: Manage Symbol Libraries and
+  Manage Footprint Libraries for the project's table and the user's own, KiCad's precedence in one resolver
+  (`core-harness/src/lib_tables.{h,cpp}`, KiCad patch 0142), libraries uploaded into the project (download and git) or the
+  account, and saved changes in every open page without a reload. ERC and DRC read only the project's and KiCad's.
+  - Every suite: the full gate on `c1742caf` (base `6956cec7`), 2026-12-18 8:05-10:38 PM PST (04:05-06:38Z), green but
+    convert-test C6 (master's) and five steps fixed and rerun; after the Gemini 4 Neon review, rebased on `f941b87d`, 43
+    steps and `import-test.sh` on 2026-12-19 5:39-6:55 PM PST (01:39-02:55Z), all green.
+  - Left for b: a library opened as a live document (a save replaces its files now), and the editor itself. The seams:
+    `LIBRARIES` finds a library with its scope (project, user, or official; a team's would be one more), and a save
+    names the version it replaces (`expect`), so it can't overwrite someone else's.
 - b. Symbol editor (eeschema's `SYMBOL_EDIT_FRAME` tools, frameless): pins (pin table), units, body
   styles, fields, graphics; derived symbols; a library as a collaborative document.
 - c. Footprint editor (pcbnew's `FOOTPRINT_EDIT_FRAME` tools): pads and padstacks, graphics, fields,

@@ -67,8 +67,10 @@ KiCad's hides it); a library change reaching open pages without reloading them.
       convert-test C6 (master's, ISSUES.md), project-sync-oracle, sch-collab, project, layout, and exchange. Those five, with
       jobs, library-tables, app, image, and deploy, are green on the branch rebased on master's `f1ed48b5`, 10:38-10:54 PM PST
       (06:38-06:54Z); the core's inputs are the same in both
-- [ ] Rerun after the review and the rebase on master's `f941b87d` (`refs/keep/m12a-gate6`): the steps `gate-steps.py --base
-      HEAD~1` maps the wording commits to, but for `update-files.ts` (one word), which `import-test.sh` covers
+- [x] Rerun after the review, on master's `f941b87d`, 2026-12-19 5:39-6:55 PM PST (2026-12-20 01:39-02:55Z): 43 steps and
+      `import-test.sh store flow cairo webgpu`, all green. The steps are what `gate-steps.py` maps the wording commits to,
+      but for `update-files.ts`, whose two changed messages `import-test.sh` covers. `library-tables` T5 was red once on WebGPU
+      (the test read a row's first message too early) and green with the test corrected
 - [ ] Merge, CI image build, parity.md
 
 ## Findings
@@ -99,3 +101,5 @@ KiCad's hides it); a library change reaching open pages without reloading them.
   (`20261219063253`, the same SQL), so its snapshot follows theirs; `drizzle-kit check` is clean.
 - sentinel's disk cleanup removed this worktree's tree between 2026-12-18 and 2026-12-19, with the fixtures in its
   `.cache/testboards`: the rerun built both cores again.
+- A cold tree needs `build-native.sh oracle` and `oracle-det` before the smokes: they link the host's shared `kicad-cli` in
+  seconds. Without the link every smoke fails at once with "missing .../oracle-install/bin/kicad-cli".
