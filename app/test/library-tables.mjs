@@ -376,7 +376,8 @@ try {
     const notAdded = (await rows(alice, "symbol")).length === count;
     const outside = ["/etc/passwd", "${KIPRJMOD}/../other/Secret.kicad_sym", "https://example.com/Secret.kicad_sym", "${KICAD10_SYMBOL_DIR}/../../etc/Secret.kicad_sym", "file:///etc/passwd"];
     for (const [i, uri] of outside.entries()) await emptyRow(alice, "symbol", `Out${i}`, uri);
-    for (const i of outside.keys()) await rowState(alice, "symbol", `Out${i}`, /./);
+    // (a new row first says it has no path: what the path names comes a moment after it's typed)
+    for (const i of outside.keys()) await rowState(alice, "symbol", `Out${i}`, /^(?!Enter a path)./);
     const states = (await rows(alice, "symbol")).filter((r) => /^Out/.test(r.nickname)).map((r) => r.state);
     await alice.page.locator(dlg("symbol")).screenshot({ path: join(out, "outside.png") });
     await emptyRow(alice, "symbol", "Parts", "${KIPRJMOD}/libs/Parts.kicad_sym");
