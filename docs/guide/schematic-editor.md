@@ -165,7 +165,7 @@ dock — to open the **Update Symbols from Library** (or **Change Symbols**) pan
    matching a reference designator, value, or library identifier (supporting `*` and `?` wildcards).
 3. In **Change Symbols** mode, enter the **New library identifier** (`library:symbol`) or click **Choose…** to pick one
    from the project's libraries, yours, or KiCad's official ones. An identifier you type is looked up in the project's
-   own libraries first, then in [your library table](libraries.md).
+   own libraries first, then in [your library table](libraries.md), which includes KiCad's.
 4. Choose which fields and update options to apply, then click **Update** or **Change**. The panel displays KiCad's
    report and applies the change as one undoable edit for everyone.
 

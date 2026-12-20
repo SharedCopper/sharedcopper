@@ -413,7 +413,7 @@ export class UpdateFilesDialog {
     this.shell.ok.disabled = false;
     this.shell.ok.textContent = "Close";
     const made = [o.versions.schematic !== undefined ? `schematic version ${o.versions.schematic}` : "", o.versions.board !== undefined ? `PCB version ${o.versions.board}` : ""].filter(Boolean);
-    const what = made.length ? `Files updated: ${made.join(" and ")}.` : o.libraries ? "Files updated: libraries and settings replaced." : "Files updated.";
+    const what = made.length ? `Files updated: ${made.join(" and ")}.` : o.libraries ? "Files updated: libraries or settings replaced." : "Files updated.";
     this.preview.replaceChildren(this.note(o.reloaded ? `${what} The page reloaded for the new settings.` : what, "dlg-question"));
     this.next.replaceChildren();
     this.next.hidden = true;

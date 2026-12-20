@@ -58,19 +58,25 @@ KiCad's hides it); a library change reaching open pages without reloading them.
 - [x] `scripts/import-test.sh`, every step (three `expect` checks in it)
 - [x] App written: `libraries.ts`, `collab/library-tables-dialog.ts`, choosers and panels, in-place updates
 - [x] `scripts/library-tables-test.sh cairo webgpu` (T1-T12); `update-files` (no reload for libraries now)
-- [ ] Gemini 4 Neon review: failed 2026-12-18 7:45 PM and 10:56 PM PST, Antigravity quota used up (resets about 1:52 PM PST 2026-12-19, 21:52Z); run it again, no other model; guide page `libraries.md`, deploy, protocol, build and upstream docs written
+- [x] Guide page `libraries.md`; deploy, protocol, build, and upstream docs
+- [x] Gemini 4 Neon review of the dialogs' text, the screenshots, and the guide (2026-12-19, two passes). Applied: most of its
+      rewrites and guide fixes, and Save waits while a conflict is unanswered. Not applied: rewording "The library table is
+      of wrong type" and "Symbol library '%s' not found." (KiCad's own messages); "only yours" for **yours**; moving
+      **KiCad's libraries** next to the **KiCad** row
 - [x] Full gate (every step; base `6956cec7`): on `c1742caf`, 2026-12-18 8:05-10:38 PM PST (04:05-06:38Z), all green but
       convert-test C6 (master's, ISSUES.md), project-sync-oracle, sch-collab, project, layout, and exchange. Those five, with
       jobs, library-tables, app, image, and deploy, are green on the branch rebased on master's `f1ed48b5`, 10:38-10:54 PM PST
       (06:38-06:54Z); the core's inputs are the same in both
-- [ ] Merge (after the Gemini review: master deploys), CI image build, parity.md
+- [ ] Rerun after the review and the rebase on master's `f941b87d` (`refs/keep/m12a-gate6`): the steps `gate-steps.py --base
+      HEAD~1` maps the wording commits to, but for `update-files.ts` (one word), which `import-test.sh` covers
+- [ ] Merge, CI image build, parity.md
 
 ## Findings
 
 - The first smoke run (2026-12-18) failed 71 of 992 checks, with native == wasm and the pristine kicad-cli's ERC
   agreeing: an unknown nickname came back as an official library when KiCad's own table was in the core.
   `LIBRARIES::Find()` now guesses an official library from its name only while that table isn't there, and a page loads
-  KiCad's two tables before it reads any library, so "isn't in the project's library table or in yours" is right.
+  KiCad's two tables before it reads any library, so "isn't in the project's library table or yours" is right.
 - KiCad's demo `simulation/amplifier-ac` has a `sym-lib-table` without rows: a table may be empty.
 - `gate-steps.py` picks every step for this change (`cli_main.cpp`, embind, `project_libs`), so its gate is the full suite.
 - `app/src/collab/session.ts` also runs in Node (`update-pcb.ts`), so it may import only types: an extensionless runtime
@@ -91,3 +97,5 @@ KiCad's hides it); a library change reaching open pages without reloading them.
   `LibraryList`: the test now looks in the chooser's index.
 - Master gained two migrations meanwhile (AI credits). After the rebase `user_library_files` was generated again
   (`20261219063253`, the same SQL), so its snapshot follows theirs; `drizzle-kit check` is clean.
+- sentinel's disk cleanup removed this worktree's tree between 2026-12-18 and 2026-12-19, with the fixtures in its
+  `.cache/testboards`: the rerun built both cores again.

@@ -12,7 +12,8 @@ Libraries come from three places:
 - **KiCad's official libraries**, at the release named in **Add Symbol** and **Add Footprint**. Everyone has them.
 
 When two libraries have the same nickname, the project's is used, then yours or KiCad's, whichever is later in your
-table. As in KiCad, a library turned off in the project's table also hides the one with that nickname in yours.
+table. As in KiCad, a library turned off in the project's table also hides the one with that nickname in yours, or
+KiCad's.
 
 ## Manage libraries
 

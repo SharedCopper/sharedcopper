@@ -333,9 +333,12 @@ try {
     await save(bob, "symbol");
     await bob.page.waitForSelector(`${dlg("symbol")} .dlg-confirm:not([hidden])`, { timeout: 30000 });
     const refused = (await imports()) === n0 && (await tableOf("sym-lib-table")).includes("Alice's note");
+    const saveOff = () => bob.page.locator(`${dlg("symbol")} button[type=submit]`).isDisabled();
+    const waits = await saveOff();
     await bob.page.locator(dlg("symbol")).screenshot({ path: join(out, "conflict.png") });
     await bob.page.click(`${dlg("symbol")} button:text-is("Discard Mine and Load")`);
     await bob.page.waitForFunction(([d, i]) => document.querySelector(`${d} [data-row="${i}"] .lib-descr input`)?.value === "Alice's note", [dlg("symbol"), at], { timeout: 30000 });
+    const saves = !(await saveOff());
     await rowOf(bob, "symbol", at).locator(".lib-more summary").click();
     await rowOf(bob, "symbol", at).locator(".lib-descr input").fill("Bob's second note");
     await save(bob, "symbol");
@@ -356,6 +359,7 @@ try {
     const third = await tableOf("sym-lib-table");
     step("T4 both edit the table: the second save is refused and saves nothing; the new version, then a save; a save over it", {
       refused,
+      saveWaits: waits && saves,
       second,
       third: third.includes("Bob's third note") && !third.includes("Alice's third note"),
     }, { third });

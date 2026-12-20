@@ -31,7 +31,7 @@ Because SharedCopper has no passwords, Git authenticates with an API token (`scp
 ### What files are in the repository
 
 The `master` branch contains the project's `.kicad_pro`, every `.kicad_sch` sheet, `.kicad_pcb`, libraries, library
-tables, and settings exported in **KiCad 10.0** format — the same layout KiCad opens on disk.
+tables, and settings exported in **KiCad 10.0** format, the same layout KiCad opens on disk.
 
 You can also commit and push any non-KiCad files (such as `README.md`, `docs/`, `firmware/`, or `.github/`
 workflows). SharedCopper preserves those files as pushed (including file modes and symlinks) and carries them forward

@@ -38,8 +38,9 @@ Schematic** in the schematic edit toolbar):
 4. Click **Update PCB**.
 
 SharedCopper waits briefly for your pending schematic edits to reach the server (if they haven't after a few seconds,
-it asks you to try again), loads any newly referenced official footprints, and applies all board changes as a single
-undoable edit for every collaborator. Newly added footprints are packed together starting at the board's coordinate
+it asks you to try again), loads any newly referenced footprints from the project's
+[libraries](libraries.md), yours, or KiCad's, and applies all board changes as a single undoable edit for every
+collaborator. Newly added footprints are packed together starting at the board's coordinate
 origin (the top-left corner of the drawing sheet) and selected so you can move them into place. Board history lists
 each update as **Update PCB from Schematic** and stores the schematic revision it came from.
 

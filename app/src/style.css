@@ -2234,6 +2234,10 @@ body.project:not(.showing-board) #selection-panel {
   margin-left: auto;
 }
 
+.lib-reset {
+  margin-left: auto;
+}
+
 .lib-main {
   display: grid;
   grid-template-columns: minmax(120px, 1fr) minmax(180px, 2.4fr);

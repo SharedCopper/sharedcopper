@@ -278,8 +278,14 @@ export class LibraryTablesDialog {
     else if (!t.rows.length && !t.removed.length) this.list.append(el("p", "dlg-note", "No libraries yet."));
     this.renderTools();
     this.renderStock();
-    this.shell.ok.disabled = !!this.tables.user?.locked && (!this.tables.project || !!this.tables.project.locked);
+    this.renderSave();
     void this.refreshStatus();
+  }
+
+  /** Save: not while nothing here can be changed, nor while a conflict waits for its answer (it would only be refused again). */
+  private renderSave() {
+    const locked = !!this.tables.user?.locked && (!this.tables.project || !!this.tables.project.locked);
+    this.shell.ok.disabled = locked || !this.conflict.hidden;
   }
 
   private renderTools() {
@@ -301,7 +307,7 @@ export class LibraryTablesDialog {
         this.list.querySelector<HTMLInputElement>(`[data-row="${t.rows.length - 1}"] input`)?.focus();
       }),
     );
-    if (this.side === "user") bar.append(button("Reset to Default", () => this.reset()));
+    if (this.side === "user") bar.append(button("Reset to Default", () => this.reset(), "lib-reset"));
     this.tools.append(
       bar,
       el(
@@ -476,7 +482,7 @@ export class LibraryTablesDialog {
       const fresh = library ? [...t.add.keys()].filter((p) => inLibrary(library, p)).length : 0;
       let text = "", bad = false;
       if (fresh) text = "Uploads when you save.";
-      else if (!row.uri) text = "Enter a path, or remove this row.";
+      else if (!row.uri) text = "Enter a path, or this row won't be saved.";
       else if (s.official && !index.libs.some((l) => l.name === s.official)) [text, bad] = [`"${s.official}" isn't in KiCad's libraries (${index.version}). Check the path, or add the library.`, true];
       else if (s.error) [text, bad] = [s.error, true];
       if (!text && names.has(row.nickname)) text = "Overridden by a library with the same nickname in This Project.";
@@ -643,6 +649,7 @@ export class LibraryTablesDialog {
   private refused(side: Side) {
     const reread = async (keep: boolean) => {
       this.conflict.hidden = true;
+      this.renderSave();
       const mine = this.tables[side]!;
       const overrides = this.overrides;
       if (side === "user") await this.libraries.refreshUser();
@@ -673,6 +680,7 @@ export class LibraryTablesDialog {
       actions,
     );
     this.conflict.hidden = false;
+    this.renderSave();
     actions.querySelector("button")!.focus();
   }
 }
