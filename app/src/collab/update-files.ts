@@ -365,7 +365,7 @@ export class UpdateFilesDialog {
       rows.push(box);
     }
     if (!this.changes(p)) rows.push(this.note("These files already match the project. Nothing to update."));
-    else if (this.reloads(p)) rows.push(this.note("Settings changes will reload this project for everyone currently viewing it.", "dlg-note update-warning"));
+    else if (this.reloads(p)) rows.push(this.note("Settings changes will reload this project for everyone who has it open.", "dlg-note update-warning"));
     for (const w of p.warnings) rows.push(this.note(w, "dlg-note update-warning"));
     this.preview.replaceChildren(...rows);
   }

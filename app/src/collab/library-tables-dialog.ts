@@ -271,8 +271,8 @@ export class LibraryTablesDialog {
     this.note.textContent =
       t.locked ??
       (this.side === "project"
-        ? "Stored with the project, so everyone who opens it has them. They replace libraries of the same name in your own table."
-        : "Kept with your account and available in every project you open. Others don't have them: add a library to the project to share it.");
+        ? "Shared with everyone who opens this project. Libraries here override any with the same nickname in All My Projects."
+        : "Kept with your account for every project you open. Only you have these libraries; add a library under This Project to share it.");
     this.list.replaceChildren(...t.rows.map((r, i) => this.row(r, i)), ...t.removed.map((r) => this.removedRow(r)));
     if (t.error) this.list.prepend(el("p", "dlg-note update-warning", `This library table can't be read: ${t.error}`));
     else if (!t.rows.length && !t.removed.length) this.list.append(el("p", "dlg-note", "No libraries yet."));
@@ -308,8 +308,8 @@ export class LibraryTablesDialog {
         "p",
         "dlg-note",
         this.kind === "symbol"
-          ? "Add .kicad_sym files, or drop them here. Adding a library again replaces its symbols."
-          : "Choose a .pretty folder, or drop it here. Adding a library again replaces its footprints.",
+          ? "Choose .kicad_sym files, or drop them here. Adding a file with the same name replaces the existing library."
+          : "Choose a .pretty folder (or a folder containing them), or drop it here. Adding a folder with the same name replaces the existing library.",
       ),
     );
     // Libraries among the files that no row names
@@ -398,7 +398,7 @@ export class LibraryTablesDialog {
     box.setAttribute("role", "listitem");
     const del = new Switch("Delete its files too", r.deleteFiles, (on) => (r.deleteFiles = on));
     box.append(
-      el("span", "", `${r.row.nickname || r.library} will be removed`),
+      el("span", "", `${r.row.nickname || r.library} will be removed when you save.`),
       del.el,
       button("Undo", () => {
         t.removed.splice(t.removed.indexOf(r), 1);
@@ -477,9 +477,9 @@ export class LibraryTablesDialog {
       let text = "", bad = false;
       if (fresh) text = "Uploads when you save.";
       else if (!row.uri) text = "Enter a path, or remove this row.";
-      else if (s.official && !index.libs.some((l) => l.name === s.official)) [text, bad] = [`KiCad's libraries ${index.version} have no ${s.official}.`, true];
+      else if (s.official && !index.libs.some((l) => l.name === s.official)) [text, bad] = [`"${s.official}" isn't in KiCad's libraries (${index.version}). Check the path, or add the library.`, true];
       else if (s.error) [text, bad] = [s.error, true];
-      if (!text && names.has(row.nickname)) text = "This project has a library of this name and uses that one.";
+      if (!text && names.has(row.nickname)) text = "Overridden by a library with the same nickname in This Project.";
       state.textContent = text;
       state.classList.toggle("bad", bad);
     });
@@ -546,7 +546,7 @@ export class LibraryTablesDialog {
     const libraries = await this.grouped(chosen);
     const problems: string[] = [];
     if (!libraries.length)
-      problems.push(this.kind === "symbol" ? "None of these files is a symbol library (.kicad_sym)." : "There is no footprint library here. Choose a folder whose name ends in .pretty.");
+      problems.push(this.kind === "symbol" ? "No symbol library (.kicad_sym) found. Choose or drop .kicad_sym files." : "No footprint library found. Choose or drop a .pretty folder containing .kicad_mod files.");
     for (const l of libraries) {
       const files = Object.fromEntries([...l.files].map(([p, d]) => [p, d.slice().buffer]));
       const check = await this.deps.core.request("sharedcopper.libs.v1.Check", { kind: this.kind, files, library: l.name });
@@ -660,11 +660,16 @@ export class LibraryTablesDialog {
     const fail = (e: unknown) => (this.shell.error.textContent = `${e instanceof Error ? e.message : e}`);
     const actions = el("div", "dlg-actions");
     actions.append(
-      button("Load the New Version", () => void reread(false).catch(fail)),
-      button("Save Mine Instead", () => void reread(true).catch(fail)),
+      button("Discard Mine and Load", () => void reread(false).catch(fail)),
+      button("Overwrite with Mine", () => void reread(true).catch(fail)),
     );
     this.conflict.replaceChildren(
-      el("p", "dlg-question", side === "project" ? "Someone changed this project's library table while you were editing it. Nothing was saved." : "Your libraries changed in another tab while you were editing them. Nothing was saved."),
+      el(
+        "p",
+        "dlg-question",
+        // (the project's table is saved first, so it may be saved already when the user's is refused)
+        `${side === "project" ? "Someone else saved this project's library table while you were editing it. Nothing was saved." : "Your library table changed elsewhere while you were editing it. Changes on this tab weren't saved."} Discard your edits and load the new version, or overwrite it with yours.`,
+      ),
       actions,
     );
     this.conflict.hidden = false;

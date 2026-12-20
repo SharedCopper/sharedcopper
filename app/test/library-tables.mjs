@@ -334,7 +334,7 @@ try {
     await bob.page.waitForSelector(`${dlg("symbol")} .dlg-confirm:not([hidden])`, { timeout: 30000 });
     const refused = (await imports()) === n0 && (await tableOf("sym-lib-table")).includes("Alice's note");
     await bob.page.locator(dlg("symbol")).screenshot({ path: join(out, "conflict.png") });
-    await bob.page.click(`${dlg("symbol")} button:text-is("Load the New Version")`);
+    await bob.page.click(`${dlg("symbol")} button:text-is("Discard Mine and Load")`);
     await bob.page.waitForFunction(([d, i]) => document.querySelector(`${d} [data-row="${i}"] .lib-descr input`)?.value === "Alice's note", [dlg("symbol"), at], { timeout: 30000 });
     await rowOf(bob, "symbol", at).locator(".lib-more summary").click();
     await rowOf(bob, "symbol", at).locator(".lib-descr input").fill("Bob's second note");
@@ -351,7 +351,7 @@ try {
     await closed(alice, "symbol");
     await save(bob, "symbol");
     await bob.page.waitForSelector(`${dlg("symbol")} .dlg-confirm:not([hidden])`, { timeout: 30000 });
-    await bob.page.click(`${dlg("symbol")} button:text-is("Save Mine Instead")`);
+    await bob.page.click(`${dlg("symbol")} button:text-is("Overwrite with Mine")`);
     await closed(bob, "symbol");
     const third = await tableOf("sym-lib-table");
     step("T4 both edit the table: the second save is refused and saves nothing; the new version, then a save; a save over it", {
@@ -390,10 +390,10 @@ try {
     step("T5 refused: a library KiCad can't read, a nickname used twice; rows outside the project say so, and nothing is fetched", {
       broken: /Broken\.kicad_sym: ./.test(broken) && !broken.includes("/libcheck"),
       notAdded,
-      outside: states.length === outside.length && states.every((s) => /outside the project/.test(s)),
+      outside: states.length === outside.length && states.every((s) => /isn't in the project or your libraries/.test(s)),
       twice: /Parts/.test(twice) && marked === 1,
       nothing,
-      noLibrary: listed.length === 0 && /outside the project/.test(opened),
+      noLibrary: listed.length === 0 && /isn't in the project or your libraries/.test(opened),
       noFetch: !elsewhere.some((u) => /example\.com/.test(u)),
     }, { broken, states, twice, listed, opened });
   }
@@ -444,7 +444,7 @@ try {
     const project = await ev(alice, () => window.sharedcopper.project.symbols.preview("Parts", "X").then((p) => p.description));
     await manage(alice, "symbol");
     await tab(alice, "symbol", "user");
-    await rowState(alice, "symbol", "Parts", /uses that one/);
+    await rowState(alice, "symbol", "Parts", /Overridden by a library/);
     await tab(alice, "symbol", "project");
     const at = (await rows(alice, "symbol")).findIndex((r) => r.nickname === "Parts");
     await rowOf(alice, "symbol", at).locator("[role=switch]").first().click();

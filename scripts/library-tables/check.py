@@ -12,10 +12,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fixture as fx  # noqa: E402
 
 mode, root, out = sys.argv[1:4]
-OUTSIDE = "outside the project and your libraries"
-NOT_LISTED = "isn't in the project's library table or in yours"
+OUTSIDE = "isn't in the project or your libraries"
+NOT_LISTED = "isn't in the project's library table or yours"
 OFF = "is turned off"
-NO_PROJECT = "needs an open project"
+NO_PROJECT = "only works when a project is open"
 REFUSED = {"Up": OUTSIDE, "Sibling": OUTSIDE, "Absolute": OUTSIDE, "VarUp": OUTSIDE, "OfficialUp": OUTSIDE,
            "Home": OUTSIDE, "Passwd": OUTSIDE, "Http": OUTSIDE, "File": OUTSIDE, "Legacy": "Legacy format"}
 PROJECT = {"Own": ("project", "Own"), "Shared": ("project", "Shared"), "Off": OFF, "Old": ("project", "Old"),

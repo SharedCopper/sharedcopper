@@ -303,15 +303,15 @@ void SHAREDCOPPER::LIBRARIES::Resolve( const LIBRARY_TABLE_ROW& aRow, LIB_SCOPE 
 
     if( aRow.Type() != wxS( "KiCad" ) )
     {
-        aEntry->error = wxString::Format( _( "Libraries in %s format can't be used here. Save the library in KiCad's "
-                                             "format first." ),
+        aEntry->error = wxString::Format( _( "Libraries in %s format can't be used here. Save the library in KiCad "
+                                             "format in desktop KiCad, then add it." ),
                                           aRow.Type() );
         return;
     }
 
     if( m_projectDir.empty() && usesProjectDir( aRow.URI() ) )
     {
-        aEntry->error = _( "This path needs an open project." );
+        aEntry->error = _( "This path points to a project folder and only works when a project is open." );
         return;
     }
 
@@ -344,7 +344,7 @@ void SHAREDCOPPER::LIBRARIES::Resolve( const LIBRARY_TABLE_ROW& aRow, LIB_SCOPE 
     }
     else
     {
-        aEntry->error = _( "This path is outside the project and your libraries. Upload the library to use it here." );
+        aEntry->error = _( "This path isn't in the project or your libraries. Add the library to use it here." );
     }
 }
 
@@ -461,7 +461,8 @@ std::string SHAREDCOPPER::LIBRARIES::Path( const wxString& aNickname, wxString* 
 
     if( !Find( aNickname, &entry ) )
     {
-        why = wxString::Format( _( "Library '%s' isn't in the project's library table or in yours." ),
+        why = wxString::Format( _( "Library '%s' isn't in the project's library table or yours. Add it to a "
+                                   "library table first." ),
                                 UnescapeString( aNickname ) );
     }
     else if( entry.disabled )
