@@ -1,9 +1,8 @@
 # M12 b: the symbol editor, and a library as a live document
 
-Status (2026-12-20): **increment 1 builds and passes its own tests; the full gate and the Gemini review are running**
-(since 10:00 PM PST, 06:00Z on 2026-12-21), on branch `m12-b` (local, not pushed; KiCad branch `m12b-web`). The gate runs
-detached on sentinel, in this worktree's checkout there (`SharedCopper-c02e7e67`, `build/logs/m10-all.status`): **no
-`rbuild` from here until it ends**, since that would replace its files. Next: "To run", steps 2 to 4, then increment 2.
+Status (2026-12-21): **increment 1 is merged to `master`; increment 2 (pins) is in progress** on branch `m12-b2` (local, not
+pushed; KiCad branch `m12b-web`). Runs go through `rbuild` from this worktree (`SharedCopper-c02e7e67` on sentinel); while
+a gate runs there, no other `rbuild` from here, since that would replace its files.
 
 ## Goal
 
@@ -124,7 +123,6 @@ no symbol. What is symbol-only stays in the core model and the tools. c adds a m
 
 ## Steps for increment 1
 
-Written and type-checked, not run:
 
 - [x] KiCad patch 0143: the library writer without a file, and for one item
 - [x] Core `sym_library.{h,cpp}`: the document, with a CLI script op for native tests (`sym_edit_script.cpp`,
@@ -144,14 +142,14 @@ Written and type-checked, not run:
 - [x] `m10-all.sh`, `gate-map.txt`, `docs/upstream/README.md`, `docs/design/collab-protocol.md`, `docs/build/README.md`,
       the guide
 
-To run, in this order, once sentinel has 100 GB free (`df -h /`):
+Run, each with 100 GB free on sentinel (`df -h /`):
 
 1. [x] Native and wasm builds; `scripts/library-editor/smoke.sh`; `scripts/library-editor-test.sh cairo webgpu`
-2. [ ] Gemini review of the page's text and screenshots, and the guide's section, in one request, while the gate runs
+2. [x] Gemini review of the page's text and screenshots, and the guide's section, in one request, while the gate runs
        (`build/library-editor-test/cairo/`: `page`, `open-link`, `new`, `delete`, `history`, `kicad`, `missing`, `deleted`,
        and `phone`.png)
-3. [ ] The gate. For this increment `gate-steps.py` picks every step: patch 0143 changes KiCad's library writer
-4. [ ] Merge to `master` (merge it into `m12-b` first), and watch Build image
+3. [x] The gate. For this increment `gate-steps.py` picks every step: patch 0143 changes KiCad's library writer
+4. [x] Merge to `master` (merge it into `m12-b` first), and watch Build image
 
 Decided: kept versions of a library file aren't thinned yet. A write-out keeps one, 20 s after the last edit (every 5
 minutes in unbroken work), so an hour of steady editing keeps some 40 copies: 2 MB for a 50 KB library, 40 MB for a 1 MB
@@ -160,12 +158,14 @@ since the document's own journal has every version.
 
 ## Findings
 
-- **Increment 1's first full gate** (on `67f7e15b`, from 2026-12-20 10:00 PM PST): `convert-test` C6 is master's. `pcb-drawing`,
-  `measure`, `net-colors`, and `cvpcb` each failed a step on one renderer with sentinel's load at 25 to 29, and
-  `sch-find` E1 on both. E1 and `net-colors` C1 read the page before the result was there; they wait now (`0480c4c5`).
-  The router, zones, basics, selection, and placement smokes lacked `.cache/testboards/esp-xb2-head`: a fresh tree on
-  sentinel needs it (copied from the main checkout) and `esp-xb2-import` (`scripts/testboards/esp-xb2-import.sh`). All of
-  these are to be rerun, with what the review's changes touch (`83b15b13`).
+- **Increment 1's gate.** First run (`67f7e15b`, from 2026-12-20 10:00 PM PST): 12 steps failed, one of them
+  `convert-test` C6 (master's, in ISSUES.md). The rest were tests that read the page before the result was there with
+  sentinel's load at 25 to 29 (`0480c4c5`), or a fixture the fresh tree lacked: `.cache/testboards/esp-xb2-head`
+  (copied from the main checkout) and `esp-xb2-import` (`scripts/testboards/esp-xb2-import.sh`). Second run
+  (`c7f68f00`, 2026-12-21 2:29-4:49 AM PST, 10:29-12:49Z), every step but `convert`: all green but `library-editor` (a
+  button's new name in the test) and `layout` Z7. Both fixed in `ec4cf839` and green on Cairo and WebGPU at 4:53 AM PST.
+- **`layout` Z7 was a real race on the page, not a slow host**: Shift+C read the selection before the click's selection
+  had come back from the core, so Add Zone Cutout did nothing. It waits for `tool.settledSelection()` now.
 - **KiCad 10.0.8 writes a library a little differently from the pinned KiCad**: it leaves out units with nothing in them,
   and puts a unit's equal-looking items (the two arcs of `Circulator_Left_3Port`) in another order. `check.py` leaves
   both out of the comparison, and the version line.

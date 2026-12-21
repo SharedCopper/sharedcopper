@@ -12,6 +12,14 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `bash scripts/convert-test.sh` on sentinel; the step's screenshot is `build/convert-test/choice-phone.png`.
 - **Why it matters:** every page with this header scrolls sideways on a phone, and the gate's convert step stays red.
 
+## The import test's store and flow steps fail on the fixture its script makes
+
+- **What:** `scripts/testboards/esp-xb2-import.sh` with its default commit (`9e93807`) puts only the schematic and the
+  symbol library in `new/`. `import-test.sh store` and `flow` also expect `esp-xb2-head.kicad_pro` and `Castellated_1x1`
+  there: "import: one schematic version and one board version {"schematic":1}", and what follows from it (2026-12-21).
+- **Repro:** make the fixture with that script in a tree without one, then `bash scripts/import-test.sh store flow`.
+- **Why it matters:** a fresh tree on sentinel can't run these two steps; they passed only with the older, hand-made fixture.
+
 ## Groups and generated items don't copy
 
 - **What:** `Ctrl+C` with a group (or a tuning pattern or via stitch area) selected is refused ("copy: no editable

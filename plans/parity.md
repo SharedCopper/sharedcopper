@@ -2469,7 +2469,8 @@ Findings (increment h):
 - b. Symbol editor (eeschema's `SYMBOL_EDIT_FRAME` tools, frameless): pins (pin table), units, body
   styles, fields, graphics; derived symbols; a library as a collaborative document. — in progress,
   [M12b: symbol editor](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:40a3db04-944c-43da-9e4c-ace8a6f06be9)
-  (branch `m12-b`; plan: [symbol-editor.md](symbol-editor.md))
+  (plan: [symbol-editor.md](symbol-editor.md)). Increment 1 of 5 merged 2026-12-21: a library as a live document, and
+  its symbols shown, added, duplicated, renamed, and deleted. Next: pins.
 - c. Footprint editor (pcbnew's `FOOTPRINT_EDIT_FRAME` tools): pads and padstacks, graphics, fields,
   3D model offsets; footprint wizards only where they are not Python.
 - d. Library browsers (symbol and footprint viewers), "Save as copy" of a read-only official part
