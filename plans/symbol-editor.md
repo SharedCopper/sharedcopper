@@ -1,8 +1,9 @@
 # M12 b: the symbol editor, and a library as a live document
 
-Status (2026-12-20): **increment 1 is written, and its first build is running on sentinel** (space came free at 7:27 PM
-PST, 03:27Z on 2026-12-21), on branch `m12-b` (local, not pushed; KiCad branch `m12b-web`). Its diff has been reviewed.
-It has **never been linked, or run with a core or in a browser**. Next: "To run", below.
+Status (2026-12-20): **increment 1 builds and passes its own tests; the full gate and the Gemini review are running**
+(since 10:00 PM PST, 06:00Z on 2026-12-21), on branch `m12-b` (local, not pushed; KiCad branch `m12b-web`). The gate runs
+detached on sentinel, in this worktree's checkout there (`SharedCopper-c02e7e67`, `build/logs/m10-all.status`): **no
+`rbuild` from here until it ends**, since that would replace its files. Next: "To run", steps 2 to 4, then increment 2.
 
 ## Goal
 
@@ -125,27 +126,27 @@ no symbol. What is symbol-only stays in the core model and the tools. c adds a m
 
 Written and type-checked, not run:
 
-- [ ] KiCad patch 0143: the library writer without a file, and for one item
-- [ ] Core `sym_library.{h,cpp}`: the document, with a CLI script op for native tests (`sym_edit_script.cpp`,
+- [x] KiCad patch 0143: the library writer without a file, and for one item
+- [x] Core `sym_library.{h,cpp}`: the document, with a CLI script op for native tests (`sym_edit_script.cpp`,
       `core-harness lib edit`, `lib export`)
-- [ ] Core: a symbol in the schematic's viewer (`sym_viewer.h`, in `sch_viewer.cpp`), on Cairo and WebGPU
-- [ ] Bindings (`embind_sch.cpp`), server core (`core.ts`)
-- [ ] Server: `SymbolLibraryModel`, `library-docs.ts`, and `projects.ts` (open, write out, take in a changed file);
+- [x] Core: a symbol in the schematic's viewer (`sym_viewer.h`, in `sch_viewer.cpp`), on Cairo and WebGPU
+- [x] Bindings (`embind_sch.cpp`), server core (`core.ts`)
+- [x] Server: `SymbolLibraryModel`, `library-docs.ts`, and `projects.ts` (open, write out, take in a changed file);
       access by the project's repo
-- [ ] Server: writing out before downloads, git, mirrors, and imports; `git-plan.ts` joins the records (tested)
+- [x] Server: writing out before downloads, git, mirrors, and imports; `git-plan.ts` joins the records (tested)
 
-- [ ] Worker calls (`protocol.ts`, `core.worker.ts`)
-- [ ] Page (`app/library.html`, `app/src/library/`): `/-/symbols/`, the list, the canvas, the four edits, and history
+- [x] Worker calls (`protocol.ts`, `core.worker.ts`)
+- [x] Page (`app/library.html`, `app/src/library/`): `/-/symbols/`, the list, the canvas, the four edits, and history
       (its versions and Restore; no preview of an old version yet); Open in Manage Symbol Libraries
-- [ ] `library-editor-smoke` (`scripts/library-editor/`): native == wasm; the pinned kicad-cli and KiCad 10.0.8 read each
+- [x] `library-editor-smoke` (`scripts/library-editor/`): native == wasm; the pinned kicad-cli and KiCad 10.0.8 read each
       library and write the same files
-- [ ] `library-editor` (`app/test/library-editor.mjs`): two people and a viewer, on Cairo and WebGPU
+- [x] `library-editor` (`app/test/library-editor.mjs`): two people and a viewer, on Cairo and WebGPU
 - [x] `m10-all.sh`, `gate-map.txt`, `docs/upstream/README.md`, `docs/design/collab-protocol.md`, `docs/build/README.md`,
       the guide
 
 To run, in this order, once sentinel has 100 GB free (`df -h /`):
 
-1. [ ] Native and wasm builds; `scripts/library-editor/smoke.sh`; `scripts/library-editor-test.sh cairo webgpu`
+1. [x] Native and wasm builds; `scripts/library-editor/smoke.sh`; `scripts/library-editor-test.sh cairo webgpu`
 2. [ ] Gemini review of the page's text and screenshots, and the guide's section, in one request, while the gate runs
        (`build/library-editor-test/cairo/`: `page`, `open-link`, `new`, `delete`, `history`, `kicad`, `missing`, `deleted`,
        and `phone`.png)
@@ -159,6 +160,12 @@ since the document's own journal has every version.
 
 ## Findings
 
+- **KiCad 10.0.8 writes a library a little differently from the pinned KiCad**: it leaves out units with nothing in them,
+  and puts a unit's equal-looking items (the two arcs of `Circulator_Left_3Port`) in another order. `check.py` leaves
+  both out of the comparison, and the version line.
+- **A GAL has its options' values only after `NotifyChanged()`**: until then its grid is lines, not eeschema's dots.
+- **KiCad no longer escapes `/` in a symbol's name** (`CTX_LIBID`); only the old format did (`{slash}`).
+- **sentinel's free space swings by 200 GB within an hour** (apitorrent's CI): check `df` right before a long run.
 - **An empty unit survives a save**: `GetUnitDrawItems()` writes every unit and body style a symbol has, drawn in or not,
   and the parser counts them.
 - **The pinned KiCad writes library format 20261106, which released KiCad can't open.** Git converts sheets and boards
