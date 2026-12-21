@@ -1,8 +1,9 @@
 # M12 b: the symbol editor, and a library as a live document
 
-Status (2026-12-21): **increment 1 is merged to `master`; increment 2 (pins) is in progress** on branch `m12-b2` (local, not
-pushed; KiCad branch `m12b-web`). Runs go through `rbuild` from this worktree (`SharedCopper-c02e7e67` on sentinel); while
-a gate runs there, no other `rbuild` from here, since that would replace its files.
+Status (2026-12-21): **increments 1 and 2 (pins) are merged to `master`; 3 (drawing), 4 (properties, derived symbols), and 5
+(users' own libraries) are built** on `m12-b3`, `m12-b4`, and `m12-b5` (local, stacked, in the worktree `m12-b-next`; KiCad
+branch `m12b-web3`), and merge after one gate on the last of them. Runs go through `rbuild`; while a gate runs in a
+worktree's checkout on sentinel, no other `rbuild` from that worktree, since that would replace the gate's files.
 
 ## Goal
 
@@ -156,8 +157,40 @@ minutes in unbroken work), so an hour of steady editing keeps some 40 copies: 2 
 one, against the storage quota. If that shows up in real use, "Library edits" records that no git commit uses can go,
 since the document's own journal has every version.
 
+## Steps for increment 2 (pins)
+
+- [x] KiCad patches 0144 and 0145: the selection, move, edit, and pin tools on `SYMBOL_EDIT_HOST` in place of
+      `SYMBOL_EDIT_FRAME`; 0146: the pin table's model out of its dialog (`pin_table.cpp`); 0147: no dialog handlers in
+      the web core
+- [x] Core: `sym_tools.{h,cpp}` (one UI event per call; an edit's ops come from comparing the symbol's states) and
+      `sym_pin_table.{h,cpp}`
+- [x] Page: `symbol-tools.ts`, `pin-dialog.ts`, `item-panel.ts`, `pin-table.ts`; the property rows and the menu button
+      taken out of the schematic's inspector for both; presence (cursor, selection, drag) per unit and body style
+- [x] `library-editor-smoke` with tool and pin table steps; `library-editor` P1 to P7
+- [x] The guide's Edit pins and Pin table; `gate-map.txt`; `docs/design/collab-protocol.md`
+- [x] Gemini review, the gate, merge, Build image. The gate's 84 steps passed on 2026-12-21; the
+      review's changes came after it, so `library-editor-smoke`, `library-editor`, and `sch-symbols` ran again on them
+
+Decided: Draw Pins stays on for the next pin until Esc, as KiCad's tool does; a change in the panel also syncs the other
+units; the pin table's OK merges cell by cell onto the pins as they are then, so someone else's edits stay.
+
+Left for increment 3: the symbol editor's keys in `docs/guide/shortcuts.md` (its overlay takes exact sections), once the
+drawing keys are settled too. Sheets have no frameless shape tools or point editor either: KiCad's `EE_GRAPHIC_TOOL` and
+`SCH_POINT_EDITOR` serve both editors, so increment 3's patches split those, not `SYMBOL_EDITOR_DRAWING_TOOLS` alone.
+
 ## Findings
 
+- **A box selection crashed in a library symbol**: `SCH_SELECTION_TOOL` read the frame's rule area settings there. Patch
+  0144 asks for the frame first.
+- **KiCad's own habits the page follows:** nothing stays selected after Convert Stacked Pins; a CSV import that replaces
+  the pins puts them in all units; with Sync Pins on, a new pin's copies in other units get numbers like `9-UB`.
+- **KiCad's double click opens the properties dialog from its event loop**, so without a frame it only selects. The core's
+  reply says `"action": "properties"` instead, and the page opens the dialog.
+- **KiCad fits a new symbol to its fields' text**, a single "U" across the canvas, with no room to place a pin. The
+  viewer uses KiCad's empty drawing area (50 x 30 mm) until something is drawn.
+- **`setTransitions()` keeps every handler alive in the wasm link**, with the dialogs it opens. Natively lld leaves them
+  unresolved, and the program then fails at start (`undefined symbol: _ZTV27DIALOG_UPDATE_SYMBOL_FIELDS`). Guard those
+  handlers with `KICAD_WEB_CORE`, as `sch_edit_tool.cpp` does.
 - **Increment 1's gate.** First run (`67f7e15b`, from 2026-12-20 10:00 PM PST): 12 steps failed, one of them
   `convert-test` C6 (master's, in ISSUES.md). The rest were tests that read the page before the result was there with
   sentinel's load at 25 to 29 (`0480c4c5`), or a fixture the fresh tree lacked: `.cache/testboards/esp-xb2-head`
