@@ -22,10 +22,13 @@ FPLIB=$(bash "$ROOT/scripts/fplib/fetch.sh" | tail -1)
 status=0
 log "library documents"
 in_image playwright node --test "$ROOT/server/test/library-docs-test.ts" >&2 || status=1
+# The renderers at the same time: each container has a server, a data dir, and a network of its own
+pids=()
 for r in "${renderers[@]}"; do
   log "Symbol editor test ($r)"
   in_image playwright node "$ROOT/app/test/library-editor.mjs" --server "$ROOT/server/src/main.ts" \
     --core "$CORE" --fonts "$FONTS" --symlib "$SYMLIB" --fplib "$FPLIB" \
-    --app "$ROOT/app/dist" --demos "$DEMOS" --out "$BUILD/library-editor-test/$r" --renderer "$r" || status=1
+    --app "$ROOT/app/dist" --demos "$DEMOS" --out "$BUILD/library-editor-test/$r" --renderer "$r" & pids+=($!)
 done
+for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 exit $status

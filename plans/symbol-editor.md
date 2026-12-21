@@ -1,10 +1,10 @@
 # M12 b: the symbol editor, and a library as a live document
 
 Status (2026-12-20): **increment 1 is written and waits for a build**, on branch `m12-b` (local, not pushed; KiCad branch
-`m12b-web`). Core, server, page, guide, and tests are written and type-checked, but **never linked, bundled, or run with
-a core or in a browser**: sentinel had 38 GB free at 7:12 PM PST (03:12Z on 2026-12-21), and heavy builds wait for
-100 GB. (`rbuild` itself refuses under 40 GB.) What needs no core passes: `server/test/library-docs-test.ts` and
-`app/test/unit/library-pages.test.ts`. **Next: "To run", below, as soon as there is room.**
+`m12b-web`). The TypeScript type-checks and bundles, and the C++ passes a syntax check, but it has **never been linked,
+or run with a core or in a browser**. sentinel had 38 GB free at 7:19 PM PST (03:19Z on 2026-12-21), and heavy builds
+wait for 100 GB. (`rbuild` itself refuses under 40 GB.) What needs no core passes: `server/test/library-docs-test.ts`,
+and the app's unit tests of the modules this changes. **Next: "To run", below, as soon as there is room.**
 
 ## Goal
 
