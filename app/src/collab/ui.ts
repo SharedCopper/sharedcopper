@@ -1939,9 +1939,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     // pcbnew's Add Zone Cutout (Shift+C) on the selected zone
     if (k === "c" && e.shiftKey && !mod && !e.altKey && toolName === "select") {
       e.preventDefault();
-      const only = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
-      if (only?.class === "ZONE") startZoneCutout(only.kiid);
-      else page.status("Select a zone to cut out of");
+      // (a zone selected a moment ago: its class is on its way from the core)
+      void tool.settledSelection().then(() => {
+        if (toolName !== "select") return;
+        const only = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
+        if (only?.class === "ZONE") startZoneCutout(only.kiid);
+        else page.status("Select a zone to cut out of");
+      });
       return;
     }
     // pcbnew's Route Selected (Shift+X), Route Selected From Other End (Shift+E) and Attempt Finish Selected

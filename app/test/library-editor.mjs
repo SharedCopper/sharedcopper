@@ -432,7 +432,7 @@ try {
   // T7 the file changed from outside, with an edit not written yet
   {
     await pick(bob, "Sensor/A_1");
-    await action(bob, "Delete");
+    await action(bob, "Delete…");
     await action(bob, "Delete");
     await has(alice, "Sensor/A_1", false);
     const n0 = (await importLog()).length;
