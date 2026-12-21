@@ -160,8 +160,117 @@
   border-bottom: 1px solid var(--border);
 }
 
-.lib-canvas-bar:empty {
+.lib-canvas-bar:not(:has(> :not(:empty, [hidden]))) {
   display: none;
+}
+
+.lib-bar-part {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.lib-bar-part[hidden],
+.lib-bar-part:empty,
+.lib-bar-part > [hidden] {
+  display: none;
+}
+
+.lib-bar-part [aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.lib-item {
+  display: grid;
+  gap: 6px;
+}
+
+.lib-item[hidden] {
+  display: none;
+}
+
+.lib-item .props-title {
+  margin: 0;
+}
+
+/* ---- Pin Properties (pin-dialog.ts) */
+.pin-pair,
+.pin-three {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.pin-three {
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+}
+
+.pin-pair > *,
+.pin-three > * {
+  min-width: 0;
+}
+
+.pin-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.pin-alts {
+  display: grid;
+  gap: 6px;
+}
+
+.pin-alts:empty {
+  display: none;
+}
+
+.pin-alt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+#pin-properties .dlg-note,
+#pin-table .dlg-note {
+  margin: 0;
+}
+
+/* ---- The pin table (pin-table.ts) */
+.place-dialog.pin-table-dialog {
+  width: min(980px, 96vw);
+}
+
+.pin-table-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.pin-table-scroll {
+  max-height: 46vh;
+}
+
+.pin-table-more > summary {
+  cursor: pointer;
+}
+
+.pin-table-more > .pin-table-bar {
+  margin-top: 8px;
+}
+
+.ft-grid th:has(> .pin-check) {
+  padding: 2px 6px;
+}
+
+.pin-check {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
 }
 
 .lib-choice .segmented button {

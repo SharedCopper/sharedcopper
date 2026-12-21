@@ -105,6 +105,141 @@ export interface LibSymbolDisplay {
   pinAltIcons?: boolean;
 }
 
+/** The pin table's columns, as KiCad's pin table has them (core-harness/src/sym_pin_table.h). */
+export interface SymPinColumn {
+  label: string;
+  kind: "text" | "choice" | "length" | "count";
+  /** The texts a "choice" cell can have. */
+  choices?: string[];
+}
+
+/** How the pin table makes its rows. */
+export interface SymPinTableView {
+  /** Pins with one name share a row. */
+  group?: boolean;
+  /** The sorting. */
+  column?: number;
+  ascending?: boolean;
+  /** Only the pins of this unit and body style (0: any). */
+  unit?: number;
+  bodyStyle?: number;
+  /** Only these pins (KIIDs; [] for all). */
+  only?: string[];
+  /** These pins in one row, whatever their names. */
+  together?: string[];
+}
+
+/** A step of the pin table: it works on copies of the symbol's pins until "apply" (sym_pin_table.h). */
+export type SymPinTableStep =
+  | ({ op: "open"; kiid: string } & SymPinTableView)
+  | ({ op: "view" } & SymPinTableView)
+  | { op: "set"; cells: { pins: string[]; column: number; value: string }[] }
+  | { op: "add" | "apply" | "close" }
+  | { op: "remove"; pins: string[] }
+  | { op: "import"; text: string; replace: boolean }
+  | { op: "export"; shown: boolean };
+
+export interface SymPinTable {
+  ok: boolean;
+  error?: string;
+  /** What KiCad said about a value or a file. */
+  message?: string;
+  /** Each row's pins, and the text of each column. */
+  rows: { pins: string[]; cells: string[] }[];
+  /** All pins, their numbers in short, and the numbers used twice. */
+  count: number;
+  numbers: string;
+  duplicates: string;
+  columns?: SymPinColumn[];
+  /** "add": the new pin. */
+  added?: string;
+  /** "import": pins have rows of their own now. */
+  group?: boolean;
+  csv?: string;
+  /** "apply". */
+  ops?: CapturedOp[];
+}
+
+/** A pin, as KiCad's Pin Properties dialog edits it; lengths in nm; orientation, type and shape by index. */
+export interface SymPin {
+  kiid: string;
+  name: string;
+  number: string;
+  nameSize: number;
+  numberSize: number;
+  x: number;
+  y: number;
+  length: number;
+  orientation: number;
+  type: number;
+  shape: number;
+  allUnits: boolean;
+  allBodyStyles: boolean;
+  visible: boolean;
+  alternates: { name: string; type: number; shape: number }[];
+}
+
+type SymAt = { x: number; y: number };
+/** The item under the pointer picked from the clarification menu. */
+type SymPick = { choice?: string; more?: boolean };
+
+/** An edit of the selection, or of the item under the pointer (at x, y). */
+export type SymEditEvent =
+  | ({ op: "rotate"; clockwise: boolean } & Partial<SymAt> & SymPick)
+  | ({ op: "mirror"; vertical: boolean } & Partial<SymAt> & SymPick)
+  | ({ op: "swap" | "delete" | "align" | "stack" | "unstack" } & Partial<SymAt> & SymPick)
+  | ({ op: "push"; what: "length" | "nameSize" | "numberSize" } & Partial<SymAt> & SymPick)
+  | { op: "repeat" | "placeEnd" | "moveEnd"; anyway?: boolean }
+  | { op: "setProperties"; kiid: string; values: Record<string, string | number | boolean> }
+  | { op: "setPin"; kiid: string; values: Partial<SymPin> };
+
+/** One UI event of the symbol editor's tools (core-harness/src/sym_tools.h). */
+export type SymToolEvent =
+  | { op: "configure"; dragAction?: "select" | "dragSelected" | "dragAny"; filter?: Record<string, boolean>; syncPins?: boolean }
+  | ({ op: "click" | "disambiguate" | "double" | "dragStart"; mods: number } & SymAt)
+  | ({ op: "choose" } & SchSelectionChoice)
+  | ({ op: "areaMove" | "areaEnd" } & SymAt)
+  | { op: "cancel" | "get" | "moveCancel" | "placeCancel" }
+  | { op: "set"; kiids: string[] }
+  | ({ op: "moveBegin" } & SymAt & SymPick)
+  | { op: "properties" | "pin"; kiid: string }
+  | ({ op: "newPin" } & SymAt)
+  | ({ op: "placeBegin"; values: Partial<SymPin> } & SymAt)
+  | SymEditEvent;
+
+/** What the tools answer: always the selection, and what the event asked for. */
+export interface SymToolReply extends SchSelectionResult {
+  ops?: CapturedOp[];
+  /** KiCad asks before it goes on (EditResult.question). */
+  question?: string;
+  /** Why KiCad didn't do it. */
+  message?: string;
+  action?: "properties" | "enterGroup" | "area" | "move" | "drag" | "none";
+  mode?: "inside" | "touching";
+  cleared?: string;
+  /** "configure": KiCad's Synchronized Pins Mode, whether it can do anything on the symbol shown, and both. */
+  syncPins?: boolean;
+  syncable?: boolean;
+  synchronized?: boolean;
+  /** "properties". */
+  class?: string;
+  properties?: SchProperty[];
+  /** "pin" and "newPin". */
+  pin?: SymPin;
+  choices?: SymPinChoices;
+  units?: number;
+  bodyStyles?: number;
+  /** The pin placed. */
+  kiid?: string;
+}
+
+/** KiCad's names for a pin's orientations, electrical types and graphic styles. */
+export interface SymPinChoices {
+  orientations: string[];
+  types: string[];
+  shapes: string[];
+}
+
 /** A viewer request's target canvas (default "board"). */
 export interface OnSurface {
   surface?: Surface;
@@ -823,6 +958,8 @@ export interface EditResult {
   ops: CapturedOp[];
   /** The edit stands, but pcbnew warns about it (a geometric constraint it could not satisfy). */
   notice?: string;
+  /** Not ok: KiCad asks first. Nothing changed; a move goes on until it's ended again (with the answer) or cancelled. */
+  question?: string;
   /** The document state the edit was computed from, when it came from another document (Update PCB
    *  from Schematic: the schematic's seq). Travels with the op group and is kept in the journal. */
   source?: OpSource;
@@ -2594,6 +2731,11 @@ export interface Requests {
   "sharedcopper.symlibdoc.v1.Show": [LibSymbolShown, { shown: LibSymbolShown }];
   /** The symbol editor's View menu; KiCad's defaults are all on but `pinAltIcons`. */
   "sharedcopper.symlibdoc.v1.SetDisplay": [LibSymbolDisplay, Record<string, never>];
+  /** One UI event of the symbol editor's tools, on the symbol shown. */
+  "sharedcopper.symtool.v1.Event": [SymToolEvent, SymToolReply];
+  /** The same for an event that edits. */
+  "sharedcopper.symtool.v1.Edit": [SymEditEvent, SymToolReply & EditResult];
+  "sharedcopper.symtool.v1.PinTable": [SymPinTableStep, SymPinTable];
   /** Set properties of a schematic item by KiCad property name (sch_collab.h). */
   "sharedcopper.schedit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
 
@@ -3062,6 +3204,8 @@ export interface Notifications {
   "sharedcopper.schedit.v1.MoveTo": { x: number; y: number; snap: boolean };
   /** The active drawing tool's pointer (nm): segments, a label or a flag follow it. */
   "sharedcopper.schdraw.v1.Motion": { x: number; y: number; snap: boolean };
+  /** The symbol editor's moving items, or its new pin, follow the pointer (nm). */
+  "sharedcopper.symtool.v1.Follow": { op: "moveTo" | "placeTo"; x: number; y: number; snap: boolean };
 }
 
 /** Unsolicited messages from the Worker. */

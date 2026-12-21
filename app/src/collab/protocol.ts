@@ -64,8 +64,10 @@ export interface Peer {
 }
 
 export interface PresenceState {
-  /** A schematic: the sheet (KIID path) the rest is on. */
+  /** A schematic: the sheet (KIID path) the rest is on. A library: the part (its KIID). */
   sheet?: string;
+  /** A symbol library: which unit and body style of the symbol ("1/1"). */
+  drawing?: string;
   /** Pointer position on the board (or the sheet), nm. */
   cursor?: { x: number; y: number } | null;
   /** Selected top-level items, and their bounding boxes [x, y, w, h] in nm. */

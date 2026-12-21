@@ -31,6 +31,7 @@ export const HELP = {
   mcad: "board-editor#mcad-sync",
   history: "history",
   libraries: "libraries#manage-libraries",
+  "symbol-pins": "libraries#edit-pins",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",
   annotate: "schematic-editor#annotate-schematic",
   erc: "schematic-editor#electrical-rules-checker-erc-and-exclusions",

@@ -12,6 +12,7 @@ export class DialogShell {
   readonly body: HTMLDivElement;
   readonly error: HTMLDivElement;
   readonly ok: HTMLButtonElement;
+  readonly cancel: HTMLButtonElement;
   private busy = false;
 
   /** @a help: the user guide's section for this dialog (a help button in its heading). */
@@ -36,15 +37,15 @@ export class DialogShell {
     this.error.setAttribute("role", "alert");
     const actions = document.createElement("div");
     actions.className = "dlg-actions";
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.textContent = "Cancel";
-    cancel.addEventListener("click", () => this.dialog.close("cancel"));
+    this.cancel = document.createElement("button");
+    this.cancel.type = "button";
+    this.cancel.textContent = "Cancel";
+    this.cancel.addEventListener("click", () => this.dialog.close("cancel"));
     this.ok = document.createElement("button");
     this.ok.type = "submit";
     this.ok.className = "primary-btn";
     this.ok.textContent = okLabel;
-    actions.append(cancel, this.ok);
+    actions.append(this.cancel, this.ok);
     this.form.append(head, this.body, this.error, actions);
     this.dialog.append(this.form);
     this.form.addEventListener("submit", (e) => {

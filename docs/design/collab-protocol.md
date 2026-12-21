@@ -370,7 +370,8 @@ its access is the project's repo's.
 - **An import, push, or Manage Symbol Libraries save** of a library that has a document comes into it as one group,
   computed as an import of the sheets is: symbols matched by name, items by state, then fields by name and pins by unit,
   body style, and number. A library removed from the project closes its document (`deleted`, kind `library`).
-- **Presence** carries the shown symbol's KIID as `sheet`.
+- **Presence** carries the shown symbol's KIID as `sheet`, and its unit and body style as `drawing` (`2/1`): cursors,
+  selection boxes, and drags show only to people looking at the same drawing.
 - **History**: `/api/projects/<id>/library/history?path=<path>`, as the schematic's.
 
 ## Project settings (B3a)

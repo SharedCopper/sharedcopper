@@ -61,6 +61,7 @@ import type {
   LibraryKind,
   LibSymbolDisplay,
   LibSymbolRow,
+  SymToolReply,
   LibSymbolShown,
   TextDialog,
   DimensionDialog,
@@ -332,6 +333,8 @@ interface KiCadCore {
   symLibStateOf(lib: number, kiid: string): string;
   symLibSymbols(lib: number): string;
   symLibEdit(lib: number, json: string): string;
+  symTool(lib: number, json: string): string;
+  symPinTable(lib: number, json: string): string;
   symViewerCreate(lib: number, width: number, height: number): number;
   symViewerCreateGpu(lib: number, width: number, height: number, canvasKey: number): number;
   symViewerShow(viewer: number, kiid: string, unit: number, bodyStyle: number): boolean;
@@ -514,6 +517,8 @@ interface SurfaceState {
     /** Symbol editor: the symbol shown, and its View menu. */
     symbol?: LibSymbolShown;
     display?: LibSymbolDisplay;
+    /** Symbol editor: its tools' settings. */
+    tools?: { op: "configure" };
   };
 }
 
@@ -937,6 +942,21 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     need().symViewerSetDisplay(needViewer(s), JSON.stringify(display));
     scheduleFrame(s, true);
     return {};
+  },
+
+  "sharedcopper.symtool.v1.Event"(event) {
+    const s = surfaces.symbol;
+    if (event.op === "configure") s.state.tools = { ...s.state.tools, ...event };
+    const r = JSON.parse(need().symTool(needSymLib(), JSON.stringify(event))) as SymToolReply;
+    scheduleFrame(s, true);
+    return r;
+  },
+  "sharedcopper.symtool.v1.Edit"(event) {
+    const r = symEdit<SymToolReply & EditResult>((c, l) => c.symTool(l, JSON.stringify(event)));
+    return { ...r, ops: r.ops ?? [] };
+  },
+  "sharedcopper.symtool.v1.PinTable"(step) {
+    return symEdit((c, l) => c.symPinTable(l, JSON.stringify(step)));
   },
 
   "sharedcopper.schedit.v1.SetProps"({ kiid, values }) {
@@ -1868,6 +1888,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
       const { symbol, display } = s.state;
       if (display) c.symViewerSetDisplay(s.viewer, JSON.stringify(display));
       if (symbol) c.symViewerShow(s.viewer, symbol.kiid, symbol.unit, symbol.bodyStyle);
+      if (s.state.tools) c.symTool(doc, JSON.stringify(s.state.tools));
     }
     if (s.id === "sch") {
       // The schematic viewer starts on the root sheet: back to the sheet, highlight and selection shown
@@ -2119,6 +2140,15 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
     try {
       need().schMoveTo(needSch(), x, y, snap);
       scheduleFrame(surfaces.sch);
+    } catch (e) {
+      emit("sharedcopper.core.v1.Log", { level: "error", text: String(e) });
+    }
+    return;
+  }
+  if (type === "sharedcopper.symtool.v1.Follow") {
+    try {
+      need().symTool(needSymLib(), JSON.stringify(payload));
+      scheduleFrame(surfaces.symbol);
     } catch (e) {
       emit("sharedcopper.core.v1.Log", { level: "error", text: String(e) });
     }

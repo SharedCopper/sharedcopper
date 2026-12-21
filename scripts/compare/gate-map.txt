@@ -97,8 +97,7 @@ core-harness/src/constraint_steps.* -> constraints
 core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus
 core-harness/src/cvpcb.cpp -> cvpcb
 core-harness/src/lib_tables.* -> library-tables cvpcb project-sync sch-symbols exchange
-core-harness/src/sym_library.* -> library-editor
-core-harness/src/sym_edit_script.* -> library-editor
+core-harness/src/sym_*.* -> library-editor
 core-harness/src/fp_catalog.* -> library-tables cvpcb project-sync exchange
 core-harness/src/sch_find.* -> sch-find
 core-harness/src/sch_setup.cpp -> sch-setup
@@ -132,6 +131,8 @@ app/src/collab/export-report.ts -> pcb-exports
 app/src/collab/fab-outputs.ts -> pcb-exports
 app/src/collab/find-panel.ts -> net-find
 app/src/collab/item-properties.ts -> item-properties
+app/src/schematic/property-rows.ts -> sch-collab library-editor
+app/src/collab/menu-pick.ts -> library-editor
 app/src/schematic/find-panel.ts -> sch-find
 app/src/schematic/export-panel.ts -> sch-exports
 app/src/schematic/fields-panel.ts -> fields-table
@@ -173,5 +174,10 @@ server/** -> @pcb @sch @service
 kicad:pcbnew/tools/** -> @pcb project-sync
 kicad:pcbnew/dialogs/** -> @pcb
 kicad:common/preview_items/** -> @pcb @sch
+kicad:eeschema/tools/symbol_edit* -> library-editor
+kicad:eeschema/pin_table.* -> library-editor
 kicad:eeschema/tools/** -> @sch
+kicad:eeschema/sch_commit.* -> @sch
 kicad:eeschema/dialogs/** -> @sch
+# (its list of sources: eeschema alone is built from it)
+kicad:eeschema/CMakeLists.txt -> @sch sch

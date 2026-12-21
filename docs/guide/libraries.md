@@ -92,11 +92,11 @@ These are your own settings. They don't change what others see.
 
 The symbol editor shows one library: its symbols on the left, the symbol you pick on the canvas, and its details on the
 right. Type in **Filter symbols** to search names, descriptions, and keywords. If a symbol has several units or body
-styles, choose which to show above the canvas. Drag to pan, scroll to zoom, and press `Home` (or click the button at the
-top right) to fit the symbol.
+styles, choose which to show above the canvas. Scroll to zoom, drag with the right or middle mouse button to pan, and
+press `Home` (or click the button at the top right) to fit the symbol.
 
-For now you can add, duplicate, rename, and delete whole symbols. To change a symbol's pins, graphics, or fields, edit
-the library in desktop KiCad and [add it again](#add-a-library).
+You can edit a symbol's [pins](#edit-pins), and add, duplicate, rename, and delete symbols. To change a symbol's
+graphics or fields, edit the library in desktop KiCad and [add it again](#add-a-library).
 
 - **New Symbol…** makes an empty symbol with the name and reference designator you enter.
 - **Duplicate** copies a symbol with everything in it, under the same name with a number added.
@@ -116,6 +116,43 @@ Symbols already on a schematic don't change when their library does. As in deskt
 [Update Symbols from Library](schematic-editor.md#update-symbols-from-library-and-change-symbols) to update them.
 
 People who can only view a project can open its libraries, but can't change them.
+
+### Edit pins
+
+Click a pin to select it, or drag a box around several. `Shift` adds to the selection. The panel on the right shows the
+selected pin's properties and what you can do with it. Most keys are KiCad's:
+
+- `P`: **Draw Pins**. Fill in **New Pin**, click **Place Pin**, then click where the pin goes. Click again to add the
+  next pin, or press `Esc` to stop.
+- `Insert`: add another pin next to the last one, with the next number.
+- `M`, or drag: move the selection. Hold `Shift` (not `Ctrl`, as in KiCad) to ignore the grid.
+- `R` and `Shift+R`: rotate. `X` and `Y`: mirror. They also work while you move or place a pin.
+- `Alt+S`: swap the positions of the selected pins.
+- `E`, or a double click: **Pin Properties**, with the pin's electrical type, graphic style, text sizes, and alternate
+  functions.
+- `Delete`: delete the selection.
+
+The panel can also copy a pin's length or text size to all the symbol's pins (**Push Pin Length**, **Push Pin Name
+Size**, and **Push Pin Number Size**), put pins back on the grid (**Align to Grid**), and turn several pins in the same
+place into one with several numbers (**Convert Stacked Pins**) or back (**Explode Stacked Pin**).
+
+A derived symbol has its parent's pins. Edit them in the parent.
+
+**Sync Pins** appears for symbols with several interchangeable units. While it's on, an edit to a pin also changes the
+matching pin in the other units: the one in the same place. A new pin is added to every unit, and in the other units its
+number gets a suffix, such as `9-UB` in unit B, for you to replace. Turn **Sync Pins** off to change one unit alone.
+
+### Pin table
+
+**Pin Table…** lists the symbol's pins in rows. Double-click a cell (or press `Enter`) to edit it, and click a heading
+to sort. With **Group by name** on, pins with the same name share a row, so one edit changes them all. Edit such a row's
+**Number**, such as `2, 3, 7`, to add or remove pins. To put pins with different names in one row, check them and click
+**Group Selected Pins**. You can also paste cells from a spreadsheet.
+
+**Import and export** reads and writes the pins as CSV, in the format of desktop KiCad's pin table.
+
+Nothing changes in the symbol until you click **OK**, and one undo takes it all back. If someone else edits the symbol
+while your table is open, their changes stay, except in cells you changed too.
 
 ## Share a project that uses your own libraries
 

@@ -68,12 +68,16 @@
       </section>
 
       <section id="stage" class="stage sch-stage lib-stage" aria-label="Canvas">
-        <div id="canvas-bar" class="lib-canvas-bar"></div>
+        <div class="lib-canvas-bar">
+          <div id="canvas-bar" class="lib-bar-part"></div>
+          <div id="canvas-tools" class="lib-bar-part" role="group" aria-label="Pins" hidden></div>
+        </div>
         <div id="canvas" class="sch-canvas"></div>
         <div id="placeholder" class="placeholder"></div>
       </section>
 
       <aside class="lib-side lib-panel" aria-label="Details">
+        <div id="item-info" class="dock-section lib-item" role="region" aria-label="Selection" hidden></div>
         <div id="part-info" class="dock-section"></div>
         <details id="history" class="dock-section lib-history" hidden>
           <summary>History</summary>

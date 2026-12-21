@@ -24,6 +24,7 @@
 #include "gpu_canvas.h"
 #include "schematic.h"
 #include "sym_library.h"
+#include "sym_tools.h"
 #include "sym_viewer.h"
 
 #include <connectivity/conn_navigation.h>
@@ -162,6 +163,8 @@ struct SCH_VIEWER
         // The schematic's tools draw into this view: they let go of it first
         if( view && sch )
             SHAREDCOPPER::SchToolsViewDetached( schHandle );
+        else if( view )
+            SHAREDCOPPER::SymToolsViewDetached( symLib );
 
         if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ); cfg && markSimExclusions )
             cfg->m_Appearance.mark_sim_exclusions = *markSimExclusions;
@@ -249,6 +252,7 @@ void displaySymbol( SCH_VIEWER& aViewer )
     aViewer.view->DisplaySymbol( symbol );
     aViewer.view->ClearHiddenFlags();
     aViewer.view->SetLayerVisible( LAYER_DRAWINGSHEET, false );
+    SHAREDCOPPER::SymToolsRedrawn( aViewer.symLib );
     aViewer.view->UpdateAllItems( KIGFX::ALL );
     aViewer.view->MarkDirty();
 }
@@ -259,11 +263,16 @@ BOX2I symbolExtents( const SCH_VIEWER& aViewer )
 {
     if( LIB_SYMBOL* symbol = SHAREDCOPPER::SymLibSymbol( aViewer.symLib, aViewer.symbol ) )
     {
-        BOX2I bbox = symbol->Flatten()->GetUnitBoundingBox( aViewer.unit, aViewer.bodyStyle );
+        std::unique_ptr<LIB_SYMBOL> flat = symbol->Flatten();
 
-        // (a new symbol has nothing but its fields, which can all be at the origin)
-        if( bbox.GetWidth() > 0 && bbox.GetHeight() > 0 )
-            return bbox;
+        // KiCad fits a symbol with nothing drawn yet to its fields' text, which leaves no room to draw: it gets the
+        // drawing area below, too.
+        for( const SCH_ITEM& item : flat->GetDrawItems() )
+        {
+            if( item.Type() != SCH_FIELD_T && ( !item.GetUnit() || item.GetUnit() == aViewer.unit )
+                && ( !item.GetBodyStyle() || item.GetBodyStyle() == aViewer.bodyStyle ) )
+                return flat->GetUnitBoundingBox( aViewer.unit, aViewer.bodyStyle );
+        }
     }
 
     const int width = schIUScale.mmToIU( 50 );
@@ -1472,6 +1481,7 @@ int SHAREDCOPPER::SymViewerCreate( int aLib, int aWidth, int aHeight, int aCanva
     SCH_VIEWER& ref = *v;
     g_viewers[handle] = std::move( v );
 
+    SymToolsViewAttached( aLib, ref.view.get() );
     displaySymbol( ref );
     SchViewerZoomFit( handle );
     return handle;
@@ -1496,6 +1506,8 @@ bool SHAREDCOPPER::SymViewerShow( int aViewer, const std::string& aKiid, int aUn
 
     if( !symbol && !aKiid.empty() )
         return false;
+
+    SymToolsLeave( v->symLib );
 
     const bool another = id != v->symbol;
     v->symbol = id;
@@ -1547,7 +1559,10 @@ void SHAREDCOPPER::SymViewerSuspend( int aLib )
     for( auto& [handle, v] : g_viewers )
     {
         if( !v->sch && v->symLib == aLib && v->suspended++ == 0 )
+        {
+            SymToolsSuspend( aLib );
             v->view->Clear();
+        }
     }
 }
 
@@ -1567,5 +1582,41 @@ void SHAREDCOPPER::SymViewerResume( int aLib )
         }
 
         displaySymbol( *v );
+        SymToolsResume( aLib );
+    }
+}
+
+
+SHAREDCOPPER::SYM_VIEW_STATE SHAREDCOPPER::SymViewerState( int aLib )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( !v->sch && v->symLib == aLib )
+        {
+            return { SymLibSymbol( aLib, v->symbol ), v->unit, v->bodyStyle, v->showHiddenPins,
+                     v->showHiddenFields };
+        }
+    }
+
+    return {};
+}
+
+
+void SHAREDCOPPER::SymViewerRedraw( int aLib )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( !v->sch && v->symLib == aLib && !v->suspended )
+            displaySymbol( *v );
+    }
+}
+
+
+void SHAREDCOPPER::SymViewerRefresh( int aLib )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( !v->sch && v->symLib == aLib )
+            v->view->MarkDirty();
     }
 }

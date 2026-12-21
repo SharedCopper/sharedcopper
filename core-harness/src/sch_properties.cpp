@@ -144,39 +144,25 @@ json propertyJson( SCH_ITEM* aItem, PROPERTY_BASE* aProp )
 } // namespace
 
 
-std::string SHAREDCOPPER::SchItemProperties( int aSch, const std::string& aKiid )
+json SHAREDCOPPER::SchPropertiesOf( SCH_ITEM* aItem )
 {
-    SCHEMATIC* sch = GetSchematic( aSch );
-
-    if( !sch )
-        return err( "bad schematic handle" );
-
-    SCH_SHEET_PATH path;
-    SCH_ITEM*      found = sch->ResolveItem( KIID( wxString::FromUTF8( aKiid ) ), &path, true );
-
-    if( !found )
-        return err( "no item " + aKiid );
-
-    SCH_ITEM*         item = inspected( found );
     PROPERTY_MANAGER& pm = PROPERTY_MANAGER::Instance();
     json              j;
 
-    j["ok"] = true;
-    j["kiid"] = utf8( item->m_Uuid.AsString() );
-    j["class"] = utf8( item->GetClass() );
-    j["description"] = utf8( item->GetItemDescription( &unitsProvider(), true ) );
+    j["class"] = utf8( aItem->GetClass() );
+    j["description"] = utf8( aItem->GetItemDescription( &unitsProvider(), true ) );
     j["properties"] = json::array();
 
     // In the panel's order: KiCad's group display order, then each property's display order (the
     // property list itself comes from a hash map, whose order differs between builds)
-    TYPE_ID                              type = TYPE_HASH( *item );
+    TYPE_ID                              type = TYPE_HASH( *aItem );
     const std::map<PROPERTY_BASE*, int>& displayOrder = pm.GetDisplayOrder( type );
     const std::vector<wxString>&         groupOrder = pm.GetGroupDisplayOrder( type );
     std::vector<PROPERTY_BASE*>          props;
 
     for( PROPERTY_BASE* prop : pm.GetProperties( type ) )
     {
-        if( prop->IsHiddenFromPropertiesManager() || prop->IsHiddenFromDesignEditors() || !prop->Available( item ) )
+        if( prop->IsHiddenFromPropertiesManager() || prop->IsHiddenFromDesignEditors() || !prop->Available( aItem ) )
             continue;
 
         props.push_back( prop );
@@ -198,11 +184,64 @@ std::string SHAREDCOPPER::SchItemProperties( int aSch, const std::string& aKiid 
 
     for( PROPERTY_BASE* prop : props )
     {
-        json p = propertyJson( item, prop );
+        json p = propertyJson( aItem, prop );
 
         if( !p.is_null() )
             j["properties"].push_back( p );
     }
+
+    return j;
+}
+
+
+std::string SHAREDCOPPER::SchSetProperties( SCH_ITEM* aItem, const json& aValues )
+{
+    PROPERTY_MANAGER& pm = PROPERTY_MANAGER::Instance();
+
+    for( const auto& [name, value] : aValues.items() )
+    {
+        PROPERTY_BASE* prop = pm.GetProperty( aItem, wxString::FromUTF8( name ) );
+
+        if( !prop || !prop->Writeable( aItem ) )
+            return "no writeable property '" + name + "'";
+
+        wxAny any;
+
+        if( value.is_string() )
+            any = wxString::FromUTF8( value.get<std::string>() );
+        else if( value.is_boolean() )
+            any = value.get<bool>();
+        else if( value.is_number_integer() )
+            any = value.get<int>();
+        else if( value.is_number() )
+            any = value.get<double>();
+
+        if( any.IsNull() || !aItem->Set( prop, any ) )
+            return "property '" + name + "' rejected the value";
+    }
+
+    return "";
+}
+
+
+std::string SHAREDCOPPER::SchItemProperties( int aSch, const std::string& aKiid )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return err( "bad schematic handle" );
+
+    SCH_SHEET_PATH path;
+    SCH_ITEM*      found = sch->ResolveItem( KIID( wxString::FromUTF8( aKiid ) ), &path, true );
+
+    if( !found )
+        return err( "no item " + aKiid );
+
+    SCH_ITEM* item = inspected( found );
+    json      j = SchPropertiesOf( item );
+
+    j["ok"] = true;
+    j["kiid"] = utf8( item->m_Uuid.AsString() );
 
     // A symbol's pin: its function and the alternates its library pin offers (the pin's context menu,
     // ALT_PIN_FUNCTION_MENU: the pin's own name first, then the alternates by name)

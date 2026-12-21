@@ -307,12 +307,13 @@ bash scripts/library-tables-test.sh cairo webgpu   # server unit tests, then two
                                        # width, and the KiCad 10.0.8 round trip
 ```
 
-**Symbol editor** ([plan](../../plans/symbol-editor.md)): a symbol library as a live document (M12 b; KiCad patch 0143),
-in the core (`core-harness/src/sym_library.h`), the server (`server/src/library-docs.ts`), and its page
-(`app/src/library/`):
+**Symbol editor** ([plan](../../plans/symbol-editor.md)): a symbol library as a live document (M12 b; KiCad patches
+0143–0147), in the core (`core-harness/src/sym_library.h`, `sym_tools.h`, `sym_pin_table.h`), the server
+(`server/src/library-docs.ts`), and its page (`app/src/library/`):
 
 ```bash
-bash scripts/library-editor/smoke.sh   # two clients and the server edit 12 libraries (native == wasm); the pinned
+bash scripts/library-editor/smoke.sh   # two clients and the server edit 12 libraries, whole symbols and pins, with the
+                                       # tools and the pin table (native == wasm); the pinned
                                        # kicad-cli and KiCad 10.0.8 read each one and write the same files
                                        # -> build/library-editor/summary.txt
 bash scripts/library-editor-test.sh cairo webgpu   # server unit tests, then two browsers: edits, undo, the project's

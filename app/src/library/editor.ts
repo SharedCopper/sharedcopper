@@ -40,6 +40,8 @@ export interface PartKind<Row extends PartRow> {
   facts(row: Row, rows: Row[]): [string, string][];
   /** The rows that go with it when it's deleted. */
   goWith(row: Row, rows: Row[]): Row[];
+  /** Which drawing of the part is on the canvas, where it has several (PresenceState.drawing). */
+  readonly drawing: string;
   /** A short note beside its name in the list, or "". */
   tag(row: Row): string;
   /** What can't be done to a part here yet, for the panel ("": nothing). */
@@ -60,6 +62,10 @@ export interface EditorDeps<Row extends PartRow> {
   status(text: string): void;
   /** Another part is shown (null: none). */
   onShow(row: Row | null): void;
+  /** The document changed, or whether it can be edited did: the part shown may have too. */
+  onChange(): void;
+  /** The canvas's tools get a key first; true: they took it. */
+  toolKey(e: KeyboardEvent): boolean;
 }
 
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -79,6 +85,7 @@ export class LibraryEditor<Row extends PartRow> {
   private shownPeers = "";
   /** What the bar and the panel show: they're made again only when it changes (a button in use stays, with its focus). */
   private shownKey = "";
+  private wasReadOnly: boolean;
 
   constructor(private readonly d: EditorDeps<Row>) {
     const { els, session, kind } = d;
@@ -93,6 +100,8 @@ export class LibraryEditor<Row extends PartRow> {
     els.redo.addEventListener("click", () => void this.redo());
     window.addEventListener("keydown", (e) => this.key(e));
     session?.onChange(() => this.changed());
+    // (Not a change yet: the page is still being put together)
+    this.wasReadOnly = !this.editable;
     this.controls();
   }
 
@@ -150,6 +159,7 @@ export class LibraryEditor<Row extends PartRow> {
         await this.show(this.rows[Math.min(this.at, this.rows.length - 1)] ?? null);
       }
       this.renderList();
+      this.d.onChange();
     });
   }
 
@@ -160,12 +170,13 @@ export class LibraryEditor<Row extends PartRow> {
     add.hidden = undo.hidden = redo.hidden = !editable;
     undo.disabled = !s?.canUndo;
     redo.disabled = !s?.canRedo;
-    if (document.body.classList.toggle("lib-read-only", !editable) !== this.wasReadOnly) {
+    document.body.classList.toggle("lib-read-only", !editable);
+    if (editable === this.wasReadOnly) {
       this.wasReadOnly = !editable;
       this.renderShown();
+      this.d.onChange();
     }
   }
-  private wasReadOnly = false;
 
   // ---- The list
 
@@ -371,6 +382,7 @@ export class LibraryEditor<Row extends PartRow> {
 
   private key(e: KeyboardEvent) {
     if (typing(e) || document.querySelector("dialog[open]")) return;
+    if (this.d.toolKey(e)) return e.preventDefault();
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     if (mod && !e.altKey && k === "z") void (e.shiftKey ? this.redo() : this.undo());
@@ -386,6 +398,6 @@ export class LibraryEditor<Row extends PartRow> {
     const now = performance.now();
     if (often && now - this.lastPresence < 30) return;
     this.lastPresence = now;
-    this.d.session?.presence({ ...state, sheet: this.current?.kiid ?? "" });
+    this.d.session?.presence({ ...state, sheet: this.current?.kiid ?? "", drawing: this.d.kind.drawing });
   }
 }

@@ -13,8 +13,18 @@
 
 #include <string>
 
+#include <nlohmann/json_fwd.hpp>
+
+class SCH_ITEM;
+
 namespace SHAREDCOPPER
 {
+/// {"class", "description", "properties"} of an item, on a sheet or in a library's symbol (as SchItemProperties()).
+nlohmann::json SchPropertiesOf( SCH_ITEM* aItem );
+
+/// Set properties by KiCad's names: {"<name>": value}. What went wrong (the item may have changed by then), or "".
+std::string SchSetProperties( SCH_ITEM* aItem, const nlohmann::json& aValues );
+
 /// {"ok", "kiid", "class", "description", "properties": [{"name", "group", "type": "string"|"int"|
 /// "double"|"bool"|"enum"|"distance"|"angle", "value" (distances in nm), "writeable", "choices"?:
 /// [{"label", "value"}]}], "fields"?: [{"name", "text", "visible", "mandatory"}]} of an item on the

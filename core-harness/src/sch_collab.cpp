@@ -21,6 +21,7 @@
 
 #include "project_file.h"
 #include "sch_collab.h"
+#include "sch_properties.h"
 #include "sch_erc.h"
 #include "sch_fields_table.h"
 #include "sch_symbol_edits.h"
@@ -44,7 +45,6 @@
 #include <project/net_settings.h>
 #include <project/project_file.h>
 #include <erc/erc_settings.h>
-#include <properties/property_mgr.h>
 #include <richio.h>
 #include <sch_commit.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
@@ -2018,36 +2018,13 @@ std::string SHAREDCOPPER::SchEditSetProps( int aSch, const std::string& aKiid, c
     if( !values.is_object() )
         return errorJson( "set: values must be an object" );
 
-    PROPERTY_MANAGER&  pm = PROPERTY_MANAGER::Instance();
     SCH_CAPTURE_COMMIT commit( aSch, tools );
     commit.Modify( l.item, l.screen );
 
-    for( const auto& [name, value] : values.items() )
+    if( std::string error = SchSetProperties( l.item, values ); !error.empty() )
     {
-        PROPERTY_BASE* prop = pm.GetProperty( l.item, wxString::FromUTF8( name ) );
-
-        if( !prop || !prop->Writeable( l.item ) )
-        {
-            commit.Revert();
-            return errorJson( "set: no writeable property '" + name + "'" );
-        }
-
-        wxAny any;
-
-        if( value.is_string() )
-            any = wxString::FromUTF8( value.get<std::string>() );
-        else if( value.is_boolean() )
-            any = value.get<bool>();
-        else if( value.is_number_integer() )
-            any = value.get<int>();
-        else if( value.is_number() )
-            any = value.get<double>();
-
-        if( any.IsNull() || !l.item->Set( prop, any ) )
-        {
-            commit.Revert();
-            return errorJson( "set: property '" + name + "' rejected the value" );
-        }
+        commit.Revert();
+        return errorJson( "set: " + error );
     }
 
     return opsJson( pushCaptured( aSch, commit, wxS( "Edit properties" ), false ) );

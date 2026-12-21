@@ -84,6 +84,117 @@ def steps(name, parts):
         {"by": "a", "do": "undo"},
         {"by": "a", "do": "undo"},
         {"by": "a", "do": "redo"},
+        *pins(),
+        *edits_of(base, "S99"),
+    ]
+
+
+MM = 1_000_000  # (events are in nm)
+
+
+def tool(by, *events, **more):
+    return {"by": by, "do": "tool", "events": list(events), **more}
+
+
+def table(by, *todo, **more):
+    return {"by": by, "do": "pinTable", "steps": list(todo), **more}
+
+
+def pins():
+    """The pin tools and the pin table, on a symbol of our own, while someone else has it on the canvas too."""
+    first = {"name": "A", "number": "1", "length": 2.54 * MM, "orientation": 0, "type": 0, "shape": 0,
+             "nameSize": 1.27 * MM, "numberSize": 1.27 * MM, "visible": True}
+    csv = ("Number,Name,Electrical Type,Graphic Style,Orientation,X Position,Y Position,Length\n"
+           "1,VCC,Power input,Line,Down,0 mm,-7.62 mm,2.54 mm\n"
+           "8,GND,Power input,Line,Up,0 mm,7.62 mm,2.54 mm\n"
+           "9,~{RESET},Input,Inverted,Right,-7.62 mm,0 mm,5.08 mm\n")
+    return [
+        {"by": "a", "do": "new", "name": "Smoke Pins", "reference": "U"},
+        {"by": "a", "do": "show", "symbol": "Smoke Pins"},
+        {"by": "b", "do": "show", "symbol": "Smoke Pins"},
+        # Three pins: one placed, turned on the way, and two repeated from it
+        tool("a", {"op": "newPin", "x": 0, "y": 0}, {"op": "placeBegin", "x": 0, "y": 0, "values": first},
+             {"op": "placeTo", "x": -7.5 * MM, "y": 0.2 * MM, "snap": True}, {"op": "rotate", "clockwise": False},
+             {"op": "rotate", "clockwise": True}, {"op": "placeEnd"}),
+        tool("a", {"op": "repeat"}),
+        tool("a", {"op": "repeat"}),
+        tool("b", {"op": "repeat"}, ok=False),
+        # A box selects: what is inside it, or (right to left) what it touches
+        tool("a", {"op": "dragStart", "x": -20 * MM, "y": -20 * MM, "mods": 0}, {"op": "areaMove", "x": 10 * MM, "y": 10 * MM},
+             {"op": "areaEnd", "x": 20 * MM, "y": 20 * MM}, {"op": "cancel"}),
+        tool("b", {"op": "dragStart", "x": 20 * MM, "y": 20 * MM, "mods": 0}, {"op": "areaEnd", "x": -6 * MM, "y": -20 * MM}),
+        # A double click asks for a pin's properties, and for nothing where there's nothing
+        tool("a", {"op": "double", "at": "1", "dx": 1.27 * MM, "mods": 0, "expect": {"action": "properties"}}, {"op": "cancel"},
+             {"op": "double", "x": 50 * MM, "y": 50 * MM, "mods": 0, "expect": {"selection": []}}),
+        # A click selects; a drag moves, turned on its way; Esc puts it back
+        tool("b", {"op": "click", "at": "1", "mods": 0}, {"op": "moveBegin", "at": "1"},
+             {"op": "moveTo", "x": -10 * MM, "y": -5 * MM, "snap": True}, {"op": "moveEnd"}),
+        tool("b", {"op": "set", "pins": ["2"]}, {"op": "moveBegin", "at": "2"}, {"op": "moveTo", "x": 5 * MM, "y": 5 * MM, "snap": True},
+             {"op": "rotate", "clockwise": True}, {"op": "mirror", "vertical": False}, {"op": "moveEnd"}),
+        tool("b", {"op": "moveBegin", "at": "3"}, {"op": "moveTo", "x": 5 * MM, "y": 5 * MM, "snap": False}, {"op": "moveCancel"}),
+        tool("a", {"op": "set", "pins": ["1", "3"]}, {"op": "mirror", "vertical": True}),
+        tool("a", {"op": "rotate", "clockwise": True}),
+        tool("a", {"op": "swap"}),
+        # Pin Properties, and one of the properties panel's
+        tool("b", {"op": "pin", "pin": "1"},
+             {"op": "setPin", "pin": "1", "values": {"length": 5.08 * MM, "type": 1, "shape": 1, "nameSize": 1 * MM,
+                                                     "alternates": [{"name": "ALT", "type": 2, "shape": 0}]}}),
+        tool("b", {"op": "setPin", "pin": "1", "values": {"length": -1}}, ok=False),
+        tool("a", {"op": "properties", "pin": "2"}, {"op": "setProperties", "pin": "2", "values": {"Pin Name": "~{EN}"}}),
+        tool("a", {"op": "set", "pins": ["1"]}, {"op": "push", "what": "length"}),
+        tool("a", {"op": "push", "what": "nameSize"}),
+        # Off the grid, and back on it
+        tool("b", {"op": "setPin", "pin": "3", "values": {"x": 1.1 * MM, "y": 2.2 * MM}}),
+        tool("b", {"op": "set", "pins": ["3"]}, {"op": "align"}),
+        # Two pins in one place become one, and two again
+        tool("a", {"op": "setPin", "pin": "3", "values": {"x": 10.16 * MM, "y": 0, "orientation": 1, "name": "S"}}),
+        tool("a", {"op": "setPin", "pin": "2", "values": {"x": 10.16 * MM, "y": 0, "orientation": 1, "name": "S"}}),
+        tool("a", {"op": "set", "pins": ["2", "3"]}, {"op": "stack"}),
+        tool("b", {"op": "set", "pins": ["[2,3]"]}, {"op": "unstack"}),
+        {"by": "b", "do": "undo"},
+        {"by": "a", "do": "undo"},
+        {"by": "a", "do": "redo"},
+        {"by": "a", "do": "undo"},
+        # The pin table: rows of one name, a number added to them, a value with a unit, a pin added, one deleted
+        table("a", {"op": "open", "group": True, "column": 1, "ascending": True},
+              {"op": "set", "cells": [{"of": "2-3", "column": 1, "value": "2, 3, 7"}]},
+              {"op": "set", "cells": [{"of": "1", "column": 8, "value": "100 mil"}, {"of": "1", "column": 3, "value": "Power input"}]},
+              {"op": "set", "cells": [{"of": "1", "column": 8, "value": "long"}]},
+              {"op": "add"}, {"op": "set", "cells": [{"of": "last", "column": 1, "value": "12"}, {"of": "last", "column": 2, "value": "NC"}]},
+              {"op": "view", "group": False, "column": 2, "ascending": False}, {"op": "remove", "of": ["7"]},
+              {"op": "export", "shown": False}, {"op": "apply"}),
+        # Someone else's changes while a table is open: theirs stay, and a pin they deleted stays deleted
+        table("a", {"op": "open", "group": False}, {"op": "set", "cells": [{"of": "1", "column": 2, "value": "MINE"},
+                                                                           {"of": "12", "column": 2, "value": "MINE TOO"}]}),
+        tool("b", {"op": "setPin", "pin": "1", "values": {"type": 4}}),
+        tool("b", {"op": "set", "pins": ["12"]}, {"op": "delete"}),
+        table("a", {"op": "apply"}),
+        table("b", {"op": "open", "group": False}, {"op": "import", "text": "nothing here", "replace": True}, ok=False),
+        table("b", {"op": "import", "text": csv, "replace": True}, {"op": "export", "shown": True}, {"op": "apply"}),
+        {"by": "b", "do": "undo"},
+        {"by": "b", "do": "redo"},
+        tool("a", {"op": "set", "pins": ["8", "9"]}, {"op": "delete"}),
+        {"by": "a", "do": "undo"},
+    ]
+
+
+def edits_of(symbol, pin):
+    """The same on a symbol with whatever units, body styles, and pins it has."""
+    return [
+        {"by": "a", "do": "show", "symbol": symbol},
+        {"by": "b", "do": "show", "symbol": symbol},
+        tool("a", {"op": "configure"}, {"op": "set", "pins": [pin]}, {"op": "moveBegin", "at": pin},
+             {"op": "moveTo", "at": pin, "dx": -2.54 * MM, "snap": True}, {"op": "moveEnd", "anyway": True}),
+        tool("b", {"op": "set", "pins": [pin]}, {"op": "rotate", "clockwise": False}),
+        tool("b", {"op": "configure", "syncPins": False}, {"op": "setPin", "pin": pin, "values": {"name": "Alone", "length": 7.62 * MM}}),
+        tool("a", {"op": "setPin", "pin": pin, "values": {"name": "Together"}}),
+        table("b", {"op": "open", "group": True}, {"op": "view", "group": False, "unit": 1}, {"op": "add"}, {"op": "apply"}),
+        {"by": "a", "do": "undo"},
+        {"by": "b", "do": "undo"},
+        {"by": "b", "do": "redo"},
+        # Both have it on the canvas when it goes, and comes back
+        {"by": "a", "do": "delete", "symbol": symbol},
+        {"by": "a", "do": "undo"},
     ]
 
 

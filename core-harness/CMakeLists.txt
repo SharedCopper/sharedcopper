@@ -201,9 +201,12 @@ add_library( core_harness_sch STATIC
     src/sch_exports.cpp
     src/sch_symbol_edits.cpp
     src/sch_symbols.cpp
+    src/sch_tool_state.cpp
     src/sch_viewer.cpp
     src/sym_edit_script.cpp
     src/sym_library.cpp
+    src/sym_pin_table.cpp
+    src/sym_tools.cpp
     ${KICAD_WEB_LAYER}/stubs/eeschema_headless_stubs.cpp
     # kicad-cli's `pcb export bom` (pcb_exports.cpp makes it): it includes an eeschema header
     ${SHAREDCOPPER_CLI_DIR}/command_export_bom.cpp
@@ -215,6 +218,7 @@ target_include_directories( core_harness_sch PRIVATE
     ${CMAKE_SOURCE_DIR}/eeschema
     ${CMAKE_SOURCE_DIR}/eeschema/symbol_editor
     ${CMAKE_SOURCE_DIR}/eeschema/tools
+    ${CMAKE_SOURCE_DIR}/eeschema/widgets
     ${CMAKE_SOURCE_DIR}/cvpcb
     $<TARGET_PROPERTY:eeschema_kiface_objects,INTERFACE_INCLUDE_DIRECTORIES>
     ${CMAKE_BINARY_DIR}

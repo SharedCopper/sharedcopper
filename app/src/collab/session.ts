@@ -659,6 +659,8 @@ export class CollabSession {
   endDrag(fn: () => Promise<EditResult | Record<string, never>>, origin: "edit" | "retract" = "edit") {
     return this.run(async () => {
       const r = await fn();
+      // (KiCad asks something first: the move goes on)
+      if ("question" in r && r.question) return r;
       this.dragging = false;
       if ("ops" in r && r.ok && origin === "edit") r.ops = await this.refill(r.ops);
       if ("ops" in r && r.ok) this.commitLocal(r.ops, origin);

@@ -25,7 +25,7 @@
 #ifndef SHAREDCOPPER_SYM_LIBRARY_H
 #define SHAREDCOPPER_SYM_LIBRARY_H
 
-#include <functional>
+#include <memory>
 #include <string>
 
 #include <nlohmann/json_fwd.hpp>
@@ -86,9 +86,22 @@ std::string SymLibEdit( int aLib, const std::string& aJson );
 
 LIB_SYMBOL* SymLibSymbol( int aLib, const KIID& aKiid );
 
-/// Run @a aEdit on @a aSymbol of the library, whatever way it changes it, and return the ops: the symbol and its
-/// items are compared with what they were.
-nlohmann::json SymLibCapture( int aLib, const KIID& aSymbol, const std::function<void()>& aEdit );
+/// An edit of one symbol by the symbol editor's tools, over one event or several, whatever way they change it: the
+/// symbol and its items are compared with what they were.
+class SYM_LIB_EDIT
+{
+public:
+    SYM_LIB_EDIT( int aLib, const KIID& aSymbol );
+    ~SYM_LIB_EDIT();
+
+    /// The edit is over: its ops.
+    nlohmann::json Finish();
+
+private:
+    struct BEFORE;
+    std::unique_ptr<BEFORE> m_before;
+    int                     m_lib;
+};
 } // namespace SHAREDCOPPER
 
 #endif

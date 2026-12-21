@@ -7,6 +7,9 @@
 #include "sym_edit_script.h"
 #include "sch_collab.h"
 #include "sym_library.h"
+#include "sym_pin_table.h"
+#include "sym_tools.h"
+#include "sym_viewer.h"
 
 #include <nlohmann/json.hpp>
 
@@ -135,6 +138,189 @@ json replaceIn( int aLib, const json& aStep )
     return { { "ok", false }, { "error", "no " + cls + " with \"" + from + "\" in " + aStep.value( "symbol", "" ) } };
 }
 
+
+/// A pin of a symbol by its number (KIIDs are new in every run)
+std::string pinNumbered( int aLib, const std::string& aSymbol, const std::string& aNumber )
+{
+    for( const json& item : json::parse( SymLibItems( aLib ) ) )
+    {
+        if( item["class"] == "SCH_PIN" && item["parent"] == aSymbol && item.value( "ref", "" ) == aNumber )
+            return item["kiid"];
+    }
+
+    return "";
+}
+
+
+/// What a copy has on its canvas
+struct CANVAS
+{
+    int         viewer = 0;
+    std::string symbol;
+};
+
+
+/// {"do": "tool", "events": [...]}: events of the symbol editor's tools (sym_tools.h), one after the other. "pin" (a
+/// number) stands for "kiid", "pins" for "kiids", and "at" (a pin's number, with "dx" and "dy") for "x" and "y".
+/// "expect" is what the reply must have.
+json runTools( int aLib, const CANVAS& aCanvas, const json& aStep, json& aRow )
+{
+    json ops = json::array(), said = json::array();
+    json reply;
+
+    for( json event : aStep["events"] )
+    {
+        if( event.contains( "pin" ) )
+            event["kiid"] = pinNumbered( aLib, aCanvas.symbol, event["pin"] );
+
+        if( event.contains( "pins" ) )
+        {
+            event["kiids"] = json::array();
+
+            for( const json& number : event["pins"] )
+                event["kiids"].push_back( pinNumbered( aLib, aCanvas.symbol, number ) );
+        }
+
+        if( event.contains( "at" ) )
+        {
+            const json pin = json::parse( SymTool( aLib, json( { { "op", "pin" },
+                                                                 { "kiid", pinNumbered( aLib, aCanvas.symbol, event["at"] ) } } )
+                                                                 .dump() ) );
+
+            if( !pin.contains( "pin" ) )
+                return { { "ok", false }, { "error", "no pin " + event["at"].get<std::string>() } };
+
+            event["x"] = pin["pin"]["x"].get<double>() + event.value( "dx", 0.0 );
+            event["y"] = pin["pin"]["y"].get<double>() + event.value( "dy", 0.0 );
+        }
+
+        reply = json::parse( SymTool( aLib, event.dump() ) );
+
+        for( const json& op : reply.value( "ops", json::array() ) )
+            ops.push_back( op );
+
+        json heard = { { "op", event["op"] }, { "ok", reply["ok"] } };
+
+        for( const char* key : { "error", "message", "question", "action", "description", "properties", "synchronized" } )
+        {
+            if( reply.contains( key ) )
+                heard[key] = reply[key];
+        }
+
+        if( reply.contains( "pin" ) )
+        {
+            heard["pin"] = reply["pin"];
+            heard["pin"].erase( "kiid" );
+        }
+
+        if( reply.contains( "selection" ) )
+            heard["selected"] = reply["selection"].size();
+
+        if( reply.contains( "pending" ) )
+        {
+            for( const json& c : reply["pending"]["candidates"] )
+                heard["pending"].push_back( c["text"] );
+        }
+
+        said.push_back( heard );
+
+        const json expected = event.value( "expect", json::object() );
+
+        for( const auto& [key, value] : expected.items() )
+        {
+            if( !reply.contains( key ) || reply[key] != value )
+            {
+                aRow["events"] = said;
+                return { { "ok", false }, { "ops", ops },
+                         { "error", event["op"].get<std::string>() + ": " + key + " isn't " + value.dump() } };
+            }
+        }
+    }
+
+    aRow["events"] = said;
+    json result = { { "ok", reply.value( "ok", false ) }, { "ops", ops } };
+
+    if( reply.contains( "error" ) )
+        result["error"] = reply["error"];
+
+    return result;
+}
+
+
+/// {"do": "pinTable", "steps": [...]}: the pin table (sym_pin_table.h). "of" (what rows have in the Number column, or
+/// "last") stands for "pins", in a step and in its cells.
+json runPinTable( int aLib, const CANVAS& aCanvas, const json& aStep, json& aRow )
+{
+    json ops = json::array(), said = json::array();
+    json reply, table;
+
+    auto pinsOf = [&]( json& aWhere )
+    {
+        if( !aWhere.contains( "of" ) )
+            return;
+
+        const json of = aWhere["of"].is_array() ? aWhere["of"] : json::array( { aWhere["of"] } );
+        aWhere["pins"] = json::array();
+
+        for( size_t i = 0; i < table["rows"].size(); ++i )
+        {
+            const json& row = table["rows"][i];
+
+            for( const json& number : of )
+            {
+                if( row["cells"][1] == number || ( number == "last" && i + 1 == table["rows"].size() ) )
+                    aWhere["pins"].insert( aWhere["pins"].end(), row["pins"].begin(), row["pins"].end() );
+            }
+        }
+    };
+
+    for( json step : aStep["steps"] )
+    {
+        if( step["op"] == "open" )
+            step["kiid"] = aCanvas.symbol;
+
+        pinsOf( step );
+
+        if( step.contains( "cells" ) )
+        {
+            for( json& cell : step["cells"] )
+                pinsOf( cell );
+        }
+
+        reply = json::parse( SymPinTable( aLib, step.dump() ) );
+
+        for( const json& op : reply.value( "ops", json::array() ) )
+            ops.push_back( op );
+
+        json heard = { { "op", step["op"] }, { "ok", reply["ok"] } };
+
+        for( const char* key : { "error", "message", "count", "numbers", "duplicates", "columns", "csv" } )
+        {
+            if( reply.contains( key ) )
+                heard[key] = reply[key];
+        }
+
+        if( reply.contains( "rows" ) )
+        {
+            table = reply;
+            heard["rows"] = json::array();
+
+            for( const json& row : reply["rows"] )
+                heard["rows"].push_back( row["cells"] );
+        }
+
+        said.push_back( heard );
+    }
+
+    aRow["table"] = said;
+    json result = { { "ok", reply.value( "ok", false ) }, { "ops", ops } };
+
+    if( reply.contains( "error" ) )
+        result["error"] = reply["error"];
+
+    return result;
+}
+
 } // namespace
 
 
@@ -176,6 +362,7 @@ std::string SHAREDCOPPER::RunSymEditScript( const std::string& aLibraryJson, con
     SymLibFree( made );
 
     std::map<std::string, std::vector<json>> undo, redo;
+    std::map<std::string, CANVAS>            canvases;
 
     for( const json& step : script["steps"] )
     {
@@ -203,6 +390,25 @@ std::string SHAREDCOPPER::RunSymEditScript( const std::string& aLibraryJson, con
         {
             result = replaceIn( me, step );
         }
+        else if( what == "show" )
+        {
+            CANVAS& canvas = canvases[by];
+
+            if( !canvas.viewer )
+                canvas.viewer = SymViewerCreate( me, 800, 600, 0 );
+
+            canvas.symbol = symbolNamed( me, step["symbol"] );
+            result = { { "ok", SymViewerShow( canvas.viewer, canvas.symbol, step.value( "unit", 1 ), step.value( "bodyStyle", 1 ) ) },
+                       { "ops", json::array() } };
+        }
+        else if( what == "tool" )
+        {
+            result = runTools( me, canvases[by], step, row );
+        }
+        else if( what == "pinTable" )
+        {
+            result = runPinTable( me, canvases[by], step, row );
+        }
         else
         {
             json edit = step;
@@ -228,12 +434,13 @@ std::string SHAREDCOPPER::RunSymEditScript( const std::string& aLibraryJson, con
         {
             const json& ops = result["ops"];
 
+            // (an edit that changed nothing is no undo step: CollabSession.commitLocal())
             if( what == "undo" )
                 redo[by].push_back( ops );
-            else
+            else if( !ops.empty() )
                 undo[by].push_back( ops );
 
-            if( what != "undo" && what != "redo" )
+            if( what != "undo" && what != "redo" && !ops.empty() )
                 redo[by].clear();
 
             json kinds = json::array();

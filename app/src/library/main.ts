@@ -9,6 +9,7 @@ import "../feedback/errors";
 import "./library.css";
 import { CoreClient } from "../client";
 import { plural } from "../collab/history-panel";
+import { Switch } from "../collab/controls";
 import { colorFor, resolveName } from "../collab/identity";
 import { Overlay } from "../collab/overlay";
 import { CollabSession, DocumentDeletedError } from "../collab/session";
@@ -17,11 +18,16 @@ import { savedRenderer, startCore } from "../core-start";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
 import type { LibSymbolRow } from "../protocol";
+import { attachTooltip } from "../schematic/drawing-bar";
 import { libraryProjects, parseLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
 import { ThemeController } from "../theme";
 import { BoardView } from "../view";
 import { LibraryEditor } from "./editor";
 import { LibraryHistory } from "./history";
+import { ItemPanel } from "./item-panel";
+import { askPin } from "./pin-dialog";
+import { PinTableDialog } from "./pin-table";
+import { SymbolTools } from "./symbol-tools";
 import { SymbolKind } from "./symbols";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -177,20 +183,78 @@ async function open() {
       history.replaceState(null, "", url);
       overlay?.draw();
     },
+    onChange: () => void tools.refresh().catch((e) => status(String(e))),
+    toolKey: (e) => tools.key(e),
   });
-  // A left drag pans; the tools come with the pins (increment 2)
-  view.tool = {
-    press: async () => false,
-    dragMove: () => {},
-    dragEnd: () => {},
-    click: () => {},
-    hover: (w) => editor.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
+
+  // ---- The canvas's tools, and what they select
+  const pinsEditable = () => editor.editable && !!editor.current && !editor.current.parent;
+  const panel = new ItemPanel({
+    client,
+    host: $("item-info"),
+    menuHost: document.body,
+    editable: () => editor.editable,
+    act: (e) => tools.act(e),
+    properties: () => tools.properties(),
+    status,
+  });
+  const drawPins = h("button", { type: "button", "aria-pressed": "false", "aria-keyshortcuts": "P", text: "Draw Pins", onclick: () => void tools.setDrawPins(!tools.drawPins) });
+  const pinTable = h("button", { type: "button", text: "Pin Table…", onclick: () => void openPinTable() });
+  const syncPins = new Switch("Sync Pins", true, (on) => void tools.syncPins(on));
+  $("canvas-tools").append(drawPins, pinTable, syncPins.el);
+  attachTooltip(drawPins, "Add pins to the symbol (P)", stage);
+  attachTooltip(syncPins.el, "An edit to a pin also changes the matching pins in the other units", stage);
+  const openPinTable = () =>
+    new PinTableDialog({ client, session, row: editor.current!, editable: pinsEditable(), selection: tools.selection, status }).open().catch((e) => status(String(e)));
+  let dragBox: { bbox: [number, number, number, number]; kiids: string[] } | null = null;
+  const tools = new SymbolTools({
+    client,
+    view,
+    session,
+    host: $("canvas"),
+    editable: () => editor.editable && !!editor.current,
+    pinsEditable,
+    status,
+    onSelection: (r) => {
+      editor.presence({ selection: r.selection, boxes: r.boxes ?? [], drag: null });
+      void panel.show(r.selection).catch((e) => status(String(e)));
+    },
+    onPointer: (w) => editor.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
+    onMoving: (from, to) => {
+      const boxes = tools.boxes;
+      if (!dragBox && boxes.length) {
+        const x = Math.min(...boxes.map((b) => b[0]));
+        const y = Math.min(...boxes.map((b) => b[1]));
+        dragBox = { kiids: tools.selection, bbox: [x, y, Math.max(...boxes.map((b) => b[0] + b[2])) - x, Math.max(...boxes.map((b) => b[1] + b[3])) - y] };
+      }
+      const drag = to && dragBox ? { ...dragBox, dx: Math.round(to.x - from.x), dy: Math.round(to.y - from.y) } : null;
+      editor.presence({ drag, ...(to ? { cursor: { x: Math.round(to.x), y: Math.round(to.y) } } : {}) }, !!to);
+      if (!to) dragBox = null;
+    },
+    pinDialog: askPin,
+    unitName: (unit) => editor.current?.unitNames[unit - 1] ?? `unit ${unit}`,
+    onProperties: () => panel.focus(),
+    onSettings: (r) => {
+      $("canvas-tools").hidden = !editor.current;
+      drawPins.hidden = !pinsEditable();
+      // (A derived symbol's pins are its parent's)
+      pinTable.hidden = !editor.current || !!editor.current.parent;
+      syncPins.el.hidden = !pinsEditable() || !r.syncable;
+      syncPins.set(!!r.syncPins);
+    },
+    onDrawPins: (on) => drawPins.setAttribute("aria-pressed", String(on)),
+  });
+  view.tool = tools;
+  kind.onView = () => {
+    editor.presence({ cursor: null, selection: [], boxes: [], drag: null });
+    overlay?.draw();
+    void tools.refresh().catch((e) => status(String(e)));
   };
   $<HTMLButtonElement>("fit").addEventListener("click", () => view.fit());
 
   if (session) {
     const s = session;
-    overlay = new Overlay($("canvas"), view, s, (p) => !!editor.current && p.sheet === editor.current.kiid);
+    overlay = new Overlay($("canvas"), view, s, (p) => !!editor.current && p.sheet === editor.current.kiid && p.drawing === kind.drawing);
     followViewOnly(s, () => {});
     const people = () => {
       showPeople(s);
@@ -212,7 +276,7 @@ async function open() {
   document.body.classList.remove("lib-loading");
   status(there ? "Ready" : `${wanted} isn't in this library.`);
   // For the browser tests (app/test/library-editor.mjs)
-  Object.assign(window, { sharedcopperLibrary: { client, session, editor, view } });
+  Object.assign(window, { sharedcopperLibrary: { client, session, editor, view, tools, panel } });
 }
 
 open().catch((e) => {

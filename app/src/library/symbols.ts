@@ -15,9 +15,11 @@ const CHIPS = 5;
 export class SymbolKind implements PartKind<LibSymbolRow> {
   readonly noun = "symbol";
   readonly surface = "symbol" as const;
-  readonly limits = "Pins, graphics, and fields can't be edited here yet. Edit them in desktop KiCad.";
+  readonly limits = "Graphics and fields can't be edited here yet. Edit them in desktop KiCad.";
   readonly renameNote = "Symbols already placed on schematics keep the old name.";
   readonly newFields = [{ key: "reference" as const, label: "Reference designator", value: "U" }];
+  /** Another symbol, unit, or body style is on the canvas. */
+  onView: () => void = () => {};
   private shown: LibSymbolShown = { kiid: "", unit: 1, bodyStyle: 1 };
 
   constructor(
@@ -39,6 +41,12 @@ export class SymbolKind implements PartKind<LibSymbolRow> {
 
   private async view(want: LibSymbolShown) {
     this.shown = (await this.client.request("sharedcopper.symlibdoc.v1.Show", want)).shown;
+    this.onView();
+  }
+
+  /** The unit and body style shown (PresenceState.drawing). */
+  get drawing() {
+    return `${this.shown.unit}/${this.shown.bodyStyle}`;
   }
 
   bar(row: LibSymbolRow | null) {

@@ -12,6 +12,8 @@
 
 #include <string>
 
+class LIB_SYMBOL;
+
 namespace SHAREDCOPPER
 {
 /// A viewer of the library behind @a aLib, showing no symbol yet. @a aCanvasKey as SchViewerCreate()'s.
@@ -35,6 +37,26 @@ void SymViewerSetDisplay( int aViewer, const std::string& aJson );
 /// or nothing if it is gone. Suspends nest.
 void SymViewerSuspend( int aLib );
 void SymViewerResume( int aLib );
+
+// For the symbol editor's tools (sym_tools.cpp):
+
+/// What the library's viewer shows
+struct SYM_VIEW_STATE
+{
+    LIB_SYMBOL* symbol = nullptr;
+    int         unit = 1;
+    int         bodyStyle = 1;
+    bool        hiddenPins = true;
+    bool        hiddenFields = true;
+};
+
+SYM_VIEW_STATE SymViewerState( int aLib );
+
+/// Items of the symbol shown came, went, or changed places: show it again.
+void SymViewerRedraw( int aLib );
+
+/// Items changed, and their view knows: draw the next frame.
+void SymViewerRefresh( int aLib );
 } // namespace SHAREDCOPPER
 
 #endif

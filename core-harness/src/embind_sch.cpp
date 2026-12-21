@@ -114,6 +114,8 @@
 #include "sch_symbols.h"
 #include "sch_viewer.h"
 #include "sym_library.h"
+#include "sym_pin_table.h"
+#include "sym_tools.h"
 #include "sym_viewer.h"
 #include "schematic.h"
 
@@ -409,6 +411,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "symLibItems", &SHAREDCOPPER::SymLibItems );
     emscripten::function( "symLibSymbols", &SHAREDCOPPER::SymLibSymbols );
     emscripten::function( "symLibEdit", &SHAREDCOPPER::SymLibEdit );
+    emscripten::function( "symTool", &SHAREDCOPPER::SymTool );
+    emscripten::function( "symPinTable", &SHAREDCOPPER::SymPinTable );
     emscripten::function( "symViewerCreate", &symViewerCreate );
     emscripten::function( "symViewerCreateGpu", &symViewerCreateGpu );
     emscripten::function( "symViewerShow", &SHAREDCOPPER::SymViewerShow );

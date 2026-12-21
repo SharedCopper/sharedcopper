@@ -11,6 +11,7 @@
 
 #include "sch_collab.h"
 #include "sym_library.h"
+#include "sym_pin_table.h"
 #include "sym_viewer.h"
 
 #include <diff_merge/property_diff.h>
@@ -878,6 +879,15 @@ void settleItems( LIB_SYMBOL& aSymbol )
 }
 
 
+/// The view holds the items an edit may free
+struct SUSPENDED
+{
+    int lib;
+    explicit SUSPENDED( int aHandle ) : lib( aHandle ) { SHAREDCOPPER::SymViewerSuspend( lib ); }
+    ~SUSPENDED() { SHAREDCOPPER::SymViewerResume( lib ); }
+};
+
+
 /// Run @a aEdit, which may change @a aSymbols and add symbols of its own; the ops.
 json capture( int aLib, LIBRARY_DOC& aDoc, const std::set<KIID>& aSymbols, const std::function<void()>& aEdit )
 {
@@ -888,13 +898,7 @@ json capture( int aLib, LIBRARY_DOC& aDoc, const std::set<KIID>& aSymbols, const
 
     SNAPSHOT snap = snapshot( aDoc, aSymbols );
 
-    // The view holds the items an edit may free
-    struct SUSPENDED
-    {
-        int lib;
-        explicit SUSPENDED( int aHandle ) : lib( aHandle ) { SHAREDCOPPER::SymViewerSuspend( lib ); }
-        ~SUSPENDED() { SHAREDCOPPER::SymViewerResume( lib ); }
-    } suspended( aLib );
+    SUSPENDED suspended( aLib );
 
     aEdit();
 
@@ -1282,6 +1286,7 @@ bool SHAREDCOPPER::SymLibOpen( int aLib )
 
 void SHAREDCOPPER::SymLibFree( int aLib )
 {
+    SymPinTableForget( aLib );
     SymViewerFreeAllOf( aLib );
     g_libs.erase( aLib );
 }
@@ -1654,10 +1659,44 @@ LIB_SYMBOL* SHAREDCOPPER::SymLibSymbol( int aLib, const KIID& aKiid )
 }
 
 
-json SHAREDCOPPER::SymLibCapture( int aLib, const KIID& aSymbol, const std::function<void()>& aEdit )
+struct SHAREDCOPPER::SYM_LIB_EDIT::BEFORE
 {
-    LIBRARY_DOC* doc = library( aLib );
-    return doc ? capture( aLib, *doc, { aSymbol }, aEdit ) : json::array();
+    SNAPSHOT snap;
+};
+
+
+SHAREDCOPPER::SYM_LIB_EDIT::SYM_LIB_EDIT( int aLib, const KIID& aSymbol ) :
+        m_before( std::make_unique<BEFORE>() ),
+        m_lib( aLib )
+{
+    if( LIBRARY_DOC* doc = library( aLib ) )
+        m_before->snap = snapshot( *doc, { aSymbol } );
+}
+
+
+SHAREDCOPPER::SYM_LIB_EDIT::~SYM_LIB_EDIT()
+{
+}
+
+
+json SHAREDCOPPER::SYM_LIB_EDIT::Finish()
+{
+    LIBRARY_DOC* doc = library( m_lib );
+
+    if( !doc )
+        return json::array();
+
+    SUSPENDED suspended( m_lib );
+
+    for( const auto& [id, snap] : m_before->snap )
+    {
+        if( auto it = doc->symbols.find( id ); it != doc->symbols.end() )
+            settleItems( *it->second.symbol );
+
+        indexSymbol( *doc, id );
+    }
+
+    return changesSince( *doc, m_before->snap, {} );
 }
 
 

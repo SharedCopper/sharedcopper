@@ -4,8 +4,8 @@
  * SharedCopper schematic selection and editing tools (see sch_selection.h): eeschema's
  * SCH_SELECTION_TOOL::Main() and SCH_MOVE_TOOL's move loop, one UI event per call, and SCH_EDIT_TOOL's
  * rotate, mirror and delete on a capturing commit (sch_collab.h). Everything they decide is
- * eeschema's code (KiCad patches 0047, 0048). The clarification menu's item texts are
- * SELECTION_TOOL::doSelectionMenu()'s (common/tool/selection_tool.cpp). Derived from KiCad sources
+ * eeschema's code (KiCad patches 0047, 0048). What the symbol editor's selection shares with it is in
+ * sch_tool_state.h. Derived from KiCad sources
  * (Copyright The KiCad Developers, GPL-3.0-or-later).
  *
  * Compiled against eeschema's headers only (as schematic.cpp).
@@ -14,16 +14,12 @@
 #include "sch_selection.h"
 #include "sch_collab.h"
 #include "sch_drawing.h"
+#include "sch_tool_state.h"
 #include "sch_viewer.h"
 #include "schematic.h"
-#include "view_controls.h"
 
-#include <base_units.h>
 #include <eeschema_settings.h>
-#include <mouse_drag_action.h>
 #include <pgm_base.h>
-#include <preview_items/selection_area.h>
-#include <sch_collectors.h>
 #include <sch_commit.h>
 #include <sch_line.h>
 #include <sch_screen.h>
@@ -40,164 +36,31 @@
 #include <tools/sch_move_tool.h>
 #include <tools/sch_selection_tool.h>
 #include <tools/sch_tool_utils.h>
-#include <units_provider.h>
 #include <view/view.h>
 
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
 #include <map>
 #include <memory>
-#include <optional>
 
 using json = nlohmann::json;
+using namespace SHAREDCOPPER::SCH_TOOL;
+using SHAREDCOPPER::SCH_TOOL_CHOICE;
 
 namespace
 {
 
-std::string utf8( const wxString& aStr )
+struct STATE : SHAREDCOPPER::SCH_TOOL_STATE
 {
-    return std::string( aStr.utf8_str() );
-}
-
-
-std::string kiidStr( const KIID& aId )
-{
-    return utf8( aId.AsString() );
-}
-
-
-/// nm (the API's unit) to schematic IU (100 nm) and back
-VECTOR2I toIU( double aX, double aY )
-{
-    return VECTOR2I( KiROUND( aX / 100.0 ), KiROUND( aY / 100.0 ) );
-}
-
-
-json boxNm( const BOX2I& aBox )
-{
-    return { (double) aBox.GetX() * 100, (double) aBox.GetY() * 100, (double) aBox.GetWidth() * 100,
-             (double) aBox.GetHeight() * 100 };
-}
-
-
-UNITS_PROVIDER& unitsProvider()
-{
-    static UNITS_PROVIDER units( schIUScale, EDA_UNITS::MM );
-    return units;
-}
-
-
-struct CHOICE
-{
-    std::string kiid;
-    bool        more = false;
-};
-
-
-struct PENDING
-{
-    json candidates = json::array();
-    bool more = false;
-};
-
-
-struct STATE
-{
-    SCH_SELECTION_TOOL*                         sel = nullptr;
-    SCH_MOVE_TOOL*                              move = nullptr;
-    SCH_EDIT_TOOL*                              edit = nullptr;
-    SCH_LINE_WIRE_BUS_TOOL*                     wire = nullptr;
-    SCH_DRAWING_TOOLS*                          draw = nullptr;
-    KIGFX::VIEW*                                view = nullptr;
-    std::unique_ptr<SHAREDCOPPER::WEB_VIEW_CONTROLS> controls;
-    std::vector<KIID>                           kiids;
-    MOUSE_DRAG_ACTION                           dragAction = MOUSE_DRAG_ACTION::DRAG_SELECTED;
-    std::optional<CHOICE>                       choice;
-    std::optional<PENDING>                      pending;
-    std::optional<SCH_SELECTION_FILTER_OPTIONS> rejected;
-    json                                        autostart;
-    VECTOR2I                                    areaOrigin;
-    bool                                        areaActive = false;
-    std::unique_ptr<SCH_COMMIT>                 moveCommit;
+    SCH_MOVE_TOOL*              move = nullptr;
+    SCH_EDIT_TOOL*              edit = nullptr;
+    SCH_LINE_WIRE_BUS_TOOL*     wire = nullptr;
+    SCH_DRAWING_TOOLS*          draw = nullptr;
+    json                        autostart;
+    std::unique_ptr<SCH_COMMIT> moveCommit;
 };
 
 std::map<int, std::unique_ptr<STATE>> g_states;
-
-
-/// SELECTION_TOOL::doSelectionMenu()'s entries
-PENDING menuOf( SCH_COLLECTOR& aCollector )
-{
-    PENDING p;
-    int     limit = std::min( 100, aCollector.GetCount() );
-
-    for( int i = 0; i < limit; ++i )
-    {
-        EDA_ITEM* item = aCollector[i];
-        p.candidates.push_back( { { "kiid", kiidStr( item->m_Uuid ) },
-                                  { "text", utf8( item->GetItemDescription( &unitsProvider(), false ) ) },
-                                  { "class", utf8( item->GetClass() ) } } );
-    }
-
-    p.more = aCollector.HasAdditionalItems();
-    return p;
-}
-
-
-json filterJson( const SCH_SELECTION_FILTER_OPTIONS& f )
-{
-    return { { "lockedItems", f.lockedItems }, { "symbols", f.symbols },     { "text", f.text },
-             { "wires", f.wires },             { "labels", f.labels },       { "pins", f.pins },
-             { "graphics", f.graphics },       { "images", f.images },       { "ruleAreas", f.ruleAreas },
-             { "otherItems", f.otherItems } };
-}
-
-
-void filterFrom( SCH_SELECTION_FILTER_OPTIONS& f, const json& j )
-{
-    auto set = [&]( const char* aName, bool& aField )
-    {
-        if( j.contains( aName ) && j[aName].is_boolean() )
-            aField = j[aName].get<bool>();
-    };
-
-    set( "lockedItems", f.lockedItems );
-    set( "symbols", f.symbols );
-    set( "text", f.text );
-    set( "wires", f.wires );
-    set( "labels", f.labels );
-    set( "pins", f.pins );
-    set( "graphics", f.graphics );
-    set( "images", f.images );
-    set( "ruleAreas", f.ruleAreas );
-    set( "otherItems", f.otherItems );
-}
-
-
-json rejectedJson( const SCH_SELECTION_FILTER_OPTIONS& f )
-{
-    json out = json::array();
-    json all = filterJson( f ); // items() refers into it: it must outlive the loop
-
-    for( const auto& [name, on] : all.items() )
-    {
-        if( on.get<bool>() )
-            out.push_back( name );
-    }
-
-    return out;
-}
-
-
-const char* dragActionName( MOUSE_DRAG_ACTION a )
-{
-    switch( a )
-    {
-    case MOUSE_DRAG_ACTION::SELECT: return "select";
-    case MOUSE_DRAG_ACTION::DRAG_ANY: return "dragAny";
-    default: return "dragSelected";
-    }
-}
 
 
 STATE* stateOf( int aSch )
@@ -207,48 +70,13 @@ STATE* stateOf( int aSch )
 }
 
 
-void syncKiids( STATE& s )
-{
-    s.kiids.clear();
-
-    for( EDA_ITEM* item : s.sel->GetSelection() )
-        s.kiids.push_back( item->m_Uuid );
-
-    // SELECTION keeps its items in pointer order; KIID order is the same in every build
-    std::sort( s.kiids.begin(), s.kiids.end(), []( const KIID& a, const KIID& b ) { return a < b; } );
-}
-
-
 json reply( STATE& s )
 {
-    syncKiids( s );
-
-    json j;
-    j["ok"] = true;
-    j["selection"] = json::array();
-    j["boxes"] = json::array();
-
-    for( const KIID& id : s.kiids )
-        j["selection"].push_back( kiidStr( id ) );
-
-    for( EDA_ITEM* item : s.sel->GetSelection() )
-        j["boxes"].push_back( boxNm( item->GetBoundingBox() ) );
-
-    if( s.sel->GetSelection().GetSize() == 1 )
-        j["description"] = utf8( s.sel->GetSelection().Front()->GetItemDescription( &unitsProvider(), true ) );
-
-    if( s.pending )
-        j["pending"] = { { "candidates", s.pending->candidates }, { "more", s.pending->more } };
-
-    if( s.rejected )
-        j["rejected"] = rejectedJson( *s.rejected );
+    json j = s.Reply();
 
     if( !s.autostart.is_null() )
         j["autostart"] = s.autostart;
 
-    s.pending.reset();
-    s.rejected.reset();
-    s.choice.reset();
     s.autostart = json();
     return j;
 }
@@ -260,15 +88,10 @@ std::string noViewer()
 }
 
 
-/// Latch the event's modifiers and put the pointer there, as the tool dispatcher does.
 VECTOR2I startEvent( STATE& s, double aX, double aY, int aMods )
 {
-    s.pending.reset();
-    s.rejected.reset();
     s.autostart = json();
-    s.sel->SetModifierState( aMods & 1, aMods & 2, aMods & 4 );
-    s.controls->SetMouse( VECTOR2D( aX / 100.0, aY / 100.0 ) );
-    return toIU( aX, aY );
+    return s.StartEvent( aX, aY, aMods );
 }
 
 
@@ -298,7 +121,7 @@ void noteAutostart( STATE& s, OPT_TOOL_EVENT& aEvent )
 json runEdit( int aSch, STATE& s, const TOOL_ACTION& aAction, double aX, double aY,
               const std::function<void( TOOL_EVENT& )>& aRun, const wxString& aMessage )
 {
-    s.controls->SetMouse( VECTOR2D( aX / 100.0, aY / 100.0 ) );
+    s.PointAt( aX, aY );
 
     std::unique_ptr<SCH_COMMIT> commit = SHAREDCOPPER::SchMakeCaptureCommit( aSch );
     TOOL_EVENT                  evt = aAction.MakeEvent();
@@ -375,52 +198,7 @@ void SHAREDCOPPER::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
         // eeschema loads the project's selection filter over the tool's defaults; a project
         // without a .kicad_prl gets SCH_SELECTION_FILTER_OPTIONS() (everything, locked too)
         s->sel->GetFilter() = SCH_SELECTION_FILTER_OPTIONS();
-
-        STATE* raw = s.get();
-
-        s->sel->SetClarifyHandler(
-                [raw]( SCH_COLLECTOR& aCollector ) -> bool
-                {
-                    if( !raw->choice )
-                    {
-                        raw->pending = menuOf( aCollector );
-                        return false;
-                    }
-
-                    CHOICE choice = *raw->choice;
-
-                    if( choice.more )
-                        aCollector.Combine();
-
-                    if( choice.kiid.empty() )
-                    {
-                        raw->pending = menuOf( aCollector );
-                        return false;
-                    }
-
-                    if( choice.kiid == "all" )
-                        return true;
-
-                    for( int i = 0; i < aCollector.GetCount(); ++i )
-                    {
-                        if( kiidStr( aCollector[i]->m_Uuid ) == choice.kiid )
-                        {
-                            EDA_ITEM* current = aCollector[i];
-                            aCollector.Empty();
-                            aCollector.Append( current );
-                            return true;
-                        }
-                    }
-
-                    return false; // the item went meanwhile
-                } );
-
-        s->sel->SetRejectedHandler(
-                [raw]( const SCH_SELECTION_FILTER_OPTIONS& aRejected )
-                {
-                    raw->rejected = aRejected;
-                } );
-
+        s->AttachHandlers();
         s->sel->Reset( TOOL_BASE::MODEL_RELOAD );
     }
     else
@@ -464,10 +242,7 @@ void SHAREDCOPPER::SchToolsViewDetached( int aSch )
     SchMoveCancel( aSch );
     SchDrawReset( aSch );
 
-    if( s.areaActive )
-        s.sel->AreaCancel();
-
-    s.areaActive = false;
+    s.AreaCancel();
     s.sel->ClearSelection( true );
     s.kiids.clear();
     s.view->Remove( &s.sel->GetSelection() );
@@ -520,7 +295,7 @@ void SHAREDCOPPER::SchSelectionAfterCommit( int aSch )
 
     // The sheet was shown again (VIEW::Clear() dropped the selection's group)
     s->sel->Reset( TOOL_BASE::REDRAW );
-    syncKiids( *s );
+    s->SyncKiids();
 }
 
 
@@ -535,14 +310,7 @@ std::string SHAREDCOPPER::SchSelectionConfigure( int aSch, const std::string& aJ
 
     if( in.is_object() )
     {
-        std::string drag = in.value( "dragAction", "" );
-
-        if( drag == "select" )
-            s->dragAction = MOUSE_DRAG_ACTION::SELECT;
-        else if( drag == "dragSelected" )
-            s->dragAction = MOUSE_DRAG_ACTION::DRAG_SELECTED;
-        else if( drag == "dragAny" )
-            s->dragAction = MOUSE_DRAG_ACTION::DRAG_ANY;
+        s->dragAction = dragActionFrom( in.value( "dragAction", "" ), s->dragAction );
 
         if( in.contains( "dragIsMove" ) && in["dragIsMove"].is_boolean() )
         {
@@ -620,7 +388,7 @@ std::string SHAREDCOPPER::SchSelectionChoose( int aSch, const std::string& aJson
     std::string kind = in.value( "kind", "click" );
     VECTOR2I    pos = startEvent( *s, x, y, mods );
 
-    s->choice = CHOICE{ in.value( "choice", "" ), in.value( "more", false ) };
+    s->choice = SCH_TOOL_CHOICE{ in.value( "choice", "" ), in.value( "more", false ) };
 
     if( kind == "disambiguate" )
     {
@@ -681,88 +449,28 @@ std::string SHAREDCOPPER::SchSelectionDoubleClick( int aSch, double aX, double a
 std::string SHAREDCOPPER::SchSelectionDragStart( int aSch, double aX, double aY, int aMods )
 {
     STATE* s = stateOf( aSch );
-
-    if( !s )
-        return noViewer();
-
-    VECTOR2I pos = startEvent( *s, aX, aY, aMods );
-    auto     action = s->sel->DragStartAt( pos, s->dragAction );
-    json     j;
-
-    switch( action )
-    {
-    case SCH_SELECTION_TOOL::DRAG_START_ACTION::NONE: j = reply( *s ); j["action"] = "none"; break;
-    case SCH_SELECTION_TOOL::DRAG_START_ACTION::MOVE: j = reply( *s ); j["action"] = "move"; break;
-    case SCH_SELECTION_TOOL::DRAG_START_ACTION::DRAG: j = reply( *s ); j["action"] = "drag"; break;
-    case SCH_SELECTION_TOOL::DRAG_START_ACTION::TABLE_CELLS: j = reply( *s ); j["action"] = "tableCells"; break;
-    case SCH_SELECTION_TOOL::DRAG_START_ACTION::LASSO:
-    case SCH_SELECTION_TOOL::DRAG_START_ACTION::AREA:
-        // The lasso is drawn as a rectangle here (eeschema's default selection mode)
-        s->areaOrigin = pos;
-        s->areaActive = true;
-        j = reply( *s );
-        j["action"] = "area";
-        break;
-    }
-
-    return j.dump();
+    return s ? s->DragStart( aX, aY, aMods ).dump() : noViewer();
 }
 
 
 std::string SHAREDCOPPER::SchSelectionAreaMove( int aSch, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
-
-    if( !s || !s->areaActive )
-        return s ? reply( *s ).dump() : noViewer();
-
-    const KIGFX::PREVIEW::SELECTION_AREA& area = s->sel->AreaUpdate( s->areaOrigin, toIU( aX, aY ) );
-    json j = reply( *s );
-    j["mode"] = area.GetMode() == SELECTION_MODE::TOUCHING_RECTANGLE ? "touching" : "inside";
-    BOX2I box( area.GetOrigin(), area.GetEnd() - area.GetOrigin() );
-    box.Normalize();
-    j["box"] = boxNm( box );
-    return j.dump();
+    return s ? s->AreaMove( aX, aY ).dump() : noViewer();
 }
 
 
 std::string SHAREDCOPPER::SchSelectionAreaEnd( int aSch, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
-
-    if( !s )
-        return noViewer();
-
-    if( s->areaActive )
-    {
-        s->sel->AreaUpdate( s->areaOrigin, toIU( aX, aY ) );
-        s->sel->AreaEnd();
-        s->areaActive = false;
-    }
-
-    return reply( *s ).dump();
+    return s ? s->AreaEnd( aX, aY ).dump() : noViewer();
 }
 
 
 std::string SHAREDCOPPER::SchSelectionCancel( int aSch )
 {
     STATE* s = stateOf( aSch );
-
-    if( !s )
-        return noViewer();
-
-    bool had = !s->sel->GetSelection().Empty();
-
-    if( s->areaActive )
-    {
-        s->sel->AreaCancel();
-        s->areaActive = false;
-    }
-
-    s->sel->ClearSelection();
-    json j = reply( *s );
-    j["cleared"] = had ? "selection" : "";
-    return j.dump();
+    return s ? s->Cancel().dump() : noViewer();
 }
 
 
@@ -815,7 +523,7 @@ std::string SHAREDCOPPER::SchMoveBegin( int aSch, bool aDrag, double aX, double 
 
     SchMoveCancel( aSch );
     s->pending.reset();
-    s->controls->SetMouse( VECTOR2D( aX / 100.0, aY / 100.0 ) );
+    s->PointAt( aX, aY );
     s->moveCommit = SchMakeCaptureCommit( aSch );
 
     // The move tool's RequestSelection() asks the clarify handler where the item under the pointer
@@ -844,7 +552,7 @@ std::string SHAREDCOPPER::SchMoveChoose( int aSch, bool aDrag, double aX, double
         return noViewer();
 
     SchMoveCancel( aSch );
-    s->choice = CHOICE{ aChoice, aMore };
+    s->choice = SCH_TOOL_CHOICE{ aChoice, aMore };
     std::string r = SchMoveBegin( aSch, aDrag, aX, aY );
     s->choice.reset();
     return r;
@@ -862,7 +570,7 @@ std::string SHAREDCOPPER::SchMoveBeginCommit( int aSch, std::unique_ptr<SCH_COMM
     }
 
     SchMoveCancel( aSch );
-    s->controls->SetMouse( VECTOR2D( aX / 100.0, aY / 100.0 ) );
+    s->PointAt( aX, aY );
     s->moveCommit = std::move( aCommit );
 
     // Paste(): SCH_ACTIONS::move on the paste's commit
@@ -891,7 +599,7 @@ void SHAREDCOPPER::SchMoveTo( int aSch, double aX, double aY, bool aSnap )
     if( !s || !s->move->HostInProgress() )
         return;
 
-    s->controls->SetMouse( VECTOR2D( aX / 100.0, aY / 100.0 ) );
+    s->PointAt( aX, aY );
     s->move->HostMove( toIU( aX, aY ), aSnap );
     SchViewerRefresh( aSch );
 }

@@ -14,6 +14,13 @@
 //   T8  git: the edits as a commit by their author; a pushed library arrives in the open editors
 //   T9  the server killed between the edit and its write-out: nothing lost, and written once after the start
 //   T10 History: the versions, one restored for everyone, and undone
+//   P1  Draw Pins: a new pin's properties, then its place; Insert repeats it; everyone has them
+//   P2  pins selected with a click and a box, dragged (the others see it on the way), turned, and moved with M
+//   P3  Pin Properties, and the panel, on one pin at the same time: both changes stay
+//   P4  Push Pin Length, Convert Stacked Pins and back, Delete; undo
+//   P5  the pin table: cells, a pin added and one deleted, CSV out and in, someone else's edit meanwhile; one undo
+//   P6  Sync Pins: a pin in every unit, or in one; a pin where another unit has one asks first
+//   P7  a derived symbol has its parent's pins
 //   T11 Vera sees it all and can change nothing, in the page or through the socket
 //   T12 one of KiCad's own libraries: read-only; a library that isn't there says so
 //   T13 phone width (390 px)
@@ -21,6 +28,7 @@
 //
 //   node library-editor.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
 //                           --app <dist> --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
+//                           [--only <regex>]   (just these steps, and T1 and T2, while working on one of them)
 import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
@@ -38,6 +46,8 @@ const opt = (name, dflt) => {
 const out = opt("out");
 const renderer = opt("renderer", "cairo");
 const port = Number(opt("port", "8778"));
+const only = opt("only", "") && new RegExp(`^(T1|T2|${opt("only")})$`);
+const runs = (id) => !only || only.test(id);
 const serverPath = opt("server");
 const { zipSync, unzipSync } = createRequire(serverPath)("fflate");
 const PROJECT = "complex_hierarchy";
@@ -177,6 +187,85 @@ const closed = (p) => p.page.waitForSelector(dialog, { state: "detached", timeou
 const status = (p) => p.page.textContent("#status");
 const settled = (p) => ev(p, () => window.sharedcopperLibrary.session.settled(20000));
 
+// ---- Pins
+const MM = 1e6;
+/** The pins of the symbol @a name in @a p's own copy of the library, by unit and number: positions in mm, y down. */
+const pinsOf = async (p, name) => {
+  const save = await ev(p, () =>
+    window.sharedcopperLibrary.session.exclusive(async () => (await window.sharedcopperLibrary.client.request("sharedcopper.symlibdoc.v1.Save", {})).save),
+  );
+  const text = Object.values(JSON.parse(save).files).join("\n");
+  const from = text.indexOf(`\t(symbol "${name}"\n`);
+  const pins = [];
+  let unit = 0, pin = null;
+  for (const line of from < 0 ? [] : text.slice(from, text.indexOf("\n\t)", from)).split("\n")) {
+    let m;
+    if ((m = line.match(/^\t\t\(symbol ".*_(\d+)_\d+"/))) unit = Number(m[1]);
+    else if ((m = line.match(/^\t\t\t\(pin (\S+) (\S+)/))) pins.push((pin = { unit, type: m[1], shape: m[2] }));
+    else if (!pin) continue;
+    else if ((m = line.match(/^\t{4}\(at (\S+) (\S+) (\S+)\)/))) Object.assign(pin, { x: Number(m[1]), y: 0 - Number(m[2]), angle: Number(m[3]) });
+    else if ((m = line.match(/^\t{4}\(length (\S+)\)/))) pin.length = Number(m[1]);
+    else if ((m = line.match(/^\t{4}\((name|number) "(.*)"/))) pin[m[1]] = m[2];
+  }
+  return pins.sort((a, b) => a.unit - b.unit || a.number.localeCompare(b.number, "en", { numeric: true }));
+};
+const pinIn = async (p, name, number, unit = 1) => (await pinsOf(p, name)).find((x) => x.number === number && x.unit === unit);
+const numbers = async (p, name) => (await pinsOf(p, name)).map((x) => x.number).join();
+/** Where a point of the symbol (mm, y down) is on the page. */
+async function at(p, x, y) {
+  const css = await ev(p, ([wx, wy]) => {
+    const box = document.getElementById("canvas").getBoundingClientRect();
+    const c = window.sharedcopperLibrary.view.worldToCss(wx, wy);
+    return { x: box.left + c.x, y: box.top + c.y, there: c.x > 0 && c.y > 0 && c.x < box.width && c.y < box.height };
+  }, [x * MM, y * MM]);
+  if (!css.there) throw new Error(`${p.name}: (${x}, ${y}) mm isn't on the canvas`);
+  return css;
+}
+const moveTo = async (p, x, y) => {
+  const c = await at(p, x, y);
+  await p.page.mouse.move(c.x, c.y, { steps: 5 });
+};
+const clickAt = async (p, x, y) => {
+  await moveTo(p, x, y);
+  await p.page.mouse.down();
+  await p.page.mouse.up();
+};
+/** A left drag between two points (mm); @a midway runs before the button goes up. */
+async function dragBetween(p, [x0, y0], [x1, y1], midway = async () => {}) {
+  await moveTo(p, x0, y0);
+  await p.page.mouse.down();
+  await moveTo(p, (x0 + x1) / 2, (y0 + y1) / 2);
+  await moveTo(p, x1, y1);
+  await midway();
+  await p.page.mouse.up();
+}
+const selects = (p, n) => until(() => ev(p, (k) => window.sharedcopperLibrary.tools.selection.length === k, n), 10000);
+const deselect = (p) => ev(p, () => window.sharedcopperLibrary.tools.cancel());
+/** The middle of a pin (its position is its end's). */
+const middle = (pin) => [pin.x + (Math.cos((pin.angle * Math.PI) / 180) * pin.length) / 2, pin.y - (Math.sin((pin.angle * Math.PI) / 180) * pin.length) / 2];
+async function pickPin(p, name, number, unit = 1) {
+  const pin = await pinIn(p, name, number, unit);
+  await deselect(p);
+  await clickAt(p, ...middle(pin));
+  if (!(await selects(p, 1))) throw new Error(`${p.name}: pin ${number} of ${name} wasn't selected`);
+  return pin;
+}
+const PIN = "#pin-properties";
+const TABLE = "#pin-table";
+const opened = (p, id) => p.page.waitForSelector(`${id}[open]`, { timeout: 15000 });
+const shut = (p, id) => p.page.waitForSelector(id, { state: "detached", timeout: 15000 });
+/** Pin Properties (or New Pin) filled in and sent. */
+async function pinValues(p, values) {
+  await opened(p, PIN);
+  for (const [label, value] of Object.entries(values)) await p.page.locator(PIN).getByRole("textbox", { name: label, exact: true }).fill(value);
+  await p.page.click(`${PIN} button[type=submit]`);
+  await shut(p, PIN);
+}
+const itemAction = (p, name) => p.page.click(`#item-info .props-actions button:text-is("${name}")`);
+const toolButton = (name) => `#canvas-tools button:text-is("${name}")`;
+const toolsShown = (p) => ev(p, () => [...document.querySelectorAll("#canvas-tools > *")].filter((e) => e.offsetParent).map((e) => e.textContent));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
 const api = async (path) => (await fetch(`${base}/api/projects/${projectId}${path}`)).json();
 const fileOf = async (path = LIBRARY) => (await fetch(`${base}/api/projects/${projectId}/files/${path}`)).text();
 const importLog = () => api("/imports");
@@ -314,7 +403,7 @@ try {
   }
 
   // T3 whole symbols
-  {
+  if (runs("T3")) {
     await alice.page.click("#part-new");
     await fill(alice, "Name", "TwoUnits");
     await submit(alice);
@@ -350,7 +439,7 @@ try {
   }
 
   // T4 undo
-  {
+  if (runs("T4")) {
     await bob.page.click("#fit");
     await bob.page.keyboard.press("Control+z");
     await has(alice, "TwoStyles_1", false);
@@ -369,7 +458,7 @@ try {
   }
 
   // T5 a base symbol deleted
-  {
+  if (runs("T5")) {
     await pick(bob, "Derived");
     await pick(alice, "Dual");
     await action(alice, "Delete…");
@@ -399,7 +488,7 @@ try {
   }
 
   // T6 the project's file
-  {
+  if (runs("T6")) {
     const sheets = JSON.stringify((await api("/schematic")).files);
     const early = (await written()).length;
     const t0 = Date.now();
@@ -430,7 +519,7 @@ try {
   }
 
   // T7 the file changed from outside, with an edit not written yet
-  {
+  if (runs("T7")) {
     await pick(bob, "Sensor/A_1");
     await action(bob, "Delete…");
     await action(bob, "Delete");
@@ -455,7 +544,7 @@ try {
   }
 
   // T8 git
-  {
+  if (runs("T8")) {
     await writeFile(join(out, "gitconfig"), "[init]\n\tdefaultBranch = master\n");
     await pick(alice, "Imported");
     await action(alice, "Rename…");
@@ -484,7 +573,7 @@ try {
   }
 
   // T9 the server dies before the write-out
-  {
+  if (runs("T9")) {
     const n0 = (await written()).length;
     await pick(bob, "ForGit");
     await action(bob, "Duplicate");
@@ -508,7 +597,7 @@ try {
   }
 
   // T10 history
-  {
+  if (runs("T10")) {
     await bob.page.click("#history summary");
     await bob.page.waitForSelector("#history .lib-version", { timeout: 30000 });
     const n = await bob.page.locator("#history .lib-version").count();
@@ -534,13 +623,347 @@ try {
     }, { n, text: text.slice(0, 600), oldest, old, before });
   }
 
+  // P1 new pins
+  if (runs("P1")) {
+    await alice.page.click("#part-new");
+    await fill(alice, "Name", "Pins");
+    await submit(alice);
+    await closed(alice);
+    await has(bob, "Pins");
+    await pick(bob, "Pins");
+    await until(async () => (await shown(alice)) === "Pins");
+    const controls = await until(async () => (await toolsShown(alice)).length === 2 && toolsShown(alice), 10000);
+    await alice.page.click(toolButton("Draw Pins"));
+    const on = await alice.page.getAttribute(toolButton("Draw Pins"), "aria-pressed");
+    await clickAt(alice, -5.08, 0);
+    await opened(alice, PIN);
+    await alice.page.click(`${PIN} button:text-is("Add Alternate Function")`);
+    await alice.page.click(`${PIN} button[type=submit]`);
+    const unnamed = await until(() => alice.page.textContent(`${PIN} .dlg-error`));
+    await alice.page.locator(PIN).screenshot({ path: join(out, "new-pin-alternate.png") });
+    await alice.page.click(`${PIN} [aria-label="Remove Alternate Function"]`);
+    await pinValues(alice, { Number: "1", Name: "IN", "Pin length": "2.54" });
+    // It follows the pointer until the click
+    await moveTo(alice, -2.54, 2.54);
+    const early = (await pinsOf(bob, "Pins")).length;
+    await clickAt(alice, -5.08, 0);
+    const one = await until(async () => (await numbers(bob, "Pins")) === "1");
+    await alice.page.keyboard.press("Escape");
+    const off = await until(async () => (await alice.page.getAttribute(toolButton("Draw Pins"), "aria-pressed")) === "false", 5000);
+    await alice.page.keyboard.press("Insert");
+    await until(async () => (await numbers(bob, "Pins")) === "1,2");
+    await alice.page.keyboard.press("Insert");
+    const three = await until(async () => (await numbers(bob, "Pins")) === "1,2,3");
+    const pins = await pinsOf(bob, "Pins");
+    const facts = await until(async () => /Pins\s*3/.test(await bob.page.textContent("#part-info .lib-facts")), 10000);
+    await alice.page.screenshot({ path: join(out, "pins.png") });
+    step("P1 Draw Pins asks for the pin's properties and puts it where the click is; Insert repeats it", {
+      controls: Array.isArray(controls) && controls.join() === "Draw Pins,Pin Table…",
+      on: on === "true",
+      unnamed: /name/.test(unnamed),
+      early: early === 0,
+      one,
+      off,
+      three,
+      placed: pins[0]?.x === -5.08 && pins[0].y === 0 && pins[0].name === "IN" && pins[0].length === 2.54,
+      apart: new Set(pins.map((x) => `${x.x} ${x.y}`)).size === 3,
+      facts,
+      converged: await converge([alice, bob]),
+    }, { controls, on, unnamed, early, pins });
+  }
+
+  // P2 select and move
+  if (runs("P2")) {
+    const before = await pickPin(bob, "Pins", "1");
+    const panel = await until(async () => (await bob.page.locator("#item-info").isVisible()) && bob.page.textContent("#item-info"), 10000);
+    // 2.54 mm right and 5.08 mm up, but for a little: it lands on the grid
+    const [mx, my] = middle(before);
+    let seen = false;
+    await dragBetween(bob, [mx, my], [mx + 2.6, my - 5.0], async () => {
+      seen = await until(() => ev(alice, () => [...window.sharedcopperLibrary.session.peers.values()].some((q) => q.presence.drag?.kiids.length === 1)), 10000);
+    });
+    await until(async () => !same(await pinIn(alice, "Pins", "1"), before));
+    const dragged = await pinIn(alice, "Pins", "1");
+    // M, then Esc: back where it was. M and R, then a click
+    const moving = (yes) => until(() => ev(bob, (y) => !!window.sharedcopperLibrary.tools.moving === y, yes), 10000);
+    await bob.page.keyboard.press("m");
+    await moving(true);
+    await moveTo(bob, 2.54, 0);
+    await bob.page.keyboard.press("Escape");
+    await moving(false);
+    const kept = await pinIn(bob, "Pins", "1");
+    await bob.page.keyboard.press("m");
+    await moving(true);
+    await moveTo(bob, 2.54, 0);
+    await bob.page.keyboard.press("r");
+    await clickAt(bob, 2.54, 2.54);
+    await until(async () => !same(await pinIn(alice, "Pins", "1"), dragged));
+    const turned = await pinIn(alice, "Pins", "1");
+    await bob.page.keyboard.press("Control+z");
+    const undone = await until(async () => same(await pinIn(alice, "Pins", "1"), dragged));
+    // A box around the other two (left to right: what is inside)
+    await deselect(bob);
+    const others = (await pinsOf(bob, "Pins")).slice(1);
+    const xs = others.map((x) => x.x), ys = others.map((x) => x.y);
+    await dragBetween(bob, [Math.min(...xs) - 1.2, Math.min(...ys) - 1.1], [Math.max(...xs) + 4, Math.max(...ys) + 1.1]);
+    const boxed = await selects(bob, 2);
+    const many = await until(async () => /2 items selected/.test(await bob.page.textContent("#item-info")), 10000);
+    await bob.page.screenshot({ path: join(out, "pins-selected.png") });
+    step("P2 a pin dragged lands on the grid, and the others see it on the way; M, R, and Esc; a box selects", {
+      panel: /Pin Number/.test(panel) && /Pin Properties…/.test(panel),
+      seen,
+      dragged: dragged.x === before.x + 2.54 && dragged.y === before.y - 5.08,
+      kept: same(kept, dragged),
+      turned: turned.angle !== dragged.angle,
+      undone,
+      boxed,
+      many,
+      converged: await converge([alice, bob]),
+    }, { panel: String(panel).slice(0, 400), before, dragged, kept, turned });
+  }
+
+  // P3 one pin's properties, from both sides
+  if (runs("P3")) {
+    const pin = await pinIn(alice, "Pins", "1");
+    await deselect(alice);
+    const c = await at(alice, ...middle(pin));
+    await alice.page.mouse.dblclick(c.x, c.y);
+    await opened(alice, PIN);
+    await alice.page.screenshot({ path: join(out, "pin-properties.png") });
+    // Bob, in the panel meanwhile
+    await pickPin(bob, "Pins", "1");
+    await bob.page.locator('#item-info [aria-label^="Electrical Type"]').click();
+    await bob.page.click('[role="menuitem"]:has-text("Power input")');
+    const theirs = await until(async () => (await pinIn(alice, "Pins", "1")).type === "power_in");
+    await pinValues(alice, { Name: "~{EN}", "Pin length": "200 mil" });
+    await until(async () => (await pinIn(bob, "Pins", "1")).name === "~{EN}");
+    const now = await pinIn(bob, "Pins", "1");
+    // A length that isn't one goes nowhere
+    await selects(alice, 1);
+    await alice.page.keyboard.press("e");
+    await opened(alice, PIN);
+    await alice.page.locator(PIN).getByRole("textbox", { name: "Pin length", exact: true }).fill("long");
+    await alice.page.click(`${PIN} button[type=submit]`);
+    const refused = await until(() => alice.page.textContent(`${PIN} .dlg-error`));
+    await alice.page.keyboard.press("Escape");
+    await shut(alice, PIN);
+    step("P3 Pin Properties and someone else's change of the same pin: both stay", {
+      theirs,
+      both: now.type === "power_in" && now.name === "~{EN}" && now.length === 5.08,
+      refused: /enter a length/.test(refused),
+      converged: await converge([alice, bob]),
+    }, { now, refused });
+  }
+
+  // P4 the panel's actions
+  if (runs("P4")) {
+    const n0 = await numbers(alice, "Pins");
+    await pickPin(alice, "Pins", "1");
+    await itemAction(alice, "Push Pin Length");
+    const pushed = await until(async () => (await pinsOf(bob, "Pins")).every((x) => x.length === 5.08));
+    // Pins 2 and 3 in one place become one, and two again
+    const two = await pinIn(alice, "Pins", "2");
+    const three = await pickPin(alice, "Pins", "3");
+    await alice.page.keyboard.press("e");
+    await pinValues(alice, { "X position": String(two.x), "Y position": String(two.y), Name: two.name });
+    await until(async () => (await pinIn(alice, "Pins", "3")).y === two.y);
+    await deselect(alice);
+    await dragBetween(alice, [two.x - 1.2, two.y - 1.1], [two.x + 7, two.y + 1.1]);
+    const stacked = await selects(alice, 2);
+    await itemAction(alice, "Convert Stacked Pins");
+    const one = await until(async () => /\[2,3\]/.test(await numbers(bob, "Pins")));
+    // (KiCad leaves nothing selected)
+    await selects(alice, 0);
+    await pickPin(alice, "Pins", "[2,3]");
+    await itemAction(alice, "Explode Stacked Pin");
+    const again = await until(async () => (await numbers(bob, "Pins")) === n0);
+    await pickPin(alice, "Pins", "1");
+    await alice.page.keyboard.press("Delete");
+    const gone = await until(async () => (await numbers(bob, "Pins")) === "2,3");
+    for (let i = 0; i < 4; i++) await alice.page.click("#undo");
+    const back = await until(async () => same(await pinIn(bob, "Pins", "3"), three));
+    step("P4 Push Pin Length, stacked pins to one and back, and Delete; undo takes them back one by one", {
+      pushed,
+      stacked,
+      one,
+      again,
+      gone,
+      back,
+      numbers: (await numbers(bob, "Pins")) === n0,
+      converged: await converge([alice, bob]),
+    }, { pins: await pinsOf(bob, "Pins"), three });
+  }
+
+  // P5 the pin table
+  if (runs("P5")) {
+    const page = alice.page;
+    const cell = (number, col) => page.locator(`${TABLE} tbody tr`, { has: page.locator(`td[data-col="1"]:text-is("${number}")`) }).locator(`td[data-col="${col}"]`);
+    const reads = (number, col, text) => until(async () => (await cell(number, col).textContent()) === text, 10000);
+    const rows = (n) => until(async () => (await page.locator(`${TABLE} tbody tr`).count()) === n, 10000);
+    const enter = async (text) => {
+      await page.locator(`${TABLE} input.ft-editor`).fill(text);
+      await page.keyboard.press("Enter");
+    };
+    const openTable = async () => {
+      await page.click(toolButton("Pin Table…"));
+      await opened(alice, TABLE);
+    };
+    const ok = async () => {
+      await page.click(`${TABLE} button[type=submit]`);
+      await shut(alice, TABLE);
+    };
+    await deselect(alice);
+    await openTable();
+    const group = page.locator(`${TABLE} [role=switch]:has-text("Group by name")`);
+    if ((await group.getAttribute("aria-checked")) === "true") await group.click();
+    const single = await rows(3);
+    await cell("2", 2).dblclick();
+    await enter("SCL");
+    const typed = await reads("2", 2, "SCL");
+    // A choice, by the keyboard
+    await cell("2", 3).focus();
+    await page.keyboard.press("Enter");
+    await page.click(`${TABLE} [role="menuitem"]:has-text("Bidirectional")`);
+    const chosen = await reads("2", 3, "Bidirectional");
+    // Meanwhile, Bob's changes of the same pin: one of a value Alice has changed too, and one of another
+    await pickPin(bob, "Pins", "2");
+    await bob.page.keyboard.press("e");
+    await pinValues(bob, { Name: "THEIRS", "Pin length": "7.62" });
+    await until(async () => (await pinIn(alice, "Pins", "2")).length === 7.62);
+    await page.click(`${TABLE} button:text-is("Add Pin")`);
+    await enter("4");
+    const added = await rows(4);
+    await page.click(`${TABLE} [aria-label="Select pin 3"]`);
+    await page.click(`${TABLE} button:text-is("Delete Pin")`);
+    await rows(3);
+    const summary = await page.locator(`${TABLE} .dlg-note`).first().textContent();
+    await page.locator(TABLE).screenshot({ path: join(out, "pin-table.png") });
+    const untouched = (await numbers(bob, "Pins")) === "1,2,3";
+    await ok();
+    const applied = await until(async () => (await numbers(bob, "Pins")) === "1,2,4");
+    const merged = await pinIn(bob, "Pins", "2");
+
+    // Out as CSV, and back in changed
+    await openTable();
+    await page.click(`${TABLE} summary:has-text("Import and export")`);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click(`${TABLE} button:text-is("Download CSV")`)]);
+    await download.saveAs(join(out, "Pins.csv"));
+    const csv = await readFile(join(out, "Pins.csv"), "utf8");
+    await page.click(`${TABLE} [role=switch]:has-text("Replace all pins")`);
+    await page.setInputFiles(`${TABLE} input[type=file]`, { name: "Pins.csv", mimeType: "text/csv", buffer: Buffer.from(csv.replace("SCL", "SDA")) });
+    const says = await until(async () => {
+      const notes = (await page.locator(`${TABLE} .dlg-note`).allTextContents()).join(" ");
+      return /imported/.test(notes) && notes;
+    });
+    await page.locator(TABLE).screenshot({ path: join(out, "pin-table-csv.png") });
+    await ok();
+    // (KiCad's import puts a pin of a symbol with one unit in "all units")
+    const imported = await until(async () => (await pinIn(bob, "Pins", "2", 0))?.name === "SDA");
+    const after = await pinsOf(bob, "Pins");
+    await page.click("#undo");
+    const one = await until(async () => (await pinIn(bob, "Pins", "2"))?.name === "SCL");
+    await page.click("#undo");
+    const all = await until(async () => (await numbers(bob, "Pins")) === "1,2,3");
+    step("P5 the pin table: nothing changes until OK, which is one undo; someone else's edits stay; CSV out and in", {
+      single,
+      typed,
+      chosen,
+      added,
+      summary: /3 pins/.test(summary) && /No duplicates/.test(summary),
+      untouched,
+      applied,
+      merged: merged?.name === "SCL" && merged.type === "bidirectional" && merged.length === 7.62,
+      csv: /Number/.test(csv.split("\n")[0]) && csv.trim().split(/\r?\n/).length === 4,
+      says: /3 pins imported/.test(says),
+      imported,
+      everything: after.map((x) => x.number).join() === "1,2,4",
+      one,
+      all,
+      converged: await converge([alice, bob]),
+    }, { summary, merged, csv, says, after });
+  }
+
+  const dual = runs("T3") ? "Dual" : "TwoUnits";
+
+  // P6 units
+  if (runs("P6")) {
+    await pick(alice, dual);
+    await pick(bob, dual);
+    const sync = alice.page.locator('#canvas-tools [role=switch]:has-text("Sync Pins")');
+    const on = (await until(() => sync.isVisible(), 10000)) && (await sync.getAttribute("aria-checked")) === "true";
+    const draw = async (number, x, y) => {
+      await alice.page.click(toolButton("Draw Pins"));
+      await clickAt(alice, x, y);
+      await pinValues(alice, { Number: number, Name: `P${number}`, "Pin length": "2.54" });
+      await clickAt(alice, x, y);
+    };
+    const stop = () => ev(alice, () => window.sharedcopperLibrary.tools.setDrawPins(false));
+    const having = (key, value, n) => until(async () => (await pinsOf(bob, dual)).filter((x) => x[key] === value).length === n);
+    await draw("9", -10.16, 5.08);
+    // (KiCad gives the other unit's a number of its own, to be changed)
+    const everywhere = await until(async () => !!(await pinIn(bob, dual, "9")) && !!(await pinIn(bob, dual, "9-UB", 2)));
+    await stop();
+    // Unit B's pin 2 is where this one goes: KiCad asks
+    await draw("8", -10.16, -2.54);
+    const asks = await alice.page.waitForSelector("#pin-occupied[open]", { timeout: 10000 }).then(() => alice.page.textContent("#pin-occupied"), () => "");
+    if (asks) {
+      await alice.page.screenshot({ path: join(out, "pin-occupied.png") });
+      await alice.page.click("#pin-occupied button:text-is('Cancel')");
+    }
+    await stop();
+    const dropped = !(await pinsOf(alice, dual)).some((x) => x.number === "8");
+    await sync.click();
+    await until(async () => (await sync.getAttribute("aria-checked")) === "false");
+    await draw("7", -10.16, -5.08);
+    const alone = await having("number", "7", 1);
+    await stop();
+    await alice.page.screenshot({ path: join(out, "units.png") });
+    await sync.click();
+    await pickPin(alice, dual, "9");
+    await alice.page.keyboard.press("e");
+    await pinValues(alice, { Name: "BOTH" });
+    const both = await having("name", "BOTH", 2);
+    step("P6 with Sync Pins on, a pin is made and changed in every unit, and one where another unit has a pin asks first; off, in one unit", {
+      on,
+      everywhere,
+      asks: /already occupied by another pin, in Unit B\./.test(asks) && /Sync Pins/.test(asks),
+      dropped,
+      alone,
+      both,
+      converged: await converge([alice, bob]),
+    }, { on, asks, pins: await pinsOf(bob, dual) });
+  }
+
+  // P7 a derived symbol
+  if (runs("P7")) {
+    await pick(alice, "Derived");
+    const none = await until(async () => (await toolsShown(alice)).length === 0, 10000);
+    await alice.page.keyboard.press("p");
+    const drawing = await ev(alice, () => window.sharedcopperLibrary.tools.drawPins);
+    await pick(alice, "Pins");
+    step("P7 a derived symbol's pins are its parent's: no pin tools on it", { none, drawing: drawing === false, converged: await converge([alice, bob]) }, { tools: await toolsShown(alice), drawing });
+  }
+
   // T11 a viewer
-  {
+  if (runs("T11")) {
     const vera = testAccount(dataDir, { login: "vera", name: "Vera", role: "viewer" });
     const ctx = await viewer(vera);
     const p = await openLibrary("Vera", { ctx });
-    await pick(p, "Dual");
+    await pick(p, dual);
     const controls = await ev(p, () => ({ badge: !document.getElementById("view-only").hidden, add: document.getElementById("part-new").hidden, undo: document.getElementById("undo").hidden, actions: document.querySelectorAll("#part-info .lib-actions").length }));
+    // The pins are there to look at
+    await pick(p, "Pins");
+    await pickPin(p, "Pins", "1");
+    const looks = await until(async () => /Pin Number/.test(await p.page.textContent("#item-info")), 10000);
+    const entries = await ev(p, () => [...document.querySelectorAll("#item-info input")].every((e) => e.readOnly) && !document.querySelector("#item-info .props-actions"));
+    await p.page.keyboard.press("Delete");
+    await p.page.click(toolButton("Pin Table…"));
+    await opened(p, TABLE);
+    const table = await ev(p, () => ({ rows: document.querySelectorAll("#pin-table tbody tr").length, buttons: document.querySelectorAll("#pin-table .props-actions button").length, ok: document.querySelector("#pin-table [type=submit]").textContent }));
+    await p.page.locator(TABLE).screenshot({ path: join(out, "pin-table-viewer.png") });
+    await p.page.click(`${TABLE} [type=submit]`);
+    await shut(p, TABLE);
+    await pick(p, dual);
     const before = await listed(alice);
     const edit = await ev(p, () => window.sharedcopperLibrary.editor.edit({ op: "delete", kiid: window.sharedcopperLibrary.editor.current.kiid }));
     // Past the page's own checks: the server must refuse too
@@ -564,16 +987,17 @@ try {
     step("T11 a viewer sees the library and can't change it: in the page, through the socket, or with a file", {
       badge: controls.badge,
       controls: controls.add && controls.undo && controls.actions === 0,
+      pins: looks === true && entries && table.rows > 0 && table.buttons === 0 && table.ok === "Done" && (await numbers(alice, "Pins")) === "1,2,3",
       edit: /read-only/.test(edit),
       socket: socket.includes("welcome") && socket.includes("reject"),
       upload: bad.status === 403,
       unchanged: (await listed(alice)).join() === before.join(),
       converged: await converge([alice, bob]),
-    }, { controls, edit, socket, status: bad.status });
+    }, { controls, looks, entries, table, edit, socket, status: bad.status });
   }
 
   // T12 KiCad's own
-  {
+  if (runs("T12")) {
     const root = libraryUrl.slice(0, libraryUrl.indexOf("/-/"));
     const p = await openLibrary("Alice", { ctx: aliceCtx, url: `${root}/-/symbols?kicad=Device&symbol=R` });
     const at = await shown(p);
@@ -605,8 +1029,8 @@ try {
   }
 
   // T13 phone width
-  {
-    const phone = await openLibrary("Alice", { url: `${libraryUrl}?symbol=Dual`, context: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } });
+  if (runs("T13")) {
+    const phone = await openLibrary("Alice", { url: `${libraryUrl}?symbol=${dual}`, context: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } });
     const fit = await ev(phone, () => {
       const canvas = document.getElementById("canvas").getBoundingClientRect();
       const cut = [...document.querySelectorAll("header button, header a, #part-new, #part-filter, #canvas-bar button, #part-info button")]
@@ -618,17 +1042,47 @@ try {
     await row(phone, "TwoStyles").scrollIntoViewIfNeeded();
     await row(phone, "TwoStyles").tap();
     const picked = await until(async () => (await shown(phone)) === "TwoStyles", 15000);
+    // The dialogs at this width
+    const width = async (id) => {
+      await opened(phone, id);
+      const box = await ev(phone, (q) => {
+        const d = document.querySelector(q);
+        const r = d.getBoundingClientRect();
+        const cut = [...d.querySelectorAll("button, input")]
+          .filter((e) => e.offsetParent && !e.closest(".ft-scroll") && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1))
+          .map((e) => e.textContent || e.ariaLabel || e.id);
+        return { left: r.left, right: r.right, cut };
+      }, id);
+      await phone.page.screenshot({ path: join(out, `phone-${id.slice(1)}.png`) });
+      await ev(phone, (q) => document.querySelector(q).close("cancel"), id);
+      await shut(phone, id);
+      return box;
+    };
+    await row(phone, "Pins").scrollIntoViewIfNeeded();
+    await row(phone, "Pins").tap();
+    await until(async () => (await shown(phone)) === "Pins", 15000);
+    await ev(phone, () => window.sharedcopperLibrary.view.drawn());
+    await phone.page.locator(toolButton("Pin Table…")).tap();
+    const table = await width(TABLE);
+    await phone.page.locator("#canvas").scrollIntoViewIfNeeded();
+    const c = await at(phone, ...middle(await pinIn(phone, "Pins", "1")));
+    await phone.page.touchscreen.tap(c.x, c.y);
+    const tapped = await selects(phone, 1);
+    await phone.page.locator('#item-info button:text-is("Pin Properties…")').tap();
+    const properties = await width(PIN);
     await phone.ctx.close();
     step("T13 phone width: nothing is cut off, the canvas has room, and a tap picks a symbol", {
       scroll: fit.scroll <= fit.width + 1,
       canvas: fit.canvas[0] >= 300 && fit.canvas[1] >= 200,
       cut: fit.cut.length === 0,
       picked,
-    }, fit);
+      tapped,
+      dialogs: [table, properties].every((b) => b.left >= -1 && b.right <= fit.width + 1 && !b.cut.length),
+    }, { ...fit, table, properties });
   }
 
   // T14 the library gone
-  {
+  if (runs("T14")) {
     const sent = await upload({}, [LIBRARY]);
     const says = await Promise.all([alice, bob].map((p) => until(async () => /removed from the project/.test(await p.page.textContent("#placeholder")) && p.page.locator("#placeholder").isVisible(), 20000)));
     const editable = await ev(alice, () => window.sharedcopperLibrary.editor.editable);
