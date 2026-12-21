@@ -7,6 +7,7 @@
 import difflib
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -72,6 +73,15 @@ def check(name, problem):
     print(f"FAIL {name}: {problem}" if problem else f"ok   {name}")
 
 
+def released(files):
+    """Without what KiCad 10 always writes its own way: its version, no empty unit (the pinned KiCad writes one), and
+    another order of a unit's equal-looking items (two arcs, say)."""
+    lines = re.compile(rb'^\t\(generator_version "[^"]*"\)\n|^\t+\(symbol "[^\n]*_\d+_\d+"\)\n', re.M)
+    items = re.compile(rb"(?:^\t{3}\([^\n]*\n(?:^\t{4,}[^\n]*\n)*(?:^\t{3}\)\n)?)+", re.M)
+    item = re.compile(rb"^\t{3}\([^\n]*\n(?:^\t{4,}[^\n]*\n)*(?:^\t{3}\)\n)?", re.M)
+    return {f: items.sub(lambda m: b"".join(sorted(item.findall(m[0]))), lines.sub(b"", data)) for f, data in files.items()}
+
+
 def differ(a, b):
     """What is different between two libraries' files ("": nothing)."""
     if not a or not b:
@@ -100,5 +110,5 @@ for lib in libs:
     check(f"{lib}: written as kicad-cli writes it", differ(now, tree("oracle", "out", lib)))
     check(f"{lib}: edited, then read by kicad-cli and written the same", differ(edited(native), tree("oracle", "out", "edited-" + lib)))
     check(f"{lib}: exported for KiCad 10.0 the same by native and wasm", differ(v10, tree("wasm", lib, "v10")))
-    check(f"{lib}: the export read by KiCad 10.0.8 and written the same", differ(v10, tree("kicad10", "out", lib)))
+    check(f"{lib}: the export read by KiCad 10.0.8 and written the same", differ(released(v10), released(tree("kicad10", "out", lib))))
 sys.exit(1 if failed else 0)

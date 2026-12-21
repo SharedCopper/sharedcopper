@@ -6,7 +6,8 @@
 #     copy, and one opened from the save, is the same document (sym_edit_script.h); native == wasm.
 #  2. The library written without an edit is what the pristine pinned kicad-cli writes when it upgrades the same
 #     library, and kicad-cli reads the edited one and writes the same files.
-#  3. Exported for KiCad 10.0, a real KiCad 10.0.8 opens it and writes the same files.
+#  3. Exported for KiCad 10.0, a real KiCad 10.0.8 opens it and writes the same files
+#     (but for its version, and units with nothing in them, which it leaves out).
 #
 #   scripts/library-editor/smoke.sh
 # Output: build/library-editor/ (libs/ and scripts/: the inputs; <side>/<library>/: result.json, now/, v10/;

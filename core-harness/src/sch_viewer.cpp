@@ -1097,7 +1097,7 @@ bool SHAREDCOPPER::SchViewerRender( int aViewer, bool aForce )
         GAL_DRAWING_CONTEXT ctx( v->gal );
         v->view->ClearTargets();
 
-        // The symbol editor's axes: a symbol is placed by its origin
+        // The symbol editor's grid and axes: a symbol is placed by its origin, and its pins on the grid
         if( !v->sch )
             v->gal->DrawGrid();
 
@@ -1461,6 +1461,7 @@ int SHAREDCOPPER::SymViewerCreate( int aLib, int aWidth, int aHeight, int aCanva
     SymViewerFreeAllOf( aLib );
     createView( v.get() );
     v->gal->SetAxesEnabled( true );
+    v->gal->SetGridVisibility( true );
 
     if( v->gpu )
         v->gpu->SetDrawGrid( true );

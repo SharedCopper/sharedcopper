@@ -281,14 +281,14 @@ export class LibraryEditor<Row extends PartRow> {
       "div",
       { className: "lib-actions", role: "group", "aria-label": `Edit ${row.name}` },
       h("button", { type: "button", text: "Rename…", onclick: () => this.rename(row) }),
-      h("button", { type: "button", text: "Duplicate", onclick: () => void this.edit({ op: "duplicate", kiid: row.kiid }) }),
+      h("button", { type: "button", text: "Duplicate", onclick: () => void this.act({ op: "duplicate", kiid: row.kiid }) }),
       remove,
     );
     remove.addEventListener("click", () => {
       const more = this.d.kind.goWith(row, this.rows);
       const also = more.length === 1 ? ` ${more[0].name} is derived from it and goes too.` : more.length ? ` The ${more.length} ${this.d.kind.noun}s derived from it go too.` : "";
       const no = h("button", { type: "button", text: "Cancel", onclick: () => (box.replaceWith(this.actions(row)), this.focusDelete()) });
-      const yes = h("button", { type: "button", className: "primary-btn", text: "Delete", onclick: () => void this.edit({ op: "delete", kiid: row.kiid }) });
+      const yes = h("button", { type: "button", className: "primary-btn", text: "Delete", onclick: () => void this.act({ op: "delete", kiid: row.kiid }) });
       box.replaceChildren(h("p", { className: "lib-confirm", text: `Delete ${row.name}?${also} You can undo this.` }), no, yes);
       no.focus();
     });
@@ -312,10 +312,8 @@ export class LibraryEditor<Row extends PartRow> {
     } catch (err) {
       r = { ok: false, error: String(err) } as typeof r;
     }
-    if (!r.ok) {
-      this.d.status(r.error ?? "That didn't work.");
-      return r.error ?? "That didn't work.";
-    }
+    if (!r.ok) return r.error ?? "That didn't work.";
+    this.d.status("Ready");
     await this.refresh();
     const made = r.kiid ? this.rows.find((x) => x.kiid === r.kiid) : undefined;
     if (made) {
@@ -324,6 +322,12 @@ export class LibraryEditor<Row extends PartRow> {
     }
     if (this.current) this.items.get(this.current.kiid)?.scrollIntoView({ block: "nearest" });
     return "";
+  }
+
+  /** An edit made without a dialog, so the status bar says why it didn't work. */
+  private async act(e: PartEdit) {
+    const error = await this.edit(e);
+    if (error) this.d.status(error);
   }
 
   private newPart() {

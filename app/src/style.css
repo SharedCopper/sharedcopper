@@ -2281,6 +2281,10 @@ body.project:not(.showing-board) #selection-panel {
   overflow-wrap: anywhere;
 }
 
+.lib-open {
+  color: var(--accent);
+}
+
 .lib-open[hidden],
 .lib-state:empty {
   display: none;

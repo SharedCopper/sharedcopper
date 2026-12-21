@@ -204,6 +204,8 @@ async function open() {
   const there = await editor.open(rows, wanted);
   await view.drawn();
   loading.finish("draw");
+  // (It covers the canvas, and is for what went wrong)
+  $("placeholder").hidden = true;
   document.body.classList.remove("lib-loading");
   status(there ? "Ready" : `${wanted} isn't in this library.`);
   // For the browser tests (app/test/library-editor.mjs)

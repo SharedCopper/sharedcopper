@@ -43,8 +43,8 @@ const NOUNS: Record<string, [string, string]> = {
   SCH_SYMBOL: ["symbol", "symbols"],
   symbol: ["symbol", "symbols"],
   SchematicSymbol: ["symbol", "symbols"],
-  LIB_SYMBOL: ["library symbol", "library symbols"],
-  library_symbol: ["library symbol", "library symbols"],
+  LIB_SYMBOL: ["symbol", "symbols"],
+  library_symbol: ["symbol", "symbols"],
   SCH_PIN: ["pin", "pins"],
   SCH_FIELD: ["field", "fields"],
   SCH_SHEET: ["sheet", "sheets"],
@@ -129,7 +129,7 @@ function verbOf(op: { kind: string; props?: string[] }, noun: string) {
   }
   const props = op.props ?? [];
   if (props.length && props.every((p) => MOVE_PROPS.has(p))) return "moved";
-  if (noun === "library symbol" && props.length === 1 && props[0] === "name") return "renamed";
+  if (noun === "symbol" && props.length === 1 && props[0] === "name") return "renamed";
   // (a footprint changes side only by flipping, which also mirrors its orientation)
   if (noun === "footprint" && props.includes("Layer")) return "flipped";
   if (props.includes("Orientation") || props.includes("Angle")) return "rotated";

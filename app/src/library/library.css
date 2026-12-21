@@ -145,6 +145,11 @@
   display: none;
 }
 
+.lib-choice .segmented button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .lib-choice {
   display: inline-flex;
   align-items: center;

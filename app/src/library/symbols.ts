@@ -73,7 +73,7 @@ export class SymbolKind implements PartKind<LibSymbolRow> {
       n = gone.size;
       for (const r of rows) if (gone.has(r.parent)) gone.add(r.kiid);
     }
-    return rows.filter((r) => r !== row && gone.has(r.kiid));
+    return rows.filter((r) => r.kiid !== row.kiid && gone.has(r.kiid));
   }
 
   tag(row: LibSymbolRow) {

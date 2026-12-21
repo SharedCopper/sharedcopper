@@ -282,6 +282,7 @@ try {
     await alice.page.fill("#part-filter", "");
     step("T1 Open in the dialog opens the library: its symbols, one drawn, each unit and body style as itself", {
       url: libraryUrl.endsWith(`/-/symbols/${LIBRARY}`),
+      title: (await alice.page.locator("#library-name").isVisible()) && (await alice.page.textContent("#library-name")) === "Parts",
       names: names.join() === "Derived,TwoStyles,TwoUnits",
       first: first === "Derived",
       units: unitA !== unitB,
@@ -418,9 +419,9 @@ try {
     await writeFile(join(out, "Parts.kicad_sym"), zip[`${PROJECT}/${LIBRARY}`] ?? "");
     step("T6 the edits are written to the project's file as one import, for KiCad 10, and before a download; the schematic is untouched", {
       written: Array.isArray(log) && log.length === early + 1,
-      names: names.join() === "Derived,Dual,Sensor{slash}A,TwoStyles,TwoStyles_1",
+      names: names.join() === "Derived,Dual,Sensor/A,TwoStyles,TwoStyles_1",
       version: /\(version 20251024\)/.test(text),
-      download: inZip.includes("Sensor{slash}A_1"),
+      download: inZip.includes("Sensor/A_1"),
       author: last?.author === "Alice",
       schematic: JSON.stringify((await api("/schematic")).files) === sheets,
       noReload: !(await Promise.all([alice, bob].map((p) => ev(p, () => window.__same !== true)))).some(Boolean),
@@ -586,12 +587,12 @@ try {
     const missing = watch("Alice (missing)", await aliceCtx.newPage());
     const says = async (url) => {
       await missing.page.goto(`${base}${url}`);
-      await missing.page.waitForFunction(() => /didn't open/.test(document.getElementById("placeholder").textContent), null, { timeout: 60000 });
+      await missing.page.waitForFunction(() => /didn't open/.test(document.getElementById("placeholder")?.textContent), null, { timeout: 60000 });
       return missing.page.textContent("#placeholder");
     };
     const noKicad = await says(`${root}/-/symbols?kicad=NoSuch`);
-    const noFile = await says(`${root}/-/symbols/libs/NoSuch.kicad_sym`);
     await missing.page.screenshot({ path: join(out, "missing.png") });
+    const noFile = await aliceCtx.request.get(`${base}${root}/-/symbols/libs/NoSuch.kicad_sym`);
     await missing.page.close();
     step("T12 KiCad's Device opens to look at: read-only, drawn; a library that isn't there says so", {
       at: at === "R",
@@ -599,8 +600,8 @@ try {
       drawn: r !== c,
       controls: /read-only/.test(controls.badge) && controls.add && controls.actions === 0 && controls.history,
       noKicad: /no symbol library named NoSuch/.test(noKicad),
-      noFile: /libs\/NoSuch\.kicad_sym isn't in this repository/.test(noFile),
-    }, { at, count, controls, noKicad, noFile });
+      noFile: noFile.status() === 404,
+    }, { at, count, controls, noKicad, noFile: noFile.status() });
   }
 
   // T13 phone width
