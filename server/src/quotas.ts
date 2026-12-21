@@ -144,6 +144,8 @@ export interface QuotasOptions {
   inUse: () => Iterable<string>;
   /** The repo document @a docId is in (main.ts docRepoId), or null. */
   docRepo: (docId: string) => string | null;
+  /** The user whose own library document @a docId is, or null. */
+  docUser?: (docId: string) => string | null;
   /** Whether the server has AI on (AI; plans/ai-allowance.md): personal orgs' usage shows their AI credits. */
   ai?: boolean;
   /** A repo's measured size is kept this long before it's measured again, unless it changed (ms). */
@@ -240,15 +242,17 @@ export class Quotas {
     return total;
   }
 
-  /** The bytes of the libraries of the user whose personal org @a orgId is. */
+  /** The bytes of the libraries of the user whose personal org @a orgId is, with the documents of those they edited. */
   private async libraryBytes(orgId: string): Promise<number> {
+    const user = (await this.opts.accounts.orgById(orgId))?.personalOf;
+    if (!user) return 0;
     const row = await this.opts.accounts.drizzle
       .select({ bytes: sql`coalesce(sum(${t.userLibraryFiles.bytes}), 0)`.mapWith(Number) })
       .from(t.userLibraryFiles)
       .innerJoin(t.organization, eq(t.organization.personalOf, t.userLibraryFiles.userId))
       .where(eq(t.organization.id, orgId))
       .get();
-    return row?.bytes ?? 0;
+    return (row?.bytes ?? 0) + (await this.opts.meter.bytes([`users/${user}/lib`]));
   }
 
   /** The ms org @a orgId's jobs ran in the month that time @a at is in. */
@@ -282,8 +286,11 @@ export class Quotas {
     return (row?.milli ?? 0) / 1000;
   }
 
-  /** The org document @a docId's repo is in, or null (no such document, or a --doc one). */
+  /** The org document @a docId's repo is in (a user's own library: their personal org), or null (no such document, or a
+   *  --doc one). */
   async docOrg(docId: string): Promise<string | null> {
+    const user = this.opts.docUser?.(docId);
+    if (user) return (await this.opts.accounts.personalOrg(user))?.id ?? null;
     const repo = this.opts.docRepo(docId);
     return repo ? ((await this.opts.accounts.repo(repo))?.orgId ?? null) : null;
   }

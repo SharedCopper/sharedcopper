@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The library editor's page (repo-urls.ts: /<org>/<repo>/-/symbols/<library path>, or ?kicad=<name> for one of KiCad's
-// libraries): finds the library, joins its document (or reads KiCad's), and puts the editor (editor.ts), the canvas, and
+// libraries, and /settings/symbols/<name> for one of the user's own): finds the library, joins its document (or reads KiCad's), and puts the editor (editor.ts), the canvas, and
 // the history around it. plans/symbol-editor.md
 
 // (First: the feedback dialog's recent errors start here)
@@ -20,7 +20,8 @@ import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
 import type { EditResult, LibSymbolDisplay, LibSymbolRow } from "../protocol";
 import { attachTooltip } from "../schematic/drawing-bar";
-import { libraryProjects, parseLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
+import { userLibrariesChanged } from "../libraries";
+import { libraryProjects, parseLibraryPage, parseUserLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
 import { checkSymbol, updateSymbolFields } from "./symbol-checks";
 import { symbolProperties } from "./symbol-properties";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
@@ -56,8 +57,22 @@ function failed(text: string) {
   document.body.classList.add("lib-failed");
 }
 
-/** Where the library is: a project's file, or one of KiCad's. */
-type Found = { project: string; path: string } | { kicad: string };
+/** Where the library is: a project's file, a user's own, or one of KiCad's. */
+type Found = { project: string; path: string } | { user: string; path: string } | { kicad: string };
+
+/** Its message is shown as it is. */
+class NoSuchLibrary extends Error {}
+
+/** One of the signed-in user's own libraries, by its path among their files. */
+async function findOwn(path: string): Promise<Found> {
+  const { user, files } = await api<{ user: string; files: { path: string }[] }>("/api/me/libraries").catch((e: Error & { status?: number }) => {
+    throw e.status === 401 ? new Error("Sign in to open your own libraries.") : e;
+  });
+  if (!files.some((f) => f.path === path || f.path.startsWith(`${path}/`))) {
+    throw new NoSuchLibrary(`You don't have a library named ${path.replace(/^libs\/|\.kicad_sym$/g, "")}. Only the person it belongs to can open it.`);
+  }
+  return { user, path };
+}
 
 async function find(page: LibraryPageUrl, repo: RepoInfo): Promise<Found> {
   if (!page.library) {
@@ -72,10 +87,11 @@ async function find(page: LibraryPageUrl, repo: RepoInfo): Promise<Found> {
   throw new Error(`${page.library} isn't in this repository.`);
 }
 
-function crumbs(repo: RepoInfo, name: string) {
+function crumbs(repo: RepoInfo | null, name: string) {
   const link = (text: string, href: string) => h("a", { className: "repo-crumb", href, text });
   const sep = () => h("span", { className: "repo-crumb-sep", "aria-hidden": "true", text: "/" });
-  $("repo-crumbs").replaceChildren(link(repo.org, `/${encodeURIComponent(repo.org)}`), sep(), link(repo.name, repo.url), sep());
+  if (!repo) $("repo-crumbs").replaceChildren(h("span", { className: "repo-crumb", text: "Your libraries" }), sep());
+  else $("repo-crumbs").replaceChildren(link(repo.org, `/${encodeURIComponent(repo.org)}`), sep(), link(repo.name, repo.url), sep());
   $("library-name").textContent = name;
   document.title = `${name} · SharedCopper`;
 }
@@ -97,6 +113,23 @@ function showPeople(session: CollabSession) {
   $("sync").textContent = session.ended ? "" : !session.connected ? `Reconnecting…${n ? ` ${plural(n, "change")} waiting` : ""}` : n ? "Saving…" : "Saved";
 }
 
+/** The user's other pages in this browser (a schematic's chooser) read their libraries again soon after an edit here. */
+function announceEdits(session: CollabSession) {
+  let told = session.serverSeq;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tell = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (session.serverSeq === told) return;
+    told = session.serverSeq;
+    userLibrariesChanged();
+  };
+  session.onChange(() => {
+    if (session.serverSeq !== told) timer ??= setTimeout(tell, 3000);
+  });
+  window.addEventListener("pagehide", tell);
+}
+
 /** KiCad's library @a name, as the server has it (scripts/symlib/). */
 async function kicadLibrary(name: string) {
   const res = await fetch(`/symlib/libs/${encodeURIComponent(name)}.json`);
@@ -107,13 +140,14 @@ async function kicadLibrary(name: string) {
 }
 
 async function open() {
-  const page = parseLibraryPage(location.pathname);
-  if (!page) throw new Error("This address isn't a library's.");
+  const own = parseUserLibraryPage(location.pathname);
+  const page = own ? null : parseLibraryPage(location.pathname);
+  if (!own && !page) throw new Error("This address isn't a library's.");
   const ready = startCore(client, "kicad-web-core").then(() => loading.finish("start"));
   // (Whichever fails first is what the page says; the other mustn't be an unhandled rejection)
   ready.catch(() => {});
-  const repo = await api<RepoInfo>(`/api/repos/${encodePath(page.repo)}`);
-  const found = await find(page, repo);
+  const repo = page && (await api<RepoInfo>(`/api/repos/${encodePath(page.repo)}`));
+  const found = own ? await findOwn(own) : await find(page!, repo!);
   const name = "kicad" in found ? found.kicad : found.path.split("/").pop()!.replace(/\.kicad_sym(dir)?$/i, "");
   crumbs(repo, name);
   loading.details({ name });
@@ -128,7 +162,7 @@ async function open() {
     $("official").hidden = false;
   } else {
     const user = await resolveName(params);
-    const s = (session = new CollabSession(client, { doc: `lib:${found.project}/${found.path}`, name: user, color: params.get("color") || colorFor(user), kind: "library" }));
+    const s = (session = new CollabSession(client, { doc: "user" in found ? `ulib:${found.user}/${found.path}` : `lib:${found.project}/${found.path}`, name: user, color: params.get("color") || colorFor(user), kind: "library" }));
     const welcome = await s.connect(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`);
     if (!welcome.board) throw new Error("the server's first welcome has no library");
     loading.finish("receive");
@@ -322,7 +356,11 @@ async function open() {
     people();
     const box = $<HTMLDetailsElement>("history");
     box.hidden = false;
-    if (!("kicad" in found)) new LibraryHistory(s, found, box, status);
+    if (!("kicad" in found)) {
+      const history = "user" in found ? "/api/me/libraries/history" : `/api/projects/${encodeURIComponent(found.project)}/library/history`;
+      new LibraryHistory(s, { history, path: found.path, own: "user" in found }, box, status);
+    }
+    if ("user" in found) announceEdits(s);
   }
 
   const wanted = params.get("symbol");
@@ -339,5 +377,5 @@ async function open() {
 
 open().catch((e) => {
   console.error(e);
-  failed(e instanceof DocumentDeletedError ? e.message : `Couldn't open this library: ${(e as Error).message}`);
+  failed(e instanceof DocumentDeletedError || e instanceof NoSuchLibrary ? e.message : `Couldn't open this library: ${(e as Error).message}`);
 });

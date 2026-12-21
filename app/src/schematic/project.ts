@@ -35,7 +35,7 @@ import { SchematicFilterPanel } from "./filter-panel";
 import { SchematicInspector } from "./inspector";
 import { FootprintLibrary } from "../collab/footprints";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
-import { isLibraryFile, PageLibraries } from "../libraries";
+import { isLibraryFile, PageLibraries, type LibraryPages } from "../libraries";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { describeHit, SchematicPane, type Viewport } from "./pane";
 
@@ -103,8 +103,8 @@ export async function openProject(opts: {
   deleted(text: string): void;
   describe(text: string): void;
   onRenderer(info: RendererInfo): void;
-  /** The library editor's pages, in a repo (library-tables-dialog.ts). */
-  libraryEditor: { project(path: string): string; kicad(name: string): string } | null;
+  /** The library editor's pages. */
+  libraryEditor: LibraryPages;
   /** The schematic arrived from the server, then the core opened it. */
   onStep?(step: "receive" | "open"): void;
 }) {
@@ -256,7 +256,7 @@ export async function openProject(opts: {
   drawingBar = new DrawingBar(tools.drawing, $("sch-draw"), $("sch-draw-hint"), $("sch-stage"));
   // eeschema's symbol chooser over the pinned symbol libraries the server serves (/symlib/)
   const symbols = new SymbolLibrary(client, new URL("/symlib/", location.href).href);
-  const chooser = new SymbolChooser(symbols);
+  const chooser = new SymbolChooser(symbols, opts.libraryEditor);
   tools.drawing.chooseSymbol = (power) => chooser.choose(power);
   // The Properties panel (eeschema's, in place of its properties dialogs), read again after every op
   let changeSymbols: ChangeSymbolsPanel | null = null;

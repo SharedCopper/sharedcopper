@@ -2282,11 +2282,18 @@ body.project:not(.showing-board) #selection-panel {
   overflow-wrap: anywhere;
 }
 
-.lib-open {
+.lib-open,
+.sym-open {
   color: var(--accent);
 }
 
+.sym-open {
+  justify-self: start;
+  font-size: 12px;
+}
+
 .lib-open[hidden],
+.sym-open[hidden],
 .lib-state:empty {
   display: none;
 }

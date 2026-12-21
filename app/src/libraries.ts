@@ -15,6 +15,33 @@ import type { FootprintCatalog, FpIndex, LibraryKind, LibraryScope, OfficialLibr
 /** A library table's file name. */
 export const TABLE_FILE: Record<LibraryKind, string> = { symbol: "sym-lib-table", footprint: "fp-lib-table" };
 
+/** Where each side's libraries are, as a table's URIs write it. */
+export const ROOT = { project: "${KIPRJMOD}", user: "${SHAREDCOPPER_USER_LIBS}" } as const;
+
+/** The path under its side's folder a row's URI names, or null (an official library, or somewhere else). */
+export function pathOf(side: keyof typeof ROOT, uri: string): string | null {
+  const m = (side === "project" ? /^\$[{(]KIPRJMOD[)}]\/(.+?)\/*$/ : /^\$\{SHAREDCOPPER_USER_LIBS\}\/(.+?)\/*$/).exec(uri);
+  return m && !m[1].split("/").includes("..") ? m[1] : null;
+}
+
+/** The symbol editor's pages, each at @a symbol if there is one: a project's library by its path, the user's own by its
+ *  path, and one of KiCad's. Null: this page is outside a repo. */
+export interface LibraryPages {
+  project(path: string, symbol?: string): string | null;
+  user(path: string, symbol?: string): string;
+  kicad(name: string, symbol?: string): string | null;
+}
+
+/** The channel a user's pages in this browser tell each other on that their own libraries changed. */
+const CHANNEL = "sharedcopper.libraries";
+
+/** The user's own libraries changed here (the symbol editor): their other pages read them again. */
+export function userLibrariesChanged() {
+  const channel = new BroadcastChannel(CHANNEL);
+  channel.postMessage("changed");
+  channel.close();
+}
+
 /** A file only libraries are made of: an import of these alone is taken into open pages without reloading them. */
 export const isLibraryFile = (path: string) => /(^|\/)(sym-lib-table|fp-lib-table)$/.test(path) || /\.(kicad_sym|kicad_mod)$/i.test(path);
 
@@ -64,7 +91,7 @@ export class PageLibraries {
   /** The imports taken in (a project's schematic and board both tell the page of each). */
   private readonly imports = new Map<string, Promise<void>>();
   /** The user's other tabs: their libraries changed there. */
-  private readonly channel = new BroadcastChannel("sharedcopper.libraries");
+  private readonly channel = new BroadcastChannel(CHANNEL);
 
   private constructor(private readonly core: CoreClient) {
     this.channel.onmessage = () => {
@@ -197,7 +224,7 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
   readonly libraries: PageLibraries;
   private loading: Promise<Index> | null = null;
   /** The own libraries by nickname. */
-  private own = new Map<string, LibraryScope>();
+  private own = new Map<string, { scope: keyof typeof ROOT; uri: string }>();
   private ownRows: Row[] = [];
   private officialRows: Row[] = [];
   private problems: string[] = [];
@@ -232,7 +259,7 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
     const index = await this.load();
     const { catalog, rows, hidden } = await this.readOwn();
     if (!catalog.ok) throw new Error(`${this.kind} libraries: ${catalog.error}`);
-    this.own = new Map(catalog.libs.map((l) => [l.nickname, l.scope]));
+    this.own = new Map(catalog.libs.map((l) => [l.nickname, l]));
     this.ownRows = rows.filter(([lib]) => !hidden.has(lib));
     const names = officialNicknames(catalog.official, index.libs.map((l) => l.name));
     this.officialRows = this.rowsOf(index).flatMap((r) => (names.get(r[0]) ?? []).map((n) => (n === r[0] ? r : ([n, ...r.slice(1)] as Row))));
@@ -257,11 +284,22 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
         const text = `${id} ${descr} ${keywords}`.toLowerCase();
         if (!words.every((w) => text.includes(w))) continue;
         const score = words.reduce((s, w) => s + (name.toLowerCase() === w ? 8 : id.includes(w) ? 3 : 1), 0);
-        out.push({ row, scope: rows === this.ownRows ? (this.own.get(lib) ?? "user") : "official", score });
+        out.push({ row, scope: rows === this.ownRows ? (this.own.get(lib)?.scope ?? "user") : "official", score });
       }
     const rank = { project: 0, user: 1, official: 2 };
     out.sort((a, b) => b.score - a.score || rank[a.scope] - rank[b.scope] || a.row[1].length - b.row[1].length || a.row[1].localeCompare(b.row[1]));
     return out.slice(0, limit);
+  }
+
+  /** The editor's page for the part @a name of the library @a nickname means here, or null. */
+  async pageOf(pages: LibraryPages, nickname: string, name: string): Promise<string | null> {
+    const own = this.own.get(nickname);
+    if (own) {
+      const path = pathOf(own.scope, own.uri);
+      return path && pages[own.scope](path, name);
+    }
+    const r = await this.core.request("sharedcopper.libs.v1.Find", { kind: this.kind, nickname });
+    return r.ok && r.official ? pages.kicad(r.official, name) : null;
   }
 
   /** An official library's files in the core (fetched once). */

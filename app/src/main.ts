@@ -42,7 +42,7 @@ import { IC } from "./collab/context-menu";
 import { resolveName } from "./collab/identity";
 import { startCollab, type CollabPage } from "./collab/ui";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
-import { libraryUrl, pageTargetOf, parseRepoPage, type PageTarget, type RepoInfo } from "./repo-urls";
+import { libraryUrl, pageTargetOf, parseRepoPage, userLibraryUrl, type PageTarget, type RepoInfo } from "./repo-urls";
 import { ShortcutsOverlay, typing } from "./shortcuts-overlay";
 import { setFeedbackPage, type Box, type FeedbackSurface } from "./feedback/hooks";
 import { editorFeedbackButton } from "./feedback/button";
@@ -765,10 +765,11 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     status,
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
-    libraryEditor:
-      repo && dirPath !== undefined
-        ? { project: (path) => libraryUrl(repo.url, "symbols", dirPath, path), kicad: (name) => `${repo.url}/-/symbols?kicad=${encodeURIComponent(name)}` }
-        : null,
+    libraryEditor: {
+      project: (path, symbol) => (repo && dirPath !== undefined ? libraryUrl(repo.url, "symbols", dirPath, path, symbol) : null),
+      user: (path, symbol) => userLibraryUrl("symbols", path, symbol),
+      kicad: (name, symbol) => repo && `${repo.url}/-/symbols?${new URLSearchParams({ kicad: name, ...(symbol ? { symbol } : {}) })}`,
+    },
     onRenderer: (r) => {
       if (r.fallback) status("WebGPU unavailable, using software canvas");
     },

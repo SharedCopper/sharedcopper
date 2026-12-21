@@ -76,10 +76,10 @@ import {
   parseLibraryDoc,
   pathInProject,
   readRecord,
-  reconcile,
   writeRecord,
   type LibraryRecord,
 } from "./library-docs.ts";
+import { mainAuthor, openLibrarySession, planLibrary, type OpenLibrary } from "./library-session.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, SymbolLibraryModel } from "./model.ts";
 import { DocSession } from "./session.ts";
@@ -99,14 +99,6 @@ export interface SheetInfo {
   parent: string;
   symbols: number;
   pageMils: [number, number];
-}
-
-/** An open library document, while an import runs. */
-interface OpenLibrary {
-  path: string;
-  dir: string;
-  doc: DocSession;
-  model: SymbolLibraryModel;
 }
 
 export type FileKind = "project" | "schematic" | "board" | "library" | "settings";
@@ -568,74 +560,22 @@ export class ProjectStore {
     }
     if (!files.size) return null;
     const t0 = performance.now();
-    const model = new SymbolLibraryModel(this.core, libraryOf(path)!.folder);
-    const dir = libraryDir(this.projectDir(id), path);
-    const hash = filesHash(files);
-    const log = (msg: string) => this.log(`library ${path} of project ${id}: ${msg}`);
-    if (!hasFileDocBase(dir, "base.json")) {
-      const h = model.fromFiles(files);
-      let first: Uint8Array;
-      try {
-        first = model.save(h);
-      } finally {
-        model.free(h);
-      }
-      // (As a schematic's: the base is what loading a save gives)
-      const again = model.load(first);
-      try {
-        writeFileDocBase(dir, "base.json", model.save(again));
-      } finally {
-        model.free(again);
-      }
-    }
-    const session = new DocSession({
+    const { session, unwritten } = openLibrarySession({
       core: this.core,
-      model,
-      id: docId,
-      name: posix.basename(path),
-      pro: null,
+      db: this.db,
       jobs: this.jobsFor?.(docId) ?? this.jobs,
-      storage: fileDocStorage(dir, { ext: ".json", baseFile: "base.json", names: new DbNameStore(this.db, docId), log }),
+      docId,
+      path,
+      dir: libraryDir(this.projectDir(id), path),
+      files,
+      changed: () => ({ author: this.imports(id).at(-1)?.author ?? "someone", source: { doc: `import:${id}`, seq: this.importCount(id), what: "Update files" } }),
       checkpointEvery: this.checkpointEvery,
       checkpointReplayMs: this.checkpointReplayMs,
-      log,
+      log: (msg) => this.log(`library ${path} of project ${id}: ${msg}`),
     });
-    const found = reconcile(readRecord(dir) ?? { path, written: { seq: 0, files: hash } }, hash);
-    let record = found.record;
-    if (found.state === "changed") {
-      const n = this.db.importCount(id);
-      const plan = this.planLibrary({ path, dir, doc: session, model }, files);
-      if (plan.ops.length) {
-        const r = session.applyImport(session.seq, plan.ops, this.imports(id).at(-1)?.author ?? "someone", { doc: `import:${id}`, seq: n, what: "Update files" });
-        if (!r.ok) throw new Error(`${path} changed, and the change doesn't apply: ${r.error}`);
-      }
-      log(`its file changed outside the document: ${plan.ops.length} op(s)`);
-      record = { path, written: { seq: session.seq, files: hash } };
-    }
-    writeRecord(dir, record);
-    if (session.seq !== record.written.seq) this.libraries.changed(docId);
+    if (unwritten) this.libraries.changed(docId);
     this.log(`library ${path} of project ${id} opened at seq ${session.seq} in ${(performance.now() - t0).toFixed(0)} ms`);
     return session;
-  }
-
-  /** The ops that make a library's document into its files @a files. */
-  private planLibrary({ path, doc, model }: OpenLibrary, files: Map<string, Uint8Array>): DocPlan {
-    const live = doc.copyNow();
-    try {
-      let target: number;
-      try {
-        target = model.fromFilesLike(live, files);
-      } catch (e) {
-        throw new ImportError(422, `KiCad couldn't read all of ${path}: ${(e as Error).message}`);
-      }
-      try {
-        return diffDocument(model, live, target, () => doc.copyNow());
-      } finally {
-        model.free(target);
-      }
-    } finally {
-      model.free(live);
-    }
   }
 
   /** Write a library's document into its project, if it has edits the project's file doesn't. */
@@ -680,7 +620,7 @@ export class ProjectStore {
             files: new Map([...files].map(([name, data]) => [pathInProject(path, folder, name), data])),
             remove: [...now.keys()].filter((name) => !files.has(name)).map((name) => pathInProject(path, folder, name)),
             source: LIBRARY_EDITS,
-            author: this.mainAuthor(doc, record.written.seq, seq),
+            author: mainAuthor(doc, record.written.seq, seq),
           },
           sch.doc,
           board?.doc ?? null,
@@ -696,20 +636,6 @@ export class ProjectStore {
       for (const l of others) l.release();
       lease.release();
     }
-  }
-
-  /** Who made most of a document's versions after @a from up to @a to (the latest, on a tie). */
-  private mainAuthor(doc: DocSession, from: number, to: number) {
-    const count = new Map<string, number>();
-    for (const v of doc.versions(from, to)) {
-      const a = v.author ?? "someone";
-      const n = (count.get(a) ?? 0) + 1;
-      count.delete(a);
-      count.set(a, n);
-    }
-    let best = "someone";
-    for (const [a, n] of count) if (n >= (count.get(best) ?? 0)) best = a;
-    return best;
   }
 
   /** Write every library of the project that has edits its file doesn't, before the project's files are read. */
@@ -1040,7 +966,7 @@ export class ProjectStore {
     for (const library of libraries) {
       if (!changedFiles.some((f) => libraryOf(f.path)?.path === library.path)) continue;
       const now = libraryFiles(library.path, Object.entries(projectFiles));
-      libraryPlans.push({ library, files: now, ops: now.size ? this.planLibrary(library, now).ops : [] });
+      libraryPlans.push({ library, files: now, ops: now.size ? planLibrary(library, now).ops : [] });
     }
 
     const result: ImportResult = {

@@ -80,6 +80,7 @@ libraries.
 1. Search by library, name, description, or keywords, and use arrow keys or click to preview a symbol.
 2. For multi-unit symbols, pick the unit under the preview; for symbols with alternate body styles (such as De Morgan),
    also pick the body style.
+   **Open in Symbol Editor** opens the symbol in its library, in a new tab.
 3. Optionally enable **Keep symbol** (places another copy immediately after clicking) or **Place all units**.
 4. Click **Place**, orient the symbol with `R`, `X`, or `Y`, and click on the sheet to place it (automatically
    annotated).

@@ -17,7 +17,7 @@
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import { scopeTag } from "../collab/footprints";
-import { LibraryList } from "../libraries";
+import { LibraryList, type LibraryPages } from "../libraries";
 import type { LibraryScope, SchSymbolPick, SymbolPreview, SymIndex } from "../protocol";
 
 /** A symbol the chooser lists (SymIndex's, and the own libraries', which have no value or footprint). */
@@ -77,6 +77,7 @@ export class SymbolChooser {
   private readonly image: HTMLImageElement;
   private readonly info: HTMLDivElement;
   private readonly unitRow: HTMLDivElement;
+  private readonly editor: HTMLAnchorElement;
   private readonly license: HTMLSpanElement;
   private readonly error: HTMLDivElement;
   private readonly keep: Switch;
@@ -91,7 +92,11 @@ export class SymbolChooser {
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
   private resolve: ((pick: SchSymbolPick | null) => void) | null = null;
 
-  constructor(private readonly library: SymbolLibrary) {
+  /** @a pages: the symbol editor's, to open the symbol in. */
+  constructor(
+    private readonly library: SymbolLibrary,
+    private readonly pages: LibraryPages,
+  ) {
     const id = `sym-chooser-${++ids}`;
     const d = (this.dialog = document.createElement("dialog"));
     d.id = "sch-symbol-chooser";
@@ -134,7 +139,8 @@ export class SymbolChooser {
     this.allUnits = new Switch("Place all units", false);
     const options = Object.assign(document.createElement("div"), { className: "sym-options" });
     options.append(this.keep.el, this.allUnits.el);
-    side.append(this.image, this.info, this.unitRow, options);
+    this.editor = Object.assign(document.createElement("a"), { className: "sym-open", target: "_blank", rel: "noopener", textContent: "Open in Symbol Editor", hidden: true });
+    side.append(this.image, this.info, this.editor, this.unitRow, options);
     body.append(this.list, side);
     this.error = Object.assign(document.createElement("div"), { className: "dlg-error" });
     this.error.setAttribute("role", "alert");
@@ -270,6 +276,7 @@ export class SymbolChooser {
 
   private showPreview(p: SymbolPreview | null) {
     this.preview = p;
+    void this.linkEditor(p);
     if (this.imageUrl) URL.revokeObjectURL(this.imageUrl);
     this.imageUrl = p?.ok && p.svg ? URL.createObjectURL(new Blob([p.svg], { type: "image/svg+xml" })) : "";
     this.image.src = this.imageUrl || "data:,";
@@ -299,6 +306,16 @@ export class SymbolChooser {
       this.unitRow.append(styles.el);
     }
     this.allUnits.el.hidden = !(p?.ok && p.units > 1);
+  }
+
+  /** The link to the symbol @a p in its library's editor (a new tab: the pick isn't lost). */
+  private async linkEditor(p: SymbolPreview | null) {
+    this.editor.hidden = true;
+    const href = p?.ok ? await this.library.pageOf(this.pages, p.lib, p.name).catch(() => null) : null;
+    if (this.preview !== p || !href) return;
+    this.editor.href = href;
+    this.editor.setAttribute("aria-label", `Open ${p!.lib}:${p!.name} in the symbol editor (new tab)`);
+    this.editor.hidden = false;
   }
 
   private finish() {

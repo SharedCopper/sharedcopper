@@ -72,9 +72,11 @@ app/test/{name}.mjs -> {name}
 core-harness/test/{name}-smoke.mjs -> {name}
 server/test/jobs-test.ts -> jobs
 server/test/user-libs-test.ts -> library-tables
-server/src/user-libs.ts -> library-tables
+server/src/user-libs.ts -> library-tables library-editor
 server/test/library-docs-test.ts -> library-editor
 server/src/library-docs.ts -> library-editor
+server/src/library-session.ts -> library-editor
+server/src/user-library-docs.ts -> library-editor library-tables
 server/test/jobs-test-worker.ts -> jobs
 
 # A feature's own code: its steps. Only modules nothing else builds on (core-harness: headers included by no other

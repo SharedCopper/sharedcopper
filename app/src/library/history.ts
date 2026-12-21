@@ -4,7 +4,8 @@
 // board's History panel groups them), and Restore, which brings a version back as a change of this user's: everyone gets
 // it, and one undo takes it back.
 //
-// Server side: /api/projects/<id>/library/history?path=<library> (server/src/main.ts historyApi()).
+// Server side: /api/projects/<id>/library/history?path=<library>, or /api/me/libraries/history?path=<library> for one of
+// the user's own (server/src/main.ts historyApi()).
 
 import { authorOf, groupVersions, localRange, localTime, plural, utcTime } from "../collab/history-panel";
 import type { ApplyOp, HistoryPage, VersionInfo } from "../collab/protocol";
@@ -23,7 +24,8 @@ export class LibraryHistory {
 
   constructor(
     private readonly session: CollabSession,
-    private readonly where: { project: string; path: string },
+    /** The history's address on the server, the library's path, and whether it's the user's own (nobody else's too). */
+    private readonly where: { history: string; path: string; own: boolean },
     host: HTMLDetailsElement,
     private readonly status: (text: string) => void,
   ) {
@@ -43,7 +45,7 @@ export class LibraryHistory {
   }
 
   private url(rest = "", query: Record<string, string> = {}) {
-    return `/api/projects/${encodeURIComponent(this.where.project)}/library/history${rest}?${new URLSearchParams({ path: this.where.path, ...query })}`;
+    return `${this.where.history}${rest}?${new URLSearchParams({ path: this.where.path, ...query })}`;
   }
 
   private say(text: string) {
@@ -92,7 +94,7 @@ export class LibraryHistory {
     }
     const no = h("button", { type: "button", text: "Cancel", onclick: () => this.confirm(null) });
     const yes = h("button", { type: "button", className: "primary-btn", text: "Restore", onclick: () => void this.restore(v.seq) });
-    item.append(h("div", { className: "lib-actions", role: "group", "aria-label": "Restore this version" }, h("p", { className: "lib-confirm", text: "Bring this version back for everyone? You can undo this." }), no, yes));
+    item.append(h("div", { className: "lib-actions", role: "group", "aria-label": "Restore this version" }, h("p", { className: "lib-confirm", text: `Bring this version back${this.where.own ? "" : " for everyone"}? You can undo this.` }), no, yes));
     this.cancel = no;
     return item;
   }

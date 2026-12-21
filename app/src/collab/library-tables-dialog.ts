@@ -11,7 +11,7 @@
 
 import type { CoreClient } from "../client";
 import type { HelpTopic } from "../help";
-import { PageLibraries, sha256Hex, TABLE_FILE } from "../libraries";
+import { PageLibraries, pathOf, ROOT, sha256Hex, TABLE_FILE, type LibraryPages } from "../libraries";
 import type { FpIndex, LibraryKind, LibraryRowStatus, LibraryTableRow, SymIndex } from "../protocol";
 import { Segmented, Switch } from "./controls";
 import { DialogShell } from "./dialog-shell";
@@ -30,8 +30,8 @@ export interface LibraryTablesDeps {
   core: CoreClient;
   /** The open project (null: a board alone, where only the user's own libraries apply). */
   project: { id: string; readOnly(): boolean } | null;
-  /** The library editor's pages (null: a page outside a repo): a project's library at its path, and one of KiCad's. */
-  editor: { project(path: string): string; kicad(name: string): string } | null;
+  /** The library editor's pages. */
+  editor: LibraryPages;
   official: Record<LibraryKind, Official>;
   /** The name this page goes by (the history's author). */
   user(): string;
@@ -70,7 +70,6 @@ interface Override {
 type Overrides = Partial<Record<LibraryKind, Record<string, Override>>>;
 
 const OVERRIDES = "overrides.json";
-const ROOT: Record<Side, string> = { project: "${KIPRJMOD}", user: "${SHAREDCOPPER_USER_LIBS}" };
 /** KiCad's default global table: one row that nests its table of the official libraries. */
 const stockRow = (kind: LibraryKind): LibraryTableRow => ({
   nickname: "KiCad",
@@ -101,12 +100,6 @@ export function libraryOf(kind: LibraryKind, path: string): string | null {
   const m = (kind === "symbol" ? /^((?:.*\/)?[^/]+\.kicad_symdir)\/[^/]+\.kicad_sym$/i : /^((?:.*\/)?[^/]+\.pretty)\/[^/]+\.kicad_mod$/i).exec(path);
   if (m) return m[1];
   return kind === "symbol" && /\.kicad_sym$/i.test(path) ? path : null;
-}
-
-/** The path under its side's folder a row's URI names, or null (an official library, or somewhere else). */
-export function pathOf(side: Side, uri: string): string | null {
-  const m = (side === "project" ? /^\$[{(]KIPRJMOD[)}]\/(.+?)\/*$/ : /^\$\{SHAREDCOPPER_USER_LIBS\}\/(.+?)\/*$/).exec(uri);
-  return m && !m[1].split("/").includes("..") ? m[1] : null;
 }
 
 const inLibrary = (library: string, path: string) => path === library || path.startsWith(`${library}/`);
@@ -402,7 +395,7 @@ export class LibraryTablesDialog {
   }
 
   /** A link to a library's editor, in a new tab (this dialog may have changes): hidden until @a href is known. */
-  private editorLink(name: string, href?: string) {
+  private editorLink(name: string, href: string | null = null) {
     const a = el("a", "lib-open", "Open");
     a.target = "_blank";
     a.rel = "noopener";
@@ -463,7 +456,7 @@ export class LibraryTablesDialog {
             line.dataset.library = l.name;
             line.append(new Switch(l.name, !mine[l.name]?.disabled, (on) => set(l.name, "disabled", !on)).el);
             if (this.kind === "symbol")
-              line.append(this.editorLink(l.name, this.deps.editor?.kicad(l.name)), new Switch("Show in chooser", !mine[l.name]?.hidden, (on) => set(l.name, "hidden", !on)).el);
+              line.append(this.editorLink(l.name, this.deps.editor.kicad(l.name)), new Switch("Show in chooser", !mine[l.name]?.hidden, (on) => set(l.name, "hidden", !on)).el);
             return line;
           }),
       );
@@ -503,11 +496,10 @@ export class LibraryTablesDialog {
       if (!text && names.has(row.nickname)) text = "Overridden by a library with the same nickname in This Project.";
       state.textContent = text;
       state.classList.toggle("bad", bad);
-      // (A user's own libraries open as documents with increment 5 of plans/symbol-editor.md)
       const link = this.list.querySelector<HTMLAnchorElement>(`[data-row="${i}"] .lib-open`);
       if (!link) return;
       const kicad = s.official && index.libs.some((l) => l.name === s.official) ? s.official : null;
-      const href = bad || fresh ? null : kicad ? this.deps.editor?.kicad(kicad) : library && this.side === "project" ? this.deps.editor?.project(library) : null;
+      const href = bad || fresh ? null : kicad ? this.deps.editor.kicad(kicad) : library ? this.deps.editor[this.side](library) : null;
       if (href) link.href = href;
       link.hidden = !href;
     });

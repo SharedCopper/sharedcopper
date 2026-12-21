@@ -33,6 +33,10 @@
 //   S3  footprint filters, a pin map, and an embedded file, as someone else opens them; one undo
 //   S4  a symbol derived from another: a field of its own, another parent, Update Symbol Fields, Flatten Symbol
 //   S5  the Symbol Checker
+//   U1  Alice's own library opens from Manage Symbol Libraries; her edit is in the symbol chooser of another tab, whose
+//       link opens that symbol; KiCad's symbols have the link too
+//   U2  nobody else can open it, in the page or through the socket
+//   U3  a new version of its file comes into the open document, and History has it; the library removed says so
 //   T11 Vera sees it all and can change nothing, in the page or through the socket
 //   T12 one of KiCad's own libraries: read-only; a library that isn't there says so
 //   T13 phone width (390 px)
@@ -1548,6 +1552,118 @@ try {
       issue: /Power Symbol should have exactly one pin/.test(issue) && !/<\/?b/.test(issue),
       converged: await converge([alice, bob]),
     }, { fine, sets, issue });
+  }
+
+  // U1 to U3 a user's own library
+  const MINE = "libs/Mine.kicad_sym";
+  const mineUrl = "/settings/symbols/Mine.kicad_sym";
+  const saveMine = (files, remove = []) =>
+    ev(alice, async ([list, gone]) => {
+      const form = new FormData();
+      for (const [path, text] of Object.entries(list)) form.append("files", new Blob([text]), path.split("/").pop());
+      form.append("paths", JSON.stringify(Object.keys(list)));
+      if (gone.length) form.append("remove", JSON.stringify(gone));
+      return (await fetch("/api/me/libraries", { method: "POST", body: form })).status;
+    }, [files, remove]);
+  const myFile = () => ev(alice, async (path) => (await (await fetch("/api/me/libraries?contents=1")).json()).files.find((f) => f.path === path)?.text ?? "", MINE);
+  let mine = null;
+  if (runs("U1") || runs("U2") || runs("U3")) {
+    const table = `(sym_lib_table\n  (version 7)\n  (lib (name "KiCad")(type "Table")(uri "\${KICAD10_TEMPLATE_DIR}/sym-lib-table")(options "")(descr ""))\n  (lib (name "Mine")(type "KiCad")(uri "\${SHAREDCOPPER_USER_LIBS}/${MINE}")(options "")(descr ""))\n)\n`;
+    const status = await saveMine({ "sym-lib-table": table, [MINE]: library(TWO, plain("Lone", "a symbol of Alice's")) });
+    if (status !== 200) throw new Error(`Alice's own library: HTTP ${status}`);
+  }
+  if (runs("U1")) {
+    const project = watch("Alice (own)", await aliceCtx.newPage());
+    await project.page.goto(`${base}${projectUrl}?name=Alice&renderer=${renderer}`);
+    await project.page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session, null, { timeout: 180000 });
+    await project.page.click("#doc-menu-btn");
+    await project.page.click('[role="menuitem"]:has-text("Manage Symbol Libraries")');
+    await project.page.click('#symbol-libraries-dialog [role=radio]:has-text("All My Projects")');
+    const link = project.page.locator('#symbol-libraries-dialog a.lib-open[aria-label^="Open Mine "]');
+    await link.waitFor({ state: "visible", timeout: 60000 });
+    const href = await link.getAttribute("href");
+    await project.page.click('#symbol-libraries-dialog button:text-is("Cancel")');
+    mine = await openLibrary("Alice", { ctx: aliceCtx, url: href });
+    const names = await listed(mine);
+    const crumbs = await mine.page.textContent("#repo-crumbs");
+    // What the chooser of the other tab has, and where its link goes
+    const chooser = "#sch-symbol-chooser";
+    const find = async (query) => {
+      await ev(project, () => void (window.__pick = window.sharedcopper.project.chooser.choose(false)));
+      await project.page.waitForSelector(`${chooser}[open]`, { timeout: 60000 });
+      await project.page.fill(`${chooser} input[type=search]`, query);
+      const there = await project.page.waitForFunction(([c, q]) => document.querySelector(`${c} [role=option] .sym-name`)?.textContent.startsWith(q), [chooser, query], { timeout: 3000 }).then(() => true, () => false);
+      // (Its preview comes a moment after it is picked)
+      const open = project.page.locator(`${chooser} .sym-open[aria-label*="${query}"]`);
+      const goes = there ? await open.waitFor({ state: "visible", timeout: 10000 }).then(() => open.getAttribute("href"), () => null) : null;
+      await project.page.locator(chooser).screenshot({ path: join(out, `chooser-${query.replace(/\W/g, "-")}.png`) });
+      await project.page.click(`${chooser} button:text-is("Cancel")`);
+      await project.page.waitForSelector(`${chooser}:not([open])`, { state: "attached" });
+      return there && goes;
+    };
+    const before = await find("Mine:Fresh");
+    await makeSymbol(mine, "Fresh");
+    const fresh = await until(() => find("Mine:Fresh"), 30000);
+    const kicad = await find("Device:R");
+    const theirs = await find("Parts:TwoStyles");
+    await mine.page.screenshot({ path: join(out, "own-library.png") });
+    await project.page.close();
+    step("U1 Alice's own library opens from the dialog; her edit is soon in another tab's chooser, whose link opens the symbol", {
+      href: href === mineUrl,
+      names: names.join() === "Lone,TwoUnits",
+      crumbs: /Your libraries/.test(crumbs),
+      before: before === false,
+      fresh: fresh === `${mineUrl}?symbol=Fresh`,
+      kicad: /\/-\/symbols\?kicad=Device&symbol=R$/.test(kicad),
+      project: theirs === `${libraryUrl}?symbol=TwoStyles`,
+      written: /\(symbol "Fresh"/.test(await myFile()),
+    }, { href, names, crumbs, before, fresh, kicad, theirs });
+  }
+  if (runs("U2")) {
+    const page = watch("Bob (not his)", await bob.ctx.newPage());
+    await page.page.goto(`${base}${mineUrl}`);
+    const says = await until(async () => /have a library named Mine/.test(await page.page.textContent("#placeholder")) && page.page.textContent("#placeholder"), 60000);
+    await page.page.screenshot({ path: join(out, "not-mine.png") });
+    const { user } = await ev(alice, async () => (await fetch("/api/me/libraries")).json());
+    const socket = await ev(page, (doc) =>
+      new Promise((resolve) => {
+        const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`);
+        const got = [];
+        ws.onopen = () => ws.send(JSON.stringify({ t: "hello", doc, clientId: crypto.randomUUID(), name: "Bob", color: "#888888" }));
+        ws.onmessage = (m) => got.push(JSON.parse(m.data).t);
+        ws.onclose = () => resolve(got);
+        setTimeout(() => ws.close(), 5000);
+      }), `ulib:${user}/${MINE}`);
+    await page.page.close();
+    const signedOut = await fetch(`${base}/api/me/libraries/history?path=${encodeURIComponent(MINE)}`, { headers: { cookie: "" } });
+    step("U2 nobody else opens it: not the page, not the socket, not its history", { says: !!says, user: !!user, socket: !socket.includes("welcome"), history: signedOut.status === 401 }, { says, socket, history: signedOut.status });
+  }
+  if (runs("U3")) {
+    mine ??= await openLibrary("Alice", { ctx: aliceCtx, url: mineUrl });
+    // An edit that isn't in the file yet, then a new version of the file: the edit is in the history
+    await makeSymbol(mine, "Unwritten");
+    await settled(mine);
+    const status = await saveMine({ [MINE]: library(plain("Lone", "changed"), plain("Added", "in the new file")) });
+    const taken = await until(async () => same((await listed(mine)).sort(), ["Added", "Lone"]) && (await rowOf(mine, "Lone")).description === "changed");
+    await mine.page.click("#history summary");
+    const versions = await until(async () => {
+      const list = await mine.page.locator("#history .lib-version").allTextContents();
+      return list.length > 1 && list;
+    });
+    // Removed, as Manage Symbol Libraries does
+    await saveMine({}, [MINE]);
+    const gone = await until(async () => /library was removed/.test(await mine.page.textContent("#placeholder")), 20000);
+    await mine.page.screenshot({ path: join(out, "own-removed.png") });
+    await sleep(WRITE_AFTER_MS + 2000);
+    const stays = (await myFile()) === "";
+    await mine.page.close();
+    step("U3 a new version of its file comes into the open document, and History has both; removed, the page says so", {
+      saved: status === 200,
+      taken,
+      history: !!versions,
+      gone,
+      stays,
+    }, { status, versions });
   }
 
   // T11 a viewer

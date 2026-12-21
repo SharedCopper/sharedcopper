@@ -14,6 +14,7 @@
 //   /<org>/<repo>/-/symbols/<path>          a symbol library in its editor: its .kicad_sym file or .kicad_symdir
 //                                           folder, by its path in the repo; ?symbol=<name> opens at that symbol
 //   /<org>/<repo>/-/symbols?kicad=<name>    one of KiCad's own symbol libraries, to look at
+//   /settings/symbols/<name>                one of the signed-in user's own symbol libraries (no repo's: theirs alone)
 //
 // The server also answers /-/tree, /-/blob and /-/raw/<ref>/<path> and /<org>/<repo>.git/... (server/src/repo-http.ts).
 // No imports: the server loads this file as it is.
@@ -177,6 +178,21 @@ export function parseLibraryPage(pathname: string): LibraryPageUrl | null {
 /** The page of the library at @a path in the project whose directory is @a dirPath, in the repo at @a base. */
 export const libraryUrl = (base: string, kind: LibraryPageKind, dirPath: string, path: string, symbol?: string) =>
   `${base}/-/${kind}/${encodePath(dirPath ? `${dirPath}/${path}` : path)}${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`;
+
+/** The page of the signed-in user's own library at @a path among their files ("libs/<name>": server/src/user-libs.ts). */
+export const userLibraryUrl = (kind: LibraryPageKind, path: string, symbol?: string) =>
+  `/settings/${kind}/${encodeURIComponent(path.replace(/^libs\//, ""))}${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`;
+
+/** The library a page of the user's own libraries opens, by its path among their files, or null: another page. */
+export function parseUserLibraryPage(pathname: string): string | null {
+  const m = /^\/settings\/([^/]+)\/([^/]+)\/?$/.exec(pathname);
+  if (!m || !LIBRARY_PAGES.includes(m[1])) return null;
+  try {
+    return `libs/${decodeURIComponent(m[2])}`;
+  } catch {
+    return null;
+  }
+}
 
 /** The projects a library at @a library in the repo may be a file of, with its path in each: the nearest directory's
  *  first (projects may share a directory, or be inside another's). */

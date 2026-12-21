@@ -384,6 +384,7 @@ export class CollabSession {
 
   /** "This board was deleted. …" (or the project that took it), for the page. */
   deletedText() {
+    if (this.doc.startsWith("ulib:")) return "This library was removed from your libraries.";
     return deletedNotice(this.deleted?.what?.kind ?? (this.kind === "schematic" ? "project" : this.kind));
   }
 

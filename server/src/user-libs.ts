@@ -9,7 +9,8 @@
 //                                 <name>.pretty/<footprint>.kicad_mod)
 //
 // The page puts them in its core's filesystem, which reads them with KiCad's code (core-harness/src/lib_tables.h).
-// Here they are bytes: nothing on the server reads a table or follows a path in one.
+// Here they are bytes: nothing on the server reads a table or follows a path in one. (A symbol library someone opened in
+// the editor is a document as well, which writes its file here: user-library-docs.ts.)
 //
 // Files are content-addressed blobs (users/<id>/blobs/<sha256>), listed in user_library_files, which go with the
 // user. They count in the storage quota of their personal org (quotas.ts).
@@ -47,10 +48,16 @@ export class UserLibraries {
   private readonly blobs: BlobStore;
   /** User -> their last save: one at a time, so each sees the files the last one left. */
   private readonly saving = new Map<string, Promise<unknown>>();
+  private readonly saves = new Map<string, number>();
 
   constructor(o: { accounts: AccountsDb; blobs: BlobStore }) {
     this.accounts = o.accounts;
     this.blobs = o.blobs;
+  }
+
+  /** How often @a userId's files were saved since the server started: the same twice, nothing changed in between. */
+  saveCount(userId: string) {
+    return this.saves.get(userId) ?? 0;
   }
 
   async files(userId: string): Promise<UserLibraryFile[]> {
@@ -65,12 +72,15 @@ export class UserLibraries {
   /** Every file with its text (KiCad's library files are UTF-8 text), as a page takes them in. */
   async contents(userId: string): Promise<(UserLibraryFile & { text: string })[]> {
     const out: (UserLibraryFile & { text: string })[] = [];
-    for (const f of await this.files(userId)) {
-      const data = await this.blobs.get(`users/${userId}/blobs/${f.sha256}`);
-      if (!data) throw new Error(`user ${userId}'s library file ${f.path} (${f.sha256}) is missing from the store`);
-      out.push({ ...f, text: new TextDecoder().decode(data) });
-    }
+    for (const f of await this.files(userId)) out.push({ ...f, text: new TextDecoder().decode(await this.data(userId, f)) });
     return out;
+  }
+
+  /** The bytes of one of @a userId's files. */
+  async data(userId: string, f: UserLibraryFile): Promise<Uint8Array> {
+    const data = await this.blobs.get(`users/${userId}/blobs/${f.sha256}`);
+    if (!data) throw new Error(`user ${userId}'s library file ${f.path} (${f.sha256}) is missing from the store`);
+    return data;
   }
 
   /** Add, replace and remove files; the files after that. */
@@ -109,6 +119,7 @@ export class UserLibraries {
           .onConflictDoUpdate({ target: [u.userId, u.path], set: { sha256: r.sha256, bytes: r.bytes, updatedAt } })
           .run();
     });
+    this.saves.set(userId, this.saveCount(userId) + 1);
     // What no file is any more (nothing keeps old versions of these)
     const kept = new Set([...after.values()].map((f) => f.sha256));
     for (const sha of new Set([...before.values()].map((f) => f.sha256))) if (!kept.has(sha)) await this.blobs.delete(`${dir}/${sha}`);

@@ -6,6 +6,7 @@
 //  - private repos: counted per org outside the trash, public ones not; the check refuses past the limit
 //  - storage: the repos' measured bytes summed per org, kept until a change; the check refuses when full or when
 //    what's added won't fit
+//  - a user's own libraries: their documents count to their personal org
 //  - job minutes: charged per org and calendar month (UTC), refused once used up, counted again the next month;
 //    JobRunner.metered admits and charges a job by its worker's time (a stand-in worker)
 //  - open documents: a page may open one more until the org's limit, an open one again any time
@@ -36,17 +37,20 @@ async function org(slug: string) {
   return accounts.createPersonalOrg({ userId, name: slug, slug });
 }
 
-/** A meter that says every repo holds `each` bytes, and counts its measurements. */
+/** A meter that says every repo holds `each` bytes, and counts its measurements; and what users' library documents hold. */
 class FakeMeter implements StorageMeter {
   each = 0;
   measured = 0;
-  async bytes() {
+  libraries: Record<string, number> = {};
+  async bytes(paths: readonly string[]) {
+    const user = /^users\/([^/]+)\/lib$/.exec(paths[0])?.[1];
+    if (user) return this.libraries[user] ?? 0;
     this.measured++;
     return this.each;
   }
 }
 
-function quotas(o: { limits?: Partial<typeof NO_LIMITS>; meter?: StorageMeter; inUse?: string[]; docs?: Record<string, string>; now?: () => number }) {
+function quotas(o: { limits?: Partial<typeof NO_LIMITS>; meter?: StorageMeter; inUse?: string[]; docs?: Record<string, string>; users?: Record<string, string>; now?: () => number }) {
   return new Quotas({
     limits: { ...NO_LIMITS, ...o.limits },
     accounts,
@@ -54,6 +58,7 @@ function quotas(o: { limits?: Partial<typeof NO_LIMITS>; meter?: StorageMeter; i
     meter: o.meter ?? new FakeMeter(),
     inUse: () => o.inUse ?? [],
     docRepo: (doc) => o.docs?.[doc] ?? null,
+    docUser: (doc) => o.users?.[doc] ?? null,
     now: o.now,
   });
 }
@@ -159,6 +164,20 @@ test("storage: summed per org, measured again after a change, refused when full 
   q.storageChanged(a.id);
   // Full: anything more is refused, even of unknown size
   await assert.rejects(q.checkStorage(o), refused("storageBytes", /uses 1.0 KB of 1.0 KB of storage: delete something to make room \(usage: \/storage#usage\)$/));
+});
+
+test("a user's own libraries: their documents count to their personal org, as storage and as open documents", async () => {
+  const o = await org("librarian");
+  const team = await org("bystander");
+  const meter = new FakeMeter();
+  meter.libraries["user-librarian"] = 700;
+  const doc = "ulib:user-librarian/libs/a.kicad_sym";
+  const q = quotas({ limits: { storageBytes: 1000, openDocs: 1 }, meter, inUse: [doc], users: { [doc]: "user-librarian", other: "user-librarian" } });
+  assert.equal(await q.storage(o), 700);
+  assert.equal(await q.storage(team), 0);
+  await assert.rejects(q.checkStorage(o, 301), refused("storageBytes", /uses 700 B/));
+  assert.equal(await q.docOrg(doc), o);
+  assert.equal(await q.docOrg("nothing"), null);
 });
 
 test("FsStorageMeter: the bytes under the data dir's paths, missing ones 0", async () => {

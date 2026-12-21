@@ -91,7 +91,8 @@ Until then, a copy can be made by pasting the symbol into a project library (inc
 
 ### 5. Where it is
 
-Its own page, `/<org>/<repo>/-/symbols/<library path>` (`?symbol=<name>`): a symbol list on the left, the canvas, and
+Its own page, `/<org>/<repo>/-/symbols/<library path>` (`?symbol=<name>`), or
+`/settings/symbols/<name>` for a user's own: a symbol list on the left, the canvas, and
 the properties on the right. It isn't a pane of the schematic, because a user's or team's library has no schematic. It
 opens from Manage Symbol Libraries. d adds Edit in Library from the schematic.
 
@@ -201,6 +202,16 @@ once. Sheets have no shape tools or point editor on the page yet either, but the
 
 Not in it: Edit Simulation Model (the schematic doesn't have it either), a footprint picker in the pin map and the
 Footprint field, and field name templates (Schematic Setup's).
+
+## Steps for increment 5 (users' own libraries)
+
+- [x] Server: `user-library-docs.ts` (`ulib:<user>/<path>`, open to that user alone; written out before their files are
+      listed or saved; a replaced file comes in as a group; history), on `library-session.ts`, which projects use too
+- [x] Page: `/settings/symbols/<name>`; other tabs' choosers read the libraries again 3 s after an edit
+- [x] **Open** for one's own libraries in Manage Symbol Libraries, and **Open in Symbol Editor** in Add Symbol
+- [x] The guide, `docs/design/collab-protocol.md`, `docs/deploy.md`, `gate-map.txt`; ids in `library-docs-test.ts`
+- [ ] `library-editor` U1 to U3
+- [ ] Gemini review, the gate, merge, Build image
 
 ## Findings
 

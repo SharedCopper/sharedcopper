@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A project's libraries as documents (plans/symbol-editor.md): which files are one library, a library document's
-// id and directory, and how it and the project's file stay the same. projects.ts opens the documents, writes them
-// out (as imports, so filesAt(), git and the library caches in open pages see an ordinary file change) and takes
-// imported files into them.
+// Libraries as documents (plans/symbol-editor.md): which files are one library, a library document's id and directory,
+// and how it and the file it was made from stay the same. For a project's libraries projects.ts opens the documents,
+// writes them out (as imports, so filesAt(), git and the library caches in open pages see an ordinary file change) and
+// takes imported files into them; for a user's own user-library-docs.ts does. "The project's file" below is either's.
 //
 //   <data>/projects/<id>/lib/<hash of its path>/    a document's directory, as sch/ is (projects.ts), and
+//   <data>/users/<id>/lib/<hash of its path>/       a user's, beside their libraries' blobs (user-libs.ts)
 //     library.json    its path, and which version of the document the project's file holds
 //
 // The file follows the document (writeAt()), and the document follows a file changed any other way:
@@ -24,6 +25,9 @@ import { writeAtomic } from "./journal.ts";
 /** A library document's id: "lib:<project id>/<path of its file or folder in the project>". */
 export const LIB_DOC_PREFIX = "lib:";
 
+/** A user's own library's: "ulib:<user id>/<path of its file or folder among their libraries>". */
+export const USER_LIB_DOC_PREFIX = "ulib:";
+
 /** The import source of a library's write-outs: git joins them to the edits around them (git-plan.ts). */
 export const LIBRARY_EDITS = "Library edits";
 
@@ -37,13 +41,26 @@ const LIBRARY_KINDS = [{ file: /\.kicad_sym$/i, folder: /\.kicad_symdir$/i }];
 
 export const libraryDocId = (project: string, path: string) => `${LIB_DOC_PREFIX}${project}/${path}`;
 
-/** The project and path a library document's id names, or null if it isn't one. */
+export const userLibraryDocId = (user: string, path: string) => `${USER_LIB_DOC_PREFIX}${user}/${path}`;
+
+/** The project and path a project's library document's id names, or null if it isn't one. */
 export function parseLibraryDoc(id: string): { project: string; path: string } | null {
-  if (!id.startsWith(LIB_DOC_PREFIX)) return null;
-  const rest = id.slice(LIB_DOC_PREFIX.length);
+  const at = parseDoc(LIB_DOC_PREFIX, id);
+  return at && { project: at.owner, path: at.path };
+}
+
+/** The user and path a user's library document's id names, or null if it isn't one. */
+export function parseUserLibraryDoc(id: string): { user: string; path: string } | null {
+  const at = parseDoc(USER_LIB_DOC_PREFIX, id);
+  return at && { user: at.owner, path: at.path };
+}
+
+function parseDoc(prefix: string, id: string) {
+  if (!id.startsWith(prefix)) return null;
+  const rest = id.slice(prefix.length);
   const slash = rest.indexOf("/");
   const path = rest.slice(slash + 1);
-  return slash > 0 && path && libraryOf(path)?.path === path ? { project: rest.slice(0, slash), path } : null;
+  return slash > 0 && path && libraryOf(path)?.path === path ? { owner: rest.slice(0, slash), path } : null;
 }
 
 /** The library a project's file (or a library's own path) belongs to, or null: not in one that opens as a document. */
@@ -63,7 +80,7 @@ export function libraryFiles<T>(library: string, files: Iterable<readonly [strin
   return out;
 }
 
-/** The path in the project of a library's file @a name. */
+/** The path in the project (or among a user's libraries) of a library's file @a name. */
 export const pathInProject = (library: string, folder: boolean, name: string) => (folder ? `${library}/${name}` : library);
 
 /** The files of a library as one hash, by their names and contents. */
@@ -85,9 +102,9 @@ export interface LibraryRecord {
   pending?: WrittenVersion;
 }
 
-/** The directory of a project's library document. */
-export const libraryDir = (projectDir: string, path: string) =>
-  join(projectDir, "lib", createHash("sha256").update(path).digest("hex").slice(0, 16));
+/** The directory of a library document of the project (or user) kept in @a ownerDir. */
+export const libraryDir = (ownerDir: string, path: string) =>
+  join(ownerDir, "lib", createHash("sha256").update(path).digest("hex").slice(0, 16));
 
 const RECORD = "library.json";
 
@@ -98,9 +115,9 @@ export function readRecord(dir: string): LibraryRecord | null {
 
 export const writeRecord = (dir: string, record: LibraryRecord) => writeAtomic(join(dir, RECORD), JSON.stringify(record));
 
-/** Every library of a project that has ever been a document, with its directory. */
-export function libraryRecords(projectDir: string): { dir: string; record: LibraryRecord }[] {
-  const root = join(projectDir, "lib");
+/** Every library of a project (or user) that has ever been a document, with its directory. */
+export function libraryRecords(ownerDir: string): { dir: string; record: LibraryRecord }[] {
+  const root = join(ownerDir, "lib");
   if (!existsSync(root)) return [];
   return readdirSync(root).flatMap((name) => {
     const dir = join(root, name);

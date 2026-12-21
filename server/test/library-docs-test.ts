@@ -20,9 +20,11 @@ import {
   libraryOf,
   LibraryWriter,
   parseLibraryDoc,
+  parseUserLibraryDoc,
   pathInProject,
   readRecord,
   reconcile,
+  userLibraryDocId,
   WRITE_AFTER_MS,
   WRITE_EVERY_MS,
   writeRecord,
@@ -54,6 +56,14 @@ test("a library document's id", () => {
   // (A file inside a folder library isn't a library; the folder is)
   for (const id of ["sch:p1", "p1", "lib:p1", "lib:p1/", "lib:/a.kicad_sym", "lib:p1/a.kicad_sch", "lib:p1/b.kicad_symdir/R.kicad_sym"])
     assert.equal(parseLibraryDoc(id), null, id);
+});
+
+test("a user's library document's id is never a project's", () => {
+  const id = userLibraryDocId("u1", "libs/a.kicad_sym");
+  assert.deepEqual(parseUserLibraryDoc(id), { user: "u1", path: "libs/a.kicad_sym" });
+  assert.equal(parseLibraryDoc(id), null);
+  assert.equal(parseUserLibraryDoc(libraryDocId("u1", "libs/a.kicad_sym")), null);
+  for (const other of ["ulib:u1", "ulib:/a.kicad_sym", "ulib:u1/sym-lib-table", "ulib:u1/libs/F.pretty"]) assert.equal(parseUserLibraryDoc(other), null, other);
 });
 
 test("the files' hash", () => {

@@ -373,6 +373,9 @@ its access is the project's repo's.
 - **Presence** carries the shown symbol's KIID as `sheet`, and its unit and body style as `drawing` (`2/1`): cursors,
   selection boxes, and drags show only to people looking at the same drawing.
 - **History**: `/api/projects/<id>/library/history?path=<path>`, as the schematic's.
+- **A user's own library** (`server/src/user-library-docs.ts`) is `ulib:<user id>/<path>`, open to that user alone. Its
+  file is among theirs (`/api/me/libraries`), written as a project's is, and before they are listed or saved. There is no
+  import log. Its history is at `/api/me/libraries/history?path=<path>`.
 
 ## Project settings (B3a)
 

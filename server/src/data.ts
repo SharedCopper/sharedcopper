@@ -15,10 +15,11 @@ import type { KiCadCore } from "./core.ts";
 import { DB_FILE, MetaDb } from "./db.ts";
 import { LocalDocHost } from "./doc-host.ts";
 import type { JobRunner } from "./jobs.ts";
-import { LIB_DOC_PREFIX, parseLibraryDoc } from "./library-docs.ts";
+import { LIB_DOC_PREFIX, parseLibraryDoc, USER_LIB_DOC_PREFIX } from "./library-docs.ts";
 import { ProjectStore, SCH_DOC_PREFIX } from "./projects.ts";
 import { BoardStore } from "./store.ts";
 import { Trash } from "./trash.ts";
+import type { UserLibraryDocs } from "./user-library-docs.ts";
 
 export interface DataOptions {
   /** The data directory (null: none, only documents from the command line, in memory). */
@@ -41,10 +42,12 @@ export async function openData(opts: DataOptions) {
   let boards: BoardStore | null = null;
   let projects: ProjectStore | null = null;
   let trash: Trash | null = null;
+  let userLibraries: UserLibraryDocs | null = null;
   const host = new LocalDocHost({
     open: async (id) => {
       if (id.startsWith(SCH_DOC_PREFIX)) return (await projects?.openSchematic(id.slice(SCH_DOC_PREFIX.length))) ?? null;
       if (id.startsWith(LIB_DOC_PREFIX)) return (await projects?.openLibrary(id)) ?? null;
+      if (id.startsWith(USER_LIB_DOC_PREFIX)) return (await userLibraries?.open(id)) ?? null;
       return (await boards?.openSession(id)) ?? null;
     },
     // What took a document that is in the trash (the board, or its project), if it is
@@ -58,7 +61,9 @@ export async function openData(opts: DataOptions) {
     idleMs: opts.idleMs,
     log,
   });
-  if (!opts.dataDir) return { host, db: null, blobs: null, trash: null, boards: null, projects: null };
+  /** Users' own libraries open as documents too, once there are accounts (main.ts). */
+  const openUserLibraries = (docs: UserLibraryDocs) => void (userLibraries = docs);
+  if (!opts.dataDir) return { host, db: null, blobs: null, trash: null, boards: null, projects: null, openUserLibraries };
 
   const dataDir = resolve(opts.dataDir);
   mkdirSync(dataDir, { recursive: true });
@@ -81,7 +86,7 @@ export async function openData(opts: DataOptions) {
   b.projectRules = (id) => p.rules(id);
   boards = b;
   projects = p;
-  return { host, db, blobs, trash, boards: b, projects: p };
+  return { host, db, blobs, trash, boards: b, projects: p, openUserLibraries };
 }
 
 export type Data = Awaited<ReturnType<typeof openData>>;

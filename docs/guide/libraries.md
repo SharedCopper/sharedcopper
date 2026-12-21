@@ -66,8 +66,11 @@ In **Manage Symbol Libraries**, click **Open** in a row to open that library in 
 a new tab. Add and save a new library before you open it.
 
 - The project's libraries are under **This Project**.
-- KiCad's official libraries are under **All My Projects**, in **KiCad's libraries**. They open to look at, not to edit.
-- Your own libraries can't be opened in the symbol editor yet.
+- Your own libraries are under **All My Projects**. Only you can open them.
+- KiCad's official libraries are under **All My Projects**, in **KiCad's libraries**. They open read-only.
+
+You can also open a symbol's library from **Add Symbol**: pick the symbol and click **Open in Symbol Editor** under its
+preview.
 
 ### Edit a table together
 
@@ -119,6 +122,9 @@ person is looking at. **Undo** (`Ctrl+Z`) undoes your own changes only. **Histor
 There is no Save button: each change is saved as you make it. The library's file in the project is updated about 20
 seconds after the last change, and always before anyone downloads the project or uses its Git repository. If someone
 adds a new version of the library, or pushes one with Git, its changes appear in the editor.
+
+Your own libraries work the same way in all your open tabs, and have **History** too. Changes show in **Add Symbol** a
+few seconds later.
 
 Symbols already on a schematic don't change when their library does. As in desktop KiCad, use
 [Update Symbols from Library](schematic-editor.md#update-symbols-from-library-and-change-symbols) to update them.

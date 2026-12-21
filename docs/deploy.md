@@ -1166,6 +1166,7 @@ organization's settings for an org-owned App):
   snapshot, matching a board's layout; projects from before M9 receive their `sch/` on first open), and `git/` (below).
   The project's board is stored as a board like any other.
 - `users/<id>/blobs/<sha256>`: each user's own library tables and libraries (M12 a; the metadata database lists them).
+- `users/<id>/lib/<hash>/`: the document of one of those symbol libraries, once its user opened it in the editor.
 - `models3d/`: cache for the git renders' 3D models (B3d-2): `packages3D/<commit>/` (KiCad library models fetched so
   far, in the library's layout) and `scenes/<build>/` (each model converted into KiCad's `.3dc` scene by this image's
   models module, keyed by the model file's SHA-256). Safe to delete while the server is stopped; models are fetched and
