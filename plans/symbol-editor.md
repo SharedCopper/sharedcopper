@@ -160,6 +160,12 @@ since the document's own journal has every version.
 
 ## Findings
 
+- **Increment 1's first full gate** (on `67f7e15b`, from 2026-12-20 10:00 PM PST): `convert-test` C6 is master's. `pcb-drawing`,
+  `measure`, `net-colors`, and `cvpcb` each failed a step on one renderer with sentinel's load at 25 to 29, and
+  `sch-find` E1 on both. E1 and `net-colors` C1 read the page before the result was there; they wait now (`0480c4c5`).
+  The router, zones, basics, selection, and placement smokes lacked `.cache/testboards/esp-xb2-head`: a fresh tree on
+  sentinel needs it (copied from the main checkout) and `esp-xb2-import` (`scripts/testboards/esp-xb2-import.sh`). All of
+  these are to be rerun, with what the review's changes touch (`83b15b13`).
 - **KiCad 10.0.8 writes a library a little differently from the pinned KiCad**: it leaves out units with nothing in them,
   and puts a unit's equal-looking items (the two arcs of `Circulator_Left_3Port`) in another order. `check.py` leaves
   both out of the comparison, and the version line.
