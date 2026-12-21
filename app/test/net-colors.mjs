@@ -125,6 +125,8 @@ try {
     await colorDialog(alice).getByRole("button", { name: "OK" }).click();
     await colorDialog(alice).waitFor({ state: "hidden" });
     await waitFor(alice, ([n, c]) => window.sharedcopper.collab.netInspector.colors.nets[n] === c, [target, RED]);
+    // (the panel shows it before the server has it)
+    await waitFor(alice, (n) => window.sharedcopper.collab.session.serverSeq > n, seq0).catch(() => {});
     const seq1 = await seqOf(alice);
     // (the row as drawn now: a refresh after the op replaces it)
     const swatchOf = (n) => {

@@ -178,6 +178,8 @@ try {
     await findButton(alice, "Find").click();
     await alice.page.waitForFunction(() => window.sharedcopper.project.findPanel.index >= 0, null, { timeout: 30000 });
     const first = await findOf(alice);
+    // (the match is selected once its sheet is shown)
+    await alice.page.waitForFunction((k) => window.sharedcopper.project.pane.tools?.selection.includes(k), first.match?.kiid, { timeout: 30000 }).catch(() => undefined);
     const sel1 = await selected(alice);
     await alice.page.locator("#sch-canvas").click({ position: { x: 20, y: 20 } });
     await alice.page.keyboard.press("F3");
