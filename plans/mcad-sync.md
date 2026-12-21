@@ -78,7 +78,7 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        determinism) and `server/test/mcad-test.ts` (18: baseline, pull, answers, a peer's proposal applied as
        one group, restart). Reference for the add-in: `docs/design/idx-reference.md`.
    Not yet: the HTTP API (`api.ts`) has no test of its own; no real IDX tool has read our files yet.
-3. [~] Page: the MCAD panel (`docs/design/mcad-panel.md`, design approved): built on branch `mcad-panel`
+3. [x] Page: the MCAD panel (`docs/design/mcad-panel.md`, design approved): on master, built on branch `mcad-panel`
        (2026-12-08). Server: per-change deltas, KIIDs and box in the summary (`mcad/lines.ts`); merged review per peer
        with "superseded" answers; preview plans through `DocSession.planOps` (History's plan machinery); the ME's
        comment (IDX header Description); "mcad" notices to the board's pages; per-peer link codes (SHA-256 kept,
@@ -101,6 +101,8 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        SolidWorks 2026 SP2.1) and BlackHole (ChrisTacklind, SolidWorks 2026 SP4.1); hidden smoke test passes on
        both. BlackHole still has a stale machine-wide COM class from the first Debug build (harmless; removing it
        needs an admin click there).
+   - [ ] BlackHole still runs that 2026-12-13 build: no live sync, in-place updates, speed, or problem reports (Quasar
+         has them all). Updating it needs SolidWorks closed there.
 5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.
 6. [x] **Live sync** (user, 2026-12-14: "yes, build the live sync. mates are important."): changes cross in
        seconds, both ways, without pressing push or pull. Contract (both sides build to this):
