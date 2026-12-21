@@ -437,3 +437,156 @@
     display: none;
   }
 }
+
+/* ---- Symbol Properties (symbol-properties.ts), Update Symbol Fields, and the Symbol Checker (symbol-checks.ts) */
+.place-dialog.symbol-properties-dialog {
+  width: min(680px, 96vw);
+}
+
+.symbol-properties-dialog .dlg-note,
+.symbol-update-dialog .dlg-note {
+  margin: 0;
+}
+
+.symbol-group,
+.symbol-list {
+  display: grid;
+  gap: 8px;
+}
+
+.symbol-switches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 6px 16px;
+}
+
+.symbol-list-row {
+  display: flex;
+  gap: 4px;
+}
+
+.symbol-list-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.symbol-units {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+  max-height: 30vh;
+  overflow: auto;
+}
+
+.symbol-units:empty {
+  display: none;
+}
+
+.symbol-fields input,
+.symbol-pin-maps input {
+  width: 100%;
+  min-width: 90px;
+}
+
+.symbol-fields td,
+.symbol-pin-maps :is(td, th) {
+  padding: 3px 6px;
+  vertical-align: middle;
+}
+
+.symbol-fields td .dlg-note {
+  margin-left: 6px;
+}
+
+.symbol-fields tr.inherited :is(td, input) {
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* The columns' names are over the pins, under each map's name and footprint */
+.symbol-pin-maps thead tr:not(:last-child) th {
+  position: static;
+}
+
+.symbol-pin-maps th {
+  text-align: left;
+}
+
+.symbol-fields thead th,
+.symbol-pin-maps thead tr:last-child th {
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+/* (A count has no unit) */
+.symbol-group .entry-box .unit:empty {
+  display: none;
+}
+
+.symbol-properties-dialog .setup-fields li:has(.props-actions) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.symbol-properties-dialog .setup-fields .props-actions {
+  grid-area: 1 / 2 / 3 / 3;
+}
+
+.symbol-row-buttons,
+.symbol-map-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* (Its label is the column's heading; it stays for screen readers) */
+.symbol-bare-switch > span:last-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.symbol-check-list {
+  display: grid;
+  gap: 8px;
+  max-height: 60vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.symbol-check-list li {
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+  white-space: pre-line;
+}
+
+.symbol-check-list li.warning {
+  border-left-color: var(--accent);
+}
+
+/* ---- A choice picked by typing part of its name (collab/combo.ts) */
+.combo {
+  display: grid;
+  gap: 2px;
+}
+
+.combo-list {
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.combo-option {
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.combo-option:hover,
+.combo-option[aria-selected="true"] {
+  background: var(--accent-soft);
+}

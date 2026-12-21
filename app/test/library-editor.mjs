@@ -28,6 +28,11 @@
 //   G5  the clipboard: graphics into another symbol, a symbol as a whole, Cut and Duplicate
 //   G6  the anchor moved with the picture staying; a derived symbol's fields, and nothing else of it
 //   G7  the grid (N) and the View menu
+//   S1  Symbol Properties: a name in use refused; a new name, a field, and someone else's keywords meanwhile all stay
+//   S2  units added, named, and taken away; body styles; undo
+//   S3  footprint filters, a pin map, and an embedded file, as someone else opens them; one undo
+//   S4  a symbol derived from another: a field of its own, another parent, Update Symbol Fields, Flatten Symbol
+//   S5  the Symbol Checker
 //   T11 Vera sees it all and can change nothing, in the page or through the socket
 //   T12 one of KiCad's own libraries: read-only; a library that isn't there says so
 //   T13 phone width (390 px)
@@ -185,6 +190,8 @@ async function picture(p) {
   return (await p.page.locator("#canvas").screenshot()).toString("base64");
 }
 const action = (p, name) => p.page.click(`#part-info .lib-actions button:text-is("${name}")`);
+/** What there is to do with a symbol of a library that's only read. */
+const LOOKS = "Symbol Properties…,Symbol Checker,Copy";
 const dialog = "#lib-part-dialog";
 async function fill(p, label, value) {
   await p.page.locator(`${dialog} label.field`, { hasText: label }).locator("input").fill(value);
@@ -315,6 +322,36 @@ const field = (p, name, label) =>
     const body = text.slice(text.indexOf(`\t(symbol "${n}"\n`));
     return body.match(new RegExp(`\\(property "${l}" "(.*)"\\n\\s*\\(at ([^)]*)\\)`))?.slice(1) ?? null;
   }, [name, label]);
+// ---- Symbol Properties
+const SYMBOL = "#symbol-properties";
+const rowOf = (p, name) => ev(p, (n) => window.sharedcopperLibrary.editor.rows.find((r) => r.name === n) ?? null, name);
+/** A new symbol, made without the dialog, and shown. */
+async function makeSymbol(p, name) {
+  const error = await ev(p, (n) => window.sharedcopperLibrary.editor.edit({ op: "new", name: n, reference: "U" }), name);
+  if (error) throw new Error(`${p.name}: ${name}: ${error}`);
+  await p.page.waitForFunction((n) => window.sharedcopperLibrary.editor.current?.name === n, name, { timeout: 15000 });
+}
+const props = (p) => p.page.locator(SYMBOL);
+async function openProps(p, page) {
+  await action(p, "Symbol Properties…");
+  await opened(p, SYMBOL);
+  if (page) await propsPage(p, page);
+}
+const propsPage = (p, page) => props(p).getByRole("radiogroup", { name: "Pages" }).getByRole("radio", { name: page, exact: true }).click();
+const textbox = (p, name) => props(p).getByRole("textbox", { name, exact: true });
+async function okProps(p) {
+  await p.page.click(`${SYMBOL} button[type=submit]`);
+  await shut(p, SYMBOL);
+}
+/** What Symbol Properties reads of a symbol. */
+const readProps = (p, name) =>
+  ev(p, async (n) => {
+    const { editor, client, session } = window.sharedcopperLibrary;
+    const { kiid } = editor.rows.find((r) => r.name === n);
+    return session.exclusive(() => client.request("sharedcopper.symlibdoc.v1.Properties", { op: "get", kiid }));
+  }, name);
+/** The units and body styles to choose from above the canvas. */
+const choices = (p) => ev(p, () => [...document.querySelectorAll("#canvas-bar [role=radiogroup]")].map((g) => `${g.ariaLabel}: ${[...g.children].map((b) => b.textContent).join(", ")}`).join("; "));
 const toolButton = (name) => `#canvas-tools button:text-is("${name}")`;
 const toolsShown = (p) => ev(p, () => [...document.querySelectorAll("#canvas-tools > *")].filter((e) => e.offsetParent).map((e) => e.textContent));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -1314,6 +1351,205 @@ try {
     step("G7 View hides the pins' electrical types; N and Shift+N change the grid", { types, finer, grid, back }, { says: await status(alice) });
   }
 
+  // S1 a symbol's properties, by two people at once
+  if (runs("S1")) {
+    await makeSymbol(alice, "Props");
+    await has(bob, "Props");
+    await pick(bob, "Props");
+    await openProps(alice);
+    await textbox(alice, "Name").fill("TwoStyles");
+    await alice.page.click(`${SYMBOL} button[type=submit]`);
+    const refused = await until(async () => /TwoStyles/.test(await props(alice).locator(".dlg-error").textContent()) && props(alice).locator(".dlg-error").textContent(), 10000);
+    await props(alice).screenshot({ path: join(out, "symbol-properties.png") });
+    // Bob's keywords, while Alice's dialog is open
+    await openProps(bob);
+    await textbox(bob, "Keywords").fill("sensor analog");
+    await okProps(bob);
+    await until(async () => (await rowOf(alice, "Props"))?.keywords === "sensor analog");
+    await textbox(alice, "Name").fill("Props/A");
+    await propsPage(alice, "Fields");
+    await props(alice).getByRole("button", { name: "Add Field" }).click();
+    await textbox(alice, "Field name").fill("MPN");
+    await textbox(alice, "New field: value").fill("AB-1");
+    await props(alice).screenshot({ path: join(out, "symbol-fields.png") });
+    await okProps(alice);
+    await has(bob, "Props/A");
+    const now = await until(async () => (await rowOf(bob, "Props/A"))?.keywords === "sensor analog" && rowOf(bob, "Props/A"));
+    const mpn = await until(() => field(bob, "Props/A", "MPN"));
+    // Nothing changed: no edit
+    const seq = await ev(alice, () => window.sharedcopperLibrary.session.serverSeq);
+    await openProps(alice);
+    await okProps(alice);
+    await settled(alice);
+    step("S1 Symbol Properties: a name in use is refused; a name and a field, and someone else's keywords meanwhile, all stay", {
+      refused: !!refused,
+      both: !!now,
+      field: mpn?.[0] === "AB-1",
+      nothing: (await ev(alice, () => window.sharedcopperLibrary.session.serverSeq)) === seq,
+      converged: await converge([alice, bob]),
+    }, { refused, now, mpn });
+  }
+
+  // S2 units and body styles
+  if (runs("S2")) {
+    await pick(alice, dual);
+    await pick(bob, dual);
+    const pins = await numbers(alice, dual);
+    await openProps(alice, "Units");
+    await textbox(alice, "Number of units").fill("3");
+    await textbox(alice, "Unit B").fill("Power");
+    await props(alice).screenshot({ path: join(out, "symbol-units.png") });
+    await okProps(alice);
+    const three = await until(async () => (await choices(bob)) === "Unit: Unit A, Power, Unit C");
+    const of = async (unit) => (await pinsOf(bob, dual)).filter((x) => x.unit === unit).length;
+    const copied = (await of(3)) === (await of(1));
+    await openProps(alice, "Units");
+    await textbox(alice, "Number of units").fill("1");
+    const warns = await props(alice).locator(".dlg-note:visible").allTextContents();
+    await okProps(alice);
+    const one = await until(async () => (await choices(bob)) === "" && (await pinsOf(bob, dual)).every((x) => x.unit === 1));
+    await alice.page.click("#undo");
+    await alice.page.click("#undo");
+    const back = await until(async () => (await numbers(bob, dual)) === pins && (await choices(bob)) === "Unit: Unit A, Unit B");
+    await openProps(alice, "Units");
+    await props(alice).getByRole("radio", { name: "Custom", exact: true }).click();
+    for (const [i, n] of ["Wide", "Tall"].entries()) {
+      await props(alice).getByRole("button", { name: "Add Body Style" }).click();
+      await textbox(alice, `Body Style ${i + 1}`).fill(n);
+    }
+    await props(alice).screenshot({ path: join(out, "symbol-body-styles.png") });
+    await okProps(alice);
+    const styles = await until(async () => (await choices(bob)) === "Unit: Unit A, Unit B; Body style: Wide, Tall");
+    await alice.page.click("#undo");
+    const plain = await until(async () => (await numbers(bob, dual)) === pins && (await choices(bob)) === "Unit: Unit A, Unit B");
+    step("S2 a unit added, a copy of the first, and one named; units taken away, saying what goes; body styles; undo", {
+      three,
+      copied,
+      warns: warns.some((w) => /deletes units B to C/.test(w)),
+      one,
+      back,
+      styles,
+      plain,
+      converged: await converge([alice, bob]),
+    }, { warns, choices: await choices(bob), pins, now: await numbers(bob, dual) });
+  }
+
+  // S3 filters, a pin map, and a file
+  if (runs("S3")) {
+    await pick(alice, "Pins");
+    await pick(bob, "Pins");
+    const before = await readProps(bob, "Pins");
+    await openProps(alice, "Footprints");
+    await props(alice).getByRole("button", { name: "Add Filter" }).click();
+    await textbox(alice, `Filter ${before.filters.length + 1}`).fill("SOIC*");
+    await props(alice).screenshot({ path: join(out, "symbol-footprints.png") });
+    await propsPage(alice, "Pin Map");
+    await props(alice).getByRole("button", { name: "Add Pin Map" }).click();
+    await textbox(alice, "Pin map name").fill("SOIC");
+    await textbox(alice, "map1: footprint").fill("Package_SO:SOIC-8_3.9x4.9mm_P1.27mm");
+    await textbox(alice, "map1: pad of pin 1").fill("8");
+    await props(alice).screenshot({ path: join(out, "symbol-pin-map.png") });
+    await propsPage(alice, "Files");
+    await props(alice).locator("input[type=file]").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("read me") });
+    await props(alice).locator('[data-file="notes.txt"]').waitFor();
+    await props(alice).screenshot({ path: join(out, "symbol-files.png") });
+    await okProps(alice);
+    const got = await until(async () => {
+      const r = await readProps(bob, "Pins");
+      return r.pinMaps.length === 1 && r;
+    });
+    await openProps(bob, "Files");
+    const [download] = await Promise.all([bob.page.waitForEvent("download"), props(bob).getByRole("button", { name: "Download notes.txt" }).click()]);
+    const text = await readFile(await download.path(), "utf8");
+    await bob.page.click(`${SYMBOL} button:text-is("Cancel")`);
+    await shut(bob, SYMBOL);
+    await alice.page.click("#undo");
+    const back = await until(async () => same(await readProps(bob, "Pins"), before));
+    step("S3 a footprint filter, a pin map, and an embedded file reach the others; one undo takes them back", {
+      filter: !!got && got.filters.includes("SOIC*"),
+      map: !!got && got.pinMaps[0].name === "SOIC" && same(got.pinMaps[0].pads, { 1: "8" }) && got.pinMaps[0].footprint.startsWith("Package_SO:"),
+      file: text === "read me",
+      back,
+      converged: await converge([alice, bob]),
+    }, { before, got, text });
+  }
+
+  // S4 derived symbols
+  if (runs("S4")) {
+    await makeSymbol(alice, "Base");
+    await openProps(alice, "Fields");
+    await props(alice).getByRole("button", { name: "Add Field" }).click();
+    await textbox(alice, "Field name").fill("MPN");
+    await textbox(alice, "New field: value").fill("AB-1");
+    await okProps(alice);
+    await action(alice, "Derive Symbol…");
+    await fill(alice, "Name", "Child");
+    await submit(alice);
+    await closed(alice);
+    const derived = await until(async () => (await rowOf(bob, "Child"))?.parent === (await rowOf(bob, "Base")).kiid);
+    await openProps(alice, "Fields");
+    const from = await props(alice).locator("tr.inherited").allTextContents();
+    await textbox(alice, "MPN: value").fill("AB-2");
+    await props(alice).screenshot({ path: join(out, "derived-fields.png") });
+    await okProps(alice);
+    const own = await until(async () => (await field(bob, "Child", "MPN"))?.[0] === "AB-2" && (await field(bob, "Base", "MPN"))?.[0] === "AB-1");
+    // Another parent, by part of its name
+    await openProps(alice);
+    const parent = props(alice).getByRole("combobox", { name: "Derived from" });
+    await parent.fill(dual.slice(0, 3));
+    await props(alice).screenshot({ path: join(out, "derived-from.png") });
+    await props(alice).getByRole("option", { name: dual, exact: true }).click();
+    const picked = await parent.inputValue();
+    await okProps(alice);
+    const moved = await until(async () => (await rowOf(bob, "Child")).parent === (await rowOf(bob, dual)).kiid);
+    await action(alice, "Update Symbol Fields…");
+    await opened(alice, "#symbol-update-fields");
+    await alice.page.locator("#symbol-update-fields").screenshot({ path: join(out, "update-fields.png") });
+    await alice.page.click("#symbol-update-fields button[type=submit]");
+    await shut(alice, "#symbol-update-fields");
+    const updated = await until(async () => (await rowOf(bob, "Child")).description === (await rowOf(bob, dual)).description);
+    await alice.page.locator("#part-info").screenshot({ path: join(out, "derived-actions.png") });
+    await action(alice, "Flatten Symbol");
+    const flat = await until(async () => !(await rowOf(bob, "Child")).parent && (await numbers(bob, "Child")) === (await numbers(bob, dual)));
+    step("S4 a derived symbol: a field of its own, another parent, its fields updated from it, and flattened", {
+      derived,
+      from: from.some((f) => /MPN/.test(f) && /From Base/.test(f)),
+      own,
+      picked: picked === dual,
+      moved,
+      updated,
+      flat,
+      converged: await converge([alice, bob]),
+    }, { from, picked, child: await rowOf(bob, "Child"), says: await status(alice) });
+  }
+
+  // S5 the Symbol Checker
+  if (runs("S5")) {
+    const check = async (shot) => {
+      await action(alice, "Symbol Checker");
+      await opened(alice, "#symbol-check");
+      const text = await alice.page.textContent("#symbol-check .dlg-stack");
+      await alice.page.locator("#symbol-check").screenshot({ path: join(out, `${shot}.png`) });
+      await alice.page.click("#symbol-check button[type=submit]");
+      await shut(alice, "#symbol-check");
+      return text;
+    };
+    await makeSymbol(alice, "Checked");
+    const fine = await check("check-fine");
+    await openProps(alice);
+    await props(alice).getByRole("radiogroup", { name: "Power symbol" }).getByRole("radio", { name: "Global", exact: true }).click();
+    const sets = await props(alice).getByRole("switch", { name: "Exclude from bill of materials" }).getAttribute("aria-checked");
+    await okProps(alice);
+    await until(async () => (await rowOf(alice, "Checked")).power);
+    const issue = await check("check-issue");
+    step("S5 the Symbol Checker: nothing on a plain symbol; a power symbol needs a pin", {
+      fine: /No symbol issues found/.test(fine),
+      power: sets === "true",
+      issue: /Power Symbol should have exactly one pin/.test(issue) && !/<\/?b/.test(issue),
+      converged: await converge([alice, bob]),
+    }, { fine, sets, issue });
+  }
+
   // T11 a viewer
   if (runs("T11")) {
     const vera = testAccount(dataDir, { login: "vera", name: "Vera", role: "viewer" });
@@ -1333,6 +1569,11 @@ try {
     await p.page.locator(TABLE).screenshot({ path: join(out, "pin-table-viewer.png") });
     await p.page.click(`${TABLE} [type=submit]`);
     await shut(p, TABLE);
+    // Symbol Properties, to look at
+    await openProps(p, "Fields");
+    const looked = await ev(p, (q) => ({ open: [...document.querySelectorAll(`${q} .dlg-stack .dlg-stack :is(input, button)`)].filter((e) => !e.disabled).length, ok: document.querySelector(`${q} [type=submit]`).textContent }), SYMBOL);
+    await props(p).screenshot({ path: join(out, "symbol-properties-viewer.png") });
+    await okProps(p);
     await pick(p, dual);
     const before = await listed(alice);
     const edit = await ev(p, () => window.sharedcopperLibrary.editor.edit({ op: "delete", kiid: window.sharedcopperLibrary.editor.current.kiid }));
@@ -1356,14 +1597,15 @@ try {
     await ctx.close();
     step("T11 a viewer sees the library and can't change it: in the page, through the socket, or with a file", {
       badge: controls.badge,
-      controls: controls.add && controls.undo && controls.draw && controls.actions === "Copy",
+      controls: controls.add && controls.undo && controls.draw && controls.actions === LOOKS,
       pins: looks === true && entries && table.rows > 0 && table.buttons === 0 && table.ok === "Done" && (await numbers(alice, "Pins")) === "1,2,3",
+      properties: looked.open === 0 && looked.ok === "Done",
       edit: /read-only/.test(edit),
       socket: socket.includes("welcome") && socket.includes("reject"),
       upload: bad.status === 403,
       unchanged: (await listed(alice)).join() === before.join(),
       converged: await converge([alice, bob]),
-    }, { controls, looks, entries, table, edit, socket, status: bad.status });
+    }, { controls, looks, entries, table, looked, edit, socket, status: bad.status });
   }
 
   // T12 KiCad's own
@@ -1392,7 +1634,7 @@ try {
       at: at === "R",
       count: count > 100,
       drawn: r !== c,
-      controls: /read-only/.test(controls.badge) && controls.add && controls.actions === "Copy" && controls.history,
+      controls: /read-only/.test(controls.badge) && controls.add && controls.actions === LOOKS && controls.history,
       noKicad: /no symbol library named NoSuch/.test(noKicad),
       noFile: noFile.status() === 404,
     }, { at, count, controls, noKicad, noFile: noFile.status() });
@@ -1440,6 +1682,8 @@ try {
     const tapped = await selects(phone, 1);
     await phone.page.locator('#item-info button:text-is("Pin Properties…")').tap();
     const properties = await width(PIN);
+    await phone.page.locator('#part-info button:text-is("Symbol Properties…")').tap();
+    const symbol = await width(SYMBOL);
     await phone.ctx.close();
     step("T13 phone width: nothing is cut off, the canvas has room, and a tap picks a symbol", {
       scroll: fit.scroll <= fit.width + 1,
@@ -1447,8 +1691,8 @@ try {
       cut: fit.cut.length === 0,
       picked,
       tapped,
-      dialogs: [table, properties].every((b) => b.left >= -1 && b.right <= fit.width + 1 && !b.cut.length),
-    }, { ...fit, table, properties });
+      dialogs: [table, properties, symbol].every((b) => b.left >= -1 && b.right <= fit.width + 1 && !b.cut.length),
+    }, { ...fit, table, properties, symbol });
   }
 
   // T14 the library gone

@@ -86,6 +86,7 @@ def steps(name, parts):
         {"by": "a", "do": "redo"},
         *pins(),
         *graphics(),
+        *properties(),
         *edits_of(base, "S99"),
     ]
 
@@ -293,6 +294,91 @@ def graphics():
         {"by": "a", "do": "undo"},
         {"by": "b", "do": "undo"},
         {"by": "b", "do": "redo"},
+    ]
+
+
+def props(by, symbol, op, expect=None, ok=True, **more):
+    """One step about a symbol as a whole; "set"'s changes are the keywords."""
+    step = {"op": op, "changes": more} if op == "set" else {"op": op, **more}
+    return {"by": by, "do": "properties", "symbol": symbol, "step": step, **({"expect": expect} if expect else {}),
+            **({} if ok else {"ok": False})}
+
+
+def properties():
+    """Symbol Properties, units and body styles, derived symbols, and the Symbol Checker, on a symbol of our own."""
+    p, renamed, d, d2 = "Smoke Properties", "Smoke/Properties", "Smoke Child", "Smoke Grandchild"
+    soic = {"name": "SOIC", "footprint": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "pads": {"1": "[4,5]"}}
+    return [
+        {"by": "a", "do": "new", "name": p, "reference": "U"},
+        {"by": "a", "do": "show", "symbol": p},
+        {"by": "b", "do": "show", "symbol": p},
+        tool("a", {"op": "configure", "editable": True}, {"op": "newPin", "x": -5.08 * MM, "y": 0},
+             {"op": "placeBegin", "x": -5.08 * MM, "y": 0, "values": {"number": "1", "name": "IN"}},
+             {"op": "placeTo", "x": -5.08 * MM, "y": 0, "snap": True}, {"op": "placeEnd"}),
+        draw("a", "rectangle", [(-2.54, -2.54), (2.54, 2.54)]),
+        props("a", p, "get", {"/units": 1, "/bodyStyles": "single", "/interchangeable": True, "/fields/0/name": "Reference", "/parent": None}),
+        props("a", p, "set"),
+        # Fields: changed, added, put in order, taken away; names that can't be
+        props("b", p, "set", {"/fields/5/name": "MPN", "/fields/6/name": "Rating"}, fields={
+            "set": [{"field": "Datasheet", "text": "https://example.com/a.pdf"}, {"field": "Reference", "text": "IC", "nameShown": True}],
+            "add": [{"name": "MPN", "text": "AB-1"}, {"name": "Rating", "text": "5 V", "visible": True}]}),
+        props("a", p, "set", {"/fields/5/name": "Rating", "/fields/6/name": "Part number"}, fields={
+            "set": [{"field": "MPN", "name": "Part number"}], "order": ["Rating", "Part number"]}),
+        props("a", p, "set", fields={"add": [{"name": "rating", "text": "again"}]}, ok=False),
+        props("a", p, "set", fields={"add": [{"name": " ", "text": "nameless"}]}, ok=False),
+        props("a", p, "set", fields={"set": [{"field": "Reference", "text": "1"}]}, ok=False),
+        props("b", p, "set", {"/fields/5/name": "Part number"}, fields={"remove": ["Rating"]}),
+        # Units and body styles, which copy what is drawn, and take it along
+        props("a", p, "set", {"/units": 3, "/unitNames": {"2": "Second"}, "/interchangeable": False}, units=3, unitNames={"2": "Second"},
+              interchangeable=False),
+        props("a", p, "set", unitNames={"2": "a"}, ok=False),
+        {"by": "b", "do": "show", "symbol": p, "unit": 3},
+        props("a", p, "set", {"/units": 2}, units=2),
+        {"by": "a", "do": "undo"},
+        {"by": "a", "do": "redo"},
+        props("b", p, "set", {"/bodyStyles": "demorgan"}, bodyStyles="demorgan"),
+        props("b", p, "set", {"/bodyStyles": "custom", "/bodyStyleNames": ["Wide", "Tall", "Flat"]}, bodyStyles="custom",
+              bodyStyleNames=["Wide", "Tall", "Flat"]),
+        props("b", p, "set", bodyStyles="custom", bodyStyleNames=["Wide"], ok=False),
+        {"by": "a", "do": "show", "symbol": p, "unit": 2, "bodyStyle": 3},
+        props("b", p, "set", {"/bodyStyles": "single"}, bodyStyles="single"),
+        # The rest
+        props("a", p, "set", {"/keywords": "smoke test", "/filters": ["SOIC*", "TSSOP*"], "/power": "local", "/showPinNames": False,
+                              "/pinNamesInside": False, "/excludeFromBOM": True, "/duplicatePinsAreJumpers": True, "/jumperGroups": ["1"]},
+              keywords="smoke test", filters=["SOIC*", " ", "TSSOP*"], power="local", showPinNames=False, showPinNumbers=False,
+              pinNamesInside=False, excludeFromSim=True, excludeFromBOM=True, excludeFromBoard=True, excludeFromPosFiles=True,
+              duplicatePinsAreJumpers=True, jumperGroups=["1"]),
+        props("a", p, "check"),
+        props("a", p, "set", jumperGroups=["1, 77"], ok=False),
+        props("b", p, "set", {"/pinNameOffset": 1 * MM, "/power": ""}, power="", pinNamesInside=True, pinNameOffset=1 * MM),
+        props("b", p, "set", {"/pinMaps/0/name": "SOIC", "/pinMaps/0/pads": {"1": "[4,5]"}},
+              pinMaps=[soic, {"name": "same", "footprint": "", "pads": {"1": "1"}}]),
+        props("b", p, "set", pinMaps=[{"name": "x", "footprint": "", "pads": {}}, {"name": "x", "footprint": "", "pads": {}}], ok=False),
+        props("b", p, "set", pinMaps=[{**soic, "footprint": "no library"}], ok=False),
+        props("a", p, "set", {"/embedded/files/note.txt/size": 5}, embedded={"fonts": True, "add": [{"name": "note.txt", "data": "aGVsbG8="}]}),
+        props("a", p, "file", {"/data": "aGVsbG8="}, name="note.txt"),
+        # Symbols derived from it, and from that one
+        {"by": "a", "do": "new", "name": d, "parent": p},
+        {"by": "a", "do": "new", "name": d2, "parent": d},
+        {"by": "a", "do": "show", "symbol": d2},
+        {"by": "b", "do": "show", "symbol": d2},
+        props("b", d, "get", {"/parent/name": p, "/units": 2, "/keywordsFrom/name": p, "/filtersFrom": p, "/pinMapsFrom": p}),
+        props("b", d, "set", fields={"set": [{"inherited": "Part number", "text": "AB-2"}]}, keywords="child"),
+        props("a", d2, "get", {"/keywordsFrom": {"name": d, "text": "child"}}),
+        props("a", p, "set", name=d, ok=False),
+        {"by": "b", "do": "properties", "symbol": p, "step": {"op": "set", "changes": {"name": renamed}}},
+        props("a", d, "get", {"/parent/name": renamed}),
+        props("a", d2, "set", {"/parent/name": renamed}, parent=renamed),
+        props("a", d, "set", parent=d, ok=False),
+        props("a", renamed, "inherited", ok=False),
+        props("a", d2, "inherited"),
+        props("a", d2, "update", fields=["Datasheet", "Part number", "Footprint"], text=True, emptyText=True, visibility=True, effects=True,
+              positions=True, removeExtra=True),
+        props("b", d2, "flatten", {"/parent": None, "/units": 2, "/embedded/files/note.txt/size": 5, "/keywords": "smoke test"}),
+        props("b", d2, "flatten", ok=False),
+        {"by": "b", "do": "undo"},
+        {"by": "b", "do": "redo"},
+        props("a", d2, "check"),
     ]
 
 

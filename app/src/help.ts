@@ -32,6 +32,8 @@ export const HELP = {
   history: "history",
   libraries: "libraries#manage-libraries",
   "symbol-pins": "libraries#edit-pins",
+  "symbol-properties": "libraries#symbol-properties",
+  "derived-symbols": "libraries#derived-symbols",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",
   annotate: "schematic-editor#annotate-schematic",
   erc: "schematic-editor#electrical-rules-checker-erc-and-exclusions",

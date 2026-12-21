@@ -133,6 +133,7 @@ app/src/collab/find-panel.ts -> net-find
 app/src/collab/item-properties.ts -> item-properties
 app/src/schematic/property-rows.ts -> sch-collab library-editor
 app/src/collab/menu-pick.ts -> library-editor
+app/src/collab/combo.ts -> library-editor
 app/src/schematic/find-panel.ts -> sch-find
 app/src/schematic/export-panel.ts -> sch-exports
 app/src/schematic/fields-panel.ts -> fields-table

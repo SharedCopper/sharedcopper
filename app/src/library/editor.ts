@@ -25,7 +25,7 @@ export interface PartRow {
   keywords: string;
 }
 
-export type PartEdit = { op: "new"; name: string; reference?: string } | { op: "duplicate" | "delete"; kiid: string } | { op: "rename"; kiid: string; name: string } | { op: "paste"; text: string };
+export type PartEdit = { op: "new"; name: string; reference?: string; parent?: string } | { op: "duplicate" | "delete"; kiid: string } | { op: "rename"; kiid: string; name: string } | { op: "paste"; text: string };
 
 export interface PartKind<Row extends PartRow> {
   /** "symbol": what the page calls a part. */
@@ -47,6 +47,8 @@ export interface PartKind<Row extends PartRow> {
   readonly drawing: string;
   /** A short note beside its name in the list, or "". */
   tag(row: Row): string;
+  /** What else its panel can do with it; an action that edits is only for a library that can be edited. */
+  actions(row: Row): { label: string; run(): unknown; edits?: boolean }[];
   /** What a new name doesn't change, for the Rename dialog. */
   readonly renameNote: string;
   /** Fields New asks for besides the name. */
@@ -311,11 +313,16 @@ export class LibraryEditor<Row extends PartRow> {
 
   private actions(row: Row) {
     const copy = h("button", { type: "button", text: "Copy", onclick: () => void this.copyPart(row) });
-    if (!this.editable) return h("div", { className: "lib-actions" }, copy);
+    const own = this.d.kind
+      .actions(row)
+      .filter((a) => this.editable || !a.edits)
+      .map((a) => h("button", { type: "button", text: a.label, onclick: () => void a.run() }));
+    if (!this.editable) return h("div", { className: "lib-actions" }, ...own, copy);
     const remove = h("button", { type: "button", className: "danger-hover", text: "Delete…" });
     const box = h(
       "div",
       { className: "lib-actions", role: "group", "aria-label": `Edit ${row.name}` },
+      ...own,
       h("button", { type: "button", text: "Rename…", onclick: () => this.rename(row) }),
       h("button", { type: "button", text: "Duplicate", onclick: () => void this.act({ op: "duplicate", kiid: row.kiid }) }),
       copy,
@@ -338,14 +345,19 @@ export class LibraryEditor<Row extends PartRow> {
 
   // ---- Edits
 
-  /** One edit, as this user's own group; the part it made (or changed) is shown. An error's text, or "". */
-  async edit(e: PartEdit): Promise<string> {
+  /** One edit of whole parts; the part it made (or changed) is shown. An error's text, or "". */
+  edit(e: PartEdit): Promise<string> {
+    this.deleting = e.op === "delete" ? e.kiid : "";
+    return this.apply(() => this.d.kind.edit(e));
+  }
+
+  /** @a run's edit, as this user's own group. An error's text, or "". */
+  async apply(run: () => Promise<EditResult & { kiid?: string }>): Promise<string> {
     const s = this.d.session;
     if (!s || !this.editable) return "This library is read-only.";
     let r: EditResult & { kiid?: string };
-    this.deleting = e.op === "delete" ? e.kiid : "";
     try {
-      r = await s.edit(() => this.d.kind.edit(e));
+      r = await s.edit(run);
     } catch (err) {
       r = { ok: false, error: String(err) } as typeof r;
     }
@@ -386,6 +398,12 @@ export class LibraryEditor<Row extends PartRow> {
   private newPart() {
     const { noun, newFields } = this.d.kind;
     this.ask(`New ${capital(noun)}`, "Create", [{ key: "name", label: "Name", value: "" }, ...newFields], (v) => this.edit({ op: "new", ...v } as PartEdit));
+  }
+
+  /** New, for a part derived from @a row. */
+  derive(row: Row) {
+    const noun = capital(this.d.kind.noun);
+    this.ask(`Derive ${noun} from ${row.name}`, "Create", [{ key: "name", label: "Name", value: "" }], (v) => this.edit({ op: "new", name: v.name, parent: row.kiid }));
   }
 
   private rename(row: Row) {

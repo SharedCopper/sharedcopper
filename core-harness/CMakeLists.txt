@@ -206,6 +206,7 @@ add_library( core_harness_sch STATIC
     src/sym_edit_script.cpp
     src/sym_library.cpp
     src/sym_pin_table.cpp
+    src/sym_properties.cpp
     src/sym_tools.cpp
     src/sym_drawing.cpp
     ${KICAD_WEB_LAYER}/stubs/eeschema_headless_stubs.cpp

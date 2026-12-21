@@ -335,6 +335,7 @@ interface KiCadCore {
   symLibEdit(lib: number, json: string): string;
   symTool(lib: number, json: string): string;
   symPinTable(lib: number, json: string): string;
+  symProperties(lib: number, json: string): string;
   symViewerCreate(lib: number, width: number, height: number): number;
   symViewerCreateGpu(lib: number, width: number, height: number, canvasKey: number): number;
   symViewerShow(viewer: number, kiid: string, unit: number, bodyStyle: number): boolean;
@@ -957,6 +958,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.symtool.v1.PinTable"(step) {
     return symEdit((c, l) => c.symPinTable(l, JSON.stringify(step)));
+  },
+  "sharedcopper.symlibdoc.v1.Properties"(step) {
+    return symEdit((c, l) => c.symProperties(l, JSON.stringify(step)));
   },
 
   "sharedcopper.schedit.v1.SetProps"({ kiid, values }) {

@@ -163,6 +163,113 @@ export interface SymPinTable {
   ops?: CapturedOp[];
 }
 
+/** A field in Symbol Properties. */
+export interface SymPropertyField {
+  /** "" for a field the symbol only inherits. */
+  kiid: string;
+  name: string;
+  text: string;
+  visible: boolean;
+  nameShown: boolean;
+  /** One of KiCad's own (reference, value, ...). */
+  mandatory: boolean;
+  /** The symbol whose field this shows while this one has none of its own, or "". */
+  inheritedFrom: string;
+}
+
+export interface SymPinMap {
+  name: string;
+  footprint: string;
+  /** Pads by pin number; a pin without one is on the pad of its own number. */
+  pads: Record<string, string>;
+}
+
+/** A symbol as Symbol Properties shows it (core-harness/src/sym_properties.h). Lengths in nm. */
+export interface SymProperties {
+  name: string;
+  parent: { kiid: string; name: string } | null;
+  /** What a derived symbol could be derived from instead. */
+  parents: { kiid: string; name: string }[];
+  fields: SymPropertyField[];
+  keywords: string;
+  keywordsFrom: { name: string; text: string } | null;
+  filters: string[];
+  filtersFrom: string;
+  units: number;
+  /** By unit, for the ones that have a name of their own. */
+  unitNames: Record<string, string>;
+  interchangeable: boolean;
+  bodyStyles: "single" | "demorgan" | "custom";
+  bodyStyleNames: string[];
+  power: "" | "global" | "local";
+  excludeFromSim: boolean;
+  excludeFromBOM: boolean;
+  excludeFromBoard: boolean;
+  excludeFromPosFiles: boolean;
+  showPinNumbers: boolean;
+  showPinNames: boolean;
+  pinNamesInside: boolean;
+  pinNameOffset: number;
+  duplicatePinsAreJumpers: boolean;
+  jumperGroups: string[];
+  pins: { number: string; name: string; unit: number }[];
+  pinMaps: SymPinMap[];
+  pinMapsFrom: string;
+  embedded: { embedded_fonts: boolean; files: Record<string, { type: string; size: number }> };
+}
+
+type SymFieldValues = Partial<Pick<SymPropertyField, "name" | "text" | "visible" | "nameShown">>;
+
+/** Only what was changed: what someone else changed meanwhile stays. */
+export type SymPropertyChanges = Partial<Omit<SymProperties, "parent" | "parents" | "fields" | "keywordsFrom" | "filtersFrom" | "pins" | "pinMapsFrom" | "embedded">> & {
+  /** A KIID. */
+  parent?: string;
+  fields?: {
+    /** Of its own, or one it inherits (by name), which becomes its own. */
+    set?: (SymFieldValues & ({ kiid: string } | { inherited: string }))[];
+    add?: SymFieldValues[];
+    remove?: string[];
+    /** The names of all fields but KiCad's own. */
+    order?: string[];
+  };
+  embedded?: { fonts?: boolean; add?: { name: string; data: string }[]; remove?: string[] };
+};
+
+/** What Update Symbol Fields takes from the parent symbol. */
+export interface SymFieldUpdate {
+  fields: string[];
+  removeExtra: boolean;
+  text: boolean;
+  emptyText: boolean;
+  visibility: boolean;
+  effects: boolean;
+  positions: boolean;
+}
+
+/** A step about a symbol as a whole (sym_properties.h). */
+export type SymPropertiesStep = { kiid: string } & (
+  | { op: "get" | "inherited" | "flatten" }
+  | { op: "set"; changes: SymPropertyChanges }
+  | { op: "file"; name: string }
+  | ({ op: "update" } & SymFieldUpdate)
+  | { op: "check"; grid: number }
+);
+
+export interface SymPropertiesReply extends Partial<Omit<SymProperties, "parent" | "fields">> {
+  ok: boolean;
+  error?: string;
+  /** Which of the changes was refused. */
+  at?: string;
+  ops?: CapturedOp[];
+  /** "inherited": the parent's name. */
+  parent?: SymProperties["parent"] | string;
+  fields?: SymPropertyField[] | { name: string; mandatory: boolean }[];
+  /** "file": base64. */
+  data?: string;
+  /** "check": what KiCad's Symbol Checker says. */
+  messages?: { info: boolean; text: string }[];
+}
+
 /** A pin, as KiCad's Pin Properties dialog edits it; lengths in nm; orientation, type and shape by index. */
 export interface SymPin {
   kiid: string;
@@ -2785,6 +2892,8 @@ export interface Requests {
   /** The same for an event that edits. */
   "sharedcopper.symtool.v1.Edit": [SymEditEvent, SymToolReply & EditResult];
   "sharedcopper.symtool.v1.PinTable": [SymPinTableStep, SymPinTable];
+  /** Symbol Properties, Update Symbol Fields, Flatten Symbol, and the Symbol Checker. */
+  "sharedcopper.symlibdoc.v1.Properties": [SymPropertiesStep, SymPropertiesReply];
   /** Set properties of a schematic item by KiCad property name (sch_collab.h). */
   "sharedcopper.schedit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
 

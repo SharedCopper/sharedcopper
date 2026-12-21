@@ -27,12 +27,15 @@
 
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <nlohmann/json_fwd.hpp>
 
 class KIID;
 class LIB_SYMBOL;
 class SCH_ITEM;
+class wxString;
 
 namespace SHAREDCOPPER
 {
@@ -88,12 +91,22 @@ std::string SymLibEdit( int aLib, const std::string& aJson );
 
 LIB_SYMBOL* SymLibSymbol( int aLib, const KIID& aKiid );
 
+/// What is wrong with @a aName (escaped, CTX_LIBID) for the symbol @a aSelf, or for a new one (niluuid): "" if nothing
+std::string SymLibNameError( int aLib, const wxString& aName, const KIID& aSelf );
+
+/// Rename a symbol, within an edit that holds the symbols derived from it too.
+void SymLibRename( int aLib, const KIID& aKiid, const wxString& aName );
+
+/// The symbols @a aKiid could be derived from, by name: none that is derived from it
+std::vector<std::pair<KIID, wxString>> SymLibParentsFor( int aLib, const KIID& aKiid );
+
 /// An edit of one symbol by the symbol editor's tools, over one event or several, whatever way they change it: the
 /// symbol and its items are compared with what they were.
 class SYM_LIB_EDIT
 {
 public:
-    SYM_LIB_EDIT( int aLib, const KIID& aSymbol );
+    /// @a aDerived: with the symbols derived from it
+    SYM_LIB_EDIT( int aLib, const KIID& aSymbol, bool aDerived = false );
     ~SYM_LIB_EDIT();
 
     /// The edit is over: its ops.

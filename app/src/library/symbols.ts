@@ -91,6 +91,25 @@ export class SymbolKind implements PartKind<LibSymbolRow> {
     return rows.filter((r) => r.kiid !== row.kiid && gone.has(r.kiid));
   }
 
+  /** What the page's dialogs do with a symbol (main.ts). */
+  dialogs: { properties(row: LibSymbolRow): unknown; check(row: LibSymbolRow): unknown; derive(row: LibSymbolRow): unknown; updateFields(row: LibSymbolRow): unknown; flatten(row: LibSymbolRow): unknown } | null = null;
+
+  actions(row: LibSymbolRow) {
+    const d = this.dialogs;
+    if (!d) return [];
+    return [
+      { label: "Symbol Properties…", run: () => d.properties(row) },
+      { label: "Symbol Checker", run: () => d.check(row) },
+      { label: "Derive Symbol…", run: () => d.derive(row), edits: true },
+      ...(row.parent
+        ? [
+            { label: "Update Symbol Fields…", run: () => d.updateFields(row), edits: true },
+            { label: "Flatten Symbol", run: () => d.flatten(row), edits: true },
+          ]
+        : []),
+    ];
+  }
+
   tag(row: LibSymbolRow) {
     return row.parent ? "derived" : row.power ? "power" : "";
   }

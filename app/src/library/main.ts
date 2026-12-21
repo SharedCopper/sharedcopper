@@ -18,9 +18,11 @@ import { followViewOnly } from "../collab/view-only";
 import { savedRenderer, startCore } from "../core-start";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
-import type { LibSymbolDisplay, LibSymbolRow } from "../protocol";
+import type { EditResult, LibSymbolDisplay, LibSymbolRow } from "../protocol";
 import { attachTooltip } from "../schematic/drawing-bar";
 import { libraryProjects, parseLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
+import { checkSymbol, updateSymbolFields } from "./symbol-checks";
+import { symbolProperties } from "./symbol-properties";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
 import { BoardView } from "../view";
@@ -192,6 +194,17 @@ async function open() {
     toolKey: (e) => tools.key(e),
     toolPaste: (text) => tools.paste(text),
   });
+
+  kind.dialogs = {
+    properties: (row) => symbolProperties({ client, editor, row, status }).catch((e) => status(String(e))),
+    check: (row) => checkSymbol(client, row, tools.grid).catch((e) => status(String(e))),
+    derive: (row) => editor.derive(row),
+    updateFields: (row) => updateSymbolFields(client, editor, row).catch((e) => status(String(e))),
+    flatten: async (row) => {
+      const error = await editor.apply(() => client.request("sharedcopper.symlibdoc.v1.Properties", { op: "flatten", kiid: row.kiid }) as Promise<EditResult>);
+      status(error || `${row.name} has its own pins and graphics now.`);
+    },
+  };
 
   // ---- The canvas's tools, and what they select
   const ownEditable = () => editor.editable && !!editor.current && !editor.current.parent;

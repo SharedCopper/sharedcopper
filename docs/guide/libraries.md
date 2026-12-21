@@ -99,6 +99,10 @@ You can edit a symbol's [pins](#edit-pins), [graphics, and text](#draw-and-edit-
 and work with whole symbols:
 
 - **New Symbol…** makes an empty symbol with the name and reference designator you enter.
+- **Symbol Properties…** has [everything about the symbol as a whole](#symbol-properties): fields, units, body styles,
+  footprint filters, and more.
+- **Symbol Checker** lists problems, such as two pins with the same number or a pin that's off the grid.
+- **Derive Symbol…** makes a [derived symbol](#derived-symbols) from this one.
 - **Duplicate** copies a symbol with everything in it, under the same name with a number added.
 - **Copy** (`Ctrl+C` in the list) puts a symbol on the clipboard. **Paste Symbol** (`Ctrl+V` in the list) adds it to the
   library that's open. It works between projects and with desktop KiCad, and it's how to get an editable copy of a
@@ -186,6 +190,36 @@ to sort. With **Group by name** on, pins with the same name share a row, so one 
 
 Nothing changes in the symbol until you click **OK**, and one undo takes it all back. If someone else edits the symbol
 while your table is open, their changes stay, except in cells you changed too.
+
+### Symbol Properties
+
+- **General** has the symbol's name and keywords, how its pin numbers and names are drawn, whether it's a power symbol,
+  and what to exclude it from: simulation, the bill of materials, the board, and position files.
+- **Fields** lists the fields with their values. Add your own, such as a part number, and choose which ones show on the
+  schematic.
+- **Units** sets how many units the symbol has, their names, whether they're interchangeable, and its body styles. A new
+  unit starts as a copy of unit A. A lower number deletes the last units and everything in them.
+- **Footprints** has the footprint filters, which decide what footprints are offered for the symbol, and jumper groups:
+  pins that are connected inside the part.
+- **Pin Map** maps pins to pads, for a footprint whose pad numbers don't match the pin numbers.
+- **Files** embeds files in the symbol, such as a datasheet, and the fonts it uses.
+
+**OK** saves everything as one change, so one undo takes it all back. If someone else changes the symbol while your
+dialog is open, their changes stay, except for values you changed too.
+
+### Derived symbols
+
+A derived symbol shares the pins, graphics, units, and attributes of another symbol, its parent. Its name, fields,
+keywords, footprint filters, pin maps, and embedded files are its own. Use one for a part that differs from another only
+in its value or footprint. When the parent changes, so do all symbols derived from it.
+
+In **Symbol Properties…**, a field marked **From** with the parent's name follows the parent until you change it. To
+give a derived symbol another parent, type part of the new parent's name in **Derived from**, under **General**.
+
+- **Update Symbol Fields…** copies fields from the parent again. Choose the fields and what to copy: the text, the
+  visibility, the size and style, and the position. It can also remove fields that the parent doesn't have.
+- **Flatten Symbol** gives the symbol its own copy of the parent's pins and graphics. It isn't derived anymore, and
+  later changes to the parent don't affect it.
 
 ## Share a project that uses your own libraries
 

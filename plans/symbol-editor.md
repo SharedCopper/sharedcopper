@@ -189,6 +189,19 @@ units; the pin table's OK merges cell by cell onto the pins as they are then, so
 Not in it: Import Graphics (SVG and DXF), which neither the sheets nor the symbol editor have; it belongs with both at
 once. Sheets have no shape tools or point editor on the page yet either, but the split tools are ready for them.
 
+## Steps for increment 4 (Symbol Properties, units, body styles, and derived symbols)
+
+- [x] Core: `sym_properties.{h,cpp}` (KiCad's Symbol Properties, Update Symbol Fields, Flatten, and Symbol Checker on a
+      library's symbol, with no dialog), and derived symbols and parents in `sym_library.cpp`
+- [x] Page: `symbol-properties.ts`, `symbol-checks.ts`, and `combo.ts` (a choice by typing part of its name); a kind's own
+      actions in the editor (`PartKind.actions`), which c's footprints can use too
+- [x] The guide's Symbol Properties and Derived symbols; `gate-map.txt`
+- [ ] `library-editor-smoke` with properties steps; `library-editor` S1 to S5
+- [ ] Gemini review, the gate, merge, Build image
+
+Not in it: Edit Simulation Model (the schematic doesn't have it either), a footprint picker in the pin map and the
+Footprint field, and field name templates (Schematic Setup's).
+
 ## Findings
 
 - **A box selection crashed in a library symbol**: `SCH_SELECTION_TOOL` read the frame's rule area settings there. Patch

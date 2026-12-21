@@ -1661,18 +1661,94 @@ LIB_SYMBOL* SHAREDCOPPER::SymLibSymbol( int aLib, const KIID& aKiid )
 }
 
 
+std::string SHAREDCOPPER::SymLibNameError( int aLib, const wxString& aName, const KIID& aSelf )
+{
+    LIBRARY_DOC* doc = library( aLib );
+
+    if( !doc )
+        return "no such library";
+
+    if( aName.IsEmpty() )
+        return "A symbol needs a name";
+
+    const KIID* other = byName( *doc, aName );
+
+    if( other && *other != aSelf )
+        return "This library already has a symbol named " + utf8( UnescapeString( aName ) );
+
+    return "";
+}
+
+
+void SHAREDCOPPER::SymLibRename( int aLib, const KIID& aKiid, const wxString& aName )
+{
+    LIBRARY_DOC*   doc = library( aLib );
+    SYMBOL_REC&    rec = doc->symbols.at( aKiid );
+    const wxString old = rec.symbol->GetName();
+    rec.symbol->SetName( aName );
+
+    if( rec.symbol->GetValueField().GetText() == old )
+        rec.symbol->GetValueField().SetText( aName );
+
+    // In a folder, KiCad gives a renamed symbol a file of its own
+    if( doc->folder && aName != old )
+        rec.file = ownFile( aName );
+
+    for( auto& [other, otherRec] : doc->symbols )
+    {
+        if( LIB_SYMBOL* parent = parentOf( *otherRec.symbol ) )
+            otherRec.symbol->SetParentName( parent->GetName() );
+    }
+}
+
+
+std::vector<std::pair<KIID, wxString>> SHAREDCOPPER::SymLibParentsFor( int aLib, const KIID& aKiid )
+{
+    std::vector<std::pair<KIID, wxString>> out;
+    LIBRARY_DOC*                           doc = library( aLib );
+
+    if( !doc )
+        return out;
+
+    std::set<KIID> taken = { aKiid };
+
+    for( const KIID& id : derivedFrom( *doc, aKiid ) )
+        taken.insert( id );
+
+    for( const auto& [id, rec] : doc->symbols )
+    {
+        if( !taken.count( id ) )
+            out.emplace_back( id, rec.symbol->GetName() );
+    }
+
+    std::sort( out.begin(), out.end(),
+               []( const auto& a, const auto& b ) { return StrNumCmp( a.second, b.second, CMP_T::IGNORE_CASE ) < 0; } );
+    return out;
+}
+
+
 struct SHAREDCOPPER::SYM_LIB_EDIT::BEFORE
 {
     SNAPSHOT snap;
 };
 
 
-SHAREDCOPPER::SYM_LIB_EDIT::SYM_LIB_EDIT( int aLib, const KIID& aSymbol ) :
+SHAREDCOPPER::SYM_LIB_EDIT::SYM_LIB_EDIT( int aLib, const KIID& aSymbol, bool aDerived ) :
         m_before( std::make_unique<BEFORE>() ),
         m_lib( aLib )
 {
     if( LIBRARY_DOC* doc = library( aLib ) )
-        m_before->snap = snapshot( *doc, { aSymbol } );
+    {
+        std::set<KIID> symbols = { aSymbol };
+
+        if( aDerived )
+        {
+            for( const KIID& id : derivedFrom( *doc, aSymbol ) )
+                symbols.insert( id );
+        }
+
+        m_before->snap = snapshot( *doc, symbols );
+    }
 }
 
 
@@ -2096,20 +2172,6 @@ std::string SHAREDCOPPER::SymLibEdit( int aLib, const std::string& aJson )
     json              in = json::parse( aJson, nullptr, false );
     const std::string op = in.is_object() ? in.value( "op", "" ) : "";
 
-    // The names of a library's symbols, as the symbol editor's dialogs check a new one
-    auto nameError = [&]( const wxString& aName, const KIID* aSelf ) -> std::string
-    {
-        if( aName.IsEmpty() )
-            return "A symbol needs a name";
-
-        const KIID* other = byName( *doc, aName );
-
-        if( other && !( aSelf && *other == *aSelf ) )
-            return "This library already has a symbol named " + utf8( UnescapeString( aName ) );
-
-        return "";
-    };
-
     auto done = [&]( const json& aOps, const KIID* aShow )
     {
         json out = { { "ok", true }, { "ops", aOps } };
@@ -2127,7 +2189,7 @@ std::string SHAREDCOPPER::SymLibEdit( int aLib, const std::string& aJson )
         const std::string parentId = in.value( "parent", "" );
         LIB_SYMBOL*       parent = isKiid( parentId ) ? SymLibSymbol( aLib, kiidOf( parentId ) ) : nullptr;
 
-        if( std::string err = nameError( name, nullptr ); !err.empty() )
+        if( std::string err = SymLibNameError( aLib, name, niluuid ); !err.empty() )
             return errorJson( err );
 
         if( !parentId.empty() && !parent )
@@ -2258,7 +2320,7 @@ std::string SHAREDCOPPER::SymLibEdit( int aLib, const std::string& aJson )
 
     if( op == "rename" )
     {
-        if( std::string err = nameError( name, &id ); !err.empty() )
+        if( std::string err = SymLibNameError( aLib, name, id ); !err.empty() )
             return errorJson( err );
 
         std::set<KIID> symbols = { id };
@@ -2266,26 +2328,7 @@ std::string SHAREDCOPPER::SymLibEdit( int aLib, const std::string& aJson )
         for( const KIID& other : derivedFrom( *doc, id ) )
             symbols.insert( other );
 
-        return done( capture( aLib, *doc, symbols,
-                              [&]()
-                              {
-                                  const wxString old = rec.symbol->GetName();
-                                  rec.symbol->SetName( name );
-
-                                  if( rec.symbol->GetValueField().GetText() == old )
-                                      rec.symbol->GetValueField().SetText( name );
-
-                                  // In a folder, KiCad gives a renamed symbol a file of its own
-                                  if( doc->folder && name != old )
-                                      rec.file = ownFile( name );
-
-                                  for( auto& [other, otherRec] : doc->symbols )
-                                  {
-                                      if( LIB_SYMBOL* parent = parentOf( *otherRec.symbol ) )
-                                          otherRec.symbol->SetParentName( parent->GetName() );
-                                  }
-                              } ),
-                     &id );
+        return done( capture( aLib, *doc, symbols, [&]() { SymLibRename( aLib, id, name ); } ), &id );
     }
 
     if( op == "delete" )

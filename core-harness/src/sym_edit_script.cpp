@@ -8,6 +8,7 @@
 #include "sch_collab.h"
 #include "sym_library.h"
 #include "sym_pin_table.h"
+#include "sym_properties.h"
 #include "sym_tools.h"
 #include "sym_viewer.h"
 
@@ -275,6 +276,88 @@ json runTools( int aLib, CANVAS& aCanvas, const json& aStep, json& aRow )
 }
 
 
+/// {"do": "properties", "symbol", "step": {"op": ...}, "expect"?}: Symbol Properties and its relatives (sym_properties.h).
+/// Names stand for KIIDs: "field" in what "set" changes, "remove" and "parent". "expect": what "get" has afterwards, or
+/// what a question's reply has, by JSON pointer.
+json runProperties( int aLib, const json& aStep, json& aRow )
+{
+    json              in = aStep["step"];
+    const std::string symbol = symbolNamed( aLib, aStep["symbol"] );
+    in["kiid"] = symbol;
+
+    auto fieldNamed = [&]( const std::string& aName ) -> std::string
+    {
+        for( const json& item : json::parse( SymLibItems( aLib ) ) )
+        {
+            if( item["parent"] == symbol && item["class"] == "SCH_FIELD" && item["ref"] == aName )
+                return item["kiid"];
+        }
+
+        return "";
+    };
+
+    if( in.contains( "changes" ) )
+    {
+        json& changes = in["changes"];
+
+        if( changes.contains( "parent" ) )
+            changes["parent"] = symbolNamed( aLib, changes["parent"] );
+
+        if( changes.contains( "fields" ) && changes["fields"].contains( "set" ) )
+        {
+            for( json& change : changes["fields"]["set"] )
+            {
+                if( change.contains( "field" ) )
+                    change["kiid"] = fieldNamed( change["field"] );
+            }
+        }
+
+        if( changes.contains( "fields" ) && changes["fields"].contains( "remove" ) )
+        {
+            for( json& name : changes["fields"]["remove"] )
+                name = fieldNamed( name );
+        }
+    }
+
+    const json reply = json::parse( SymProperties( aLib, in.dump() ) );
+    json       result = { { "ok", reply["ok"] }, { "ops", reply.value( "ops", json::array() ) } };
+
+    if( reply.contains( "error" ) )
+        result["error"] = reply["error"];
+
+    const bool asked = in["op"] == "check" || in["op"] == "file" || in["op"] == "inherited";
+    json       now = asked ? reply : json::parse( SymProperties( aLib, json{ { "op", "get" }, { "kiid", symbol } }.dump() ) );
+
+    // (KIIDs are new in every run)
+    if( now.contains( "fields" ) )
+    {
+        for( json& field : now["fields"] )
+            field.erase( "kiid" );
+    }
+
+    if( now.contains( "parent" ) && now["parent"].is_object() )
+        now["parent"].erase( "kiid" );
+
+    now.erase( "parents" );
+    aRow["now"] = now;
+
+    const json expected = aStep.value( "expect", json::object() );
+
+    for( const auto& [key, value] : expected.items() )
+    {
+        const json::json_pointer at( key );
+
+        if( !now.contains( at ) || now[at] != value )
+        {
+            result["ok"] = false;
+            result["error"] = key + " isn't " + value.dump();
+        }
+    }
+
+    return result;
+}
+
+
 /// {"do": "pinTable", "steps": [...]}: the pin table (sym_pin_table.h). "of" (what rows have in the Number column, or
 /// "last") stands for "pins", in a step and in its cells.
 json runPinTable( int aLib, const CANVAS& aCanvas, const json& aStep, json& aRow )
@@ -436,6 +519,10 @@ std::string SHAREDCOPPER::RunSymEditScript( const std::string& aLibraryJson, con
         else if( what == "pinTable" )
         {
             result = runPinTable( me, canvases[by], step, row );
+        }
+        else if( what == "properties" )
+        {
+            result = runProperties( me, step, row );
         }
         else
         {
