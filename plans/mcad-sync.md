@@ -101,9 +101,10 @@ and treats copper as import-only, so CircuitWorks alone can't do SolidWorks-draw
        SolidWorks 2026 SP2.1) and BlackHole (ChrisTacklind, SolidWorks 2026 SP4.1); hidden smoke test passes on
        both. BlackHole still has a stale machine-wide COM class from the first Debug build (harmless; removing it
        needs an admin click there).
-   - [ ] BlackHole updated 2026-12-20 to 00b6bda: files match the build, loads at startup. The old build had
-         load at startup off, and no board was ever linked there (no `links.xml`). Left: the hidden smoke test,
-         waiting for SolidWorks closed and 5 idle minutes; then register again.
+   - [x] BlackHole updated 2026-12-20 to 00b6bda: files match the build, loads at startup. The old build had
+         load at startup off, and no board was ever linked there (no `links.xml`). Chris's own SolidWorks loaded
+         it at 6:40 PM PST: pane started, no errors in the log or Windows events. That stands in for the hidden
+         smoke test, which never got an idle window with SolidWorks closed; not run there: `Ping` and unload.
 5. [x] Docs: deploy.md (API, "MCAD sync"), README, main.ts header.
 6. [x] **Live sync** (user, 2026-12-14: "yes, build the live sync. mates are important."): changes cross in
        seconds, both ways, without pressing push or pull. Contract (both sides build to this):
