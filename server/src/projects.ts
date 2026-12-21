@@ -558,7 +558,14 @@ export class ProjectStore {
     const at = parseLibraryDoc(docId);
     if (!at || !this.has(at.project)) return null;
     const { project: id, path } = at;
-    const files = libraryFiles(path, await this.readFiles(id, (k) => k === "library"));
+    // (An import that finishes while the files are read would leave this document with the ones it replaced: again)
+    let files: Map<string, Uint8Array>;
+    for (let n = -1; ; ) {
+      n = this.importCount(id);
+      files = libraryFiles(path, await this.readFiles(id, (k) => k === "library"));
+      if (!this.has(id)) return null;
+      if (this.importCount(id) === n) break;
+    }
     if (!files.size) return null;
     const t0 = performance.now();
     const model = new SymbolLibraryModel(this.core, libraryOf(path)!.folder);
@@ -809,22 +816,29 @@ export class ProjectStore {
       try {
         const meta = this.meta(id);
         // (Which of them it changes is known once its paths are worked out: importNow())
-        if ([...input.files.keys(), ...(input.remove ?? [])].some((p) => libraryOf(p)))
-          for (const { dir, record } of this.libraryDocs(id)) {
-            if (!input.dryRun) await this.writeLibraryLocked(id, record.path);
-            const lease = await this.host.acquire(libraryDocId(id, record.path));
-            if (lease) libraries.push({ lease, open: { path: record.path, dir, doc: lease.doc, model: lease.doc.model as SymbolLibraryModel } });
-          }
+        const touchesLibraries = [...input.files.keys(), ...(input.remove ?? [])].some((p) => libraryOf(p));
+        const taken = new Set<string>();
+        const notTaken = () => (touchesLibraries ? this.libraryDocs(id).filter((l) => !taken.has(l.record.path)) : []);
         if (meta.board) {
           board = await this.host.acquire(meta.board);
           if (!board) throw new Error(`project ${id}: its board ${meta.board} is missing`);
         }
-        const current = await this.readFiles(id, (k) => k !== "board");
         if (!input.dryRun)
           for (const [raw, data] of input.files) {
             const p = cleanPath(raw);
             if (p && kindOf(p) && !isLeftover(p)) await putAddressed(this.blobs, `projects/${id}/blobs`, data);
           }
+        let current: Map<string, Uint8Array>;
+        do {
+          for (const { dir, record } of notTaken()) {
+            taken.add(record.path);
+            if (!input.dryRun) await this.writeLibraryLocked(id, record.path);
+            const lease = await this.host.acquire(libraryDocId(id, record.path));
+            if (lease) libraries.push({ lease, open: { path: record.path, dir, doc: lease.doc, model: lease.doc.model as SymbolLibraryModel } });
+          }
+          current = await this.readFiles(id, (k) => k !== "board");
+          // (Someone may open another library meanwhile)
+        } while (notTaken().length);
         return this.importNow(id, input, sch.doc, board?.doc ?? null, current, libraries.map((l) => l.open));
       } finally {
         for (const l of libraries) l.lease.release();
