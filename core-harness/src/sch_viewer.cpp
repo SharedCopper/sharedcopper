@@ -1460,7 +1460,9 @@ int SHAREDCOPPER::SymViewerCreate( int aLib, int aWidth, int aHeight, int aCanva
     // Items belong to one view at a time
     SymViewerFreeAllOf( aLib );
     createView( v.get() );
-    v->gal->SetAxesEnabled( true );
+    // The grid as eeschema draws it by default (dots), which the GAL has only once it is told of its options
+    v->options.m_axesEnabled = true;
+    v->options.NotifyChanged();
     v->gal->SetGridVisibility( true );
 
     if( v->gpu )

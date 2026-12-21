@@ -131,6 +131,12 @@
   min-height: 0;
 }
 
+/* (Why the library can't be shown, also over a symbol that was) */
+.lib-stage .placeholder {
+  background: var(--panel);
+  color: var(--text);
+}
+
 .lib-canvas-bar {
   display: flex;
   flex-wrap: wrap;
