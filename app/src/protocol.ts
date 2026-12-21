@@ -89,7 +89,10 @@ export interface LibSymbolRow {
 export type LibSymbolEdit =
   | { op: "new"; name: string; reference?: string; parent?: string }
   | { op: "duplicate" | "delete"; kiid: string }
-  | { op: "rename"; kiid: string; name: string };
+  | { op: "rename"; kiid: string; name: string }
+  /** As KiCad's clipboard text (EditResult's "text"), and from it. */
+  | { op: "copy"; kiid: string }
+  | { op: "paste"; text: string };
 
 /** The symbol on the symbol editor's canvas ("": none), and its unit and body style. */
 export interface LibSymbolShown {
@@ -191,11 +194,29 @@ export type SymEditEvent =
   | ({ op: "push"; what: "length" | "nameSize" | "numberSize" } & Partial<SymAt> & SymPick)
   | { op: "repeat" | "placeEnd" | "moveEnd"; anyway?: boolean }
   | { op: "setProperties"; kiid: string; values: Record<string, string | number | boolean> }
-  | { op: "setPin"; kiid: string; values: Partial<SymPin> };
+  | { op: "setPin"; kiid: string; values: Partial<SymPin> }
+  | ({ op: "cut" } & Partial<SymAt> & SymPick)
+  | ({ op: "anchor"; snap: boolean } & SymAt)
+  | ({ op: "drawClick"; mods: number; double?: boolean } & SymAt)
+  | { op: "drawKey"; key: SymDrawKey }
+  | { op: "drawKey"; key: "mode"; mode: PcbArcMode }
+  /** The text of the text box just drawn (without one, the box goes). */
+  | { op: "drawText"; text?: string }
+  | ({ op: "pointUp"; mods: number } & SymAt)
+  | ({ op: "corner"; what: "add" | "remove" } & SymAt);
+
+/** The symbol editor's tools that draw a shape click by click (KiCad's EE_GRAPHIC_TOOL). */
+export type SymShapeTool = "rectangle" | "circle" | "ellipse" | "arc" | "ellipseArc" | "bezier" | "lines" | "polygon" | "textBox";
+
+/** "back": the last point goes; "posture": an arc the other way round; "cycle": the next arc mode. */
+export type SymDrawKey = "finish" | "back" | "posture" | "cycle" | "cancel";
+
+/** What an arc's points keep when one is dragged (KiCad's arc editing mode). */
+export type SymArcEditMode = "center" | "endpoints" | "angle";
 
 /** One UI event of the symbol editor's tools (core-harness/src/sym_tools.h). */
 export type SymToolEvent =
-  | { op: "configure"; dragAction?: "select" | "dragSelected" | "dragAny"; filter?: Record<string, boolean>; syncPins?: boolean }
+  | { op: "configure"; dragAction?: "select" | "dragSelected" | "dragAny"; filter?: Record<string, boolean>; syncPins?: boolean; /** Edit points show. */ editable?: boolean; /** In nm. */ grid?: number }
   | ({ op: "click" | "disambiguate" | "double" | "dragStart"; mods: number } & SymAt)
   | ({ op: "choose" } & SchSelectionChoice)
   | ({ op: "areaMove" | "areaEnd" } & SymAt)
@@ -205,6 +226,14 @@ export type SymToolEvent =
   | { op: "properties" | "pin"; kiid: string }
   | ({ op: "newPin" } & SymAt)
   | ({ op: "placeBegin"; values: Partial<SymPin> } & SymAt)
+  | ({ op: "placeText"; text: string } & SymAt)
+  | ({ op: "drawTool"; tool: SymShapeTool | ""; mode?: PcbArcMode } & Partial<SymAt>)
+  | ({ op: "copy" } & Partial<SymAt> & SymPick)
+  | ({ op: "paste"; text: string } & SymAt)
+  | ({ op: "duplicate" } & SymAt & SymPick)
+  | ({ op: "pointMotion" | "pointDown" | "pointDrag"; mods: number } & SymAt)
+  | { op: "pointCancel" }
+  | { op: "arcEdit"; mode: SymArcEditMode }
   | SymEditEvent;
 
 /** What the tools answer: always the selection, and what the event asked for. */
@@ -221,6 +250,25 @@ export interface SymToolReply extends SchSelectionResult {
   syncPins?: boolean;
   syncable?: boolean;
   synchronized?: boolean;
+  /** "configure": the canvas's grid, in nm. */
+  grid?: number;
+  /** The shape tool in use, whether a shape is under way, and whether a text box waits for its text. */
+  tool?: SymShapeTool | "";
+  drawing?: boolean;
+  needsText?: boolean;
+  arcMode?: PcbArcMode;
+  /** The edit points of what is selected, when it has any. */
+  points?: {
+    at: [number, number][];
+    hovered: boolean;
+    dragging: boolean;
+    corners: { add: boolean; remove: boolean };
+    arcEditMode?: SymArcEditMode;
+  };
+  /** "copy" and "cut": KiCad's clipboard text. */
+  text?: string;
+  /** "anchor": where the symbol's origin was put, before it became the origin. */
+  at?: [number, number];
   /** "properties". */
   class?: string;
   properties?: SchProperty[];
@@ -1921,7 +1969,8 @@ export interface SchProperty {
   type: "string" | "int" | "double" | "bool" | "enum" | "distance" | "angle";
   value: string | number | boolean;
   writeable: boolean;
-  choices?: { label: string; value: number }[];
+  /** An enum's: what to set for each (a text property takes its name). */
+  choices?: { label: string; value: number | string }[];
 }
 
 export interface SchProperties {
@@ -2726,7 +2775,7 @@ export interface Requests {
   /** The symbols, by name. */
   "sharedcopper.symlibdoc.v1.Symbols": [Record<string, never>, { symbols: LibSymbolRow[] }];
   /** An edit of whole symbols; `kiid`: the symbol to show after it. */
-  "sharedcopper.symlibdoc.v1.Edit": [LibSymbolEdit, EditResult & { kiid?: string }];
+  "sharedcopper.symlibdoc.v1.Edit": [LibSymbolEdit, EditResult & { kiid?: string; text?: string }];
   /** Show a symbol ("" for none), and which unit and body style of it (from 1). Zooms to fit another symbol. */
   "sharedcopper.symlibdoc.v1.Show": [LibSymbolShown, { shown: LibSymbolShown }];
   /** The symbol editor's View menu; KiCad's defaults are all on but `pinAltIcons`. */
@@ -3205,7 +3254,7 @@ export interface Notifications {
   /** The active drawing tool's pointer (nm): segments, a label or a flag follow it. */
   "sharedcopper.schdraw.v1.Motion": { x: number; y: number; snap: boolean };
   /** The symbol editor's moving items, or its new pin, follow the pointer (nm). */
-  "sharedcopper.symtool.v1.Follow": { op: "moveTo" | "placeTo"; x: number; y: number; snap: boolean };
+  "sharedcopper.symtool.v1.Follow": { op: "moveTo" | "placeTo"; x: number; y: number; snap: boolean } | { op: "drawMotion"; x: number; y: number; mods: number };
 }
 
 /** Unsolicited messages from the Worker. */

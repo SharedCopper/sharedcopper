@@ -207,6 +207,7 @@ add_library( core_harness_sch STATIC
     src/sym_library.cpp
     src/sym_pin_table.cpp
     src/sym_tools.cpp
+    src/sym_drawing.cpp
     ${KICAD_WEB_LAYER}/stubs/eeschema_headless_stubs.cpp
     # kicad-cli's `pcb export bom` (pcb_exports.cpp makes it): it includes an eeschema header
     ${SHAREDCOPPER_CLI_DIR}/command_export_bom.cpp

@@ -89,12 +89,13 @@ export class PropertyRows {
       case "enum": {
         const choices = prop.choices ?? [];
         const current = choices.find((c) => c.label === prop.value);
+        const pick = (id: string) => void this.set(prop.name, choices.find((c) => String(c.value) === id)!.value);
         if (choices.length <= 5) {
           const seg = new Segmented<string>(
             prop.name,
             choices.map((c) => [String(c.value), c.label]),
             String(current?.value ?? ""),
-            (v) => void this.set(prop.name, Number(v)),
+            pick,
           );
           seg.el.classList.add("compact", "wrap");
           if (ro) for (const c of choices) seg.disable(String(c.value), true);
@@ -114,7 +115,7 @@ export class PropertyRows {
             at: { x: r.left, y: r.bottom },
             label: prop.name,
             items: choices.map((c) => ({ id: String(c.value), label: c.label })),
-            onChoose: (id) => void this.set(prop.name, Number(id)),
+            onChoose: pick,
           });
         });
         return labelled(prop.name, b);

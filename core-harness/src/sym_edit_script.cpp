@@ -152,18 +152,33 @@ std::string pinNumbered( int aLib, const std::string& aSymbol, const std::string
 }
 
 
-/// What a copy has on its canvas
+/// What a copy has on its canvas, and on its clipboard
 struct CANVAS
 {
     int         viewer = 0;
     std::string symbol;
+    std::string copied;
 };
+
+
+/// A field of a symbol by its name
+std::string fieldNamed( int aLib, const std::string& aSymbol, const std::string& aName )
+{
+    for( const json& item : json::parse( SymLibItems( aLib ) ) )
+    {
+        if( item["class"] == "SCH_FIELD" && item["parent"] == aSymbol && item.value( "ref", "" ) == aName )
+            return item["kiid"];
+    }
+
+    return "";
+}
 
 
 /// {"do": "tool", "events": [...]}: events of the symbol editor's tools (sym_tools.h), one after the other. "pin" (a
 /// number) stands for "kiid", "pins" for "kiids", and "at" (a pin's number, with "dx" and "dy") for "x" and "y".
-/// "expect" is what the reply must have.
-json runTools( int aLib, const CANVAS& aCanvas, const json& aStep, json& aRow )
+/// "expect" is what the reply must have (a key may be a JSON pointer). "field" (a field's name) also stands for "kiid",
+/// and a "text" of "$copied" for the last text copied.
+json runTools( int aLib, CANVAS& aCanvas, const json& aStep, json& aRow )
 {
     json ops = json::array(), said = json::array();
     json reply;
@@ -172,6 +187,15 @@ json runTools( int aLib, const CANVAS& aCanvas, const json& aStep, json& aRow )
     {
         if( event.contains( "pin" ) )
             event["kiid"] = pinNumbered( aLib, aCanvas.symbol, event["pin"] );
+
+        if( event.contains( "field" ) )
+        {
+            event["kiid"] = fieldNamed( aLib, aCanvas.symbol, event["field"] );
+            event["kiids"] = json::array( { event["kiid"] } );
+        }
+
+        if( event.value( "text", "" ) == "$copied" )
+            event["text"] = aCanvas.copied;
 
         if( event.contains( "pins" ) )
         {
@@ -195,13 +219,15 @@ json runTools( int aLib, const CANVAS& aCanvas, const json& aStep, json& aRow )
         }
 
         reply = json::parse( SymTool( aLib, event.dump() ) );
+        aCanvas.copied = reply.value( "text", aCanvas.copied );
 
         for( const json& op : reply.value( "ops", json::array() ) )
             ops.push_back( op );
 
         json heard = { { "op", event["op"] }, { "ok", reply["ok"] } };
 
-        for( const char* key : { "error", "message", "question", "action", "description", "properties", "synchronized" } )
+        for( const char* key : { "error", "message", "question", "action", "description", "properties", "synchronized", "tool",
+                                 "drawing", "needsText", "arcMode", "points" } )
         {
             if( reply.contains( key ) )
                 heard[key] = reply[key];
@@ -228,7 +254,9 @@ json runTools( int aLib, const CANVAS& aCanvas, const json& aStep, json& aRow )
 
         for( const auto& [key, value] : expected.items() )
         {
-            if( !reply.contains( key ) || reply[key] != value )
+            const json::json_pointer at( key[0] == '/' ? key : "/" + key );
+
+            if( !reply.contains( at ) || reply[at] != value )
             {
                 aRow["events"] = said;
                 return { { "ok", false }, { "ops", ops },
@@ -420,7 +448,11 @@ std::string SHAREDCOPPER::RunSymEditScript( const std::string& aLibraryJson, con
             if( step.contains( "parent" ) )
                 edit["parent"] = symbolNamed( me, step["parent"] );
 
+            if( edit.value( "text", "" ) == "$copied" )
+                edit["text"] = canvases[by].copied;
+
             result = json::parse( SymLibEdit( me, edit.dump() ) );
+            canvases[by].copied = result.value( "text", canvases[by].copied );
         }
 
         // A step can be one that KiCad's editor refuses

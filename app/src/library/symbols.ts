@@ -15,7 +15,6 @@ const CHIPS = 5;
 export class SymbolKind implements PartKind<LibSymbolRow> {
   readonly noun = "symbol";
   readonly surface = "symbol" as const;
-  readonly limits = "Graphics and fields can't be edited here yet. Edit them in desktop KiCad.";
   readonly renameNote = "Symbols already placed on schematics keep the old name.";
   readonly newFields = [{ key: "reference" as const, label: "Reference designator", value: "U" }];
   /** Another symbol, unit, or body style is on the canvas. */
@@ -33,6 +32,12 @@ export class SymbolKind implements PartKind<LibSymbolRow> {
 
   edit(e: PartEdit) {
     return this.client.request("sharedcopper.symlibdoc.v1.Edit", e);
+  }
+
+  async copy(row: LibSymbolRow) {
+    const r = await this.client.request("sharedcopper.symlibdoc.v1.Edit", { op: "copy", kiid: row.kiid });
+    if (!r.text) throw new Error(r.error ?? "Nothing was copied.");
+    return r.text;
   }
 
   show(row: LibSymbolRow | null) {

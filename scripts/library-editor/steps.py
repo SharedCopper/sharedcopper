@@ -85,6 +85,7 @@ def steps(name, parts):
         {"by": "a", "do": "undo"},
         {"by": "a", "do": "redo"},
         *pins(),
+        *graphics(),
         *edits_of(base, "S99"),
     ]
 
@@ -175,6 +176,123 @@ def pins():
         {"by": "b", "do": "redo"},
         tool("a", {"op": "set", "pins": ["8", "9"]}, {"op": "delete"}),
         {"by": "a", "do": "undo"},
+    ]
+
+
+def draw(by, name, points, end="click", **more):
+    """A shape drawn with the tool of this name: clicks at @a points (in mm), the last one as @a end says."""
+    clicks = [{"op": "drawTool", "tool": name, **more}]
+    for x, y in points:
+        clicks += [{"op": "drawMotion", "x": x * MM, "y": y * MM}, {"op": "drawClick", "x": x * MM, "y": y * MM}]
+    if end == "double":
+        clicks[-1]["double"] = True
+    elif end != "click":
+        clicks.append({"op": "drawKey", "key": end})
+    return tool(by, *clicks, {"op": "drawTool", "tool": ""})
+
+
+def drag(by, start, to, mods=0):
+    """The point under the pointer at @a start goes to @a to (mm)."""
+    return tool(by, {"op": "pointMotion", "x": start[0] * MM, "y": start[1] * MM, "expect": {"/points/hovered": True}},
+                {"op": "pointDown", "x": start[0] * MM, "y": start[1] * MM},
+                {"op": "pointDrag", "x": to[0] * MM, "y": to[1] * MM, "mods": mods, "expect": {"/points/dragging": True}},
+                {"op": "pointUp", "x": to[0] * MM, "y": to[1] * MM})
+
+
+def click(x, y):
+    return {"op": "click", "x": x * MM, "y": y * MM, "mods": 0}
+
+
+def graphics():
+    """Drawing, edit points, text, the anchor, fields, and the clipboard, on a symbol of our own."""
+    return [
+        {"by": "a", "do": "new", "name": "Smoke Graphics", "reference": "U"},
+        {"by": "a", "do": "show", "symbol": "Smoke Graphics"},
+        {"by": "b", "do": "show", "symbol": "Smoke Graphics"},
+        tool("a", {"op": "configure", "editable": True}),
+        tool("b", {"op": "configure", "editable": True}),
+        # Every tool, each arc mode, and each way to end a shape
+        draw("a", "rectangle", [(-10.16, -7.62), (10.16, 7.62)]),
+        draw("b", "circle", [(-5.08, 0), (-5.08, 2.54)]),
+        draw("a", "ellipse", [(2.54, -5.08), (7.62, -2.54)]),
+        draw("a", "arc", [(0, 0), (2.54, 0), (0, 2.54)], mode="center"),
+        draw("b", "arc", [(12.7, 0), (17.78, 0), (15.24, 1.27)], mode="startEndMid"),
+        draw("a", "arc", [(12.7, 5.08), (17.78, 5.08), (15.24, 10.16)], mode="startEndCenter"),
+        draw("a", "arc", [(12.7, -5.08), (13.97, -7.62), (17.78, -5.08)], mode="startDirEnd"),
+        draw("b", "ellipseArc", [(-20.32, 0), (-15.24, 0), (-17.78, 2.54), (-15.24, 0), (-20.32, 0)]),
+        draw("a", "bezier", [(-20.32, 10.16), (-17.78, 7.62), (-15.24, 10.16), (-12.7, 12.7)], "finish"),
+        draw("a", "lines", [(-2.54, 12.7), (0, 12.7), (0, 15.24), (2.54, 15.24)], "double"),
+        draw("b", "polygon", [(-10.16, 17.78), (-5.08, 17.78), (-7.62, 22.86)], "finish"),
+        # An arc's keys: the next mode, the other way round, the last point again; and Esc drops it, then the tool
+        tool("a", {"op": "drawTool", "tool": "arc", "mode": "center", "x": 0, "y": 20 * MM, "expect": {"drawing": True}},
+             {"op": "drawKey", "key": "cycle", "expect": {"arcMode": "startEndMid"}}, {"op": "drawKey", "key": "posture"},
+             {"op": "drawClick", "x": 5.08 * MM, "y": 20 * MM}, {"op": "drawKey", "key": "back"},
+             {"op": "drawKey", "key": "cancel", "expect": {"tool": "arc", "drawing": False}},
+             {"op": "drawKey", "key": "cancel", "expect": {"tool": ""}}),
+        # Someone draws a circle while a polygon is on its way: it goes on
+        tool("a", {"op": "drawTool", "tool": "polygon"}, {"op": "drawClick", "x": 20.32 * MM, "y": 12.7 * MM},
+             {"op": "drawClick", "x": 25.4 * MM, "y": 12.7 * MM, "expect": {"drawing": True}}),
+        draw("b", "circle", [(30.48, 0), (30.48, 5.08)]),
+        tool("a", {"op": "drawClick", "x": 25.4 * MM, "y": 17.78 * MM, "expect": {"drawing": True}}, {"op": "drawKey", "key": "finish"},
+             {"op": "drawTool", "tool": ""}),
+        # A text box asks for its text, or goes without one; a text follows the pointer, turned on the way
+        tool("a", {"op": "drawTool", "tool": "textBox"}, {"op": "drawClick", "x": -30.48 * MM, "y": -10.16 * MM},
+             {"op": "drawClick", "x": -20.32 * MM, "y": -5.08 * MM, "expect": {"needsText": True}},
+             {"op": "drawText", "text": "Up to\n${VALUE}", "expect": {"needsText": False, "tool": "textBox"}},
+             {"op": "drawClick", "x": 0, "y": 30.48 * MM}, {"op": "drawClick", "x": 10.16 * MM, "y": 35.56 * MM}, {"op": "drawText"},
+             {"op": "drawTool", "tool": ""}),
+        tool("b", {"op": "placeText", "x": 0, "y": 0, "text": "Note ~{EN}"}, {"op": "placeTo", "x": 0, "y": -12.6 * MM, "snap": True},
+             {"op": "rotate", "clockwise": False}, {"op": "placeEnd"}),
+        tool("b", {"op": "placeText", "x": 0, "y": 0, "text": "  "}, ok=False),
+        # Edit points: a rectangle's corner, a line's (one added, one taken away), an arc in each mode, and Esc
+        tool("a", click(-10.16, 5.08), {"op": "get", "expect": {"/points/dragging": False}}),
+        drag("a", (10.16, 7.62), (12.7, 10.16)),
+        tool("b", click(-1.27, 12.7)),
+        tool("b", {"op": "corner", "what": "add", "x": -1.27 * MM, "y": 12.7 * MM}),
+        drag("b", (0, 15.24), (0, 17.78), 1),
+        tool("b", {"op": "corner", "what": "remove", "x": 0, "y": 17.78 * MM}),
+        tool("b", {"op": "corner", "what": "remove", "x": 50 * MM, "y": 50 * MM}, ok=False),
+        tool("a", {"op": "arcEdit", "mode": "endpoints"}, click(15.24, 1.27), {"op": "get", "expect": {"/points/arcEditMode": "endpoints"}}),
+        drag("a", (17.78, 0), (17.78, 2.54)),
+        tool("a", {"op": "pointMotion", "x": 17.78 * MM, "y": 2.54 * MM}, {"op": "pointDown", "x": 17.78 * MM, "y": 2.54 * MM},
+             {"op": "pointDrag", "x": 25.4 * MM, "y": 10.16 * MM}, {"op": "pointCancel", "expect": {"/points/dragging": False}}),
+        tool("a", {"op": "arcEdit", "mode": "center"}, {"op": "cancel"}),
+        # Moving, turning, and the panel's properties
+        tool("b", {"op": "cancel"}, {"op": "moveBegin", "x": -5.08 * MM, "y": 2.54 * MM}, {"op": "moveTo", "x": -5.08 * MM, "y": 0, "snap": True},
+             {"op": "moveEnd"}),
+        tool("b", click(-7.62, 17.78), {"op": "rotate", "clockwise": True}),
+        tool("b", {"op": "mirror", "vertical": False}),
+        tool("a", {"op": "anchor", "x": 2.6 * MM, "y": 0.1 * MM}),
+        # The clipboard: here, into another symbol, plain text, and a copy that follows the pointer
+        tool("a", {"op": "cancel"}, {"op": "dragStart", "x": -60 * MM, "y": -60 * MM, "mods": 0}, {"op": "areaEnd", "x": 60 * MM, "y": 60 * MM},
+             {"op": "copy"}, {"op": "paste", "text": "$copied", "x": 0, "y": 0}, {"op": "moveTo", "x": 0, "y": 50.8 * MM, "snap": True},
+             {"op": "moveEnd"}),
+        tool("b", {"op": "paste", "text": "just words", "x": 0, "y": 0}, {"op": "moveTo", "x": 0, "y": -25.4 * MM, "snap": True}, {"op": "moveEnd"}),
+        tool("b", {"op": "duplicate", "x": 0, "y": -25.4 * MM}, {"op": "moveTo", "x": 0, "y": -30.48 * MM, "snap": True}, {"op": "moveEnd"}),
+        tool("b", {"op": "duplicate"}, {"op": "moveTo", "x": 0, "y": 0, "snap": True}, {"op": "moveCancel"}),
+        tool("a", {"op": "cancel"}, {"op": "cut", "x": 0, "y": -30.48 * MM}),
+        {"by": "a", "do": "undo"},
+        {"by": "a", "do": "redo"},
+        {"by": "a", "do": "show", "symbol": "Smoke Pins"},
+        tool("a", {"op": "paste", "text": "$copied", "x": 0, "y": 0}, {"op": "moveTo", "x": 0, "y": -15.24 * MM, "snap": True}, {"op": "moveEnd"}),
+        {"by": "a", "do": "copy", "symbol": "Smoke Graphics"},
+        {"by": "a", "do": "paste", "text": "$copied"},
+        {"by": "a", "do": "paste", "text": "no symbol", "ok": False},
+        # Fields move, turn, and change; a derived symbol has nothing else of its own
+        {"by": "b", "do": "new", "name": "Smoke Graphics Derived", "parent": "Smoke Graphics"},
+        {"by": "a", "do": "show", "symbol": "Smoke Graphics Derived"},
+        {"by": "b", "do": "show", "symbol": "Smoke Graphics Derived"},
+        tool("a", {"op": "set", "field": "Reference"}, {"op": "moveBegin", "x": 0, "y": 0}, {"op": "moveTo", "x": 2.54 * MM, "y": -20.32 * MM, "snap": True},
+             {"op": "moveEnd"}),
+        tool("a", {"op": "rotate", "clockwise": True}),
+        tool("b", {"op": "properties", "field": "Value"}, {"op": "setProperties", "field": "Value", "values": {"Text": "Derived value"}}),
+        tool("b", {"op": "drawTool", "tool": "circle"}, ok=False),
+        tool("b", {"op": "placeText", "x": 0, "y": 0, "text": "Mine"}, ok=False),
+        tool("b", {"op": "anchor", "x": 0, "y": 0}, ok=False),
+        tool("b", {"op": "paste", "text": "words", "x": 0, "y": 0}, ok=False),
+        {"by": "a", "do": "undo"},
+        {"by": "b", "do": "undo"},
+        {"by": "b", "do": "redo"},
     ]
 
 

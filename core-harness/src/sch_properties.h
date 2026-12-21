@@ -20,7 +20,7 @@ class SCH_ITEM;
 namespace SHAREDCOPPER
 {
 /// {"class", "description", "properties"} of an item, on a sheet or in a library's symbol (as SchItemProperties()).
-nlohmann::json SchPropertiesOf( SCH_ITEM* aItem );
+nlohmann::json SchPropertiesOf( SCH_ITEM* aItem, bool aInLibrary = false );
 
 /// Set properties by KiCad's names: {"<name>": value}. What went wrong (the item may have changed by then), or "".
 std::string SchSetProperties( SCH_ITEM* aItem, const nlohmann::json& aValues );

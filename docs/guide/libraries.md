@@ -95,11 +95,15 @@ right. Type in **Filter symbols** to search names, descriptions, and keywords. I
 styles, choose which to show above the canvas. Scroll to zoom, drag with the right or middle mouse button to pan, and
 press `Home` (or click the button at the top right) to fit the symbol.
 
-You can edit a symbol's [pins](#edit-pins), and add, duplicate, rename, and delete symbols. To change a symbol's
-graphics or fields, edit the library in desktop KiCad and [add it again](#add-a-library).
+You can edit a symbol's [pins](#edit-pins), [graphics, and text](#draw-and-edit-graphics), move and change its fields,
+and work with whole symbols:
 
 - **New Symbol…** makes an empty symbol with the name and reference designator you enter.
 - **Duplicate** copies a symbol with everything in it, under the same name with a number added.
+- **Copy** (`Ctrl+C` in the list) puts a symbol on the clipboard. **Paste Symbol** (`Ctrl+V` in the list) adds it to the
+  library that's open. It works between projects and with desktop KiCad, and it's how to get an editable copy of a
+  symbol from one of KiCad's own libraries. A derived symbol's copy has its parent's pins and graphics, and isn't
+  derived anymore.
 - **Rename…** changes a symbol's name in the library. Symbols derived from it stay linked to it. Symbols already placed
   on schematics keep the old name.
 - **Delete…** removes a symbol and any symbols derived from it.
@@ -132,6 +136,8 @@ selected pin's properties and what you can do with it. Most keys are KiCad's:
   functions.
 - `Delete`: delete the selection.
 
+The [shortcuts page](shortcuts.md#symbol-editor) has all of them.
+
 The panel can also copy a pin's length or text size to all the symbol's pins (**Push Pin Length**, **Push Pin Name
 Size**, and **Push Pin Number Size**), put pins back on the grid (**Align to Grid**), and turn several pins in the same
 place into one with several numbers (**Convert Stacked Pins**) or back (**Explode Stacked Pin**).
@@ -141,6 +147,33 @@ A derived symbol has its parent's pins. Edit them in the parent.
 **Sync Pins** appears for symbols with several interchangeable units. While it's on, an edit to a pin also changes the
 matching pin in the other units: the one in the same place. A new pin is added to every unit, and in the other units its
 number gets a suffix, such as `9-UB` in unit B, for you to replace. Turn **Sync Pins** off to change one unit alone.
+
+### Draw and edit graphics
+
+The toolbar above the canvas has KiCad's drawing tools: rectangles, circles, ellipses, arcs, elliptical arcs, Bézier
+curves, lines, polygons, text, and text boxes. A line at the bottom of the canvas says what the next click does. A tool
+stays on until you press `Esc`.
+
+- To finish lines or a polygon, double-click, press `End`, or click **Finish**.
+- `Backspace` (or **Delete Last Point**) removes the last point of an arc or a Bézier curve. `Esc` or `Ctrl+Z` cancels
+  the shape you're drawing.
+- Arcs have five modes, such as center, start, and end. Pick one with **Mode**, or press `Alt+/` for the next. Press `/`
+  or click **Switch Direction** to draw the arc the other way round.
+- Text and text boxes ask for their text. Set the size, style, and alignment in the panel afterward.
+
+Select a shape to see its points, and drag one to reshape it. Right-click a line or a polygon's edge for **Create
+Corner**, or a corner for **Remove Corner**. With an arc selected, the panel sets what dragging a point keeps: the arc's
+center, its endpoints, or its radius.
+
+Right-click for the other commands on the selection. **Copy**, **Cut**, **Paste**, and **Duplicate** work between symbols,
+libraries, and desktop KiCad: what you paste follows the pointer until you click.
+
+**Move Symbol Anchor** changes the symbol's origin, the point that places it on a schematic. You can move and rotate
+fields, such as the reference designator and the value, like anything else, and change their text in the panel. In a
+derived symbol, you can change only the fields.
+
+**View** shows or hides the pins' electrical types, hidden pins, and hidden fields, and sets the grid. Whatever grid
+you set, pins snap to the 50 mil grid, so that wires can connect to them. Hold `Shift` to ignore the grid.
 
 ### Pin table
 

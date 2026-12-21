@@ -37,6 +37,8 @@ export interface MenuOptions {
   onChoose(id: string): void;
   /** Closed without a choice. */
   onCancel?(): void;
+  /** Open upward from the point (a button at the bottom). */
+  above?: boolean;
   /** Focus goes back here when the menu closes (e.g. the button that opened it). */
   returnFocus?: HTMLElement;
 }
@@ -287,7 +289,8 @@ export class PopupMenu {
     const r = menu.getBoundingClientRect();
     let x = at.x + 2, y = at.y + 2;
     if (x + r.width > host.width - 8) x = Math.max(8, at.x - r.width - 2);
-    if (y + r.height > host.height - 8) y = Math.max(8, host.height - 8 - r.height);
+    if (this.opts?.above) y = Math.max(8, at.y - r.height - 4);
+    else if (y + r.height > host.height - 8) y = Math.max(8, host.height - 8 - r.height);
     menu.style.left = `${x}px`;
     menu.style.top = `${y}px`;
   }

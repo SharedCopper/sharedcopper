@@ -135,7 +135,17 @@
 }
 
 .lib-new {
-  margin: 8px;
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+}
+
+.lib-new:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.lib-new > .primary-btn {
+  flex: 1 1 auto;
 }
 
 .lib-stage {
@@ -181,6 +191,16 @@
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent-strong);
+}
+
+.lib-bar-part.lib-draw {
+  flex: 0 1 auto;
+  gap: 2px;
+}
+
+.lib-arc-keeps {
+  display: grid;
+  gap: 4px;
 }
 
 .lib-item {
@@ -373,7 +393,20 @@
 @media (max-width: 760px) {
   .lib-layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 3fr);
+    grid-template-rows: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 3fr);
+  }
+
+  /* The units and the pins' buttons share a row, over the drawing tools */
+  .lib-bar-part {
+    gap: 4px 8px;
+  }
+
+  .lib-canvas-bar {
+    gap: 4px 8px;
+  }
+
+  .lib-bar-part.lib-draw {
+    order: 1;
   }
 
   .lib-stage {

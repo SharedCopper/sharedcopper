@@ -81,18 +81,37 @@ json propertyJson( SCH_ITEM* aItem, PROPERTY_BASE* aProp )
 
     if( aProp->HasChoices() )
     {
-        const wxPGChoices& choices = aProp->Choices();
+        // An enum's own, or the ones this item has (its units, the fonts), which a text property takes by name
+        wxPGChoices choices = aProp->Choices();
+        const bool  itsOwn = choices.GetCount() == 0;
+        const bool  byName = aProp->TypeHash() == TYPE_HASH( wxString );
+
+        if( itsOwn )
+            choices = aProp->GetChoices( aItem );
+
         p["type"] = "enum";
         p["choices"] = json::array();
 
         for( unsigned i = 0; i < choices.GetCount(); ++i )
-            p["choices"].push_back( { { "label", utf8( choices.GetLabel( i ) ) }, { "value", choices.GetValue( i ) } } );
+        {
+            const std::string label = utf8( choices.GetLabel( i ) );
+            p["choices"].push_back( { { "label", label }, { "value", byName ? json( label ) : json( choices.GetValue( i ) ) } } );
+        }
 
         wxString label;
+        int      number = 0;
 
-        if( any.GetAs<wxString>( &label ) )
-            p["value"] = utf8( label );
+        if( itsOwn && !byName && any.GetAs<int>( &number ) )
+        {
+            if( const int i = choices.Index( number ); i != wxNOT_FOUND )
+                label = choices.GetLabel( i );
+        }
+        else
+        {
+            any.GetAs<wxString>( &label );
+        }
 
+        p["value"] = utf8( label );
         return p;
     }
 
@@ -144,7 +163,7 @@ json propertyJson( SCH_ITEM* aItem, PROPERTY_BASE* aProp )
 } // namespace
 
 
-json SHAREDCOPPER::SchPropertiesOf( SCH_ITEM* aItem )
+json SHAREDCOPPER::SchPropertiesOf( SCH_ITEM* aItem, bool aInLibrary )
 {
     PROPERTY_MANAGER& pm = PROPERTY_MANAGER::Instance();
     json              j;
@@ -162,7 +181,10 @@ json SHAREDCOPPER::SchPropertiesOf( SCH_ITEM* aItem )
 
     for( PROPERTY_BASE* prop : pm.GetProperties( type ) )
     {
-        if( prop->IsHiddenFromPropertiesManager() || prop->IsHiddenFromDesignEditors() || !prop->Available( aItem ) )
+        if( prop->IsHiddenFromPropertiesManager() || !prop->Available( aItem ) )
+            continue;
+
+        if( aInLibrary ? prop->IsHiddenFromLibraryEditors() : prop->IsHiddenFromDesignEditors() )
             continue;
 
         props.push_back( prop );

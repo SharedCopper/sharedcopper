@@ -53,6 +53,9 @@
         <button id="fit" type="button" class="icon-btn" aria-label="Zoom to fit" aria-keyshortcuts="Home">
           <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
         </button>
+        <button id="help-btn" type="button" class="icon-btn" aria-haspopup="dialog" aria-keyshortcuts="?" aria-label="Keyboard shortcuts and help">
+          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.2a1.9 1.9 0 0 1 3.6.8c0 1.3-1.8 1.6-1.8 2.8"/><circle cx="8" cy="11.6" r=".35" fill="currentColor"/></svg>
+        </button>
       </div>
     </header>
 
@@ -64,15 +67,20 @@
         </div>
         <div id="parts" class="lib-parts" role="listbox"></div>
         <p id="parts-empty" class="empty-note lib-parts-empty" hidden></p>
-        <button id="part-new" type="button" class="primary-btn lib-new" hidden></button>
+        <div class="lib-new">
+          <button id="part-new" type="button" class="primary-btn" hidden></button>
+          <button id="part-paste" type="button" hidden></button>
+        </div>
       </section>
 
       <section id="stage" class="stage sch-stage lib-stage" aria-label="Canvas">
         <div class="lib-canvas-bar">
           <div id="canvas-bar" class="lib-bar-part"></div>
-          <div id="canvas-tools" class="lib-bar-part" role="group" aria-label="Pins" hidden></div>
+          <div id="canvas-draw" class="lib-bar-part lib-draw" role="toolbar" aria-label="Draw" hidden></div>
+          <div id="canvas-tools" class="lib-bar-part" role="group" aria-label="Symbol" hidden></div>
         </div>
         <div id="canvas" class="sch-canvas"></div>
+        <div id="draw-hint" class="sch-draw-hint" hidden></div>
         <div id="placeholder" class="placeholder"></div>
       </section>
 

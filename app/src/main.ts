@@ -16,7 +16,7 @@ import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { CursorReadout } from "./coords";
 import { RENDERER_KEY, savedRenderer, startCore } from "./core-start";
 import { installTestHooks } from "./testing";
-import { shownKey } from "./collab/drawing-bar";
+import { shownKey } from "./shortcut-key";
 import { PopupMenu, type MenuItem } from "./collab/menu";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";

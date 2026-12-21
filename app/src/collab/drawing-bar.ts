@@ -12,7 +12,6 @@ import {
   drawableLayers,
   isDimensionTool,
   isTuneTool,
-  PCB_ARC_MODES,
   PCB_DIMENSION_TOOLS,
   PCB_DRAW_TOOLS,
   PCB_TUNE_TOOLS,
@@ -20,22 +19,9 @@ import {
   PCB_VIA_TOOL,
   type PcbDrawingTool,
 } from "./drawing";
+import { shownKey } from "../shortcut-key";
+import { ARC_HINTS, ARC_MODES } from "./arc-modes";
 import { PopupMenu, type MenuItem } from "./menu";
-
-const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
-
-/** A tool's key as this platform shows it. */
-export function shownKey(key: string) {
-  return IS_MAC ? key.replace("Ctrl+", "Cmd+") : key;
-}
-
-const ARC_HINTS: Record<PcbArcMode, string> = {
-  center: "Click the center, then the start, then the end",
-  startEndMid: "Click the start, then the end, then a point on the arc",
-  startEndCenter: "Click the start, then the end, then the center",
-  tangent: "Click an endpoint of a line or arc to continue from, then click the arc's end",
-  startDirEnd: "Click the start, then a point in the arc's starting direction, then the end",
-};
 
 const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   line: ["Click the start", "Click to place the next point; Esc stops the chain (drawn segments stay)"],
@@ -219,7 +205,7 @@ export class DrawingHint {
     this.layerBtn.textContent = `Layer: ${s.layerName ?? ""}`;
     this.widthText.textContent = s.width !== undefined ? formatMm(s.width) : "";
     this.arcModeBtn.hidden = s.tool !== "arc";
-    this.arcModeBtn.textContent = `Mode: ${PCB_ARC_MODES.find((m) => m.mode === s.arcMode)?.label ?? ""}`;
+    this.arcModeBtn.textContent = `Mode: ${ARC_MODES.find((m) => m.mode === s.arcMode)?.label ?? ""}`;
     this.undoPoint.hidden = !busy || !(LINE_TOOLS.has(s.tool) || s.tool === "viaStitch");
     this.close.hidden = !(busy && (s.tool === "polygon" || s.tool === "viaStitch"));
     this.finish.hidden = !(busy && (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier"));
@@ -246,7 +232,7 @@ export class DrawingHint {
       at: { x: r.left, y: r.top },
       label: "Arc mode",
       returnFocus: this.arcModeBtn,
-      items: PCB_ARC_MODES.map((m) => ({ id: m.mode, label: m.label + (m.mode === current ? " ✓" : ""), accel: "" })),
+      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label + (m.mode === current ? " ✓" : ""), accel: "" })),
       onChoose: (id) => void this.drawing.action("arcMode", id as PcbArcMode),
     });
   }

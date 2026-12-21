@@ -17,12 +17,14 @@
 #include <diff_merge/property_diff.h>
 #include <downgrade/sch_downgrade.h>
 #include <downgrade_target.h>
+#include <io/kicad/kicad_io_utils.h>
 #include <ki_exception.h>
 #include <lib_id.h>
 #include <lib_symbol.h>
 #include <richio.h>
 #include <sch_field.h>
 #include <sch_file_versions.h>
+#include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr_parser.h>
 #include <sch_pin.h>
@@ -2166,6 +2168,61 @@ std::string SHAREDCOPPER::SymLibEdit( int aLib, const std::string& aJson )
                      &id );
     }
 
+    // SYMBOL_EDIT_FRAME::ensureUniqueName()
+    auto uniqueName = [&]( const wxString& aName )
+    {
+        wxString unique = aName;
+
+        for( int i = 1; byName( *doc, unique ); ++i )
+            unique.Printf( "%s_%d", aName, i );
+
+        return unique;
+    };
+
+    if( op == "paste" )
+    {
+        // SYMBOL_EDIT_FRAME::DuplicateSymbol( true )
+        std::vector<std::unique_ptr<LIB_SYMBOL>> pasted;
+        std::string                              text = in.value( "text", "" );
+
+        try
+        {
+            for( LIB_SYMBOL* symbol : SCH_IO_KICAD_SEXPR::ParseLibSymbols( text, "Clipboard" ) )
+                pasted.emplace_back( symbol );
+        }
+        catch( const IO_ERROR& )
+        {
+            pasted.clear();
+        }
+
+        // (A derived symbol is copied with its parent's pins and graphics, not without)
+        std::erase_if( pasted, []( const auto& aSymbol ) { return aSymbol->IsDerived() || !aSymbol->GetParentName().IsEmpty(); } );
+
+        if( pasted.empty() )
+            return errorJson( "There's no symbol on the clipboard" );
+
+        const KIID first;
+        const json ops = capture( aLib, *doc, {},
+                                  [&]()
+                                  {
+                                      for( std::unique_ptr<LIB_SYMBOL>& symbol : pasted )
+                                      {
+                                          const wxString own = uniqueName( symbol->GetName() );
+                                          const KIID     id = symbol == pasted.front() ? first : KIID();
+
+                                          symbol->SetName( own );
+                                          setKiid( *symbol, id );
+
+                                          for( SCH_ITEM& item : symbol->GetDrawItems() )
+                                              setKiid( item, KIID() );
+
+                                          doc->symbols[id] = { std::move( symbol ),
+                                                               doc->folder ? ownFile( own ) : std::string() };
+                                      }
+                                  } );
+        return done( ops, &first );
+    }
+
     const std::string kiid = in.is_object() ? in.value( "kiid", "" ) : "";
 
     if( !isKiid( kiid ) || !SymLibSymbol( aLib, kiidOf( kiid ) ) )
@@ -2176,12 +2233,7 @@ std::string SHAREDCOPPER::SymLibEdit( int aLib, const std::string& aJson )
 
     if( op == "duplicate" )
     {
-        // SYMBOL_EDIT_FRAME::ensureUniqueName()
-        wxString unique = rec.symbol->GetName();
-
-        for( int i = 1; byName( *doc, unique ); ++i )
-            unique.Printf( "%s_%d", rec.symbol->GetName(), i );
-
+        const wxString              unique = uniqueName( rec.symbol->GetName() );
         std::unique_ptr<LIB_SYMBOL> copy( rec.symbol->Duplicate() );
         copy->SetName( unique );
         const KIID newId = copy->m_Uuid;
@@ -2192,6 +2244,16 @@ std::string SHAREDCOPPER::SymLibEdit( int aLib, const std::string& aJson )
                                   doc->symbols[newId] = { std::move( copy ), doc->folder ? ownFile( unique ) : std::string() };
                               } ),
                      &newId );
+    }
+
+    if( op == "copy" )
+    {
+        // SYMBOL_EDIT_FRAME::CopySymbolToClipboard()
+        STRING_FORMATTER formatter;
+        SCH_IO_KICAD_SEXPR::FormatLibSymbol( rec.symbol->Flatten().get(), formatter );
+        std::string text = formatter.GetString();
+        KICAD_FORMAT::Prettify( text, KICAD_FORMAT::FORMAT_MODE::COMPACT_TEXT_PROPERTIES );
+        return json{ { "ok", true }, { "ops", json::array() }, { "text", text } }.dump();
     }
 
     if( op == "rename" )
@@ -2236,5 +2298,5 @@ std::string SHAREDCOPPER::SymLibEdit( int aLib, const std::string& aJson )
         return done( capture( aLib, *doc, symbols, [&]() { removeSymbol( *doc, id ); } ), nullptr );
     }
 
-    return errorJson( "op: new, duplicate, rename or delete" );
+    return errorJson( "op: new, duplicate, rename, delete, copy or paste" );
 }

@@ -10,6 +10,7 @@ import "./library.css";
 import { CoreClient } from "../client";
 import { plural } from "../collab/history-panel";
 import { Switch } from "../collab/controls";
+import { PopupMenu } from "../collab/menu";
 import { colorFor, resolveName } from "../collab/identity";
 import { Overlay } from "../collab/overlay";
 import { CollabSession, DocumentDeletedError } from "../collab/session";
@@ -17,9 +18,10 @@ import { followViewOnly } from "../collab/view-only";
 import { savedRenderer, startCore } from "../core-start";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
-import type { LibSymbolRow } from "../protocol";
+import type { LibSymbolDisplay, LibSymbolRow } from "../protocol";
 import { attachTooltip } from "../schematic/drawing-bar";
 import { libraryProjects, parseLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
+import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
 import { BoardView } from "../view";
 import { LibraryEditor } from "./editor";
@@ -27,8 +29,10 @@ import { LibraryHistory } from "./history";
 import { ItemPanel } from "./item-panel";
 import { askPin } from "./pin-dialog";
 import { PinTableDialog } from "./pin-table";
-import { SymbolTools } from "./symbol-tools";
+import { SymbolBar } from "./symbol-bar";
+import { GRIDS, MIL, SymbolTools } from "./symbol-tools";
 import { SymbolKind } from "./symbols";
+import { askText } from "./text-dialog";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -171,6 +175,7 @@ async function open() {
       bar: $("canvas-bar"),
       info: $("part-info"),
       add: $<HTMLButtonElement>("part-new"),
+      paste: $<HTMLButtonElement>("part-paste"),
       undo: $<HTMLButtonElement>("undo"),
       redo: $<HTMLButtonElement>("redo"),
       empty: $("parts-empty"),
@@ -185,10 +190,11 @@ async function open() {
     },
     onChange: () => void tools.refresh().catch((e) => status(String(e))),
     toolKey: (e) => tools.key(e),
+    toolPaste: (text) => tools.paste(text),
   });
 
   // ---- The canvas's tools, and what they select
-  const pinsEditable = () => editor.editable && !!editor.current && !editor.current.parent;
+  const ownEditable = () => editor.editable && !!editor.current && !editor.current.parent;
   const panel = new ItemPanel({
     client,
     host: $("item-info"),
@@ -196,16 +202,41 @@ async function open() {
     editable: () => editor.editable,
     act: (e) => tools.act(e),
     properties: () => tools.properties(),
+    arcEdit: (mode) => tools.setArcEditMode(mode),
     status,
   });
-  const drawPins = h("button", { type: "button", "aria-pressed": "false", "aria-keyshortcuts": "P", text: "Draw Pins", onclick: () => void tools.setDrawPins(!tools.drawPins) });
   const pinTable = h("button", { type: "button", text: "Pin Table…", onclick: () => void openPinTable() });
   const syncPins = new Switch("Sync Pins", true, (on) => void tools.syncPins(on));
-  $("canvas-tools").append(drawPins, pinTable, syncPins.el);
-  attachTooltip(drawPins, "Add pins to the symbol (P)", stage);
+  const viewMenu = h("button", { type: "button", "aria-haspopup": "menu", text: "View", onclick: () => openView() });
+  $("canvas-tools").append(pinTable, syncPins.el, viewMenu);
   attachTooltip(syncPins.el, "An edit to a pin also changes the matching pins in the other units", stage);
   const openPinTable = () =>
-    new PinTableDialog({ client, session, row: editor.current!, editable: pinsEditable(), selection: tools.selection, status }).open().catch((e) => status(String(e)));
+    new PinTableDialog({ client, session, row: editor.current!, editable: ownEditable(), selection: tools.selection, status }).open().catch((e) => status(String(e)));
+  // (KiCad's defaults)
+  const display: LibSymbolDisplay = { pinTypes: true, hiddenPins: true, hiddenFields: true };
+  const menu = new PopupMenu(document.body);
+  const openView = () => {
+    const r = viewMenu.getBoundingClientRect();
+    const on = (label: string, yes?: boolean) => label + (yes ? " ✓" : "");
+    menu.open({
+      at: { x: r.left, y: r.bottom + 4 },
+      label: "View",
+      returnFocus: viewMenu,
+      items: [
+        { id: "pinTypes", label: on("Pin Electrical Types", display.pinTypes) },
+        { id: "hiddenPins", label: on("Hidden Pins", display.hiddenPins) },
+        { id: "hiddenFields", label: on("Hidden Fields", display.hiddenFields) },
+        "separator",
+        { id: "grid", label: "Grid", submenu: GRIDS.map((g) => ({ id: `grid:${g}`, label: on(`${g} mil (${(g * MIL) / 1e6} mm)`, tools.grid === g * MIL) })) },
+      ],
+      onChoose: (id) => {
+        if (id.startsWith("grid:")) return void tools.setGrid(Number(id.slice(5)) * MIL).catch((e) => status(String(e)));
+        const key = id as "pinTypes" | "hiddenPins" | "hiddenFields";
+        display[key] = !display[key];
+        void client.request("sharedcopper.symlibdoc.v1.SetDisplay", display).catch((e) => status(String(e)));
+      },
+    });
+  };
   let dragBox: { bbox: [number, number, number, number]; kiids: string[] } | null = null;
   const tools = new SymbolTools({
     client,
@@ -213,11 +244,11 @@ async function open() {
     session,
     host: $("canvas"),
     editable: () => editor.editable && !!editor.current,
-    pinsEditable,
+    ownEditable,
     status,
     onSelection: (r) => {
       editor.presence({ selection: r.selection, boxes: r.boxes ?? [], drag: null });
-      void panel.show(r.selection).catch((e) => status(String(e)));
+      void panel.show(r.selection, r.points?.arcEditMode).catch((e) => status(String(e)));
     },
     onPointer: (w) => editor.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
     onMoving: (from, to) => {
@@ -233,17 +264,23 @@ async function open() {
     },
     pinDialog: askPin,
     unitName: (unit) => editor.current?.unitNames[unit - 1] ?? `unit ${unit}`,
+    askText,
+    actions: async () => {
+      await panel.show(tools.selection, tools.points?.arcEditMode);
+      return panel.actions();
+    },
     onProperties: () => panel.focus(),
     onSettings: (r) => {
       $("canvas-tools").hidden = !editor.current;
-      drawPins.hidden = !pinsEditable();
+      $("canvas-draw").hidden = !ownEditable();
       // (A derived symbol's pins are its parent's)
       pinTable.hidden = !editor.current || !!editor.current.parent;
-      syncPins.el.hidden = !pinsEditable() || !r.syncable;
+      syncPins.el.hidden = !ownEditable() || !r.syncable;
       syncPins.set(!!r.syncPins);
     },
-    onDrawPins: (on) => drawPins.setAttribute("aria-pressed", String(on)),
+    onTool: () => bar.sync(),
   });
+  const bar = new SymbolBar(tools, $("canvas-draw"), $("draw-hint"), stage);
   view.tool = tools;
   kind.onView = () => {
     editor.presence({ cursor: null, selection: [], boxes: [], drag: null });
@@ -251,6 +288,14 @@ async function open() {
     void tools.refresh().catch((e) => status(String(e)));
   };
   $<HTMLButtonElement>("fit").addEventListener("click", () => view.fit());
+  let shortcuts: ShortcutsOverlay | null = null;
+  const openShortcuts = () => (shortcuts ??= new ShortcutsOverlay()).open("Symbol editor");
+  $<HTMLButtonElement>("help-btn").addEventListener("click", openShortcuts);
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "?" || typing(e) || document.querySelector("dialog[open]")) return;
+    e.preventDefault();
+    openShortcuts();
+  });
 
   if (session) {
     const s = session;

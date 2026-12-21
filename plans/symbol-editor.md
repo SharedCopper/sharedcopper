@@ -174,9 +174,20 @@ since the document's own journal has every version.
 Decided: Draw Pins stays on for the next pin until Esc, as KiCad's tool does; a change in the panel also syncs the other
 units; the pin table's OK merges cell by cell onto the pins as they are then, so someone else's edits stay.
 
-Left for increment 3: the symbol editor's keys in `docs/guide/shortcuts.md` (its overlay takes exact sections), once the
-drawing keys are settled too. Sheets have no frameless shape tools or point editor either: KiCad's `EE_GRAPHIC_TOOL` and
-`SCH_POINT_EDITOR` serve both editors, so increment 3's patches split those, not `SYMBOL_EDITOR_DRAWING_TOOLS` alone.
+## Steps for increment 3 (graphics, fields, and the clipboard)
+
+- [x] KiCad patches 0148 to 0150: the shape, text, and anchor tools, the point editor, and the clipboard on
+      `SYMBOL_EDIT_HOST`. KiCad's `EE_GRAPHIC_TOOL` and `SCH_POINT_EDITOR` serve both editors, so the split is there and
+      not in `SYMBOL_EDITOR_DRAWING_TOOLS` alone
+- [x] Core: `sym_drawing.cpp`, and whole symbols on the clipboard in `sym_library.cpp`
+- [x] Page: `symbol-bar.ts`, `text-dialog.ts`, the right-click menu, View and the grid; `clipboard.ts`,
+      `shortcut-key.ts`, and `arc-modes.ts` taken out of the sheet and board editors for all three
+- [x] The guide, and the symbol editor's section in `shortcuts.md` and its overlay (`?` on the library page)
+- [ ] `library-editor-smoke` with drawing, point, and clipboard steps; `library-editor` G1 to G7
+- [ ] Gemini review, the gate, merge, Build image
+
+Not in it: Import Graphics (SVG and DXF), which neither the sheets nor the symbol editor have; it belongs with both at
+once. Sheets have no shape tools or point editor on the page yet either, but the split tools are ready for them.
 
 ## Findings
 

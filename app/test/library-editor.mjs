@@ -21,6 +21,13 @@
 //   P5  the pin table: cells, a pin added and one deleted, CSV out and in, someone else's edit meanwhile; one undo
 //   P6  Sync Pins: a pin in every unit, or in one; a pin where another unit has one asks first
 //   P7  a derived symbol has its parent's pins
+//   G1  Draw Rectangles, Draw Lines (a double click ends them), and Draw Polygons with its keys; everyone has them
+//   G2  Draw Arcs: its modes, and Esc: first the arc, then the tool
+//   G3  text and a text box: the text asked for, then placed; the panel has the rest
+//   G4  edit points: a corner dragged, one added from the context menu and taken away with Delete, Esc
+//   G5  the clipboard: graphics into another symbol, a symbol as a whole, Cut and Duplicate
+//   G6  the anchor moved with the picture staying; a derived symbol's fields, and nothing else of it
+//   G7  the grid (N) and the View menu
 //   T11 Vera sees it all and can change nothing, in the page or through the socket
 //   T12 one of KiCad's own libraries: read-only; a library that isn't there says so
 //   T13 phone width (390 px)
@@ -230,6 +237,15 @@ const clickAt = async (p, x, y) => {
   await p.page.mouse.down();
   await p.page.mouse.up();
 };
+/** A box around everything the canvas shows. */
+async function boxAll(p) {
+  const box = await p.page.locator("#canvas").boundingBox();
+  await p.page.mouse.move(box.x + 6, box.y + 6);
+  await p.page.mouse.down();
+  await p.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
+  await p.page.mouse.move(box.x + box.width - 6, box.y + box.height - 6, { steps: 5 });
+  await p.page.mouse.up();
+}
 /** A left drag between two points (mm); @a midway runs before the button goes up. */
 async function dragBetween(p, [x0, y0], [x1, y1], midway = async () => {}) {
   await moveTo(p, x0, y0);
@@ -262,6 +278,43 @@ async function pinValues(p, values) {
   await shut(p, PIN);
 }
 const itemAction = (p, name) => p.page.click(`#item-info .props-actions button:text-is("${name}")`);
+const drawButton = (name) => `#canvas-draw [aria-label="${name}"]`;
+/** The graphics of the symbol @a name in @a p's own copy, as "kind numbers…" (mm, y up as the file has them), sorted. */
+const graphicsOf = async (p, name) => {
+  const save = await ev(p, () =>
+    window.sharedcopperLibrary.session.exclusive(async () => (await window.sharedcopperLibrary.client.request("sharedcopper.symlibdoc.v1.Save", {})).save),
+  );
+  const text = Object.values(JSON.parse(save).files).join("\n");
+  const from = text.indexOf(`\t(symbol "${name}"\n`);
+  const body = from < 0 ? "" : text.slice(from, text.indexOf("\n\t)", from));
+  return [...body.matchAll(/^\t\t\t\((rectangle|circle|arc|polyline|bezier|text|text_box)\b([^]*?)^\t\t\t\)/gm)]
+    .map(([, kind, rest]) => {
+      const words = rest.match(/^ "(.*)"/)?.[1];
+      const points = [...rest.matchAll(/\((?:start|mid|end|center|radius|xy|at|size) ([-\d. ]+)\)/g)].map((m) => m[1]);
+      // (A text's size is its font's)
+      return [kind, ...(words === undefined ? [] : [JSON.stringify(words)]), ...(kind === "text" ? points.slice(0, 1) : points)].join(" ");
+    })
+    .sort();
+};
+const draws = (p, name, want) => until(async () => (await graphicsOf(p, name)).join("; ") === [...want].sort().join("; "), 15000);
+const hint = (p) => ev(p, () => (document.getElementById("draw-hint").hidden ? "" : document.querySelector("#draw-hint .draw-hint-text").textContent));
+const pointsOf = (p) => ev(p, () => window.sharedcopperLibrary.tools.points ?? null);
+const toolOf = (p) => ev(p, () => window.sharedcopperLibrary.tools.tool);
+const TEXT = "#symbol-text";
+async function giveText(p, text) {
+  await opened(p, TEXT);
+  await p.page.fill(`${TEXT} textarea`, text);
+  await p.page.click(`${TEXT} button[type=submit]`);
+  await shut(p, TEXT);
+}
+const field = (p, name, label) =>
+  ev(p, async ([n, l]) => {
+    const { client, session } = window.sharedcopperLibrary;
+    const { save } = await session.exclusive(() => client.request("sharedcopper.symlibdoc.v1.Save", {}));
+    const text = Object.values(JSON.parse(save).files).join("\n");
+    const body = text.slice(text.indexOf(`\t(symbol "${n}"\n`));
+    return body.match(new RegExp(`\\(property "${l}" "(.*)"\\n\\s*\\(at ([^)]*)\\)`))?.slice(1) ?? null;
+  }, [name, label]);
 const toolButton = (name) => `#canvas-tools button:text-is("${name}")`;
 const toolsShown = (p) => ev(p, () => [...document.querySelectorAll("#canvas-tools > *")].filter((e) => e.offsetParent).map((e) => e.textContent));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -335,6 +388,7 @@ try {
 
   // T1 from the project's dialog
   const aliceCtx = await context("Alice");
+  await aliceCtx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   let alice;
   {
     const project = watch("Alice (project)", await aliceCtx.newPage());
@@ -633,8 +687,9 @@ try {
     await pick(bob, "Pins");
     await until(async () => (await shown(alice)) === "Pins");
     const controls = await until(async () => (await toolsShown(alice)).length === 2 && toolsShown(alice), 10000);
-    await alice.page.click(toolButton("Draw Pins"));
-    const on = await alice.page.getAttribute(toolButton("Draw Pins"), "aria-pressed");
+    const bar = await ev(alice, () => [...document.querySelectorAll("#canvas-draw button")].map((b) => b.ariaLabel));
+    await alice.page.click(drawButton("Draw Pins"));
+    const on = await alice.page.getAttribute(drawButton("Draw Pins"), "aria-pressed");
     await clickAt(alice, -5.08, 0);
     await opened(alice, PIN);
     await alice.page.click(`${PIN} button:text-is("Add Alternate Function")`);
@@ -649,7 +704,7 @@ try {
     await clickAt(alice, -5.08, 0);
     const one = await until(async () => (await numbers(bob, "Pins")) === "1");
     await alice.page.keyboard.press("Escape");
-    const off = await until(async () => (await alice.page.getAttribute(toolButton("Draw Pins"), "aria-pressed")) === "false", 5000);
+    const off = await until(async () => (await alice.page.getAttribute(drawButton("Draw Pins"), "aria-pressed")) === "false", 5000);
     await alice.page.keyboard.press("Insert");
     await until(async () => (await numbers(bob, "Pins")) === "1,2");
     await alice.page.keyboard.press("Insert");
@@ -658,7 +713,7 @@ try {
     const facts = await until(async () => /Pins\s*3/.test(await bob.page.textContent("#part-info .lib-facts")), 10000);
     await alice.page.screenshot({ path: join(out, "pins.png") });
     step("P1 Draw Pins asks for the pin's properties and puts it where the click is; Insert repeats it", {
-      controls: Array.isArray(controls) && controls.join() === "Draw Pins,Pin Table…",
+      controls: Array.isArray(controls) && controls.join() === "Pin Table…,View" && bar.length === 13,
       on: on === "true",
       unnamed: /name/.test(unnamed),
       early: early === 0,
@@ -669,7 +724,7 @@ try {
       apart: new Set(pins.map((x) => `${x.x} ${x.y}`)).size === 3,
       facts,
       converged: await converge([alice, bob]),
-    }, { controls, on, unnamed, early, pins });
+    }, { controls, bar, on, unnamed, early, pins });
   }
 
   // P2 select and move
@@ -892,12 +947,12 @@ try {
     const sync = alice.page.locator('#canvas-tools [role=switch]:has-text("Sync Pins")');
     const on = (await until(() => sync.isVisible(), 10000)) && (await sync.getAttribute("aria-checked")) === "true";
     const draw = async (number, x, y) => {
-      await alice.page.click(toolButton("Draw Pins"));
+      await alice.page.click(drawButton("Draw Pins"));
       await clickAt(alice, x, y);
       await pinValues(alice, { Number: number, Name: `P${number}`, "Pin length": "2.54" });
       await clickAt(alice, x, y);
     };
-    const stop = () => ev(alice, () => window.sharedcopperLibrary.tools.setDrawPins(false));
+    const stop = () => ev(alice, () => window.sharedcopperLibrary.tools.setTool(""));
     const having = (key, value, n) => until(async () => (await pinsOf(bob, dual)).filter((x) => x[key] === value).length === n);
     await draw("9", -10.16, 5.08);
     // (KiCad gives the other unit's a number of its own, to be changed)
@@ -937,11 +992,326 @@ try {
   // P7 a derived symbol
   if (runs("P7")) {
     await pick(alice, "Derived");
-    const none = await until(async () => (await toolsShown(alice)).length === 0, 10000);
+    const none = await until(async () => (await toolsShown(alice)).join() === "View" && !(await alice.page.locator("#canvas-draw").isVisible()), 10000);
     await alice.page.keyboard.press("p");
-    const drawing = await ev(alice, () => window.sharedcopperLibrary.tools.drawPins);
+    const drawing = await toolOf(alice);
     await pick(alice, "Pins");
-    step("P7 a derived symbol's pins are its parent's: no pin tools on it", { none, drawing: drawing === false, converged: await converge([alice, bob]) }, { tools: await toolsShown(alice), drawing });
+    step("P7 a derived symbol's pins are its parent's: no pin tools on it", { none, drawing: drawing === "", converged: await converge([alice, bob]) }, { tools: await toolsShown(alice), drawing });
+  }
+
+  // G1 shapes
+  const RECT = "rectangle -7.62 5.08 7.62 -5.08";
+  if (["G1", "G2", "G3", "G4", "G5", "G6"].some(runs)) {
+    await alice.page.click("#part-new");
+    await fill(alice, "Name", "Shapes");
+    await submit(alice);
+    await closed(alice);
+    await has(bob, "Shapes");
+    await pick(bob, "Shapes");
+    await until(async () => (await shown(alice)) === "Shapes");
+  }
+  if (runs("G1")) {
+    await alice.page.click(drawButton("Draw Rectangles"));
+    const idle = await until(async () => /Click a corner/.test(await hint(alice)) && hint(alice), 10000);
+    await clickAt(alice, -7.62, -5.08);
+    const busy = await until(async () => /opposite corner/.test(await hint(alice)) && hint(alice), 10000);
+    await clickAt(alice, 7.62, 5.08);
+    const rect = await draws(bob, "Shapes", [RECT]);
+    // Lines, ended by the double click
+    await alice.page.click(drawButton("Draw Lines"));
+    await clickAt(alice, -5.08, 0);
+    await clickAt(alice, 0, 2.54);
+    await moveTo(alice, 5.08, 0);
+    const c = await at(alice, 5.08, 0);
+    await alice.page.mouse.dblclick(c.x, c.y);
+    const LINES = "polyline -5.08 0 0 -2.54 5.08 0";
+    const lines = await draws(bob, "Shapes", [RECT, LINES]);
+    // A polygon: Ctrl+Z drops the one under way, End closes the next
+    await alice.page.click(drawButton("Draw Polygons"));
+    await clickAt(alice, -2.54, -1.27);
+    await clickAt(alice, 2.54, -1.27);
+    await alice.page.keyboard.press("Control+z");
+    await until(async () => /first corner/.test(await hint(alice)), 10000);
+    await clickAt(alice, -2.54, -1.27);
+    await clickAt(alice, 2.54, -1.27);
+    await clickAt(alice, 0, -3.81);
+    await alice.page.screenshot({ path: join(out, "drawing.png") });
+    await alice.page.keyboard.press("End");
+    const all = await until(async () => (await graphicsOf(bob, "Shapes")).length === 3);
+    const polygon = (await graphicsOf(bob, "Shapes")).find((g) => /1\.27/.test(g)) ?? "";
+    await alice.page.keyboard.press("Escape");
+    const off = await until(async () => (await toolOf(alice)) === "" && (await hint(alice)) === "", 10000);
+    await alice.page.keyboard.press("Control+z");
+    const undone = await draws(bob, "Shapes", [RECT, LINES]);
+    await alice.page.keyboard.press("Control+Shift+z");
+    await until(async () => (await graphicsOf(bob, "Shapes")).length === 3);
+    step("G1 a rectangle, lines ended by a double click, and a polygon by its keys: everyone has them; undo takes the last", {
+      hints: !!idle && !!busy,
+      rect,
+      lines,
+      polygon: all && /-2\.54 1\.27 2\.54 1\.27 0 3\.81 -2\.54 1\.27$/.test(polygon) && !/7\.62/.test(polygon),
+      off,
+      undone,
+      converged: await converge([alice, bob]),
+    }, { idle, busy, graphics: await graphicsOf(bob, "Shapes") });
+  }
+
+  // G2 arcs
+  if (runs("G2")) {
+    const n = (await graphicsOf(bob, "Shapes")).length;
+    await alice.page.click(drawButton("Draw Arcs"));
+    await alice.page.click('#draw-hint button:has-text("Mode: ")');
+    await alice.page.screenshot({ path: join(out, "arc-modes.png") });
+    await alice.page.click('[role="menuitem"]:has-text("Start, End, Midpoint")');
+    const mode = await until(async () => /then a point on the arc/.test(await hint(alice)), 10000);
+    await clickAt(alice, 10.16, -5.08);
+    await clickAt(alice, 10.16, 5.08);
+    await clickAt(alice, 13.97, 0);
+    const arc = await until(async () => (await graphicsOf(bob, "Shapes")).some((g) => /^arc .*10\.16/.test(g)));
+    // The next mode; Esc drops an arc begun, then the tool
+    await alice.page.keyboard.press("Alt+Slash");
+    const next = await until(async () => /then the center/.test(await hint(alice)), 10000);
+    await clickAt(alice, -10.16, -5.08);
+    await clickAt(alice, -10.16, 5.08);
+    await until(() => ev(alice, () => window.sharedcopperLibrary.tools.drawing), 10000);
+    await alice.page.keyboard.press("Escape");
+    const dropped = await until(() => ev(alice, () => window.sharedcopperLibrary.tools.tool === "arc" && !window.sharedcopperLibrary.tools.drawing), 10000);
+    await alice.page.keyboard.press("Escape");
+    const off = await until(async () => (await toolOf(alice)) === "", 10000);
+    step("G2 an arc in the mode picked; Alt+/ for the next one; Esc drops the arc, then the tool", {
+      mode,
+      arc,
+      next,
+      dropped,
+      off,
+      one: (await graphicsOf(bob, "Shapes")).length === n + 1,
+      converged: await converge([alice, bob]),
+    }, { hint: await hint(alice), graphics: await graphicsOf(bob, "Shapes") });
+  }
+
+  // G3 text
+  if (runs("G3")) {
+    const texts = async () => (await graphicsOf(bob, "Shapes")).filter((g) => g.startsWith("text"));
+    await alice.page.click(drawButton("Draw Text"));
+    await clickAt(alice, 0, 7.62);
+    await opened(alice, TEXT);
+    await alice.page.click(`${TEXT} button[type=submit]`);
+    const empty = await until(() => alice.page.textContent(`${TEXT} .dlg-error`), 10000);
+    await alice.page.screenshot({ path: join(out, "new-text.png") });
+    await giveText(alice, "Gate");
+    await until(() => ev(alice, () => !!window.sharedcopperLibrary.tools.placing), 10000);
+    await clickAt(alice, 0, 7.62);
+    const text = await until(async () => (await texts()).join() === 'text "Gate" 0 -7.62 0');
+    await alice.page.click(drawButton("Draw Text Boxes"));
+    await clickAt(alice, -7.62, 10.16);
+    await clickAt(alice, 7.62, 15.24);
+    await giveText(alice, "Two\nlines");
+    const box = await until(async () => (await texts()).some((g) => g.startsWith('text_box "Two\\\\nlines"')));
+    // Without a text the box goes
+    await clickAt(alice, -7.62, 16.51);
+    await clickAt(alice, 7.62, 17.78);
+    await opened(alice, TEXT);
+    await alice.page.keyboard.press("Escape");
+    await shut(alice, TEXT);
+    await alice.page.keyboard.press("Escape");
+    await until(async () => (await toolOf(alice)) === "", 10000);
+    // The rest is in the panel
+    await clickAt(alice, 0, 7.62);
+    await selects(alice, 1);
+    const panel = await until(async () => /Text/.test(await alice.page.textContent("#item-info")) && alice.page.textContent("#item-info"), 10000);
+    await alice.page.screenshot({ path: join(out, "text.png") });
+    // Its font, from the ones there are: a menu, or a few choices side by side
+    const fonts = alice.page.locator('#item-info button[aria-label^="Font:"]');
+    if (await fonts.isVisible()) {
+      await fonts.click();
+      await alice.page.screenshot({ path: join(out, "fonts.png") });
+      await alice.page.click('[role="menuitem"]:has-text("KiCad Font")');
+    } else await alice.page.click('#item-info [role=radiogroup][aria-label="Font"] [role=radio]:has-text("KiCad Font")', { timeout: 10000 });
+    const face = await until(async () => /\(face "KiCad Font"\)/.test(await ev(bob, async () => (await window.sharedcopperLibrary.client.request("sharedcopper.symlibdoc.v1.Save", {})).save.replaceAll('\\"', '"'))));
+    step("G3 a text and a text box ask for their text; a box without one goes; the panel has the rest", {
+      empty: /Enter some text/.test(empty),
+      text,
+      box,
+      two: (await texts()).length === 2,
+      panel: /Bold/.test(panel) && /Private/.test(panel),
+      face,
+      converged: await converge([alice, bob]),
+    }, { empty, texts: await texts(), panel: String(panel).slice(0, 600) });
+  }
+
+  // G4 edit points
+  if (runs("G4")) {
+    if (!(await graphicsOf(alice, "Shapes")).includes(RECT)) {
+      await alice.page.click(drawButton("Draw Rectangles"));
+      await clickAt(alice, -7.62, -5.08);
+      await clickAt(alice, 7.62, 5.08);
+      await alice.page.keyboard.press("Escape");
+    }
+    await deselect(alice);
+    await clickAt(alice, -7.62, 3.81);
+    const points = await until(async () => (await pointsOf(alice))?.at.length >= 4 && pointsOf(alice), 10000);
+    await alice.page.screenshot({ path: join(out, "points.png") });
+    // Esc on the way: as it was. Bob draws meanwhile, and that waits for the drag's end
+    const before = await graphicsOf(bob, "Shapes");
+    await moveTo(alice, 7.62, 5.08);
+    await alice.page.mouse.down();
+    await moveTo(alice, 10.16, 7.62);
+    const dragging = await until(() => ev(alice, () => !!window.sharedcopperLibrary.tools.dragged), 10000);
+    await alice.page.keyboard.press("Escape");
+    await until(() => ev(alice, () => !window.sharedcopperLibrary.tools.dragged), 10000);
+    await alice.page.mouse.up();
+    const kept = (await graphicsOf(alice, "Shapes")).join() === before.join();
+    await until(async () => !!(await pointsOf(alice)), 10000);
+    await dragBetween(alice, [7.62, 5.08], [10.16, 7.62]);
+    const RECT2 = "rectangle -7.62 5.08 10.16 -7.62";
+    const dragged = await until(async () => (await graphicsOf(bob, "Shapes")).includes(RECT2));
+    // Bob's line: a corner from the context menu, dragged, and taken away with Delete
+    await bob.page.click(drawButton("Draw Lines"));
+    await clickAt(bob, -5.08, -10.16);
+    const end = await at(bob, 5.08, -10.16);
+    await moveTo(bob, 5.08, -10.16);
+    await bob.page.mouse.dblclick(end.x, end.y);
+    await bob.page.keyboard.press("Escape");
+    await until(async () => (await toolOf(bob)) === "", 10000);
+    await clickAt(bob, -2.54, -10.16);
+    await until(async () => !!(await pointsOf(bob)), 10000);
+    const mid = await at(bob, 0, -10.16);
+    await bob.page.mouse.click(mid.x, mid.y, { button: "right" });
+    await bob.page.waitForSelector('[role="menuitem"]:has-text("Create Corner")', { timeout: 10000 });
+    await bob.page.screenshot({ path: join(out, "context-menu.png") });
+    await bob.page.click('[role="menuitem"]:has-text("Create Corner")');
+    const line = async () => (await graphicsOf(alice, "Shapes")).find((g) => /^polyline .*10\.16/.test(g)) ?? "";
+    const cornered = await until(async () => (await line()) === "polyline -5.08 10.16 0 10.16 5.08 10.16");
+    await dragBetween(bob, [0, -10.16], [0, -12.7]);
+    const bent = await until(async () => (await line()) === "polyline -5.08 10.16 0 12.7 5.08 10.16");
+    await moveTo(bob, 0, -12.7);
+    await until(async () => (await pointsOf(bob))?.corners.remove, 10000);
+    await bob.page.keyboard.press("Delete");
+    const straight = await until(async () => (await line()) === "polyline -5.08 10.16 5.08 10.16");
+    step("G4 edit points: a corner dragged, one from the context menu, and one gone with Delete; Esc puts the drag back", {
+      points: !!points,
+      dragging,
+      kept,
+      dragged,
+      cornered,
+      bent,
+      straight,
+      converged: await converge([alice, bob]),
+    }, { points, line: await line(), graphics: await graphicsOf(bob, "Shapes") });
+  }
+
+  // G5 the clipboard
+  if (runs("G5")) {
+    const from = (await graphicsOf(alice, "Shapes")).filter((g) => g.startsWith("rectangle"));
+    await deselect(alice);
+    await clickAt(alice, -7.62, 3.81);
+    await selects(alice, 1);
+    await alice.page.keyboard.press("Control+c");
+    const text = await until(() => ev(alice, async () => { const t = await navigator.clipboard.readText(); return /rectangle/.test(t) && t; }), 10000);
+    await alice.page.click("#part-new");
+    await fill(alice, "Name", "Pasted");
+    await submit(alice);
+    await closed(alice);
+    await until(async () => (await shown(alice)) === "Pasted");
+    await moveTo(alice, 0, 0);
+    await alice.page.keyboard.press("Control+v");
+    await until(() => ev(alice, () => !!window.sharedcopperLibrary.tools.moving), 10000);
+    await moveTo(alice, 2.54, 2.54);
+    await clickAt(alice, 0, 0);
+    const pasted = await until(async () => (await graphicsOf(bob, "Pasted")).filter((g) => g.startsWith("rectangle")).length === from.length);
+    // Duplicate follows the pointer too; Esc drops the copy
+    await until(() => ev(alice, () => window.sharedcopperLibrary.tools.selection.length === 1 && !window.sharedcopperLibrary.tools.moving), 10000);
+    await alice.page.keyboard.press("Control+d");
+    const second = await until(() => ev(alice, () => !!window.sharedcopperLibrary.tools.moving), 10000);
+    await alice.page.keyboard.press("Escape");
+    await until(() => ev(alice, () => !window.sharedcopperLibrary.tools.moving), 10000);
+    // (The page is done with the move before KiCad is)
+    const one = second && (await until(async () => (await graphicsOf(alice, "Pasted")).length === from.length, 10000));
+    // The symbol as a whole, from the list
+    await row(alice, "Pasted").click();
+    await alice.page.keyboard.press("Control+c");
+    await until(async () => /Copied Pasted/.test(await status(alice)), 10000);
+    await alice.page.keyboard.press("Control+v");
+    const whole = await until(async () => (await listed(bob)).filter((n) => n.startsWith("Pasted")).length === 2);
+    const copy = (await listed(bob)).find((n) => n !== "Pasted" && n.startsWith("Pasted"));
+    const same2 = copy && (await graphicsOf(bob, copy)).join() === (await graphicsOf(bob, "Pasted")).join();
+    // Cut takes it all away, for everyone
+    await until(async () => (await shown(alice)) === copy, 10000);
+    await boxAll(alice);
+    await until(() => ev(alice, () => window.sharedcopperLibrary.tools.selection.length > 0), 10000);
+    await alice.page.keyboard.press("Control+x");
+    const cut = await until(async () => (await graphicsOf(bob, copy)).length === 0);
+    await alice.page.keyboard.press("Control+z");
+    const back = await until(async () => (await graphicsOf(bob, copy)).length === from.length);
+    step("G5 a shape copied into another symbol; a symbol copied and pasted in the list; Cut, and undo", {
+      text: !!text,
+      pasted,
+      second,
+      one,
+      whole,
+      same: !!same2,
+      cut,
+      back,
+      converged: await converge([alice, bob]),
+    }, { text: String(text).slice(0, 200), copy, graphics: await graphicsOf(bob, "Pasted") });
+  }
+
+  // G6 the anchor, and a derived symbol's fields
+  if (runs("G6")) {
+    await pick(alice, "Pins");
+    await pick(bob, "Pins");
+    const before = await pinIn(alice, "Pins", "1");
+    const was = await at(alice, before.x, before.y);
+    await alice.page.click(drawButton("Move Symbol Anchor"));
+    await clickAt(alice, 2.54, 2.54);
+    const moved = await until(async () => (await pinIn(bob, "Pins", "1")).x === before.x - 2.54 && (await pinIn(bob, "Pins", "1")).y === before.y - 2.54);
+    await ev(alice, () => window.sharedcopperLibrary.view.drawn());
+    const is = await at(alice, before.x - 2.54, before.y - 2.54);
+    await alice.page.keyboard.press("Escape");
+    await alice.page.click("#undo");
+    await until(async () => same(await pinIn(bob, "Pins", "1"), before));
+    // The derived symbol: its value is a field of its own
+    await pick(alice, "Derived");
+    await alice.page.click("#fit");
+    await ev(alice, () => window.sharedcopperLibrary.view.drawn());
+    const [, spot] = await field(alice, "Derived", "Value");
+    const [fx, fy] = spot.split(" ").map(Number);
+    await clickAt(alice, fx, -fy);
+    const selected = await selects(alice, 1);
+    await alice.page.screenshot({ path: join(out, "field.png") });
+    await dragBetween(alice, [fx, -fy], [fx + 2.54, -fy + 5.08]);
+    const drags = await until(async () => (await field(bob, "Derived", "Value"))[1] !== spot);
+    await alice.page.keyboard.press("Control+v");
+    const refuses = await until(async () => /parent's pins and graphics/.test(await status(alice)) && status(alice), 10000);
+    step("G6 the anchor goes where the click is, and the picture stays; a derived symbol's field moves, and nothing is pasted into it", {
+      moved,
+      stays: Math.hypot(is.x - was.x, is.y - was.y) < 1.5,
+      selected,
+      drags,
+      refuses: !!refuses,
+      converged: await converge([alice, bob]),
+    }, { was, is, spot, now: await field(bob, "Derived", "Value"), says: await status(alice) });
+    await pick(alice, "Pins");
+  }
+
+  // G7 the grid and the View menu
+  if (runs("G7")) {
+    await pick(alice, "Pins");
+    const plain = await picture(alice);
+    await alice.page.click(toolButton("View"));
+    await alice.page.waitForSelector('[role="menuitem"]:has-text("Pin Electrical Types")');
+    await alice.page.screenshot({ path: join(out, "view-menu.png") });
+    await alice.page.click('[role="menuitem"]:has-text("Pin Electrical Types")');
+    const types = await until(async () => (await picture(alice)) !== plain, 10000);
+    await alice.page.click(toolButton("View"));
+    await alice.page.click('[role="menuitem"]:has-text("Pin Electrical Types")');
+    await until(async () => (await picture(alice)) === plain, 10000);
+    await alice.page.keyboard.press("n");
+    const finer = await until(async () => (await status(alice)) === "Grid: 25 mil", 10000);
+    const grid = await until(async () => (await picture(alice)) !== plain, 10000);
+    await alice.page.keyboard.press("Shift+N");
+    const back = await until(async () => (await status(alice)) === "Grid: 50 mil" && (await picture(alice)) === plain, 10000);
+    step("G7 View hides the pins' electrical types; N and Shift+N change the grid", { types, finer, grid, back }, { says: await status(alice) });
   }
 
   // T11 a viewer
@@ -950,7 +1320,7 @@ try {
     const ctx = await viewer(vera);
     const p = await openLibrary("Vera", { ctx });
     await pick(p, dual);
-    const controls = await ev(p, () => ({ badge: !document.getElementById("view-only").hidden, add: document.getElementById("part-new").hidden, undo: document.getElementById("undo").hidden, actions: document.querySelectorAll("#part-info .lib-actions").length }));
+    const controls = await ev(p, () => ({ badge: !document.getElementById("view-only").hidden, add: document.getElementById("part-new").hidden, undo: document.getElementById("undo").hidden, actions: [...document.querySelectorAll("#part-info .lib-actions button")].map((b) => b.textContent).join(), draw: document.getElementById("canvas-draw").hidden }));
     // The pins are there to look at
     await pick(p, "Pins");
     await pickPin(p, "Pins", "1");
@@ -986,7 +1356,7 @@ try {
     await ctx.close();
     step("T11 a viewer sees the library and can't change it: in the page, through the socket, or with a file", {
       badge: controls.badge,
-      controls: controls.add && controls.undo && controls.actions === 0,
+      controls: controls.add && controls.undo && controls.draw && controls.actions === "Copy",
       pins: looks === true && entries && table.rows > 0 && table.buttons === 0 && table.ok === "Done" && (await numbers(alice, "Pins")) === "1,2,3",
       edit: /read-only/.test(edit),
       socket: socket.includes("welcome") && socket.includes("reject"),
@@ -1005,7 +1375,7 @@ try {
     const count = (await listed(p)).length;
     await pick(p, "C");
     const c = await picture(p);
-    const controls = await ev(p, () => ({ badge: document.getElementById("official").hidden ? "" : document.getElementById("official").textContent, add: document.getElementById("part-new").hidden, actions: document.querySelectorAll("#part-info .lib-actions").length, history: document.getElementById("history").hidden }));
+    const controls = await ev(p, () => ({ badge: document.getElementById("official").hidden ? "" : document.getElementById("official").textContent, add: document.getElementById("part-new").hidden, actions: [...document.querySelectorAll("#part-info .lib-actions button")].map((b) => b.textContent).join(), history: document.getElementById("history").hidden }));
     await p.page.screenshot({ path: join(out, "kicad.png") });
     await p.page.close();
     const missing = watch("Alice (missing)", await aliceCtx.newPage());
@@ -1022,7 +1392,7 @@ try {
       at: at === "R",
       count: count > 100,
       drawn: r !== c,
-      controls: /read-only/.test(controls.badge) && controls.add && controls.actions === 0 && controls.history,
+      controls: /read-only/.test(controls.badge) && controls.add && controls.actions === "Copy" && controls.history,
       noKicad: /no symbol library named NoSuch/.test(noKicad),
       noFile: noFile.status() === 404,
     }, { at, count, controls, noKicad, noFile: noFile.status() });
@@ -1033,7 +1403,7 @@ try {
     const phone = await openLibrary("Alice", { url: `${libraryUrl}?symbol=${dual}`, context: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } });
     const fit = await ev(phone, () => {
       const canvas = document.getElementById("canvas").getBoundingClientRect();
-      const cut = [...document.querySelectorAll("header button, header a, #part-new, #part-filter, #canvas-bar button, #part-info button")]
+      const cut = [...document.querySelectorAll("header button, header a, #part-new, #part-filter, #canvas-bar button, #canvas-draw button, #canvas-tools button, #part-paste, #part-info button")]
         .filter((e) => e.offsetParent && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1))
         .map((e) => e.id || e.textContent);
       return { scroll: document.documentElement.scrollWidth, width: innerWidth, canvas: [canvas.width, canvas.height], cut };

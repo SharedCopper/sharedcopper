@@ -82,6 +82,8 @@ std::string SymLibSymbols( int aLib );
 ///  "duplicate", "kiid"}                                                 DuplicateSymbol(): "<name>_1"
 ///  "rename", "kiid", "name"}                                            SYMBOL_EDITOR_CONTROL::RenameSymbol()
 ///  "delete", "kiid"}                                                    with the symbols derived from it
+///  "copy", "kiid"}       replies "text", KiCad's clipboard text          CopySymbolToClipboard()
+///  "paste", "text"}      its symbols, under names of their own           DuplicateSymbol( true )
 std::string SymLibEdit( int aLib, const std::string& aJson );
 
 LIB_SYMBOL* SymLibSymbol( int aLib, const KIID& aKiid );

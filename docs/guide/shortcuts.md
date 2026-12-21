@@ -228,3 +228,44 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+F` | Open Find and Replace |
 | `F3` | Find next match |
 | `F8` | Open Update PCB from Schematic |
+
+## Symbol editor
+
+### Selection and editing
+
+| Keys | Action |
+|---|---|
+| `E` | Pin Properties, or the panel's properties of anything else |
+| `M` | Move selection or item under pointer (hold `Shift` to ignore the grid) |
+| `R` | Rotate 90° counter-clockwise (in place, while moving, or while placing) |
+| `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing) |
+| `X` | Mirror horizontally (in place, while moving, or while placing) |
+| `Y` | Mirror vertically (in place, while moving, or while placing) |
+| `Alt+S` | Swap the positions of the selected pins |
+| `Delete` | Delete the corner under pointer, selection, or item under pointer |
+| `Ctrl+C` | Copy selection or item under pointer; in the list, copy the symbol |
+| `Ctrl+X` | Cut selection or item under pointer |
+| `Ctrl+V` | Paste at pointer; in the list, paste a symbol |
+| `Ctrl+D` | Duplicate selection or item under pointer |
+| `Ctrl+Space` | Switch what dragging a point of the selected arc keeps: its center, its endpoints, or its radius |
+
+### Drawing and placement
+
+| Keys | Action |
+|---|---|
+| `P` | Draw pins |
+| `Insert` | Add another pin next to the last one, with the next number |
+| `End` | Finish the lines or polygon |
+| `Backspace` | Take back the last point |
+| `/` | Draw the arc in the other direction |
+| `Alt+/` | Switch to the next arc mode |
+| `N` | Switch to the next grid (100, 50, 25, or 10 mil) |
+| `Shift+N` | Switch to the previous grid |
+
+### Symbol list
+
+| Keys | Action |
+|---|---|
+| `↑` or `↓` | Show the previous or next symbol |
+| `PageUp` or `PageDown` | Move 10 symbols |
+| `Home` or `End` | Show the first or last symbol |

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // A library's editor, whatever its parts are (plans/symbol-editor.md, "Seams for c"): the list of its parts, the
-// canvas showing one of them, and the edits of whole parts (new, duplicate, rename, delete). What a part is, and how
-// it's drawn and described, comes from a PartKind (symbols.ts; footprints come with M12 c).
+// canvas showing one of them, and the edits of whole parts (new, duplicate, copy, paste, rename, delete). What a part is,
+// and how it's drawn and described, comes from a PartKind (symbols.ts; footprints come with M12 c).
 //
 // The editor works on the document itself, as every editor here does: other people's changes show as they arrive, and
 // there is no Save. A library to look at (one of KiCad's) has no session, and nothing in it can be changed.
 
 import type { CoreClient } from "../client";
+import { TextClipboard } from "../clipboard";
 import { DialogShell } from "../collab/dialog-shell";
 import type { PresenceState } from "../collab/protocol";
 import type { CollabSession } from "../collab/session";
@@ -24,7 +25,7 @@ export interface PartRow {
   keywords: string;
 }
 
-export type PartEdit = { op: "new"; name: string; reference?: string } | { op: "duplicate" | "delete"; kiid: string } | { op: "rename"; kiid: string; name: string };
+export type PartEdit = { op: "new"; name: string; reference?: string } | { op: "duplicate" | "delete"; kiid: string } | { op: "rename"; kiid: string; name: string } | { op: "paste"; text: string };
 
 export interface PartKind<Row extends PartRow> {
   /** "symbol": what the page calls a part. */
@@ -32,6 +33,8 @@ export interface PartKind<Row extends PartRow> {
   readonly surface: Surface;
   rows(): Promise<Row[]>;
   edit(e: PartEdit): Promise<EditResult & { kiid?: string }>;
+  /** A part as KiCad's clipboard text. */
+  copy(row: Row): Promise<string>;
   /** Draw a part on the canvas ("": none). */
   show(row: Row | null): Promise<void>;
   /** The canvas's own controls for the part shown (its unit, say). */
@@ -44,8 +47,6 @@ export interface PartKind<Row extends PartRow> {
   readonly drawing: string;
   /** A short note beside its name in the list, or "". */
   tag(row: Row): string;
-  /** What can't be done to a part here yet, for the panel ("": nothing). */
-  readonly limits: string;
   /** What a new name doesn't change, for the Rename dialog. */
   readonly renameNote: string;
   /** Fields New asks for besides the name. */
@@ -58,7 +59,7 @@ export interface EditorDeps<Row extends PartRow> {
   /** The document's session, or null: a library to look at. */
   session: CollabSession | null;
   view: BoardView;
-  els: { list: HTMLElement; filter: HTMLInputElement; count: HTMLElement; bar: HTMLElement; info: HTMLElement; add: HTMLButtonElement; undo: HTMLButtonElement; redo: HTMLButtonElement; empty: HTMLElement };
+  els: { list: HTMLElement; filter: HTMLInputElement; count: HTMLElement; bar: HTMLElement; info: HTMLElement; add: HTMLButtonElement; paste: HTMLButtonElement; undo: HTMLButtonElement; redo: HTMLButtonElement; empty: HTMLElement };
   status(text: string): void;
   /** Another part is shown (null: none). */
   onShow(row: Row | null): void;
@@ -66,6 +67,8 @@ export interface EditorDeps<Row extends PartRow> {
   onChange(): void;
   /** The canvas's tools get a key first; true: they took it. */
   toolKey(e: KeyboardEvent): boolean;
+  /** Paste from the browser's clipboard onto the canvas. */
+  toolPaste(text: string): Promise<void>;
 }
 
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -86,9 +89,11 @@ export class LibraryEditor<Row extends PartRow> {
   /** What the bar and the panel show: they're made again only when it changes (a button in use stays, with its focus). */
   private shownKey = "";
   private wasReadOnly: boolean;
+  private readonly clipboard: TextClipboard;
 
   constructor(private readonly d: EditorDeps<Row>) {
     const { els, session, kind } = d;
+    this.clipboard = new TextClipboard(d.status);
     els.list.setAttribute("aria-label", `${capital(kind.noun)}s`);
     els.filter.placeholder = `Filter ${kind.noun}s`;
     els.filter.setAttribute("aria-label", `Filter ${kind.noun}s`);
@@ -96,9 +101,19 @@ export class LibraryEditor<Row extends PartRow> {
     els.list.addEventListener("keydown", (e) => this.listKey(e));
     els.add.textContent = `New ${capital(kind.noun)}…`;
     els.add.addEventListener("click", () => this.newPart());
+    els.paste.textContent = `Paste ${capital(kind.noun)}`;
+    els.paste.addEventListener("click", () => void this.pastePart());
     els.undo.addEventListener("click", () => void this.undo());
     els.redo.addEventListener("click", () => void this.redo());
     window.addEventListener("keydown", (e) => this.key(e));
+    // (Ctrl+V: the browser's paste event carries the clipboard's text, with no permission needed)
+    document.addEventListener("paste", (e) => {
+      const t = e.target as HTMLElement | null;
+      if (!this.editable || t?.closest?.("input, textarea, [contenteditable], dialog") || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      void (this.inList ? this.pastePart(text) : this.d.toolPaste(text)).catch((err) => this.d.status(String(err)));
+    });
     session?.onChange(() => this.changed());
     // (Not a change yet: the page is still being put together)
     this.wasReadOnly = !this.editable;
@@ -108,6 +123,11 @@ export class LibraryEditor<Row extends PartRow> {
   /** The library may be edited here. */
   get editable() {
     return !!this.d.session && !this.d.session.readOnly && !this.d.session.ended;
+  }
+
+  /** The keyboard is the list's: its part is what's copied and pasted, not what is on the canvas. */
+  private get inList() {
+    return this.d.els.list.contains(document.activeElement) && !this.d.view.canvas.matches(":hover");
   }
 
   /** The list as it is first, showing @a wanted (a part's name) or the first part. False: there is no @a wanted. */
@@ -165,9 +185,9 @@ export class LibraryEditor<Row extends PartRow> {
 
   private controls() {
     const s = this.d.session;
-    const { add, undo, redo } = this.d.els;
+    const { add, paste, undo, redo } = this.d.els;
     const editable = this.editable;
-    add.hidden = undo.hidden = redo.hidden = !editable;
+    add.hidden = paste.hidden = undo.hidden = redo.hidden = !editable;
     undo.disabled = !s?.canUndo;
     redo.disabled = !s?.canRedo;
     document.body.classList.toggle("lib-read-only", !editable);
@@ -286,17 +306,19 @@ export class LibraryEditor<Row extends PartRow> {
     if (!row) return info.replaceChildren(h("p", { className: "empty-note", text: `Pick a ${kind.noun} to see it.` }));
     const facts = h("dl", { className: "lib-facts" });
     for (const [label, value] of kind.facts(row, this.rows)) if (value) facts.append(h("dt", { text: label }), h("dd", { text: value }));
-    info.replaceChildren(h("h2", { className: "lib-info-name", text: row.name }), facts);
-    if (this.editable) info.append(this.actions(row), ...(kind.limits ? [h("p", { className: "lib-limits", text: kind.limits })] : []));
+    info.replaceChildren(h("h2", { className: "lib-info-name", text: row.name }), facts, this.actions(row));
   }
 
   private actions(row: Row) {
+    const copy = h("button", { type: "button", text: "Copy", onclick: () => void this.copyPart(row) });
+    if (!this.editable) return h("div", { className: "lib-actions" }, copy);
     const remove = h("button", { type: "button", className: "danger-hover", text: "Delete…" });
     const box = h(
       "div",
       { className: "lib-actions", role: "group", "aria-label": `Edit ${row.name}` },
       h("button", { type: "button", text: "Rename…", onclick: () => this.rename(row) }),
       h("button", { type: "button", text: "Duplicate", onclick: () => void this.act({ op: "duplicate", kiid: row.kiid }) }),
+      copy,
       remove,
     );
     remove.addEventListener("click", () => {
@@ -345,6 +367,22 @@ export class LibraryEditor<Row extends PartRow> {
     if (error) this.d.status(error);
   }
 
+  /** @a row onto the clipboard, for this library, another, or desktop KiCad. */
+  private async copyPart(row: Row) {
+    const text = this.d.kind.copy(row);
+    void this.clipboard.write(text);
+    await text.then(
+      () => this.d.status(`Copied ${row.name}. Paste it into any library you can edit.`),
+      (e: Error) => this.d.status(e.message),
+    );
+  }
+
+  private async pastePart(text?: string) {
+    const content = await this.clipboard.read(text);
+    if (!content) return this.d.status("Nothing to paste");
+    await this.act({ op: "paste", text: content });
+  }
+
   private newPart() {
     const { noun, newFields } = this.d.kind;
     this.ask(`New ${capital(noun)}`, "Create", [{ key: "name", label: "Name", value: "" }, ...newFields], (v) => this.edit({ op: "new", ...v } as PartEdit));
@@ -382,9 +420,13 @@ export class LibraryEditor<Row extends PartRow> {
 
   private key(e: KeyboardEvent) {
     if (typing(e) || document.querySelector("dialog[open]")) return;
-    if (this.d.toolKey(e)) return e.preventDefault();
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
+    if (mod && !e.altKey && !e.shiftKey && k === "c" && this.inList && this.current) {
+      e.preventDefault();
+      return void this.copyPart(this.current);
+    }
+    if (this.d.toolKey(e)) return e.preventDefault();
     if (mod && !e.altKey && k === "z") void (e.shiftKey ? this.redo() : this.undo());
     else if (mod && !e.altKey && !e.shiftKey && k === "y") void this.redo();
     else if (e.key === "Home" && !mod) this.d.view.fit();

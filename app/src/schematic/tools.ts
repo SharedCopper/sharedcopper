@@ -12,6 +12,7 @@
 // keys are eeschema's.
 
 import type { CoreClient } from "../client";
+import { TextClipboard } from "../clipboard";
 import type {
   EditResult,
   SchAttribute,
@@ -87,9 +88,7 @@ export class SchematicTools implements ToolHandler {
   readonly drawing: SchematicDrawing;
   /** A page tool taking the clicks (SchematicPicker), or null. */
   picker: SchematicPicker | null = null;
-  /** What this page copied last (KiCad's clipboard text), for a paste the browser does not let the page read. */
-  private copiedText: string | null = null;
-  private copied: Promise<string | null> = Promise.resolve(null);
+  private readonly clipboard = new TextClipboard((text) => this.events.onMessage?.(text));
 
   private pressAt: { world: Point; css: Point; consumed: boolean; second: boolean } | null = null;
   private readonly longPress = new LongClick();
@@ -313,12 +312,7 @@ export class SchematicTools implements ToolHandler {
 
   // ---- The clipboard (eeschema's Copy, Cut, Paste, Duplicate: core-harness/src/sch_clipboard.h)
 
-  /**
-   * Ctrl+C / Ctrl+X: KiCad's clipboard text of the selection (or the item under the pointer) onto
-   * the system clipboard, so it pastes into another sheet, another project or desktop KiCad. Written
-   * while the key's user activation lasts (a ClipboardItem whose text arrives later), with a copy
-   * kept here for a paste the browser does not let the page read.
-   */
+  /** Ctrl+C / Ctrl+X: KiCad's clipboard text of the selection (or the item under the pointer) onto the clipboard. */
   copy(cut = false) {
     const at = this.pointer;
     const text = (async () => {
@@ -335,44 +329,17 @@ export class SchematicTools implements ToolHandler {
       });
       return text;
     })();
-    this.copied = text.then((t) => t ?? this.copiedText).then((t) => (this.copiedText = t));
-    const blob = text.then((t) => {
-      if (t === null) throw new Error("nothing copied");
-      return new Blob([t], { type: "text/plain" });
-    });
-    blob.catch(() => undefined);
-    const fallback = () =>
-      void text
-        .then((t) => (t === null ? undefined : navigator.clipboard?.writeText(t)))
-        .catch(() => this.events.onMessage?.("Copied within this page only: the browser blocked clipboard access"));
-    try {
-      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
-        navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]).catch(fallback);
-        return text;
-      }
-    } catch {
-      // (an older ClipboardItem without promises)
-    }
-    fallback();
-    return text;
+    return this.clipboard.write(text);
   }
 
   /** Ctrl+V: paste @a text (the clipboard's) where the pointer is; it follows the pointer to a click. */
   async paste(text?: string) {
-    let content = text;
-    if (content === undefined) {
-      try {
-        content = (await navigator.clipboard?.readText()) ?? "";
-      } catch {
-        content = "";
-      }
-      if (!content) content = (await this.copied) ?? "";
-    }
+    const content = await this.clipboard.read(text);
     if (!content) {
       this.events.onMessage?.("Nothing to paste");
       return;
     }
-    await this.startPasteMove((at) => this.core.request("sharedcopper.schclip.v1.Paste", { text: content!, x: at.x, y: at.y }));
+    await this.startPasteMove((at) => this.core.request("sharedcopper.schclip.v1.Paste", { text: content, x: at.x, y: at.y }));
   }
 
   /** Ctrl+D: eeschema's Duplicate of the selection (or the item under the pointer), following the pointer. */

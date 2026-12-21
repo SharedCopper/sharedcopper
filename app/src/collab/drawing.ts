@@ -55,6 +55,7 @@ import type {
   ViaStitchDialog,
 } from "../protocol";
 import type { ToolHandler } from "../view";
+import { ARC_MODES } from "./arc-modes";
 import { PopupMenu, type MenuItem } from "./menu";
 import { modsOf, MoveQueue } from "./route";
 import type { CollabSession } from "./session";
@@ -125,15 +126,6 @@ export const PCB_VIA_TOOL = {
   key: "Ctrl+Shift+X",
   icon: `<circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.8"/>`,
 };
-
-/** pcbnew's arc modes (the Draw Arc actions' names). */
-export const PCB_ARC_MODES: { mode: PcbArcMode; label: string }[] = [
-  { mode: "center", label: "Center, Start, End" },
-  { mode: "startEndMid", label: "Start, End, Midpoint" },
-  { mode: "startEndCenter", label: "Start, End, Center" },
-  { mode: "tangent", label: "Tangent" },
-  { mode: "startDirEnd", label: "Start, Direction, End" },
-];
 
 export interface PcbDrawingEvents {
   /** The tool or what it is drawing changed. */
@@ -314,7 +306,7 @@ export class PcbDrawingTool implements ToolHandler {
     if (s.tool === "arc") {
       items.push({ id: "arcPosture", label: "Switch Arc Posture", key: "/" });
       items.push("separator");
-      for (const m of PCB_ARC_MODES) items.push({ id: `arc:${m.mode}`, label: `Draw Arc: ${m.label}${s.arcMode === m.mode ? " ✓" : ""}` });
+      for (const m of ARC_MODES) items.push({ id: `arc:${m.mode}`, label: `Draw Arc: ${m.label}${s.arcMode === m.mode ? " ✓" : ""}` });
       items.push({ id: "cycleArcMode", label: "Cycle Arc Drawing Mode", key: "Alt+/" });
     }
     this.menu.open({

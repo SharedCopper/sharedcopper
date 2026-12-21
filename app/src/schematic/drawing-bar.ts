@@ -7,6 +7,7 @@
 
 import { Segmented } from "../collab/controls";
 import type { SchDrawResult, SchDrawToolName } from "../protocol";
+import { shownKey } from "../shortcut-key";
 import { DRAW_TOOLS, type SchematicDrawing } from "./drawing";
 
 const ICONS: Record<string, string> = {
@@ -194,8 +195,7 @@ export class EditBar {
       b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">${EDIT_ICONS[id]}</svg>`;
       // A paste from here starts where the pointer last was on the canvas and follows it from there
       b.addEventListener("click", () => actions[id]());
-      const shown = mac ? key.replace("Ctrl+", "Cmd+") : key;
-      attachTooltip(b, shown ? `${label} (${shown})` : label, tipHost);
+      attachTooltip(b, key ? `${label} (${shownKey(key)})` : label, tipHost);
       this.el.append(b);
     }
     bar.append(this.el);
@@ -229,9 +229,7 @@ export class DrawingBar {
       b.setAttribute("aria-pressed", String(t.tool === ""));
       b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ICONS[t.tool]}</svg>`;
       b.addEventListener("click", () => void this.drawing.setTool(t.tool));
-      // Ctrl is Cmd on a Mac (the page reads either)
-      const key = /Mac|iPhone|iPad/.test(navigator.platform) ? t.key.replace("Ctrl+", "Cmd+") : t.key;
-      attachTooltip(b, key ? `${t.label} (${key})` : t.label, tipHost);
+      attachTooltip(b, t.key ? `${t.label} (${shownKey(t.key)})` : t.label, tipHost);
       this.buttons.set(t.tool, b);
       bar.append(b);
     }

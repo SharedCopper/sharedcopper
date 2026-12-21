@@ -11,8 +11,7 @@
 
 #include "sym_tools.h"
 #include "sch_properties.h"
-#include "sch_tool_state.h"
-#include "sym_library.h"
+#include "sym_tools_state.h"
 #include "sym_viewer.h"
 
 #include <lib_symbol.h>
@@ -23,82 +22,57 @@
 #include <settings/settings_manager.h>
 #include <symbol_editor_settings.h>
 #include <tool/actions.h>
-#include <tool/tool_manager.h>
+#include <tools/ee_graphic_tool.h>
 #include <tools/ee_grid_helper.h>
 #include <tools/sch_actions.h>
+#include <tools/sch_point_editor.h>
 #include <tools/sch_selection_tool.h>
-#include <tools/symbol_edit_host.h>
 #include <tools/symbol_editor_edit_tool.h>
 #include <tools/symbol_editor_move_tool.h>
 #include <tools/symbol_editor_pin_tool.h>
 #include <view/view.h>
 
-#include <nlohmann/json.hpp>
-
-#include <map>
-#include <memory>
-
 using json = nlohmann::json;
 using namespace SHAREDCOPPER;
 using namespace SHAREDCOPPER::SCH_TOOL;
+using namespace SHAREDCOPPER::SYM_TOOL;
+
+TOOLS::~TOOLS()
+{
+    moveCommit.reset();
+    placing.reset();
+}
+
+
+bool TOOLS::Syncable( const LIB_SYMBOL* s )
+{
+    return s && s->IsMultiUnit() && !s->UnitsLocked();
+}
+
+
+SYMBOL_EDIT_STATE TOOLS::State()
+{
+    const SYM_VIEW_STATE shown = SymViewerState( lib );
+    LIB_SYMBOL*          s = shown.symbol ? shown.symbol : SymLibSymbol( lib, symbol );
+    SYMBOL_EDIT_STATE    out;
+
+    if( shown.symbol )
+        symbol = shown.symbol->m_Uuid;
+
+    out.m_symbol = s;
+    out.m_unit = shown.unit;
+    out.m_bodyStyle = shown.bodyStyle;
+    out.m_synchronizePins = syncPins && Syncable( s );
+    out.m_isAlias = s && !s->IsRoot();
+    out.m_showHiddenFields = shown.hiddenFields;
+    out.m_showHiddenPins = shown.hiddenPins;
+    out.m_drawSpecificUnit = s && s->UnitsLocked();
+    return out;
+}
+
 
 namespace
 {
-
-struct TOOLS : SCH_TOOL_STATE
-{
-    int                      lib = 0;
-    SYMBOL_EDIT_HOST         host;
-    SYMBOL_EDITOR_MOVE_TOOL* move = nullptr;
-    SYMBOL_EDITOR_EDIT_TOOL* edit = nullptr;
-    SYMBOL_EDITOR_PIN_TOOL*  pins = nullptr;
-    KIID                     symbol = niluuid;   ///< the symbol shown (a viewer on its way out no longer says)
-    bool                     syncPins = true;    ///< SYMBOL_EDITOR_SETTINGS::m_SyncPinEdit
-
-    /// A move in progress
-    std::unique_ptr<SYM_LIB_EDIT> moveEdit;
-    std::unique_ptr<SCH_COMMIT>   moveCommit;
-
-    /// A new pin on the pointer
-    std::unique_ptr<SCH_PIN> placing;
-    KIID                     lastPin = niluuid;
-
-    /// KiCad's question about a pin, and whether the user already said yes to it
-    std::string question;
-    bool        anyway = false;
-
-    std::vector<KIID> kept;                      ///< the selection, while the symbols are changed
-
-    // Declared last, so it (and its tools) goes before what they use
-    std::unique_ptr<TOOL_MANAGER> tools;
-
-    static bool Syncable( const LIB_SYMBOL* s ) { return s && s->IsMultiUnit() && !s->UnitsLocked(); }
-
-    SYMBOL_EDIT_STATE State()
-    {
-        const SYM_VIEW_STATE shown = SymViewerState( lib );
-        LIB_SYMBOL*          s = shown.symbol ? shown.symbol : SymLibSymbol( lib, symbol );
-        SYMBOL_EDIT_STATE    out;
-
-        if( shown.symbol )
-            symbol = shown.symbol->m_Uuid;
-
-        out.m_symbol = s;
-        out.m_unit = shown.unit;
-        out.m_bodyStyle = shown.bodyStyle;
-        out.m_synchronizePins = syncPins && Syncable( s );
-        out.m_isAlias = s && !s->IsRoot();
-        out.m_showHiddenFields = shown.hiddenFields;
-        out.m_showHiddenPins = shown.hiddenPins;
-        return out;
-    }
-
-    ~TOOLS()
-    {
-        moveCommit.reset();
-        placing.reset();
-    }
-};
 
 std::map<int, std::unique_ptr<TOOLS>> g_tools;
 
@@ -110,7 +84,15 @@ TOOLS* toolsOf( int aLib )
 }
 
 
-json fail( TOOLS& s, const std::string& aError )
+SCH_PIN* itemPin( LIB_SYMBOL* aSymbol, const std::string& aKiid )
+{
+    return dynamic_cast<SCH_PIN*>( itemOf( aSymbol, aKiid ) );
+}
+
+} // namespace
+
+
+json SYM_TOOL::fail( TOOLS& s, const std::string& aError )
 {
     json j = s.Reply();
     j["ok"] = false;
@@ -119,7 +101,7 @@ json fail( TOOLS& s, const std::string& aError )
 }
 
 
-SCH_ITEM* itemOf( LIB_SYMBOL* aSymbol, const std::string& aKiid )
+SCH_ITEM* SYM_TOOL::itemOf( LIB_SYMBOL* aSymbol, const std::string& aKiid )
 {
     const KIID id( wxString::FromUTF8( aKiid ) );
 
@@ -136,13 +118,7 @@ SCH_ITEM* itemOf( LIB_SYMBOL* aSymbol, const std::string& aKiid )
 }
 
 
-SCH_PIN* pinOf( LIB_SYMBOL* aSymbol, const std::string& aKiid )
-{
-    return dynamic_cast<SCH_PIN*>( itemOf( aSymbol, aKiid ) );
-}
-
-
-void selectAgain( TOOLS& s, const std::vector<KIID>& aKiids )
+void SYM_TOOL::selectAgain( TOOLS& s, const std::vector<KIID>& aKiids )
 {
     LIB_SYMBOL* symbol = s.State().m_symbol;
 
@@ -158,7 +134,7 @@ void selectAgain( TOOLS& s, const std::vector<KIID>& aKiids )
 
 // ---- Moves
 
-void cancelMove( TOOLS& s )
+void SYM_TOOL::cancelMove( TOOLS& s )
 {
     if( !s.move || !s.move->HostInProgress() )
         return;
@@ -173,9 +149,10 @@ void cancelMove( TOOLS& s )
 }
 
 
-json moveBegin( TOOLS& s, const json& in )
+json SYM_TOOL::moveBegin( TOOLS& s, const json& in, const std::function<bool( SCH_COMMIT& )>& aAdd )
 {
     cancelMove( s );
+    drawEndPoints( s );
     s.pending.reset();
     s.PointAt( in.value( "x", 0.0 ), in.value( "y", 0.0 ) );
 
@@ -190,8 +167,12 @@ json moveBegin( TOOLS& s, const json& in )
         s.moveCommit = std::make_unique<SCH_COMMIT>( s.tools.get() );
     }
 
-    if( !symbol || !s.move->HostBegin( s.moveCommit.get() ) )
+    if( !symbol || ( aAdd && !aAdd( *s.moveCommit ) ) || !s.move->HostBegin( s.moveCommit.get() ) )
     {
+        // (What was added goes again)
+        if( aAdd && s.moveCommit )
+            s.moveCommit->Revert();
+
         s.moveCommit.reset();
         s.moveEdit.reset();
         return fail( s, "nothing to move" );
@@ -200,6 +181,9 @@ json moveBegin( TOOLS& s, const json& in )
     return s.Reply();
 }
 
+
+namespace
+{
 
 json moveEnd( TOOLS& s, const json& in )
 {
@@ -404,7 +388,10 @@ void showPlacing( TOOLS& s )
 }
 
 
-void cancelPlacing( TOOLS& s )
+} // namespace
+
+
+void SYM_TOOL::cancelPlacing( TOOLS& s )
 {
     if( s.placing )
     {
@@ -414,6 +401,9 @@ void cancelPlacing( TOOLS& s )
     }
 }
 
+
+namespace
+{
 
 void placeTo( TOOLS& s, const json& in )
 {
@@ -435,10 +425,6 @@ json placeBegin( TOOLS& s, const json& in )
 {
     const SYMBOL_EDIT_STATE editor = s.State();
 
-    cancelMove( s );
-    cancelPlacing( s );
-    s.sel->ClearSelection( true );
-
     if( !editor.m_symbol || editor.m_isAlias )
         return fail( s, "pins can't be added here" );
 
@@ -449,10 +435,30 @@ json placeBegin( TOOLS& s, const json& in )
 
     // The next new pin will be like it
     s.pins->AfterPinEdit( pin.get(), SCH_PIN( *pin ) );
-    pin->SetFlags( IS_NEW | IS_MOVING );
-    s.placing = std::move( pin );
-    placeTo( s, in );
-    return s.Reply();
+    return placeItem( s, in, std::move( pin ) );
+}
+
+
+/// The new text goes where it is.
+json placeEndText( TOOLS& s, LIB_SYMBOL* aSymbol )
+{
+    SCH_ITEM* text = s.placing.release();
+    s.view->ClearPreview();
+
+    SYM_LIB_EDIT edit( s.lib, aSymbol->m_Uuid );
+    SCH_COMMIT   commit( s.tools.get() );
+    commit.Modify( aSymbol );
+    text->ClearEditFlags();
+    text->SetParent( aSymbol );
+    aSymbol->AddDrawItem( text );
+    commit.Push( wxS( "Draw Text" ) );
+
+    const std::string kiid = kiidStr( text->m_Uuid );
+    json              ops = edit.Finish();
+    json              j = s.Reply();
+    j["ops"] = ops;
+    j["kiid"] = kiid;
+    return j;
 }
 
 
@@ -461,10 +467,13 @@ json placeEnd( TOOLS& s, const json& in )
     const SYMBOL_EDIT_STATE editor = s.State();
 
     if( !s.placing || !editor.m_symbol )
-        return fail( s, "no pin on the pointer" );
+        return fail( s, "nothing on the pointer" );
+
+    if( s.placing->Type() != SCH_PIN_T )
+        return placeEndText( s, editor.m_symbol );
 
     // PlacePin() deletes a new pin that the user would rather not leave there, and ours stays on the pointer
-    SCH_PIN* pin = new SCH_PIN( *s.placing );
+    SCH_PIN* pin = new SCH_PIN( static_cast<SCH_PIN&>( *s.placing ) );
     pin->SetParent( editor.m_symbol );
     s.view->ClearPreview();
 
@@ -498,9 +507,26 @@ json placeEnd( TOOLS& s, const json& in )
 }
 
 
+} // namespace
+
+
+json SYM_TOOL::placeItem( TOOLS& s, const json& in, std::unique_ptr<SCH_ITEM> aItem )
+{
+    cancelMove( s );
+    cancelPlacing( s );
+    drawEndPoints( s );
+    s.sel->ClearSelection( true );
+
+    aItem->SetFlags( IS_NEW | IS_MOVING );
+    s.placing = std::move( aItem );
+    placeTo( s, in );
+    return s.Reply();
+}
+
+
 // ---- Edits
 
-json runEdit( TOOLS& s, const json& in, const std::function<void()>& aRun )
+json SYM_TOOL::runEdit( TOOLS& s, const json& in, const std::function<void()>& aRun )
 {
     if( in.contains( "x" ) )
         s.PointAt( in.value( "x", 0.0 ), in.value( "y", 0.0 ) );
@@ -513,6 +539,7 @@ json runEdit( TOOLS& s, const json& in, const std::function<void()>& aRun )
     if( !symbol )
         return fail( s, "no symbol" );
 
+    drawEndPoints( s );
     SYM_LIB_EDIT edit( s.lib, symbol->m_Uuid );
     s.edit->HostTakeMessage();
     aRun();
@@ -533,19 +560,22 @@ json runEdit( TOOLS& s, const json& in, const std::function<void()>& aRun )
 }
 
 
-/// R / Shift+R / X / Y while items move or a new pin is on the pointer: they turn, and go on from there.
+namespace
+{
+
+/// R / Shift+R / X / Y while items move or a new item is on the pointer: they turn, and go on from there.
 json turnMoving( TOOLS& s, const json& in, bool aRotate )
 {
     if( s.placing )
     {
-        SCH_PIN& pin = *s.placing;
+        SCH_ITEM& item = *s.placing;
 
         if( aRotate )
-            pin.Rotate( pin.GetPosition(), !in.value( "clockwise", false ) );
+            item.Rotate( item.GetPosition(), !in.value( "clockwise", false ) );
         else if( in.value( "vertical", false ) )
-            pin.MirrorVertically( pin.GetPosition().y );
+            item.MirrorVertically( item.GetPosition().y );
         else
-            pin.MirrorHorizontally( pin.GetPosition().x );
+            item.MirrorHorizontally( item.GetPosition().x );
 
         showPlacing( s );
     }
@@ -575,7 +605,7 @@ json turnMoving( TOOLS& s, const json& in, bool aRotate )
 json repeatPin( TOOLS& s, const json& in )
 {
     LIB_SYMBOL* symbol = s.State().m_symbol;
-    SCH_PIN*    source = pinOf( symbol, kiidStr( s.lastPin ) );
+    SCH_PIN*    source = itemPin( symbol, kiidStr( s.lastPin ) );
 
     if( !source )
         return fail( s, "Place a pin first: Repeat adds another one like it." );
@@ -666,13 +696,6 @@ json setValues( TOOLS& s, const json& in, const std::function<std::string( SCH_I
 }
 
 
-using HANDLER = std::function<json( TOOLS&, const json& )>;
-
-double x( const json& in ) { return in.value( "x", 0.0 ); }
-double y( const json& in ) { return in.value( "y", 0.0 ); }
-int    mods( const json& in ) { return in.value( "mods", 0 ); }
-
-
 /// A double click asks for the properties of what it's on (a symbol has no sheets or groups to enter).
 json doubleClick( TOOLS& s, const VECTOR2I& aPos )
 {
@@ -693,14 +716,22 @@ json simpleEdit( TOOLS& s, const json& in, const TOOL_ACTION& aAction,
 }
 
 
-const std::map<std::string, HANDLER>& handlers()
+const HANDLERS& handlers()
 {
-    static const std::map<std::string, HANDLER> all = {
+    static const HANDLERS all = {
         { "configure",
           []( TOOLS& s, const json& in )
           {
               s.dragAction = dragActionFrom( in.value( "dragAction", "" ), s.dragAction );
               s.syncPins = in.value( "syncPins", s.syncPins );
+              s.editable = in.value( "editable", s.editable );
+
+              if( in.contains( "grid" ) && in["grid"].is_number() && in["grid"].get<double>() > 0 )
+              {
+                  const double size = in["grid"].get<double>() / 100.0;
+                  s.view->GetGAL()->SetGridSize( VECTOR2D( size, size ) );
+                  SymViewerRefresh( s.lib );
+              }
 
               if( in.contains( "filter" ) && in["filter"].is_object() )
                   filterFrom( s.sel->GetFilter(), in["filter"] );
@@ -709,6 +740,7 @@ const std::map<std::string, HANDLER>& handlers()
               j["dragAction"] = dragActionName( s.dragAction );
               j["filter"] = filterJson( s.sel->GetFilter() );
               j["syncPins"] = s.syncPins;
+              j["grid"] = s.view->GetGAL()->GetGridSize().x * 100;
               j["synchronized"] = s.State().m_synchronizePins;
               j["syncable"] = s.Syncable( s.State().m_symbol );
               return j;
@@ -768,7 +800,7 @@ const std::map<std::string, HANDLER>& handlers()
               return s.Reply();
           } },
 
-        { "moveBegin", moveBegin },
+        { "moveBegin", []( TOOLS& s, const json& in ) { return moveBegin( s, in ); } },
         { "moveTo",
           []( TOOLS& s, const json& in )
           {
@@ -864,7 +896,7 @@ const std::map<std::string, HANDLER>& handlers()
               if( !item )
                   return fail( s, "no such item (deleted?)" );
 
-              json j = SchPropertiesOf( item );
+              json j = SchPropertiesOf( item, true );
               j["ok"] = true;
               j["kiid"] = kiidStr( item->m_Uuid );
               return j;
@@ -882,7 +914,7 @@ const std::map<std::string, HANDLER>& handlers()
         { "pin",
           []( TOOLS& s, const json& in )
           {
-              SCH_PIN* pin = pinOf( s.State().m_symbol, in.value( "kiid", "" ) );
+              SCH_PIN* pin = itemPin( s.State().m_symbol, in.value( "kiid", "" ) );
               return pin ? pinReply( s, *pin ) : fail( s, "no such pin (deleted?)" );
           } },
         { "setPin",
@@ -890,7 +922,7 @@ const std::map<std::string, HANDLER>& handlers()
           {
               const SYMBOL_EDIT_STATE editor = s.State();
 
-              if( !pinOf( editor.m_symbol, in.value( "kiid", "" ) ) )
+              if( !itemPin( editor.m_symbol, in.value( "kiid", "" ) ) )
                   return fail( s, "no such pin (deleted?)" );
 
               return setValues( s, in,
@@ -946,8 +978,20 @@ std::string SHAREDCOPPER::SymTool( int aLib, const std::string& aJson )
     if( !in.is_object() )
         return fail( *s, "an event is a JSON object" ).dump();
 
-    auto it = handlers().find( in.value( "op", "" ) );
-    return ( it == handlers().end() ? fail( *s, "no such event" ) : it->second( *s, in ) ).dump();
+    const std::string op = in.value( "op", "" );
+    const HANDLERS&   of = drawHandlers().count( op ) ? drawHandlers() : handlers();
+    auto              it = of.find( op );
+
+    if( it == of.end() )
+        return fail( *s, "no such event" ).dump();
+
+    json reply = it->second( *s, in );
+
+    // (Not what only follows the pointer: nothing waits for its reply)
+    if( reply.contains( "selection" ) )
+        drawSettle( *s, reply );
+
+    return reply.dump();
 }
 
 
@@ -966,6 +1010,7 @@ void SHAREDCOPPER::SymToolsViewAttached( int aLib, KIGFX::VIEW* aView )
     raw->host.State = [raw]() { return raw->State(); };
     raw->host.RebuildView = [raw]()
     {
+        raw->rebuilt = true;
         raw->sel->ClearSelection( true );
         raw->kiids.clear();
         SymViewerRedraw( raw->lib );
@@ -983,10 +1028,14 @@ void SHAREDCOPPER::SymToolsViewAttached( int aLib, KIGFX::VIEW* aView )
     raw->move = new SYMBOL_EDITOR_MOVE_TOOL;
     raw->edit = new SYMBOL_EDITOR_EDIT_TOOL;
     raw->pins = new SYMBOL_EDITOR_PIN_TOOL;
+    raw->graphics = new EE_GRAPHIC_TOOL;
+    raw->points = new SCH_POINT_EDITOR;
     raw->tools->RegisterTool( raw->sel );
     raw->tools->RegisterTool( raw->move );
     raw->tools->RegisterTool( raw->edit );
     raw->tools->RegisterTool( raw->pins );
+    raw->tools->RegisterTool( raw->graphics );
+    raw->tools->RegisterTool( raw->points );
 
     raw->sel->SetSymbolHost( &raw->host );
     raw->sel->GetFilter() = SCH_SELECTION_FILTER_OPTIONS();
@@ -995,6 +1044,8 @@ void SHAREDCOPPER::SymToolsViewAttached( int aLib, KIGFX::VIEW* aView )
     raw->move->HostAttach();
     raw->edit->HostAttach();
     raw->pins->HostAttach();
+    raw->graphics->HostAttach();
+    raw->points->HostAttach();
 
     g_tools[aLib] = std::move( s );
 }
@@ -1019,6 +1070,7 @@ void SHAREDCOPPER::SymToolsLeave( int aLib )
     {
         cancelMove( *s );
         cancelPlacing( *s );
+        drawLeave( *s );
         s->AreaCancel();
         s->sel->ClearSelection( true );
         s->kiids.clear();
@@ -1041,6 +1093,8 @@ void SHAREDCOPPER::SymToolsRedrawn( int aLib )
 
         if( s->placing )
             s->view->AddToPreview( s->placing.get(), false );
+
+        drawRedrawn( *s );
     }
 }
 
@@ -1050,6 +1104,7 @@ void SHAREDCOPPER::SymToolsSuspend( int aLib )
     if( TOOLS* s = toolsOf( aLib ) )
     {
         cancelMove( *s );
+        drawSuspend( *s );
         s->AreaCancel();
         s->SyncKiids();
         s->kept = s->kiids;
@@ -1073,5 +1128,6 @@ void SHAREDCOPPER::SymToolsResume( int aLib )
         selectAgain( *s, s->kept );
         s->kept.clear();
         s->SyncKiids();
+        drawResume( *s );
     }
 }
