@@ -1,0 +1,177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Sun, 20 Dec 2026 18:35:09 -0800
+Subject: [PATCH] Symbol library cache: format a library or one item without a
+ file
+
+A host that edits a library in memory (a headless core whose library is a
+shared document) needs the text KiCad would write, and one item's text to
+tell two versions of it apart. The writer only went to a file, and the
+functions for a pin, a graphic item and a field were private.
+
+Split Save()'s formatting into FormatLibrary() (the header and the
+symbols, base symbols first), which both the single file and the folder
+of files now use, and add SaveSymbolItem() for one item. No change in
+what is written.
+
+Assisted-by: Claude Code
+---
+ .../sch_io_kicad_sexpr_lib_cache.cpp          | 81 +++++++++----------
+ .../sch_io_kicad_sexpr_lib_cache.h            |  9 ++-
+ 2 files changed, 47 insertions(+), 43 deletions(-)
+
+diff --git a/eeschema/sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.cpp b/eeschema/sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.cpp
+index 5bb220988087b6beeb906565370c77acd318b5a9..68daced840ad2e50a8ab21fdd1ea597e25a17bd9 100644
+--- a/eeschema/sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.cpp
++++ b/eeschema/sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.cpp
+@@ -232,33 +232,15 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Save( const std::optional<bool>& aOpt )
+     {
+         auto formatter = std::make_unique<PRETTIFIED_FILE_OUTPUTFORMATTER>( fn.GetFullPath() );
+ 
+-        formatLibraryHeader( *formatter.get() );
+-
+-        std::vector<LIB_SYMBOL*> orderedSymbols;
++        std::vector<LIB_SYMBOL*> symbols;
+ 
+         for( const auto& [ name, symbol ] : m_symbols )
+         {
+             if( symbol )
+-                orderedSymbols.push_back( symbol );
++                symbols.push_back( symbol );
+         }
+ 
+-        // Library must be ordered by inheritance depth.
+-        std::sort( orderedSymbols.begin(), orderedSymbols.end(),
+-                   []( const LIB_SYMBOL* aLhs, const LIB_SYMBOL* aRhs )
+-                   {
+-                       unsigned int lhDepth = aLhs->GetInheritanceDepth();
+-                       unsigned int rhDepth = aRhs->GetInheritanceDepth();
+-
+-                       if( lhDepth == rhDepth )
+-                           return aLhs->GetName() < aRhs->GetName();
+-
+-                       return lhDepth < rhDepth;
+-                   } );
+-
+-        for( LIB_SYMBOL* symbol : orderedSymbols )
+-            SaveSymbol( symbol, *formatter.get() );
+-
+-        formatter->Print( ")" );
++        FormatLibrary( std::move( symbols ), *formatter );
+         formatter->Finish();
+         formatter.reset();
+     }
+@@ -308,19 +290,6 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Save( const std::optional<bool>& aOpt )
+             }
+         }
+ 
+-        // Sort each file's symbols by inheritance depth
+-        auto sortByInheritance =
+-                []( LIB_SYMBOL* aLhs, LIB_SYMBOL* aRhs )
+-                {
+-                    unsigned int lhDepth = aLhs->GetInheritanceDepth();
+-                    unsigned int rhDepth = aRhs->GetInheritanceDepth();
+-
+-                    if( lhDepth == rhDepth )
+-                        return aLhs->GetName() < aRhs->GetName();
+-
+-                    return lhDepth < rhDepth;
+-                };
+-
+         // Write each file
+         for( auto& [ filePath, symbols ] : symbolsByFile )
+         {
+@@ -329,16 +298,9 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Save( const std::optional<bool>& aOpt )
+             if( oldFn.GetPath() != m_libFileName.GetPath() )
+                 oldFn.SetPath( m_libFileName.GetPath() );
+ 
+-            std::sort( symbols.begin(), symbols.end(), sortByInheritance );
+-
+             auto formatter = std::make_unique<PRETTIFIED_FILE_OUTPUTFORMATTER>( oldFn.GetFullPath() );
+ 
+-            formatLibraryHeader( *formatter.get() );
+-
+-            for( LIB_SYMBOL* symbol : symbols )
+-                SaveSymbol( symbol, *formatter.get() );
+-
+-            formatter->Print( ")" );
++            FormatLibrary( symbols, *formatter );
+             formatter->Finish();
+             formatter.reset();
+ 
+@@ -364,6 +326,41 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Save( const std::optional<bool>& aOpt )
+ }
+ 
+ 
++void SCH_IO_KICAD_SEXPR_LIB_CACHE::FormatLibrary( std::vector<LIB_SYMBOL*> aSymbols, OUTPUTFORMATTER& aFormatter )
++{
++    formatLibraryHeader( aFormatter );
++
++    // Library must be ordered by inheritance depth.
++    std::sort( aSymbols.begin(), aSymbols.end(),
++               []( const LIB_SYMBOL* aLhs, const LIB_SYMBOL* aRhs )
++               {
++                   unsigned int lhDepth = aLhs->GetInheritanceDepth();
++                   unsigned int rhDepth = aRhs->GetInheritanceDepth();
++
++                   if( lhDepth == rhDepth )
++                       return aLhs->GetName() < aRhs->GetName();
++
++                   return lhDepth < rhDepth;
++               } );
++
++    for( LIB_SYMBOL* symbol : aSymbols )
++        SaveSymbol( symbol, aFormatter );
++
++    aFormatter.Print( ")" );
++}
++
++
++void SCH_IO_KICAD_SEXPR_LIB_CACHE::SaveSymbolItem( SCH_ITEM* aItem, OUTPUTFORMATTER& aFormatter )
++{
++    wxCHECK_RET( aItem, "Invalid SCH_ITEM pointer." );
++
++    if( aItem->Type() == SCH_FIELD_T )
++        saveField( static_cast<SCH_FIELD*>( aItem ), aFormatter );
++    else
++        saveSymbolDrawItem( aItem, aFormatter );
++}
++
++
+ void SCH_IO_KICAD_SEXPR_LIB_CACHE::SaveSymbol( LIB_SYMBOL* aSymbol, OUTPUTFORMATTER& aFormatter,
+                                                const wxString& aLibName, bool aIncludeData )
+ {
+diff --git a/eeschema/sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.h b/eeschema/sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.h
+index c1e8d556cb2b8654828edc981ddbab525d936605..a754daaa1ab3b43a3552e7612767d4333d6501a5 100644
+--- a/eeschema/sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.h
++++ b/eeschema/sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.h
+@@ -24,6 +24,7 @@
+ 
+ #include "sch_io/sch_io_lib_cache.h"
+ #include <set>
++#include <vector>
+ 
+ class FILE_LINE_READER;
+ class SCH_PIN;
+@@ -55,6 +56,12 @@ public:
+     static void SaveSymbol( LIB_SYMBOL* aSymbol, OUTPUTFORMATTER& aFormatter, const wxString& aLibName = wxEmptyString,
+                             bool aIncludeData = true );
+ 
++    /// Write a library file holding @a aSymbols (a base symbol before the symbols derived from it).
++    static void FormatLibrary( std::vector<LIB_SYMBOL*> aSymbols, OUTPUTFORMATTER& aFormatter );
++
++    /// Write one field, pin or graphic item of a symbol, as it is in the symbol's s-expression.
++    static void SaveSymbolItem( SCH_ITEM* aItem, OUTPUTFORMATTER& aFormatter );
++
+     void SetFileFormatVersionAtLoad( int aVersion ) { m_fileFormatVersionAtLoad = aVersion; }
+     int GetFileFormatVersionAtLoad()  const { return m_fileFormatVersionAtLoad; }
+ 
+@@ -71,7 +78,7 @@ private:
+      */
+     void updateParentSymbolLinks();
+ 
+-    void formatLibraryHeader( OUTPUTFORMATTER& aFormatter );
++    static void formatLibraryHeader( OUTPUTFORMATTER& aFormatter );
+ 
+     bool isLibraryPathValid() const;
+ 

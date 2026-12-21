@@ -69,6 +69,8 @@
 #include "sch_symbols.h"
 #include "schematic.h"
 #include "selection_script.h"
+#include "sym_edit_script.h"
+#include "sym_library.h"
 #include "viewer.h"
 
 #include <nlohmann/json.hpp>
@@ -116,7 +118,8 @@ static int usage()
                      "sch edit SCRIPT OUT A S B | "
                      "project sync SCRIPT OUT LIBROOT A.kicad_pcb S.kicad_pcb B.kicad_pcb | "
                      "fplib info LIBROOT OUT.json VERSION | "
-                     "libs SCRIPT.json OUT.json FPROOT SYMROOT [PROJECT.kicad_sch]\n" );
+                     "libs SCRIPT.json OUT.json FPROOT SYMROOT [PROJECT.kicad_sch] | "
+                     "lib edit LIBRARY SCRIPT.json OUT.json | lib export LIBRARY TARGET OUT_DIR\n" );
     return 2;
 }
 
@@ -147,6 +150,30 @@ static void writeText( const char* aPath, const std::string& aText )
         fprintf( stderr, "cannot write %s\n", aPath );
         exit( 1 );
     }
+}
+
+
+/// A symbol library on disk (a .kicad_sym file or a .kicad_symdir folder) as SymLibLoad() takes it
+static std::string libraryJson( const char* aPath )
+{
+    namespace fs = std::filesystem;
+    nlohmann::json files = nlohmann::json::object();
+    const bool     folder = fs::is_directory( aPath );
+
+    if( folder )
+    {
+        for( const fs::directory_entry& e : fs::directory_iterator( aPath ) )
+        {
+            if( e.path().extension() == ".kicad_sym" )
+                files[e.path().filename().string()] = readText( e.path().string().c_str() );
+        }
+    }
+    else
+    {
+        files[fs::path( aPath ).filename().string()] = readText( aPath );
+    }
+
+    return nlohmann::json{ { "files", files }, { "folder", folder } }.dump();
 }
 
 
@@ -385,6 +412,39 @@ int main( int argc, char** argv )
             SHAREDCOPPER::UpgradeSave( boards[i], wxString::FromUTF8( base + ".kicad_pcb" ), &err, true );
             std::ofstream( base + ".sch.json", std::ios::binary ) << SHAREDCOPPER::SchCollabSave( schs[i] );
         }
+    }
+    else if( cmd == "lib" && argc == 6 && !strcmp( argv[2], "edit" ) )
+    {
+        // Seeded KIIDs, so the native and the wasm run make the same document
+        SHAREDCOPPER::SeedKiids( 20261220 );
+        std::string    out = SHAREDCOPPER::RunSymEditScript( libraryJson( argv[3] ), readText( argv[4] ) );
+        nlohmann::json j = nlohmann::json::parse( out );
+        writeText( argv[5], out );
+        rc = j.value( "ok", false ) ? 0 : 1;
+        result = nlohmann::json{ { "ok", j["ok"] }, { "steps", j["steps"].size() } }.dump();
+    }
+    else if( cmd == "lib" && argc == 6 && !strcmp( argv[2], "export" ) )
+    {
+        // The library's files for an older KiCad ("" for this one's format), as its document writes them
+        int lib = SHAREDCOPPER::SymLibLoad( libraryJson( argv[3] ) );
+
+        if( !lib )
+        {
+            fprintf( stderr, "load failed: %s\n", SHAREDCOPPER::SymLibError().c_str() );
+            return 1;
+        }
+
+        nlohmann::json j = nlohmann::json::parse( SHAREDCOPPER::SymLibExport( lib, argv[4], false ) );
+        nlohmann::json files = j.value( "files", nlohmann::json::object() );
+        std::filesystem::create_directories( argv[5] );
+
+        for( const auto& [file, text] : files.items() )
+            writeText( ( std::filesystem::path( argv[5] ) / file ).string().c_str(), text.get<std::string>() );
+
+        j.erase( "files" );
+        rc = j.value( "ok", false ) ? 0 : 1;
+        result = j.dump();
+        SHAREDCOPPER::SymLibFree( lib );
     }
     else if( cmd == "fplib" && argc == 6 && !strcmp( argv[2], "info" ) )
     {

@@ -54,6 +54,9 @@ public:
     bool Render( KIGFX::VIEW& aView, const KIGFX::COLOR4D& aBackground, const KIGFX::COLOR4D& aGrid,
                  const KIGFX::COLOR4D& aCursor, bool aForce );
 
+    /** Draw the GAL's grid and axes behind the view, as KiCad's canvas does (off: the page draws its grid). */
+    void SetDrawGrid( bool aOn ) { m_drawGrid = aOn; }
+
     /** The device was lost: nothing more is drawn and the host should fall back. */
     bool IsLost() const;
 
@@ -74,6 +77,7 @@ private:
     double m_drawMs = 0;
     double m_submitMs = 0;
     bool   m_cameraOnly = false;
+    bool   m_drawGrid = false;
 };
 
 } // namespace SHAREDCOPPER

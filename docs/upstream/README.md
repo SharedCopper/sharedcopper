@@ -211,6 +211,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   `LIBRARY_TABLE::Verify()`: which row is wrong and why; `LIB_TABLE_GRID_TRICKS::VerifyTable()` calls it and keeps the
   message box. It also fixes a small desktop bug: a duplicate nickname's error put the cursor in the Enable column, not
   the nickname's).
+- **Symbol libraries without a file:** 0143 (the library writer's formatting as `SCH_IO_KICAD_SEXPR_LIB_CACHE::FormatLibrary()`,
+  which both kinds of library now use, and `SaveSymbolItem()` for one field, pin, or graphic; nothing written changes).
 - **Zones without the frame:** 0133 (the point editor on zones for a host without a frame, 0096's split, and Create,
   Remove and Chamfer Corner under the conditions the context menu offers them), 0135 (the Zone
   Priority moves, Merge Zones' checks and merge, and the first unused priority as functions in `zone_edits.cpp` taking

@@ -202,6 +202,8 @@ add_library( core_harness_sch STATIC
     src/sch_symbol_edits.cpp
     src/sch_symbols.cpp
     src/sch_viewer.cpp
+    src/sym_edit_script.cpp
+    src/sym_library.cpp
     ${KICAD_WEB_LAYER}/stubs/eeschema_headless_stubs.cpp
     # kicad-cli's `pcb export bom` (pcb_exports.cpp makes it): it includes an eeschema header
     ${SHAREDCOPPER_CLI_DIR}/command_export_bom.cpp

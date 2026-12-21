@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Cameron Tacklind <cameron@tacklind.com>
 Date: Tue, 15 Dec 2026 12:17:59 -0800
-Subject: [PATCH 126/126] pcbnew tools: run the Measure tool one event at a
- time without a frame
+Subject: [PATCH] pcbnew tools: run the Measure tool one event at a time
+ without a frame
 
 A host with no PCB frame and no coroutine event loop (a headless core
 whose UI runs elsewhere) could not measure with pcbnew's own Measure

@@ -337,7 +337,7 @@ bool GPU_CANVAS::Render( VIEW& aView, const COLOR4D& aBackground, const COLOR4D&
 
     // Grid items are thinned and sized for the zoom they were made at, so they need a full redraw
     m_cameraOnly = impl.hasLast && viewDirty && aView.IsCameraDirtyOnly() && !impl.gal->HasStaticRebuildPending()
-                   && impl.gal->GetGridSources().empty();
+                   && impl.gal->GetGridSources().empty() && !m_drawGrid;
 
     impl.gal->SetClearColor( aBackground );
     impl.gal->SetGridColor( aGrid );
@@ -370,7 +370,15 @@ bool GPU_CANVAS::Render( VIEW& aView, const COLOR4D& aBackground, const COLOR4D&
                     aView.MarkTargetDirty( TARGET_OVERLAY );
                 }
 
+                // The grid is part of the non-cached target
+                if( m_drawGrid )
+                    aView.MarkTargetDirty( TARGET_NONCACHED );
+
                 aView.ClearTargets();
+
+                if( m_drawGrid )
+                    impl.gal->DrawGrid();
+
                 aView.Redraw();
                 drew = true;
             }

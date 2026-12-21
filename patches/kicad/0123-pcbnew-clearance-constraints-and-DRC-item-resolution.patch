@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Cameron Tacklind <cameron@tacklind.com>
 Date: Tue, 15 Dec 2026 10:48:07 -0800
-Subject: [PATCH 123/126] pcbnew: clearance, constraints and DRC item
- resolution reports without a frame
+Subject: [PATCH] pcbnew: clearance, constraints and DRC item resolution
+ reports without a frame
 
 The Clearance Resolution and Constraints Resolution reports, and the DRC
 dialog's Inspect for a violation, were written by BOARD_INSPECTION_TOOL

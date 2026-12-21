@@ -9,6 +9,9 @@
  * UpdateNetHighlighting, and hit testing SCH_SELECTION_TOOL::CollectHits / GuessSelectionCandidates
  * / GetNode (in part: the selection tool itself comes with schematic editing).
  *
+ * A viewer can show a symbol of a library document instead (sym_viewer.h): it is set up as SYMBOL_EDIT_FRAME's
+ * canvas, and has no schematic (SCH_VIEWER::sch is null).
+ *
  * Compiled against eeschema's headers only (as schematic.cpp).
  * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
  */
@@ -20,6 +23,8 @@
 #include "sch_selection.h"
 #include "gpu_canvas.h"
 #include "schematic.h"
+#include "sym_library.h"
+#include "sym_viewer.h"
 
 #include <connectivity/conn_navigation.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
@@ -29,6 +34,7 @@
 #include <font/kicad_font_name.h>
 #include <geometry/shape_compound.h>
 #include <geometry/shape_rect.h>
+#include <lib_symbol.h>
 #include <pgm_base.h>
 #include <sch_collectors.h>
 #include <sch_field.h>
@@ -107,7 +113,7 @@ const std::vector<KICAD_T> CONNECTED_TYPES = { SCH_SYMBOL_LOCATE_POWER_T,
 struct SCH_VIEWER
 {
     int                 schHandle = 0;
-    SCHEMATIC*          sch = nullptr;
+    SCHEMATIC*          sch = nullptr;     ///< null when it shows a library's symbols (symLib)
     GAL_DISPLAY_OPTIONS options;
 
     // Declared before the view and painter, which use the GAL until they go
@@ -124,6 +130,17 @@ struct SCH_VIEWER
 
     SCH_SHEET_PATH sheet;          ///< the sheet shown (eeschema's current sheet)
     wxString       highlightNet;   ///< eeschema's highlighted connection
+
+    // The symbol editor's canvas (sym_viewer.h)
+    int  symLib = 0;               ///< the library document (sym_library.h)
+    KIID symbol = niluuid;         ///< the symbol shown, or niluuid
+    int  unit = 1;
+    int  bodyStyle = 1;
+    int  suspended = 0;            ///< SymViewerSuspend()'s depth: the view is empty
+    bool showPinTypes = true;      ///< SYMBOL_EDITOR_SETTINGS' defaults
+    bool showHiddenPins = true;
+    bool showHiddenFields = true;
+    bool showPinAltIcons = false;
 
     bool    printing = false;
     bool    darkTheme = false;
@@ -143,7 +160,7 @@ struct SCH_VIEWER
     ~SCH_VIEWER()
     {
         // The schematic's tools draw into this view: they let go of it first
-        if( view )
+        if( view && sch )
             SHAREDCOPPER::SchToolsViewDetached( schHandle );
 
         if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ); cfg && markSimExclusions )
@@ -195,10 +212,76 @@ double screenScaleFor( const SCH_VIEWER& aViewer, double aNmPerPixel )
 }
 
 
+/// The render settings as SYMBOL_EDIT_FRAME sets them (its constructor, LoadSettings() and RebuildView())
+void applySymbolRenderSettings( SCH_VIEWER& aViewer )
+{
+    SCH_RENDER_SETTINGS* rs = aViewer.painter->GetSettings();
+    LIB_SYMBOL*          symbol = SHAREDCOPPER::SymLibSymbol( aViewer.symLib, aViewer.symbol );
+
+    rs->LoadColors( SHAREDCOPPER::SchColorSettings( aViewer.darkTheme && !aViewer.printing ) );
+    rs->m_IsSymbolEditor = true;
+    rs->m_ShowUnit = aViewer.unit;
+    rs->m_ShowBodyStyle = aViewer.bodyStyle;
+    rs->m_ShowGraphicsDisabled = symbol && symbol->IsDerived() && !aViewer.printing;
+    rs->m_ShowPinsElectricalType = aViewer.showPinTypes && !aViewer.printing;
+    rs->m_ShowHiddenPins = aViewer.showHiddenPins && !aViewer.printing;
+    rs->m_ShowHiddenFields = aViewer.showHiddenFields && !aViewer.printing;
+    rs->m_ShowPinAltIcons = aViewer.showPinAltIcons && !aViewer.printing;
+    rs->SetDefaultFont( wxEmptyString );
+    rs->SetIsPrinting( aViewer.printing );
+
+    aViewer.gal->SetGridColor( rs->GetGridColor() );
+    aViewer.gal->SetCursorColor( rs->GetCursorColor() );
+    aViewer.gal->SetAxesColor( rs->GetLayerColor( LAYER_SCHEMATIC_GRID_AXES ) );
+}
+
+
+/// The symbol, as SYMBOL_EDIT_FRAME::RebuildView() shows it.
+void displaySymbol( SCH_VIEWER& aViewer )
+{
+    LIB_SYMBOL* symbol = SHAREDCOPPER::SymLibSymbol( aViewer.symLib, aViewer.symbol );
+
+    if( !symbol )
+        aViewer.symbol = niluuid;
+
+    applySymbolRenderSettings( aViewer );
+    aViewer.view->Clear();
+    aViewer.view->DisplaySymbol( symbol );
+    aViewer.view->ClearHiddenFlags();
+    aViewer.view->SetLayerVisible( LAYER_DRAWINGSHEET, false );
+    aViewer.view->UpdateAllItems( KIGFX::ALL );
+    aViewer.view->MarkDirty();
+}
+
+
+/// SYMBOL_EDIT_FRAME::GetDocumentExtents()
+BOX2I symbolExtents( const SCH_VIEWER& aViewer )
+{
+    if( LIB_SYMBOL* symbol = SHAREDCOPPER::SymLibSymbol( aViewer.symLib, aViewer.symbol ) )
+    {
+        BOX2I bbox = symbol->Flatten()->GetUnitBoundingBox( aViewer.unit, aViewer.bodyStyle );
+
+        // (a new symbol has nothing but its fields, which can all be at the origin)
+        if( bbox.GetWidth() > 0 && bbox.GetHeight() > 0 )
+            return bbox;
+    }
+
+    const int width = schIUScale.mmToIU( 50 );
+    const int height = schIUScale.mmToIU( 30 );
+    return BOX2I( VECTOR2I( -width / 2, -height / 2 ), VECTOR2I( width, height ) );
+}
+
+
 /// The render settings as eeschema's frame sets them (SCH_EDIT_FRAME::LoadSettings and
 /// ApplyProjectFileSettings), or as kicad-cli's plot jobs do (InitRenderSettings) in print mode.
 void applyRenderSettings( SCH_VIEWER& aViewer )
 {
+    if( !aViewer.sch )
+    {
+        applySymbolRenderSettings( aViewer );
+        return;
+    }
+
     SCH_RENDER_SETTINGS*      rs = aViewer.painter->GetSettings();
     const SCHEMATIC_SETTINGS& settings = aViewer.sch->Settings();
     EESCHEMA_SETTINGS*        cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
@@ -622,6 +705,57 @@ wxString netAt( SCH_VIEWER& aViewer, const VECTOR2I& aPos )
 }
 
 
+/// The canvas @a aViewer draws on; false if a WebGPU one can't be made.
+bool createCanvas( SCH_VIEWER* v, int aWidth, int aHeight, int aCanvasKey )
+{
+    v->options.antialiasing_mode = GAL_ANTIALIASING_MODE::AA_FAST;
+
+    // Snapping to the grid whether or not it is drawn, as eeschema's tools expect (moves, rotations
+    // and the pointer the editing tools read snap to it)
+    v->options.m_gridSnapping = KIGFX::GRID_SNAPPING::ALWAYS;
+
+    if( aCanvasKey > 0 )
+    {
+        g_lastGpuError.clear();
+        v->gpu = SHAREDCOPPER::GPU_CANVAS::Create( v->options, aWidth, aHeight, aCanvasKey, g_lastGpuError, true );
+
+        if( !v->gpu )
+            return false;
+
+        v->gal = v->gpu->Gal();
+    }
+    else
+    {
+        v->cairo = std::make_unique<SHAREDCOPPER::CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
+        v->gal = v->cairo.get();
+    }
+
+    return true;
+}
+
+
+void createView( SCH_VIEWER* v )
+{
+    // SCH_DRAW_PANEL's constructor and SwitchBackend, without the wx canvas
+    v->view = std::make_unique<SCH_VIEW>( nullptr );
+    v->view->SetGAL( v->gal );
+    v->gal->SetWorldUnitLength( SCH_WORLD_UNIT );
+    v->gal->SetGridVisibility( false );
+
+    // eeschema's default grid, 50 mil (APP_SETTINGS_BASE's schematic grid list, index 1)
+    v->gal->SetGridSize( VECTOR2D( schIUScale.MilsToIU( 50 ), schIUScale.MilsToIU( 50 ) ) );
+
+    v->painter = std::make_unique<SCH_PAINTER>( v->gal );
+    v->painter->SetSchematic( v->sch );
+    v->view->SetPainter( v->painter.get() );
+    v->view->SetScaleLimits( ZOOM_MAX_LIMIT_EESCHEMA, ZOOM_MIN_LIMIT_EESCHEMA );
+    v->view->SetMirror( false, false );
+
+    ApplySchGalLayerOrder( v->view.get() );
+    ApplySchGalLayerDeps( v->view.get(), v->retained(), v->retained() );
+}
+
+
 int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
 {
     SCHEMATIC* sch = SHAREDCOPPER::GetSchematic( aSchHandle );
@@ -637,48 +771,13 @@ int createViewer( int aSchHandle, int aWidth, int aHeight, int aCanvasKey )
     auto v = std::make_unique<SCH_VIEWER>();
     v->schHandle = aSchHandle;
     v->sch = sch;
-    v->options.antialiasing_mode = GAL_ANTIALIASING_MODE::AA_FAST;
 
-    // Snapping to the grid whether or not it is drawn, as eeschema's tools expect (moves, rotations
-    // and the pointer the editing tools read snap to it)
-    v->options.m_gridSnapping = KIGFX::GRID_SNAPPING::ALWAYS;
-
-    if( aCanvasKey > 0 )
-    {
-        g_lastGpuError.clear();
-        v->gpu = SHAREDCOPPER::GPU_CANVAS::Create( v->options, aWidth, aHeight, aCanvasKey, g_lastGpuError, true );
-
-        if( !v->gpu )
-            return 0;
-
-        v->gal = v->gpu->Gal();
-    }
-    else
-    {
-        v->cairo = std::make_unique<SHAREDCOPPER::CAIRO_BUFFER_GAL>( v->options, aWidth, aHeight );
-        v->gal = v->cairo.get();
-    }
+    if( !createCanvas( v.get(), aWidth, aHeight, aCanvasKey ) )
+        return 0;
 
     // Items belong to one view at a time
     SHAREDCOPPER::SchViewerFreeAllOf( aSchHandle );
-
-    // SCH_DRAW_PANEL's constructor and SwitchBackend, without the wx canvas
-    v->view = std::make_unique<SCH_VIEW>( nullptr );
-    v->view->SetGAL( v->gal );
-    v->gal->SetWorldUnitLength( SCH_WORLD_UNIT );
-    v->gal->SetGridVisibility( false );
-
-    // eeschema's default grid, 50 mil (APP_SETTINGS_BASE's schematic grid list, index 1)
-    v->gal->SetGridSize( VECTOR2D( schIUScale.MilsToIU( 50 ), schIUScale.MilsToIU( 50 ) ) );
-
-    v->painter = std::make_unique<SCH_PAINTER>( v->gal );
-    v->painter->SetSchematic( sch );
-    v->view->SetPainter( v->painter.get() );
-    v->view->SetScaleLimits( ZOOM_MAX_LIMIT_EESCHEMA, ZOOM_MIN_LIMIT_EESCHEMA );
-    v->view->SetMirror( false, false );
-
-    ApplySchGalLayerOrder( v->view.get() );
-    ApplySchGalLayerDeps( v->view.get(), v->retained(), v->retained() );
+    createView( v.get() );
 
     // The decoupling links: an overlay over the sheet, as the selection's
     v->view->SetLayerOrder( SHAREDCOPPER::DECOUPLING_LAYER, 0 );
@@ -862,18 +961,30 @@ void SHAREDCOPPER::SchViewerZoomFit( int aViewer )
     if( !v )
         return;
 
-    // eeschema's Zoom to Fit: the page (SCH_EDIT_FRAME::GetDocumentExtents), and anything drawn
-    // outside it
-    SCH_SCREEN* screen = v->sheet.LastScreen();
-    const PAGE_INFO& page = screen->GetPageSettings();
-    BOX2I bbox( VECTOR2I( 0, 0 ), VECTOR2I( page.GetWidthIU( schIUScale.IU_PER_MILS ),
-                                            page.GetHeightIU( schIUScale.IU_PER_MILS ) ) );
+    BOX2I  bbox;
+    double margin = 0.95;
 
-    for( SCH_ITEM* item : screen->Items() )
-        bbox.Merge( item->GetBoundingBox() );
+    if( v->sch )
+    {
+        // eeschema's Zoom to Fit: the page (SCH_EDIT_FRAME::GetDocumentExtents), and anything drawn
+        // outside it
+        SCH_SCREEN* screen = v->sheet.LastScreen();
+        const PAGE_INFO& page = screen->GetPageSettings();
+        bbox = BOX2I( VECTOR2I( 0, 0 ), VECTOR2I( page.GetWidthIU( schIUScale.IU_PER_MILS ),
+                                                  page.GetHeightIU( schIUScale.IU_PER_MILS ) ) );
+
+        for( SCH_ITEM* item : screen->Items() )
+            bbox.Merge( item->GetBoundingBox() );
+    }
+    else
+    {
+        // COMMON_TOOLS::doZoomFit()'s margin for the symbol editor
+        bbox = symbolExtents( *v );
+        margin = 1.0 / 1.48;
+    }
 
     VECTOR2I screenSize = v->gal->GetScreenPixelSize();
-    double   pxPerIu = 0.95 * std::min( screenSize.x / (double) bbox.GetWidth(),
+    double   pxPerIu = margin * std::min( screenSize.x / (double) bbox.GetWidth(),
                                         screenSize.y / (double) bbox.GetHeight() );
 
     v->view->SetScale( screenScaleFor( *v, NM_PER_IU / pxPerIu ) );
@@ -985,6 +1096,11 @@ bool SHAREDCOPPER::SchViewerRender( int aViewer, bool aForce )
     {
         GAL_DRAWING_CONTEXT ctx( v->gal );
         v->view->ClearTargets();
+
+        // The symbol editor's axes: a symbol is placed by its origin
+        if( !v->sch )
+            v->gal->DrawGrid();
+
         v->view->Redraw();
     }
     v->drawMs = msSince( drawStart ) - v->cairo->CompositeMs() - v->cairo->ConvertMs();
@@ -1053,7 +1169,7 @@ bool SHAREDCOPPER::SchViewerShowSheet( int aViewer, const std::string& aPath )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
-    if( !v )
+    if( !v || !v->sch )
         return false;
 
     std::optional<SCH_SHEET_PATH> path = findSheet( *v->sch, aPath );
@@ -1072,7 +1188,7 @@ std::string SHAREDCOPPER::SchViewerSheet( int aViewer )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
-    if( !v )
+    if( !v || !v->sch )
         return "null";
 
     return sheetJson( v->sheet, *v->sch ).dump();
@@ -1301,7 +1417,7 @@ void SHAREDCOPPER::SchViewerConfigure( int aViewer, const std::string& aJson )
     if( j.contains( "drawingSheet" ) && j["drawingSheet"].is_boolean() )
     {
         v->showSheet = j["drawingSheet"].get<bool>();
-        v->view->SetLayerVisible( LAYER_DRAWINGSHEET, v->showSheet );
+        v->view->SetLayerVisible( LAYER_DRAWINGSHEET, v->showSheet && v->sch );
     }
 
     if( j.contains( "decoupling" ) && j["decoupling"].is_boolean() )
@@ -1315,11 +1431,138 @@ void SHAREDCOPPER::SchViewerConfigure( int aViewer, const std::string& aJson )
     {
         VECTOR2D center = v->view->GetCenter();
         double   scale = v->view->GetScale();
-        displaySheet( *v, v->sheet );
+
+        if( v->sch )
+            displaySheet( *v, v->sheet );
+        else if( !v->suspended )
+            displaySymbol( *v );
+
         v->view->SetScale( scale );
         v->view->SetCenter( center );
         v->view->MarkGeometryDirty();
     }
 
     v->view->MarkDirty();
+}
+
+
+int SHAREDCOPPER::SymViewerCreate( int aLib, int aWidth, int aHeight, int aCanvasKey )
+{
+    if( !SymLibOpen( aLib ) || aWidth <= 0 || aHeight <= 0 )
+        return 0;
+
+    auto v = std::make_unique<SCH_VIEWER>();
+    v->symLib = aLib;
+
+    if( !createCanvas( v.get(), aWidth, aHeight, aCanvasKey ) )
+        return 0;
+
+    // Items belong to one view at a time
+    SymViewerFreeAllOf( aLib );
+    createView( v.get() );
+    v->gal->SetAxesEnabled( true );
+
+    if( v->gpu )
+        v->gpu->SetDrawGrid( true );
+
+    int         handle = g_nextViewer++;
+    SCH_VIEWER& ref = *v;
+    g_viewers[handle] = std::move( v );
+
+    displaySymbol( ref );
+    SchViewerZoomFit( handle );
+    return handle;
+}
+
+
+void SHAREDCOPPER::SymViewerFreeAllOf( int aLib )
+{
+    std::erase_if( g_viewers, [&]( const auto& kv ) { return kv.second->symLib == aLib && !kv.second->sch; } );
+}
+
+
+bool SHAREDCOPPER::SymViewerShow( int aViewer, const std::string& aKiid, int aUnit, int aBodyStyle )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v || v->sch )
+        return false;
+
+    const KIID  id = aKiid.empty() ? niluuid : KIID( wxString::FromUTF8( aKiid ) );
+    LIB_SYMBOL* symbol = SymLibSymbol( v->symLib, id );
+
+    if( !symbol && !aKiid.empty() )
+        return false;
+
+    const bool another = id != v->symbol;
+    v->symbol = id;
+    v->unit = std::clamp( aUnit, 1, symbol ? std::max( 1, symbol->GetUnitCount() ) : 1 );
+    v->bodyStyle = std::clamp( aBodyStyle, 1, symbol ? std::max( 1, symbol->GetBodyStyleCount() ) : 1 );
+    displaySymbol( *v );
+
+    if( another )
+        SchViewerZoomFit( aViewer );
+
+    return true;
+}
+
+
+std::string SHAREDCOPPER::SymViewerShown( int aViewer )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v || v->sch )
+        return "null";
+
+    return nlohmann::json( { { "kiid", v->symbol == niluuid ? std::string() : utf8( v->symbol.AsString() ) },
+                             { "unit", v->unit },
+                             { "bodyStyle", v->bodyStyle } } )
+            .dump();
+}
+
+
+void SHAREDCOPPER::SymViewerSetDisplay( int aViewer, const std::string& aJson )
+{
+    SCH_VIEWER*    v = viewer( aViewer );
+    nlohmann::json j = nlohmann::json::parse( aJson, nullptr, false );
+
+    if( !v || v->sch || !j.is_object() )
+        return;
+
+    v->showPinTypes = j.value( "pinTypes", v->showPinTypes );
+    v->showHiddenPins = j.value( "hiddenPins", v->showHiddenPins );
+    v->showHiddenFields = j.value( "hiddenFields", v->showHiddenFields );
+    v->showPinAltIcons = j.value( "pinAltIcons", v->showPinAltIcons );
+
+    if( !v->suspended )
+        displaySymbol( *v );
+}
+
+
+void SHAREDCOPPER::SymViewerSuspend( int aLib )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( !v->sch && v->symLib == aLib && v->suspended++ == 0 )
+            v->view->Clear();
+    }
+}
+
+
+void SHAREDCOPPER::SymViewerResume( int aLib )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->sch || v->symLib != aLib || v->suspended == 0 || --v->suspended > 0 )
+            continue;
+
+        // An edit can take the unit or the body style shown away
+        if( LIB_SYMBOL* symbol = SymLibSymbol( aLib, v->symbol ) )
+        {
+            v->unit = std::clamp( v->unit, 1, std::max( 1, symbol->GetUnitCount() ) );
+            v->bodyStyle = std::clamp( v->bodyStyle, 1, std::max( 1, symbol->GetBodyStyleCount() ) );
+        }
+
+        displaySymbol( *v );
+    }
 }

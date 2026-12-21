@@ -49,6 +49,15 @@
  *   (Change Symbols / Update Symbols from Library), schEditSetPinAlt(sch, pinKiid, alt) -> ops,
  *   schVariants(sch), schVariantEdit(sch, json) -> ops, schSetCurrentVariant(sch, name) (this copy only)
  *
+ * Symbol libraries (sym_library.h; one document = one .kicad_sym file or .kicad_symdir folder):
+ *   symLibLoad(json) -> lib | 0 (symLibError() says why), symLibFree(lib), symLibSave(lib) -> the canonical save;
+ *   symLibExport(lib, target, force) -> JSON (the files, for an older KiCad); symLibApply(lib, opsJson, capture),
+ *   symLibStateOf(lib, kiid), symLibFingerprints(lib), symLibItems(lib), symLibSymbols(lib) -> JSON;
+ *   symLibEdit(lib, json) -> ops (new, duplicate, rename, delete a symbol)
+ * and the symbol editor's canvas (sym_viewer.h), a schematic viewer that shows a symbol of the library:
+ *   symViewerCreate(lib, w, h) -> v, symViewerCreateGpu(lib, w, h, canvasKey) -> v | 0 (schViewerGpuError());
+ *   symViewerShow(v, kiid, unit, bodyStyle) -> bool, symViewerShown(v) -> JSON, symViewerSetDisplay(v, json)
+ *
  * Schematic Setup (sch_setup.h): schSetup(sch) -> every page's settings, schSetupSet(sch, json) -> ops,
  *   schEmbeddedFileAdd(sch, json) -> ops, schEmbeddedFileData(sch, name), schNetChainPotentials(sch),
  *   schNetChainCreate(sch, json) -> ops;
@@ -103,6 +112,8 @@
 #include "sch_symbol_edits.h"
 #include "sch_symbols.h"
 #include "sch_viewer.h"
+#include "sym_library.h"
+#include "sym_viewer.h"
 #include "schematic.h"
 
 #include <emscripten/bind.h>
@@ -236,6 +247,24 @@ int schViewerCreateGpu( int aSch, int aWidth, int aHeight, int aCanvasKey )
 }
 
 
+int symViewerCreate( int aLib, int aWidth, int aHeight )
+{
+    int v = SHAREDCOPPER::SymViewerCreate( aLib, aWidth, aHeight, 0 );
+
+    if( !v )
+        throw std::runtime_error( "symViewerCreate: no such library or bad size" );
+
+    return v;
+}
+
+
+/// 0 when the GPU canvas cannot be made (schViewerGpuError says why).
+int symViewerCreateGpu( int aLib, int aWidth, int aHeight, int aCanvasKey )
+{
+    return aCanvasKey > 0 ? SHAREDCOPPER::SymViewerCreate( aLib, aWidth, aHeight, aCanvasKey ) : 0;
+}
+
+
 /// The schematic viewer's side of embind.cpp's viewer* calls
 const SCH_VIEWER_CALLS g_schViewerCalls = {
     &SHAREDCOPPER::SchViewerBackend,     &SHAREDCOPPER::SchViewerFree,        &SHAREDCOPPER::SchViewerResize,
@@ -366,6 +395,23 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "libSymbolCatalog", &SHAREDCOPPER::LibSymbolCatalog );
     emscripten::function( "libFilesChanged", &SHAREDCOPPER::LibFilesChanged );
     emscripten::function( "schProjectDir", &schProjectDir );
+    // Symbol libraries as documents (sym_library.h) and the symbol editor's canvas (sym_viewer.h)
+    emscripten::function( "symLibLoad", &SHAREDCOPPER::SymLibLoad );
+    emscripten::function( "symLibError", &SHAREDCOPPER::SymLibError );
+    emscripten::function( "symLibFree", &SHAREDCOPPER::SymLibFree );
+    emscripten::function( "symLibSave", &SHAREDCOPPER::SymLibSave );
+    emscripten::function( "symLibExport", &SHAREDCOPPER::SymLibExport );
+    emscripten::function( "symLibApply", &SHAREDCOPPER::SymLibApply );
+    emscripten::function( "symLibStateOf", &SHAREDCOPPER::SymLibStateOf );
+    emscripten::function( "symLibFingerprints", &SHAREDCOPPER::SymLibFingerprints );
+    emscripten::function( "symLibItems", &SHAREDCOPPER::SymLibItems );
+    emscripten::function( "symLibSymbols", &SHAREDCOPPER::SymLibSymbols );
+    emscripten::function( "symLibEdit", &SHAREDCOPPER::SymLibEdit );
+    emscripten::function( "symViewerCreate", &symViewerCreate );
+    emscripten::function( "symViewerCreateGpu", &symViewerCreateGpu );
+    emscripten::function( "symViewerShow", &SHAREDCOPPER::SymViewerShow );
+    emscripten::function( "symViewerShown", &SHAREDCOPPER::SymViewerShown );
+    emscripten::function( "symViewerSetDisplay", &SHAREDCOPPER::SymViewerSetDisplay );
     // Symbol Fields Table and BOM (sch_fields_table.h)
     emscripten::function( "schFieldsTableOpen", &SHAREDCOPPER::SchFieldsTableOpen );
     emscripten::function( "schFieldsTableView", &SHAREDCOPPER::SchFieldsTableView );

@@ -1,7 +1,8 @@
 # M12 b: the symbol editor, and a library as a live document
 
-Status (2026-12-20): **increment 1 in progress**, on branch `m12-b` (KiCad branch `m12b-web`). Nothing has been built
-or tested yet: sentinel has 32 GB free, and heavy builds wait for 100 GB.
+Status (2026-12-20): **increment 1 in progress**, on branch `m12-b` (KiCad branch `m12b-web`). Its core code is written
+and type-checked, but **never linked or run**: sentinel had 29 GB free at 6:44 PM PST (02:44Z on 2026-12-21), and heavy
+builds wait for 100 GB. (`rbuild` itself refuses under 40 GB.)
 
 ## Goal
 
@@ -44,8 +45,8 @@ Mine, within M12's pre-approval, unless marked.
 - **States are KiCad's s-expression**, written by KiCad's library writer and read by its parser. An item's state is a
   symbol holding only that item, which carries its unit and body style.
 - **Item ids live in the canonical save, not in the file.** KiCad's library files hold no UUIDs. The save is JSON with
-  the files' text and, for each symbol, its KIID, unit count (a file loses empty trailing units), and its items' KIIDs
-  keyed by a hash of the item's state. Two items with the same state are interchangeable, so the pairing is never
+  the files' text and, for each symbol, its KIID, its items' KIIDs keyed by a hash of the item's state, and its fields'
+  ordinals (a file keeps only their order). Two items with the same state are interchangeable, so the pairing is never
   ambiguous. A state with no id is an error, not a new id: silently new ids would split the copies.
 - **Undo** is the session's: a user's own groups as inverse ops.
 - **A library KiCad can't read completely can't be edited.** KiCad refuses to save one, since that would lose the
@@ -57,6 +58,10 @@ Mine, within M12's pre-approval, unless marked.
   - 20 seconds after the last edit, and at least every 5 minutes during steady editing;
   - when the document closes;
   - before anything reads project files: a download, a git fetch or push, a mirror sync, an import, or a job.
+- **The file is written for KiCad 10** (`SymLibExport()`, on KiCad's own downgrade code, as `kicad-cli sym downgrade`)
+  whenever that loses nothing, so a download, git, and a mirror hold a file that released KiCad opens. A library that
+  uses something newer is written in this KiCad's format, and the editor names the feature. Git serves the project as
+  KiCad 10, so it converts such a file the way it converts the sheets.
 - That write is an import record, so `filesAt()`, the library caches in open pages, and quotas work as they do now.
 - **Git:** today an import is a commit of its own. These records join the surrounding edits' commit (30-minute gap),
   so an hour in the editor isn't 100 commits.
@@ -115,10 +120,17 @@ no symbol. What is symbol-only stays in the core model and the tools. c adds a m
 
 ## Steps for increment 1
 
-- [ ] KiCad patch 0143: what the core needs from the parser and writer (public one-item write)
-- [ ] Core `sym_library.{h,cpp}`: the document, with a CLI script op for native tests
-- [ ] Core: a symbol in the schematic's viewer (`SCH_VIEWER`), on Cairo and WebGPU
-- [ ] Bindings (`embind_sch.cpp`), Worker calls (`protocol.ts`, `core.worker.ts`), server core (`core.ts`)
+Written and type-checked, not run:
+
+- [ ] KiCad patch 0143: the library writer without a file, and for one item
+- [ ] Core `sym_library.{h,cpp}`: the document, with a CLI script op for native tests (`sym_edit_script.cpp`,
+      `core-harness lib edit`, `lib export`)
+- [ ] Core: a symbol in the schematic's viewer (`sym_viewer.h`, in `sch_viewer.cpp`), on Cairo and WebGPU
+- [ ] Bindings (`embind_sch.cpp`)
+
+To write:
+
+- [ ] Worker calls (`protocol.ts`, `core.worker.ts`), server core (`core.ts`)
 - [ ] Server: `LibraryModel`, `library-docs.ts` (open, write out, take in a changed file), access and quotas
 - [ ] Server: writing out before downloads, git, mirrors, imports, and jobs; `git-plan.ts` joins the records
 - [ ] Page: `/-/symbols/`, the list, the canvas, the four edits, history
@@ -129,17 +141,28 @@ no symbol. What is symbol-only stays in the core model and the tools. c adds a m
 
 ## Findings
 
-- **KiCad's file drops an empty trailing unit**: the parser counts units from the drawings (`SetUnitCount( m_unit )`),
-  so a new unit C with nothing in it is gone on the next load. The unit count is therefore in the save. KiCad's own
-  editor loses it too, so the exported file still does.
+- **An empty unit survives a save**: `GetUnitDrawItems()` writes every unit and body style a symbol has, drawn in or not,
+  and the parser counts them.
+- **The pinned KiCad writes library format 20261106, which released KiCad can't open.** Git converts sheets and boards
+  to KiCad 10, but passed library files through as they are (`tree()` in `git-source.ts`), which was right while they
+  were only ever imported.
+- **KiCad's writer takes a symbol for a derived one only while its parent is alive** (`IsRoot()`), not by the parent's
+  name. A state parsed alone needs a stand-in parent, or it is written as a base symbol.
+- **An arc's text isn't stable**: its middle point is worked out again on each load. A captured arc is written and read
+  until the text settles, so every copy has the same one.
+- **KiCad's canvas draws the grid and axes itself** (`EDA_DRAW_PANEL_GAL`), so the web canvases never had them. The symbol
+  viewer asks for them (`GPU_CANVAS::SetDrawGrid()`, `DrawGrid()` on Cairo), because a symbol is placed by its origin.
+- **A type check needs no build tree**: the core image (`sharedcopper-core:local`) holds KiCad's sources,
+  `compile_commands.json`, and emsdk. Copying the changed files over them in a throwaway container and running each file's
+  own command with `-fsyntax-only` takes 25 seconds and writes nothing.
 - **Groups can't be saved in a symbol**: `saveSymbolDrawItem()` ends in `UNIMPLEMENTED_FOR` for one, though the selection
   tool can enter groups. The symbol editor here has no Group action.
 - **A derived symbol stores only its fields, keywords, filters, pin maps, and embedded files.** Its flags come from the
   parent, and the writer drops any set on it.
 - **The writer orders items by unit, type, position, and content**, with KIIDs only breaking ties, so every copy
   writes the same file.
-- `scripts/export-kicad-patches.sh` exports branch `web`, which the main checkout holds. Here, run its `format-patch`
-  command by hand with `m12b-web`.
+- `scripts/export-kicad-patches.sh` exports branch `web`, which the main checkout holds. Here:
+  `scripts/export-kicad-patches.sh upstream/kicad m12b-web`.
 
 ## Open questions
 
