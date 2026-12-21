@@ -1,10 +1,8 @@
 # M12 b: the symbol editor, and a library as a live document
 
-Status (2026-12-20): **increment 1 is written and waits for a build**, on branch `m12-b` (local, not pushed; KiCad branch
-`m12b-web`). The TypeScript type-checks and bundles, and the C++ passes a syntax check, but it has **never been linked,
-or run with a core or in a browser**. sentinel had 38 GB free at 7:19 PM PST (03:19Z on 2026-12-21), and heavy builds
-wait for 100 GB. (`rbuild` itself refuses under 40 GB.) What needs no core passes: `server/test/library-docs-test.ts`,
-and the app's unit tests of the modules this changes. **Next: "To run", below, as soon as there is room.**
+Status (2026-12-20): **increment 1 is written, and its first build is running on sentinel** (space came free at 7:27 PM
+PST, 03:27Z on 2026-12-21), on branch `m12-b` (local, not pushed; KiCad branch `m12b-web`). Its diff has been reviewed.
+It has **never been linked, or run with a core or in a browser**. Next: "To run", below.
 
 ## Goal
 
@@ -154,8 +152,10 @@ To run, in this order, once sentinel has 100 GB free (`df -h /`):
 3. [ ] The gate. For this increment `gate-steps.py` picks every step: patch 0143 changes KiCad's library writer
 4. [ ] Merge to `master` (merge it into `m12-b` first), and watch Build image
 
-To decide: whether the project's kept versions of a library file need thinning. Each write-out keeps one, at most every
-20 s while someone edits, and they count against the storage quota.
+Decided: kept versions of a library file aren't thinned yet. A write-out keeps one, 20 s after the last edit (every 5
+minutes in unbroken work), so an hour of steady editing keeps some 40 copies: 2 MB for a 50 KB library, 40 MB for a 1 MB
+one, against the storage quota. If that shows up in real use, "Library edits" records that no git commit uses can go,
+since the document's own journal has every version.
 
 ## Findings
 
