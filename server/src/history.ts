@@ -118,18 +118,23 @@ export function typeOfState(state: string | undefined): string {
 
 const MOVE_PROPS = new Set(["Position X", "Position Y", "Start X", "Start Y", "End X", "End Y", "Center X", "Center Y", "Mid X", "Mid Y"]);
 
+/** A library's own parts, as the core and their states name them. */
+const LIBRARY_PARTS = new Set(["LIB_SYMBOL", "library_symbol"]);
+
 /** What an op did, as a verb. */
-function verbOf(op: { kind: string; props?: string[] }, noun: string) {
+function verbOf(op: { kind: string; props?: string[] }, noun: string, type: string) {
   if (op.kind === "remove") return "deleted";
   if (op.kind === "add") {
     if (noun === "track") return "routed";
+    // (A library's symbol isn't placed anywhere)
+    if (LIBRARY_PARTS.has(type)) return "added";
     if (noun === "footprint" || noun === "symbol" || noun === "via") return "placed";
     if (noun === "wire" || noun === "zone" || noun === "graphic") return "drew";
     return "added";
   }
   const props = op.props ?? [];
   if (props.length && props.every((p) => MOVE_PROPS.has(p))) return "moved";
-  if (noun === "symbol" && props.length === 1 && props[0] === "name") return "renamed";
+  if (LIBRARY_PARTS.has(type) && props.length === 1 && props[0] === "name") return "renamed";
   // (a footprint changes side only by flipping, which also mirrors its orientation)
   if (noun === "footprint" && props.includes("Layer")) return "flipped";
   if (props.includes("Orientation") || props.includes("Angle")) return "rotated";
@@ -144,7 +149,7 @@ export function summarize(ops: { kind: string; kiid?: string; type?: string; pro
   ops.forEach((op, i) => {
     const type = op.type || (op.kiid === "project-file" ? "PROJECT_FILE" : typeOfState(op.state ?? op.after));
     const nouns = nounOf(type);
-    let verb = verbOf(op, nouns[0]);
+    let verb = verbOf(op, nouns[0], type);
     if (opts.fill && nouns[0] === "zone" && verb === "edited") verb = "filled";
     if (SETTINGS_PHRASES[nouns[0]]) verb = "changed";
     const key = `${verb} ${nouns[0]}`;

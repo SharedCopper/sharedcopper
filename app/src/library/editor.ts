@@ -42,6 +42,10 @@ export interface PartKind<Row extends PartRow> {
   goWith(row: Row, rows: Row[]): Row[];
   /** A short note beside its name in the list, or "". */
   tag(row: Row): string;
+  /** What can't be done to a part here yet, for the panel ("": nothing). */
+  readonly limits: string;
+  /** What a new name doesn't change, for the Rename dialog. */
+  readonly renameNote: string;
   /** Fields New asks for besides the name. */
   readonly newFields: { key: "reference"; label: string; value: string }[];
 }
@@ -83,7 +87,7 @@ export class LibraryEditor<Row extends PartRow> {
     els.filter.setAttribute("aria-label", `Filter ${kind.noun}s`);
     els.filter.addEventListener("input", () => this.renderList());
     els.list.addEventListener("keydown", (e) => this.listKey(e));
-    els.add.textContent = `New ${capital(kind.noun)}`;
+    els.add.textContent = `New ${capital(kind.noun)}…`;
     els.add.addEventListener("click", () => this.newPart());
     els.undo.addEventListener("click", () => void this.undo());
     els.redo.addEventListener("click", () => void this.redo());
@@ -272,11 +276,11 @@ export class LibraryEditor<Row extends PartRow> {
     const facts = h("dl", { className: "lib-facts" });
     for (const [label, value] of kind.facts(row, this.rows)) if (value) facts.append(h("dt", { text: label }), h("dd", { text: value }));
     info.replaceChildren(h("h2", { className: "lib-info-name", text: row.name }), facts);
-    if (this.editable) info.append(this.actions(row));
+    if (this.editable) info.append(this.actions(row), ...(kind.limits ? [h("p", { className: "lib-limits", text: kind.limits })] : []));
   }
 
   private actions(row: Row) {
-    const remove = h("button", { type: "button", className: "danger-hover", text: "Delete" });
+    const remove = h("button", { type: "button", className: "danger-hover", text: "Delete…" });
     const box = h(
       "div",
       { className: "lib-actions", role: "group", "aria-label": `Edit ${row.name}` },
@@ -286,9 +290,9 @@ export class LibraryEditor<Row extends PartRow> {
     );
     remove.addEventListener("click", () => {
       const more = this.d.kind.goWith(row, this.rows);
-      const also = more.length === 1 ? ` ${more[0].name} is derived from it and goes too.` : more.length ? ` The ${more.length} ${this.d.kind.noun}s derived from it go too.` : "";
+      const also = more.length === 1 ? ` ${more[0].name} is derived from it and will be deleted too.` : more.length ? ` The ${more.length} ${this.d.kind.noun}s derived from it will be deleted too.` : "";
       const no = h("button", { type: "button", text: "Cancel", onclick: () => (box.replaceWith(this.actions(row)), this.focusDelete()) });
-      const yes = h("button", { type: "button", className: "primary-btn", text: "Delete", onclick: () => void this.act({ op: "delete", kiid: row.kiid }) });
+      const yes = h("button", { type: "button", className: "danger-btn", text: "Delete", onclick: () => void this.act({ op: "delete", kiid: row.kiid }) });
       box.replaceChildren(h("p", { className: "lib-confirm", text: `Delete ${row.name}?${also} You can undo this.` }), no, yes);
       no.focus();
     });
@@ -336,17 +340,18 @@ export class LibraryEditor<Row extends PartRow> {
   }
 
   private rename(row: Row) {
-    this.ask(`Rename ${capital(this.d.kind.noun)}`, "Rename", [{ key: "name", label: "Name", value: row.name }], (v) => this.edit({ op: "rename", kiid: row.kiid, name: v.name }));
+    this.ask(`Rename ${capital(this.d.kind.noun)}`, "Rename", [{ key: "name", label: "Name", value: row.name }], (v) => this.edit({ op: "rename", kiid: row.kiid, name: v.name }), this.d.kind.renameNote);
   }
 
-  private ask(title: string, ok: string, fields: { key: string; label: string; value: string }[], run: (values: Record<string, string>) => Promise<string>) {
+  private ask(title: string, ok: string, fields: { key: string; label: string; value: string }[], run: (values: Record<string, string>) => Promise<string>, note = "") {
     const inputs = fields.map((f) => [f.key, h("input", { type: "text", value: f.value, autocomplete: "off", spellcheck: "false" })] as const);
     const shell = new DialogShell("lib-part-dialog", title, ok, async () => {
       const error = await run(Object.fromEntries(inputs.map(([k, i]) => [k, i.value.trim()])));
-      shell.error.textContent = error;
+      shell.error.textContent = error && !/[.!?]$/.test(error) ? `${error}.` : error;
       return !error;
     });
     inputs.forEach(([, input], i) => shell.body.append(h("label", { className: "field" }, h("span", { text: fields[i].label }), input)));
+    if (note) shell.body.append(h("p", { className: "lib-limits", text: note }));
     shell.dialog.addEventListener("close", () => shell.dialog.remove());
     shell.open();
     inputs[0][1].select();

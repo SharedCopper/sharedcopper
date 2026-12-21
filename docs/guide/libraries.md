@@ -63,7 +63,11 @@ If there are library files that aren't in the table, the dialog lists them with 
 ### Open a symbol library
 
 In **Manage Symbol Libraries**, click **Open** in a row to open that library in the [symbol editor](#symbol-editor), in
-a new tab. Add and save a new library before you open it. Your own libraries can't be opened there yet.
+a new tab. Add and save a new library before you open it.
+
+- The project's libraries are under **This Project**.
+- KiCad's official libraries are under **All My Projects**, in **KiCad's libraries**. They open to look at, not to edit.
+- Your own libraries can't be opened in the symbol editor yet.
 
 ### Edit a table together
 
@@ -88,28 +92,30 @@ These are your own settings. They don't change what others see.
 
 The symbol editor shows one library: its symbols on the left, the symbol you pick on the canvas, and its details on the
 right. Type in **Filter symbols** to search names, descriptions, and keywords. If a symbol has several units or body
-styles, choose which to show above the canvas. Drag to pan, scroll to zoom, and press `Home` to fit the symbol.
+styles, choose which to show above the canvas. Drag to pan, scroll to zoom, and press `Home` (or click the button at the
+top right) to fit the symbol.
 
 For now you can add, duplicate, rename, and delete whole symbols. To change a symbol's pins, graphics, or fields, edit
 the library in desktop KiCad and [add it again](#add-a-library).
 
-- **New Symbol** makes an empty symbol with the name and reference designator you enter.
+- **New Symbol…** makes an empty symbol with the name and reference designator you enter.
 - **Duplicate** copies a symbol with everything in it, under the same name with a number added.
-- **Rename…** changes a symbol's name in the library. Symbols already placed from it keep the old name.
-- **Delete** removes a symbol, and the symbols derived from it.
+- **Rename…** changes a symbol's name in the library. Symbols derived from it stay linked to it. Symbols already placed
+  on schematics keep the old name.
+- **Delete…** removes a symbol and any symbols derived from it.
 
 Everyone with the library open sees each change as it happens, and a colored mark in the list shows which symbol each
-person is looking at. `Ctrl+Z` undoes your own changes only. **History** lists every version, and **Restore…** brings
-one back for everyone.
+person is looking at. **Undo** (`Ctrl+Z`) undoes your own changes only. **History** lists the library's versions, and
+**Restore…** brings one back for everyone.
 
-There is no Save button. Changes go into the project's library file about 20 seconds after the last one, and before
-anyone downloads the project or uses its Git repository. If someone adds a new version of the library, or pushes one
-with Git, its changes appear in the editor.
+There is no Save button: each change is saved as you make it. The library's file in the project is updated about 20
+seconds after the last change, and always before anyone downloads the project or uses its Git repository. If someone
+adds a new version of the library, or pushes one with Git, its changes appear in the editor.
 
 Symbols already on a schematic don't change when their library does. As in desktop KiCad, use
 [Update Symbols from Library](schematic-editor.md#update-symbols-from-library-and-change-symbols) to update them.
 
-KiCad's official libraries open too, but only to look at.
+People who can only view a project can open its libraries, but can't change them.
 
 ## Share a project that uses your own libraries
 

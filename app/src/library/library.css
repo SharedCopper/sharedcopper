@@ -45,6 +45,19 @@
   visibility: hidden;
 }
 
+/* The library can't be shown: only why */
+.lib-failed :is(.lib-side, .lib-canvas-bar, .toolbar-right, #presence-pill, #sync, .lib-renderer) {
+  display: none;
+}
+
+.lib-failed .lib-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.toolbar .repo-crumb {
+  max-width: 28ch;
+}
+
 .lib-side-head {
   display: flex;
   align-items: center;
@@ -202,6 +215,12 @@
   gap: 6px;
 }
 
+.lib-limits {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
 .lib-confirm {
   flex: 1 0 100%;
   margin: 0;
@@ -241,16 +260,33 @@
   margin-left: auto;
 }
 
-/* On a phone: the canvas over the list and the panel, which share the lower half */
+/* On a phone: the canvas over the list, over the panel */
 @media (max-width: 760px) {
   .lib-layout {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 3fr);
   }
 
   .lib-stage {
-    grid-area: 1 / 1 / 2 / 3;
+    grid-row: 1;
     border-bottom: 1px solid var(--border);
+  }
+
+  .lib-side:first-child {
+    border-right: 0;
+  }
+
+  .lib-panel {
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+
+  .lib-failed .lib-layout {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .lib-title {
+    min-width: 0;
   }
 
   .toolbar .repo-crumbs,

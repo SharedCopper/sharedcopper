@@ -15,6 +15,8 @@ const CHIPS = 5;
 export class SymbolKind implements PartKind<LibSymbolRow> {
   readonly noun = "symbol";
   readonly surface = "symbol" as const;
+  readonly limits = "Pins, graphics, and fields can't be edited here yet. Edit them in desktop KiCad.";
+  readonly renameNote = "Symbols already placed on schematics keep the old name.";
   readonly newFields = [{ key: "reference" as const, label: "Reference designator", value: "U" }];
   private shown: LibSymbolShown = { kiid: "", unit: 1, bodyStyle: 1 };
 

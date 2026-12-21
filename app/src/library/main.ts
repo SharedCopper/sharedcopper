@@ -8,6 +8,7 @@
 import "../feedback/errors";
 import "./library.css";
 import { CoreClient } from "../client";
+import { plural } from "../collab/history-panel";
 import { colorFor, resolveName } from "../collab/identity";
 import { Overlay } from "../collab/overlay";
 import { CollabSession, DocumentDeletedError } from "../collab/session";
@@ -38,7 +39,9 @@ function failed(text: string) {
   loading.close();
   $("placeholder").textContent = text;
   $("placeholder").hidden = false;
-  status(text);
+  status("");
+  // (Nothing around it works any more)
+  document.body.classList.add("lib-failed");
 }
 
 /** Where the library is: a project's file, or one of KiCad's. */
@@ -79,7 +82,7 @@ function showPeople(session: CollabSession) {
     }),
   );
   const { pendingCount: n } = session;
-  $("sync").textContent = session.ended ? "" : !session.connected ? `Reconnecting${n ? `, ${n} waiting to sync` : ""}` : n ? "Saving…" : "Saved";
+  $("sync").textContent = session.ended ? "" : !session.connected ? `Reconnecting…${n ? ` ${plural(n, "change")} waiting` : ""}` : n ? "Saving…" : "Saved";
 }
 
 /** KiCad's library @a name, as the server has it (scripts/symlib/). */
@@ -106,11 +109,11 @@ async function open() {
   let session: CollabSession | null = null;
   let rows: LibSymbolRow[];
   if ("kicad" in found) {
-    $("official").hidden = false;
     const files = await kicadLibrary(found.kicad);
     loading.finish("receive");
     await ready;
     rows = (await client.request("sharedcopper.symlibdoc.v1.Open", files)).symbols;
+    $("official").hidden = false;
   } else {
     const user = await resolveName(params);
     const s = (session = new CollabSession(client, { doc: `lib:${found.project}/${found.path}`, name: user, color: params.get("color") || colorFor(user), kind: "library" }));
@@ -214,5 +217,5 @@ async function open() {
 
 open().catch((e) => {
   console.error(e);
-  failed(e instanceof DocumentDeletedError ? e.message : `The library didn't open: ${(e as Error).message}`);
+  failed(e instanceof DocumentDeletedError ? e.message : `Couldn't open this library: ${(e as Error).message}`);
 });

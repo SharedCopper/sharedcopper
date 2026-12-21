@@ -372,13 +372,13 @@ try {
   {
     await pick(bob, "Derived");
     await pick(alice, "Dual");
-    await action(alice, "Delete");
+    await action(alice, "Delete…");
     const asks = await alice.page.textContent("#part-info .lib-confirm");
     const safe = await ev(alice, () => document.activeElement?.textContent);
     await alice.page.screenshot({ path: join(out, "delete.png") });
     await action(alice, "Cancel");
     const kept = (await listed(alice)).includes("Dual");
-    await action(alice, "Delete");
+    await action(alice, "Delete…");
     await action(alice, "Delete");
     await has(bob, "Derived", false);
     const gone = !(await listed(bob)).includes("Dual");
@@ -387,7 +387,7 @@ try {
     await alice.page.click("#undo");
     await has(bob, "Derived");
     step("T5 a symbol deleted with the one derived from it, after asking; one undo brings both back", {
-      asks: /Derived is derived from it and goes too/.test(asks),
+      asks: /Derived is derived from it and will be deleted too/.test(asks),
       safe: safe === "Cancel",
       kept,
       gone,
@@ -587,7 +587,7 @@ try {
     const missing = watch("Alice (missing)", await aliceCtx.newPage());
     const says = async (url) => {
       await missing.page.goto(`${base}${url}`);
-      await missing.page.waitForFunction(() => /didn't open/.test(document.getElementById("placeholder")?.textContent), null, { timeout: 60000 });
+      await missing.page.waitForFunction(() => /Couldn't open/.test(document.getElementById("placeholder")?.textContent), null, { timeout: 60000 });
       return missing.page.textContent("#placeholder");
     };
     const noKicad = await says(`${root}/-/symbols?kicad=NoSuch`);
@@ -630,13 +630,13 @@ try {
   // T14 the library gone
   {
     const sent = await upload({}, [LIBRARY]);
-    const says = await Promise.all([alice, bob].map((p) => until(async () => /deleted|removed|gone/i.test(await status(p)) && status(p), 20000)));
+    const says = await Promise.all([alice, bob].map((p) => until(async () => /removed from the project/.test(await p.page.textContent("#placeholder")) && p.page.locator("#placeholder").isVisible(), 20000)));
     const editable = await ev(alice, () => window.sharedcopperLibrary.editor.editable);
     await alice.page.screenshot({ path: join(out, "deleted.png") });
     await sleep(WRITE_AFTER_MS + 2000);
     step("T14 the library deleted from the project: the open pages say so and stop editing, and it doesn't come back", {
       sent: sent.status === 200,
-      says: says.every((s) => typeof s === "string"),
+      says: says.every((s) => s === true),
       stopped: editable === false,
       stays: !(await api("")).files.some((f) => f.path === LIBRARY),
     }, { status: sent.status, body: sent.body, says, editable });
