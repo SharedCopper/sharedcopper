@@ -22,7 +22,9 @@ By default, sign-up after the first account is invite-only:
 
 1. Ask a server admin for an invite link. Admins create links on `/settings` under **Invite people** (choosing a note,
    number of **Sign-ups** — 1, 5, or 25 — and **Valid for** duration — 1, 7, 14, or 30 days — then clicking **Create
-   invite link**). The link is shown once.
+   invite link**). The link is shown once. In the list of invites, **Change expiry** sets a new last day, up to a
+   year away. On an expired invite with sign-ups left, it also makes the link work again. **Delete all…** deletes the
+   used-up invites, the expired ones, both, or every invite.
 2. Open the `/join/<code>` link you received.
 3. Enter **Your name** and click **Create account with a passkey**, or click one of the **Continue with …** buttons.
 
