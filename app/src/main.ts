@@ -14,6 +14,7 @@ import { ThemeController, type CanvasThemeMode } from "./theme";
 import { Segmented, Switch } from "./collab/controls";
 import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { CursorReadout } from "./coords";
+import { RENDERER_KEY, savedRenderer, startCore } from "./core-start";
 import { installTestHooks } from "./testing";
 import { shownKey } from "./collab/drawing-bar";
 import { PopupMenu, type MenuItem } from "./collab/menu";
@@ -38,9 +39,10 @@ import { ShareDialog } from "./collab/share-dialog";
 import { icon } from "./pages/icons";
 import type { Me } from "./account-types";
 import { IC } from "./collab/context-menu";
-import { resolveName, startCollab, type CollabPage } from "./collab/ui";
+import { resolveName } from "./collab/identity";
+import { startCollab, type CollabPage } from "./collab/ui";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
-import { pageTargetOf, parseRepoPage, type PageTarget, type RepoInfo } from "./repo-urls";
+import { libraryUrl, pageTargetOf, parseRepoPage, type PageTarget, type RepoInfo } from "./repo-urls";
 import { ShortcutsOverlay, typing } from "./shortcuts-overlay";
 import { setFeedbackPage, type Box, type FeedbackSurface } from "./feedback/hooks";
 import { editorFeedbackButton } from "./feedback/button";
@@ -222,7 +224,7 @@ void boardMeta.then(
  * gets kicad-web-board, about half the size; a project, or a board that belongs to one, gets
  * kicad-web-core. ?core=full loads the full core anyway (the schematic tests' pages, app/test/).
  */
-async function coreModule(): Promise<string> {
+async function coreModule() {
   if (params.get("core") === "full") return "kicad-web-core";
   // (A page or a board record that won't load fails the page on its own: the page's start reports it)
   const target = await pageTarget.catch(() => null);
@@ -231,17 +233,8 @@ async function coreModule(): Promise<string> {
   return meta?.project ? "kicad-web-core" : "kicad-web-board";
 }
 
-const base = new URL(import.meta.env.BASE_URL, location.href);
 const ready = coreModule()
-  .then((module) =>
-    client.request("sharedcopper.core.v1.Init", {
-      coreUrl: new URL(`core/${module}.mjs`, base).href,
-      wasmUrl: new URL(`core/${module}.wasm`, base).href,
-      fontsUrl: new URL("fonts/", base).href,
-      threads: Math.min(8, navigator.hardwareConcurrency || 4),
-      loseGpuAt: Number(params.get("loseGpuAt")) || undefined,
-    }),
-  )
+  .then((module) => startCore(client, module))
   .then((info) => {
     status("Ready");
     loading?.finish("start");
@@ -359,22 +352,8 @@ themes.subscribe((_resolved, prefs) => {
 void themes.hydrate();
 
 // ---- Renderer preference
-const RENDERER_KEY = "sharedcopper.renderer";
 const rendererSelect = $<HTMLSelectElement>("renderer");
 const rendererEl = $("renderer-status");
-
-function savedRenderer(): Renderer {
-  const asked = new URLSearchParams(location.search).get("renderer");
-  if (asked === "webgpu" || asked === "cairo") return asked;
-  try {
-    const saved = localStorage.getItem(RENDERER_KEY);
-    if (saved === "webgpu" || saved === "cairo") return saved;
-  } catch {
-    // storage blocked: default
-  }
-  // WebGPU falls back to Cairo where the browser has none
-  return "webgpu";
-}
 
 let wantedRenderer = savedRenderer();
 rendererSelect.value = wantedRenderer;
@@ -774,6 +753,8 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
   }
   const schTheme = themes.resolved.schematic;
   appliedSchTheme = schTheme;
+  const repo = repoInfo;
+  const dirPath = repo?.projects.find((p) => p.id === info.id)?.dirPath;
   project = await openProject({
     client,
     project: info,
@@ -784,6 +765,10 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     status,
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
+    libraryEditor:
+      repo && dirPath !== undefined
+        ? { project: (path) => libraryUrl(repo.url, "symbols", dirPath, path), kicad: (name) => `${repo.url}/-/symbols?kicad=${encodeURIComponent(name)}` }
+        : null,
     onRenderer: (r) => {
       if (r.fallback) status("WebGPU unavailable, using software canvas");
     },

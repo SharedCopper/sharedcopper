@@ -1,0 +1,250 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The library editor (library.html), over the editors' style.css: the parts, the canvas, and the panel. */
+
+.lib-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-sync {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.lib-layout {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr) minmax(200px, 280px);
+  min-height: 0;
+}
+
+.lib-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+}
+
+.lib-side:first-child {
+  border-right: 1px solid var(--border);
+}
+
+.lib-panel {
+  border-left: 1px solid var(--border);
+  overflow: auto;
+}
+
+/* Nothing to pick or read until the library is here */
+.lib-loading .lib-side > *,
+.lib-loading .toolbar-right {
+  visibility: hidden;
+}
+
+.lib-side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+}
+
+.lib-side-head input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.lib-count {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lib-parts {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 4px 4px;
+}
+
+.lib-part {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  /* (Libraries of thousands of symbols: only the rows in view are laid out) */
+  content-visibility: auto;
+  contain-intrinsic-height: auto 26px;
+}
+
+.lib-part:hover {
+  background: var(--hover);
+}
+
+.lib-part[aria-selected="true"] {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.lib-part:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.lib-part-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-part-tag {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.lib-part-peers {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.lib-parts-empty {
+  margin: 0;
+  padding: 0 12px 12px;
+}
+
+.lib-new {
+  margin: 8px;
+}
+
+.lib-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lib-canvas-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 4px 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.lib-canvas-bar:empty {
+  display: none;
+}
+
+.lib-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lib-choice-label {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.lib-choice-name {
+  min-width: 9ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-info-name {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.lib-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0 0 10px;
+}
+
+.lib-facts dt {
+  color: var(--muted);
+}
+
+.lib-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.lib-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lib-confirm {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.lib-history > summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.lib-versions {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lib-version {
+  display: grid;
+  gap: 3px;
+  justify-items: start;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lib-version-what {
+  overflow-wrap: anywhere;
+}
+
+.lib-version-who {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.lib-renderer {
+  margin-left: auto;
+}
+
+/* On a phone: the canvas over the list and the panel, which share the lower half */
+@media (max-width: 760px) {
+  .lib-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .lib-stage {
+    grid-area: 1 / 1 / 2 / 3;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .toolbar .repo-crumbs,
+  .toolbar .brand span,
+  .lib-renderer {
+    display: none;
+  }
+}

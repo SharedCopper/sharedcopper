@@ -2281,6 +2281,7 @@ body.project:not(.showing-board) #selection-panel {
   overflow-wrap: anywhere;
 }
 
+.lib-open[hidden],
 .lib-state:empty {
   display: none;
 }

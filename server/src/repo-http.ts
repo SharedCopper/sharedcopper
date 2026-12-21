@@ -7,6 +7,7 @@
 //
 //   /<repo path>[/<project path>]          a page: the app's shell (app/src/repo-urls.ts says which document)
 //   /<repo path>/-/board[/<project path>]  a project's board alone (a page)
+//   /<repo path>/-/symbols/<path>          a symbol library's editor (a page); ?kicad=<name>: one of KiCad's
 //   /<repo path>/-/settings                the repo's settings (a page: the account pages)
 //   /<repo path>/-/raw/<ref>/<path>        a file's bytes as git has them (the newest commit SharedCopper made
 //                                          or took: reading never commits live edits)
@@ -44,7 +45,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname } from "node:path";
 import type { RepoDeleted, RepoList, RepoSummary } from "../../app/src/account-types.ts";
-import { pageUrls, repoBase, resolvePage, type RepoInfo } from "../../app/src/repo-urls.ts";
+import { libraryOf } from "./library-docs.ts";
+import { libraryProjects, pageUrls, repoBase, resolvePage, type RepoInfo } from "../../app/src/repo-urls.ts";
 import { atLeast, type Access, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import type { AccountsDb, Repo, RepoRef, RepoVisibility, Resolved } from "./accounts-db.ts";
 import { settingsOf } from "./accounts-http.ts";
@@ -68,7 +70,7 @@ export interface RepoHttp {
   tokenViewer(req: IncomingMessage): Promise<Viewer | null | "invalid">;
   /** Serve one of the app's pages (index.html: the editor; account.html: the account pages) with these caching
    *  headers; false: this server has no app. */
-  shell(req: IncomingMessage, res: ServerResponse, cache: "shell" | "private", page?: "index.html" | "account.html"): boolean;
+  shell(req: IncomingMessage, res: ServerResponse, cache: "shell" | "private", page?: "index.html" | "account.html" | "library.html"): boolean;
   /** Move repo @a repo's documents to the trash (their deletion, as DELETE /api/projects/<id> does), and the repo
    *  with them: what went, and the trash folders. */
   trashRepo(repo: Repo): Promise<RepoDeleted>;
@@ -281,6 +283,17 @@ async function chrome(d: RepoHttp, req: IncomingMessage, res: ServerResponse, re
     // The repo's settings page (the account pages; what it may change: /-/access)
     if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
     if (!d.shell(req, res, "private", "account.html")) text(res, 404, "this server has no web app (APP_DIR)\n");
+    return;
+  }
+  if (what === "symbols") {
+    if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
+    const library = more.join("/");
+    const found = library
+      ? libraryOf(library)?.path === library &&
+        libraryProjects(d.db.repoContent(repo.id).projects, library).some(({ project, path }) => d.db.projectFiles(project).some((f) => libraryOf(f.path)?.path === path))
+      : url.searchParams.has("kicad");
+    if (!found) return text(res, 404, "no symbol library there\n");
+    if (!d.shell(req, res, (await d.access.isPublic(repo)) ? "shell" : "private", "library.html")) text(res, 404, "this server has no web app (APP_DIR)\n");
     return;
   }
   if (what !== "tree" && what !== "blob" && what !== "raw") return text(res, 404, "not a repo page\n");

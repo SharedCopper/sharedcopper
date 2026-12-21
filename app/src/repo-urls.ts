@@ -11,6 +11,9 @@
 //                                           a directory; the root project's stem when others are in directories
 //                                           (the root project of a repo that has only it answers there too)
 //   /<org>/<repo>/-/board[/<project path>]  a project's board alone (the editor without the schematic)
+//   /<org>/<repo>/-/symbols/<path>          a symbol library in its editor: its .kicad_sym file or .kicad_symdir
+//                                           folder, by its path in the repo; ?symbol=<name> opens at that symbol
+//   /<org>/<repo>/-/symbols?kicad=<name>    one of KiCad's own symbol libraries, to look at
 //
 // The server also answers /-/tree, /-/blob and /-/raw/<ref>/<path> and /<org>/<repo>.git/... (server/src/repo-http.ts).
 // No imports: the server loads this file as it is.
@@ -146,6 +149,42 @@ export function resolvePage(content: RepoContent, rest: string, board: boolean):
   }
   if (!board) return { kind: "project", id: project.id };
   return project.board ? { kind: "board", id: project.board, project: project.id } : null;
+}
+
+/** What /-/<what> calls a kind of library's editor. */
+export type LibraryPageKind = "symbols";
+const LIBRARY_PAGES: readonly string[] = ["symbols"] satisfies LibraryPageKind[];
+
+/** A library page's URL, taken apart: the repo's path, and the library's in the repo ("": one of KiCad's, by its query). */
+export interface LibraryPageUrl {
+  repo: string;
+  kind: LibraryPageKind;
+  library: string;
+}
+
+export function parseLibraryPage(pathname: string): LibraryPageUrl | null {
+  let parts: string[];
+  try {
+    parts = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+  const dash = parts.indexOf("-");
+  if (dash < 2 || !LIBRARY_PAGES.includes(parts[dash + 1])) return null;
+  return { repo: parts.slice(0, dash).join("/"), kind: parts[dash + 1] as LibraryPageKind, library: parts.slice(dash + 2).join("/") };
+}
+
+/** The page of the library at @a path in the project whose directory is @a dirPath, in the repo at @a base. */
+export const libraryUrl = (base: string, kind: LibraryPageKind, dirPath: string, path: string, symbol?: string) =>
+  `${base}/-/${kind}/${encodePath(dirPath ? `${dirPath}/${path}` : path)}${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`;
+
+/** The projects a library at @a library in the repo may be a file of, with its path in each: the nearest directory's
+ *  first (projects may share a directory, or be inside another's). */
+export function libraryProjects(projects: readonly Pick<RepoProjectEntry, "id" | "dirPath">[], library: string): { project: string; path: string }[] {
+  return projects
+    .filter((p) => p.dirPath === "" || library.startsWith(`${p.dirPath}/`))
+    .sort((a, b) => b.dirPath.length - a.dirPath.length)
+    .map((p) => ({ project: p.id, path: p.dirPath ? library.slice(p.dirPath.length + 1) : library }));
 }
 
 /**

@@ -19,7 +19,7 @@ export default defineConfig({
     target: "es2022",
     // index.html: the board page (editor / viewer); boards.html: the home page the server shows at / (and /new);
     // account.html: the account pages (sign in, settings, an org's page, a repo's settings: src/pages/);
-    // docs.html: the user guide at /docs (src/docs/)
-    rollupOptions: { input: { index: "index.html", boards: "boards.html", account: "account.html", docs: "docs.html" } },
+    // docs.html: the user guide at /docs (src/docs/); library.html: the library editor (src/library/)
+    rollupOptions: { input: { index: "index.html", boards: "boards.html", account: "account.html", docs: "docs.html", library: "library.html" } },
   },
 });

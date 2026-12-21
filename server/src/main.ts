@@ -111,7 +111,8 @@
 // seq: gerbers, drill, pos, ipc2581, odb, ipcd356, gencad, hyperlynx, svg, dxf, pdf, ps, png, stats, stackup, bom;
 // kicad-cli's options by their long names, a switch as name=true, a repeated option repeated, define-var=NAME=value;
 // one file as itself, several as a zip; kicad-cli's refusal is a 422 with its reason).
-// History (B1; a project's schematic: the same under /api/projects/<id>/schematic/history):
+// History (B1; a project's schematic: the same under /api/projects/<id>/schematic/history; one of its libraries:
+// under /api/projects/<id>/library/history, with ?path=<the library's path in the project>):
 // GET /api/boards/<id>/history?before=<seq>&limit=<n> (a page of versions, newest first, and the named
 // ones); GET /api/boards/<id>/history/<seq>/restore (the ops that bring the document back to <seq>,
 // which the client applies as its own group); PUT /api/boards/<id>/history/names/<seq> (JSON {name, by}:
@@ -184,7 +185,7 @@ import { splitRules, withRules } from "./rules.ts";
 import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { emptyProjectFiles, projectName } from "./new-project.ts";
-import { parseLibraryDoc } from "./library-docs.ts";
+import { libraryDocId, libraryOf, parseLibraryDoc } from "./library-docs.ts";
 import { isProjectPath, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
@@ -1455,14 +1456,16 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   // Its repo's access: read for what reads, write for what changes it, admin to delete it or set its mirror or
   // thumbnail (as its repo's other settings)
   const mutating = req.method !== "GET" && req.method !== "HEAD";
+  // (Naming a version: historyApi() says who may)
+  const history = (what === "schematic" || what === "library") && parts[4] === "history";
   const need: Level =
     mutating && (what === "" || (what === "mirror" && parts.length === 4) || what === "thumbnail")
       ? "admin"
-      : mutating && !(what === "schematic" && parts[4] === "history")
+      : mutating && !history
         ? "write"
         : "read";
   const { viewer, repo } = await allowed(req, projects.has(id) ? projects.meta(id).repo : null, need, "project");
-  if (req.method === "DELETE" && !(what === "schematic" && parts[4] === "history") && what !== "mirror" && what !== "thumbnail") {
+  if (req.method === "DELETE" && !history && what !== "mirror" && what !== "thumbnail") {
     if (parts.length !== 3) return json(res, 405, { error: "method not allowed" });
     return json(res, 200, deletedBody(projects.remove(id)));
   }
@@ -1533,6 +1536,17 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
         () => mirrors?.soon(id),
       ),
     );
+
+  if (what === "library" && history) {
+    const at = libraryOf(query.get("path") ?? "");
+    const found =
+      at !== null &&
+      (await withDoc(host, libraryDocId(id, at.path), (doc) =>
+        historyApi(req, res, doc, parts.slice(5), query, { at: meta.createdAt, by: meta.uploadedBy ?? null, what: "Library as first opened" }, who),
+      )) !== null;
+    if (!found) json(res, 404, { error: "no such library in this project" });
+    return;
+  }
 
   if (what === "schematic")
     // The schematic document's sheet files now, or rebuilt at an earlier ?seq= (as a board's save)

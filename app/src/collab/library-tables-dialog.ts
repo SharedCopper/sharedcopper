@@ -30,6 +30,8 @@ export interface LibraryTablesDeps {
   core: CoreClient;
   /** The open project (null: a board alone, where only the user's own libraries apply). */
   project: { id: string; readOnly(): boolean } | null;
+  /** The library editor's pages (null: a page outside a repo): a project's library at its path, and one of KiCad's. */
+  editor: { project(path: string): string; kicad(name: string): string } | null;
   official: Record<LibraryKind, Official>;
   /** The name this page goes by (the history's author). */
   user(): string;
@@ -385,6 +387,7 @@ export class LibraryTablesDialog {
       toggle("Enabled", "enabled"),
       ...(this.kind === "symbol" ? [toggle("Show in chooser", "visible")] : []),
       ...(r.type === "KiCad" ? [] : [el("span", "cv-tag", r.type === "Table" ? "Nested table" : r.type)]),
+      ...(this.kind === "symbol" ? [this.editorLink(name)] : []),
       order,
     );
     const main = el("div", "lib-main");
@@ -396,6 +399,17 @@ export class LibraryTablesDialog {
     box.classList.toggle("off", !r.enabled);
     box.append(head, main, state, more);
     return box;
+  }
+
+  /** A link to a library's editor, in a new tab (this dialog may have changes): hidden until @a href is known. */
+  private editorLink(name: string, href?: string) {
+    const a = el("a", "lib-open", "Open");
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.setAttribute("aria-label", `Open ${name} in the symbol editor (new tab)`);
+    if (href) a.href = href;
+    a.hidden = !href;
+    return a;
   }
 
   private removedRow(r: Table["removed"][number]) {
@@ -448,7 +462,8 @@ export class LibraryTablesDialog {
             const line = el("div", "lib-stock-row");
             line.dataset.library = l.name;
             line.append(new Switch(l.name, !mine[l.name]?.disabled, (on) => set(l.name, "disabled", !on)).el);
-            if (this.kind === "symbol") line.append(new Switch("Show in chooser", !mine[l.name]?.hidden, (on) => set(l.name, "hidden", !on)).el);
+            if (this.kind === "symbol")
+              line.append(this.editorLink(l.name, this.deps.editor?.kicad(l.name)), new Switch("Show in chooser", !mine[l.name]?.hidden, (on) => set(l.name, "hidden", !on)).el);
             return line;
           }),
       );
@@ -488,6 +503,13 @@ export class LibraryTablesDialog {
       if (!text && names.has(row.nickname)) text = "Overridden by a library with the same nickname in This Project.";
       state.textContent = text;
       state.classList.toggle("bad", bad);
+      // (A user's own libraries open as documents with increment 5 of plans/symbol-editor.md)
+      const link = this.list.querySelector<HTMLAnchorElement>(`[data-row="${i}"] .lib-open`);
+      if (!link) return;
+      const kicad = s.official && index.libs.some((l) => l.name === s.official) ? s.official : null;
+      const href = bad || fresh ? null : kicad ? this.deps.editor?.kicad(kicad) : library && this.side === "project" ? this.deps.editor?.project(library) : null;
+      if (href) link.href = href;
+      link.hidden = !href;
     });
   }
 

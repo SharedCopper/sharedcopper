@@ -14,7 +14,7 @@ import { Overlay } from "../collab/overlay";
 import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
 import { followViewOnly } from "../collab/view-only";
-import { colorFor } from "../collab/ui";
+import { colorFor } from "../collab/identity";
 import type { CanvasTheme, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import { ViewStateController, viewStateStore, type SchematicView } from "../viewstate";
@@ -103,6 +103,8 @@ export async function openProject(opts: {
   deleted(text: string): void;
   describe(text: string): void;
   onRenderer(info: RendererInfo): void;
+  /** The library editor's pages, in a repo (library-tables-dialog.ts). */
+  libraryEditor: { project(path: string): string; kicad(name: string): string } | null;
   /** The schematic arrived from the server, then the core opened it. */
   onStep?(step: "receive" | "open"): void;
 }) {
@@ -390,7 +392,7 @@ export async function openProject(opts: {
     let d = manage.get(kind);
     if (!d) {
       const official = { symbol: symbols, footprint: new FootprintLibrary(client, new URL("/fplib/", location.href).href) };
-      d = new LibraryTablesDialog({ core: client, project: { id: project.id, readOnly: () => session.readOnly }, official, user: () => opts.user, status: opts.status }, kind);
+      d = new LibraryTablesDialog({ core: client, project: { id: project.id, readOnly: () => session.readOnly }, editor: opts.libraryEditor, official, user: () => opts.user, status: opts.status }, kind);
       manage.set(kind, d);
     }
     void d.open();

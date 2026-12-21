@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SharedCopper</title>
+    <meta name="description" content="Edit KiCad boards and schematics together, live, in your browser, with nothing to install. It runs KiCad's C++ engines in WebAssembly, so your files stay compatible." />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- The card a shared link shows; the server makes og:image absolute (PUBLIC_URL) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SharedCopper" />
+    <meta property="og:title" content="SharedCopper: a browser editor for KiCad projects" />
+    <meta property="og:description" content="Edit KiCad boards and schematics together, live, in your browser, with nothing to install. It runs KiCad's C++ engines in WebAssembly, so your files stay compatible." />
+    <meta property="og:image" content="/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="SharedCopper: Edit KiCad projects together, live. Boards and schematics in your browser. Standard KiCad files. Nothing to install." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body class="lib-loading">
+    <header class="toolbar">
+      <div class="toolbar-left">
+        <a class="brand" href="/">
+          <svg class="brand-mark" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="16" height="16" rx="4" stroke="currentColor" stroke-width="1.8" />
+            <circle cx="6.5" cy="13.5" r="2" fill="currentColor" />
+            <circle cx="13.5" cy="6.5" r="2" fill="currentColor" />
+            <path d="M8 12l2.5-2.5h1.5L13 8.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <span>SharedCopper</span>
+        </a>
+        <nav id="repo-crumbs" class="repo-crumbs" aria-label="Repository location"></nav>
+        <h1 id="library-name" class="project-name lib-title"></h1>
+        <span id="official" class="view-only-badge" hidden>KiCad library: read-only</span>
+        <span id="view-only" class="view-only-badge" hidden>View only</span>
+        <span id="presence-pill" class="presence-pill" hidden>
+          <span id="conn-dot" class="conn-dot"></span>
+          <span id="peers-avatars" class="peers-avatars"></span>
+        </span>
+        <span id="sync" class="lib-sync" role="status"></span>
+      </div>
+      <div class="toolbar-right">
+        <button id="undo" type="button" class="icon-btn" disabled hidden aria-label="Undo" aria-keyshortcuts="Control+Z">
+          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7"/><path d="M6.5 4 4 6.5 6.5 9"/></svg>
+        </button>
+        <button id="redo" type="button" class="icon-btn" disabled hidden aria-label="Redo" aria-keyshortcuts="Control+Shift+Z">
+          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h3"/><path d="M9.5 4 12 6.5 9.5 9"/></svg>
+        </button>
+        <button id="fit" type="button" class="icon-btn" aria-label="Zoom to fit" aria-keyshortcuts="Home">
+          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="lib-layout">
+      <section class="lib-side" aria-label="Library">
+        <div class="lib-side-head">
+          <input id="part-filter" type="search" autocomplete="off" spellcheck="false" aria-controls="parts" />
+          <span id="part-count" class="lib-count" role="status"></span>
+        </div>
+        <div id="parts" class="lib-parts" role="listbox"></div>
+        <p id="parts-empty" class="empty-note lib-parts-empty" hidden></p>
+        <button id="part-new" type="button" class="primary-btn lib-new" hidden></button>
+      </section>
+
+      <section id="stage" class="stage sch-stage lib-stage" aria-label="Canvas">
+        <div id="canvas-bar" class="lib-canvas-bar"></div>
+        <div id="canvas" class="sch-canvas"></div>
+        <div id="placeholder" class="placeholder"></div>
+      </section>
+
+      <aside class="lib-side lib-panel" aria-label="Details">
+        <div id="part-info" class="dock-section"></div>
+        <details id="history" class="dock-section lib-history" hidden>
+          <summary>History</summary>
+        </details>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <span id="status" class="status" role="status">Starting KiCad…</span>
+      <span id="renderer-status" class="lib-renderer"></span>
+      <a class="status-source" href="/source" target="_blank" rel="noopener">Source (AGPL-3.0)</a>
+    </footer>
+
+    <dialog id="name-dialog" class="name-dialog" aria-labelledby="name-title">
+      <form method="dialog">
+        <h3 id="name-title">Join This Library</h3>
+        <label>Your name (visible to collaborators)
+          <input id="name-input" type="text" required maxlength="40" autocomplete="nickname" spellcheck="false" />
+        </label>
+        <div class="dialog-actions">
+          <button class="primary-btn" type="submit">Join</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="/src/library/main.ts"></script>
+  </body>
+</html>

@@ -59,6 +59,9 @@ import type {
   PadProperties,
   PointEditResult,
   LibraryKind,
+  LibSymbolDisplay,
+  LibSymbolRow,
+  LibSymbolShown,
   TextDialog,
   DimensionDialog,
   ReferenceImageDialog,
@@ -321,6 +324,19 @@ interface KiCadCore {
   schCollabStateOf(sch: number, kiid: string): string;
   schCollabSave(sch: number): string;
   schListItems(sch: number, file: string, limit: number): string;
+  symLibLoad(json: string): number;
+  symLibError(): string;
+  symLibFree(lib: number): void;
+  symLibSave(lib: number): string;
+  symLibApply(lib: number, opsJson: string, capture: boolean): string;
+  symLibStateOf(lib: number, kiid: string): string;
+  symLibSymbols(lib: number): string;
+  symLibEdit(lib: number, json: string): string;
+  symViewerCreate(lib: number, width: number, height: number): number;
+  symViewerCreateGpu(lib: number, width: number, height: number, canvasKey: number): number;
+  symViewerShow(viewer: number, kiid: string, unit: number, bodyStyle: number): boolean;
+  symViewerShown(viewer: number): string;
+  symViewerSetDisplay(viewer: number, json: string): void;
   schEditSetProps(sch: number, kiid: string, valuesJson: string): string;
   schSelectionConfigure(sch: number, json: string): string;
   schSelectionClick(sch: number, x: number, y: number, mods: number): string;
@@ -447,6 +463,8 @@ let pointEditShown = false;
 let boardShown = 0;
 /** The open schematic (a project's sheet hierarchy), drawn on the "sch" surface. */
 let sch = 0;
+/** The open symbol library, one symbol of which the "symbol" surface draws. */
+let symLib = 0;
 let frameCount = 0;
 let frameScheduled = false;
 
@@ -493,6 +511,9 @@ interface SurfaceState {
     diff?: { board: number; before: number; json: string };
     /** The board's geometric constraint tool is up. */
     constraints?: boolean;
+    /** Symbol editor: the symbol shown, and its View menu. */
+    symbol?: LibSymbolShown;
+    display?: LibSymbolDisplay;
   };
 }
 
@@ -515,8 +536,9 @@ function newSurface(id: Surface): SurfaceState {
   };
 }
 
-const surfaces: Record<Surface, SurfaceState> = { board: newSurface("board"), sch: newSurface("sch") };
-const surfaceOf = (p: OnSurface | undefined) => surfaces[p?.surface === "sch" ? "sch" : "board"];
+const surfaces: Record<Surface, SurfaceState> = { board: newSurface("board"), sch: newSurface("sch"), symbol: newSurface("symbol") };
+const surfaceOf = (p: OnSurface | undefined) => surfaces[p?.surface ?? "board"];
+const SURFACE_NAME: Record<Surface, string> = { board: "board", sch: "schematic", symbol: "symbol" };
 
 /** The surface's viewer is gone (its document closed): forget its canvas and what was set on it. */
 function resetSurface(s: SurfaceState) {
@@ -537,7 +559,7 @@ function need(): KiCadCore {
 }
 
 function needViewer(s: SurfaceState = surfaces.board): number {
-  if (!s.viewer) throw new Error(`no ${s.id === "sch" ? "schematic" : "board"} viewer attached`);
+  if (!s.viewer) throw new Error(`no ${SURFACE_NAME[s.id]} viewer attached`);
   return s.viewer;
 }
 
@@ -553,6 +575,11 @@ function needBoard(): number {
 function needSch(): number {
   if (!sch) throw new Error("no schematic open");
   return sch;
+}
+
+function needSymLib(): number {
+  if (!symLib) throw new Error("no symbol library open");
+  return symLib;
 }
 
 /** Run an edit in the core and redraw: edits move items in the view through the commit. */
@@ -574,6 +601,35 @@ function schEdit<T>(fn: (c: KiCadCore, s: number) => string): T {
   const r = JSON.parse(fn(need(), needSch())) as T;
   if (surfaces.sch.viewer) scheduleFrame(surfaces.sch, true);
   return r;
+}
+
+/** A symbol library edit: the core shows the symbol again after it (or nothing, if it's gone), the canvas draws it. */
+function symEdit<T>(fn: (c: KiCadCore, lib: number) => string): T {
+  const r = JSON.parse(fn(need(), needSymLib())) as T;
+  if (surfaces.symbol.viewer) {
+    surfaces.symbol.state.symbol = JSON.parse(need().symViewerShown(surfaces.symbol.viewer)) as LibSymbolShown;
+    scheduleFrame(surfaces.symbol, true);
+  }
+  return r;
+}
+
+function closeSymLib() {
+  if (!symLib) return;
+  need().symLibFree(symLib); // frees its viewer too
+  resetSurface(surfaces.symbol);
+  symLib = 0;
+}
+
+/** The core's viewer of what a surface draws; with a canvas's key (WebGPU's), 0 when it can't. */
+function createViewer(c: KiCadCore, s: SurfaceState, doc: number, width: number, height: number, key?: number) {
+  switch (s.id) {
+    case "board":
+      return key ? c.viewerCreateGpu(doc, width, height, key) : c.viewerCreate(doc, width, height);
+    case "sch":
+      return key ? c.schViewerCreateGpu(doc, width, height, key) : c.schViewerCreate(doc, width, height);
+    case "symbol":
+      return key ? c.symViewerCreateGpu(doc, width, height, key) : c.symViewerCreate(doc, width, height);
+  }
 }
 
 function camera(s: SurfaceState = surfaces.board): Camera {
@@ -836,6 +892,51 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
 
   "sharedcopper.schcollab.v1.List"({ file, limit }) {
     return { items: JSON.parse(need().schListItems(needSch(), file ?? "", limit ?? 0)) };
+  },
+
+  "sharedcopper.symlibdoc.v1.Open"(p) {
+    const c = need();
+    closeSymLib();
+    const t = performance.now();
+    symLib = c.symLibLoad("save" in p ? p.save : JSON.stringify(p));
+    if (!symLib) throw new Error(c.symLibError());
+    return { symbols: JSON.parse(c.symLibSymbols(symLib)) as LibSymbolRow[], loadMs: performance.now() - t };
+  },
+  "sharedcopper.symlibdoc.v1.Close"() {
+    closeSymLib();
+    return {};
+  },
+  "sharedcopper.symlibdoc.v1.Apply"({ ops, capture }) {
+    return symEdit((c, l) => c.symLibApply(l, JSON.stringify(ops), capture));
+  },
+  "sharedcopper.symlibdoc.v1.StateOf"({ kiid }) {
+    const r = JSON.parse(need().symLibStateOf(needSymLib(), kiid)) as { state: string; parent: string } | null;
+    return r ? { state: r.state, parent: r.parent } : { state: null };
+  },
+  "sharedcopper.symlibdoc.v1.Save"() {
+    return { save: need().symLibSave(needSymLib()) };
+  },
+  "sharedcopper.symlibdoc.v1.Symbols"() {
+    return { symbols: JSON.parse(need().symLibSymbols(needSymLib())) as LibSymbolRow[] };
+  },
+  "sharedcopper.symlibdoc.v1.Edit"(request) {
+    return symEdit((c, l) => c.symLibEdit(l, JSON.stringify(request)));
+  },
+  "sharedcopper.symlibdoc.v1.Show"({ kiid, unit, bodyStyle }) {
+    const c = need();
+    const s = surfaces.symbol;
+    if (!c.symViewerShow(needViewer(s), kiid, unit, bodyStyle)) throw new Error(`no symbol ${kiid}`);
+    const shown = JSON.parse(c.symViewerShown(s.viewer)) as LibSymbolShown;
+    s.state.symbol = shown;
+    scheduleFrame(s, true);
+    return { shown };
+  },
+  "sharedcopper.symlibdoc.v1.SetDisplay"(display) {
+    const s = surfaces.symbol;
+    s.state.display = { ...s.state.display, ...display };
+    need().symViewerSetDisplay(needViewer(s), JSON.stringify(display));
+    scheduleFrame(s, true);
+    return {};
   },
 
   "sharedcopper.schedit.v1.SetProps"({ kiid, values }) {
@@ -1734,7 +1835,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     const { board: b, width, height, renderer: wanted } = p;
     const c = need();
     const s = surfaceOf(p);
-    const doc = s.id === "sch" ? needSch() : b;
+    const doc = s.id === "sch" ? needSch() : s.id === "symbol" ? needSymLib() : b;
     if (s.id === "board") boardShown = b;
     // A new viewer for the document already shown keeps the view as the UI left it
     const previous = s.viewer ? camera(s) : null;
@@ -1751,10 +1852,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     let fallback: string | undefined;
     s.renderer = "cairo";
     if (wanted === "webgpu") {
-      const v =
-        s.id === "sch"
-          ? await attachGpu(c, s, (key) => c.schViewerCreateGpu(doc, width, height, key), () => c.schViewerGpuError())
-          : await attachGpu(c, s, (key) => c.viewerCreateGpu(doc, width, height, key), () => c.viewerGpuError());
+      const v = await attachGpu(c, s, (key) => createViewer(c, s, doc, width, height, key), () => (s.id === "board" ? c.viewerGpuError() : c.schViewerGpuError()));
       if (typeof v === "number") {
         s.viewer = v;
         s.renderer = "webgpu";
@@ -1764,7 +1862,12 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     }
     if (!s.viewer) {
       resizeCanvas(s, width, height);
-      s.viewer = s.id === "sch" ? c.schViewerCreate(doc, width, height) : c.viewerCreate(doc, width, height);
+      s.viewer = createViewer(c, s, doc, width, height);
+    }
+    if (s.id === "symbol") {
+      const { symbol, display } = s.state;
+      if (display) c.symViewerSetDisplay(s.viewer, JSON.stringify(display));
+      if (symbol) c.symViewerShow(s.viewer, symbol.kiid, symbol.unit, symbol.bodyStyle);
     }
     if (s.id === "sch") {
       // The schematic viewer starts on the root sheet: back to the sheet, highlight and selection shown

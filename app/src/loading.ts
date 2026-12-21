@@ -10,6 +10,9 @@ import { h, time } from "./pages/ui";
 import type { DownloadProgress } from "./protocol";
 import { thumbnailPicture } from "./thumbnail";
 
+/** What a page opens. */
+export type LoadingDocument = "project" | "board" | "library";
+
 /** The steps, each with its share of the bar (they overlap: the document is asked for while the core downloads). */
 export const STEPS = { download: 60, start: 10, receive: 10, open: 15, draw: 5 } as const;
 export type Step = keyof typeof STEPS;
@@ -20,7 +23,7 @@ export class LoadProgress {
   private readonly done = new Set<Step>();
   private bytes: DownloadProgress = { received: 0, total: null };
 
-  constructor(public what: "project" | "board") {}
+  constructor(public what: LoadingDocument) {}
 
   download(p: DownloadProgress) {
     this.bytes = p;
@@ -112,7 +115,7 @@ export class LoadingScreen {
   constructor(
     host: HTMLElement,
     private readonly text: HTMLElement,
-    what: "project" | "board",
+    what: LoadingDocument,
   ) {
     this.progress = new LoadProgress(what);
     text.hidden = true;
@@ -121,7 +124,7 @@ export class LoadingScreen {
   }
 
   /** What the page turns out to open (a repo's page may be either). */
-  opens(what: "project" | "board") {
+  opens(what: LoadingDocument) {
     this.progress.what = what;
     this.showProgress();
   }

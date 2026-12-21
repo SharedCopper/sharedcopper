@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A library's editor, whatever its parts are (plans/symbol-editor.md, "Seams for c"): the list of its parts, the
+// canvas showing one of them, and the edits of whole parts (new, duplicate, rename, delete). What a part is, and how
+// it's drawn and described, comes from a PartKind (symbols.ts; footprints come with M12 c).
+//
+// The editor works on the document itself, as every editor here does: other people's changes show as they arrive, and
+// there is no Save. A library to look at (one of KiCad's) has no session, and nothing in it can be changed.
+
+import type { CoreClient } from "../client";
+import { DialogShell } from "../collab/dialog-shell";
+import type { PresenceState } from "../collab/protocol";
+import type { CollabSession } from "../collab/session";
+import { h } from "../pages/ui";
+import type { EditResult, Surface } from "../protocol";
+import { typing } from "../shortcuts-overlay";
+import type { BoardView } from "../view";
+
+/** A part as the list shows it. */
+export interface PartRow {
+  kiid: string;
+  name: string;
+  description: string;
+  keywords: string;
+}
+
+export type PartEdit = { op: "new"; name: string; reference?: string } | { op: "duplicate" | "delete"; kiid: string } | { op: "rename"; kiid: string; name: string };
+
+export interface PartKind<Row extends PartRow> {
+  /** "symbol": what the page calls a part. */
+  readonly noun: string;
+  readonly surface: Surface;
+  rows(): Promise<Row[]>;
+  edit(e: PartEdit): Promise<EditResult & { kiid?: string }>;
+  /** Draw a part on the canvas ("": none). */
+  show(row: Row | null): Promise<void>;
+  /** The canvas's own controls for the part shown (its unit, say). */
+  bar(row: Row | null): HTMLElement[];
+  /** What the panel says about it, as label and value. */
+  facts(row: Row, rows: Row[]): [string, string][];
+  /** The rows that go with it when it's deleted. */
+  goWith(row: Row, rows: Row[]): Row[];
+  /** A short note beside its name in the list, or "". */
+  tag(row: Row): string;
+  /** Fields New asks for besides the name. */
+  readonly newFields: { key: "reference"; label: string; value: string }[];
+}
+
+export interface EditorDeps<Row extends PartRow> {
+  client: CoreClient;
+  kind: PartKind<Row>;
+  /** The document's session, or null: a library to look at. */
+  session: CollabSession | null;
+  view: BoardView;
+  els: { list: HTMLElement; filter: HTMLInputElement; count: HTMLElement; bar: HTMLElement; info: HTMLElement; add: HTMLButtonElement; undo: HTMLButtonElement; redo: HTMLButtonElement; empty: HTMLElement };
+  status(text: string): void;
+  /** Another part is shown (null: none). */
+  onShow(row: Row | null): void;
+}
+
+const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+export class LibraryEditor<Row extends PartRow> {
+  rows: Row[] = [];
+  current: Row | null = null;
+  private readonly items = new Map<string, HTMLElement>();
+  private seq = -1;
+  private refreshing: Promise<void> | null = null;
+  private again = false;
+  private lastPresence = 0;
+  private shownPeers = "";
+  /** What the bar and the panel show: they're made again only when it changes (a button in use stays, with its focus). */
+  private shownKey = "";
+
+  constructor(private readonly d: EditorDeps<Row>) {
+    const { els, session, kind } = d;
+    els.list.setAttribute("aria-label", `${capital(kind.noun)}s`);
+    els.filter.placeholder = `Filter ${kind.noun}s`;
+    els.filter.setAttribute("aria-label", `Filter ${kind.noun}s`);
+    els.filter.addEventListener("input", () => this.renderList());
+    els.list.addEventListener("keydown", (e) => this.listKey(e));
+    els.add.textContent = `New ${capital(kind.noun)}`;
+    els.add.addEventListener("click", () => this.newPart());
+    els.undo.addEventListener("click", () => void this.undo());
+    els.redo.addEventListener("click", () => void this.redo());
+    window.addEventListener("keydown", (e) => this.key(e));
+    session?.onChange(() => this.changed());
+    this.controls();
+  }
+
+  /** The library may be edited here. */
+  get editable() {
+    return !!this.d.session && !this.d.session.readOnly && !this.d.session.ended;
+  }
+
+  /** The list as it is first, showing @a wanted (a part's name) or the first part. False: there is no @a wanted. */
+  async open(rows: Row[], wanted: string | null): Promise<boolean> {
+    this.rows = rows;
+    this.seq = this.d.session?.serverSeq ?? 0;
+    const at = wanted === null ? undefined : rows.find((r) => r.name === wanted);
+    await this.show(at ?? rows[0] ?? null);
+    this.renderList();
+    if (this.current) this.items.get(this.current.kiid)?.scrollIntoView({ block: "nearest" });
+    return wanted === null || !!at;
+  }
+
+  // ---- The document changed
+
+  private changed() {
+    this.controls();
+    this.renderPeers();
+    const s = this.d.session!;
+    if (s.serverSeq === this.seq) return;
+    this.seq = s.serverSeq;
+    void this.refresh().catch((e) => this.d.status(String(e)));
+  }
+
+  /** The list and the part shown, as the document has them now (one reading at a time, and once more if it changed meanwhile). */
+  refresh(): Promise<void> {
+    if (this.refreshing) {
+      this.again = true;
+      return this.refreshing;
+    }
+    const run = async () => {
+      do {
+        this.again = false;
+        this.rows = await this.d.kind.rows();
+      } while (this.again);
+    };
+    this.refreshing = run().finally(() => (this.refreshing = null));
+    return this.refreshing.then(async () => {
+      const was = this.current;
+      const now = was ? this.rows.find((r) => r.kiid === was.kiid) : undefined;
+      if (now) {
+        this.current = now;
+        this.renderShown();
+      } else {
+        if (was) this.d.status(`${was.name} was deleted`);
+        await this.show(this.rows[0] ?? null);
+      }
+      this.renderList();
+    });
+  }
+
+  private controls() {
+    const s = this.d.session;
+    const { add, undo, redo } = this.d.els;
+    const editable = this.editable;
+    add.hidden = undo.hidden = redo.hidden = !editable;
+    undo.disabled = !s?.canUndo;
+    redo.disabled = !s?.canRedo;
+    if (document.body.classList.toggle("lib-read-only", !editable) !== this.wasReadOnly) {
+      this.wasReadOnly = !editable;
+      this.renderShown();
+    }
+  }
+  private wasReadOnly = false;
+
+  // ---- The list
+
+  private renderList() {
+    const { list, filter, count, empty } = this.d.els;
+    const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = this.rows.filter((r) => {
+      const text = `${r.name} ${r.description} ${r.keywords}`.toLowerCase();
+      return words.every((w) => text.includes(w));
+    });
+    const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement.dataset.kiid : undefined;
+    this.items.clear();
+    const stop = shown.some((r) => r.kiid === this.current?.kiid) ? this.current!.kiid : shown[0]?.kiid;
+    list.replaceChildren(
+      ...shown.map((r) => {
+        const on = r.kiid === this.current?.kiid;
+        const tag = this.d.kind.tag(r);
+        const item = h(
+          "div",
+          { className: "lib-part", role: "option", "aria-selected": String(on), tabindex: r.kiid === stop ? "0" : "-1", "data-kiid": r.kiid, onclick: () => void this.choose(r) },
+          h("span", { className: "lib-part-name", text: r.name }),
+          tag && h("span", { className: "lib-part-tag", text: tag }),
+          h("span", { className: "lib-part-peers" }),
+        );
+        this.items.set(r.kiid, item);
+        return item;
+      }),
+    );
+    if (focused) this.items.get(focused)?.focus();
+    const n = (x: number) => x.toLocaleString("en-US");
+    count.textContent = words.length ? `${n(shown.length)} of ${n(this.rows.length)}` : n(this.rows.length);
+    empty.hidden = shown.length > 0;
+    empty.textContent = this.rows.length ? `No ${this.d.kind.noun}s match.` : `This library has no ${this.d.kind.noun}s yet.`;
+    this.shownPeers = "";
+    this.renderPeers();
+  }
+
+  private listKey(e: KeyboardEvent) {
+    const items = [...this.items.values()];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const to: Record<string, number> = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1, PageDown: i + 10, PageUp: i - 10 };
+    const next = to[e.key];
+    if (next === undefined || !items.length || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const item = items[Math.max(0, Math.min(items.length - 1, next))];
+    item.focus();
+    const row = this.rows.find((r) => r.kiid === item.dataset.kiid);
+    if (row) void this.choose(row);
+  }
+
+  /** Who else has each part open, beside its name. */
+  private renderPeers() {
+    const peers = [...(this.d.session?.peers.values() ?? [])];
+    const key = peers.map((p) => `${p.name}\t${p.color}\t${p.presence.sheet ?? ""}`).join("\n");
+    if (key === this.shownPeers) return;
+    this.shownPeers = key;
+    for (const [kiid, item] of this.items) {
+      const here = peers.filter((p) => p.presence.sheet === kiid);
+      const host = item.querySelector(".lib-part-peers")!;
+      host.replaceChildren(
+        ...here.map((p) => {
+          const dot = h("span", { className: "swatch", role: "img", "aria-label": `${p.name} is here` });
+          dot.style.background = p.color;
+          return dot;
+        }),
+      );
+    }
+  }
+
+  // ---- The part shown
+
+  private choose(row: Row) {
+    return this.show(row).catch((e) => this.d.status(String(e)));
+  }
+
+  async show(row: Row | null) {
+    if (row && row.kiid === this.current?.kiid) return;
+    const before = this.current;
+    this.current = row;
+    try {
+      await this.d.kind.show(row);
+    } catch (e) {
+      // (Deleted by someone while it was being picked: the list says so next)
+      this.current = before;
+      throw e;
+    }
+    for (const [kiid, item] of this.items) {
+      const on = kiid === row?.kiid;
+      item.setAttribute("aria-selected", String(on));
+      item.tabIndex = on ? 0 : -1;
+    }
+    this.renderShown();
+    this.presence({ cursor: null, selection: [], boxes: [], drag: null });
+    this.d.onShow(row);
+  }
+
+  private renderShown() {
+    const { bar, info } = this.d.els;
+    const { kind } = this.d;
+    const row = this.current;
+    const key = JSON.stringify([row, row && kind.facts(row, this.rows), this.editable]);
+    if (key === this.shownKey) return;
+    this.shownKey = key;
+    bar.replaceChildren(...kind.bar(row));
+    if (!row) return info.replaceChildren(h("p", { className: "empty-note", text: `Pick a ${kind.noun} to see it.` }));
+    const facts = h("dl", { className: "lib-facts" });
+    for (const [label, value] of kind.facts(row, this.rows)) if (value) facts.append(h("dt", { text: label }), h("dd", { text: value }));
+    info.replaceChildren(h("h2", { className: "lib-info-name", text: row.name }), facts);
+    if (this.editable) info.append(this.actions(row));
+  }
+
+  private actions(row: Row) {
+    const remove = h("button", { type: "button", className: "danger-hover", text: "Delete" });
+    const box = h(
+      "div",
+      { className: "lib-actions", role: "group", "aria-label": `Edit ${row.name}` },
+      h("button", { type: "button", text: "Rename…", onclick: () => this.rename(row) }),
+      h("button", { type: "button", text: "Duplicate", onclick: () => void this.edit({ op: "duplicate", kiid: row.kiid }) }),
+      remove,
+    );
+    remove.addEventListener("click", () => {
+      const more = this.d.kind.goWith(row, this.rows);
+      const also = more.length === 1 ? ` ${more[0].name} is derived from it and goes too.` : more.length ? ` The ${more.length} ${this.d.kind.noun}s derived from it go too.` : "";
+      const no = h("button", { type: "button", text: "Cancel", onclick: () => (box.replaceWith(this.actions(row)), this.focusDelete()) });
+      const yes = h("button", { type: "button", className: "primary-btn", text: "Delete", onclick: () => void this.edit({ op: "delete", kiid: row.kiid }) });
+      box.replaceChildren(h("p", { className: "lib-confirm", text: `Delete ${row.name}?${also} You can undo this.` }), no, yes);
+      no.focus();
+    });
+    return box;
+  }
+
+  private focusDelete() {
+    this.d.els.info.querySelector<HTMLButtonElement>(".danger-hover")?.focus();
+  }
+
+  // ---- Edits
+
+  /** One edit, as this user's own group; the part it made (or changed) is shown. An error's text, or "". */
+  async edit(e: PartEdit): Promise<string> {
+    const s = this.d.session;
+    if (!s || !this.editable) return "This library is read-only.";
+    let r: EditResult & { kiid?: string };
+    try {
+      r = await s.edit(() => this.d.kind.edit(e));
+    } catch (err) {
+      r = { ok: false, error: String(err) } as typeof r;
+    }
+    if (!r.ok) {
+      this.d.status(r.error ?? "That didn't work.");
+      return r.error ?? "That didn't work.";
+    }
+    // (What was shown is gone on purpose: the next one takes its place)
+    const i = this.rows.findIndex((x) => x.kiid === this.current?.kiid);
+    if (e.op === "delete") this.current = null;
+    await this.refresh();
+    const next = r.kiid ? this.rows.find((x) => x.kiid === r.kiid) : e.op === "delete" ? this.rows[Math.min(i, this.rows.length - 1)] : null;
+    if (next) {
+      await this.show(next);
+      this.renderList();
+      this.items.get(next.kiid)?.scrollIntoView({ block: "nearest" });
+    }
+    return "";
+  }
+
+  private newPart() {
+    const { noun, newFields } = this.d.kind;
+    this.ask(`New ${capital(noun)}`, "Create", [{ key: "name", label: "Name", value: "" }, ...newFields], (v) => this.edit({ op: "new", ...v } as PartEdit));
+  }
+
+  private rename(row: Row) {
+    this.ask(`Rename ${capital(this.d.kind.noun)}`, "Rename", [{ key: "name", label: "Name", value: row.name }], (v) => this.edit({ op: "rename", kiid: row.kiid, name: v.name }));
+  }
+
+  private ask(title: string, ok: string, fields: { key: string; label: string; value: string }[], run: (values: Record<string, string>) => Promise<string>) {
+    const inputs = fields.map((f) => [f.key, h("input", { type: "text", value: f.value, autocomplete: "off", spellcheck: "false" })] as const);
+    const shell = new DialogShell("lib-part-dialog", title, ok, async () => {
+      const error = await run(Object.fromEntries(inputs.map(([k, i]) => [k, i.value.trim()])));
+      shell.error.textContent = error;
+      return !error;
+    });
+    inputs.forEach(([, input], i) => shell.body.append(h("label", { className: "field" }, h("span", { text: fields[i].label }), input)));
+    shell.dialog.addEventListener("close", () => shell.dialog.remove());
+    shell.open();
+    inputs[0][1].select();
+  }
+
+  async undo() {
+    if (!this.editable) return;
+    await this.d.session!.undo();
+    await this.refresh();
+  }
+
+  async redo() {
+    if (!this.editable) return;
+    await this.d.session!.redo();
+    await this.refresh();
+  }
+
+  private key(e: KeyboardEvent) {
+    if (typing(e) || document.querySelector("dialog[open]")) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (mod && !e.altKey && k === "z") void (e.shiftKey ? this.redo() : this.undo());
+    else if (mod && !e.altKey && !e.shiftKey && k === "y") void this.redo();
+    else if (e.key === "Home" && !mod) this.d.view.fit();
+    else return;
+    e.preventDefault();
+  }
+
+  // ---- Presence: `sheet` is the part shown
+
+  presence(state: PresenceState, often = false) {
+    const now = performance.now();
+    if (often && now - this.lastPresence < 30) return;
+    this.lastPresence = now;
+    this.d.session?.presence({ ...state, sheet: this.current?.kiid ?? "" });
+  }
+}

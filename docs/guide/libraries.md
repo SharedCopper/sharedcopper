@@ -60,6 +60,11 @@ To update a library, add its new version with the same file or folder name. It r
 
 If there are library files that aren't in the table, the dialog lists them with a button to add each one.
 
+### Open a symbol library
+
+In **Manage Symbol Libraries**, click **Open** in a row to open that library in the [symbol editor](#symbol-editor), in
+a new tab. Add and save a new library before you open it. Your own libraries can't be opened there yet.
+
 ### Edit a table together
 
 Saved changes reach everyone who has the project open right away, without a reload. If someone else saved the same table
@@ -78,6 +83,33 @@ them off; the list of single libraries is then hidden too.
 **Reset to Default** removes your own rows and turns all of KiCad's libraries back on. Your uploaded files are kept.
 
 These are your own settings. They don't change what others see.
+
+## Symbol editor
+
+The symbol editor shows one library: its symbols on the left, the symbol you pick on the canvas, and its details on the
+right. Type in **Filter symbols** to search names, descriptions, and keywords. If a symbol has several units or body
+styles, choose which to show above the canvas. Drag to pan, scroll to zoom, and press `Home` to fit the symbol.
+
+For now you can add, duplicate, rename, and delete whole symbols. To change a symbol's pins, graphics, or fields, edit
+the library in desktop KiCad and [add it again](#add-a-library).
+
+- **New Symbol** makes an empty symbol with the name and reference designator you enter.
+- **Duplicate** copies a symbol with everything in it, under the same name with a number added.
+- **Rename…** changes a symbol's name in the library. Symbols already placed from it keep the old name.
+- **Delete** removes a symbol, and the symbols derived from it.
+
+Everyone with the library open sees each change as it happens, and a colored mark in the list shows which symbol each
+person is looking at. `Ctrl+Z` undoes your own changes only. **History** lists every version, and **Restore…** brings
+one back for everyone.
+
+There is no Save button. Changes go into the project's library file about 20 seconds after the last one, and before
+anyone downloads the project or uses its Git repository. If someone adds a new version of the library, or pushes one
+with Git, its changes appear in the editor.
+
+Symbols already on a schematic don't change when their library does. As in desktop KiCad, use
+[Update Symbols from Library](schematic-editor.md#update-symbols-from-library-and-change-symbols) to update them.
+
+KiCad's official libraries open too, but only to look at.
 
 ## Share a project that uses your own libraries
 

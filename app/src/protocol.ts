@@ -62,10 +62,48 @@ export interface HitItem {
 }
 
 /**
- * Which canvas a viewer request is for: the board's, or the schematic's (a project's sheets). Each has
- * its own viewer in the core, its own camera and frames; requests without one are the board's.
+ * Which canvas a viewer request is for: the board's, the schematic's (a project's sheets), or the symbol editor's
+ * (one symbol of a library). Each has its own viewer in the core, its own camera and frames; requests without one
+ * are the board's.
  */
-export type Surface = "board" | "sch";
+export type Surface = "board" | "sch" | "symbol";
+
+/** A symbol as the library's list shows it (sym_library.h SymLibSymbols()). */
+export interface LibSymbolRow {
+  kiid: string;
+  name: string;
+  /** The symbol it's derived from (its KIID), or "". */
+  parent: string;
+  description: string;
+  keywords: string;
+  units: number;
+  /** Each unit's name, as KiCad shows it ("A", or a name of its own). */
+  unitNames: string[];
+  bodyStyles: number;
+  bodyStyleNames: string[];
+  power: boolean;
+  pins: number;
+}
+
+/** An edit of whole symbols, as the symbol editor's library tree makes it. */
+export type LibSymbolEdit =
+  | { op: "new"; name: string; reference?: string; parent?: string }
+  | { op: "duplicate" | "delete"; kiid: string }
+  | { op: "rename"; kiid: string; name: string };
+
+/** The symbol on the symbol editor's canvas ("": none), and its unit and body style. */
+export interface LibSymbolShown {
+  kiid: string;
+  unit: number;
+  bodyStyle: number;
+}
+
+export interface LibSymbolDisplay {
+  pinTypes?: boolean;
+  hiddenPins?: boolean;
+  hiddenFields?: boolean;
+  pinAltIcons?: boolean;
+}
 
 /** A viewer request's target canvas (default "board"). */
 export interface OnSurface {
@@ -2536,6 +2574,26 @@ export interface Requests {
   "sharedcopper.schcollab.v1.Save": [Record<string, never>, { files: Record<string, string> }];
   /** The schematic's items (top level), sorted by sheet file and KIID; "" for every file. */
   "sharedcopper.schcollab.v1.List": [{ file?: string; limit?: number }, { items: SchListedItem[] }];
+  /**
+   * A symbol library as a document (core-harness/src/sym_library.h). Open: from a document's canonical save (its
+   * ids and all), or from the library's files (a library to look at: `folder` is a .kicad_symdir). Replaces the one
+   * opened before. Attach the "symbol" surface to draw a symbol of it.
+   */
+  "sharedcopper.symlibdoc.v1.Open": [{ save: string } | { files: Record<string, string>; folder: boolean }, { symbols: LibSymbolRow[]; loadMs: number }];
+  "sharedcopper.symlibdoc.v1.Close": [Record<string, never>, Record<string, never>];
+  /** Apply ops, and an item's state, as collab.v1's. */
+  "sharedcopper.symlibdoc.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
+  "sharedcopper.symlibdoc.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string }];
+  /** The document's canonical save, as the server's copy saves it. */
+  "sharedcopper.symlibdoc.v1.Save": [Record<string, never>, { save: string }];
+  /** The symbols, by name. */
+  "sharedcopper.symlibdoc.v1.Symbols": [Record<string, never>, { symbols: LibSymbolRow[] }];
+  /** An edit of whole symbols; `kiid`: the symbol to show after it. */
+  "sharedcopper.symlibdoc.v1.Edit": [LibSymbolEdit, EditResult & { kiid?: string }];
+  /** Show a symbol ("" for none), and which unit and body style of it (from 1). Zooms to fit another symbol. */
+  "sharedcopper.symlibdoc.v1.Show": [LibSymbolShown, { shown: LibSymbolShown }];
+  /** The symbol editor's View menu; KiCad's defaults are all on but `pinAltIcons`. */
+  "sharedcopper.symlibdoc.v1.SetDisplay": [LibSymbolDisplay, Record<string, never>];
   /** Set properties of a schematic item by KiCad property name (sch_collab.h). */
   "sharedcopper.schedit.v1.SetProps": [{ kiid: string; values: Record<string, string | number | boolean> }, EditResult];
 
