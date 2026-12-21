@@ -72,6 +72,14 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   Windows repeatedly.
 - **Why it matters:** a server that ends without a word loses every open page's connection and says nothing about why.
 
+## The account pages test failed once at A14 with `fetch failed`
+
+- **What:** 2026-12-20, 10:01 PM PST (2026-12-21 06:01Z), sentinel: one run of `scripts/accounts-test.sh` stopped after
+  A13 with `FAIL test run {"error":"TypeError: fetch failed"}` (18/19). The server's log had no error of its own. The
+  next run of the same tree passed, 32/32.
+- **Repro:** `bash scripts/accounts-test.sh` repeatedly (one failure in two runs so far).
+- **Why it matters:** the suite goes red for a reason unrelated to the change under test, and skips A14 to B12.
+
 ## vme-wren: the wasm core's DRC varies run to run and differs from native
 
 - **What:** with `MaximumThreads=8` the wasm core gave two distinct DRC reports for vme-wren in three runs (native:
