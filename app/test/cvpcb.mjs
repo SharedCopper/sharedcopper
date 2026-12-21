@@ -150,8 +150,8 @@ const panel = (p) => ev(p, () => {
 });
 /** Wait until the panel's footprint list answered for the current filters. */
 const listed = async (p) => {
-  await p.page.waitForTimeout(400);
-  await p.page.waitForFunction(() => window.sharedcopper.project.footprints.shownFootprints, null, { timeout: 30000 });
+  // (A busy host takes longer than the search's own wait)
+  await p.page.waitForFunction(() => { const f = window.sharedcopper.project.footprints; return f.shownFootprints && !f.listing; }, null, { timeout: 30000 });
   return panel(p);
 };
 const fieldOf = (p, ref) =>

@@ -169,6 +169,8 @@ export class FootprintsPanel {
   /** The last symbol list and footprint list (tests read them). */
   list: CvpcbSymbols | null = null;
   shownFootprints: CvpcbFootprintList | null = null;
+  /** The last footprint list request whose answer is shown. */
+  private answered = 0;
   preview: FootprintPreview | null = null;
   private limit = PAGE;
   private listSeq = 0;
@@ -227,6 +229,7 @@ export class FootprintsPanel {
     this.search.addEventListener("input", () => {
       if (this.searchTimer) clearTimeout(this.searchTimer);
       this.searchTimer = setTimeout(() => {
+        this.searchTimer = null;
         this.limit = PAGE;
         void this.refreshFootprints();
       }, 150);
@@ -437,6 +440,11 @@ export class FootprintsPanel {
     void this.refreshFootprints();
   }
 
+  /** The footprint list isn't the filters' yet: typed search text waits a moment, or the core hasn't answered. */
+  get listing() {
+    return !!this.searchTimer || this.answered !== this.listSeq;
+  }
+
   /** CvPcb's footprint list for the selected symbol with the filters as set. */
   async refreshFootprints() {
     if (!this.list?.ok) return;
@@ -450,6 +458,7 @@ export class FootprintsPanel {
       limit: this.limit,
     });
     if (mine !== this.listSeq) return;
+    this.answered = mine;
     this.shownFootprints = r;
     if (!r.ok) {
       this.count.textContent = r.error ?? "";
