@@ -1,9 +1,10 @@
 # M12 b: the symbol editor, and a library as a live document
 
-Status (2026-12-20): **increment 1 in progress**, on branch `m12-b` (KiCad branch `m12b-web`). Its core code and server
-code are written and type-checked, but **never linked or run with a core**: sentinel had 28 GB free at 6:58 PM PST
-(02:58Z on 2026-12-21), and heavy builds wait for 100 GB. (`rbuild` itself refuses under 40 GB.) The server's
-bookkeeping has a test that needs no core (`server/test/library-docs-test.ts`), and it passes.
+Status (2026-12-20): **increment 1 is written and waits for a build**, on branch `m12-b` (local, not pushed; KiCad branch
+`m12b-web`). Core, server, page, guide, and tests are written and type-checked, but **never linked, bundled, or run with
+a core or in a browser**: sentinel had 38 GB free at 7:12 PM PST (03:12Z on 2026-12-21), and heavy builds wait for
+100 GB. (`rbuild` itself refuses under 40 GB.) What needs no core passes: `server/test/library-docs-test.ts` and
+`app/test/unit/library-pages.test.ts`. **Next: "To run", below, as soon as there is room.**
 
 ## Goal
 
@@ -135,15 +136,26 @@ Written and type-checked, not run:
       access by the project's repo
 - [ ] Server: writing out before downloads, git, mirrors, and imports; `git-plan.ts` joins the records (tested)
 
-To write:
-
 - [ ] Worker calls (`protocol.ts`, `core.worker.ts`)
-- [ ] Quotas: each write-out keeps its file version in the project's blobs. Decide whether they need thinning
-- [ ] Page: `/-/symbols/`, the list, the canvas, the four edits, history
-- [ ] Tests: native == wasm; KiCad's CLI reads the file and saves it unchanged; two clients on Cairo and WebGPU; a crash
-      between a journal write and a file write; an import onto an open library; git commits
-- [ ] `gate-map.txt`, `docs/upstream/README.md`, `docs/design/collab-protocol.md`, the guide
-- [ ] Gemini review of the text and screenshots; tiered gate; merge; watch Build image
+- [ ] Page (`app/library.html`, `app/src/library/`): `/-/symbols/`, the list, the canvas, the four edits, and history
+      (its versions and Restore; no preview of an old version yet); Open in Manage Symbol Libraries
+- [ ] `library-editor-smoke` (`scripts/library-editor/`): native == wasm; the pinned kicad-cli and KiCad 10.0.8 read each
+      library and write the same files
+- [ ] `library-editor` (`app/test/library-editor.mjs`): two people and a viewer, on Cairo and WebGPU
+- [x] `m10-all.sh`, `gate-map.txt`, `docs/upstream/README.md`, `docs/design/collab-protocol.md`, `docs/build/README.md`,
+      the guide
+
+To run, in this order, once sentinel has 100 GB free (`df -h /`):
+
+1. [ ] Native and wasm builds; `scripts/library-editor/smoke.sh`; `scripts/library-editor-test.sh cairo webgpu`
+2. [ ] Gemini review of the page's text and screenshots, and the guide's section, in one request, while the gate runs
+       (`build/library-editor-test/cairo/`: `page`, `open-link`, `new`, `delete`, `history`, `kicad`, `missing`, `deleted`,
+       and `phone`.png)
+3. [ ] The gate. For this increment `gate-steps.py` picks every step: patch 0143 changes KiCad's library writer
+4. [ ] Merge to `master` (merge it into `m12-b` first), and watch Build image
+
+To decide: whether the project's kept versions of a library file need thinning. Each write-out keeps one, at most every
+20 s while someone edits, and they count against the storage quota.
 
 ## Findings
 
@@ -169,6 +181,8 @@ To write:
   writes the same file.
 - `scripts/export-kicad-patches.sh` exports branch `web`, which the main checkout holds. Here:
   `scripts/export-kicad-patches.sh upstream/kicad m12b-web`.
+
+- **A gate-map rule for a dialog must come before `{name}-dialog.ts`**: the first match wins.
 
 ## Open questions
 
