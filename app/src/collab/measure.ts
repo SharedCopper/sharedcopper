@@ -93,8 +93,6 @@ export class MeasureTool implements ToolHandler {
   }
 
   click(world: Point, _css: Point, e: PointerEvent) {
-    // A touch has no hover between its taps: the end goes to the second tap first, as a mouse's motion takes it
-    if (this.state.originSet) this.motions.push({ x: world.x, y: world.y, mods: modsOf(e) });
     void this.send("click", world, modsOf(e));
   }
 
@@ -128,6 +126,9 @@ export class MeasureTool implements ToolHandler {
     return this.serial(async () => {
       this.motions.clear();
       await this.motions.flush();
+      // KiCad ends the ruler at the last motion, not at the click: that motion may be one just dropped, and a touch has
+      // no hover between its taps
+      if (type !== "cancel" && this.state.originSet) this.publish(await this.core.request("sharedcopper.pcbmeasure.v1.Event", { type: "motion", x: p.x, y: p.y, mods }));
       const r = await this.core.request("sharedcopper.pcbmeasure.v1.Event", { type, x: p.x, y: p.y, mods });
       this.publish(r);
       if (r.ok && !r.active) this.events.onEnd?.();
