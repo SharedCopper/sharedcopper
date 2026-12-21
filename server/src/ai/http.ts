@@ -30,6 +30,8 @@ export interface AiHttp {
   accounts: AccountsDb;
   viewer(req: IncomingMessage): Promise<Viewer | null>;
   docLevel(viewer: Viewer | null, docId: string): Promise<"read" | "write" | null>;
+  /** Whether the org document @a docId belongs to lets the assistant be used on its designs (its owners' switch). */
+  orgAllows(docId: string): Promise<boolean>;
   /** The design document @a docId is part of, or null. */
   subject(docId: string): AiSubject | null;
   /** Design review's tools for @a viewer, answering as @a req's host (tools.ts assistantTools with REVIEW_TOOLS). */
@@ -64,6 +66,7 @@ async function status(d: AiHttp, req: IncomingMessage, doc: string): Promise<AiS
   const viewer = await d.viewer(req);
   if (!viewer) return { on: false, why: "signed-out" };
   if (!doc || !(await d.docLevel(viewer, doc)) || !d.subject(doc)) return { on: false, why: "no-doc" };
+  if (!(await d.orgAllows(doc))) return { on: false, why: "org-off" };
   const org = await d.accounts.personalOrg(viewer.userId);
   if (!org) return { on: false, why: "no-org" };
   const s = await d.meter.standing(org.id);
@@ -92,6 +95,7 @@ async function chat(d: AiHttp, req: IncomingMessage, res: ServerResponse) {
   if (question.length > MAX_QUESTION) throw bad(400, `a question is at most ${MAX_QUESTION} characters`);
   const subject = d.subject(doc);
   if (!subject || !(await d.docLevel(viewer, doc))) throw bad(404, "no such document");
+  if (!(await d.orgAllows(doc))) throw bad(403, "the assistant is turned off for this organization's designs");
   const org = await d.accounts.personalOrg(viewer.userId);
   if (!org) throw bad(403, "your account has no personal organization to charge the assistant to");
 

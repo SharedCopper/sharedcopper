@@ -143,6 +143,11 @@ runs appears in the editor's report for everyone under `Claude · <your name>`.
 
 Claude can be wrong: check its answers against the design before you act on them.
 
+An organization's owners can turn off the AI assistant for all of its designs. On `/<org>`, under **Organization
+settings**, turn off **Allow the AI assistant on this organization's designs**. The **Assistant** section is then hidden
+on the organization's boards, and Claude can't read them when someone asks about another organization's board. AI agents
+that members connect through API tokens or apps aren't affected.
+
 ### Your credits
 
 Each person gets free credits to use every month. Every question uses some of yours, whichever organization's

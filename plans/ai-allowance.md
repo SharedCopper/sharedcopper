@@ -70,6 +70,8 @@ answers `signed-out`, not `off`. Not yet tried there with a real question (step 
 8. **UI:** the Usage card gains an "AI" row (spent / allowance, reset in the viewer's time). The assistant itself
    is a new surface: it needs a yes (Q3). Copy gets a Gemini 4 Neon review.
 9. **Org controls:** an org setting turns AI off for the org's projects (the business plan's org-wide AI off switch).
+   Built (step 10): `aiAssistant` on the org, its owners' switch, on by default. It covers the assistant only: agents
+   members connect themselves are theirs, and have their own review switch.
 
 ## Build layout (2026-12-18)
 
@@ -100,7 +102,7 @@ answers `signed-out`, not `off`. Not yet tried there with a real question (step 
   question about a document; conversation kept on the server for a while, by id).
 - App: an "Assistant" dock section in the editor (`app/src/collab/assistant-panel.ts`), and the AI row in the Usage
   card.
-- Deferred: the org-wide AI off switch (an org column and its toggle; design item 9), conversation persistence
+- Deferred: conversation persistence
   across server restarts, admin alerts beyond the log.
 
 ## Ready to go live?
@@ -109,7 +111,8 @@ It is live (2026-12-18). The launch list:
 
 - [x] Credits are Console API credits (2026-12-16).
 - [x] Console (Cameron): an API key for jackson only (2026-12-18).
-- [ ] Recommended there too (Cameron, optional): a `sharedcopper-app` workspace with a spend limit at the pool, and auto-reload off.
+- [x] A spend limit on the provider's side: Cameron counts it as already in place (2026-12-20). The server's pool cap
+      applies either way.
 - [x] Built on the server: provider seam, agent loop, metering, `ai-spend` quota, pool cap, Usage row, the first
       feature (Q2), its routes (2026-12-18).
 - [x] Built: the editor's Assistant panel (step 4; `app/src/collab/assistant-panel.ts`, `assistant-text.ts`, the guide's
@@ -141,7 +144,11 @@ It is live (2026-12-18). The launch list:
 9. [x] The Gemini 4 Neon review of the credits copy and the credit terms (2026-12-19). Users now read "credits" and a
    "shared monthly limit", never "allowance" or "budget is spent"; the panel and the Usage card say credits are free.
    The Terms' effective date is kept: the changes are wording only. Not taken: "aren't property" (a new legal claim).
-   Known and left: an allowance set to 0 still reads "All 0 credits used".
+10. [x] The org's off switch, and an account with a limit of 0 told it has no credits rather than "All 0
+    credits used" (Cameron, 2026-12-20: "build it", "make that better"). The switch holds in the assistant's own access check
+    (`assistantHost`), so a question about another org's board can't read a switched-off one. Copy reviewed by Gemini.
+11. [ ] **(current)** Keep an eye on the credit limit with real, non-admin accounts (Cameron, 2026-12-20): a scheduled read-only check
+    on 2026-12-30, before the month resets.
 
 ## Open questions (recommendation first)
 

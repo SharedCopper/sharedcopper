@@ -237,6 +237,8 @@ function orgSettingsProblem(o: Record<string, unknown>) {
     throw new APIError("BAD_REQUEST", { message: 'defaultVisibility must be "public" or "private"' });
   if (o.agentReview !== undefined && o.agentReview !== "review" && o.agentReview !== "live")
     throw new APIError("BAD_REQUEST", { message: 'agentReview must be "review" or "live"' });
+  if (o.aiAssistant !== undefined && typeof o.aiAssistant !== "boolean")
+    throw new APIError("BAD_REQUEST", { message: "aiAssistant must be true or false" });
   if (o.aiTraining !== undefined)
     throw new APIError("FORBIDDEN", { message: "aiTraining: only a server admin changes it (PUT /api/orgs/<slug>/ai-training)" });
 }
@@ -384,6 +386,9 @@ export function authOptions(db: AccountsDb | null, s: AuthSettings, hooks: AuthH
               /** "review": agents' edits in this org's repos wait for an editor to accept them (plans/mcp-agents.md
                *  step 5a; strictest wins with its folders', repos' and tokens'); "live" or unset: they don't. */
               agentReview: { type: "string", required: false, input: true },
+              /** Whether the AI assistant may be used on this org's designs (ai/, plans/ai-allowance.md): owners turn
+               *  it off, and nothing of its designs goes to the model provider. Members' own agents are apart. */
+              aiAssistant: { type: "boolean", required: false, defaultValue: true, input: true },
               /** Whether this org's private repos may be used to train the operator's AI features, where the
                *  server's terms (TERMS_DIR: terms.ts) reserve that; a server admin turns it off (accounts-http.ts
                *  PUT /api/orgs/<slug>/ai-training: a paid plan's, or by agreement), never its owners. Public repos may be

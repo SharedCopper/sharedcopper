@@ -300,6 +300,7 @@ async function org(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, s
       defaultVisibility: o.defaultVisibility,
       agentReview: o.agentReview,
       aiTraining: d.terms ? o.aiTraining : null,
+      aiAssistant: d.quotas.hasAi ? o.aiAssistant : null,
     },
     role,
     folders,

@@ -201,7 +201,7 @@ import { aiConfig } from "./ai/config.ts";
 import { aiRoute, type AiHttp } from "./ai/http.ts";
 import { AiMeter } from "./ai/meter.ts";
 import { formatMicros } from "./ai/pricing.ts";
-import { assistantTools, REVIEW_TOOLS } from "./ai/tools.ts";
+import { assistantHost, assistantTools, REVIEW_TOOLS } from "./ai/tools.ts";
 import { loadLegal, Terms } from "./terms.ts";
 import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
@@ -675,8 +675,25 @@ const mcpHost: McpHost | null =
 // The AI assistant's routes (ai/http.ts): with accounts, using agents' tools (mcp.ts) in-process
 const aiHttp: AiHttp | null =
   accounts && mcpHost
-    ? { assistant, meter: aiMeter, creditTerms: terms?.creditTerms ?? null, accounts, viewer: viewerOf, docLevel, subject: aiSubject, tools: (req, viewer) => assistantTools(mcpHost, req, viewer, REVIEW_TOOLS) }
+    ? {
+        assistant,
+        meter: aiMeter,
+        creditTerms: terms?.creditTerms ?? null,
+        accounts,
+        viewer: viewerOf,
+        docLevel,
+        orgAllows: orgAllowsAssistant,
+        subject: aiSubject,
+        tools: (req, viewer) => assistantTools(assistantHost(mcpHost, orgAllowsAssistant), req, viewer, REVIEW_TOOLS),
+      }
     : null;
+
+/** Whether the org document @a docId belongs to lets the assistant be used on its designs. */
+async function orgAllowsAssistant(docId: string): Promise<boolean> {
+  const repoId = docRepoId(docId);
+  const repo = repoId && accounts ? await accounts.repo(repoId) : null;
+  return !!repo && !!(await accounts!.orgSettings(repo.orgId))?.aiAssistant;
+}
 
 /** The design document @a docId is part of, for the assistant: its project (a schematic's, or a board's project) and
  *  its board; null for no such document, or one in the trash. */

@@ -15,7 +15,8 @@
 //  - the Anthropic backend: the request it sends (model, effort, adaptive thinking, caching, fallbacks, tools), what
 //    it makes of a streamed answer, each attempt's usage priced by its own model, and errors sorted by type
 //  - the routes: the status a page gets; who may ask (signed in, the document readable, the same site) and what; an
-//    answer as server-sent events; the allowance, a spent pool and the provider's credit as error events; AI off
+//    answer as server-sent events; the allowance (none at all too), a spent pool and the provider's credit as error
+//    events; AI off, and off for the design's org, whose documents the assistant's tools can't reach from another's
 //
 //   node --test server/test/ai-test.ts
 
@@ -37,7 +38,8 @@ import { aiConfig, parseDollars } from "../src/ai/config.ts";
 import { aiRoute, type AiHttp } from "../src/ai/http.ts";
 import { AiMeter, AiPausedError } from "../src/ai/meter.ts";
 import { boundMicros, costMicros, formatMicros, priceOf } from "../src/ai/pricing.ts";
-import type { AiTools } from "../src/ai/tools.ts";
+import { assistantHost, type AiTools } from "../src/ai/tools.ts";
+import type { McpHost } from "../src/mcp.ts";
 import { NO_LIMITS, QuotaError, Quotas } from "../src/quotas.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "sc-ai-"));
@@ -566,6 +568,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   // 1 cent: the first answer (a turn of 1,000 tokens out: 2 cents) uses it up
   const { meter: m } = meter({ aiCredits: 1, poolMicros: 100_000_000, now: () => DEC });
   const backend = new ScriptedBackend([() => ({ text: "Looks fine.", stop: "end" })]);
+  let orgAllows = true;
   const d: AiHttp = {
     assistant: new Assistant({ backend, meter: m, log: () => {} }),
     meter: m,
@@ -573,6 +576,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
     accounts,
     viewer: async (req) => viewers[String(req.headers["x-test-user"] ?? "")] ?? null,
     docLevel: async (v, doc) => (v?.userId === ada.userId && doc === "b1" ? "write" : null),
+    orgAllows: async () => orgAllows,
     subject: (doc) => (doc === "b1" ? SUBJECT : null),
     tools: async () => scriptedTools().factory(),
   };
@@ -601,6 +605,14 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   await refused(await ask("stranger", { doc: "b1", question: "hi" }), 404, /no such document/);
   await refused(await fetch(`${server.base}/api/ai/nope`), 404, /no such AI route/);
 
+  // Turned off for the design's org: nobody asks, and those who can't read it still aren't told it's there
+  orgAllows = false;
+  assert.deepEqual(await status("ada", "b1"), { on: false, why: "org-off" });
+  assert.deepEqual(await status("stranger", "b1"), { on: false, why: "no-doc" });
+  await refused(await ask("ada", { doc: "b1", question: "hi" }), 403, /turned off for this organization's designs/);
+  await refused(await ask("stranger", { doc: "b1", question: "hi" }), 404, /no such document/);
+  orgAllows = true;
+
   // An answer, streamed; the same site's page may ask
   const r = await ask("ada", { doc: "b1", question: "Review it" }, { origin: new URL(server.base).origin });
   assert.equal(r.status, 200);
@@ -615,6 +627,12 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
     { event: "conversation", data: { id: answer[0].data.id } },
     { event: "error", data: { kind: "allowance", message: "You've used your 1 credit for the AI assistant this month; they reset 2027-01-01 00:00 UTC (usage: /ai-http-ada#usage)" } },
   ]);
+
+  // No credits at all: said so, with no reset to wait for
+  d.meter = meter({ aiCredits: 0, poolMicros: 100_000_000, now: () => DEC }).meter;
+  d.assistant = new Assistant({ backend, meter: d.meter, log: () => {} });
+  const [, none] = await events(await ask("ada", { doc: "b1", question: "hi" }));
+  assert.deepEqual(none, { event: "error", data: { kind: "allowance", message: "Your account doesn't get credits for the AI assistant (usage: /ai-http-ada#usage)" } });
 
   // The provider says the credit is gone: paused
   d.meter = meter({ aiCredits: null, poolMicros: 100_000_000, now: () => DEC }).meter;
@@ -638,4 +656,14 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   d.meter = null;
   assert.deepEqual(await status("ada", "b1"), { on: false, why: "off" });
   await refused(await ask("ada", { doc: "b1", question: "hi" }), 404, /off on this server/);
+});
+
+test("the assistant's tools can't reach a design whose org turned it off; the user's own access is as it was", async () => {
+  const viewer: Viewer = { userId: "u", name: "U", admin: false, via: "session" };
+  const host = { docLevel: async (_: Viewer, doc: string) => (doc === "hidden" ? null : "write") } as unknown as McpHost;
+  const h = assistantHost(host, async (doc) => doc !== "off");
+  assert.equal(await h.docLevel(viewer, "on"), "write");
+  assert.equal(await h.docLevel(viewer, "off"), null);
+  assert.equal(await h.docLevel(viewer, "hidden"), null);
+  assert.equal(await host.docLevel(viewer, "off"), "write");
 });

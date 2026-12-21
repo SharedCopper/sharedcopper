@@ -155,6 +155,8 @@ export interface QuotasOptions {
 export class Quotas {
   readonly server: QuotaLimits;
   private readonly opts: QuotasOptions;
+  /** Whether the server has the AI assistant (a personal org's credits count, an org's owners can turn it off). */
+  readonly hasAi: boolean;
   private readonly now: () => number;
   private readonly log: (msg: string) => void;
   /** Repo id -> its measured bytes, and when; dropped when it changes. */
@@ -163,6 +165,7 @@ export class Quotas {
 
   constructor(opts: QuotasOptions) {
     this.opts = opts;
+    this.hasAi = !!opts.ai;
     this.server = opts.limits;
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? console.error;
@@ -304,7 +307,7 @@ export class Quotas {
       month: { start: month.start, resets: month.resets },
       openDocs: await this.openDocs(orgId),
       aiCredits: await this.aiCredits(orgId, now),
-      ai: !!this.opts.ai && !!(await this.opts.accounts.orgById(orgId))?.personalOf,
+      ai: this.hasAi && !!(await this.opts.accounts.orgById(orgId))?.personalOf,
     };
   }
 

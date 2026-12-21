@@ -444,6 +444,31 @@ test("an org's aliases: owners ask, a server admin adds; owners remove and promo
   assert.equal(await accounts.orgSlugTaken("names"), false);
 });
 
+test("the AI assistant on an org's designs: on at first, shown where the server has it; its owners turn it off", async () => {
+  const owner = await signUp("asks@example.com", "Asks", "asks", true);
+  const j = new Jar();
+  for (const c of (await ctx.test.login({ userId: owner.id })).headers.get("cookie")!.split("; ")) j.cookies.set(c.slice(0, c.indexOf("=")), c.slice(c.indexOf("=") + 1));
+  const org = (await accounts.personalOrg(owner.id))!;
+  const shown = async () => ((await (await j.fetch("/api/orgs/asks")).json()) as OrgPage).org.aiAssistant;
+  const update = (data: unknown) =>
+    j.fetch("/api/auth/organization/update", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ organizationId: org.id, data }) });
+
+  assert.equal(await shown(), null, "a server without the assistant");
+  const q = quotas as { hasAi: boolean };
+  q.hasAi = true;
+  try {
+    assert.equal(await shown(), true);
+    assert.equal((await update({ aiAssistant: "no" })).status, 400);
+    assert.equal((await update({ aiAssistant: false })).status, 200);
+    assert.equal(await shown(), false);
+    assert.equal((await accounts.orgSettings(org.id))?.aiAssistant, false);
+    assert.equal((await update({ aiAssistant: true })).status, 200);
+    assert.equal(await shown(), true);
+  } finally {
+    q.hasAi = false;
+  }
+});
+
 test("AI training on an org's private repos: shown where the server has terms; only a server admin changes it", async () => {
   const owner = await signUp("trains@example.com", "Trains", "trains", true);
   const j = new Jar();

@@ -163,6 +163,11 @@ export class AssistantPanel {
     return !!s?.on && s.limitCredits !== null && s.usedCredits >= s.limitCredits;
   }
 
+  /** Whether the user's account gets no credits at all (an admin's limit of 0), so there's nothing to wait for. */
+  private none() {
+    return !!this.state?.on && this.state.limitCredits === 0;
+  }
+
   private renderNote(s: Extract<AiStatus, { on: true }>) {
     this.note.replaceChildren("Claude is read-only and can be wrong: check its answers against the design.");
     if (s.creditTerms) this.note.append(" By asking, you agree to the ", el("a", { href: s.creditTerms, target: "_blank", rel: "noopener" }, "credit terms"), ".");
@@ -171,7 +176,8 @@ export class AssistantPanel {
   private renderMeter(s: Extract<AiStatus, { on: true }>) {
     const paused = s.paused || this.spent();
     this.meter.classList.toggle("paused", paused);
-    if (s.paused) this.meter.replaceChildren(`Paused for everyone until ${day(s.resets)}: this server reached its shared monthly limit · `, this.usageLink());
+    if (this.none()) this.meter.replaceChildren("Your account doesn't get Assistant credits · ", this.usageLink());
+    else if (s.paused) this.meter.replaceChildren(`Paused for everyone until ${day(s.resets)}: this server reached its shared monthly limit · `, this.usageLink());
     else if (s.limitCredits === null) this.meter.replaceChildren(`${creditsText(s.usedCredits)} used this month · `, this.usageLink());
     else if (paused) this.meter.replaceChildren(`All ${creditsText(s.limitCredits)} used · resets ${day(s.resets)} · `, this.usageLink());
     else this.meter.replaceChildren(`${creditsNumber(s.usedCredits)} of ${creditsText(s.limitCredits)} used · resets ${day(s.resets)} · `, this.usageLink());
@@ -221,7 +227,7 @@ export class AssistantPanel {
     this.askBtn.className = asking ? "" : "primary-btn";
     this.askBtn.disabled = !asking && (paused || !this.input.value.trim());
     this.input.disabled = paused;
-    this.input.placeholder = s?.on && paused ? `You can ask again after ${day(s.resets)}` : "Ask about this design";
+    this.input.placeholder = this.none() ? "You need credits to ask" : s?.on && paused ? `You can ask again after ${day(s.resets)}` : "Ask about this design";
     this.newBtn.hidden = !this.exchanges.length;
     this.newBtn.disabled = asking;
     for (const b of this.log.querySelectorAll<HTMLButtonElement>(".assistant-starters button")) b.disabled = asking || paused;
@@ -311,7 +317,8 @@ export class AssistantPanel {
         const err = e as AiStreamEvents["error"];
         const s = this.state?.on ? this.state : null;
         // (the page's own words where it knows more: dates in the viewer's time zone, a link to Usage)
-        if (err.kind === "allowance" && s?.limitCredits != null) finish(`You've used your ${creditsText(s.limitCredits)} for this month. They reset ${day(s.resets)}.`, true, true);
+        if (err.kind === "allowance" && s?.limitCredits === 0) finish("Your account doesn't get Assistant credits. A server admin can change that.", true, true);
+        else if (err.kind === "allowance" && s?.limitCredits != null) finish(`You've used your ${creditsText(s.limitCredits)} for this month. They reset ${day(s.resets)}.`, true, true);
         else if (err.kind === "paused" && err.resets) finish(`The assistant is paused for everyone until ${day(err.resets)}: this server reached its shared monthly limit.`, true);
         else finish(err.message, true);
         return;

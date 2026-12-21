@@ -152,7 +152,9 @@ export class AiMeter {
       const slug = org?.slug ?? orgId;
       throw new QuotaError(
         "aiCredits",
-        `You've used your ${formatCredits(s.limit)} for the AI assistant this month; they reset ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC (usage: /${slug}#usage)`,
+        s.limit === 0
+          ? `Your account doesn't get credits for the AI assistant (usage: /${slug}#usage)`
+          : `You've used your ${formatCredits(s.limit)} for the AI assistant this month; they reset ${new Date(month.resets).toISOString().slice(0, 10)} 00:00 UTC (usage: /${slug}#usage)`,
       );
     }
     const spent = await this.poolSpent(now);

@@ -3,7 +3,7 @@
 // /<org>: an organization (a user's personal one is their handle's page). Rich header with avatar, counts, and
 // quick actions; sticky section jump bar (Repositories, People & invitations, Usage, Settings); folders and repos
 // (with quick Copy link & Settings actions); unified Members & Invitations card with avatars, role permission guide,
-// and invite-by-handle form; Organization settings, Names/aliases, and AI training.
+// and invite-by-handle form; Organization settings (visibility, the AI assistant, agents' review), Names/aliases, and AI training.
 
 import type { Me, OrgMember, OrgPage, OrgRole } from "../account-types";
 import { agentReviewControl } from "./agent-review";
@@ -388,12 +388,24 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
       },
       "An agent's change (over MCP, with an API token) to any repository here becomes a proposal that an editor accepts or rejects in the board editor.",
     );
+    const assistantSaved = statusLine();
+    const assistant = toggle("Allow the AI assistant on this organization's designs", org.aiAssistant !== false, async (on) => {
+      assistantSaved.set("");
+      try {
+        const data: { aiAssistant: boolean } = { aiAssistant: on };
+        unwrap(await authClient.organization.update({ data, organizationId: org.id }));
+        assistantSaved.set("Saved.");
+      } catch (e) {
+        assistant.set(!on);
+        assistantSaved.set(`Not saved: ${(e as Error).message}`, true);
+      }
+    });
     main.append(
       sectionCard(
         {
           id: "settings",
           title: "Organization settings",
-          subtitle: "Repository visibility policies and AI agent review rules for this organization.",
+          subtitle: "Repository visibility, the AI assistant, and AI agent review for this organization.",
           icon: "settings",
         },
         h(
@@ -404,6 +416,18 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
           h("div", { className: "field" }, h("span", { text: "New repositories start as" }), visibility.el),
           saved.el,
         ),
+        ...(org.aiAssistant === null
+          ? []
+          : [
+              h(
+                "div",
+                { className: "setting-block", id: "ai-assistant" },
+                h("h3", { text: "AI assistant" }),
+                assistant.el,
+                h("p", { className: "muted small", text: "The board editor's Assistant sends the design data it reads to Anthropic's Claude. When this is off, nobody can use the Assistant on any repository here. AI agents that members connect through API tokens or apps aren't affected." }),
+                assistantSaved.el,
+              ),
+            ]),
         h("div", { className: "setting-block" }, h("h3", { text: "AI agents" }), review.el),
       ),
     );

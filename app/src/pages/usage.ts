@@ -9,7 +9,7 @@
 
 import type { OrgUsage, QuotaKind, QuotaLimits } from "../account-types";
 import { formatBytes } from "../bytes";
-import { creditsNumber } from "../credits";
+import { creditsNumber, creditsText } from "../credits";
 import { api, card, field, h, segmented, statusLine, time } from "./ui";
 
 /** Minutes, to a tenth below 10. */
@@ -81,7 +81,23 @@ const rows = (u: OrgUsage) => [
 ];
 
 /** The AI assistant's row: a personal org's, on a server with AI on. */
-const aiRow = (u: OrgUsage) =>
+const aiRow = (u: OrgUsage) => (u.limits.aiCredits === 0 ? noCreditsRow(u) : creditsRow(u));
+
+/** No credits at all (an admin's limit of 0): said so, with no meter to read as used up. */
+const noCreditsRow = (u: OrgUsage) =>
+  h(
+    "li",
+    { className: "quota", "data-quota": "aiCredits" },
+    h(
+      "div",
+      { className: "quota-head" },
+      h("span", { className: "quota-name", text: "Assistant credits this month" }),
+      h("span", { className: "quota-amount", text: u.aiCredits > 0 ? `${creditsText(u.aiCredits)} used · none left` : "None" }),
+    ),
+    h("p", { className: "quota-note muted small", text: "This account doesn't get Assistant credits. A server admin can change that." }),
+  );
+
+const creditsRow = (u: OrgUsage) =>
   quotaRow({
     kind: "aiCredits",
     label: "Assistant credits this month",

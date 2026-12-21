@@ -156,8 +156,9 @@ export interface FolderEntry {
 export interface OrgPage {
   /** `slug` is the main one, whichever name was asked for; `aliases`, its other names (their URLs go to it);
    *  `aliasRequests`, the names its owners asked for that wait for a server admin (owners and admins; else null); `aiTraining`, whether its private repos may train the
-   *  operator's AI features (null on a server without terms: server/src/terms.ts). */
-  org: { id: string; slug: string; aliases: string[]; aliasRequests: string[] | null; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility; agentReview: "review" | "live"; aiTraining: boolean | null };
+   *  operator's AI features (null on a server without terms: server/src/terms.ts); `aiAssistant`, whether the AI
+   *  assistant may be used on its designs (null on a server without one: server/src/ai/). */
+  org: { id: string; slug: string; aliases: string[]; aliasRequests: string[] | null; name: string; personal: boolean; allowPublicRepos: boolean; defaultVisibility: RepoVisibility; agentReview: "review" | "live"; aiTraining: boolean | null; aiAssistant: boolean | null };
   /** The viewer's role there, or null. */
   role: OrgRole | null;
   folders: FolderEntry[];

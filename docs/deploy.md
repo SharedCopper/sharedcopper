@@ -295,6 +295,9 @@ tools an agent of theirs could use, read-only ones only), and answers in the edi
 - **The record:** one row per call in the `ai_calls` table, with the provider's price (the pool adds these up, and the
   provider's message id reconciles them with its bill) and the credits charged. Members see the month's credits in the
   Usage card (`/<handle>#usage`).
+- **An organization can turn it off:** its owners' **Allow the AI assistant on this organization's designs** switch
+  (`aiAssistant`, on `/<org>`). Its documents then answer `org-off`, and aren't there for the assistant's tools whichever
+  document the question is about.
 - `GET /api/ai?doc=<id>`: whether the assistant is on for the signed-in user on that document, and their allowance.
   `POST /api/ai/chat` `{"doc", "question", "conversation"?}`: the answer as server-sent events.
 

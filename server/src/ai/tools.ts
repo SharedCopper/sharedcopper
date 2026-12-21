@@ -23,6 +23,13 @@ export interface AiTools {
   close(): Promise<void>;
 }
 
+/** @a host for the assistant: a document whose org turned the assistant off (@a orgAllows false) isn't there, so a
+ *  question about another org's design can't read it either. */
+export const assistantHost = (host: McpHost, orgAllows: (docId: string) => Promise<boolean>): McpHost => ({
+  ...host,
+  docLevel: async (viewer, docId) => ((await orgAllows(docId)) ? host.docLevel(viewer, docId) : null),
+});
+
 /** The tools @a allowed of @a viewer's MCP server, answering as @a req's host. */
 export async function assistantTools(host: McpHost, req: IncomingMessage, viewer: Viewer, allowed: readonly string[]): Promise<AiTools> {
   const server = mcpServer(host, req, { ...viewer, tokenName: ASSISTANT_NAME });

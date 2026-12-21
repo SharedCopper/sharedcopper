@@ -194,8 +194,8 @@ export type AiStatus =
   | {
       on: false;
       /** off: the server has no AI; signed-out; no-doc: no such document or they can't read it; no-org: their account
-       *  has no personal org to charge. */
-      why: "off" | "signed-out" | "no-doc" | "no-org";
+       *  has no personal org to charge; org-off: the document's org turned the assistant off for its designs. */
+      why: "off" | "signed-out" | "no-doc" | "no-org" | "org-off";
     }
   | {
       on: true;

@@ -1,0 +1,1 @@
+ALTER TABLE `organization` ADD `ai_assistant` integer DEFAULT true;

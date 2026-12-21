@@ -11,6 +11,9 @@
 //     caching, the fallback beta, the user
 //   - the allowance used up: the question box says when it's back; the server refuses before any model call
 //   - New chat clears the log; phone width: no sideways scroll
+//   - an account with no credits at all: the panel and the Usage card say so, with nothing to wait for
+//   - the board's org turns the assistant off (its owner's switch): the section goes, asking is refused, and a
+//     question about another org's board can't read this one's
 // Writes results.json and screenshots to --out.
 //
 //   node assistant-panel.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --legal <docs/legal> --board <pcb>
@@ -239,6 +242,87 @@ try {
   const phone = await ev(() => ({ width: window.innerWidth, scroll: document.documentElement.scrollWidth }));
   await shot("phone");
   step({ name: "New chat clears the log and focuses the question; phone width: no sideways scroll", ok: cleared.exchanges === 0 && cleared.intro && (cleared.focused || cleared.disabled) && phone.scroll <= phone.width, note: JSON.stringify({ cleared, phone }) });
+
+  // ---- 6. No credits at all (an admin's limit of 0)
+  const credits = async (n) => {
+    const r = await fetch(`${base}/api/orgs/alice/quota`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ limits: { aiCredits: n } }) });
+    if (!r.ok) throw new Error(`setting Alice's credits failed: ${r.status} ${await r.text()}`);
+  };
+  await credits(0);
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.reload();
+  await page.waitForFunction(() => window.sharedcopper?.collab && !document.getElementById("assistant-panel").hidden, null, { timeout: 120000 });
+  if (await ev(() => document.getElementById("assistant-panel").classList.contains("collapsed"))) await page.locator("#assistant-panel .panel-toggle").click();
+  const none = await ev(() => {
+    const input = document.querySelector("#assistant-body .assistant-input");
+    return { meter: document.querySelector("#assistant-body .assistant-meter").textContent, placeholder: input.placeholder, disabled: input.disabled };
+  });
+  await shot("no-credits", "#assistant-panel");
+  const usagePage = await context.newPage();
+  await usagePage.goto(`${base}/alice#usage`);
+  const row = usagePage.locator('#usage [data-quota="aiCredits"]');
+  await row.waitFor();
+  const usageRow = await row.evaluate((e) => ({ amount: e.querySelector(".quota-amount").textContent, note: e.querySelector(".quota-note").textContent, meter: !!e.querySelector("[role=meter]") }));
+  await usagePage.locator("#usage").screenshot({ path: join(out, "no-credits-usage.png") });
+  await usagePage.close();
+  step({
+    name: "no credits at all: the panel and the Usage card say so, with no reset to wait for",
+    ok:
+      none.meter === "Your account doesn't get Assistant credits · Usage" &&
+      none.disabled &&
+      none.placeholder === "You need credits to ask" &&
+      usageRow.amount === "5 credits used · none left" &&
+      !usageRow.meter &&
+      /doesn't get Assistant credits/.test(usageRow.note),
+    note: JSON.stringify({ none, usageRow }),
+  });
+
+  // ---- 7. The board's org turns the assistant off
+  await credits(100);
+  const status = (doc) => fetch(`${base}/api/ai?doc=${doc}`, { headers: { cookie } }).then((r) => r.json());
+  const ask = (doc) => fetch(`${base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ doc, question: "Review the other board" }) });
+  const onBefore = await status(id);
+  const ownerContext = await browser.newContext(signedIn({ viewport: { width: 1280, height: 860 } }));
+  const orgPage = await ownerContext.newPage();
+  await orgPage.goto(`${base}/${TEST_ORG}`);
+  const block = orgPage.locator("#ai-assistant");
+  await block.getByRole("switch").click();
+  await block.getByRole("status").filter({ hasText: "Saved." }).waitFor();
+  await orgPage.locator("#settings").screenshot({ path: join(out, "org-switch.png") });
+  await ownerContext.close();
+  const offNow = await status(id);
+  const askedOff = await ask(id);
+  const askedOffBody = await askedOff.text();
+  const sentOff = requests.length;
+  const heard = page.waitForResponse((r) => r.url().includes("/api/ai?doc="), { timeout: 60000 });
+  await page.reload();
+  await heard;
+  await page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
+  const hidden = await ev(() => document.getElementById("assistant-panel").hidden);
+  // From a board of her own, whose org has it on: the script's run_drc names the first board
+  const own = new FormData();
+  own.set("pcb", new Blob([await readFile(boardPath)]), basename(boardPath));
+  own.set("org", "alice");
+  const ownUp = await fetch(`${base}/api/boards`, { method: "POST", body: own, headers: { cookie } });
+  if (!ownUp.ok) throw new Error(`Alice's upload failed: ${ownUp.status} ${await ownUp.text()}`);
+  const other = await (await ask((await ownUp.json()).id)).text();
+  const otherResult = requests.at(-1).body.messages.at(-1).content.find((c) => c.type === "tool_result");
+  step({
+    name: "the org's switch: the section gone, asking refused with nothing sent, and its board out of reach from another org's",
+    ok:
+      onBefore.on === true &&
+      offNow.on === false &&
+      offNow.why === "org-off" &&
+      askedOff.status === 403 &&
+      /turned off for this organization/.test(askedOffBody) &&
+      sentOff === 2 &&
+      hidden &&
+      requests.length === 4 &&
+      otherResult?.is_error === true &&
+      JSON.stringify(otherResult.content).includes(`no board ${id}`) &&
+      /event: done/.test(other),
+    note: JSON.stringify({ onBefore: onBefore.on, offNow, asked: [askedOff.status, askedOffBody], sentOff, hidden, requests: requests.length, otherResult }),
+  });
 } catch (e) {
   result.error = String(e?.stack ?? e);
   console.error(`FAIL ${result.error}`);
