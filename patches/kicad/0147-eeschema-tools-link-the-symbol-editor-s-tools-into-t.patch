@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 05:10:09 -0800
+Subject: [PATCH] eeschema tools: link the symbol editor's tools into the
+ headless core
+
+Leave out the edit tool's handlers that open the editor's dialogs, which the
+headless core isn't built with.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/symbol_editor_edit_tool.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/eeschema/tools/symbol_editor_edit_tool.cpp b/eeschema/tools/symbol_editor_edit_tool.cpp
+index 9734e1bb14b6994c020e18f8830977a00797c47d..2c6186d8ec3b2cc9418d87b98a0a2ef3bf524fbc 100644
+--- a/eeschema/tools/symbol_editor_edit_tool.cpp
++++ b/eeschema/tools/symbol_editor_edit_tool.cpp
+@@ -1836,12 +1836,17 @@ void SYMBOL_EDITOR_EDIT_TOOL::setTransitions()
+     Go( &SYMBOL_EDITOR_EDIT_TOOL::Increment,          ACTIONS::incrementSecondary.MakeEvent() );
+     Go( &SYMBOL_EDITOR_EDIT_TOOL::Increment,          ACTIONS::decrementSecondary.MakeEvent() );
+ 
++#ifndef KICAD_WEB_CORE
++    // The handlers left out of the headless core open the editor's dialogs.
+     Go( &SYMBOL_EDITOR_EDIT_TOOL::Properties,         SCH_ACTIONS::properties.MakeEvent() );
+     Go( &SYMBOL_EDITOR_EDIT_TOOL::Properties,         SCH_ACTIONS::symbolProperties.MakeEvent() );
+     Go( &SYMBOL_EDITOR_EDIT_TOOL::EditSymbolPinMaps,  SCH_ACTIONS::editSymbolPinMaps.MakeEvent() );
+     Go( &SYMBOL_EDITOR_EDIT_TOOL::PinTable,           SCH_ACTIONS::pinTable.MakeEvent() );
++#endif
+     Go( &SYMBOL_EDITOR_EDIT_TOOL::ConvertStackedPins, SCH_ACTIONS::convertStackedPins.MakeEvent() );
+     Go( &SYMBOL_EDITOR_EDIT_TOOL::ExplodeStackedPin,  SCH_ACTIONS::explodeStackedPin.MakeEvent() );
++#ifndef KICAD_WEB_CORE
+     Go( &SYMBOL_EDITOR_EDIT_TOOL::UpdateSymbolFields, SCH_ACTIONS::updateSymbolFields.MakeEvent() );
++#endif
+     // clang-format on
+ }

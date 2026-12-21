@@ -1,0 +1,1393 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 04:36:25 -0800
+Subject: [PATCH] Pin table: rows, values, numbers and CSV data without the
+ dialog
+
+Move the pin table's formatter, comparison, new pins, grouped renumbering,
+import and export out of DIALOG_LIB_EDIT_PIN_TABLE into PIN_TABLE, for a
+host with a table of its own. A pin added by renumbering grouped pins now
+keeps their body style, as a pin added with the + button does.
+
+Assisted-by: Claude Code
+---
+ eeschema/CMakeLists.txt                       |   1 +
+ .../dialogs/dialog_lib_edit_pin_table.cpp     | 561 +-----------------
+ eeschema/dialogs/dialog_lib_edit_pin_table.h  |  22 +-
+ eeschema/pin_table.cpp                        | 545 +++++++++++++++++
+ eeschema/pin_table.h                          | 118 ++++
+ 5 files changed, 683 insertions(+), 564 deletions(-)
+ create mode 100644 eeschema/pin_table.cpp
+ create mode 100644 eeschema/pin_table.h
+
+diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
+index d8aa2c5414f570cec35c3a04d03dde46545e4e88..a5da393c7bd61046ff7c09e91074bdeba6898b68 100644
+--- a/eeschema/CMakeLists.txt
++++ b/eeschema/CMakeLists.txt
+@@ -479,6 +479,7 @@ set( EESCHEMA_SRCS
+     link_imported_footprints.cpp
+     menubar.cpp
+     net_navigator.cpp
++    pin_table.cpp
+     picksymbol.cpp
+     pin_layout_cache.cpp
+     pin_type.cpp
+diff --git a/eeschema/dialogs/dialog_lib_edit_pin_table.cpp b/eeschema/dialogs/dialog_lib_edit_pin_table.cpp
+index dafc743091728352a84c108f3b22015d23274c5c..c923153bbc730108b0805352073e4e62f088d1da 100644
+--- a/eeschema/dialogs/dialog_lib_edit_pin_table.cpp
++++ b/eeschema/dialogs/dialog_lib_edit_pin_table.cpp
+@@ -22,9 +22,7 @@
+ #include <wx/filedlg.h>
+ #include <wx/wfstream.h>
+ #include <wx/msgdlg.h>
+-#include <wx/tokenzr.h>
+ 
+-#include <column_formatter.h>
+ #include <grid_tricks.h>
+ #include <richio.h>
+ #include <sch_pin.h>
+@@ -53,249 +51,6 @@
+ #include <string_utils.h>
+ 
+ 
+-/**
+- * Get the label for a given column in the pin table.
+- *
+- * This string is NOT translated.
+- */
+-static wxString GetPinTableColLabel( int aCol )
+-{
+-    switch( aCol )
+-    {
+-    case COL_PIN_COUNT:    return _HKI( "Count" );
+-    case COL_NUMBER:       return _HKI( "Number" );
+-    case COL_NAME:         return _HKI( "Name" );
+-    case COL_TYPE:         return _HKI( "Electrical Type" );
+-    case COL_SHAPE:        return _HKI( "Graphic Style" );
+-    case COL_ORIENTATION:  return _HKI( "Orientation" );
+-    case COL_NUMBER_SIZE:  return _HKI( "Number Text Size" );
+-    case COL_NAME_SIZE:    return _HKI( "Name Text Size" );
+-    case COL_LENGTH:       return _HKI( "Length" );
+-    case COL_POSX:         return _HKI( "X Position" );
+-    case COL_POSY:         return _HKI( "Y Position" );
+-    case COL_VISIBLE:      return _HKI( "Visible" );
+-    case COL_UNIT:         return _HKI( "Unit" );
+-    case COL_BODY_STYLE:   return _HKI( "Body Style" );
+-    default:               wxFAIL; return wxEmptyString;
+-    }
+-}
+-
+-
+-static COL_ORDER GetColTypeForString( const wxString& aStr )
+-{
+-    for( int i = 0; i < COL_COUNT; i++ )
+-    {
+-        if( MatchTranslationOrNative( aStr, GetPinTableColLabel( i ), false ) )
+-            return (COL_ORDER) i;
+-    }
+-    return COL_COUNT;
+-}
+-
+-/**
+- * Class that handles conversion of various pin data fields into strings for display in the
+- * UI or serialisation to formats like CSV.
+- */
+-class PIN_INFO_FORMATTER : public COLUMN_FORMATTER
+-{
+-public:
+-    PIN_INFO_FORMATTER( UNITS_PROVIDER& aUnitsProvider, bool aIncludeUnits, BOOL_FORMAT aBoolFormat,
+-                        REPORTER& aReporter ) :
+-            COLUMN_FORMATTER( aUnitsProvider, aIncludeUnits, aBoolFormat, aReporter )
+-    {
+-    }
+-
+-    wxString Format( const SCH_PIN& aPin, int aFieldId ) const
+-    {
+-        switch( aFieldId )
+-        {
+-        case COL_NAME:
+-            return aPin.GetName();
+-
+-        case COL_NUMBER:
+-            return aPin.GetNumber();
+-
+-        case COL_TYPE:
+-            return PinTypeNames()[static_cast<int>( aPin.GetType() )];
+-
+-        case COL_SHAPE:
+-            return PinShapeNames()[static_cast<int>( aPin.GetShape() )];
+-
+-        case COL_ORIENTATION:
+-        {
+-            const int index = PinOrientationIndex( aPin.GetOrientation() );
+-
+-            if( index >= 0)
+-                return PinOrientationNames()[ index ];
+-
+-            return wxEmptyString;
+-        }
+-
+-        case COL_NUMBER_SIZE:
+-            return m_unitsProvider.StringFromValue( aPin.GetNumberTextSize(), m_includeUnits );
+-
+-        case COL_NAME_SIZE:
+-            return m_unitsProvider.StringFromValue( aPin.GetNameTextSize(), m_includeUnits );
+-
+-        case COL_LENGTH:
+-            return m_unitsProvider.StringFromValue( aPin.GetLength(), m_includeUnits );
+-
+-        case COL_POSX:
+-            return m_unitsProvider.StringFromValue( aPin.GetPosition().x, m_includeUnits );
+-
+-        case COL_POSY:
+-            return m_unitsProvider.StringFromValue( aPin.GetPosition().y, m_includeUnits );
+-
+-        case COL_VISIBLE:
+-            return stringFromBool( aPin.IsVisible() );
+-
+-        case COL_UNIT:
+-            if( const SYMBOL* parent = aPin.GetParentSymbol() )
+-            {
+-                if( !parent->IsMultiUnit() )
+-                    return wxGetTranslation( UNITS_ALL );
+-            }
+-
+-            if( aPin.GetUnit() == ALL_UNITS )
+-                return wxGetTranslation( UNITS_ALL );
+-            else
+-                return aPin.GetUnitDisplayName( aPin.GetUnit(), true );
+-
+-        case COL_BODY_STYLE:
+-            if( const SYMBOL* parent = aPin.GetParentSymbol() )
+-            {
+-                if( !parent->IsMultiBodyStyle() )
+-                    return wxGetTranslation( UNITS_ALL );
+-            }
+-
+-            if( aPin.GetBodyStyle() == ALL_BODY_STYLES )
+-                return wxGetTranslation( DEMORGAN_ALL );
+-            else
+-                return aPin.GetBodyStyleDescription( aPin.GetBodyStyle(), true );
+-
+-        default:
+-            wxFAIL_MSG( wxString::Format( "Invalid field id %d", aFieldId ) );
+-            return wxEmptyString;
+-        }
+-    }
+-
+-    /**
+-     * Update the pin from the given col/string.
+-     *
+-     * How much this should follow the format is debatable, but for now it's fairly permissive
+-     * (e.g. bools import as 0/1 and no/yes).
+-     */
+-    void UpdatePin( SCH_PIN& aPin, const wxString& aValue, int aFieldId, const LIB_SYMBOL& aSymbol ) const
+-    {
+-        switch( aFieldId )
+-        {
+-        case COL_NUMBER:
+-            aPin.SetNumber( aValue );
+-            break;
+-
+-        case COL_NAME:
+-            aPin.SetName( aValue );
+-            break;
+-
+-        case COL_TYPE:
+-            if( PinTypeNames().Index( aValue, false ) != wxNOT_FOUND )
+-                aPin.SetType( (ELECTRICAL_PINTYPE) PinTypeNames().Index( aValue, false ) );
+-
+-            break;
+-
+-        case COL_SHAPE:
+-            if( PinShapeNames().Index( aValue, false ) != wxNOT_FOUND )
+-                aPin.SetShape( (GRAPHIC_PINSHAPE) PinShapeNames().Index( aValue, false ) );
+-
+-            break;
+-
+-        case COL_ORIENTATION:
+-            if( PinOrientationNames().Index( aValue, false ) != wxNOT_FOUND )
+-                aPin.SetOrientation( (PIN_ORIENTATION) PinOrientationNames().Index( aValue, false ) );
+-
+-            break;
+-
+-        case COL_NUMBER_SIZE:
+-            aPin.SetNumberTextSize( m_unitsProvider.ValueFromString( aValue ) );
+-            break;
+-
+-        case COL_NAME_SIZE:
+-            aPin.SetNameTextSize( m_unitsProvider.ValueFromString( aValue ) );
+-            break;
+-
+-        case COL_LENGTH:
+-            aPin.ChangeLength( m_unitsProvider.ValueFromString( aValue ) );
+-            break;
+-
+-        case COL_POSX:
+-            aPin.SetPosition( VECTOR2I( m_unitsProvider.ValueFromString( aValue ), aPin.GetPosition().y ) );
+-            break;
+-
+-        case COL_POSY:
+-            aPin.SetPosition( VECTOR2I( aPin.GetPosition().x, m_unitsProvider.ValueFromString( aValue ) ) );
+-            break;
+-
+-        case COL_VISIBLE:
+-            aPin.SetVisible(boolFromString( aValue, m_reporter ) );
+-            break;
+-
+-        case COL_UNIT:
+-            if( const SYMBOL* parent = aPin.GetParentSymbol() )
+-            {
+-                if( !parent->IsMultiUnit() )
+-                    break;
+-            }
+-
+-            if( MatchTranslationOrNative( aValue, UNITS_ALL, false ) )
+-            {
+-                aPin.SetUnit( 0 );
+-                break;
+-            }
+-
+-            for( int i = 1; i <= aSymbol.GetUnitCount(); i++ )
+-            {
+-                if( aValue == aPin.GetUnitDisplayName( i, true )
+-                        || aValue == aPin.GetUnitDisplayName( i, false ) )
+-                {
+-                    aPin.SetUnit( i );
+-                    break;
+-                }
+-            }
+-
+-            break;
+-
+-        case COL_BODY_STYLE:
+-            if( const SYMBOL* parent = aPin.GetParentSymbol() )
+-            {
+-                if( !parent->IsMultiBodyStyle() )
+-                    break;
+-            }
+-
+-            if( MatchTranslationOrNative( aValue, DEMORGAN_ALL, false ) )
+-            {
+-                aPin.SetBodyStyle( 0 );
+-                break;
+-            }
+-
+-            for( int i = 1; i <= aSymbol.GetBodyStyleCount(); i++ )
+-            {
+-                if( aValue == aPin.GetBodyStyleDescription( i, true )
+-                        || aValue == aPin.GetBodyStyleDescription( i, false ) )
+-                {
+-                    aPin.SetBodyStyle( i );
+-                    break;
+-                }
+-            }
+-
+-            break;
+-
+-        default:
+-            wxFAIL_MSG( wxString::Format( "Invalid field id %d", aFieldId ) );
+-            break;
+-        }
+-    }
+-};
+-
+-
+ class PIN_TABLE_DATA_MODEL : public WX_GRID_TABLE_BASE
+ {
+ public:
+@@ -337,7 +92,7 @@ public:
+ 
+     wxString GetColLabelValue( int aCol ) override
+     {
+-        return wxGetTranslation( GetPinTableColLabel( aCol ) );
++        return wxGetTranslation( PIN_TABLE::GetColLabel( aCol ) );
+     }
+ 
+     bool IsEmptyCell( int row, int col ) override
+@@ -357,49 +112,7 @@ public:
+                 return it->second;
+         }
+ 
+-        return GetValue( m_rows[ aRow ], aCol, m_frame );
+-    }
+-
+-    static wxString GetValue( const std::vector<SCH_PIN*>& pins, int aCol, EDA_DRAW_FRAME* aParentFrame )
+-    {
+-        wxString fieldValue;
+-
+-        if( pins.empty() )
+-            return fieldValue;
+-
+-        NULL_REPORTER      reporter;
+-        PIN_INFO_FORMATTER formatter( *aParentFrame, true, PIN_INFO_FORMATTER::BOOL_FORMAT::ZERO_ONE, reporter );
+-
+-        for( const SCH_PIN* pin : pins )
+-        {
+-            wxString val;
+-            switch( aCol )
+-            {
+-            case COL_PIN_COUNT:
+-                val << pins.size();
+-                break;
+-            default:
+-                val << formatter.Format( *pin, aCol );
+-                break;
+-            }
+-
+-            if( aCol == COL_NUMBER )
+-            {
+-                if( fieldValue.length() )
+-                    fieldValue += wxT( ", " );
+-
+-                fieldValue += val;
+-            }
+-            else
+-            {
+-                if( !fieldValue.Length() )
+-                    fieldValue = val;
+-                else if( val != fieldValue )
+-                    fieldValue = INDETERMINATE_STATE;
+-            }
+-        }
+-
+-        return fieldValue;
++        return PIN_TABLE::GetValue( m_rows[ aRow ], aCol, *m_frame );
+     }
+ 
+     void SetValue( int aRow, int aCol, const wxString &aValue ) override
+@@ -436,63 +149,15 @@ public:
+         // remove pins based on the comma separated list of pins.
+         if( aCol == COL_NUMBER && m_pinTable->IsDisplayGrouped() )
+         {
+-            wxStringTokenizer tokenizer( value, "," );
+-            size_t            i = 0;
+-
+-            while( tokenizer.HasMoreTokens() )
+-            {
+-                wxString pinName = tokenizer.GetNextToken();
+-
+-                // Trim whitespace from both ends of the string
+-                pinName.Trim( true ).Trim( false );
+-
+-                if( i < pins.size() )
+-                {
+-                    // Renumber the existing pins
+-                    pins.at( i )->SetNumber( pinName );
+-                }
+-                else
+-                {
+-                    // Create new pins
+-                    SCH_PIN* newPin = new SCH_PIN( this->m_symbol );
+-                    SCH_PIN* last = pins.back();
+-
+-                    newPin->SetNumber( pinName );
+-                    newPin->SetName( last->GetName() );
+-                    newPin->SetOrientation( last->GetOrientation() );
+-                    newPin->SetType( last->GetType() );
+-                    newPin->SetShape( last->GetShape() );
+-                    newPin->SetUnit( last->GetUnit() );
+-
+-                    VECTOR2I pos = last->GetPosition();
+-
+-                    if( SYMBOL_EDITOR_SETTINGS* cfg = GetAppSettings<SYMBOL_EDITOR_SETTINGS>( "symbol_editor" ) )
+-                    {
+-                        if( last->GetOrientation() == PIN_ORIENTATION::PIN_LEFT
+-                            || last->GetOrientation() == PIN_ORIENTATION::PIN_RIGHT )
+-                        {
+-                            pos.y -= schIUScale.MilsToIU( cfg->m_Repeat.pin_step );
+-                        }
+-                        else
+-                        {
+-                            pos.x += schIUScale.MilsToIU( cfg->m_Repeat.pin_step );
+-                        }
+-                    }
+-
+-                    newPin->SetPosition( pos );
+-
+-                    pins.push_back( newPin );
+-                    m_pinTable->AddPin( newPin );
+-                }
+-
+-                i++;
+-            }
+-
+-            while( pins.size() > i )
+-            {
+-                m_pinTable->RemovePin( pins.back() );
+-                pins.pop_back();
+-            }
++            PIN_TABLE::SetNumbers( pins, value, *m_symbol,
++                                   [this]( SCH_PIN* aPin )
++                                   {
++                                       m_pinTable->AddPin( aPin );
++                                   },
++                                   [this]( SCH_PIN* aPin )
++                                   {
++                                       m_pinTable->RemovePin( aPin );
++                                   } );
+ 
+             m_rows[aRow] = pins;
+             m_edited = true;
+@@ -509,73 +174,6 @@ public:
+         m_edited = true;
+     }
+ 
+-    static int findRow( const std::vector<std::vector<SCH_PIN*>>& aRowSet, const wxString& aName )
+-    {
+-        for( size_t i = 0; i < aRowSet.size(); ++i )
+-        {
+-            if( aRowSet[ i ][ 0 ] && aRowSet[ i ][ 0 ]->GetName() == aName )
+-                return i;
+-        }
+-
+-        return -1;
+-    }
+-
+-    static bool compare( const std::vector<SCH_PIN*>& lhs, const std::vector<SCH_PIN*>& rhs,
+-                         int sortCol, bool ascending, EDA_DRAW_FRAME* parentFrame )
+-    {
+-        wxString lhStr = GetValue( lhs, sortCol, parentFrame );
+-        wxString rhStr = GetValue( rhs, sortCol, parentFrame );
+-
+-        if( lhStr == rhStr )
+-        {
+-            // Secondary sort key is always COL_NUMBER
+-            sortCol = COL_NUMBER;
+-            lhStr = GetValue( lhs, sortCol, parentFrame );
+-            rhStr = GetValue( rhs, sortCol, parentFrame );
+-        }
+-
+-        bool res;
+-
+-        // N.B. To meet the iterator sort conditions, we cannot simply invert the truth
+-        // to get the opposite sort.  i.e. ~(a<b) != (a>b)
+-        auto cmp =
+-                [ ascending ]( const auto a, const auto b )
+-                {
+-                    if( ascending )
+-                        return a < b;
+-                    else
+-                        return b < a;
+-                };
+-
+-        switch( sortCol )
+-        {
+-        case COL_NUMBER:
+-        case COL_NAME:
+-            res = cmp( PIN_NUMBERS::Compare( lhStr, rhStr ), 0 );
+-            break;
+-
+-        case COL_NUMBER_SIZE:
+-        case COL_NAME_SIZE:
+-            res = cmp( parentFrame->ValueFromString( lhStr ), parentFrame->ValueFromString( rhStr ) );
+-            break;
+-
+-        case COL_LENGTH:
+-        case COL_POSX:
+-        case COL_POSY:
+-            res = cmp( parentFrame->ValueFromString( lhStr ), parentFrame->ValueFromString( rhStr ) );
+-            break;
+-
+-        case COL_VISIBLE:
+-        case COL_UNIT:
+-        case COL_BODY_STYLE:
+-        default:
+-            res = cmp( StrNumCmp( lhStr, rhStr ), 0 );
+-            break;
+-        }
+-
+-        return res;
+-    }
+-
+     void RebuildRows( const std::vector<SCH_PIN*>& aPins, bool groupByName, bool groupBySelection )
+     {
+         WX_GRID* grid = dynamic_cast<WX_GRID*>( GetView() );
+@@ -659,7 +257,7 @@ public:
+                 int rowIndex = -1;
+ 
+                 if( groupByName )
+-                    rowIndex = findRow( m_rows, pin->GetName() );
++                    rowIndex = PIN_TABLE::FindRow( m_rows, pin->GetName() );
+                 else if( groupBySelection && ( pin->GetFlags() & CANDIDATE ) )
+                     rowIndex = 0;
+ 
+@@ -707,7 +305,7 @@ public:
+                    [ aSortCol, ascending, this ]( const std::vector<SCH_PIN*>& lhs,
+                                                   const std::vector<SCH_PIN*>& rhs ) -> bool
+                    {
+-                       return compare( lhs, rhs, aSortCol, ascending, m_frame );
++                       return PIN_TABLE::Compare( lhs, rhs, aSortCol, ascending, *m_frame );
+                    } );
+     }
+ 
+@@ -1064,35 +662,9 @@ void DIALOG_LIB_EDIT_PIN_TABLE::OnAddRow( wxCommandEvent& event )
+     m_grid->OnAddRow(
+             [&]() -> std::pair<int, int>
+             {
+-                SCH_PIN* newPin = new SCH_PIN( this->m_symbol );
+-
+                 // Copy the settings of the last pin onto the new pin.
+-                if( m_pins.size() > 0 )
+-                {
+-                    SCH_PIN* last = m_pins.back();
+-
+-                    newPin->SetOrientation( last->GetOrientation() );
+-                    newPin->SetType( last->GetType() );
+-                    newPin->SetShape( last->GetShape() );
+-                    newPin->SetUnit( last->GetUnit() );
+-                    newPin->SetBodyStyle( last->GetBodyStyle() );
+-
+-                    VECTOR2I pos = last->GetPosition();
+-
+-                    SYMBOL_EDITOR_SETTINGS* cfg = m_editFrame->GetSettings();
+-
+-                    if( last->GetOrientation() == PIN_ORIENTATION::PIN_LEFT
+-                        || last->GetOrientation() == PIN_ORIENTATION::PIN_RIGHT )
+-                    {
+-                        pos.y -= schIUScale.MilsToIU( cfg->m_Repeat.pin_step );
+-                    }
+-                    else
+-                    {
+-                        pos.x += schIUScale.MilsToIU( cfg->m_Repeat.pin_step );
+-                    }
+-
+-                    newPin->SetPosition( pos );
+-                }
++                SCH_PIN* newPin =
++                        PIN_TABLE::NewPin( *m_symbol, m_pins.empty() ? nullptr : m_pins.back() ).release();
+ 
+                 m_pins.push_back( newPin );
+ 
+@@ -1302,70 +874,12 @@ void DIALOG_LIB_EDIT_PIN_TABLE::OnImportButtonClick( wxCommandEvent& event )
+ 
+     WX_STRING_REPORTER reporter;
+ 
+-    PIN_INFO_FORMATTER fmt( *m_editFrame, false, PIN_INFO_FORMATTER::BOOL_FORMAT::TRUE_FALSE, reporter );
+-
+-    auto updateFn =
+-            [&]( SCH_PIN& aPin, const wxString& aVal, COL_ORDER aCol )
+-            {
+-                fmt.UpdatePin( aPin, aVal, aCol, *m_symbol );
+-            };
+-
+-    auto createFn =
+-            []( LIB_SYMBOL& aSym )
+-            {
+-                return std::make_unique<SCH_PIN>( &aSym );
+-            };
+-
+-    auto colLabelToEnumFn =
+-            []( const wxString& aStr ) -> COL_ORDER
+-            {
+-                return GetColTypeForString( aStr );
+-            };
+-
+     std::optional<std::vector<std::vector<wxString>>> csvData = ReadTableFromFileOrClipboard( *m_editFrame, fromFile );
+ 
+     std::vector<std::unique_ptr<SCH_PIN>> newPins;
+ 
+-    if( csvData && csvData->size() >= 2 )
+-    {
+-        std::vector<COL_ORDER> headerCols;
+-        wxArrayString          unknownHeaders;
+-
+-        for( const wxString& label : ( *csvData )[0] )
+-        {
+-            COL_ORDER col = colLabelToEnumFn( label );
+-
+-            if( col >= COL_COUNT )
+-                unknownHeaders.push_back( label );
+-
+-            headerCols.push_back( col );
+-        }
+-
+-        if( !unknownHeaders.IsEmpty() )
+-        {
+-            wxString msg = wxString::Format( _( "Unknown columns in data: %s. These columns will be ignored." ),
+-                                             AccumulateDescriptions( unknownHeaders ) );
+-            reporter.Report( msg, RPT_SEVERITY_ERROR );
+-        }
+-
+-        for( size_t i = 1; i < csvData->size(); ++i )
+-        {
+-            const std::vector<wxString>& cols = ( *csvData )[i];
+-            std::unique_ptr<SCH_PIN>     item = createFn( *m_symbol );
+-
+-            size_t maxCol = std::min( headerCols.size(), cols.size() );
+-
+-            for( size_t j = 0; j < maxCol; ++j )
+-            {
+-                if( headerCols[j] == COL_COUNT )
+-                    continue;
+-
+-                updateFn( *item, cols[j], headerCols[j] );
+-            }
+-
+-            newPins.emplace_back( std::move( item ) );
+-        }
+-    }
++    if( csvData )
++        newPins = PIN_TABLE::Import( *csvData, *m_symbol, *m_editFrame, reporter );
+ 
+     if( reporter.HasMessage() )
+     {
+@@ -1439,46 +953,7 @@ void DIALOG_LIB_EDIT_PIN_TABLE::OnExportButtonClick( wxCommandEvent& event )
+         pinsToExport = m_pins;
+     }
+ 
+-    static const std::vector<COL_ORDER> exportCols {
+-        COL_NUMBER,
+-        COL_NAME,
+-        COL_TYPE,
+-        COL_SHAPE,
+-        COL_ORIENTATION,
+-        COL_NUMBER_SIZE,
+-        COL_NAME_SIZE,
+-        COL_LENGTH,
+-        COL_POSX,
+-        COL_POSY,
+-        COL_VISIBLE,
+-        COL_UNIT,
+-        COL_BODY_STYLE,
+-    };
+-
+-    NULL_REPORTER      reporter;
+-    PIN_INFO_FORMATTER fmt( *m_editFrame, false, PIN_INFO_FORMATTER::BOOL_FORMAT::TRUE_FALSE, reporter );
+-
+-    std::vector<std::vector<wxString>> table;
+-    table.reserve( pinsToExport.size() + 1 );
+-
+-    std::vector<wxString> header;
+-    header.reserve( exportCols.size() );
+-
+-    for( COL_ORDER col : exportCols )
+-        header.emplace_back( wxGetTranslation( GetPinTableColLabel( static_cast<int>( col ) ) ) );
+-
+-    table.emplace_back( std::move( header ) );
+-
+-    for( const SCH_PIN* pin : pinsToExport )
+-    {
+-        std::vector<wxString>& row = table.emplace_back();
+-        row.reserve( exportCols.size() );
+-
+-        for( COL_ORDER col : exportCols )
+-            row.emplace_back( fmt.Format( *pin, static_cast<int>( col ) ) );
+-    }
+-
+-    WriteTableToFileOrClipboard( filePath, table );
++    WriteTableToFileOrClipboard( filePath, PIN_TABLE::Export( pinsToExport, *m_editFrame ) );
+ }
+ 
+ 
+diff --git a/eeschema/dialogs/dialog_lib_edit_pin_table.h b/eeschema/dialogs/dialog_lib_edit_pin_table.h
+index 890cdefbc9547ff5604c91a96860b38db50d2f91..08913171c1af0b9be3104869c14f96fabae97b88 100644
+--- a/eeschema/dialogs/dialog_lib_edit_pin_table.h
++++ b/eeschema/dialogs/dialog_lib_edit_pin_table.h
+@@ -18,30 +18,10 @@
+  */
+ 
+ #include "dialog_lib_edit_pin_table_base.h"
++#include <pin_table.h>
+ 
+ #include <sch_pin.h>
+ 
+-enum COL_ORDER
+-{
+-    COL_PIN_COUNT,
+-    COL_NUMBER,
+-    COL_NAME,
+-    COL_TYPE,
+-    COL_SHAPE,
+-    COL_ORIENTATION,
+-    COL_NUMBER_SIZE,
+-    COL_NAME_SIZE,
+-    COL_LENGTH,
+-    COL_POSX,
+-    COL_POSY,
+-    COL_VISIBLE,
+-    COL_UNIT,
+-    COL_BODY_STYLE,
+-
+-    COL_COUNT // keep as last
+-};
+-
+-
+ class ACTION_MENU;
+ class PIN_TABLE_DATA_MODEL;
+ class SYMBOL_EDIT_FRAME;
+diff --git a/eeschema/pin_table.cpp b/eeschema/pin_table.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a947ef5d462d9542d1c9aa1944c36012cdb5055a
+--- /dev/null
++++ b/eeschema/pin_table.cpp
+@@ -0,0 +1,545 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "pin_table.h"
++
++#include <wx/tokenzr.h>
++
++#include <base_units.h>
++#include <lib_symbol.h>
++#include <pin_numbers.h>
++#include <sch_pin.h>
++#include <settings/settings_manager.h>
++#include <string_utils.h>
++#include <symbol_edit_frame.h>
++#include <symbol_editor_settings.h>
++#include <widgets/ui_common.h>
++
++
++/**
++ * Get the label for a given column in the pin table.
++ *
++ * This string is NOT translated.
++ */
++wxString PIN_TABLE::GetColLabel( int aCol )
++{
++    switch( aCol )
++    {
++    case COL_PIN_COUNT:    return _HKI( "Count" );
++    case COL_NUMBER:       return _HKI( "Number" );
++    case COL_NAME:         return _HKI( "Name" );
++    case COL_TYPE:         return _HKI( "Electrical Type" );
++    case COL_SHAPE:        return _HKI( "Graphic Style" );
++    case COL_ORIENTATION:  return _HKI( "Orientation" );
++    case COL_NUMBER_SIZE:  return _HKI( "Number Text Size" );
++    case COL_NAME_SIZE:    return _HKI( "Name Text Size" );
++    case COL_LENGTH:       return _HKI( "Length" );
++    case COL_POSX:         return _HKI( "X Position" );
++    case COL_POSY:         return _HKI( "Y Position" );
++    case COL_VISIBLE:      return _HKI( "Visible" );
++    case COL_UNIT:         return _HKI( "Unit" );
++    case COL_BODY_STYLE:   return _HKI( "Body Style" );
++    default:               wxFAIL; return wxEmptyString;
++    }
++}
++
++
++COL_ORDER PIN_TABLE::GetColForLabel( const wxString& aStr )
++{
++    for( int i = 0; i < COL_COUNT; i++ )
++    {
++        if( MatchTranslationOrNative( aStr, GetColLabel( i ), false ) )
++            return (COL_ORDER) i;
++    }
++    return COL_COUNT;
++}
++
++
++wxString PIN_INFO_FORMATTER::Format( const SCH_PIN& aPin, int aFieldId ) const
++{
++    switch( aFieldId )
++    {
++    case COL_NAME:
++        return aPin.GetName();
++
++    case COL_NUMBER:
++        return aPin.GetNumber();
++
++    case COL_TYPE:
++        return PinTypeNames()[static_cast<int>( aPin.GetType() )];
++
++    case COL_SHAPE:
++        return PinShapeNames()[static_cast<int>( aPin.GetShape() )];
++
++    case COL_ORIENTATION:
++    {
++        const int index = PinOrientationIndex( aPin.GetOrientation() );
++
++        if( index >= 0)
++            return PinOrientationNames()[ index ];
++
++        return wxEmptyString;
++    }
++
++    case COL_NUMBER_SIZE:
++        return m_unitsProvider.StringFromValue( aPin.GetNumberTextSize(), m_includeUnits );
++
++    case COL_NAME_SIZE:
++        return m_unitsProvider.StringFromValue( aPin.GetNameTextSize(), m_includeUnits );
++
++    case COL_LENGTH:
++        return m_unitsProvider.StringFromValue( aPin.GetLength(), m_includeUnits );
++
++    case COL_POSX:
++        return m_unitsProvider.StringFromValue( aPin.GetPosition().x, m_includeUnits );
++
++    case COL_POSY:
++        return m_unitsProvider.StringFromValue( aPin.GetPosition().y, m_includeUnits );
++
++    case COL_VISIBLE:
++        return stringFromBool( aPin.IsVisible() );
++
++    case COL_UNIT:
++        if( const SYMBOL* parent = aPin.GetParentSymbol() )
++        {
++            if( !parent->IsMultiUnit() )
++                return wxGetTranslation( UNITS_ALL );
++        }
++
++        if( aPin.GetUnit() == ALL_UNITS )
++            return wxGetTranslation( UNITS_ALL );
++        else
++            return aPin.GetUnitDisplayName( aPin.GetUnit(), true );
++
++    case COL_BODY_STYLE:
++        if( const SYMBOL* parent = aPin.GetParentSymbol() )
++        {
++            if( !parent->IsMultiBodyStyle() )
++                return wxGetTranslation( UNITS_ALL );
++        }
++
++        if( aPin.GetBodyStyle() == ALL_BODY_STYLES )
++            return wxGetTranslation( DEMORGAN_ALL );
++        else
++            return aPin.GetBodyStyleDescription( aPin.GetBodyStyle(), true );
++
++    default:
++        wxFAIL_MSG( wxString::Format( "Invalid field id %d", aFieldId ) );
++        return wxEmptyString;
++    }
++}
++
++
++void PIN_INFO_FORMATTER::UpdatePin( SCH_PIN& aPin, const wxString& aValue, int aFieldId,
++                                    const LIB_SYMBOL& aSymbol ) const
++{
++    switch( aFieldId )
++    {
++    case COL_NUMBER:
++        aPin.SetNumber( aValue );
++        break;
++
++    case COL_NAME:
++        aPin.SetName( aValue );
++        break;
++
++    case COL_TYPE:
++        if( PinTypeNames().Index( aValue, false ) != wxNOT_FOUND )
++            aPin.SetType( (ELECTRICAL_PINTYPE) PinTypeNames().Index( aValue, false ) );
++
++        break;
++
++    case COL_SHAPE:
++        if( PinShapeNames().Index( aValue, false ) != wxNOT_FOUND )
++            aPin.SetShape( (GRAPHIC_PINSHAPE) PinShapeNames().Index( aValue, false ) );
++
++        break;
++
++    case COL_ORIENTATION:
++        if( PinOrientationNames().Index( aValue, false ) != wxNOT_FOUND )
++            aPin.SetOrientation( (PIN_ORIENTATION) PinOrientationNames().Index( aValue, false ) );
++
++        break;
++
++    case COL_NUMBER_SIZE:
++        aPin.SetNumberTextSize( m_unitsProvider.ValueFromString( aValue ) );
++        break;
++
++    case COL_NAME_SIZE:
++        aPin.SetNameTextSize( m_unitsProvider.ValueFromString( aValue ) );
++        break;
++
++    case COL_LENGTH:
++        aPin.ChangeLength( m_unitsProvider.ValueFromString( aValue ) );
++        break;
++
++    case COL_POSX:
++        aPin.SetPosition( VECTOR2I( m_unitsProvider.ValueFromString( aValue ), aPin.GetPosition().y ) );
++        break;
++
++    case COL_POSY:
++        aPin.SetPosition( VECTOR2I( aPin.GetPosition().x, m_unitsProvider.ValueFromString( aValue ) ) );
++        break;
++
++    case COL_VISIBLE:
++        aPin.SetVisible(boolFromString( aValue, m_reporter ) );
++        break;
++
++    case COL_UNIT:
++        if( const SYMBOL* parent = aPin.GetParentSymbol() )
++        {
++            if( !parent->IsMultiUnit() )
++                break;
++        }
++
++        if( MatchTranslationOrNative( aValue, UNITS_ALL, false ) )
++        {
++            aPin.SetUnit( 0 );
++            break;
++        }
++
++        for( int i = 1; i <= aSymbol.GetUnitCount(); i++ )
++        {
++            if( aValue == aPin.GetUnitDisplayName( i, true )
++                    || aValue == aPin.GetUnitDisplayName( i, false ) )
++            {
++                aPin.SetUnit( i );
++                break;
++            }
++        }
++
++        break;
++
++    case COL_BODY_STYLE:
++        if( const SYMBOL* parent = aPin.GetParentSymbol() )
++        {
++            if( !parent->IsMultiBodyStyle() )
++                break;
++        }
++
++        if( MatchTranslationOrNative( aValue, DEMORGAN_ALL, false ) )
++        {
++            aPin.SetBodyStyle( 0 );
++            break;
++        }
++
++        for( int i = 1; i <= aSymbol.GetBodyStyleCount(); i++ )
++        {
++            if( aValue == aPin.GetBodyStyleDescription( i, true )
++                    || aValue == aPin.GetBodyStyleDescription( i, false ) )
++            {
++                aPin.SetBodyStyle( i );
++                break;
++            }
++        }
++
++        break;
++
++    default:
++        wxFAIL_MSG( wxString::Format( "Invalid field id %d", aFieldId ) );
++        break;
++    }
++}
++
++
++wxString PIN_TABLE::GetValue( const std::vector<SCH_PIN*>& pins, int aCol, UNITS_PROVIDER& aUnitsProvider )
++{
++    wxString fieldValue;
++
++    if( pins.empty() )
++        return fieldValue;
++
++    NULL_REPORTER      reporter;
++    PIN_INFO_FORMATTER formatter( aUnitsProvider, true, PIN_INFO_FORMATTER::BOOL_FORMAT::ZERO_ONE, reporter );
++
++    for( const SCH_PIN* pin : pins )
++    {
++        wxString val;
++        switch( aCol )
++        {
++        case COL_PIN_COUNT:
++            val << pins.size();
++            break;
++        default:
++            val << formatter.Format( *pin, aCol );
++            break;
++        }
++
++        if( aCol == COL_NUMBER )
++        {
++            if( fieldValue.length() )
++                fieldValue += wxT( ", " );
++
++            fieldValue += val;
++        }
++        else
++        {
++            if( !fieldValue.Length() )
++                fieldValue = val;
++            else if( val != fieldValue )
++                fieldValue = INDETERMINATE_STATE;
++        }
++    }
++
++    return fieldValue;
++}
++
++
++int PIN_TABLE::FindRow( const std::vector<std::vector<SCH_PIN*>>& aRowSet, const wxString& aName )
++{
++    for( size_t i = 0; i < aRowSet.size(); ++i )
++    {
++        if( aRowSet[ i ][ 0 ] && aRowSet[ i ][ 0 ]->GetName() == aName )
++            return i;
++    }
++
++    return -1;
++}
++
++
++bool PIN_TABLE::Compare( const std::vector<SCH_PIN*>& lhs, const std::vector<SCH_PIN*>& rhs, int sortCol,
++                         bool ascending, UNITS_PROVIDER& aUnitsProvider )
++{
++    wxString lhStr = GetValue( lhs, sortCol, aUnitsProvider );
++    wxString rhStr = GetValue( rhs, sortCol, aUnitsProvider );
++
++    if( lhStr == rhStr )
++    {
++        // Secondary sort key is always COL_NUMBER
++        sortCol = COL_NUMBER;
++        lhStr = GetValue( lhs, sortCol, aUnitsProvider );
++        rhStr = GetValue( rhs, sortCol, aUnitsProvider );
++    }
++
++    bool res;
++
++    // N.B. To meet the iterator sort conditions, we cannot simply invert the truth
++    // to get the opposite sort.  i.e. ~(a<b) != (a>b)
++    auto cmp =
++            [ ascending ]( const auto a, const auto b )
++            {
++                if( ascending )
++                    return a < b;
++                else
++                    return b < a;
++            };
++
++    switch( sortCol )
++    {
++    case COL_NUMBER:
++    case COL_NAME:
++        res = cmp( PIN_NUMBERS::Compare( lhStr, rhStr ), 0 );
++        break;
++
++    case COL_NUMBER_SIZE:
++    case COL_NAME_SIZE:
++        res = cmp( aUnitsProvider.ValueFromString( lhStr ), aUnitsProvider.ValueFromString( rhStr ) );
++        break;
++
++    case COL_LENGTH:
++    case COL_POSX:
++    case COL_POSY:
++        res = cmp( aUnitsProvider.ValueFromString( lhStr ), aUnitsProvider.ValueFromString( rhStr ) );
++        break;
++
++    case COL_VISIBLE:
++    case COL_UNIT:
++    case COL_BODY_STYLE:
++    default:
++        res = cmp( StrNumCmp( lhStr, rhStr ), 0 );
++        break;
++    }
++
++    return res;
++}
++
++
++std::unique_ptr<SCH_PIN> PIN_TABLE::NewPin( LIB_SYMBOL& aSymbol, const SCH_PIN* aLast )
++{
++    auto newPin = std::make_unique<SCH_PIN>( &aSymbol );
++
++    if( !aLast )
++        return newPin;
++
++    newPin->SetOrientation( aLast->GetOrientation() );
++    newPin->SetType( aLast->GetType() );
++    newPin->SetShape( aLast->GetShape() );
++    newPin->SetUnit( aLast->GetUnit() );
++    newPin->SetBodyStyle( aLast->GetBodyStyle() );
++
++    VECTOR2I pos = aLast->GetPosition();
++
++    if( SYMBOL_EDITOR_SETTINGS* cfg = GetAppSettings<SYMBOL_EDITOR_SETTINGS>( "symbol_editor" ) )
++    {
++        if( aLast->GetOrientation() == PIN_ORIENTATION::PIN_LEFT
++            || aLast->GetOrientation() == PIN_ORIENTATION::PIN_RIGHT )
++        {
++            pos.y -= schIUScale.MilsToIU( cfg->m_Repeat.pin_step );
++        }
++        else
++        {
++            pos.x += schIUScale.MilsToIU( cfg->m_Repeat.pin_step );
++        }
++    }
++
++    newPin->SetPosition( pos );
++    return newPin;
++}
++
++
++void PIN_TABLE::SetNumbers( std::vector<SCH_PIN*>& aPins, const wxString& aNumbers, LIB_SYMBOL& aSymbol,
++                            const std::function<void( SCH_PIN* )>& aAdded,
++                            const std::function<void( SCH_PIN* )>& aRemoved )
++{
++    wxStringTokenizer tokenizer( aNumbers, "," );
++    size_t            i = 0;
++
++    while( tokenizer.HasMoreTokens() )
++    {
++        wxString number = tokenizer.GetNextToken();
++
++        // Trim whitespace from both ends of the string
++        number.Trim( true ).Trim( false );
++
++        if( i < aPins.size() )
++        {
++            // Renumber the existing pins
++            aPins.at( i )->SetNumber( number );
++        }
++        else
++        {
++            // Create new pins
++            SCH_PIN* last = aPins.back();
++            SCH_PIN* newPin = NewPin( aSymbol, last ).release();
++
++            newPin->SetNumber( number );
++            newPin->SetName( last->GetName() );
++
++            aPins.push_back( newPin );
++            aAdded( newPin );
++        }
++
++        i++;
++    }
++
++    while( aPins.size() > i )
++    {
++        aRemoved( aPins.back() );
++        aPins.pop_back();
++    }
++}
++
++
++std::vector<std::unique_ptr<SCH_PIN>> PIN_TABLE::Import( const std::vector<std::vector<wxString>>& aData,
++                                                         LIB_SYMBOL& aSymbol, UNITS_PROVIDER& aUnitsProvider,
++                                                         REPORTER& aReporter )
++{
++    PIN_INFO_FORMATTER fmt( aUnitsProvider, false, PIN_INFO_FORMATTER::BOOL_FORMAT::TRUE_FALSE, aReporter );
++
++    std::vector<std::unique_ptr<SCH_PIN>> newPins;
++
++    if( aData.size() < 2 )
++        return newPins;
++
++    std::vector<COL_ORDER> headerCols;
++    wxArrayString          unknownHeaders;
++
++    for( const wxString& label : aData[0] )
++    {
++        COL_ORDER col = GetColForLabel( label );
++
++        if( col >= COL_COUNT )
++            unknownHeaders.push_back( label );
++
++        headerCols.push_back( col );
++    }
++
++    if( !unknownHeaders.IsEmpty() )
++    {
++        wxString msg = wxString::Format( _( "Unknown columns in data: %s. These columns will be ignored." ),
++                                         AccumulateDescriptions( unknownHeaders ) );
++        aReporter.Report( msg, RPT_SEVERITY_ERROR );
++    }
++
++    for( size_t i = 1; i < aData.size(); ++i )
++    {
++        const std::vector<wxString>& cols = aData[i];
++        auto                         item = std::make_unique<SCH_PIN>( &aSymbol );
++
++        size_t maxCol = std::min( headerCols.size(), cols.size() );
++
++        for( size_t j = 0; j < maxCol; ++j )
++        {
++            if( headerCols[j] == COL_COUNT )
++                continue;
++
++            fmt.UpdatePin( *item, cols[j], headerCols[j], aSymbol );
++        }
++
++        newPins.emplace_back( std::move( item ) );
++    }
++
++    return newPins;
++}
++
++
++std::vector<std::vector<wxString>> PIN_TABLE::Export( const std::vector<SCH_PIN*>& aPins,
++                                                      UNITS_PROVIDER& aUnitsProvider )
++{
++    static const std::vector<COL_ORDER> exportCols {
++        COL_NUMBER,
++        COL_NAME,
++        COL_TYPE,
++        COL_SHAPE,
++        COL_ORIENTATION,
++        COL_NUMBER_SIZE,
++        COL_NAME_SIZE,
++        COL_LENGTH,
++        COL_POSX,
++        COL_POSY,
++        COL_VISIBLE,
++        COL_UNIT,
++        COL_BODY_STYLE,
++    };
++
++    NULL_REPORTER      reporter;
++    PIN_INFO_FORMATTER fmt( aUnitsProvider, false, PIN_INFO_FORMATTER::BOOL_FORMAT::TRUE_FALSE, reporter );
++
++    std::vector<std::vector<wxString>> table;
++    table.reserve( aPins.size() + 1 );
++
++    std::vector<wxString> header;
++    header.reserve( exportCols.size() );
++
++    for( COL_ORDER col : exportCols )
++        header.emplace_back( wxGetTranslation( GetColLabel( static_cast<int>( col ) ) ) );
++
++    table.emplace_back( std::move( header ) );
++
++    for( const SCH_PIN* pin : aPins )
++    {
++        std::vector<wxString>& row = table.emplace_back();
++        row.reserve( exportCols.size() );
++
++        for( COL_ORDER col : exportCols )
++            row.emplace_back( fmt.Format( *pin, static_cast<int>( col ) ) );
++    }
++
++    return table;
++}
+diff --git a/eeschema/pin_table.h b/eeschema/pin_table.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..202a3e042772b7ad21fc148cca764dbeffbe7693
+--- /dev/null
++++ b/eeschema/pin_table.h
+@@ -0,0 +1,118 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <functional>
++#include <memory>
++#include <vector>
++
++#include <column_formatter.h>
++
++class LIB_SYMBOL;
++class SCH_PIN;
++
++
++enum COL_ORDER
++{
++    COL_PIN_COUNT,
++    COL_NUMBER,
++    COL_NAME,
++    COL_TYPE,
++    COL_SHAPE,
++    COL_ORIENTATION,
++    COL_NUMBER_SIZE,
++    COL_NAME_SIZE,
++    COL_LENGTH,
++    COL_POSX,
++    COL_POSY,
++    COL_VISIBLE,
++    COL_UNIT,
++    COL_BODY_STYLE,
++
++    COL_COUNT // keep as last
++};
++
++
++/**
++ * Class that handles conversion of various pin data fields into strings for display in the
++ * UI or serialisation to formats like CSV.
++ */
++class PIN_INFO_FORMATTER : public COLUMN_FORMATTER
++{
++public:
++    PIN_INFO_FORMATTER( UNITS_PROVIDER& aUnitsProvider, bool aIncludeUnits, BOOL_FORMAT aBoolFormat,
++                        REPORTER& aReporter ) :
++            COLUMN_FORMATTER( aUnitsProvider, aIncludeUnits, aBoolFormat, aReporter )
++    {
++    }
++
++    wxString Format( const SCH_PIN& aPin, int aFieldId ) const;
++
++    /**
++     * Update the pin from the given col/string.
++     *
++     * How much this should follow the format is debatable, but for now it's fairly permissive
++     * (e.g. bools import as 0/1 and no/yes).
++     */
++    void UpdatePin( SCH_PIN& aPin, const wxString& aValue, int aFieldId, const LIB_SYMBOL& aSymbol ) const;
++};
++
++
++/**
++ * The pin table's rows and values, apart from the grid that shows them.  A row is a pin, or the pins grouped in it.
++ */
++namespace PIN_TABLE
++{
++/// The label for a given column in the pin table.  This string is NOT translated.
++wxString GetColLabel( int aCol );
++
++/// The column with the label (translated or not), or COL_COUNT.
++COL_ORDER GetColForLabel( const wxString& aStr );
++
++/// What a row's cell shows: its pins' numbers, or the value they share, or INDETERMINATE_STATE.
++wxString GetValue( const std::vector<SCH_PIN*>& aPins, int aCol, UNITS_PROVIDER& aUnitsProvider );
++
++/// The row whose pins have the name, or -1.
++int FindRow( const std::vector<std::vector<SCH_PIN*>>& aRowSet, const wxString& aName );
++
++/// Whether one row comes before another, sorted by a column (and by number where that is the same).
++bool Compare( const std::vector<SCH_PIN*>& aLhs, const std::vector<SCH_PIN*>& aRhs, int aSortCol, bool aAscending,
++              UNITS_PROVIDER& aUnitsProvider );
++
++/// A new row's pin: like @a aLast if there is one, a pin step further on.
++std::unique_ptr<SCH_PIN> NewPin( LIB_SYMBOL& aSymbol, const SCH_PIN* aLast );
++
++/**
++ * Renumber a row of grouped pins from a comma separated list, adding pins (like the last one) or removing them
++ * until there is one for each number.
++ *
++ * @param aAdded gets the ownership of each pin added.
++ * @param aRemoved takes back the ownership of each pin removed.
++ */
++void SetNumbers( std::vector<SCH_PIN*>& aPins, const wxString& aNumbers, LIB_SYMBOL& aSymbol,
++                 const std::function<void( SCH_PIN* )>& aAdded, const std::function<void( SCH_PIN* )>& aRemoved );
++
++/// The pins of a table (a CSV file's), the first row being the columns' labels.
++std::vector<std::unique_ptr<SCH_PIN>> Import( const std::vector<std::vector<wxString>>& aData, LIB_SYMBOL& aSymbol,
++                                              UNITS_PROVIDER& aUnitsProvider, REPORTER& aReporter );
++
++/// Pins as a table, for a CSV file.
++std::vector<std::vector<wxString>> Export( const std::vector<SCH_PIN*>& aPins, UNITS_PROVIDER& aUnitsProvider );
++} // namespace PIN_TABLE

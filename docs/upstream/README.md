@@ -213,6 +213,11 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   the nickname's).
 - **Symbol libraries without a file:** 0143 (the library writer's formatting as `SCH_IO_KICAD_SEXPR_LIB_CACHE::FormatLibrary()`,
   which both kinds of library now use, and `SaveSymbolItem()` for one field, pin, or graphic; nothing written changes).
+- **The symbol editor's tools without the frame:** 0144 (the selection tool in a library symbol, with a host in place of
+  `SYMBOL_EDIT_FRAME`), 0145 (the move, edit, and pin tools and `SCH_COMMIT` on that host, a move going one pointer event
+  at a time), 0146 (the pin table's rows, values, numbers, and CSV as functions in `pin_table.cpp`, which the dialog now
+  calls. It also fixes a small desktop bug: a pin added by typing another number into a grouped row went to every body
+  style, not the row's).
 - **Zones without the frame:** 0133 (the point editor on zones for a host without a frame, 0096's split, and Create,
   Remove and Chamfer Corner under the conditions the context menu offers them), 0135 (the Zone
   Priority moves, Merge Zones' checks and merge, and the first unused priority as functions in `zone_edits.cpp` taking
@@ -230,7 +235,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
 ## 4. Applies only to SharedCopper
 
 - **Our build target:** 0003, 0014, 0015, 0017, 0018 (the 3D model math, `S3D_CACHE` and the 3D viewer
-  settings in; its model loaders stay out), 0036, 0075 (`KICAD_WEB_CORE` source sets and archives), 0004 (our wasm wx port detection), 0005 (fonts from our web layer), 0006, 0007 (drop
+  settings in; its model loaders stay out), 0036, 0075 (`KICAD_WEB_CORE` source sets and archives), 0147
+  (the symbol editor's tools without their dialogs), 0004 (our wasm wx port detection), 0005 (fonts from our web layer), 0006, 0007 (drop
   EMF/WMF and database libraries from our core).
 - **Our test tooling:** 0019 (zone-fill fingerprint trace for native vs. wasm comparisons).
 

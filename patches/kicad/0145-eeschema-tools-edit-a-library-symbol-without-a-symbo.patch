@@ -1,0 +1,1154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 04:34:07 -0800
+Subject: [PATCH] eeschema tools: edit a library symbol without a symbol editor
+ frame
+
+The symbol editor's move, edit and pin tools take the symbol, unit and body
+style from the selection tool, and moves go one pointer event at a time for a
+host with no event loop. SCH_COMMIT works on a host's symbol as on a frame's.
+
+Assisted-by: Claude Code
+---
+ eeschema/sch_commit.cpp                    |  48 +++-
+ eeschema/sch_commit.h                      |   4 +
+ eeschema/tools/sch_tool_base.cpp           |  46 +++-
+ eeschema/tools/sch_tool_base.h             |  13 +
+ eeschema/tools/symbol_editor_edit_tool.cpp |  70 ++---
+ eeschema/tools/symbol_editor_move_tool.cpp | 286 +++++++++++++++------
+ eeschema/tools/symbol_editor_move_tool.h   |  39 ++-
+ eeschema/tools/symbol_editor_pin_tool.cpp  |  86 +++++--
+ eeschema/tools/symbol_editor_pin_tool.h    |  12 +
+ 9 files changed, 446 insertions(+), 158 deletions(-)
+
+diff --git a/eeschema/sch_commit.cpp b/eeschema/sch_commit.cpp
+index cccb1afd55da56ee802620a6df0c1a7248b1d3b6..9a6c9bad0f9bd7613f614b59431d8a36e42b6ce4 100644
+--- a/eeschema/sch_commit.cpp
++++ b/eeschema/sch_commit.cpp
+@@ -48,8 +48,10 @@ SCH_COMMIT::SCH_COMMIT( TOOL_MANAGER* aToolMgr ) :
+         m_toolMgr( aToolMgr ),
+         m_isLibEditor( false )
+ {
+-    SCH_BASE_FRAME* frame = static_cast<SCH_BASE_FRAME*>( m_toolMgr->GetToolHolder() );
+-    m_isLibEditor = frame && frame->IsType( FRAME_SCH_SYMBOL_EDITOR );
++    if( SCH_BASE_FRAME* frame = static_cast<SCH_BASE_FRAME*>( m_toolMgr->GetToolHolder() ) )
++        m_isLibEditor = frame->IsType( FRAME_SCH_SYMBOL_EDITOR );
++    else if( SCH_SELECTION_TOOL* selTool = m_toolMgr->GetTool<SCH_SELECTION_TOOL>() )
++        m_isLibEditor = selTool->IsSymbolEditor();
+ }
+ 
+ 
+@@ -146,6 +148,19 @@ void SCH_COMMIT::RemovedForCleanup( SCH_ITEM* aItem, SCH_SCREEN* aScreen )
+ }
+ 
+ 
++LIB_SYMBOL* SCH_COMMIT::librarySymbol() const
++{
++    if( !m_isLibEditor )
++        return nullptr;
++
++    if( SYMBOL_EDIT_FRAME* frame = static_cast<SYMBOL_EDIT_FRAME*>( m_toolMgr->GetToolHolder() ) )
++        return frame->GetCurSymbol();
++
++    SCH_SELECTION_TOOL* selTool = m_toolMgr->GetTool<SCH_SELECTION_TOOL>();
++    return selTool ? selTool->SymbolEditorState().m_symbol : nullptr;
++}
++
++
+ void SCH_COMMIT::pushLibEdit( const wxString& aMessage, int aCommitFlags )
+ {
+     // Symbol editor just saves copies of the whole symbol, so grab the first and discard the rest
+@@ -643,11 +658,12 @@ EDA_ITEM* SCH_COMMIT::undoLevelItem( EDA_ITEM* aItem ) const
+ 
+     if( m_isLibEditor )
+     {
+-        // Headless commits operate directly on the staged item
+-        if( SYMBOL_EDIT_FRAME* frame = static_cast<SYMBOL_EDIT_FRAME*>( m_toolMgr->GetToolHolder() ) )
+-            return frame->GetCurSymbol();
++        // Headless commits with no symbol being edited operate directly on the staged item
++        if( m_toolMgr->GetToolHolder() )
++            return librarySymbol();
+ 
+-        return aItem;
++        LIB_SYMBOL* symbol = librarySymbol();
++        return symbol ? symbol : aItem;
+     }
+ 
+     if( parent && parent->IsType( { SCH_SYMBOL_T, SCH_TABLE_T, SCH_SHEET_T, SCH_LABEL_LOCATE_ANY_T } ) )
+@@ -661,11 +677,8 @@ EDA_ITEM* SCH_COMMIT::makeImage( EDA_ITEM* aItem ) const
+ {
+     if( m_isLibEditor )
+     {
+-        SYMBOL_EDIT_FRAME* frame = static_cast<SYMBOL_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
+-
+-        if( frame && frame->GetCurSymbol() )
++        if( LIB_SYMBOL* symbol = librarySymbol() )
+         {
+-            LIB_SYMBOL*        symbol = frame->GetCurSymbol();
+             std::vector<KIID>  selected;
+ 
+             // Cloning will clear the selected flags, but we want to keep them.
+@@ -707,6 +720,21 @@ void SCH_COMMIT::revertLibEdit()
+         frame->SetCurSymbol( copy, false );
+         m_toolMgr->ResetTools( TOOL_BASE::MODEL_RELOAD );
+     }
++    else if( LIB_SYMBOL* symbol = librarySymbol(); symbol && copy )
++    {
++        // A host's symbol stays the one it is, with the items it had
++        if( selTool )
++            selTool->ClearSelection( true );
++
++        if( KIGFX::VIEW* view = m_toolMgr->GetView() )
++            view->Clear();
++
++        *symbol = *copy;
++        delete copy;
++
++        if( selTool && selTool->SymbolHost() )
++            selTool->SymbolHost()->RebuildView();
++    }
+ 
+     if( selTool )
+         selTool->RebuildSelection();
+diff --git a/eeschema/sch_commit.h b/eeschema/sch_commit.h
+index 42d4696b8d831dcf21b2adc391a1b8a1d29e55c2..5d308342efa171b94ec3c3a8818b78e2c809920d 100644
+--- a/eeschema/sch_commit.h
++++ b/eeschema/sch_commit.h
+@@ -25,6 +25,7 @@
+ 
+ class PICKED_ITEMS_LIST;
+ class TOOL_MANAGER;
++class LIB_SYMBOL;
+ class SCH_EDIT_FRAME;
+ class SCH_BASE_FRAME;
+ class SCH_ITEM;
+@@ -81,6 +82,9 @@ protected:
+     EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override;
+ 
+ private:
++    /// The symbol being edited in the symbol editor (its frame's, or its host's where it has none), or null.
++    LIB_SYMBOL* librarySymbol() const;
++
+     void pushLibEdit(  const wxString& aMessage, int aCommitFlags );
+     void pushSchEdit(  const wxString& aMessage, int aCommitFlags );
+ 
+diff --git a/eeschema/tools/sch_tool_base.cpp b/eeschema/tools/sch_tool_base.cpp
+index c84916d7571bf662fe08b8a86023344ac7429456..82191ad9ab37389361b9535e038361ac7165627d 100644
+--- a/eeschema/tools/sch_tool_base.cpp
++++ b/eeschema/tools/sch_tool_base.cpp
+@@ -161,7 +161,7 @@ int SCH_TOOL_BASE<T>::Increment( const TOOL_EVENT& aEvent )
+                     return;
+                 }
+ 
+-                commit->Modify( &aItem, m_frame->GetScreen() );
++                commit->Modify( &aItem, toolScreen() );
+             };
+ 
+     for( EDA_ITEM* item : selection )
+@@ -241,7 +241,7 @@ int SCH_TOOL_BASE<T>::Increment( const TOOL_EVENT& aEvent )
+         localCommit.Push( _( "Increment" ) );
+ 
+     if( selection.IsHover() )
+-        m_toolMgr->RunAction( ACTIONS::selectionClear );
++        toolClearSelection();
+ 
+     return 0;
+ }
+@@ -331,7 +331,7 @@ EDA_ITEM* SCH_TOOL_BASE<T>::getDrawParent() const
+     SCH_BASE_FRAME* baseFrame = m_frame;
+ 
+     if( m_isSymbolEditor )
+-        return static_cast<SYMBOL_EDIT_FRAME*>( baseFrame )->GetCurSymbol();
++        return toolSymbol();
+ 
+     return &static_cast<SCH_EDIT_FRAME*>( baseFrame )->Schematic();
+ }
+@@ -349,7 +349,7 @@ void SCH_TOOL_BASE<T>::HostAttach()
+ {
+     m_frame = getEditFrame<T>();
+     m_selectionTool = m_toolMgr->GetTool<SCH_SELECTION_TOOL>();
+-    m_isSymbolEditor = false;
++    m_isSymbolEditor = m_selectionTool && m_selectionTool->IsSymbolEditor();
+     m_view = static_cast<KIGFX::SCH_VIEW*>( getView() );
+ }
+ 
+@@ -373,6 +373,31 @@ wxString SCH_TOOL_BASE<T>::HostTakeMessage()
+ }
+ 
+ 
++template <class T>
++SYMBOL_EDIT_STATE SCH_TOOL_BASE<T>::toolSymbolEditor() const
++{
++    return m_selectionTool ? m_selectionTool->SymbolEditorState() : SYMBOL_EDIT_STATE();
++}
++
++
++template <class T>
++void SCH_TOOL_BASE<T>::toolRebuildSymbolView() const
++{
++    if( SYMBOL_EDIT_FRAME* symbolEditFrame = dynamic_cast<SYMBOL_EDIT_FRAME*>( m_frame ) )
++        symbolEditFrame->RebuildView();
++    else if( m_selectionTool && m_selectionTool->SymbolHost() )
++        m_selectionTool->SymbolHost()->RebuildView();
++}
++
++
++template <class T>
++void SCH_TOOL_BASE<T>::toolOnModify() const
++{
++    if( m_frame )
++        m_frame->OnModify();
++}
++
++
+ template <class T>
+ void SCH_TOOL_BASE<T>::toolClearSelection() const
+ {
+@@ -390,6 +415,10 @@ SCH_SCREEN* SCH_TOOL_BASE<T>::toolScreen() const
+     if( m_frame )
+         return m_frame->GetScreen();
+ 
++    // (a library symbol isn't on one)
++    if( m_isSymbolEditor )
++        return nullptr;
++
+     return toolSchematic().CurrentSheet().LastScreen();
+ }
+ 
+@@ -447,7 +476,14 @@ void SCH_TOOL_BASE<T>::toolUpdateItem( EDA_ITEM* aItem, bool aIsAddOrDelete, boo
+     }
+ 
+     // As SCH_EDIT_FRAME::UpdateItem()
+-    SchViewUpdateItem( getView(), toolScreen(), aItem, aIsAddOrDelete, aUpdateRtree );
++    SchViewUpdateItem( getView(), toolScreen(), aItem, aIsAddOrDelete, aUpdateRtree && !m_isSymbolEditor );
++
++    // As SYMBOL_EDIT_FRAME::UpdateItem()
++    if( EDA_TEXT* text = m_isSymbolEditor ? dynamic_cast<EDA_TEXT*>( aItem ) : nullptr )
++    {
++        text->ClearBoundingBoxCache();
++        text->ClearRenderCache();
++    }
+ 
+     if( SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( aItem ) )
+         schItem->ClearCaches();
+diff --git a/eeschema/tools/sch_tool_base.h b/eeschema/tools/sch_tool_base.h
+index bf07cc295116825194cf08032b5a9483077b887c..c679d7b5713a2bd6afe350050276f5695e566357 100644
+--- a/eeschema/tools/sch_tool_base.h
++++ b/eeschema/tools/sch_tool_base.h
+@@ -23,6 +23,7 @@
+ #include <tool/tool_interactive.h>
+ #include <math/vector2d.h>
+ #include <sch_sheet_path.h>
++#include <tools/symbol_edit_host.h>
+ #include <string>
+ 
+ class EDA_ITEM;
+@@ -118,6 +119,18 @@ protected:
+     bool               toolTrimWire( SCH_COMMIT* aCommit, const VECTOR2I& aStart, const VECTOR2I& aEnd ) const;
+     void               toolDeleteJunction( SCH_COMMIT* aCommit, SCH_ITEM* aJunction ) const;
+ 
++    /// What the symbol editor is showing (its frame's or its host's: SYMBOL_EDIT_HOST).
++    SYMBOL_EDIT_STATE  toolSymbolEditor() const;
++
++    /// The symbol being edited, or null.
++    LIB_SYMBOL*        toolSymbol() const { return toolSymbolEditor().m_symbol; }
++
++    /// SYMBOL_EDIT_FRAME::RebuildView(), or without a frame the host's.
++    void               toolRebuildSymbolView() const;
++
++    /// The frame's OnModify(); a host without a frame follows the commits and edits itself.
++    void               toolOnModify() const;
++
+     /// ACTIONS::selectionClear, or without a frame the selection tool's ClearSelection().
+     void               toolClearSelection() const;
+ 
+diff --git a/eeschema/tools/symbol_editor_edit_tool.cpp b/eeschema/tools/symbol_editor_edit_tool.cpp
+index ffc826d3984551f170585805fe9b1de4eedc0db7..9734e1bb14b6994c020e18f8830977a00797c47d 100644
+--- a/eeschema/tools/symbol_editor_edit_tool.cpp
++++ b/eeschema/tools/symbol_editor_edit_tool.cpp
+@@ -486,18 +486,18 @@ int SYMBOL_EDITOR_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+         commit = &localCommit;
+ 
+     if( !item->IsMoving() )
+-        commit->Modify( m_frame->GetCurSymbol(), m_frame->GetScreen(), RECURSE_MODE::RECURSE );
++        commit->Modify( toolSymbol(), toolScreen(), RECURSE_MODE::RECURSE );
+ 
+     if( selection.GetSize() == 1 )
+         rotPoint = item->GetPosition();
+     else
+-        rotPoint = m_frame->GetNearestHalfGridPosition( selection.GetCenter() );
++        rotPoint = toolNearestHalfGridPosition( selection.GetCenter() );
+ 
+     for( unsigned ii = 0; ii < selection.GetSize(); ii++ )
+     {
+         item = static_cast<SCH_ITEM*>( selection.GetItem( ii ) );
+         item->Rotate( rotPoint, ccw );
+-        m_frame->UpdateItem( item, false, true );
++        toolUpdateItem( item, false, true );
+     }
+ 
+     if( item->IsMoving() )
+@@ -507,7 +507,7 @@ int SYMBOL_EDITOR_EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+     else
+     {
+         if( selection.IsHover() )
+-            m_toolMgr->RunAction( ACTIONS::selectionClear );
++            toolClearSelection();
+ 
+         if( !localCommit.Empty() )
+             localCommit.Push( _( "Rotate" ) );
+@@ -529,7 +529,7 @@ int SYMBOL_EDITOR_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+     SCH_ITEM* item = static_cast<SCH_ITEM*>( selection.Front() );
+ 
+     if( !item->IsMoving() )
+-        saveCopyInUndoList( m_frame->GetCurSymbol(), UNDO_REDO::LIBEDIT );
++        saveCopyInUndoList( toolSymbol(), UNDO_REDO::LIBEDIT );
+ 
+     if( selection.GetSize() == 1 )
+     {
+@@ -559,11 +559,11 @@ int SYMBOL_EDITOR_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+         }
+ 
+ 
+-        m_frame->UpdateItem( item, false, true );
++        toolUpdateItem( item, false, true );
+     }
+     else
+     {
+-        mirrorPoint = m_frame->GetNearestHalfGridPosition( selection.GetCenter() );
++        mirrorPoint = toolNearestHalfGridPosition( selection.GetCenter() );
+ 
+         for( unsigned ii = 0; ii < selection.GetSize(); ii++ )
+         {
+@@ -574,7 +574,7 @@ int SYMBOL_EDITOR_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+             else
+                 item->MirrorHorizontally( mirrorPoint.x );
+ 
+-            m_frame->UpdateItem( item, false, true );
++            toolUpdateItem( item, false, true );
+         }
+     }
+ 
+@@ -585,9 +585,9 @@ int SYMBOL_EDITOR_EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+     else
+     {
+         if( selection.IsHover() )
+-            m_toolMgr->RunAction( ACTIONS::selectionClear );
++            toolClearSelection();
+ 
+-        m_frame->OnModify();
++        toolOnModify();
+     }
+ 
+     return 0;
+@@ -640,8 +640,8 @@ int SYMBOL_EDITOR_EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
+             }
+         }
+ 
+-        m_frame->UpdateItem( a, false, true );
+-        m_frame->UpdateItem( b, false, true );
++        toolUpdateItem( a, false, true );
++        toolUpdateItem( b, false, true );
+     }
+ 
+     // Update R-Tree for modified items
+@@ -655,9 +655,9 @@ int SYMBOL_EDITOR_EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
+     else
+     {
+         if( selection.IsHover() )
+-            m_toolMgr->RunAction( ACTIONS::selectionClear );
++            toolClearSelection();
+ 
+-        m_frame->OnModify();
++        toolOnModify();
+     }
+ 
+     return 0;
+@@ -676,17 +676,17 @@ static std::vector<KICAD_T> nonFields =
+ 
+ int SYMBOL_EDITOR_EDIT_TOOL::DoDelete( const TOOL_EVENT& aEvent )
+ {
+-    LIB_SYMBOL*           symbol = m_frame->GetCurSymbol();
++    LIB_SYMBOL*           symbol = toolSymbol();
+     std::deque<EDA_ITEM*> items = m_selectionTool->RequestSelection().GetItems();
+-    SCH_COMMIT            commit( m_frame );
++    SCH_COMMIT            commit( m_toolMgr );
+ 
+     if( items.empty() )
+         return 0;
+ 
+     // Don't leave a freed pointer in the selection
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    toolClearSelection();
+ 
+-    commit.Modify( symbol, m_frame->GetScreen() );
++    commit.Modify( symbol, toolScreen() );
+ 
+     std::set<SCH_ITEM*> toDelete;
+     int                 fieldsHidden = 0;
+@@ -703,7 +703,7 @@ int SYMBOL_EDITOR_EDIT_TOOL::DoDelete( const TOOL_EVENT& aEvent )
+ 
+             // when pin editing is synchronized, pins in the same position, with the same name
+             // in different units are also removed.  But only one pin per unit (matching)
+-            if( m_frame->SynchronizePins() )
++            if( toolSymbolEditor().m_synchronizePins )
+             {
+                 std::vector<bool> got_unit( symbol->GetUnitCount() + 1 );
+ 
+@@ -762,14 +762,14 @@ int SYMBOL_EDITOR_EDIT_TOOL::DoDelete( const TOOL_EVENT& aEvent )
+         else if( fieldsHidden > 1 )
+             commit.Push( _( "Hide Fields" ) );
+         else if( fieldsAlreadyHidden > 0 )
+-            m_frame->ShowInfoBarError( _( "Use the Symbol Properties dialog to remove fields." ) );
++            toolShowInfoBarError( _( "Use the Symbol Properties dialog to remove fields." ) );
+     }
+     else
+     {
+         commit.Push( _( "Delete" ) );
+     }
+ 
+-    m_frame->RebuildView();
++    toolRebuildSymbolView();
+     return 0;
+ }
+ 
+@@ -1123,8 +1123,8 @@ int SYMBOL_EDITOR_EDIT_TOOL::PinTable( const TOOL_EVENT& aEvent )
+ 
+ int SYMBOL_EDITOR_EDIT_TOOL::ConvertStackedPins( const TOOL_EVENT& aEvent )
+ {
+-    SCH_COMMIT  commit( m_frame );
+-    LIB_SYMBOL* symbol = m_frame->GetCurSymbol();
++    SCH_COMMIT  commit( m_toolMgr );
++    LIB_SYMBOL* symbol = toolSymbol();
+ 
+     if( !symbol )
+         return 0;
+@@ -1161,7 +1161,7 @@ int SYMBOL_EDITOR_EDIT_TOOL::ConvertStackedPins( const TOOL_EVENT& aEvent )
+ 
+     if( pinsToConvert.size() < 2 )
+     {
+-        m_frame->ShowInfoBarError( _( "At least two pins are needed to convert to stacked pins" ) );
++        toolShowInfoBarError( _( "At least two pins are needed to convert to stacked pins" ) );
+         return 0;
+     }
+ 
+@@ -1171,15 +1171,15 @@ int SYMBOL_EDITOR_EDIT_TOOL::ConvertStackedPins( const TOOL_EVENT& aEvent )
+     {
+         if( pinsToConvert[i]->GetPosition() != pos )
+         {
+-            m_frame->ShowInfoBarError( _( "All pins must be at the same location" ) );
++            toolShowInfoBarError( _( "All pins must be at the same location" ) );
+             return 0;
+         }
+     }
+ 
+-    commit.Modify( symbol, m_frame->GetScreen() );
++    commit.Modify( symbol, toolScreen() );
+ 
+     // Clear selection before modifying pins, like the Delete command does
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    toolClearSelection();
+ 
+     // Sort pins for consistent ordering - handle arbitrary pin number formats
+     std::sort( pinsToConvert.begin(), pinsToConvert.end(),
+@@ -1364,15 +1364,15 @@ int SYMBOL_EDITOR_EDIT_TOOL::ConvertStackedPins( const TOOL_EVENT& aEvent )
+     }
+ 
+     commit.Push( _( "Convert Stacked Pins" ) );
+-    m_frame->RebuildView();
++    toolRebuildSymbolView();
+     return 0;
+ }
+ 
+ 
+ int SYMBOL_EDITOR_EDIT_TOOL::ExplodeStackedPin( const TOOL_EVENT& aEvent )
+ {
+-    SCH_COMMIT  commit( m_frame );
+-    LIB_SYMBOL* symbol = m_frame->GetCurSymbol();
++    SCH_COMMIT  commit( m_toolMgr );
++    LIB_SYMBOL* symbol = toolSymbol();
+ 
+     if( !symbol )
+         return 0;
+@@ -1384,7 +1384,7 @@ int SYMBOL_EDITOR_EDIT_TOOL::ExplodeStackedPin( const TOOL_EVENT& aEvent )
+ 
+     if( selection.GetSize() != 1 || selection.Front()->Type() != SCH_PIN_T )
+     {
+-        m_frame->ShowInfoBarError( _( "Select a single pin with stacked notation to explode" ) );
++        toolShowInfoBarError( _( "Select a single pin with stacked notation to explode" ) );
+         return 0;
+     }
+ 
+@@ -1396,14 +1396,14 @@ int SYMBOL_EDITOR_EDIT_TOOL::ExplodeStackedPin( const TOOL_EVENT& aEvent )
+ 
+     if( !isValid || stackedNumbers.size() <= 1 )
+     {
+-        m_frame->ShowInfoBarError( _( "Selected pin does not have valid stacked notation" ) );
++        toolShowInfoBarError( _( "Selected pin does not have valid stacked notation" ) );
+         return 0;
+     }
+ 
+-    commit.Modify( symbol, m_frame->GetScreen() );
++    commit.Modify( symbol, toolScreen() );
+ 
+     // Clear selection before modifying pins
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    toolClearSelection();
+ 
+     // Sort the stacked numbers to find the smallest one
+     std::sort( stackedNumbers.begin(), stackedNumbers.end(),
+@@ -1451,7 +1451,7 @@ int SYMBOL_EDITOR_EDIT_TOOL::ExplodeStackedPin( const TOOL_EVENT& aEvent )
+     }
+ 
+     commit.Push( _( "Explode Stacked Pin" ) );
+-    m_frame->RebuildView();
++    toolRebuildSymbolView();
+     return 0;
+ }
+ 
+diff --git a/eeschema/tools/symbol_editor_move_tool.cpp b/eeschema/tools/symbol_editor_move_tool.cpp
+index b0d48f9d5d5bdd07d7b7ed63ba8bc32708846f32..596d986f577038d0260e6610c698f7aed11d1033 100644
+--- a/eeschema/tools/symbol_editor_move_tool.cpp
++++ b/eeschema/tools/symbol_editor_move_tool.cpp
+@@ -121,8 +121,7 @@ bool SYMBOL_EDITOR_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COM
+ 
+     // Be sure that there is at least one item that we can move. If there's no selection try
+     // looking for the stuff under mouse cursor (i.e. Kicad old-style hover selection).
+-    SCH_SELECTION& selection = m_frame->IsSymbolAlias() ? m_selectionTool->RequestSelection( { SCH_FIELD_T } )
+-                                                        : m_selectionTool->RequestSelection();
++    SCH_SELECTION& selection = requestMovable();
+     bool           unselect = selection.IsHover();
+ 
+     if( selection.Empty() )
+@@ -184,41 +183,8 @@ bool SYMBOL_EDITOR_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COM
+                 //
+                 // Careful when pasting.  The pasted pin will be at the same location as it
+                 // was copied from, leading us to believe it's a synchronized pin.  It's not.
+-                if( m_frame->SynchronizePins() && !( lib_item->GetEditFlags() & IS_PASTED ) )
+-                {
+-                    std::set<SCH_PIN*> sync_pins;
+-
+-                    for( EDA_ITEM* sel_item : selection )
+-                    {
+-                        lib_item = static_cast<SCH_ITEM*>( sel_item );
+-
+-                        if(  lib_item->Type() == SCH_PIN_T )
+-                        {
+-                            SCH_PIN*          cur_pin = static_cast<SCH_PIN*>( lib_item );
+-                            LIB_SYMBOL*       symbol = m_frame->GetCurSymbol();
+-                            std::vector<bool> got_unit( symbol->GetUnitCount() + 1 );
+-
+-                            got_unit[cur_pin->GetUnit()] = true;
+-
+-                            for( SCH_PIN* pin : symbol->GetGraphicalPins( ALL_UNITS, ALL_BODY_STYLES ) )
+-                            {
+-                                if( !got_unit[pin->GetUnit()]
+-                                        && pin->GetPosition() == cur_pin->GetPosition()
+-                                        && pin->GetOrientation() == cur_pin->GetOrientation()
+-                                        && pin->GetBodyStyle() == cur_pin->GetBodyStyle()
+-                                        && pin->GetType() == cur_pin->GetType()
+-                                        && pin->GetName() == cur_pin->GetName()  )
+-                                {
+-                                    if( sync_pins.insert( pin ).second )
+-                                        got_unit[pin->GetUnit()] = true;
+-                                }
+-                            }
+-                        }
+-                    }
+-
+-                    for( SCH_PIN* pin : sync_pins )
+-                        m_selectionTool->AddItemToSel( pin, true /*quiet mode*/ );
+-                }
++                if( toolSymbolEditor().m_synchronizePins && !( lib_item->GetEditFlags() & IS_PASTED ) )
++                    selectSynchronizedPins( selection );
+ 
+                 // Apply any initial offset in case we're coming from a previous command.
+                 //
+@@ -339,17 +305,8 @@ bool SYMBOL_EDITOR_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COM
+             else if( axisLock == AXIS_LOCK::VERTICAL )
+                 m_cursor.x = prevPos.x;
+ 
+-            VECTOR2I delta( m_cursor - prevPos );
+-            m_anchorPos = m_cursor;
+-
+-            moveOffset += delta;
+-            prevPos = m_cursor;
+-
+-            for( EDA_ITEM* item : selection )
+-            {
+-                moveItem( item, delta );
+-                updateItem( item, false );
+-            }
++            moveOffset += m_cursor - prevPos;
++            followCursor( selection, m_cursor, prevPos );
+ 
+             m_toolMgr->PostEvent( EVENTS::SelectedItemsMoved );
+         }
+@@ -399,32 +356,8 @@ bool SYMBOL_EDITOR_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COM
+                 || evt->IsDblClick( BUT_LEFT )
+                 || evt->IsAction( &ACTIONS::cursorDblClick ) )
+         {
+-            if( selection.GetSize() == 1 && selection.Front()->Type() == SCH_PIN_T )
+-            {
+-                SYMBOL_EDITOR_PIN_TOOL* pinTool = m_toolMgr->GetTool<SYMBOL_EDITOR_PIN_TOOL>();
+-
+-                try
+-                {
+-                    SCH_PIN* curr_pin = static_cast<SCH_PIN*>( selection.Front() );
+-
+-                    if( pinTool->PlacePin( aCommit, curr_pin ) )
+-                    {
+-                        // PlacePin() clears the current selection, which we don't want.  Not only
+-                        // is it a poor user experience, but it also prevents us from doing the
+-                        // proper cleanup at the end of this routine (ie: clearing the edit flags).
+-                        m_selectionTool->AddItemToSel( curr_pin, true /*quiet mode*/ );
+-                    }
+-                    else
+-                    {
+-                        restore_state = true;
+-                    }
+-                }
+-                catch( const boost::bad_pointer& e )
+-                {
+-                    restore_state = true;
+-                    wxFAIL_MSG( wxString::Format( wxT( "Boost pointer exception occurred: %s" ), e.what() ) );
+-                }
+-            }
++            if( !dropPin( selection, aCommit ) )
++                restore_state = true;
+ 
+             break; // Finish
+         }
+@@ -443,17 +376,212 @@ bool SYMBOL_EDITOR_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COM
+     controls->ShowCursor( false );
+     controls->SetAutoPan( false );
+ 
++    finishMove( selection, unselect );
++
++    return !restore_state;
++}
++
++
++SCH_SELECTION& SYMBOL_EDITOR_MOVE_TOOL::requestMovable()
++{
++    return toolSymbolEditor().m_isAlias ? m_selectionTool->RequestSelection( { SCH_FIELD_T } )
++                                        : m_selectionTool->RequestSelection();
++}
++
++
++void SYMBOL_EDITOR_MOVE_TOOL::selectSynchronizedPins( SCH_SELECTION& aSelection )
++{
++    std::set<SCH_PIN*> sync_pins;
++
++    for( EDA_ITEM* sel_item : aSelection )
++    {
++        SCH_ITEM* lib_item = static_cast<SCH_ITEM*>( sel_item );
++
++        if(  lib_item->Type() == SCH_PIN_T )
++        {
++            SCH_PIN*          cur_pin = static_cast<SCH_PIN*>( lib_item );
++            LIB_SYMBOL*       symbol = toolSymbol();
++            std::vector<bool> got_unit( symbol->GetUnitCount() + 1 );
++
++            got_unit[cur_pin->GetUnit()] = true;
++
++            for( SCH_PIN* pin : symbol->GetGraphicalPins( ALL_UNITS, ALL_BODY_STYLES ) )
++            {
++                if( !got_unit[pin->GetUnit()]
++                        && pin->GetPosition() == cur_pin->GetPosition()
++                        && pin->GetOrientation() == cur_pin->GetOrientation()
++                        && pin->GetBodyStyle() == cur_pin->GetBodyStyle()
++                        && pin->GetType() == cur_pin->GetType()
++                        && pin->GetName() == cur_pin->GetName()  )
++                {
++                    if( sync_pins.insert( pin ).second )
++                        got_unit[pin->GetUnit()] = true;
++                }
++            }
++        }
++    }
++
++    for( SCH_PIN* pin : sync_pins )
++        m_selectionTool->AddItemToSel( pin, true /*quiet mode*/ );
++}
++
++
++void SYMBOL_EDITOR_MOVE_TOOL::followCursor( SCH_SELECTION& aSelection, const VECTOR2I& aCursor, VECTOR2I& aPrevPos )
++{
++    VECTOR2I delta( aCursor - aPrevPos );
++
++    m_anchorPos = aCursor;
++    aPrevPos = aCursor;
++
++    for( EDA_ITEM* item : aSelection )
++    {
++        moveItem( item, delta );
++        updateItem( item, false );
++    }
++}
++
++
++bool SYMBOL_EDITOR_MOVE_TOOL::dropPin( SCH_SELECTION& aSelection, SCH_COMMIT* aCommit )
++{
++    if( aSelection.GetSize() == 1 && aSelection.Front()->Type() == SCH_PIN_T )
++    {
++        SYMBOL_EDITOR_PIN_TOOL* pinTool = m_toolMgr->GetTool<SYMBOL_EDITOR_PIN_TOOL>();
++
++        try
++        {
++            SCH_PIN* curr_pin = static_cast<SCH_PIN*>( aSelection.Front() );
++
++            if( !pinTool->PlacePin( aCommit, curr_pin ) )
++                return false;
++
++            // PlacePin() clears the current selection, which we don't want.  Not only
++            // is it a poor user experience, but it also prevents us from doing the
++            // proper cleanup in finishMove() (ie: clearing the edit flags).
++            m_selectionTool->AddItemToSel( curr_pin, true /*quiet mode*/ );
++        }
++        catch( const boost::bad_pointer& e )
++        {
++            wxFAIL_MSG( wxString::Format( wxT( "Boost pointer exception occurred: %s" ), e.what() ) );
++            return false;
++        }
++    }
++
++    return true;
++}
++
++
++void SYMBOL_EDITOR_MOVE_TOOL::finishMove( SCH_SELECTION& aSelection, bool aUnselect )
++{
+     m_anchorPos = { 0, 0 };
+ 
+-    for( EDA_ITEM* item : selection )
++    for( EDA_ITEM* item : aSelection )
+         item->ClearEditFlags();
+ 
+-    if( unselect )
+-        m_toolMgr->RunAction( ACTIONS::selectionClear );
++    if( aUnselect )
++        toolClearSelection();
+ 
+     m_moveInProgress = false;
++}
+ 
+-    return !restore_state;
++
++struct SYMBOL_EDITOR_MOVE_TOOL::HOST_MOVE
++{
++    SCH_COMMIT*                     commit = nullptr;
++    std::unique_ptr<EE_GRID_HELPER> grid;
++    SCH_SELECTION*                  selection = nullptr;
++    GRID_HELPER_GRIDS               snapLayer = GRID_CURRENT;
++    VECTOR2I                        prevPos;
++    VECTOR2I                        pointer;
++    bool                            snap = true;
++    bool                            unselect = false;
++};
++
++
++SYMBOL_EDITOR_MOVE_TOOL::~SYMBOL_EDITOR_MOVE_TOOL()
++{
++}
++
++
++bool SYMBOL_EDITOR_MOVE_TOOL::HostBegin( SCH_COMMIT* aCommit )
++{
++    if( m_host || m_moveInProgress || !toolSymbol() )
++        return false;
++
++    SCH_SELECTION& selection = requestMovable();
++
++    if( selection.Empty() )
++        return false;
++
++    auto host = std::make_unique<HOST_MOVE>();
++    host->commit = aCommit;
++    host->selection = &selection;
++    host->unselect = selection.IsHover();
++
++    aCommit->Modify( toolSymbol(), toolScreen() );
++
++    host->grid = std::make_unique<EE_GRID_HELPER>( m_toolMgr );
++    host->snapLayer = host->grid->GetSelectionGrid( selection );
++
++    if( toolSymbolEditor().m_synchronizePins && !( selection.Front()->GetEditFlags() & IS_PASTED ) )
++        selectSynchronizedPins( selection );
++
++    m_cursor = getViewControls()->GetCursorPosition( true );
++
++    if( static_cast<SCH_ITEM*>( selection.Front() )->IsNew() )
++    {
++        m_anchorPos = selection.GetReferencePoint();
++        followCursor( selection, m_cursor, m_anchorPos );
++    }
++
++    m_anchorPos = m_cursor;
++    host->prevPos = m_cursor;
++    host->pointer = m_cursor;
++    m_moveInProgress = true;
++    m_host = std::move( host );
++    return true;
++}
++
++
++void SYMBOL_EDITOR_MOVE_TOOL::HostMove( const VECTOR2I& aCursor, bool aSnap )
++{
++    if( !m_host )
++        return;
++
++    m_host->pointer = aCursor;
++    m_host->snap = aSnap;
++    m_host->grid->SetSnap( aSnap );
++    m_host->grid->SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++
++    m_cursor = m_host->grid->ResolveSnap( aCursor, m_host->snapLayer, *m_host->selection, m_host->prevPos ).position;
++    followCursor( *m_host->selection, m_cursor, m_host->prevPos );
++}
++
++
++void SYMBOL_EDITOR_MOVE_TOOL::HostAfterEdit()
++{
++    if( m_host )
++        HostMove( m_host->pointer, m_host->snap );
++}
++
++
++bool SYMBOL_EDITOR_MOVE_TOOL::HostEnd()
++{
++    if( !m_host || !dropPin( *m_host->selection, m_host->commit ) )
++        return false;
++
++    finishMove( *m_host->selection, m_host->unselect );
++    m_host.reset();
++    return true;
++}
++
++
++void SYMBOL_EDITOR_MOVE_TOOL::HostCancel()
++{
++    if( !m_host )
++        return;
++
++    finishMove( *m_host->selection, m_host->unselect );
++    m_host.reset();
+ }
+ 
+ 
+@@ -470,7 +598,7 @@ int SYMBOL_EDITOR_MOVE_TOOL::AlignElements( const TOOL_EVENT& aEvent )
+ 
+         if( delta != VECTOR2I( 0, 0 ) )
+         {
+-            commit.Modify( item, m_frame->GetScreen(), RECURSE_MODE::RECURSE );
++            commit.Modify( item, toolScreen(), RECURSE_MODE::RECURSE );
+             static_cast<SCH_ITEM*>( item )->Move( delta );
+             updateItem( item, true );
+         };
+diff --git a/eeschema/tools/symbol_editor_move_tool.h b/eeschema/tools/symbol_editor_move_tool.h
+index 3b84dcd696589f3538d02cb6e0d243413d2ca15f..d2b182b9791ae7e948c3f28fe2d3652c65363dd0 100644
+--- a/eeschema/tools/symbol_editor_move_tool.h
++++ b/eeschema/tools/symbol_editor_move_tool.h
+@@ -32,7 +32,7 @@ class SYMBOL_EDITOR_MOVE_TOOL : public SCH_TOOL_BASE<SYMBOL_EDIT_FRAME>
+ {
+ public:
+     SYMBOL_EDITOR_MOVE_TOOL();
+-    ~SYMBOL_EDITOR_MOVE_TOOL() override { }
++    ~SYMBOL_EDITOR_MOVE_TOOL() override;
+ 
+     /// @copydoc TOOL_INTERACTIVE::Init()
+     bool Init() override;
+@@ -53,9 +53,42 @@ public:
+      */
+     int AlignElements( const TOOL_EVENT& aEvent );
+ 
++    /*
++     * doMoveSelection()'s steps, one pointer event at a time, for a host with no frame and no event loop (call
++     * HostAttach() first).  The host pushes aCommit after HostEnd(), or reverts it after HostCancel().
++     */
++
++    /// Take the selection, or the item under the cursor.  False if there is nothing to move.
++    bool HostBegin( SCH_COMMIT* aCommit );
++
++    void HostMove( const VECTOR2I& aCursor, bool aSnap );
++
++    /// The moving items were rotated or mirrored.
++    void HostAfterEdit();
++
++    /// Drop the items where they are.  False if the user, asked, would rather not: the move goes on.
++    bool HostEnd();
++    void HostCancel();
++
++    bool HostInProgress() const { return m_host != nullptr; }
++
+ private:
+     bool doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aCommit );
+ 
++    /// The selection, or the item under the cursor, which may be moved in a derived symbol (its fields) or not.
++    SCH_SELECTION& requestMovable();
++
++    /// Take the matching pins of the other units along, in synchronized pins mode.
++    void selectSynchronizedPins( SCH_SELECTION& aSelection );
++
++    /// Move the selection to where a move to \a aCursor takes it.
++    void followCursor( SCH_SELECTION& aSelection, const VECTOR2I& aCursor, VECTOR2I& aPrevPos );
++
++    /// A pin dropped by itself.  False if the user would rather not leave it there.
++    bool dropPin( SCH_SELECTION& aSelection, SCH_COMMIT* aCommit );
++
++    void finishMove( SCH_SELECTION& aSelection, bool aUnselect );
++
+     void moveItem( EDA_ITEM* aItem, const VECTOR2I& aDelta );
+ 
+     /// Set up handlers for various events.
+@@ -68,6 +101,10 @@ private:
+     /// of edit reference point).
+     VECTOR2I    m_cursor;
+     VECTOR2I    m_anchorPos;
++
++    /// A host's move in progress
++    struct HOST_MOVE;
++    std::unique_ptr<HOST_MOVE> m_host;
+ };
+ 
+ #endif // SYMBOL_EDITOR_MOVE_TOOL_H
+diff --git a/eeschema/tools/symbol_editor_pin_tool.cpp b/eeschema/tools/symbol_editor_pin_tool.cpp
+index 5fe4b01b4997a14fb9019777aad0f2f59b7bc563..bf5d05dedb184534a66e25ee67125db65a369f65 100644
+--- a/eeschema/tools/symbol_editor_pin_tool.cpp
++++ b/eeschema/tools/symbol_editor_pin_tool.cpp
+@@ -208,10 +208,7 @@ bool SYMBOL_EDITOR_PIN_TOOL::EditPinProperties( SCH_PIN* aPin, bool aFocusPinNum
+     if( dlg.ShowModal() == wxID_CANCEL )
+         return false;
+ 
+-    int removedPins = 0;
+-
+-    if( !aPin->IsNew() && m_frame->SynchronizePins() && parentSymbol )
+-        removedPins = SynchronizeOtherUnits( parentSymbol, aPin, original_pin );
++    int removedPins = AfterPinEdit( aPin, original_pin );
+ 
+     commit.Push( _( "Edit Pin Properties" ) );
+ 
+@@ -228,6 +225,18 @@ bool SYMBOL_EDITOR_PIN_TOOL::EditPinProperties( SCH_PIN* aPin, bool aFocusPinNum
+     aPin->GetMsgPanelInfo( m_frame, items );
+     m_frame->SetMsgPanel( items );
+ 
++    return true;
++}
++
++
++int SYMBOL_EDITOR_PIN_TOOL::AfterPinEdit( SCH_PIN* aPin, const SCH_PIN& aOriginalPin )
++{
++    LIB_SYMBOL* parentSymbol = static_cast<LIB_SYMBOL*>( aPin->GetParentSymbol() );
++    int         removedPins = 0;
++
++    if( !aPin->IsNew() && toolSymbolEditor().m_synchronizePins && parentSymbol )
++        removedPins = SynchronizeOtherUnits( parentSymbol, aPin, aOriginalPin );
++
+     // Save the pin properties to use for the next new pin.
+     g_LastPinNameSize = aPin->GetNameTextSize();
+     g_LastPinNumSize = aPin->GetNumberTextSize();
+@@ -239,13 +248,14 @@ bool SYMBOL_EDITOR_PIN_TOOL::EditPinProperties( SCH_PIN* aPin, bool aFocusPinNum
+     g_LastPinCommonUnit = aPin->GetUnit() == ALL_UNITS;
+     g_LastPinVisible = aPin->IsVisible();
+ 
+-    return true;
++    return removedPins;
+ }
+ 
+ 
+ bool SYMBOL_EDITOR_PIN_TOOL::PlacePin( SCH_COMMIT* aCommit, SCH_PIN* aPin )
+ {
+-    LIB_SYMBOL* symbol = m_frame->GetCurSymbol();
++    LIB_SYMBOL* symbol = toolSymbol();
++    bool        synchronizePins = toolSymbolEditor().m_synchronizePins;
+     bool        ask_for_pin = true;   // Test for another pin in same position in other units
+ 
+     std::vector<SCH_PIN*> pins = symbol->GetGraphicalPins( ALL_UNITS, ALL_BODY_STYLES );
+@@ -259,18 +269,27 @@ bool SYMBOL_EDITOR_PIN_TOOL::PlacePin( SCH_COMMIT* aCommit, SCH_PIN* aPin )
+         if( test->GetBodyStyle() != ALL_BODY_STYLES && test->GetBodyStyle() != aPin->GetBodyStyle() )
+             continue;
+ 
+-        if( ask_for_pin && m_frame->SynchronizePins() )
++        if( ask_for_pin && synchronizePins )
+         {
+             wxString msg;
+             msg.Printf( _( "This position is already occupied by another pin, in unit %d." ),
+                         test->GetUnit() );
+ 
+-            KIDIALOG dlg( m_frame, msg, _( "Confirmation" ), wxOK | wxCANCEL | wxICON_WARNING );
+-            dlg.SetExtendedMessage( _( "Disable the 'Synchronized Pins Mode' option to avoid this message." ) );
+-            dlg.SetOKLabel( _( "Place Pin Anyway" ) );
+-            dlg.DoNotShowCheckbox( __FILE__, __LINE__ );
++            bool status = false;
+ 
+-            bool status = dlg.ShowModal() == wxID_OK;
++            if( m_frame )
++            {
++                KIDIALOG dlg( m_frame, msg, _( "Confirmation" ), wxOK | wxCANCEL | wxICON_WARNING );
++                dlg.SetExtendedMessage( _( "Disable the 'Synchronized Pins Mode' option to avoid this message." ) );
++                dlg.SetOKLabel( _( "Place Pin Anyway" ) );
++                dlg.DoNotShowCheckbox( __FILE__, __LINE__ );
++
++                status = dlg.ShowModal() == wxID_OK;
++            }
++            else if( SYMBOL_EDIT_HOST* host = m_selectionTool->SymbolHost() )
++            {
++                status = host->Confirm( msg );
++            }
+ 
+             if( !status )
+             {
+@@ -292,7 +311,7 @@ bool SYMBOL_EDITOR_PIN_TOOL::PlacePin( SCH_COMMIT* aCommit, SCH_PIN* aPin )
+         g_LastPinType   = aPin->GetType();
+         g_LastPinShape  = aPin->GetShape();
+ 
+-        if( m_frame->SynchronizePins() )
++        if( synchronizePins )
+             CreateImagePins( aCommit, aPin );
+ 
+         symbol->AddDrawItem( aPin );
+@@ -309,8 +328,8 @@ bool SYMBOL_EDITOR_PIN_TOOL::PlacePin( SCH_COMMIT* aCommit, SCH_PIN* aPin )
+         pin->ClearFlags();
+     }
+ 
+-    m_frame->RebuildView();
+-    m_frame->OnModify();
++    toolRebuildSymbolView();
++    toolOnModify();
+ 
+     return true;
+ }
+@@ -319,8 +338,10 @@ bool SYMBOL_EDITOR_PIN_TOOL::PlacePin( SCH_COMMIT* aCommit, SCH_PIN* aPin )
+ /*
+  * Create a new pin.
+  */
+-SCH_PIN* SYMBOL_EDITOR_PIN_TOOL::CreatePin( const VECTOR2I& aPosition, LIB_SYMBOL* aSymbol )
++SCH_PIN* SYMBOL_EDITOR_PIN_TOOL::NewPin( const VECTOR2I& aPosition, LIB_SYMBOL* aSymbol )
+ {
++    const SYMBOL_EDIT_STATE editor = toolSymbolEditor();
++
+     aSymbol->ClearTempFlags();
+ 
+     SCH_PIN* pin = new SCH_PIN( aSymbol );
+@@ -328,7 +349,7 @@ SCH_PIN* SYMBOL_EDITOR_PIN_TOOL::CreatePin( const VECTOR2I& aPosition, LIB_SYMBO
+     pin->SetFlags( IS_NEW );
+ 
+     // Flag pins to consider
+-    if( m_frame->SynchronizePins() )
++    if( editor.m_synchronizePins )
+         pin->SetFlags( IS_LINKED );
+ 
+     pin->SetPosition( aPosition );
+@@ -338,10 +359,18 @@ SCH_PIN* SYMBOL_EDITOR_PIN_TOOL::CreatePin( const VECTOR2I& aPosition, LIB_SYMBO
+     pin->SetShape( g_LastPinShape );
+     pin->SetNameTextSize( GetLastPinNameSize() );
+     pin->SetNumberTextSize( GetLastPinNumSize() );
+-    pin->SetBodyStyle( g_LastPinCommonBodyStyle ? 0 : m_frame->GetBodyStyle() );
+-    pin->SetUnit( g_LastPinCommonUnit ? 0 : m_frame->GetUnit() );
++    pin->SetBodyStyle( g_LastPinCommonBodyStyle ? 0 : editor.m_bodyStyle );
++    pin->SetUnit( g_LastPinCommonUnit ? 0 : editor.m_unit );
+     pin->SetVisible( g_LastPinVisible );
+ 
++    return pin;
++}
++
++
++SCH_PIN* SYMBOL_EDITOR_PIN_TOOL::CreatePin( const VECTOR2I& aPosition, LIB_SYMBOL* aSymbol )
++{
++    SCH_PIN* pin = NewPin( aPosition, aSymbol );
++
+     if( !EditPinProperties( pin, false ) )
+     {
+         delete pin;
+@@ -359,7 +388,7 @@ void SYMBOL_EDITOR_PIN_TOOL::CreateImagePins( SCH_COMMIT* aCommit, SCH_PIN* aPin
+ 
+     // if "synchronize pins editing" option is off, do not create any similar pin for other
+     // units and/or shapes: each unit is edited regardless other units or body
+-    if( !m_frame->SynchronizePins() )
++    if( !toolSymbolEditor().m_synchronizePins )
+         return;
+ 
+     if( aPin->GetUnit() == ALL_UNITS )  // Pin common to all units: no need to create similar pins.
+@@ -407,7 +436,8 @@ void SYMBOL_EDITOR_PIN_TOOL::CreateImagePins( SCH_COMMIT* aCommit, SCH_PIN* aPin
+ 
+ int SYMBOL_EDITOR_PIN_TOOL::PushPinProperties( const TOOL_EVENT& aEvent )
+ {
+-    LIB_SYMBOL*    symbol = m_frame->GetCurSymbol();
++    LIB_SYMBOL*    symbol = toolSymbol();
++    const int      bodyStyle = toolSymbolEditor().m_bodyStyle;
+     SCH_SELECTION& selection = m_selectionTool->GetSelection();
+     SCH_PIN*       sourcePin = dynamic_cast<SCH_PIN*>( selection.Front() );
+ 
+@@ -423,7 +453,7 @@ int SYMBOL_EDITOR_PIN_TOOL::PushPinProperties( const TOOL_EVENT& aEvent )
+ 
+         if( aEvent.IsAction( &SCH_ACTIONS::pushPinLength ) )
+         {
+-            if( pin->GetBodyStyle() == ALL_BODY_STYLES || pin->GetBodyStyle() == m_frame->GetBodyStyle() )
++            if( pin->GetBodyStyle() == ALL_BODY_STYLES || pin->GetBodyStyle() == bodyStyle )
+                 pin->ChangeLength( sourcePin->GetLength() );
+         }
+         else if( aEvent.IsAction( &SCH_ACTIONS::pushPinNameSize ) )
+@@ -436,8 +466,8 @@ int SYMBOL_EDITOR_PIN_TOOL::PushPinProperties( const TOOL_EVENT& aEvent )
+         }
+     }
+ 
+-    m_frame->RebuildView();
+-    m_frame->OnModify();
++    toolRebuildSymbolView();
++    toolOnModify();
+ 
+     return 0;
+ }
+@@ -446,10 +476,10 @@ int SYMBOL_EDITOR_PIN_TOOL::PushPinProperties( const TOOL_EVENT& aEvent )
+ // Create a new pin based on the previous pin with an incremented pin number.
+ SCH_PIN* SYMBOL_EDITOR_PIN_TOOL::RepeatPin( const SCH_PIN* aSourcePin )
+ {
+-    SCH_COMMIT  commit( m_frame );
+-    LIB_SYMBOL* symbol = m_frame->GetCurSymbol();
++    SCH_COMMIT  commit( m_toolMgr );
++    LIB_SYMBOL* symbol = toolSymbol();
+ 
+-    commit.Modify( symbol, m_frame->GetScreen() );
++    commit.Modify( symbol, toolScreen() );
+ 
+     SCH_PIN* pin = static_cast<SCH_PIN*>( aSourcePin->Duplicate( true, &commit ) );
+ 
+@@ -480,7 +510,7 @@ SCH_PIN* SYMBOL_EDITOR_PIN_TOOL::RepeatPin( const SCH_PIN* aSourcePin )
+         pin->SetNumber( nextNumber );
+     }
+ 
+-    if( m_frame->SynchronizePins() )
++    if( toolSymbolEditor().m_synchronizePins )
+         pin->SetFlags( IS_LINKED );
+ 
+     if( PlacePin( &commit, pin ) )
+diff --git a/eeschema/tools/symbol_editor_pin_tool.h b/eeschema/tools/symbol_editor_pin_tool.h
+index 62108ae0ff8bbbcf966ce447ee589ce06542f2b1..82435e4cecf7e6ee22d7f94fee7821ff8bfe094d 100644
+--- a/eeschema/tools/symbol_editor_pin_tool.h
++++ b/eeschema/tools/symbol_editor_pin_tool.h
+@@ -38,6 +38,9 @@ public:
+     bool Init() override;
+ 
+     SCH_PIN* CreatePin( const VECTOR2I& aPosition, LIB_SYMBOL* aSymbol );
++
++    /// CreatePin() before it asks for the pin's properties: a pin like the last one.
++    SCH_PIN* NewPin( const VECTOR2I& aPosition, LIB_SYMBOL* aSymbol );
+     SCH_PIN* RepeatPin( const SCH_PIN* aSourcePin );
+ 
+     bool PlacePin( SCH_COMMIT* aCommit, SCH_PIN* aPin );
+@@ -46,6 +49,15 @@ public:
+     bool EditPinProperties( SCH_PIN* aPin, bool aFocusPinNumber );
+     int PushPinProperties( const TOOL_EVENT& aEvent );
+ 
++    /**
++     * After an edit of \a aPin's properties: the matching pins of the other units follow it in synchronized pins
++     * mode, and the next new pin will be like it.
++     *
++     * @param aOriginalPin is a copy of the pin from before the edit.
++     * @return the number of pins deleted (as SynchronizeOtherUnits()).
++     */
++    int AfterPinEdit( SCH_PIN* aPin, const SCH_PIN& aOriginalPin );
++
+     /**
+      * Propagate the edits made to \a aPin to the matching pins of the other units.
+      *

@@ -1,0 +1,365 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 04:34:06 -0800
+Subject: [PATCH] eeschema tools: select in a library symbol without a symbol
+ editor frame
+
+A host stands in for SYMBOL_EDIT_FRAME (SYMBOL_EDIT_HOST): the symbol, unit
+and body style being edited, and what is shown. Also gives the selection
+tool's frame accessors their frame back; with one they called themselves.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/sch_selection_tool.cpp | 92 +++++++++++++++++++--------
+ eeschema/tools/sch_selection_tool.h   | 14 ++++
+ eeschema/tools/symbol_edit_host.h     | 59 +++++++++++++++++
+ 3 files changed, 140 insertions(+), 25 deletions(-)
+ create mode 100644 eeschema/tools/symbol_edit_host.h
+
+diff --git a/eeschema/tools/sch_selection_tool.cpp b/eeschema/tools/sch_selection_tool.cpp
+index 1997276c5298a1a9065f0d3e55423a1279dc5242..9f90e2e23a737b64b7211c70b63e401fdc8b9e0f 100644
+--- a/eeschema/tools/sch_selection_tool.cpp
++++ b/eeschema/tools/sch_selection_tool.cpp
+@@ -493,6 +493,7 @@ SCH_SELECTION_TOOL::SCH_SELECTION_TOOL() :
+         m_nonModifiedCursor( KICURSOR::ARROW ),
+         m_isSymbolEditor( false ),
+         m_isSymbolViewer( false ),
++        m_symbolHost( nullptr ),
+         m_unit( 0 ),
+         m_bodyStyle( 0 ),
+         m_enteredGroup( nullptr ),
+@@ -519,7 +520,7 @@ SCH_SELECTION_TOOL::~SCH_SELECTION_TOOL()
+ SCH_SCREEN* SCH_SELECTION_TOOL::currentScreen() const
+ {
+     if( m_frame )
+-        return currentScreen();
++        return m_frame->GetScreen();
+ 
+     SCHEMATIC* schematic = dynamic_cast<SCHEMATIC*>( m_toolMgr->GetModel() );
+     return schematic ? schematic->CurrentSheet().LastScreen() : nullptr;
+@@ -539,7 +540,11 @@ SCH_SHEET_PATH SCH_SELECTION_TOOL::currentSheet() const
+ EESCHEMA_SETTINGS* SCH_SELECTION_TOOL::eeSettings() const
+ {
+     if( m_frame )
+-        return eeSettings();
++        return m_frame->eeconfig();
++
++    // (which the symbol editor's frame doesn't have)
++    if( m_symbolHost )
++        return nullptr;
+ 
+     return GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
+ }
+@@ -548,7 +553,7 @@ EESCHEMA_SETTINGS* SCH_SELECTION_TOOL::eeSettings() const
+ SCH_RENDER_SETTINGS* SCH_SELECTION_TOOL::renderSettings() const
+ {
+     if( m_frame )
+-        return renderSettings();
++        return m_frame->GetRenderSettings();
+ 
+     return static_cast<SCH_RENDER_SETTINGS*>( getView()->GetPainter()->GetSettings() );
+ }
+@@ -557,13 +562,37 @@ SCH_RENDER_SETTINGS* SCH_SELECTION_TOOL::renderSettings() const
+ bool SCH_SELECTION_TOOL::showAllPins() const
+ {
+     if( m_frame )
+-        return showAllPins();
++        return m_frame->GetShowAllPins();
++
++    if( m_symbolHost )
++        return true;
+ 
+     EESCHEMA_SETTINGS* cfg = eeSettings();
+     return cfg && cfg->m_Appearance.show_hidden_pins;
+ }
+ 
+ 
++SYMBOL_EDIT_STATE SCH_SELECTION_TOOL::SymbolEditorState() const
++{
++    if( SYMBOL_EDIT_FRAME* frame = dynamic_cast<SYMBOL_EDIT_FRAME*>( m_frame ) )
++    {
++        return { frame->GetCurSymbol(),    frame->GetUnit(),
++                 frame->GetBodyStyle(),    frame->SynchronizePins(),
++                 frame->IsSymbolAlias(),   frame->GetShowInvisibleFields(),
++                 frame->GetShowInvisiblePins() };
++    }
++
++    return m_symbolHost ? m_symbolHost->State() : SYMBOL_EDIT_STATE();
++}
++
++
++void SCH_SELECTION_TOOL::SetSymbolHost( SYMBOL_EDIT_HOST* aHost )
++{
++    m_symbolHost = aHost;
++    m_isSymbolEditor = aHost != nullptr;
++}
++
++
+ bool SCH_SELECTION_TOOL::pointEditorHasPoint() const
+ {
+     SCH_POINT_EDITOR* pointEditor = m_toolMgr->GetTool<SCH_POINT_EDITOR>();
+@@ -574,7 +603,7 @@ bool SCH_SELECTION_TOOL::pointEditorHasPoint() const
+ void SCH_SELECTION_TOOL::refreshCanvas()
+ {
+     if( m_frame )
+-        refreshCanvas();
++        m_frame->GetCanvas()->ForceRefresh();
+ }
+ 
+ 
+@@ -876,11 +905,13 @@ void SCH_SELECTION_TOOL::Reset( RESET_REASON aReason )
+         SYMBOL_EDIT_FRAME*   symbolEditFrame = dynamic_cast<SYMBOL_EDIT_FRAME*>( m_frame );
+         SYMBOL_VIEWER_FRAME* symbolViewerFrame = dynamic_cast<SYMBOL_VIEWER_FRAME*>( m_frame );
+ 
+-        if( symbolEditFrame )
++        if( symbolEditFrame || m_symbolHost )
+         {
++            const SYMBOL_EDIT_STATE editor = SymbolEditorState();
++
+             m_isSymbolEditor = true;
+-            m_unit = symbolEditFrame->GetUnit();
+-            m_bodyStyle = symbolEditFrame->GetBodyStyle();
++            m_unit = editor.m_unit;
++            m_bodyStyle = editor.m_bodyStyle;
+         }
+         else
+         {
+@@ -1825,7 +1856,7 @@ bool SCH_SELECTION_TOOL::CollectHits( SCH_COLLECTOR& aCollector, const VECTOR2I&
+ 
+     if( m_isSymbolEditor )
+     {
+-        LIB_SYMBOL* symbol = static_cast<SYMBOL_EDIT_FRAME*>( m_frame )->GetCurSymbol();
++        LIB_SYMBOL* symbol = SymbolEditorState().m_symbol;
+ 
+         if( !symbol )
+             return false;
+@@ -1862,18 +1893,18 @@ bool SCH_SELECTION_TOOL::CollectHits( SCH_COLLECTOR& aCollector, const VECTOR2I&
+ void SCH_SELECTION_TOOL::narrowSelection( SCH_COLLECTOR& collector, const VECTOR2I& aWhere, bool aCheckLocked,
+                                           bool aSelectedOnly, SCH_SELECTION_FILTER_OPTIONS* aRejected )
+ {
+-    SYMBOL_EDIT_FRAME* symbolEditorFrame = dynamic_cast<SYMBOL_EDIT_FRAME*>( m_frame );
++    const SYMBOL_EDIT_STATE symbolEditor = SymbolEditorState();
+ 
+     for( int i = collector.GetCount() - 1; i >= 0; --i )
+     {
+-        if( symbolEditorFrame )
++        if( m_isSymbolEditor )
+         {
+             // Do not select invisible items if they are not displayed
+             EDA_ITEM* item = collector[i];
+ 
+             if( item->Type() == SCH_FIELD_T )
+             {
+-                if( !static_cast<SCH_FIELD*>( item )->IsVisible() && !symbolEditorFrame->GetShowInvisibleFields() )
++                if( !static_cast<SCH_FIELD*>( item )->IsVisible() && !symbolEditor.m_showHiddenFields )
+                 {
+                     collector.Remove( i );
+                     continue;
+@@ -1881,7 +1912,7 @@ void SCH_SELECTION_TOOL::narrowSelection( SCH_COLLECTOR& collector, const VECTOR
+             }
+             else if( item->Type() == SCH_PIN_T )
+             {
+-                if( !static_cast<SCH_PIN*>( item )->IsVisible() && !symbolEditorFrame->GetShowInvisiblePins() )
++                if( !static_cast<SCH_PIN*>( item )->IsVisible() && !symbolEditor.m_showHiddenPins )
+                 {
+                     collector.Remove( i );
+                     continue;
+@@ -2804,7 +2835,7 @@ SCH_SELECTION_TOOL::DRAG_START_ACTION SCH_SELECTION_TOOL::DragStartAt( const VEC
+ 
+     if( m_isSymbolEditor )
+     {
+-        if( static_cast<SYMBOL_EDIT_FRAME*>( m_frame )->IsSymbolAlias() )
++        if( SymbolEditorState().m_isAlias )
+         {
+             m_selection = RequestSelection( { SCH_FIELD_T } );
+         }
+@@ -3092,7 +3123,16 @@ void SCH_SELECTION_TOOL::SelectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea,
+     SCH_COLLECTOR       pinsCollector;
+     std::set<EDA_ITEM*> group_items;
+ 
+-    for( EDA_ITEM* item : currentScreen()->Items().OfType( SCH_GROUP_T ) )
++    // (Without a frame, a library symbol being edited isn't on a screen)
++    std::vector<EDA_ITEM*> groups;
++
++    if( SCH_SCREEN* screen = currentScreen() )
++    {
++        for( EDA_ITEM* item : screen->Items().OfType( SCH_GROUP_T ) )
++            groups.push_back( item );
++    }
++
++    for( EDA_ITEM* item : groups )
+     {
+         SCH_GROUP* group = static_cast<SCH_GROUP*>( item );
+ 
+@@ -4197,7 +4237,9 @@ void SCH_SELECTION_TOOL::RebuildSelection()
+ 
+     if( m_isSymbolEditor )
+     {
+-        LIB_SYMBOL* start = static_cast<SYMBOL_EDIT_FRAME*>( m_frame )->GetCurSymbol();
++        LIB_SYMBOL* start = SymbolEditorState().m_symbol;
++
++        wxCHECK( start, /* void */ );
+ 
+         for( SCH_ITEM& item : start->GetDrawItems() )
+         {
+@@ -4270,11 +4312,11 @@ bool SCH_SELECTION_TOOL::Selectable( const EDA_ITEM* aItem, const VECTOR2I* aPos
+ {
+     // NOTE: in the future this is where Eeschema layer/itemtype visibility will be handled
+ 
+-    SYMBOL_EDIT_FRAME* symEditFrame = dynamic_cast<SYMBOL_EDIT_FRAME*>( m_frame );
++    const SYMBOL_EDIT_STATE symbolEditor = SymbolEditorState();
+ 
+     // Do not allow selection of anything except fields when the current symbol in the symbol
+     // editor is a derived symbol.
+-    if( symEditFrame && symEditFrame->IsSymbolAlias() && aItem->Type() != SCH_FIELD_T )
++    if( symbolEditor.m_isAlias && aItem->Type() != SCH_FIELD_T )
+         return false;
+ 
+     switch( aItem->Type() )
+@@ -4283,12 +4325,12 @@ bool SCH_SELECTION_TOOL::Selectable( const EDA_ITEM* aItem, const VECTOR2I* aPos
+     {
+         const SCH_PIN* pin = static_cast<const SCH_PIN*>( aItem );
+ 
+-        if( symEditFrame )
++        if( m_isSymbolEditor )
+         {
+-            if( pin->GetUnit() != ALL_UNITS && pin->GetUnit() != symEditFrame->GetUnit() )
++            if( pin->GetUnit() != ALL_UNITS && pin->GetUnit() != symbolEditor.m_unit )
+                 return false;
+ 
+-            if( pin->GetBodyStyle() != ALL_BODY_STYLES && pin->GetBodyStyle() != symEditFrame->GetBodyStyle() )
++            if( pin->GetBodyStyle() != ALL_BODY_STYLES && pin->GetBodyStyle() != symbolEditor.m_bodyStyle )
+                 return false;
+         }
+ 
+@@ -4337,7 +4379,7 @@ bool SCH_SELECTION_TOOL::Selectable( const EDA_ITEM* aItem, const VECTOR2I* aPos
+     {
+         const SCH_FIELD* field = static_cast<const SCH_FIELD*>( aItem );
+ 
+-        if( !field->IsVisible() && !( symEditFrame && symEditFrame->GetShowInvisibleFields() ) )
++        if( !field->IsVisible() && !( m_isSymbolEditor && symbolEditor.m_showHiddenFields ) )
+             return false;
+ 
+         break;
+@@ -4346,14 +4388,14 @@ bool SCH_SELECTION_TOOL::Selectable( const EDA_ITEM* aItem, const VECTOR2I* aPos
+     case SCH_SHAPE_T:
+     case SCH_TEXT_T:
+     case SCH_TEXTBOX_T:
+-        if( symEditFrame )
++        if( m_isSymbolEditor )
+         {
+             const SCH_ITEM* sch_item = static_cast<const SCH_ITEM*>( aItem );
+ 
+-            if( sch_item->GetUnit() != ALL_UNITS && sch_item->GetUnit() != symEditFrame->GetUnit() )
++            if( sch_item->GetUnit() != ALL_UNITS && sch_item->GetUnit() != symbolEditor.m_unit )
+                 return false;
+ 
+-            if( sch_item->GetBodyStyle() != ALL_BODY_STYLES && sch_item->GetBodyStyle() != symEditFrame->GetBodyStyle() )
++            if( sch_item->GetBodyStyle() != ALL_BODY_STYLES && sch_item->GetBodyStyle() != symbolEditor.m_bodyStyle )
+                 return false;
+         }
+ 
+diff --git a/eeschema/tools/sch_selection_tool.h b/eeschema/tools/sch_selection_tool.h
+index bd4e93086d9763bf7ce58e32cd7e9185173648c6..f504266c938add1f32d1edd71710447f3b4e654c 100644
+--- a/eeschema/tools/sch_selection_tool.h
++++ b/eeschema/tools/sch_selection_tool.h
+@@ -25,6 +25,7 @@
+ 
+ #include <project/sch_project_settings.h>
+ #include <tool/selection_tool.h>
++#include <tools/symbol_edit_host.h>
+ #include <tool/action_menu.h>
+ #include <tool/tool_menu.h>
+ #include <tools/sch_selection.h>
+@@ -423,6 +424,16 @@ public:
+      * settings, the view and its controls are the tool manager's). Main() uses them too.
+      */
+ 
++    /// Edit a library symbol, as in the symbol editor, for a host with no SYMBOL_EDIT_FRAME (null: a schematic).
++    /// Reset() with MODEL_RELOAD after a change of its unit or body style.
++    void              SetSymbolHost( SYMBOL_EDIT_HOST* aHost );
++    SYMBOL_EDIT_HOST* SymbolHost() const { return m_symbolHost; }
++
++    bool IsSymbolEditor() const { return m_isSymbolEditor; }
++
++    /// What the symbol editor is showing, from its frame or its host.
++    SYMBOL_EDIT_STATE SymbolEditorState() const;
++
+     /// Latch the modifiers of the event about to be handled (Main() does it for each event).
+     void SetModifierState( bool aShift, bool aCtrl, bool aAlt ) { setModifiersState( aShift, aCtrl, aAlt ); }
+ 
+@@ -486,6 +497,9 @@ private:
+ 
+     bool m_isSymbolEditor; // True when the symbol editor is the parent frame
+     bool m_isSymbolViewer; // True when the symbol browser is the parent frame
++
++    SYMBOL_EDIT_HOST* m_symbolHost; // Stands in for the symbol editor's frame where there is none
++
+     int  m_unit;           // Fixed unit filter (for symbol editor)
+     int  m_bodyStyle;      // Fixed DeMorgan filter (for symbol editor)
+ 
+diff --git a/eeschema/tools/symbol_edit_host.h b/eeschema/tools/symbol_edit_host.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..20b4a46227e4a4f24483e49aefc97d21a37a8bf4
+--- /dev/null
++++ b/eeschema/tools/symbol_edit_host.h
+@@ -0,0 +1,59 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef SYMBOL_EDIT_HOST_H
++#define SYMBOL_EDIT_HOST_H
++
++#include <functional>
++
++class LIB_SYMBOL;
++class wxString;
++
++
++/**
++ * What the symbol editor is showing and how, as its tools ask for it.
++ */
++struct SYMBOL_EDIT_STATE
++{
++    LIB_SYMBOL* m_symbol = nullptr;
++    int         m_unit = 1;
++    int         m_bodyStyle = 1;
++    bool        m_synchronizePins = false;
++    bool        m_isAlias = false;           ///< a derived symbol: only its fields are its own
++    bool        m_showHiddenFields = false;
++    bool        m_showHiddenPins = false;
++};
++
++
++/**
++ * Stands in for SYMBOL_EDIT_FRAME where the symbol editor's tools run without one (and without an event loop).
++ */
++struct SYMBOL_EDIT_HOST
++{
++    std::function<SYMBOL_EDIT_STATE()> State;
++
++    /// SYMBOL_EDIT_FRAME::RebuildView(): items came, went, or changed places.  Clears the selection, as the tools
++    /// expect of the frame's.
++    std::function<void()> RebuildView;
++
++    /// A question with OK and Cancel.
++    std::function<bool( const wxString& aMessage )> Confirm;
++};
++
++#endif // SYMBOL_EDIT_HOST_H
