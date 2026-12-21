@@ -32,7 +32,7 @@ Worktree `.claude/worktrees/loading-page` (branch `loading-page`); builds and br
 - [x] Server, Worker, page, unit tests
 - [x] Browser check on sentinel (`scripts/loading-test.sh`, 7/7): project page, schematic-only, board alone, failure, phone width; code cache still hit; project (Cairo) and thumbnail suites pass
 - [x] Copy and visual review (Gemini 4 Neon)
-- [ ] Merge to `master`, build green
+- [x] Merged to `master` (a9ccd1fa), image build green; the deploy follows on its own (Renovate)
 
 ## Findings / gotchas
 
