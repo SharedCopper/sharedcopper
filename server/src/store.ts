@@ -24,14 +24,13 @@
 // directory moves to the trash (trash.ts), its open document closed.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { BlobStore } from "./blobs.ts";
 import type { KiCadCore } from "./core.ts";
 import type { MetaDb } from "./db.ts";
 import type { DocHost } from "./doc-host.ts";
 import type { JobRunner, Jobs } from "./jobs.ts";
-import { DbNameStore, fileDocStorage, fileJournalLast, writeFileDocBase } from "./journal.ts";
+import { DbNameStore, fileDocStorage, fileJournalChanged, fileJournalLast, writeFileDocBase } from "./journal.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { DocSession } from "./session.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
@@ -129,10 +128,13 @@ export class BoardStore {
   list() {
     return this.opts.db.boards().map((meta) => {
       const s = this.opts.host.peek(meta.id);
-      const journal = join(this.boardDir(meta.id), "journal.jsonl");
-      const lastChange = s?.lastChange || (existsSync(journal) && statSync(journal).size ? statSync(journal).mtimeMs : null);
-      return { ...meta, open: !!s, seq: s?.seq ?? null, clients: s ? s.info().clients : [], lastChange };
+      return { ...meta, open: !!s, seq: s?.seq ?? null, clients: s ? s.info().clients : [], lastChange: this.lastChange(meta.id) };
     });
+  }
+
+  /** When the board last changed (ms), or null: never edited. The document stays closed. */
+  lastChange(id: string): number | null {
+    return this.opts.host.peek(id)?.lastChange || fileJournalChanged(this.boardDir(id));
   }
 
   /** Add a board: check that the core loads it, store it and its seq-0 base. Returns its meta. */

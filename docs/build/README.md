@@ -371,6 +371,7 @@ bash scripts/compare/sch-plot-refs.sh  # per sheet of the 21 schematics: kicad-c
                                        # (core-harness/test/sch-viewer-smoke.mjs) -> build/viewer/sch/
 bash scripts/sch-view-test.sh          # every sheet drawn by the app's Cairo and WebGPU canvases vs kicad-cli,
                                        # per colour class, and WebGPU vs Cairo -> build/viewer/sch-summary.md
+bash scripts/loading-test.sh           # the loading screen over a slowed connection: details, picture, progress bar
 bash scripts/project-test.sh           # server + headless Chromium, Cairo and WebGPU: project upload (zip and
                                        # folder), sheets, navigation, cross-probing, view state, phone, download,
                                        # deleting boards and projects from the list and the editor's menu

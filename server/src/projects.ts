@@ -58,7 +58,7 @@ import {
   type ImportResult,
 } from "./import.ts";
 import type { JobRunner, Jobs } from "./jobs.ts";
-import { DbNameStore, fileDocStorage, fileJournalLast, hasFileDocBase, writeFileDocBase } from "./journal.ts";
+import { DbNameStore, fileDocStorage, fileJournalChanged, fileJournalLast, hasFileDocBase, writeFileDocBase } from "./journal.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel } from "./model.ts";
 import { DocSession } from "./session.ts";
@@ -454,6 +454,13 @@ export class ProjectStore {
   schLastSeq(id: string) {
     if (!this.has(id)) return undefined;
     return this.host.peek(`${SCH_DOC_PREFIX}${id}`)?.seq ?? fileJournalLast(join(this.projectDir(id), "sch"));
+  }
+
+  /** When the project's schematic or board last changed (ms), or null: never edited. Neither is opened. */
+  lastChange(id: string): number | null {
+    const { board } = this.meta(id);
+    const sch = this.host.peek(`${SCH_DOC_PREFIX}${id}`)?.lastChange || fileJournalChanged(join(this.projectDir(id), "sch"));
+    return Math.max(sch ?? 0, (board && this.boards.lastChange(board)) || 0) || null;
   }
 
   /**

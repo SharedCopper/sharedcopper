@@ -2431,6 +2431,8 @@ export interface Requests {
   "sharedcopper.core.v1.Init": [
     {
       coreUrl: string;
+      /** The core's .wasm, fetched by the Worker with LoadProgress events. Without it the module finds its own (Node). */
+      wasmUrl?: string;
       fontsUrl?: string;
       threads?: number;
       /** Test hook: the render loop reports the GPU device lost at this present (KICAD_RHI_LOSE_DEVICE). */
@@ -3005,11 +3007,20 @@ export interface Notifications {
 }
 
 /** Unsolicited messages from the Worker. */
+/** A download so far, in bytes as sent (a compressed file's are worked out from how much of it is unpacked).
+ *  @a total null: the server didn't say. */
+export interface DownloadProgress {
+  received: number;
+  total: number | null;
+}
+
 export interface Events {
   "sharedcopper.viewer.v1.Frame": FrameEvent;
   "sharedcopper.viewer.v1.FrameGpu": FrameGpuEvent;
   /** The GPU canvas stopped drawing (device lost): attach a new canvas, which falls back to Cairo. */
   "sharedcopper.viewer.v1.RendererLost": { reason: string; surface: Surface };
+  /** The core's download during Init. */
+  "sharedcopper.core.v1.LoadProgress": DownloadProgress;
   "sharedcopper.core.v1.Log": { level: "info" | "warn" | "error"; text: string };
   /** Where a move's items are (nm from where they began) after a DragMove, when geometric constraints may hold
    *  them short of the pointer. */

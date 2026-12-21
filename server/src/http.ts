@@ -118,7 +118,11 @@ export function sendFile(req: IncomingMessage, res: ServerResponse, root: string
     ETag: etag,
     Vary: "Accept-Encoding",
   };
-  if (encoding) headers["Content-Encoding"] = encoding;
+  if (encoding) {
+    headers["Content-Encoding"] = encoding;
+    // (A browser hands a page the decoded bytes but only the encoded length: how far a download is needs both)
+    headers["X-Decoded-Length"] = String(statSync(file).size);
+  }
   if (req.headers["if-none-match"] === etag) {
     res.writeHead(304, headers);
     res.end();

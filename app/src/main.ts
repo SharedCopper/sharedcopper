@@ -48,6 +48,7 @@ import type { FeedbackPick } from "./feedback-types";
 import type { CollabSession } from "./collab/session";
 import { loadMe } from "./pages/menu";
 import { fitToolbar } from "./toolbar-fit";
+import { LoadingScreen, projectParts } from "./loading";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -167,16 +168,54 @@ const pageTarget: Promise<PageTarget | null> = repoPage
       wireRepoChrome(info);
       const target = pageTargetOf(repoPage, info);
       if (!target) throw new Error("this repo has nothing to open at this address");
+      loading?.details({ name: info.name, description: info.description });
       return target;
     })
   : Promise.resolve(docParam ? { kind: "board", id: docParam, project: null } : null);
 /** The board stage's text under the canvas: the open-or-drop hint only on the bare viewer, which opens nothing itself. */
 const placeholder = $("placeholder");
-if (repoPage || docParam || boardParam) placeholder.textContent = "Loading…";
+/** What a page that opens something shows until its first frame. */
+let loading: LoadingScreen | null = null;
+if (repoPage || docParam || boardParam) {
+  placeholder.textContent = "";
+  loading = new LoadingScreen(placeholder.parentElement!, placeholder, repoPage && !repoPage.board ? "project" : "board");
+  client.on("sharedcopper.core.v1.LoadProgress", (p) => loading?.download(p));
+}
 
-type BoardMeta = { project?: string; name?: string; title?: string; projectFile?: boolean };
+type BoardMeta = {
+  project?: string;
+  name?: string;
+  title?: string;
+  projectFile?: boolean;
+  createdAt?: number;
+  uploadedBy?: string;
+  generatorVersion?: string | null;
+  lastChange: number | null;
+  clients: { name: string; color: string }[];
+};
 /** A board's page: the board's record, which says whether it belongs to a project. */
 const boardMeta = pageTarget.then((t) => (t?.kind === "board" ? fetchJson<BoardMeta>(`/api/boards/${encodeURIComponent(t.id)}`) : null));
+
+const thumbnailUrl = (project: string) => `/api/projects/${encodeURIComponent(project)}/thumbnail`;
+// (What the loading screen can say, as each record arrives; a page that fails to open says so itself)
+void pageTarget.then(
+  (t) => {
+    if (!t) return;
+    loading?.opens(t.kind);
+    const project = t.kind === "project" ? t.id : t.project;
+    if (project) void loading?.thumbnail(thumbnailUrl(project));
+  },
+  () => {},
+);
+void boardMeta.then(
+  (meta) => {
+    if (!meta) return;
+    loading?.details({ ...meta, name: meta.title || meta.name });
+    // (?doc=<id> names no project: the board's record does)
+    if (docParam && meta.project) void loading?.thumbnail(thumbnailUrl(meta.project));
+  },
+  () => {},
+);
 
 /**
  * The core this page loads (core-harness/CMakeLists.txt): a board alone needs no schematic, so it
@@ -197,6 +236,7 @@ const ready = coreModule()
   .then((module) =>
     client.request("sharedcopper.core.v1.Init", {
       coreUrl: new URL(`core/${module}.mjs`, base).href,
+      wasmUrl: new URL(`core/${module}.wasm`, base).href,
       fontsUrl: new URL("fonts/", base).href,
       threads: Math.min(8, navigator.hardwareConcurrency || 4),
       loseGpuAt: Number(params.get("loseGpuAt")) || undefined,
@@ -204,6 +244,7 @@ const ready = coreModule()
   )
   .then((info) => {
     status("Ready");
+    loading?.finish("start");
     return info;
   })
   .catch((e) => {
@@ -215,9 +256,10 @@ function status(text: string) {
   statusEl.textContent = text;
 }
 
-/** The page's document didn't open: why, in the status bar and in place of the stage's "Loading…". */
+/** The page's document didn't open: why, in the status bar and on the stage, in place of the loading screen. */
 function loadFailed(text: string) {
   status(text);
+  loading?.close();
   placeholder.textContent = text;
 }
 
@@ -549,6 +591,7 @@ function showFrame() {
 const viewerMenu = new PopupMenu(stage);
 
 async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
+  loading?.finish("receive");
   await ready;
   status(`Loading ${name}…`);
   fitButton.disabled = true;
@@ -558,6 +601,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   if (board) await client.request("sharedcopper.board.v1.Close", { board });
   const opened = await client.request("sharedcopper.board.v1.Open", { name, pcb, pro }, pro ? [pcb, pro] : [pcb]);
   board = opened.board;
+  loading?.finish("open");
   $("board-name").textContent = name.replace(/\.kicad_pcb$/, "");
   const pcbTheme = themes.resolved.pcb;
   appliedPcbTheme = pcbTheme;
@@ -567,6 +611,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
     board,
     {
       onFrame: (f) => {
+        loading?.finish("draw");
         viewHooks.onFrame?.(f);
         lastFrame = f;
         showFrame();
@@ -630,6 +675,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
 }
 
 async function openUrl(url: string) {
+  loading?.details({ name: decodeURIComponent(url.split("/").pop() ?? url).replace(/\.kicad_pcb$/, "") });
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   const pcb = await res.arrayBuffer();
@@ -741,7 +787,11 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     onRenderer: (r) => {
       if (r.fallback) status("WebGPU unavailable, using software canvas");
     },
+    onStep: (step) => {
+      if (!board) loading?.finish(step);
+    },
   });
+  if (!board) loading?.finish("draw");
   if (themes.resolved.schematic !== appliedSchTheme) void syncViewerThemes();
   // (Board Setup's net classes and text variables are the schematic's too: its Apply updates both)
   if (board) boardSetup?.setSchematic(project.session);
@@ -978,6 +1028,7 @@ docMenuBtn.addEventListener("keydown", (e) => {
 async function startProject(id: string) {
   const info = await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(id)}`);
   feedbackProject = info;
+  loading?.details({ ...info, name: info.title || info.name, parts: projectParts(info) });
   offerDelete(projectTarget(info));
   manageLibraries = (kind) => void project?.manageLibraries(kind);
   updateFilesDialog = new UpdateFilesDialog({

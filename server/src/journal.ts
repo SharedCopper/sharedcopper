@@ -676,6 +676,12 @@ export const hasFileDocBase = (dir: string, baseFile: string) => existsSync(join
 export const fileJournalLast = (dir: string, log?: (msg: string) => void) =>
   existsSync(join(dir, "journal.jsonl")) ? new FileJournalStore(join(dir, "journal.jsonl"), { log }).last : 0;
 
+/** When a document's journal was last written (ms), or null: nothing in it yet. */
+export const fileJournalChanged = (dir: string) => {
+  const st = statSync(join(dir, "journal.jsonl"), { throwIfNoEntry: false });
+  return st?.size ? st.mtimeMs : null;
+};
+
 // ---- Memory (documents without a directory; tests)
 
 export class MemoryJournalStore implements JournalStore {

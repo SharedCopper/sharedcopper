@@ -1,0 +1,181 @@
+/* The editor's page while its document loads (loading.ts), on the stage: its colour follows the canvas theme's
+   (.placeholder), not the page's */
+.loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: min(420px, 100%);
+  /* (A short stage scrolls rather than cutting the bar off) */
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.placeholder:has(> .loading) {
+  container-type: size;
+}
+
+.placeholder p[hidden],
+.loading > [hidden] {
+  display: none;
+}
+
+.loading-picture {
+  display: grid;
+  place-items: center;
+  flex: none;
+  /* 4:3, as the server draws it, and no taller than the stage leaves room for beside the rest */
+  width: clamp(0px, (100cqh - 210px) * 4 / 3, 100%);
+  aspect-ratio: 4 / 3;
+  margin-bottom: 8px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  overflow: hidden;
+  font-size: 12px;
+}
+
+/* (Too short for a picture worth showing) */
+@container (max-height: 300px) {
+  .loading-picture {
+    display: none;
+  }
+}
+
+.loading-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: loading-fade 0.16s ease-out;
+}
+
+@keyframes loading-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.loading-name {
+  margin: 0;
+  color: color-mix(in srgb, currentColor 25%, #fff);
+  font-size: 19px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.stage[data-theme="light"] .loading-name {
+  color: color-mix(in srgb, currentColor 25%, #000);
+}
+
+.loading-about {
+  display: grid;
+  gap: 3px;
+  color: color-mix(in srgb, currentColor 80%, transparent);
+  font-size: 12px;
+}
+
+/* (Two lines at most: the bar stays on screen) */
+.loading-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 13px;
+}
+
+.loading-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.loading-line > span + span::before {
+  content: "·";
+  margin: 0 6px;
+}
+
+.loading-line .time {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* (Over style.css's button:hover, whose light box is for the page's own ground) */
+.loading-line .time:hover:not(:disabled) {
+  border-color: transparent;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.loading-line .time:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.loading-bar {
+  position: relative;
+  width: min(300px, 100%);
+  height: 5px;
+  margin-top: 14px;
+  flex: none;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+  overflow: hidden;
+}
+
+.loading-fill {
+  position: relative;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  overflow: hidden;
+  transition: width 0.25s ease-out;
+}
+
+/* A light sweeping along it (along the whole bar while it's empty: a download of unknown size stays there): what has
+   no bytes to count still shows it's under way */
+.loading-fill::after,
+.loading-bar[aria-valuenow="0"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 28%), transparent);
+  animation: loading-sweep 2s ease-in-out infinite;
+}
+
+.loading-bar[aria-valuenow="0"]::after {
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 55%, transparent), transparent);
+}
+
+@keyframes loading-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.loading-step {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-fill {
+    transition: none;
+  }
+
+  .loading-picture img,
+  .loading-fill::after,
+  .loading-bar[aria-valuenow="0"]::after {
+    animation: none;
+  }
+}

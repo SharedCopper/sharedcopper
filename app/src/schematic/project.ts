@@ -48,6 +48,14 @@ export interface ProjectInfo {
   files: { path: string; bytes: number; kind: string }[];
   sheets: SheetInfo[];
   board: string | null;
+  createdAt: number;
+  uploadedBy?: string;
+  /** The KiCad release that wrote its root sheet. */
+  generatorVersion: string | null;
+  /** When its schematic or board last changed (ms), or null: never edited. */
+  lastChange: number | null;
+  /** Who has its board open. */
+  clients: { name: string; color: string }[];
 }
 
 /** What the board side of the page offers the schematic for cross-probing (collab/ui.ts). */
@@ -95,6 +103,8 @@ export async function openProject(opts: {
   deleted(text: string): void;
   describe(text: string): void;
   onRenderer(info: RendererInfo): void;
+  /** The schematic arrived from the server, then the core opened it. */
+  onStep?(step: "receive" | "open"): void;
 }) {
   const { client, project, board } = opts;
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -119,6 +129,7 @@ export async function openProject(opts: {
   });
   const welcome = await session.connect(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`);
   if (!welcome.board) throw new Error("the server's first welcome has no schematic");
+  opts.onStep?.("receive");
   const sheetsB64 = welcome.board;
   session.reloadWhenNeeded(opts.status, opts.deleted);
   // An import that changed only libraries: into this page's core, once though both documents tell of it
@@ -136,6 +147,7 @@ export async function openProject(opts: {
     for (const [path, text] of Object.entries(sheets)) files[path] = enc.encode(text).buffer as ArrayBuffer;
     return client.request("sharedcopper.sch.v1.Open", { files, root: project.root }, Object.values(files));
   });
+  opts.onStep?.("open");
 
   // ---- The page around it
   document.body.classList.add("project");

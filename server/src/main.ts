@@ -1099,7 +1099,9 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
 
   if (what === "") {
     const meta = store?.has(id) ? (await boardsWithUrls([store.meta(id)]))[0] : { url: `/?doc=${encodeURIComponent(id)}` };
-    return json(res, 200, { ...meta, ...doc.info(), projectFile: doc.pro !== null });
+    // (An open document only knows its changes since it was opened; its journal, the ones before)
+    const info = doc.info();
+    return json(res, 200, { ...meta, ...info, lastChange: store?.has(id) ? store.lastChange(id) : info.lastChange, projectFile: doc.pro !== null });
   }
 
   if (what === "compat") return json(res, 200, doc.compatibility(query.get("target") ?? "10.0"));
@@ -1476,6 +1478,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       seq: meta.board ? store.lastSeq(meta.board) : null,
       clients: board?.info().clients ?? [],
       schSeq: projects.schLastSeq(id) ?? null,
+      lastChange: projects.lastChange(id),
       mirror: mirrors?.info(id) ?? null,
     });
   }

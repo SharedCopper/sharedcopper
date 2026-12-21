@@ -23,6 +23,7 @@
 
 import { createGpu, readCanvas, withGpuErrors, type GpuState } from "./gpu";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "./fonts";
+import { fetchWasm } from "./wasm-fetch";
 import type {
   BoardStats,
   Camera,
@@ -721,12 +722,14 @@ function restoreViewer(c: KiCadCore, s: SurfaceState, previous: Camera | null, w
 }
 
 const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | ResponseOf<T> } = {
-  async "sharedcopper.core.v1.Init"({ coreUrl, fontsUrl, threads, loseGpuAt }) {
+  async "sharedcopper.core.v1.Init"({ coreUrl, wasmUrl, fontsUrl, threads, loseGpuAt }) {
     let t = performance.now();
+    const wasm = wasmUrl ? fetchWasm(wasmUrl, (p) => emit("sharedcopper.core.v1.LoadProgress", p)) : null;
     const mod = (await import(/* @vite-ignore */ coreUrl)) as { default: (arg?: object) => Promise<KiCadCore> };
     // The pinned fonts' files come only when a text first uses one (fonts.ts)
     const [c, fontIndex] = await Promise.all([
-      mod.default(fontsUrl ? fontFetcher(fontsUrl) : {}),
+      // (A failed download never settles the module's own promise)
+      Promise.race([mod.default({ ...(fontsUrl ? fontFetcher(fontsUrl) : {}), ...wasm?.options }), ...(wasm ? [wasm.failed] : [])]),
       fontsUrl ? fetchFontIndex(fontsUrl) : null,
     ]);
     const moduleMs = performance.now() - t;

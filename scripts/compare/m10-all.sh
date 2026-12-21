@@ -153,6 +153,7 @@ step sch-collab-smoke bash "$S/sch-collab/smoke.sh"
 step sch-collab bash "$S/sch-collab-test.sh" cairo webgpu
 # M8
 step project bash "$S/project-test.sh"
+step loading bash "$S/loading-test.sh"
 step schview bash "$S/sch-view-test.sh"
 # M7 schematic engine, M0 corpus
 step sch bash "$S/compare/sch-suite.sh"

@@ -50,8 +50,8 @@ const FRESH_MS = 60_000;
 const DRAWING_MAX_MS = 10 * 60_000;
 
 /** @a url's picture as an object URL, asked for again while the server is still drawing it (@a onDrawing called
- *  once it's known to be); null: none. */
-function load(url: string, onDrawing: () => void): Promise<string | null> {
+ *  once it's known to be), until @a signal aborts; null: none. */
+function load(url: string, onDrawing: () => void, signal?: AbortSignal): Promise<string | null> {
   const had = loaded.get(url);
   if (had && Date.now() - had.at < FRESH_MS) {
     if (had.drawing) onDrawing();
@@ -62,7 +62,7 @@ function load(url: string, onDrawing: () => void): Promise<string | null> {
   entry.src = (async () => {
     const before = await had?.src;
     const until = Date.now() + DRAWING_MAX_MS;
-    while (Date.now() < until) {
+    while (Date.now() < until && !signal?.aborted) {
       const r = await fetch(url);
       if (r.ok) {
         const etag = r.headers.get("ETag");
@@ -91,6 +91,13 @@ export function forgetThumbnail(url: string) {
   loaded.delete(url);
 }
 
+/** The picture at @a url (a project's GET .../thumbnail) as an object URL, in the viewer's own kind if they have one:
+ *  see load(). */
+export async function thumbnailPicture(url: string, onDrawing: () => void, signal?: AbortSignal): Promise<string | null> {
+  const kind = await personalKind();
+  return load(kind ? `${url}?kind=${encodeURIComponent(kind)}` : url, onDrawing, signal);
+}
+
 /** A thumbnail tile for @a url (a project's GET .../thumbnail; null: an empty tile): the picture; while the server
  *  draws it, a bar saying so; none: says so. Decorative: the list names the project next to it. The viewer's own kind
  *  wins, unless @a opts.projectChoice (the repository settings' preview of the project's choice). */
@@ -100,8 +107,7 @@ export function thumbnailTile(url: string | null, opts: { projectChoice?: boolea
   tile.setAttribute("aria-hidden", "true");
   if (!url) return tile;
   void (async () => {
-    const kind = opts.projectChoice ? null : await personalKind();
-    const src = await load(kind ? `${url}?kind=${encodeURIComponent(kind)}` : url, () => {
+    const src = await (opts.projectChoice ? load : thumbnailPicture)(url, () => {
       tile.classList.add("drawing");
       tile.replaceChildren(h("span", { className: "thumb-note" }, "Generating"), h("span", { className: "thumb-bar" }));
     });
