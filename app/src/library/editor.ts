@@ -68,6 +68,10 @@ export class LibraryEditor<Row extends PartRow> {
   private refreshing: Promise<void> | null = null;
   private again = false;
   private lastPresence = 0;
+  /** Where the part shown is in the rows: when it goes, the one that takes its place is shown. */
+  private at = 0;
+  /** The part this user is deleting: that it's gone is no news to them. */
+  private deleting = "";
   private shownPeers = "";
   /** What the bar and the panel show: they're made again only when it changes (a button in use stays, with its focus). */
   private shownKey = "";
@@ -133,10 +137,13 @@ export class LibraryEditor<Row extends PartRow> {
       const now = was ? this.rows.find((r) => r.kiid === was.kiid) : undefined;
       if (now) {
         this.current = now;
+        this.at = this.rows.indexOf(now);
         this.renderShown();
+        // (The address names it)
+        if (now.name !== was!.name) this.d.onShow(now);
       } else {
-        if (was) this.d.status(`${was.name} was deleted`);
-        await this.show(this.rows[0] ?? null);
+        if (was && was.kiid !== this.deleting) this.d.status(`${was.name} was deleted`);
+        await this.show(this.rows[Math.min(this.at, this.rows.length - 1)] ?? null);
       }
       this.renderList();
     });
@@ -235,6 +242,7 @@ export class LibraryEditor<Row extends PartRow> {
     if (row && row.kiid === this.current?.kiid) return;
     const before = this.current;
     this.current = row;
+    if (row) this.at = Math.max(0, this.rows.indexOf(row));
     try {
       await this.d.kind.show(row);
     } catch (e) {
@@ -298,6 +306,7 @@ export class LibraryEditor<Row extends PartRow> {
     const s = this.d.session;
     if (!s || !this.editable) return "This library is read-only.";
     let r: EditResult & { kiid?: string };
+    this.deleting = e.op === "delete" ? e.kiid : "";
     try {
       r = await s.edit(() => this.d.kind.edit(e));
     } catch (err) {
@@ -307,16 +316,13 @@ export class LibraryEditor<Row extends PartRow> {
       this.d.status(r.error ?? "That didn't work.");
       return r.error ?? "That didn't work.";
     }
-    // (What was shown is gone on purpose: the next one takes its place)
-    const i = this.rows.findIndex((x) => x.kiid === this.current?.kiid);
-    if (e.op === "delete") this.current = null;
     await this.refresh();
-    const next = r.kiid ? this.rows.find((x) => x.kiid === r.kiid) : e.op === "delete" ? this.rows[Math.min(i, this.rows.length - 1)] : null;
-    if (next) {
-      await this.show(next);
+    const made = r.kiid ? this.rows.find((x) => x.kiid === r.kiid) : undefined;
+    if (made) {
+      await this.show(made);
       this.renderList();
-      this.items.get(next.kiid)?.scrollIntoView({ block: "nearest" });
     }
+    if (this.current) this.items.get(this.current.kiid)?.scrollIntoView({ block: "nearest" });
     return "";
   }
 

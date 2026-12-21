@@ -3,8 +3,9 @@
 // What a collaborative document is made of, for the session (session.ts): how the core loads it from
 // a canonical save, saves it, applies op groups and frees it. One interface, three KiCad models: a
 // board (one .kicad_pcb; core-harness/src/collab.h), a project's schematic (the whole sheet
-// hierarchy; core-harness/src/sch_collab.h), and a library (core-harness/src/sym_library.h). The session's rules (seq, validation, journal, merge,
-// broadcast, presence) are the same for both (docs/design/collab-protocol.md).
+// hierarchy; core-harness/src/sch_collab.h), and a library (core-harness/src/sym_library.h). The
+// session's rules (seq, validation, journal, merge, broadcast, presence) are the same for all three
+// (docs/design/collab-protocol.md).
 
 import type { KiCadCore } from "./core.ts";
 import { typeOfState } from "./history.ts";

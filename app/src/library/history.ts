@@ -30,7 +30,7 @@ export class LibraryHistory {
     host.append(this.note, this.list, this.more);
     host.addEventListener("toggle", () => host.open && !this.loaded && void this.load(false));
     session.onVersion((v) => {
-      if (!this.loaded) return;
+      // (Also before the first page is here: load() puts them together)
       this.versions.unshift(v);
       this.render();
     });
