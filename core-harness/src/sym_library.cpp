@@ -49,7 +49,7 @@ namespace
 struct SYMBOL_REC
 {
     std::unique_ptr<LIB_SYMBOL> symbol;
-    std::string                 file;     ///< the file of the library it is in
+    std::string                 file;     ///< in a folder, the file it is in; "" in a library of one file
 };
 
 
@@ -1001,6 +1001,31 @@ std::string itemKey( const SCH_ITEM& aItem )
 } // namespace
 
 
+/// The document's maps after its symbols' and items' KIIDs were set. False: two symbols have one KIID.
+static bool rekey( LIBRARY_DOC& aLib )
+{
+    std::map<KIID, SYMBOL_REC> symbols;
+    const size_t               count = aLib.symbols.size();
+
+    for( auto& [id, rec] : aLib.symbols )
+    {
+        const KIID own = rec.symbol->m_Uuid;
+        symbols[own] = std::move( rec );
+    }
+
+    aLib.symbols = std::move( symbols );
+    aLib.owner.clear();
+
+    for( auto& [id, rec] : aLib.symbols )
+    {
+        for( SCH_ITEM& item : rec.symbol->GetDrawItems() )
+            aLib.owner[item.m_Uuid] = id;
+    }
+
+    return aLib.symbols.size() == count;
+}
+
+
 int SHAREDCOPPER::SymLibLoad( const std::string& aJson )
 {
     g_error.clear();
@@ -1055,7 +1080,7 @@ int SHAREDCOPPER::SymLibLoad( const std::string& aJson )
                 if( !names.emplace( name, symbol->m_Uuid ).second )
                     duplicate = utf8( name );
 
-                doc->symbols[symbol->m_Uuid] = { std::unique_ptr<LIB_SYMBOL>( symbol ), file };
+                doc->symbols[symbol->m_Uuid] = { std::unique_ptr<LIB_SYMBOL>( symbol ), doc->folder ? file : std::string() };
             }
 
             if( !parser.GetParseWarnings().empty() )
@@ -1087,8 +1112,7 @@ int SHAREDCOPPER::SymLibLoad( const std::string& aJson )
         // A save's KIIDs
         if( in.contains( "ids" ) )
         {
-            json                       ids = in["ids"];
-            std::map<KIID, SYMBOL_REC> symbols;
+            json ids = in["ids"];
 
             for( auto& [id, rec] : doc->symbols )
             {
@@ -1129,14 +1153,10 @@ int SHAREDCOPPER::SymLibLoad( const std::string& aJson )
                 setKiid( *rec.symbol, kiidOf( mine.at( "id" ).get<std::string>() ) );
             }
 
-            for( auto& [id, rec] : doc->symbols )
-                symbols[rec.symbol->m_Uuid] = std::move( rec );
-
-            if( symbols.size() != doc->symbols.size() )
-                THROW_IO_ERROR( wxS( "two symbols of the save have the same id" ) );
-
-            doc->symbols = std::move( symbols );
         }
+
+        if( !rekey( *doc ) )
+            THROW_IO_ERROR( wxS( "two symbols of the save have the same id" ) );
     }
     catch( const IO_ERROR& e )
     {
@@ -1149,14 +1169,101 @@ int SHAREDCOPPER::SymLibLoad( const std::string& aJson )
         return 0;
     }
 
-    for( auto& [id, rec] : doc->symbols )
-    {
-        for( SCH_ITEM& item : rec.symbol->GetDrawItems() )
-            doc->owner[item.m_Uuid] = id;
-    }
-
     int handle = g_nextLib++;
     g_libs[handle] = std::move( doc );
+    return handle;
+}
+
+
+int SHAREDCOPPER::SymLibLoadLike( int aLive, const std::string& aJson )
+{
+    LIBRARY_DOC* live = library( aLive );
+    const int    handle = live ? SymLibLoad( aJson ) : 0;
+
+    if( !handle )
+        return 0;
+
+    LIBRARY_DOC& doc = *library( handle );
+
+    // What an item that changed is still known by, or ""
+    auto place = []( const SCH_ITEM& aItem ) -> std::string
+    {
+        if( const SCH_FIELD* field = dynamic_cast<const SCH_FIELD*>( &aItem ) )
+            return "field " + utf8( field->GetName( false ) );
+
+        if( const SCH_PIN* pin = dynamic_cast<const SCH_PIN*>( &aItem ) )
+            return "pin " + std::to_string( pin->GetUnit() ) + " " + std::to_string( pin->GetBodyStyle() ) + " "
+                   + utf8( pin->GetNumber() );
+
+        return "";
+    };
+
+    for( auto& [id, rec] : doc.symbols )
+    {
+        const KIID* same = byName( *live, rec.symbol->GetName() );
+
+        if( !same )
+            continue;
+
+        LIB_SYMBOL&         was = *live->symbols.at( *same ).symbol;
+        std::set<SCH_ITEM*> left;
+        std::set<KIID>      taken;
+
+        for( SCH_ITEM& item : rec.symbol->GetDrawItems() )
+            left.insert( &item );
+
+        for( const auto& key : { std::function<std::string( const SCH_ITEM& )>( itemKey ),
+                                 std::function<std::string( const SCH_ITEM& )>( place ) } )
+        {
+            std::map<std::string, std::vector<KIID>> ids;
+
+            for( SCH_ITEM& item : was.GetDrawItems() )
+            {
+                if( std::string k = key( item ); !k.empty() && !taken.count( item.m_Uuid ) )
+                    ids[k].push_back( item.m_Uuid );
+            }
+
+            // (in the file's order: which of two equal items is which doesn't matter)
+            for( SCH_ITEM& item : rec.symbol->GetDrawItems() )
+            {
+                if( !left.count( &item ) )
+                    continue;
+
+                auto it = ids.find( key( item ) );
+
+                if( it == ids.end() || it->second.empty() )
+                    continue;
+
+                setKiid( item, it->second.front() );
+                taken.insert( it->second.front() );
+                it->second.erase( it->second.begin() );
+                left.erase( &item );
+            }
+        }
+
+        // A file has only the order of the user's fields: the document's numbers, where they give that order
+        std::vector<SCH_FIELD*> fields;
+        std::vector<int>        ordinals;
+        rec.symbol->GetFields( fields );
+        std::erase_if( fields, []( SCH_FIELD* f ) { return f->IsMandatory(); } );
+
+        for( SCH_FIELD* field : fields )
+        {
+            const SCH_FIELD* old = dynamic_cast<const SCH_FIELD*>( itemIn( was, field->m_Uuid ) );
+            const int        last = ordinals.empty() ? 41 : ordinals.back();
+            ordinals.push_back( old ? old->GetOrdinal() : last + 1 );
+        }
+
+        if( std::adjacent_find( ordinals.begin(), ordinals.end(), std::greater_equal<int>() ) == ordinals.end() )
+        {
+            for( size_t i = 0; i < fields.size(); ++i )
+                fields[i]->SetOrdinal( ordinals[i], FIELD_T::USER );
+        }
+
+        setKiid( *rec.symbol, *same );
+    }
+
+    rekey( doc );
     return handle;
 }
 

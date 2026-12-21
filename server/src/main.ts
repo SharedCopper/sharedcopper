@@ -184,6 +184,7 @@ import { splitRules, withRules } from "./rules.ts";
 import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { emptyProjectFiles, projectName } from "./new-project.ts";
+import { parseLibraryDoc } from "./library-docs.ts";
 import { isProjectPath, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
@@ -534,11 +535,14 @@ async function checkRepoStorage(repoId: string | undefined, bytes: number) {
   if (repo) await quotas.checkStorage(repo.orgId, bytes);
 }
 
-/** The repo document @a docId is in (a board's; a project's schematic, sch:<project>), in the trash or not; null
+/** The repo document @a docId is in (a board's; a project's schematic, sch:<project>, or library,
+ *  lib:<project>/<path>), in the trash or not; null
  *  for none (a --doc document, or no such document). */
 function docRepoId(docId: string): string | null {
   if (!db) return null;
   if (docId.startsWith(SCH_DOC_PREFIX)) return db.project(docId.slice(SCH_DOC_PREFIX.length), true)?.repo ?? null;
+  const library = parseLibraryDoc(docId);
+  if (library) return db.project(library.project, true)?.repo ?? null;
   return db.board(docId, true)?.repo ?? null;
 }
 
@@ -1641,6 +1645,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   }
 
   if (what === "download") {
+    await projects.settleLibraries(id);
     let board: Uint8Array | null = null;
     // The board's .kicad_pro (Board Setup's settings) as of the same moment as its save
     let boardPro: Uint8Array | null = null;
@@ -1965,6 +1970,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
 
 http.listen(cfg.port, cfg.host, () => console.log(`listening on http://${cfg.host}:${cfg.port}`));
 mirrors?.start();
+projects?.resumeLibraries();
 feedbackHttp?.upstream?.start();
 
 let stopping = false;
@@ -1972,6 +1978,7 @@ const stop = async (signal: string) => {
   if (stopping) return;
   stopping = true;
   console.log(`${signal}: writing snapshots and stopping`);
+  projects?.close();
   host.close();
   clearInterval(keepalive);
   for (const c of wss.clients) c.close(1001, "server restarting");

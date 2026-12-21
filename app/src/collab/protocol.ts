@@ -472,9 +472,10 @@ export interface McadNotice {
   proposals?: number[];
 }
 
-/** A deleted board or project (DELETE /api/boards/<id>, /api/projects/<id>). */
+/** A deleted board or project (DELETE /api/boards/<id>, /api/projects/<id>), or a library whose file was removed from
+ *  its project. */
 export interface DeletedDoc {
-  kind: "board" | "project";
+  kind: "board" | "project" | "library";
   id: string;
   name: string;
   title: string | null;
@@ -570,7 +571,7 @@ export type ServerMessage =
       t: "welcome";
       doc: string;
       /** What the document is: a board, or a project's schematic (doc "sch:<project>"). */
-      kind?: "board" | "schematic";
+      kind?: "board" | "schematic" | "library";
       seq: number;
       /** The gid of the group sequenced at `seq` (null at seq 0). */
       gid: string | null;

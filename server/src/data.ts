@@ -15,6 +15,7 @@ import type { KiCadCore } from "./core.ts";
 import { DB_FILE, MetaDb } from "./db.ts";
 import { LocalDocHost } from "./doc-host.ts";
 import type { JobRunner } from "./jobs.ts";
+import { LIB_DOC_PREFIX, parseLibraryDoc } from "./library-docs.ts";
 import { ProjectStore, SCH_DOC_PREFIX } from "./projects.ts";
 import { BoardStore } from "./store.ts";
 import { Trash } from "./trash.ts";
@@ -41,10 +42,16 @@ export async function openData(opts: DataOptions) {
   let projects: ProjectStore | null = null;
   let trash: Trash | null = null;
   const host = new LocalDocHost({
-    open: async (id) =>
-      id.startsWith(SCH_DOC_PREFIX) ? ((await projects?.openSchematic(id.slice(SCH_DOC_PREFIX.length))) ?? null) : ((await boards?.openSession(id)) ?? null),
+    open: async (id) => {
+      if (id.startsWith(SCH_DOC_PREFIX)) return (await projects?.openSchematic(id.slice(SCH_DOC_PREFIX.length))) ?? null;
+      if (id.startsWith(LIB_DOC_PREFIX)) return (await projects?.openLibrary(id)) ?? null;
+      return (await boards?.openSession(id)) ?? null;
+    },
     // What took a document that is in the trash (the board, or its project), if it is
-    deleted: (id) => (id.startsWith(SCH_DOC_PREFIX) ? trash?.find("project", id.slice(SCH_DOC_PREFIX.length)) : trash?.find("board", id))?.deleted[0] ?? null,
+    deleted: (id) => {
+      const project = id.startsWith(SCH_DOC_PREFIX) ? id.slice(SCH_DOC_PREFIX.length) : parseLibraryDoc(id)?.project;
+      return (project ? trash?.find("project", project) : trash?.find("board", id))?.deleted[0] ?? null;
+    },
     revision: opts.revision,
     snapshotEvery: opts.snapshotEvery,
     snapshotIntervalMs: opts.snapshotIntervalMs,

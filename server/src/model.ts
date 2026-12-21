@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // What a collaborative document is made of, for the session (session.ts): how the core loads it from
-// a canonical save, saves it, applies op groups and frees it. One interface, two KiCad models: a
-// board (one .kicad_pcb; core-harness/src/collab.h) and a project's schematic (the whole sheet
-// hierarchy; core-harness/src/sch_collab.h). The session's rules (seq, validation, journal, merge,
+// a canonical save, saves it, applies op groups and frees it. One interface, three KiCad models: a
+// board (one .kicad_pcb; core-harness/src/collab.h), a project's schematic (the whole sheet
+// hierarchy; core-harness/src/sch_collab.h), and a library (core-harness/src/sym_library.h). The session's rules (seq, validation, journal, merge,
 // broadcast, presence) are the same for both (docs/design/collab-protocol.md).
 
 import type { KiCadCore } from "./core.ts";
 import { typeOfState } from "./history.ts";
 
-export type DocKind = "board" | "schematic";
+export type DocKind = "board" | "schematic" | "library";
 
 export interface DocModel {
   readonly kind: DocKind;
@@ -240,5 +240,95 @@ export class SchematicModel implements DocModel {
 
   free(h: number) {
     this.core.schFree(h);
+  }
+}
+
+/** Released KiCad's file format, which a library is written in when that loses nothing. */
+const RELEASED = "10.0";
+
+/** What a library's file is written as (SymLibExport). */
+export interface LibraryExport {
+  files: Map<string, Uint8Array>;
+  /** The features that keep it in this KiCad's own format, which released KiCad can't open ([]: none, it opens). */
+  newer: string[];
+}
+
+/**
+ * A symbol library: one .kicad_sym file, or a .kicad_symdir folder of them. Its save holds the files' text and the
+ * KIIDs that KiCad's files don't have. What reads or writes the project's files is library-docs.ts.
+ */
+export class SymbolLibraryModel implements DocModel {
+  readonly kind = "library" as const;
+  private readonly core: KiCadCore;
+  readonly folder: boolean;
+
+  constructor(core: KiCadCore, folder: boolean) {
+    this.core = core;
+    this.folder = folder;
+  }
+
+  private json(files: Map<string, Uint8Array>) {
+    return JSON.stringify({ files: Object.fromEntries([...files].map(([name, data]) => [name, fromUtf8.decode(data)])), folder: this.folder });
+  }
+
+  private opened(h: number) {
+    if (!h) throw new Error(this.core.symLibError());
+    return h;
+  }
+
+  /** The library's files, by their names in it, as a new document; throws KiCad's message. */
+  fromFiles(files: Map<string, Uint8Array>) {
+    return this.opened(this.core.symLibLoad(this.json(files)));
+  }
+
+  /** The library's files as they are now, their items under the ids document @a live has for them. */
+  fromFilesLike(live: number, files: Map<string, Uint8Array>) {
+    return this.opened(this.core.symLibLoadLike(live, this.json(files)));
+  }
+
+  /** The library's files for the project: as released KiCad reads them, or in this KiCad's format when it uses
+   *  something released KiCad doesn't have. */
+  toFiles(h: number): LibraryExport {
+    type Report = { ok: boolean; files?: Record<string, string>; lossy: boolean; entries: { bucket: string; feature: string }[]; error?: string };
+    let r = JSON.parse(this.core.symLibExport(h, RELEASED, false)) as Report;
+    const newer = r.ok ? [] : r.entries.filter((e) => e.bucket !== "keep").map((e) => e.feature);
+    // (An export that failed for another reason isn't one that lost something)
+    if (!r.ok && !newer.length) throw new Error(`the library's export failed: ${r.error}`);
+    if (!r.ok) r = JSON.parse(this.core.symLibExport(h, "", false)) as Report;
+    if (!r.ok || !r.files) throw new Error(`the library's export failed: ${r.error}`);
+    return { files: new Map(Object.entries(r.files).map(([name, text]) => [name, utf8.encode(text)])), newer };
+  }
+
+  load(data: Uint8Array) {
+    return this.opened(this.core.symLibLoad(fromUtf8.decode(data)));
+  }
+
+  save(h: number) {
+    return utf8.encode(this.core.symLibSave(h));
+  }
+
+  apply(h: number, opsJson: string, capture: boolean) {
+    return this.core.symLibApply(h, opsJson, capture);
+  }
+
+  stateOf(h: number, kiid: string) {
+    return JSON.parse(this.core.symLibStateOf(h, kiid)) as { state: string; fp?: string; parent: string; files?: Record<string, string> } | null;
+  }
+
+  items(h: number) {
+    return JSON.parse(this.core.symLibItems(h)) as ItemRow[];
+  }
+
+  fingerprint(h: number, kiid: string) {
+    return this.stateOf(h, kiid)?.fp ?? "";
+  }
+
+  info(h: number, kiid: string): ItemSummary | null {
+    const row = this.items(h).find((r) => r.kiid === kiid);
+    return row ? { type: row.class, label: row.ref || row.class } : null;
+  }
+
+  free(h: number) {
+    this.core.symLibFree(h);
   }
 }

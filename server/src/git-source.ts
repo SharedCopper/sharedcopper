@@ -260,7 +260,9 @@ export class ProjectGitSource implements GitProjectSource {
     return { schematic: d.sch.seq, board: d.board?.seq ?? null, imports: this.projects.importCount(id) };
   }
 
-  state(id: string) {
+  /** The project's state now. (Libraries being edited are written first: their files are part of it.) */
+  async state(id: string) {
+    await this.projects.settleLibraries(id);
     return this.withDocs(id, (d) => this.stateOf(id, d));
   }
 
@@ -350,7 +352,8 @@ export class ProjectGitSource implements GitProjectSource {
     return lines;
   }
 
-  importPush(id: string, push: PushInput): Promise<PushOutcome> {
+  async importPush(id: string, push: PushInput): Promise<PushOutcome> {
+    await this.projects.settleLibraries(id);
     return this.withDocs(id, (d) => this.importPushNow(id, d, push));
   }
 

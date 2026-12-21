@@ -234,7 +234,7 @@ export interface FolderPage {
 /** DELETE /api/repos/<repo path>: what went to the trash (the folders in <data>/trash; none for an empty repo). */
 export interface RepoDeleted {
   /** (collab/protocol.ts DeletedDoc) */
-  deleted: { kind: "board" | "project"; id: string; name: string; title: string | null }[];
+  deleted: { kind: "board" | "project" | "library"; id: string; name: string; title: string | null }[];
   trash: string[];
 }
 

@@ -30,6 +30,7 @@ import { RENDER_FILES } from "./git-readme.ts";
 import type { JobRunner } from "./jobs.ts";
 import type { ItemRow } from "./model.ts";
 import type { BoardRenderer } from "./models.ts";
+import { LIB_DOC_PREFIX } from "./library-docs.ts";
 import { SCH_DOC_PREFIX, type ProjectStore } from "./projects.ts";
 import { BOARD_BACKGROUND, svgToPng } from "./raster.ts";
 
@@ -263,6 +264,9 @@ export class Thumbnails {
     if (doc.startsWith(SCH_DOC_PREFIX)) {
       project = doc.slice(SCH_DOC_PREFIX.length);
       part = "schematic";
+    } else if (doc.startsWith(LIB_DOC_PREFIX)) {
+      // (A schematic draws its own copies of its symbols)
+      return;
     } else {
       project = this.projectOfBoard(doc);
       part = "board";

@@ -7,12 +7,15 @@
 //
 // A commit is a state of the project: the schematic's seq, the board's seq and how many imports
 // (B3a) were applied (an import of libraries alone changes no document). Boundaries:
-//  - an import is a commit of its own (its author, "Update files (<source>)"; a git push is one too)
+//  - an import is a commit of its own (its author, "Update files (<source>)"; a git push is one too),
+//    except a library's write-out while someone edits it (library-docs.ts), which is one more edit
 //  - a named version ends a commit, which takes its name as the subject
 //  - a gap of GAP_MS without edits starts a new commit
 //  - the live tip at fetch time ends the last one (git.ts asks for the stretch up to it)
 // The schematic's and the board's versions are merged by time; an import sits where it happened
 // (after the seqs it was computed from, before any later group).
+
+import { LIBRARY_EDITS } from "./library-docs.ts";
 
 /** A commit's state: each document's seq, and the number of imports applied. */
 export interface GitState {
@@ -151,7 +154,7 @@ export const SKIP_CI = "[skip ci]";
 const message = (subject: string, body: string[], tail: string[]) => [oneLine(subject), "", ...(body.length ? [...body, ""] : []), SKIP_CI, "", ...tail, ""].join("\n");
 
 /** Who a commit of these versions is by: the most frequent author (the latest on a tie), and the others. */
-function authorsOf(versions: GitVersion[]) {
+function authorsOf(versions: { author: string | null }[]) {
   const count = new Map<string, { n: number; last: number; first: number }>();
   versions.forEach((v, i) => {
     const a = gitName(v.author);
@@ -166,20 +169,31 @@ function authorsOf(versions: GitVersion[]) {
   return { author, coAuthors };
 }
 
-function editsCommit(steps: Extract<GitStep, { kind: "version" }>[], name: string | undefined): CommitPlan {
-  const versions = steps.map((s) => s.version);
+/** A library's write-out: an edit, not someone's import. */
+const isLibraryEdit = (step: GitStep) => step.kind === "import" && step.import.source === LIBRARY_EDITS && !step.versions.length;
+
+const listText = (items: string[]) => (items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`);
+
+function editsCommit(steps: GitStep[], name: string | undefined): CommitPlan {
+  const versions = steps.flatMap((s) => (s.kind === "version" ? [s.version] : []));
+  const libraries = steps.flatMap((s) => (s.kind === "import" ? [s.import] : []));
   const last = steps[steps.length - 1];
-  const { author, coAuthors } = authorsOf(versions);
+  const { author, coAuthors } = authorsOf(steps.map((s) => ({ author: s.kind === "version" ? s.version.author : s.import.author })));
+  // Each library file once, with everyone who edited it
+  const files = new Map<string, Set<string>>();
+  for (const l of libraries) for (const f of l.files) files.set(f.path, (files.get(f.path) ?? new Set()).add(gitName(l.author)));
   let subject: string;
   if (name) subject = name;
-  else if (versions.length === 1) subject = `${docName[versions[0].doc]}: ${versions[0].summary}`;
+  else if (versions.length === 1 && !files.size) subject = `${docName[versions[0].doc]}: ${versions[0].summary}`;
   else {
     const n = { schematic: 0, board: 0 };
     for (const v of versions) n[v.doc]++;
     const parts = (["schematic", "board"] as const).filter((d) => n[d]).map((d) => `the ${d === "board" ? "PCB" : d}`);
-    subject = `Edited ${parts.join(" and ")} (${versions.length} versions)`;
+    if (files.size) parts.push(files.size === 1 ? `the library file ${[...files.keys()][0]}` : `${files.size} library files`);
+    subject = `Edited ${listText(parts)}${versions.length ? ` (${versions.length} version${versions.length === 1 ? "" : "s"})` : ""}`;
   }
-  return { state: last.state, kind: name ? "named" : "edits", author, at: last.at, message: message(subject, versionLines(versions), trailers(last.state, coAuthors)) };
+  const body = [...versionLines(versions), ...[...files].sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, by]) => `Library file ${path} by ${listText([...by])}`)];
+  return { state: last.state, kind: name ? "named" : "edits", author, at: last.at, message: message(subject, body, trailers(last.state, coAuthors)) };
 }
 
 function importCommit(step: Extract<GitStep, { kind: "import" }>): CommitPlan {
@@ -198,20 +212,20 @@ function importCommit(step: Extract<GitStep, { kind: "import" }>): CommitPlan {
 /** The commits @a steps make (timeline()), oldest first; the last one is the state they end at. */
 export function planCommits(steps: GitStep[], gapMs = GAP_MS): CommitPlan[] {
   const out: CommitPlan[] = [];
-  let bucket: Extract<GitStep, { kind: "version" }>[] = [];
+  let bucket: GitStep[] = [];
   const flush = (name?: string) => {
     if (bucket.length) out.push(editsCommit(bucket, name));
     bucket = [];
   };
   for (const step of steps) {
-    if (step.kind === "import") {
+    if (step.kind === "import" && !isLibraryEdit(step)) {
       flush();
       out.push(importCommit(step));
       continue;
     }
     if (bucket.length && step.at - bucket[bucket.length - 1].at > gapMs) flush();
     bucket.push(step);
-    if (step.version.name) flush(step.version.name);
+    if (step.kind === "version" && step.version.name) flush(step.version.name);
   }
   flush();
   return out;

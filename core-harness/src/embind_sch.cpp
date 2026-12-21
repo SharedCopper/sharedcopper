@@ -50,7 +50,8 @@
  *   schVariants(sch), schVariantEdit(sch, json) -> ops, schSetCurrentVariant(sch, name) (this copy only)
  *
  * Symbol libraries (sym_library.h; one document = one .kicad_sym file or .kicad_symdir folder):
- *   symLibLoad(json) -> lib | 0 (symLibError() says why), symLibFree(lib), symLibSave(lib) -> the canonical save;
+ *   symLibLoad(json) -> lib | 0 (symLibError() says why), symLibLoadLike(lib, json) (changed files under the
+ *   document's KIIDs), symLibFree(lib), symLibSave(lib) -> the canonical save;
  *   symLibExport(lib, target, force) -> JSON (the files, for an older KiCad); symLibApply(lib, opsJson, capture),
  *   symLibStateOf(lib, kiid), symLibFingerprints(lib), symLibItems(lib), symLibSymbols(lib) -> JSON;
  *   symLibEdit(lib, json) -> ops (new, duplicate, rename, delete a symbol)
@@ -397,6 +398,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schProjectDir", &schProjectDir );
     // Symbol libraries as documents (sym_library.h) and the symbol editor's canvas (sym_viewer.h)
     emscripten::function( "symLibLoad", &SHAREDCOPPER::SymLibLoad );
+    emscripten::function( "symLibLoadLike", &SHAREDCOPPER::SymLibLoadLike );
     emscripten::function( "symLibError", &SHAREDCOPPER::SymLibError );
     emscripten::function( "symLibFree", &SHAREDCOPPER::SymLibFree );
     emscripten::function( "symLibSave", &SHAREDCOPPER::SymLibSave );

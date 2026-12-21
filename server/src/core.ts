@@ -103,6 +103,18 @@ export interface KiCadCore {
   /** kicad-cli's `sch export pdf|svg|dxf|ps|png` and `sch export netlist` (core-harness/src/sch_exports.h). */
   schPlotJob(sch: number, optionsJson: string): string;
   schNetlistJob(sch: number, optionsJson: string): string;
+  /** A symbol library as a document (core-harness/src/sym_library.h): 0 when it can't be opened (symLibError()). */
+  symLibLoad(json: string): number;
+  /** Its changed files, items under the KIIDs the document @a live knows them by. */
+  symLibLoadLike(live: number, json: string): number;
+  symLibError(): string;
+  symLibFree(lib: number): void;
+  symLibSave(lib: number): string;
+  /** Its files for an older KiCad ("": this one's format): {ok, files?, lossy, entries, error?} JSON. */
+  symLibExport(lib: number, target: string, force: boolean): string;
+  symLibApply(lib: number, opsJson: string, capture: boolean): string;
+  symLibStateOf(lib: number, kiid: string): string;
+  symLibItems(lib: number): string;
 }
 
 /** exportOlder's report (core-harness/src/harness.cpp ExportOlder). */

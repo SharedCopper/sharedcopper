@@ -175,7 +175,7 @@ export function checkpointAtOrBelow(seqs: readonly number[], seq: number) {
   return best;
 }
 
-function writeAtomic(path: string, data: string | Uint8Array) {
+export function writeAtomic(path: string, data: string | Uint8Array) {
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, data);
   renameSync(tmp, path);

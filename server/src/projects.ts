@@ -36,10 +36,14 @@
 // plans/parity.md, M8 and M9 decisions. The document host (doc-host.ts) opens the schematic on first
 // use (openSchematic()) and closes it when idle.
 //
+// A project's libraries are documents too, once someone opens one in an editor: "lib:<id>/<path>", in lib/ beside
+// sch/ (library-docs.ts). For those the project's file follows the document (writeLibrary()).
+//
 // Deleting a project (remove()) moves its directory and its board's into one trash folder (trash.ts)
 // and closes both documents.
 
 import { randomBytes } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { zipSync, type Zippable } from "fflate";
 import { putAddressed, sha256, type BlobStore } from "./blobs.ts";
@@ -59,8 +63,25 @@ import {
 } from "./import.ts";
 import type { JobRunner, Jobs } from "./jobs.ts";
 import { DbNameStore, fileDocStorage, fileJournalChanged, fileJournalLast, hasFileDocBase, writeFileDocBase } from "./journal.ts";
+import {
+  filesHash,
+  LIB_DOC_PREFIX,
+  LIBRARY_EDITS,
+  libraryDir,
+  libraryDocId,
+  libraryFiles,
+  libraryOf,
+  libraryRecords,
+  LibraryWriter,
+  parseLibraryDoc,
+  pathInProject,
+  readRecord,
+  reconcile,
+  writeRecord,
+  type LibraryRecord,
+} from "./library-docs.ts";
 import { splitRules, withRules } from "./rules.ts";
-import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel } from "./model.ts";
+import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, SymbolLibraryModel } from "./model.ts";
 import { DocSession } from "./session.ts";
 import { ID_RE, type BoardStore } from "./store.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
@@ -78,6 +99,14 @@ export interface SheetInfo {
   parent: string;
   symbols: number;
   pageMils: [number, number];
+}
+
+/** An open library document, while an import runs. */
+interface OpenLibrary {
+  path: string;
+  dir: string;
+  doc: DocSession;
+  model: SymbolLibraryModel;
 }
 
 export type FileKind = "project" | "schematic" | "board" | "library" | "settings";
@@ -235,6 +264,8 @@ export class ProjectStore {
   private readonly checkpointReplayMs: number | undefined;
   /** Imports one at a time per project (they read the project's files, then change them). */
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** Writes the libraries being edited into their projects. */
+  private readonly libraries: LibraryWriter;
 
   constructor(opts: {
     dataDir: string;
@@ -263,6 +294,10 @@ export class ProjectStore {
     this.checkpointEvery = opts.checkpointEvery;
     this.checkpointReplayMs = opts.checkpointReplayMs;
     this.dir = join(opts.dataDir, "projects");
+    this.libraries = new LibraryWriter((doc) => this.writeLibrary(doc), this.log);
+    this.host.onChange((doc) => {
+      if (doc.startsWith(LIB_DOC_PREFIX)) this.libraries.changed(doc);
+    });
   }
 
   private projectDir(id: string) {
@@ -512,6 +547,194 @@ export class ProjectStore {
     return session;
   }
 
+  // ---- Libraries (plans/symbol-editor.md; library-docs.ts)
+
+  /**
+   * A library of a project as a collaborative document (the host's opener): made from the project's files the first
+   * time. A file that changed while the document was closed, and that the document didn't write itself, comes in as a
+   * group. Null: no such library. Throws KiCad's message for one it can't read completely.
+   */
+  async openLibrary(docId: string): Promise<DocSession | null> {
+    const at = parseLibraryDoc(docId);
+    if (!at || !this.has(at.project)) return null;
+    const { project: id, path } = at;
+    const files = libraryFiles(path, await this.readFiles(id, (k) => k === "library"));
+    if (!files.size) return null;
+    const t0 = performance.now();
+    const model = new SymbolLibraryModel(this.core, libraryOf(path)!.folder);
+    const dir = libraryDir(this.projectDir(id), path);
+    const hash = filesHash(files);
+    const log = (msg: string) => this.log(`library ${path} of project ${id}: ${msg}`);
+    if (!hasFileDocBase(dir, "base.json")) {
+      const h = model.fromFiles(files);
+      let first: Uint8Array;
+      try {
+        first = model.save(h);
+      } finally {
+        model.free(h);
+      }
+      // (As a schematic's: the base is what loading a save gives)
+      const again = model.load(first);
+      try {
+        writeFileDocBase(dir, "base.json", model.save(again));
+      } finally {
+        model.free(again);
+      }
+    }
+    const session = new DocSession({
+      core: this.core,
+      model,
+      id: docId,
+      name: posix.basename(path),
+      pro: null,
+      jobs: this.jobsFor?.(docId) ?? this.jobs,
+      storage: fileDocStorage(dir, { ext: ".json", baseFile: "base.json", names: new DbNameStore(this.db, docId), log }),
+      checkpointEvery: this.checkpointEvery,
+      checkpointReplayMs: this.checkpointReplayMs,
+      log,
+    });
+    const found = reconcile(readRecord(dir) ?? { path, written: { seq: 0, files: hash } }, hash);
+    let record = found.record;
+    if (found.state === "changed") {
+      const n = this.db.importCount(id);
+      const plan = this.planLibrary({ path, dir, doc: session, model }, files);
+      if (plan.ops.length) {
+        const r = session.applyImport(session.seq, plan.ops, this.imports(id).at(-1)?.author ?? "someone", { doc: `import:${id}`, seq: n, what: "Update files" });
+        if (!r.ok) throw new Error(`${path} changed, and the change doesn't apply: ${r.error}`);
+      }
+      log(`its file changed outside the document: ${plan.ops.length} op(s)`);
+      record = { path, written: { seq: session.seq, files: hash } };
+    }
+    writeRecord(dir, record);
+    if (session.seq !== record.written.seq) this.libraries.changed(docId);
+    this.log(`library ${path} of project ${id} opened at seq ${session.seq} in ${(performance.now() - t0).toFixed(0)} ms`);
+    return session;
+  }
+
+  /** The ops that make a library's document into its files @a files. */
+  private planLibrary({ path, doc, model }: OpenLibrary, files: Map<string, Uint8Array>): DocPlan {
+    const live = doc.copyNow();
+    try {
+      let target: number;
+      try {
+        target = model.fromFilesLike(live, files);
+      } catch (e) {
+        throw new ImportError(422, `KiCad couldn't read all of ${path}: ${(e as Error).message}`);
+      }
+      try {
+        return diffDocument(model, live, target, () => doc.copyNow());
+      } finally {
+        model.free(target);
+      }
+    } finally {
+      model.free(live);
+    }
+  }
+
+  /** Write a library's document into its project, if it has edits the project's file doesn't. */
+  private async writeLibrary(docId: string): Promise<void> {
+    const at = parseLibraryDoc(docId);
+    if (at) await this.locked(at.project, () => this.writeLibraryLocked(at.project, at.path));
+  }
+
+  private async writeLibraryLocked(id: string, path: string): Promise<void> {
+    const docId = libraryDocId(id, path);
+    const lease = this.has(id) ? await this.host.acquire(docId) : null;
+    if (!lease) return this.libraries.settled(docId);
+    const others: DocLease[] = [];
+    try {
+      const { doc } = lease;
+      const dir = libraryDir(this.projectDir(id), path);
+      const record = readRecord(dir);
+      if (!record) throw new Error(`${dir} has no record of what it wrote`);
+      if (doc.seq === record.written.seq) return this.libraries.settled(docId);
+
+      const sch = await this.host.acquire(`${SCH_DOC_PREFIX}${id}`);
+      if (!sch) return this.libraries.settled(docId);
+      others.push(sch);
+      const { board: boardId } = this.meta(id);
+      const board = boardId ? await this.host.acquire(boardId) : null;
+      if (board) others.push(board);
+      const current = await this.readFiles(id, (k) => k !== "board");
+
+      const seq = doc.seq;
+      const { files, newer } = doc.exportLibrary();
+      if (newer.length) this.log(`library ${path} of project ${id}: written in this KiCad's format, for ${newer.join(", ")}`);
+      const pending = { seq, files: filesHash(files) };
+      const { folder } = libraryOf(path)!;
+      const now = libraryFiles(path, current);
+      if (filesHash(now) !== pending.files) {
+        for (const data of files.values()) await putAddressed(this.blobs, `projects/${id}/blobs`, data);
+        // (Before the project's file list changes: library-docs.ts)
+        writeRecord(dir, { ...record, pending });
+        this.importNow(
+          id,
+          {
+            files: new Map([...files].map(([name, data]) => [pathInProject(path, folder, name), data])),
+            remove: [...now.keys()].filter((name) => !files.has(name)).map((name) => pathInProject(path, folder, name)),
+            source: LIBRARY_EDITS,
+            author: this.mainAuthor(doc, record.written.seq, seq),
+          },
+          sch.doc,
+          board?.doc ?? null,
+          current,
+          [],
+        );
+      }
+      writeRecord(dir, { path, written: pending });
+      // (Edits made meanwhile are written next time)
+      this.libraries.settled(docId);
+      if (doc.seq !== seq) this.libraries.changed(docId);
+    } finally {
+      for (const l of others) l.release();
+      lease.release();
+    }
+  }
+
+  /** Who made most of a document's versions after @a from up to @a to (the latest, on a tie). */
+  private mainAuthor(doc: DocSession, from: number, to: number) {
+    const count = new Map<string, number>();
+    for (const v of doc.versions(from, to)) {
+      const a = v.author ?? "someone";
+      const n = (count.get(a) ?? 0) + 1;
+      count.delete(a);
+      count.set(a, n);
+    }
+    let best = "someone";
+    for (const [a, n] of count) if (n >= (count.get(best) ?? 0)) best = a;
+    return best;
+  }
+
+  /** Write every library of the project that has edits its file doesn't, before the project's files are read. */
+  async settleLibraries(id: string): Promise<void> {
+    if (!this.has(id)) return;
+    for (const { dir, record } of this.libraryDocs(id)) {
+      const docId = libraryDocId(id, record.path);
+      if ((this.host.peek(docId)?.seq ?? fileJournalLast(dir)) !== record.written.seq) await this.writeLibrary(docId);
+    }
+  }
+
+  /** Pick up the libraries the last run stopped (or crashed) before writing: their edits are in their journals. */
+  resumeLibraries() {
+    if (!existsSync(this.dir)) return;
+    for (const id of readdirSync(this.dir)) {
+      if (!this.has(id)) continue;
+      for (const { dir, record } of this.libraryDocs(id))
+        if (fileJournalLast(dir) !== record.written.seq) this.libraries.changed(libraryDocId(id, record.path));
+    }
+  }
+
+  /** Write no more libraries (the server is stopping). */
+  close() {
+    this.libraries.close();
+  }
+
+  /** The project's libraries that have a document (open or not). */
+  private libraryDocs(id: string): { dir: string; record: LibraryRecord }[] {
+    const paths = new Set(this.db.projectFiles(id).map((f) => libraryOf(f.path)?.path));
+    return libraryRecords(this.projectDir(id)).filter((l) => paths.has(l.record.path));
+  }
+
   // ---- Imports (B3a)
 
   /** Every import of the project, oldest first. */
@@ -573,14 +796,25 @@ export class ProjectStore {
    * later leaves unused blobs, never a changed file), before the import itself, which then runs
    * without a pause: from its checks to the documents' groups and the new file list and import record
    * (one database transaction), nothing else can change the project.
+   *
+   * A library that has a document is written out first, then its imported file becomes one group on the document,
+   * as the sheets do.
    */
   importFiles(id: string, input: ImportInput): Promise<ImportResult> {
     return this.locked(id, async () => {
       const sch = await this.host.acquire(`${SCH_DOC_PREFIX}${id}`);
       if (!sch) throw new ImportError(404, `no project ${id}`);
       let board: DocLease | null = null;
+      const libraries: { lease: DocLease; open: OpenLibrary }[] = [];
       try {
         const meta = this.meta(id);
+        // (Which of them it changes is known once its paths are worked out: importNow())
+        if ([...input.files.keys(), ...(input.remove ?? [])].some((p) => libraryOf(p)))
+          for (const { dir, record } of this.libraryDocs(id)) {
+            if (!input.dryRun) await this.writeLibraryLocked(id, record.path);
+            const lease = await this.host.acquire(libraryDocId(id, record.path));
+            if (lease) libraries.push({ lease, open: { path: record.path, dir, doc: lease.doc, model: lease.doc.model as SymbolLibraryModel } });
+          }
         if (meta.board) {
           board = await this.host.acquire(meta.board);
           if (!board) throw new Error(`project ${id}: its board ${meta.board} is missing`);
@@ -591,16 +825,25 @@ export class ProjectStore {
             const p = cleanPath(raw);
             if (p && kindOf(p) && !isLeftover(p)) await putAddressed(this.blobs, `projects/${id}/blobs`, data);
           }
-        return this.importNow(id, input, sch.doc, board?.doc ?? null, current);
+        return this.importNow(id, input, sch.doc, board?.doc ?? null, current, libraries.map((l) => l.open));
       } finally {
+        for (const l of libraries) l.lease.release();
         board?.release();
         sch.release();
       }
     });
   }
 
-  /** importFiles() once the files are read (@a current: every file but the board) and stored. */
-  private importNow(id: string, input: ImportInput, sch: DocSession, board: DocSession | null, current: Map<string, Uint8Array>): ImportResult {
+  /** importFiles() once the files are read (@a current: every file but the board) and stored. @a libraries: the
+   *  library documents that take their files' changes (none for a library's own write-out). */
+  private importNow(
+    id: string,
+    input: ImportInput,
+    sch: DocSession,
+    board: DocSession | null,
+    current: Map<string, Uint8Array>,
+    libraries: OpenLibrary[],
+  ): ImportResult {
     const meta = this.meta(id);
     const stored = new Map(this.db.projectFiles(id).map((f) => [f.path, f]));
     const warnings: string[] = [];
@@ -777,6 +1020,15 @@ export class ProjectStore {
       if (!plan.exact) warnings.push(`the ${doc} after the import differs from the imported files in ${plan.differs.join(", ")} (KiCad's save is not a fixed point there)`);
     }
     const changedFiles = fileChanges.filter((f) => f.action !== "unchanged");
+
+    // ---- The libraries people have open or had: their documents take the new files. One with no files left is gone.
+    const libraryPlans: { library: OpenLibrary; ops: DocPlan["ops"]; files: Map<string, Uint8Array> }[] = [];
+    for (const library of libraries) {
+      if (!changedFiles.some((f) => libraryOf(f.path)?.path === library.path)) continue;
+      const now = libraryFiles(library.path, Object.entries(projectFiles));
+      libraryPlans.push({ library, files: now, ops: now.size ? this.planLibrary(library, now).ops : [] });
+    }
+
     const result: ImportResult = {
       dryRun: !!input.dryRun,
       import: null,
@@ -808,6 +1060,12 @@ export class ProjectStore {
       if (!r.ok) throw new ImportError(500, `the ${doc}'s group was refused: ${r.error}`, { ...result, versions: result.versions });
       result.versions[doc] = r.seq;
       docs[doc]!.version = r.seq;
+    }
+
+    for (const { library, ops } of libraryPlans) {
+      if (!ops.length) continue;
+      const r = library.doc.applyImport(library.doc.seq, ops, author, { doc: `import:${id}`, seq: n, what });
+      if (!r.ok) throw new ImportError(500, `the group on ${library.path} was refused: ${r.error}`, { ...result, versions: result.versions });
     }
 
     const recorded: ImportRecord["files"] = [];
@@ -847,6 +1105,13 @@ export class ProjectStore {
     });
     result.import = n;
 
+    for (const { library, files: now } of libraryPlans) {
+      const docId = library.doc.id;
+      if (now.size) writeRecord(library.dir, { path: library.path, written: { seq: library.doc.seq, files: filesHash(now) } });
+      else this.host.drop(docId, { kind: "library", id: docId, name: posix.basename(library.path), title: null });
+      this.libraries.settled(docId);
+    }
+
     // The schematic loads (jobs, rebuilds) with the new files; open pages reload them
     if (changedFiles.length) {
       // Every file of the new list but the board: imported now, or as it was
@@ -880,6 +1145,8 @@ export class ProjectStore {
     const what: DeletedItem = { kind: "project", id, name: meta.name, title: meta.title ?? null };
     const board = meta.board && this.boards.has(meta.board) ? meta.board : null;
     const doc = `${SCH_DOC_PREFIX}${id}`;
+    const libraries = this.libraryDocs(id).map((l) => libraryDocId(id, l.record.path));
+    for (const l of libraries) this.host.flush(l);
     this.host.flush(doc);
     if (board) this.host.flush(board);
     const entry = this.trash.move(
@@ -888,6 +1155,10 @@ export class ProjectStore {
     );
     this.host.drop(doc, what);
     if (board) this.host.drop(board, what);
+    for (const l of libraries) {
+      this.host.drop(l, what);
+      this.libraries.settled(l);
+    }
     this.log(`project ${id} (${meta.name}) deleted${board ? ` with board ${board}` : ""}: trash/${entry.folder}`);
     return entry;
   }

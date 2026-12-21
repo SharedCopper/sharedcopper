@@ -1,8 +1,9 @@
 # M12 b: the symbol editor, and a library as a live document
 
-Status (2026-12-20): **increment 1 in progress**, on branch `m12-b` (KiCad branch `m12b-web`). Its core code is written
-and type-checked, but **never linked or run**: sentinel had 29 GB free at 6:44 PM PST (02:44Z on 2026-12-21), and heavy
-builds wait for 100 GB. (`rbuild` itself refuses under 40 GB.)
+Status (2026-12-20): **increment 1 in progress**, on branch `m12-b` (KiCad branch `m12b-web`). Its core code and server
+code are written and type-checked, but **never linked or run with a core**: sentinel had 28 GB free at 6:58 PM PST
+(02:58Z on 2026-12-21), and heavy builds wait for 100 GB. (`rbuild` itself refuses under 40 GB.) The server's
+bookkeeping has a test that needs no core (`server/test/library-docs-test.ts`), and it passes.
 
 ## Goal
 
@@ -56,15 +57,18 @@ Mine, within M12's pre-approval, unless marked.
 
 - **There is no Save button.** The document writes the project's library file through a's import path:
   - 20 seconds after the last edit, and at least every 5 minutes during steady editing;
-  - when the document closes;
-  - before anything reads project files: a download, a git fetch or push, a mirror sync, an import, or a job.
+  - before a download, a git fetch or push, a mirror sync, or an import of library files;
+  - after a restart, if the last run stopped before writing. (Stopping doesn't wait for it: the edits are in the
+    document's journal.)
+- **A check started within those 20 seconds sees the earlier file** (ERC's library comparison, and the choosers in open
+  schematics). That is what KiCad does with a library that hasn't been saved.
 - **The file is written for KiCad 10** (`SymLibExport()`, on KiCad's own downgrade code, as `kicad-cli sym downgrade`)
   whenever that loses nothing, so a download, git, and a mirror hold a file that released KiCad opens. A library that
-  uses something newer is written in this KiCad's format, and the editor names the feature. Git serves the project as
-  KiCad 10, so it converts such a file the way it converts the sheets.
+  uses something newer is written in this KiCad's format, and the editor names the feature. Git passes the file through
+  as it is, like every library file.
 - That write is an import record, so `filesAt()`, the library caches in open pages, and quotas work as they do now.
 - **Git:** today an import is a commit of its own. These records join the surrounding edits' commit (30-minute gap),
-  so an hour in the editor isn't 100 commits.
+  so an hour in the editor isn't 100 commits. A write-out has one author: whoever made most of its edits.
 - **An import, push, or Manage Symbol Libraries save that changes the file** becomes one group on the document. The
   document writes out first; then the new file is compared with it, and only the differences are applied. Symbols are
   matched by name. Items are matched by identical state, then fields by name and pins by unit, body style, and number.
@@ -126,13 +130,15 @@ Written and type-checked, not run:
 - [ ] Core `sym_library.{h,cpp}`: the document, with a CLI script op for native tests (`sym_edit_script.cpp`,
       `core-harness lib edit`, `lib export`)
 - [ ] Core: a symbol in the schematic's viewer (`sym_viewer.h`, in `sch_viewer.cpp`), on Cairo and WebGPU
-- [ ] Bindings (`embind_sch.cpp`)
+- [ ] Bindings (`embind_sch.cpp`), server core (`core.ts`)
+- [ ] Server: `SymbolLibraryModel`, `library-docs.ts`, and `projects.ts` (open, write out, take in a changed file);
+      access by the project's repo
+- [ ] Server: writing out before downloads, git, mirrors, and imports; `git-plan.ts` joins the records (tested)
 
 To write:
 
-- [ ] Worker calls (`protocol.ts`, `core.worker.ts`), server core (`core.ts`)
-- [ ] Server: `LibraryModel`, `library-docs.ts` (open, write out, take in a changed file), access and quotas
-- [ ] Server: writing out before downloads, git, mirrors, imports, and jobs; `git-plan.ts` joins the records
+- [ ] Worker calls (`protocol.ts`, `core.worker.ts`)
+- [ ] Quotas: each write-out keeps its file version in the project's blobs. Decide whether they need thinning
 - [ ] Page: `/-/symbols/`, the list, the canvas, the four edits, history
 - [ ] Tests: native == wasm; KiCad's CLI reads the file and saves it unchanged; two clients on Cairo and WebGPU; a crash
       between a journal write and a file write; an import onto an open library; git commits

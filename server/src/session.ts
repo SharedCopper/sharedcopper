@@ -59,7 +59,7 @@ import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo }
 import type { Jobs, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
 import { autoroute, AutorouteCancelled, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
-import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, type DocModel, type ItemSummary } from "./model.ts";
+import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, SymbolLibraryModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
 
 export type { JournalEntry } from "./journal.ts";
@@ -531,6 +531,13 @@ export class DocSession {
     } finally {
       this.model.free(h);
     }
+  }
+
+  /** A library's files for its project, now (SymbolLibraryModel.toFiles). */
+  exportLibrary() {
+    if (this.closed) throw new Error(`${this.id} is closed`);
+    if (!(this.model instanceof SymbolLibraryModel)) throw new Error("not a library");
+    return this.model.toFiles(this.h);
   }
 
   /** A board's project file at @a seq (the upload's until a group changed it); null for a schematic. */

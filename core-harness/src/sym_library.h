@@ -40,6 +40,11 @@ namespace SHAREDCOPPER
 /// @return a handle > 0, or 0 with KiCad's message in SymLibError(). A library KiCad reads only in part isn't
 /// opened: saving it would lose the symbols KiCad skipped.
 int         SymLibLoad( const std::string& aJson );
+
+/// Open the library's files as changed somewhere else (an import, a git push), its items under the KIIDs of the
+/// open document @a aLive where they are the same ones: symbols by name; in a symbol, items of the same state, then
+/// fields by name and pins by unit, body style and number. @return as SymLibLoad().
+int         SymLibLoadLike( int aLive, const std::string& aJson );
 std::string SymLibError();
 bool        SymLibOpen( int aLib );
 void        SymLibFree( int aLib );
