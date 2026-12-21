@@ -5,7 +5,8 @@
 //   A1  signed out: the home page lists public repos, says Sign in, has no upload
 //   A2  /login: a passkey and no other providers (none configured); invite-only without an invite; no password
 //       fields; ?error=invite_required and a dead /join link explain themselves
-//   A3  a server admin makes an invite link in Settings (shown once)
+//   A3  a server admin makes an invite link in Settings (shown once); changes its expiry on the calendar (keyboard);
+//       Delete all… deletes the used-up and expired ones, confirmed inline, and leaves the open one
 //   A4  passkey sign-up from that link (/join → /login → "Create account with a passkey"): signed in, a handle
 //   A5  sign out from the account menu (keyboard), passkey sign-in again
 //   A6  Settings: the last passkey can't be removed; add one, remove one (confirmed inline); an API token made
@@ -201,6 +202,64 @@ try {
     const rows = await page.locator("#invites .row").count();
     step({ name: "A3 an admin's invite link, shown once", ok: inviteUrl.startsWith(`${base}/join/`) && rows === 1, inviteUrl: inviteUrl.replace(/\/join\/.*/, "/join/…"), rows });
     await shot(page, "settings-admin-invite");
+
+    // Its expiry: three weeks after the day it has, by keyboard
+    const invites = () => page.evaluate(async () => (await fetch("/api/invites")).json());
+    const [before] = await invites();
+    await page.click("#invites [data-expiry]");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await shot(page, "settings-invite-expiry");
+    await page.click(".expiry-editor button.primary");
+    await page.waitForSelector(".expiry-editor", { state: "detached" });
+    const [after] = await invites();
+    const want = await page.evaluate((ms) => {
+      const d = new Date(ms);
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 22).getTime() - 1;
+    }, before.expiresAt);
+    step({ name: "A3 the invite's expiry changed on the calendar", ok: after.id === before.id && after.expiresAt === want, before: before.expiresAt, after: after.expiresAt, want });
+
+    // Delete all…: one used up, one expired (no page can make these: straight in the database), one open
+    const { DatabaseSync } = await import("node:sqlite");
+    const { readdir } = await import("node:fs/promises");
+    for (const note of ["Used", "Late"]) await page.evaluate((note) => fetch("/api/invites", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note }) }), note);
+    const file = (await readdir(dataDir)).find((f) => /\.(db|sqlite)$/.test(f));
+    const db = new DatabaseSync(join(dataDir, file));
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.prepare("UPDATE signup_invites SET uses_left = 0 WHERE note = 'Used'").run();
+    db.prepare("UPDATE signup_invites SET expires_at = ? WHERE note = 'Late'").run(Date.now() - 1000);
+    db.close();
+    await page.reload();
+    await page.click("#delete-invites");
+    const items = await page.locator(".list-foot [role=menuitem]").allTextContents();
+    const pills = await page.locator("#invites .status-pill").allTextContents();
+    await shot(page, "settings-invites-delete-menu");
+    await page.click('.list-foot [data-group="inactive"]');
+    const prompt = await page.textContent(".list-foot .confirm-text");
+    await shot(page, "settings-invites-delete-confirm");
+    await page.click(".list-foot .danger-btn");
+    await page.waitForSelector("#invites .row >> nth=1", { state: "detached" });
+    const left = await invites();
+    step({
+      name: "A3 Delete all…: used up or expired, the open one left",
+      ok:
+        items.join("|") === "Used up (1)|Expired (1)|Used up or expired (2)|Every invite (3)" &&
+        [...pills].sort().join("|") === "1 left|Expired|Used up" &&
+        prompt === "Delete 2 used-up or expired invites?" &&
+        left.length === 1 &&
+        left[0].id === before.id,
+      items,
+      pills,
+      prompt,
+      left: left.length,
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.click("#invites [data-expiry]");
+    const overflow = await page.evaluate(() => document.querySelector(".calendar").getBoundingClientRect().right > innerWidth);
+    step({ name: "A3 the calendar fits a phone", ok: !overflow });
+    await shot(page, "settings-invite-expiry-phone");
     await ctx.close();
   }
 

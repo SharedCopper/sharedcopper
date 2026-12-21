@@ -291,33 +291,42 @@ export function reveal(heading: string, value: string, label: string) {
  * function prompt is asked for on each press, for a prompt that names a choice made beside the button).
  * @a run's error is shown in place (the row stays); its success is the caller's to show.
  */
-export function confirmInline(button: HTMLButtonElement, o: { prompt: string | (() => string); confirm: string; run: () => Promise<void> }) {
-  button.addEventListener("click", () => {
-    const yes = h("button", { type: "button", className: "danger-btn", text: o.confirm });
-    const no = h("button", { type: "button", className: "quiet-btn", text: "Cancel" });
-    const err = h("span", { className: "row-error", role: "alert" });
-    const box = h("span", { className: "confirm", role: "group", "aria-label": o.confirm }, h("span", { className: "confirm-text", text: typeof o.prompt === "function" ? o.prompt() : o.prompt }), h("span", { className: "confirm-buttons" }, yes, no), err);
-    button.replaceWith(box);
-    // (Focus on the safe answer: Enter right after the first click mustn't confirm)
-    no.focus();
-    const close = () => {
-      box.replaceWith(button);
-      button.focus();
-    };
-    no.addEventListener("click", close);
-    box.addEventListener("keydown", (e) => e.key === "Escape" && close());
-    yes.addEventListener("click", async () => {
-      yes.disabled = no.disabled = true;
-      err.textContent = "";
-      try {
-        await o.run();
-      } catch (e) {
-        err.textContent = (e as Error).message;
-        yes.disabled = no.disabled = false;
-      }
-    });
-  });
+export function confirmInline(button: HTMLButtonElement, o: Confirm & { prompt: string | (() => string) }) {
+  button.addEventListener("click", () => askInline(button, button, { ...o, prompt: typeof o.prompt === "function" ? o.prompt() : o.prompt }));
   return button;
+}
+
+interface Confirm {
+  confirm: string;
+  run: () => Promise<void>;
+}
+
+/** confirmInline's question, asked now in place of @a el (a menu whose item was chosen); Cancel puts @a el back,
+ *  with the focus on @a back. */
+export function askInline(el: HTMLElement, back: HTMLElement, o: Confirm & { prompt: string }) {
+  const yes = h("button", { type: "button", className: "danger-btn", text: o.confirm });
+  const no = h("button", { type: "button", className: "quiet-btn", text: "Cancel" });
+  const err = h("span", { className: "row-error", role: "alert" });
+  const box = h("span", { className: "confirm", role: "group", "aria-label": o.confirm }, h("span", { className: "confirm-text", text: o.prompt }), h("span", { className: "confirm-buttons" }, yes, no), err);
+  el.replaceWith(box);
+  // (Focus on the safe answer: Enter right after the first click mustn't confirm)
+  no.focus();
+  const close = () => {
+    box.replaceWith(el);
+    back.focus();
+  };
+  no.addEventListener("click", close);
+  box.addEventListener("keydown", (e) => e.key === "Escape" && close());
+  yes.addEventListener("click", async () => {
+    yes.disabled = no.disabled = true;
+    err.textContent = "";
+    try {
+      await o.run();
+    } catch (e) {
+      err.textContent = (e as Error).message;
+      yes.disabled = no.disabled = false;
+    }
+  });
 }
 
 /** A button that copies @a text, saying so. */

@@ -11,15 +11,20 @@ import { PERSONAL_KINDS, THUMBNAIL_HINTS, THUMBNAIL_LABELS, type PersonalKind } 
 import { isSyncedToSystem, loadThemePrefs, saveThemePrefs, withSystemSync, type CanvasThemeMode, type ThemePrefs } from "../theme";
 import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
+import { calendar, dayOf, endOfDay, lastWholeDay } from "./calendar";
 import { icon } from "./icons";
 import { loginUrl } from "./menu";
 import {
   api,
+  askInline,
   avatarBadge,
+  caret,
   confirmInline,
   copyPill,
   field,
   h,
+  localTime,
+  menuButton,
   reveal,
   roleArticle,
   roleLabel,
@@ -757,9 +762,78 @@ function httpsUrl(s: string | null): URL | null {
   }
 }
 
-/** A server admin's sign-up invite links (/api/invites): made (the link shown once), listed, deleted. */
+/** An editor for when invite @a i expires, under its row: a day, to the end of it. @a done(true): it changed. */
+function expiryEditor(i: Invite, done: (changed: boolean) => void) {
+  const now = new Date();
+  const status = statusLine();
+  const preview = h("p", { className: "muted small", role: "status" });
+  const show = (day: Date) => (preview.textContent = `Expires ${localTime(endOfDay(day))}`);
+  const days = calendar("Expires at the end of", {
+    // (An expired one: two weeks from today, as a new one has)
+    value: i.expiresAt > now.getTime() ? new Date(i.expiresAt) : dayOf(now, 14),
+    min: now,
+    max: lastWholeDay(new Date(now.getTime() + 365 * 86_400_000)),
+    onChange: show,
+  });
+  show(days.value);
+  const save = h("button", { type: "button", className: "primary small", text: "Save" });
+  const cancel = h("button", { type: "button", className: "quiet-btn small", text: "Cancel", onclick: () => done(false) });
+  save.addEventListener("click", async () => {
+    save.disabled = cancel.disabled = true;
+    status.set("");
+    try {
+      await api(`/api/invites/${encodeURIComponent(i.id)}`, { method: "PATCH", body: { expiresAt: endOfDay(days.value).getTime() } });
+      done(true);
+    } catch (e) {
+      status.set(`Couldn't change the expiry: ${(e as Error).message}`, true);
+      save.disabled = cancel.disabled = false;
+    }
+  });
+  const el = h("div", { className: "expiry-editor" }, days.el, preview, h("div", { className: "row-actions" }, save, cancel), status.el);
+  el.addEventListener("keydown", (e) => e.key === "Escape" && !save.disabled && done(false));
+  return { el, focus: days.focus };
+}
+
+const inviteCount = (n: number, kind = "") => `${n} ${kind}invite${n === 1 ? "" : "s"}`;
+
+/** "Delete all…": a menu of the kinds of @a invites there are (server: DELETE /api/invites?group=), each confirmed
+ *  inline; @a deleted gets how many went. Null for fewer than two: a single one has its row's Delete. */
+function deleteInvitesMenu(invites: Invite[], deleted: (n: number) => Promise<void>) {
+  if (invites.length < 2) return null;
+  const used = invites.filter((i) => i.usesLeft <= 0).length;
+  const expired = invites.filter((i) => i.expiresAt <= Date.now()).length;
+  const inactive = invites.filter((i) => i.usesLeft <= 0 || i.expiresAt <= Date.now()).length;
+  const open = invites.length - inactive;
+  const button = h("button", { type: "button", className: "small danger-outline", id: "delete-invites" }, "Delete all…", caret());
+  const item = (group: "used" | "expired" | "inactive" | "all", label: string, n: number, prompt: string) =>
+    h("button", {
+      type: "button",
+      "data-group": group,
+      className: group === "all" ? "danger" : null,
+      text: `${label} (${n})`,
+      onclick: () =>
+        askInline(menu.el, button, {
+          prompt,
+          confirm: `Delete ${inviteCount(n)}`,
+          run: async () => deleted((await api<{ deleted: number }>(`/api/invites?group=${group}`, { method: "DELETE" })).deleted),
+        }),
+    });
+  const menu = menuButton(button, [
+    ...(used ? [item("used", "Used up", used, `Delete ${inviteCount(used, "used-up ")}?`)] : []),
+    ...(expired ? [item("expired", "Expired", expired, `Delete ${inviteCount(expired, "expired ")}?`)] : []),
+    ...(used && expired ? [item("inactive", "Used up or expired", inactive, `Delete ${inviteCount(inactive, "used-up or expired ")}?`)] : []),
+    ...(inactive ? (["separator"] as const) : []),
+    item("all", "Every invite", invites.length, `Delete every invite?${open ? ` ${open} active link${open === 1 ? "" : "s"} will stop working.` : ""}`),
+  ]);
+  return menu.el;
+}
+
+/** A server admin's sign-up invite links (/api/invites): made (the link shown once), listed, their expiry changed,
+ *  deleted one by one or by kind. */
 async function invitesCard(host: HTMLElement) {
   const list = h("ul", { className: "rows", id: "invites", "aria-label": "Invite links" });
+  const bulk = h("div", { className: "list-foot-actions" });
+  const listStatus = statusLine();
   const shown = h("div", { id: "new-invite", role: "status" });
   const status = statusLine();
   const note = field("Note", { id: "invite-note", maxlength: "200", placeholder: "who it's for" });
@@ -768,15 +842,45 @@ async function invitesCard(host: HTMLElement) {
   async function render() {
     const invites = await api<Invite[]>("/api/invites");
     list.replaceChildren();
+    bulk.replaceChildren(
+      deleteInvitesMenu(invites, async (n) => {
+        await render();
+        listStatus.set(`Deleted ${inviteCount(n)}.`);
+      }) ?? "",
+    );
     for (const i of invites) {
+      const usedUp = i.usesLeft <= 0;
+      const expired = i.expiresAt <= Date.now();
       const del = h("button", { type: "button", className: "link-btn danger", text: "Delete", "aria-label": `Delete invite ${i.note ?? ""}`.trim() });
       confirmInline(del, {
-        prompt: "Delete this invite? Its link stops working.",
+        prompt: usedUp || expired ? "Delete this invite?" : "Delete this invite? Its link stops working.",
         confirm: "Delete invite",
         run: async () => {
           await api(`/api/invites/${encodeURIComponent(i.id)}`, { method: "DELETE" });
+          listStatus.set("");
           await render();
         },
+      });
+      // (Used up: a later expiry wouldn't make it work again)
+      const change = usedUp ? null : h("button", { type: "button", className: "link-btn", text: "Change expiry", "aria-label": `Change expiry of invite ${i.note ?? ""}`.trim(), "aria-expanded": "false", "data-expiry": i.id });
+      let editor: ReturnType<typeof expiryEditor> | null = null;
+      const close = () => {
+        editor?.el.remove();
+        editor = null;
+        change?.setAttribute("aria-expanded", "false");
+        change?.focus();
+      };
+      change?.addEventListener("click", () => {
+        if (editor) return close();
+        editor = expiryEditor(i, async (changed) => {
+          if (!changed) return close();
+          listStatus.set("");
+          await render();
+          list.querySelector<HTMLElement>(`[data-expiry="${CSS.escape(i.id)}"]`)?.focus();
+        });
+        change.setAttribute("aria-expanded", "true");
+        change.closest("li")!.append(editor.el);
+        editor.focus();
       });
       list.append(
         h(
@@ -786,14 +890,15 @@ async function invitesCard(host: HTMLElement) {
             "div",
             { className: "row-leading" },
             h("span", { className: "row-icon", "aria-hidden": "true" }, icon("mail")),
-            rowMain(i.note || "Invite", [`${i.usesLeft} sign-up${i.usesLeft === 1 ? "" : "s"} left`, h("span", {}, "Expires ", time(i.expiresAt))]),
+            rowMain(i.note || "Invite", [`${i.usesLeft} sign-up${i.usesLeft === 1 ? "" : "s"} left`, h("span", {}, expired ? "Expired " : "Expires ", time(i.expiresAt))]),
           ),
-          h("span", { className: "status-pill pending", text: `${i.usesLeft} left` }),
+          h("span", { className: `status-pill${usedUp || expired ? "" : " pending"}`, text: usedUp ? "Used up" : expired ? "Expired" : `${i.usesLeft} left` }),
+          change,
           del,
         ),
       );
     }
-    if (!invites.length) list.append(h("li", { className: "row muted", text: "No invites open." }));
+    if (!invites.length) list.append(h("li", { className: "row muted", text: "No invites." }));
   }
   host.append(
     sectionCard(
@@ -806,6 +911,7 @@ async function invitesCard(host: HTMLElement) {
         keywords: "invite signup link admin join onboarding",
       },
       list,
+      h("div", { className: "list-foot" }, listStatus.el, bulk),
       shown,
       h(
         "div",

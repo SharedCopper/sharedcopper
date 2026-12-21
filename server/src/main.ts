@@ -94,7 +94,8 @@
 // GET/PUT /api/viewstate/<key> (signed in: a page's view state, per user; JSON);
 // accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link), GET /setup/<code>
 // (the first account's setup link),
-// /api/invites (server admins: GET, POST {uses?, days?, note?}, DELETE /<id>), GET /api/sign-in-methods,
+// /api/invites (server admins: GET, POST {uses?, days?, note?}, PATCH /<id> {expiresAt}, DELETE /<id> or ?group=),
+// GET /api/sign-in-methods,
 // GET /api/me, GET /api/orgs/<org>, POST /api/orgs/<org>/invitations {handle, role} (owners);
 // feedback (feedback.ts): GET|POST /api/feedback (signed in: the Send feedback dialog), /api/admin/feedback[/<id>[/...]]
 // (server admins: read it, set its status), and its page /admin/feedback;

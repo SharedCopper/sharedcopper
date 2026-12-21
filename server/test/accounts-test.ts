@@ -321,6 +321,59 @@ test("invites API: admins only; codes shown once", async () => {
   assert.equal((await adminJar.fetch("/api/invites", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ uses: 0 }) })).status, 400);
 });
 
+test("invites API: an invite's expiry changes; used up and expired ones are deleted together", async () => {
+  const send = (jar: Jar, method: string, path: string, body?: unknown) =>
+    jar.fetch(`/api/invites${path}`, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
+  const expire = (id: string) => meta.drizzle.update(t.signupInvites).set({ expiresAt: Date.now() - 1 }).where(eq(t.signupInvites.id, id)).run();
+  const make = (uses = 1) => accounts.createInvite({ createdBy: null, uses, days: 1 });
+  const ids = async () => (await accounts.invites()).map((i) => i.id).sort();
+  await accounts.deleteInvites("all");
+
+  // The expiry: later, then an expired one works again; never in the past, nor over a year away
+  const a = await make();
+  const later = Date.now() + 30 * 86_400_000;
+  const moved = await send(adminJar, "PATCH", `/${a.invite.id}`, { expiresAt: later });
+  assert.equal(moved.status, 200);
+  const answer = (await moved.json()) as Record<string, unknown>;
+  assert.equal(answer.expiresAt, later);
+  assert.equal("codeHash" in answer, false);
+  await expire(a.invite.id);
+  assert.equal(await accounts.validInvite(a.code), null);
+  assert.equal((await send(adminJar, "PATCH", `/${a.invite.id}`, { expiresAt: later })).status, 200);
+  assert.equal((await accounts.validInvite(a.code))?.expiresAt, later);
+  for (const expiresAt of [Date.now() - 1, Date.now() + 366 * 86_400_000, "tomorrow", null, undefined])
+    assert.equal((await send(adminJar, "PATCH", `/${a.invite.id}`, { expiresAt })).status, 400, String(expiresAt));
+  assert.equal((await send(adminJar, "PATCH", "/nope", { expiresAt: later })).status, 404);
+  assert.equal((await accounts.validInvite(a.code))?.expiresAt, later, "a refused change changes nothing");
+
+  // Admins only
+  assert.equal((await send(new Jar(), "PATCH", `/${a.invite.id}`, { expiresAt: later })).status, 401);
+  assert.equal((await send(new Jar(), "DELETE", "?group=all")).status, 401);
+
+  // Groups: each takes its own; one partly used stays
+  const partly = await make(2);
+  assert.equal(await accounts.consumeInvite(partly.code), true);
+  const used = await make();
+  assert.equal(await accounts.consumeInvite(used.code), true);
+  const expired = await make();
+  await expire(expired.invite.id);
+  assert.equal((await send(adminJar, "DELETE", "")).status, 400);
+  assert.equal((await send(adminJar, "DELETE", "?group=some")).status, 400);
+  assert.equal((await ids()).length, 4, "a refused delete deletes nothing");
+  const gone = async (group: string) => ((await (await send(adminJar, "DELETE", `?group=${group}`)).json()) as { deleted: number }).deleted;
+  assert.equal(await gone("used"), 1);
+  assert.deepEqual(await ids(), [a.invite.id, partly.invite.id, expired.invite.id].sort());
+  assert.equal(await gone("expired"), 1);
+  assert.deepEqual(await ids(), [a.invite.id, partly.invite.id].sort());
+  const used2 = await make();
+  await accounts.consumeInvite(used2.code);
+  await expire((await make()).invite.id);
+  assert.equal(await gone("inactive"), 2);
+  assert.deepEqual(await ids(), [a.invite.id, partly.invite.id].sort());
+  assert.equal(await gone("all"), 2);
+  assert.deepEqual(await ids(), []);
+});
+
 test("a sign-in never joins an account whose own email isn't verified; it joins a verified one", async () => {
   // Someone made an account at the victim's address without proving it (here: on the server, unverified)
   const squatter = await signUp("victim@corp.example", "Squatter", "squatter", false);

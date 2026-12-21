@@ -10,7 +10,9 @@
 //                         no users): as /join, the code kept in an HttpOnly cookie (SETUP_COOKIE) for the first
 //                         sign-up; a wrong code, or a server with users, is /login?error=setup_invalid (a 404)
 //   /api/invites          server admins only: GET (the invites, without codes), POST {uses?, days?, note?}
-//                         -> 201 {invite, code, url}, DELETE /api/invites/<id>
+//                         -> 201 {invite, code, url}, PATCH /api/invites/<id> {expiresAt: ms} -> the invite,
+//                         DELETE /api/invites/<id>, DELETE /api/invites?group=used|expired|inactive|all
+//                         (inactive: used up or expired) -> {deleted: <how many>}
 //   GET /api/sign-in-methods                what the sign-in page offers (SignInMethods)
 //   GET /api/me                             who is signed in, their orgs and open invitations (Me): a session or
 //                                           a token (Authorization: Bearer scp_...), as every route here but
@@ -69,7 +71,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { fromNodeHeaders } from "better-auth/node";
 import type { AliasRequest, FolderEntry, FolderPage, Me, OrgPage, OrgSummary, OrgUsage, QuotaLimits, SignInMethods } from "../../app/src/account-types.ts";
 import { atLeast, type Access, type AccessScope, type Viewer } from "./access.ts";
-import { folderSettingChecks, type AccountsDb, type Folder, type FolderTree } from "./accounts-db.ts";
+import { folderSettingChecks, INVITE_GROUPS, type AccountsDb, type Folder, type FolderTree } from "./accounts-db.ts";
 import { INVITE_COOKIE, SETUP_COOKIE, type Auth, type OrgRole, type SetupCode } from "./auth.ts";
 import { bad, cacheHeaders, isolation, json, readJson } from "./http.ts";
 import { folderAt, repoSummaries } from "./repo-http.ts";
@@ -475,6 +477,24 @@ async function invites(d: AccountsHttp, req: IncomingMessage, res: ServerRespons
       return json(res, 400, { error: (e as Error).message });
     }
     return json(res, 201, { invite: made.invite, code: made.code, url: d.publicUrl ? `${d.publicUrl}/join/${made.code}` : null });
+  }
+  if (parts.length === 2 && req.method === "DELETE") {
+    // (Named in the request, never assumed: a DELETE without a group deletes nothing)
+    const asked = new URL(req.url ?? "/", "http://localhost").searchParams.get("group");
+    const group = INVITE_GROUPS.find((g) => g === asked);
+    if (!group) return json(res, 400, { error: `group must be one of ${INVITE_GROUPS.join(", ")}` });
+    return json(res, 200, { deleted: await d.accounts.deleteInvites(group) });
+  }
+  if (parts.length === 3 && req.method === "PATCH") {
+    const { expiresAt } = await readJson(req);
+    if (typeof expiresAt !== "number") return json(res, 400, { error: "expiresAt must be a time in ms" });
+    let changed;
+    try {
+      changed = await d.accounts.setInviteExpiry(parts[2], expiresAt);
+    } catch (e) {
+      return json(res, 400, { error: (e as Error).message });
+    }
+    return changed ? json(res, 200, changed) : json(res, 404, { error: "no such invite" });
   }
   if (parts.length === 3 && req.method === "DELETE")
     return (await d.accounts.deleteInvite(parts[2])) ? json(res, 200, { deleted: parts[2] }) : json(res, 404, { error: "no such invite" });

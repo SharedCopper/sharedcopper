@@ -10,7 +10,7 @@
 // server asks of them itself.
 
 import { generateId } from "better-auth";
-import { and, asc, count, desc, eq, gt, inArray, isNull, like, lt, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, like, lt, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { createHash, randomBytes } from "node:crypto";
 import type { MetaDb } from "./db.ts";
@@ -79,6 +79,10 @@ export interface Invite {
   usesLeft: number;
   note: string | null;
 }
+
+/** Which sign-up invites to delete together: no sign-ups left, past their expiry, either of those, or every one. */
+export const INVITE_GROUPS = ["used", "expired", "inactive", "all"] as const;
+export type InviteGroup = (typeof INVITE_GROUPS)[number];
 
 const codeHash = (code: string) => createHash("sha256").update(code).digest("hex");
 
@@ -589,6 +593,28 @@ export class AccountsDb {
       .from(t.signupInvites)
       .orderBy(asc(t.signupInvites.createdAt))
       .all();
+  }
+
+  /** Invite @a id expires at @a expiresAt (ms) instead: an expired one with sign-ups left works again. Null: no such invite. */
+  async setInviteExpiry(id: string, expiresAt: number): Promise<Invite | null> {
+    const now = Date.now();
+    if (!Number.isFinite(expiresAt) || expiresAt <= now) throw new Error("the expiry must be in the future");
+    if (expiresAt > now + 365 * 86_400_000) throw new Error("the expiry must be at most 365 days from now");
+    const r = await this.db.drizzle
+      .update(t.signupInvites)
+      .set({ expiresAt })
+      .where(eq(t.signupInvites.id, id))
+      .returning({ id: t.signupInvites.id, createdBy: t.signupInvites.createdBy, createdAt: t.signupInvites.createdAt, expiresAt: t.signupInvites.expiresAt, usesLeft: t.signupInvites.usesLeft, note: t.signupInvites.note })
+      .get();
+    return r ?? null;
+  }
+
+  /** Delete the invites in @a group, as they are now; how many there were. */
+  async deleteInvites(group: InviteGroup): Promise<number> {
+    const used = lte(t.signupInvites.usesLeft, 0);
+    const expired = lte(t.signupInvites.expiresAt, Date.now());
+    const which = { used, expired, inactive: or(used, expired), all: undefined }[group];
+    return (await this.db.drizzle.delete(t.signupInvites).where(which).returning({ id: t.signupInvites.id }).all()).length;
   }
 
   /** Delete invite @a id; whether there was one. */

@@ -371,6 +371,113 @@
   color: var(--accent);
 }
 
+/* Under a list: what its last action did, and its own actions (Delete all…) */
+.list-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+
+.list-foot .form-status {
+  margin: 0;
+}
+
+.list-foot-actions {
+  margin-left: auto;
+}
+
+.menu [role="menuitem"].danger {
+  color: var(--danger);
+}
+
+/* An invite's expiry, under its row: a month calendar (pages/calendar.ts) */
+.expiry-editor {
+  flex-basis: 100%;
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  /* (Under the row's name, past its icon) */
+  padding: 10px 0 6px 40px;
+}
+
+@media (max-width: 640px) {
+  .expiry-editor {
+    padding-left: 0;
+  }
+}
+
+.expiry-editor p {
+  margin: 0;
+}
+
+.calendar {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.calendar-title {
+  font-weight: 600;
+}
+
+.calendar-head button,
+.calendar td button {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  min-height: 34px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar table {
+  border-collapse: collapse;
+}
+
+.calendar th,
+.calendar td {
+  padding: 1px;
+  text-align: center;
+}
+
+.calendar th {
+  height: 28px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.calendar button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.calendar button:disabled {
+  opacity: 0.4;
+}
+
+.calendar td button[aria-current="date"] {
+  border-color: var(--border-strong);
+}
+
+.calendar td[aria-selected="true"] button,
+.calendar td[aria-selected="true"] button:hover:not(:disabled) {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--on-accent);
+}
+
 /* Org & folder rich page headers */
 
 .entity-head {
