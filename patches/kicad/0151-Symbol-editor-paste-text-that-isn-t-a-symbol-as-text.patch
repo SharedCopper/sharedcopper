@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 08:58:18 -0800
+Subject: [PATCH] Symbol editor: paste text that isn't a symbol as text
+
+ParseLibSymbols() gives no symbols, rather than an error, for text that doesn't start
+with a parenthesis, so Paste did nothing with it.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/symbol_editor_edit_tool.cpp | 25 ++++++++++++++--------
+ 1 file changed, 16 insertions(+), 9 deletions(-)
+
+diff --git a/eeschema/tools/symbol_editor_edit_tool.cpp b/eeschema/tools/symbol_editor_edit_tool.cpp
+index 718259aab9fbfed9f3f73814f4e75424cae1cd89..9851a7487cfd32ecd7bac631de303c147f61ed7a 100644
+--- a/eeschema/tools/symbol_editor_edit_tool.cpp
++++ b/eeschema/tools/symbol_editor_edit_tool.cpp
+@@ -1699,29 +1699,36 @@ bool SYMBOL_EDITOR_EDIT_TOOL::PasteItems( std::string aClipboardData, SCH_COMMIT
+     if( !symbol || symbol->IsDerived() )
+         return false;
+ 
++    std::vector<LIB_SYMBOL*> newParts;
++
+     try
+     {
+-        std::vector<LIB_SYMBOL*> newParts = SCH_IO_KICAD_SEXPR::ParseLibSymbols( aClipboardData, "Clipboard" );
+-
+-        if( newParts.empty() || !newParts[0] )
+-            return false;
++        // Text that doesn't look like an s-expression gives no symbols rather than an error
++        newParts = SCH_IO_KICAD_SEXPR::ParseLibSymbols( aClipboardData, "Clipboard" );
++    }
++    catch( IO_ERROR& )
++    {
++    }
+ 
++    if( !newParts.empty() )
++    {
+         newPart = newParts[0];
+     }
+-    catch( IO_ERROR& )
++    else
+     {
+         // If it's not a symbol then paste as text
+-        newPart = new LIB_SYMBOL( "dummy_part" );
+-
+         wxString pasteText = wxString::FromUTF8( aClipboardData );
+ 
++        if( NoPrintableChars( pasteText ) )
++            return false;
++
+         // Limit of 5000 is totally arbitrary.  Without a limit, pasting a bitmap image from
+         // eeschema makes KiCad appear to hang.
+         if( pasteText.Length() > 5000 )
+             pasteText = pasteText.Left( 5000 ) + wxT( "..." );
+ 
+-        SCH_TEXT* newText = new SCH_TEXT( { 0, 0 }, pasteText, LAYER_DEVICE );
+-        newPart->AddDrawItem( newText );
++        newPart = new LIB_SYMBOL( "dummy_part" );
++        newPart->AddDrawItem( new SCH_TEXT( { 0, 0 }, pasteText, LAYER_DEVICE ) );
+     }
+ 
+     aCommit.Modify( symbol, toolScreen() );

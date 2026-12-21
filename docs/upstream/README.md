@@ -121,6 +121,10 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   assembled from existing tracks has no gap constraint, so `DIFF_PAIR::CoupledSegmentPairs()` counts only
   segments within 10 µm of touching as coupled. Tune Length of a Differential Pair never meanders (too short,
   the length unchanged) and `CoupledLength()` is 0. The pair's own gap is the constraint's opt again.
+- **0151** Symbol editor: Paste does nothing with plain text. Its comment says what isn't a symbol is pasted as text, but
+  `ParseLibSymbols()` gives no symbols, rather than an error, for text that doesn't start with a parenthesis.
+- **0152** Symbol editor: Draw Polygons closes the outline only in memory. The file has just its points, so the last edge is
+  gone when the library is read again. The first point is now repeated at the end, as in KiCad's own libraries.
 - **0023** Board files list tracks by net code, but a reload renumbers nets, so saves churn in git
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find
@@ -217,7 +221,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   `SYMBOL_EDIT_FRAME`), 0145 (the move, edit, and pin tools and `SCH_COMMIT` on that host, a move going one pointer event
   at a time), 0146 (the pin table's rows, values, numbers, and CSV as functions in `pin_table.cpp`, which the dialog now
   calls. It also fixes a small desktop bug: a pin added by typing another number into a grouped row went to every body
-  style, not the row's).
+  style, not the row's), 0148 (the schematic and symbol editors' point editor on that host, one event at a time), 0149
+  (the graphic tool's loops as runs that take one event at a time, on the tool's event loop or from a host), 0150 (Copy,
+  Paste, and Duplicate in a symbol apart from the clipboard and the move that follows).
 - **Zones without the frame:** 0133 (the point editor on zones for a host without a frame, 0096's split, and Create,
   Remove and Chamfer Corner under the conditions the context menu offers them), 0135 (the Zone
   Priority moves, Merge Zones' checks and merge, and the first unused priority as functions in `zone_edits.cpp` taking

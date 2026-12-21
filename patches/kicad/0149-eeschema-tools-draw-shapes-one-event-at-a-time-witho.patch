@@ -1,0 +1,1941 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 05:43:16 -0800
+Subject: [PATCH] eeschema tools: draw shapes one event at a time without a
+ frame
+
+EE_GRAPHIC_TOOL's loops become runs that take one event at a time: on the tool's own
+event loop, or from a host with no frame and no event loop.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/ee_graphic_tool.cpp    | 1494 +++++++++++++++----------
+ eeschema/tools/ee_graphic_tool.h      |   71 +-
+ eeschema/tools/sch_selection_tool.cpp |    3 +-
+ eeschema/tools/sch_tool_base.cpp      |    4 +-
+ eeschema/tools/symbol_edit_host.h     |    2 +
+ 5 files changed, 934 insertions(+), 640 deletions(-)
+
+diff --git a/eeschema/tools/ee_graphic_tool.cpp b/eeschema/tools/ee_graphic_tool.cpp
+index f09317faba61009b5f4c3b69ab9b464ac56c7bb0..02464e4f76d5d66f60eb0052eefc972120c6c54e 100644
+--- a/eeschema/tools/ee_graphic_tool.cpp
++++ b/eeschema/tools/ee_graphic_tool.cpp
+@@ -25,9 +25,11 @@
+ #include <default_values.h>
+ #include <scoped_set_reset.h>
+ 
++#ifndef KICAD_WEB_CORE
+ #include <dialogs/dialog_text_properties.h>
+-#include <eeschema_settings.h>
+ #include <dialogs/dialog_import_gfx.h>
++#endif
++#include <eeschema_settings.h>
+ #include <import_gfx/graphics_importer_lib_symbol.h>
+ #include <import_gfx/graphics_importer_sch.h>
+ #include <gal/graphics_abstraction_layer.h>
+@@ -39,6 +41,7 @@
+ #include <sch_shape.h>
+ #include <sch_textbox.h>
+ #include <schematic.h>
++#include <settings/settings_manager.h>
+ #include <symbol_edit_frame.h>
+ #include <symbol_editor/symbol_editor_settings.h>
+ #include <tool/arc_draw_behavior.h>
+@@ -74,6 +77,9 @@ EE_GRAPHIC_TOOL::EE_GRAPHIC_TOOL() :
+ }
+ 
+ 
++EE_GRAPHIC_TOOL::~EE_GRAPHIC_TOOL() = default;
++
++
+ bool EE_GRAPHIC_TOOL::Init()
+ {
+     SCH_TOOL_BASE::Init();
+@@ -117,7 +123,7 @@ int EE_GRAPHIC_TOOL::getDefaultTextSize() const
+ {
+     if( IsSymbolEditor() )
+     {
+-        const SYMBOL_EDITOR_SETTINGS* cfg = frame<SYMBOL_EDIT_FRAME>()->libeditconfig();
++        const SYMBOL_EDITOR_SETTINGS* cfg = GetAppSettings<SYMBOL_EDITOR_SETTINGS>( "symbol_editor" );
+ 
+         return schIUScale.MilsToIU( cfg ? cfg->m_Defaults.text_size : DEFAULT_TEXT_SIZE );
+     }
+@@ -131,13 +137,13 @@ void EE_GRAPHIC_TOOL::applySymbolEditorFlags( SCH_ITEM& aItem ) const
+     if( !IsSymbolEditor() )
+         return;
+ 
+-    SYMBOL_EDIT_FRAME* symFrame = frame<SYMBOL_EDIT_FRAME>();
++    const SYMBOL_EDIT_STATE editor = toolSymbolEditor();
+ 
+-    if( symFrame->GetDrawSpecificUnit() )
+-        aItem.SetUnit( symFrame->GetUnit() );
++    if( editor.m_drawSpecificUnit )
++        aItem.SetUnit( editor.m_unit );
+ 
+-    if( symFrame->GetDrawSpecificBodyStyle() )
+-        aItem.SetBodyStyle( symFrame->GetBodyStyle() );
++    if( editor.m_drawSpecificBodyStyle )
++        aItem.SetBodyStyle( editor.m_bodyStyle );
+ }
+ 
+ 
+@@ -147,844 +153,1086 @@ void EE_GRAPHIC_TOOL::commitItem( SCH_COMMIT& aCommit, std::unique_ptr<SCH_ITEM>
+ 
+     if( IsSymbolEditor() )
+     {
+-        SYMBOL_EDIT_FRAME* symFrame = frame<SYMBOL_EDIT_FRAME>();
+-        LIB_SYMBOL*        symbol = symFrame->GetCurSymbol();
++        LIB_SYMBOL* symbol = toolSymbol();
+ 
+-        aCommit.Modify( symbol, frame()->GetScreen() );
++        aCommit.Modify( symbol, toolScreen() );
+         symbol->AddDrawItem( aItem.release() );
+         aCommit.Push( aDescription );
+-        symFrame->RebuildView();
++        toolRebuildSymbolView();
+     }
+     else
+     {
+-        aCommit.Add( aItem.release(), frame()->GetScreen() );
++        aCommit.Add( aItem.release(), toolScreen() );
+         aCommit.Push( aDescription );
+     }
+ }
+ 
+ 
+-int EE_GRAPHIC_TOOL::DrawShape( const TOOL_EVENT& aEvent )
++/// A drawing tool's loop, one event at a time: on the tool's own event loop, or a host's.
++class EE_GRAPHIC_TOOL::RUN
+ {
+-    EDA_ITEM* parent = getDrawParent();
+-
+-    if( !parent )
+-        return 0;
+-
+-    int        defaultTextSize = getDefaultTextSize();
+-    bool       isTextBox = aEvent.IsAction( &SCH_ACTIONS::drawTextBox )
+-                        || aEvent.IsAction( &SCH_ACTIONS::drawSymbolTextBox );
+-    bool       isLineTool = aEvent.IsAction( &SCH_ACTIONS::drawSymbolLines );
+-    SHAPE_T    type = isTextBox ? SHAPE_T::RECTANGLE : aEvent.Parameter<SHAPE_T>();
++public:
++    RUN( EE_GRAPHIC_TOOL& aTool, const TOOL_EVENT& aEvent, MODE aMode ) :
++            m_tool( aTool ),
++            m_event( aEvent ),
++            m_mode( aMode ),
++            m_parent( aTool.getDrawParent() ),
++            m_grid( aTool.m_toolMgr )
++    {
++    }
+ 
+-    if( m_inDrawingTool )
+-        return 0;
++    virtual ~RUN() = default;
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    MODE Mode() const { return m_mode; }
+ 
+-    KIGFX::VIEW_CONTROLS* controls = getViewControls();
+-    EE_GRID_HELPER        grid( m_toolMgr );
+-    VECTOR2I              cursorPos;
++    /// Before the tool is on the frame's stack.
++    virtual void Prepare() {}
+ 
+-    std::unique_ptr<SCH_SHAPE> item;
++    /// Once the tool is active.
++    virtual void Start() = 0;
+ 
+-    // We might be running as the same shape in another co-routine.  Make sure that one
+-    // gets whacked.
+-    m_toolMgr->DeactivateTool();
++    /// One event; false when the tool ends.
++    virtual bool Event( TOOL_EVENT* evt ) = 0;
+ 
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    /// The tool ended, or must (whatever is in progress is dropped).
++    virtual void End() = 0;
+ 
+-    TOOL_EVENT         originalEvent = aEvent;
+-    SCOPED_TOOL_PUSHER raii( frame(), originalEvent );
++    virtual bool InProgress() const = 0;
+ 
+-    auto setCursor =
+-            [&]()
+-            {
+-                frame()->GetCanvas()->SetCurrentCursor( KICURSOR::PENCIL );
+-            };
++    /// The view was emptied under a host's run.
++    virtual void Redrawn() {}
+ 
+-    auto cleanup =
+-            [&] ()
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
+-                m_view->ClearPreview();
+-                item.reset();
+-            };
++    virtual SCH_ITEM* DialogItem() const { return nullptr; }
++    virtual void      DialogDone( bool aOk ) {}
+ 
+-    Activate();
++protected:
++    EE_GRAPHIC_TOOL& m_tool;
++    TOOL_EVENT       m_event;      // A copy: the original can change out from under us when the event loop runs
++    MODE             m_mode;
++    EDA_ITEM*        m_parent;
++    EE_GRID_HELPER   m_grid;
++};
+ 
+-    // Must be done after Activate() so that it gets set into the correct context
+-    getViewControls()->ShowCursor( true );
+ 
+-    // Set initial cursor
+-    setCursor();
++/// Rectangles, circles, ellipses, polygons, lines and text boxes.
++class EE_GRAPHIC_TOOL::SHAPE_RUN : public EE_GRAPHIC_TOOL::RUN
++{
++public:
++    SHAPE_RUN( EE_GRAPHIC_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            RUN( aTool, aEvent, MODE::NONE ),
++            m_isTextBox( aEvent.IsAction( &SCH_ACTIONS::drawTextBox )
++                         || aEvent.IsAction( &SCH_ACTIONS::drawSymbolTextBox ) ),
++            m_isLineTool( aEvent.IsAction( &SCH_ACTIONS::drawSymbolLines ) ),
++            m_type( m_isTextBox ? SHAPE_T::RECTANGLE : aEvent.Parameter<SHAPE_T>() )
++    {
++    }
+ 
+-    if( aEvent.HasPosition() )
+-        m_toolMgr->PrimeTool( aEvent.Position() );
++    void Prepare() override
++    {
++        // We might be running as the same shape in another co-routine.  Make sure that one
++        // gets whacked.
++        if( m_tool.m_frame )
++            m_tool.m_toolMgr->DeactivateTool();
+ 
+-    SCH_LAYER_ID shapeLayer = getShapeLayer();
++        m_tool.toolClearSelection();
++    }
+ 
+-    // Main loop: keep receiving events
+-    while( TOOL_EVENT* evt = Wait() )
++    void Start() override
+     {
+-        setCursor();
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++        // Must be done after Activate() so that it gets set into the correct context
++        m_tool.getViewControls()->ShowCursor( true );
+ 
+-        cursorPos = grid.Align( controls->GetMousePosition(), GRID_HELPER_GRIDS::GRID_GRAPHICS );
+-        controls->ForceCursorPosition( true, cursorPos );
++        // Set initial cursor
++        m_tool.setCursor( KICURSOR::PENCIL );
+ 
+-        // The tool hotkey is interpreted as a click when drawing
+-        bool isSyntheticClick = item && evt->IsActivate() && evt->HasPosition() && evt->Matches( aEvent );
++        if( !m_event.HasPosition() )
++            return;
+ 
+-        if( evt->IsCancelInteractive() || ( item && evt->IsAction( &ACTIONS::undo ) ) )
++        if( m_tool.m_frame )
+         {
+-            if( item )
+-                cleanup();
+-            else
+-                break;
++            m_tool.m_toolMgr->PrimeTool( m_event.Position() );
+         }
+-        else if( evt->IsActivate() && !isSyntheticClick )
++        else
+         {
+-            if( item && evt->IsMoveTool() )
+-            {
+-                // we're already drawing our own item; ignore the move tool
+-                evt->SetPassEvent( false );
+-                continue;
+-            }
++            // PrimeTool()'s click, which an event loop would deliver first
++            TOOL_EVENT prime( TC_MOUSE, TA_PRIME, BUT_LEFT );
++            prime.SetMousePosition( m_event.Position() );
++            Event( &prime );
++        }
++    }
+ 
+-            if( item )
+-                cleanup();
++    bool Event( TOOL_EVENT* evt ) override;
+ 
+-            if( evt->IsPointEditor() )
+-            {
+-                // don't exit (the point editor runs in the background)
+-                continue;
+-            }
++    void End() override
++    {
++        if( m_item && !m_tool.m_frame )
++            cleanup();
+ 
+-            if( evt->IsMoveTool() )
+-            {
+-                // Make sure we come back after the move tool runs
+-                frame()->PushTool( originalEvent );
+-            }
++        m_tool.getViewControls()->SetAutoPan( false );
++        m_tool.getViewControls()->CaptureCursor( false );
++        m_tool.setCursor( KICURSOR::ARROW );
++    }
+ 
+-            break;
+-        }
+-        else if( !item && (   evt->IsClick( BUT_LEFT )
+-                           || evt->IsAction( &ACTIONS::cursorClick ) ) )
+-        {
+-            m_toolMgr->RunAction( ACTIONS::selectionClear );
++    bool InProgress() const override { return m_item != nullptr; }
+ 
+-            if( isTextBox )
+-            {
+-                auto textbox = std::make_unique<SCH_TEXTBOX>( shapeLayer, 0, m_lastTextboxFillStyle );
++    void Redrawn() override
++    {
++        if( !m_item )
++            return;
+ 
+-                textbox->SetTextSize( VECTOR2I( defaultTextSize, defaultTextSize ) );
++        m_tool.m_view->ClearPreview();
++        m_tool.m_view->AddToPreview( m_item->Clone() );
++    }
+ 
+-                // Must come after SetTextSize()
+-                textbox->SetBold( m_lastTextBold );
+-                textbox->SetItalic( m_lastTextItalic );
++    SCH_ITEM* DialogItem() const override { return m_dialog ? m_item.get() : nullptr; }
+ 
+-                textbox->SetTextAngle( m_lastTextboxAngle );
+-                textbox->SetHorizJustify( m_lastTextboxHJustify );
+-                textbox->SetVertJustify( m_lastTextboxVJustify );
+-                textbox->SetStroke( m_lastTextboxStroke );
+-                textbox->SetFillColor( m_lastTextboxFillColor );
+-                textbox->SetParent( parent );
++    void DialogDone( bool aOk ) override
++    {
++        if( !m_dialog )
++            return;
+ 
+-                item = std::move( textbox );
+-            }
+-            else
+-            {
+-                item = std::make_unique<SCH_SHAPE>( type, shapeLayer, 0, m_lastFillStyle );
++        m_dialog = false;
+ 
+-                item->SetStroke( m_lastStroke );
+-                item->SetFillColor( m_lastFillColor );
+-                item->SetParent( parent );
+-            }
++        if( aOk )
++            commit();
++        else
++            cleanup();
++    }
+ 
+-            item->SetFlags( IS_NEW );
++private:
++    void cleanup()
++    {
++        m_tool.toolClearSelection();
++        m_tool.m_view->ClearPreview();
++        m_item.reset();
++        m_dialog = false;
++    }
+ 
+-            applySymbolEditorFlags( *item );
++    void commit();
+ 
+-            item->BeginEdit( cursorPos );
++    bool                       m_isTextBox;
++    bool                       m_isLineTool;
++    SHAPE_T                    m_type;
++    std::unique_ptr<SCH_SHAPE> m_item;
++    bool                       m_dialog = false;     ///< a host's: the text box waits for its properties
++};
+ 
+-            m_view->ClearPreview();
+-            m_view->AddToPreview( item->Clone() );
+-        }
+-        else if( item && (   evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
+-                          || isSyntheticClick
+-                          || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick )
+-                          || evt->IsAction( &ACTIONS::finishInteractive ) ) )
++
++bool EE_GRAPHIC_TOOL::SHAPE_RUN::Event( TOOL_EVENT* evt )
++{
++    // The new text box waits for its properties
++    if( m_dialog )
++        return true;
++
++    KIGFX::VIEW_CONTROLS* controls = m_tool.getViewControls();
++    VECTOR2I              cursorPos;
++
++    m_tool.setCursor( KICURSOR::PENCIL );
++    m_grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    m_grid.SetUseGrid( m_tool.getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++
++    cursorPos = m_grid.Align( controls->GetMousePosition(), GRID_HELPER_GRIDS::GRID_GRAPHICS );
++    controls->ForceCursorPosition( true, cursorPos );
++
++    // The tool hotkey is interpreted as a click when drawing
++    bool isSyntheticClick = m_item && evt->IsActivate() && evt->HasPosition() && evt->Matches( m_event );
++
++    if( evt->IsCancelInteractive() || ( m_item && evt->IsAction( &ACTIONS::undo ) ) )
++    {
++        if( m_item )
++            cleanup();
++        else
++            return false;
++    }
++    else if( evt->IsActivate() && !isSyntheticClick )
++    {
++        if( m_item && evt->IsMoveTool() )
+         {
+-            bool finished = false;
+-            bool closedShape = false;
++            // we're already drawing our own m_item; ignore the move tool
++            evt->SetPassEvent( false );
++            return true;
++        }
+ 
+-            if( evt->IsDblClick( BUT_LEFT )
+-                    || evt->IsAction( &ACTIONS::cursorDblClick )
+-                    || evt->IsAction( &ACTIONS::finishInteractive ) )
+-            {
+-                finished = true;
+-                closedShape = !isLineTool;
+-            }
+-            else
+-            {
+-                finished = !item->ContinueEdit( cursorPos );
+-            }
++        if( m_item )
++            cleanup();
+ 
+-            if( finished )
+-            {
+-                item->EndEdit( closedShape );
+-                item->SetFlags( IS_NEW );
++        if( evt->IsPointEditor() )
++        {
++            // don't exit (the point editor runs in the background)
++            return true;
++        }
+ 
+-                if( isTextBox )
+-                {
+-                    SCH_TEXTBOX*           textbox = static_cast<SCH_TEXTBOX*>( item.get() );
+-                    DIALOG_TEXT_PROPERTIES dlg( frame(), textbox );
++        if( evt->IsMoveTool() )
++        {
++            // Make sure we come back after the move tool runs
++            if( m_tool.frame() )
++                m_tool.frame()->PushTool( m_event );
++        }
+ 
+-                    getViewControls()->SetAutoPan( false );
+-                    getViewControls()->CaptureCursor( false );
++        return false;
++    }
++    else if( !m_item && (   evt->IsClick( BUT_LEFT )
++                       || evt->IsAction( &ACTIONS::cursorClick ) ) )
++    {
++        m_tool.toolClearSelection();
+ 
+-                    // QuasiModal required for syntax help and Scintilla auto-complete
+-                    if( dlg.ShowQuasiModal() != wxID_OK )
+-                    {
+-                        cleanup();
+-                        continue;
+-                    }
++        if( m_isTextBox )
++        {
++            auto textbox = std::make_unique<SCH_TEXTBOX>( m_tool.getShapeLayer(), 0, m_tool.m_lastTextboxFillStyle );
+ 
+-                    m_lastTextBold = textbox->IsBold();
+-                    m_lastTextItalic = textbox->IsItalic();
+-                    m_lastTextboxAngle = textbox->GetTextAngle();
+-                    m_lastTextboxHJustify = textbox->GetHorizJustify();
+-                    m_lastTextboxVJustify = textbox->GetVertJustify();
+-                    m_lastTextboxStroke = textbox->GetStroke();
+-                    m_lastTextboxFillStyle = textbox->GetFillMode();
+-                    m_lastTextboxFillColor = textbox->GetFillColor();
+-                }
+-                else
+-                {
+-                    m_lastStroke = item->GetStroke();
+-                    m_lastFillStyle = item->GetFillMode();
+-                    m_lastFillColor = item->GetFillColor();
+-                }
++            const int defaultTextSize = m_tool.getDefaultTextSize();
+ 
+-                m_selectionTool->AddItemToSel( item.get() );
++            textbox->SetTextSize( VECTOR2I( defaultTextSize, defaultTextSize ) );
+ 
+-                SCH_COMMIT commit( m_toolMgr );
+-                wxString   msg = wxString::Format( _( "Draw %s" ), item->GetClass() );
++            // Must come after SetTextSize()
++            textbox->SetBold( m_tool.m_lastTextBold );
++            textbox->SetItalic( m_tool.m_lastTextItalic );
+ 
+-                commitItem( commit, std::move( item ), msg );
+-                item = nullptr;
++            textbox->SetTextAngle( m_tool.m_lastTextboxAngle );
++            textbox->SetHorizJustify( m_tool.m_lastTextboxHJustify );
++            textbox->SetVertJustify( m_tool.m_lastTextboxVJustify );
++            textbox->SetStroke( m_tool.m_lastTextboxStroke );
++            textbox->SetFillColor( m_tool.m_lastTextboxFillColor );
++            textbox->SetParent( m_parent );
+ 
+-                m_view->ClearPreview();
+-                m_toolMgr->PostAction( ACTIONS::activatePointEditor );
+-            }
++            m_item = std::move( textbox );
+         }
+-        else if( evt->IsAction( &ACTIONS::duplicate )
+-                || evt->IsAction( &SCH_ACTIONS::repeatDrawItem )
+-                || evt->IsAction( &ACTIONS::paste ) )
++        else
+         {
+-            if( item )
+-            {
+-                wxBell();
+-                continue;
+-            }
++            m_item = std::make_unique<SCH_SHAPE>( m_type, m_tool.getShapeLayer(), 0, m_tool.m_lastFillStyle );
+ 
+-            // Exit.  The duplicate/repeat/paste will run in its own loop.
+-            evt->SetPassEvent();
+-            break;
++            m_item->SetStroke( m_tool.m_lastStroke );
++            m_item->SetFillColor( m_tool.m_lastFillColor );
++            m_item->SetParent( m_parent );
+         }
+-        else if( item && (   evt->IsAction( &ACTIONS::refreshPreview )
+-                          || evt->IsMotion() ) )
+-        {
+-            item->CalcEdit( cursorPos );
+-            m_view->ClearPreview();
+-            m_view->AddToPreview( item->Clone() );
+ 
+-            frame()->SetMsgPanel( item.get() );
++        m_item->SetFlags( IS_NEW );
++
++        m_tool.applySymbolEditorFlags( *m_item );
++
++        m_item->BeginEdit( cursorPos );
++
++        m_tool.m_view->ClearPreview();
++        m_tool.m_view->AddToPreview( m_item->Clone() );
++    }
++    else if( m_item && (   evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
++                      || isSyntheticClick
++                      || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick )
++                      || evt->IsAction( &ACTIONS::finishInteractive ) ) )
++    {
++        bool finished = false;
++        bool closedShape = false;
++
++        if( evt->IsDblClick( BUT_LEFT )
++                || evt->IsAction( &ACTIONS::cursorDblClick )
++                || evt->IsAction( &ACTIONS::finishInteractive ) )
++        {
++            finished = true;
++            closedShape = !m_isLineTool;
+         }
+-        else if( !item && (   evt->IsDblClick( BUT_LEFT )
+-                           || evt->IsAction( &ACTIONS::cursorDblClick ) ) )
++        else
+         {
+-            m_toolMgr->RunAction( SCH_ACTIONS::properties );
++            finished = !m_item->ContinueEdit( cursorPos );
+         }
+-        else if( evt->IsClick( BUT_RIGHT ) )
++
++        if( finished )
+         {
+-            // Warp after context menu only if dragging...
+-            if( !item )
+-                m_toolMgr->VetoContextMenuMouseWarp();
++            m_item->EndEdit( closedShape );
++            m_item->SetFlags( IS_NEW );
+ 
+-            m_menu->ShowContextMenu( m_selectionTool->GetSelection() );
++            if( m_isTextBox )
++            {
++                controls->SetAutoPan( false );
++                controls->CaptureCursor( false );
++
++                if( !m_tool.frame() )
++                {
++                    m_dialog = true;
++                    return true;
++                }
++
++#ifndef KICAD_WEB_CORE
++                DIALOG_TEXT_PROPERTIES dlg( m_tool.frame(), static_cast<SCH_TEXTBOX*>( m_item.get() ) );
++
++                // QuasiModal required for syntax help and Scintilla auto-complete
++                if( dlg.ShowQuasiModal() != wxID_OK )
++                {
++                    cleanup();
++                    return true;
++                }
++#endif
++            }
++
++            commit();
+         }
+-        else if( item && evt->IsAction( &ACTIONS::redo ) )
++    }
++    else if( evt->IsAction( &ACTIONS::duplicate )
++            || evt->IsAction( &SCH_ACTIONS::repeatDrawItem )
++            || evt->IsAction( &ACTIONS::paste ) )
++    {
++        if( m_item )
+         {
+             wxBell();
+-        }
+-        else
+-        {
+-            evt->SetPassEvent();
++            return true;
+         }
+ 
+-        // Enable autopanning and cursor capture only when there is a shape being drawn
+-        getViewControls()->SetAutoPan( item != nullptr );
+-        getViewControls()->CaptureCursor( item != nullptr );
++        // Exit.  The duplicate/repeat/paste will run in its own loop.
++        evt->SetPassEvent();
++        return false;
+     }
++    else if( m_item && (   evt->IsAction( &ACTIONS::refreshPreview )
++                      || evt->IsMotion() ) )
++    {
++        m_item->CalcEdit( cursorPos );
++        m_tool.m_view->ClearPreview();
++        m_tool.m_view->AddToPreview( m_item->Clone() );
+ 
+-    getViewControls()->SetAutoPan( false );
+-    getViewControls()->CaptureCursor( false );
+-    frame()->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
+-    return 0;
++        m_tool.setMsgPanel( m_item.get() );
++    }
++    else if( !m_item && (   evt->IsDblClick( BUT_LEFT )
++                       || evt->IsAction( &ACTIONS::cursorDblClick ) ) )
++    {
++        m_tool.m_toolMgr->RunAction( SCH_ACTIONS::properties );
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        // Warp after context menu only if dragging...
++        if( !m_item )
++            m_tool.m_toolMgr->VetoContextMenuMouseWarp();
++
++        m_tool.m_menu->ShowContextMenu( m_tool.m_selectionTool->GetSelection() );
++    }
++    else if( m_item && evt->IsAction( &ACTIONS::redo ) )
++    {
++        wxBell();
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
++
++    // Enable autopanning and cursor capture only when there is a shape being drawn
++    controls->SetAutoPan( m_item != nullptr );
++    controls->CaptureCursor( m_item != nullptr );
++
++    return true;
+ }
+ 
+ 
+-int EE_GRAPHIC_TOOL::DrawArc( const TOOL_EVENT& aEvent )
++void EE_GRAPHIC_TOOL::SHAPE_RUN::commit()
+ {
+-    if( m_inDrawingTool )
+-        return 0;
++    if( m_isTextBox )
++    {
++        SCH_TEXTBOX* textbox = static_cast<SCH_TEXTBOX*>( m_item.get() );
++
++        m_tool.m_lastTextBold = textbox->IsBold();
++        m_tool.m_lastTextItalic = textbox->IsItalic();
++        m_tool.m_lastTextboxAngle = textbox->GetTextAngle();
++        m_tool.m_lastTextboxHJustify = textbox->GetHorizJustify();
++        m_tool.m_lastTextboxVJustify = textbox->GetVertJustify();
++        m_tool.m_lastTextboxStroke = textbox->GetStroke();
++        m_tool.m_lastTextboxFillStyle = textbox->GetFillMode();
++        m_tool.m_lastTextboxFillColor = textbox->GetFillColor();
++    }
++    else
++    {
++        m_tool.m_lastStroke = m_item->GetStroke();
++        m_tool.m_lastFillStyle = m_item->GetFillMode();
++        m_tool.m_lastFillColor = m_item->GetFillColor();
++    }
+ 
+-    EDA_ITEM* parent = getDrawParent();
++    m_tool.m_selectionTool->AddItemToSel( m_item.get() );
+ 
+-    if( !parent )
+-        return 0;
++    SCH_COMMIT commit( m_tool.m_toolMgr );
++    wxString   msg = wxString::Format( _( "Draw %s" ), m_item->GetClass() );
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
+-    SCOPED_DRAW_MODE scopedDrawMode( m_mode, MODE::ARC );
++    m_tool.commitItem( commit, std::move( m_item ), msg );
++    m_item = nullptr;
++
++    m_tool.m_view->ClearPreview();
++    m_tool.m_toolMgr->PostAction( ACTIONS::activatePointEditor );
++}
+ 
+-    SCH_LAYER_ID          shapeLayer = getShapeLayer();
+-    std::vector<VECTOR2D> initialPts;
+ 
+-    const auto makeNewArc =
+-            [&]()
+-            {
+-                std::unique_ptr<SCH_SHAPE> arc = std::make_unique<SCH_SHAPE>( SHAPE_T::ARC, shapeLayer, 0,
+-                                                                              m_lastFillStyle );
+-                arc->SetStroke( m_lastStroke );
+-                arc->SetFillColor( m_lastFillColor );
+-                arc->SetParent( parent );
+-                arc->SetFlags( IS_NEW );
++/// A shape driven by a @ref SHAPE_DRAW_BEHAVIOR (arcs, ellipse arcs, etc.), one after another.
++class EE_GRAPHIC_TOOL::MANAGED_RUN : public EE_GRAPHIC_TOOL::RUN
++{
++public:
++    MANAGED_RUN( EE_GRAPHIC_TOOL& aTool, const TOOL_EVENT& aEvent, MODE aMode, SHAPE_T aType,
++                 std::unique_ptr<SHAPE_DRAW_BEHAVIOR> aBehavior, const wxString& aDescription ) :
++            RUN( aTool, aEvent, aMode ),
++            m_type( aType ),
++            m_behavior( std::move( aBehavior ) ),
++            m_description( aDescription )
++    {
++    }
+ 
+-                applySymbolEditorFlags( *arc );
++    void Start() override
++    {
++        if( m_event.HasPosition() )
++            m_initialPts.push_back( m_tool.snapEventPosition( m_event ) );
+ 
+-                return arc;
+-            };
++        begin();
++    }
+ 
+-    std::unique_ptr<SCH_SHAPE> arc = makeNewArc();
++    bool Event( TOOL_EVENT* evt ) override
++    {
++        if( shapeEvent( evt ) )
++            return true;
+ 
+-    arc->SetFlags( IS_NEW );
++        const SHAPE_DRAW_RESULT result = end();
+ 
+-    TOOL_EVENT         originalEvent = aEvent;
+-    SCOPED_TOOL_PUSHER raii( m_frame, originalEvent );
+-    Activate();
++        if( m_shape )
++        {
++            // The next shape's start, if this one is to continue
++            chain( result );
+ 
+-    if( aEvent.HasPosition() )
+-        initialPts.push_back( snapEventPosition( aEvent ) );
++            m_tool.m_lastStroke = m_shape->GetStroke();
++            m_tool.m_lastFillStyle = m_shape->GetFillMode();
++            m_tool.m_lastFillColor = m_shape->GetFillColor();
+ 
+-    ARC_DRAW_BEHAVIOR arcBehavior( schIUScale, frame()->GetUserUnits() );
++            m_tool.m_selectionTool->AddItemToSel( m_shape.get() );
+ 
+-    APP_SETTINGS_BASE* cfg = frame()->config();
++            SCH_COMMIT commit( m_tool.m_toolMgr );
++            m_tool.commitItem( commit, std::move( m_shape ), m_description );
+ 
+-    frame()->SelectToolbarAction( SCH_ACTIONS::DrawArcForMode( StartArcDrawMode( aEvent, cfg, arcBehavior ) ) );
++            m_tool.m_toolMgr->PostAction( ACTIONS::activatePointEditor );
++        }
+ 
+-    std::optional<ARC_TANGENT_SEED> tangentSeed;
+-    VECTOR2I                        lastClick;
++        if( result != SHAPE_DRAW_RESULT::NEXT_SHAPE )
++            return false;
+ 
+-    SHAPE_DRAW_RESULT result = SHAPE_DRAW_RESULT::NEXT_SHAPE;
++        begin();
++        return true;
++    }
+ 
+-    while( result == SHAPE_DRAW_RESULT::NEXT_SHAPE )
++    void End() override
+     {
+-        result = drawManagedShape( originalEvent, arc, arcBehavior, initialPts, tangentSeed, &lastClick );
++        // The event loop, or the host, went with a shape in progress
++        if( m_session )
++        {
++            m_cancelled = true;
++            end();
++        }
++    }
+ 
+-        tangentSeed.reset();
++    bool InProgress() const override { return m_session && m_started; }
+ 
+-        if( arc )
+-        {
+-            // The mode can change mid-draw so chain from whatever the settings hold now
+-            if( result == SHAPE_DRAW_RESULT::NEXT_SHAPE && cfg && cfg->m_ArcDrawMode == ARC_DRAW_MODE::TANGENT )
+-                tangentSeed = ArcTangentSeedNear( *arc, lastClick );
++    void Redrawn() override
++    {
++        if( !m_session )
++            return;
++
++        m_tool.m_view->Add( &m_preview );
++        m_tool.m_view->Add( &m_behavior->GetAssistant() );
++    }
+ 
+-            m_lastStroke = arc->GetStroke();
+-            m_lastFillStyle = arc->GetFillMode();
+-            m_lastFillColor = arc->GetFillColor();
++protected:
++    /// Set where the next shape starts, from the one just drawn.
++    virtual void chain( SHAPE_DRAW_RESULT aResult ) {}
+ 
+-            m_selectionTool->AddItemToSel( arc.get() );
++    SHAPE_T                              m_type;
++    std::unique_ptr<SHAPE_DRAW_BEHAVIOR> m_behavior;
++    wxString                             m_description;
++    std::unique_ptr<SCH_SHAPE>           m_shape;
++    VECTOR2I                             m_lastClick;
+ 
+-            SCH_COMMIT commit( m_toolMgr );
+-            commitItem( commit, std::move( arc ), _( "Draw Arc" ) );
++    /// Points placed when the next shape begins, so that the next click adds the subsequent one
++    std::vector<VECTOR2D>                m_initialPts;
+ 
+-            m_toolMgr->PostAction( ACTIONS::activatePointEditor );
+-        }
++    /// ... or the start point and direction of a tangent arc.  A seeded draw counts as started.
++    std::optional<ARC_TANGENT_SEED>      m_tangentSeed;
+ 
+-        arc = makeNewArc();
+-        initialPts.clear();
++private:
++    void              begin();
++    void              startShape();
++    bool              shapeEvent( TOOL_EVENT* evt );
++    SHAPE_DRAW_RESULT end();
++
++    /// Clicking a graphic on the drawing layer starts a tangent arc from it instead of placing a start point
++    std::optional<ARC_TANGENT_SEED> findTangentSeed( const VECTOR2I& aMouse, const VECTOR2I& aPos );
++
++    void cleanup()
++    {
++        m_tool.toolClearSelection();
++        m_preview.Clear();
++        m_shape.reset();
+     }
+ 
+-    return 0;
++    SELECTION                         m_preview;
++    std::unique_ptr<ARC_MODE_SESSION> m_session;
++    bool                              m_started = false;
++    bool                              m_cancelled = false;
++    bool                              m_finished = false;
++};
++
++
++void EE_GRAPHIC_TOOL::MANAGED_RUN::begin()
++{
++    m_shape = std::make_unique<SCH_SHAPE>( m_type, m_tool.getShapeLayer(), 0, m_tool.m_lastFillStyle );
++    m_shape->SetStroke( m_tool.m_lastStroke );
++    m_shape->SetFillColor( m_tool.m_lastFillColor );
++    m_shape->SetParent( m_parent );
++    m_shape->SetFlags( IS_NEW );
++    m_tool.applySymbolEditorFlags( *m_shape );
++
++    const std::vector<VECTOR2D>           initialPts = std::exchange( m_initialPts, {} );
++    const std::optional<ARC_TANGENT_SEED> tangentSeed = std::exchange( m_tangentSeed, std::nullopt );
++
++    m_started = m_cancelled = m_finished = false;
++    m_grid.FullReset();
++    m_behavior->Reset();
++
++    m_tool.m_view->Add( &m_preview );
++    m_tool.m_view->Add( &m_behavior->GetAssistant() );
++
++    m_session = std::make_unique<ARC_MODE_SESSION>(
++            *m_behavior, m_tool.drawSettings(), m_mode == MODE::ARC, tangentSeed,
++            [this]( const VECTOR2I& aMouse, const VECTOR2I& aPos )
++            {
++                return findTangentSeed( aMouse, aPos );
++            },
++            [this]( ARC_DRAW_MODE aMode )
++            {
++                m_tool.selectToolbarAction( SCH_ACTIONS::DrawArcForMode( aMode ) );
++                m_tool.m_toolMgr->PostAction( ACTIONS::refreshPreview );
++            } );
++
++    m_tool.getViewControls()->ShowCursor( true );
++    m_tool.setCursor( KICURSOR::PENCIL );
++
++    m_tool.m_toolMgr->PostAction( ACTIONS::refreshPreview );
++
++    // Pre-load any initial points into the behaviour, advancing the construction
++    // state machine so that the next user click adds the subsequent point.
++    // The user can still undo these points if they want to change them.
++    for( const VECTOR2D& pt : initialPts )
++        m_session->PlacePoint( pt, pt );
++
++    if( !initialPts.empty() || tangentSeed )
++        startShape();
+ }
+ 
+ 
+-int EE_GRAPHIC_TOOL::DrawEllipseArc( const TOOL_EVENT& aEvent )
++void EE_GRAPHIC_TOOL::MANAGED_RUN::startShape()
+ {
+-    if( m_inDrawingTool )
+-        return 0;
++    KIGFX::VIEW_CONTROLS* controls = m_tool.getViewControls();
+ 
+-    EDA_ITEM* parent = getDrawParent();
++    m_tool.toolClearSelection();
+ 
+-    if( !parent )
+-        return 0;
++    controls->SetAutoPan( true );
++    controls->CaptureCursor( true );
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
+-    SCOPED_DRAW_MODE scopedDrawMode( m_mode, MODE::ELLIPSE_ARC );
++    m_preview.Add( m_shape.get() );
++    m_tool.setMsgPanel( m_shape.get() );
++
++    m_started = true;
++}
+ 
+-    SCH_LAYER_ID          shapeLayer = getShapeLayer();
+-    std::vector<VECTOR2D> initialPts;
+ 
+-    const auto makeNewEllipseArc =
+-            [&]()
++std::optional<ARC_TANGENT_SEED> EE_GRAPHIC_TOOL::MANAGED_RUN::findTangentSeed( const VECTOR2I& aMouse,
++                                                                              const VECTOR2I& aPos )
++{
++    const int          tolerance = KiROUND( m_tool.getView()->ToWorld( ARC_SEED_PICK_PIXELS ) );
++    const SCH_LAYER_ID layer = m_tool.getShapeLayer();
++
++    auto seedFrom =
++            [&]( SCH_ITEM* aItem, const VECTOR2I& aSeedPos ) -> std::optional<ARC_TANGENT_SEED>
+             {
+-                std::unique_ptr<SCH_SHAPE> arc = std::make_unique<SCH_SHAPE>( SHAPE_T::ELLIPSE_ARC, shapeLayer,
+-                                                                              0, m_lastFillStyle );
+-                arc->SetStroke( m_lastStroke );
+-                arc->SetFillColor( m_lastFillColor );
+-                arc->SetParent( parent );
+-                arc->SetFlags( IS_NEW );
++                if( !aItem || aItem->GetLayer() != layer )
++                    return std::nullopt;
+ 
+-                applySymbolEditorFlags( *arc );
++                BOX2I reach = aItem->GetBoundingBox();
+ 
+-                return arc;
+-            };
++                if( !reach.Inflate( tolerance ).Contains( aSeedPos ) )
++                    return std::nullopt;
+ 
+-    std::unique_ptr<SCH_SHAPE> arc = makeNewEllipseArc();
++                if( SCH_SHAPE* shape = dynamic_cast<SCH_SHAPE*>( aItem ) )
++                    return ArcTangentSeedAt( *shape, aSeedPos, tolerance );
+ 
+-    TOOL_EVENT         originalEvent = aEvent;          // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, originalEvent );
+-    Activate();
++                if( SCH_LINE* line = dynamic_cast<SCH_LINE*>( aItem ); line && line->IsGraphicLine() )
++                {
++                    return ArcTangentSeedAt( SEG( line->GetStartPoint(), line->GetEndPoint() ), aSeedPos,
++                                             tolerance );
++                }
+ 
+-    if( aEvent.HasPosition() )
+-        initialPts.push_back( snapEventPosition( aEvent ) );
++                return std::nullopt;
++            };
+ 
+-    ELLIPSE_ARC_DRAW_BEHAVIOR ellipseBehavior( schIUScale, frame()->GetUserUnits() );
++    SNAP_RESULT snap = m_grid.ResolveSnap( aMouse, GRID_HELPER_GRIDS::GRID_GRAPHICS, m_shape.get() );
+ 
+-    SHAPE_DRAW_RESULT result = SHAPE_DRAW_RESULT::NEXT_SHAPE;
++    if( std::optional<ARC_TANGENT_SEED> seed = seedFrom( m_grid.GetSnapped(), snap.position ) )
++        return seed;
+ 
+-    while( result == SHAPE_DRAW_RESULT::NEXT_SHAPE )
++    if( m_tool.IsSymbolEditor() )
+     {
+-        result = drawManagedShape( originalEvent, arc, ellipseBehavior, initialPts );
++        const SYMBOL_EDIT_STATE editor = m_tool.toolSymbolEditor();
+ 
+-        if( arc )
++        if( LIB_SYMBOL* symbol = editor.m_symbol )
+         {
+-            m_lastStroke = arc->GetStroke();
+-            m_lastFillStyle = arc->GetFillMode();
+-            m_lastFillColor = arc->GetFillColor();
+-
+-            m_selectionTool->AddItemToSel( arc.get() );
++            for( SCH_ITEM& item : symbol->GetDrawItems() )
++            {
++                bool inUnit = item.GetUnit() == ALL_UNITS
++                                || item.GetUnit() == editor.m_unit;
++                bool inBodyStyle = item.GetBodyStyle() == ALL_BODY_STYLES
++                                    || item.GetBodyStyle() == editor.m_bodyStyle;
+ 
+-            SCH_COMMIT commit( m_toolMgr );
+-            commitItem( commit, std::move( arc ), _( "Draw Elliptical Arc" ) );
++                if( !inUnit || !inBodyStyle )
++                    continue;
+ 
+-            m_toolMgr->PostAction( ACTIONS::activatePointEditor );
++                if( std::optional<ARC_TANGENT_SEED> seed = seedFrom( &item, aPos ) )
++                    return seed;
++            }
+         }
+ 
+-        arc = makeNewEllipseArc();
+-        initialPts.clear();
++        return std::nullopt;
+     }
+ 
+-    return 0;
++    for( KICAD_T type : { SCH_SHAPE_T, SCH_LINE_T } )
++    {
++        for( SCH_ITEM* item : m_tool.toolScreen()->Items().Overlapping( type, aPos, tolerance ) )
++        {
++            if( std::optional<ARC_TANGENT_SEED> seed = seedFrom( item, aPos ) )
++                return seed;
++        }
++    }
++
++    return std::nullopt;
+ }
+ 
+ 
+-int EE_GRAPHIC_TOOL::DrawBezier( const TOOL_EVENT& aEvent )
++bool EE_GRAPHIC_TOOL::MANAGED_RUN::shapeEvent( TOOL_EVENT* evt )
+ {
+-    if( m_inDrawingTool )
+-        return 0;
++    KIGFX::VIEW_CONTROLS* controls = m_tool.getViewControls();
++    VECTOR2I              cursorPos;
+ 
+-    EDA_ITEM* parent = getDrawParent();
++    m_tool.setCursor( KICURSOR::PENCIL );
++    m_grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    m_grid.SetUseGrid( m_tool.getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+ 
+-    if( !parent )
+-        return 0;
++    cursorPos = m_grid.Align( controls->GetMousePosition(), GRID_HELPER_GRIDS::GRID_GRAPHICS );
++    controls->ForceCursorPosition( true, cursorPos );
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
+-    SCOPED_DRAW_MODE scopedDrawMode( m_mode, MODE::BEZIER );
++    if( evt->IsCancelInteractive() )
++    {
++        cleanup();
+ 
+-    SCH_LAYER_ID          shapeLayer = getShapeLayer();
+-    std::vector<VECTOR2D> initialPts;
++        if( !m_started )
++        {
++            evt->SetPassEvent( false );
++            m_cancelled = true;
++        }
+ 
+-    const auto makeNewBezier =
+-            [&]()
+-            {
+-                std::unique_ptr<SCH_SHAPE> bezier = std::make_unique<SCH_SHAPE>( SHAPE_T::BEZIER, shapeLayer, 0,
+-                                                                                 m_lastFillStyle );
+-                bezier->SetStroke( m_lastStroke );
+-                bezier->SetFillColor( m_lastFillColor );
+-                bezier->SetParent( parent );
+-                bezier->SetFlags( IS_NEW );
++        return false;
++    }
++    else if( m_started && evt->IsAction( &ACTIONS::undo ) )
++    {
++        cleanup();
++        return false;
++    }
++    else if( m_session->HandleModeEvent( *evt ) )
++    {
++        // A mode switch keeps the tool running rather than restarting it
++    }
++    else if( evt->IsActivate() )
++    {
++        if( evt->IsPointEditor() )
++        {
++            // don't exit (the point editor runs in the background)
++            return true;
++        }
+ 
+-                applySymbolEditorFlags( *bezier );
++        if( evt->IsMoveTool() )
++        {
++            // Make sure we come back after the move tool runs
++            if( m_tool.m_frame )
++                m_tool.m_frame->PushTool( m_event );
++        }
+ 
+-                return bezier;
+-            };
++        cleanup();
++        m_cancelled = true;
++        return false;
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick ) )
++    {
++        if( !m_started )
++            startShape();
+ 
+-    std::unique_ptr<SCH_SHAPE> bezier = makeNewBezier();
++        m_session->PlacePoint( controls->GetMousePosition(), cursorPos );
+ 
+-    TOOL_EVENT         originalEvent = aEvent;          // This can change out from under us when the event loop runs
+-    SCOPED_TOOL_PUSHER raii( m_frame, originalEvent );
+-    Activate();
++        m_lastClick = cursorPos;
++    }
++    else if( evt->IsDblClick( BUT_LEFT )
++            || evt->IsAction( &ACTIONS::cursorDblClick )
++            || evt->IsAction( &ACTIONS::finishInteractive ) )
++    {
++        // Keep whatever we have so far, and report that we're finished.
++        if( !m_started )
++            cleanup();
+ 
+-    if( aEvent.HasPosition() )
+-        initialPts.push_back( snapEventPosition( aEvent ) );
++        m_finished = true;
++        return false;
++    }
++    else if( evt->IsAction( &ACTIONS::arcPosture ) )
++    {
++        m_behavior->ToggleClockwise();
++    }
++    else if( evt->IsAction( &ACTIONS::deleteLastPoint ) || ( m_started && evt->IsAction( &ACTIONS::doDelete ) ) )
++    {
++        // Backspace is also doDelete's alternate hotkey, so a backup can arrive as either action
++        m_grid.FullReset();
+ 
+-    BEZIER_DRAW_BEHAVIOR bezierBehavior( schIUScale, frame()->GetUserUnits() );
++        m_session->RemoveLastPoint();
++    }
++    else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
++    {
++        m_behavior->SetCursorPosition( cursorPos );
++    }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        if( !m_shape )
++            m_tool.m_toolMgr->VetoContextMenuMouseWarp();
+ 
+-    SHAPE_DRAW_RESULT result = SHAPE_DRAW_RESULT::NEXT_SHAPE;
++        m_tool.m_menu->ShowContextMenu( m_tool.m_selectionTool->GetSelection() );
++    }
++    else if( evt->IsAction( &ACTIONS::updateUnits ) )
++    {
++        m_behavior->SetUnits( m_tool.userUnits() );
++        m_tool.m_view->Update( &m_behavior->GetAssistant() );
++        evt->SetPassEvent();
++    }
++    else if( m_started && evt->IsAction( &ACTIONS::redo ) )
++    {
++        wxBell();
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
+ 
+-    while( result == SHAPE_DRAW_RESULT::NEXT_SHAPE )
++    if( m_behavior->IsComplete() )
++    {
++        return false;
++    }
++    else if( m_behavior->HasGeometryChanged() )
+     {
+-        result = drawManagedShape( originalEvent, bezier, bezierBehavior, initialPts );
++        m_behavior->ApplyToShape( *m_shape );
++        m_tool.m_view->Update( &m_preview );
++        m_tool.m_view->Update( &m_behavior->GetAssistant() );
++        m_behavior->ClearGeometryChanged();
+ 
+-        if( bezier )
+-        {
+-            m_lastStroke = bezier->GetStroke();
+-            m_lastFillStyle = bezier->GetFillMode();
+-            m_lastFillColor = bezier->GetFillColor();
++        if( m_started )
++            m_tool.setMsgPanel( m_shape.get() );
++        else
++            m_tool.setMsgPanel( m_parent );
++    }
+ 
+-            // Chain: next bezier starts at the end of this one
+-            initialPts.clear();
+-            initialPts.push_back( bezier->GetEnd() );
++    return true;
++}
+ 
+-            // If the last control arm is non-zero, mirror it for tangent continuity
+-            if( bezier->GetEnd() != bezier->GetBezierC2() )
+-            {
+-                VECTOR2D mirroredC1 = bezier->GetEnd() - ( bezier->GetBezierC2() - bezier->GetEnd() );
+-                initialPts.push_back( mirroredC1 );
+-            }
+ 
+-            m_selectionTool->AddItemToSel( bezier.get() );
++SHAPE_DRAW_RESULT EE_GRAPHIC_TOOL::MANAGED_RUN::end()
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.getViewControls();
+ 
+-            SCH_COMMIT commit( m_toolMgr );
+-            commitItem( commit, std::move( bezier ), _( "Draw Bezier" ) );
++    m_preview.Clear();
++    m_tool.m_view->Remove( &m_behavior->GetAssistant() );
++    m_tool.m_view->Remove( &m_preview );
++    m_session.reset();
+ 
+-            m_toolMgr->PostAction( ACTIONS::activatePointEditor );
+-        }
+-        else
+-        {
+-            initialPts.clear();
+-        }
++    if( !m_started )
++        m_tool.setMsgPanel( m_parent );
++
++    controls->SetAutoPan( false );
++    controls->CaptureCursor( false );
++    controls->ForceCursorPosition( false );
++    m_tool.setCursor( KICURSOR::ARROW );
+ 
+-        bezier = makeNewBezier();
++    if( m_cancelled )
++    {
++        m_shape.reset();
++        return SHAPE_DRAW_RESULT::CANCELLED;
+     }
+ 
+-    return 0;
++    return m_finished ? SHAPE_DRAW_RESULT::FINISHED : SHAPE_DRAW_RESULT::NEXT_SHAPE;
+ }
+ 
+ 
+-VECTOR2I EE_GRAPHIC_TOOL::snapEventPosition( const TOOL_EVENT& aEvent )
++class EE_GRAPHIC_TOOL::ARC_RUN : public EE_GRAPHIC_TOOL::MANAGED_RUN
+ {
+-    EE_GRID_HELPER grid( m_toolMgr );
+-    grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++public:
++    ARC_RUN( EE_GRAPHIC_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            MANAGED_RUN( aTool, aEvent, MODE::ARC, SHAPE_T::ARC,
++                         std::make_unique<ARC_DRAW_BEHAVIOR>( schIUScale, aTool.userUnits() ), _( "Draw Arc" ) )
++    {
++    }
+ 
+-    return grid.Align( aEvent.Position(), GRID_HELPER_GRIDS::GRID_GRAPHICS );
++    void Start() override
++    {
++        m_tool.selectToolbarAction(
++                SCH_ACTIONS::DrawArcForMode( StartArcDrawMode( m_event, m_tool.drawSettings(), *m_behavior ) ) );
++
++        MANAGED_RUN::Start();
++    }
++
++protected:
++    void chain( SHAPE_DRAW_RESULT aResult ) override
++    {
++        APP_SETTINGS_BASE* cfg = m_tool.drawSettings();
++
++        // The mode can change mid-draw so chain from whatever the settings hold now
++        if( aResult == SHAPE_DRAW_RESULT::NEXT_SHAPE && cfg && cfg->m_ArcDrawMode == ARC_DRAW_MODE::TANGENT )
++            m_tangentSeed = ArcTangentSeedNear( *m_shape, m_lastClick );
++    }
++};
++
++
++class EE_GRAPHIC_TOOL::ELLIPSE_ARC_RUN : public EE_GRAPHIC_TOOL::MANAGED_RUN
++{
++public:
++    ELLIPSE_ARC_RUN( EE_GRAPHIC_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            MANAGED_RUN( aTool, aEvent, MODE::ELLIPSE_ARC, SHAPE_T::ELLIPSE_ARC,
++                         std::make_unique<ELLIPSE_ARC_DRAW_BEHAVIOR>( schIUScale, aTool.userUnits() ),
++                         _( "Draw Elliptical Arc" ) )
++    {
++    }
++};
++
++
++class EE_GRAPHIC_TOOL::BEZIER_RUN : public EE_GRAPHIC_TOOL::MANAGED_RUN
++{
++public:
++    BEZIER_RUN( EE_GRAPHIC_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            MANAGED_RUN( aTool, aEvent, MODE::BEZIER, SHAPE_T::BEZIER,
++                         std::make_unique<BEZIER_DRAW_BEHAVIOR>( schIUScale, aTool.userUnits() ),
++                         _( "Draw Bezier" ) )
++    {
++    }
++
++protected:
++    void chain( SHAPE_DRAW_RESULT aResult ) override
++    {
++        // Chain: next bezier starts at the end of this one
++        m_initialPts.push_back( m_shape->GetEnd() );
++
++        // If the last control arm is non-zero, mirror it for tangent continuity
++        if( m_shape->GetEnd() != m_shape->GetBezierC2() )
++        {
++            VECTOR2D mirroredC1 = m_shape->GetEnd() - ( m_shape->GetBezierC2() - m_shape->GetEnd() );
++            m_initialPts.push_back( mirroredC1 );
++        }
++    }
++};
++
++
++std::unique_ptr<EE_GRAPHIC_TOOL::RUN> EE_GRAPHIC_TOOL::makeRun( const TOOL_EVENT& aEvent )
++{
++    if( aEvent.IsAction( &SCH_ACTIONS::drawEllipseArc ) )
++        return std::make_unique<ELLIPSE_ARC_RUN>( *this, aEvent );
++
++    if( aEvent.IsAction( &SCH_ACTIONS::drawBezier ) )
++        return std::make_unique<BEZIER_RUN>( *this, aEvent );
++
++    if( aEvent.IsAction( &SCH_ACTIONS::drawArc ) || aEvent.IsAction( &SCH_ACTIONS::drawArcCenter )
++        || aEvent.IsAction( &SCH_ACTIONS::drawArcStartEndMid )
++        || aEvent.IsAction( &SCH_ACTIONS::drawArcStartEndCenter )
++        || aEvent.IsAction( &SCH_ACTIONS::drawArcTangent )
++        || aEvent.IsAction( &SCH_ACTIONS::drawArcStartDirEnd ) )
++    {
++        return std::make_unique<ARC_RUN>( *this, aEvent );
++    }
++
++    if( aEvent.IsAction( &SCH_ACTIONS::drawRectangle ) || aEvent.IsAction( &SCH_ACTIONS::drawCircle )
++        || aEvent.IsAction( &SCH_ACTIONS::drawEllipse ) || aEvent.IsAction( &SCH_ACTIONS::drawPolygon )
++        || aEvent.IsAction( &SCH_ACTIONS::drawTextBox ) || aEvent.IsAction( &SCH_ACTIONS::drawSymbolLines )
++        || aEvent.IsAction( &SCH_ACTIONS::drawSymbolPolygon )
++        || aEvent.IsAction( &SCH_ACTIONS::drawSymbolTextBox ) )
++    {
++        return std::make_unique<SHAPE_RUN>( *this, aEvent );
++    }
++
++    return nullptr;
+ }
+ 
+ 
+-SHAPE_DRAW_RESULT EE_GRAPHIC_TOOL::drawManagedShape( const TOOL_EVENT& aTool, std::unique_ptr<SCH_SHAPE>& aShape,
+-                                                     SHAPE_DRAW_BEHAVIOR& aBehavior,
+-                                                     const std::vector<VECTOR2D>& aInitialPts,
+-                                                     const std::optional<ARC_TANGENT_SEED>& aTangentSeed,
+-                                                     VECTOR2I* aLastClick )
++int EE_GRAPHIC_TOOL::runDrawTool( const TOOL_EVENT& aEvent )
+ {
+-    if( !aShape )
+-        return SHAPE_DRAW_RESULT::CANCELLED;
++    if( m_inDrawingTool || !getDrawParent() )
++        return 0;
+ 
+-    aBehavior.Reset();
++    REENTRANCY_GUARD guard( &m_inDrawingTool );
+ 
+-    SELECTION             preview;
+-    KIGFX::VIEW_CONTROLS* controls = getViewControls();
+-    EE_GRID_HELPER        grid( m_toolMgr );
+-    VECTOR2I              cursorPos;
+-    EDA_ITEM*             parent = getDrawParent();
++    std::unique_ptr<RUN> run = makeRun( aEvent );
+ 
+-    m_view->Add( &preview );
+-    m_view->Add( &aBehavior.GetAssistant() );
++    if( !run )
++        return 0;
+ 
+-    auto setCursor =
+-            [&]()
+-            {
+-                frame()->GetCanvas()->SetCurrentCursor( KICURSOR::PENCIL );
+-            };
++    SCOPED_DRAW_MODE scopedDrawMode( m_mode, run->Mode() );
+ 
+-    auto cleanup =
+-            [&]()
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
+-                preview.Clear();
+-                aShape.reset();
+-            };
++    run->Prepare();
+ 
+-    // Clicking a graphic on the drawing layer starts a tangent arc from it instead of placing a start point
+-    auto findTangentSeed =
+-            [&]( const VECTOR2I& aMouse, const VECTOR2I& aPos ) -> std::optional<ARC_TANGENT_SEED>
+-            {
+-                const int          tolerance = KiROUND( getView()->ToWorld( ARC_SEED_PICK_PIXELS ) );
+-                const SCH_LAYER_ID layer = getShapeLayer();
++    TOOL_EVENT         originalEvent = aEvent;
++    SCOPED_TOOL_PUSHER raii( m_frame, originalEvent );
++    Activate();
+ 
+-                auto seedFrom =
+-                        [&]( SCH_ITEM* aItem, const VECTOR2I& aSeedPos ) -> std::optional<ARC_TANGENT_SEED>
+-                        {
+-                            if( !aItem || aItem->GetLayer() != layer )
+-                                return std::nullopt;
++    run->Start();
+ 
+-                            BOX2I reach = aItem->GetBoundingBox();
++    // Main loop: keep receiving events
++    while( TOOL_EVENT* evt = Wait() )
++    {
++        if( !run->Event( evt ) )
++            break;
++    }
+ 
+-                            if( !reach.Inflate( tolerance ).Contains( aSeedPos ) )
+-                                return std::nullopt;
++    run->End();
++    return 0;
++}
+ 
+-                            if( SCH_SHAPE* shape = dynamic_cast<SCH_SHAPE*>( aItem ) )
+-                                return ArcTangentSeedAt( *shape, aSeedPos, tolerance );
+ 
+-                            if( SCH_LINE* line = dynamic_cast<SCH_LINE*>( aItem ); line && line->IsGraphicLine() )
+-                            {
+-                                return ArcTangentSeedAt( SEG( line->GetStartPoint(), line->GetEndPoint() ), aSeedPos,
+-                                                         tolerance );
+-                            }
++int EE_GRAPHIC_TOOL::DrawShape( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
+ 
+-                            return std::nullopt;
+-                        };
+ 
+-                SNAP_RESULT snap = grid.ResolveSnap( aMouse, GRID_HELPER_GRIDS::GRID_GRAPHICS, aShape.get() );
++int EE_GRAPHIC_TOOL::DrawArc( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
+ 
+-                if( std::optional<ARC_TANGENT_SEED> seed = seedFrom( grid.GetSnapped(), snap.position ) )
+-                    return seed;
+ 
+-                if( IsSymbolEditor() )
+-                {
+-                    SYMBOL_EDIT_FRAME* symFrame = frame<SYMBOL_EDIT_FRAME>();
++int EE_GRAPHIC_TOOL::DrawEllipseArc( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
+ 
+-                    if( LIB_SYMBOL* symbol = symFrame->GetCurSymbol() )
+-                    {
+-                        for( SCH_ITEM& item : symbol->GetDrawItems() )
+-                        {
+-                            bool inUnit = item.GetUnit() == ALL_UNITS
+-                                            || item.GetUnit() == symFrame->GetUnit();
+-                            bool inBodyStyle = item.GetBodyStyle() == ALL_BODY_STYLES
+-                                                || item.GetBodyStyle() == symFrame->GetBodyStyle();
+-
+-                            if( !inUnit || !inBodyStyle )
+-                                continue;
+-
+-                            if( std::optional<ARC_TANGENT_SEED> seed = seedFrom( &item, aPos ) )
+-                                return seed;
+-                        }
+-                    }
+ 
+-                    return std::nullopt;
+-                }
++int EE_GRAPHIC_TOOL::DrawBezier( const TOOL_EVENT& aEvent )
++{
++    return runDrawTool( aEvent );
++}
+ 
+-                for( KICAD_T type : { SCH_SHAPE_T, SCH_LINE_T } )
+-                {
+-                    for( SCH_ITEM* item : frame()->GetScreen()->Items().Overlapping( type, aPos, tolerance ) )
+-                    {
+-                        if( std::optional<ARC_TANGENT_SEED> seed = seedFrom( item, aPos ) )
+-                            return seed;
+-                    }
+-                }
+ 
+-                return std::nullopt;
+-            };
++bool EE_GRAPHIC_TOOL::HostStart( const TOOL_EVENT& aAction )
++{
++    if( m_inDrawingTool || !getDrawParent() || ( IsSymbolEditor() && toolSymbolEditor().m_isAlias ) )
++        return false;
+ 
+-    ARC_MODE_SESSION arcSession( aBehavior, frame()->config(), m_mode == MODE::ARC, aTangentSeed, findTangentSeed,
+-                                 [&]( ARC_DRAW_MODE aMode )
+-                                 {
+-                                     frame()->SelectToolbarAction( SCH_ACTIONS::DrawArcForMode( aMode ) );
+-                                     m_toolMgr->PostAction( ACTIONS::refreshPreview );
+-                                 } );
++    m_hostRun = makeRun( aAction );
+ 
+-    controls->ShowCursor( true );
+-    setCursor();
++    if( !m_hostRun )
++        return false;
+ 
+-    bool started = false;
+-    bool cancelled = false;
+-    bool finished = false;
++    m_inDrawingTool = true;
++    m_mode = m_hostRun->Mode();
++    m_hostRun->Prepare();
++    m_hostRun->Start();
++    return true;
++}
+ 
+-    m_toolMgr->PostAction( ACTIONS::refreshPreview );
+ 
+-    // Pre-load any initial points into the behaviour, advancing the construction
+-    // state machine so that the next user click adds the subsequent point.
+-    // The user can still undo these points if they want to change them.
+-    for( const VECTOR2D& pt : aInitialPts )
+-        arcSession.PlacePoint( pt, pt );
++bool EE_GRAPHIC_TOOL::HostEvent( const TOOL_EVENT& aEvent )
++{
++    if( !m_hostRun )
++        return false;
+ 
+-    if( !aInitialPts.empty() || aTangentSeed )
+-    {
+-        m_toolMgr->RunAction( ACTIONS::selectionClear );
++    TOOL_EVENT evt = aEvent;
+ 
+-        controls->SetAutoPan( true );
+-        controls->CaptureCursor( true );
++    if( m_hostRun->Event( &evt ) )
++        return true;
+ 
+-        preview.Add( aShape.get() );
+-        frame()->SetMsgPanel( aShape.get() );
++    HostStop();
++    return false;
++}
+ 
+-        started = true;
+-    }
+ 
+-    TOOL_EVENT* evt = nullptr;
++void EE_GRAPHIC_TOOL::HostStop()
++{
++    if( !m_hostRun )
++        return;
+ 
+-    while( ( evt = Wait() ) )
+-    {
+-        setCursor();
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    m_hostRun->End();
++    m_hostRun.reset();
++    m_inDrawingTool = false;
++    m_mode = MODE::NONE;
++}
+ 
+-        cursorPos = grid.Align( controls->GetMousePosition(), GRID_HELPER_GRIDS::GRID_GRAPHICS );
+-        controls->ForceCursorPosition( true, cursorPos );
+ 
+-        if( evt->IsCancelInteractive() )
+-        {
+-            cleanup();
++bool EE_GRAPHIC_TOOL::HostInProgress() const
++{
++    return m_hostRun && m_hostRun->InProgress();
++}
+ 
+-            if( !started )
+-            {
+-                evt->SetPassEvent( false );
+-                cancelled = true;
+-            }
+ 
+-            break;
+-        }
+-        else if( started && evt->IsAction( &ACTIONS::undo ) )
+-        {
+-            cleanup();
+-            break;
+-        }
+-        else if( arcSession.HandleModeEvent( *evt ) )
+-        {
+-            // A mode switch keeps the tool running rather than restarting it
+-        }
+-        else if( evt->IsActivate() )
+-        {
+-            if( evt->IsPointEditor() )
+-            {
+-                // don't exit (the point editor runs in the background)
+-                continue;
+-            }
++void EE_GRAPHIC_TOOL::HostRedrawn()
++{
++    if( m_hostRun )
++        m_hostRun->Redrawn();
++}
+ 
+-            if( evt->IsMoveTool() )
+-            {
+-                // Make sure we come back after the move tool runs
+-                m_frame->PushTool( aTool );
+-            }
+ 
+-            cleanup();
+-            cancelled = true;
+-            break;
+-        }
+-        else if( evt->IsClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick ) )
+-        {
+-            if( !started )
+-            {
+-                m_toolMgr->RunAction( ACTIONS::selectionClear );
++SCH_ITEM* EE_GRAPHIC_TOOL::HostDialogItem() const
++{
++    return m_hostRun ? m_hostRun->DialogItem() : nullptr;
++}
+ 
+-                controls->SetAutoPan( true );
+-                controls->CaptureCursor( true );
+ 
+-                preview.Add( aShape.get() );
+-                frame()->SetMsgPanel( aShape.get() );
+-                started = true;
+-            }
++void EE_GRAPHIC_TOOL::HostDialogDone( bool aOk )
++{
++    if( m_hostRun )
++        m_hostRun->DialogDone( aOk );
++}
+ 
+-            arcSession.PlacePoint( controls->GetMousePosition(), cursorPos );
+ 
+-            if( aLastClick )
+-                *aLastClick = cursorPos;
+-        }
+-        else if( evt->IsDblClick( BUT_LEFT )
+-                || evt->IsAction( &ACTIONS::cursorDblClick )
+-                || evt->IsAction( &ACTIONS::finishInteractive ) )
+-        {
+-            // Keep whatever we have so far, and report that we're finished.
+-            if( !started )
+-                cleanup();
++APP_SETTINGS_BASE* EE_GRAPHIC_TOOL::drawSettings() const
++{
++    if( m_frame )
++        return m_frame->config();
+ 
+-            finished = true;
+-            break;
+-        }
+-        else if( evt->IsAction( &ACTIONS::arcPosture ) )
+-        {
+-            aBehavior.ToggleClockwise();
+-        }
+-        else if( evt->IsAction( &ACTIONS::deleteLastPoint ) || ( started && evt->IsAction( &ACTIONS::doDelete ) ) )
+-        {
+-            // Backspace is also doDelete's alternate hotkey, so a backup can arrive as either action
+-            grid.FullReset();
++    if( IsSymbolEditor() )
++        return GetAppSettings<SYMBOL_EDITOR_SETTINGS>( "symbol_editor" );
+ 
+-            arcSession.RemoveLastPoint();
+-        }
+-        else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
+-        {
+-            aBehavior.SetCursorPosition( cursorPos );
+-        }
+-        else if( evt->IsClick( BUT_RIGHT ) )
+-        {
+-            if( !aShape )
+-                m_toolMgr->VetoContextMenuMouseWarp();
++    return toolSettings();
++}
+ 
+-            m_menu->ShowContextMenu( m_selectionTool->GetSelection() );
+-        }
+-        else if( evt->IsAction( &ACTIONS::updateUnits ) )
+-        {
+-            aBehavior.SetUnits( frame()->GetUserUnits() );
+-            m_view->Update( &aBehavior.GetAssistant() );
+-            evt->SetPassEvent();
+-        }
+-        else if( started && evt->IsAction( &ACTIONS::redo ) )
+-        {
+-            wxBell();
+-        }
+-        else
+-        {
+-            evt->SetPassEvent();
+-        }
+ 
+-        if( aBehavior.IsComplete() )
+-        {
+-            break;
+-        }
+-        else if( aBehavior.HasGeometryChanged() )
+-        {
+-            aBehavior.ApplyToShape( *aShape );
+-            m_view->Update( &preview );
+-            m_view->Update( &aBehavior.GetAssistant() );
+-            aBehavior.ClearGeometryChanged();
++EDA_UNITS EE_GRAPHIC_TOOL::userUnits() const
++{
++    return m_frame ? m_frame->GetUserUnits() : EDA_UNITS::MM;
++}
+ 
+-            if( started )
+-                frame()->SetMsgPanel( aShape.get() );
+-            else
+-                frame()->SetMsgPanel( parent );
+-        }
+-    }
+ 
+-    // A shutdown must end the caller's loop rather than start another shape
+-    if( !evt )
+-        cancelled = true;
++void EE_GRAPHIC_TOOL::setCursor( KICURSOR aCursor )
++{
++    if( m_frame )
++        m_frame->GetCanvas()->SetCurrentCursor( aCursor );
++}
+ 
+-    preview.Remove( aShape.get() );
+-    m_view->Remove( &aBehavior.GetAssistant() );
+-    m_view->Remove( &preview );
+ 
+-    if( !started )
+-        frame()->SetMsgPanel( parent );
++void EE_GRAPHIC_TOOL::setMsgPanel( EDA_ITEM* aItem )
++{
++    if( m_frame )
++        m_frame->SetMsgPanel( aItem );
++}
+ 
+-    controls->SetAutoPan( false );
+-    controls->CaptureCursor( false );
+-    controls->ForceCursorPosition( false );
+-    frame()->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
+ 
+-    if( cancelled )
+-    {
+-        aShape.reset();
+-        return SHAPE_DRAW_RESULT::CANCELLED;
+-    }
++void EE_GRAPHIC_TOOL::selectToolbarAction( const TOOL_ACTION& aAction )
++{
++    if( m_frame )
++        m_frame->SelectToolbarAction( aAction );
++}
++
+ 
+-    return finished ? SHAPE_DRAW_RESULT::FINISHED : SHAPE_DRAW_RESULT::NEXT_SHAPE;
++VECTOR2I EE_GRAPHIC_TOOL::snapEventPosition( const TOOL_EVENT& aEvent )
++{
++    EE_GRID_HELPER grid( m_toolMgr );
++    grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++
++    return grid.Align( aEvent.Position(), GRID_HELPER_GRIDS::GRID_GRAPHICS );
+ }
+ 
+ 
++#ifndef KICAD_WEB_CORE  // (its dialog isn't there)
+ int EE_GRAPHIC_TOOL::ImportGraphics( const TOOL_EVENT& aEvent )
+ {
+     if( m_inDrawingTool )
+@@ -1191,6 +1439,8 @@ int EE_GRAPHIC_TOOL::ImportGraphics( const TOOL_EVENT& aEvent )
+     return 0;
+ }
+ 
++#endif
++
+ 
+ void EE_GRAPHIC_TOOL::setTransitions()
+ {
+@@ -1211,7 +1461,9 @@ void EE_GRAPHIC_TOOL::setTransitions()
+     Go( &EE_GRAPHIC_TOOL::DrawShape,        SCH_ACTIONS::drawSymbolLines.MakeEvent() );
+     Go( &EE_GRAPHIC_TOOL::DrawShape,        SCH_ACTIONS::drawSymbolPolygon.MakeEvent() );
+     Go( &EE_GRAPHIC_TOOL::DrawShape,        SCH_ACTIONS::drawSymbolTextBox.MakeEvent() );
++#ifndef KICAD_WEB_CORE
+     Go( &EE_GRAPHIC_TOOL::ImportGraphics,   SCH_ACTIONS::importGraphics.MakeEvent() );
+     Go( &EE_GRAPHIC_TOOL::ImportGraphics,   SCH_ACTIONS::ddImportGraphics.MakeEvent() );
++#endif
+     // clang-format on
+ }
+diff --git a/eeschema/tools/ee_graphic_tool.h b/eeschema/tools/ee_graphic_tool.h
+index 01e586b7796f2537ceec1e01b78abbf7788c8a4c..7ae159ea179857800a1ead50096db281dc371ae2 100644
+--- a/eeschema/tools/ee_graphic_tool.h
++++ b/eeschema/tools/ee_graphic_tool.h
+@@ -57,7 +57,60 @@ public:
+     int DrawEllipseArc( const TOOL_EVENT& aEvent );
+     int ImportGraphics( const TOOL_EVENT& aEvent );
+ 
++    ~EE_GRAPHIC_TOOL() override;
++
++    /*
++     * The drawing tools one event at a time, for a host with no frame and no event loop.  HostStart() takes the
++     * tool's action event (with a position when it comes from a hotkey at the pointer), HostEvent() each event the
++     * loop would wait for: motion, clicks and the tools' actions (cancelInteractive, finishInteractive,
++     * deleteLastPoint, arcPosture, the arc modes).  Shapes are committed as the loops commit them.  A new text box
++     * waits for its properties: HostDialogItem() is the item, which the host sets as the dialog would, and
++     * HostDialogDone() goes on as the dialog's OK or Cancel does.
++     */
++    bool HostStart( const TOOL_EVENT& aAction );
++
++    /// One event for the running tool; false when the tool ended (a cancel with nothing in progress).
++    bool HostEvent( const TOOL_EVENT& aEvent );
++
++    /// End the running tool, dropping what is in progress.
++    void HostStop();
++
++    bool HostRunning() const { return m_hostRun != nullptr; }
++
++    /// A shape is being drawn (its first point is placed).
++    bool HostInProgress() const;
++
++    /// The view was emptied and filled again: what is being drawn goes back on it.
++    void HostRedrawn();
++
++    /// The new text box that waits for its properties, or nullptr.
++    SCH_ITEM* HostDialogItem() const;
++    void      HostDialogDone( bool aOk );
++
+ private:
++    class RUN;
++    class SHAPE_RUN;
++    class MANAGED_RUN;
++    class ARC_RUN;
++    class ELLIPSE_ARC_RUN;
++    class BEZIER_RUN;
++
++    /// The run for a drawing action (setTransitions()'s), or nullptr.
++    std::unique_ptr<RUN> makeRun( const TOOL_EVENT& aEvent );
++
++    /// A Draw*() action: its run on the tool's event loop.
++    int runDrawTool( const TOOL_EVENT& aEvent );
++
++    /// The settings of the current editor.
++    APP_SETTINGS_BASE* drawSettings() const;
++
++    EDA_UNITS userUnits() const;
++
++    // What only a frame has, or nothing without one
++    void setCursor( KICURSOR aCursor );
++    void setMsgPanel( EDA_ITEM* aItem );
++    void selectToolbarAction( const TOOL_ACTION& aAction );
++
+     void setTransitions() override;
+ 
+     /// The layer to use for new shapes in the current editor.
+@@ -82,21 +135,6 @@ private:
+      */
+     VECTOR2I snapEventPosition( const TOOL_EVENT& aEvent );
+ 
+-    /**
+-     * Run the interactive drawing event loop for any shape driven by a
+-     * @ref SHAPE_DRAW_BEHAVIOR (arcs, ellipse arcs, etc.).
+-     *
+-     * @param aTangentSeed  start point and direction that begin a tangent arc, applied to the behavior before
+-     *                      any initial point.  A seeded draw counts as started.
+-     * @param aLastClick  if not null, receives the position of the last click taken by the loop.
+-     * @return the outcome of the drawing loop, handle appropriately (commit,
+-     *         start another, or stop).
+-     */
+-    SHAPE_DRAW_RESULT drawManagedShape( const TOOL_EVENT& aTool, std::unique_ptr<SCH_SHAPE>& aShape,
+-                                        SHAPE_DRAW_BEHAVIOR& aBehavior, const std::vector<VECTOR2D>& aInitialPts,
+-                                        const std::optional<ARC_TANGENT_SEED>& aTangentSeed = std::nullopt,
+-                                        VECTOR2I* aLastClick = nullptr );
+-
+     FILL_T        m_lastFillStyle;
+     COLOR4D       m_lastFillColor;
+     STROKE_PARAMS m_lastStroke;
+@@ -115,4 +153,7 @@ private:
+ 
+     // Re-entrancy guards
+     bool m_inDrawingTool;
++
++    /// A host's run (HostStart() .. its end)
++    std::unique_ptr<RUN> m_hostRun;
+ };
+diff --git a/eeschema/tools/sch_selection_tool.cpp b/eeschema/tools/sch_selection_tool.cpp
+index 9f90e2e23a737b64b7211c70b63e401fdc8b9e0f..a230d76d008a0bf4b6c4fabee5d5bf8d0a082e64 100644
+--- a/eeschema/tools/sch_selection_tool.cpp
++++ b/eeschema/tools/sch_selection_tool.cpp
+@@ -579,7 +579,8 @@ SYMBOL_EDIT_STATE SCH_SELECTION_TOOL::SymbolEditorState() const
+         return { frame->GetCurSymbol(),    frame->GetUnit(),
+                  frame->GetBodyStyle(),    frame->SynchronizePins(),
+                  frame->IsSymbolAlias(),   frame->GetShowInvisibleFields(),
+-                 frame->GetShowInvisiblePins() };
++                 frame->GetShowInvisiblePins(),
++                 frame->GetDrawSpecificUnit(), frame->GetDrawSpecificBodyStyle() };
+     }
+ 
+     return m_symbolHost ? m_symbolHost->State() : SYMBOL_EDIT_STATE();
+diff --git a/eeschema/tools/sch_tool_base.cpp b/eeschema/tools/sch_tool_base.cpp
+index 82191ad9ab37389361b9535e038361ac7165627d..f932c3ccaddc758b1909d3d85230451d9dd0274c 100644
+--- a/eeschema/tools/sch_tool_base.cpp
++++ b/eeschema/tools/sch_tool_base.cpp
+@@ -328,12 +328,10 @@ int SCH_TOOL_BASE<T>::InteractiveDelete( const TOOL_EVENT& aEvent )
+ template <class T>
+ EDA_ITEM* SCH_TOOL_BASE<T>::getDrawParent() const
+ {
+-    SCH_BASE_FRAME* baseFrame = m_frame;
+-
+     if( m_isSymbolEditor )
+         return toolSymbol();
+ 
+-    return &static_cast<SCH_EDIT_FRAME*>( baseFrame )->Schematic();
++    return &toolSchematic();
+ }
+ 
+ 
+diff --git a/eeschema/tools/symbol_edit_host.h b/eeschema/tools/symbol_edit_host.h
+index 20b4a46227e4a4f24483e49aefc97d21a37a8bf4..89b1a30de4f876169c5deb585cca3ede67b10157 100644
+--- a/eeschema/tools/symbol_edit_host.h
++++ b/eeschema/tools/symbol_edit_host.h
+@@ -38,6 +38,8 @@ struct SYMBOL_EDIT_STATE
+     bool        m_isAlias = false;           ///< a derived symbol: only its fields are its own
+     bool        m_showHiddenFields = false;
+     bool        m_showHiddenPins = false;
++    bool        m_drawSpecificUnit = false;       ///< new graphics belong to the unit shown, not to all
++    bool        m_drawSpecificBodyStyle = true;   ///< ... and to the body style shown
+ };
+ 
+ 

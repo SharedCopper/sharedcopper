@@ -1,0 +1,252 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 05:47:04 -0800
+Subject: [PATCH] eeschema tools: copy, paste and duplicate a symbol's items
+ without a frame
+
+The symbol editor's Copy, Paste and Duplicate apart from the clipboard and the move
+that follows them, for a host that has its own.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/symbol_editor_edit_tool.cpp | 120 ++++++++++++++-------
+ eeschema/tools/symbol_editor_edit_tool.h   |  10 ++
+ 2 files changed, 93 insertions(+), 37 deletions(-)
+
+diff --git a/eeschema/tools/symbol_editor_edit_tool.cpp b/eeschema/tools/symbol_editor_edit_tool.cpp
+index 2c6186d8ec3b2cc9418d87b98a0a2ef3bf524fbc..718259aab9fbfed9f3f73814f4e75424cae1cd89 100644
+--- a/eeschema/tools/symbol_editor_edit_tool.cpp
++++ b/eeschema/tools/symbol_editor_edit_tool.cpp
+@@ -1522,13 +1522,13 @@ int SYMBOL_EDITOR_EDIT_TOOL::Cut( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-int SYMBOL_EDITOR_EDIT_TOOL::Copy( const TOOL_EVENT& aEvent )
++std::string SYMBOL_EDITOR_EDIT_TOOL::FormatSelection()
+ {
+-    LIB_SYMBOL*    symbol = m_frame->GetCurSymbol();
++    LIB_SYMBOL*    symbol = toolSymbol();
+     SCH_SELECTION& selection = m_selectionTool->RequestSelection( nonFields );
+ 
+     if( !symbol || !selection.GetSize() )
+-        return 0;
++        return std::string();
+ 
+     for( SCH_ITEM& item : symbol->GetDrawItems() )
+     {
+@@ -1554,6 +1554,20 @@ int SYMBOL_EDITOR_EDIT_TOOL::Copy( const TOOL_EVENT& aEvent )
+     std::string prettyData = formatter.GetString();
+     KICAD_FORMAT::Prettify( prettyData, KICAD_FORMAT::FORMAT_MODE::COMPACT_TEXT_PROPERTIES );
+ 
++    return prettyData;
++}
++
++
++int SYMBOL_EDITOR_EDIT_TOOL::Copy( const TOOL_EVENT& aEvent )
++{
++    const std::string prettyData = FormatSelection();
++
++    if( prettyData.empty() )
++        return 0;
++
++    LIB_SYMBOL*    symbol = m_frame->GetCurSymbol();
++    SCH_SELECTION& selection = m_selectionTool->GetSelection();
++
+     // Generate SVG and PNG for multi-format clipboard
+     std::vector<CLIPBOARD_MIME_DATA> mimeData;
+ 
+@@ -1654,20 +1668,43 @@ int SYMBOL_EDITOR_EDIT_TOOL::CopyAsText( const TOOL_EVENT& aEvent )
+ 
+ int SYMBOL_EDITOR_EDIT_TOOL::Paste( const TOOL_EVENT& aEvent )
+ {
+-    LIB_SYMBOL* symbol  = m_frame->GetCurSymbol();
+-    LIB_SYMBOL* newPart = nullptr;
++    LIB_SYMBOL* symbol = m_frame->GetCurSymbol();
+ 
+     if( !symbol || symbol->IsDerived() )
+         return 0;
+ 
+-    std::string clipboardData = GetClipboardUTF8();
++    SCH_COMMIT commit( m_toolMgr );
++
++    if( !PasteItems( GetClipboardUTF8(), commit ) )
++        return -1;
++
++    if( !m_selectionTool->GetSelection().Empty() )
++    {
++        if( m_toolMgr->RunSynchronousAction( SCH_ACTIONS::move, &commit ) )
++            commit.Push( _( "Paste" ) );
++        else
++            commit.Revert();
++    }
++
++    return 0;
++}
++
++
++bool SYMBOL_EDITOR_EDIT_TOOL::PasteItems( std::string aClipboardData, SCH_COMMIT& aCommit )
++{
++    const SYMBOL_EDIT_STATE editor = toolSymbolEditor();
++    LIB_SYMBOL*             symbol = editor.m_symbol;
++    LIB_SYMBOL*             newPart = nullptr;
++
++    if( !symbol || symbol->IsDerived() )
++        return false;
+ 
+     try
+     {
+-        std::vector<LIB_SYMBOL*> newParts = SCH_IO_KICAD_SEXPR::ParseLibSymbols( clipboardData, "Clipboard" );
++        std::vector<LIB_SYMBOL*> newParts = SCH_IO_KICAD_SEXPR::ParseLibSymbols( aClipboardData, "Clipboard" );
+ 
+         if( newParts.empty() || !newParts[0] )
+-            return -1;
++            return false;
+ 
+         newPart = newParts[0];
+     }
+@@ -1676,7 +1713,7 @@ int SYMBOL_EDITOR_EDIT_TOOL::Paste( const TOOL_EVENT& aEvent )
+         // If it's not a symbol then paste as text
+         newPart = new LIB_SYMBOL( "dummy_part" );
+ 
+-        wxString pasteText( clipboardData );
++        wxString pasteText = wxString::FromUTF8( aClipboardData );
+ 
+         // Limit of 5000 is totally arbitrary.  Without a limit, pasting a bitmap image from
+         // eeschema makes KiCad appear to hang.
+@@ -1687,9 +1724,7 @@ int SYMBOL_EDITOR_EDIT_TOOL::Paste( const TOOL_EVENT& aEvent )
+         newPart->AddDrawItem( newText );
+     }
+ 
+-    SCH_COMMIT commit( m_toolMgr );
+-
+-    commit.Modify( symbol, m_frame->GetScreen() );
++    aCommit.Modify( symbol, toolScreen() );
+     m_selectionTool->ClearSelection();
+ 
+     for( SCH_ITEM& item : symbol->GetDrawItems() )
+@@ -1700,12 +1735,12 @@ int SYMBOL_EDITOR_EDIT_TOOL::Paste( const TOOL_EVENT& aEvent )
+         if( item.Type() == SCH_FIELD_T )
+             continue;
+ 
+-        SCH_ITEM* newItem = item.Duplicate( true, &commit );
++        SCH_ITEM* newItem = item.Duplicate( true, &aCommit );
+         newItem->SetParent( symbol );
+         newItem->SetFlags( IS_NEW | IS_PASTED | SELECTED );
+ 
+-        newItem->SetUnit( newItem->GetUnit() ? m_frame->GetUnit() : ALL_UNITS );
+-        newItem->SetBodyStyle( newItem->GetBodyStyle() ? m_frame->GetBodyStyle() : ALL_BODY_STYLES );
++        newItem->SetUnit( newItem->GetUnit() ? editor.m_unit : ALL_UNITS );
++        newItem->SetBodyStyle( newItem->GetBodyStyle() ? editor.m_bodyStyle : ALL_BODY_STYLES );
+ 
+         symbol->AddDrawItem( newItem );
+         getView()->Add( newItem );
+@@ -1718,29 +1753,37 @@ int SYMBOL_EDITOR_EDIT_TOOL::Paste( const TOOL_EVENT& aEvent )
+     SCH_SELECTION& selection = m_selectionTool->GetSelection();
+ 
+     if( !selection.Empty() )
+-    {
+         selection.SetReferencePoint( getViewControls()->GetCursorPosition( true ) );
+ 
+-        if( m_toolMgr->RunSynchronousAction( SCH_ACTIONS::move, &commit ) )
+-            commit.Push( _( "Paste" ) );
+-        else
+-            commit.Revert();
+-    }
++    return true;
++}
++
++
++int SYMBOL_EDITOR_EDIT_TOOL::Duplicate( const TOOL_EVENT& aEvent )
++{
++    SCH_COMMIT commit( m_toolMgr );
++
++    if( !DuplicateItems( commit ) )
++        return 0;
++
++    if( m_toolMgr->RunSynchronousAction( SCH_ACTIONS::move, &commit ) )
++        commit.Push( _( "Duplicate" ) );
++    else
++        commit.Revert();
+ 
+     return 0;
+ }
+ 
+ 
+-int SYMBOL_EDITOR_EDIT_TOOL::Duplicate( const TOOL_EVENT& aEvent )
++bool SYMBOL_EDITOR_EDIT_TOOL::DuplicateItems( SCH_COMMIT& aCommit )
+ {
+-    LIB_SYMBOL*    symbol = m_frame->GetCurSymbol();
++    LIB_SYMBOL*    symbol = toolSymbol();
+     SCH_SELECTION& selection = m_selectionTool->RequestSelection( nonFields );
+-    SCH_COMMIT     commit( m_toolMgr );
+ 
+-    if( selection.GetSize() == 0 )
+-        return 0;
++    if( !symbol || selection.GetSize() == 0 )
++        return false;
+ 
+-    commit.Modify( symbol, m_frame->GetScreen() );
++    aCommit.Modify( symbol, toolScreen() );
+ 
+     std::vector<EDA_ITEM*> oldItems;
+     std::vector<EDA_ITEM*> newItems;
+@@ -1778,7 +1821,7 @@ int SYMBOL_EDITOR_EDIT_TOOL::Duplicate( const TOOL_EVENT& aEvent )
+     for( EDA_ITEM* item : oldItems )
+     {
+         SCH_ITEM* oldItem = static_cast<SCH_ITEM*>( item );
+-        SCH_ITEM* newItem = oldItem->Duplicate( true, &commit );
++        SCH_ITEM* newItem = oldItem->Duplicate( true, &aCommit );
+ 
+         if( newItem->Type() == SCH_PIN_T )
+         {
+@@ -1797,17 +1840,20 @@ int SYMBOL_EDITOR_EDIT_TOOL::Duplicate( const TOOL_EVENT& aEvent )
+         getView()->Add( newItem );
+     }
+ 
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
+-    m_toolMgr->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &newItems );
+-
+-    selection.SetReferencePoint( getViewControls()->GetCursorPosition( true ) );
+-
+-    if( m_toolMgr->RunSynchronousAction( SCH_ACTIONS::move, &commit ) )
+-        commit.Push( _( "Duplicate" ) );
++    if( m_frame )
++    {
++        m_toolMgr->RunAction( ACTIONS::selectionClear );
++        m_toolMgr->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &newItems );
++    }
+     else
+-        commit.Revert();
++    {
++        // A host without a frame has no event loop to run the actions' handlers
++        m_selectionTool->ClearSelection();
++        m_selectionTool->AddItemsToSel( &newItems );
++    }
+ 
+-    return 0;
++    selection.SetReferencePoint( getViewControls()->GetCursorPosition( true ) );
++    return true;
+ }
+ 
+ 
+diff --git a/eeschema/tools/symbol_editor_edit_tool.h b/eeschema/tools/symbol_editor_edit_tool.h
+index 3f3bb5fdea335a4deee3cf64eb901914da2596a2..31a30b9666d3754c051b138c36bd8b185d918bcf 100644
+--- a/eeschema/tools/symbol_editor_edit_tool.h
++++ b/eeschema/tools/symbol_editor_edit_tool.h
+@@ -76,6 +76,16 @@ public:
+     int CopyAsText( const TOOL_EVENT& aEvent );
+     int Paste( const TOOL_EVENT& aEvent );
+ 
++    /// The selected items (or the one under the cursor) as the clipboard holds them, or empty: fields can't be copied.
++    std::string FormatSelection();
++
++    /// Add what a clipboard holds (or its text, as a text) to the symbol, selected, to be moved into place with
++    /// @a aCommit.  False if there is nothing to add it to.
++    bool PasteItems( std::string aClipboardData, SCH_COMMIT& aCommit );
++
++    /// As PasteItems(), a copy of the selected items.
++    bool DuplicateItems( SCH_COMMIT& aCommit );
++
+     /**
+      * Delete the selected items, or the item under the cursor.
+      */

@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 09:09:12 -0800
+Subject: [PATCH] Symbol editor: a polygon keeps its closing edge in the file
+
+Draw Polygons marks the outline closed, which the file format has no word for: read
+again, the polygon was open. Its first point is now its last one too, as in the
+polygons of KiCad's libraries.
+
+Assisted-by: Claude Code
+---
+ eeschema/sch_shape.cpp | 18 ++++++++++++++++++
+ eeschema/sch_shape.h   |  2 +-
+ 2 files changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/eeschema/sch_shape.cpp b/eeschema/sch_shape.cpp
+index 008934b0d793b63e5d2a62d58db1c8955bb09752..cee319d6685eecc07f185206519e6d491f78b4f6 100644
+--- a/eeschema/sch_shape.cpp
++++ b/eeschema/sch_shape.cpp
+@@ -691,6 +691,24 @@ void SCH_SHAPE::SetArcOrLine( const VECTOR2I& aStart, const VECTOR2I& aMid, cons
+ }
+ 
+ 
++void SCH_SHAPE::EndEdit( bool aClosed )
++{
++    endEdit( aClosed );
++
++    if( aClosed && GetShape() == SHAPE_T::POLY )
++    {
++        SHAPE_LINE_CHAIN& outline = GetPolyShape().Outline( 0 );
++
++        // The file has only the points, so the last edge would be gone the next time it's read
++        if( outline.PointCount() > 2 )
++        {
++            outline.SetClosed( false );
++            outline.Append( outline.CPoint( 0 ), true );
++        }
++    }
++}
++
++
+ void SCH_SHAPE::AddPoint( const VECTOR2I& aPosition )
+ {
+     if( GetShape() == SHAPE_T::POLY )
+diff --git a/eeschema/sch_shape.h b/eeschema/sch_shape.h
+index 3cd46274ae457a798eb239cc01f2b06b490a5d92..f59ae7e200fa57ae605d942122bc4c39c4e628f4 100644
+--- a/eeschema/sch_shape.h
++++ b/eeschema/sch_shape.h
+@@ -98,7 +98,7 @@ public:
+     void BeginEdit( const VECTOR2I& aStartPoint ) override  { beginEdit( aStartPoint ); }
+     bool ContinueEdit( const VECTOR2I& aPosition ) override { return continueEdit( aPosition ); }
+     void CalcEdit( const VECTOR2I& aPosition ) override     { calcEdit( aPosition ); }
+-    void EndEdit( bool aClosed = false ) override           { endEdit( aClosed ); }
++    void EndEdit( bool aClosed = false ) override;
+     void SetEditState( int aState )                         { setEditState( aState ); }
+ 
+     void Move( const VECTOR2I& aOffset ) override;
