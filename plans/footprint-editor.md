@@ -107,9 +107,12 @@ KiCad needs no patch for it.
 - [x] Server: `FootprintLibraryModel`, `LIBRARY_KINDS`, write-outs of changed files only
 - [x] Worker calls; `library/main.ts` split by kind; the footprint kind; URLs and routes; Open in Manage Footprint
       Libraries
-- [ ] `footprint-editor-smoke` and `footprint-editor` (browser) green; they are in `m10-all.sh` and `gate-map.txt`
+- [x] `footprint-editor-smoke` and `footprint-editor` (browser) green; they are in `m10-all.sh` and `gate-map.txt`
 - [x] The guide, `docs/design/collab-protocol.md`, `docs/build/README.md`, `docs/upstream/README.md`
-- [ ] Gemini review; the **full** suite; merge; Build image
+- [x] Gemini review; the **full** suite on `c83acdbf`, 2026-12-21 11:38 PM to 2026-12-22 12:20 PM PST (with a stop for
+      apitorrent's benchmarks from 3:54 AM): green but convert-test C6 (master's); `board-setup` (WebGPU, the known
+      wait) and `sch-decoupling` L5 (a fixed wait, fixed in `97f214bf`) red once, green alone. Merged as `c83acdbf`
+- [ ] Build image
 
 ## Steps for increment 2
 
