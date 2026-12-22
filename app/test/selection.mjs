@@ -387,12 +387,11 @@ try {
     await longPress(A, F.pad);
     await waitIn(A, () => window.sharedcopper.collab.tool.menu.isOpen, null, 3000).catch(() => {});
     await A.page.keyboard.press("1");
-    await A.page.waitForTimeout(300);
-    const digit = !(await menuOpen(A)) && (await sel(A)).length === 1;
+    const digit = await waitIn(A, () => !window.sharedcopper.collab.tool.menu.isOpen && window.sharedcopper.collab.tool.selection.length === 1, null).then(() => true, () => false);
     await longPress(A, F.pad);
     await waitIn(A, () => window.sharedcopper.collab.tool.menu.isOpen, null, 3000).catch(() => {});
     await A.page.keyboard.press("a");
-    await A.page.waitForTimeout(300);
+    await waitIn(A, () => !window.sharedcopper.collab.tool.menu.isOpen && window.sharedcopper.collab.tool.selection.length >= 2, null).catch(() => {});
     const all = await sel(A);
     step({ name: "S4 long press: the clarification menu lists the candidates, the pointer or a digit chooses, A selects all, Esc cancels",
       ok: role === "menu" && labels.length >= 4 && fpIndex >= 0 && chosen && escClosed && digit && all.length >= 2,
@@ -459,13 +458,13 @@ try {
     const q = await toClient(A, F.pad);
     await A.page.mouse.move(q.x, q.y);
     await A.page.keyboard.press("`");
-    await A.page.waitForTimeout(200);
+    await waitIn(A, () => !!window.sharedcopper.collab.view.highlightedNet, null).catch(() => {});
     const lit = await ev(A, () => window.sharedcopper.collab.view.highlightedNet);
     await A.page.keyboard.press("Escape");
     const cleared = await selectionIs(A, []);
     const stillLit = await ev(A, () => window.sharedcopper.collab.view.highlightedNet);
     await A.page.keyboard.press("Escape");
-    await A.page.waitForTimeout(200);
+    await waitIn(A, () => !window.sharedcopper.collab.view.highlightedNet, null).catch(() => {});
     const unlit = await ev(A, () => window.sharedcopper.collab.view.highlightedNet);
     step({ name: "S7 Esc clears the selection, then the net highlight (` highlights the net under the pointer)",
       ok: cleared && (lit === 0 || (stillLit === lit && unlit === 0)), lit, stillLit, unlit, cleared });
