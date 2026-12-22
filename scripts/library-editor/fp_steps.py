@@ -91,6 +91,44 @@ def steps(names, texts):
             {"by": "b", "do": "redo"},
             {"by": "a", "do": "undo"},
         ]
+        # Pads: a new one of each kind, turned and flipped on the way; the pad table; new numbers along a line
+        far = 60_000_000
+        table = [
+            {"op": "open"},
+            {"op": "set", "cells": [
+                {"of": "S99", "column": 3, "value": "1.5+0.25"},
+                {"of": "S99", "column": 5, "value": "60mil"},
+                {"of": "S99", "column": 1, "value": "SMD"},
+                {"of": "S99", "column": 7, "value": "0.5"},
+                {"of": "S99", "column": 1, "value": "Through-hole"},
+                {"of": "S99", "column": 2, "value": "Oval"},
+                {"of": "S99", "column": 9, "value": "2"},
+            ]},
+            {"op": "set", "cells": [{"of": "S99", "column": 6, "value": "wide"}]},
+            {"op": "add"},
+            {"op": "set", "cells": [{"of": "last", "column": 0, "value": "T1"}]},
+            {"op": "view", "column": 3, "ascending": False},
+        ]
+        rows = "Number,Type,Pos X,Pos Y,Size X,Size Y\nI1,SMD,1,2,3,4\nI2,Through-hole,5,6,7,8"
+        todo += [
+            {"by": "b", "do": "undo"},
+            {"by": "a", "do": "place", "tool": "padTht", "at": [far, far], "changes": 1},
+            {"by": "b", "do": "place", "tool": "padSmd", "at": [far + 2_540_000, far], "actions": ["rotateCcw", "flip"], "changes": 1},
+            {"by": "a", "do": "place", "tool": "padNpth", "at": [far + 5_080_000, far], "changes": 1},
+            {"by": "a", "do": "place", "tool": "padPaste", "at": [far + 7_620_000, far], "changes": 1},
+            {"by": "b", "do": "place", "tool": "pad", "at": [far + 10_160_000, far], "changes": 1},
+            {"by": "b", "do": "renumber", "from": [far + 12_000_000, far], "to": [far - 2_000_000, far], "prefix": "N", "start": 5, "step": 2},
+            {"by": "a", "do": "undo"},
+            {"by": "b", "do": "undo"},
+            {"by": "a", "do": "padTable", "steps": [*table, {"op": "apply"}], "changes": 2},
+            {"by": "b", "do": "undo"},
+            {"by": "a", "do": "undo"},
+            {"by": "a", "do": "redo"},
+            {"by": "b", "do": "padTable", "steps": [
+                {"op": "open"}, {"op": "export"}, {"op": "import", "text": "$csv", "replace": True}, {"op": "apply"}]},
+            {"by": "b", "do": "padTable", "steps": [{"op": "open"}, {"op": "import", "text": rows}, {"op": "apply"}], "changes": 2},
+            {"by": "b", "do": "padTable", "steps": [{"op": "open"}, {"op": "remove", "of": ["I1", "I2"]}, {"op": "apply"}], "changes": 2},
+        ]
     todo += [
         {"by": "a", "do": "delete", "footprint": base},
         {"by": "b", "do": "duplicate", "footprint": "SMOKE part"},

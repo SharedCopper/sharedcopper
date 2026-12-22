@@ -9,6 +9,7 @@
 #include "pcb_drawing.h"
 #include "capture.h"
 #include "dimension_properties.h"
+#include "fp_pads.h"
 #include "collab.h"
 #include "harness.h"
 #include "selection.h"
@@ -38,6 +39,7 @@
 #include <pcb_reference_image.h>
 #include <pcb_shape.h>
 #include <netinfo.h>
+#include <pad.h>
 #include <pcb_table.h>
 #include <pcb_tablecell.h>
 #include <pcb_track.h>
@@ -58,6 +60,7 @@
 #include <tool/tool_manager.h>
 #include <tools/drawing_tool.h>
 #include <tools/generator_tool.h>
+#include <tools/pad_tool.h>
 #include <tools/pcb_actions.h>
 #include <tools/pcb_selection_tool.h>
 #include <view/view.h>
@@ -103,6 +106,12 @@ const std::map<std::string, const TOOL_ACTION*>& toolActions()
         { "importGraphics", &PCB_ACTIONS::placeImportedGraphics },
         { "via", &PCB_ACTIONS::drawVia },
         { "viaStitch", &PCB_ACTIONS::drawViaStitchArea },
+        // (the footprint editor's)
+        { "pad", &PCB_ACTIONS::placePad },
+        { "padTht", &PCB_ACTIONS::placeThtPad },
+        { "padSmd", &PCB_ACTIONS::placeSmdPad },
+        { "padNpth", &PCB_ACTIONS::placeNpthPad },
+        { "padPaste", &PCB_ACTIONS::placePasteAperturePad },
     };
     return actions;
 }
@@ -259,6 +268,10 @@ DRAWING_TOOL* toolOf( int aBoard, STATE& st )
     if( st.needsReset )
     {
         st.tool->Reset( TOOL_BASE::MODEL_RELOAD );
+
+        if( PAD_TOOL* pads = SHAREDCOPPER::FpPadTool( aBoard ) )
+            pads->Reset( TOOL_BASE::MODEL_RELOAD );
+
         st.needsReset = false;
     }
 
@@ -715,6 +728,20 @@ json stateJson( int aBoard, STATE& st )
                                         { "size", via->GetWidth( PADSTACK::ALL_LAYERS ) },
                                         { "drill", via->GetDrillValue() } };
             }
+
+            // Add Pad: the pad that follows the pointer
+            if( item->Type() == PCB_PAD_T )
+            {
+                const PAD* pad = static_cast<const PAD*>( item );
+
+                if( pad->HasHole() )
+                    addLines( pad->GetEffectiveHoleShape().get(), pad->GetMaxError(), j["preview"]["lines"] );
+
+                j["preview"]["pad"] = { { "x", pad->GetPosition().x },
+                                        { "y", pad->GetPosition().y },
+                                        { "number", utf8( pad->GetNumber() ) },
+                                        { "back", !pad->IsOnLayer( F_Cu ) && pad->IsOnLayer( B_Cu ) } };
+            }
         }
 
         // Place Vias' "Select Net:" menu the tool waits for
@@ -1042,6 +1069,9 @@ std::string SHAREDCOPPER::PcbDrawEvent( int aBoard, const std::string& aJson )
             { "amplDecrease", &PCB_ACTIONS::amplDecrease },
             { "trackViaSizeChanged", &PCB_ACTIONS::trackViaSizeChanged },
             { "changeDimensionArrows", &PCB_ACTIONS::changeDimensionArrows },
+            { "rotateCcw", &PCB_ACTIONS::rotateCcw },
+            { "rotateCw", &PCB_ACTIONS::rotateCw },
+            { "flip", &PCB_ACTIONS::flip },
         };
 
         const std::string  name = req.value( "action", "" );

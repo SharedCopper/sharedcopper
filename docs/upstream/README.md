@@ -220,7 +220,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
 - **Footprints without a file:** 0153 (`PCB_IO_KICAD_SEXPR::FormatField()`: one field of a footprint, as the footprint
   writer's loop writes it; every other item already has `Format()`. Nothing written changes).
 - **The footprint editor's tools without the frame:** 0154 (the selection tool takes the editor from the board when there
-  is no frame: a footprint holder is the footprint editor's).
+  is no frame: a footprint holder is the footprint editor's), 0155 (Add Pad's placer apart from the frame, and Place
+  Vias' run without a frame for any placer, with rotate and flip), 0156 (the pad table's values, import, and export as
+  functions in `pad_table.cpp`, which the dialog now calls; nothing changes on the desktop).
 - **The symbol editor's tools without the frame:** 0144 (the selection tool in a library symbol, with a host in place of
   `SYMBOL_EDIT_FRAME`), 0145 (the move, edit, and pin tools and `SCH_COMMIT` on that host, a move going one pointer event
   at a time), 0146 (the pin table's rows, values, numbers, and CSV as functions in `pin_table.cpp`, which the dialog now

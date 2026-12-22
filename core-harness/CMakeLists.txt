@@ -278,6 +278,7 @@ add_library( core_harness_common STATIC
     src/fp_catalog.cpp
     src/fp_edit_script.cpp
     src/fp_library.cpp
+    src/fp_pads.cpp
     src/global_edit.cpp
     src/harness.cpp
     src/headless_faces.cpp

@@ -115,6 +115,7 @@
 #include "sch_viewer.h"
 #include "sym_library.h"
 #include "fp_library.h"
+#include "fp_pads.h"
 #include "sym_pin_table.h"
 #include "sym_properties.h"
 #include "sym_tools.h"
@@ -416,6 +417,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "fpLibBoard", &SHAREDCOPPER::FpLibBoard );
     emscripten::function( "fpLibShow", &SHAREDCOPPER::FpLibShow );
     emscripten::function( "fpLibShown", &SHAREDCOPPER::FpLibShown );
+    emscripten::function( "fpPadTable", &SHAREDCOPPER::FpPadTable );
+    emscripten::function( "fpPadsAlong", &SHAREDCOPPER::FpPadsAlong );
+    emscripten::function( "fpRenumberPads", &SHAREDCOPPER::FpRenumberPads );
     // Symbol libraries as documents (sym_library.h) and the symbol editor's canvas (sym_viewer.h)
     emscripten::function( "symLibLoad", &SHAREDCOPPER::SymLibLoad );
     emscripten::function( "symLibLoadLike", &SHAREDCOPPER::SymLibLoadLike );

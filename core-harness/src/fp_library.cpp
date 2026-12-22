@@ -8,6 +8,10 @@
  */
 
 #include "fp_library.h"
+#include "fp_pads.h"
+#include "pcb_drawing.h"
+#include "pcb_measure.h"
+#include "point_edit.h"
 #include "harness.h"
 #include "sch_collab.h"
 #include "viewer.h"
@@ -1100,6 +1104,11 @@ void hideShown( LIBRARY_DOC& aLib )
         FOOTPRINT*    footprint = it->second.footprint.get();
         TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aLib.board );
 
+        // What is being drawn or edited in it goes with it
+        SHAREDCOPPER::PcbDrawViewChanged( aLib.board );
+        SHAREDCOPPER::PcbMeasureViewChanged( aLib.board );
+        SHAREDCOPPER::PointEditViewChanged( aLib.board );
+
         if( PCB_SELECTION_TOOL* selection = tools->GetTool<PCB_SELECTION_TOOL>() )
             selection->ClearSelection( true );
 
@@ -1685,6 +1694,7 @@ void SHAREDCOPPER::FpLibFree( int aLib )
 
     if( doc->board )
     {
+        FpPadTableForget( aLib );
         hideShown( *doc );
         ViewerFreeAllOf( doc->board );
         FreeBoard( doc->board );

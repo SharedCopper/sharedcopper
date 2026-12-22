@@ -11,6 +11,12 @@
  *   "replace" {"footprint", "class", "ref"?, "from", "to"}: a text in an item's state, sent as an edit of the item
  *   "remove" {"footprint", "class", "ref"?}, "group" {"footprint", "name"}: the first item of the class deleted; a new
  *   group of every pad
+ *   "move" {"items": [[class, ref ("" for all)], ...], "dx", "dy", "turn"?, "flip"?, "cancel"?}, "turn" {"items", "angle"},
+ *   "flip" {"items"}, "erase" {"items"}: what the page's tools do with items of the footprint shown
+ *   "place" {"tool" (pcb_drawing.h's), "at": [x, y], "actions": [...]?, "mods"?}: Add Pad's click, after the actions
+ *   "padTable" {"steps"}: fp_pads.h's; "of" (what rows have in the Number column, or "last") stands for "pads"
+ *   "renumber" {"from", "to" (points), "prefix", "start", "step"}: the pads along the way
+ *   "changes": how many items the step changes
  *   "reload" {"files": {"<name>.kicad_mod": [["from", "to"], ...] | null (deleted)}}: the library's files as someone else
  *   left them (FpLibExport()'s, each with its texts replaced), read as FpLibLoadLike() does; "same": nothing changes
  */

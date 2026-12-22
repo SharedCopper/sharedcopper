@@ -1,0 +1,616 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 22:52:23 -0800
+Subject: [PATCH] pcbnew tools: place pads one event at a time without a frame
+
+PlacePad()'s placer moves to PAD_TOOL::MakePlacer(), which takes the tool's board
+and magnetic settings rather than the frame. VIA_RUN's loop, which is
+doInteractiveItemPlacement()'s one event at a time, becomes PLACER_RUN and takes
+any placer, with the rotate and flip actions. A host without a frame runs the pad
+actions through DRAWING_TOOL::HostStart() like the other drawing tools.
+
+Whether the next pad takes a new number is now the placer's own rather than a
+static of PlacePad().
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/drawing_tool.cpp | 236 +++++++++++++++++++++++-----------
+ pcbnew/tools/drawing_tool.h   |   5 +-
+ pcbnew/tools/pad_tool.cpp     |  71 ++++++----
+ pcbnew/tools/pad_tool.h       |   8 ++
+ 4 files changed, 222 insertions(+), 98 deletions(-)
+
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index cc2cf075967ef1ce4bf4d363f467c7ef46f34282..7a7eadd428f4d3807d7337d7a32d7154a01caaa0 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -46,6 +46,7 @@
+ #include <router/router_tool.h>
+ #include <status_popup.h>
+ #include <tool/tool_manager.h>
++#include <tools/pad_tool.h>
+ #include <tools/pcb_actions.h>
+ #include <tools/pcb_grid_helper.h>
+ #include <kiplatform/ui.h>
+@@ -1417,15 +1418,15 @@ private:
+ };
+ 
+ 
+-/// DrawVia() without a frame: doInteractiveItemPlacement()'s loop (IPO_REPEAT | IPO_SINGLE_CLICK)
+-/// with its VIA_PLACER, one event at a time. A via follows the pointer from the start, each click
+-/// places one (a commit of its own) and the next one follows. Where the placer would ask which net
+-/// a via takes, the run waits for the host's choice (HostChoices(), HostChoose()).
+-class DRAWING_TOOL::VIA_RUN : public DRAWING_TOOL::RUN
++/// Without a frame, doInteractiveItemPlacement()'s loop (IPO_REPEAT | IPO_SINGLE_CLICK) one event at
++/// a time. An item follows the pointer from the start, each click places one (a commit of its own)
++/// and the next one follows.
++class DRAWING_TOOL::PLACER_RUN : public DRAWING_TOOL::RUN
+ {
+ public:
+-    VIA_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent );
+-    ~VIA_RUN() override;
++    PLACER_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, MODE aMode,
++                std::unique_ptr<INTERACTIVE_PLACER_BASE> aPlacer, const wxString& aCommitMessage, int aOptions );
++    ~PLACER_RUN() override;
+ 
+     bool Prepare() override;
+     void Start() override;
+@@ -1433,29 +1434,57 @@ public:
+     bool Event( TOOL_EVENT& aEvent ) override;
+     bool End( bool aShutdown ) override;
+ 
+-    // (the via follows the pointer from the start: only the net choice holds the board)
+-    bool                    InProgress() const override { return !m_choices.empty(); }
++    // (the item follows the pointer from the start: nothing holds the board)
++    bool                    InProgress() const override { return false; }
+     const BOARD_ITEM*       Item() const override { return m_newItem.get(); }
+     std::optional<VECTOR2D> Primed() const override { return std::nullopt; }
+ 
+-    const std::vector<int>& Choices() const { return m_choices; }
+-    void                    Choose( std::optional<int> aNetCode );
++protected:
++    /// The click on the item that follows the pointer
++    virtual void click() { place(); }
++
++    /// Place the item (unless the placer refuses it)
++    void place();
++
++    std::unique_ptr<BOARD_ITEM> m_newItem;
+ 
+ private:
+     void makeNewItem( const VECTOR2I& aPosition );
++    void cleanup();
+ 
+-    /// The click on a via that follows the pointer: place it (unless the placer refuses it)
+-    void place();
++    PCB_GRID_HELPER                          m_grid;
++    std::unique_ptr<INTERACTIVE_PLACER_BASE> m_placer;
++    wxString                                 m_commitMessage;
++    int                                      m_options;
++    std::unique_ptr<BOARD_COMMIT>            m_commit;
++    PCB_SELECTION                            m_preview;        // a VIEW_GROUP showing the item
++    bool                                     m_previewShown = false;
++};
+ 
+-    void cleanup();
+ 
+-    PCB_GRID_HELPER               m_grid;
+-    std::unique_ptr<VIA_PLACER>   m_placer;
+-    std::unique_ptr<BOARD_COMMIT> m_commit;
+-    std::unique_ptr<BOARD_ITEM>   m_newItem;
+-    PCB_SELECTION                 m_preview;        // a VIEW_GROUP showing the via
+-    bool                          m_previewShown = false;
+-    std::vector<int>              m_choices;        // the nets the host is asked to choose from
++/// DrawVia() without a frame: its VIA_PLACER. Where the placer would ask which net a via takes, the
++/// run waits for the host's choice (HostChoices(), HostChoose()).
++class DRAWING_TOOL::VIA_RUN : public DRAWING_TOOL::PLACER_RUN
++{
++public:
++    /// @param aPlacer is the run's from here on
++    VIA_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, VIA_PLACER* aPlacer );
++
++    bool Prepare() override;
++    bool Event( TOOL_EVENT& aEvent ) override;
++
++    // (only the net choice holds the board)
++    bool InProgress() const override { return !m_choices.empty(); }
++
++    const std::vector<int>& Choices() const { return m_choices; }
++    void                    Choose( std::optional<int> aNetCode );
++
++protected:
++    void click() override;
++
++private:
++    VIA_PLACER*      m_viaPlacer;       // PLACER_RUN owns it
++    std::vector<int> m_choices;         // the nets the host is asked to choose from
+ };
+ 
+ 
+@@ -1752,7 +1781,17 @@ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEve
+     }
+ 
+     if( aEvent.IsAction( &PCB_ACTIONS::drawVia ) )
+-        return std::make_unique<VIA_RUN>( *this, aEvent );
++        return makeViaRun( aEvent );
++
++    // (with a frame PAD_TOOL::PlacePad() runs doInteractiveItemPlacement() itself)
++    if( PAD_TOOL* padTool = m_toolMgr->GetTool<PAD_TOOL>() )
++    {
++        if( std::unique_ptr<INTERACTIVE_PLACER_BASE> placer = padTool->MakePlacer( aEvent ) )
++        {
++            return std::make_unique<PLACER_RUN>( *this, aEvent, MODE::PAD, std::move( placer ), _( "Place pad" ),
++                                                 IPO_REPEAT | IPO_SINGLE_CLICK | IPO_ROTATE | IPO_FLIP );
++        }
++    }
+ 
+     MODE zoneDrawMode = MODE::ZONE;
+ 
+@@ -6625,14 +6664,19 @@ int DRAWING_TOOL::DrawVia( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-DRAWING_TOOL::VIA_RUN::VIA_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
+-        RUN( aTool, aEvent, MODE::VIA ),
+-        m_grid( aTool.m_toolMgr, aTool.magneticSettings() )
++DRAWING_TOOL::PLACER_RUN::PLACER_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, MODE aMode,
++                                      std::unique_ptr<INTERACTIVE_PLACER_BASE> aPlacer,
++                                      const wxString& aCommitMessage, int aOptions ) :
++        RUN( aTool, aEvent, aMode ),
++        m_grid( aTool.m_toolMgr, aTool.magneticSettings() ),
++        m_placer( std::move( aPlacer ) ),
++        m_commitMessage( aCommitMessage ),
++        m_options( aOptions )
+ {
+ }
+ 
+ 
+-DRAWING_TOOL::VIA_RUN::~VIA_RUN()
++DRAWING_TOOL::PLACER_RUN::~PLACER_RUN()
+ {
+     m_preview.Clear();
+ 
+@@ -6641,19 +6685,15 @@ DRAWING_TOOL::VIA_RUN::~VIA_RUN()
+ }
+ 
+ 
+-bool DRAWING_TOOL::VIA_RUN::Prepare()
++bool DRAWING_TOOL::PLACER_RUN::Prepare()
+ {
+-    if( m_tool.m_isFootprintEditor )
+-        return false;
+-
+-    m_placer = std::make_unique<VIA_PLACER>( m_tool );
+     m_commit = m_tool.makeCommit();
+     m_tool.clearSelection();
+     return true;
+ }
+ 
+ 
+-void DRAWING_TOOL::VIA_RUN::Start()
++void DRAWING_TOOL::PLACER_RUN::Start()
+ {
+     KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+@@ -6663,13 +6703,13 @@ void DRAWING_TOOL::VIA_RUN::Start()
+     m_tool.m_view->Add( &m_preview );
+     m_previewShown = true;
+ 
+-    // IPO_SINGLE_CLICK: the via follows the pointer from the start (a hotkey's is where it was)
++    // IPO_SINGLE_CLICK: the item follows the pointer from the start (a hotkey's is where it was)
+     makeNewItem( m_event.HasPosition() ? VECTOR2I( m_event.Position() ) : VECTOR2I( controls->GetCursorPosition() ) );
+     m_tool.setCursor( m_newItem ? KICURSOR::PLACE : KICURSOR::PENCIL );
+ }
+ 
+ 
+-void DRAWING_TOOL::VIA_RUN::makeNewItem( const VECTOR2I& aPosition )
++void DRAWING_TOOL::PLACER_RUN::makeNewItem( const VECTOR2I& aPosition )
+ {
+     m_newItem = m_placer->CreateItem();
+ 
+@@ -6681,11 +6721,10 @@ void DRAWING_TOOL::VIA_RUN::makeNewItem( const VECTOR2I& aPosition )
+ }
+ 
+ 
+-void DRAWING_TOOL::VIA_RUN::cleanup()
++void DRAWING_TOOL::PLACER_RUN::cleanup()
+ {
+     KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-    m_choices.clear();
+     m_preview.Clear();
+     m_newItem.reset();
+     m_tool.m_view->Update( &m_preview );
+@@ -6696,21 +6735,11 @@ void DRAWING_TOOL::VIA_RUN::cleanup()
+ }
+ 
+ 
+-bool DRAWING_TOOL::VIA_RUN::Event( TOOL_EVENT& aEvent )
++bool DRAWING_TOOL::PLACER_RUN::Event( TOOL_EVENT& aEvent )
+ {
+     TOOL_EVENT*           evt = &aEvent;
+     KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-    // The host's "Select Net:" menu is open: nothing else happens until it closes (a cancel is
+-    // the menu's)
+-    if( !m_choices.empty() )
+-    {
+-        if( evt->IsCancelInteractive() )
+-            Choose( std::nullopt );
+-
+-        return true;
+-    }
+-
+     m_tool.setCursor( m_newItem ? KICURSOR::PLACE : KICURSOR::PENCIL );
+ 
+     m_grid.SetSnap( false ); // Interactive placement tools need to set their own item snaps
+@@ -6754,22 +6783,27 @@ bool DRAWING_TOOL::VIA_RUN::Event( TOOL_EVENT& aEvent )
+             return true;
+         }
+ 
+-        // Where the placer would ask which net the via takes, the host asks
+-        PCB_VIA* via = static_cast<PCB_VIA*>( m_newItem.get() );
++        click();
++    }
++    else if( m_newItem && ( m_options & IPO_ROTATE ) && TOOL_EVT_UTILS::IsRotateToolEvt( *evt ) )
++    {
++        PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( m_tool.drawSettings() );
++        EDA_ANGLE        angle = cfg ? cfg->m_RotationAngle : ANGLE_90;
+ 
+-        if( m_placer->needsNetChoice( via ) )
+-        {
+-            std::set<int> nets = m_placer->zoneNets( via );
+-            m_choices.assign( nets.begin(), nets.end() );
+-            return true;
+-        }
++        m_newItem->Rotate( m_newItem->GetPosition(), evt->Parameter<int>() > 0 ? angle : -angle );
++        m_tool.m_view->Update( &m_preview );
++    }
++    else if( m_newItem && ( m_options & IPO_FLIP ) && evt->IsAction( &PCB_ACTIONS::flip ) )
++    {
++        PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( m_tool.drawSettings() );
+ 
+-        place();
++        m_newItem->Flip( m_newItem->GetPosition(), cfg ? cfg->m_FlipDirection : FLIP_DIRECTION::TOP_BOTTOM );
++        m_tool.m_view->Update( &m_preview );
+     }
+     else if( evt->IsAction( &PCB_ACTIONS::trackViaSizeChanged )
+              || ( m_newItem && evt->IsAction( &ACTIONS::refreshPreview ) ) )
+     {
+-        // (pcbnew posts refreshPreview on a size change; it rebuilds the via in the new size)
++        // (pcbnew posts refreshPreview on a via size change; it rebuilds the via in the new size)
+         m_preview.Clear();
+         m_newItem.reset();
+ 
+@@ -6794,7 +6828,7 @@ bool DRAWING_TOOL::VIA_RUN::Event( TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-void DRAWING_TOOL::VIA_RUN::place()
++void DRAWING_TOOL::PLACER_RUN::place()
+ {
+     KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+     BOARD_ITEM*           newBoardItem = m_newItem.release();
+@@ -6810,33 +6844,19 @@ void DRAWING_TOOL::VIA_RUN::place()
+     }
+ 
+     m_preview.Clear();
+-    m_commit->Push( _( "Place via" ) );
++    m_commit->Push( m_commitMessage );
+ 
+     controls->CaptureCursor( false );
+     controls->SetAutoPan( false );
+     controls->ShowCursor( true );
+ 
+-    // IPO_REPEAT | IPO_SINGLE_CLICK: the next via follows the pointer
++    // IPO_REPEAT | IPO_SINGLE_CLICK: the next item follows the pointer
+     makeNewItem( controls->GetCursorPosition() );
+     m_tool.m_view->Update( &m_preview );
+ }
+ 
+ 
+-void DRAWING_TOOL::VIA_RUN::Choose( std::optional<int> aNetCode )
+-{
+-    if( m_choices.empty() || !m_newItem )
+-        return;
+-
+-    m_choices.clear();
+-
+-    // The click goes on as after pcbnew's menu (none: the menu was cancelled, the via stays)
+-    m_placer->m_hostNet = aNetCode;
+-    place();
+-    m_placer->m_hostNet.reset();
+-}
+-
+-
+-bool DRAWING_TOOL::VIA_RUN::End( bool aShutdown )
++bool DRAWING_TOOL::PLACER_RUN::End( bool aShutdown )
+ {
+     KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+@@ -6851,6 +6871,72 @@ bool DRAWING_TOOL::VIA_RUN::End( bool aShutdown )
+ }
+ 
+ 
++DRAWING_TOOL::VIA_RUN::VIA_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, VIA_PLACER* aPlacer ) :
++        PLACER_RUN( aTool, aEvent, MODE::VIA, std::unique_ptr<INTERACTIVE_PLACER_BASE>( aPlacer ), _( "Place via" ),
++                    IPO_REPEAT | IPO_SINGLE_CLICK ),
++        m_viaPlacer( aPlacer )
++{
++}
++
++
++std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeViaRun( const TOOL_EVENT& aEvent )
++{
++    return std::make_unique<VIA_RUN>( *this, aEvent, new VIA_PLACER( *this ) );
++}
++
++
++bool DRAWING_TOOL::VIA_RUN::Prepare()
++{
++    return !m_tool.m_isFootprintEditor && PLACER_RUN::Prepare();
++}
++
++
++bool DRAWING_TOOL::VIA_RUN::Event( TOOL_EVENT& aEvent )
++{
++    // The host's "Select Net:" menu is open: nothing else happens until it closes (a cancel is
++    // the menu's)
++    if( !m_choices.empty() )
++    {
++        if( aEvent.IsCancelInteractive() )
++            Choose( std::nullopt );
++
++        return true;
++    }
++
++    return PLACER_RUN::Event( aEvent );
++}
++
++
++void DRAWING_TOOL::VIA_RUN::click()
++{
++    // Where the placer would ask which net the via takes, the host asks
++    PCB_VIA* via = static_cast<PCB_VIA*>( m_newItem.get() );
++
++    if( m_viaPlacer->needsNetChoice( via ) )
++    {
++        std::set<int> nets = m_viaPlacer->zoneNets( via );
++        m_choices.assign( nets.begin(), nets.end() );
++        return;
++    }
++
++    place();
++}
++
++
++void DRAWING_TOOL::VIA_RUN::Choose( std::optional<int> aNetCode )
++{
++    if( m_choices.empty() || !m_newItem )
++        return;
++
++    m_choices.clear();
++
++    // The click goes on as after pcbnew's menu (none: the menu was cancelled, the via stays)
++    m_viaPlacer->m_hostNet = aNetCode;
++    place();
++    m_viaPlacer->m_hostNet.reset();
++}
++
++
+ const unsigned int DRAWING_TOOL::WIDTH_STEP = pcbIUScale.mmToIU( 0.1 );
+ 
+ 
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index 3faa7637778f66660ee54dfa9dc72f0553c627e4..7c9b7ab2c01c0bafd30b2a191c4c8acf0d5da43c 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -142,7 +142,8 @@ public:
+         TUNING,
+         TABLE,
+         BARCODE,
+-        STITCH
++        STITCH,
++        PAD
+     };
+ 
+     /**
+@@ -421,6 +422,7 @@ private:
+     class  IMAGE_RUN;
+     class  IMPORT_RUN;
+     class  VIA_PLACER;
++    class  PLACER_RUN;
+     class  VIA_RUN;
+ 
+     /// The tool's shapes one after another: what each Draw*() loop does, one event at a time.
+@@ -428,6 +430,7 @@ private:
+ 
+     /// The run for a drawing action (setTransitions()'s tools), or nullptr.
+     std::unique_ptr<RUN> makeRun( const TOOL_EVENT& aEvent );
++    std::unique_ptr<RUN> makeViaRun( const TOOL_EVENT& aEvent );
+ 
+     /// A Draw*() action: its run on the tool's event loop.
+     int runDrawTool( const TOOL_EVENT& aEvent );
+diff --git a/pcbnew/tools/pad_tool.cpp b/pcbnew/tools/pad_tool.cpp
+index 5e9e5972e3a3a7cbb06c7549ccf9d3910d56f57b..5083b5f4ba52278b54e269cd54a2036adabdf13d 100644
+--- a/pcbnew/tools/pad_tool.cpp
++++ b/pcbnew/tools/pad_tool.cpp
+@@ -955,32 +955,36 @@ int PAD_TOOL::EnumeratePads( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-int PAD_TOOL::PlacePad( const TOOL_EVENT& aEvent )
++std::unique_ptr<INTERACTIVE_PLACER_BASE> PAD_TOOL::MakePlacer( const TOOL_EVENT& aEvent )
+ {
+-    // When creating a new pad (in FP editor) we can use a new pad number or the last entered pad number
+-    // neednewPadNumber = true to create a new pad number, false to use the last entered pad number
+-    static bool neednewPadNumber;
++    if( !aEvent.IsAction( &PCB_ACTIONS::placePad ) && !aEvent.IsAction( &PCB_ACTIONS::placeThtPad )
++        && !aEvent.IsAction( &PCB_ACTIONS::placeSmdPad ) && !aEvent.IsAction( &PCB_ACTIONS::placeNpthPad )
++        && !aEvent.IsAction( &PCB_ACTIONS::placePasteAperturePad ) )
++    {
++        return nullptr;
++    }
+ 
+     if( !m_isFootprintEditor )
+-        return 0;
++        return nullptr;
+ 
+     if( !board()->GetFirstFootprint() )
+-        return 0;
++        return nullptr;
+ 
+     struct PAD_PLACER : public INTERACTIVE_PLACER_BASE
+     {
+-        PAD_PLACER( PAD_TOOL* aPadTool, PCB_BASE_EDIT_FRAME* aFrame, PAD_MASTER_PROVIDER& aMasterPadProvider,
+-                    PAD_MASTER_PROVIDER::TYPE aMasterType, std::unique_ptr<PAD> aSelectedPadCopy ) :
++        PAD_PLACER( PAD_TOOL* aPadTool, MAGNETIC_SETTINGS* aMagneticSettings,
++                    PAD_MASTER_PROVIDER& aMasterPadProvider, PAD_MASTER_PROVIDER::TYPE aMasterType,
++                    std::unique_ptr<PAD> aSelectedPadCopy ) :
+                 m_padTool( aPadTool ),
+-                m_gridHelper( aPadTool->GetManager(), aFrame->GetMagneticItemsSettings() ),
++                m_magneticSettings( aMagneticSettings ),
++                m_gridHelper( aPadTool->GetManager(), aMagneticSettings ),
+                 m_masterPadProvider( aMasterPadProvider ),
+                 m_masterPadType( aMasterType ),
+                 m_selectedPadCopy( std::move( aSelectedPadCopy ) )
+         {
+-            m_frame = aFrame;
+-            m_board = aFrame->GetBoard();
+-
+-            neednewPadNumber = true; // Use a new pad number when creating a pad by default
++            m_frame = aPadTool->frame();
++            m_board = aPadTool->board();
++            m_modifiers = 0;
+         }
+ 
+         ~PAD_PLACER() = default;
+@@ -1000,7 +1004,7 @@ int PAD_TOOL::PlacePad( const TOOL_EVENT& aEvent )
+ 
+                 // Use the last entered pad number when recreating a pad without using the
+                 // previously created pad, and a new number when creating a really new pad
+-                if( neednewPadNumber )
++                if( m_needNewPadNumber )
+                     padNumber = m_board->GetFirstFootprint()->GetNextPadNumber( padNumber );
+ 
+                 pad->SetNumber( padNumber );
+@@ -1008,7 +1012,7 @@ int PAD_TOOL::PlacePad( const TOOL_EVENT& aEvent )
+ 
+                 // If a pad is recreated and the previously created was not placed, use
+                 // the last entered pad number
+-                neednewPadNumber = false;
++                m_needNewPadNumber = false;
+             }
+ 
+             return pad;
+@@ -1019,7 +1023,7 @@ int PAD_TOOL::PlacePad( const TOOL_EVENT& aEvent )
+             PAD* pad = dynamic_cast<PAD*>( aItem );
+             // We are using this pad number.
+             // therefore use a new pad number for a newly created pad
+-            neednewPadNumber = true;
++            m_needNewPadNumber = true;
+ 
+             if( pad )
+             {
+@@ -1039,19 +1043,18 @@ int PAD_TOOL::PlacePad( const TOOL_EVENT& aEvent )
+             if( !m_gridHelper.GetSnap() )
+                 return;
+ 
+-            MAGNETIC_SETTINGS*       settings = m_frame->GetMagneticItemsSettings();
+             PAD*                     pad = static_cast<PAD*>( aItem );
+             VECTOR2I                 position = m_padTool->getViewControls()->GetMousePosition();
+             KIGFX::VIEW_CONTROLS*    viewControls = m_padTool->getViewControls();
+             std::vector<BOARD_ITEM*> ignored_items( 1, pad );
+ 
+-            if( settings->pads == MAGNETIC_OPTIONS::NO_EFFECT )
++            if( m_magneticSettings->pads == MAGNETIC_OPTIONS::NO_EFFECT )
+             {
+                 PADS& pads = m_board->GetFirstFootprint()->Pads();
+                 ignored_items.insert( ignored_items.end(), pads.begin(), pads.end() );
+             }
+ 
+-            if( !settings->graphics )
++            if( !m_magneticSettings->graphics )
+             {
+                 DRAWINGS& graphics = m_board->GetFirstFootprint()->GraphicalItems();
+                 ignored_items.insert( ignored_items.end(), graphics.begin(), graphics.end() );
+@@ -1064,10 +1067,14 @@ int PAD_TOOL::PlacePad( const TOOL_EVENT& aEvent )
+         }
+ 
+         PAD_TOOL*                 m_padTool;
++        MAGNETIC_SETTINGS*        m_magneticSettings;
+         PCB_GRID_HELPER           m_gridHelper;
+         PAD_MASTER_PROVIDER&      m_masterPadProvider;
+         PAD_MASTER_PROVIDER::TYPE m_masterPadType;
+         std::unique_ptr<PAD>      m_selectedPadCopy;
++
++        // When creating a new pad we can use a new pad number (by default) or the last entered pad number
++        bool                      m_needNewPadNumber = true;
+     };
+ 
+     const PAD_MASTER_PROVIDER::TYPE masterPadType = PAD_MASTER_PROVIDER::TypeFromAction( aEvent );
+@@ -1088,10 +1095,27 @@ int PAD_TOOL::PlacePad( const TOOL_EVENT& aEvent )
+         }
+     }
+ 
+-    PAD_PLACER placer( this, frame(), *m_masterPadProvider, masterPadType, std::move( selectedPad ) );
++    // Without a frame the tool manager's settings have the magnetic items
++    static MAGNETIC_SETTINGS fallback;
++    MAGNETIC_SETTINGS*       magneticSettings = &fallback;
++
++    if( frame() )
++        magneticSettings = frame()->GetMagneticItemsSettings();
++    else if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( m_toolMgr->GetSettings() ) )
++        magneticSettings = &cfg->m_MagneticItems;
+ 
+-    doInteractiveItemPlacement( aEvent, &placer, _( "Place pad" ),
+-                                IPO_REPEAT | IPO_SINGLE_CLICK | IPO_ROTATE | IPO_FLIP );
++    return std::make_unique<PAD_PLACER>( this, magneticSettings, *m_masterPadProvider, masterPadType,
++                                         std::move( selectedPad ) );
++}
++
++
++int PAD_TOOL::PlacePad( const TOOL_EVENT& aEvent )
++{
++    if( std::unique_ptr<INTERACTIVE_PLACER_BASE> placer = MakePlacer( aEvent ) )
++    {
++        doInteractiveItemPlacement( aEvent, placer.get(), _( "Place pad" ),
++                                    IPO_REPEAT | IPO_SINGLE_CLICK | IPO_ROTATE | IPO_FLIP );
++    }
+ 
+     return 0;
+ }
+@@ -1330,6 +1354,8 @@ int PAD_TOOL::PadTable( const TOOL_EVENT& aEvent )
+ 
+ void PAD_TOOL::setTransitions()
+ {
++    // The web core uses the tool's functions; the handlers open the editor's dialogs, which it does not have
++#ifndef KICAD_WEB_CORE
+     Go( &PAD_TOOL::pastePadProperties,      PCB_ACTIONS::applyPadSettings.MakeEvent() );
+     Go( &PAD_TOOL::copyPadSettings,         PCB_ACTIONS::copyPadSettings.MakeEvent() );
+     Go( &PAD_TOOL::pushPadSettings,         PCB_ACTIONS::pushPadSettings.MakeEvent() );
+@@ -1347,4 +1373,5 @@ void PAD_TOOL::setTransitions()
+     Go( &PAD_TOOL::EditPad,                 PCB_ACTIONS::recombinePad.MakeEvent() );
+ 
+     Go( &PAD_TOOL::OnUndoRedo,              EVENTS::UndoRedoPostEvent );
++#endif
+ }
+diff --git a/pcbnew/tools/pad_tool.h b/pcbnew/tools/pad_tool.h
+index 4a77890de458924a382f1e4de26d30c6aa3d754c..ae2e0c05d73f55d7755859d0f6b46ffb6f5864c0 100644
+--- a/pcbnew/tools/pad_tool.h
++++ b/pcbnew/tools/pad_tool.h
+@@ -55,6 +55,14 @@ public:
+      */
+     int PlacePad( const TOOL_EVENT& aEvent );
+ 
++    /**
++     * Make the placer of a place pad action, for a host that runs the placement without a frame
++     * (DRAWING_TOOL::HostStart()).
++     *
++     * @return the placer, or nullptr for any other action, or when there is no footprint to place pads in.
++     */
++    std::unique_ptr<INTERACTIVE_PLACER_BASE> MakePlacer( const TOOL_EVENT& aEvent );
++
+     /**
+      * Enter/exit WYSIWYG pad shape editing.
+      */

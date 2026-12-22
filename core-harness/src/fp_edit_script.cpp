@@ -8,7 +8,9 @@
 #include "basics.h"
 #include "collab.h"
 #include "fp_library.h"
+#include "fp_pads.h"
 #include "library_script.h"
+#include "pcb_drawing.h"
 #include "sch_collab.h"
 #include "viewer.h"
 
@@ -116,6 +118,126 @@ json moved( int aLib, const json& aStep )
     }
 
     return json::parse( EditDragEnd( board ) );
+}
+
+
+/// Add Pad with a click at "at": what the click committed
+json placed( int aLib, const json& aStep, json& aRow )
+{
+    const int board = FpLibBoard( aLib );
+    json      reply = json::parse( PcbDrawTool( board, json{ { "tool", aStep["tool"] } }.dump() ) );
+    json      pointer = { { "x", aStep["at"][0] }, { "y", aStep["at"][1] }, { "mods", aStep.value( "mods", 0 ) } };
+
+    if( !reply["ok"] )
+        return reply;
+
+    pointer["type"] = "motion";
+    PcbDrawEvent( board, pointer.dump() );
+
+    for( const json& action : aStep.value( "actions", json::array() ) )
+        PcbDrawEvent( board, json{ { "type", "action" }, { "action", action } }.dump() );
+
+    aRow["preview"] = json::parse( PcbDrawState( board ) )["preview"]["pad"];
+    pointer["type"] = "click";
+    reply = json::parse( PcbDrawEvent( board, pointer.dump() ) );
+    PcbDrawEvent( board, R"({"type": "action", "action": "cancel"})" );
+    return { { "ok", reply["ok"] }, { "ops", reply.value( "ops", json::array() ) } };
+}
+
+
+json padTable( int aLib, const json& aStep, json& aRow )
+{
+    json ops = json::array(), said = json::array();
+    json reply, table;
+
+    auto padsOf = [&]( json& aWhere )
+    {
+        if( !aWhere.contains( "of" ) )
+            return;
+
+        const json of = aWhere["of"].is_array() ? aWhere["of"] : json::array( { aWhere["of"] } );
+        aWhere["pads"] = json::array();
+
+        for( size_t i = 0; i < table["rows"].size(); ++i )
+        {
+            const json& row = table["rows"][i];
+
+            for( const json& number : of )
+            {
+                if( row["cells"][0] == number || ( number == "last" && i + 1 == table["rows"].size() ) )
+                    aWhere["pads"].insert( aWhere["pads"].end(), row["pads"].begin(), row["pads"].end() );
+            }
+        }
+    };
+
+    for( json step : aStep["steps"] )
+    {
+        if( step["op"] == "open" )
+            step["kiid"] = FpLibShown( aLib );
+
+        padsOf( step );
+
+        if( step.contains( "cells" ) )
+        {
+            for( json& cell : step["cells"] )
+                padsOf( cell );
+        }
+
+        if( step.value( "text", "" ) == "$csv" )
+            step["text"] = said.back()["csv"];
+
+        reply = json::parse( FpPadTable( aLib, step.dump() ) );
+
+        for( const json& op : reply.value( "ops", json::array() ) )
+            ops.push_back( op );
+
+        json heard = { { "op", step["op"] }, { "ok", reply["ok"] } };
+
+        for( const char* key : { "error", "message", "count", "numbers", "duplicates", "columns", "csv" } )
+        {
+            if( reply.contains( key ) )
+                heard[key] = reply[key];
+        }
+
+        if( reply.contains( "rows" ) )
+        {
+            table = reply;
+            heard["rows"] = json::array();
+
+            for( const json& row : reply["rows"] )
+                heard["rows"].push_back( row["cells"] );
+        }
+
+        said.push_back( heard );
+    }
+
+    aRow["table"] = said;
+    json result = { { "ok", reply.value( "ok", false ) }, { "ops", ops } };
+
+    if( reply.contains( "error" ) )
+        result["error"] = reply["error"];
+
+    return result;
+}
+
+
+json renumbered( int aLib, const json& aStep, json& aRow )
+{
+    const json along = json::parse( FpPadsAlong( aLib, aStep.dump() ) );
+    json       numbers = json::array();
+    int        next = aStep.value( "start", 1 );
+
+    if( !along["ok"] )
+        return along;
+
+    for( const json& pad : along["pads"] )
+    {
+        numbers.push_back( { pad["kiid"], aStep.value( "prefix", "" ) + std::to_string( next ) } );
+        next += aStep.value( "step", 1 );
+    }
+
+    aRow["along"] = numbers.size();
+    return json::parse( FpRenumberPads( aLib, numbers.dump() ) );
 }
 
 
@@ -318,6 +440,18 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
         {
             result = json::parse( EditDelete( FpLibBoard( me ), shownItems( me, step ).dump() ) );
         }
+        else if( what == "place" )
+        {
+            result = placed( me, step, row );
+        }
+        else if( what == "padTable" )
+        {
+            result = padTable( me, step, row );
+        }
+        else if( what == "renumber" )
+        {
+            result = renumbered( me, step, row );
+        }
         else if( what == "reload" )
         {
             result = reload( me, step, row );
@@ -327,7 +461,10 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
             const int board = FpLibBoard( me );
 
             if( !canvas.viewer )
+            {
                 canvas.viewer = ViewerCreate( board, 400, 300 );
+                ViewerSetGrid( canvas.viewer, 635000, 635000, 0, 0, true, true );
+            }
 
             result = { { "ok", FpLibShow( me, footprintNamed( me, step.value( "footprint", "" ) ) ) },
                        { "ops", json::array() } };

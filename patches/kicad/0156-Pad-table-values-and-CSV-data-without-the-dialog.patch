@@ -1,0 +1,1349 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 22:53:53 -0800
+Subject: [PATCH] Pad table: values and CSV data without the dialog
+
+Move the pad table's formatter, cell values, import and export out of
+DIALOG_FP_EDIT_PAD_TABLE into PAD_TABLE, for a host with a table of its own.
+The dialog behaves as before.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt                       |   1 +
+ pcbnew/dialogs/dialog_fp_edit_pad_table.cpp | 545 +-------------------
+ pcbnew/dialogs/dialog_fp_edit_pad_table.h   |  19 +-
+ pcbnew/pad_table.cpp                        | 466 +++++++++++++++++
+ pcbnew/pad_table.h                          | 122 +++++
+ 5 files changed, 618 insertions(+), 535 deletions(-)
+ create mode 100644 pcbnew/pad_table.cpp
+ create mode 100644 pcbnew/pad_table.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index ef5f9316898aad24edb4667ca47559299cd84b24..c2bc9442a8b56072c5709fbb1d7b1aea37660b4c 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -477,6 +477,7 @@ set( PCBNEW_CLASS_SRCS
+     net_chain_bridging.cpp
+     menubar_footprint_editor.cpp
+     menubar_pcb_editor.cpp
++    pad_table.cpp
+     padstack.cpp
+     pcb_base_edit_frame.cpp
+     pcb_design_block_utils.cpp
+diff --git a/pcbnew/dialogs/dialog_fp_edit_pad_table.cpp b/pcbnew/dialogs/dialog_fp_edit_pad_table.cpp
+index ee894c39676e8b46ccbef778e4ef78974e78f7e7..8f58c38512617188b95cef1759b2280b75426419 100644
+--- a/pcbnew/dialogs/dialog_fp_edit_pad_table.cpp
++++ b/pcbnew/dialogs/dialog_fp_edit_pad_table.cpp
+@@ -25,7 +25,6 @@
+ #include <wx/msgdlg.h>
+ #include <wx/settings.h>
+ 
+-#include <column_formatter.h>
+ #include <pcb_shape.h>
+ #include <widgets/wx_grid.h>
+ #include <widgets/grid_text_helpers.h>
+@@ -42,7 +41,7 @@
+ #include <kiplatform/ui.h>
+ #include <pin_numbers.h>
+ #include <board_commit.h>
+-#include <pad_utils.h>
++#include <pad_table.h>
+ #include <reporter.h>
+ #include <table_io.h>
+ #include <wildcards_and_files_ext.h>
+@@ -50,131 +49,6 @@
+ 
+ using COLS = DIALOG_FP_EDIT_PAD_TABLE::COLS;
+ 
+-// Helper to map shape string to PAD_SHAPE
+-static PAD_SHAPE ShapeFromString( const wxString& shape )
+-{
+-    if( shape == _( "Oval" ) )                return PAD_SHAPE::OVAL;
+-    if( shape == _( "Rectangle" ) )           return PAD_SHAPE::RECTANGLE;
+-    if( shape == _( "Trapezoid" ) )           return PAD_SHAPE::TRAPEZOID;
+-    if( shape == _( "Rounded rectangle" ) )   return PAD_SHAPE::ROUNDRECT;
+-    if( shape == _( "Chamfered rectangle" ) ) return PAD_SHAPE::CHAMFERED_RECT;
+-    if( shape == _( "Custom shape" ) )        return PAD_SHAPE::CUSTOM;
+-
+-    return PAD_SHAPE::CIRCLE;
+-}
+-
+-
+-static wxString ShapeToString( PAD_SHAPE shape )
+-{
+-    switch( shape )
+-    {
+-    case PAD_SHAPE::CIRCLE:           return _( "Circle" );
+-    case PAD_SHAPE::OVAL:             return _( "Oval" );
+-    case PAD_SHAPE::RECTANGLE:        return _( "Rectangle" );
+-    case PAD_SHAPE::TRAPEZOID:        return _( "Trapezoid" );
+-    case PAD_SHAPE::ROUNDRECT:        return _( "Rounded rectangle" );
+-    case PAD_SHAPE::CHAMFERED_RECT:   return _( "Chamfered rectangle" );
+-    case PAD_SHAPE::CUSTOM:           return _( "Custom shape" );
+-    default:
+-        wxFAIL_MSG( wxT( "Invalid pad shape" ) );
+-        return wxEmptyString;
+-    }
+-}
+-
+-
+-static wxString GetPadTypeString( const PAD& aPad )
+-{
+-    if( aPad.IsAperturePad() )
+-        return _( "Aperture" );
+-
+-    const PAD_ATTRIB attrib = aPad.GetAttribute();
+-    return PAD_UTILS::GetPadAttributeString( attrib );
+-}
+-
+-
+-static void SetPadTypeFromString( PAD& aPad, const wxString& aType )
+-{
+-    // Heuristic for detecting pads that look like they mean to be
+-    // back-only pads.
+-    const auto isBackOnlyPad =
+-            []( const PAD& pad ) -> bool
+-            {
+-                const LSET layers = pad.GetLayerSet();
+-                return ( layers & LSET::BackMask() ).any() && ( layers & LSET::FrontMask() ).none();
+-            };
+-
+-    if( MatchTranslationOrNative( aType, _HKI( "Through-hole" ), false ) )
+-    {
+-        aPad.SetAttribute( PAD_ATTRIB::PTH );
+-    }
+-    else if( MatchTranslationOrNative( aType, _HKI( "SMD" ), false ) )
+-    {
+-        // If the pad was already SMD, don't mess with the layers, but if it
+-        // is _becoming_ SMD (including if it was an aperture pad), set
+-        // default layerset
+-        if( aPad.GetAttribute() != PAD_ATTRIB::SMD || aPad.IsAperturePad() )
+-        {
+-            LSET newLayers = PAD::SMDMask();
+-
+-            if( isBackOnlyPad( aPad ) )
+-                newLayers = newLayers.FlipStandardLayers();
+-
+-            aPad.SetLayerSet( newLayers );
+-        }
+-
+-        aPad.SetAttribute( PAD_ATTRIB::SMD );
+-    }
+-    else if( MatchTranslationOrNative( aType, _HKI( "Connector" ), false ) )
+-    {
+-        aPad.SetAttribute( PAD_ATTRIB::CONN );
+-    }
+-    else if( MatchTranslationOrNative( aType, _HKI( "Non-component" ), false ) )
+-    {
+-        if( aPad.GetAttribute() != PAD_ATTRIB::NON_COMPONENT )
+-        {
+-            // Take the first set copper layer as the default for non-component pads.
+-            const LSET currCu = aPad.GetLayerSet() & LSET::AllCuMask();
+-
+-            if( !currCu.any() )
+-                aPad.SetLayerSet( LSET{ F_Cu } );
+-            else
+-                aPad.SetLayerSet( LSET{ currCu.CuStack().front() } );
+-
+-            aPad.SetAttribute( PAD_ATTRIB::NON_COMPONENT );
+-        }
+-    }
+-    else if( MatchTranslationOrNative( aType, _HKI( "NPTH" ), false ) )
+-    {
+-        aPad.SetAttribute( PAD_ATTRIB::NPTH );
+-    }
+-    else if( MatchTranslationOrNative( aType, _HKI( "Aperture" ), false ) )
+-    {
+-        if( !aPad.IsAperturePad() )
+-        {
+-            // Aperture pads are SMD pads with no copper
+-            aPad.SetAttribute( PAD_ATTRIB::SMD );
+-
+-            // Unset layers except F.Paste
+-            LSET apertureLayers{ F_Paste };
+-
+-            if( isBackOnlyPad( aPad ) )
+-                apertureLayers = apertureLayers.FlipStandardLayers();
+-
+-            aPad.SetLayerSet( apertureLayers );
+-        }
+-    }
+-
+-    // Note, bad strings can sneak in here, e.g. via pasting into a dropdown cell.
+-    // So don't assert or crash, it's not necessarily a programming error.
+-}
+-
+-
+-static bool DrillsAreEditable( const PAD& aPad )
+-{
+-    return aPad.GetAttribute() == PAD_ATTRIB::PTH || aPad.GetAttribute() == PAD_ATTRIB::NPTH;
+-}
+-
+-
+ /**
+  * Update the drill size cells in the pad table for a given pad.
+  *
+@@ -188,7 +62,7 @@ static bool DrillsAreEditable( const PAD& aPad )
+ static void UpdateDrillCells( WX_GRID& aGrid, UNITS_PROVIDER& aUnitsProvider, int aRowId, const PAD& aPad,
+                               bool aPreserveValues )
+ {
+-    const bool     drillIsEditable = DrillsAreEditable( aPad );
++    const bool     drillIsEditable = PAD_TABLE::DrillsAreEditable( aPad );
+     const wxColour drillTextColour = drillIsEditable ? aGrid.GetDefaultCellTextColour()
+                                                      : wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT );
+ 
+@@ -200,231 +74,11 @@ static void UpdateDrillCells( WX_GRID& aGrid, UNITS_PROVIDER& aUnitsProvider, in
+     if( aPreserveValues )
+         return;
+ 
+-    const VECTOR2I drill = aPad.GetDrillSize();
+-    aGrid.SetCellValue( aRowId, COLS::COL_DRILL_X, drill.x > 0 ? aUnitsProvider.StringFromValue( drill.x, true )
+-                                                               : wxString{} );
+-    aGrid.SetCellValue( aRowId, COLS::COL_DRILL_Y, drill.y > 0 ? aUnitsProvider.StringFromValue( drill.y, true )
+-                                                               : wxString{} );
++    for( COLS col : { COLS::COL_DRILL_X, COLS::COL_DRILL_Y } )
++        aGrid.SetCellValue( aRowId, col, PAD_TABLE::GetValue( aPad, col, aUnitsProvider ) );
+ }
+ 
+ 
+-/**
+- * Get the label for a given column in the pin table.
+- *
+- * This string is NOT translated.
+- */
+-static wxString GetPadTableColLabel( COLS aCol )
+-{
+-    switch( aCol )
+-    {
+-    case COLS::COL_NUMBER:     return wxT( "Number" );
+-    case COLS::COL_TYPE:       return wxT( "Type" );
+-    case COLS::COL_SHAPE:      return wxT( "Shape" );
+-    case COLS::COL_POS_X:      return wxT( "Pos X" );
+-    case COLS::COL_POS_Y:      return wxT( "Pos Y" );
+-    case COLS::COL_SIZE_X:     return wxT( "Size X" );
+-    case COLS::COL_SIZE_Y:     return wxT( "Size Y" );
+-    case COLS::COL_DRILL_X:    return wxT( "Drill X" );
+-    case COLS::COL_DRILL_Y:    return wxT( "Drill Y" );
+-    case COLS::COL_P2D_LENGTH: return wxT( "Pad to die length" );
+-    case COLS::COL_P2D_DELAY:  return wxT( "Pad to die delay" );
+-    default:
+-        wxFAIL_MSG( wxT( "Invalid column index" ) );
+-        return wxEmptyString;
+-    }
+-}
+-
+-
+-static COLS GetColTypeForString( const wxString& aStr )
+-{
+-    for( int i = 0; i < static_cast<int>( COLS::COL_COUNT ); i++ )
+-    {
+-        COLS col = static_cast<COLS>( i );
+-
+-        if( MatchTranslationOrNative( aStr, GetPadTableColLabel( col ), false ) )
+-            return col;
+-    }
+-    return COLS::COL_COUNT;
+-}
+-
+-
+-/**
+- * Class that handles conversion of various pad data fields into strings for display in the
+- * UI or serialisation to formats like CSV.
+- *
+- * This is the footprint editor partner to @ref PIN_INFO_FORMATTER
+- */
+-class PAD_INFO_FORMATTER : public COLUMN_FORMATTER
+-{
+-public:
+-    PAD_INFO_FORMATTER( UNITS_PROVIDER& aUnitsProvider, bool aIncludeUnits, BOOL_FORMAT aBoolFormat,
+-                        REPORTER& aReporter ) :
+-            COLUMN_FORMATTER( aUnitsProvider, aIncludeUnits, aBoolFormat, aReporter )
+-    {
+-    }
+-
+-    wxString Format( const PAD& aPin, int aFieldId ) const
+-    {
+-        wxCHECK_MSG( aFieldId >= 0 && aFieldId < static_cast<int>( COLS::COL_COUNT ), wxEmptyString,
+-                     wxT( "Invalid column index" ) );
+-
+-        const DIALOG_FP_EDIT_PAD_TABLE::COLS col = static_cast<DIALOG_FP_EDIT_PAD_TABLE::COLS>( aFieldId );
+-
+-        switch( col )
+-        {
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_NUMBER:
+-            return aPin.GetNumber();
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_TYPE:
+-            return GetPadTypeString( aPin );
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_SHAPE:
+-            return ShapeToString( aPin.GetShape( PADSTACK::ALL_LAYERS ) );
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_POS_X:
+-            return m_unitsProvider.StringFromValue( aPin.GetCenter().x, m_includeUnits );
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_POS_Y:
+-            return m_unitsProvider.StringFromValue( aPin.GetCenter().y, m_includeUnits );
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_SIZE_X:
+-            return m_unitsProvider.StringFromValue( aPin.GetSize( PADSTACK::ALL_LAYERS ).x, m_includeUnits );
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_SIZE_Y:
+-            return m_unitsProvider.StringFromValue( aPin.GetSize( PADSTACK::ALL_LAYERS ).y, m_includeUnits );
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_DRILL_X:
+-            return m_unitsProvider.StringFromValue( aPin.GetDrillSize().x, m_includeUnits );
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_DRILL_Y:
+-            return m_unitsProvider.StringFromValue( aPin.GetDrillSize().y, m_includeUnits );
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_P2D_LENGTH:
+-            if( aPin.GetPadToDieLength() )
+-                return m_unitsProvider.StringFromValue( aPin.GetPadToDieLength(), m_includeUnits );
+-
+-            return wxEmptyString;
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_P2D_DELAY:
+-            if( aPin.GetPadToDieDelay() )
+-                return m_unitsProvider.StringFromValue( aPin.GetPadToDieDelay(), m_includeUnits, EDA_DATA_TYPE::TIME );
+-
+-            return wxEmptyString;
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_COUNT:
+-            return wxEmptyString;
+-        }
+-
+-        wxFAIL_MSG( "Invalid column index" );
+-        return wxEmptyString;
+-    }
+-
+-    /**
+-     * Update the pad from the given col/string.
+-     *
+-     * How much this should follow the format is debatable, but for now it's fairly permissive
+-     * (e.g. bools import as 0/1 and no/yes).
+-     */
+-    void UpdatePad( PAD& aPad, const wxString& aValue, int aFieldId ) const
+-    {
+-        switch( aFieldId )
+-        {
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_NUMBER:
+-            aPad.SetNumber( aValue );
+-            break;
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_TYPE:
+-            SetPadTypeFromString( aPad, aValue );
+-            break;
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_SHAPE:
+-            // Note that this will blow away any layer-specific shapes, but this process
+-            // doesn't support layer-specific editing.
+-            aPad.Padstack().ForEachUniqueLayer(
+-                    [&]( PCB_LAYER_ID aLayer )
+-                    {
+-                        aPad.SetShape( aLayer, ShapeFromString( aValue ) );
+-                    } );
+-            break;
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_POS_X:
+-        {
+-            VECTOR2I pos = aPad.GetPosition();
+-            pos.x = m_unitsProvider.ValueFromString( aValue );
+-            aPad.SetPosition( pos );
+-            break;
+-        }
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_POS_Y:
+-        {
+-            VECTOR2I pos = aPad.GetPosition();
+-            pos.y = m_unitsProvider.ValueFromString( aValue );
+-            aPad.SetPosition( pos );
+-            break;
+-        }
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_SIZE_X:
+-            // Same as shape: overwrite all layers
+-            aPad.Padstack().ForEachUniqueLayer(
+-                    [&]( PCB_LAYER_ID aLayer )
+-                    {
+-                        VECTOR2I size = aPad.GetSize( aLayer );
+-                        size.x = m_unitsProvider.ValueFromString( aValue );
+-                        aPad.SetSize( aLayer, size );
+-                    } );
+-            break;
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_SIZE_Y:
+-            // Same as shape: overwrite all layers
+-            aPad.Padstack().ForEachUniqueLayer(
+-                    [&]( PCB_LAYER_ID aLayer )
+-                    {
+-                        VECTOR2I size = aPad.GetSize( aLayer );
+-                        size.y = m_unitsProvider.ValueFromString( aValue );
+-                        aPad.SetSize( aLayer, size );
+-                    } );
+-            break;
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_DRILL_X:
+-        {
+-            VECTOR2I drill = aPad.GetDrillSize();
+-            drill.x = m_unitsProvider.ValueFromString( aValue );
+-            aPad.SetDrillSize( drill );
+-            break;
+-        }
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_DRILL_Y:
+-        {
+-            VECTOR2I drill = aPad.GetDrillSize();
+-            drill.y = m_unitsProvider.ValueFromString( aValue );
+-            aPad.SetDrillSize( drill );
+-            break;
+-        }
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_P2D_LENGTH:
+-            if( aValue.empty() )
+-                aPad.SetPadToDieLength( 0 );
+-            else
+-                aPad.SetPadToDieLength( m_unitsProvider.ValueFromString( aValue ) );
+-
+-            break;
+-
+-        case DIALOG_FP_EDIT_PAD_TABLE::COL_P2D_DELAY:
+-            if( aValue.empty() )
+-                aPad.SetPadToDieDelay( 0 );
+-            else
+-                aPad.SetPadToDieDelay( m_unitsProvider.ValueFromString( aValue, EDA_DATA_TYPE::TIME ) );
+-
+-            break;
+-
+-        default:
+-            wxFAIL_MSG( "Invalid column index" );
+-            break;
+-        }
+-    }
+-};
+-
+-
+ DIALOG_FP_EDIT_PAD_TABLE::DIALOG_FP_EDIT_PAD_TABLE( PCB_BASE_FRAME* aParent, FOOTPRINT* aFootprint ) :
+         DIALOG_FP_EDIT_PAD_TABLE_BASE( (wxWindow*) aParent ),
+         m_frame( aParent ),
+@@ -577,34 +231,8 @@ DIALOG_FP_EDIT_PAD_TABLE::~DIALOG_FP_EDIT_PAD_TABLE()
+ 
+ void DIALOG_FP_EDIT_PAD_TABLE::fillGridRow( int aRowId, PAD* aPad )
+ {
+-    m_grid->SetCellValue( aRowId, COL_NUMBER, aPad->GetNumber() );
+-
+-    wxString attrStr = GetPadTypeString( *aPad );
+-    int      size_x = aPad->GetSize( F_Cu ).x;
+-    int      size_y = aPad->GetSize( F_Cu ).y;
+-    wxString padShape = aPad->ShowPadShape( F_Cu );
+-
+-    aPad->Padstack().ForEachUniqueLayer(
+-            [&]( PCB_LAYER_ID aLayer )
+-            {
+-                if( aPad->GetSize( aLayer ).x != size_x )
+-                    size_x = -1;
+-
+-                if( aPad->GetSize( aLayer ).y != size_y )
+-                    size_y = -1;
+-
+-                if( aPad->ShowPadShape( aLayer ) != padShape )
+-                    padShape = INDETERMINATE_STATE;
+-            } );
+-
+-    m_grid->SetCellValue( aRowId, COL_TYPE, attrStr );
+-    m_grid->SetCellValue( aRowId, COL_SHAPE, padShape );
+-    m_grid->SetCellValue( aRowId, COL_POS_X, m_unitsProvider->StringFromValue( aPad->GetPosition().x, true ) );
+-    m_grid->SetCellValue( aRowId, COL_POS_Y, m_unitsProvider->StringFromValue( aPad->GetPosition().y, true ) );
+-    m_grid->SetCellValue( aRowId, COL_SIZE_X, size_x >= 0 ? m_unitsProvider->StringFromValue( size_x, true )
+-                                                          : INDETERMINATE_STATE );
+-    m_grid->SetCellValue( aRowId, COL_SIZE_Y, size_y >= 0 ? m_unitsProvider->StringFromValue( size_y, true )
+-                                                          : INDETERMINATE_STATE );
++    for( COLS col : { COL_NUMBER, COL_TYPE, COL_SHAPE, COL_POS_X, COL_POS_Y, COL_SIZE_X, COL_SIZE_Y } )
++        m_grid->SetCellValue( aRowId, col, PAD_TABLE::GetValue( *aPad, col, *m_unitsProvider ) );
+ 
+     UpdateDrillCells( *m_grid, *m_unitsProvider, aRowId, *aPad, false );
+ 
+@@ -851,7 +479,7 @@ void DIALOG_FP_EDIT_PAD_TABLE::setPadFromGridCell( PAD& aPad, int aRowId, COLS a
+         break;
+ 
+     case COL_TYPE:
+-        SetPadTypeFromString( aPad, m_grid->GetCellValue( aRowId, aCol ) );
++        PAD_TABLE::SetPadType( aPad, m_grid->GetCellValue( aRowId, aCol ) );
+         break;
+ 
+     case COL_SHAPE:
+@@ -861,7 +489,7 @@ void DIALOG_FP_EDIT_PAD_TABLE::setPadFromGridCell( PAD& aPad, int aRowId, COLS a
+         if( shape == INDETERMINATE_STATE )
+             break;
+ 
+-        const PAD_SHAPE newShape = ShapeFromString( shape );
++        const PAD_SHAPE newShape = PAD_TABLE::ShapeFromString( shape );
+ 
+         aPad.Padstack().ForEachUniqueLayer(
+                 [&]( PCB_LAYER_ID aLayer )
+@@ -914,7 +542,7 @@ void DIALOG_FP_EDIT_PAD_TABLE::setPadFromGridCell( PAD& aPad, int aRowId, COLS a
+     case COL_DRILL_Y:
+     {
+         // Drill sizes (only if attribute allows)
+-        if( DrillsAreEditable( aPad ) )
++        if( PAD_TABLE::DrillsAreEditable( aPad ) )
+         {
+             int drillX = m_grid->GetUnitValue( aRowId, COL_DRILL_X );
+             int drillY = m_grid->GetUnitValue( aRowId, COL_DRILL_Y );
+@@ -1145,14 +773,14 @@ void DIALOG_FP_EDIT_PAD_TABLE::OnCellChanged( wxGridEvent& aEvent )
+     if( !target )
+         return;
+ 
+-    const bool drillsWereEditable = DrillsAreEditable( *target );
++    const bool drillsWereEditable = PAD_TABLE::DrillsAreEditable( *target );
+     bool       needCanvasRefresh = true;
+ 
+     setPadFromGridCell( *target, row, static_cast<COLS>( col ) );
+ 
+     if( col == COL_TYPE )
+     {
+-        const bool drillsAreEditable = DrillsAreEditable( *target );
++        const bool drillsAreEditable = PAD_TABLE::DrillsAreEditable( *target );
+ 
+         if( drillsAreEditable )
+         {
+@@ -1357,44 +985,7 @@ void DIALOG_FP_EDIT_PAD_TABLE::OnExportButtonClick( wxCommandEvent& aEvent )
+         }
+     }
+ 
+-    static const std::vector<COLS> exportCols {
+-        COLS::COL_NUMBER,
+-        COLS::COL_TYPE,
+-        COLS::COL_SHAPE,
+-        COLS::COL_POS_X,
+-        COLS::COL_POS_Y,
+-        COLS::COL_SIZE_X,
+-        COLS::COL_SIZE_Y,
+-        COLS::COL_DRILL_X,
+-        COLS::COL_DRILL_Y,
+-        COLS::COL_P2D_LENGTH,
+-        COLS::COL_P2D_DELAY,
+-    };
+-
+-    NULL_REPORTER      reporter;
+-    PAD_INFO_FORMATTER formatter( *m_unitsProvider, false, COLUMN_FORMATTER::BOOL_FORMAT::TRUE_FALSE, reporter );
+-
+-    std::vector<std::vector<wxString>> table;
+-    table.reserve( padsToExport.size() + 1 );
+-
+-    std::vector<wxString> header;
+-    header.reserve( exportCols.size() );
+-
+-    for( COLS col : exportCols )
+-        header.emplace_back( wxGetTranslation( GetPadTableColLabel( col ) ) );
+-
+-    table.emplace_back( std::move( header ) );
+-
+-    for( PAD* pad : padsToExport )
+-    {
+-        std::vector<wxString>& row = table.emplace_back();
+-        row.reserve( exportCols.size() );
+-
+-        for( COLS col : exportCols )
+-            row.emplace_back( formatter.Format( *pad, col ) );
+-    }
+-
+-    WriteTableToFileOrClipboard( filePath, table );
++    WriteTableToFileOrClipboard( filePath, PAD_TABLE::Export( padsToExport, *m_unitsProvider ) );
+ }
+ 
+ 
+@@ -1405,65 +996,23 @@ void DIALOG_FP_EDIT_PAD_TABLE::OnImportButtonClick( wxCommandEvent& aEvent )
+ 
+     WX_STRING_REPORTER reporter;
+ 
+-    PAD_INFO_FORMATTER fmt( *m_frame, false, COLUMN_FORMATTER::BOOL_FORMAT::TRUE_FALSE, reporter );
+-
+     std::optional<std::vector<std::vector<wxString>>> csvData = ReadTableFromFileOrClipboard( *m_frame, fromFile );
+ 
+-    // The pad table does not and cannot capture the full glory of a PAD object
+-    // (for example a custom pad's custom shape). So, when we are re-importing
+-    // pads and "replacing existing", we attempt to rematch the imported pads
+-    // to the existing ones by pad number. If a match is found, we update the
+-    // existing pad with the imported data. If no match is found, we add the
+-    // imported pad as a new pad. If "replace existing" is not selected, we
+-    // simply add the imported pads as new pads.
+-
+-    // Group the current pads by case-insensitive pad number so each imported
+-    // row can be rematched with a single map lookup rather than a linear scan.
+-    // Buckets keep the grid order, so this is stable as we'll match in grid order.
+-    std::map<wxString, std::vector<PAD*>> padsByNumber;
+-
+-    for( PAD* pad : m_rowPads )
+-        padsByNumber[pad->GetNumber()].push_back( pad );
+-
+     PCB_BASE_FRAME*     base = dynamic_cast<PCB_BASE_FRAME*>( GetParent() );
+     PCB_DRAW_PANEL_GAL* canvas = base ? base->GetCanvas() : nullptr;
+     KIGFX::PCB_VIEW*    view = canvas ? canvas->GetView() : nullptr;
+ 
+-    std::vector<std::unique_ptr<PAD>> createdPads;
+-
+     if( csvData && csvData->size() >= 2 )
+     {
+-        std::vector<COLS>     headerCols;
+-        wxArrayString         unknownHeaders;
+-        std::optional<size_t> numberColIdx;
+-
+-        for( const wxString& label : ( *csvData )[0] )
+-        {
+-            COLS col = GetColTypeForString( label );
+-
+-            if( col >= COLS::COL_COUNT )
+-                unknownHeaders.push_back( label );
+-
+-            if( col == COLS::COL_NUMBER )
+-                numberColIdx = headerCols.size();
+-
+-            headerCols.push_back( col );
+-        }
++        const std::vector<COLS> cols = PAD_TABLE::ImportColumns( csvData->front(), reporter );
+ 
+-        if( replaceAll && !numberColIdx.has_value() )
++        if( replaceAll && std::find( cols.begin(), cols.end(), COL_NUMBER ) == cols.end() )
+         {
+             wxString msg = _( "Imported pad data must include pad numbers." );
+             wxMessageBox( msg, _( "Import error" ), wxOK | wxICON_ERROR, this );
+             return;
+         }
+ 
+-        if( !unknownHeaders.IsEmpty() )
+-        {
+-            wxString msg = wxString::Format( _( "Unknown columns in data: %s. These columns will be ignored." ),
+-                                             AccumulateDescriptions( unknownHeaders ) );
+-            reporter.Report( msg, RPT_SEVERITY_WARNING );
+-        }
+-
+         if( reporter.HasMessage() )
+         {
+             int ret = wxMessageBox( reporter.GetMessages(), _( "Errors" ), wxOK | wxCANCEL | wxICON_ERROR, this );
+@@ -1472,55 +1021,19 @@ void DIALOG_FP_EDIT_PAD_TABLE::OnImportButtonClick( wxCommandEvent& aEvent )
+                 return;
+         }
+ 
+-        for( size_t i = 1; i < csvData->size(); ++i )
+-        {
+-            const std::vector<wxString>& cols = ( *csvData )[i];
+-
+-            // Decide whether to create a new pad or update an existing one based on the
+-            // "replace existing" option and the pad number.
+-            std::unique_ptr<PAD> newPad;
+-            PAD*                 padToUpdate = nullptr;
+-
+-            const size_t numberCol = numberColIdx.value_or( cols.size() );
+-
+-            if( replaceAll && numberCol < cols.size() && !cols[numberCol].IsEmpty() )
+-            {
+-                auto bucketIt = padsByNumber.find( cols[numberCol] );
+-
+-                if( bucketIt != padsByNumber.end() && !bucketIt->second.empty() )
+-                {
+-                    padToUpdate = bucketIt->second.front();
+-                    bucketIt->second.erase( bucketIt->second.begin() );
+-                }
+-            }
+-
+-            if( !padToUpdate )
+-            {
+-                // We are adding a new pad, not updating an existing one.
+-                newPad = std::make_unique<PAD>( m_footprint );
+-                padToUpdate = newPad.get();
+-            }
+-
+-            size_t maxCol = std::min( headerCols.size(), cols.size() );
+-
+-            for( size_t j = 0; j < maxCol; ++j )
+-            {
+-                if( headerCols[j] == COLS::COL_COUNT )
+-                    continue;
+-
+-                fmt.UpdatePad( *padToUpdate, cols[j], headerCols[j] );
+-            }
++        PAD_TABLE::IMPORTED                imported = PAD_TABLE::Import( *csvData, cols, m_rowPads, replaceAll,
++                                                                         *m_footprint, *m_frame );
++        std::vector<std::unique_ptr<PAD>>& createdPads = imported.added;
+ 
++        for( PAD* pad : imported.changed )
++        {
+             // Invalidate the pad's cached draw data and mark it for re-render
+             // so the canvas refresh below shows the imported values.
+-            padToUpdate->SetDirty();
++            pad->SetDirty();
+ 
+             // Type changes can change the pad's layers
+             if( view )
+-                view->Update( padToUpdate, KIGFX::REPAINT | KIGFX::LAYERS );
+-
+-            if( newPad )
+-                createdPads.push_back( std::move( newPad ) );
++                view->Update( pad, KIGFX::REPAINT | KIGFX::LAYERS );
+         }
+ 
+         // Bulk-load the imported pads into the view.
+@@ -1543,20 +1056,14 @@ void DIALOG_FP_EDIT_PAD_TABLE::OnImportButtonClick( wxCommandEvent& aEvent )
+         // Any pads not matched to an imported pad are removed from the footprint.
+         // They are kept alive so they can be restored on cancel and staged as
+         // removals when the dialog is accepted.
+-        if( replaceAll )
++        for( PAD* pad : imported.unmatched )
+         {
+-            for( const auto& [number, pads] : padsByNumber )
+-            {
+-                for( PAD* pad : pads )
+-                {
+-                    m_footprint->Remove( pad );
++            m_footprint->Remove( pad );
+ 
+-                    if( view )
+-                        view->Remove( pad );
++            if( view )
++                view->Remove( pad );
+ 
+-                    m_removedPads.push_back( pad );
+-                }
+-            }
++            m_removedPads.push_back( pad );
+         }
+     }
+ 
+diff --git a/pcbnew/dialogs/dialog_fp_edit_pad_table.h b/pcbnew/dialogs/dialog_fp_edit_pad_table.h
+index 73d289921571215f9c12d1730d9c6e73969c2761..5ebdd0955a709af8a889f0625a7df0239ce1abe4 100644
+--- a/pcbnew/dialogs/dialog_fp_edit_pad_table.h
++++ b/pcbnew/dialogs/dialog_fp_edit_pad_table.h
+@@ -25,6 +25,7 @@
+ #include <memory>
+ #include <vector>
+ #include <pad.h>
++#include <pad_table.h>
+ 
+ class PCB_BASE_FRAME;
+ class FOOTPRINT;
+@@ -33,22 +34,8 @@ class UNITS_PROVIDER;
+ class DIALOG_FP_EDIT_PAD_TABLE : public DIALOG_FP_EDIT_PAD_TABLE_BASE
+ {
+ public:
+-    // Column indices (after adding Type column)
+-    enum COLS
+-    {
+-        COL_NUMBER = 0,
+-        COL_TYPE,
+-        COL_SHAPE,
+-        COL_POS_X,
+-        COL_POS_Y,
+-        COL_SIZE_X,
+-        COL_SIZE_Y,
+-        COL_DRILL_X,
+-        COL_DRILL_Y,
+-        COL_P2D_LENGTH,
+-        COL_P2D_DELAY,
+-        COL_COUNT,
+-    };
++    using COLS = PAD_TABLE::COLS;
++    using enum PAD_TABLE::COLS;
+ 
+     DIALOG_FP_EDIT_PAD_TABLE( PCB_BASE_FRAME* aParent, FOOTPRINT* aFootprint );
+     ~DIALOG_FP_EDIT_PAD_TABLE() override;
+diff --git a/pcbnew/pad_table.cpp b/pcbnew/pad_table.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a137fe1bccc43c9fc0203e1bc36c7fcdebb875cf
+--- /dev/null
++++ b/pcbnew/pad_table.cpp
+@@ -0,0 +1,466 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++
++#include "pad_table.h"
++
++#include <algorithm>
++#include <map>
++
++#include <footprint.h>
++#include <pad.h>
++#include <pad_utils.h>
++#include <string_utils.h>
++#include <widgets/ui_common.h>
++
++using namespace PAD_TABLE;
++
++
++PAD_SHAPE PAD_TABLE::ShapeFromString( const wxString& shape )
++{
++    if( shape == _( "Oval" ) )                return PAD_SHAPE::OVAL;
++    if( shape == _( "Rectangle" ) )           return PAD_SHAPE::RECTANGLE;
++    if( shape == _( "Trapezoid" ) )           return PAD_SHAPE::TRAPEZOID;
++    if( shape == _( "Rounded rectangle" ) )   return PAD_SHAPE::ROUNDRECT;
++    if( shape == _( "Chamfered rectangle" ) ) return PAD_SHAPE::CHAMFERED_RECT;
++    if( shape == _( "Custom shape" ) )        return PAD_SHAPE::CUSTOM;
++
++    return PAD_SHAPE::CIRCLE;
++}
++
++
++static wxString GetPadTypeString( const PAD& aPad )
++{
++    if( aPad.IsAperturePad() )
++        return _( "Aperture" );
++
++    const PAD_ATTRIB attrib = aPad.GetAttribute();
++    return PAD_UTILS::GetPadAttributeString( attrib );
++}
++
++
++void PAD_TABLE::SetPadType( PAD& aPad, const wxString& aType )
++{
++    // Heuristic for detecting pads that look like they mean to be
++    // back-only pads.
++    const auto isBackOnlyPad =
++            []( const PAD& pad ) -> bool
++            {
++                const LSET layers = pad.GetLayerSet();
++                return ( layers & LSET::BackMask() ).any() && ( layers & LSET::FrontMask() ).none();
++            };
++
++    if( MatchTranslationOrNative( aType, _HKI( "Through-hole" ), false ) )
++    {
++        aPad.SetAttribute( PAD_ATTRIB::PTH );
++    }
++    else if( MatchTranslationOrNative( aType, _HKI( "SMD" ), false ) )
++    {
++        // If the pad was already SMD, don't mess with the layers, but if it
++        // is _becoming_ SMD (including if it was an aperture pad), set
++        // default layerset
++        if( aPad.GetAttribute() != PAD_ATTRIB::SMD || aPad.IsAperturePad() )
++        {
++            LSET newLayers = PAD::SMDMask();
++
++            if( isBackOnlyPad( aPad ) )
++                newLayers = newLayers.FlipStandardLayers();
++
++            aPad.SetLayerSet( newLayers );
++        }
++
++        aPad.SetAttribute( PAD_ATTRIB::SMD );
++    }
++    else if( MatchTranslationOrNative( aType, _HKI( "Connector" ), false ) )
++    {
++        aPad.SetAttribute( PAD_ATTRIB::CONN );
++    }
++    else if( MatchTranslationOrNative( aType, _HKI( "Non-component" ), false ) )
++    {
++        if( aPad.GetAttribute() != PAD_ATTRIB::NON_COMPONENT )
++        {
++            // Take the first set copper layer as the default for non-component pads.
++            const LSET currCu = aPad.GetLayerSet() & LSET::AllCuMask();
++
++            if( !currCu.any() )
++                aPad.SetLayerSet( LSET{ F_Cu } );
++            else
++                aPad.SetLayerSet( LSET{ currCu.CuStack().front() } );
++
++            aPad.SetAttribute( PAD_ATTRIB::NON_COMPONENT );
++        }
++    }
++    else if( MatchTranslationOrNative( aType, _HKI( "NPTH" ), false ) )
++    {
++        aPad.SetAttribute( PAD_ATTRIB::NPTH );
++    }
++    else if( MatchTranslationOrNative( aType, _HKI( "Aperture" ), false ) )
++    {
++        if( !aPad.IsAperturePad() )
++        {
++            // Aperture pads are SMD pads with no copper
++            aPad.SetAttribute( PAD_ATTRIB::SMD );
++
++            // Unset layers except F.Paste
++            LSET apertureLayers{ F_Paste };
++
++            if( isBackOnlyPad( aPad ) )
++                apertureLayers = apertureLayers.FlipStandardLayers();
++
++            aPad.SetLayerSet( apertureLayers );
++        }
++    }
++
++    // Note, bad strings can sneak in here, e.g. via pasting into a dropdown cell.
++    // So don't assert or crash, it's not necessarily a programming error.
++}
++
++
++bool PAD_TABLE::DrillsAreEditable( const PAD& aPad )
++{
++    return aPad.GetAttribute() == PAD_ATTRIB::PTH || aPad.GetAttribute() == PAD_ATTRIB::NPTH;
++}
++
++
++wxString PAD_TABLE::GetColLabel( COLS aCol )
++{
++    switch( aCol )
++    {
++    case COLS::COL_NUMBER:     return wxT( "Number" );
++    case COLS::COL_TYPE:       return wxT( "Type" );
++    case COLS::COL_SHAPE:      return wxT( "Shape" );
++    case COLS::COL_POS_X:      return wxT( "Pos X" );
++    case COLS::COL_POS_Y:      return wxT( "Pos Y" );
++    case COLS::COL_SIZE_X:     return wxT( "Size X" );
++    case COLS::COL_SIZE_Y:     return wxT( "Size Y" );
++    case COLS::COL_DRILL_X:    return wxT( "Drill X" );
++    case COLS::COL_DRILL_Y:    return wxT( "Drill Y" );
++    case COLS::COL_P2D_LENGTH: return wxT( "Pad to die length" );
++    case COLS::COL_P2D_DELAY:  return wxT( "Pad to die delay" );
++    default:
++        wxFAIL_MSG( wxT( "Invalid column index" ) );
++        return wxEmptyString;
++    }
++}
++
++
++COLS PAD_TABLE::GetColForLabel( const wxString& aStr )
++{
++    for( int i = 0; i < static_cast<int>( COLS::COL_COUNT ); i++ )
++    {
++        COLS col = static_cast<COLS>( i );
++
++        if( MatchTranslationOrNative( aStr, GetColLabel( col ), false ) )
++            return col;
++    }
++    return COLS::COL_COUNT;
++}
++
++
++wxString PAD_INFO_FORMATTER::Format( const PAD& aPad, int aFieldId ) const
++{
++    wxCHECK_MSG( aFieldId >= 0 && aFieldId < static_cast<int>( COLS::COL_COUNT ), wxEmptyString,
++                 wxT( "Invalid column index" ) );
++
++    switch( static_cast<COLS>( aFieldId ) )
++    {
++    case COL_NUMBER:
++        return aPad.GetNumber();
++
++    case COL_TYPE:
++        return GetPadTypeString( aPad );
++
++    case COL_SHAPE:
++        return PAD::ShowPadShape( aPad.GetShape( PADSTACK::ALL_LAYERS ) );
++
++    case COL_POS_X:
++        return m_unitsProvider.StringFromValue( aPad.GetCenter().x, m_includeUnits );
++
++    case COL_POS_Y:
++        return m_unitsProvider.StringFromValue( aPad.GetCenter().y, m_includeUnits );
++
++    case COL_SIZE_X:
++        return m_unitsProvider.StringFromValue( aPad.GetSize( PADSTACK::ALL_LAYERS ).x, m_includeUnits );
++
++    case COL_SIZE_Y:
++        return m_unitsProvider.StringFromValue( aPad.GetSize( PADSTACK::ALL_LAYERS ).y, m_includeUnits );
++
++    case COL_DRILL_X:
++        return m_unitsProvider.StringFromValue( aPad.GetDrillSize().x, m_includeUnits );
++
++    case COL_DRILL_Y:
++        return m_unitsProvider.StringFromValue( aPad.GetDrillSize().y, m_includeUnits );
++
++    case COL_P2D_LENGTH:
++        if( aPad.GetPadToDieLength() )
++            return m_unitsProvider.StringFromValue( aPad.GetPadToDieLength(), m_includeUnits );
++
++        return wxEmptyString;
++
++    case COL_P2D_DELAY:
++        if( aPad.GetPadToDieDelay() )
++            return m_unitsProvider.StringFromValue( aPad.GetPadToDieDelay(), m_includeUnits, EDA_DATA_TYPE::TIME );
++
++        return wxEmptyString;
++
++    case COL_COUNT:
++        return wxEmptyString;
++    }
++
++    wxFAIL_MSG( "Invalid column index" );
++    return wxEmptyString;
++}
++
++
++void PAD_INFO_FORMATTER::UpdatePad( PAD& aPad, const wxString& aValue, int aFieldId ) const
++{
++    switch( aFieldId )
++    {
++    case COL_NUMBER:
++        aPad.SetNumber( aValue );
++        break;
++
++    case COL_TYPE:
++        PAD_TABLE::SetPadType( aPad, aValue );
++        break;
++
++    case COL_SHAPE:
++        // Note that this will blow away any layer-specific shapes, but this process
++        // doesn't support layer-specific editing.
++        aPad.Padstack().ForEachUniqueLayer(
++                [&]( PCB_LAYER_ID aLayer )
++                {
++                    aPad.SetShape( aLayer, PAD_TABLE::ShapeFromString( aValue ) );
++                } );
++        break;
++
++    case COL_POS_X:
++    {
++        VECTOR2I pos = aPad.GetPosition();
++        pos.x = m_unitsProvider.ValueFromString( aValue );
++        aPad.SetPosition( pos );
++        break;
++    }
++
++    case COL_POS_Y:
++    {
++        VECTOR2I pos = aPad.GetPosition();
++        pos.y = m_unitsProvider.ValueFromString( aValue );
++        aPad.SetPosition( pos );
++        break;
++    }
++
++    case COL_SIZE_X:
++        // Same as shape: overwrite all layers
++        aPad.Padstack().ForEachUniqueLayer(
++                [&]( PCB_LAYER_ID aLayer )
++                {
++                    VECTOR2I size = aPad.GetSize( aLayer );
++                    size.x = m_unitsProvider.ValueFromString( aValue );
++                    aPad.SetSize( aLayer, size );
++                } );
++        break;
++
++    case COL_SIZE_Y:
++        // Same as shape: overwrite all layers
++        aPad.Padstack().ForEachUniqueLayer(
++                [&]( PCB_LAYER_ID aLayer )
++                {
++                    VECTOR2I size = aPad.GetSize( aLayer );
++                    size.y = m_unitsProvider.ValueFromString( aValue );
++                    aPad.SetSize( aLayer, size );
++                } );
++        break;
++
++    case COL_DRILL_X:
++    {
++        VECTOR2I drill = aPad.GetDrillSize();
++        drill.x = m_unitsProvider.ValueFromString( aValue );
++        aPad.SetDrillSize( drill );
++        break;
++    }
++
++    case COL_DRILL_Y:
++    {
++        VECTOR2I drill = aPad.GetDrillSize();
++        drill.y = m_unitsProvider.ValueFromString( aValue );
++        aPad.SetDrillSize( drill );
++        break;
++    }
++
++    case COL_P2D_LENGTH:
++        if( aValue.empty() )
++            aPad.SetPadToDieLength( 0 );
++        else
++            aPad.SetPadToDieLength( m_unitsProvider.ValueFromString( aValue ) );
++
++        break;
++
++    case COL_P2D_DELAY:
++        if( aValue.empty() )
++            aPad.SetPadToDieDelay( 0 );
++        else
++            aPad.SetPadToDieDelay( m_unitsProvider.ValueFromString( aValue, EDA_DATA_TYPE::TIME ) );
++
++        break;
++
++    default:
++        wxFAIL_MSG( "Invalid column index" );
++        break;
++    }
++}
++
++
++wxString PAD_TABLE::GetValue( const PAD& aPad, COLS aCol, UNITS_PROVIDER& aUnitsProvider )
++{
++    PAD_INFO_FORMATTER formatter( aUnitsProvider, true, COLUMN_FORMATTER::BOOL_FORMAT::ZERO_ONE,
++                                  NULL_REPORTER::GetInstance() );
++
++    // Values that can differ from one of the padstack's layers to the next
++    bool differs = false;
++
++    aPad.Padstack().ForEachUniqueLayer(
++            [&]( PCB_LAYER_ID aLayer )
++            {
++                switch( aCol )
++                {
++                case COL_SHAPE:  differs |= aPad.GetShape( aLayer ) != aPad.GetShape( F_Cu );       break;
++                case COL_SIZE_X: differs |= aPad.GetSize( aLayer ).x != aPad.GetSize( F_Cu ).x;     break;
++                case COL_SIZE_Y: differs |= aPad.GetSize( aLayer ).y != aPad.GetSize( F_Cu ).y;     break;
++                default:                                                                            break;
++                }
++            } );
++
++    if( differs )
++        return INDETERMINATE_STATE;
++
++    // (no drill is blank rather than zero)
++    if( ( aCol == COL_DRILL_X && aPad.GetDrillSize().x <= 0 ) || ( aCol == COL_DRILL_Y && aPad.GetDrillSize().y <= 0 ) )
++        return wxEmptyString;
++
++    return formatter.Format( aPad, aCol );
++}
++
++
++std::vector<std::vector<wxString>> PAD_TABLE::Export( const std::vector<PAD*>& aPads, UNITS_PROVIDER& aUnitsProvider )
++{
++    PAD_INFO_FORMATTER formatter( aUnitsProvider, false, COLUMN_FORMATTER::BOOL_FORMAT::TRUE_FALSE,
++                                  NULL_REPORTER::GetInstance() );
++
++    std::vector<std::vector<wxString>> table;
++    table.reserve( aPads.size() + 1 );
++
++    std::vector<wxString>& header = table.emplace_back();
++
++    for( int col = 0; col < COL_COUNT; ++col )
++        header.emplace_back( wxGetTranslation( GetColLabel( static_cast<COLS>( col ) ) ) );
++
++    for( const PAD* pad : aPads )
++    {
++        std::vector<wxString>& row = table.emplace_back();
++
++        for( int col = 0; col < COL_COUNT; ++col )
++            row.emplace_back( formatter.Format( *pad, col ) );
++    }
++
++    return table;
++}
++
++
++std::vector<COLS> PAD_TABLE::ImportColumns( const std::vector<wxString>& aHeader, REPORTER& aReporter )
++{
++    std::vector<COLS> cols;
++    wxArrayString     unknownHeaders;
++
++    for( const wxString& label : aHeader )
++    {
++        cols.push_back( GetColForLabel( label ) );
++
++        if( cols.back() == COL_COUNT )
++            unknownHeaders.push_back( label );
++    }
++
++    if( !unknownHeaders.IsEmpty() )
++    {
++        wxString msg = wxString::Format( _( "Unknown columns in data: %s. These columns will be ignored." ),
++                                         AccumulateDescriptions( unknownHeaders ) );
++        aReporter.Report( msg, RPT_SEVERITY_WARNING );
++    }
++
++    return cols;
++}
++
++
++PAD_TABLE::IMPORTED PAD_TABLE::Import( const std::vector<std::vector<wxString>>& aData, const std::vector<COLS>& aCols,
++                                       const std::vector<PAD*>& aPads, bool aReplace, FOOTPRINT& aFootprint,
++                                       UNITS_PROVIDER& aUnitsProvider )
++{
++    PAD_INFO_FORMATTER fmt( aUnitsProvider, false, COLUMN_FORMATTER::BOOL_FORMAT::TRUE_FALSE,
++                            NULL_REPORTER::GetInstance() );
++    IMPORTED           result;
++
++    // Group the current pads by pad number so each imported row can be rematched with a single map
++    // lookup rather than a linear scan.
++    // Buckets keep the given order, so this is stable as we'll match in that order.
++    std::map<wxString, std::vector<PAD*>> padsByNumber;
++
++    for( PAD* pad : aPads )
++        padsByNumber[pad->GetNumber()].push_back( pad );
++
++    const size_t numberCol = std::find( aCols.begin(), aCols.end(), COL_NUMBER ) - aCols.begin();
++
++    for( size_t i = 1; i < aData.size(); ++i )
++    {
++        const std::vector<wxString>& cells = aData[i];
++
++        // Decide whether to create a new pad or update an existing one based on the
++        // "replace existing" option and the pad number.
++        PAD* padToUpdate = nullptr;
++
++        if( aReplace && numberCol < cells.size() && !cells[numberCol].IsEmpty() )
++        {
++            auto bucketIt = padsByNumber.find( cells[numberCol] );
++
++            if( bucketIt != padsByNumber.end() && !bucketIt->second.empty() )
++            {
++                padToUpdate = bucketIt->second.front();
++                bucketIt->second.erase( bucketIt->second.begin() );
++                result.changed.push_back( padToUpdate );
++            }
++        }
++
++        // We are adding a new pad, not updating an existing one.
++        if( !padToUpdate )
++            padToUpdate = result.added.emplace_back( std::make_unique<PAD>( &aFootprint ) ).get();
++
++        for( size_t j = 0; j < std::min( aCols.size(), cells.size() ); ++j )
++        {
++            if( aCols[j] != COL_COUNT )
++                fmt.UpdatePad( *padToUpdate, cells[j], aCols[j] );
++        }
++    }
++
++    if( aReplace )
++    {
++        for( const auto& [number, pads] : padsByNumber )
++            result.unmatched.insert( result.unmatched.end(), pads.begin(), pads.end() );
++    }
++
++    return result;
++}
+diff --git a/pcbnew/pad_table.h b/pcbnew/pad_table.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ddafaa4509e5005d272f8a481cb96e71e12c6995
+--- /dev/null
++++ b/pcbnew/pad_table.h
+@@ -0,0 +1,122 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++
++#pragma once
++
++#include <memory>
++#include <vector>
++
++#include <column_formatter.h>
++#include <padstack.h>
++
++class FOOTPRINT;
++class PAD;
++
++
++/**
++ * The pad table's values and CSV data, apart from the grid that shows them.  A row is a pad.
++ */
++namespace PAD_TABLE
++{
++enum COLS
++{
++    COL_NUMBER = 0,
++    COL_TYPE,
++    COL_SHAPE,
++    COL_POS_X,
++    COL_POS_Y,
++    COL_SIZE_X,
++    COL_SIZE_Y,
++    COL_DRILL_X,
++    COL_DRILL_Y,
++    COL_P2D_LENGTH,
++    COL_P2D_DELAY,
++
++    COL_COUNT // keep as last
++};
++
++/// The label for a given column in the pad table.  This string is NOT translated.
++wxString GetColLabel( COLS aCol );
++
++/// The column with the label (translated or not), or COL_COUNT.
++COLS GetColForLabel( const wxString& aStr );
++
++/// What a pad's cell shows: the value, or INDETERMINATE_STATE where the padstack's layers differ.
++wxString GetValue( const PAD& aPad, COLS aCol, UNITS_PROVIDER& aUnitsProvider );
++
++PAD_SHAPE ShapeFromString( const wxString& aShape );
++
++/// Set the pad's type by name, with the layers a pad that becomes that type gets.
++void SetPadType( PAD& aPad, const wxString& aType );
++
++bool DrillsAreEditable( const PAD& aPad );
++
++/// Pads as a table, for a CSV file.
++std::vector<std::vector<wxString>> Export( const std::vector<PAD*>& aPads, UNITS_PROVIDER& aUnitsProvider );
++
++/// The columns of a table (a CSV file's) by its first row, COL_COUNT for those that aren't the pad table's.
++std::vector<COLS> ImportColumns( const std::vector<wxString>& aHeader, REPORTER& aReporter );
++
++struct IMPORTED
++{
++    std::vector<PAD*>                 changed;      ///< existing pads that were updated
++    std::vector<std::unique_ptr<PAD>> added;        ///< new pads, not in the footprint yet
++    std::vector<PAD*>                 unmatched;    ///< existing pads to remove, when replacing them
++};
++
++/**
++ * The pads of a table (a CSV file's).
++ *
++ * The pad table does not and cannot capture the full glory of a PAD object (for example a custom pad's
++ * custom shape). So, when we are re-importing pads and "replacing existing", we attempt to rematch the
++ * imported pads to the existing ones by pad number. If a match is found, we update the existing pad with
++ * the imported data. If no match is found, we add the imported pad as a new pad. If "replace existing" is
++ * not selected, we simply add the imported pads as new pads.
++ */
++IMPORTED Import( const std::vector<std::vector<wxString>>& aData, const std::vector<COLS>& aCols,
++                 const std::vector<PAD*>& aPads, bool aReplace, FOOTPRINT& aFootprint, UNITS_PROVIDER& aUnitsProvider );
++} // namespace PAD_TABLE
++
++
++/**
++ * Class that handles conversion of various pad data fields into strings for display in the
++ * UI or serialisation to formats like CSV.
++ *
++ * This is the footprint editor partner to @ref PIN_INFO_FORMATTER
++ */
++class PAD_INFO_FORMATTER : public COLUMN_FORMATTER
++{
++public:
++    PAD_INFO_FORMATTER( UNITS_PROVIDER& aUnitsProvider, bool aIncludeUnits, BOOL_FORMAT aBoolFormat,
++                        REPORTER& aReporter ) :
++            COLUMN_FORMATTER( aUnitsProvider, aIncludeUnits, aBoolFormat, aReporter )
++    {
++    }
++
++    wxString Format( const PAD& aPad, int aFieldId ) const;
++
++    /**
++     * Update the pad from the given col/string.
++     *
++     * How much this should follow the format is debatable, but for now it's fairly permissive
++     * (e.g. bools import as 0/1 and no/yes).
++     */
++    void UpdatePad( PAD& aPad, const wxString& aValue, int aFieldId ) const;
++};
