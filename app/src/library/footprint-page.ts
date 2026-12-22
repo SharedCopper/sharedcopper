@@ -95,6 +95,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
       if (items.length && itemInfo.hidden) itemInfo.closest(".lib-panel")?.scrollTo(0, 0);
       panel.select(items.map((i) => i.kiid));
     },
+    onTool: (tool) => renumberBtn.setAttribute("aria-pressed", String(tool === "renumber")),
     onGrid: (label) => (gridBtn.textContent = `Grid: ${label}`),
     focusProperties: () => itemInfo.querySelector<HTMLElement>("input, button")?.focus(),
     padTable: () => void openPadTable(),

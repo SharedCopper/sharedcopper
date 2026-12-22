@@ -54,8 +54,9 @@ export class RenumberPads implements ToolHandler {
     const step = new Entry("Numbering step", "count", this.step);
     const start = async () => {
       const [from, by] = [first.value(), step.value()];
-      if (from === null || from < 0 || by === null || by < 1) {
-        shell.error.textContent = "The first number must be 0 or more, and the step 1 or more.";
+      const wrong = [(from === null || from < 0) && "The first pad number must be 0 or more.", (by === null || by < 1) && "The numbering step must be 1 or more."];
+      if (from === null || by === null || wrong.some(Boolean)) {
+        shell.error.textContent = wrong.filter(Boolean).join(" ");
         return false;
       }
       this.prefix = prefix.value.trim();
@@ -68,7 +69,7 @@ export class RenumberPads implements ToolHandler {
       h("label", { className: "field" }, h("span", { text: "Pad name prefix" }), prefix),
       first.el,
       step.el,
-      h("p", { className: "dlg-note", text: "Then click pads, or drag over them, in the order they get their numbers." }),
+      h("p", { className: "dlg-note", text: "After you click Start, click pads or drag over them, in order." }),
     );
     shell.dialog.addEventListener("close", () => shell.dialog.remove());
     const closed = shell.closed();

@@ -62,6 +62,7 @@ export interface FootprintToolsDeps {
   status(text: string): void;
   onSelection(items: ItemInfo[]): void;
   onGrid(label: string): void;
+  onTool(tool: FootprintTool): void;
   /** The selection's properties, for the keyboard. */
   focusProperties(): void;
   padTable(): void;
@@ -193,6 +194,7 @@ export class FootprintTools {
   private sync() {
     const editable = this.d.editable();
     this.bar.sync(this.tool, (t) => t === "" || t === "measure" || editable);
+    this.d.onTool(this.tool);
     this.syncHint();
   }
 
@@ -202,8 +204,8 @@ export class FootprintTools {
     hint.hidden = !(renumber || this.tool === "measure");
     this.cancelRenumber.hidden = !renumber;
     this.hintText.textContent = renumber
-      ? `Renumber Pads: click pads, or drag over them. The next is ${this.renumber.next}. Click a pad again to take its number back.`
-      : "Measure Tool: click or drag. Shift measures in 45° steps, and Esc clears the ruler.";
+      ? `Renumber Pads: Click pads or drag over them. Next: ${this.renumber.next}. Click a numbered pad again to free its number.`
+      : "Measure Tool: Click or drag. Hold Shift for 45° steps. Esc clears the ruler.";
     this.d.redraw();
   }
 

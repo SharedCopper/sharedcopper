@@ -432,9 +432,11 @@ bool common( const std::vector<BOARD_ITEM*>& aItems, const wxString& aName, json
     for( BOARD_ITEM* item : aItems )
     {
         PROPERTY_BASE* prop = pm.GetProperty( item, aName );
+        const BOARD*   board = item->GetBoard();
+        const bool     inLibrary = board && board->IsFootprintHolder();
 
         if( !prop || !pm.IsAvailableFor( TYPE_HASH( *item ), prop, item ) || prop->IsHiddenFromPropertiesManager()
-            || prop->IsHiddenFromDesignEditors() )
+            || ( inLibrary ? prop->IsHiddenFromLibraryEditors() : prop->IsHiddenFromDesignEditors() ) )
         {
             return false;
         }
@@ -740,7 +742,7 @@ std::string SHAREDCOPPER::BoardSetItemProperties( int aBoard, const std::string&
                         PROPERTY_BASE* prop = pm.GetProperty( item, wxString::FromUTF8( name ) );
 
                         // pcbnew's panel moves the footprint for a pad's position (free pads aside)
-                        if( item->Type() == PCB_PAD_T && parent && value.is_number()
+                        if( item->Type() == PCB_PAD_T && parent && !board->IsFootprintHolder() && value.is_number()
                             && ( name == "Position X" || name == "Position Y" ) )
                         {
                             VECTOR2I at = item->GetPosition();

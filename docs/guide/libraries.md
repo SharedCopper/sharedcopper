@@ -239,7 +239,7 @@ With whole footprints, you can do this:
 
 - **New Footprint…** makes an empty footprint with the name you enter.
 - **Duplicate** copies a footprint with everything in it, under the same name with `_copy` added.
-- **Copy** (`Ctrl+C`) puts a footprint on the clipboard. **Paste Footprint** (`Ctrl+V`) adds it to the library that's
+- **Copy** (`Ctrl+C` in the list) puts a footprint on the clipboard. **Paste Footprint** (`Ctrl+V`) adds it to the library that's
   open, with `_copy` added to its name if the library already has one with that name. It works between projects, and
   it's how to get your own copy of a footprint from one of KiCad's libraries. In desktop KiCad you can paste it on a
   board, and a footprint you copy from a board there can be pasted here.
@@ -260,48 +260,57 @@ Footprints already on a board don't change when their library does. To refresh o
 
 The toolbar above the canvas adds pads: **Add Through-Hole Pad**, **Add SMD Pad**, **Add NPTH Pad** (a hole without
 plating), and **Add Paste Aperture Pad** (an opening in the paste stencil, without copper). **Add Pad** repeats the last
-kind. The new pad follows the pointer, with the next free number. Click to place it, and click again for the next one.
-Press `Esc` when you're done.
+pad you placed or copied to the defaults (see below). The new pad follows the pointer, with the next free number. Click
+to place it, and click again for the next one. Press `Esc` when you're done.
 
 Click a pad to select it, or drag a box around several. `Shift` adds to the selection. The panel on the right shows the
-properties of what's selected. Most keys are KiCad's:
+properties of what's selected. With several pads selected, a change there goes to all of them. Right-click for the
+commands. Most keys are KiCad's:
 
 - `M`, or drag: move the selection. Hold `Shift` (not `Ctrl`, as in KiCad) to ignore the grid.
-- `R` and `Shift+R`: rotate. `F`: flip to the other side. They also work while you move or place a pad.
+- `R` and `Shift+R`: rotate. `F` (**Change Side / Flip**): flip to the other side. They also work while you move or
+  place a pad.
 - `E`, or a double click: [**Pad Properties**](board-editor.md#pad-properties), as on a board, but without a net.
-- `Ctrl+D`: duplicate. `Ctrl+Shift+D`: duplicate, with the next free numbers.
-- `Delete`: delete the selection.
+- `Ctrl+D` (**Duplicate**): copy the selection. The copies keep their numbers.
+- `Ctrl+Shift+D` (**Duplicate and Increment**): the same, but the copies get the next free numbers.
+- `Delete` or `Backspace`: delete the selection.
 
 The [shortcuts page](shortcuts.md#footprint-editor) has all of them.
 
 Drag a corner or an edge of a selected pad to resize it. Text and graphics can be selected, moved, copied, and deleted
 the same way. You can't draw new ones here yet.
 
-To give several pads the same shape and size, select the pad that has them and choose **Copy Pad Properties to
-Default** in the panel. Then select the others and choose **Paste Default Pad Properties to Selected**. **Push Pad
-Properties to Other Pads…** does it for all pads of the footprint, or only for pads of the same shape, layers, or type.
+To give several pads the properties of another, such as its shape and size, select that pad and choose **Copy Pad
+Properties to Default** in the panel. Then select the others and choose **Paste Default Pad Properties to Selected**.
 
-What you copy can go into another footprint, another library, or desktop KiCad. A pasted selection follows the pointer
-until you click. To paste a whole footprint as a new one, click the list first.
+**Push Pad Properties to Other Pads…** does it for all pads of the footprint at once. It skips pads that differ in
+shape, size, layers, orientation, or type. To change those pads too, turn off the switch for what differs.
 
-The button with the grid's size sets the grid, and `N` switches to the next one. **Measure Tool** measures between two
-points.
+What you copy can go into another footprint, another library, or desktop KiCad. Pasted items follow the pointer until you
+click. A whole footprint, copied from the list, is pasted into the library as a new one.
+
+The button with the grid's size sets the grid, and `N` switches to the next one.
+
+**Measure Tool** (`Ctrl+Shift+M`) measures between two points: click both, or drag. Hold `Shift` to measure in 45° steps.
+Press `Esc` to clear the ruler, and again to stop.
 
 ### Renumber pads
 
 1. Click **Renumber Pads…**.
-2. Enter the first number, a prefix if you want one (such as `A` for `A1`, `A2`, and so on), and the step between
-   numbers. Click **Start**.
-3. Click the pads in the order they get their numbers, or drag over them. Click a pad again to take its number back. The
-   next pad gets that number.
-4. Press `Enter`, or click **Done**. `Esc` leaves the pads as they were.
+2. Enter a **Pad name prefix** if you want one (such as `A` for `A1`, `A2`, and so on), the **First pad number**, and the
+   **Numbering step**. Click **Start**.
+3. Click the pads in order, or drag over them. Click a numbered pad again to free its number for the next pad.
+4. Press `Enter`, double-click, or click **Done** to apply the numbers. Starting another tool applies them too. `Esc` or
+   **Cancel** leaves the pads as they were.
 
 ### Pad table
 
 **Pad Table…** lists the footprint's pads in rows, with their type, shape, position, size, and hole. Double-click a cell
-(or press `Enter`) to edit it, and click a heading to sort. You can also paste cells from a spreadsheet.
+(or press `Enter`) to edit it, and click a heading to sort. **Add Pad** adds a row, and **Delete Pad** deletes the rows
+you check. You can also paste cells from a spreadsheet. **Columns** shows or hides columns, such as the pad-to-die length.
 
-**Import and export** reads and writes the pads as CSV, in the format of desktop KiCad's pad table.
+**Import and export** reads and writes the pads as CSV, in the format of desktop KiCad's pad table. An import adds pads
+to those in the table. To replace them, turn on **Replace all pads** first.
 
 Nothing changes in the footprint until you click **OK**, and one undo takes it all back. If someone else edits the
 footprint while your table is open, their changes stay, except in cells you changed too.

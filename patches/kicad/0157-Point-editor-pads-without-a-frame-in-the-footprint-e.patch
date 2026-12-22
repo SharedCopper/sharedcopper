@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 22 Dec 2026 00:01:37 -0800
+Subject: [PATCH] Point editor: pads without a frame, in the footprint editor
+
+HostBegin() turned every pad away, though the footprint editor's point
+editor has handles for them and needs no frame to move those.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/pcb_point_editor.cpp | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/pcbnew/tools/pcb_point_editor.cpp b/pcbnew/tools/pcb_point_editor.cpp
+index bb7b34bebe82597c8beca385b00083358b05803e..99fc71c38215c16de6eacf5ab0bf51d57a8e7d58 100644
+--- a/pcbnew/tools/pcb_point_editor.cpp
++++ b/pcbnew/tools/pcb_point_editor.cpp
+@@ -5670,11 +5670,14 @@ bool PCB_POINT_EDITOR::HostBegin()
+     if( !m_selectionTool || m_inPointEditorTool || !editCanBegin() )
+         return false;
+ 
+-    // Graphic shapes, text boxes, dimensions, reference images, zones and generators (a tuning
+-    // pattern's ends, a via stitch area's outline) only: the other items' edits run actions and
+-    // dialogs that need a frame
++    // Graphic shapes, text boxes, dimensions, reference images, zones, generators (a tuning
++    // pattern's ends, a via stitch area's outline) and, in the footprint editor, pads only: the
++    // other items' edits run actions and dialogs that need a frame
+     for( EDA_ITEM* selItem : m_selectionTool->GetSelection() )
+     {
++        if( selItem->Type() == PCB_PAD_T && m_isFootprintEditor )
++            continue;
++
+         if( selItem->Type() != PCB_SHAPE_T && selItem->Type() != PCB_TEXTBOX_T
+                 && selItem->Type() != PCB_GENERATOR_T && BaseType( selItem->Type() ) != PCB_DIMENSION_T
+                 && selItem->Type() != PCB_REFERENCE_IMAGE_T && selItem->Type() != PCB_ZONE_T )

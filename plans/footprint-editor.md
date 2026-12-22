@@ -113,7 +113,7 @@ KiCad needs no patch for it.
 
 ## Steps for increment 2
 
-- [x] Core `fp_pads.{h,cpp}`: the pad tools, the pad table, Renumber Pads; KiCad patches 0154 to 0156
+- [x] Core `fp_pads.{h,cpp}`: the pad tools, the pad table, Renumber Pads; KiCad patches 0154 to 0157
 - [x] Core: selection, moves, Pad Properties, and the clipboard inside a footprint; native scripts on 17 libraries
 - [x] Page: `footprint-tools.ts`, `pad-table.ts` (one grid with the pin table: `part-table.ts`), `renumber-pads.ts`
 - [ ] Browser tests P1 to P7 in `footprint-editor.mjs`; `library-editor` still green

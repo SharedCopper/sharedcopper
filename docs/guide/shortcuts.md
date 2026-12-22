@@ -280,13 +280,13 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `M` | Move selection or item under pointer (hold `Shift` to ignore the grid) |
 | `R` | Rotate 90° counter-clockwise (in place, while moving, or while placing a pad) |
 | `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing a pad) |
-| `F` | Flip to the other side (in place, while moving, or while placing a pad) |
-| `Delete` | Delete selection or item under pointer |
+| `F` | Change Side / Flip (in place, while moving, or while placing a pad) |
+| `Delete` or `Backspace` | Delete selection or item under pointer |
 | `Ctrl+C` | Copy selection or item under pointer; in the list, copy the footprint |
 | `Ctrl+X` | Cut selection or item under pointer |
-| `Ctrl+V` | Paste at pointer; in the list, paste a footprint |
-| `Ctrl+D` | Duplicate selection or item under pointer |
-| `Ctrl+Shift+D` | Duplicate selected pads with the next free numbers |
+| `Ctrl+V` | Paste copied items at pointer, or a copied footprint into the library |
+| `Ctrl+D` | Duplicate selection or item under pointer (pads keep their numbers) |
+| `Ctrl+Shift+D` | Duplicate and Increment: pads get the next free numbers |
 | `Enter` | Finish Renumber Pads |
 | `Ctrl+Shift+M` | Measure Tool |
 | `N` | Switch to the next grid |

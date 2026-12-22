@@ -9,9 +9,12 @@
 #include "collab.h"
 #include "fp_library.h"
 #include "fp_pads.h"
+#include "item_properties.h"
 #include "library_script.h"
 #include "pcb_drawing.h"
+#include "point_edit.h"
 #include "sch_collab.h"
+#include "selection.h"
 #include "viewer.h"
 
 #include <kiid.h>
@@ -67,9 +70,16 @@ std::vector<std::string> itemsNamed( int aLib, const json& aStep )
 }
 
 
-/// The items a step is about, on the footprint shown: "items": [[class, ref ("" for all)], ...], as KIIDs
+/// What the last "place" step placed
+std::string g_placed;
+
+
+/// The items a step is about, on the footprint shown: "items": [[class, ref ("" for all)], ...], or "placed", as KIIDs
 json shownItems( int aLib, const json& aStep )
 {
+    if( aStep["items"] == "placed" )
+        return json::array( { g_placed } );
+
     const std::string shown = FpLibShown( aLib );
     json              found = json::array();
 
@@ -121,6 +131,40 @@ json moved( int aLib, const json& aStep )
 }
 
 
+/// The first handle of the selected "items", dragged by "dx", "dy"
+json handleDragged( int aLib, const json& aStep, json& aRow )
+{
+    const int board = FpLibBoard( aLib );
+    SelectionSet( board, shownItems( aLib, aStep ).dump() );
+    json state = json::parse( PointEditBegin( board ) );
+    aRow["handles"] = state["points"].size();
+
+    if( state["points"].empty() )
+        return { { "ok", false }, { "error", "no handles" } };
+
+    const double x = state["points"][0][0], y = state["points"][0][1];
+    const double dx = aStep["dx"], dy = aStep["dy"];
+    json         ops = json::array();
+
+    for( const auto& [type, part] : std::vector<std::pair<std::string, double>>{
+                 { "motion", 0 }, { "down", 0 }, { "drag", 0.5 }, { "drag", 1 }, { "up", 1 } } )
+    {
+        state = json::parse( PointEditEvent(
+                board, json{ { "type", type }, { "x", x + dx * part }, { "y", y + dy * part } }.dump() ) );
+
+        if( !state["ok"] )
+            return state;
+
+        for( const json& op : state.value( "ops", json::array() ) )
+            ops.push_back( op );
+    }
+
+    SelectionSet( board, "[]" );
+    PointEditBegin( board );
+    return { { "ok", true }, { "ops", ops } };
+}
+
+
 /// Add Pad with a click at "at": what the click committed
 json placed( int aLib, const json& aStep, json& aRow )
 {
@@ -141,6 +185,10 @@ json placed( int aLib, const json& aStep, json& aRow )
     pointer["type"] = "click";
     reply = json::parse( PcbDrawEvent( board, pointer.dump() ) );
     PcbDrawEvent( board, R"({"type": "action", "action": "cancel"})" );
+
+    for( const json& op : reply.value( "ops", json::array() ) )
+        g_placed = op["kiid"];
+
     return { { "ok", reply["ok"] }, { "ops", reply.value( "ops", json::array() ) } };
 }
 
@@ -480,6 +528,15 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
         else if( what == "flip" )
         {
             result = json::parse( EditFlip( FpLibBoard( me ), shownItems( me, step ).dump() ) );
+        }
+        else if( what == "set" )
+        {
+            result = json::parse( BoardSetItemProperties(
+                    FpLibBoard( me ), json{ { "kiids", shownItems( me, step ) }, { "values", step["values"] } }.dump() ) );
+        }
+        else if( what == "handle" )
+        {
+            result = handleDragged( me, step, row );
         }
         else if( what == "erase" )
         {

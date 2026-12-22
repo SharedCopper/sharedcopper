@@ -635,3 +635,19 @@
 .combo-option[aria-selected="true"] {
   background: var(--accent-soft);
 }
+
+/* A tool's hint takes only the room it needs: the drawing goes on around it */
+.lib-stage .sch-draw-hint {
+  right: auto;
+  max-width: calc(100% - 16px);
+}
+
+.lib-stage .draw-hint-text,
+.lib-stage .draw-hint-status {
+  flex: 0 1 auto;
+}
+
+/* (Whole numbers have no unit to leave room for) */
+#renumber-pads .entry-box .unit {
+  display: none;
+}

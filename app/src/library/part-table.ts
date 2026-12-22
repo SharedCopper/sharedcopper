@@ -140,7 +140,7 @@ export class PartTable<View> {
     const r = await this.step({ op: "open", ...this.d.view, ...this.sort });
     if (!r.ok) {
       this.shell.dialog.remove();
-      return this.d.status(r.error ?? "The table didn't open.");
+      return this.d.status(r.error ?? `Couldn't open the ${this.d.noun} table.`);
     }
     this.renderColumns();
     this.shell.open();
@@ -151,7 +151,7 @@ export class PartTable<View> {
   step(s: TableStep<View>): Promise<TableState> {
     const run = async () => {
       const r = await this.d.request(s);
-      this.shell.error.textContent = r.ok ? "" : sentence(r.error ?? "That didn't work");
+      this.shell.error.textContent = r.ok ? "" : sentence(r.error ?? "The change couldn't be applied");
       this.note.textContent = r.message?.trim() ?? "";
       if (!r.ok) return r;
       if (r.columns) this.columns = r.columns;
@@ -469,7 +469,7 @@ export class PartTable<View> {
       try {
         csv = await navigator.clipboard.readText();
       } catch {
-        this.shell.error.textContent = "The browser blocked the clipboard. Choose a file instead.";
+        this.shell.error.textContent = "The browser blocked the clipboard. Use Import File… instead.";
         return;
       }
       await take(csv);
@@ -478,9 +478,9 @@ export class PartTable<View> {
       h(
         "div",
         { className: "part-table-bar", role: "group", "aria-label": "Import" },
+        replace.el,
         h("button", { type: "button", text: "Import File…", onclick: () => file.click() }),
         h("button", { type: "button", text: "Import from Clipboard", onclick: () => void pasted() }),
-        replace.el,
         file,
       ),
     );
