@@ -721,7 +721,7 @@ export class PadDialog {
 
   private async check() {
     const seq = ++this.checkSeq;
-    const r = await this.deps.client.request("sharedcopper.edit.v1.SetPadProperties", { kiid: this.kiid, controls: this.request(), check: true });
+    const r = await this.deps.client.request("sharedcopper.edit.v1.SetPadProperties", { kiid: this.kiid, controls: this.request(), orig: this.orig!, check: true });
     if (seq !== this.checkSeq || !this.shown) return;
     this.errors = r.errors ?? (r.error ? [r.error] : []);
     this.warnings = r.warnings ?? [];
@@ -743,7 +743,7 @@ export class PadDialog {
     let errors: string[] = [];
     let warnings: string[] = [];
     const r = await this.deps.session.edit(async () => {
-      const result = await this.deps.client.request("sharedcopper.edit.v1.SetPadProperties", { kiid: this.kiid, controls });
+      const result = await this.deps.client.request("sharedcopper.edit.v1.SetPadProperties", { kiid: this.kiid, controls, orig: this.orig! });
       errors = result.errors ?? [];
       warnings = result.warnings ?? [];
       return result;

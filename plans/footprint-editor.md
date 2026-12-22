@@ -131,6 +131,8 @@ KiCad needs no patch for it.
 - **Renumber Pads** ends with one edit when another tool starts, as in KiCad. A drag numbers pads in the order the pointer
   meets them. The step is at least 1, and the first number at least 0.
 - **The pad table** refuses a size of 0. OK merges with what others changed meanwhile, as the pin table does.
+- **OK in Pad Properties applies only what was changed in it** (on boards too). KiCad writes every control back, which
+  with two people undoes the other's change.
 
 ## Findings
 
@@ -149,6 +151,12 @@ KiCad needs no patch for it.
   that wasn't.
 - Gemini 4 Neon on the guide and messages (2026-12-21): most taken. Not taken: sending people to desktop KiCad to edit
   a footprint's inside, which comes back as a `_copy`.
+- Gemini 4 Neon on the pad tools' text and screens (2026-12-21): most taken. Not taken: hiding the hole rows, renaming
+  copper layers, and the like, which are KiCad's; a line naming the source pad in Push Pad Properties; right-aligned
+  numbers in the table; Ctrl in the Measure Tool's hint.
+- The properties panel put the text of the focused entry back after every change, so leaving the entry sent the old
+  value again, over someone else's. Only text that is still being typed is kept now.
+- A pad's handle is grabbed only once the pointer is known to be on it: a test waits for `pointEditor.hovered`.
 
 - `DOCKER_CONFIG` pointing at a folder of one's own hides the buildx plugin, and the gate's image builds then fail
   ("BuildKit is enabled but the buildx component is missing"): link `cli-plugins` into that folder.

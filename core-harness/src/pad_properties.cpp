@@ -1083,6 +1083,83 @@ bool applyControls( PAD* aPreview, const json& aControls, const BOARD& aBoard, s
 }
 
 
+/**
+ * The controls to apply to a pad that others may have changed since the dialog opened: what the person changed
+ * (@a aMine against @a aOrig), and the pad's own for the rest (@a aNow).
+ */
+json mergeControls( const json& aMine, const json& aOrig, const json& aNow, const BOARD& aBoard )
+{
+    auto mergeKeys = []( const json& aM, const json& aO, const json& aN )
+    {
+        json out = aM;
+
+        for( const auto& [key, now] : aN.items() )
+        {
+            if( aM.contains( key ) && aO.contains( key ) && aM[key] == aO[key] )
+                out[key] = now;
+        }
+
+        return out;
+    };
+
+    auto layerOf = []( const json& aControls, const json& aId ) -> const json*
+    {
+        auto layers = aControls.find( "layers" );
+
+        if( layers == aControls.end() || !layers->is_array() )
+            return nullptr;
+
+        for( const json& layer : *layers )
+        {
+            if( layer.is_object() && layer.contains( "layer" ) && layer["layer"] == aId )
+                return &layer;
+        }
+
+        return nullptr;
+    };
+
+    json out = mergeKeys( aMine, aOrig, aNow );
+
+    // (A group of controls: each of its own)
+    for( const char* group : { "teardrops", "postMachiningTop", "postMachiningBottom", "backdrillTop", "backdrillBottom" } )
+    {
+        if( aMine.contains( group ) && aOrig.contains( group ) && aNow.contains( group ) && aMine[group].is_object()
+            && aOrig[group].is_object() )
+        {
+            out[group] = mergeKeys( aMine[group], aOrig[group], aNow[group] );
+        }
+    }
+
+    const std::string mode = out.value( "padstackMode", "normal" );
+    const std::vector<PCB_LAYER_ID> allowed = editLayers( mode == "frontInnerBack" ? PADSTACK::MODE::FRONT_INNER_BACK
+                                                          : mode == "custom"       ? PADSTACK::MODE::CUSTOM
+                                                                                   : PADSTACK::MODE::NORMAL,
+                                                          aBoard );
+    json layers = json::array();
+
+    if( aMine.contains( "layers" ) && aMine["layers"].is_array() )
+    {
+        for( const json& mine : aMine["layers"] )
+        {
+            if( !mine.is_object() || !mine.contains( "layer" ) )
+                continue;
+
+            // (Someone else's padstack mode may not have the layer any more)
+            if( std::find( allowed.begin(), allowed.end(), intOf( mine, "layer", -1 ) ) == allowed.end() )
+                continue;
+
+            const json* orig = layerOf( aOrig, mine["layer"] );
+            const json* now = layerOf( aNow, mine["layer"] );
+
+            layers.push_back( orig && now ? mergeKeys( mine, *orig, *now ) : mine );
+        }
+    }
+
+    out["layers"] = layers;
+    return out;
+}
+
+
 /// padValuesOK(): PAD_UTILS::CheckPad() as the dialog reports it
 void checkPad( const PAD& aPreview, json& aErrors, json& aWarnings )
 {
@@ -1142,15 +1219,20 @@ std::string SHAREDCOPPER::BoardSetPadProperties( int aBoard, const std::string& 
     json   in = json::parse( aJson, nullptr, false );
 
     if( !board || !in.is_object() || !in.contains( "controls" ) || !in["controls"].is_object() )
-        return err( "{kiid, controls, check?}" ).dump();
+        return err( "{kiid, controls, orig?, check?}" ).dump();
 
     PAD* pad = resolvePad( *board, in.value( "kiid", "" ) );
 
     if( !pad )
         return err( "no pad " + in.value( "kiid", "" ) ).dump();
 
-    const json&          controls = in["controls"];
     std::unique_ptr<PAD> preview = makePreview( *pad, *board );
+    json                 controls = in["controls"];
+
+    // What the dialog opened with: someone else's change since then stays
+    if( in.contains( "orig" ) && in["orig"].is_object() )
+        controls = mergeControls( controls, in["orig"], controlsOf( *pad, *preview, *board ), *board );
+
     std::string          error;
     json                 errors = json::array(), warnings = json::array();
 

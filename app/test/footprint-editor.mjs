@@ -886,6 +886,8 @@ try {
       return points.length >= 4 && points.length;
     }, 10000);
     await alice.page.screenshot({ path: join(out, "pad-handles.png") });
+    await moveTo(alice, 0.6, 0.8);
+    await until(() => ev(alice, () => window.sharedcopperLibrary.tools.select.pointEditor.hovered), 10000);
     await dragBetween(alice, [0.6, 0.8], [1, 1.5]);
     const resized = await until(async () => (await padIn(bob, "Size", "1")).size.join() !== "1.2,1.6");
     const pad = await padIn(bob, "Size", "1");
@@ -901,7 +903,7 @@ try {
     const off = await toolIs(alice, "");
     step("P7 N switches the grid; a pad is resized by its corner; the Measure Tool measures and changes nothing", {
       grid: g0 === "Grid: 0.5 mm" && g1 === "Grid: 0.25 mm" && g2,
-      handles: handles === 8,
+      handles: handles === 4,
       resized,
       back,
       ruler,

@@ -3183,8 +3183,9 @@ export interface Requests {
   "sharedcopper.edit.v1.ReferenceImageProperties": [{ kiid: string }, ReferenceImageDialog];
   /** "confirm": pcbnew's "very large" question (nothing changed): asked again with confirmLarge. */
   "sharedcopper.edit.v1.SetReferenceImageProperties": [{ kiid: string; controls: ReferenceImageControls }, EditResult & { confirm?: string }];
+  /** With orig (the controls the dialog opened with), only what differs from it is applied: others' changes since then stay. */
   "sharedcopper.edit.v1.SetPadProperties": [
-    { kiid: string; controls: PadControls; check?: boolean },
+    { kiid: string; controls: PadControls; orig?: PadControls; check?: boolean },
     EditResult & { errors?: string[]; warnings?: string[]; controls?: PadControls; info?: PadDialogInfo },
   ];
   "sharedcopper.edit.v1.PadSettings": [PadSettingsRequest, EditResult & { buffer?: PadBuffer; count?: number }];

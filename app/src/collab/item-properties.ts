@@ -36,6 +36,8 @@ export class ItemProperties {
   private readonly body = document.createElement("div");
   private readonly menu: PopupMenu;
   private request = 0;
+  /** What each entry's item has, or was last given: text that differs is still being typed. */
+  private readonly applied = new WeakMap<HTMLInputElement, string>();
 
   constructor(
     private readonly deps: ItemPropertiesDeps,
@@ -95,7 +97,9 @@ export class ItemProperties {
   private render(title: string) {
     // (the field being typed in keeps its text and the focus)
     const focused = document.activeElement instanceof HTMLInputElement && this.body.contains(document.activeElement) ? document.activeElement.dataset.prop : undefined;
-    const typed = focused ? (document.activeElement as HTMLInputElement).value : "";
+    const field = focused ? (document.activeElement as HTMLInputElement) : undefined;
+    // (what was only looked at, or is applied already, follows the item: typed text is what differs from it)
+    const typed = field && field.value !== this.applied.get(field) ? field.value : undefined;
     const out: HTMLElement[] = [Object.assign(document.createElement("div"), { className: "props-title", textContent: title })];
     const actions = this.deps.actions?.();
     if (actions) out.push(actions);
@@ -122,7 +126,7 @@ export class ItemProperties {
       const input = this.body.querySelector<HTMLInputElement>(`input[data-prop="${CSS.escape(focused)}"]`);
       if (input) {
         input.focus();
-        input.value = typed;
+        if (typed !== undefined) input.value = typed;
       }
     }
   }
@@ -265,23 +269,23 @@ export class ItemProperties {
     input.spellcheck = false;
     input.autocomplete = "off";
     input.readOnly = !p.writeable;
-    let committed = text;
+    this.applied.set(input, text);
     const commit = () => {
-      if (input.readOnly || input.value === committed) return;
+      if (input.readOnly || input.value === this.applied.get(input)) return;
       const value = input.value.trim() === "" && p.optional ? null : read(input.value);
       if (value === undefined) {
         input.setAttribute("aria-invalid", "true");
         return;
       }
       input.removeAttribute("aria-invalid");
-      committed = input.value;
+      this.applied.set(input, input.value);
       void this.set(p.name, value);
     };
     input.addEventListener("keydown", (e) => {
       e.stopPropagation();
       if (e.key === "Enter") commit();
       else if (e.key === "Escape") {
-        input.value = committed;
+        input.value = this.applied.get(input) ?? "";
         input.blur();
       }
     });

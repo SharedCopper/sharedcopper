@@ -83,14 +83,15 @@ server/test/jobs-test-worker.ts -> jobs
 # feature); add a feature's lines with its step. Anything else in core-harness runs everything.
 core-harness/src/pcb_inspect.* -> inspect
 core-harness/src/pcb_find.* -> net-find
-core-harness/src/pcb_measure.cpp -> measure
+core-harness/src/pcb_measure.cpp -> measure footprint-editor
 core-harness/src/via_stitch.cpp -> via-stitch
 core-harness/src/track_edit.* -> track-via
 core-harness/src/cleanup_edit.* -> cleanup-teardrops
-core-harness/src/item_properties.* -> item-properties
+core-harness/src/item_properties.* -> item-properties footprint-editor
+core-harness/src/pad_properties.* -> item-properties footprint-editor
 core-harness/src/board_setup.cpp -> board-setup
 core-harness/src/pcb_drc.cpp -> drc board-setup inspect layer-pairs net-colors
-core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch import-graphics
+core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
 core-harness/src/dimension_properties.cpp -> pcb-drawing
 core-harness/src/text_properties.cpp -> pcb-drawing
 core-harness/src/reference_image_properties.cpp -> pcb-drawing
@@ -103,6 +104,7 @@ core-harness/src/sym_*.* -> library-editor
 core-harness/src/library_script.* -> library-editor footprint-editor
 core-harness/src/fp_library.* -> footprint-editor
 core-harness/src/fp_edit_script.* -> footprint-editor
+core-harness/src/fp_pads.* -> footprint-editor
 core-harness/src/fp_catalog.* -> library-tables cvpcb project-sync exchange
 core-harness/src/sch_find.* -> sch-find
 core-harness/src/sch_setup.cpp -> sch-setup
@@ -119,6 +121,8 @@ app/src/library/pin-*.ts -> library-editor
 app/src/library/item-panel.ts -> library-editor
 app/src/library/text-dialog.ts -> library-editor
 app/src/library/footprint*.ts -> footprint-editor
+app/src/library/pad-table.ts -> footprint-editor
+app/src/library/renumber-pads.ts -> footprint-editor
 app/src/library/** -> library-editor footprint-editor
 app/test/library-harness.mjs -> library-editor footprint-editor
 app/src/loading.ts -> loading app
@@ -141,7 +145,8 @@ app/src/collab/board-setup*.ts -> board-setup
 app/src/collab/export-report.ts -> pcb-exports
 app/src/collab/fab-outputs.ts -> pcb-exports
 app/src/collab/find-panel.ts -> net-find
-app/src/collab/item-properties.ts -> item-properties
+app/src/collab/item-properties.ts -> item-properties footprint-editor
+app/src/collab/pad-dialog.ts -> item-properties footprint-editor
 app/src/schematic/property-rows.ts -> sch-collab library-editor
 app/src/collab/menu-pick.ts -> library-editor
 app/src/collab/combo.ts -> library-editor
