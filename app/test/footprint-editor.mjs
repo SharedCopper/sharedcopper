@@ -406,7 +406,7 @@ try {
     await bob.page.click("#undo");
     const undone = await until(async () => (await listed(alice)).join() === before.join());
     step("T10 History lists the versions in words; an old one restored reaches everyone, and one undo takes it back", {
-      words: /Added 1 footprint/.test(text) && /[Rr]enamed 1 footprint/.test(text) && !/ item/.test(text),
+      words: /Added [A-Z]/.test(text) && /Renamed \S+ to \S+/.test(text) && !/1 footprint/.test(text) && !/ item/.test(text),
       authors: /Alice/.test(text) && /Bob/.test(text),
       asks: /for everyone/.test(asks),
       restored: restored === true && !old.includes("ForGit"),

@@ -328,6 +328,22 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `scripts/compare/m10-all.sh sch-collab` on sentinel a few times while something else builds.
 - **Why it matters:** a gate can't tell this from a real break, and each red costs a rerun.
 
+## Orange buttons, links, and the lighter avatars miss the contrast minimum
+
+- **What:** 2026-12-21 (M12 c's screens review): white on `--accent` (`#c96428`), as in `.primary-btn` and the chosen
+  segmented control, is 3.93:1, and `--accent` text on `--panel-elev` is 3.74:1; white initials on the `#f08c00` avatar
+  are 2.6:1. WCAG AA asks for 4.5:1. `--accent-strong` (`#b4531c`) gives 5.01:1 with white.
+- **Repro:** any page with a filled button; two people on a board until one gets the amber avatar.
+- **Why it matters:** the main buttons and people's initials are hard to read for some.
+
+## A focused text field has almost no outline
+
+- **What:** 2026-12-21 (M12 c's screens review): `input:focus` in `app/src/style.css` takes the browser's outline away and
+  draws a 14 % shadow, under the 3:1 that WCAG asks of a focus mark. Plain buttons, links, and `<summary>` have only the
+  browser's own ring.
+- **Repro:** tab through a dialog on any page.
+- **Why it matters:** someone who works by keyboard can lose their place.
+
 ## Import Graphics leaves out an SVG's text in the browser
 
 - **What:** 2026-12-16 (M11 c5b): KiCad's `qa/data/cli/basic_test/basic_test.svg` imports 3307 items in the native

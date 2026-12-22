@@ -81,13 +81,13 @@ async function find(page: LibraryPageUrl, repo: RepoInfo): Promise<Found> {
   throw new Error(`${page.library} isn't in this repository.`);
 }
 
-function crumbs(repo: RepoInfo | null, name: string) {
+function crumbs(repo: RepoInfo | null, name: string, kind: string) {
   const link = (text: string, href: string) => h("a", { className: "repo-crumb", href, text });
   const sep = () => h("span", { className: "repo-crumb-sep", "aria-hidden": "true", text: "/" });
-  if (!repo) $("repo-crumbs").replaceChildren(h("span", { className: "repo-crumb", text: "Your libraries" }), sep());
-  else $("repo-crumbs").replaceChildren(link(repo.org, `/${encodeURIComponent(repo.org)}`), sep(), link(repo.name, repo.url), sep());
+  if (!repo) $("repo-crumbs").replaceChildren(h("span", { className: "repo-crumb", text: "Your libraries" }), sep(), h("span", { className: "repo-crumb", text: kind }), sep());
+  else $("repo-crumbs").replaceChildren(link(repo.org, `/${encodeURIComponent(repo.org)}`), sep(), link(repo.name, repo.url), sep(), h("span", { className: "repo-crumb", text: kind }), sep());
   $("library-name").textContent = name;
-  document.title = `${name} · SharedCopper`;
+  document.title = `${name} · ${kind} · SharedCopper`;
 }
 
 /** Everyone here: this page's user first. */
@@ -140,7 +140,8 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
   const repo = page && (await api<RepoInfo>(`/api/repos/${encodePath(page.repo)}`));
   const found = own ? await findOwn(own) : await find(page!, repo!);
   const name = "kicad" in found ? found.kicad : found.path.split("/").pop()!.replace(/\.(kicad_sym(dir)?|pretty)$/i, "");
-  crumbs(repo, name);
+  const parts = `${lib.kind.noun}s`;
+  crumbs(repo, name, "kicad" in found ? `KiCad ${parts}` : parts[0].toUpperCase() + parts.slice(1));
   loading.details({ name });
 
   let session: CollabSession | null = null;

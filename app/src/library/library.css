@@ -110,10 +110,10 @@
   outline-offset: -2px;
 }
 
+/* (What tells KiCad's footprints apart is at the end of their names) */
 .lib-part-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .lib-part-tag {
@@ -342,6 +342,32 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* (Away from what is safe to press) */
+.lib-actions > .danger-hover {
+  margin-left: auto;
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+@media (pointer: coarse) {
+  .lib-part,
+  .lib-actions button,
+  .lib-new button,
+  .lib-history > summary {
+    min-height: 40px;
+  }
+
+  .lib-part {
+    contain-intrinsic-height: auto 40px;
+  }
+
+  .lib-history > summary {
+    line-height: 40px;
+  }
 }
 
 .lib-limits {

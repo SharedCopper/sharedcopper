@@ -146,13 +146,38 @@ function verbOf(op: { kind: string; props?: string[] }, noun: string, type: stri
   return "edited";
 }
 
+/** A library part's name, from its state: (footprint "R" ...) or (library_symbol {"symbol": "(symbol \"R\" ..."}). */
+function partName(state: string | undefined): string {
+  let text = Buffer.from(state ?? "", "base64").toString("utf8");
+  if (text.startsWith("(library_symbol ")) {
+    try {
+      text = String(JSON.parse(text.slice(16, text.lastIndexOf(")"))).symbol);
+    } catch {
+      return "";
+    }
+  }
+  const name = /^\s*\((?:footprint|symbol)\s+"((?:[^"\\]|\\.)*)"/.exec(text)?.[1].replace(/\\(.)/g, "$1") ?? "";
+  // (KiCad's escapes for what a name in a file can't hold: EscapeString())
+  return name.replace(/\{(slash|backslash|lt|gt|colon|dblquote|brace)\}/g, (_, c: keyof typeof ESCAPED) => ESCAPED[c]);
+}
+
+const ESCAPED = { slash: "/", backslash: "\\", lt: "<", gt: ">", colon: ":", dblquote: '"', brace: "{" };
+
+type SummaryOp = { kind: string; kiid?: string; type?: string; props?: string[]; parent?: string; state?: string; before?: string; after?: string };
+
 /** "Moved 3 footprints, routed 2 tracks, and 1 other edit" (the two biggest kinds of change, then
  *  how many other edits; sentence case, the Oxford comma). @a opts.library: the document is a library. */
-export function summarize(ops: { kind: string; kiid?: string; type?: string; props?: string[]; state?: string; after?: string }[], opts: { fill?: boolean; library?: boolean } = {}) {
+export function summarize(ops: SummaryOp[], opts: { fill?: boolean; library?: boolean } = {}) {
   if (!ops.length) return "No changes";
+  const typeOf = (op: SummaryOp) => op.type || (op.kiid === "project-file" ? "PROJECT_FILE" : typeOfState(op.state ?? op.after));
+  if (opts.library) {
+    // (A rename also sets the Value field that repeats the name)
+    const renamed = new Set(ops.filter((op) => verbOf(op, "", typeOf(op), true) === "renamed").map((op) => op.kiid));
+    ops = ops.filter((op) => !(op.kind === "modify" && op.parent && renamed.has(op.parent) && /_FIELD$/.test(typeOf(op))));
+  }
   const counts = new Map<string, { verb: string; nouns: [string, string]; n: number; first: number }>();
   ops.forEach((op, i) => {
-    const type = op.type || (op.kiid === "project-file" ? "PROJECT_FILE" : typeOfState(op.state ?? op.after));
+    const type = typeOf(op);
     const nouns = nounOf(type);
     let verb = verbOf(op, nouns[0], type, !!opts.library);
     if (opts.fill && nouns[0] === "zone" && verb === "edited") verb = "filled";
@@ -163,8 +188,17 @@ export function summarize(ops: { kind: string; kiid?: string; type?: string; pro
     else counts.set(key, { verb, nouns, n: 1, first: i });
   });
   const parts = [...counts.values()].sort((a, b) => b.n - a.n || a.first - b.first);
-  const phrase = (p: (typeof parts)[number]) =>
-    SETTINGS_PHRASES[p.nouns[0]] ?? `${p.verb} ${p.n} ${p.n === 1 ? p.nouns[0] : p.nouns[1]}`;
+  const phrase = (p: (typeof parts)[number]) => {
+    // One of a library's parts goes by its name
+    const op = ops[p.first];
+    if (opts.library && p.n === 1 && LIBRARY_PARTS.has(typeOf(op))) {
+      const was = partName(op.before);
+      const now = partName(op.after ?? op.state);
+      if (p.verb === "renamed" && was && now) return `renamed ${was} to ${now}`;
+      if (now || was) return `${p.verb} ${now || was}`;
+    }
+    return SETTINGS_PHRASES[p.nouns[0]] ?? `${p.verb} ${p.n} ${p.n === 1 ? p.nouns[0] : p.nouns[1]}`;
+  };
   const shown = parts.slice(0, 2).map(phrase);
   const rest = parts.slice(2).reduce((s, p) => s + p.n, 0);
   if (rest) shown.push(`${rest} other edit${rest === 1 ? "" : "s"}`);
@@ -222,7 +256,7 @@ export function summaryOf(doc: string, captured: CapturedOp[] | ApplyOp[], opts:
   const src = opts.source;
   const own = sourceText(doc, src);
   if (own) return own;
-  const s = summarize(captured as { kind: string }[], { fill: opts.fill, library: /^u?lib:/.test(doc) });
+  const s = summarize(captured as SummaryOp[], { fill: opts.fill, library: /^u?lib:/.test(doc) });
   if (src) return `${src.what}: ${lowerFirst(s)}`;
   return s;
 }

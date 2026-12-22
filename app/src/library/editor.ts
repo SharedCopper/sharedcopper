@@ -416,9 +416,19 @@ export class LibraryEditor<Row extends PartRow> {
     const shell = new DialogShell("lib-part-dialog", title, ok, async () => {
       const error = await run(Object.fromEntries(inputs.map(([k, i]) => [k, i.value.trim()])));
       shell.error.textContent = error && !/[.!?]$/.test(error) ? `${error}.` : error;
+      // (What is refused is the name)
+      const [, name] = inputs[0];
+      name.toggleAttribute("aria-invalid", false);
+      if (error) {
+        name.setAttribute("aria-invalid", "true");
+        name.setAttribute("aria-describedby", shell.error.id);
+        name.focus();
+        name.select();
+      }
       return !error;
     });
     inputs.forEach(([, input], i) => shell.body.append(h("label", { className: "field" }, h("span", { text: fields[i].label }), input)));
+    shell.error.id = "lib-part-error";
     if (note) shell.body.append(h("p", { className: "lib-limits", text: note }));
     shell.dialog.addEventListener("close", () => shell.dialog.remove());
     shell.open();

@@ -2287,6 +2287,20 @@ body.project:not(.showing-board) #selection-panel {
   color: var(--accent);
 }
 
+/* (Beside a switch: it mustn't read as part of its label) */
+.lib-open {
+  margin-left: 8px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.lib-open:hover {
+  background: var(--hover);
+}
+
 .sym-open {
   justify-self: start;
   font-size: 12px;

@@ -81,15 +81,16 @@ export class LibraryHistory {
   private row(group: VersionInfo[], latest: boolean) {
     const v = group[0];
     const oldest = group[group.length - 1];
+    const what = v.name ?? (group.length > 1 ? `${v.summary}, and ${plural(group.length - 1, "more change")}` : v.summary);
     const item = h(
       "li",
       { className: "lib-version" },
-      h("div", { className: "lib-version-what", text: v.name ?? (group.length > 1 ? `${v.summary}, and ${plural(group.length - 1, "more change")}` : v.summary) }),
+      h("div", { className: "lib-version-what", text: what }),
       h("div", { className: "lib-version-who" }, `${authorOf(v)}, `, h("span", { "aria-label": `${localRange(oldest.at, v.at)} (${utcTime(v.at)})`, text: localRange(oldest.at, v.at) }), latest && " (now)"),
     );
     if (latest || this.session.readOnly || this.session.ended) return item;
     if (this.confirming !== v.seq) {
-      item.append(h("button", { type: "button", "aria-label": `Restore the version of ${localTime(v.at)}`, text: "Restore…", onclick: () => this.confirm(v.seq) }));
+      item.append(h("button", { type: "button", "aria-label": `Restore the version of ${localTime(v.at)}: ${what}`, text: "Restore…", onclick: () => this.confirm(v.seq) }));
       return item;
     }
     const no = h("button", { type: "button", text: "Cancel", onclick: () => this.confirm(null) });
