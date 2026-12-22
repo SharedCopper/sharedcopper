@@ -337,7 +337,10 @@ try {
     const other = await ev(alice, (path) => window.sharedcopper.project.sheets().find((s) => s.path !== path)?.path ?? null, C.capSym.path);
     if (other) await ev(alice, (p) => window.sharedcopper.project.showSheet(p), other);
     await alice.page.locator(`#sch-decoupling .decoupling-row[data-cap="${C.cap}"] .erc-go`).click();
-    await alice.page.waitForTimeout(500);
+    // (what it shows is checked below)
+    await alice.page
+      .waitForFunction(({ path, uuid }) => window.sharedcopper.project.current()?.path === path && window.sharedcopper.project.tools.selection.includes(uuid), C.capSym, { timeout: 10000 })
+      .catch(() => {});
     const shown = await ev(alice, () => ({ sheet: window.sharedcopper.project.current()?.path, selection: window.sharedcopper.project.tools.selection }));
     step({
       name: "L5 a claim with no such part is listed with its problem; its row shows the capacitor's sheet and selects it",
