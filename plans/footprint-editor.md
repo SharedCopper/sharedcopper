@@ -1,0 +1,124 @@
+# M12 c: the footprint editor, and footprint libraries as live documents
+
+Status (2026-12-21): **increment 1 is being built.** Thread: M12c: footprint editor.
+
+## Goal
+
+pcbnew's footprint editor in the page, on KiCad's own code: pads and padstacks, graphics, fields, footprint
+properties, and 3D model offsets. A footprint library is a collaborative document like b's symbol libraries: live
+edits, presence, per-user undo, and history. [parity.md](parity.md) M12 has the scope;
+[symbol-editor.md](symbol-editor.md) is b, whose shell and server side this reuses.
+
+Out of scope: d (library browsers, "Save as copy", Edit in Library), e, f, a 3D preview (M13), and footprint wizards
+that are Python.
+
+## What exists (checked in the code, 2026-12-21)
+
+- **Server.** `library-docs.ts`, `library-session.ts`, `user-library-docs.ts`, and `projects.ts` open, write out,
+  import, and journal a library by path. They name no symbol except `new SymbolLibraryModel` and `LIBRARY_KINDS`.
+- **Page.** `library/editor.ts` takes a `PartKind`; `history.ts`, `menu-pick.ts`, `combo.ts`, and `property-rows.ts` name
+  no symbol. `library/main.ts` is symbols' throughout and has to be split by kind.
+- **Core.** pcbnew's selection, move, drawing, point editor, pad dialog, and item property tools already run without a
+  frame, one UI event per call, on a board's handle. The board editor's page tools (`collab/tools.ts`,
+  `collab/drawing.ts`, `pad-dialog.ts`) call them by that handle.
+- **KiCad's footprint editor is a board**: `BOARD_USE::FPHOLDER` with one footprint in it. `IsFootprintHolder()` is asked
+  in some 40 places; the tools also have `m_isFootprintEditor`, set by the frame and so never set here.
+- KiCad's downgrade code has a pass for one footprint file (`DowngradeFootprintFileToTemp()`).
+
+## Decisions
+
+Mine, within the task's pre-approval, unless marked. Everything in symbol-editor.md's Decisions holds here too, except
+where this says otherwise.
+
+### 1. A `.pretty` is one document, and one file per footprint
+
+- **One document per `.pretty` folder** (`lib:<project>/<path>.pretty`, `ulib:<user>/libs/<name>.pretty`). A document per
+  file would give a library no history or undo of its own, and a rename would be two documents. A `.kicad_mod` outside a
+  `.pretty` isn't a library: KiCad can't open one either.
+- **Saving writes only the files whose footprint changed.** A symbol library is written whole. A footprint library must
+  not be: one moved pad would rewrite every file into another KiCad version's format, in git and on every fork. Before a
+  write-out, each file is read as KiCad reads it and compared with the document; where they say the same, the file keeps
+  its bytes. This compares contents, so it needs no record of what changed, and an undone edit leaves no trace.
+- **Each file is written for KiCad 10 on its own.** Only a footprint that uses something newer is in this KiCad's format,
+  and only that one is named.
+- **The file's name is the footprint's**, as KiCad has it (the name inside the file is ignored). A rename is one file
+  removed and one added, which git shows as a rename. Two names that differ only in case are refused for a new name or a
+  rename: Windows and macOS can't hold both files.
+- **A library keeps at least one footprint.** A project's file list, and git, have no empty folders, so deleting the last
+  one would make the library itself disappear from under its table row. The core refuses it.
+- **Imports and pushes** bring in whole files. Footprints are matched by name, so a file renamed elsewhere is a removal
+  and an addition, as with symbols.
+- **History** is the library's, not a file's. Git has the per-file view.
+
+### 2. Items and their ids
+
+- **A footprint** (parent ""): everything KiCad's file has outside its items: description, keywords, attributes,
+  clearances, layers, net ties, jumpers, 3D models, embedded files. Merged per property.
+- **Each field, pad, shape, text, text box, table, barcode, dimension, zone, group, point, image, and constraint** is an
+  item whose parent is the footprint.
+- **Ids come from the file.** Unlike symbols, `.kicad_mod` files hold the items' UUIDs, so the canonical save is the
+  files plus each footprint's own id. But footprints made by copying files share UUIDs. The document needs them unique,
+  so a repeated one gets a new id when the library first opens. The file on disk isn't touched until that footprint is
+  edited.
+- **3D models and the extruded body** are properties of the footprint, not items: KiCad's models have no ids and are a
+  list in order.
+- **States are KiCad's s-expression**: a footprint holding only that item, with the file format's version in it.
+
+### 3. The footprint shown sits on a board
+
+The core puts the shown footprint on an `FPHOLDER` board with an ordinary board handle. The viewer, selection, move,
+drawing, point editor, and property dialogs then work on it unchanged, and so do the page's tools. The document owns the
+footprint; the board borrows it. Edits are captured by comparing the footprint's items before and after, as in b.
+
+`BOARD_COMMIT` and the tools take `m_isFootprintEditor` from `IsFootprintHolder()` when there is no frame.
+
+### 4. Where it is
+
+`/<org>/<repo>/-/footprints/<library path>` (`?footprint=<name>`), `?kicad=<name>` for one of KiCad's, and
+`/settings/footprints/<name>` for one's own. It opens from Manage Footprint Libraries. Same page as symbols
+(`library.html`), with the kind's own tools loaded when it opens.
+
+### 5. KiCad's own rules that carry over
+
+- New asks for a name; the footprint starts as KiCad's does: Reference `REF**` on silkscreen, Value on fab.
+- Duplicate and paste name the copy `<name>_copy` until it is unique.
+- A rename changes the Value field where it was the old name.
+- Official libraries are read-only.
+
+## Increments (each merges alone)
+
+1. **The document and a viewer.** New, duplicate, rename, delete; undo, presence, history; layers; official libraries
+   read-only.
+2. **Pads.** Selection, move, rotate, mirror, delete; Add Pad; Pad Properties with padstacks; Copy, Paste, and Push Pad
+   Properties; Renumber Pads; the pad table.
+3. **Graphics and fields.** The drawing tools and the point editor; text and fields; the clipboard; the anchor.
+4. **Footprint properties and 3D models.** Footprint Properties (general, clearances, layers, net ties, models with their
+   offsets, embedded files); the Footprint Checker; Cleanup Graphics.
+5. **Users' own libraries.**
+
+## Steps for increment 1
+
+- [ ] KiCad patch 0153: format one item of a footprint
+- [ ] KiCad patch: commits and tools know a footprint holder without a frame
+- [ ] Core `fp_library.{h,cpp}`: load, load like, save, export (unchanged files kept), apply, state, edit
+- [ ] Core: the holder board, and capture on it
+- [ ] CLI script op (`core-harness fplib edit`, `fplib export`), bindings, server core
+- [ ] Server: `FootprintLibraryModel`, `LIBRARY_KINDS`, write-outs of changed files only
+- [ ] Worker calls; `library/main.ts` split by kind; the footprint kind; URLs and routes; Open in Manage Footprint
+      Libraries
+- [ ] `footprint-library-smoke` and `footprint-library` (browser), in `m10-all.sh` and `gate-map.txt`
+- [ ] The guide, `docs/design/collab-protocol.md`, `docs/build/README.md`, `docs/upstream/README.md`
+- [ ] Gemini review; the **full** suite; merge; Build image
+
+## Findings
+
+- `sch-collab.mjs` has about 100 fixed waits. Fixing them isn't small, so its ISSUES.md entry stays.
+- The pinned KiCad writes `.kicad_mod` files as `(kicad_footprint_lib (version 20261217) … (footprint …))`, which KiCad 10
+  can't open. Every write-out goes through the downgrade writer unless that loses something.
+- `PCB_IO_KICAD_SEXPR::Format()` writes nothing for a field ("handled in the footprint formatter"), hence patch 0153.
+
+## Things not to do
+
+- Nothing on sentinel from 2026-12-22 4:00 AM PST (12:00Z) until apitorrent's benchmarks end, noon PST (20:00Z) at the
+  latest. `ssh sentinel 'systemctl show user.slice -p AllowedCPUs'` prints an empty value once they have.
+- Don't start a heavy build there with less than 100 GB free.
