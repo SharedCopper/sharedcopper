@@ -112,6 +112,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
   // (On a phone the panel is short)
   layersBox.open = !matchMedia("(max-width: 760px)").matches;
 
+  $("canvas-draw").classList.add("lib-draw-scrolls");
   const tools = new FootprintTools({
     client,
     view,

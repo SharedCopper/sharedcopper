@@ -512,16 +512,19 @@ button.lib-layer-name[aria-pressed="true"] {
     gap: 4px 8px;
   }
 
-  /* (One row that scrolls: wrapped, the footprint editor's tools left the canvas too little room) */
   .lib-bar-part.lib-draw {
     order: 1;
+  }
+
+  /* (The footprint editor's: wrapped, its tools left the canvas too little room) */
+  .lib-bar-part.lib-draw-scrolls {
     flex-wrap: nowrap;
     max-width: 100%;
     overflow-x: auto;
     scrollbar-width: none;
   }
 
-  .lib-draw-group {
+  .lib-draw-scrolls .lib-draw-group {
     flex: none;
     flex-wrap: nowrap;
   }
