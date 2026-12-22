@@ -17,7 +17,7 @@
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
 area pcb: pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
-area sch: library-tables-smoke library-tables library-editor-smoke library-editor project-sync-smoke project-sync-oracle project-sync cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
+area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor project-sync-smoke project-sync-oracle project-sync cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area corpus: convert convert-test sch m0 plotrefs
 area service: jobs loading image deploy
 
@@ -72,11 +72,11 @@ app/test/{name}.mjs -> {name}
 core-harness/test/{name}-smoke.mjs -> {name}
 server/test/jobs-test.ts -> jobs
 server/test/user-libs-test.ts -> library-tables
-server/src/user-libs.ts -> library-tables library-editor
+server/src/user-libs.ts -> library-tables library-editor footprint-editor
 server/test/library-docs-test.ts -> library-editor
-server/src/library-docs.ts -> library-editor
-server/src/library-session.ts -> library-editor
-server/src/user-library-docs.ts -> library-editor library-tables
+server/src/library-docs.ts -> library-editor footprint-editor
+server/src/library-session.ts -> library-editor footprint-editor
+server/src/user-library-docs.ts -> library-editor footprint-editor library-tables
 server/test/jobs-test-worker.ts -> jobs
 
 # A feature's own code: its steps. Only modules nothing else builds on (core-harness: headers included by no other
@@ -100,6 +100,9 @@ core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus
 core-harness/src/cvpcb.cpp -> cvpcb
 core-harness/src/lib_tables.* -> library-tables cvpcb project-sync sch-symbols exchange
 core-harness/src/sym_*.* -> library-editor
+core-harness/src/library_script.* -> library-editor footprint-editor
+core-harness/src/fp_library.* -> footprint-editor
+core-harness/src/fp_edit_script.* -> footprint-editor
 core-harness/src/fp_catalog.* -> library-tables cvpcb project-sync exchange
 core-harness/src/sch_find.* -> sch-find
 core-harness/src/sch_setup.cpp -> sch-setup
@@ -108,10 +111,16 @@ core-harness/src/sch_symbols.cpp -> sch-symbols
 core-harness/src/sch_exports.cpp -> sch-exports sch
 core-harness/src/sch_decoupling.cpp -> sch-decoupling
 core-harness/src/decoupling.cpp -> decoupling
-app/src/collab/library-tables-dialog.ts -> library-tables library-editor
+app/src/collab/library-tables-dialog.ts -> library-tables library-editor footprint-editor
 app/src/collab/{name}-dialog.ts -> {name}
-app/library.html -> library-editor
-app/src/library/** -> library-editor
+app/library.html -> library-editor footprint-editor
+app/src/library/symbol*.ts -> library-editor
+app/src/library/pin-*.ts -> library-editor
+app/src/library/item-panel.ts -> library-editor
+app/src/library/text-dialog.ts -> library-editor
+app/src/library/footprint*.ts -> footprint-editor
+app/src/library/** -> library-editor footprint-editor
+app/test/library-harness.mjs -> library-editor footprint-editor
 app/src/loading.ts -> loading app
 app/src/libraries.ts -> library-tables cvpcb project-sync sch-symbols sch-collab exchange layout
 app/src/collab/net-color-dialog.ts -> net-colors

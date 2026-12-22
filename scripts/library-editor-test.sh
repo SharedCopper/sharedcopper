@@ -8,6 +8,7 @@
 # Output: build/library-editor-test/<renderer>/ (results-<renderer>.json, screenshots, the clone, the data dir)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
+EDITOR_TEST=${EDITOR_TEST:-library-editor} # (footprint-editor-test.sh runs the other)
 renderers=("$@")
 [ ${#renderers[@]} -gt 0 ] || renderers=(cairo)
 DEMOS=$BUILD/src/kicad/demos
@@ -20,15 +21,17 @@ FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
 SYMLIB=$(bash "$ROOT/scripts/symlib/fetch.sh" | tail -1)
 FPLIB=$(bash "$ROOT/scripts/fplib/fetch.sh" | tail -1)
 status=0
-log "library documents"
-in_image playwright node --test "$ROOT/server/test/library-docs-test.ts" >&2 || status=1
+if [ "$EDITOR_TEST" = library-editor ]; then
+  log "library documents"
+  in_image playwright node --test "$ROOT/server/test/library-docs-test.ts" >&2 || status=1
+fi
 # The renderers at the same time: each container has a server, a data dir, and a network of its own
 pids=()
 for r in "${renderers[@]}"; do
-  log "Symbol editor test ($r)"
-  in_image playwright node "$ROOT/app/test/library-editor.mjs" --server "$ROOT/server/src/main.ts" \
+  log "$EDITOR_TEST test ($r)"
+  in_image playwright node "$ROOT/app/test/$EDITOR_TEST.mjs" --server "$ROOT/server/src/main.ts" \
     --core "$CORE" --fonts "$FONTS" --symlib "$SYMLIB" --fplib "$FPLIB" \
-    --app "$ROOT/app/dist" --demos "$DEMOS" --out "$BUILD/library-editor-test/$r" --renderer "$r" --only "${ONLY:-}" & pids+=($!)
+    --app "$ROOT/app/dist" --demos "$DEMOS" --out "$BUILD/$EDITOR_TEST-test/$r" --renderer "$r" --only "${ONLY:-}" & pids+=($!)
 done
 for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 exit $status

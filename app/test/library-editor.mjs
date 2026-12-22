@@ -45,49 +45,17 @@
 //   node library-editor.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
 //                           --app <dist> --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
 //                           [--only <regex>]   (just these steps, and T1 and T2, while working on one of them)
-import { spawn } from "node:child_process";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
-import { createRequire } from "node:module";
-import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
-import { TEST_ORG, signedIn, testAccount, testSession, withTestAccount } from "../../server/test/test-org.ts";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { testAccount } from "../../server/test/test-org.ts";
+import {
+  action, api, at, base, boxAll, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog,
+  dragBetween, ev, fileOf, fill, finish, git, has, importLog, listed, moveTo, openLibrary, out, pageErrors, pick,
+  picture, PROJECT, ready, renderer, row, runs, settled, shown, site, sleep, start, status, step, stop, submit, until,
+  unzipSync, upload, viewer, watch, WRITE_AFTER_MS, written,
+} from "./library-harness.mjs";
 
-const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
-
-const args = process.argv.slice(2);
-const opt = (name, dflt) => {
-  const i = args.indexOf(`--${name}`);
-  return i < 0 ? dflt : args[i + 1];
-};
-const out = opt("out");
-const renderer = opt("renderer", "cairo");
-const port = Number(opt("port", "8778"));
-const only = opt("only", "") && new RegExp(`^(T1|T2|${opt("only")})$`);
-const runs = (id) => !only || only.test(id);
-const serverPath = opt("server");
-const { zipSync, unzipSync } = createRequire(serverPath)("fflate");
-const PROJECT = "complex_hierarchy";
 const LIBRARY = "libs/Parts.kicad_sym";
-/** A library is written this long after its last edit (server/src/library-docs.ts WRITE_AFTER_MS). */
-const WRITE_AFTER_MS = 20_000;
-
-await rm(out, { recursive: true, force: true });
-await mkdir(out, { recursive: true });
-const dataDir = join(out, "data");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function walk(dir) {
-  const files = {};
-  async function go(d) {
-    for (const name of await readdir(d)) {
-      const p = join(d, name);
-      if ((await stat(p)).isDirectory()) await go(p);
-      else files[relative(dir, p).split("\\").join("/")] = await readFile(p);
-    }
-  }
-  await go(dir);
-  return files;
-}
 
 // ---- The library
 const effects = "(effects (font (size 1.27 1.27)))";
@@ -108,105 +76,9 @@ const library = (...symbols) => `(kicad_symbol_lib (version 20241209) (generator
 const withSymbol = (text, symbol) => text.replace(/\)\s*$/, `  ${symbol}\n)\n`);
 const namesIn = (text) => [...text.matchAll(/^\t\(symbol "([^"]+)"/gm)].map((m) => m[1]).sort();
 
-// ---- The server, which this test also kills and starts again
-const serverArgs = withTestAccount([
-  serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--symlib", opt("symlib"), "--app", opt("app"), "--port", String(port), "--data", dataDir,
-]);
-const serverLog = [];
-let server = null;
-async function start() {
-  const s = spawn(process.execPath, serverArgs, { stdio: ["ignore", "pipe", "pipe"] });
-  let mine = "";
-  for (const stream of [s.stdout, s.stderr])
-    stream.on("data", (d) => {
-      mine += d;
-      serverLog.push(String(d));
-    });
-  await new Promise((resolve, reject) => {
-    const late = setTimeout(() => done(new Error(`server did not start: ${mine}`)), 60000);
-    const t = setInterval(() => mine.includes("listening on") && done(), 50);
-    const exited = (code) => done(new Error(`server exited ${code}: ${mine}`));
-    const done = (e) => {
-      clearInterval(t);
-      clearTimeout(late);
-      s.off("exit", exited);
-      if (e) reject(e);
-      else resolve();
-    };
-    s.on("exit", exited);
-  });
-  server = s;
-}
-const stop = (signal) => new Promise((resolve) => (server.once("exit", resolve), server.kill(signal)));
-await start();
-const base = `http://127.0.0.1:${port}`;
-
-const result = { renderer, steps: [] };
-const browser = await chromium.launch({ headless: true, args: renderer === "webgpu" ? WEBGPU_FLAGS : [] });
-result.browser = `chromium ${browser.version()}`;
-/** A step passes when every named check is exactly true. */
-const step = (name, checks, info = {}) => {
-  const failed = Object.entries(checks).filter(([, v]) => v !== true).map(([k]) => k);
-  result.steps.push({ name, ok: !failed.length, failed, ...info });
-  console.error(`${failed.length ? "FAIL" : "ok  "} ${name}${failed.length ? ` [${failed.join(", ")}] ${JSON.stringify(info).slice(0, 2500)}` : ""}`);
-};
-const logs = [];
-const pageErrors = [];
-let projectId = "", projectUrl = "", libraryUrl = "";
-
-const context = (name, o = {}) => browser.newContext(signedIn({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, ...o }, name));
-function watch(name, page) {
-  page.on("pageerror", (e) => pageErrors.push(`${name}: ${e.message}`));
-  page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
-  return { ctx: page.context(), page, name };
-}
-/** The library page is up: the symbol drawn, with the renderer asked for. */
-async function ready(p) {
-  await p.page.waitForFunction(() => window.sharedcopperLibrary, null, { timeout: 180000 });
-  const drawn = await p.page.textContent("#renderer-status");
-  if (drawn.toLowerCase() !== renderer) throw new Error(`${p.name}: asked for ${renderer}, drawn with ${drawn}`);
-  await p.page.evaluate(() => (window.__same = true)); // (gone after a reload)
-  return p;
-}
-async function openLibrary(name, o = {}) {
-  const p = watch(name, await (o.ctx ?? (await context(name, o.context))).newPage());
-  await p.page.goto(`${base}${o.url ?? libraryUrl}${(o.url ?? libraryUrl).includes("?") ? "&" : "?"}name=${name}&renderer=${renderer}`);
-  return ready(p);
-}
-const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
-
-// ---- The page, as a user has it
-const listed = (p) => ev(p, () => [...document.querySelectorAll("#parts [role=option] .lib-part-name")].map((e) => e.textContent));
-const has = (p, name, there = true) =>
-  p.page.waitForFunction(([n, t]) => [...document.querySelectorAll("#parts [role=option] .lib-part-name")].some((e) => e.textContent === n) === t, [name, there], { timeout: 30000 });
-const shown = (p) => ev(p, () => window.sharedcopperLibrary.editor.current?.name ?? null);
-const row = (p, name) => p.page.locator("#parts [role=option]", { has: p.page.locator(`.lib-part-name:text-is("${name}")`) });
-async function pick(p, name) {
-  await row(p, name).click();
-  await p.page.waitForFunction((n) => window.sharedcopperLibrary.editor.current?.name === n && document.querySelector(".lib-info-name")?.textContent === n, name, { timeout: 15000 });
-  await ev(p, () => window.sharedcopperLibrary.view.drawn());
-}
-/** The canvas as pixels (no cursor or peers over it): what is drawn differs when these do. */
-async function picture(p) {
-  await p.page.mouse.move(5, 5);
-  await ev(p, () => window.sharedcopperLibrary.view.drawn());
-  await sleep(200);
-  return (await p.page.locator("#canvas").screenshot()).toString("base64");
-}
-const action = (p, name) => p.page.click(`#part-info .lib-actions button:text-is("${name}")`);
 /** What there is to do with a symbol of a library that's only read. */
 const LOOKS = "Symbol Properties…,Symbol Checker,Copy";
-const dialog = "#lib-part-dialog";
-async function fill(p, label, value) {
-  await p.page.locator(`${dialog} label.field`, { hasText: label }).locator("input").fill(value);
-}
-const submit = (p) => p.page.click(`${dialog} button[type=submit]`);
-const closed = (p) => p.page.waitForSelector(dialog, { state: "detached", timeout: 30000 });
-const status = (p) => p.page.textContent("#status");
-const settled = (p) => ev(p, () => window.sharedcopperLibrary.session.settled(20000));
-
 // ---- Pins
-const MM = 1e6;
 /** The pins of the symbol @a name in @a p's own copy of the library, by unit and number: positions in mm, y down. */
 const pinsOf = async (p, name) => {
   const save = await ev(p, () =>
@@ -229,43 +101,6 @@ const pinsOf = async (p, name) => {
 };
 const pinIn = async (p, name, number, unit = 1) => (await pinsOf(p, name)).find((x) => x.number === number && x.unit === unit);
 const numbers = async (p, name) => (await pinsOf(p, name)).map((x) => x.number).join();
-/** Where a point of the symbol (mm, y down) is on the page. */
-async function at(p, x, y) {
-  const css = await ev(p, ([wx, wy]) => {
-    const box = document.getElementById("canvas").getBoundingClientRect();
-    const c = window.sharedcopperLibrary.view.worldToCss(wx, wy);
-    return { x: box.left + c.x, y: box.top + c.y, there: c.x > 0 && c.y > 0 && c.x < box.width && c.y < box.height };
-  }, [x * MM, y * MM]);
-  if (!css.there) throw new Error(`${p.name}: (${x}, ${y}) mm isn't on the canvas`);
-  return css;
-}
-const moveTo = async (p, x, y) => {
-  const c = await at(p, x, y);
-  await p.page.mouse.move(c.x, c.y, { steps: 5 });
-};
-const clickAt = async (p, x, y) => {
-  await moveTo(p, x, y);
-  await p.page.mouse.down();
-  await p.page.mouse.up();
-};
-/** A box around everything the canvas shows. */
-async function boxAll(p) {
-  const box = await p.page.locator("#canvas").boundingBox();
-  await p.page.mouse.move(box.x + 6, box.y + 6);
-  await p.page.mouse.down();
-  await p.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
-  await p.page.mouse.move(box.x + box.width - 6, box.y + box.height - 6, { steps: 5 });
-  await p.page.mouse.up();
-}
-/** A left drag between two points (mm); @a midway runs before the button goes up. */
-async function dragBetween(p, [x0, y0], [x1, y1], midway = async () => {}) {
-  await moveTo(p, x0, y0);
-  await p.page.mouse.down();
-  await moveTo(p, (x0 + x1) / 2, (y0 + y1) / 2);
-  await moveTo(p, x1, y1);
-  await midway();
-  await p.page.mouse.up();
-}
 const selects = (p, n) => until(() => ev(p, (k) => window.sharedcopperLibrary.tools.selection.length === k, n), 10000);
 const deselect = (p) => ev(p, () => window.sharedcopperLibrary.tools.cancel());
 /** The middle of a pin (its position is its end's). */
@@ -360,72 +195,9 @@ const toolButton = (name) => `#canvas-tools button:text-is("${name}")`;
 const toolsShown = (p) => ev(p, () => [...document.querySelectorAll("#canvas-tools > *")].filter((e) => e.offsetParent).map((e) => e.textContent));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-const api = async (path) => (await fetch(`${base}/api/projects/${projectId}${path}`)).json();
-const fileOf = async (path = LIBRARY) => (await fetch(`${base}/api/projects/${projectId}/files/${path}`)).text();
-const importLog = () => api("/imports");
-const written = async () => (await importLog()).filter((i) => i.source === "Library edits");
-/** Wait until @a fn gives something true, which is returned; false after @a ms. */
-async function until(fn, ms = 30000) {
-  for (const t = Date.now(); Date.now() - t < ms; await sleep(200)) {
-    const v = await fn().catch(() => false);
-    if (v) return v;
-  }
-  return false;
-}
-/** Every page's document is the same, and what a page that opens it now would get from the server. */
-async function converge(pages) {
-  for (const t = Date.now(); Date.now() - t < 30000; await sleep(150)) {
-    await Promise.all(pages.map(settled));
-    const at = await Promise.all(
-      pages.map((p) => ev(p, () => window.sharedcopperLibrary.session.exclusive(async () => ({ seq: window.sharedcopperLibrary.session.serverSeq, save: (await window.sharedcopperLibrary.client.request("sharedcopper.symlibdoc.v1.Save", {})).save })))),
-    );
-    if (at.some((a) => a.seq !== at[0].seq)) continue;
-    const { versions } = await api(`/library/history?path=${encodeURIComponent(LIBRARY)}`);
-    if (Math.max(0, ...versions.map((v) => v.seq)) === at[0].seq) {
-      if (at.every((a) => a.save === at[0].save)) return true;
-      result.diverged = { seq: at[0].seq, saves: at.map((a) => a.save.slice(0, 4000)) };
-      return false;
-    }
-  }
-  return false;
-}
-/** A new version of project files, as "Add files" sends them. */
-async function upload(files, remove = [], who = {}) {
-  const form = new FormData();
-  for (const [path, text] of Object.entries(files)) form.append("files", new Blob([text]), path.split("/").pop());
-  form.append("paths", JSON.stringify(Object.keys(files)));
-  if (remove.length) form.append("remove", JSON.stringify(remove));
-  form.append("force", "1");
-  const res = await fetch(`${base}/api/projects/${projectId}/files`, { method: "POST", body: form, ...who });
-  return { status: res.status, body: await res.json().catch(() => null) };
-}
-
-/** git, as a user runs it with Alice's token. (Not a blocking call: this process also answers the pages.) */
-async function git(cwd, ...argv) {
-  const auth = `http.extraHeader=Authorization: Basic ${Buffer.from(`git:${testSession("Alice").token}`).toString("base64")}`;
-  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(out, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_CEILING_DIRECTORIES: dirname(out) };
-  const p = spawn("git", ["-c", "user.name=Alice", "-c", "user.email=alice@example.com", "-c", auth, ...argv], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-  let text = "", err = "";
-  p.stdout.on("data", (d) => (text += d));
-  p.stderr.on("data", (d) => (err += d));
-  const code = await new Promise((resolve, reject) => (p.on("close", resolve), p.on("error", reject)));
-  if (code) throw new Error(`git ${argv.join(" ")} failed (${code}): ${err}${text}`);
-  return text;
-}
-
 try {
-  const files = await walk(join(opt("demos"), PROJECT));
-  files[LIBRARY] = Buffer.from(library(DERIVED, STYLES, TWO));
-  files["sym-lib-table"] = Buffer.from(String(files["sym-lib-table"]).replace(/\)\s*$/, `  (lib (name "Parts")(type "KiCad")(uri "\${KIPRJMOD}/${LIBRARY}")(options "")(descr ""))\n)\n`));
-  const form = new FormData();
-  form.append("zip", new Blob([zipSync(Object.fromEntries(Object.entries(files).map(([p, d]) => [`${PROJECT}/${p}`, new Uint8Array(d)])))]), `${PROJECT}.zip`);
-  form.append("by", "Alice");
-  form.set("org", TEST_ORG);
-  const up = await fetch(`${base}/api/projects`, { method: "POST", body: form });
-  const meta = await up.json();
-  if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(meta)}`);
-  projectId = meta.id;
-  projectUrl = meta.url;
+  const table = String((await demo())["sym-lib-table"]).replace(/\)\s*$/, `  (lib (name "Parts")(type "KiCad")(uri "\${KIPRJMOD}/${LIBRARY}")(options "")(descr ""))\n)\n`);
+  await createProject(LIBRARY, { [LIBRARY]: library(DERIVED, STYLES, TWO), "sym-lib-table": table }, "sharedcopper.symlibdoc.v1");
 
   // T1 from the project's dialog
   const aliceCtx = await context("Alice");
@@ -433,7 +205,7 @@ try {
   let alice;
   {
     const project = watch("Alice (project)", await aliceCtx.newPage());
-    await project.page.goto(`${base}${projectUrl}?name=Alice&renderer=${renderer}`);
+    await project.page.goto(`${base}${site.projectUrl}?name=Alice&renderer=${renderer}`);
     await project.page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session, null, { timeout: 180000 });
     await project.page.click("#doc-menu-btn");
     await project.page.click('[role="menuitem"]:has-text("Manage Symbol Libraries")');
@@ -441,10 +213,10 @@ try {
     await link.waitFor({ state: "visible", timeout: 60000 });
     await project.page.locator("#symbol-libraries-dialog").screenshot({ path: join(out, "open-link.png") });
     const [tab] = await Promise.all([aliceCtx.waitForEvent("page"), link.click()]);
-    libraryUrl = new URL(tab.url() === "about:blank" ? await link.getAttribute("href") : tab.url(), base).pathname;
+    site.libraryUrl = new URL(tab.url() === "about:blank" ? await link.getAttribute("href") : tab.url(), base).pathname;
     alice = watch("Alice", tab);
     // (The link carries no renderer: the page draws with the test's from its own address)
-    await tab.goto(`${base}${libraryUrl}?name=Alice&renderer=${renderer}`);
+    await tab.goto(`${base}${site.libraryUrl}?name=Alice&renderer=${renderer}`);
     await ready(alice);
     await project.page.close();
     const names = await listed(alice);
@@ -465,7 +237,7 @@ try {
     const filtered = await listed(alice);
     await alice.page.fill("#part-filter", "");
     step("T1 Open in the dialog opens the library: its symbols, one drawn, each unit and body style as itself", {
-      url: libraryUrl.endsWith(`/-/symbols/${LIBRARY}`),
+      url: site.libraryUrl.endsWith(`/-/symbols/${LIBRARY}`),
       title: (await alice.page.locator("#library-name").isVisible()) && (await alice.page.textContent("#library-name")) === "Parts",
       names: names.join() === "Derived,TwoStyles,TwoUnits",
       first: first === "Derived",
@@ -475,11 +247,11 @@ try {
       filtered: filtered.join() === "TwoStyles",
       address: new URL(alice.page.url()).searchParams.get("symbol") === "Derived",
       nothingWritten: (await written()).length === 0,
-    }, { libraryUrl, names, first, styles, derived, filtered });
+    }, { libraryUrl: site.libraryUrl, names, first, styles, derived, filtered });
   }
 
   // T2 together
-  const bob = await openLibrary("Bob", { url: `${libraryUrl}?symbol=TwoStyles` });
+  const bob = await openLibrary("Bob", { url: `${site.libraryUrl}?symbol=TwoStyles` });
   {
     const opened = await shown(bob);
     const here = (p, name, who) =>
@@ -596,7 +368,7 @@ try {
     await action(alice, "Duplicate");
     await has(bob, "Sensor/A_1");
     await settled(alice);
-    const res = await fetch(`${base}/api/projects/${projectId}/download?format=native`);
+    const res = await fetch(`${base}/api/projects/${site.projectId}/download?format=native`);
     const zip = unzipSync(new Uint8Array(await res.arrayBuffer()));
     const inZip = namesIn(Buffer.from(zip[`${PROJECT}/${LIBRARY}`] ?? []).toString("utf8"));
     const last = (await written()).at(-1);
@@ -648,7 +420,7 @@ try {
     await closed(alice);
     await settled(alice);
     const clone = join(out, "clone");
-    await git(out, "clone", "-q", `${base}${projectUrl}.git`, clone);
+    await git(out, "clone", "-q", `${base}${site.projectUrl}.git`, clone);
     const inClone = namesIn(await readFile(join(clone, LIBRARY), "utf8"));
     const commits = (await git(clone, "log", "--format=%an%x09%s%x09%b%x00", "--", LIBRARY)).split("\0").map((c) => c.trim()).filter(Boolean);
     await writeFile(join(clone, LIBRARY), withSymbol(await readFile(join(clone, LIBRARY), "utf8"), plain("Pushed", "from git")));
@@ -1574,7 +1346,7 @@ try {
   }
   if (runs("U1")) {
     const project = watch("Alice (own)", await aliceCtx.newPage());
-    await project.page.goto(`${base}${projectUrl}?name=Alice&renderer=${renderer}`);
+    await project.page.goto(`${base}${site.projectUrl}?name=Alice&renderer=${renderer}`);
     await project.page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session, null, { timeout: 180000 });
     await project.page.click("#doc-menu-btn");
     await project.page.click('[role="menuitem"]:has-text("Manage Symbol Libraries")');
@@ -1615,7 +1387,7 @@ try {
       before: before === false,
       fresh: fresh === `${mineUrl}?symbol=Fresh`,
       kicad: /\/-\/symbols\?kicad=Device&symbol=R$/.test(kicad),
-      project: theirs === `${libraryUrl}?symbol=TwoStyles`,
+      project: theirs === `${site.libraryUrl}?symbol=TwoStyles`,
       written: /\(symbol "Fresh"/.test(await myFile()),
     }, { href, names, crumbs, before, fresh, kicad, theirs });
   }
@@ -1708,7 +1480,7 @@ try {
         };
         ws.onclose = () => resolve(got);
         setTimeout(() => ws.close(), 10000);
-      }), `lib:${projectId}/${LIBRARY}`);
+      }), `lib:${site.projectId}/${LIBRARY}`);
     const bad = await upload({ [LIBRARY]: library(STYLES) }, [], { headers: { cookie: vera.cookie } });
     await ctx.close();
     step("T11 a viewer sees the library and can't change it: in the page, through the socket, or with a file", {
@@ -1726,7 +1498,7 @@ try {
 
   // T12 KiCad's own
   if (runs("T12")) {
-    const root = libraryUrl.slice(0, libraryUrl.indexOf("/-/"));
+    const root = site.libraryUrl.slice(0, site.libraryUrl.indexOf("/-/"));
     const p = await openLibrary("Alice", { ctx: aliceCtx, url: `${root}/-/symbols?kicad=Device&symbol=R` });
     const at = await shown(p);
     const r = await picture(p);
@@ -1758,7 +1530,7 @@ try {
 
   // T13 phone width
   if (runs("T13")) {
-    const phone = await openLibrary("Alice", { url: `${libraryUrl}?symbol=${dual}`, context: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } });
+    const phone = await openLibrary("Alice", { url: `${site.libraryUrl}?symbol=${dual}`, context: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } });
     const fit = await ev(phone, () => {
       const canvas = document.getElementById("canvas").getBoundingClientRect();
       const cut = [...document.querySelectorAll("header button, header a, #part-new, #part-filter, #canvas-bar button, #canvas-draw button, #canvas-tools button, #part-paste, #part-info button")]
@@ -1827,24 +1599,6 @@ try {
   }
   step("no page had an uncaught error", { none: pageErrors.length === 0 }, { pageErrors });
 } catch (e) {
-  step("exception", { none: false }, { error: String(e?.stack || e), pageErrors });
-  for (const [i, p] of browser.contexts().flatMap((c) => c.pages()).entries()) await p.screenshot({ path: join(out, `error-${i}.png`) }).catch(() => {});
+  await crashed(e);
 }
-
-/** A browser context signed in as @a account (a role signedIn() doesn't make). */
-function viewer(account) {
-  const cookies = account.cookie.split(/;\s*/).map((c) => {
-    const eq = c.indexOf("=");
-    return { name: c.slice(0, eq), value: c.slice(eq + 1), domain: "127.0.0.1", path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" };
-  });
-  return browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, storageState: { cookies, origins: [] } });
-}
-
-result.logs = logs.slice(0, 200);
-result.serverLog = serverLog.join("").split("\n").slice(-120);
-await writeFile(join(out, `results-${renderer}.json`), JSON.stringify(result, null, 2));
-await browser.close();
-server.kill("SIGTERM");
-const failed = result.steps.filter((s) => !s.ok);
-console.error(`${result.steps.length - failed.length}/${result.steps.length} steps passed (${renderer})`);
-process.exit(failed.length ? 1 : 0);
+await finish();

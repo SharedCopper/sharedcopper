@@ -40,7 +40,7 @@ def edited(r):
 
 def write(path, lib, files):
     """A library's files where a KiCad reads them."""
-    if lib.endswith(".kicad_symdir"):
+    if lib.endswith((".kicad_symdir", ".pretty")):
         os.makedirs(path)
         for f, data in files.items():
             with open(os.path.join(path, f), "wb") as fd:

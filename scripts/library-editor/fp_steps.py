@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""The footprint libraries of scripts/library-editor/smoke.sh and an edit script for each
+(core-harness/src/fp_edit_script.h).
+
+  fp_steps.py <kicad source> <official footprint libraries (scripts/fplib/fetch.sh)> <out>
+Writes <out>/libs/<library>.pretty and <out>/scripts/<library>.pretty.json."""
+import json
+import os
+import re
+import shutil
+import sys
+
+kicad, official, out = sys.argv[1:4]
+
+# File versions from 2021 on (items without KIIDs, "tstamp"s), custom pads, zones, groups, tables, embedded files
+FOLDERS = [
+    "demos/cm5_minima/CM5IO.pretty",
+    "demos/complex_hierarchy/complex_hierarchy.pretty",
+    "demos/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire.pretty",
+    "demos/pic_programmer/libs/pic_programmer_fp.pretty",
+    "demos/royalblue54L_feather/lib/footprints/RoyalBlue54L-Module.pretty",
+    "demos/stickhub/footprints.pretty",
+    "demos/tiny_tapeout/tinytapeout-kicad-libs/footprints/TinyTapeout.pretty",
+    "demos/tiny_tapeout/tinytapeout-kicad-libs/footprints/ttlib.pretty",
+    "qa/data/cli/fp_lib_test/Audio_Module.v9.pretty",
+    "qa/data/downgrade/golden/current/metadata.pretty",
+    "qa/data/libraries/Lifecycle_SMD.pretty",
+    "qa/data/pcbnew/exchange_pad_changes.pretty",
+    "qa/data/pcbnew/plugins/cadstar/lib/footprint-with-thermal-pad.pretty",
+    "qa/data/pcbnew/plugins/eagle/lbr/SparkFun-GPS.pretty",
+    "qa/data/pcbnew/plugins/easyedapro/LS2K0300Co-easyedapro.pretty",
+]
+OFFICIAL = ["Resistor_SMD", "Package_TO_SOT_THT"]
+
+
+def steps(names, texts):
+    """Whole footprints, and items changed as an op of a page's would."""
+    # The one the edits are about: with a pad that has a number of its own
+    first = next((n for n in names if re.search(r'\(pad\s+"?\w', texts[n])), names[0])
+    pad = (re.search(r'\(pad\s+"?(\w+)', texts[first]) or [None, ""])[1]
+    base = "Smoke Base"
+    todo = [
+        {"by": "a", "do": "new", "name": "Smoke Part"},
+        {"by": "b", "do": "new", "name": "Smoke Part", "ok": False},
+        {"by": "b", "do": "new", "name": "smoke PART", "ok": False},
+        {"by": "a", "do": "new", "name": "   ", "ok": False},
+        {"by": "a", "do": "new", "name": "Smoke/Part", "ok": False},
+        {"by": "b", "do": "duplicate", "footprint": first},
+        {"by": "a", "do": "rename", "footprint": first, "name": "Smoke-Renamed"},
+        {"by": "b", "do": "rename", "footprint": "Smoke-Renamed", "name": "Smoke Part", "ok": False},
+        {"by": "b", "do": "undo"},
+        {"by": "b", "do": "redo"},
+        {"by": "a", "do": "undo"},
+        {"by": "a", "do": "copy", "footprint": first},
+        {"by": "a", "do": "paste", "text": "$copied"},
+        {"by": "b", "do": "paste", "text": "no footprint", "ok": False},
+        {"by": "a", "do": "rename", "footprint": first, "name": base},
+        {"by": "a", "do": "show", "footprint": base},
+        {"by": "b", "do": "show", "footprint": base},
+        {"by": "b", "do": "replace", "footprint": "Smoke Part", "class": "PCB_FIELD", "ref": "Reference",
+         "from": '"REF**"', "to": '"Q**"'},
+        {"by": "b", "do": "replace", "footprint": "Smoke Part", "class": "FOOTPRINT", "from": '(layer "F.Cu")',
+         "to": '(layer "F.Cu") (descr "smoke")'},
+        # A new name of its own case is no other footprint's
+        {"by": "b", "do": "rename", "footprint": "Smoke Part", "name": "SMOKE part"},
+    ]
+    if pad:
+        todo += [
+            {"by": "a", "do": "replace", "footprint": base, "class": "PAD", "ref": pad, "from": f'(pad "{pad}"', "to": '(pad "S99"'},
+            {"by": "b", "do": "group", "footprint": base, "name": "pads"},
+            {"by": "a", "do": "remove", "footprint": base, "class": "PAD", "ref": "S99"},
+            {"by": "b", "do": "remove", "footprint": base, "class": "PCB_GROUP"},
+            {"by": "a", "do": "undo"},
+            {"by": "b", "do": "undo"},
+        ]
+    todo += [
+        {"by": "a", "do": "delete", "footprint": base},
+        {"by": "b", "do": "duplicate", "footprint": "SMOKE part"},
+        {"by": "a", "do": "undo"},
+        {"by": "a", "do": "redo"},
+        {"by": "a", "do": "undo"},
+        # The files changed somewhere else: nothing, a text, a footprint's file taken away, and one with another name
+        {"by": "s", "do": "reload", "ops": 0},
+        {"by": "s", "do": "reload", "files": {"SMOKE part.kicad_mod": [['"Q**"', '"IC**"']]}, "ops": 1},
+        {"by": "s", "do": "reload", "files": {"SMOKE part_copy.kicad_mod": None}, "ops": 1},
+        {"by": "s", "do": "reload", "rename": {"SMOKE part.kicad_mod": "Smoke Elsewhere.kicad_mod"}},
+        {"by": "a", "do": "undo"},
+        {"by": "a", "do": "show", "footprint": ""},
+    ]
+    # Down to the last one, which stays
+    if len(names) < 3:
+        left = [f"{first}_copy", "Smoke Elsewhere", *[n for n in names if n != first]]
+        todo += [{"by": "b", "do": "delete", "footprint": n} for n in left]
+    return first, todo
+
+
+os.makedirs(os.path.join(out, "libs"))
+os.makedirs(os.path.join(out, "scripts"))
+libraries = {}
+for f in FOLDERS:
+    name = os.path.basename(f)
+    if name in libraries:
+        sys.exit(f"two libraries named {name}")
+    os.mkdir(os.path.join(out, "libs", name))
+    libraries[name] = {}
+    for file in sorted(os.listdir(os.path.join(kicad, f))):
+        if file.endswith(".kicad_mod"):
+            shutil.copyfile(os.path.join(kicad, f, file), os.path.join(out, "libs", name, file))
+            with open(os.path.join(kicad, f, file), encoding="utf-8") as fd:
+                libraries[name][file[: -len(".kicad_mod")]] = fd.read()
+for f in OFFICIAL:
+    name = f + ".pretty"
+    os.mkdir(os.path.join(out, "libs", name))
+    with open(os.path.join(official, "libs", f + ".json"), encoding="utf-8") as fd:
+        libraries[name] = json.load(fd)["footprints"]
+    for footprint, text in libraries[name].items():
+        with open(os.path.join(out, "libs", name, footprint + ".kicad_mod"), "w", encoding="utf-8", newline="\n") as fd:
+            fd.write(text)
+for name, texts in libraries.items():
+    first, todo = steps(list(texts), texts)
+    with open(os.path.join(out, "scripts", name + ".json"), "w", encoding="utf-8") as fd:
+        json.dump({"steps": todo}, fd, indent=1)
+    print(f"{name}: {len(texts)} footprints, editing {first}", file=sys.stderr)
