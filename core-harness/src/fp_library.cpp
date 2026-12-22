@@ -54,6 +54,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
@@ -959,8 +960,20 @@ void itemChange( const std::string& aBefore, const FOOTPRINT& aFootprint, BOARD_
         std::unique_ptr<BOARD_ITEM> before = std::move( parseItem( aBefore ).item );
         before->SetParent( aAfter.GetParent() );
 
+        // (An arc's angle is worked out from its points: turned or mirrored, only its last digit changes, and not
+        // the same way in every build)
+        auto noise = []( const KICAD_DIFF::PROPERTY_DELTA& d )
+        {
+            return d.before.GetType() == KICAD_DIFF::DIFF_VALUE::T::DOUBLE
+                   && d.after.GetType() == KICAD_DIFF::DIFF_VALUE::T::DOUBLE
+                   && std::abs( d.before.AsDouble() - d.after.AsDouble() ) < 1e-9;
+        };
+
         for( const KICAD_DIFF::PROPERTY_DELTA& d : KICAD_DIFF::DiffItemProperties( before.get(), &aAfter ) )
-            names.push_back( utf8( d.name ) );
+        {
+            if( !noise( d ) )
+                names.push_back( utf8( d.name ) );
+        }
 
         auto textOf = [&]( const BOARD_ITEM& aItem )
         {
