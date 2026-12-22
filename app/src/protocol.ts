@@ -1691,6 +1691,9 @@ export type PcbDrawToolName =
   /** pcbnew's Draw Via Stitch area: its outline, then its properties dialog. */
   | "viaStitch"
   | PcbPadToolName
+  /** KiCad's Place Point, and the footprint editor's Place the Footprint Anchor. */
+  | "point"
+  | "anchor"
   | PcbTuneToolName;
 
 /** The footprint editor's Add Pad (like the last pad, or the one selected), and its through-hole, SMD, NPTH, and paste
@@ -2966,6 +2969,13 @@ export interface Requests {
   "sharedcopper.fplibdoc.v1.PadsAlong": [{ from: Pt; to: Pt }, { ok: boolean; error?: string; pads?: PadAt[] }];
   /** Give pads their new numbers, in the order they were numbered: one edit. */
   "sharedcopper.fplibdoc.v1.RenumberPads": [{ numbers: [kiid: string, number: string][] }, EditResult];
+  /**
+   * Edit Pad as Graphic Shapes: `kiid`'s pad begins it (its shape becomes graphics); without one, Finish Pad Edit (what
+   * touches it becomes its shape). `pad`: the one being edited after it, `layer`: the copper layer its shapes are on.
+   */
+  "sharedcopper.fplibdoc.v1.EditPad": [{ kiid?: string }, EditResult & { pad?: string; layer?: number }];
+  /** The pad being edited as shapes ("": none): someone else's change may have ended it. */
+  "sharedcopper.fplibdoc.v1.EditedPad": [Record<string, never>, { pad: string }];
   /** One UI event of the symbol editor's tools, on the symbol shown. */
   "sharedcopper.symtool.v1.Event": [SymToolEvent, SymToolReply];
   /** The same for an event that edits. */

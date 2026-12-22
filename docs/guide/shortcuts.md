@@ -276,7 +276,8 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 
 | Keys | Action |
 |---|---|
-| `E` | Pad Properties, or the panel's properties of anything else |
+| `E` | Properties of the pad, text, table, dimension, image, or rule area, or the panel's of anything else |
+| `Ctrl+E` | Edit Pad as Graphic Shapes, or Finish Pad Edit |
 | `M` | Move selection or item under pointer (hold `Shift` to ignore the grid) |
 | `R` | Rotate 90° counter-clockwise (in place, while moving, or while placing a pad) |
 | `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing a pad) |
@@ -291,6 +292,26 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+Shift+M` | Measure Tool |
 | `N` | Switch to the next grid |
 | `Shift+N` | Switch to the previous grid |
+
+### Drawing and placement
+
+| Keys | Action |
+|---|---|
+| `Ctrl+Shift+L` | Draw lines |
+| `Ctrl+Shift+A` | Draw arcs |
+| `Ctrl+Shift+C` | Draw circles |
+| `Ctrl+Shift+P` | Draw polygons |
+| `Ctrl+Shift+B` | Draw Bézier curves |
+| `Ctrl+Shift+T` or `Alt+Shift+T` | Draw text (`Alt+Shift+T` where the browser keeps the other) |
+| `Ctrl+Shift+H` or `Alt+Shift+H` | Draw orthogonal dimensions |
+| `Ctrl+Shift+K` | Draw rule areas |
+| `Ctrl+Shift+F` | Import Graphics |
+| `Ctrl+Shift+N` or `Alt+Shift+N` | Place the Footprint Anchor (`Alt+Shift+N` where the browser keeps the other) |
+| `/` | Switch arc direction, or 45° or free angle for a rule area |
+| `Alt+/` | Cycle arc drawing mode |
+| `Ctrl++` or `Ctrl+-` | Increase / decrease line width |
+| `Backspace` | Take back the last point |
+| `End` | Finish the arc, the Bézier curve, or the rule area |
 
 ### Footprint list
 

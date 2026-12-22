@@ -119,6 +119,28 @@ KiCad needs no patch for it.
 - [ ] Browser tests P1 to P7 in `footprint-editor.mjs`; `library-editor` still green
 - [ ] The guide and the shortcuts; Gemini review; the tiered gate; merge
 
+## Steps for increment 3
+
+- [x] Core: the drawing tools, points, the anchor, and Edit Pad as Graphic Shapes in a footprint; KiCad patches 0158 and
+      0159; rule areas (`zones.cpp`); native scripts on 17 libraries
+- [x] Page: the toolbar (`footprint-tools.ts`), the layers panel (`layers.ts`), the dialogs, Ctrl+E
+- [ ] Browser tests G1 to G6 in `footprint-editor.mjs`
+- [ ] The guide and the shortcuts; Gemini review; the tiered gate; merge
+
+## Decisions in increment 3
+
+- **No automatic constraints in a footprint.** KiCad's footprint editor adds them while drawing, and a footprint with
+  one is written in a format that KiCad 10 can't open. The constraint tools follow once the format is released.
+- **No barcodes yet:** the board has no barcode tool either. They come to both together.
+- **Points are included** (Place Point), though the board's Draw menu doesn't have them.
+- **A pad edited as shapes is each person's own mode**, as KiCad's is a window's. Its shapes are ordinary graphics
+  meanwhile, which others see. It ends by Finish Pad Edit (which another footprint picked does first), by an undo of its
+  start, or when someone else deletes the pad or gives it a shape. If the page closes, the graphics stay; Ctrl+E twice
+  takes them in.
+- **Rule areas** can be on any layer, as in KiCad's dialog; "Inner layers" stands for all of them while the footprint has
+  no copper layers of its own. No placement areas in a footprint: there is nothing to place.
+- **The active layer and which layers are shown** are the page's, not saved.
+
 ## Decisions in increment 2
 
 - **What goes where on paste.** Items (KiCad's `(kicad_pcb` or `(footprint "clipboard:` text) go on the canvas; a whole

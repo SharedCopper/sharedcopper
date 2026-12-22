@@ -277,8 +277,8 @@ commands. Most keys are KiCad's:
 
 The [shortcuts page](shortcuts.md#footprint-editor) has all of them.
 
-Drag a corner or an edge of a selected pad to resize it. Text and graphics can be selected, moved, copied, and deleted
-the same way. You can't draw new ones here yet.
+Drag a corner or an edge of a selected pad to resize it. [Graphics and text](#draw-in-a-footprint) can be selected, moved,
+copied, and deleted the same way.
 
 To give several pads the properties of another, such as its shape and size, select that pad and choose **Copy Pad
 Properties to Default** in the panel. Then select the others and choose **Paste Default Pad Properties to Selected**.
@@ -293,6 +293,36 @@ The button with the grid's size sets the grid, and `N` switches to the next one.
 
 **Measure Tool** (`Ctrl+Shift+M`) measures between two points: click both, or drag. Hold `Shift` to measure in 45° steps.
 Press `Esc` to clear the ruler, and again to stop.
+
+### Draw in a footprint
+
+The toolbar also has the board's [drawing tools](board-editor.md#drawing-graphic-shapes-and-editing-handles): lines, arcs, circles, polygons, text,
+tables, reference images, dimensions, and more. A line at the bottom of the canvas says what the next click does. A tool
+stays on until you press `Esc`.
+
+New graphics go on the active layer: click a layer's name under **Layers**, on the right, to make it the active one. The
+eye next to a name shows or hides that layer, for you only.
+
+- Select a shape to see its points, and drag one to reshape it.
+- `E`, or a double click, opens the properties of text, a table, a dimension, an image, or a rule area. Anything else
+  has its properties in the panel. Fields, such as the reference designator, are text too.
+- **Place Point** adds a point that other items snap to.
+- **Import Graphics…** places the shapes of an SVG or DXF file.
+- **Draw Rule Areas** keeps things out of an area, such as copper under an antenna. The first click opens **Rule Area
+  Properties**. Choose the layers and what to keep out, click **OK**, and then click the other corners. Click the first
+  corner again, or double-click, to close the outline.
+- **Place the Footprint Anchor** moves the footprint's origin, the point that places it on a board, to where you click.
+
+### Make a pad with its own shape
+
+1. Select a pad and choose **Edit Pad as Graphic Shapes** in the panel, or press `Ctrl+E`. Everything else is dimmed, and
+   the pad's copper layer becomes the active one.
+2. Draw copper shapes that touch the pad. If the pad already has its own shape, you can move, reshape, or delete the
+   shapes it's made of.
+3. Click **Finish Pad Edit**, or press `Ctrl+E` again. The shapes that touch the pad become part of it.
+
+If you pick another footprint first, the edit is finished for you. If you close the page first, the shapes stay in the
+footprint as graphics. To make them part of the pad again, press `Ctrl+E` twice with the pad selected.
 
 ### Renumber pads
 

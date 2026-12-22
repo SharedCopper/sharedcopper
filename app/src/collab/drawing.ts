@@ -140,6 +140,15 @@ export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; key: string; 
   { tool: "padPaste", label: "Add Paste Aperture Pad", key: "", icon: `<rect x="3" y="4.5" width="10" height="7" rx="1.6" stroke-dasharray="2.4 1.7"/>` },
 ];
 
+/** KiCad's Place Point, and the footprint editor's Place the Footprint Anchor. */
+export const PCB_POINT_TOOL = { tool: "point" as const, label: "Place Point", key: "", icon: `<path d="M8 2.5v11M2.5 8h11"/><circle cx="8" cy="8" r="2.5"/>` };
+export const PCB_ANCHOR_TOOL = {
+  tool: "anchor" as const,
+  label: "Place the Footprint Anchor",
+  key: "Ctrl+Shift+N",
+  icon: `<circle cx="8" cy="3.5" r="1.8"/><path d="M8 5.3V14M5 7.5h6M2.5 9.5C3 12.5 5.5 14 8 14s5-1.5 5.5-4.5"/>`,
+};
+
 export const isPadTool = (tool: PcbDrawToolName): tool is PcbPadToolName => PCB_PAD_TOOLS.some((t) => t.tool === tool);
 
 export interface PcbDrawingEvents {
@@ -307,6 +316,10 @@ export class PcbDrawingTool implements ToolHandler {
     if (s.tool === "via") {
       // (PCB_TOOL_BASE's menu: Cancel)
       this.menu.open({ at: css, label: "Place Vias", items: [items[0]], onChoose: () => void this.action("cancel") });
+      return;
+    }
+    if (s.tool === "point" || s.tool === "anchor") {
+      this.menu.open({ at: css, label: "Place", items: [items[0]], onChoose: () => void this.action("cancel") });
       return;
     }
     if (isPadTool(s.tool)) {

@@ -9,6 +9,7 @@ import { h } from "../pages/ui";
 import type { LibFootprintRow } from "../protocol";
 import { FootprintTools, GRIDS } from "./footprint-tools";
 import { FootprintKind } from "./footprints";
+import { LayersPanel } from "./layers";
 import { kicadLibrary, type LibraryPage, type PageDeps, type PageParts, type PageTools } from "./page";
 import { padTable } from "./pad-table";
 
@@ -77,6 +78,11 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     });
   };
 
+  const layersBox = $<HTMLDetailsElement>("layers");
+  const layers = new LayersPanel(layersBox, view, (layer) => void tools.setLayer(layer).catch(failed), failed);
+  // (On a phone the panel is short)
+  layersBox.open = !matchMedia("(max-width: 760px)").matches;
+
   const tools = new FootprintTools({
     client,
     view,
@@ -96,6 +102,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
       panel.select(items.map((i) => i.kiid));
     },
     onTool: (tool) => renumberBtn.setAttribute("aria-pressed", String(tool === "renumber")),
+    onLayer: (layer) => layers.setActive(layer),
     onGrid: (label) => (gridBtn.textContent = `Grid: ${label}`),
     focusProperties: () => itemInfo.querySelector<HTMLElement>("input, button")?.focus(),
     padTable: () => void openPadTable(),
@@ -106,8 +113,11 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
   const refresh = async () => {
     $("canvas-draw").hidden = $("canvas-tools").hidden = !editor.current;
     renumberBtn.hidden = !editable();
+    layersBox.hidden = !editor.current;
+    await layers.refresh();
     await tools.refresh();
   };
+  kind.onLeave = () => tools.leave();
   kind.onView = () => {
     editor.presence({ cursor: null, selection: [], boxes: [], drag: null });
     redraw();

@@ -18,13 +18,13 @@ import type { CoreClient } from "../client";
 import type { EditResult, Pt, ZoneDrawState, ZoneSettings } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
 import { modsOf, MoveQueue } from "./route";
-import type { CollabSession } from "./session";
+import type { ToolSession } from "./session";
 
 type Point = { x: number; y: number };
 
 export interface ZoneCallbacks {
-  /** The settings a new zone gets (from the zone panel). */
-  newZoneSettings(): ZoneSettings;
+  /** The settings a new zone gets (from the zone panel; or, asked for as in KiCad, null: there is to be none). */
+  newZoneSettings(): ZoneSettings | Promise<ZoneSettings | null>;
   onState?(state: ZoneDrawState | null, message?: string): void;
   onCreated?(kiid: string): void;
   onContextMenu?(world: Point, css: Point, e: PointerEvent): void;
@@ -57,7 +57,7 @@ export class ZoneDrawTool implements ToolHandler {
   constructor(
     private readonly core: CoreClient,
     private readonly view: BoardView,
-    private readonly session: CollabSession,
+    private readonly session: ToolSession & { readonly color: string },
     private readonly callbacks: ZoneCallbacks,
   ) {
     this.moves = new MoveQueue(async (p) => {
@@ -104,6 +104,8 @@ export class ZoneDrawTool implements ToolHandler {
       this.moves.clear();
       await this.moves.flush();
       if (!this.drawing) {
+        const settings = this.cutoutOf || this.similarTo ? null : await this.callbacks.newZoneSettings();
+        if (!settings && !this.cutoutOf && !this.similarTo) return null;
         const r = await this.core.request("sharedcopper.zone.v1.DrawBegin", {
           x: p.x,
           y: p.y,
@@ -111,7 +113,7 @@ export class ZoneDrawTool implements ToolHandler {
             ? { cutout: this.cutoutOf, mode: this.mode }
             : this.similarTo
               ? { similar: this.similarTo, mode: this.mode }
-              : { ...this.callbacks.newZoneSettings(), mode: this.mode },
+              : { ...settings, mode: this.mode },
         });
         this.update(r);
         return r;

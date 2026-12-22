@@ -13,9 +13,11 @@ import {
   isDimensionTool,
   isPadTool,
   isTuneTool,
+  PCB_ANCHOR_TOOL,
   PCB_DIMENSION_TOOLS,
   PCB_DRAW_TOOLS,
   PCB_PAD_TOOLS,
+  PCB_POINT_TOOL,
   PCB_TUNE_TOOLS,
   PCB_VIA_STITCH_TOOL,
   PCB_VIA_TOOL,
@@ -54,6 +56,8 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   padSmd: PAD_HINT,
   padNpth: PAD_HINT,
   padPaste: PAD_HINT,
+  point: ["Click to place a point that other items snap to", "Click to place a point that other items snap to"],
+  anchor: ["Click the footprint's new anchor, the point that places it on a board", ""],
   via: ["Click to place a via; it takes the net of any track, pad, or zone it lands on", "Choose the via's net"],
   viaStitch: [
     "Click the first corner of the stitching area",
@@ -204,7 +208,7 @@ export class DrawingHint {
     }
     const busy = !!s.inProgress;
     const tuning = isTuneTool(s.tool);
-    const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL, ...PCB_PAD_TOOLS].find((t) => t.tool === s.tool)?.label ?? "";
+    const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL, ...PCB_PAD_TOOLS, PCB_POINT_TOOL, PCB_ANCHOR_TOOL].find((t) => t.tool === s.tool)?.label ?? "";
     const hint =
       s.tool === "arc" ? `${ARC_HINTS[s.arcMode ?? "center"]}${busy ? "; / switches direction" : ""}` : HINTS[s.tool][busy ? 1 : 0];
     this.text.textContent = `${label}: ${hint}`;
@@ -221,7 +225,7 @@ export class DrawingHint {
     this.status.dataset.status = s.tuning?.placing ? (s.tuning.status ?? "") : "";
     this.turn.hidden = !isPadTool(s.tool);
     // (a pattern goes on its track's layer, with its width; a via through every layer; a pad on its own)
-    this.layerBtn.hidden = tuning || isPadTool(s.tool) || s.tool === "via" || s.tool === "viaStitch";
+    this.layerBtn.hidden = tuning || isPadTool(s.tool) || s.tool === "via" || s.tool === "viaStitch" || s.tool === "anchor";
     // (a text box's border is its dialog's; texts and tables have none)
     this.widthGroup.hidden = !LINE_TOOLS.has(s.tool) || s.tool === "textBox";
     this.tuneSteps.hidden = !(tuning && busy);

@@ -13,11 +13,11 @@ import type { DimensionControls, DimensionDialog, DimensionValueMode } from "../
 import { Entry, fieldset, row, Segmented, Switch } from "./controls";
 import { DialogShell } from "./dialog-shell";
 import { PopupMenu } from "./menu";
-import type { CollabSession } from "./session";
+import type { ToolSession } from "./session";
 
 export interface DimensionDialogDeps {
   client: CoreClient;
-  session: CollabSession;
+  session: ToolSession;
   status(text: string): void;
 }
 

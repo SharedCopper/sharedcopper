@@ -209,6 +209,20 @@
   border-left: 1px solid var(--border);
 }
 
+/* A button for several tools: its menu's mark is in the corner */
+.draw-flyout {
+  position: relative;
+}
+
+.draw-flyout::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  border: 2.5px solid;
+  border-color: transparent currentColor currentColor transparent;
+}
+
 .lib-draw-group [hidden] {
   display: none;
 }
@@ -376,7 +390,8 @@
   .lib-part,
   .lib-actions button,
   .lib-new button,
-  .lib-history > summary {
+  .lib-history > summary,
+  .lib-layer > * {
     min-height: 40px;
   }
 
@@ -403,6 +418,53 @@
 .lib-history > summary {
   cursor: pointer;
   font-weight: 650;
+}
+
+/* The footprint editor's layers (layers.ts) */
+.lib-layer-group h3 {
+  margin: 8px 4px 3px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.lib-layer {
+  display: flex;
+  align-items: center;
+}
+
+.lib-layer-eye {
+  flex: none;
+}
+
+.lib-layer-eye[aria-pressed="false"] {
+  color: var(--muted);
+}
+
+.lib-layer-name {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  min-width: 0;
+  padding: 3px 6px;
+}
+
+button.lib-layer-name {
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+}
+
+button.lib-layer-name:hover {
+  background: var(--hover);
+}
+
+button.lib-layer-name[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 600;
 }
 
 .lib-versions {

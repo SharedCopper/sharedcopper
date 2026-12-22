@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A library editor's tools as a toolbar over the canvas: a button each, one of them pressed (the tool in use).
+// A library editor's tools as a toolbar over the canvas: a button each, one of them pressed (the tool in use). Alike ones
+// can share a button, which has the last one used on it and opens a menu of them.
 
+import { PopupMenu } from "../collab/menu";
 import { h } from "../pages/ui";
 import { attachTooltip } from "../schematic/drawing-bar";
 import { shownKey } from "../shortcut-key";
@@ -14,33 +16,53 @@ export interface BarTool<T extends string> {
   icon: string;
 }
 
+/** Tools that share a button. */
+export interface ToolFlyout<T extends string> {
+  label: string;
+  of: BarTool<T>[];
+}
+
+const svg = (icon: string) => `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${icon}</svg>`;
+const ariaKey = (key: string) => key.replace("Esc", "Escape").replace("Ctrl", "Control");
+
 export class ToolBar<T extends string> {
-  private readonly buttons = new Map<T, HTMLButtonElement>();
+  private readonly buttons = new Map<HTMLButtonElement, BarTool<T>[]>();
+  private readonly menu = new PopupMenu(document.body);
   private readonly groups: { el: HTMLElement; tools: T[] }[] = [];
 
   /** @a groups of tools, a line between two. */
   constructor(
     bar: HTMLElement,
-    groups: BarTool<T>[][],
+    groups: (BarTool<T> | ToolFlyout<T>)[][],
     tipHost: HTMLElement,
     pick: (tool: T) => void,
   ) {
     for (const group of groups) {
       const el = h("div", { className: "lib-draw-group" });
       for (const t of group) {
-        const b = h("button", { type: "button", className: "icon-btn draw-btn", "aria-label": t.label, "data-tool": t.tool, onclick: () => pick(t.tool) });
-        if (t.key) b.setAttribute("aria-keyshortcuts", t.key.replace("Esc", "Escape").replace("Ctrl", "Control"));
-        b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${t.icon}</svg>`;
-        attachTooltip(b, t.key ? `${t.label} (${shownKey(t.key)})` : t.label, tipHost);
-        this.buttons.set(t.tool, b);
+        const b = h("button", { type: "button", className: "icon-btn draw-btn", "aria-label": t.label });
+        if ("of" in t) {
+          b.classList.add("draw-flyout");
+          b.setAttribute("aria-haspopup", "menu");
+          b.innerHTML = svg(t.of[0].icon);
+          b.addEventListener("click", () => this.open(b, t, pick));
+          attachTooltip(b, t.label, tipHost);
+        } else {
+          b.dataset.tool = t.tool;
+          b.innerHTML = svg(t.icon);
+          b.addEventListener("click", () => pick(t.tool));
+          if (t.key) b.setAttribute("aria-keyshortcuts", ariaKey(t.key));
+          attachTooltip(b, t.key ? `${t.label} (${shownKey(t.key)})` : t.label, tipHost);
+        }
+        this.buttons.set(b, "of" in t ? t.of : [t]);
         el.append(b);
       }
-      this.groups.push({ el, tools: group.map((t) => t.tool) });
+      this.groups.push({ el, tools: group.flatMap((t) => ("of" in t ? t.of.map((o) => o.tool) : [t.tool])) });
       bar.append(el);
     }
     // One tab stop; the arrows go along the toolbar
     bar.addEventListener("keydown", (e) => {
-      const list = [...this.buttons.values()].filter((b) => !b.hidden);
+      const list = [...this.buttons.keys()].filter((b) => !b.hidden);
       const i = list.indexOf(document.activeElement as HTMLButtonElement);
       const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
       if (i < 0 || !step) return;
@@ -51,12 +73,25 @@ export class ToolBar<T extends string> {
     });
   }
 
+  private open(b: HTMLButtonElement, { label, of }: ToolFlyout<T>, pick: (tool: T) => void) {
+    const r = b.getBoundingClientRect();
+    this.menu.open({
+      at: { x: r.left, y: r.bottom + 4 },
+      label,
+      returnFocus: b,
+      items: of.map((t) => ({ id: t.tool, label: t.label, key: t.key ? shownKey(t.key) : undefined, accel: "", icon: svg(t.icon) })),
+      onChoose: (id) => pick(id as T),
+    });
+  }
+
   /** The tool in use, and which there are now. */
   sync(tool: T, there: (tool: T) => boolean = () => true) {
-    for (const [t, b] of this.buttons) {
-      b.hidden = !there(t);
-      b.setAttribute("aria-pressed", String(t === tool));
-      b.tabIndex = t === tool ? 0 : -1;
+    for (const [b, tools] of this.buttons) {
+      const used = tools.find((t) => t.tool === tool);
+      b.hidden = !tools.some((t) => there(t.tool));
+      b.setAttribute("aria-pressed", String(!!used));
+      b.tabIndex = used ? 0 : -1;
+      if (used && tools.length > 1) b.innerHTML = svg(used.icon);
     }
     for (const g of this.groups) g.el.hidden = !g.tools.some(there);
   }

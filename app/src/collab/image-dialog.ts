@@ -14,11 +14,11 @@ import { Entry, fieldset, row, Switch } from "./controls";
 import { DialogShell } from "./dialog-shell";
 import { PopupMenu } from "./menu";
 import { hexColor, NetColorDialog } from "./net-color-dialog";
-import type { CollabSession } from "./session";
+import type { ToolSession } from "./session";
 
 export interface ImageDialogDeps {
   client: CoreClient;
-  session: CollabSession;
+  session: ToolSession;
   status(text: string): void;
 }
 

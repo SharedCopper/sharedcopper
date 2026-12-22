@@ -17,7 +17,9 @@ import { PopupMenu } from "./menu";
 export interface ZoneDialogDeps {
   client: CoreClient;
   /** The board's copper layers, front to back. */
-  layers(): { id: number; name: string }[];
+  layers(settings: ZoneSettings): { id: number; name: string }[];
+  /** A footprint's rule areas place no footprints. */
+  footprintEditor?: boolean;
 }
 
 /** What OK does: "" when done, or the error the dialog shows (it stays open). */
@@ -131,6 +133,7 @@ export class ZonePropertiesDialog {
   private readonly stampAngle = new Entry("Orientation", "angle", 0);
   private readonly placement: Segmented<Placement>;
   private readonly source: HTMLButtonElement;
+  private readonly placementGroup: HTMLElement;
   private readonly sourceRow: HTMLDivElement;
   private readonly placementNote: HTMLDivElement;
   /** What each kind of zone has: a copper zone's groups, its and a thieving zone's, a thieving zone's, a rule area's. */
@@ -212,7 +215,7 @@ export class ZonePropertiesDialog {
     const fill = fieldset("Fill", this.fill.el, this.hatchGroup);
     const stamps = fieldset("Thieving Pattern", row(this.pattern.el, this.stagger.el), row(this.stampSize.el, this.stampLine.el),
       row(this.stampGap.el, this.stampAngle.el));
-    const placement = fieldset("Placement", this.placement.el, this.sourceRow, this.placementNote);
+    const placement = (this.placementGroup = fieldset("Placement", this.placement.el, this.sourceRow, this.placementNote));
     this.copperOnly = [netRow, padsEntry, reliefs, shape, fill];
     this.filledOnly = [clearances];
     this.thievingOnly = [stamps];
@@ -265,12 +268,13 @@ export class ZonePropertiesDialog {
     for (const el of this.filledOnly) el.hidden = rule;
     for (const el of this.thievingOnly) el.hidden = !this.thieving;
     for (const el of this.ruleOnly) el.hidden = !rule;
+    this.placementGroup.hidden = !rule || !!this.deps.footprintEditor;
 
     this.netName = s.net ?? "";
     this.name.value = s.name ?? "";
     this.locked.set(!!s.locked);
     this.layers.show(
-      this.deps.layers().map((l) => [String(l.id), l.name]),
+      this.deps.layers(this.settings).map((l) => [String(l.id), l.name]),
       (s.layers ?? []).map(String),
     );
     this.keepout.show(KEEPOUTS, KEEPOUTS.filter(([k]) => s.keepout?.[k]).map(([k]) => k));
@@ -364,7 +368,7 @@ export class ZonePropertiesDialog {
 
   /** The layers whose hatch is moved, each with its offset; a button adds one for a layer without. */
   private showOffsets(offsets: { layer: number; x: number; y: number }[]) {
-    const names = new Map(this.deps.layers().map((l) => [l.id, l.name]));
+    const names = new Map(this.deps.layers(this.settings).map((l) => [l.id, l.name]));
     this.offsetEntries = [];
     const rows = offsets.map((o) => {
       const layer = names.get(o.layer) ?? String(o.layer);
@@ -383,7 +387,7 @@ export class ZonePropertiesDialog {
     const add = Object.assign(document.createElement("button"), { type: "button", className: "props-menu-btn", textContent: "Add layer offset" });
     add.dataset.action = "add-offset";
     add.setAttribute("aria-haspopup", "menu");
-    const free = this.deps.layers().filter((l) => !offsets.some((o) => o.layer === l.id));
+    const free = this.deps.layers(this.settings).filter((l) => !offsets.some((o) => o.layer === l.id));
     add.disabled = !free.length;
     add.addEventListener("click", () => {
       const r = add.getBoundingClientRect();
@@ -408,7 +412,7 @@ export class ZonePropertiesDialog {
     if (!layers.length) return "Select at least one layer.";
     const pitch = this.pitch.value();
     if (pitch === null) return "Enter the outline hatch pitch as a length.";
-    const order = this.deps.layers().map((l) => l.id);
+    const order = this.deps.layers(this.settings).map((l) => l.id);
     const common: ZoneSettings = {
       name: this.name.value,
       locked: this.locked.get(),

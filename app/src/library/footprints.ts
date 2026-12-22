@@ -18,6 +18,8 @@ export class FootprintKind implements PartKind<LibFootprintRow> {
   readonly drawing = "";
   /** Another footprint is on the canvas. */
   onView: () => void = () => {};
+  /** Another one is about to be. */
+  onLeave: () => Promise<void> = async () => {};
 
   constructor(private readonly client: CoreClient) {}
 
@@ -36,6 +38,7 @@ export class FootprintKind implements PartKind<LibFootprintRow> {
   }
 
   async show(row: LibFootprintRow | null) {
+    await this.onLeave();
     await this.client.request("sharedcopper.fplibdoc.v1.Show", { kiid: row?.kiid ?? "" });
     this.onView();
   }

@@ -92,10 +92,10 @@ core-harness/src/pad_properties.* -> item-properties footprint-editor
 core-harness/src/board_setup.cpp -> board-setup
 core-harness/src/pcb_drc.cpp -> drc board-setup inspect layer-pairs net-colors
 core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
-core-harness/src/dimension_properties.cpp -> pcb-drawing
-core-harness/src/text_properties.cpp -> pcb-drawing
-core-harness/src/reference_image_properties.cpp -> pcb-drawing
-core-harness/src/import_graphics.cpp -> import-graphics pcb-drawing
+core-harness/src/dimension_properties.cpp -> pcb-drawing footprint-editor
+core-harness/src/text_properties.cpp -> pcb-drawing footprint-editor
+core-harness/src/reference_image_properties.cpp -> pcb-drawing footprint-editor
+core-harness/src/import_graphics.cpp -> import-graphics pcb-drawing footprint-editor
 core-harness/src/constraint_steps.* -> constraints
 core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus
 core-harness/src/cvpcb.cpp -> cvpcb
@@ -130,11 +130,11 @@ app/src/libraries.ts -> library-tables cvpcb project-sync sch-symbols sch-collab
 app/src/collab/net-color-dialog.ts -> net-colors
 app/src/collab/cleanup-dialog.ts -> cleanup-teardrops
 app/src/collab/teardrops-dialog.ts -> cleanup-teardrops
-app/src/collab/text-dialog.ts -> pcb-drawing
-app/src/collab/dimension-dialog.ts -> pcb-drawing
-app/src/collab/image-dialog.ts -> pcb-drawing
-app/src/collab/drawing.ts -> pcb-drawing place-vias via-stitch import-graphics
-app/src/collab/drawing-bar.ts -> pcb-drawing place-vias via-stitch import-graphics
+app/src/collab/text-dialog.ts -> pcb-drawing footprint-editor
+app/src/collab/dimension-dialog.ts -> pcb-drawing footprint-editor
+app/src/collab/image-dialog.ts -> pcb-drawing footprint-editor
+app/src/collab/drawing.ts -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
+app/src/collab/drawing-bar.ts -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
 app/src/collab/point-edit.ts -> pcb-drawing generator-edit
 app/src/collab/measure.ts -> measure
 app/src/collab/constraints-panel.ts -> constraints

@@ -22,6 +22,12 @@
 //   P5  the pad table: cells, a pad added and one deleted, CSV out and in, someone else's edit meanwhile; one undo
 //   P6  Renumber Pads: clicks, a number given back, a drag, Esc, and Enter
 //   P7  the grid (N) and the Measure Tool; a pad resized by a corner
+//   G1  lines, a rectangle on another layer picked in the layers panel, and a circle by its key; a layer hidden
+//   G2  text with its dialog, changed again with E; a dimension from the toolbar's menu
+//   G3  graphics imported from a file, and a reference image
+//   G4  a rule area: its dialog, its outline, and its properties changed
+//   G5  a pad edited as graphic shapes: its new shape, an undo that ends it, and another footprint picked meanwhile
+//   G6  the anchor: everything moves the other way
 //   T12 Vera sees it all and can change nothing, in the page or through the socket
 //   T13 KiCad's own libraries: read-only, a small and a big one; a library that isn't there says so
 //   T14 Alice's own library opens from the dialog; an edit is in her file, and nobody else can open it
@@ -170,6 +176,40 @@ async function makeFootprint(pages, name, type, count, n) {
     await pick(p, name);
   }
 }
+/** The items of a kind ("fp_line") in the footprint @a name, in @a p's own copy: each as its values by key, sorted. */
+const itemsOf = async (p, name, kind) => {
+  const save = await ev(p, () =>
+    window.sharedcopperLibrary.session.exclusive(async () => (await window.sharedcopperLibrary.client.request("sharedcopper.fplibdoc.v1.Save", {})).save),
+  );
+  const file = parse(JSON.parse(save).files[`${name}.kicad_mod`] ?? "()");
+  const list = file[0] === "footprint" ? file : (all(file, "footprint")[0] ?? []);
+  return all(list, kind)
+    .map((e) => ({ text: typeof e[1] === "string" ? e[1] : "", ...Object.fromEntries(e.filter(Array.isArray).map(([k, ...v]) => [k, v.length === 1 ? v[0] : v])) }))
+    .sort((a, b) => JSON.stringify([a.start, a.at, a.layer]).localeCompare(JSON.stringify([b.start, b.at, b.layer])));
+};
+const count = async (p, name, kind) => (await itemsOf(p, name, kind)).length;
+const counts = (p, name, kind, n) => until(async () => (await count(p, name, kind)) === n);
+/** The layer new graphics go on, by the panel. */
+const activeLayer = (p) => ev(p, () => document.querySelector('#layers .lib-layer-name[aria-pressed="true"]')?.textContent);
+const pickLayer = async (p, name) => {
+  await p.page.click(`#layers button.lib-layer-name:text-is("${name}")`);
+  return until(async () => (await activeLayer(p)) === name, 10000);
+};
+const drawingIs = (p, busy) => until(() => ev(p, (b) => !!window.sharedcopperLibrary.tools.drawing.state.inProgress === b, busy), 10000);
+/** Back to selecting, whatever is in use. */
+async function selecting(p) {
+  for (let i = 0; i < 4 && (await ev(p, () => window.sharedcopperLibrary.tools.tool)) !== ""; i++) {
+    await p.page.keyboard.press("Escape");
+    await ev(p, () => window.sharedcopperLibrary.tools.drawing.idle());
+  }
+  return toolIs(p, "");
+}
+const TEXT = "#text-props";
+const AREA = "#zone-props";
+const IMPORT = "#import-gfx";
+const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="4mm" height="2mm" viewBox="0 0 4 2"><path d="M0 0H4V2H0Z" fill="none" stroke="black" stroke-width="0.1"/></svg>`;
+/** 100 x 60 pixels, a checkerboard. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAGQAAAA8CAIAAAAfXYiZAAAAgUlEQVR42u3YMQ0AMAgEQORUUxVXSXXUAelGCEdYf7ntP256a5/kp2UDFixYsGDBggULFqxyLBz/WViwYMGCBQsWLFiw6rFw6IawYMGCBQsWLFiwbPC6ISxYsGDBggULFixYNnjdEBYsWLBgwYIFCxYsHLohLFiwYMGCBQsWrEbZB0hHs9OiXkD2AAAAAElFTkSuQmCC";
 const PAD = "#pad-properties";
 const TABLE = "#pad-table";
 const RENUMBER = "#renumber-pads";
@@ -558,7 +598,7 @@ try {
     await alice.page.click("#redo");
     await until(async () => (await numbers(bob, "Pads")) === "1,2,3");
     step("P1 pads go where the clicks are, with the next numbers; R turns the one that follows the pointer; undo", {
-      bar: bar === "Select,Add Pad,Add Through-Hole Pad,Add SMD Pad,Add NPTH Pad,Add Paste Aperture Pad,Measure Tool",
+      bar: bar.startsWith("Select,Add Pad,Add Through-Hole Pad,Add SMD Pad,Add NPTH Pad,Add Paste Aperture Pad,Draw Rule Areas,Draw Lines,") && bar.endsWith(",Measure Tool"),
       beside: beside === "Pad Table…,Renumber Pads…,Grid: 0.5 mm",
       on: on === "true",
       says: !!says,
@@ -912,6 +952,292 @@ try {
       pads: (await numbers(bob, "Size")) === "1",
       converged: await converge([alice, bob]),
     }, { g0, g1, handles, pad, says });
+  }
+
+  // G1 shapes and layers
+  if (runs("G1")) {
+    await makeFootprint([alice, bob], "Draw", "smd", 2, 1100);
+    const layer = await activeLayer(alice);
+    await alice.page.click(drawButton("Draw Lines"));
+    await clickAt(alice, -2, -2);
+    await drawingIs(alice, true);
+    const says = await hint(alice);
+    await clickAt(alice, 2, -2);
+    const one = await counts(bob, "Draw", "fp_line", 1);
+    await clickAt(alice, 2, 2);
+    await counts(bob, "Draw", "fp_line", 2);
+    await alice.page.screenshot({ path: join(out, "draw-lines.png") });
+    const off = await selecting(alice);
+    const lines = await itemsOf(bob, "Draw", "fp_line");
+    // On another layer
+    const fab = await pickLayer(alice, "F.Fab");
+    await alice.page.click(drawButton("Draw Rectangles"));
+    await clickAt(alice, -1.5, -1.5);
+    await drawingIs(alice, true);
+    await clickAt(alice, 1.5, 1.5);
+    await counts(bob, "Draw", "fp_rect", 1);
+    await selecting(alice);
+    const [rect] = await itemsOf(bob, "Draw", "fp_rect");
+    // By its key, the pointer is the center
+    await moveTo(alice, 0, 0);
+    await alice.page.keyboard.press("Control+Shift+C");
+    await toolIs(alice, "circle");
+    await drawingIs(alice, true);
+    await clickAt(alice, 0.5, 0);
+    await counts(bob, "Draw", "fp_circle", 1);
+    await selecting(alice);
+    await alice.page.keyboard.press("Control+z");
+    const undone = await counts(bob, "Draw", "fp_circle", 0);
+    // Hidden here, and only here
+    await deselect(alice);
+    await alice.page.hover("#part-filter");
+    await settled(alice);
+    const all = await picture(alice);
+    const theirs = await picture(bob);
+    await alice.page.click('#layers [aria-label="Show F.Silkscreen"]');
+    const hidden = await until(async () => (await picture(alice)) !== all, 10000);
+    await alice.page.screenshot({ path: join(out, "layers.png") });
+    const same = (await picture(bob)) === theirs;
+    await alice.page.click('#layers [aria-label="Show F.Silkscreen"]');
+    const back = await until(async () => (await picture(alice)) === all, 10000);
+    await pickLayer(alice, "F.Silkscreen");
+    step("G1 lines, and a rectangle on the layer picked in the panel; a tool by its key; undo; a layer hidden for this person only", {
+      layer: layer === "F.Silkscreen",
+      says: /Draw Lines: Click to place the next point/.test(says),
+      one,
+      off,
+      lines: lines.length === 2 && lines.every((l) => l.layer === "F.SilkS") && lines.some((l) => l.start.join() === "-2,-2" && l.end.join() === "2,-2"),
+      fab: fab && rect?.layer === "F.Fab" && rect.start.join() === "-1.5,-1.5" && rect.end.join() === "1.5,1.5",
+      undone,
+      free: (await count(bob, "Draw", "constraint")) === 0,
+      hidden,
+      same,
+      back,
+      converged: await converge([alice, bob]),
+    }, { layer, says, lines, rect });
+  }
+
+  // G2 text and dimensions
+  if (runs("G2")) {
+    await makeFootprint([alice, bob], "Text", "smd", 2, 1200);
+    await alice.page.click(drawButton("Draw Text"));
+    await clickAt(alice, 0, 2);
+    await opened(alice, TEXT);
+    await alice.page.locator(TEXT).screenshot({ path: join(out, "text-properties.png") });
+    await alice.page.fill(`${TEXT} .tp-text`, "Pin 1 is up");
+    await alice.page.click(`${TEXT} button[type=submit]`);
+    await shut(alice, TEXT);
+    await clickAt(alice, 0, 2.5);
+    const placed = await until(async () => (await itemsOf(bob, "Text", "fp_text")).some((t) => t.at.slice(0, 2).join() === "0,2.5"));
+    await selecting(alice);
+    await deselect(alice);
+    await clickAt(alice, 0, 2.5);
+    await selects(alice, 1);
+    await alice.page.keyboard.press("e");
+    await opened(alice, TEXT);
+    const was = await alice.page.inputValue(`${TEXT} .tp-text`);
+    await alice.page.fill(`${TEXT} .tp-text`, "Pin 2 is up");
+    await alice.page.click(`${TEXT} button[type=submit]`);
+    await shut(alice, TEXT);
+    const text = () => itemsOf(bob, "Text", "fp_text").then((t) => JSON.stringify(t));
+    const changed = await until(async () => (await text()).includes("Pin 2 is up"));
+    // A dimension, in the toolbar's menu
+    await deselect(alice);
+    await alice.page.click(drawButton("Draw Dimensions"));
+    const menu = await until(() => ev(alice, () => [...document.querySelectorAll("[role=menu] [role=menuitem]")].map((e) => e.dataset.label).join()), 10000);
+    await alice.page.click('[role=menuitem]:has-text("Draw Orthogonal Dimensions")');
+    await toolIs(alice, "orthogonalDimension");
+    await clickAt(alice, -1, -1);
+    await drawingIs(alice, true);
+    await clickAt(alice, 1, -1);
+    await clickAt(alice, 1, -2.5);
+    const measured = await counts(bob, "Text", "dimension", 1);
+    await alice.page.screenshot({ path: join(out, "dimension.png") });
+    const pressed = await alice.page.getAttribute(drawButton("Draw Dimensions"), "aria-pressed");
+    const off = await selecting(alice);
+    step("G2 a text's dialog opens before it is placed, and again with E; a dimension from the toolbar's menu", {
+      placed,
+      was: was === "Pin 1 is up",
+      changed,
+      menu: menu.split(",").length === 5,
+      measured,
+      pressed: pressed === "true",
+      off,
+      converged: await converge([alice, bob]),
+    }, { menu, texts: await text() });
+  }
+
+  // G3 files
+  if (runs("G3")) {
+    await makeFootprint([alice, bob], "Files", "smd", 1, 1300);
+    await alice.page.click(drawButton("Import Graphics…"));
+    await opened(alice, IMPORT);
+    const chooser = alice.page.waitForEvent("filechooser", { timeout: 30000 });
+    await alice.page.locator(`${IMPORT} button`, { hasText: "Choose File" }).click();
+    await (await chooser).setFiles({ name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from(SVG) });
+    await alice.page.waitForFunction((d) => document.querySelector(`${d} input[data-control="width"]`)?.value, IMPORT, { timeout: 120000 });
+    await alice.page.locator(IMPORT).screenshot({ path: join(out, "import-graphics.png") });
+    await alice.page.click(`${IMPORT} button[type=submit]`);
+    await shut(alice, IMPORT);
+    await toolIs(alice, "importGraphics");
+    await clickAt(alice, 2, 2);
+    const shapes = async () => (await Promise.all(["fp_line", "fp_poly", "fp_rect"].map((k) => count(bob, "Files", k)))).reduce((a, b) => a + b);
+    const imported = await until(async () => (await shapes()) > 0);
+    await selecting(alice);
+    const image = alice.page.waitForEvent("filechooser", { timeout: 30000 });
+    await alice.page.click(drawButton("Place Reference Images"));
+    await clickAt(alice, -2, -2);
+    await (await image).setFiles({ name: "photo.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") });
+    await drawingIs(alice, true);
+    await clickAt(alice, -2, -2);
+    const pictured = await counts(bob, "Files", "image", 1);
+    await alice.page.screenshot({ path: join(out, "import-image.png") });
+    const off = await selecting(alice);
+    step("G3 graphics from an SVG file, and a reference image", {
+      imported,
+      pictured,
+      off,
+      converged: await converge([alice, bob]),
+    }, { shapes: await shapes() });
+  }
+
+  // G4 a rule area
+  if (runs("G4")) {
+    await makeFootprint([alice, bob], "Area", "smd", 1, 1400);
+    const chip = (name) => `${AREA} .chip:text-is("${name}")`;
+    await pickLayer(alice, "F.Cu");
+    await alice.page.keyboard.press("Control+Shift+K");
+    await toolIs(alice, "ruleArea");
+    const says = await hint(alice);
+    await clickAt(alice, 1, 1);
+    await opened(alice, AREA);
+    await alice.page.locator(AREA).screenshot({ path: join(out, "rule-area.png") });
+    const on = await ev(alice, (d) => [...document.querySelectorAll(`${d} .chip[aria-checked="true"]`)].map((c) => c.textContent), AREA);
+    const placement = await alice.page.locator(`${AREA} fieldset:has-text("Placement")`).isVisible();
+    await alice.page.click(chip("Inner layers"));
+    await alice.page.click(`${AREA} button[type=submit]`);
+    await shut(alice, AREA);
+    await until(async () => /Click the next corner/.test(await hint(alice)), 10000);
+    await clickAt(alice, 3, 1);
+    await clickAt(alice, 3, 3);
+    await alice.page.screenshot({ path: join(out, "rule-area-outline.png") });
+    await alice.page.click('#draw-hint button:text-is("Close Outline")');
+    const added = await counts(bob, "Area", "zone", 1);
+    const [zone] = await itemsOf(bob, "Area", "zone");
+    const off = await selecting(alice);
+    // Its properties: another name
+    await deselect(alice);
+    await clickAt(alice, 2, 1);
+    await selects(alice, 1);
+    await alice.page.keyboard.press("e");
+    await opened(alice, AREA);
+    await alice.page.fill("#zone-props-name", "Antenna");
+    await alice.page.click(chip("Inner layers"));
+    await alice.page.click(`${AREA} button[type=submit]`);
+    await shut(alice, AREA);
+    const named = await until(async () => (await itemsOf(bob, "Area", "zone"))[0]?.name === "Antenna");
+    const [then] = await itemsOf(bob, "Area", "zone");
+    await alice.page.keyboard.press("Control+z");
+    await alice.page.keyboard.press("Control+z");
+    const undone = await counts(bob, "Area", "zone", 0);
+    await pickLayer(alice, "F.Silkscreen");
+    step("G4 a rule area asks what it keeps out, then its outline is drawn; its properties change; undo", {
+      says: /Draw Rule Areas: Click the first corner/.test(says),
+      on: on.includes("F.Cu") && !on.includes("B.Cu"),
+      placement: !placement,
+      added,
+      keeps: !!zone?.keepout,
+      layers: [zone?.layers].flat().join() === "F.Cu,In*.Cu" || [zone?.layers].flat().length === 31,
+      off,
+      named,
+      copper: then?.layer === "F.Cu" || [then?.layers].flat().join() === "F.Cu",
+      undone,
+      converged: await converge([alice, bob]),
+    }, { says, on, zone, then });
+  }
+
+  // G5 a pad as shapes
+  if (runs("G5")) {
+    await makeFootprint([alice, bob], "Shapes", "smd", 2, 1500);
+    const editing = (yes) => until(() => ev(alice, (y) => !!window.sharedcopperLibrary.tools.editedPad === y, yes), 10000);
+    const pad = await pickPad(alice, "Shapes", "1");
+    const all = await picture(alice);
+    await alice.page.keyboard.press("Control+e");
+    const on = await editing(true);
+    const says = await hint(alice);
+    const layer = await activeLayer(alice);
+    await alice.page.click(drawButton("Draw Rectangles"));
+    await clickAt(alice, pad.x, pad.y);
+    await drawingIs(alice, true);
+    await clickAt(alice, pad.x - 1.5, pad.y - 2);
+    const drawn = await counts(bob, "Shapes", "fp_rect", 1);
+    await selecting(alice);
+    await alice.page.screenshot({ path: join(out, "pad-shapes.png") });
+    const dimmed = (await picture(alice)) !== all;
+    // Someone else's change goes on meanwhile
+    await pickPad(bob, "Shapes", "2");
+    await property(bob, "Pad Number", "B2");
+    await until(async () => !!(await padIn(alice, "Shapes", "B2")));
+    const still = await editing(true);
+    await alice.page.click('#draw-hint button:text-is("Finish Pad Edit")');
+    const off = await editing(false);
+    const merged = await until(async () => (await padIn(bob, "Shapes", "1")).shape === "custom");
+    const none = await counts(bob, "Shapes", "fp_rect", 0);
+    // Begun again, and undone: over
+    await pickPad(alice, "Shapes", "1");
+    await alice.page.click('#item-info button:text-is("Edit Pad as Graphic Shapes")');
+    await editing(true);
+    const exploded = await until(async () => (await padIn(bob, "Shapes", "1")).shape !== "custom");
+    await alice.page.keyboard.press("Control+z");
+    const ended = await editing(false);
+    const custom = await until(async () => (await padIn(bob, "Shapes", "1")).shape === "custom");
+    // Begun again, and another footprint picked: finished
+    await pickPad(alice, "Shapes", "1");
+    await alice.page.keyboard.press("Control+e");
+    await editing(true);
+    await until(async () => (await padIn(bob, "Shapes", "1")).shape !== "custom");
+    await pick(alice, "Chip");
+    const finished = await until(async () => (await padIn(bob, "Shapes", "1")).shape === "custom");
+    const left = await editing(false);
+    await pick(alice, "Shapes");
+    await pickLayer(alice, "F.Silkscreen");
+    step("G5 a pad edited as graphic shapes gets what touches it; an undo ends that, and so does another footprint, which finishes it", {
+      on,
+      says: /Editing a pad as graphic shapes/.test(says),
+      layer: layer === "F.Cu",
+      drawn,
+      dimmed,
+      still,
+      off,
+      merged,
+      none,
+      exploded,
+      ended,
+      custom,
+      finished,
+      left,
+      converged: await converge([alice, bob]),
+    }, { says, layer, pads: await padsOf(bob, "Shapes") });
+  }
+
+  // G6 the anchor
+  if (runs("G6")) {
+    await makeFootprint([alice, bob], "Anchor", "smd", 2, 1600);
+    const before = await padsOf(alice, "Anchor");
+    await alice.page.click(drawButton("Place the Footprint Anchor"));
+    const says = await until(async () => (await hint(alice)) || null, 10000);
+    await clickAt(alice, 1, 0.5);
+    const moved = await until(async () => same((await padsOf(bob, "Anchor")).map((p) => [p.x, p.y]), before.map((p) => [p.x - 1, p.y - 0.5])));
+    const off = await toolIs(alice, "");
+    await alice.page.keyboard.press("Control+z");
+    const back = await until(async () => same(await padsOf(bob, "Anchor"), before));
+    step("G6 the anchor goes where the click is: everything else moves the other way; undo", {
+      says: /anchor/.test(says),
+      moved,
+      off,
+      back,
+      converged: await converge([alice, bob]),
+    }, { says, before, pads: await padsOf(bob, "Anchor") });
   }
 
   // T12 a viewer
