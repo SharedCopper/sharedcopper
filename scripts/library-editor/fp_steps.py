@@ -33,6 +33,75 @@ FOLDERS = [
 OFFICIAL = ["Resistor_SMD", "Package_TO_SOT_THT"]
 
 
+# 100 x 60 pixels, a checkerboard
+PNG = (
+    "iVBORw0KGgoAAAANSUhEUgAAAGQAAAA8CAIAAAAfXYiZAAAAgUlEQVR42u3YMQ0AMAgEQORUUxVXSXXUAelGCEdYf7ntP256a5/kp2UDFixYsG"
+    "DBggULFqxyLBz/WViwYMGCBQsWLFiw6rFw6IawYMGCBQsWLFiwbPC6ISxYsGDBggULFixYNnjdEBYsWLBgwYIFCxYsHLohLFiwYMGCBQsWrEbZ"
+    "B0hHs9OiXkD2AAAAAElFTkSuQmCC"
+)
+SILK, COPPER = 5, 0     # (their ids)
+
+
+def graphics():
+    """The drawing tools in a footprint, its anchor, and a pad edited as shapes, where nothing else is."""
+    y0 = -90_000_000
+
+    def at(kind, x, y):
+        return [kind, x * 1_000_000, y0 + y * 1_000_000]
+
+    def draw(by, tool, *events, layer=SILK, **more):
+        return {"by": by, "do": "draw", "tool": tool, "layer": layer, "events": list(events), **more}
+
+    def two(by, tool, row, **more):
+        return draw(by, tool, at("click", 0, row), at("click", 4, row + 3), changes=1, **more)
+
+    undone = [{"by": "a", "do": "undo"}, {"by": "a", "do": "redo"}]
+    return [
+        # Two lines in one go, and no constraint between them
+        draw("a", "line", at("click", 0, 0), at("click", 5, 0), at("click", 5, 4), ["action", "cancel"], changes=2),
+        *undone,
+        two("b", "rectangle", 10),
+        two("a", "circle", 20),
+        two("b", "ellipse", 30),
+        draw("a", "arc", at("click", 0, 40), at("click", 4, 40), at("click", 0, 44), changes=1),
+        draw("b", "bezier", at("click", 0, 50), at("click", 2, 52), at("click", 6, 50), at("click", 5, 48), changes=1),
+        draw("a", "polygon", at("click", 10, 0), at("click", 14, 0), at("click", 14, 4), ["action", "closeOutline"], changes=1, ends=True),
+        draw("b", "text", at("click", 20, 0), ["dialog", {"text": "Smoke ${REFERENCE}"}], at("click", 20, 1), changes=1),
+        draw("a", "textBox", at("click", 20, 10), at("click", 30, 14), ["dialog", {"text": "a box"}], changes=1),
+        draw("b", "table", at("click", 20, 20), at("click", 40, 30), ["dialog", {}], changes=1),
+        draw("a", "alignedDimension", at("click", 20, 40), at("click", 30, 40), at("click", 30, 44), changes=1),
+        draw("b", "leader", at("click", 40, 0), at("click", 44, 4), ["dialog", {}], ),
+        draw("a", "image", at("click", 50, 0), ["image", PNG], at("click", 50, 1), changes=1),
+        draw("b", "point", at("click", 60, 0), changes=1),
+        {"by": "b", "do": "undo"},
+        *undone,
+        {"by": "a", "do": "ruleArea", "outline": [[90_000_000, y0], [94_000_000, y0], [94_000_000, y0 + 4_000_000]],
+         "settings": {"ruleArea": True, "name": "SMOKE area", "layers": [0, 2], "keepout": {"tracks": True, "vias": True}}, "changes": 1},
+        *undone,
+        # (on a layer that isn't copper too)
+        {"by": "b", "do": "ruleArea", "ref": "SMOKE area", "settings": {"layers": [0, SILK], "keepout": {"pads": True}}, "changes": 1},
+        {"by": "a", "do": "move", "items": [["ZONE", "SMOKE area"]], "dx": 500_000, "dy": 0, "changes": 1},
+        # Everything in it moves the other way
+        draw("a", "anchor", at("click", 1, 1), ends=True),
+        {"by": "a", "do": "undo"},
+        # A plain pad gets a shape: a rectangle on it, then its shape as graphics again, and back
+        {"by": "a", "do": "place", "tool": "padSmd", "at": [70_000_000, y0], "changes": 1},
+        {"by": "a", "do": "set", "items": "placed", "values": {"Pad Number": "S98"}, "changes": 1},
+        {"by": "b", "do": "padShapes", "ref": "S98", "editing": True},
+        {"by": "b", "do": "padShapes", "editing": False},
+        {"by": "a", "do": "padShapes", "ref": "S98", "editing": True},
+        draw("a", "rectangle", at("click", 70, 0), at("click", 74, 3), layer="pad", changes=1),
+        draw("b", "circle", at("click", 80, 0), at("click", 81, 0), layer=COPPER, changes=1),
+        # (more than two if the pad had a shape already)
+        {"by": "a", "do": "padShapes", "editing": False},
+        {"by": "a", "do": "padShapes", "ok": False},
+        {"by": "a", "do": "padShapes", "ref": "S98", "editing": True},
+        {"by": "b", "do": "move", "items": [["PAD", "S98"]], "dx": 100_000, "dy": 0, "changes": 1, "editing": False},
+        {"by": "a", "do": "undo"},
+        draw("a", "circle", at("click", 90, 0), at("click", 91, 0), changes=1, editing=False),
+    ]
+
+
 def steps(names, texts):
     """Whole footprints, and items changed as an op of a page's would."""
     # The one the edits are about: with a pad that has a number of its own
@@ -144,6 +213,7 @@ def steps(names, texts):
             {"by": "b", "do": "padTable", "steps": [{"op": "open"}, {"op": "import", "text": rows}, {"op": "apply"}], "changes": 2},
             {"by": "b", "do": "padTable", "steps": [{"op": "open"}, {"op": "remove", "of": ["I1", "I2"]}, {"op": "apply"}], "changes": 2},
         ]
+        todo += graphics()
     todo += [
         {"by": "a", "do": "delete", "footprint": base},
         {"by": "b", "do": "duplicate", "footprint": "SMOKE part"},

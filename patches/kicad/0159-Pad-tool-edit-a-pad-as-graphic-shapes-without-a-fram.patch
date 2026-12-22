@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 22 Dec 2026 01:08:09 -0800
+Subject: [PATCH] Pad tool: edit a pad as graphic shapes without a frame
+
+EditPad()'s two changes are a function of their own, so that a host without a frame can stage them on its commit and
+show the mode itself.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/pad_tool.cpp | 39 +++++++++++++++++++++++++++++----------
+ pcbnew/tools/pad_tool.h   |  9 +++++++++
+ 2 files changed, 38 insertions(+), 10 deletions(-)
+
+diff --git a/pcbnew/tools/pad_tool.cpp b/pcbnew/tools/pad_tool.cpp
+index 5083b5f4ba52278b54e269cd54a2036adabdf13d..49fd7aab7fb00f79b56a846aec9232a033c2235b 100644
+--- a/pcbnew/tools/pad_tool.cpp
++++ b/pcbnew/tools/pad_tool.cpp
+@@ -410,6 +410,12 @@ void PAD_TOOL::Reset( RESET_REASON aReason )
+     if( aReason == MODEL_RELOAD )
+         m_lastPadNumber = wxT( "1" );
+ 
++    if( !frame() )
++    {
++        m_editPad = niluuid;
++        return;
++    }
++
+     if( board() && board()->ResolveItem( m_editPad ) == DELETED_BOARD_ITEM::GetInstance() )
+     {
+         PCB_DISPLAY_OPTIONS opts = frame()->GetDisplayOptions();
+@@ -1137,13 +1143,7 @@ int PAD_TOOL::EditPad( const TOOL_EVENT& aEvent )
+         if( PAD* pad = dynamic_cast<PAD*>( frame()->ResolveItem( m_editPad ) ) )
+         {
+             BOARD_COMMIT commit( frame() );
+-            commit.Modify( pad );
+-
+-            std::vector<PCB_SHAPE*> mergedShapes = RecombinePad( pad, false );
+-
+-            for( PCB_SHAPE* shape : mergedShapes )
+-                commit.Remove( shape );
+-
++            EditPadShapes( pad, commit );
+             commit.Push( _( "Edit Pad" ) );
+         }
+ 
+@@ -1154,8 +1154,7 @@ int PAD_TOOL::EditPad( const TOOL_EVENT& aEvent )
+         PAD*         pad = static_cast<PAD*>( selection[0] );
+         BOARD_COMMIT commit( frame() );
+ 
+-        commit.Modify( pad );
+-        explodePad( pad, commit );
++        EditPadShapes( pad, commit );
+         commit.Push( _( "Edit Pad" ) );
+ 
+         m_toolMgr->RunAction( ACTIONS::selectionClear );
+@@ -1172,6 +1171,23 @@ int PAD_TOOL::EditPad( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
++void PAD_TOOL::EditPadShapes( PAD* aPad, BOARD_COMMIT& aCommit )
++{
++    aCommit.Modify( aPad );
++
++    if( m_editPad == niluuid )
++    {
++        explodePad( aPad, aCommit );
++        return;
++    }
++
++    for( PCB_SHAPE* shape : RecombinePad( aPad, false ) )
++        aCommit.Remove( shape );
++
++    m_editPad = niluuid;
++}
++
++
+ int PAD_TOOL::OnUndoRedo( const TOOL_EVENT& aEvent )
+ {
+     PAD* flaggedPad = nullptr;
+@@ -1329,7 +1345,10 @@ std::vector<PCB_SHAPE*> PAD_TOOL::RecombinePad( PAD* aPad, bool aIsDryRun )
+     int maxError = board()->GetDesignSettings().m_MaxError;
+ 
+     // Don't leave an object in the point editor that might no longer exist after recombining.
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    if( frame() )
++        m_toolMgr->RunAction( ACTIONS::selectionClear );
++    else if( PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
++        selTool->ClearSelection( true );
+ 
+     return aPad->Recombine( aIsDryRun, maxError );
+ }
+diff --git a/pcbnew/tools/pad_tool.h b/pcbnew/tools/pad_tool.h
+index ae2e0c05d73f55d7755859d0f6b46ffb6f5864c0..edf1a512266be8ce8a713a85fe0d5da9a907f17e 100644
+--- a/pcbnew/tools/pad_tool.h
++++ b/pcbnew/tools/pad_tool.h
+@@ -68,9 +68,18 @@ public:
+      */
+     int EditPad( const TOOL_EVENT& aEvent );
+ 
++    /**
++     * EditPad()'s change, staged on @a aCommit: the pad's custom shape becomes graphics of the footprint, or while a pad
++     * is being edited, the graphics that touch it become its shape. A host without a frame shows the mode itself.
++     */
++    void EditPadShapes( PAD* aPad, BOARD_COMMIT& aCommit );
++
+     int OnUndoRedo( const TOOL_EVENT& aEvent );
+ 
+     bool InPadEditMode() { return m_editPad != niluuid; }
++
++    /// The pad a host without a frame has in pad edit mode, or niluuid (undone, or gone).
++    void SetEditedPad( const KIID& aPad ) { m_editPad = aPad; }
+     void ExitPadEditMode();
+ 
+     wxString GetLastPadNumber() const { return m_lastPadNumber; }

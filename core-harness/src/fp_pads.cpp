@@ -26,6 +26,7 @@
 #include <string_utils.h>
 #include <tool/tool_manager.h>
 #include <tools/pad_tool.h>
+#include <tools/pcb_selection_tool.h>
 #include <view/view.h>
 #include <widgets/ui_common.h>
 
@@ -71,6 +72,9 @@ struct TABLE
 };
 
 std::map<int, std::unique_ptr<TABLE>> g_tables;
+
+/// The pad each library's footprint has in pad edit mode
+std::map<int, KIID> g_editedPads;
 
 
 UNITS_PROVIDER& units()
@@ -716,9 +720,10 @@ std::string SHAREDCOPPER::FpPadTable( int aLib, const std::string& aJson )
 }
 
 
-void SHAREDCOPPER::FpPadTableForget( int aLib )
+void SHAREDCOPPER::FpPadsForget( int aLib )
 {
     g_tables.erase( aLib );
+    g_editedPads.erase( aLib );
 }
 
 
@@ -809,4 +814,135 @@ std::string SHAREDCOPPER::FpRenumberPads( int aLib, const std::string& aJson )
                      },
                      _( "Renumber Pads" ) )
             .dump();
+}
+
+
+namespace
+{
+PAD* padOf( int aLib, const KIID& aId )
+{
+    if( FOOTPRINT* footprint = FpLibFootprint( aLib, KIID( FpLibShown( aLib ) ) ) )
+    {
+        for( PAD* pad : footprint->Pads() )
+        {
+            if( pad->m_Uuid == aId )
+                return pad;
+        }
+    }
+
+    return nullptr;
+}
+
+
+bool hasCustomShape( const PAD& aPad )
+{
+    bool custom = false;
+
+    aPad.Padstack().ForEachUniqueLayer(
+            [&]( PCB_LAYER_ID aLayer )
+            {
+                custom |= aPad.GetShape( aLayer ) == PAD_SHAPE::CUSTOM;
+            } );
+
+    return custom;
+}
+} // namespace
+
+
+void SHAREDCOPPER::FpEditPadSync( int aLib )
+{
+    const int board = FpLibBoard( aLib );
+    auto      it = g_editedPads.find( aLib );
+    PAD*      pad = it != g_editedPads.end() ? padOf( aLib, it->second ) : nullptr;
+
+    // While it is edited, its shape is among the graphics
+    if( pad && hasCustomShape( *pad ) )
+    {
+        pad->ClearFlags( ENTERED );
+        pad = nullptr;
+    }
+
+    if( pad )
+    {
+        // (a change replaces the pad's state, flags and all)
+        pad->SetFlags( ENTERED );
+    }
+    else if( it != g_editedPads.end() )
+    {
+        g_editedPads.erase( it );
+
+        if( PAD_TOOL* tool = FpPadTool( board ) )
+            tool->SetEditedPad( niluuid );
+    }
+
+    TOOL_MANAGER* tools = GetToolManager( board );
+
+    if( tools && tools->GetView() )
+        static_cast<KIGFX::PCB_PAINTER*>( tools->GetView()->GetPainter() )->GetSettings()->m_PadEditModePad = pad;
+}
+
+
+std::string SHAREDCOPPER::FpEditedPad( int aLib )
+{
+    auto it = g_editedPads.find( aLib );
+    return it == g_editedPads.end() ? "" : kiidStr( it->second );
+}
+
+
+std::string SHAREDCOPPER::FpEditPadShapes( int aLib, const std::string& aJson )
+{
+    const json in = json::parse( aJson, nullptr, false );
+    const int  board = FpLibBoard( aLib );
+    PAD_TOOL*  tool = FpPadTool( board );
+
+    if( !in.is_object() )
+        return fail( "bad request" ).dump();
+
+    if( !tool )
+        return fail( "no footprint is shown" ).dump();
+
+    const bool start = in.contains( "kiid" );
+
+    if( start == g_editedPads.contains( aLib ) )
+        return fail( start ? "A pad is being edited already." : "No pad is being edited." ).dump();
+
+    const KIID id = start ? KIID( text( in["kiid"] ) ) : g_editedPads[aLib];
+    PAD*       pad = padOf( aLib, id );
+
+    if( !pad )
+        return fail( "That pad isn't there anymore." ).dump();
+
+    // (RecombinePad() and explodePad() by whether one is being edited)
+    tool->SetEditedPad( start ? niluuid : id );
+
+    const PCB_LAYER_ID layer = pad->GetPrincipalLayer();
+
+    if( !start )
+    {
+        g_editedPads.erase( aLib );
+        pad->ClearFlags( ENTERED );
+    }
+
+    json r = PushEdit( board,
+                       [&]( BOARD_COMMIT& aCommit )
+                       {
+                           tool->EditPadShapes( pad, aCommit );
+                       },
+                       _( "Edit Pad" ) );
+
+    if( start && r.value( "ok", false ) )
+    {
+        if( TOOL_MANAGER* tools = GetToolManager( board ) )
+        {
+            if( PCB_SELECTION_TOOL* selection = tools->GetTool<PCB_SELECTION_TOOL>() )
+                selection->ClearSelection( true );
+        }
+
+        g_editedPads[aLib] = id;
+    }
+
+    FpEditPadSync( aLib );
+    r["pad"] = FpEditedPad( aLib );
+    r["layer"] = (int) layer;
+    return r.dump();
 }

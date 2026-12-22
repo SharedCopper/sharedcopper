@@ -25,6 +25,7 @@
 #include <board_design_settings.h>
 #include <kicad_clipboard.h>
 #include <eda_units.h>
+#include <footprint_editor_settings.h>
 #include <gal/painter.h>
 #include <generators/pcb_tuning_pattern.h>
 #include <generators/pcb_via_stitch.h>
@@ -112,6 +113,8 @@ const std::map<std::string, const TOOL_ACTION*>& toolActions()
         { "padSmd", &PCB_ACTIONS::placeSmdPad },
         { "padNpth", &PCB_ACTIONS::placeNpthPad },
         { "padPaste", &PCB_ACTIONS::placePasteAperturePad },
+        { "point", &PCB_ACTIONS::placePoint },
+        { "anchor", &PCB_ACTIONS::setAnchor },
     };
     return actions;
 }
@@ -202,6 +205,12 @@ DRAWING_TOOL* toolOf( int aBoard, STATE& st )
         {
             st.tool = new DRAWING_TOOL;
             st.tool->SetIsFootprintEditor( SHAREDCOPPER::ForFootprintEditor( tools ) );
+
+            // A footprint with constraints is none that KiCad 10 can read, and then its file stays in a format it can't
+            // open. So here lines get none by themselves.
+            if( FOOTPRINT_EDITOR_SETTINGS* cfg = GetAppSettings<FOOTPRINT_EDITOR_SETTINGS>( "fpedit" ) )
+                cfg->m_AutoConstraints = false;
+
             tools->RegisterTool( st.tool );
         }
 

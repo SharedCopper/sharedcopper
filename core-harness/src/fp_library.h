@@ -75,7 +75,7 @@ std::string FpLibFingerprints( int aLib );
 /// Every item's state parsed and written again: {"ok", "items", "differ": [{"kiid","class","state","again"}]}
 std::string FpLibFidelity( int aLib );
 
-/// Every item, footprints first: [{"kiid","class","parent","ref" (a footprint's name, a pad's number, a field's name)}]
+/// Every item, footprints first: [{"kiid","class","parent","ref" (a footprint's name, a pad's number, a field's or an area's name)}]
 std::string FpLibItems( int aLib );
 
 /// The footprints, by name, for the list: [{"kiid","name","description","keywords","pads","type" ("smd", "tht" or "")}]

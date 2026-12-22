@@ -16,6 +16,7 @@
 #include "sch_collab.h"
 #include "selection.h"
 #include "viewer.h"
+#include "zones.h"
 
 #include <kiid.h>
 
@@ -72,6 +73,9 @@ std::vector<std::string> itemsNamed( int aLib, const json& aStep )
 
 /// What the last "place" step placed
 std::string g_placed;
+
+/// The copper layer of the pad "padShapes" was last about
+int g_padLayer = 0;
 
 
 /// The items a step is about, on the footprint shown: "items": [[class, ref ("" for all)], ...], or "placed", as KIIDs
@@ -190,6 +194,131 @@ json placed( int aLib, const json& aStep, json& aRow )
         g_placed = op["kiid"];
 
     return { { "ok", reply["ok"] }, { "ops", reply.value( "ops", json::array() ) } };
+}
+
+
+/**
+ * A drawing tool from start to end: "tool", on "layer" (its id, or "pad": the pad's that is edited as shapes), "events": [["click" | "double", x, y] (after a motion
+ * there) | ["action", name] | ["dialog", controls to change] | ["image", base64]]. All it committed is one edit here.
+ */
+json drawn( int aLib, const json& aStep, json& aRow )
+{
+    const int board = FpLibBoard( aLib );
+    json      ops = json::array(), dialog, reply;
+
+    if( aStep.contains( "layer" ) )
+        PcbDrawLayer( board, aStep["layer"] == "pad" ? g_padLayer : aStep["layer"].get<int>() );
+
+    auto take = [&]( const std::string& aReply )
+    {
+        reply = json::parse( aReply );
+        dialog = reply.value( "dialog", json() );
+
+        for( const json& op : reply.value( "ops", json::array() ) )
+            ops.push_back( op );
+
+        return reply.value( "ok", false );
+    };
+
+    if( !take( PcbDrawTool( board, json{ { "tool", aStep["tool"] } }.dump() ) ) )
+        return reply;
+
+    for( const json& event : aStep["events"] )
+    {
+        const std::string type = event[0];
+        bool              ok = true;
+
+        if( type == "action" )
+        {
+            ok = take( PcbDrawEvent( board, json{ { "type", type }, { "action", event[1] } }.dump() ) );
+        }
+        else if( type == "image" )
+        {
+            ok = take( PcbDrawEvent( board, json{ { "type", type }, { "data", event[1] }, { "name", "a.png" } }.dump() ) );
+        }
+        else if( type == "dialog" )
+        {
+            json controls = dialog.value( "controls", json::object() );
+            controls.update( event[1] );
+            ok = take( PcbDrawDialog( board, json{ { "ok", true }, { "controls", controls } }.dump() ) );
+        }
+        else
+        {
+            json pointer = { { "type", "motion" }, { "x", event[1] }, { "y", event[2] }, { "mods", 1 } };
+            ok = take( PcbDrawEvent( board, pointer.dump() ) );
+            pointer["type"] = type;
+            ok = ok && take( PcbDrawEvent( board, pointer.dump() ) );
+        }
+
+        if( !ok )
+            return { { "ok", false }, { "error", type + ": " + reply.value( "error", "" ) } };
+    }
+
+    if( aStep.value( "ends", false ) != ( reply.value( "tool", "" ) == "" ) )
+        return { { "ok", false }, { "error", "the tool in use is '" + reply.value( "tool", "" ) + "'" } };
+
+    take( PcbDrawTool( board, R"({"tool": ""})" ) );
+
+    // (an item a later part of the tool changed again is one op)
+    std::set<std::string> kiids;
+    aRow["classes"] = json::array();
+
+    for( const json& op : ops )
+        kiids.insert( op["kiid"] );
+
+    for( const json& item : json::parse( FpLibItems( aLib ) ) )
+    {
+        if( kiids.count( item["kiid"] ) )
+            aRow["classes"].push_back( item["class"] );
+    }
+
+    return { { "ok", true }, { "ops", ops } };
+}
+
+
+/// A rule area: "outline" drawn click by click, with "settings"; or "ref"'s zone gets "settings"
+json ruleArea( int aLib, const json& aStep )
+{
+    const int   board = FpLibBoard( aLib );
+    const json& settings = aStep["settings"];
+
+    if( aStep.contains( "ref" ) )
+    {
+        const json zones = json::array( { json::array( { "ZONE", aStep["ref"] } ) } );
+        const json kiid = shownItems( aLib, json{ { "items", zones } } ).at( 0 );
+        return json::parse( ZoneSetSettings( board, kiid.get<std::string>(), settings.dump(), false ) );
+    }
+
+    json reply;
+
+    for( const json& p : aStep["outline"] )
+    {
+        reply = json::parse( &p == &aStep["outline"].front() ? ZoneDrawBegin( board, p[0], p[1], settings.dump() )
+                                                              : ZoneDrawClick( board, p[0], p[1], 0 ) );
+
+        if( !reply.value( "ok", false ) )
+            return reply;
+    }
+
+    return json::parse( ZoneDrawFinish( board ) );
+}
+
+
+/// Edit Pad as Graphic Shapes: "ref"'s pad begins it, no "ref" ends it
+json padShapes( int aLib, const json& aStep, json& aRow )
+{
+    json request = json::object();
+
+    if( aStep.contains( "ref" ) )
+    {
+        const json pads = json::array( { json::array( { "PAD", aStep["ref"] } ) } );
+        request["kiid"] = shownItems( aLib, json{ { "items", pads } } ).at( 0 );
+    }
+
+    json result = json::parse( FpEditPadShapes( aLib, request.dump() ) );
+    aRow["editing"] = !FpEditedPad( aLib ).empty();
+    g_padLayer = result.value( "layer", g_padLayer );
+    return result;
 }
 
 
@@ -550,6 +679,18 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
         {
             result = placed( me, step, row );
         }
+        else if( what == "draw" )
+        {
+            result = drawn( me, step, row );
+        }
+        else if( what == "ruleArea" )
+        {
+            result = ruleArea( me, step );
+        }
+        else if( what == "padShapes" )
+        {
+            result = padShapes( me, step, row );
+        }
         else if( what == "padTable" )
         {
             result = padTable( me, step, row );
@@ -589,6 +730,10 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
             result = json::parse( FpLibEdit( me, edit.dump() ) );
             canvas.copied = result.value( "text", canvas.copied );
         }
+
+        // Whether a pad is (still) being edited as shapes
+        if( step.contains( "editing" ) && step["editing"] != !FpEditedPad( me ).empty() )
+            result = { { "ok", false }, { "error", "a pad is edited, or none is" } };
 
         // An edit that says how many items it changes
         if( result["ok"] && step.contains( "changes" ) && step["changes"] != result["ops"].size() )

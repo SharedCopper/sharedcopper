@@ -834,7 +834,18 @@ json createZone( int aBoard, ZONE_DRAW& aDraw )
 
     aDraw.settings.m_Name = board->GetUniqueZoneName( aDraw.settings.m_Name );
 
-    auto zone = std::make_unique<ZONE>( board );
+    // (in the footprint editor it is the footprint's)
+    BOARD_ITEM_CONTAINER* parent = board;
+
+    if( board->IsFootprintHolder() )
+    {
+        parent = board->GetFirstFootprint();
+
+        if( !parent )
+            return errorJson( "no footprint is shown" );
+    }
+
+    auto zone = std::make_unique<ZONE>( parent );
     aDraw.settings.ExportSetting( *zone );
     zone->Outline()->NewOutline();
 

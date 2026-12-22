@@ -38,7 +38,7 @@ PAD_TOOL* FpPadTool( int aBoard );
 std::string FpPadTable( int aLib, const std::string& aJson );
 
 /// The library went away
-void FpPadTableForget( int aLib );
+void FpPadsForget( int aLib );
 
 /// Renumber Pads: the pads a pointer that went from one point to another passed over, in its order. @a aJson: {"from":
 /// [x, y], "to": [x, y]} (nm): {"ok", "pads": [{"kiid", "number", "x", "y"}]}. Only visible pads that can have a number.
@@ -46,6 +46,18 @@ std::string FpPadsAlong( int aLib, const std::string& aJson );
 
 /// Renumber Pads done: [[KIID, number], ...], in the order they were numbered. One edit.
 std::string FpRenumberPads( int aLib, const std::string& aJson );
+
+/// Edit Pad as Graphic Shapes (PAD_TOOL::EditPad()). @a aJson: {"kiid"}: that pad's custom shape becomes graphics, and
+/// the pad is being edited; {}: the graphics that touch it become its shape, and the mode ends. One edit each: {"ok",
+/// "ops", "pad": the KIID of the pad being edited, or "", "layer": its layer}.
+/// The mode is this copy's own. It ends without an edit when the pad goes away, or gets its shape back (an undo).
+std::string FpEditPadShapes( int aLib, const std::string& aJson );
+
+/// The footprint shown changed, or its board's view was made anew: what the mode shows, again.
+void FpEditPadSync( int aLib );
+
+/// The pad being edited, or "".
+std::string FpEditedPad( int aLib );
 } // namespace SHAREDCOPPER
 
 #endif

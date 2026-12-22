@@ -93,6 +93,7 @@ struct LIBRARY_DOC
     /// Files known to hold a footprint as it is: the hash of the file -> of the footprint's canonical text
     std::map<std::string, std::string> same;
 
+    int  id = 0;                             ///< the handle
     int  board = 0;                          ///< FpLibBoard()'s handle, or 0
     KIID shown = niluuid;                    ///< the footprint on it
 };
@@ -1090,6 +1091,7 @@ void refreshShown( LIBRARY_DOC& aLib )
     if( board->GetEnabledLayers() != layers )
         SHAREDCOPPER::ViewerProjectSettingsChanged( aLib.board );
 
+    SHAREDCOPPER::FpEditPadSync( aLib.id );
     SHAREDCOPPER::ViewerAfterCommit( aLib.board );
 }
 
@@ -1114,6 +1116,9 @@ void hideShown( LIBRARY_DOC& aLib )
 
         if( tools->GetView() )
             tools->GetView()->Remove( footprint );
+
+        for( PAD* pad : footprint->Pads() )
+            pad->ClearFlags( ENTERED );
 
         SHAREDCOPPER::GetBoard( aLib.board )->Remove( footprint );
         footprint->SetParent( nullptr );
@@ -1622,6 +1627,7 @@ int SHAREDCOPPER::FpLibLoad( const std::string& aJson )
     }
 
     int handle = g_nextLib++;
+    doc->id = handle;
     g_libs[handle] = std::move( doc );
     return handle;
 }
@@ -1694,7 +1700,7 @@ void SHAREDCOPPER::FpLibFree( int aLib )
 
     if( doc->board )
     {
-        FpPadTableForget( aLib );
+        FpPadsForget( aLib );
         hideShown( *doc );
         ViewerFreeAllOf( doc->board );
         FreeBoard( doc->board );
@@ -1975,6 +1981,8 @@ std::string SHAREDCOPPER::FpLibItems( int aLib )
                 row["ref"] = utf8( pad->GetNumber() );
             else if( const PCB_FIELD* field = dynamic_cast<const PCB_FIELD*>( item ) )
                 row["ref"] = utf8( field->GetUntranslatedName() );
+            else if( const ZONE* zone = dynamic_cast<const ZONE*>( item ) )
+                row["ref"] = utf8( zone->GetZoneName() );
 
             out.push_back( row );
         }

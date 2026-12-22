@@ -420,6 +420,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "fpPadTable", &SHAREDCOPPER::FpPadTable );
     emscripten::function( "fpPadsAlong", &SHAREDCOPPER::FpPadsAlong );
     emscripten::function( "fpRenumberPads", &SHAREDCOPPER::FpRenumberPads );
+    emscripten::function( "fpEditPadShapes", &SHAREDCOPPER::FpEditPadShapes );
+    emscripten::function( "fpEditedPad", &SHAREDCOPPER::FpEditedPad );
     // Symbol libraries as documents (sym_library.h) and the symbol editor's canvas (sym_viewer.h)
     emscripten::function( "symLibLoad", &SHAREDCOPPER::SymLibLoad );
     emscripten::function( "symLibLoadLike", &SHAREDCOPPER::SymLibLoadLike );
