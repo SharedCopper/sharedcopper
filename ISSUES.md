@@ -320,6 +320,14 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `bash scripts/board-setup-test.sh cairo webgpu` on sentinel, a few times (intermittent).
 - **Why it matters:** a full-suite gate goes red for reasons unrelated to the change under test.
 
+## The schematic collaboration test fails a different step each run on WebGPU, on a busy host
+
+- **What:** 2026-12-21 (M12 b's gate, sentinel at a load of 15 to 25): `sch-collab.mjs` on WebGPU failed D7, then E2 and
+  E7's Run ERC (no report in 60 s), then T2 and T9, and then passed 61/61. Cairo passed all four runs. D7 waits for the
+  drawn view since; the others still read the page after a fixed 300 to 600 ms.
+- **Repro:** `scripts/compare/m10-all.sh sch-collab` on sentinel a few times while something else builds.
+- **Why it matters:** a gate can't tell this from a real break, and each red costs a rerun.
+
 ## Import Graphics leaves out an SVG's text in the browser
 
 - **What:** 2026-12-16 (M11 c5b): KiCad's `qa/data/cli/basic_test/basic_test.svg` imports 3307 items in the native

@@ -1,9 +1,7 @@
 # M12 b: the symbol editor, and a library as a live document
 
-Status (2026-12-21): **increments 1 and 2 (pins) are merged to `master`; 3 (drawing), 4 (properties, derived symbols), and 5
-(users' own libraries) are built** on `m12-b3`, `m12-b4`, and `m12-b5` (local, stacked, in the worktree `m12-b-next`; KiCad
-branch `m12b-web3`), and merge after one gate on the last of them. Runs go through `rbuild`; while a gate runs in a
-worktree's checkout on sentinel, no other `rbuild` from that worktree, since that would replace the gate's files.
+Status (2026-12-21): **b is done: all five increments are merged to `master`.** What it leaves for c and d is under
+"Left for c and d".
 
 ## Goal
 
@@ -184,8 +182,8 @@ units; the pin table's OK merges cell by cell onto the pins as they are then, so
 - [x] Page: `symbol-bar.ts`, `text-dialog.ts`, the right-click menu, View and the grid; `clipboard.ts`,
       `shortcut-key.ts`, and `arc-modes.ts` taken out of the sheet and board editors for all three
 - [x] The guide, and the symbol editor's section in `shortcuts.md` and its overlay (`?` on the library page)
-- [ ] `library-editor-smoke` with drawing, point, and clipboard steps; `library-editor` G1 to G7
-- [ ] Gemini review, the gate, merge, Build image
+- [x] `library-editor-smoke` with drawing, point, and clipboard steps; `library-editor` G1 to G7
+- [x] Gemini review, the gate, merge, Build image (one gate for 3 to 5, under Findings)
 
 Not in it: Import Graphics (SVG and DXF), which neither the sheets nor the symbol editor have; it belongs with both at
 once. Sheets have no shape tools or point editor on the page yet either, but the split tools are ready for them.
@@ -197,8 +195,8 @@ once. Sheets have no shape tools or point editor on the page yet either, but the
 - [x] Page: `symbol-properties.ts`, `symbol-checks.ts`, and `combo.ts` (a choice by typing part of its name); a kind's own
       actions in the editor (`PartKind.actions`), which c's footprints can use too
 - [x] The guide's Symbol Properties and Derived symbols; `gate-map.txt`
-- [ ] `library-editor-smoke` with properties steps; `library-editor` S1 to S5
-- [ ] Gemini review, the gate, merge, Build image
+- [x] `library-editor-smoke` with properties steps; `library-editor` S1 to S5
+- [x] Gemini review, the gate, merge, Build image
 
 Not in it: Edit Simulation Model (the schematic doesn't have it either), a footprint picker in the pin map and the
 Footprint field, and field name templates (Schematic Setup's).
@@ -210,11 +208,46 @@ Footprint field, and field name templates (Schematic Setup's).
 - [x] Page: `/settings/symbols/<name>`; other tabs' choosers read the libraries again 3 s after an edit
 - [x] **Open** for one's own libraries in Manage Symbol Libraries, and **Open in Symbol Editor** in Add Symbol
 - [x] The guide, `docs/design/collab-protocol.md`, `docs/deploy.md`, `gate-map.txt`; ids in `library-docs-test.ts`
-- [ ] `library-editor` U1 to U3
-- [ ] Gemini review, the gate, merge, Build image
+- [x] `library-editor` U1 to U3
+- [x] Gemini review, the gate, merge, Build image
+
+## Left for c and d
+
+- **c (footprint editor)** gets the shell: `editor.ts` takes a `PartKind` (its list, canvas, panel, and actions), and
+  `menu-pick.ts`, `combo.ts`, `item-panel.ts`, `property-rows.ts`, and `history.ts` name no symbol. On the server it needs
+  a `DocModel` for a footprint library beside `SymbolLibraryModel`, and an entry in `LIBRARY_KINDS`
+  (`library-docs.ts`); projects' and users' libraries then open the same way. pcbnew's tools need their own frameless
+  host, as `SYMBOL_EDIT_HOST` is eeschema's.
+- **d** has the library viewers, "Save as copy", and Edit in Library from a sheet or a board. A symbol from the chooser
+  already opens in its library; a placed one doesn't. The pin map and the Footprint field can use d's footprint
+  chooser: they are text now.
+- **For either, later:** Import Graphics (SVG, DXF), with the sheets' own; Edit Simulation Model, with the schematic's;
+  thinning a library file's kept versions, if storage shows it's needed.
 
 ## Findings
 
+- **The gate for increments 3 to 5** ran on 2026-12-21 (9:32 AM to 4:12 PM PST, 17:32-00:12Z), in two parts since
+  sentinel's disk filled up twice (another project's benchmark image). Red at first: `convert-test` C6 (master's); four
+  steps for want of disk space or of `.cache/testboards/esp-xb2-head`, green once they had it; and tests or code that a
+  busy host catches out:
+  - **Real bugs, older than b:** a click could end the Measure tool's ruler one motion short (`measure` M1); a fast
+    right-to-left box took only what was inside it, since KiCad takes the direction from the drag event before
+    (`selection` S3; boards, sheets, and symbols). After the box fix, only the steps that cover it ran again, not the whole
+    gate: both cores' `selection`, `library-editor`, and `sch-collab` smokes, and their browser tests.
+  - **New in b:** "Copied" came before the text was on the clipboard (`library-editor` G5).
+  - **Tests with fixed waits:** `cvpcb` C3 and C7, `selection` S4, S7, and S10, `sch-collab` D7, all fixed. `sch-collab`
+    still fails now and then on WebGPU under load (ISSUES.md); its last run passed on both renderers.
+- **`Finish()` suspends the tools, and that frees the edit it runs on.** A point dragged in a symbol crashed the native
+  core and hung the wasm one. Take the edit out of the tool before finishing it; `edit.sh` has a time limit now.
+- **A tool started from a button began its shape at the pointer**, wherever that was, because KiCad does so for a hotkey.
+  `SetHasPosition(false)` on its event makes it wait for a click.
+- **`PointerEvent.detail` is always 0**, so a double click can't be read from `pointerup`. Lines and polygons end on
+  `dblclick`.
+- **Two KiCad bugs, fixed in patches 0151 and 0152:** Paste of plain text did nothing in the symbol editor, and a polygon
+  drawn there lost its closing edge in the file.
+- **Some properties' choices depend on the item** (`PROPERTY_BASE::GetChoices( item )`: fonts, units, body styles), so
+  the panel showed them empty, the schematic's too.
+- **One library that can't be written out must not fail `GET /api/me/libraries`**: every project page asks for it.
 - **A box selection crashed in a library symbol**: `SCH_SELECTION_TOOL` read the frame's rule area settings there. Patch
   0144 asks for the frame first.
 - **KiCad's own habits the page follows:** nothing stays selected after Convert Stacked Pins; a CSV import that replaces
@@ -272,5 +305,7 @@ None for the user yet.
 ## Not to do
 
 - No heavy build on sentinel under 100 GB free, and nothing deleted there that isn't this thread's.
+- Nothing on sentinel from 2026-12-22 4:00 AM PST (12:00Z) until apitorrent's benchmarks end, noon PST (20:00Z) at the latest.
+  `ssh sentinel 'systemctl show user.slice -p AllowedCPUs'` prints an empty value once they have.
 - No c, d, e, or f. "Save as copy", the library browsers, and Edit in Library from the schematic are d's.
 - No merge of user-facing text before its Gemini review.
