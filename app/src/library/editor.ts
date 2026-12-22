@@ -381,9 +381,7 @@ export class LibraryEditor<Row extends PartRow> {
 
   /** @a row onto the clipboard, for this library, another, or desktop KiCad. */
   private async copyPart(row: Row) {
-    const text = this.d.kind.copy(row);
-    void this.clipboard.write(text);
-    await text.then(
+    await this.clipboard.write(this.d.kind.copy(row)).then(
       () => this.d.status(`Copied ${row.name}. Paste it into any library you can edit.`),
       (e: Error) => this.d.status(e.message),
     );

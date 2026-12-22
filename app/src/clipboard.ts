@@ -11,7 +11,7 @@ export class TextClipboard {
 
   /**
    * Put @a text there once it arrives (null: nothing was copied). Written while the key's user activation lasts: a
-   * ClipboardItem whose text comes later.
+   * ClipboardItem whose text comes later. Resolves to the text once it is there: a paste right after "Copied" gets it.
    */
   write(text: Promise<string | null>): Promise<string | null> {
     this.copied = text
@@ -24,19 +24,20 @@ export class TextClipboard {
     });
     blob.catch(() => undefined);
     const fallback = () =>
-      void text
+      text
         .then((t) => (t === null ? undefined : navigator.clipboard?.writeText(t)))
         .catch(() => this.message("Copied within this page only: the browser blocked clipboard access"));
     try {
       if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
-        navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]).catch(fallback);
-        return text;
+        return navigator.clipboard
+          .write([new ClipboardItem({ "text/plain": blob })])
+          .catch(fallback)
+          .then(() => text);
       }
     } catch {
       // (an older ClipboardItem without promises)
     }
-    fallback();
-    return text;
+    return fallback().then(() => text);
   }
 
   /** What to paste: @a text (the browser's paste event's), or what is on the clipboard, or what this page copied last. */
