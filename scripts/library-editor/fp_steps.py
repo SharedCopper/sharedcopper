@@ -79,7 +79,7 @@ def graphics():
          "settings": {"ruleArea": True, "name": "SMOKE area", "layers": [0, 2], "keepout": {"tracks": True, "vias": True}}, "changes": 1},
         *undone,
         # (on a layer that isn't copper too)
-        {"by": "b", "do": "ruleArea", "ref": "SMOKE area", "settings": {"layers": [0, SILK], "keepout": {"pads": True}}, "changes": 1},
+        {"by": "b", "do": "ruleArea", "ref": "SMOKE area", "settings": {"layers": [0, 4, SILK], "keepout": {"pads": True}}, "changes": 1},
         {"by": "a", "do": "move", "items": [["ZONE", "SMOKE area"]], "dx": 500_000, "dy": 0, "changes": 1},
         # Everything in it moves the other way
         draw("a", "anchor", at("click", 1, 1), ends=True),

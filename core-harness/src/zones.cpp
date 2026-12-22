@@ -160,6 +160,15 @@ std::vector<ZONE*> orderedZones( BOARD* aBoard )
 }
 
 
+/// The footprint shown has "Inner layers", whatever number the board it goes on has: In1 stands for all of them
+/// (DIALOG_RULE_AREA_PROPERTIES' LAYER_LIST_ROW_ALL_INNER_LAYERS)
+bool expandsInnerLayers( BOARD* aBoard )
+{
+    const FOOTPRINT* footprint = aBoard->IsFootprintHolder() ? aBoard->GetFirstFootprint() : nullptr;
+    return footprint && footprint->GetStackupMode() == FOOTPRINT_STACKUP::EXPAND_INNER_LAYERS;
+}
+
+
 json settingsJson( BOARD* aBoard, const ZONE_SETTINGS& aZs )
 {
     json j;
@@ -169,7 +178,15 @@ json settingsJson( BOARD* aBoard, const ZONE_SETTINGS& aZs )
 
     json layers = json::array();
 
-    for( PCB_LAYER_ID l : aZs.m_Layers.Seq() )
+    LSET shown = aZs.m_Layers;
+
+    if( expandsInnerLayers( aBoard ) && ( shown & LSET::InternalCuMask() ).any() )
+    {
+        shown &= ~LSET::InternalCuMask();
+        shown.set( In1_Cu );
+    }
+
+    for( PCB_LAYER_ID l : shown.Seq() )
         layers.push_back( (int) l );
 
     j["layers"] = layers;
@@ -295,6 +312,9 @@ std::string applySettings( BOARD* aBoard, const json& aJ, ZONE_SETTINGS& aZs )
 
         if( layers.none() )
             return "a zone needs a layer";
+
+        if( expandsInnerLayers( aBoard ) && layers.test( In1_Cu ) )
+            layers |= LSET::InternalCuMask();
 
         aZs.m_Layers = layers;
     }
