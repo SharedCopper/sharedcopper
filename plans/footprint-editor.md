@@ -120,7 +120,7 @@ KiCad needs no patch for it.
 - [x] Core: selection, moves, Pad Properties, and the clipboard inside a footprint; native scripts on 17 libraries
 - [x] Page: `footprint-tools.ts`, `pad-table.ts` (one grid with the pin table: `part-table.ts`), `renumber-pads.ts`
 - [x] Browser tests P1 to P7 in `footprint-editor.mjs`; `library-editor` still green
-- [ ] The guide and the shortcuts; Gemini review; the tiered gate; merge
+- [x] The guide and the shortcuts; Gemini review; the full suite (below); merge
 
 ## Steps for increment 3
 
@@ -128,7 +128,7 @@ KiCad needs no patch for it.
       0159; rule areas (`zones.cpp`); native scripts on 17 libraries
 - [x] Page: the toolbar (`footprint-tools.ts`), the layers panel (`layers.ts`), the dialogs, Ctrl+E
 - [x] Browser tests G1 to G6 in `footprint-editor.mjs`
-- [ ] The guide and the shortcuts; Gemini review; the tiered gate; merge
+- [x] The guide and the shortcuts; Gemini review; the full suite (below); merge
 
 ## Steps for increment 4
 
@@ -136,7 +136,7 @@ KiCad needs no patch for it.
 - [x] Page: `footprint-properties.ts`, `footprint-checks.ts`; what it shares with Symbol Properties is in
       `properties-parts.ts`
 - [x] Browser tests D1 to D5 in `footprint-editor.mjs`; `library-editor` S1 to S5 still green
-- [ ] The guide; Gemini review; the tiered gate; merge
+- [x] The guide; Gemini review; the full suite (below); merge
 
 ## Decisions in increment 4
 
@@ -187,6 +187,20 @@ KiCad needs no patch for it.
 - [x] T14 and T17 on both renderers
 - **Increments 2 to 5 share one gate, the full suite**, as b's 3 to 5 did: `gate-steps.py` picks about 85 of its 89 steps
   for each of them, about three hours of sentinel every time.
+- [x] The full suite on `26e7feeb`, 2026-12-22 12:21 to 3:07 PM PST (20:21-23:07Z): green but convert-test C6 (master's),
+      `footprint-editor-smoke`, and `footprint-editor`; both fixed (`1373972f`, `67a3dea2`), and green on `67e0134d` with
+      `library-editor-smoke`, `library-editor`, `image`, and `deploy` by 3:33 PM PST (23:33Z)
+- [x] Merged
+
+## Left for d
+
+- **Save as copy** of a footprint of KiCad's: by hand it's Copy there and Paste Footprint in one's own library today. The
+  core takes a footprint's text (`{op: "paste"}`), under a free name.
+- **Edit in Library** from a board or a sheet, and updating back. The pages' addresses come from `libraryPages()`
+  (`app/src/main.ts`); Add Footprint's link and the symbol chooser's use them.
+- **The library browsers**, and **the footprint chooser for symbols** (a symbol's Footprint field and the pin map take its
+  name as text).
+- Not d's: barcodes and constraint tools (with the board's), and the 3D preview and an extruded body's STEP file (M13).
 
 ## Findings
 
