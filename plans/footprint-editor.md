@@ -235,6 +235,6 @@ KiCad needs no patch for it.
 
 ## Things not to do
 
-- Nothing on sentinel from 2026-12-22 4:00 AM PST (12:00Z) until apitorrent's benchmarks end, noon PST (20:00Z) at the
-  latest. `ssh sentinel 'systemctl show user.slice -p AllowedCPUs'` prints an empty value once they have.
+- Nothing on sentinel from 2026-12-23 4:00 AM PST (12:00Z) until apitorrent's benchmarks end, about noon PST (20:00Z)
+  at the latest (a second night; the first was 2026-12-22). `ssh sentinel 'systemctl show user.slice -p AllowedCPUs'` prints an empty value once they have.
 - Don't start a heavy build there with less than 100 GB free.
