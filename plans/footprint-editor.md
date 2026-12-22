@@ -1,6 +1,6 @@
 # M12 c: the footprint editor, and footprint libraries as live documents
 
-Status (2026-12-21): **increment 1 is being built.** Thread: M12c: footprint editor.
+Status (2026-12-21): **increment 1 is built and in its gate; increment 2 is being built.** Thread: M12c: footprint editor.
 
 ## Goal
 
@@ -90,9 +90,10 @@ KiCad needs no patch for it.
 
 1. **The document and a viewer.** New, duplicate, rename, delete; undo, presence, history; official libraries
    read-only.
-2. **Pads.** The layers (which are shown, and the active one); selection, move, rotate, mirror, delete; Add Pad; Pad Properties with padstacks; Copy, Paste, and Push Pad
-   Properties; Renumber Pads; the pad table.
-3. **Graphics and fields.** The drawing tools and the point editor; text and fields; the clipboard; the anchor.
+2. **Pads.** Selection, move, rotate, flip, delete, and the clipboard; Add Pad; Pad Properties with padstacks; Copy,
+   Paste, and Push Pad Properties; Renumber Pads; the pad table; the grid and the Measure Tool.
+3. **Graphics and fields.** The layers (which are shown, and the active one: nothing in 2 needs one); the drawing tools
+   and the point editor; text and fields; the anchor; Edit Pad as Graphic Shapes.
 4. **Footprint properties and 3D models.** Footprint Properties (general, clearances, layers, net ties, models with their
    offsets, embedded files); the Footprint Checker; Cleanup Graphics.
 5. **Users' own libraries.**
@@ -109,6 +110,27 @@ KiCad needs no patch for it.
 - [ ] `footprint-editor-smoke` and `footprint-editor` (browser) green; they are in `m10-all.sh` and `gate-map.txt`
 - [x] The guide, `docs/design/collab-protocol.md`, `docs/build/README.md`, `docs/upstream/README.md`
 - [ ] Gemini review; the **full** suite; merge; Build image
+
+## Steps for increment 2
+
+- [x] Core `fp_pads.{h,cpp}`: the pad tools, the pad table, Renumber Pads; KiCad patches 0154 to 0156
+- [x] Core: selection, moves, Pad Properties, and the clipboard inside a footprint; native scripts on 17 libraries
+- [x] Page: `footprint-tools.ts`, `pad-table.ts` (one grid with the pin table: `part-table.ts`), `renumber-pads.ts`
+- [ ] Browser tests P1 to P7 in `footprint-editor.mjs`; `library-editor` still green
+- [ ] The guide and the shortcuts; Gemini review; the tiered gate; merge
+
+## Decisions in increment 2
+
+- **What goes where on paste.** Items (KiCad's `(kicad_pcb` or `(footprint "clipboard:` text) go on the canvas; a whole
+  footprint goes into the library, as KiCad's library tree and canvas divide it.
+- **Duplicate and Increment gives each pad a number of its own.** KiCad gives all of them the same one, since none is in
+  the footprint while it counts. An upstream bug candidate, without a patch.
+- **A pasted field whose name the footprint has is left out**, and Duplicate leaves out all fields: a footprint has one of
+  each.
+- **No lock key**: KiCad's footprint editor has none. Push Pad Properties doesn't offer Identical Footprints there either.
+- **Renumber Pads** ends with one edit when another tool starts, as in KiCad. A drag numbers pads in the order the pointer
+  meets them. The step is at least 1, and the first number at least 0.
+- **The pad table** refuses a size of 0. OK merges with what others changed meanwhile, as the pin table does.
 
 ## Findings
 
@@ -127,6 +149,12 @@ KiCad needs no patch for it.
   that wasn't.
 - Gemini 4 Neon on the guide and messages (2026-12-21): most taken. Not taken: sending people to desktop KiCad to edit
   a footprint's inside, which comes back as a `_copy`.
+
+- `DOCKER_CONFIG` pointing at a folder of one's own hides the buildx plugin, and the gate's image builds then fail
+  ("BuildKit is enabled but the buildx component is missing"): link `cli-plugins` into that folder.
+- sentinel's `tail` is uutils': `tail -15 a b` is refused, `tail -n 15 a b` isn't.
+- The WebAssembly core can be built incrementally in the ephemeral tree too, mounted at the gate tree's path with a copy
+  of its `build/wasm` and emcache, so a page can be tried while a gate runs.
 
 ## Things not to do
 

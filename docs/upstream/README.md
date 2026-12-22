@@ -129,6 +129,8 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find
   modules. Small, harmless for desktop.
+- **No patch.** Footprint editor: Duplicate and Increment of several pads gives them all the same number.
+  `GetNextPadNumber()` asks the footprint, and the copies aren't in it yet. (Ours counts the numbers it has given.)
 
 ## 2. Applies indirectly (ideas desktop KiCad could adopt)
 

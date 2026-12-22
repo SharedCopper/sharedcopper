@@ -15,6 +15,13 @@
 //   T9  the server killed between the edit and its write-out: nothing lost, and written once after the start
 //   T10 History: the versions, one restored for everyone, and undone
 //   T11 a footprint copied, and pasted into the library
+//   P1  Add SMD Pad and Add Through-Hole Pad: pads with the next numbers where the clicks are, turned with R
+//   P2  a pad dragged (the others see it on the way), moved with M, turned, and flipped; a box; Delete; undo
+//   P3  Pad Properties, and the panel, on one pad at the same time: both changes stay; Push Pad Properties
+//   P4  the clipboard: pads into another footprint, Cut, and Duplicate and Increment
+//   P5  the pad table: cells, a pad added and one deleted, CSV out and in, someone else's edit meanwhile; one undo
+//   P6  Renumber Pads: clicks, a number given back, a drag, Esc, and Enter
+//   P7  the grid (N) and the Measure Tool; a pad resized by a corner
 //   T12 Vera sees it all and can change nothing, in the page or through the socket
 //   T13 KiCad's own libraries: read-only, a small and a big one; a library that isn't there says so
 //   T14 Alice's own library opens from the dialog; an edit is in her file, and nobody else can open it
@@ -26,8 +33,8 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { testAccount } from "../../server/test/test-org.ts";
 import {
-  action, api, base, closed, context, converge, crashed, createProject, dataDir, demo, dialog, ev, fileOf, fill, finish, git,
-  has, importLog, listed, openLibrary, out, pageErrors, pick, picture, ready, renderer, row, runs, settled, shown, site,
+  action, api, at, base, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog, dragBetween, ev, fileOf, fill, finish, git,
+  has, importLog, listed, moveTo, openLibrary, out, pageErrors, pick, picture, ready, renderer, row, runs, settled, shown, site,
   sleep, start, status, step, stop, submit, until, unzipSync, upload, viewer, watch, WRITE_AFTER_MS, written, PROJECT,
 } from "./library-harness.mjs";
 
@@ -103,6 +110,65 @@ const socketTo = (p, doc, name, remove = null) =>
       ws.onclose = () => resolve(got);
       setTimeout(() => ws.close(), 10000);
     }), [doc, name, remove]);
+
+// ---- Pads
+/** The pads of the footprint @a name in @a p's own copy of the library, by number (mm, y down). */
+const padsOf = async (p, name) => {
+  const save = await ev(p, () =>
+    window.sharedcopperLibrary.session.exclusive(async () => (await window.sharedcopperLibrary.client.request("sharedcopper.fplibdoc.v1.Save", {})).save),
+  );
+  const text = Object.values(JSON.parse(save).files).find((t) => t.startsWith(`(footprint "${name}"`)) ?? "";
+  return text
+    .split("\n\t(pad ")
+    .slice(1)
+    .map((t) => {
+      const [, number, type, shape] = t.match(/^"(.*?)" (\S+) (\S+)/);
+      const list = (key) => t.match(new RegExp(`\\n\\t\\t\\(${key} ([^)]*)\\)`))?.[1].split(" ") ?? [];
+      const [x, y, angle = 0] = list("at").map(Number);
+      return { number, type, shape, x, y, angle, size: list("size").map(Number), layers: list("layers").map((l) => l.replaceAll('"', "")) };
+    })
+    .sort((a, b) => a.number.localeCompare(b.number, "en", { numeric: true }) || a.x - b.x || a.y - b.y);
+};
+const padIn = async (p, name, number) => (await padsOf(p, name)).find((x) => x.number === number);
+const numbers = async (p, name) => (await padsOf(p, name)).map((x) => x.number).join();
+/** Each pad's number and place: "1 -1,0; 2 1,0". */
+const places = async (p, name) => (await padsOf(p, name)).map((x) => `${x.number} ${x.x},${x.y}`).join("; ");
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const selects = (p, n) => until(() => ev(p, (k) => window.sharedcopperLibrary.tools.select.selection.length === k, n), 10000);
+const deselect = (p) => ev(p, () => window.sharedcopperLibrary.tools.select.cancel());
+const toolIs = (p, tool) => until(async () => (await ev(p, () => window.sharedcopperLibrary.tools.tool)) === tool, 10000);
+/** Something follows @a p's pointer, or nothing does. */
+const moving = (p, yes) => until(() => ev(p, (y) => !!window.sharedcopperLibrary.tools.select.keyboardDragging === y, yes), 10000);
+async function pickPad(p, name, number) {
+  const pad = await padIn(p, name, number);
+  await deselect(p);
+  await clickAt(p, pad.x, pad.y);
+  if (!(await selects(p, 1))) throw new Error(`${p.name}: pad ${number} of ${name} wasn't selected`);
+  return pad;
+}
+/** A property of the selection, typed into the panel. */
+async function property(p, name, value) {
+  const input = p.page.locator(`#item-info input[data-prop="${name}"]`);
+  await input.fill(value);
+  await input.press("Enter");
+}
+/** A footprint of @a count pads, pasted into the library, and shown to everyone in @a pages. */
+async function makeFootprint(pages, name, type, count, n) {
+  const error = await ev(pages[0], (text) => window.sharedcopperLibrary.editor.edit({ op: "paste", text }), footprint(name, "pads to edit", type, count, n));
+  if (error) throw new Error(`${name}: ${error}`);
+  for (const p of pages) {
+    await has(p, name);
+    await pick(p, name);
+  }
+}
+const PAD = "#pad-properties";
+const TABLE = "#pad-table";
+const RENUMBER = "#renumber-pads";
+const opened = (p, id) => p.page.waitForSelector(`${id}[open]`, { timeout: 15000 });
+const shut = (p, id) => p.page.waitForFunction((i) => !document.querySelector(`${i}[open]`), id, { timeout: 15000 });
+const drawButton = (name) => `#canvas-draw [aria-label="${name}"]`;
+const toolButton = (name) => `#canvas-tools button:text-is("${name}")`;
+const hint = (p) => ev(p, () => [...document.querySelectorAll(".draw-hint-text")].filter((e) => e.offsetParent).map((e) => e.textContent).join(" "));
 
 try {
   const table = String((await demo())["fp-lib-table"]).replace(/\)\s*$/, `  (lib (name "Parts")(type "KiCad")(uri "\${KIPRJMOD}/${LIBRARY}")(options "")(descr ""))\n)\n`);
@@ -440,6 +506,389 @@ try {
       refused,
       converged: await converge([alice, bob]),
     }, { names, text: text.slice(0, 200), status: await status(alice) });
+  }
+
+  // P1 pads placed
+  if (runs("P1")) {
+    await alice.page.click("#part-new");
+    await fill(alice, "Name", "Pads");
+    await submit(alice);
+    await closed(alice);
+    await has(bob, "Pads");
+    await pick(bob, "Pads");
+    await until(async () => (await shown(alice)) === "Pads");
+    const bar = await ev(alice, () => [...document.querySelectorAll("#canvas-draw button")].filter((b) => b.offsetParent).map((b) => b.ariaLabel).join());
+    const beside = await ev(alice, () => [...document.querySelectorAll("#canvas-tools > *")].filter((e) => e.offsetParent).map((e) => e.textContent).join());
+    await alice.page.click(drawButton("Add SMD Pad"));
+    const on = await alice.page.getAttribute(drawButton("Add SMD Pad"), "aria-pressed");
+    await moveTo(alice, -1, 0);
+    const says = await until(async () => /Add SMD Pad: Click to place the pad/.test(await hint(alice)) && hint(alice), 10000);
+    const early = (await padsOf(bob, "Pads")).length;
+    await clickAt(alice, -1, 0);
+    const one = await until(async () => (await places(bob, "Pads")) === "1 -1,0");
+    // The next one follows the pointer, turned
+    await moveTo(alice, 1, 0);
+    await alice.page.keyboard.press("r");
+    await clickAt(alice, 1, 0);
+    const two = await until(async () => (await places(bob, "Pads")) === "1 -1,0; 2 1,0");
+    await alice.page.screenshot({ path: join(out, "add-pads.png") });
+    await alice.page.keyboard.press("Escape");
+    const off = (await toolIs(alice, "")) && (await hint(alice)) === "";
+    await alice.page.click(drawButton("Add Through-Hole Pad"));
+    await clickAt(alice, 0, 1);
+    await until(async () => (await numbers(bob, "Pads")) === "1,2,3");
+    await alice.page.keyboard.press("Escape");
+    await toolIs(alice, "");
+    const pads = await padsOf(bob, "Pads");
+    const facts = await until(async () => /Pads\s*3/.test(await bob.page.textContent("#part-info .lib-facts")), 10000);
+    await alice.page.click("#undo");
+    const undone = await until(async () => (await numbers(bob, "Pads")) === "1,2");
+    await alice.page.click("#redo");
+    await until(async () => (await numbers(bob, "Pads")) === "1,2,3");
+    step("P1 pads go where the clicks are, with the next numbers; R turns the one that follows the pointer; undo", {
+      bar: bar === "Select,Add Pad,Add Through-Hole Pad,Add SMD Pad,Add NPTH Pad,Add Paste Aperture Pad,Measure Tool",
+      beside: beside === "Pad Table…,Renumber Pads…,Grid: 0.5 mm",
+      on: on === "true",
+      says: !!says,
+      early: early === 0,
+      one,
+      two,
+      off,
+      smd: pads[0]?.type === "smd" && pads[0].layers.includes("F.Cu") && !pads[0].layers.includes("B.Cu"),
+      turned: pads[1]?.angle === 90 && pads[0].angle === 0,
+      tht: pads[2]?.type === "thru_hole" && pads[2].layers.includes("*.Cu"),
+      facts,
+      undone,
+      converged: await converge([alice, bob]),
+    }, { bar, beside, says, pads });
+  }
+
+  // P2 select and move
+  if (runs("P2")) {
+    await makeFootprint([alice, bob], "Move", "smd", 3, 700);
+    const before = await pickPad(bob, "Move", "1");
+    const panel = await until(async () => (await bob.page.locator("#item-info").isVisible()) && bob.page.textContent("#item-info"), 10000);
+    // 1 mm left and 1.5 mm down, and a little: it lands on the grid
+    let seen = false;
+    await dragBetween(bob, [0, 0], [-1.05, 1.45], async () => {
+      seen = await until(() => ev(alice, () => [...window.sharedcopperLibrary.session.peers.values()].some((q) => q.presence.drag?.kiids.length === 1)), 10000);
+    });
+    const dragged = await until(async () => /^1 -1,1\.5;/.test(await places(alice, "Move")));
+    const at1 = await padIn(alice, "Move", "1");
+    // M, then Esc: back where it was. M and R, then a click
+    await bob.page.keyboard.press("m");
+    await moving(bob, true);
+    await moveTo(bob, 1, 1);
+    await bob.page.keyboard.press("Escape");
+    await moving(bob, false);
+    const kept = same(await padIn(bob, "Move", "1"), at1);
+    await moveTo(bob, -1, 1.5);
+    await bob.page.keyboard.press("m");
+    await moving(bob, true);
+    await moveTo(bob, 0, 1);
+    await bob.page.keyboard.press("r");
+    await clickAt(bob, 0, 1);
+    await moving(bob, false);
+    await until(async () => (await padIn(alice, "Move", "1")).angle === 90);
+    const turned = await padIn(alice, "Move", "1");
+    await bob.page.keyboard.press("f");
+    const flipped = await until(async () => (await padIn(alice, "Move", "1")).layers.includes("B.Cu"));
+    await bob.page.keyboard.press("Control+z");
+    const back = await until(async () => same(await padIn(alice, "Move", "1"), turned));
+    // A box around the other two, and Delete
+    await deselect(bob);
+    await dragBetween(bob, [1.4, -1.2], [6, 1.2]);
+    const boxed = await selects(bob, 2);
+    const many = await until(async () => /2 items selected/.test(await bob.page.textContent("#item-info")), 10000);
+    await bob.page.screenshot({ path: join(out, "pads-selected.png") });
+    await bob.page.keyboard.press("Delete");
+    const gone = await until(async () => (await numbers(alice, "Move")) === "1");
+    await bob.page.keyboard.press("Control+z");
+    const again = await until(async () => (await numbers(alice, "Move")) === "1,2,3");
+    step("P2 a pad dragged lands on the grid, and the others see it on the way; M, R, F, and Esc; a box and Delete; undo", {
+      panel: /Pad Properties…/.test(panel) && /Pad Number/.test(panel),
+      seen,
+      dragged,
+      kept,
+      turned: turned.x === 0 && turned.y === 1,
+      flipped,
+      back,
+      boxed,
+      many,
+      gone,
+      again,
+      converged: await converge([alice, bob]),
+    }, { panel: String(panel).slice(0, 500), before, at1, turned });
+  }
+
+  // P3 one pad's properties, from both sides
+  if (runs("P3")) {
+    await makeFootprint([alice, bob], "Both", "smd", 2, 750);
+    await deselect(alice);
+    const c = await at(alice, 0, 0);
+    await alice.page.mouse.dblclick(c.x, c.y);
+    await opened(alice, PAD);
+    const text = await alice.page.textContent(PAD);
+    await alice.page.locator(PAD).screenshot({ path: join(out, "pad-properties.png") });
+    // Bob, in the panel meanwhile
+    await pickPad(bob, "Both", "1");
+    await property(bob, "Size X", "2");
+    const theirs = await until(async () => (await padIn(alice, "Both", "1")).size[0] === 2);
+    await alice.page.fill(`${PAD} [data-control=number]`, "A1");
+    await alice.page.locator(`${PAD} [data-control=number]`).blur();
+    await alice.page.click(`${PAD} button[type=submit]`);
+    await shut(alice, PAD);
+    await until(async () => !!(await padIn(bob, "Both", "A1")));
+    const now = await padIn(bob, "Both", "A1");
+    // What only a board has isn't offered
+    await alice.page.mouse.click(c.x, c.y, { button: "right" });
+    const menu = await until(() => ev(alice, () => [...document.querySelectorAll("[role=menu] [role=menuitem]")].map((e) => e.textContent).join()), 10000);
+    await alice.page.screenshot({ path: join(out, "pad-menu.png") });
+    await alice.page.click('[role=menuitem]:has-text("Push Pad Properties to Other Pads")');
+    const push = await until(async () => (await alice.page.locator("dialog[open]").count()) === 1 && alice.page.textContent("dialog[open]"), 10000);
+    await alice.page.locator("dialog[open]").screenshot({ path: join(out, "push-pad.png") });
+    await alice.page.click('dialog[open] button:has-text("Change Pads on Current Footprint")');
+    await until(async () => (await alice.page.locator("dialog[open]").count()) === 0, 10000);
+    const pushed = await until(async () => (await padsOf(bob, "Both")).every((p) => p.size[0] === 2));
+    step("P3 Pad Properties and someone else's change of the same pad: both stay; Push Pad Properties", {
+      noNet: !/Net name/.test(text),
+      theirs,
+      both: now?.size[0] === 2 && now.number === "A1",
+      menu: /Pad Properties…/.test(menu) && /Duplicate and Increment/.test(menu),
+      push: !/Identical/.test(push),
+      pushed,
+      converged: await converge([alice, bob]),
+    }, { now, menu, push, pads: await padsOf(bob, "Both") });
+  }
+
+  // P4 the clipboard
+  if (runs("P4")) {
+    await makeFootprint([alice, bob], "From", "smd", 2, 800);
+    await makeFootprint([alice, bob], "Into", "smd", 1, 850);
+    await pick(alice, "From");
+    await deselect(alice);
+    await dragBetween(alice, [-1.2, -1.3], [4, 1.3]);
+    await selects(alice, 2);
+    await alice.page.keyboard.press("Control+c");
+    const text = await until(async () => {
+      const t = await ev(alice, () => navigator.clipboard.readText());
+      return t.includes("(pad ") && t;
+    }, 10000);
+    await pick(alice, "Into");
+    await moveTo(alice, 0, 2);
+    await alice.page.keyboard.press("Control+v");
+    const follows = await moving(alice, true);
+    await clickAt(alice, 0, 2.5);
+    const pasted = await until(async () => (await padsOf(bob, "Into")).length === 3);
+    const into = await places(bob, "Into");
+    await pickPad(alice, "Into", "1");
+    await alice.page.keyboard.press("Control+Shift+d");
+    await moving(alice, true);
+    await clickAt(alice, -1.5, 1);
+    const duplicated = await until(async () => (await padsOf(bob, "Into")).length === 4);
+    const incremented = await numbers(bob, "Into");
+    await pickPad(alice, "Into", "1");
+    await alice.page.keyboard.press("Control+x");
+    const cut = await until(async () => (await padsOf(bob, "Into")).length === 3);
+    for (let i = 0; i < 3; i++) await alice.page.click("#undo");
+    const back = await until(async () => (await padsOf(bob, "Into")).length === 1);
+    step("P4 pads copied into another footprint follow the pointer until a click; Duplicate and Increment, and Cut; undo", {
+      text: /^\(footprint "clipboard:|^\(kicad_pcb/.test(text),
+      follows,
+      pasted,
+      duplicated,
+      incremented: new Set(incremented.split(",")).size >= 3,
+      cut,
+      back,
+      library: !(await listed(bob)).some((n) => /clipboard/.test(n)),
+      converged: await converge([alice, bob]),
+    }, { text: String(text).slice(0, 200), into, incremented });
+  }
+
+  // P5 the pad table
+  if (runs("P5")) {
+    await makeFootprint([alice, bob], "Table", "tht", 3, 900);
+    const page = alice.page;
+    const cell = (number, col) => page.locator(`${TABLE} tbody tr`, { has: page.locator(`td[data-col="0"]:text-is("${number}")`) }).locator(`td[data-col="${col}"]`);
+    const reads = (number, col, text) => until(async () => (await cell(number, col).textContent()) === text, 10000);
+    const rows = (n) => until(async () => (await page.locator(`${TABLE} tbody tr`).count()) === n, 10000);
+    const enter = async (text) => {
+      await page.locator(`${TABLE} input.ft-editor`).fill(text);
+      await page.keyboard.press("Enter");
+    };
+    const openTable = async () => {
+      await page.click(toolButton("Pad Table…"));
+      await opened(alice, TABLE);
+    };
+    const ok = async () => {
+      await page.click(`${TABLE} button[type=submit]`);
+      await shut(alice, TABLE);
+    };
+    await openTable();
+    const three = await rows(3);
+    const head = await page.locator(`${TABLE} thead button`).allTextContents();
+    await cell("2", 5).dblclick();
+    await enter("2.2");
+    const typed = await reads("2", 5, "2.2 mm");
+    await cell("2", 2).focus();
+    await page.keyboard.press("Enter");
+    await page.click(`${TABLE} [role="menuitem"]:has-text("Oval")`);
+    const chosen = await reads("2", 2, "Oval");
+    // Meanwhile Bob moves the same pad
+    await pickPad(bob, "Table", "2");
+    await property(bob, "Position Y", "1");
+    await until(async () => (await padIn(alice, "Table", "2")).y === 1);
+    await page.click(`${TABLE} button:text-is("Add Pad")`);
+    await enter("9");
+    const added = await rows(4);
+    await page.click(`${TABLE} [aria-label="Select pad 3"]`);
+    await page.click(`${TABLE} button:text-is("Delete Pad")`);
+    await rows(3);
+    const summary = await page.locator(`${TABLE} .dlg-note`).first().textContent();
+    await page.locator(TABLE).screenshot({ path: join(out, "pad-table.png") });
+    const untouched = (await numbers(bob, "Table")) === "1,2,3";
+    await ok();
+    const applied = await until(async () => (await numbers(bob, "Table")) === "1,2,9");
+    const merged = await padIn(bob, "Table", "2");
+    // Out as CSV, and back in changed
+    await openTable();
+    await page.click(`${TABLE} summary:has-text("Import and export")`);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click(`${TABLE} button:text-is("Download CSV")`)]);
+    await download.saveAs(join(out, "Table.csv"));
+    const csv = await readFile(join(out, "Table.csv"), "utf8");
+    await page.click(`${TABLE} [role=switch]:has-text("Replace all pads")`);
+    await page.setInputFiles(`${TABLE} input[type=file]`, { name: "Table.csv", mimeType: "text/csv", buffer: Buffer.from(csv.replace(/^("?)9("?),/m, "$1B7$2,")) });
+    const says = await until(async () => {
+      const notes = (await page.locator(`${TABLE} .dlg-note`).allTextContents()).join(" ");
+      return /imported/.test(notes) && notes;
+    });
+    await page.locator(TABLE).screenshot({ path: join(out, "pad-table-csv.png") });
+    await ok();
+    const imported = await until(async () => (await numbers(bob, "Table")) === "1,2,B7");
+    await page.click("#undo");
+    const one = await until(async () => (await numbers(bob, "Table")) === "1,2,9");
+    await page.click("#undo");
+    const all = await until(async () => (await numbers(bob, "Table")) === "1,2,3");
+    step("P5 the pad table: nothing changes until OK, which is one undo; someone else's edits stay; CSV out and in", {
+      three,
+      typed,
+      chosen,
+      added,
+      summary: /3 pads/.test(summary) && /No duplicates/.test(summary),
+      untouched,
+      applied,
+      merged: merged?.shape === "oval" && merged.size[0] === 2.2 && merged.y === 1,
+      csv: csv.trim().split(/\r?\n/).length === 4,
+      says: /3 pads imported/.test(says),
+      imported,
+      one,
+      all,
+      converged: await converge([alice, bob]),
+    }, { head, summary, merged, csv, says, now: await padsOf(bob, "Table") });
+  }
+
+  // P6 Renumber Pads
+  if (runs("P6")) {
+    await makeFootprint([alice, bob], "Number", "tht", 4, 950);
+    const X = [0, 2.54, 5.08, 7.62];
+    const box = (name) => alice.page.locator(RENUMBER).getByRole("textbox", { name, exact: true });
+    const begin = async (prefix, first, by) => {
+      await alice.page.click(toolButton("Renumber Pads…"));
+      await opened(alice, RENUMBER);
+      await box("Pad name prefix").fill(prefix);
+      await box("First pad number").fill(first);
+      await box("Numbering step").fill(by);
+      await alice.page.click(`${RENUMBER} button[type=submit]`);
+    };
+    const next = (n) => until(async () => (await hint(alice)).includes(`The next is ${n}.`), 10000);
+    await begin("P", "1", "0");
+    const refused = await until(() => alice.page.textContent(`${RENUMBER} .dlg-error`));
+    await alice.page.locator(RENUMBER).screenshot({ path: join(out, "renumber.png") });
+    await box("Numbering step").fill("2");
+    await alice.page.click(`${RENUMBER} button[type=submit]`);
+    await shut(alice, RENUMBER);
+    const p1 = await next("P1");
+    await clickAt(alice, X[3], 0);
+    const p3 = await next("P3");
+    await clickAt(alice, X[2], 0);
+    const p5 = await next("P5");
+    // The first gives its number back, and the next pad gets it
+    await clickAt(alice, X[3], 0);
+    const freed = await next("P1");
+    await clickAt(alice, X[0], 0);
+    await next("P5");
+    await alice.page.screenshot({ path: join(out, "renumbering.png") });
+    const untouched = (await places(bob, "Number")) === "1 0,0; 2 2.54,0; 3 5.08,0; 4 7.62,0";
+    await alice.page.keyboard.press("Enter");
+    const done = await until(async () => (await places(bob, "Number")) === "2 2.54,0; 4 7.62,0; P1 0,0; P3 5.08,0");
+    const off = await toolIs(alice, "");
+    // A drag over them all, from the right; Esc leaves them, Done doesn't
+    const over = async () => {
+      await begin("", "1", "1");
+      await next("1");
+      await dragBetween(alice, [8.4, 0], [-0.6, 0]);
+      return next("5");
+    };
+    const dragged = await over();
+    await alice.page.keyboard.press("Escape");
+    await toolIs(alice, "");
+    const left = (await numbers(alice, "Number")) === "2,4,P1,P3";
+    await over();
+    await alice.page.click('#draw-hint button:text-is("Done")');
+    const reversed = await until(async () => (await places(bob, "Number")) === "1 7.62,0; 2 5.08,0; 3 2.54,0; 4 0,0");
+    await alice.page.click("#undo");
+    const undone = await until(async () => (await numbers(bob, "Number")) === "2,4,P1,P3");
+    step("P6 Renumber Pads: the pads clicked or dragged over get the numbers in that order, as one edit; a second click frees one; Esc", {
+      refused: /step 1 or more/.test(refused),
+      counts: p1 && p3 && p5,
+      freed,
+      untouched,
+      done,
+      off,
+      dragged,
+      left,
+      reversed,
+      undone,
+      converged: await converge([alice, bob]),
+    }, { refused, now: await places(bob, "Number") });
+  }
+
+  // P7 the grid, the ruler, and a pad's corners
+  if (runs("P7")) {
+    await makeFootprint([alice, bob], "Size", "smd", 1, 1000);
+    const grid = () => alice.page.locator("#canvas-tools button[aria-haspopup=menu]").textContent();
+    const g0 = await grid();
+    await alice.page.hover("#canvas");
+    await alice.page.keyboard.press("n");
+    const g1 = await until(async () => (await grid()) !== g0 && grid(), 10000);
+    await alice.page.keyboard.press("Shift+N");
+    const g2 = await until(async () => (await grid()) === g0, 10000);
+    // The corner of a 1.2 x 1.6 pad, out by the grid
+    await pickPad(alice, "Size", "1");
+    await alice.page.screenshot({ path: join(out, "pad-handles.png") });
+    await dragBetween(alice, [0.6, 0.8], [1, 1.5]);
+    const resized = await until(async () => (await padIn(bob, "Size", "1")).size.join() !== "1.2,1.6");
+    const pad = await padIn(bob, "Size", "1");
+    await alice.page.keyboard.press("Control+z");
+    const back = await until(async () => (await padIn(bob, "Size", "1")).size.join() === "1.2,1.6");
+    await alice.page.keyboard.press("Control+Shift+M");
+    const ruler = await toolIs(alice, "measure");
+    const says = await hint(alice);
+    await dragBetween(alice, [-1, -1], [1, 1]);
+    await alice.page.screenshot({ path: join(out, "measure.png") });
+    await alice.page.keyboard.press("Escape");
+    await alice.page.keyboard.press("Escape");
+    const off = await toolIs(alice, "");
+    step("P7 N switches the grid; a pad is resized by its corner; the Measure Tool measures and changes nothing", {
+      grid: g0 === "Grid: 0.5 mm" && g1 === "Grid: 0.25 mm" && g2,
+      resized,
+      back,
+      ruler,
+      says: /Measure Tool/.test(says),
+      off,
+      pads: (await numbers(bob, "Size")) === "1",
+      converged: await converge([alice, bob]),
+    }, { g0, g1, pad, says });
   }
 
   // T12 a viewer

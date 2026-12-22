@@ -272,6 +272,26 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 
 ## Footprint editor
 
+### Selection and editing
+
+| Keys | Action |
+|---|---|
+| `E` | Pad Properties, or the panel's properties of anything else |
+| `M` | Move selection or item under pointer (hold `Shift` to ignore the grid) |
+| `R` | Rotate 90° counter-clockwise (in place, while moving, or while placing a pad) |
+| `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing a pad) |
+| `F` | Flip to the other side (in place, while moving, or while placing a pad) |
+| `Delete` | Delete selection or item under pointer |
+| `Ctrl+C` | Copy selection or item under pointer; in the list, copy the footprint |
+| `Ctrl+X` | Cut selection or item under pointer |
+| `Ctrl+V` | Paste at pointer; in the list, paste a footprint |
+| `Ctrl+D` | Duplicate selection or item under pointer |
+| `Ctrl+Shift+D` | Duplicate selected pads with the next free numbers |
+| `Enter` | Finish Renumber Pads |
+| `Ctrl+Shift+M` | Measure Tool |
+| `N` | Switch to the next grid |
+| `Shift+N` | Switch to the previous grid |
+
 ### Footprint list
 
 | Keys | Action |
