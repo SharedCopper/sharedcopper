@@ -304,7 +304,7 @@ class ModelsPage {
     this.list.replaceChildren(
       ...models.map((m: FpModel, i) => {
         const name = `Model ${i + 1}`;
-        const file = textInput(`${name}: file`, m.file);
+        const file = textInput(name, m.file);
         file.addEventListener("input", () => (m.file = file.value));
         const remove = iconButton(`Remove ${name}`, "remove", () => {
           models.splice(i, 1);

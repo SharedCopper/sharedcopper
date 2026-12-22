@@ -165,7 +165,10 @@ async function pickPad(p, name, number) {
   const pad = await padIn(p, name, number);
   await deselect(p);
   await clickAt(p, pad.x, pad.y);
-  if (!(await selects(p, 1))) throw new Error(`${p.name}: pad ${number} of ${name} wasn't selected`);
+  if (!(await selects(p, 1))) {
+    const state = await ev(p, () => ({ selection: window.sharedcopperLibrary.tools.select.selection, moving: window.sharedcopperLibrary.tools.select.keyboardDragging, menu: document.querySelector('[role="menu"]')?.textContent }));
+    throw new Error(`${p.name}: pad ${number} of ${name} wasn't selected: ${JSON.stringify({ pad, pads: await places(p, name), ...state })}`);
+  }
   return pad;
 }
 /** A property of the selection, typed into the panel. */
@@ -762,7 +765,8 @@ try {
     await moveTo(alice, 0, 1);
     await alice.page.keyboard.press("Control+v");
     const follows = await moving(alice, true);
-    await clickAt(alice, 0, 2);
+    // (Clear of the canvas's edge, where the view pans)
+    await clickAt(alice, 0, 1.5);
     const pasted = await until(async () => (await padsOf(bob, "Into")).length === 3);
     const into = await places(bob, "Into");
     await pickPad(alice, "Into", "1");
@@ -1346,14 +1350,14 @@ try {
     await props(alice).locator('input[type=file][accept*=".step"]').setInputFiles({ name: "part.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
     const first = group("Model 1");
     await first.waitFor({ state: "visible", timeout: 10000 });
-    const named = await entry(first, "Model 1: file").inputValue();
+    const named = await entry(first, "Model 1").inputValue();
     await entry(first, "Offset X").fill("1.5");
     await entry(first, "Offset Z").fill("20 mil");
     await entry(first, "Scale Z").fill("2");
     await entry(first, "Rotation Z").fill("-90");
     await entry(first, "Opacity").fill("50");
     await props(alice).getByRole("button", { name: "Add Model" }).click();
-    await entry(group("Model 2"), "Model 2: file").fill("${KICAD10_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step");
+    await entry(group("Model 2"), "Model 2").fill("${KICAD10_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step");
     await props(alice).screenshot({ path: join(out, "footprint-models.png") });
     await okProps(alice);
     const models = (await until(async () => {
