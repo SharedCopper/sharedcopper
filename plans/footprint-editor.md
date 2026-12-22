@@ -116,7 +116,7 @@ KiCad needs no patch for it.
 - [x] Core `fp_pads.{h,cpp}`: the pad tools, the pad table, Renumber Pads; KiCad patches 0154 to 0157
 - [x] Core: selection, moves, Pad Properties, and the clipboard inside a footprint; native scripts on 17 libraries
 - [x] Page: `footprint-tools.ts`, `pad-table.ts` (one grid with the pin table: `part-table.ts`), `renumber-pads.ts`
-- [ ] Browser tests P1 to P7 in `footprint-editor.mjs`; `library-editor` still green
+- [x] Browser tests P1 to P7 in `footprint-editor.mjs`; `library-editor` still green
 - [ ] The guide and the shortcuts; Gemini review; the tiered gate; merge
 
 ## Steps for increment 3
@@ -124,7 +124,7 @@ KiCad needs no patch for it.
 - [x] Core: the drawing tools, points, the anchor, and Edit Pad as Graphic Shapes in a footprint; KiCad patches 0158 and
       0159; rule areas (`zones.cpp`); native scripts on 17 libraries
 - [x] Page: the toolbar (`footprint-tools.ts`), the layers panel (`layers.ts`), the dialogs, Ctrl+E
-- [ ] Browser tests G1 to G6 in `footprint-editor.mjs`
+- [x] Browser tests G1 to G6 in `footprint-editor.mjs`
 - [ ] The guide and the shortcuts; Gemini review; the tiered gate; merge
 
 ## Steps for increment 4
@@ -132,7 +132,7 @@ KiCad needs no patch for it.
 - [x] Core `fp_properties.{h,cpp}`: Footprint Properties, the Footprint Checker, Cleanup Graphics; native scripts
 - [x] Page: `footprint-properties.ts`, `footprint-checks.ts`; what it shares with Symbol Properties is in
       `properties-parts.ts`
-- [ ] Browser tests D1 to D5 in `footprint-editor.mjs`; `library-editor` S1 to S5 still green
+- [x] Browser tests D1 to D5 in `footprint-editor.mjs`; `library-editor` S1 to S5 still green
 - [ ] The guide; Gemini review; the tiered gate; merge
 
 ## Decisions in increment 4
@@ -181,7 +181,7 @@ KiCad needs no patch for it.
 - Users' own libraries open as documents since increment 1 (`ulib:`, `/settings/footprints/<name>.pretty`), and other tabs'
   Add Footprint reads them again after an edit. Added: **Open in Footprint Editor** in Add Footprint, and tests T14 (that
   link and the reread) and T17 (files changed another way, History, removed).
-- [ ] T14 and T17 on both renderers
+- [x] T14 and T17 on both renderers
 - **Increments 2 to 5 share one gate, the full suite**, as b's 3 to 5 did: `gate-steps.py` picks about 85 of its 89 steps
   for each of them, about three hours of sentinel every time.
 
@@ -212,7 +212,10 @@ KiCad needs no patch for it.
   those are no property. `itemChange()` checks both directions now.
 - **Place Reference Images opened a second file picker** (boards too): the answer to a move that was still on its way
   asked for the image again once the first picker had closed.
-- The hint over the canvas's lower edge takes clicks: a test's points stay above it.
+- The hint over the canvas's lower edge takes clicks: a test's points stay above it. Within 24 px of the edge the view
+  also pans while something follows the pointer, and the click then lands beside the canvas's old place.
+- The footprint editor's tools scroll in one row on a phone; the symbol editor's still wrap (its last tool was out of
+  sight otherwise).
 - Gemini 4 Neon on increments 3 to 5 (2026-12-22): most taken. Not taken: rewording KiCad's own messages; a color picker
   for the extruded body; what is the whole app's (the unit after an entry with another unit in it, pickers without an
   arrow, the panel under the list on a phone).
