@@ -321,8 +321,8 @@ eye next to a name shows or hides that layer, for you only.
    shapes it's made of.
 3. Click **Finish Pad Edit**, or press `Ctrl+E` again. The shapes that touch the pad become part of it.
 
-If you pick another footprint first, the edit is finished for you. If you close the page first, the shapes stay in the
-footprint as graphics. To make them part of the pad again, press `Ctrl+E` twice with the pad selected.
+If you pick another footprint before you finish, the edit is finished for you. If you close the page before you finish,
+the shapes stay in the footprint as graphics. To merge them into the pad, select the pad and press `Ctrl+E` twice.
 
 ### Renumber pads
 
@@ -349,20 +349,21 @@ footprint while your table is open, their changes stay, except in cells you chan
 
 Click **Footprint Properties…** for everything about the footprint as a whole:
 
-- **General** has the name, description, and keywords, the component type and height, and what to exclude the footprint
-  from: the schematic, position files, the bill of materials, and simulation.
+- **General** has the name, description, keywords, component type, and component height. It also has **Do not populate**,
+  and what to exclude the footprint from: the schematic, position files, the bill of materials, and simulation.
 - **Fields** lists the fields with their values. Add your own, and choose which ones show. **Details** has a field's
   layer, text size, and position.
 - **Clearances** has the pad clearance, solder mask, and solder paste values, and how pads connect to zones. They
-  apply to the pads that have no values of their own. Leave one empty to use the net class's or the board's value.
+  apply to pads that have no values of their own. Leave a field empty to use the net class or board setting. The page
+  also has the exceptions for bridged solder mask apertures and a missing courtyard.
 - **Pads** has net ties, which are pads that the footprint's own copper connects, and jumper groups, which are pads
   connected inside the part. Enter the pad numbers with commas, such as `1, 2`.
-- **Layers** has a custom stackup, for a footprint that needs a certain number of copper layers, and private layers.
+- **Layers** sets a custom stackup (for a footprint that needs certain copper or user layers) and private layers.
   What's on a private layer shows only in the footprint editor, not on boards.
 - **3D Models** lists the models with their offset, scale, rotation, and opacity. Enter a model's path, or click
   **Embed Model File…** to keep the file inside the footprint. If you don't have a model, **Extrude a body from the
   footprint** makes a simple one from its outline.
-- **Files** embeds files in the footprint, such as a datasheet, and the fonts it uses.
+- **Files** embeds files in the footprint (such as a datasheet) and the fonts it uses.
 
 There's no 3D preview here yet, so check the model on a board in desktop KiCad.
 
@@ -377,8 +378,8 @@ else's.
 
 **Cleanup Graphics…** can do three things, and lists each change before you click **Update Footprint**:
 
-- **Merge lines into rectangles** makes one rectangle of four lines that form one.
-- **Delete redundant graphics** deletes duplicates, and shapes with no size.
+- **Merge lines into rectangles** turns four lines that form a rectangle into one.
+- **Delete redundant graphics** deletes duplicate shapes and shapes with no size.
 - **Merge overlapping graphics into pads** makes copper shapes part of the pad they touch.
 
 ## Share a project that uses your own libraries

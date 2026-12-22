@@ -607,7 +607,7 @@ void changeStackup( const BOARD& aBoard, FOOTPRINT& f, const json& aStackup )
     const int copper = aStackup.at( "copper" ).get<int>();
 
     if( copper < 2 || copper > MAX_CU_LAYERS || copper % 2 )
-        refuse( "A footprint has an even number of copper layers, from 2 to 32.", "stackup" );
+        refuse( "Copper layers must be an even number from 2 to 32.", "stackup" );
 
     LSET layers = LSET::AllCuMask( copper );
 
@@ -618,7 +618,7 @@ void changeStackup( const BOARD& aBoard, FOOTPRINT& f, const json& aStackup )
 
     if( orphans.any() )
     {
-        refuse( "The footprint has something on " + utf8( LAYER_UTILS::AccumulateNames( orphans, &aBoard ) )
+        refuse( "The footprint has items on " + utf8( LAYER_UTILS::AccumulateNames( orphans, &aBoard ) )
                         + ". Keep these layers, or first delete what is on them.",
                 "stackup" );
     }
@@ -715,7 +715,7 @@ void changeBody( FOOTPRINT& f, const json& c )
         body.m_standoff = std::max( 0, length( c["standoff"] ) );
 
     if( body.m_height <= 0 )
-        refuse( utf8( _( "Component height must be greater than zero." ) ), "body" );
+        refuse( "Overall height must be greater than zero.", "body" );
 
     if( body.m_standoff >= body.m_height )
         refuse( utf8( _( "Standoff height must be less than the overall height." ) ), "body" );
@@ -743,7 +743,7 @@ void changeBody( FOOTPRINT& f, const json& c )
         body.m_color = KIGFX::COLOR4D::UNSPECIFIED;
 
         if( !text( c["color"] ).IsEmpty() && !body.m_color.SetFromHexString( text( c["color"] ) ) )
-            refuse( "That isn't a color.", "body" );
+            refuse( "The body's color must be a hex color, such as #B3B3B3. Leave it empty for the material's own.", "body" );
     }
 
     if( c.contains( "show" ) )
@@ -849,7 +849,7 @@ void changeFootprint( const BOARD& aBoard, FOOTPRINT& f, const json& c, KIGFX::V
         const std::optional<int> clearance = optionalLength( c["clearance"] );
 
         if( clearance && *clearance < 0 )
-            refuse( "A clearance can't be less than zero.", "clearance" );
+            refuse( "The pad clearance can't be less than zero. Leave it empty to use the net class's.", "clearance" );
 
         f.SetLocalClearance( clearance );
     }

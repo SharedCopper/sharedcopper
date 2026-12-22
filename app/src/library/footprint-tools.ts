@@ -328,7 +328,7 @@ export class FootprintTools {
       case "":
         if (!this.editedPad) return null;
         return {
-          text: "Editing a pad as graphic shapes. Draw, move, or delete copper shapes: those that touch the pad become part of it.",
+          text: "Editing a pad as graphic shapes. Draw, move, or delete copper shapes. Shapes that touch the pad become part of it.",
           actions: { "Finish Pad Edit": () => this.editPad() },
         };
       default:
@@ -400,7 +400,7 @@ export class FootprintTools {
     if (TEXT_CLASSES.has(c)) return ["Text Properties…", (k) => this.textDialog.open(k)];
     if (DIMENSION_CLASSES.has(c)) return ["Dimension Properties…", (k) => this.dimensionDialog.open(k)];
     if (c === REFERENCE_IMAGE_CLASS) return ["Reference Image Properties…", (k) => this.imageDialog.open(k)];
-    if (c === "ZONE") return ["Area Properties…", (k) => this.openArea(k)];
+    if (c === "ZONE") return ["Rule Area Properties…", (k) => this.openArea(k)];
     return null;
   }
 

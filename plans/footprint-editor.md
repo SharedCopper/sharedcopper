@@ -176,6 +176,15 @@ KiCad needs no patch for it.
 - **OK in Pad Properties applies only what was changed in it** (on boards too). KiCad writes every control back, which
   with two people undoes the other's change.
 
+## Increment 5, and one gate for 2 to 5
+
+- Users' own libraries open as documents since increment 1 (`ulib:`, `/settings/footprints/<name>.pretty`), and other tabs'
+  Add Footprint reads them again after an edit. Added: **Open in Footprint Editor** in Add Footprint, and tests T14 (that
+  link and the reread) and T17 (files changed another way, History, removed).
+- [ ] T14 and T17 on both renderers
+- **Increments 2 to 5 share one gate, the full suite**, as b's 3 to 5 did: `gate-steps.py` picks about 85 of its 89 steps
+  for each of them, about three hours of sentinel every time.
+
 ## Findings
 
 - `sch-collab.mjs` has about 100 fixed waits. Fixing them isn't small, so its ISSUES.md entry stays.
@@ -198,6 +207,15 @@ KiCad needs no patch for it.
   numbers in the table; Ctrl in the Measure Tool's hint.
 - The properties panel put the text of the focused entry back after every change, so leaving the entry sent the old
   value again, over someone else's. Only text that is still being typed is kept now.
+- **An undo lost a pad's own shape.** An op said by its properties ("complete") was checked in one direction only: Pad
+  Shape set to Rectangle gives the new pad, but set back to Custom it gives one with no shapes (`(primitives)`), since
+  those are no property. `itemChange()` checks both directions now.
+- **Place Reference Images opened a second file picker** (boards too): the answer to a move that was still on its way
+  asked for the image again once the first picker had closed.
+- The hint over the canvas's lower edge takes clicks: a test's points stay above it.
+- Gemini 4 Neon on increments 3 to 5 (2026-12-22): most taken. Not taken: rewording KiCad's own messages; a color picker
+  for the extruded body; what is the whole app's (the unit after an entry with another unit in it, pickers without an
+  arrow, the panel under the list on a phone).
 - A pad's handle is grabbed only once the pointer is known to be on it: a test waits for `pointEditor.hovered`.
 
 - `DOCKER_CONFIG` pointing at a folder of one's own hides the buildx plugin, and the gate's image builds then fail

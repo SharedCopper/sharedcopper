@@ -60,15 +60,20 @@ export class FootprintChecker {
         h(
           "li",
           { className: v.severity },
-          h("button", { type: "button", className: "lib-violation", onclick: () => this.mark(v) }, h("strong", { text: `${v.severity === "error" ? "Error" : "Warning"}: ${v.description}` }), ...v.items.map((i) => h("span", { className: "dlg-note", text: i.description }))),
+          h("button", { type: "button", className: "lib-violation", "aria-pressed": String(this.isAt(v)), onclick: () => this.mark(v) }, h("strong", { text: `${v.severity === "error" ? "Error" : "Warning"}: ${v.description}` }), ...v.items.map((i) => h("span", { className: "dlg-note", text: i.description }))),
         ),
       ),
     );
-    if (this.at && !this.violations.some((v) => v.code === this.at!.code && v.x === this.at!.x && v.y === this.at!.y)) this.mark(null);
+    if (this.at && !this.violations.some((v) => this.isAt(v))) this.mark(null);
+  }
+
+  private isAt(v: FpViolation) {
+    return !!this.at && v.code === this.at.code && v.x === this.at.x && v.y === this.at.y;
   }
 
   private mark(v: FpViolation | null) {
     this.at = v;
+    this.list.querySelectorAll(".lib-violation").forEach((b, i) => b.setAttribute("aria-pressed", String(this.violations[i] === v)));
     void this.goTo(v);
   }
 }

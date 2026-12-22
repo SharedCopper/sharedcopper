@@ -278,7 +278,7 @@ class ModelsPage {
     this.el.append(
       group(
         "3D models",
-        note("A model is a file on the computer where the board is viewed, such as ${KICAD10_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step, or a file embedded in this footprint."),
+        note("A path is on the computer where the board is viewed, such as ${KICAD10_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step. To share a model with everyone, embed its file in the footprint."),
         this.list,
         h("div", { className: "props-actions" }, h("button", { type: "button", text: "Add Model", onclick: () => this.add("") }), h("button", { type: "button", text: "Embed Model File…", onclick: () => picker.click() }), picker),
       ),
@@ -315,7 +315,7 @@ class ModelsPage {
         return h(
           "div",
           { className: "symbol-group fp-model", role: "group", "aria-label": name },
-          h("div", { className: "symbol-list-row" }, file, remove),
+          h("div", { className: "symbol-list-row fp-model-file" }, field(name, file), remove),
           ...placement(this.values, m),
           inRow(this.values.entry("models", "Opacity", "number", m.opacity * 100, (v) => (m.opacity = Math.min(100, Math.max(0, v!)) / 100), { unit: "%" }).el, new Switch("Show", m.show, (on) => (m.show = on)).el),
         );
@@ -409,7 +409,7 @@ export async function footprintProperties({ client, editor, row, activeLayer, st
   const clearances = h(
     "div",
     { className: "dlg-stack" },
-    note("These apply to all pads in the footprint that don't have values of their own. Leave a value empty to use the net class's or the board's."),
+    note("These apply to pads that have no values of their own. Leave a field empty to use the net class or board setting."),
     inRow(
       values.entry("clearances", "Pad clearance", "length", p.clearance, (v) => (c.clearance = v), { optional: "From the net class" }).el,
       values.entry("clearances", "Solder mask expansion", "length", p.solderMaskMargin, (v) => (c.solderMaskMargin = v), { optional: "From the board" }).el,
@@ -445,7 +445,7 @@ export async function footprintProperties({ client, editor, row, activeLayer, st
       if (n) s.copper = Number(n);
       else copper.input.value = String(s.copper);
     });
-    custom.replaceChildren(copper.el, new LayerList("User Layer", p.userLayers, s.user, (ids) => (s.user = ids)).el);
+    custom.replaceChildren(copper.el, labeled("User layers", new LayerList("User Layer", p.userLayers, s.user, (ids) => (s.user = ids)).el));
   };
   const stackup = new Switch("Use custom stackup", !!p.stackup, (on) => {
     c.stackup = on ? structuredClone(p.stackup ?? p.usedStackup) : null;

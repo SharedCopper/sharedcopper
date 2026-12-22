@@ -691,7 +691,28 @@ button.lib-layer-name[aria-pressed="true"] {
 }
 
 .footprint-properties-dialog .field-details > td {
-  padding: 4px 6px 14px;
+  padding: 8px 10px 12px;
+  background: var(--hover);
+}
+
+.footprint-properties-dialog .symbol-row-buttons [aria-expanded="true"],
+.lib-violation[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+/* (A long page: OK, and what it refused, stay in view) */
+.symbol-properties-dialog .dlg-actions,
+.symbol-properties-dialog .dlg-error:not(:empty) {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 8px 0;
+  background: var(--panel);
+}
+
+.symbol-properties-dialog .dlg-error:not(:empty) {
+  bottom: 44px;
 }
 
 .footprint-properties-dialog .dlg-row > * {
@@ -705,10 +726,12 @@ button.lib-layer-name[aria-pressed="true"] {
   border-radius: 6px;
 }
 
-.footprint-properties-dialog .fp-color {
+.footprint-properties-dialog .fp-color,
+.footprint-properties-dialog .fp-model-file {
   align-items: end;
 }
 
+.footprint-properties-dialog .fp-model-file .field,
 .footprint-properties-dialog .fp-color .field {
   flex: 1 1 auto;
 }

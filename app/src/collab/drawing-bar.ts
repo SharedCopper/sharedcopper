@@ -57,7 +57,7 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   padNpth: PAD_HINT,
   padPaste: PAD_HINT,
   point: ["Click to place a point that other items snap to", "Click to place a point that other items snap to"],
-  anchor: ["Click the footprint's new anchor, the point that places it on a board", ""],
+  anchor: ["Click where the footprint's anchor goes, the point that places it on a board", ""],
   via: ["Click to place a via; it takes the net of any track, pad, or zone it lands on", "Choose the via's net"],
   viaStitch: [
     "Click the first corner of the stitching area",
