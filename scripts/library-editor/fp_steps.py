@@ -73,6 +73,24 @@ def steps(names, texts):
             {"by": "a", "do": "undo"},
             {"by": "b", "do": "undo"},
         ]
+        # As the board page's tools edit it (both show it): one item, its texts, everything
+        mine = [["PAD", "S99"]]
+        todo += [
+            {"by": "a", "do": "move", "items": mine, "dx": 1270000, "dy": -635000, "changes": 1},
+            {"by": "b", "do": "move", "items": mine, "dx": 100000, "dy": 0, "turn": 90, "changes": 1},
+            {"by": "b", "do": "move", "items": mine, "dx": 100000, "dy": 0, "cancel": True, "changes": 0},
+            {"by": "a", "do": "undo"},
+            {"by": "a", "do": "redo"},
+            {"by": "a", "do": "move", "items": [["PCB_FIELD", "Reference"]], "dx": 0, "dy": 500000, "changes": 1},
+            {"by": "b", "do": "turn", "items": [["PAD", ""], ["PCB_SHAPE", ""], ["PCB_TEXT", ""]], "angle": 90},
+            {"by": "a", "do": "flip", "items": [["PAD", ""], ["PCB_SHAPE", ""]]},
+            {"by": "b", "do": "undo"},
+            {"by": "b", "do": "erase", "items": [["PAD", "S99"], ["PCB_FIELD", "Value"]]},
+            {"by": "a", "do": "erase", "items": [["PCB_SHAPE", ""], ["PCB_TEXT", ""]]},
+            {"by": "b", "do": "undo"},
+            {"by": "b", "do": "redo"},
+            {"by": "a", "do": "undo"},
+        ]
     todo += [
         {"by": "a", "do": "delete", "footprint": base},
         {"by": "b", "do": "duplicate", "footprint": "SMOKE part"},

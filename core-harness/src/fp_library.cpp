@@ -1070,9 +1070,12 @@ json changesSince( LIBRARY_DOC& aLib, const SNAPSHOT& aBefore, const std::set<KI
 void enableLayers( BOARD& aBoard, const FOOTPRINT* aFootprint );
 
 
-/// The footprint shown changed, or another one is.
+/// The footprint shown changed, or another one is. What it is now is kept: an edit on its board is told from it.
 void refreshShown( LIBRARY_DOC& aLib )
 {
+    if( auto it = aLib.footprints.find( aLib.shown ); it != aLib.footprints.end() )
+        snapOf( it->second );
+
     if( !aLib.board )
         return;
 
@@ -2044,6 +2047,7 @@ bool SHAREDCOPPER::FpLibShow( int aLib, const std::string& aKiid )
         enableLayers( *board, footprint );
         board->Add( footprint );
         doc->shown = id;
+        snapOf( doc->footprints.at( id ) );     // (as refreshShown())
 
         ViewerAddFootprint( doc->board, footprint );
     }
@@ -2058,6 +2062,68 @@ std::string SHAREDCOPPER::FpLibShown( int aLib )
 {
     LIBRARY_DOC* doc = library( aLib );
     return doc && doc->shown != niluuid ? kiidStr( doc->shown ) : std::string();
+}
+
+
+namespace
+{
+/// The library whose footprint @a aBoard shows
+LIBRARY_DOC* libraryOf( const BOARD* aBoard )
+{
+    for( const auto& [handle, doc] : g_libs )
+    {
+        if( doc->board && doc->shown != niluuid && SHAREDCOPPER::GetBoard( doc->board ) == aBoard )
+            return doc.get();
+    }
+
+    return nullptr;
+}
+} // namespace
+
+
+json SHAREDCOPPER::FpLibCaptured( BOARD* aBoard )
+{
+    LIBRARY_DOC* doc = libraryOf( aBoard );
+
+    if( !doc )
+        return json::array();
+
+    FOOTPRINT_REC& rec = doc->footprints.at( doc->shown );
+    SNAPSHOT       before;
+    before[doc->shown] = snapOf( rec );     // (as refreshShown() left it, before the edit)
+
+    settle( *doc, *rec.footprint, &before[doc->shown] );
+    rec.snap.reset();
+    rec.text.clear();
+    indexFootprint( *doc, doc->shown );
+    refreshShown( *doc );
+    return changesSince( *doc, before, {} );
+}
+
+
+void SHAREDCOPPER::FpLibChange( BOARD* aBoard, json& aOp )
+{
+    aOp.erase( "props" );
+    aOp.erase( "complete" );
+
+    LIBRARY_DOC* doc = libraryOf( aBoard );
+
+    if( !doc || !aOp.contains( "before" ) || !aOp.contains( "after" ) )
+        return;
+
+    const std::string before = SchBase64Decode( aOp["before"].get<std::string>() );
+
+    if( aOp["type"] == "FOOTPRINT" )
+    {
+        footprintChange( before, SchBase64Decode( aOp["after"].get<std::string>() ), aOp );
+        return;
+    }
+
+    const FOOTPRINT& footprint = *doc->footprints.at( doc->shown ).footprint;
+    BOARD_ITEM*      item = itemIn( footprint, kiidOf( aOp["kiid"].get<std::string>() ) );
+
+    if( item && utf8( item->GetClass() ) == utf8( parseItem( before ).item->GetClass() ) )
+        itemChange( before, footprint, *item, aOp );
 }
 
 

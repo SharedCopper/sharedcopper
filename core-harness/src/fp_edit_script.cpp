@@ -5,6 +5,8 @@
  */
 
 #include "fp_edit_script.h"
+#include "basics.h"
+#include "collab.h"
 #include "fp_library.h"
 #include "library_script.h"
 #include "sch_collab.h"
@@ -60,6 +62,60 @@ std::vector<std::string> itemsNamed( int aLib, const json& aStep )
     }
 
     return found;
+}
+
+
+/// The items a step is about, on the footprint shown: "items": [[class, ref ("" for all)], ...], as KIIDs
+json shownItems( int aLib, const json& aStep )
+{
+    const std::string shown = FpLibShown( aLib );
+    json              found = json::array();
+
+    for( const json& named : aStep["items"] )
+    {
+        const std::string cls = named[0], ref = named[1];
+
+        for( const json& item : json::parse( FpLibItems( aLib ) ) )
+        {
+            if( item["parent"] == shown && item["class"] == cls
+                && ( ref.empty() || item.value( "ref", "" ) == ref ) )
+            {
+                found.push_back( item["kiid"] );
+            }
+        }
+    }
+
+    return found;
+}
+
+
+/// EditDragBegin() to EditDragEnd() (or to a cancel, "cancel"), turned and flipped on the way
+json moved( int aLib, const json& aStep )
+{
+    const int    board = FpLibBoard( aLib );
+    const double dx = aStep.value( "dx", 0 ), dy = aStep.value( "dy", 0 );
+    json         result = json::parse( EditDragBegin( board, shownItems( aLib, aStep ).dump() ) );
+
+    if( !result["ok"] )
+        return result;
+
+    EditDragMove( board, dx / 2, dy / 2 );
+
+    if( aStep.contains( "turn" ) )
+        EditDragRotate( board, aStep["turn"], dx / 2, dy / 2 );
+
+    if( aStep.value( "flip", false ) )
+        EditDragFlip( board, dx / 2, dy / 2 );
+
+    EditDragMove( board, dx, dy );
+
+    if( aStep.value( "cancel", false ) )
+    {
+        EditDragCancel( board );
+        return { { "ok", true }, { "ops", json::array() } };
+    }
+
+    return json::parse( EditDragEnd( board ) );
 }
 
 
@@ -246,6 +302,22 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
         {
             result = groupPads( me, step );
         }
+        else if( what == "move" )
+        {
+            result = moved( me, step );
+        }
+        else if( what == "turn" )
+        {
+            result = json::parse( EditRotate( FpLibBoard( me ), shownItems( me, step ).dump(), step["angle"] ) );
+        }
+        else if( what == "flip" )
+        {
+            result = json::parse( EditFlip( FpLibBoard( me ), shownItems( me, step ).dump() ) );
+        }
+        else if( what == "erase" )
+        {
+            result = json::parse( EditDelete( FpLibBoard( me ), shownItems( me, step ).dump() ) );
+        }
         else if( what == "reload" )
         {
             result = reload( me, step, row );
@@ -274,6 +346,10 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
             result = json::parse( FpLibEdit( me, edit.dump() ) );
             canvas.copied = result.value( "text", canvas.copied );
         }
+
+        // An edit that says how many items it changes
+        if( result["ok"] && step.contains( "changes" ) && step["changes"] != result["ops"].size() )
+            result = { { "ok", false }, { "error", std::to_string( result["ops"].size() ) + " ops" } };
 
         // Whoever shows a footprint keeps drawing it as others change it
         for( const auto& [client, shown] : canvases )

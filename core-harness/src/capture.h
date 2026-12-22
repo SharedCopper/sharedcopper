@@ -44,6 +44,16 @@ std::vector<ZONE*> StaleZones( int aBoard, const nlohmann::json& aOps );
 /// for what needs the edit on the board, such as solving a constraint it added.
 nlohmann::json PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage,
                          const std::function<void( BOARD_COMMIT& )>& aThen = {} );
+
+/// Is it in the footprint of a footprint holder (the footprint editor's board)? There the footprint's items are
+/// edited, one by one, and ops name them.
+bool InFootprintEditor( const BOARD_ITEM* aItem );
+
+/// The item an edit of @a aItem stages and its op names: on a board, a footprint for what is in it.
+BOARD_ITEM* EditedItem( BOARD_ITEM* aItem );
+
+/// Are @a aMgr's tools the footprint editor's? (For their SetIsFootprintEditor())
+bool ForFootprintEditor( TOOL_MANAGER* aMgr );
 } // namespace SHAREDCOPPER
 
 #endif

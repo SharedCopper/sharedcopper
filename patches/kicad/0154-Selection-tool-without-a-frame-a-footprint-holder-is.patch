@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 22:40:06 -0800
+Subject: [PATCH] Selection tool: without a frame, a footprint holder is the
+ footprint editor's
+
+Reset() takes the editor from the frame, so a frameless host's selection tool was
+always the board editor's: a footprint's graphics couldn't be selected, and what is
+visible came from the board, not the view.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/pcb_selection_tool.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/pcbnew/tools/pcb_selection_tool.cpp b/pcbnew/tools/pcb_selection_tool.cpp
+index d89d72acd9f654fae0040e96e453e78c75251e7b..72b6550dcc37ebf8a5f864541aa706b1c4a0ecce 100644
+--- a/pcbnew/tools/pcb_selection_tool.cpp
++++ b/pcbnew/tools/pcb_selection_tool.cpp
+@@ -378,7 +378,10 @@ bool PCB_SELECTION_TOOL::Init()
+ void PCB_SELECTION_TOOL::Reset( RESET_REASON aReason )
+ {
+     m_frame = getEditFrame<PCB_BASE_FRAME>();
+-    m_isFootprintEditor = m_frame && m_frame->IsType( FRAME_FOOTPRINT_EDITOR );
++
++    // Without a frame, the board says which editor this is
++    m_isFootprintEditor = m_frame ? m_frame->IsType( FRAME_FOOTPRINT_EDITOR )
++                                  : board() && board()->IsFootprintHolder();
+ 
+     if( aReason != TOOL_BASE::REDRAW )
+     {

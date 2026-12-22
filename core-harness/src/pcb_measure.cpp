@@ -7,6 +7,7 @@
  */
 
 #include "pcb_measure.h"
+#include "capture.h"
 #include "harness.h"
 #include "view_controls.h"
 
@@ -48,6 +49,7 @@ PCB_VIEWER_TOOLS* toolOf( int aBoard, STATE& st )
         if( !st.tool )
         {
             st.tool = new PCB_VIEWER_TOOLS;
+            st.tool->SetFootprintFrame( SHAREDCOPPER::ForFootprintEditor( tools ) );
             tools->RegisterTool( st.tool );
         }
     }

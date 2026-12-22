@@ -10,6 +10,7 @@
  */
 
 #include "selection.h"
+#include "capture.h"
 #include "harness.h"
 #include "pcb_constraints.h"
 #include "view_controls.h"
@@ -546,8 +547,9 @@ json itemJson( BOARD* aBoard, BOARD_ITEM* aItem )
     if( fp )
         j["ref"] = utf8( fp->GetReference() );
 
-    // The top-level board item: a footprint for its pads and fields, the item itself otherwise
-    BOARD_ITEM* top = aItem->GetParentFootprint() ? aItem->GetParentFootprint() : aItem;
+    // The top-level board item: a footprint for its pads and fields, the item itself otherwise (and always in the
+    // footprint editor)
+    BOARD_ITEM* top = SHAREDCOPPER::EditedItem( aItem );
     j["top"] = kiidStr( top->m_Uuid );
     j["topType"] = utf8( top->GetFriendlyName() );
     j["topClass"] = utf8( top->GetClass() );

@@ -192,6 +192,7 @@ DRAWING_TOOL* toolOf( int aBoard, STATE& st )
         if( !st.tool )
         {
             st.tool = new DRAWING_TOOL;
+            st.tool->SetIsFootprintEditor( SHAREDCOPPER::ForFootprintEditor( tools ) );
             tools->RegisterTool( st.tool );
         }
 

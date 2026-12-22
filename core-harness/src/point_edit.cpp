@@ -68,6 +68,7 @@ PCB_POINT_EDITOR* editorOf( int aBoard, STATE& st )
         if( !st.editor )
         {
             st.editor = new PCB_POINT_EDITOR;
+            st.editor->SetIsFootprintEditor( SHAREDCOPPER::ForFootprintEditor( tools ) );
             tools->RegisterTool( st.editor );
         }
 

@@ -12,6 +12,7 @@
 
 #include "viewer.h"
 #include "buffer_gal.h"
+#include "capture.h"
 #include "color_themes.h"
 #include "decoupling.h"
 #include "gpu_canvas.h"
@@ -1697,7 +1698,7 @@ BOARD_ITEM* topItem( BOARD* aBoard, const std::string& aKiid )
 
     BOARD_ITEM* item = aBoard->ResolveItem( KIID( aKiid ), true );
 
-    if( !item || item->Type() == PCB_NETINFO_T || item->Type() == PCB_T || item->GetParentFootprint() )
+    if( !item || item->Type() == PCB_NETINFO_T || item->Type() == PCB_T || SHAREDCOPPER::EditedItem( item ) != item )
         return nullptr;
 
     return item;

@@ -76,6 +76,9 @@ std::string resolveSelection( BOARD* aBoard, const std::string& aKiidsJson, PCB_
 
 bool allowFreePads( int aBoard )
 {
+    if( SHAREDCOPPER::GetBoard( aBoard )->IsFootprintHolder() )
+        return true;
+
     if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( SHAREDCOPPER::GetToolManager( aBoard )->GetSettings() ) )
         return cfg->m_AllowFreePads;
 
@@ -149,7 +152,7 @@ std::string SHAREDCOPPER::PlacementBoxes( int aBoard, const std::string& aKiidsJ
 
         BOX2I box = item->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( item )->GetBoundingBox( false )
                                                     : item->GetBoundingBox();
-        BOARD_ITEM* top = item->GetParentFootprint() ? item->GetParentFootprint() : item;
+        BOARD_ITEM* top = EditedItem( item );
         EDA_ANGLE   angle = item->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( item )->GetOrientation()
                                                             : ANGLE_0;
 

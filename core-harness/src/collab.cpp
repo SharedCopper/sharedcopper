@@ -40,6 +40,7 @@
 #include "constraint_solve.h"
 #include "design_rules.h"
 #include "embedded_piece.h"
+#include "fp_library.h"
 #include "harness.h"
 #include "project_file.h"
 #include "project_pieces.h"
@@ -241,10 +242,11 @@ std::string fingerprint( const std::string& aText )
 }
 
 
-/// Items an op can name: top-level board items, not derived data (markers) or nets.
+/// Items an op can name: top-level board items (in a footprint holder: the footprint's), not derived data (markers)
+/// or nets.
 bool isSyncable( const BOARD_ITEM* aItem )
 {
-    if( !aItem || aItem->GetParentFootprint() )
+    if( !aItem || ( aItem->GetParentFootprint() && !SHAREDCOPPER::InFootprintEditor( aItem ) ) )
         return false;
 
     switch( aItem->Type() )
@@ -362,6 +364,10 @@ void projectFileLoaded( BOARD* aBoard )
 BOARD_ITEM* resolveEditable( BOARD* aBoard, const std::string& aKiid )
 {
     BOARD_ITEM* item = aBoard->ResolveItem( kiidFrom( aKiid ), true );
+
+    // (The footprint of a holder is what is being edited, not an item to move)
+    if( aBoard->IsFootprintHolder() )
+        return SHAREDCOPPER::InFootprintEditor( item ) ? item : nullptr;
 
     if( item && item->GetParentFootprint() )
         return item->Type() == PCB_FIELD_T || item->Type() == PCB_TEXT_T ? item : nullptr;
@@ -579,7 +585,7 @@ class CAPTURE_COMMIT : public BOARD_COMMIT
 {
 public:
     CAPTURE_COMMIT( TOOL_MANAGER* aMgr ) :
-            BOARD_COMMIT( aMgr, true, false )
+            CAPTURE_COMMIT( aMgr, SHAREDCOPPER::ForFootprintEditor( aMgr ) )
     {
     }
 
@@ -603,6 +609,14 @@ public:
         m_inPush = true;
         BOARD_COMMIT::Push( aMessage, aFlags | SKIP_UNDO );
         m_inPush = false;
+        collectOrphans();
+
+        // The footprint's library knows what it was before the edit
+        if( GetBoard()->IsFootprintHolder() )
+        {
+            m_recs.clear();
+            return SHAREDCOPPER::FpLibCaptured( GetBoard() );
+        }
 
         return collect();
     }
@@ -642,6 +656,11 @@ protected:
     }
 
 private:
+    CAPTURE_COMMIT( TOOL_MANAGER* aMgr, bool aFootprintEditor ) :
+            BOARD_COMMIT( aMgr, !aFootprintEditor, aFootprintEditor )
+    {
+    }
+
     void record( EDA_ITEM* aItem, int aType, EDA_ITEM* aCopy )
     {
         if( !aItem || !aItem->IsBOARD_ITEM() )
@@ -654,6 +673,16 @@ private:
             return;
 
         REC rec;
+
+        if( GetBoard()->IsFootprintHolder() )
+        {
+            // (only for what the push leaves unowned)
+            rec.type = type;
+            rec.item = item;
+            rec.id = item->m_Uuid;
+            m_recs.push_back( std::move( rec ) );
+            return;
+        }
 
         if( FOOTPRINT* parent = item->GetParentFootprint() )
         {
@@ -682,6 +711,33 @@ private:
         m_recs.push_back( std::move( rec ) );
     }
 
+    /// Removed items are unowned after a frameless push (no undo list): free them once captured,
+    /// unless the same object is back on the board
+    void collectOrphans()
+    {
+        BOARD*                board = GetBoard();
+        std::set<BOARD_ITEM*> removed;
+
+        for( REC& rec : m_recs )
+        {
+            if( rec.type == CHT_REMOVE )
+                removed.insert( rec.item );
+        }
+
+        for( BOARD_ITEM* item : removed )
+        {
+            if( board->ResolveItem( item->m_Uuid, true ) != item )
+            {
+                // A group's members that stay must not point at it once it is freed (pcbnew keeps the
+                // group alive in its undo list; the members' ops never name their group)
+                if( EDA_GROUP* group = dynamic_cast<EDA_GROUP*>( item ) )
+                    group->RemoveAll();
+
+                m_orphans.push_back( item );
+            }
+        }
+    }
+
     json collect()
     {
         BOARD* board = GetBoard();
@@ -696,30 +752,8 @@ private:
             std::unique_ptr<BOARD_ITEM> before;
         };
 
-        std::vector<KIID>                order;
-        std::map<KIID, NET_CHANGE>       changes;
-        std::set<BOARD_ITEM*>            removed;
-
-        for( REC& rec : m_recs )
-        {
-            if( rec.type == CHT_REMOVE )
-                removed.insert( rec.item );
-        }
-
-        // Removed items are unowned after a frameless push (no undo list): free them once captured,
-        // unless the same object is back on the board
-        for( BOARD_ITEM* item : removed )
-        {
-            if( board->ResolveItem( item->m_Uuid, true ) != item )
-            {
-                // A group's members that stay must not point at it once it is freed (pcbnew keeps the
-                // group alive in its undo list; the members' ops never name their group)
-                if( EDA_GROUP* group = dynamic_cast<EDA_GROUP*>( item ) )
-                    group->RemoveAll();
-
-                m_orphans.push_back( item );
-            }
-        }
+        std::vector<KIID>          order;
+        std::map<KIID, NET_CHANGE> changes;
 
         for( REC& rec : m_recs )
         {
@@ -1086,6 +1120,27 @@ std::string dragTransform( int aBoard, const std::function<void( BOARD_ITEM& )>&
 } // namespace
 
 
+bool SHAREDCOPPER::InFootprintEditor( const BOARD_ITEM* aItem )
+{
+    const FOOTPRINT* parent = aItem ? aItem->GetParentFootprint() : nullptr;
+    const BOARD*     board = parent ? parent->GetBoard() : nullptr;
+    return board && board->IsFootprintHolder();
+}
+
+
+BOARD_ITEM* SHAREDCOPPER::EditedItem( BOARD_ITEM* aItem )
+{
+    return aItem->GetParentFootprint() && !InFootprintEditor( aItem ) ? aItem->GetParentFootprint() : aItem;
+}
+
+
+bool SHAREDCOPPER::ForFootprintEditor( TOOL_MANAGER* aMgr )
+{
+    const BOARD* board = static_cast<BOARD*>( aMgr->GetModel() );
+    return board && board->IsFootprintHolder();
+}
+
+
 std::unique_ptr<BOARD_COMMIT> SHAREDCOPPER::MakeCaptureCommit( TOOL_MANAGER* aMgr, std::vector<json>* aGroups,
                                                                std::vector<BOARD_ITEM*>* aOrphans )
 {
@@ -1201,7 +1256,11 @@ json SHAREDCOPPER::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
         if( m["kind"] == "modify" && m.contains( "before" ) && m["before"] == m["after"] )
             continue;
 
-        if( m["kind"] == "modify" && board && m.contains( "before" ) )
+        if( m["kind"] == "modify" && board && board->IsFootprintHolder() )
+        {
+            FpLibChange( board, m );
+        }
+        else if( m["kind"] == "modify" && board && m.contains( "before" ) )
         {
             // The property list of the whole interaction, checked like a single commit's
             std::string                 err;
@@ -2268,7 +2327,7 @@ std::string SHAREDCOPPER::EditDragBegin( int aBoard, const std::string& aKiidsJs
 
     for( BOARD_ITEM* item : drag.items )
     {
-        BOARD_ITEM* target = item->GetParentFootprint() ? item->GetParentFootprint() : item;
+        BOARD_ITEM* target = EditedItem( item );
 
         if( staged.insert( target ).second )
             StageMoving( *drag.commit, target );
@@ -2506,7 +2565,8 @@ std::string SHAREDCOPPER::EditDelete( int aBoard, const std::string& aKiidsJson 
             // edit of the footprint
             if( FOOTPRINT* parent = item->GetParentFootprint() )
             {
-                commit.Modify( parent );
+                if( item->Type() == PCB_FIELD_T || !InFootprintEditor( item ) )
+                    commit.Modify( parent );
 
                 if( item->Type() == PCB_FIELD_T )
                 {

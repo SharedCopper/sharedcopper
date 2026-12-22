@@ -51,13 +51,13 @@ json errorJson( const std::string& aWhy )
 
 /// What an edit can take: a top-level item, or a footprint's field or text (what pcbnew's selection
 /// tool selects inside a footprint in the board editor; PCB_SELECTION_TOOL::Selectable()), and for a
-/// copy its pads too. @a aAllowGroups: a group or a generator, which turns and flips with its members.
+/// copy its pads too; in the footprint editor anything in the footprint. @a aAllowGroups: a group or a generator, which turns and flips with its members.
 bool isEditable( const BOARD_ITEM* aItem, bool aAllowPads, bool aAllowGroups )
 {
     if( !aItem )
         return false;
 
-    if( aItem->GetParentFootprint() )
+    if( aItem->GetParentFootprint() && !SHAREDCOPPER::InFootprintEditor( aItem ) )
     {
         return aItem->Type() == PCB_FIELD_T || aItem->Type() == PCB_TEXT_T
                || ( aAllowPads && aItem->Type() == PCB_PAD_T );
@@ -73,14 +73,6 @@ bool isEditable( const BOARD_ITEM* aItem, bool aAllowPads, bool aAllowGroups )
     case PCB_GENERATOR_T: return aAllowGroups;
     default: return true;
     }
-}
-
-
-/// What a commit stages for an item: a footprint's child is edited as part of its footprint (the
-/// footprint is what the collaboration ops carry).
-BOARD_ITEM* stagedFor( BOARD_ITEM* aItem )
-{
-    return aItem->GetParentFootprint() ? aItem->GetParentFootprint() : aItem;
 }
 
 
@@ -176,7 +168,7 @@ std::string SHAREDCOPPER::EditRotate( int aBoard, const std::string& aKiidsJson,
             {
                 for( BOARD_ITEM* item : items )
                 {
-                    StageMoving( c, stagedFor( item ) );
+                    StageMoving( c, EditedItem( item ) );
                     item->Rotate( pivot, angle );
                 }
 
@@ -209,7 +201,7 @@ std::string SHAREDCOPPER::EditFlip( int aBoard, const std::string& aKiidsJson )
             {
                 for( BOARD_ITEM* item : items )
                 {
-                    StageMoving( c, stagedFor( item ) );
+                    StageMoving( c, EditedItem( item ) );
                     item->Flip( pivot, dir );
                 }
 
@@ -250,7 +242,7 @@ std::string SHAREDCOPPER::EditCopy( int aBoard, const std::string& aKiidsJson )
     CLIPBOARD_IO io;
     io.SetBoard( board );
     io.SetWriter( [&]( const wxString& aData ) { text = aData; } );
-    io.SaveSelection( selection, false );
+    io.SaveSelection( selection, board->IsFootprintHolder() );
 
     json j;
     j["ok"] = !text.IsEmpty();

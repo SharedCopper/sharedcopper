@@ -28,8 +28,11 @@
 #ifndef SHAREDCOPPER_FP_LIBRARY_H
 #define SHAREDCOPPER_FP_LIBRARY_H
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <string>
 
+class BOARD;
 class FOOTPRINT;
 class KIID;
 
@@ -98,6 +101,14 @@ bool        FpLibShow( int aLib, const std::string& aKiid );
 std::string FpLibShown( int aLib );
 
 FOOTPRINT*  FpLibFootprint( int aLib, const KIID& aKiid );
+
+/// A tool or dialog pushed an edit of the footprint shown on @a aBoard (collab.cpp's commit): its ops. What the
+/// footprint was is what the document last knew of it.
+nlohmann::json FpLibCaptured( BOARD* aBoard );
+
+/// The "props" and "complete" of a modify op on @a aBoard's footprint, from its "before" to how the item is now
+/// (several commits' ops made one).
+void           FpLibChange( BOARD* aBoard, nlohmann::json& aOp );
 
 /// What is wrong with @a aName for the footprint @a aSelf, or for a new one (niluuid): "" if nothing
 std::string FpLibNameError( int aLib, const std::string& aName, const KIID& aSelf );
