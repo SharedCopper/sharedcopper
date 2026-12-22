@@ -870,7 +870,9 @@ void SHAREDCOPPER::ViewerZoomFit( int aViewer )
     }
 
     VECTOR2I screen = v->gal->GetScreenPixelSize();
-    double   pxPerNm = 0.95 * std::min( screen.x / (double) bbox.GetWidth(),
+    // (COMMON_TOOLS::doZoomFit()'s margin in the footprint editor: the extents leave the texts out)
+    double   fill = v->board->IsFootprintHolder() ? 1 / 1.48 : 0.95;
+    double   pxPerNm = fill * std::min( screen.x / (double) bbox.GetWidth(),
                                         screen.y / (double) bbox.GetHeight() );
 
     v->view->SetScale( screenScaleFor( *v, pxPerNm ) );

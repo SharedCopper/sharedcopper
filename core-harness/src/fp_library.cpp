@@ -1465,6 +1465,10 @@ void takeIds( const LIBRARY_DOC& aLib, FOOTPRINT& aFootprint, const FOOTPRINT& a
             cells[i]->SetUuidDirect( oldCells[i]->m_Uuid );
     }
 
+    // The 3D bodies are the footprint's own, in order: a file can leave out their ids
+    for( size_t i = 0; i < std::min( aFootprint.Bodies().size(), aLive.Bodies().size() ); ++i )
+        aFootprint.Bodies()[i]->SetUuidDirect( aLive.Bodies()[i]->m_Uuid );
+
     // A file has only the order of the user's fields: the document's numbers, where they give that order
     std::vector<PCB_FIELD*> fields;
     std::vector<int>        ordinals;
