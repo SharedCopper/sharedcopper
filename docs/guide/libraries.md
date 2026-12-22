@@ -240,8 +240,9 @@ You can work with whole footprints. What's in a footprint, such as its pads and 
 - **New Footprint…** makes an empty footprint with the name you enter.
 - **Duplicate** copies a footprint with everything in it, under the same name with `_copy` added.
 - **Copy** (`Ctrl+C`) puts a footprint on the clipboard. **Paste Footprint** (`Ctrl+V`) adds it to the library that's
-  open, with `_copy` added to its name if the library already has one with that name. It works between projects and with
-  desktop KiCad, and it's how to get your own copy of a footprint from one of KiCad's libraries.
+  open, with `_copy` added to its name if the library already has one with that name. It works between projects, and
+  it's how to get your own copy of a footprint from one of KiCad's libraries. In desktop KiCad you can paste it on a
+  board, and a footprint you copy from a board there can be pasted here.
 - **Rename…** changes a footprint's name in the library. Footprints already placed on boards, and footprints assigned
   to symbols in schematics, keep the old name.
 - **Delete…** removes a footprint. A library needs at least one, so you can't delete the last one.

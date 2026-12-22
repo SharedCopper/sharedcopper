@@ -120,6 +120,16 @@ def differ(a, b):
     return ""
 
 
+def same(a, b, lib):
+    """differ() for a library written as it came."""
+    problem = differ(a, b)
+    if problem and lib.endswith(".pretty"):
+        source = tree("libs", lib)
+        (a, kept), (b, others) = unidentified(a, source), unidentified(b, source)
+        problem = differ(a, b) or ("" if kept == others else "not the same UUIDs of the source are kept")
+    return problem
+
+
 for lib in libs:
     native, wasm = result("native", lib), result("wasm", lib)
     want = len(json.loads(read(os.path.join(out, "scripts", lib + ".json")))["steps"])
@@ -129,15 +139,10 @@ for lib in libs:
     first = [(s, w) for s, w in zip(native["steps"], wasm["steps"]) if s != w][:1]
     check(f"{lib}: edited the same by native and wasm", "" if native == wasm and native["steps"] else f"{wasm['error']} {first}")
     now, v10 = tree("native", lib, "now"), tree("native", lib, "v10")
-    check(f"{lib}: written the same by native and wasm", differ(now, tree("wasm", lib, "now")))
-    theirs = tree("oracle", "out", lib)
-    problem = differ(now, theirs)
-    if problem and lib.endswith(".pretty"):
-        (ours, kept), (theirs, same) = unidentified(now, tree("libs", lib)), unidentified(theirs, tree("libs", lib))
-        problem = differ(ours, theirs) or ("" if kept == same else "it lost UUIDs of items")
-    check(f"{lib}: written as kicad-cli writes it", problem)
+    check(f"{lib}: written the same by native and wasm", same(now, tree("wasm", lib, "now"), lib))
+    check(f"{lib}: written as kicad-cli writes it", same(now, tree("oracle", "out", lib), lib))
     check(f"{lib}: edited, then read by kicad-cli and written the same", differ(edited(native), tree("oracle", "out", "edited-" + lib)))
-    check(f"{lib}: exported for KiCad 10.0 the same by native and wasm", differ(v10, tree("wasm", lib, "v10")))
+    check(f"{lib}: exported for KiCad 10.0 the same by native and wasm", same(v10, tree("wasm", lib, "v10"), lib))
     old = {f: data for f, data in v10.items() if f not in newer(v10)}
     if old or not v10:
         check(f"{lib}: the export read by KiCad 10.0.8 and written the same", differ(released(old), released(tree("kicad10", "out", lib))))

@@ -582,6 +582,8 @@ try {
     const error = await remove();
     const left = await listed(alice);
     const same = await converge([alice, bob]);
+    // (The files of the others go first: the upload may only remove what's there)
+    await until(async () => (await inLibrary()).length === 1);
     const sent = await upload({}, await api("").then(({ files }) => files.map((f) => f.path).filter((p) => p.startsWith(`${LIBRARY}/`))));
     const says = await Promise.all([alice, bob].map((p) => until(async () => /removed from the project/.test(await p.page.textContent("#placeholder")) && p.page.locator("#placeholder").isVisible(), 20000)));
     const editable = await ev(alice, () => window.sharedcopperLibrary.editor.editable);

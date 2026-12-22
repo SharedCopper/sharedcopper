@@ -1252,6 +1252,44 @@ std::string ownFile( const FOOTPRINT& aFootprint )
 }
 
 
+/// board_downgrade.cpp's DowngradeFootprintFileToTemp(): the file an older KiCad reads. "": it would lose something.
+/// Throws IO_ERROR.
+std::string downgradedFile( const FOOTPRINT& aFootprint, const DOWNGRADE_TARGET& aTarget, COMPATIBILITY_REPORT& aReport )
+{
+    std::unique_ptr<FOOTPRINT> copy( static_cast<FOOTPRINT*>( aFootprint.Clone() ) );
+    FOOTPRINT*                 footprint = copy.get();
+    BOARD                      scratch;
+    copy->SetParent( nullptr );
+    scratch.Add( copy.release() );
+    aReport = ClassifyBoardForDowngrade( &scratch, aTarget );
+    scratch.Remove( footprint );
+    copy.reset( footprint );
+    footprint->SetParent( nullptr );
+
+    if( aReport.IsBlocked() || aReport.IsLossy() )
+        return "";
+
+    DowngradeFootprintInPlace( footprint, aTarget );
+
+    std::string text;
+    wxString    path = wxFileName::CreateTempFileName( wxS( "sharedcopper-library" ) );
+    SaveFootprintForTarget( footprint, path, aTarget );
+
+    if( wxFFile written( path, wxS( "rb" ) ); written.IsOpened() )
+    {
+        text.resize( (size_t) written.Length() );
+        text.resize( written.Read( text.data(), text.size() ) );
+    }
+
+    wxRemoveFile( path );
+
+    if( text.empty() )
+        THROW_IO_ERROR( wxS( "KiCad wrote no file" ) );
+
+    return text;
+}
+
+
 /// A footprint read from a library's file, as a load of its own text gives it back
 std::unique_ptr<FOOTPRINT> readFile( const std::string& aFile, const std::string& aText )
 {
@@ -1737,40 +1775,12 @@ std::string SHAREDCOPPER::FpLibExport( int aLib, const std::string& aTarget, con
 
             if( target )
             {
-                // board_downgrade.cpp's DowngradeFootprintFileToTemp()
-                std::unique_ptr<FOOTPRINT> copy( static_cast<FOOTPRINT*>( rec.footprint->Clone() ) );
-                FOOTPRINT*                 footprint = copy.get();
-                BOARD                      scratch;
-                copy->SetParent( nullptr );
-                scratch.Add( copy.release() );
-                const COMPATIBILITY_REPORT report = ClassifyBoardForDowngrade( &scratch, *target );
-                scratch.Remove( footprint );
-                copy.reset( footprint );
-                footprint->SetParent( nullptr );
+                COMPATIBILITY_REPORT report;
+                text = downgradedFile( *rec.footprint, *target, report );
                 all.Merge( report );
 
-                if( report.IsBlocked() || report.IsLossy() )
-                {
+                if( text.empty() )
                     newer.push_back( utf8( nameOf( *rec.footprint ) ) );
-                }
-                else
-                {
-                    DowngradeFootprintInPlace( footprint, *target );
-
-                    wxString path = wxFileName::CreateTempFileName( wxS( "sharedcopper-library" ) );
-                    SaveFootprintForTarget( footprint, path, *target );
-
-                    if( wxFFile written( path, wxS( "rb" ) ); written.IsOpened() )
-                    {
-                        text.resize( (size_t) written.Length() );
-                        text.resize( written.Read( text.data(), text.size() ) );
-                    }
-
-                    wxRemoveFile( path );
-
-                    if( text.empty() )
-                        THROW_IO_ERROR( wxS( "KiCad wrote no file" ) );
-                }
             }
 
             if( text.empty() )
@@ -2635,7 +2645,28 @@ std::string SHAREDCOPPER::FpLibEdit( int aLib, const std::string& aJson )
         return addCopy( footprint );
 
     if( op == "copy" )
-        return json{ { "ok", true }, { "ops", json::array() }, { "text", ownFile( footprint ) } }.dump();
+    {
+        // As KiCad's board editor copies one footprint, and pastes it: "(footprint", for KiCad 10 where nothing is lost
+        std::string text;
+
+        try
+        {
+            COMPATIBILITY_REPORT report;
+            text = downgradedFile( footprint, *FindDowngradeTarget( wxS( "10.0" ) ), report );
+        }
+        catch( const IO_ERROR& e )
+        {
+            return errorJson( utf8( e.What() ) );
+        }
+
+        if( text.empty() )
+        {
+            text = footprintText( footprint );
+            KICAD_FORMAT::Prettify( text, KICAD_FORMAT::FORMAT_MODE::COMPACT_TEXT_PROPERTIES );
+        }
+
+        return json{ { "ok", true }, { "ops", json::array() }, { "text", text } }.dump();
+    }
 
     if( op == "rename" )
     {
