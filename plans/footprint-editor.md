@@ -112,7 +112,7 @@ KiCad needs no patch for it.
 - [x] Gemini review; the **full** suite on `c83acdbf`, 2026-12-21 11:38 PM to 2026-12-22 12:20 PM PST (with a stop for
       apitorrent's benchmarks from 3:54 AM): green but convert-test C6 (master's); `board-setup` (WebGPU, the known
       wait) and `sch-decoupling` L5 (a fixed wait, fixed in `97f214bf`) red once, green alone. Merged as `c83acdbf`
-- [ ] Build image
+- [x] Build image; production runs it (2026-12-22)
 
 ## Steps for increment 2
 
@@ -213,6 +213,9 @@ KiCad needs no patch for it.
 - **An undo lost a pad's own shape.** An op said by its properties ("complete") was checked in one direction only: Pad
   Shape set to Rectangle gives the new pad, but set back to Custom it gives one with no shapes (`(primitives)`), since
   those are no property. `itemChange()` checks both directions now.
+- **Native and wasm named an arc's change differently**: its angle is worked out from its points, and the last digit isn't
+  the same in both. A number that changes by less than 1e-9 is no change now.
+- A test alone (`--only`) and the whole run aren't the same library: earlier steps rename Chip.
 - **Place Reference Images opened a second file picker** (boards too): the answer to a move that was still on its way
   asked for the image again once the first picker had closed.
 - The hint over the canvas's lower edge takes clicks: a test's points stay above it. Within 24 px of the edge the view

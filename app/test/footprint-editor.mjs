@@ -1236,7 +1236,7 @@ try {
     await alice.page.keyboard.press("Control+e");
     await editing(true);
     await until(async () => (await padIn(bob, "Shapes", "1")).shape !== "custom");
-    await pick(alice, "Chip");
+    await pick(alice, "Header");
     const finished = await until(async () => (await padIn(bob, "Shapes", "1")).shape === "custom");
     const left = await editing(false);
     const after = { status: await status(alice), mine: await padsOf(alice, "Shapes"), rects: await itemsOf(alice, "Shapes", "fp_rect") };
