@@ -34,6 +34,9 @@
 // tracks, pads and graphics, and each click places one on the net of what it lands on (pcbnew's DrawVia()). Where
 // it lands on several nets' zone fills and nothing else, pcbnew's "Select Net:" menu opens at the pointer; while it
 // is open others' edits wait.
+//
+// The footprint editor's Add Pad tools run here too (pcbnew's PAD_TOOL::PlacePad()): the new pad follows the pointer, R
+// and F turn and flip it, and each click places one with the next number.
 
 import type { CoreClient } from "../client";
 import type {
@@ -46,6 +49,7 @@ import type {
   PcbDrawAction,
   PcbDrawResult,
   PcbDrawToolName,
+  PcbPadToolName,
   PcbTuneToolName,
   PcbTuningSettings,
   TableControls,
@@ -58,7 +62,7 @@ import type { ToolHandler } from "../view";
 import { ARC_MODES } from "./arc-modes";
 import { PopupMenu, type MenuItem } from "./menu";
 import { modsOf, MoveQueue } from "./route";
-import type { CollabSession } from "./session";
+import type { ToolSession } from "./session";
 
 type Point = { x: number; y: number };
 
@@ -127,6 +131,17 @@ export const PCB_VIA_TOOL = {
   icon: `<circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.8"/>`,
 };
 
+/** The footprint editor's pad tools, in the order of KiCad's toolbar. */
+export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; key: string; icon: string }[] = [
+  { tool: "pad", label: "Add Pad", key: "", icon: `<rect x="1.5" y="5" width="8" height="8" rx="2"/><path d="M12.5 1.5v5M10 4h5"/>` },
+  { tool: "padTht", label: "Add Through-Hole Pad", key: "", icon: `<circle cx="8" cy="8" r="5.8"/><circle cx="8" cy="8" r="2.4"/>` },
+  { tool: "padSmd", label: "Add SMD Pad", key: "", icon: `<rect x="3" y="4.5" width="10" height="7" rx="1.6" fill="currentColor"/>` },
+  { tool: "padNpth", label: "Add NPTH Pad", key: "", icon: `<circle cx="8" cy="8" r="5.2" stroke-dasharray="2.4 1.7"/>` },
+  { tool: "padPaste", label: "Add Paste Aperture Pad", key: "", icon: `<rect x="3" y="4.5" width="10" height="7" rx="1.6" stroke-dasharray="2.4 1.7"/>` },
+];
+
+export const isPadTool = (tool: PcbDrawToolName): tool is PcbPadToolName => PCB_PAD_TOOLS.some((t) => t.tool === tool);
+
 export interface PcbDrawingEvents {
   /** The tool or what it is drawing changed. */
   onState?(s: PcbDrawResult): void;
@@ -165,7 +180,7 @@ export class PcbDrawingTool implements ToolHandler {
 
   constructor(
     private readonly core: CoreClient,
-    private readonly session: CollabSession,
+    private readonly session: ToolSession,
     host: HTMLElement,
     private readonly events: PcbDrawingEvents = {},
   ) {
@@ -294,6 +309,15 @@ export class PcbDrawingTool implements ToolHandler {
       this.menu.open({ at: css, label: "Place Vias", items: [items[0]], onChoose: () => void this.action("cancel") });
       return;
     }
+    if (isPadTool(s.tool)) {
+      items.push(
+        { id: "rotateCcw", label: "Rotate Counterclockwise", key: "R" },
+        { id: "rotateCw", label: "Rotate Clockwise", key: "Shift+R" },
+        { id: "flip", label: "Change Side / Flip", key: "F" },
+      );
+      this.menu.open({ at: css, label: "Add Pad", items, onChoose: (id) => void this.action(id as PcbDrawAction) });
+      return;
+    }
     if (isDimensionTool(s.tool)) {
       // (DRAWING_TOOL's menu in dimension mode: Cancel, Switch Dimension Arrows)
       items.push({ id: "changeDimensionArrows", label: "Switch Dimension Arrows", disabled: !s.inProgress });
@@ -334,6 +358,17 @@ export class PcbDrawingTool implements ToolHandler {
       const steps: Record<string, PcbDrawAction> = { "1": "spacingIncrease", "2": "spacingDecrease", "3": "amplIncrease", "4": "amplDecrease" };
       if (e.key === "Escape") action = "cancel";
       else if (!mod && !e.altKey && steps[e.key]) action = steps[e.key];
+      if (!action) return false;
+      e.preventDefault();
+      void this.action(action);
+      return true;
+    }
+    if (isPadTool(this.state.tool)) {
+      const k = e.key.toLowerCase();
+      if (e.key === "Escape") action = "cancel";
+      else if (mod || e.altKey) return false;
+      else if (k === "r") action = e.shiftKey ? "rotateCw" : "rotateCcw";
+      else if (k === "f" && !e.shiftKey) action = "flip";
       if (!action) return false;
       e.preventDefault();
       void this.action(action);
@@ -500,8 +535,8 @@ export class PcbDrawingTool implements ToolHandler {
     if (r.tool !== undefined) this.state = r;
     this.events.onState?.(this.state);
     const now = performance.now();
-    // (Place Vias' via follows the pointer before any click)
-    const shape = (r.inProgress || r.preview?.via) && r.preview ? { layerName: r.layerName ?? "", lines: r.preview.lines } : null;
+    // (Place Vias' via and a pad to add follow the pointer before any click)
+    const shape = (r.inProgress || r.preview?.via || r.preview?.pad) && r.preview ? { layerName: r.layerName ?? "", lines: r.preview.lines } : null;
     // A tuning pattern being placed: its tuned path, as a route in progress
     const tuned = r.inProgress && r.tuning?.tracks?.length ? r.tuning : null;
     const route = tuned ? { net: tuned.net ?? "", layerName: r.layerName ?? "", tracks: tuned.tracks!, vias: [] } : null;

@@ -8,13 +8,13 @@ import { ARC_HINTS, ARC_MODES } from "../collab/arc-modes";
 import { PopupMenu } from "../collab/menu";
 import { h } from "../pages/ui";
 import type { PcbArcMode } from "../protocol";
-import { attachTooltip } from "../schematic/drawing-bar";
 import type { SymbolTool, SymbolTools } from "./symbol-tools";
+import { ToolBar, type BarTool } from "./tool-bar";
 
 /** What a click does with the tool: before anything is drawn, and once something is. */
 type Hints = [idle: string, busy: string];
 
-export const SYMBOL_TOOLS: { tool: SymbolTool; label: string; key?: string; icon: string; hints: Hints }[] = [
+export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints: Hints })[] = [
   { tool: "", label: "Select", key: "Esc", icon: `<path d="M3.5 2.5 12.5 8l-4 1.2L6.8 13z"/>`, hints: ["", ""] },
   { tool: "pin", label: "Draw Pins", key: "P", icon: `<path d="M14 8H5.5"/><circle cx="3.5" cy="8" r="2"/><path d="M10 5.5v-3M8.5 4h3"/>`, hints: ["Click where a new pin goes", "Click to place the pin (R rotates, X and Y mirror)"] },
   { tool: "text", label: "Draw Text", icon: `<path d="M3.5 4V3h9v1M8 3v10M6 13h4"/>`, hints: ["Click to add text", "Click to place the text (R rotates)"] },
@@ -37,7 +37,7 @@ const POINTS = new Set<SymbolTool>(["lines", "polygon"]);
 const STEPS = new Set<SymbolTool>(["arc", "ellipseArc", "bezier"]);
 
 export class SymbolBar {
-  private readonly buttons = new Map<SymbolTool, HTMLButtonElement>();
+  private readonly bar: ToolBar<SymbolTool>;
   private readonly text = h("span", { className: "draw-hint-text" });
   private readonly arcMode: HTMLButtonElement;
   private readonly direction: HTMLButtonElement;
@@ -52,25 +52,7 @@ export class SymbolBar {
     private readonly hint: HTMLElement,
     tipHost: HTMLElement,
   ) {
-    for (const t of SYMBOL_TOOLS) {
-      const b = h("button", { type: "button", className: "icon-btn draw-btn", "aria-label": t.label, "data-tool": t.tool, onclick: () => void tools.setTool(t.tool) });
-      if (t.key) b.setAttribute("aria-keyshortcuts", t.key.replace("Esc", "Escape"));
-      b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${t.icon}</svg>`;
-      attachTooltip(b, t.key ? `${t.label} (${t.key})` : t.label, tipHost);
-      this.buttons.set(t.tool, b);
-      bar.append(b);
-    }
-    // One tab stop; the arrows go along the toolbar
-    bar.addEventListener("keydown", (e) => {
-      const list = [...this.buttons.values()];
-      const i = list.indexOf(document.activeElement as HTMLButtonElement);
-      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-      if (i < 0 || !step) return;
-      e.preventDefault();
-      const next = list[(i + step + list.length) % list.length];
-      for (const b of list) b.tabIndex = b === next ? 0 : -1;
-      next.focus();
-    });
+    this.bar = new ToolBar(bar, [SYMBOL_TOOLS], tipHost, (tool) => void tools.setTool(tool));
 
     const action = (text: string, run: () => void) => h("button", { type: "button", text, onclick: run });
     this.arcMode = action("", () => this.openArcModes());
@@ -87,10 +69,7 @@ export class SymbolBar {
   /** The tool in use, or what it is drawing, changed. */
   sync() {
     const { tool, busy, arcMode } = this.tools;
-    for (const [t, b] of this.buttons) {
-      b.setAttribute("aria-pressed", String(t === tool));
-      b.tabIndex = t === tool ? 0 : -1;
-    }
+    this.bar.sync(tool);
     this.hint.hidden = !tool;
     if (!tool) {
       if (this.menu.isOpen) this.menu.cancel();

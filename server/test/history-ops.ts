@@ -65,7 +65,7 @@ type Core = KiCadCore & {
   editSetProps(h: number, kiid: string, values: string): string;
   editDelete(h: number, kiids: string): string;
   editCopy(h: number, kiids: string): string;
-  editPaste(h: number, text: string, x: number, y: number): string;
+  editPaste(h: number, text: string, x: number, y: number, mode: string): string;
 };
 const core = (await loadCore({ coreDir: opt.core!, fontsDir: opt.fonts, threads: 4 })) as Core;
 const J = JSON.parse;
@@ -175,7 +175,7 @@ class Page {
   }
   paste(kiids: string[], x: number, y: number) {
     const c = J(core.editCopy(this.h, JSON.stringify(kiids))) as { ok: boolean; text: string };
-    const r = J(core.editPaste(this.h, c.text, x, y)) as { ok: boolean; ops: CapturedOp[]; kiids: string[] };
+    const r = J(core.editPaste(this.h, c.text, x, y, "")) as { ok: boolean; ops: CapturedOp[]; kiids: string[] };
     return { ops: this.ops(r, "paste"), kiids: r.kiids };
   }
   /** Apply a plan's ops in one commit, as the page does (session.applyHistory). */

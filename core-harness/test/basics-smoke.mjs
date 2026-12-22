@@ -83,7 +83,7 @@ check("box (crossing) takes what it touches", touching.includes(fps[1].kiid), to
 const c = J(core.editCopy(A, JSON.stringify([fps[1].kiid])));
 check("copy: KiCad clipboard text", c.ok && /^\(kicad_pcb|^\(footprint/.test(c.text.trim()), { ok: c.ok, head: c.text?.slice(0, 120) });
 const n0 = J(core.listItems(A, "FOOTPRINT", 0)).length;
-const p = J(core.editPaste(A, c.text, x + 5e6, y + 5e6));
+const p = J(core.editPaste(A, c.text, x + 5e6, y + 5e6, ""));
 share("paste", p);
 check("paste: one more footprint, at the point", J(core.listItems(A, "FOOTPRINT", 0)).length === n0 + 1 && p.kiids?.length === 1, p);
 if (p.kiids?.length) {
@@ -95,14 +95,14 @@ if (p.kiids?.length) {
 {
   const held = sha(core.collabSave(A));
   const pos = J(core.itemInfo(A, p.kiids[0]));
-  const pd = J(core.editPasteDrag(A, c.text, x + 8e6, y + 8e6));
+  const pd = J(core.editPasteDrag(A, c.text, x + 8e6, y + 8e6, ""));
   check("paste drag: the copy is on the board, held", pd.ok && pd.kiids?.length === 1
     && J(core.listItems(A, "FOOTPRINT", 0)).length === n0 + 2, pd);
   core.editDragMove(A, 1e6, 2e6);
   core.editDragCancel(A);
   check("paste drag: Esc takes the copy away (board as before)", sha(core.collabSave(A)) === held
     && J(core.listItems(A, "FOOTPRINT", 0)).length === n0 + 1);
-  const pd2 = J(core.editPasteDrag(A, c.text, x + 8e6, y + 8e6));
+  const pd2 = J(core.editPasteDrag(A, c.text, x + 8e6, y + 8e6, ""));
   core.editDragMove(A, 1e6, 2e6);
   const e = J(core.editDragEnd(A));
   const i = J(core.itemInfo(A, pd2.kiids?.[0] ?? ""));
@@ -116,7 +116,7 @@ const all = box(-1e9, -1e9, 1e9, 1e9);
 const c2 = J(core.editCopy(A, JSON.stringify(all)));
 check(`copy ${all.length} items`, c2.ok, { ok: c2.ok, error: c2.error, len: c2.text?.length });
 const t0 = performance.now();
-const p2 = J(core.editPaste(A, c2.text, 50e6, 50e6));
+const p2 = J(core.editPaste(A, c2.text, 50e6, 50e6, ""));
 console.error(`paste of ${all.length} items: ${(performance.now() - t0).toFixed(0)} ms, ${p2.kiids?.length} pasted`);
 share("paste many", p2);
 process.exit(checks.every((x) => x.ok) ? 0 : 1);

@@ -128,8 +128,8 @@ export interface LibSymbolDisplay {
   pinAltIcons?: boolean;
 }
 
-/** The pin table's columns, as KiCad's pin table has them (core-harness/src/sym_pin_table.h). */
-export interface SymPinColumn {
+/** A column of the pin table or the pad table, as KiCad has them (core-harness/src/sym_pin_table.h, fp_pads.h). */
+export interface TableColumn {
   label: string;
   kind: "text" | "choice" | "length" | "count";
   /** The texts a "choice" cell can have. */
@@ -173,7 +173,7 @@ export interface SymPinTable {
   count: number;
   numbers: string;
   duplicates: string;
-  columns?: SymPinColumn[];
+  columns?: TableColumn[];
   /** "add": the new pin. */
   added?: string;
   /** "import": pins have rows of their own now. */
@@ -181,6 +181,28 @@ export interface SymPinTable {
   csv?: string;
   /** "apply". */
   ops?: CapturedOp[];
+}
+
+/** A step of the pad table: it works on copies of the footprint's pads until "apply" (fp_pads.h). */
+export type PadTableStep =
+  | { op: "open"; kiid: string; column?: number; ascending?: boolean }
+  | { op: "view"; column?: number; ascending?: boolean }
+  | { op: "set"; cells: { pads: string[]; column: number; value: string }[] }
+  | { op: "add" | "export" | "apply" | "close" }
+  | { op: "remove"; pads: string[] }
+  | { op: "import"; text: string; replace: boolean };
+
+/** As the pin table (SymPinTable); each row is one pad, and `fixed` are the columns this pad doesn't take. */
+export interface PadTable extends Omit<SymPinTable, "rows" | "group"> {
+  rows: { pads: string[]; cells: string[]; fixed?: number[] }[];
+}
+
+/** A pad and where it is (nm). */
+export interface PadAt {
+  kiid: string;
+  number: string;
+  x: number;
+  y: number;
 }
 
 /** A field in Symbol Properties. */
@@ -1668,7 +1690,12 @@ export type PcbDrawToolName =
   | "via"
   /** pcbnew's Draw Via Stitch area: its outline, then its properties dialog. */
   | "viaStitch"
+  | PcbPadToolName
   | PcbTuneToolName;
+
+/** The footprint editor's Add Pad (like the last pad, or the one selected), and its through-hole, SMD, NPTH, and paste
+ *  aperture kinds. */
+export type PcbPadToolName = "pad" | "padTht" | "padSmd" | "padNpth" | "padPaste";
 
 export type PcbDimensionToolName = "alignedDimension" | "orthogonalDimension" | "centerDimension" | "radialDimension" | "leader";
 
@@ -1738,7 +1765,11 @@ export type PcbDrawAction =
   /** The via size changed (Place Vias' via takes it). */
   | "trackViaSizeChanged"
   /** A dimension being drawn: its arrows inward or outward (pcbnew's Switch Dimension Arrows). */
-  | "changeDimensionArrows";
+  | "changeDimensionArrows"
+  /** What follows the pointer (a pad to add) turns, or goes to the other side. */
+  | "rotateCcw"
+  | "rotateCw"
+  | "flip";
 
 export type PcbDrawEvent =
   | { type: "motion" | "click" | "double"; x: number; y: number; mods?: number }
@@ -1761,8 +1792,8 @@ export interface PcbDrawResult {
   /** The line width the shape gets, nm. */
   width?: number;
   arcMode?: PcbArcMode;
-  /** The shape or outline being drawn, as polylines (nm); Place Vias' via that follows the pointer (nm). */
-  preview?: { lines: Pt[][]; via?: { x: number; y: number; size: number; drill: number } };
+  /** The shape or outline being drawn, as polylines (nm); Place Vias' via, or the pad to add, that follows the pointer (nm). */
+  preview?: { lines: Pt[][]; via?: { x: number; y: number; size: number; drill: number }; pad?: { x: number; y: number; number: string; back: boolean } };
   /** Place Vias asks which net the via takes (pcbnew's "Select Net:" menu): the tool waits for a choose event. */
   choices?: { code: number; name: string }[];
   /** Place Reference Images asks for the image's file (pcbnew's file dialog): the tool waits for an image event. */
@@ -1780,6 +1811,10 @@ export interface PcbDrawResult {
   /** What the dialog showed and went on with. */
   warnings?: string[];
 }
+
+/** How the footprint editor pastes: as Duplicate does (without the fields), or as Duplicate and Increment does (pads take
+ *  the next numbers). A board pastes the same in every mode. */
+export type PasteMode = "" | "duplicate" | "increment";
 
 export type LineStyleId = "solid" | "dash" | "dot" | "dashDot" | "dashDotDot";
 
@@ -2479,6 +2514,8 @@ export interface PadControls {
   techLayers: number[];
 }
 export interface PadDialogInfo {
+  /** The pad is a library footprint's: it has no net. */
+  inFootprintEditor?: boolean;
   parent?: string;
   flipped?: boolean;
   editLayers: Record<PadControls["padstackMode"], { layer: number; name: string }[]>;
@@ -2923,6 +2960,12 @@ export interface Requests {
   "sharedcopper.fplibdoc.v1.Edit": [LibFootprintEdit, EditResult & { kiid?: string; text?: string }];
   /** Show a footprint ("" for none), and zoom to fit it. */
   "sharedcopper.fplibdoc.v1.Show": [{ kiid: string }, Record<string, never>];
+  /** The pad table of the footprint shown (core-harness/src/fp_pads.h). */
+  "sharedcopper.fplibdoc.v1.PadTable": [PadTableStep, PadTable];
+  /** Renumber Pads: the pads the pointer passed over going from one point to another (nm), in its order. */
+  "sharedcopper.fplibdoc.v1.PadsAlong": [{ from: Pt; to: Pt }, { ok: boolean; error?: string; pads?: PadAt[] }];
+  /** Give pads their new numbers, in the order they were numbered: one edit. */
+  "sharedcopper.fplibdoc.v1.RenumberPads": [{ numbers: [kiid: string, number: string][] }, EditResult];
   /** One UI event of the symbol editor's tools, on the symbol shown. */
   "sharedcopper.symtool.v1.Event": [SymToolEvent, SymToolReply];
   /** The same for an event that edits. */
@@ -3177,9 +3220,9 @@ export interface Requests {
    *  unlocks when any item is locked; locked and count say what it did. */
   "sharedcopper.edit.v1.Lock": [{ kiids: string[]; mode: "toggle" | "lock" | "unlock" }, EditResult & { locked?: boolean; count?: number }];
   "sharedcopper.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
-  "sharedcopper.edit.v1.Paste": [{ text: string; x: number; y: number }, EditResult & { kiids?: string[] }];
+  "sharedcopper.edit.v1.Paste": [{ text: string; x: number; y: number; mode?: PasteMode }, EditResult & { kiids?: string[] }];
   /** Paste, the copy then following the pointer as a drag (edit.v1.DragMove / DragEnd / DragCancel): pcbnew's paste. */
-  "sharedcopper.edit.v1.PasteDrag": [{ text: string; x: number; y: number }, { ok: boolean; error?: string; kiids?: string[] }];
+  "sharedcopper.edit.v1.PasteDrag": [{ text: string; x: number; y: number; mode?: PasteMode }, { ok: boolean; error?: string; kiids?: string[] }];
   /**
    * pcbnew's Align / Distribute on KiCad's code (core-harness/src/placement.h), on the items
    * select.v1.ForAction "align" / "distribute" returned; (x, y) is the cursor, which picks the target.

@@ -16,13 +16,14 @@ import type {
   FilterCategory,
   HitItem,
   ItemInfo,
+  PasteMode,
   RouterState,
   SelectionAction,
   SelectionChoice,
   SelectionResult,
 } from "../protocol";
 import type { BoardView, DragMode, ToolHandler } from "../view";
-import type { CollabSession } from "./session";
+import type { ToolSession } from "./session";
 import { PopupMenu, type MenuItem } from "./menu";
 import { MoveQueue, routePresence } from "./route";
 import type { PointEditor } from "./point-edit";
@@ -151,6 +152,21 @@ export interface SelectionBox {
   subtractive: boolean;
 }
 
+/** @a box over the canvas, in pcbnew's colors; @a light: on a light canvas. */
+export function paintSelectionBox(ctx: CanvasRenderingContext2D, view: BoardView, box: SelectionBox, light: boolean) {
+  const p = view.worldToCss(box.from.x, box.from.y), q = view.worldToCss(box.to.x, box.to.y);
+  if (!p || !q) return;
+  ctx.save();
+  ctx.fillStyle = box.additive ? "rgba(77, 179, 77, 0.3)" : box.subtractive ? "rgba(179, 77, 77, 0.3)" : "rgba(77, 77, 179, 0.3)";
+  ctx.strokeStyle = box.mode === "inside" ? (light ? "rgb(176, 126, 0)" : "rgb(255, 255, 102)") : "rgb(102, 102, 255)";
+  ctx.lineWidth = 1;
+  const x = Math.round(Math.min(p.x, q.x)) + 0.5, y = Math.round(Math.min(p.y, q.y)) + 0.5;
+  const w = Math.round(Math.abs(q.x - p.x)), h = Math.round(Math.abs(q.y - p.y));
+  ctx.strokeRect(x, y, w, h);
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+
 /** The pcbnew message for an edit held back by locked items. */
 const LOCKED = "Selection contains locked items: unlock them to change them";
 
@@ -200,10 +216,10 @@ export class SelectMoveTool implements ToolHandler {
   private clipboard = "";
   private readonly core: CoreClient;
   private readonly view: BoardView;
-  private readonly session: CollabSession;
+  private readonly session: ToolSession;
   private readonly callbacks: ToolCallbacks;
 
-  constructor(core: CoreClient, view: BoardView, session: CollabSession, host: HTMLElement, callbacks: ToolCallbacks = {}) {
+  constructor(core: CoreClient, view: BoardView, session: ToolSession, host: HTMLElement, callbacks: ToolCallbacks = {}) {
     this.core = core;
     this.view = view;
     this.session = session;
@@ -648,10 +664,16 @@ export class SelectMoveTool implements ToolHandler {
     return r;
   }
 
-  /** Ctrl+D: duplicate at the pointer. */
-  async duplicateSelection() {
+  /** Ctrl+X: the copy, then Delete. */
+  async cutSelection() {
+    const r = await this.copySelection();
+    return r?.ok ? this.deleteSelection() : null;
+  }
+
+  /** Ctrl+D: duplicate at the pointer. @a mode "increment": in the footprint editor, pads take the next numbers. */
+  async duplicateSelection(mode: PasteMode = "duplicate") {
     const r = await this.copySelection("duplicate");
-    return r?.ok ? this.paste(this.pointer, r.text) : null;
+    return r?.ok ? this.paste(this.pointer, r.text, mode) : null;
   }
 
   /**
@@ -659,7 +681,7 @@ export class SelectMoveTool implements ToolHandler {
    * as pcbnew does: the copy then follows the pointer until a click drops it (R / F turn and flip
    * it on the way), Esc takes it away again. The paste and its move are one change, sent at the drop.
    */
-  async paste(at: Point = this.pointer, text?: string): Promise<{ ok: boolean; error?: string } | null> {
+  async paste(at: Point = this.pointer, text?: string, mode: PasteMode = ""): Promise<{ ok: boolean; error?: string } | null> {
     if (this.drag || this.rdrag || this.kbd) return null;
     const t = await this.clipboardText(text);
     if (!t) return null;
@@ -672,7 +694,7 @@ export class SelectMoveTool implements ToolHandler {
     d.began = (async () => {
       let kiids: string[] = [];
       const r = await this.session.beginDrag(async () => {
-        const r = await this.core.request("sharedcopper.edit.v1.PasteDrag", { text: t, x: p.x, y: p.y });
+        const r = await this.core.request("sharedcopper.edit.v1.PasteDrag", { text: t, x: p.x, y: p.y, mode });
         kiids = r.kiids ?? [];
         return r;
       });
@@ -933,10 +955,11 @@ export class SelectMoveTool implements ToolHandler {
     this.session.presence({ selection: this.selection, boxes: alive.map((i) => i.bbox) });
     this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null, alive);
     // The selected shapes', zones', dimensions', reference images' and generators' handles (the core shows them for
-    // graphic shapes, zones, text boxes, dimensions, reference images, tuning patterns and via stitch areas only). Not
+    // graphic shapes, zones, text boxes, dimensions, reference images, tuning patterns, via stitch areas, and a library
+    // footprint's pads only). Not
     // awaited: the page's listeners (the schematic's cross-probe) take the selection as it is published
     void this.pointEditor?.selectionChanged(
-      alive.some((i) => i.class === "PCB_SHAPE" || i.class === "ZONE" || i.class === "PCB_GENERATOR" || i.class === "PCB_REFERENCE_IMAGE" || i.class.startsWith("PCB_DIM_")),
+      alive.some((i) => i.class === "PCB_SHAPE" || i.class === "PAD" || i.class === "ZONE" || i.class === "PCB_GENERATOR" || i.class === "PCB_REFERENCE_IMAGE" || i.class.startsWith("PCB_DIM_")),
     );
   }
 

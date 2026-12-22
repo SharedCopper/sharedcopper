@@ -221,7 +221,8 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
     toolKey: (e) => tools?.key(e) ?? false,
     toolPaste: async (text) => (await tools?.paste(text)) ?? false,
   });
-  tools = await lib.tools({ client, status, editor, view, session, stage, redrawPeople: () => overlay?.draw() });
+  const over = (overlay = new Overlay($("canvas"), view, session ?? { peers: new Map() }, (p) => !!editor.current && p.sheet === editor.current.kiid && p.drawing === kind.drawing));
+  tools = await lib.tools({ client, status, editor, view, session, stage, redraw: () => over.draw(), painters: over.painters });
 
   $<HTMLButtonElement>("fit").addEventListener("click", () => view.fit());
   let shortcuts: ShortcutsOverlay | null = null;
@@ -235,11 +236,10 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
 
   if (session) {
     const s = session;
-    overlay = new Overlay($("canvas"), view, s, (p) => !!editor.current && p.sheet === editor.current.kiid && p.drawing === kind.drawing);
     followViewOnly(s, () => {});
     const people = () => {
       showPeople(s);
-      overlay?.draw();
+      over.draw();
     };
     s.onChange(people);
     people();

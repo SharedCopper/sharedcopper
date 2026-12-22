@@ -132,6 +132,9 @@ const parentOf = (op: { parent?: string; files?: Record<string, string> }) => ({
   ...(op.files ? { files: op.files } : {}),
 });
 
+/** What the canvas's tools need of a session: a library to look at stands in for one with edits that are refused. */
+export type ToolSession = Pick<CollabSession, "edit" | "beginDrag" | "endDrag" | "presence">;
+
 /** The project file's pseudo item (core-harness/src/project_file.h): the board's design rules and net classes. */
 export const PROJECT_FILE_KIID = "project-file";
 

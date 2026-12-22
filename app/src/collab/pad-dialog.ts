@@ -11,12 +11,14 @@ import type { PadBuffer, PadControls, PadDialogInfo, PadLayerControls } from "..
 import { Entry, fieldset, row, Segmented, Switch } from "./controls";
 import { DialogShell } from "./dialog-shell";
 import { PopupMenu } from "./menu";
-import type { CollabSession } from "./session";
+import type { ToolSession } from "./session";
 
 export interface PadDialogDeps {
   client: CoreClient;
-  session: CollabSession;
+  session: Pick<ToolSession, "edit">;
   status(text: string): void;
+  /** One footprint of a library: there are no identical ones to push properties to. */
+  footprintEditor?: boolean;
 }
 
 // The dialog's choices, in its order (dialog_pad_properties_base.cpp)
@@ -300,20 +302,25 @@ export class PadDialog {
           this.chooser("Pad type", PAD_TYPES[c.type], PAD_TYPES.map((t, i) => ({ id: String(i), label: t })), (id) => this.setType(Number(id))),
         ),
         this.labelled("Pad number", numberBox),
-        this.labelled(
-          "Net name",
-          this.chooser(
-            "Net name",
-            c.net || "<no net>",
-            [{ id: "", label: "<no net>" }, ...info.nets.map((n) => ({ id: n, label: n }))],
-            (id) => {
-              c.net = id;
-              this.render();
-              this.changed();
-            },
-            !connection,
-          ),
-        ),
+        // (A library's pads have no nets)
+        ...(info.inFootprintEditor
+          ? []
+          : [
+              this.labelled(
+                "Net name",
+                this.chooser(
+                  "Net name",
+                  c.net || "<no net>",
+                  [{ id: "", label: "<no net>" }, ...info.nets.map((n) => ({ id: n, label: n }))],
+                  (id) => {
+                    c.net = id;
+                    this.render();
+                    this.changed();
+                  },
+                  !connection,
+                ),
+              ),
+            ]),
         row(
           this.length("Position X", c.posX, (v) => (c.posX = v ?? 0), { key: "posX" }),
           this.length("Y", c.posY, (v) => (c.posY = v ?? 0), { key: "posY" }),
@@ -775,7 +782,7 @@ export class PadActions {
       this.sameFootprints = true;
       this.shell.form.requestSubmit();
     });
-    this.shell.ok.before(identical);
+    if (!deps.footprintEditor) this.shell.ok.before(identical);
     this.shell.ok.addEventListener("click", () => (this.sameFootprints = false));
   }
 

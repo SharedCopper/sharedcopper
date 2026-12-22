@@ -22,8 +22,10 @@ export interface PageParts<Row extends PartRow> extends PageDeps {
   view: BoardView;
   session: CollabSession | null;
   stage: HTMLElement;
-  /** Other people's pointers and selections, drawn again. */
-  redrawPeople(): void;
+  /** What is drawn over the canvas (other people's pointers and selections, and the painters), drawn again. */
+  redraw(): void;
+  /** What the canvas's tools draw over it, besides. */
+  painters: ((ctx: CanvasRenderingContext2D) => void)[];
 }
 
 /** The canvas's tools. */

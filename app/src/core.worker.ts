@@ -286,8 +286,8 @@ interface KiCadCore {
   editFlip(board: number, kiidsJson: string): string;
   editLock(board: number, kiidsJson: string, mode: string): string;
   editCopy(board: number, kiidsJson: string): string;
-  editPaste(board: number, text: string, x: number, y: number): string;
-  editPasteDrag(board: number, text: string, x: number, y: number): string;
+  editPaste(board: number, text: string, x: number, y: number, mode: string): string;
+  editPasteDrag(board: number, text: string, x: number, y: number, mode: string): string;
   editAlign(board: number, kiidsJson: string, mode: string, x: number, y: number): string;
   editDistribute(board: number, kiidsJson: string, mode: string): string;
   placementBoxes(board: number, kiidsJson: string): string;
@@ -337,6 +337,9 @@ interface KiCadCore {
   fpLibEdit(lib: number, json: string): string;
   fpLibBoard(lib: number): number;
   fpLibShow(lib: number, kiid: string): boolean;
+  fpPadTable(lib: number, json: string): string;
+  fpPadsAlong(lib: number, json: string): string;
+  fpRenumberPads(lib: number, json: string): string;
   symLibLoad(json: string): number;
   symLibError(): string;
   symLibFree(lib: number): void;
@@ -1020,6 +1023,15 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     scheduleFrame(s, true);
     return {};
   },
+  "sharedcopper.fplibdoc.v1.PadTable"(step) {
+    return fpEdit((c, l) => c.fpPadTable(l, JSON.stringify(step)));
+  },
+  "sharedcopper.fplibdoc.v1.PadsAlong"(line) {
+    return JSON.parse(need().fpPadsAlong(needFpLib(), JSON.stringify(line)));
+  },
+  "sharedcopper.fplibdoc.v1.RenumberPads"({ numbers }) {
+    return fpEdit((c, l) => c.fpRenumberPads(l, JSON.stringify(numbers)));
+  },
 
   "sharedcopper.symtool.v1.Event"(event) {
     const s = surfaces.symbol;
@@ -1388,11 +1400,11 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.edit.v1.Copy"({ kiids }) {
     return JSON.parse(need().editCopy(needBoard(), JSON.stringify(kiids)));
   },
-  "sharedcopper.edit.v1.Paste"({ text, x, y }) {
-    return edit((c, b) => c.editPaste(b, text, x, y));
+  "sharedcopper.edit.v1.Paste"({ text, x, y, mode = "" }) {
+    return edit((c, b) => c.editPaste(b, text, x, y, mode));
   },
-  "sharedcopper.edit.v1.PasteDrag"({ text, x, y }) {
-    return edit((c, b) => c.editPasteDrag(b, text, x, y));
+  "sharedcopper.edit.v1.PasteDrag"({ text, x, y, mode = "" }) {
+    return edit((c, b) => c.editPasteDrag(b, text, x, y, mode));
   },
   "sharedcopper.edit.v1.Align"({ kiids, mode, x, y }) {
     return edit((c, b) => c.editAlign(b, JSON.stringify(kiids), mode, x, y));

@@ -195,7 +195,22 @@
 
 .lib-bar-part.lib-draw {
   flex: 0 1 auto;
+  gap: 4px 6px;
+}
+
+.lib-draw-group {
+  display: flex;
+  flex-wrap: wrap;
   gap: 2px;
+}
+
+.lib-draw-group + .lib-draw-group {
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+.lib-draw-group [hidden] {
+  display: none;
 }
 
 .lib-arc-keeps {
@@ -255,39 +270,43 @@
 }
 
 #pin-properties .dlg-note,
-#pin-table .dlg-note {
+.part-table-dialog .dlg-note {
   margin: 0;
 }
 
-/* ---- The pin table (pin-table.ts) */
-.place-dialog.pin-table-dialog {
+/* ---- The pin table and the pad table (part-table.ts) */
+.place-dialog.part-table-dialog {
   width: min(980px, 96vw);
 }
 
-.pin-table-bar {
+.part-table-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 14px;
 }
 
-.pin-table-scroll {
+.part-table-bar:empty {
+  display: none;
+}
+
+.part-table-scroll {
   max-height: 46vh;
 }
 
-.pin-table-more > summary {
+.part-table-more > summary {
   cursor: pointer;
 }
 
-.pin-table-more > .pin-table-bar {
+.part-table-more > .part-table-bar {
   margin-top: 8px;
 }
 
-.ft-grid th:has(> .pin-check) {
+.ft-grid th:has(> .part-check) {
   padding: 2px 6px;
 }
 
-.pin-check {
+.part-check {
   padding: 0;
   min-width: 0;
   min-height: 0;

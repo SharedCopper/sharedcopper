@@ -14,7 +14,7 @@ export class Overlay {
   readonly canvas: HTMLCanvasElement;
   private readonly host: HTMLElement;
   private readonly view: BoardView;
-  private readonly session: CollabSession;
+  private readonly session: Pick<CollabSession, "peers">;
   private queued = false;
   /** Local tool graphics (zone outline in progress, corner handles), drawn last. */
   readonly painters: ((ctx: CanvasRenderingContext2D) => void)[] = [];
@@ -26,7 +26,7 @@ export class Overlay {
   /** Which peers' presence to draw (a schematic: only those on the sheet shown). */
   private readonly shows: (p: PresenceState) => boolean;
 
-  constructor(host: HTMLElement, view: BoardView, session: CollabSession, shows: (p: PresenceState) => boolean = () => true) {
+  constructor(host: HTMLElement, view: BoardView, session: Pick<CollabSession, "peers">, shows: (p: PresenceState) => boolean = () => true) {
     this.host = host;
     this.view = view;
     this.session = session;

@@ -32,6 +32,7 @@ export const HELP = {
   history: "history",
   libraries: "libraries#manage-libraries",
   "symbol-pins": "libraries#edit-pins",
+  "footprint-pads": "libraries#edit-pads",
   "symbol-properties": "libraries#symbol-properties",
   "derived-symbols": "libraries#derived-symbols",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",

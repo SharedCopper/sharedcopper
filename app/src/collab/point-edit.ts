@@ -13,7 +13,7 @@
 import type { CoreClient } from "../client";
 import type { EditResult, PointEditCorner, PointEditResult } from "../protocol";
 import { MoveQueue } from "./route";
-import type { CollabSession } from "./session";
+import type { ToolSession } from "./session";
 
 type Point = { x: number; y: number };
 
@@ -27,7 +27,7 @@ export class PointEditor {
 
   constructor(
     private readonly core: CoreClient,
-    private readonly session: CollabSession,
+    private readonly session: ToolSession,
     private readonly onChange: (s: PointEditResult) => void = () => undefined,
   ) {
     this.motions = new MoveQueue(async (p) => {

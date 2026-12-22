@@ -11,7 +11,7 @@ import { attachTooltip } from "../schematic/drawing-bar";
 import { ItemPanel } from "./item-panel";
 import { kicadLibrary, type LibraryPage, type PageDeps, type PageParts, type PageTools } from "./page";
 import { askPin } from "./pin-dialog";
-import { PinTableDialog } from "./pin-table";
+import { pinTable } from "./pin-table";
 import { SymbolBar } from "./symbol-bar";
 import { checkSymbol, updateSymbolFields } from "./symbol-checks";
 import { symbolProperties } from "./symbol-properties";
@@ -42,7 +42,7 @@ export function symbolPage({ client, status }: PageDeps): LibraryPage<LibSymbolR
   };
 }
 
-function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, status, redrawPeople }: PageParts<LibSymbolRow>): PageTools {
+function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, status, redraw }: PageParts<LibSymbolRow>): PageTools {
   kind.dialogs = {
     properties: (row) => symbolProperties({ client, editor, row, status }).catch((e) => status(String(e))),
     check: (row) => checkSymbol(client, row, tools.grid).catch((e) => status(String(e))),
@@ -66,13 +66,13 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, s
     arcEdit: (mode) => tools.setArcEditMode(mode),
     status,
   });
-  const pinTable = h("button", { type: "button", text: "Pin Table…", onclick: () => void openPinTable() });
+  const pinTableBtn = h("button", { type: "button", text: "Pin Table…", onclick: () => void openPinTable() });
   const syncPins = new Switch("Sync Pins", true, (on) => void tools.syncPins(on));
   const viewMenu = h("button", { type: "button", "aria-haspopup": "menu", text: "View", onclick: () => openView() });
-  $("canvas-tools").append(pinTable, syncPins.el, viewMenu);
+  $("canvas-tools").append(pinTableBtn, syncPins.el, viewMenu);
   attachTooltip(syncPins.el, "An edit to a pin also changes the matching pins in the other units", stage);
   const openPinTable = () =>
-    new PinTableDialog({ client, session, row: editor.current!, editable: ownEditable(), selection: tools.selection, status }).open().catch((e) => status(String(e)));
+    pinTable({ client, session, row: editor.current!, editable: ownEditable(), selection: tools.selection, status }).open().catch((e) => status(String(e)));
   // (KiCad's defaults)
   const display: LibSymbolDisplay = { pinTypes: true, hiddenPins: true, hiddenFields: true };
   const menu = new PopupMenu(document.body);
@@ -135,7 +135,7 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, s
       $("canvas-tools").hidden = !editor.current;
       $("canvas-draw").hidden = !ownEditable();
       // (A derived symbol's pins are its parent's)
-      pinTable.hidden = !editor.current || !!editor.current.parent;
+      pinTableBtn.hidden = !editor.current || !!editor.current.parent;
       syncPins.el.hidden = !ownEditable() || !r.syncable;
       syncPins.set(!!r.syncPins);
     },
@@ -145,7 +145,7 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, s
   view.tool = tools;
   kind.onView = () => {
     editor.presence({ cursor: null, selection: [], boxes: [], drag: null });
-    redrawPeople();
+    redraw();
     void tools.refresh().catch((e) => status(String(e)));
   };
   return {

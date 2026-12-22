@@ -16,8 +16,13 @@ const MORE = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><c
 
 export interface ItemPropertiesDeps {
   client: CoreClient;
-  session: CollabSession;
+  /** null: a library to look at. */
+  session: Pick<CollabSession, "edit" | "serverSeq" | "onChange"> | null;
   status(text: string): void;
+  /** False: the values are there to read. */
+  editable?(): boolean;
+  /** What else can be done with the selection, under the panel's title. */
+  actions?(): HTMLElement | null;
 }
 
 export class ItemProperties {
@@ -34,31 +39,39 @@ export class ItemProperties {
 
   constructor(
     private readonly deps: ItemPropertiesDeps,
-    private readonly host: HTMLDetailsElement,
+    /** A disclosure (this browser remembers whether it's open), or an element that always shows them. */
+    private readonly host: HTMLElement,
     menuHost: HTMLElement,
   ) {
     this.menu = new PopupMenu(menuHost);
     this.body.className = "item-properties";
     host.append(this.body);
-    host.addEventListener("toggle", () => {
+    if (host instanceof HTMLDetailsElement) {
+      host.addEventListener("toggle", () => {
+        try {
+          localStorage.setItem("sharedcopper.allProperties", host.open ? "1" : "");
+        } catch {
+          // storage blocked
+        }
+        if (host.open) void this.refresh();
+      });
       try {
-        localStorage.setItem("sharedcopper.allProperties", host.open ? "1" : "");
+        host.open = localStorage.getItem("sharedcopper.allProperties") === "1";
       } catch {
         // storage blocked
       }
-      if (host.open) void this.refresh();
-    });
-    try {
-      host.open = localStorage.getItem("sharedcopper.allProperties") === "1";
-    } catch {
-      // storage blocked
     }
-    let seen = deps.session.serverSeq;
-    deps.session.onChange(() => {
-      if (deps.session.serverSeq === seen) return;
-      seen = deps.session.serverSeq;
+    const { session } = deps;
+    let seen = session?.serverSeq;
+    session?.onChange(() => {
+      if (session.serverSeq === seen) return;
+      seen = session.serverSeq;
       void this.refresh();
     });
+  }
+
+  private get editable() {
+    return !!this.deps.session && (this.deps.editable?.() ?? true);
   }
 
   select(kiids: string[]) {
@@ -69,12 +82,13 @@ export class ItemProperties {
 
   /** The properties again (a selection, an edit); not while the panel is closed. */
   async refresh() {
-    if (!this.host.open || !this.kiids.length) return;
+    if ((this.host instanceof HTMLDetailsElement && !this.host.open) || !this.kiids.length) return;
     const request = ++this.request;
     const r = await this.deps.client.request("sharedcopper.edit.v1.Properties", { kiids: this.kiids });
     if (request !== this.request) return;
-    this.shown = r.ok ? r.properties : [];
-    this.addable = r.ok ? (r.add ?? []) : [];
+    const { editable } = this;
+    this.shown = !r.ok ? [] : editable ? r.properties : r.properties.map((p) => ({ ...p, writeable: false }));
+    this.addable = r.ok && editable ? (r.add ?? []) : [];
     this.render(r.ok ? r.description : (r.error ?? "Could not load properties."));
   }
 
@@ -83,6 +97,8 @@ export class ItemProperties {
     const focused = document.activeElement instanceof HTMLInputElement && this.body.contains(document.activeElement) ? document.activeElement.dataset.prop : undefined;
     const typed = focused ? (document.activeElement as HTMLInputElement).value : "";
     const out: HTMLElement[] = [Object.assign(document.createElement("div"), { className: "props-title", textContent: title })];
+    const actions = this.deps.actions?.();
+    if (actions) out.push(actions);
     let group = "";
     const groupEnd = () => {
       if (this.addable.includes(group)) out.push(this.addRow(group));
@@ -93,7 +109,7 @@ export class ItemProperties {
         group = p.group;
         out.push(Object.assign(document.createElement("div"), { className: "props-group", textContent: group }));
       }
-      out.push(p.key ? this.keyed(p) : this.row(p));
+      out.push(p.key && this.editable ? this.keyed(p) : this.row(p));
     }
     groupEnd();
     // (pcbnew's panel shows Custom Properties even without any, for its add button)
@@ -113,7 +129,7 @@ export class ItemProperties {
 
   async set(name: string, value: string | number | boolean | null) {
     const kiids = this.kiids;
-    const r = await this.deps.session.edit(() => this.deps.client.request("sharedcopper.edit.v1.SetProperties", { kiids, values: { [name]: value } }));
+    const r = await this.deps.session!.edit(() => this.deps.client.request("sharedcopper.edit.v1.SetProperties", { kiids, values: { [name]: value } }));
     if (!r.ok) this.deps.status(r.error ?? `Could not update ${name}.`);
     await this.refresh();
     return r;
@@ -122,7 +138,7 @@ export class ItemProperties {
   /** Add, remove or rename a field or custom property on the selected items (one edit). */
   async key(action: PropertyKeyAction, name: string, newName?: string) {
     const kiids = this.kiids;
-    const r = await this.deps.session.edit(() => this.deps.client.request("sharedcopper.edit.v1.PropertyKey", { kiids, action, name, newName }));
+    const r = await this.deps.session!.edit(() => this.deps.client.request("sharedcopper.edit.v1.PropertyKey", { kiids, action, name, newName }));
     if (!r.ok) this.deps.status(r.error ?? "Could not apply the change.");
     await this.refresh();
     return r;

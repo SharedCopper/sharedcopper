@@ -74,7 +74,7 @@ import { SelectionPanel } from "./selection-panel";
 import { colorFor, resolveName } from "./identity";
 import { CollabSession } from "./session";
 import { followViewOnly } from "./view-only";
-import { SelectMoveTool, setMoveGrid, platformName } from "./tools";
+import { paintSelectionBox, SelectMoveTool, setMoveGrid, platformName } from "./tools";
 import { ZoneDrawTool } from "./zone";
 import { ZonePropertiesDialog } from "./zone-dialog";
 import { PlacementAreasDialog } from "./placement-areas-dialog";
@@ -690,19 +690,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   overlay.painters.push(
     (ctx) => zoneTool.paint(ctx),
     (ctx) => {
-      const b = tool.box;
-      if (!b) return;
-      const p = view.worldToCss(b.from.x, b.from.y), q = view.worldToCss(b.to.x, b.to.y);
-      if (!p || !q) return;
-      ctx.save();
-      ctx.fillStyle = b.additive ? "rgba(77, 179, 77, 0.3)" : b.subtractive ? "rgba(179, 77, 77, 0.3)" : "rgba(77, 77, 179, 0.3)";
-      ctx.strokeStyle = b.mode === "inside" ? (page.stage.dataset.theme === "light" ? "rgb(176, 126, 0)" : "rgb(255, 255, 102)") : "rgb(102, 102, 255)";
-      ctx.lineWidth = 1;
-      const x = Math.round(Math.min(p.x, q.x)) + 0.5, y = Math.round(Math.min(p.y, q.y)) + 0.5;
-      const w = Math.round(Math.abs(q.x - p.x)), h = Math.round(Math.abs(q.y - p.y));
-      ctx.strokeRect(x, y, w, h);
-      ctx.fillRect(x, y, w, h);
-      ctx.restore();
+      if (tool.box) paintSelectionBox(ctx, view, tool.box, page.stage.dataset.theme === "light");
     },
   );
 

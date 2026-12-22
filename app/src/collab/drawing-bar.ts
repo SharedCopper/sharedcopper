@@ -11,9 +11,11 @@ import type { LayerInfo, PcbArcMode, PcbDrawResult, PcbDrawToolName, PcbTuningSt
 import {
   drawableLayers,
   isDimensionTool,
+  isPadTool,
   isTuneTool,
   PCB_DIMENSION_TOOLS,
   PCB_DRAW_TOOLS,
+  PCB_PAD_TOOLS,
   PCB_TUNE_TOOLS,
   PCB_VIA_STITCH_TOOL,
   PCB_VIA_TOOL,
@@ -22,6 +24,9 @@ import {
 import { shownKey } from "../shortcut-key";
 import { ARC_HINTS, ARC_MODES } from "./arc-modes";
 import { PopupMenu, type MenuItem } from "./menu";
+
+/** (The pad already follows the pointer.) */
+const PAD_HINT: [string, string] = ["Click to place the pad (R rotates, F flips)", "Click to place the pad (R rotates, F flips)"];
 
 const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   line: ["Click the start", "Click to place the next point; Esc stops the chain (drawn segments stay)"],
@@ -44,6 +49,11 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   tuneSingle: ["Click a track where the pattern starts", "Click where the pattern ends"],
   tuneDiffPair: ["Click a track of a differential pair where the pattern starts", "Click where the pattern ends"],
   tuneSkew: ["Click the track of a differential pair to lengthen, where the pattern starts", "Click where the pattern ends"],
+  pad: PAD_HINT,
+  padTht: PAD_HINT,
+  padSmd: PAD_HINT,
+  padNpth: PAD_HINT,
+  padPaste: PAD_HINT,
   via: ["Click to place a via; it takes the net of any track, pad, or zone it lands on", "Choose the via's net"],
   viaStitch: [
     "Click the first corner of the stitching area",
@@ -109,6 +119,7 @@ export class DrawingHint {
   private readonly tuneSteps: HTMLSpanElement;
   private readonly tuneSettings: HTMLButtonElement;
   private readonly arrows: HTMLButtonElement;
+  private readonly turn: HTMLSpanElement;
   private readonly menu: PopupMenu;
   private layers: LayerInfo[] = [];
 
@@ -166,13 +177,20 @@ export class DrawingHint {
     this.tuneSettings = button("Settings…", openTuningSettings, "Length Tuning Settings");
     // pcbnew's Switch Dimension Arrows (the dimension tools' context menu)
     this.arrows = button("Switch Arrows", () => void drawing.action("changeDimensionArrows"), "Switch Dimension Arrows");
+    // What follows the pointer turns and flips (R, F): the phone's way
+    this.turn = document.createElement("span");
+    this.turn.className = "draw-hint-group";
+    this.turn.append(
+      button("Rotate", () => void drawing.action("rotateCcw"), "Rotate Counterclockwise"),
+      button("Flip", () => void drawing.action("flip"), "Change Side / Flip"),
+    );
     this.arcModeBtn = button("", () => this.openArcModes());
     this.arcModeBtn.setAttribute("aria-haspopup", "menu");
     this.undoPoint = button("Delete Last Point", () => void drawing.action("deleteLastPoint"));
     this.close = button("Close Outline", () => void drawing.action("closeOutline"));
     this.finish = button("Finish", () => void drawing.action("finish"));
     this.cancel = button("Cancel", () => void drawing.action("cancel"));
-    actions.append(this.layerBtn, width, this.arcModeBtn, this.tuneSteps, this.tuneSettings, this.arrows, this.undoPoint, this.close, this.finish, this.cancel);
+    actions.append(this.layerBtn, width, this.arcModeBtn, this.tuneSteps, this.tuneSettings, this.arrows, this.turn, this.undoPoint, this.close, this.finish, this.cancel);
     this.el.append(this.text, this.status, actions);
     host.append(this.el);
   }
@@ -186,16 +204,24 @@ export class DrawingHint {
     }
     const busy = !!s.inProgress;
     const tuning = isTuneTool(s.tool);
-    const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL].find((t) => t.tool === s.tool)?.label ?? "";
+    const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL, ...PCB_PAD_TOOLS].find((t) => t.tool === s.tool)?.label ?? "";
     const hint =
       s.tool === "arc" ? `${ARC_HINTS[s.arcMode ?? "center"]}${busy ? "; / switches direction" : ""}` : HINTS[s.tool][busy ? 1 : 0];
     this.text.textContent = `${label}: ${hint}`;
     const via = s.preview?.via;
-    this.status.textContent = tuning ? tuningStatus(s.tuning) : via ? `Via ${formatMm(via.size)}, drill ${formatMm(via.drill)}` : "";
+    const pad = s.preview?.pad;
+    this.status.textContent = tuning
+      ? tuningStatus(s.tuning)
+      : via
+        ? `Via ${formatMm(via.size)}, drill ${formatMm(via.drill)}`
+        : pad
+          ? [pad.number && `Pad ${pad.number}`, pad.back && "on the back"].filter(Boolean).join(", ")
+          : "";
     this.status.hidden = !this.status.textContent;
     this.status.dataset.status = s.tuning?.placing ? (s.tuning.status ?? "") : "";
-    // (a pattern goes on its track's layer, with its width; a via through every layer)
-    this.layerBtn.hidden = tuning || s.tool === "via" || s.tool === "viaStitch";
+    this.turn.hidden = !isPadTool(s.tool);
+    // (a pattern goes on its track's layer, with its width; a via through every layer; a pad on its own)
+    this.layerBtn.hidden = tuning || isPadTool(s.tool) || s.tool === "via" || s.tool === "viaStitch";
     // (a text box's border is its dialog's; texts and tables have none)
     this.widthGroup.hidden = !LINE_TOOLS.has(s.tool) || s.tool === "textBox";
     this.tuneSteps.hidden = !(tuning && busy);
@@ -209,7 +235,7 @@ export class DrawingHint {
     this.undoPoint.hidden = !busy || !(LINE_TOOLS.has(s.tool) || s.tool === "viaStitch");
     this.close.hidden = !(busy && (s.tool === "polygon" || s.tool === "viaStitch"));
     this.finish.hidden = !(busy && (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier"));
-    this.cancel.textContent = busy && s.tool !== "via" ? "Cancel" : "Done";
+    this.cancel.textContent = busy && s.tool !== "via" && !isPadTool(s.tool) ? "Cancel" : "Done";
   }
 
   private openLayers() {
