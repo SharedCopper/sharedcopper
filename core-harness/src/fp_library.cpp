@@ -956,15 +956,31 @@ void itemChange( const std::string& aBefore, const FOOTPRINT& aFootprint, BOARD_
     // (a group's members are none of KiCad's properties: it changes as a whole)
     if( aAfter.Type() != PCB_GROUP_T )
     {
-        std::unique_ptr<BOARD_ITEM> probe = std::move( parseItem( aBefore ).item );
-        probe->SetParent( aAfter.GetParent() );
+        std::unique_ptr<BOARD_ITEM> before = std::move( parseItem( aBefore ).item );
+        before->SetParent( aAfter.GetParent() );
 
-        for( const KICAD_DIFF::PROPERTY_DELTA& d : KICAD_DIFF::DiffItemProperties( probe.get(), &aAfter ) )
+        for( const KICAD_DIFF::PROPERTY_DELTA& d : KICAD_DIFF::DiffItemProperties( before.get(), &aAfter ) )
             names.push_back( utf8( d.name ) );
 
-        const size_t failed = applyProps( probe.get(), &aAfter, propNames( names ) );
-        DETACHED     detached( aFootprint );
-        complete = failed == 0 && !names.empty() && itemText( aFootprint, *probe ) == itemText( aFootprint, aAfter );
+        auto textOf = [&]( const BOARD_ITEM& aItem )
+        {
+            DETACHED detached( aFootprint );
+            return itemText( aFootprint, aItem );
+        };
+
+        const std::string after = textOf( aAfter );
+
+        // Whether they make @a aFrom (a state) @a aTo
+        auto say = [&]( const std::string& aFrom, const BOARD_ITEM& aTo, const std::string& aToText )
+        {
+            std::unique_ptr<BOARD_ITEM> probe = std::move( parseItem( aFrom ).item );
+            probe->SetParent( aAfter.GetParent() );
+            return applyProps( probe.get(), &aTo, propNames( names ) ) == 0 && textOf( *probe ) == aToText;
+        };
+
+        // (An undo sets them the other way: a pad that isn't of a custom shape anymore has lost the shapes it was
+        // made of, which are no property)
+        complete = !names.empty() && say( aBefore, aAfter, after ) && say( after, *before, textOf( *before ) );
     }
 
     aOp["props"] = names;

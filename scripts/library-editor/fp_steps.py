@@ -92,9 +92,13 @@ def graphics():
         {"by": "a", "do": "padShapes", "ref": "S98", "editing": True},
         draw("a", "rectangle", at("click", 70, 0), at("click", 74, 3), layer="pad", changes=1),
         draw("b", "circle", at("click", 80, 0), at("click", 81, 0), layer=COPPER, changes=1),
-        # (more than two if the pad had a shape already)
-        {"by": "a", "do": "padShapes", "editing": False},
+        {"by": "a", "do": "padShapes", "atLeast": 2, "editing": False},
         {"by": "a", "do": "padShapes", "ok": False},
+        # (More than two if the pad had a shape already.) An undo of that gives it its shape back: it comes apart again
+        {"by": "a", "do": "padShapes", "ref": "S98", "atLeast": 2, "editing": True},
+        {"by": "a", "do": "undo", "editing": False},
+        {"by": "a", "do": "padShapes", "ref": "S98", "atLeast": 2, "editing": True},
+        {"by": "a", "do": "padShapes", "atLeast": 2, "editing": False},
         {"by": "a", "do": "padShapes", "ref": "S98", "editing": True},
         {"by": "b", "do": "move", "items": [["PAD", "S98"]], "dx": 100_000, "dy": 0, "changes": 1, "editing": False},
         {"by": "a", "do": "undo"},

@@ -851,7 +851,9 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
             result = { { "ok", false }, { "error", "a pad is edited, or none is" } };
 
         // An edit that says how many items it changes
-        if( result["ok"] && step.contains( "changes" ) && step["changes"] != result["ops"].size() )
+        if( result["ok"]
+            && ( ( step.contains( "changes" ) && step["changes"] != result["ops"].size() )
+                 || step.value( "atLeast", size_t( 0 ) ) > result["ops"].size() ) )
             result = { { "ok", false }, { "error", std::to_string( result["ops"].size() ) + " ops" } };
 
         // Whoever shows a footprint keeps drawing it as others change it

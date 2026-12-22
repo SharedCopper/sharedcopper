@@ -21,7 +21,7 @@
  *   ("of", and in "removedFields"); "finds": the codes "check" or "cleanup" finds; "has": what "get" then has, "fields"
  *   by name (null for none)
  *   "renumber" {"from", "to" (points), "prefix", "start", "step"}: the pads along the way
- *   "changes": how many items the step changes
+ *   "changes": how many items the step changes; "atLeast": or no fewer than that
  *   "reload" {"files": {"<name>.kicad_mod": [["from", "to"], ...] | null (deleted)}}: the library's files as someone else
  *   left them (FpLibExport()'s, each with its texts replaced), read as FpLibLoadLike() does; "same": nothing changes
  */
