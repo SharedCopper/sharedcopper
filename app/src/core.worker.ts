@@ -342,6 +342,7 @@ interface KiCadCore {
   fpRenumberPads(lib: number, json: string): string;
   fpEditPadShapes(lib: number, json: string): string;
   fpEditedPad(lib: number): string;
+  fpProperties(lib: number, json: string): string;
   symLibLoad(json: string): number;
   symLibError(): string;
   symLibFree(lib: number): void;
@@ -1039,6 +1040,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.fplibdoc.v1.EditedPad"() {
     return { pad: need().fpEditedPad(needFpLib()) };
+  },
+  "sharedcopper.fplibdoc.v1.Properties"(step) {
+    return fpEdit((c, l) => c.fpProperties(l, JSON.stringify(step)));
   },
 
   "sharedcopper.symtool.v1.Event"(event) {

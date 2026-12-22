@@ -105,6 +105,7 @@ core-harness/src/library_script.* -> library-editor footprint-editor
 core-harness/src/fp_library.* -> footprint-editor
 core-harness/src/fp_edit_script.* -> footprint-editor
 core-harness/src/fp_pads.* -> footprint-editor
+core-harness/src/fp_properties.* -> footprint-editor
 core-harness/src/fp_catalog.* -> library-tables cvpcb project-sync exchange
 core-harness/src/sch_find.* -> sch-find
 core-harness/src/sch_setup.cpp -> sch-setup

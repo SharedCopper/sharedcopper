@@ -86,7 +86,7 @@ const isDrawn = (tool: FootprintTool): tool is Exclude<FootprintTool, "" | "rule
   !["", "ruleArea", "renumber", "measure"].includes(tool);
 
 /** F.Silkscreen: where KiCad's footprint editor draws at first. */
-const SILKSCREEN = 5;
+export const SILKSCREEN = 5;
 
 /** What KiCad's clipboard has when items of a footprint, or of a board, were copied: this footprint takes them. A whole
  *  footprint goes in the library. */

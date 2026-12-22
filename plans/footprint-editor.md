@@ -127,6 +127,26 @@ KiCad needs no patch for it.
 - [ ] Browser tests G1 to G6 in `footprint-editor.mjs`
 - [ ] The guide and the shortcuts; Gemini review; the tiered gate; merge
 
+## Steps for increment 4
+
+- [x] Core `fp_properties.{h,cpp}`: Footprint Properties, the Footprint Checker, Cleanup Graphics; native scripts
+- [x] Page: `footprint-properties.ts`, `footprint-checks.ts`; what it shares with Symbol Properties is in
+      `properties-parts.ts`
+- [ ] Browser tests D1 to D5 in `footprint-editor.mjs`; `library-editor` S1 to S5 still green
+- [ ] The guide; Gemini review; the tiered gate; merge
+
+## Decisions in increment 4
+
+- **OK sends only what was changed**, as Symbol Properties does, so someone else's change of another value stays. KiCad
+  writes every value back.
+- **A field's text that is too thick for its size is refused.** KiCad's dialog says so and makes it thinner on its own.
+- **The Footprint Checker is a list beside the canvas**, not a dialog, and it checks again after every change. Its
+  severities are KiCad's defaults: a library has no board setup to change them in. Exclusions aren't kept, as in KiCad.
+- **Whether a 3D model's file exists isn't said.** The path is on the computer of whoever opens the board, which a
+  browser can't see.
+- **A model's preview is M13's**, and so is exporting an extruded body as a STEP file, which that dialog also offers.
+- **Cleanup Graphics is for footprints only here.** The board's own is not part of this milestone.
+
 ## Decisions in increment 3
 
 - **No automatic constraints in a footprint.** KiCad's footprint editor adds them while drawing, and a footprint with

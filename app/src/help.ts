@@ -34,6 +34,8 @@ export const HELP = {
   "symbol-pins": "libraries#edit-pins",
   "footprint-pads": "libraries#edit-pads",
   "symbol-properties": "libraries#symbol-properties",
+  "footprint-properties": "libraries#footprint-properties",
+  "footprint-checks": "libraries#check-a-footprint-and-clean-up-its-graphics",
   "derived-symbols": "libraries#derived-symbols",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",
   annotate: "schematic-editor#annotate-schematic",

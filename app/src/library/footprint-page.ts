@@ -7,7 +7,9 @@ import { ItemProperties } from "../collab/item-properties";
 import { PopupMenu } from "../collab/menu";
 import { h } from "../pages/ui";
 import type { LibFootprintRow } from "../protocol";
-import { FootprintTools, GRIDS } from "./footprint-tools";
+import { cleanupGraphics, FootprintChecker } from "./footprint-checks";
+import { footprintProperties } from "./footprint-properties";
+import { FootprintTools, GRIDS, SILKSCREEN } from "./footprint-tools";
 import { FootprintKind } from "./footprints";
 import { LayersPanel } from "./layers";
 import { kicadLibrary, type LibraryPage, type PageDeps, type PageParts, type PageTools } from "./page";
@@ -42,6 +44,33 @@ export function footprintPage({ client }: PageDeps): LibraryPage<LibFootprintRow
 async function footprintTools(kind: FootprintKind, { client, editor, view, session, stage, status, redraw, painters }: PageParts<LibFootprintRow>): Promise<PageTools> {
   const editable = () => editor.editable && !!editor.current;
   const failed = (e: unknown) => status(String(e));
+
+  // ---- What is said of the whole footprint
+  const checker = new FootprintChecker($("fp-check"), client, async (v) => {
+    redraw();
+    if (!v) return;
+    const { width, height } = stage.getBoundingClientRect();
+    const nm = 1 / view.cssPerNm();
+    await view.setViewport(v.x - (width / 2) * nm, v.y - (height / 2) * nm, nm);
+    // (Its own KIID is the footprint's, which can't be selected here)
+    await tools.select.select(v.items.map((i) => i.kiid).filter((id) => id !== editor.current?.kiid));
+  });
+  painters.push((ctx) => {
+    const at = checker.at && view.worldToCss(checker.at.x, checker.at.y);
+    if (!at) return;
+    ctx.save();
+    ctx.strokeStyle = checker.at!.severity === "error" ? "#e5484d" : "#f5a524";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, 14, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.restore();
+  });
+  kind.dialogs = {
+    properties: (row) => footprintProperties({ client, editor, row, activeLayer: tools.drawing.state.layer ?? SILKSCREEN, status }).catch(failed),
+    check: (row) => checker.open(row).catch(failed),
+    cleanup: (row) => cleanupGraphics(client, editor, row, status).catch(failed),
+  };
 
   // ---- What is selected
   const itemInfo = $("item-info");
@@ -116,6 +145,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     layersBox.hidden = !editor.current;
     await layers.refresh();
     await tools.refresh();
+    await checker.refresh(editor.current);
   };
   kind.onLeave = () => tools.leave();
   kind.onView = () => {
@@ -128,6 +158,6 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     refresh,
     key: (e) => tools.key(e),
     paste: (text) => tools.paste(text),
-    test: { tools, panel },
+    test: { tools, panel, checker },
   };
 }

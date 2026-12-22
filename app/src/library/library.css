@@ -512,8 +512,18 @@ button.lib-layer-name[aria-pressed="true"] {
     gap: 4px 8px;
   }
 
+  /* (One row that scrolls: wrapped, the footprint editor's tools left the canvas too little room) */
   .lib-bar-part.lib-draw {
     order: 1;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .lib-draw-group {
+    flex: none;
+    flex-wrap: nowrap;
   }
 
   .lib-stage {
@@ -673,6 +683,89 @@ button.lib-layer-name[aria-pressed="true"] {
 
 .symbol-check-list li.warning {
   border-left-color: var(--accent);
+}
+
+/* ---- Footprint Properties (footprint-properties.ts), the Footprint Checker, and Cleanup Graphics (footprint-checks.ts) */
+.footprint-properties-dialog .field-details[hidden] {
+  display: none;
+}
+
+.footprint-properties-dialog .field-details > td {
+  padding: 4px 6px 14px;
+}
+
+.footprint-properties-dialog .dlg-row > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.footprint-properties-dialog .fp-model {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.footprint-properties-dialog .fp-color {
+  align-items: end;
+}
+
+.footprint-properties-dialog .fp-color .field {
+  flex: 1 1 auto;
+}
+
+.fp-swatch {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+/* (Its label is said, not shown: the list's heading says it) */
+.bare-combo {
+  flex: 1 1 auto;
+}
+
+.bare-combo .field > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* (Over the selection's panel: what is picked in the list is selected) */
+#fp-check {
+  flex: none;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.lib-check-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lib-check-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.symbol-check-list li.error {
+  border-left-color: var(--danger);
+}
+
+.lib-violation {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  width: 100%;
+  height: auto;
+  padding: 4px 6px;
+  text-align: left;
+  white-space: normal;
 }
 
 /* ---- A choice picked by typing part of its name (collab/combo.ts) */

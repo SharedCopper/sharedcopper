@@ -312,6 +312,139 @@ export interface SymPropertiesReply extends Partial<Omit<SymProperties, "parent"
   messages?: { info: boolean; text: string }[];
 }
 
+export interface LayerChoice {
+  id: number;
+  name: string;
+}
+
+/** A field, as KiCad's Footprint Properties dialog edits it (lengths in nm, from the footprint's anchor). */
+export interface FpPropertyField {
+  /** "": a new one. */
+  kiid: string;
+  name: string;
+  mandatory: boolean;
+  text: string;
+  visible: boolean;
+  width: number;
+  height: number;
+  thickness: number;
+  italic: boolean;
+  layer: number;
+  angle: number;
+  upright: boolean;
+  x: number;
+  y: number;
+  knockout: boolean;
+  mirrored: boolean;
+}
+
+/** Offsets in mm, rotations in degrees, opacity from 0 to 1. */
+export interface FpModel {
+  file: string;
+  show: boolean;
+  opacity: number;
+  offset: [number, number, number];
+  scale: [number, number, number];
+  rotation: [number, number, number];
+}
+
+/** An extruded 3D body: heights in nm, the rest as a model's. */
+export interface FpBody extends Omit<FpModel, "file" | "opacity"> {
+  height: number;
+  standoff: number;
+  layer: "auto" | "courtyard" | "fab" | "silkscreen" | "pads";
+  /** "": the material's. */
+  color: string;
+  material: "plastic" | "matte" | "metal" | "copper";
+}
+
+/** KiCad's Footprint Properties dialog (core-harness/src/fp_properties.h). Lengths in nm; null: the board's own. */
+export interface FpProperties {
+  name: string;
+  description: string;
+  keywords: string;
+  height: number;
+  fields: FpPropertyField[];
+  type: "tht" | "smd" | "";
+  boardOnly: boolean;
+  excludeFromPosFiles: boolean;
+  excludeFromBOM: boolean;
+  excludeFromSim: boolean;
+  dnp: boolean;
+  clearance: number | null;
+  solderMaskMargin: number | null;
+  solderPasteMargin: number | null;
+  /** Percent. */
+  solderPasteRatio: number | null;
+  zoneConnection: "inherited" | "full" | "thermal" | "none";
+  allowMissingCourtyard: boolean;
+  allowSolderMaskBridges: boolean;
+  netTieGroups: string[];
+  duplicatePadsAreJumpers: boolean;
+  jumperGroups: string[];
+  pads: string[];
+  privateLayers: number[];
+  /** null: any number of copper layers. */
+  stackup: { copper: number; user: number[] } | null;
+  usedStackup: { copper: number; user: number[] };
+  models: FpModel[];
+  body: FpBody | null;
+  embedded: SymProperties["embedded"];
+  layers: LayerChoice[];
+  userLayers: LayerChoice[];
+}
+
+/** Only what was changed: what someone else changed meanwhile stays. */
+export type FpPropertyChanges = Partial<Omit<FpProperties, "fields" | "pads" | "usedStackup" | "embedded" | "layers" | "userLayers">> & {
+  fields?: Partial<FpPropertyField>[];
+  removedFields?: string[];
+  embedded?: SymPropertyChanges["embedded"];
+};
+
+export interface FpCleanupOptions {
+  /** Four lines that form a rectangle become one. */
+  rectangles: boolean;
+  /** Graphics of no size, and all but one of the same ones, go. */
+  redundant: boolean;
+  /** Graphics that overlap a pad become part of it. */
+  pads: boolean;
+}
+
+export type FpPropertiesStep = { kiid: string } & (
+  | { op: "get" | "check" }
+  | { op: "set"; changes: FpPropertyChanges }
+  | { op: "newField"; layer: number; count: number }
+  | { op: "file"; name: string }
+  | ({ op: "cleanup"; dryRun: boolean } & FpCleanupOptions)
+);
+
+/** What KiCad's Footprint Checker found. */
+export interface FpViolation {
+  severity: "error" | "warning";
+  code: string;
+  title: string;
+  description: string;
+  x: number;
+  y: number;
+  items: { kiid: string; description: string }[];
+}
+
+export interface FpPropertiesReply extends Partial<FpProperties> {
+  ok: boolean;
+  error?: string;
+  /** Which of the changes was refused. */
+  at?: string;
+  ops?: CapturedOp[];
+  /** "newField". */
+  field?: FpPropertyField;
+  /** "file": base64. */
+  data?: string;
+  /** "check". */
+  violations?: FpViolation[];
+  /** "cleanup": what it does, or would. */
+  items?: { code: string; text: string; kiids: string[] }[];
+}
+
 /** A pin, as KiCad's Pin Properties dialog edits it; lengths in nm; orientation, type and shape by index. */
 export interface SymPin {
   kiid: string;
@@ -2976,6 +3109,8 @@ export interface Requests {
   "sharedcopper.fplibdoc.v1.EditPad": [{ kiid?: string }, EditResult & { pad?: string; layer?: number }];
   /** The pad being edited as shapes ("": none): someone else's change may have ended it. */
   "sharedcopper.fplibdoc.v1.EditedPad": [Record<string, never>, { pad: string }];
+  /** Footprint Properties, the Footprint Checker, and Cleanup Graphics, on the footprint shown. */
+  "sharedcopper.fplibdoc.v1.Properties": [FpPropertiesStep, FpPropertiesReply];
   /** One UI event of the symbol editor's tools, on the symbol shown. */
   "sharedcopper.symtool.v1.Event": [SymToolEvent, SymToolReply];
   /** The same for an event that edits. */
