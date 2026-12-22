@@ -9,6 +9,7 @@
 #include "collab.h"
 #include "fp_library.h"
 #include "fp_pads.h"
+#include "fp_properties.h"
 #include "item_properties.h"
 #include "library_script.h"
 #include "pcb_drawing.h"
@@ -22,6 +23,7 @@
 
 #include <wx/string.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -68,6 +70,115 @@ std::vector<std::string> itemsNamed( int aLib, const json& aStep )
     }
 
     return found;
+}
+
+
+/// What a "has" of @a aIs is compared with: of the fields, only the ones it names, and what it says of them
+json fieldsLike( const json& aIs, const json& aHas )
+{
+    json some = json::object();
+
+    for( const auto& [name, props] : aHas.items() )
+    {
+        some[name] = nullptr;
+
+        for( const json& field : aIs )
+        {
+            if( field["name"] != name )
+                continue;
+
+            some[name] = json::object();
+
+            for( const auto& [prop, unused] : props.items() )
+                some[name][prop] = field[prop];
+        }
+    }
+
+    return some;
+}
+
+
+/// Footprint Properties, the Footprint Checker and Cleanup Graphics on the footprint shown (fp_properties.h): "op" and
+/// "with" (its other keys, a field by its name). "has": the properties it has then; "finds": the codes among what the
+/// checker or the cleanup lists ([]: it lists nothing).
+json properties( int aLib, const json& aStep )
+{
+    auto ask = [&]( const std::string& aOp, json aRequest )
+    {
+        aRequest["op"] = aOp;
+        aRequest["kiid"] = FpLibShown( aLib );
+        return json::parse( FpProperties( aLib, aRequest.dump() ) );
+    };
+
+    const json before = ask( "get", json::object() );
+    json       request = aStep.value( "with", json::object() );
+
+    auto kiidOf = [&]( const json& aName ) -> json
+    {
+        for( const json& field : before.value( "fields", json::array() ) )
+        {
+            if( field["name"] == aName )
+                return field["kiid"];
+        }
+
+        return "no such field";
+    };
+
+    if( request.contains( "changes" ) )
+    {
+        for( const char* key : { "fields", "removedFields" } )
+        {
+            if( !request["changes"].contains( key ) )
+                continue;
+
+            for( json& field : request["changes"][key] )
+            {
+                if( field.is_string() )
+                    field = kiidOf( field );
+                else if( field.contains( "of" ) )
+                    field["kiid"] = kiidOf( field["of"] );
+            }
+        }
+    }
+
+    json result = ask( aStep.value( "op", "" ), request );
+
+    if( !result.contains( "ops" ) )
+        result["ops"] = json::array();
+
+    if( result["ok"] && aStep.contains( "finds" ) )
+    {
+        std::set<std::string> codes;
+
+        for( const char* key : { "violations", "items" } )
+        {
+            for( const json& found : result.value( key, json::array() ) )
+                codes.insert( found["code"].get<std::string>() );
+        }
+
+        bool as = codes.empty() == aStep["finds"].empty();
+
+        for( const json& code : aStep["finds"] )
+            as &= codes.contains( code );
+
+        if( !as )
+            return { { "ok", false }, { "error", "it finds " + json( codes ).dump() } };
+    }
+
+    if( result["ok"] && aStep.contains( "has" ) )
+    {
+        const json after = ask( "get", json::object() );
+
+        for( const auto& [key, value] : aStep["has"].items() )
+        {
+            const json is = key == "fields" ? fieldsLike( after[key], value ) : after[key];
+
+            if( is != value )
+                return { { "ok", false }, { "error", key + " is " + is.dump() } };
+        }
+    }
+
+    return result;
 }
 
 
@@ -690,6 +801,10 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
         else if( what == "padShapes" )
         {
             result = padShapes( me, step, row );
+        }
+        else if( what == "properties" )
+        {
+            result = properties( me, step );
         }
         else if( what == "padTable" )
         {

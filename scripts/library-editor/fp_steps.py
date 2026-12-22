@@ -102,6 +102,94 @@ def graphics():
     ]
 
 
+def properties():
+    """Footprint Properties, Cleanup Graphics and the Footprint Checker."""
+    def of(by, values, has=None, **more):
+        return {"by": by, "do": "properties", "op": "set", "with": {"changes": values}, **({"has": has} if has else {}), **more}
+
+    def same(by, values, **more):
+        return of(by, values, values, **more)
+
+    def cleanup(by, dry, finds, **options):
+        return {"by": by, "do": "properties", "op": "cleanup", "with": {"dryRun": dry, **options}, "finds": finds}
+
+    def model(file, **more):
+        return {"file": file, "show": True, "opacity": 1.0, "offset": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0],
+                "rotation": [0.0, 0.0, 0.0], **more}
+
+    def field(name, text):
+        return {"name": name, "text": text, "layer": SILK, "width": 1_000_000, "height": 1_000_000, "thickness": 150_000,
+                "x": 2_000_000, "y": 0}
+
+    undone = [{"by": "a", "do": "undo"}, {"by": "a", "do": "redo"}]
+    again = [{"by": "b", "do": "undo"}, {"by": "b", "do": "redo"}]
+    y0 = 90_000_000
+    box = [[0, y0], [4_000_000, y0], [4_000_000, y0 + 3_000_000], [0, y0 + 3_000_000]]
+    edges = [{"by": "a", "do": "draw", "tool": "line", "layer": SILK, "changes": 1,
+              "events": [["click", *box[i]], ["click", *box[(i + 1) % 4]], ["action", "cancel"]]} for i in range(4)]
+    user = list(range(39, 39 + 2 * 45, 2))      # User.1 to User.45
+    return [
+        same("a", {"description": 'smoke, "quoted"', "keywords": "one two", "height": 1_200_000}, changes=1),
+        *undone,
+        same("b", {"type": "tht", "boardOnly": True, "excludeFromPosFiles": True, "excludeFromBOM": True, "excludeFromSim": True, "dnp": True}, changes=1),
+        same("a", {"type": "", "boardOnly": False}, changes=1),
+        same("b", {"clearance": 200_000, "solderMaskMargin": -50_000, "solderPasteMargin": 10_000, "solderPasteRatio": -5.0,
+                   "zoneConnection": "thermal", "allowMissingCourtyard": True, "allowSolderMaskBridges": True}, changes=1),
+        *again,
+        same("a", {"clearance": None, "solderMaskMargin": None, "solderPasteMargin": None, "solderPasteRatio": None, "zoneConnection": "none"}, changes=1),
+        of("a", {"clearance": -1}, ok=False),
+        # Fields: one changed and one added, two that trade names, and what can't be
+        of("b", {"fields": [{"of": "Reference", "visible": False, "height": 1_500_000}, field("Smoke 1", "one")]},
+           {"fields": {"Reference": {"visible": False, "height": 1_500_000}, "Smoke 1": {"text": "one", "x": 2_000_000}}}, changes=2),
+        *again,
+        of("a", {"fields": [field("Smoke 2", "two")]}, changes=1),
+        of("a", {"fields": [{"of": "Smoke 1", "name": "Smoke 2"}, {"of": "Smoke 2", "name": "Smoke 1"}]},
+           {"fields": {"Smoke 2": {"text": "one"}, "Smoke 1": {"text": "two"}}}, changes=2),
+        *undone,
+        of("b", {"fields": [{"of": "Smoke 1", "name": "Smoke 2"}]}, ok=False),
+        of("b", {"fields": [{"of": "Smoke 1", "name": " "}]}, ok=False),
+        of("b", {"fields": [{"of": "Smoke 1", "height": 0}]}, ok=False),
+        of("b", {"fields": [{"of": "Smoke 1", "thickness": 900_000}]}, ok=False),
+        of("b", {"removedFields": ["Value"]}, ok=False),
+        of("b", {"removedFields": ["Smoke 1"]}, {"fields": {"Smoke 1": None}}, changes=1),
+        *again,
+        # Embedded files: one goes with the field that named it
+        of("a", {"embedded": {"fonts": True, "add": [{"name": "smoke.png", "data": PNG}, {"name": "smoke.step", "data": PNG}]}}, changes=1),
+        of("a", {"fields": [{"of": "Smoke 2", "text": "kicad-embed://smoke.png"}]}, changes=1),
+        {"by": "a", "do": "properties", "op": "file", "with": {"name": "smoke.png"}},
+        of("b", {"fields": [{"of": "Smoke 2", "text": ""}]}, changes=2),
+        {"by": "a", "do": "properties", "op": "file", "with": {"name": "smoke.png"}, "ok": False},
+        same("b", {"models": [model("kicad-embed://smoke.step", opacity=0.5, offset=[1.5, -2.25, 0.1], scale=[1.0, 1.0, 2.0], rotation=[0.0, 90.0, -45.0]),
+                              model("${KICAD10_3DMODEL_DIR}/Smoke.3dshapes/a.step", show=False)]}, changes=1),
+        *again,
+        of("a", {"models": [{"file": " "}]}, ok=False),
+        same("a", {"models": []}, changes=1),
+        same("a", {"body": {"height": 1_100_000, "standoff": 100_000, "layer": "fab", "color": "", "material": "metal", "show": True,
+                            "offset": [0.0, 0.0, 0.5], "scale": [1.0, 1.0, 1.0], "rotation": [0.0, 0.0, 90.0]}}, changes=1),
+        of("b", {"body": {"standoff": 2_000_000}}, ok=False),
+        of("b", {"body": {"color": "#FF0000FF", "layer": "pads"}}, changes=1),
+        same("b", {"body": None}, changes=1),
+        # Layers and pad groups
+        same("a", {"privateLayers": user[:1]}, changes=1),
+        of("b", {"stackup": {"copper": 3, "user": []}}, ok=False),
+        same("b", {"stackup": {"copper": 32, "user": user}}, changes=1),
+        of("a", {"stackup": None, "privateLayers": []}, {"stackup": None}, changes=1),
+        of("a", {"jumperGroups": ["S99, no-such-pad"]}, ok=False),
+        same("a", {"duplicatePadsAreJumpers": True, "netTieGroups": ["S98, S99"]}, changes=1),
+        *undone,
+        # Four lines are a rectangle
+        *edges,
+        cleanup("a", True, ["lines_to_rect"], rectangles=True, redundant=True),
+        cleanup("a", False, ["lines_to_rect"], rectangles=True, redundant=True),
+        *undone,
+        cleanup("b", True, [], rectangles=True, redundant=True),
+        cleanup("b", False, [], pads=True),
+        same("b", {"allowMissingCourtyard": False}, changes=1),
+        {"by": "a", "do": "properties", "op": "check"},
+        same("b", {"description": "", "netTieGroups": []}, changes=1),
+    ]
+
+
 def steps(names, texts):
     """Whole footprints, and items changed as an op of a page's would."""
     # The one the edits are about: with a pad that has a number of its own
@@ -213,7 +301,7 @@ def steps(names, texts):
             {"by": "b", "do": "padTable", "steps": [{"op": "open"}, {"op": "import", "text": rows}, {"op": "apply"}], "changes": 2},
             {"by": "b", "do": "padTable", "steps": [{"op": "open"}, {"op": "remove", "of": ["I1", "I2"]}, {"op": "apply"}], "changes": 2},
         ]
-        todo += graphics()
+        todo += graphics() + properties()
     todo += [
         {"by": "a", "do": "delete", "footprint": base},
         {"by": "b", "do": "duplicate", "footprint": "SMOKE part"},
