@@ -280,4 +280,4 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `PageUp` or `PageDown` | Move 10 footprints |
 | `Home` or `End` | Show the first or last footprint |
 | `Ctrl+C` | Copy the footprint |
-| `Ctrl+V` | Paste a footprint |
+| `Ctrl+V` | Paste a footprint into the library |

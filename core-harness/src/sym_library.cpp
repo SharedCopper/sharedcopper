@@ -2288,7 +2288,7 @@ std::string SHAREDCOPPER::SymLibEdit( int aLib, const std::string& aJson )
     const std::string kiid = in.is_object() ? in.value( "kiid", "" ) : "";
 
     if( !isKiid( kiid ) || !SymLibSymbol( aLib, kiidOf( kiid ) ) )
-        return errorJson( "That symbol isn't in this library any more" );
+        return errorJson( "That symbol isn't in this library anymore" );
 
     const KIID  id = kiidOf( kiid );
     SYMBOL_REC& rec = doc->symbols.at( id );

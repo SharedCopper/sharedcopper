@@ -446,7 +446,9 @@ export class LibraryEditor<Row extends PartRow> {
       return void this.copyPart(this.current);
     }
     if (this.d.toolKey(e)) return e.preventDefault();
-    if (mod && !e.altKey && k === "z") void (e.shiftKey ? this.redo() : this.undo());
+    // (No tool took it: there is nothing on the canvas to copy but the part itself, unless text of the page is selected)
+    if (mod && !e.altKey && !e.shiftKey && k === "c" && this.current && !getSelection()?.toString()) void this.copyPart(this.current);
+    else if (mod && !e.altKey && k === "z") void (e.shiftKey ? this.redo() : this.undo());
     else if (mod && !e.altKey && !e.shiftKey && k === "y") void this.redo();
     else if (e.key === "Home" && !mod) this.d.view.fit();
     else return;

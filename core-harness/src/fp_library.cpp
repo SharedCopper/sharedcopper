@@ -2058,7 +2058,7 @@ std::string SHAREDCOPPER::FpLibNameError( int aLib, const std::string& aName, co
         return "A footprint needs a name";
 
     if( !FOOTPRINT::IsLibNameValid( wx( aName ) ) )
-        return "A footprint's name can't have any of these characters: % $ < > \\ / \" :";
+        return "These characters can't be in a footprint's name: % $ < > \\ / \" : (a period can)";
 
     // Windows and macOS can't hold two files whose names differ only in case
     for( const auto& [id, rec] : doc->footprints )
@@ -2613,7 +2613,7 @@ std::string SHAREDCOPPER::FpLibEdit( int aLib, const std::string& aJson )
             footprint = readFile( ( own.empty() ? "Untitled" : own ) + FILE_EXT, text );
 
             if( !FOOTPRINT::IsLibNameValid( nameOf( *footprint ) ) )
-                return errorJson( "The copied footprint's name can't be a file's: " + own );
+                return errorJson( "The copied footprint's name has characters that can't be in one: " + own );
 
             return addCopy( *footprint );
         }
@@ -2626,7 +2626,7 @@ std::string SHAREDCOPPER::FpLibEdit( int aLib, const std::string& aJson )
     const std::string kiid = in.is_object() ? in.value( "kiid", "" ) : "";
 
     if( !isKiid( kiid ) || !FpLibFootprint( aLib, kiidOf( kiid ) ) )
-        return errorJson( "That footprint isn't in this library any more" );
+        return errorJson( "That footprint isn't in this library anymore" );
 
     const KIID id = kiidOf( kiid );
     FOOTPRINT& footprint = *FpLibFootprint( aLib, id );
@@ -2663,7 +2663,7 @@ std::string SHAREDCOPPER::FpLibEdit( int aLib, const std::string& aJson )
     if( op == "delete" )
     {
         if( doc->footprints.size() == 1 )
-            return errorJson( "A library needs at least one footprint" );
+            return errorJson( "You can't delete the last footprint. A library needs at least one footprint." );
 
         return done( capture( *doc, { id },
                               [&]()

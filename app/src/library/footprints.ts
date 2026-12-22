@@ -7,13 +7,13 @@ import type { CoreClient } from "../client";
 import type { LibFootprintRow } from "../protocol";
 import type { PartEdit, PartKind } from "./editor";
 
-const TYPES: Record<LibFootprintRow["type"], string> = { smd: "Surface mount", tht: "Through hole", "": "Other" };
+const TYPES: Record<LibFootprintRow["type"], string> = { smd: "SMD", tht: "Through hole", "": "Unspecified" };
 
 export class FootprintKind implements PartKind<LibFootprintRow> {
   readonly noun = "footprint";
   /** (The core has the footprint shown on a board of its own) */
   readonly surface = "board" as const;
-  readonly renameNote = "Footprints already placed on boards keep the old name.";
+  readonly renameNote = "Footprints already placed on boards, and footprints assigned to symbols, keep the old name.";
   readonly newFields = [];
   readonly drawing = "";
   /** Another footprint is on the canvas. */

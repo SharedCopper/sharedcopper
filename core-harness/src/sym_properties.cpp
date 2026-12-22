@@ -989,7 +989,7 @@ json step( int aLib, const json& in )
     LIB_SYMBOL*       symbol = SymLibSymbol( aLib, KIID( text( in.value( "kiid", json() ) ) ) );
 
     if( !symbol )
-        return fail( "That symbol isn't in this library any more" );
+        return fail( "That symbol isn't in this library anymore" );
 
     if( op == "get" )
         return propertiesJson( aLib, *symbol );

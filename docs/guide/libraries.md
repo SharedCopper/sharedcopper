@@ -62,9 +62,9 @@ If there are library files that aren't in the table, the dialog lists them with 
 
 ### Open a library
 
-In **Manage Symbol Libraries**, click **Open** in a row to open that library in the [symbol editor](#symbol-editor), in
-a new tab. In **Manage Footprint Libraries**, it opens in the [footprint editor](#footprint-editor). Add and save a new
-library before you open it.
+In **Manage Symbol Libraries** or **Manage Footprint Libraries**, click **Open** in a row to open that library in the
+[symbol editor](#symbol-editor) or the [footprint editor](#footprint-editor), in a new tab. Add and save a new library
+before you open it.
 
 - The project's libraries are under **This Project**.
 - Your own libraries are under **All My Projects**. Only you can open them.
@@ -235,21 +235,25 @@ details on the right. Finding, zooming, saving, **Undo**, and **History** work a
 [symbol editor](#symbol-editor), and everyone with the library open sees each change as it happens. The lines
 through the canvas cross at the footprint's anchor, the point that places it on a board.
 
-You can work with whole footprints:
+You can work with whole footprints. What's in a footprint, such as its pads and graphics, can't be changed here yet.
 
 - **New Footprint…** makes an empty footprint with the name you enter.
 - **Duplicate** copies a footprint with everything in it, under the same name with `_copy` added.
-- **Copy** (`Ctrl+C` in the list) puts a footprint on the clipboard. **Paste Footprint** (`Ctrl+V` in the list) adds it
-  to the library that's open. It works between projects and with desktop KiCad, and it's how to get an editable copy of
-  a footprint from one of KiCad's own libraries.
-- **Rename…** changes a footprint's name in the library. Footprints already placed on boards keep the old name.
-- **Delete…** removes a footprint. A library needs at least one, so you can't delete the last.
+- **Copy** (`Ctrl+C`) puts a footprint on the clipboard. **Paste Footprint** (`Ctrl+V`) adds it to the library that's
+  open, with `_copy` added to its name if the library already has one with that name. It works between projects and with
+  desktop KiCad, and it's how to get your own copy of a footprint from one of KiCad's libraries.
+- **Rename…** changes a footprint's name in the library. Footprints already placed on boards, and footprints assigned
+  to symbols in schematics, keep the old name.
+- **Delete…** removes a footprint. A library needs at least one, so you can't delete the last one.
 
-Each footprint is a file of its own in the library's `.pretty` folder. Only the files of footprints you change are
+Two footprints can't have names that differ only in upper and lower case, because Windows and macOS can't keep both
+files.
+
+Each footprint is a `.kicad_mod` file in the library's `.pretty` folder. Only the files of footprints you change are
 written again.
 
-Footprints already on a board don't change when their library does. To refresh one, select it on
-the board and click [Update](board-editor.md#updating-and-changing-footprints).
+Footprints already on a board don't change when their library does. To refresh one, select it on the board and click
+[**Update**](board-editor.md#updating-and-changing-footprints) in the **Inspector**.
 
 ## Share a project that uses your own libraries
 
