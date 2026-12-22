@@ -109,6 +109,7 @@ def steps(names, texts):
             {"op": "set", "cells": [{"of": "last", "column": 0, "value": "T1"}]},
             {"op": "view", "column": 3, "ascending": False},
         ]
+        everything = [[c, ""] for c in ("PAD", "PCB_SHAPE", "PCB_TEXT", "PCB_FIELD", "ZONE")]
         rows = "Number,Type,Pos X,Pos Y,Size X,Size Y\nI1,SMD,1,2,3,4\nI2,Through-hole,5,6,7,8"
         todo += [
             {"by": "b", "do": "undo"},
@@ -117,6 +118,13 @@ def steps(names, texts):
             {"by": "a", "do": "place", "tool": "padNpth", "at": [far + 5_080_000, far], "changes": 1},
             {"by": "a", "do": "place", "tool": "padPaste", "at": [far + 7_620_000, far], "changes": 1},
             {"by": "b", "do": "place", "tool": "pad", "at": [far + 10_160_000, far], "changes": 1},
+            {"by": "a", "do": "pasteItems", "items": mine, "at": [0, far], "to": [2_540_000, far], "changes": 1},
+            {"by": "b", "do": "pasteItems", "items": mine, "mode": "increment", "at": [0, far], "to": [5_080_000, far], "changes": 2},
+            {"by": "a", "do": "pasteItems", "items": mine, "mode": "duplicate", "at": [0, far], "to": [0, far], "cancel": True, "changes": 0},
+            {"by": "b", "do": "undo"},
+            {"by": "a", "do": "undo"},
+            {"by": "b", "do": "pasteItems", "items": everything, "at": [0, far], "to": [0, 2 * far]},
+            {"by": "b", "do": "undo"},
             {"by": "b", "do": "renumber", "from": [far + 12_000_000, far], "to": [far - 2_000_000, far], "prefix": "N", "start": 5, "step": 2},
             {"by": "a", "do": "undo"},
             {"by": "b", "do": "undo"},

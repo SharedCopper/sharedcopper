@@ -10,6 +10,7 @@
 #include "basics.h"
 #include "capture.h"
 #include "constraint_solve.h"
+#include "fp_pads.h"
 #include "harness.h"
 #include "viewer.h"
 
@@ -18,12 +19,19 @@
 #include <footprint.h>
 #include <kicad_clipboard.h>
 #include <pad.h>
+#include <constraints/pcb_constraint.h>
+#include <pcb_dimension.h>
+#include <pcb_field.h>
 #include <pcb_group.h>
+#include <pcb_point.h>
 #include <pcb_track.h>
+#include <refdes_utils.h>
+#include <string_utils.h>
 #include <pcbnew_settings.h>
 #include <tools/pcb_selection.h>
 #include <gal/graphics_abstraction_layer.h>
 #include <tool/tool_manager.h>
+#include <tools/pad_tool.h>
 #include <view/view.h>
 #include <zone.h>
 
@@ -31,6 +39,8 @@
 
 #include <functional>
 #include <map>
+#include <set>
+#include <vector>
 
 using json = nlohmann::json;
 
@@ -83,6 +93,231 @@ json& withNotice( json& aResult, BOARD* aBoard, const std::vector<BOARD_ITEM*>& 
         aResult["notice"] = notice;
 
     return aResult;
+}
+
+
+/// PCB_CONTROL::Paste() in the footprint editor: what is on the clipboard, a board's items or a footprint's, goes into
+/// the footprint being edited (pasteFootprintItemsToFootprintEditor(), then placeBoardItems()). @a aMode as
+/// EditPaste()'s: EDIT_TOOL::Duplicate() leaves out every field, a paste the footprint's own.
+json pasteIntoFootprint( int aBoard, BOARD& aHolder, BOARD_ITEM& aClip, const VECTOR2I& aAt, const std::string& aMode )
+{
+    FOOTPRINT*               target = aHolder.GetFirstFootprint();
+    std::vector<BOARD_ITEM*> items;
+
+    if( !target )
+        return errorJson( "paste: no footprint is shown" );
+
+    // An item that stays behind is no member of a group that doesn't
+    auto leave = []( BOARD_ITEM* aItem )
+    {
+        if( EDA_GROUP* group = aItem->GetParentGroup() )
+            group->RemoveItem( aItem );
+    };
+
+    auto takeAll = [&]( auto& aList )
+    {
+        for( BOARD_ITEM* item : aList )
+        {
+            item->SetParent( target );
+            items.push_back( item );
+        }
+
+        aList.clear();
+    };
+
+    auto takeFootprint = [&]( FOOTPRINT& aFootprint )
+    {
+        aFootprint.SetParent( &aHolder );
+
+        const EDA_ANGLE turn = target->GetOrientation() - aFootprint.GetOrientation();
+
+        std::erase_if( aFootprint.GetFields(),
+                       [&]( PCB_FIELD* aField )
+                       {
+                           // (KiCad pastes a second field of one name, and loses it when the file is read)
+                           if( aField->IsMandatory() || !aMode.empty() || target->GetField( aField->GetName() ) )
+                           {
+                               leave( aField );
+                               return false;
+                           }
+
+                           const VECTOR2I pos = aField->GetFPRelativePosition();
+                           aField->SetTextAngle( aField->GetTextAngle() + turn );
+                           aField->SetParent( target );
+                           aField->SetFPRelativePosition( pos );
+                           items.push_back( aField );
+                           return true;
+                       } );
+
+        for( BOARD_ITEM* item : aFootprint.GraphicalItems() )
+        {
+            if( item->Type() == PCB_TEXT_T )
+            {
+                PCB_TEXT* text = static_cast<PCB_TEXT*>( item );
+                text->SetTextAngle( text->GetTextAngle() + turn );
+            }
+
+            item->Rotate( item->GetPosition(), turn );
+
+            const VECTOR2I pos = item->GetFPRelativePosition();
+            item->SetParent( target );
+            item->SetFPRelativePosition( pos );
+            items.push_back( item );
+        }
+
+        aFootprint.GraphicalItems().clear();
+        takeAll( aFootprint.Pads() );
+        takeAll( aFootprint.Zones() );
+        takeAll( aFootprint.Groups() );
+        takeAll( aFootprint.Points() );
+        takeAll( aFootprint.Constraints() );
+    };
+
+    if( aClip.Type() == PCB_FOOTPRINT_T )
+    {
+        FOOTPRINT& footprint = static_cast<FOOTPRINT&>( aClip );
+
+        for( PAD* pad : footprint.Pads() )
+            pad->SetNet( NETINFO_LIST::OrphanedItem() );
+
+        takeFootprint( footprint );
+    }
+    else if( aClip.Type() == PCB_T )
+    {
+        BOARD&                   clip = static_cast<BOARD&>( aClip );
+        std::vector<BOARD_ITEM*> drawings, left;
+
+        for( BOARD_CONNECTED_ITEM* item : clip.AllConnectedItems() )
+            item->SetNet( NETINFO_LIST::OrphanedItem() );
+
+        for( FOOTPRINT* footprint : clip.Footprints() )
+        {
+            leave( footprint );
+            takeFootprint( *footprint );
+        }
+
+        for( PCB_TRACK* track : clip.Tracks() )
+            leave( track );
+
+        for( ZONE* zone : clip.Zones() )
+            leave( zone );
+
+        for( BOARD_ITEM* item : clip.Drawings() )
+        {
+            switch( item->Type() )
+            {
+            case PCB_TEXT_T:
+            case PCB_TEXTBOX_T:
+            case PCB_TABLE_T:
+            case PCB_SHAPE_T:
+            case PCB_BARCODE_T:
+            case PCB_DIM_ALIGNED_T:
+            case PCB_DIM_CENTER_T:
+            case PCB_DIM_LEADER_T:
+            case PCB_DIM_ORTHOGONAL_T:
+            case PCB_DIM_RADIAL_T: drawings.push_back( item ); break;
+            default:
+                leave( item );
+                left.push_back( item );
+            }
+        }
+
+        std::vector<BOARD_ITEM*> groups( clip.Groups().begin(), clip.Groups().end() );
+        std::vector<BOARD_ITEM*> points( clip.Points().begin(), clip.Points().end() );
+        std::vector<BOARD_ITEM*> constraints( clip.Constraints().begin(), clip.Constraints().end() );
+
+        // (PCB_SHAPE_T: all of Drawings())
+        clip.RemoveAll( { PCB_GROUP_T, PCB_SHAPE_T, PCB_POINT_T, PCB_CONSTRAINT_T } );
+
+        for( BOARD_ITEM* item : left )
+            delete item;
+
+        takeAll( drawings );
+        takeAll( groups );
+        takeAll( points );
+        takeAll( constraints );
+    }
+
+    if( items.empty() )
+        return errorJson( "Nothing in it goes in this footprint, or the footprint already has it." );
+
+    // New UUIDs, and what names another item by its UUID names the copy
+    std::map<KIID, KIID>  renamed;
+    std::set<BOARD_ITEM*> done;
+    json                  kiids = json::array();
+
+    auto rename = [&]( BOARD_ITEM* aItem )
+    {
+        if( !done.insert( aItem ).second )
+            return;
+
+        const KIID old = aItem->m_Uuid;
+        aItem->ResetUuidDirect();
+        renamed[old] = aItem->m_Uuid;
+    };
+
+    for( BOARD_ITEM* item : items )
+    {
+        rename( item );
+        item->RunOnChildren( rename, RECURSE_MODE::RECURSE );
+    }
+
+    std::vector<PAD*> numbered;
+
+    for( BOARD_ITEM* item : items )
+    {
+        item->RemapKIIDs( renamed );
+        item->RunOnChildren( [&]( BOARD_ITEM* aChild ) { aChild->RemapKIIDs( renamed ); }, RECURSE_MODE::RECURSE );
+
+        if( ZONE* zone = dynamic_cast<ZONE*>( item ); zone && !zone->GetZoneName().IsEmpty() )
+            zone->SetZoneName( aHolder.GetUniqueZoneName( zone->GetZoneName() ) );
+        else if( PCB_DIMENSION_BASE* dimension = dynamic_cast<PCB_DIMENSION_BASE*>( item ) )
+            dimension->UpdateUnits();
+        else if( PAD* pad = dynamic_cast<PAD*>( item ); pad && pad->CanHaveNumber() )
+            numbered.push_back( pad );
+
+        // (a group moves, and is selected, as one)
+        if( item->GetParentGroup() )
+            continue;
+
+        item->Move( aAt );
+
+        if( item->Type() != PCB_CONSTRAINT_T )
+            kiids.push_back( utf8( item->m_Uuid.AsString() ) );
+    }
+
+    if( aMode == "increment" )
+    {
+        PAD_TOOL*          tool = SHAREDCOPPER::FpPadTool( aBoard );
+        std::set<wxString> given;
+
+        for( PAD* pad : numbered )
+        {
+            wxString number = target->GetNextPadNumber( tool->GetLastPadNumber() );
+
+            // (KiCad's Duplicate gives several pads the same new number: none of them is in the footprint yet)
+            while( !given.insert( number ).second )
+            {
+                number = target->GetNextPadNumber( wxString::Format( wxS( "%s%d" ), UTIL::GetRefDesPrefix( number ),
+                                                                     GetTrailingInt( number ) + 1 ) );
+            }
+
+            tool->SetLastPadNumber( number );
+            pad->SetNumber( number );
+        }
+    }
+
+    json r = SHAREDCOPPER::PushEdit(
+            aBoard,
+            [&]( BOARD_COMMIT& aCommit )
+            {
+                for( BOARD_ITEM* item : items )
+                    aCommit.Add( item );
+            },
+            wxS( "Paste" ) );
+
+    r["kiids"] = kiids;
+    return r;
 }
 
 
@@ -252,7 +487,8 @@ std::string SHAREDCOPPER::EditCopy( int aBoard, const std::string& aKiidsJson )
 }
 
 
-std::string SHAREDCOPPER::EditPaste( int aBoard, const std::string& aText, double aX, double aY )
+std::string SHAREDCOPPER::EditPaste( int aBoard, const std::string& aText, double aX, double aY,
+                                     const std::string& aMode )
 {
     BOARD* board = GetBoard( aBoard );
 
@@ -265,6 +501,9 @@ std::string SHAREDCOPPER::EditPaste( int aBoard, const std::string& aText, doubl
 
     if( !parsed )
         return errorJson( "paste: not KiCad board items" ).dump();
+
+    if( board->IsFootprintHolder() )
+        return pasteIntoFootprint( aBoard, *board, *parsed, VECTOR2I( KiROUND( aX ), KiROUND( aY ) ), aMode ).dump();
 
     // What to place: a whole board's items (pcbnew's clipboard), or a single footprint
     std::vector<BOARD_ITEM*> items;

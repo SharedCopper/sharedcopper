@@ -145,6 +145,51 @@ json placed( int aLib, const json& aStep, json& aRow )
 }
 
 
+/// Copy (or duplicate, "mode") "items", and paste them at "at", dropped at "to" (or taken away again, "cancel")
+json pasted( int aLib, const json& aStep, json& aRow )
+{
+    const int    board = FpLibBoard( aLib );
+    const double x = aStep["at"][0], y = aStep["at"][1];
+    const json   copied = json::parse( EditCopy( board, shownItems( aLib, aStep ).dump() ) );
+
+    if( !copied["ok"] )
+        return copied;
+
+    json begun = json::parse( EditPasteDrag( board, copied["text"], x, y, aStep.value( "mode", "" ) ) );
+
+    if( !begun["ok"] )
+        return begun;
+
+    aRow["pasted"] = begun["kiids"].size();
+    EditDragMove( board, aStep["to"][0].get<double>() - x, aStep["to"][1].get<double>() - y );
+
+    if( aStep.value( "cancel", false ) )
+    {
+        EditDragCancel( board );
+        return { { "ok", true }, { "ops", json::array() } };
+    }
+
+    json result = json::parse( EditDragEnd( board ) );
+    aRow["numbers"] = json::array();
+
+    for( const json& item : json::parse( FpLibItems( aLib ) ) )
+    {
+        for( const json& op : result["ops"] )
+        {
+            if( item["class"] == "PAD" && item["kiid"] == op["kiid"] )
+                aRow["numbers"].push_back( item.value( "ref", "" ) );
+        }
+    }
+
+    const std::set<std::string> distinct = aRow["numbers"];
+
+    if( aStep.value( "mode", "" ) == "increment" && distinct.size() != aRow["numbers"].size() )
+        return { { "ok", false }, { "error", "two pads with one new number" } };
+
+    return result;
+}
+
+
 json padTable( int aLib, const json& aStep, json& aRow )
 {
     json ops = json::array(), said = json::array();
@@ -439,6 +484,10 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
         else if( what == "erase" )
         {
             result = json::parse( EditDelete( FpLibBoard( me ), shownItems( me, step ).dump() ) );
+        }
+        else if( what == "pasteItems" )
+        {
+            result = pasted( me, step, row );
         }
         else if( what == "place" )
         {

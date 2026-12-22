@@ -147,7 +147,7 @@
  *   footprintInfo(h, kiidOrRef), footprintLibId(h, kiid), boardOutlineFromCourtyards(h, json) -> ops
  *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
- *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y), editPasteDrag(h, text, x, y) -> {kiids}
+ *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y, mode), editPasteDrag(h, text, x, y, mode) -> {kiids}
  *     (the copy follows the pointer: editDragMove, then editDragEnd -> paste and move as one group)
  *
  * Placement (placement.h; pcbnew's Align/Distribute, Move Exactly, Position Relative To and Create

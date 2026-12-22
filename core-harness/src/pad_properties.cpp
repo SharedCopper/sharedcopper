@@ -9,6 +9,7 @@
 
 #include "pad_properties.h"
 #include "capture.h"
+#include "fp_pads.h"
 #include "harness.h"
 
 #include <api/board/board_types.pb.h>
@@ -519,6 +520,7 @@ json controlsOf( const PAD& aPad, const PAD& aPreview, const BOARD& aBoard )
 json infoOf( const PAD& aPad, const PAD& aPreview, const BOARD& aBoard )
 {
     json info;
+    info["inFootprintEditor"] = aBoard.IsFootprintHolder();
 
     if( FOOTPRINT* footprint = aPad.GetParentFootprint() )
     {
@@ -1220,6 +1222,10 @@ std::string SHAREDCOPPER::BoardSetPadProperties( int aBoard, const std::string& 
                 current->SetPosition( VECTOR2I( intOf( c, "posX" ), intOf( c, "posY" ) ) );
             },
             wxS( "Edit Pad Properties" ) );
+
+    // (TransferDataFromWindow(): the next pad's number follows this one's)
+    if( PAD_TOOL* tool = FpPadTool( aBoard ) )
+        tool->SetLastPadNumber( preview->GetNumber() );
 
     r["errors"] = errors;
     r["warnings"] = warnings;

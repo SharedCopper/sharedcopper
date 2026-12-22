@@ -31,8 +31,9 @@ std::string EditFlip( int aBoard, const std::string& aKiidsJson );
 std::string EditCopy( int aBoard, const std::string& aKiidsJson );
 
 /// Paste KiCad clipboard text with its reference point at (@a aX, @a aY): new UUIDs, nets matched by
-/// name. {"ok", "ops", "kiids"}.
-std::string EditPaste( int aBoard, const std::string& aText, double aX, double aY );
+/// name. In the footprint editor what is pasted goes into the footprint, and @a aMode says what it is: "" a paste,
+/// "duplicate", or "increment" (a duplicate whose pads get the next numbers). {"ok", "ops", "kiids"}.
+std::string EditPaste( int aBoard, const std::string& aText, double aX, double aY, const std::string& aMode );
 } // namespace SHAREDCOPPER
 
 #endif

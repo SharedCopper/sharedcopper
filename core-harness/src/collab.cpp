@@ -41,6 +41,7 @@
 #include "design_rules.h"
 #include "embedded_piece.h"
 #include "fp_library.h"
+#include "fp_pads.h"
 #include "harness.h"
 #include "project_file.h"
 #include "project_pieces.h"
@@ -59,6 +60,7 @@
 #include <drc/drc_engine.h>
 #include <footprint.h>
 #include <pad.h>
+#include <tools/pad_tool.h>
 #include <pcb_dimension.h>
 #include <pcb_field.h>
 #include <pcb_generator.h>
@@ -2493,7 +2495,19 @@ std::string SHAREDCOPPER::EditDragEnd( int aBoard )
 
     // A paste that followed the pointer: one change, the items added where they were dropped
     if( drag.pasted.is_array() )
+    {
+        // EDIT_TOOL's and PCB_CONTROL's recordDuplicatedItems(), recordPastedItems(): new pads are like this one
+        if( PAD_TOOL* tool = FpPadTool( aBoard ) )
+        {
+            for( BOARD_ITEM* item : drag.items )
+            {
+                if( item->Type() == PCB_PAD_T )
+                    tool->RecordMasterPad( *static_cast<PAD*>( item ) );
+            }
+        }
+
         return opsJson( MergeOpGroups( aBoard, { drag.pasted, moved } ), notice );
+    }
 
     return opsJson( moved, notice );
 }
@@ -2515,11 +2529,12 @@ void SHAREDCOPPER::EditDragCancel( int aBoard )
 }
 
 
-std::string SHAREDCOPPER::EditPasteDrag( int aBoard, const std::string& aText, double aX, double aY )
+std::string SHAREDCOPPER::EditPasteDrag( int aBoard, const std::string& aText, double aX, double aY,
+                                         const std::string& aMode )
 {
     EditDragCancel( aBoard );
 
-    json pasted = json::parse( EditPaste( aBoard, aText, aX, aY ), nullptr, false );
+    json pasted = json::parse( EditPaste( aBoard, aText, aX, aY, aMode ), nullptr, false );
 
     if( !pasted.is_object() || !pasted.value( "ok", false ) )
         return pasted.is_object() ? pasted.dump() : errorJson( "paste: no answer" );

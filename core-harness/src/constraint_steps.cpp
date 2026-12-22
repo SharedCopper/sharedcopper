@@ -378,7 +378,7 @@ json SHAREDCOPPER::ConstraintStep( int aBoard, const json& aStep )
         {
             const json     copy = json::parse( EditCopy( aBoard, ids ) );
             const VECTOR2I at = pointOf( origin, aStep["at"] );
-            r = copy.value( "ok", false ) ? json::parse( EditPaste( aBoard, copy["text"], at.x, at.y ) ) : copy;
+            r = copy.value( "ok", false ) ? json::parse( EditPaste( aBoard, copy["text"], at.x, at.y, "" ) ) : copy;
         }
         else
         {
