@@ -681,7 +681,7 @@ try {
         const removed = await alice.page.evaluate((k) => window.sharedcopper.project.remove([k]), junctionKiid);
         await settleEdit();
         await alice.page.evaluate(() => window.sharedcopper.project.pane.fit());
-        await alice.page.waitForTimeout(300);
+        await alice.page.evaluate(() => window.sharedcopper.project.pane.view.drawn());
         await hover(mid.x, mid.y);
         await alice.page.keyboard.press("j");
         await settleEdit();
