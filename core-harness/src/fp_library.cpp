@@ -380,6 +380,9 @@ std::string againText( const FOOTPRINT& aFootprint, const std::string& aText )
 {
     ITEM_STATE state = parseItem( aText );
 
+    // (KiCad writes the texts of no footprint as a board's)
+    state.item->SetParent( const_cast<FOOTPRINT*>( &aFootprint ) );
+
     if( state.item->Type() != PCB_GROUP_T )
         return itemText( aFootprint, *state.item );
 
@@ -2332,6 +2335,11 @@ std::string SHAREDCOPPER::FpLibApply( int aLib, const std::string& aOpsJson, boo
                             own->CopyFrom( field );
                             own->SetParent( footprint.get() );
                             own->SetUuidDirect( id );
+                        }
+                        else if( item.item->Type() == PCB_GROUP_T )
+                        {
+                            // (its members are put in it below)
+                            footprint->Add( emptyCopy( static_cast<PCB_GROUP&>( *item.item ) ).release(), ADD_MODE::APPEND );
                         }
                         else
                         {

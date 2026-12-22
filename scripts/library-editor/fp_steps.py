@@ -59,8 +59,8 @@ def steps(names, texts):
         {"by": "b", "do": "show", "footprint": base},
         {"by": "b", "do": "replace", "footprint": "Smoke Part", "class": "PCB_FIELD", "ref": "Reference",
          "from": '"REF**"', "to": '"Q**"'},
-        {"by": "b", "do": "replace", "footprint": "Smoke Part", "class": "FOOTPRINT", "from": '(layer "F.Cu")',
-         "to": '(layer "F.Cu") (descr "smoke")'},
+        {"by": "b", "do": "replace", "footprint": "Smoke Part", "class": "FOOTPRINT", "from": '(layer "F.Cu"',
+         "to": '(descr "smoke")(layer "F.Cu"'},
         # A new name of its own case is no other footprint's
         {"by": "b", "do": "rename", "footprint": "Smoke Part", "name": "SMOKE part"},
     ]

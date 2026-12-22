@@ -6,6 +6,7 @@
 
 #include "library_script.h"
 
+#include <algorithm>
 #include <map>
 #include <vector>
 
@@ -84,6 +85,19 @@ json inverse( const LIBRARY_CALLS& aCalls, int aCopy, const json& aOps )
                 out.push_back( { { "kind", "modify" }, { "kiid", kiid }, { "state", op["before"] } } );
         }
     }
+
+    return out;
+}
+
+/// Where two saves part, as [here, there]
+json difference( const std::string& aHere, const std::string& aThere )
+{
+    const size_t at = std::mismatch( aHere.begin(), aHere.end(), aThere.begin(), aThere.end() ).first - aHere.begin();
+    const size_t from = at < 200 ? 0 : at - 200;
+    json         out = json::array();
+
+    for( const std::string* text : { &aHere, &aThere } )
+        out.push_back( from < text->size() ? text->substr( from, 400 ) : "" );
 
     return out;
 }
@@ -214,6 +228,7 @@ std::string SHAREDCOPPER::RunLibraryScript( const LIBRARY_CALLS& aCalls, const s
             if( aCalls.save( lib ) != save || aCalls.fingerprints( lib ) != prints )
             {
                 row["differs"] = name;
+                row["difference"] = difference( save, aCalls.save( lib ) );
                 good = false;
             }
         }
@@ -223,6 +238,7 @@ std::string SHAREDCOPPER::RunLibraryScript( const LIBRARY_CALLS& aCalls, const s
             if( aCalls.save( again ) != save || aCalls.fingerprints( again ) != prints )
             {
                 row["differs"] = "a copy opened from the save";
+                row["difference"] = difference( save, aCalls.save( again ) );
                 good = false;
             }
 
