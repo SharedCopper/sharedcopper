@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import sys
+from collections import Counter
 
 what, out = sys.argv[1:3]
 libs = sorted(os.listdir(os.path.join(out, "libs")))
@@ -50,6 +51,11 @@ def write(path, lib, files):
             fd.write(next(iter(files.values())))
 
 
+def newer(files):
+    """The footprints that 10.0 can't hold: the export keeps each in a file of its own format."""
+    return {f for f, data in files.items() if f.endswith(".kicad_mod") and b"(version 20261031)" in data[:200]}
+
+
 if what == "inputs":
     for d in ("oracle", "kicad10"):
         os.makedirs(os.path.join(out, d, "in"))
@@ -60,7 +66,10 @@ if what == "inputs":
         else:
             shutil.copyfile(src, dst)
         write(os.path.join(out, "oracle", "in", "edited-" + lib), lib, edited(result("native", lib)))
-        write(os.path.join(out, "kicad10", "in", lib), lib, tree("native", lib, "v10"))
+        v10 = tree("native", lib, "v10")
+        old = {f: data for f, data in v10.items() if f not in newer(v10)}
+        if old:
+            write(os.path.join(out, "kicad10", "in", lib), lib, old)
     sys.exit(0)
 
 failed = False
@@ -80,6 +89,20 @@ def released(files):
     items = re.compile(rb"(?:^\t{3}\([^\n]*\n(?:^\t{4,}[^\n]*\n)*(?:^\t{3}\)\n)?)+", re.M)
     item = re.compile(rb"^\t{3}\([^\n]*\n(?:^\t{4,}[^\n]*\n)*(?:^\t{3}\)\n)?", re.M)
     return {f: items.sub(lambda m: b"".join(sorted(item.findall(m[0]))), lines.sub(b"", data)) for f, data in files.items()}
+
+
+UUID = re.compile(rb'"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"')
+
+
+def unidentified(files, source):
+    """@a files without UUIDs, when items of the library as it came have none, or two of them the same one: each KiCad
+    gives those one of its own, and sorts equal-looking items by it. (files, the UUIDs that each keeps from @a source:
+    a file copied from another gets new ones, all of them)"""
+    own = {f: re.findall(rb'\(uuid "?([0-9a-f-]{36})"?\)', data) for f, data in source.items()}
+    count = Counter(u for ids in own.values() for u in ids)
+    block = re.compile(rb"^\t{1,2}\([^\n]*\n(?:^\t{3,}[^\n]*\n)*(?:^\t{1,2}\)\n)?", re.M)
+    kept = {f: set(UUID.findall(files.get(f, b""))) & set(ids) for f, ids in own.items() if all(count[u] == 1 for u in ids)}
+    return {f: b"".join(sorted(block.findall(UUID.sub(b'""', data)))) for f, data in files.items()}, kept
 
 
 def differ(a, b):
@@ -107,8 +130,17 @@ for lib in libs:
     check(f"{lib}: edited the same by native and wasm", "" if native == wasm and native["steps"] else f"{wasm['error']} {first}")
     now, v10 = tree("native", lib, "now"), tree("native", lib, "v10")
     check(f"{lib}: written the same by native and wasm", differ(now, tree("wasm", lib, "now")))
-    check(f"{lib}: written as kicad-cli writes it", differ(now, tree("oracle", "out", lib)))
+    theirs = tree("oracle", "out", lib)
+    problem = differ(now, theirs)
+    if problem and lib.endswith(".pretty"):
+        (ours, kept), (theirs, same) = unidentified(now, tree("libs", lib)), unidentified(theirs, tree("libs", lib))
+        problem = differ(ours, theirs) or ("" if kept == same else "it lost UUIDs of items")
+    check(f"{lib}: written as kicad-cli writes it", problem)
     check(f"{lib}: edited, then read by kicad-cli and written the same", differ(edited(native), tree("oracle", "out", "edited-" + lib)))
     check(f"{lib}: exported for KiCad 10.0 the same by native and wasm", differ(v10, tree("wasm", lib, "v10")))
-    check(f"{lib}: the export read by KiCad 10.0.8 and written the same", differ(released(v10), released(tree("kicad10", "out", lib))))
+    old = {f: data for f, data in v10.items() if f not in newer(v10)}
+    if old or not v10:
+        check(f"{lib}: the export read by KiCad 10.0.8 and written the same", differ(released(old), released(tree("kicad10", "out", lib))))
+    else:
+        print(f"--   {lib}: 10.0 can't hold any of its footprints, so none is exported for it")
 sys.exit(1 if failed else 0)

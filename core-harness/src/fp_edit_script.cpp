@@ -288,7 +288,11 @@ std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, cons
         return result;
     };
 
-    auto finish = []( int aLib, json& aOut ) { aOut["footprints"] = json::parse( FpLibFootprints( aLib ) ); };
+    auto finish = []( int aLib, json& aOut )
+    {
+        aOut["footprints"] = json::parse( FpLibFootprints( aLib ) );
+        aOut["files"] = json::parse( FpLibExport( aLib, "", "" ) )["files"];
+    };
 
     return RunLibraryScript( calls, aLibraryJson, aScriptJson, run, finish );
 }

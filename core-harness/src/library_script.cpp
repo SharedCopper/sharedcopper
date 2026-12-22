@@ -255,8 +255,8 @@ std::string SHAREDCOPPER::RunLibraryScript( const LIBRARY_CALLS& aCalls, const s
         out["steps"].push_back( row );
     }
 
-    aFinish( copies["s"], out );
     out["files"] = json::parse( aCalls.save( copies["s"] ) )["files"];
+    aFinish( copies["s"], out );
     out["ok"] = ok;
 
     for( const auto& [name, lib] : copies )
