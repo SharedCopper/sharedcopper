@@ -70,8 +70,8 @@ before you open it.
 - Your own libraries are under **All My Projects**. Only you can open them.
 - KiCad's official libraries are under **All My Projects**, in **KiCad's libraries**. They open read-only.
 
-You can also open a symbol's library from **Add Symbol**: pick the symbol and click **Open in Symbol Editor** under its
-preview.
+You can also open a library from **Add Symbol** or **Add Footprint**: pick a symbol or footprint, and click **Open in
+Symbol Editor** or **Open in Footprint Editor** under its preview.
 
 ### Edit a table together
 
@@ -344,6 +344,42 @@ to those in the table. To replace them, turn on **Replace all pads** first.
 
 Nothing changes in the footprint until you click **OK**, and one undo takes it all back. If someone else edits the
 footprint while your table is open, their changes stay, except in cells you changed too.
+
+### Footprint Properties
+
+Click **Footprint Properties…** for everything about the footprint as a whole:
+
+- **General** has the name, description, and keywords, the component type and height, and what to exclude the footprint
+  from: the schematic, position files, the bill of materials, and simulation.
+- **Fields** lists the fields with their values. Add your own, and choose which ones show. **Details** has a field's
+  layer, text size, and position.
+- **Clearances** has the pad clearance, solder mask, and solder paste values, and how pads connect to zones. They
+  apply to the pads that have no values of their own. Leave one empty to use the net class's or the board's value.
+- **Pads** has net ties, which are pads that the footprint's own copper connects, and jumper groups, which are pads
+  connected inside the part. Enter the pad numbers with commas, such as `1, 2`.
+- **Layers** has a custom stackup, for a footprint that needs a certain number of copper layers, and private layers.
+  What's on a private layer shows only in the footprint editor, not on boards.
+- **3D Models** lists the models with their offset, scale, rotation, and opacity. Enter a model's path, or click
+  **Embed Model File…** to keep the file inside the footprint. If you don't have a model, **Extrude a body from the
+  footprint** makes a simple one from its outline.
+- **Files** embeds files in the footprint, such as a datasheet, and the fonts it uses.
+
+There's no 3D preview here yet, so check the model on a board in desktop KiCad.
+
+**OK** saves everything as one change, so one undo takes it all back. If someone else changes the footprint while your
+dialog is open, their changes stay, except for values you changed too.
+
+### Check a footprint and clean up its graphics
+
+**Footprint Checker** lists what's wrong with the footprint, such as pads that touch or a component type that doesn't
+match its pads. Click an issue to see it on the canvas. While the list is open, it follows your changes and everyone
+else's.
+
+**Cleanup Graphics…** can do three things, and lists each change before you click **Update Footprint**:
+
+- **Merge lines into rectangles** makes one rectangle of four lines that form one.
+- **Delete redundant graphics** deletes duplicates, and shapes with no size.
+- **Merge overlapping graphics into pads** makes copper shapes part of the pad they touch.
 
 ## Share a project that uses your own libraries
 

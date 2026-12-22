@@ -28,9 +28,16 @@
 //   G4  a rule area: its dialog, its outline, and its properties changed
 //   G5  a pad edited as graphic shapes: its new shape, an undo that ends it, and another footprint picked meanwhile
 //   G6  the anchor: everything moves the other way
+//   D1  Footprint Properties, and someone else's change meanwhile; what is refused
+//   D2  3D models, one embedded, with their offsets; an extruded body
+//   D3  net ties, jumper groups, a stackup, and private layers
+//   D4  the Footprint Checker goes to what it lists, and follows changes
+//   D5  Cleanup Graphics: four lines are a rectangle
 //   T12 Vera sees it all and can change nothing, in the page or through the socket
 //   T13 KiCad's own libraries: read-only, a small and a big one; a library that isn't there says so
-//   T14 Alice's own library opens from the dialog; an edit is in her file, and nobody else can open it
+//   T14 Alice's own library opens from the dialog; an edit is in her file, and soon in another tab's Add Footprint, whose
+//       link opens the footprint; nobody else can open it
+//   T17 a new version of her library's files comes into the open document, and History has both; removed, the page says so
 //   T15 phone width (390 px); a pad placed and one selected by touch
 //   T16 a library's last footprint can't be deleted; the library deleted from the project: the open pages say so
 //
@@ -40,7 +47,7 @@ import { join } from "node:path";
 import { testAccount } from "../../server/test/test-org.ts";
 import {
   action, api, at, base, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog, dragBetween, ev, fileOf, fill, finish, git,
-  has, importLog, listed, moveTo, openLibrary, out, pageErrors, pick, picture, ready, renderer, row, runs, settled, shown, site,
+  has, importLog, listed, MM, moveTo, openLibrary, out, pageErrors, pick, picture, ready, renderer, row, runs, settled, shown, site,
   sleep, start, status, step, stop, submit, until, unzipSync, upload, viewer, watch, WRITE_AFTER_MS, written, PROJECT,
 } from "./library-harness.mjs";
 
@@ -89,7 +96,7 @@ const inLibrary = async () =>
     .sort();
 const part = (name) => fileOf(`${LIBRARY}/${name}.kicad_mod`);
 /** What there is to do with a footprint of a library that's only read. */
-const LOOKS = "Copy";
+const LOOKS = "Footprint Properties…,Footprint Checker,Copy";
 /** The project's page with Manage Footprint Libraries open. */
 async function manageLibraries(ctx, name) {
   const project = watch(name, await ctx.newPage());
@@ -184,7 +191,7 @@ const itemsOf = async (p, name, kind) => {
   const file = parse(JSON.parse(save).files[`${name}.kicad_mod`] ?? "()");
   const list = file[0] === "footprint" ? file : (all(file, "footprint")[0] ?? []);
   return all(list, kind)
-    .map((e) => ({ text: typeof e[1] === "string" ? e[1] : "", ...Object.fromEntries(e.filter(Array.isArray).map(([k, ...v]) => [k, v.length === 1 ? v[0] : v])) }))
+    .map((e) => ({ text: e.slice(1).filter((x) => typeof x === "string").at(-1) ?? "", ...Object.fromEntries(e.filter(Array.isArray).map(([k, ...v]) => [k, v.length === 1 ? v[0] : v])) }))
     .sort((a, b) => JSON.stringify([a.start, a.at, a.layer]).localeCompare(JSON.stringify([b.start, b.at, b.layer])));
 };
 const count = async (p, name, kind) => (await itemsOf(p, name, kind)).length;
@@ -192,7 +199,7 @@ const counts = (p, name, kind, n) => until(async () => (await count(p, name, kin
 /** The layer new graphics go on, by the panel. */
 const activeLayer = (p) => ev(p, () => document.querySelector('#layers .lib-layer-name[aria-pressed="true"]')?.textContent);
 const pickLayer = async (p, name) => {
-  await p.page.click(`#layers button.lib-layer-name:text-is("${name}")`);
+  await p.page.click(`#layers button.lib-layer-name:has(span:text-is("${name}"))`);
   return until(async () => (await activeLayer(p)) === name, 10000);
 };
 const drawingIs = (p, busy) => until(() => ev(p, (b) => !!window.sharedcopperLibrary.tools.drawing.state.inProgress === b, busy), 10000);
@@ -211,6 +218,29 @@ const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="4mm" height="2mm" vi
 /** 100 x 60 pixels, a checkerboard. */
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAGQAAAA8CAIAAAAfXYiZAAAAgUlEQVR42u3YMQ0AMAgEQORUUxVXSXXUAelGCEdYf7ntP256a5/kp2UDFixYsGDBggULFqxyLBz/WViwYMGCBQsWLFiw6rFw6IawYMGCBQsWLFiwbPC6ISxYsGDBggULFixYNnjdEBYsWLBgwYIFCxYsHLohLFiwYMGCBQsWrEbZB0hHs9OiXkD2AAAAAElFTkSuQmCC";
 const PAD = "#pad-properties";
+const CLEANUP = "#cleanup-graphics";
+const PROPS = "#footprint-properties";
+const props = (p) => p.page.locator(PROPS);
+const radio = (p, group, name) => props(p).getByRole("radiogroup", { name: group }).getByRole("radio", { name, exact: true }).click();
+const propsPage = (p, page) => radio(p, "Pages", page);
+const textbox = (p, name) => props(p).getByRole("textbox", { name, exact: true });
+const propsError = (p) => props(p).locator(".dlg-error").textContent();
+async function openProps(p, page) {
+  await action(p, "Footprint Properties…");
+  await opened(p, PROPS);
+  if (page) await propsPage(p, page);
+}
+async function okProps(p) {
+  await p.page.click(`${PROPS} button[type=submit]`);
+  await shut(p, PROPS);
+}
+/** What Footprint Properties reads of a footprint. */
+const readProps = (p, name) =>
+  ev(p, async (n) => {
+    const { editor, client, session } = window.sharedcopperLibrary;
+    const { kiid } = editor.rows.find((r) => r.name === n);
+    return session.exclusive(() => client.request("sharedcopper.fplibdoc.v1.Properties", { op: "get", kiid }));
+  }, name);
 const TABLE = "#pad-table";
 const RENUMBER = "#renumber-pads";
 const opened = (p, id) => p.page.waitForSelector(`${id}[open]`, { timeout: 15000 });
@@ -1021,17 +1051,17 @@ try {
   if (runs("G2")) {
     await makeFootprint([alice, bob], "Text", "smd", 2, 1200);
     await alice.page.click(drawButton("Draw Text"));
-    await clickAt(alice, 0, 2);
+    await clickAt(alice, 1, 1.5);
     await opened(alice, TEXT);
     await alice.page.locator(TEXT).screenshot({ path: join(out, "text-properties.png") });
     await alice.page.fill(`${TEXT} .tp-text`, "Pin 1 is up");
     await alice.page.click(`${TEXT} button[type=submit]`);
     await shut(alice, TEXT);
-    await clickAt(alice, 0, 2.5);
-    const placed = await until(async () => (await itemsOf(bob, "Text", "fp_text")).some((t) => t.at.slice(0, 2).join() === "0,2.5"));
+    await clickAt(alice, 1, 1.5);
+    const placed = await until(async () => (await itemsOf(bob, "Text", "fp_text")).some((t) => t.at.slice(0, 2).join() === "1,1.5"));
     await selecting(alice);
     await deselect(alice);
-    await clickAt(alice, 0, 2.5);
+    await clickAt(alice, 1, 1.5);
     await selects(alice, 1);
     await alice.page.keyboard.press("e");
     await opened(alice, TEXT);
@@ -1084,6 +1114,8 @@ try {
     const shapes = async () => (await Promise.all(["fp_line", "fp_poly", "fp_rect"].map((k) => count(bob, "Files", k)))).reduce((a, b) => a + b);
     const imported = await until(async () => (await shapes()) > 0);
     await selecting(alice);
+    let pickers = 0;
+    alice.page.on("filechooser", () => pickers++);
     const image = alice.page.waitForEvent("filechooser", { timeout: 30000 });
     await alice.page.click(drawButton("Place Reference Images"));
     await clickAt(alice, -2, -2);
@@ -1096,9 +1128,10 @@ try {
     step("G3 graphics from an SVG file, and a reference image", {
       imported,
       pictured,
+      once: pickers === 1,
       off,
       converged: await converge([alice, bob]),
-    }, { shapes: await shapes() });
+    }, { shapes: await shapes(), pickers });
   }
 
   // G4 a rule area
@@ -1109,7 +1142,7 @@ try {
     await alice.page.keyboard.press("Control+Shift+K");
     await toolIs(alice, "ruleArea");
     const says = await hint(alice);
-    await clickAt(alice, 1, 1);
+    await clickAt(alice, 1, 0.5);
     await opened(alice, AREA);
     await alice.page.locator(AREA).screenshot({ path: join(out, "rule-area.png") });
     const on = await ev(alice, (d) => [...document.querySelectorAll(`${d} .chip[aria-checked="true"]`)].map((c) => c.textContent), AREA);
@@ -1118,8 +1151,9 @@ try {
     await alice.page.click(`${AREA} button[type=submit]`);
     await shut(alice, AREA);
     await until(async () => /Click the next corner/.test(await hint(alice)), 10000);
-    await clickAt(alice, 3, 1);
-    await clickAt(alice, 3, 3);
+    // (The hint is over the canvas's lower edge)
+    await clickAt(alice, 2.5, 1);
+    await clickAt(alice, 2.5, 1.5);
     await alice.page.screenshot({ path: join(out, "rule-area-outline.png") });
     await alice.page.click('#draw-hint button:text-is("Close Outline")');
     const added = await counts(bob, "Area", "zone", 1);
@@ -1127,7 +1161,7 @@ try {
     const off = await selecting(alice);
     // Its properties: another name
     await deselect(alice);
-    await clickAt(alice, 2, 1);
+    await clickAt(alice, 2.5, 1.25);
     await selects(alice, 1);
     await alice.page.keyboard.press("e");
     await opened(alice, AREA);
@@ -1188,6 +1222,8 @@ try {
     await alice.page.click('#item-info button:text-is("Edit Pad as Graphic Shapes")');
     await editing(true);
     const exploded = await until(async () => (await padIn(bob, "Shapes", "1")).shape !== "custom");
+    const parts = async (p) => (await itemsOf(p, "Shapes", "fp_rect")).concat(await itemsOf(p, "Shapes", "fp_poly"), await itemsOf(p, "Shapes", "fp_line"));
+    const pieces = [await parts(alice), await parts(bob)];
     await alice.page.keyboard.press("Control+z");
     const ended = await editing(false);
     const custom = await until(async () => (await padIn(bob, "Shapes", "1")).shape === "custom");
@@ -1199,6 +1235,7 @@ try {
     await pick(alice, "Chip");
     const finished = await until(async () => (await padIn(bob, "Shapes", "1")).shape === "custom");
     const left = await editing(false);
+    const after = { status: await status(alice), mine: await padsOf(alice, "Shapes"), rects: await itemsOf(alice, "Shapes", "fp_rect") };
     await pick(alice, "Shapes");
     await pickLayer(alice, "F.Silkscreen");
     step("G5 a pad edited as graphic shapes gets what touches it; an undo ends that, and so does another footprint, which finishes it", {
@@ -1217,7 +1254,7 @@ try {
       finished,
       left,
       converged: await converge([alice, bob]),
-    }, { says, layer, pads: await padsOf(bob, "Shapes") });
+    }, { says, layer, pieces, after, pads: await padsOf(bob, "Shapes") });
   }
 
   // G6 the anchor
@@ -1238,6 +1275,226 @@ try {
       back,
       converged: await converge([alice, bob]),
     }, { says, before, pads: await padsOf(bob, "Anchor") });
+  }
+
+  // D1 Footprint Properties, by two people at once
+  if (runs("D1")) {
+    await makeFootprint([alice, bob], "Props", "smd", 2, 1700);
+    const was = await readProps(bob, "Props");
+    await openProps(alice);
+    await textbox(alice, "Name").fill("Header");
+    await alice.page.click(`${PROPS} button[type=submit]`);
+    const taken = await until(async () => (await propsError(alice)) || null, 10000);
+    await props(alice).screenshot({ path: join(out, "footprint-properties.png") });
+    // Bob's keywords, while Alice's dialog is open
+    await openProps(bob);
+    await textbox(bob, "Keywords").fill("sensor analog");
+    await okProps(bob);
+    await until(async () => (await readProps(alice, "Props")).keywords === "sensor analog");
+    await textbox(alice, "Name").fill("Props");
+    await textbox(alice, "Description").fill("a sensor");
+    await radio(alice, "Component type", "Through hole");
+    await propsPage(alice, "Clearances");
+    await textbox(alice, "Pad clearance").fill("wide");
+    await propsPage(alice, "Fields");
+    await alice.page.click(`${PROPS} button[type=submit]`);
+    // (An entry that isn't right takes its page back)
+    const wrong = await until(async () => /Pad clearance/.test(await propsError(alice)) && (await textbox(alice, "Pad clearance").isVisible()) && propsError(alice), 10000);
+    await textbox(alice, "Pad clearance").fill("10 mil");
+    await textbox(alice, "Solder paste clearance ratio").fill("-5");
+    await radio(alice, "Pad connection to zones", "Solid");
+    await props(alice).screenshot({ path: join(out, "footprint-clearances.png") });
+    await propsPage(alice, "Fields");
+    await props(alice).getByRole("button", { name: "Add Field" }).click();
+    await textbox(alice, "Field name").fill("MPN");
+    await props(alice).locator('input[aria-label$=": value"]').last().fill("AB-1");
+    await props(alice).getByRole("button", { name: "Reference: details" }).click();
+    await props(alice).getByRole("group", { name: "Reference: details" }).getByRole("textbox", { name: "Height", exact: true }).fill("2");
+    await props(alice).screenshot({ path: join(out, "footprint-fields.png") });
+    await okProps(alice);
+    const now = (await until(async () => {
+      const r = await readProps(bob, "Props");
+      return r.description === "a sensor" && r;
+    })) || (await readProps(bob, "Props"));
+    const fieldNow = (name) => now.fields.find((f) => f.name === name);
+    await alice.page.keyboard.press("Control+z");
+    const back = await until(async () => same(await readProps(bob, "Props"), { ...was, keywords: "sensor analog" }));
+    // Nothing changed: no edit
+    await settled(alice);
+    const seq = await ev(alice, () => window.sharedcopperLibrary.session.serverSeq);
+    await openProps(alice);
+    await okProps(alice);
+    await settled(alice);
+    step("D1 Footprint Properties: a name in use and a bad length are refused; one's changes and someone else's meanwhile stay; one undo", {
+      taken: /Header/.test(taken),
+      wrong: !!wrong,
+      theirs: now.keywords === "sensor analog",
+      mine: now.type === "tht" && now.clearance === 254000 && now.solderPasteRatio === -5 && now.zoneConnection === "full" && now.solderMaskMargin === null,
+      fields: fieldNow("MPN")?.text === "AB-1" && fieldNow("Reference")?.height === 2 * MM && fieldNow("Reference")?.width === MM,
+      back,
+      nothing: (await ev(alice, () => window.sharedcopperLibrary.session.serverSeq)) === seq,
+      converged: await converge([alice, bob]),
+    }, { taken, wrong, now });
+  }
+
+  // D2 3D models, one of them embedded, and an extruded body
+  if (runs("D2")) {
+    await makeFootprint([alice, bob], "Model", "smd", 2, 1800);
+    const group = (name) => props(alice).getByRole("group", { name, exact: true });
+    const entry = (g, name) => g.getByRole("textbox", { name, exact: true });
+    await openProps(alice, "3D Models");
+    await props(alice).locator('input[type=file][accept*=".step"]').setInputFiles({ name: "part.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
+    const first = group("Model 1");
+    await first.waitFor({ state: "visible", timeout: 10000 });
+    const named = await entry(first, "Model 1: file").inputValue();
+    await entry(first, "Offset X").fill("1.5");
+    await entry(first, "Offset Z").fill("20 mil");
+    await entry(first, "Scale Z").fill("2");
+    await entry(first, "Rotation Z").fill("-90");
+    await entry(first, "Opacity").fill("50");
+    await props(alice).getByRole("button", { name: "Add Model" }).click();
+    await entry(group("Model 2"), "Model 2: file").fill("${KICAD10_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step");
+    await props(alice).screenshot({ path: join(out, "footprint-models.png") });
+    await okProps(alice);
+    const models = (await until(async () => {
+      const r = await readProps(bob, "Model");
+      return r.models.length === 2 && r;
+    })) || (await readProps(bob, "Model"));
+    const text = await itemsOf(bob, "Model", "model");
+    // The embedded file goes with the last model that uses it; a body instead of the models
+    await openProps(alice, "3D Models");
+    await props(alice).getByRole("button", { name: "Remove Model 1" }).click();
+    await props(alice).getByRole("button", { name: "Remove Model 1" }).click();
+    await props(alice).getByRole("switch", { name: "Extrude a body from the footprint" }).click();
+    await textbox(alice, "Overall height").fill("1.2");
+    await textbox(alice, "Standoff height").fill("0.1");
+    await radio(alice, "Material", "Metal");
+    await props(alice).screenshot({ path: join(out, "footprint-body.png") });
+    await okProps(alice);
+    const body = (await until(async () => {
+      const r = await readProps(bob, "Model");
+      return r.body && r;
+    })) || (await readProps(bob, "Model"));
+    await alice.page.keyboard.press("Control+z");
+    const back = await until(async () => same(await readProps(bob, "Model"), models));
+    const m = models.models[0] ?? {};
+    step("D2 3D models: a file embedded with its offset, scale, rotation, and opacity; the file goes with it; an extruded body; undo", {
+      named: named === "kicad-embed://part.step",
+      placed: Math.abs(m.offset?.[0] - 1.5) < 1e-6 && Math.abs(m.offset?.[2] - 0.508) < 1e-6 && m.scale?.[2] === 2 && m.rotation?.[2] === -90 && m.opacity === 0.5,
+      second: /SOIC-8\.step$/.test(models.models[1]?.file),
+      embedded: Object.keys(models.embedded.files).join() === "part.step",
+      inFile: text.length === 2,
+      body: body.body?.height === 1.2 * MM && body.body?.standoff === 0.1 * MM && body.body?.material === "metal" && body.models.length === 0,
+      gone: Object.keys(body.embedded.files).length === 0,
+      back,
+      converged: await converge([alice, bob]),
+    }, { named, models: models.models, body: body.body, text });
+  }
+
+  // D3 layers and pad groups
+  if (runs("D3")) {
+    await makeFootprint([alice, bob], "Layers", "smd", 2, 1900);
+    await openProps(alice, "Pads");
+    await props(alice).getByRole("button", { name: "Add Net Tie" }).click();
+    await textbox(alice, "Net Tie 1").fill("1, 2");
+    await props(alice).getByRole("button", { name: "Add Jumper Group" }).click();
+    await textbox(alice, "Jumper Group 1").fill("1, 9");
+    await propsPage(alice, "Layers");
+    await alice.page.click(`${PROPS} button[type=submit]`);
+    const refused = await until(async () => /9/.test(await propsError(alice)) && (await textbox(alice, "Jumper Group 1").isVisible()) && propsError(alice), 10000);
+    await props(alice).screenshot({ path: join(out, "footprint-pads.png") });
+    await textbox(alice, "Jumper Group 1").fill("1, 2");
+    await propsPage(alice, "Layers");
+    await props(alice).getByRole("switch", { name: "Use custom stackup" }).click();
+    await props(alice).getByRole("combobox", { name: "Copper layers" }).fill("4");
+    await alice.page.keyboard.press("Tab");
+    await props(alice).getByRole("button", { name: "Add Private Layer" }).click();
+    await props(alice).screenshot({ path: join(out, "footprint-layers.png") });
+    await okProps(alice);
+    const now = (await until(async () => {
+      const r = await readProps(bob, "Layers");
+      return r.stackup && r;
+    })) || (await readProps(bob, "Layers"));
+    await alice.page.keyboard.press("Control+z");
+    const back = await until(async () => (await readProps(bob, "Layers")).stackup === null);
+    step("D3 pad groups and layers: a group with a pad that isn't there is refused; a net tie, a stackup, and a private layer; undo", {
+      refused: !!refused,
+      groups: same(now.netTieGroups, ["1, 2"]) && same(now.jumperGroups, ["1, 2"]),
+      stackup: now.stackup?.copper === 4,
+      private: now.privateLayers?.length === 1,
+      back,
+      converged: await converge([alice, bob]),
+    }, { refused, now });
+  }
+
+  // D4 the Footprint Checker
+  if (runs("D4")) {
+    await makeFootprint([alice, bob], "Check", "smd", 2, 2000);
+    const found = (p) => ev(p, () => window.sharedcopperLibrary.checker.violations.map((v) => v.code).join());
+    const says = (p) => p.page.textContent("#fp-check [role=status]");
+    await action(alice, "Footprint Checker");
+    await until(async () => (await says(alice)) || null, 10000);
+    const before = { says: await says(alice), found: await found(alice) };
+    // Someone else puts one pad over the other: the list follows
+    await pickPad(bob, "Check", "2");
+    await property(bob, "Position X", "0.5");
+    const shorted = await until(async () => /shorting_items/.test(await found(alice)) && found(alice));
+    await alice.page.locator("#fp-check .lib-violation", { hasText: /short/i }).first().click();
+    const selected = await selects(alice, 2);
+    const marked = await ev(alice, () => window.sharedcopperLibrary.checker.at?.code);
+    await alice.page.screenshot({ path: join(out, "footprint-checker.png") });
+    // (Ctrl+Z in the panel's entry is the entry's own)
+    await bob.page.click("#undo");
+    const after = await until(async () => (await found(alice)) === before.found && says(alice));
+    const unmarked = await until(() => ev(alice, () => window.sharedcopperLibrary.checker.at === null), 10000);
+    await alice.page.click('#fp-check [aria-label="Close the Footprint Checker"]');
+    step("D4 the Footprint Checker lists what is wrong, goes to it, and follows someone else's changes", {
+      shorted: !!shorted,
+      selected,
+      marked: marked === "shorting_items",
+      after: after === before.says && unmarked,
+      closed: !(await alice.page.locator("#fp-check").isVisible()),
+      converged: await converge([alice, bob]),
+    }, { before, shorted, marked, after });
+  }
+
+  // D5 Cleanup Graphics
+  if (runs("D5")) {
+    await makeFootprint([alice, bob], "Cleanup", "smd", 2, 2100);
+    // A square of lines, on the fabrication layer
+    await pickLayer(alice, "F.Fab");
+    const corners = [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]];
+    for (let i = 0; i < 4; i++) {
+      await alice.page.click(drawButton("Draw Lines"));
+      await clickAt(alice, ...corners[i]);
+      await drawingIs(alice, true);
+      await clickAt(alice, ...corners[(i + 1) % 4]);
+      await counts(bob, "Cleanup", "fp_line", 2 + i);
+      await selecting(alice);
+    }
+    const lines = await count(bob, "Cleanup", "fp_line");
+    await action(alice, "Cleanup Graphics…");
+    await opened(alice, CLEANUP);
+    const cleanup = alice.page.locator(CLEANUP);
+    const ok = cleanup.locator("button[type=submit]");
+    const idle = await ok.isDisabled();
+    await cleanup.getByRole("switch", { name: "Merge lines into rectangles" }).click();
+    const found = await until(async () => (await cleanup.locator("li").count()) === 1 && cleanup.locator("li").textContent(), 10000);
+    await cleanup.screenshot({ path: join(out, "cleanup-graphics.png") });
+    await ok.click();
+    await shut(alice, CLEANUP);
+    const merged = (await counts(bob, "Cleanup", "fp_rect", 1)) && (await count(bob, "Cleanup", "fp_line"));
+    await alice.page.keyboard.press("Control+z");
+    const back = await counts(bob, "Cleanup", "fp_line", 5);
+    await pickLayer(alice, "F.Silkscreen");
+    step("D5 Cleanup Graphics shows what it would do, and makes a rectangle of four lines; undo", {
+      lines: lines === 5,
+      idle,
+      found: !!found,
+      merged: merged === 1,
+      back,
+      converged: await converge([alice, bob]),
+    }, { found, lines, merged });
   }
 
   // T12 a viewer
@@ -1314,26 +1571,51 @@ try {
   }
 
   // T14 one's own
-  if (runs("T14")) {
-    const MINE = "libs/Mine.pretty";
-    const mineTable = `(fp_lib_table\n  (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "\${SHAREDCOPPER_USER_LIBS}/${MINE}")(options "")(descr ""))\n)\n`;
-    const saved = await ev(alice, async ([files]) => {
+  const MINE = "libs/Mine.pretty";
+  /** Alice's own library files, as Manage Footprint Libraries saves them. */
+  const saveMine = (files, removed = []) =>
+    ev(alice, async ([files, removed]) => {
       const form = new FormData();
       for (const [path, text] of Object.entries(files)) form.append("files", new Blob([text]), path.split("/").pop());
       form.append("paths", JSON.stringify(Object.keys(files)));
+      if (removed.length) form.append("remove", JSON.stringify(removed));
       return (await fetch("/api/me/libraries", { method: "POST", body: form })).status;
-    }, [{ "fp-lib-table": mineTable, [`${MINE}/Lone.kicad_mod`]: footprint("Lone", "a footprint of Alice's", "smd", 2, 600) }]);
+    }, [files, removed]);
+  if (runs("T14") || runs("T17")) {
+    const mineTable = `(fp_lib_table\n  (version 7)\n  (lib (name "KiCad")(type "Table")(uri "\${KICAD10_TEMPLATE_DIR}/fp-lib-table")(options "")(descr ""))\n  (lib (name "Mine")(type "KiCad")(uri "\${SHAREDCOPPER_USER_LIBS}/${MINE}")(options "")(descr ""))\n)\n`;
+    const saved = await saveMine({ "fp-lib-table": mineTable, [`${MINE}/Lone.kicad_mod`]: footprint("Lone", "a footprint of Alice's", "smd", 2, 600) });
     const project = await manageLibraries(aliceCtx, "Alice (own)");
     await project.page.click(`${DIALOG} [role=radio]:has-text("All My Projects")`);
     const link = project.page.locator(`${DIALOG} a.lib-open[aria-label^="Open Mine "]`);
     const href = await link.waitFor({ state: "visible", timeout: 60000 }).then(() => link.getAttribute("href"), () => null);
-    await project.page.close();
+    await project.page.click(`${DIALOG} button:text-is("Cancel")`);
+    // What Add Footprint has in that tab, and where its link goes
+    const find = async (query) => {
+      await project.page.click("#add-footprint");
+      await project.page.waitForSelector("#fp-chooser[open]", { timeout: 60000 });
+      await project.page.fill("#fp-search", query);
+      const there = await project.page.waitForFunction((q) => document.querySelector("#fp-results option")?.value === q, query, { timeout: 3000 }).then(() => true, () => false);
+      let goes = null;
+      if (there) {
+        await project.page.selectOption("#fp-results", query);
+        const open = project.page.locator(`#fp-open[aria-label*="${query}"]`);
+        goes = await open.waitFor({ state: "visible", timeout: 20000 }).then(() => open.getAttribute("href"), () => null);
+        await project.page.locator("#fp-chooser").screenshot({ path: join(out, `chooser-${query.replace(/\W/g, "-")}.png`) });
+      }
+      await project.page.click('#fp-chooser button:text-is("Cancel")');
+      return there && goes;
+    };
+    const before = await find("Mine:Lone_copy");
     const mine = await openLibrary("Alice", { ctx: aliceCtx, url: href ?? "/settings/footprints/Mine.pretty" });
     await action(mine, "Duplicate");
     await has(mine, "Lone_copy");
     await settled(mine);
     const mineFiles = () => ev(mine, async () => (await (await fetch("/api/me/libraries?contents=1")).json()).files.map((f) => f.path));
     const file = await until(async () => (await mineFiles()).includes(`${MINE}/Lone_copy.kicad_mod`), WRITE_AFTER_MS + 25000);
+    const chooser = await until(() => find("Mine:Lone_copy"), 30000);
+    const theirs = await find("Parts:Header");
+    const kicad = await find("Resistor_SMD:R_0402_1005Metric");
+    await project.page.close();
     const { user } = await ev(mine, async () => (await fetch("/api/me/libraries")).json());
     await mine.page.close();
     const page = watch("Bob (not his)", await bob.ctx.newPage());
@@ -1345,9 +1627,41 @@ try {
       saved: saved === 200,
       href: href === "/settings/footprints/Mine.pretty",
       file,
+      before: before === false,
+      chooser: chooser === "/settings/footprints/Mine.pretty?footprint=Lone_copy",
+      project: theirs === `${site.libraryUrl}?footprint=Header`,
+      kicad: /\/-\/footprints\?kicad=Resistor_SMD&footprint=R_0402_1005Metric$/.test(kicad),
       says,
       socket: !socket.includes("welcome"),
-    }, { saved, href, socket });
+    }, { saved, href, before, chooser, theirs, kicad, socket });
+  }
+
+  // T17 her library's files, changed another way
+  if (runs("T17")) {
+    const mine = await openLibrary("Alice", { ctx: aliceCtx, url: "/settings/footprints/Mine.pretty" });
+    // An edit that isn't in the files yet, then a new version of them: the edit is in the history
+    await pick(mine, "Lone");
+    await action(mine, "Duplicate");
+    await settled(mine);
+    const had = await listed(mine);
+    const status = await saveMine({ [`${MINE}/Lone.kicad_mod`]: footprint("Lone", "changed", "smd", 3, 600), [`${MINE}/Added.kicad_mod`]: footprint("Added", "a new file", "tht", 1, 700) });
+    const taken = await until(async () => (await listed(mine)).includes("Added") && (await ev(mine, () => window.sharedcopperLibrary.editor.rows.find((r) => r.name === "Lone").description)) === "changed");
+    await mine.page.click("#history summary");
+    const versions = await until(async () => {
+      const list = await mine.page.locator("#history .lib-version").allTextContents();
+      return list.length > 1 && list;
+    });
+    // Removed, as Manage Footprint Libraries does
+    const files = await ev(mine, async () => (await (await fetch("/api/me/libraries?contents=1")).json()).files.map((f) => f.path));
+    await saveMine({}, files.filter((f) => f.startsWith(`${MINE}/`)));
+    const gone = await until(async () => /library was removed/.test(await mine.page.textContent("#placeholder")), 20000);
+    await mine.page.close();
+    step("T17 a new version of one's own library comes into the open document, and History has both; removed, the page says so", {
+      saved: status === 200,
+      taken,
+      history: !!versions,
+      gone,
+    }, { had, status, versions, files });
   }
 
   // T15 phone width
@@ -1369,7 +1683,8 @@ try {
     await toolIs(phone, "padTht");
     const wide = () =>
       ev(phone, () =>
-        [...document.querySelectorAll("#canvas-draw button, #canvas-tools button, .sch-draw-hint button, #draw-hint button, #item-info input, #item-info button")]
+        [...document.querySelectorAll("#canvas-tools button, .sch-draw-hint button, #draw-hint button, #item-info input, #item-info button")]
+          // (The drawing tools are a row that scrolls: not they)
           .filter((e) => e.offsetParent && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1))
           .map((e) => e.ariaLabel || e.textContent || e.id),
       );

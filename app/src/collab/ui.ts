@@ -75,6 +75,7 @@ import { colorFor, resolveName } from "./identity";
 import { CollabSession } from "./session";
 import { followViewOnly } from "./view-only";
 import { paintSelectionBox, SelectMoveTool, setMoveGrid, platformName } from "./tools";
+import type { LibraryPages } from "../libraries";
 import { ZoneDrawTool } from "./zone";
 import { ZonePropertiesDialog } from "./zone-dialog";
 import { PlacementAreasDialog } from "./placement-areas-dialog";
@@ -119,6 +120,8 @@ export interface CollabPage {
   refreshLayers(): Promise<void>;
   /** The status bar's cursor coordinates (local origin, polar display). */
   coords: CursorReadout;
+  /** Where the footprint editor opens the libraries in use here. */
+  footprintLibraryPages(): LibraryPages;
   /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
   layerVisibility(): Record<string, boolean>;
   applyLayerVisibility(saved: Record<string, boolean>): Promise<void>;
@@ -958,12 +961,23 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     fpResults.replaceChildren(...matchOptions(found));
     $("fp-count").textContent = matchCount(fplib, found);
   };
+  const fpEditor = $<HTMLAnchorElement>("fp-open");
+  /** The link to the footprint shown in its library's editor (a new tab: the pick isn't lost). */
+  const linkEditor = async (p: typeof previewed) => {
+    const href = p?.ok ? await fplib.pageOf(page.footprintLibraryPages(), p.lib, p.name).catch(() => null) : null;
+    if (previewed !== p || !href) return;
+    fpEditor.href = href;
+    fpEditor.setAttribute("aria-label", `Open ${p!.lib}:${p!.name} in the footprint editor (new tab)`);
+    fpEditor.hidden = false;
+  };
   const showPreview = async () => {
     const [lib, fpName] = fpResults.value.split(":");
     if (!lib || !fpName) return;
+    fpEditor.hidden = true;
     try {
       previewed = await fplib.preview(lib, fpName);
       drawPreview(fpPreview, previewed);
+      void linkEditor(previewed);
       $("fp-info").textContent = previewed.ok ? `${previewed.descr} · ${previewed.pads} pads · ${previewed.tags}` : `${previewed.error}`;
     } catch (e) {
       $("fp-info").textContent = String(e);

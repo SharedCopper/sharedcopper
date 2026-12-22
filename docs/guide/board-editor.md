@@ -332,7 +332,7 @@ Click **Add part** in the toolbar or press `A` to open the **Add Footprint** dia
 libraries (marked **project** in the list), yours (marked **yours**), and KiCad's official ones (bundled at a pinned
 release and fetched one library at a time on demand). See [Symbol and footprint libraries](libraries.md) to add
 libraries. Search by library, name, description, or keywords, preview the footprint, and click **Place** (or
-double-click a result). Move the footprint with the pointer (`R` / `Shift+R` rotates, `F` flips to the back side), then click to place it.
+double-click a result). **Open in Footprint Editor** opens it in its library, in a new tab. Move the footprint with the pointer (`R` / `Shift+R` rotates, `F` flips to the back side), then click to place it.
 
 ### Updating and changing footprints
 

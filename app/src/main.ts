@@ -743,6 +743,17 @@ async function fetchJson<T>(url: string): Promise<T> {
   return body;
 }
 
+/** Where the libraries of @a kind that project @a id uses open (null: a board that is in no project). */
+function libraryPages(kind: LibraryPageKind, id: string | undefined): LibraryPages {
+  const repo = repoInfo;
+  const dirPath = repo?.projects.find((p) => p.id === id)?.dirPath;
+  return {
+    project: (path, part) => (repo && dirPath !== undefined ? libraryUrl(repo.url, kind, dirPath, path, part) : null),
+    user: (path, part) => userLibraryUrl(kind, path, part),
+    kicad: (name, part) => repo && kicadLibraryUrl(repo.url, kind, name, part),
+  };
+}
+
 async function showProject(info: ProjectInfo, user: string, board: BoardSide | null) {
   pageUser = user;
   await ready;
@@ -754,13 +765,6 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
   }
   const schTheme = themes.resolved.schematic;
   appliedSchTheme = schTheme;
-  const repo = repoInfo;
-  const dirPath = repo?.projects.find((p) => p.id === info.id)?.dirPath;
-  const libraryPages = (kind: LibraryPageKind): LibraryPages => ({
-    project: (path, part) => (repo && dirPath !== undefined ? libraryUrl(repo.url, kind, dirPath, path, part) : null),
-    user: (path, part) => userLibraryUrl(kind, path, part),
-    kicad: (name, part) => repo && kicadLibraryUrl(repo.url, kind, name, part),
-  });
   project = await openProject({
     client,
     project: info,
@@ -771,7 +775,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     status,
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
-    libraryEditor: { symbol: libraryPages("symbols"), footprint: libraryPages("footprints") },
+    libraryEditor: { symbol: libraryPages("symbols", info.id), footprint: libraryPages("footprints", info.id) },
     onRenderer: (r) => {
       if (r.fallback) status("WebGPU unavailable, using software canvas");
     },
@@ -799,6 +803,7 @@ const collabPage: CollabPage = {
   layerColor: getLayerColor,
   refreshLayers,
   coords,
+  footprintLibraryPages: () => libraryPages("footprints", feedbackProject?.id),
   layerVisibility,
   applyLayerVisibility,
   setLayersListener: (fn) => (onLayersChanged = fn),
