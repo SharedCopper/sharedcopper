@@ -243,6 +243,17 @@ int SHAREDCOPPER::LoadBoard( const wxString& aPath, wxString* aError )
 }
 
 
+int SHAREDCOPPER::AdoptBoard( std::unique_ptr<BOARD> aBoard )
+{
+    auto s = std::make_unique<SESSION>();
+    s->board = std::move( aBoard );
+
+    int handle = g_nextHandle++;
+    g_sessions[handle] = std::move( s );
+    return handle;
+}
+
+
 bool SHAREDCOPPER::UpgradeSave( int aHandle, const wxString& aOutPath, wxString* aError, bool aReloadOrder )
 {
     SESSION* s = session( aHandle );

@@ -6,6 +6,7 @@
 #ifndef SHAREDCOPPER_HARNESS_H
 #define SHAREDCOPPER_HARNESS_H
 
+#include <memory>
 #include <string>
 
 #include <project.h>
@@ -27,6 +28,9 @@ namespace SHAREDCOPPER
 /// Load a .kicad_pcb (and its .kicad_pro, if present) the way kicad-cli does.
 /// @return a handle > 0, or 0 on failure with @a aError set.
 int LoadBoard( const wxString& aPath, wxString* aError );
+
+/// A handle for a board made here rather than loaded (a footprint library's, fp_library.h).
+int AdoptBoard( std::unique_ptr<BOARD> aBoard );
 
 /// `kicad-cli pcb upgrade --force`: refresh generated tables and save in the current format.
 /// @param aReloadOrder write tracks in the order a reload would number their nets (KiCad patch

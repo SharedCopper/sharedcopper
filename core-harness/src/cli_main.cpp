@@ -70,6 +70,8 @@
 #include "schematic.h"
 #include "selection_script.h"
 #include "sym_edit_script.h"
+#include "fp_edit_script.h"
+#include "fp_library.h"
 #include "sym_library.h"
 #include "viewer.h"
 
@@ -118,6 +120,7 @@ static int usage()
                      "sch edit SCRIPT OUT A S B | "
                      "project sync SCRIPT OUT LIBROOT A.kicad_pcb S.kicad_pcb B.kicad_pcb | "
                      "fplib info LIBROOT OUT.json VERSION | "
+                     "fplib edit LIBRARY.pretty SCRIPT.json OUT.json | fplib export LIBRARY.pretty TARGET OUT_DIR | "
                      "libs SCRIPT.json OUT.json FPROOT SYMROOT [PROJECT.kicad_sch] | "
                      "lib edit LIBRARY SCRIPT.json OUT.json | lib export LIBRARY TARGET OUT_DIR\n" );
     return 2;
@@ -164,7 +167,7 @@ static std::string libraryJson( const char* aPath )
     {
         for( const fs::directory_entry& e : fs::directory_iterator( aPath ) )
         {
-            if( e.path().extension() == ".kicad_sym" )
+            if( e.path().extension() == ".kicad_sym" || e.path().extension() == ".kicad_mod" )
                 files[e.path().filename().string()] = readText( e.path().string().c_str() );
         }
     }
@@ -413,11 +416,12 @@ int main( int argc, char** argv )
             std::ofstream( base + ".sch.json", std::ios::binary ) << SHAREDCOPPER::SchCollabSave( schs[i] );
         }
     }
-    else if( cmd == "lib" && argc == 6 && !strcmp( argv[2], "edit" ) )
+    else if( ( cmd == "lib" || cmd == "fplib" ) && argc == 6 && !strcmp( argv[2], "edit" ) )
     {
         // Seeded KIIDs, so the native and the wasm run make the same document
         SHAREDCOPPER::SeedKiids( 20261220 );
-        std::string    out = SHAREDCOPPER::RunSymEditScript( libraryJson( argv[3] ), readText( argv[4] ) );
+        std::string    out = ( cmd == "lib" ? SHAREDCOPPER::RunSymEditScript : SHAREDCOPPER::RunFpEditScript )(
+                libraryJson( argv[3] ), readText( argv[4] ) );
         nlohmann::json j = nlohmann::json::parse( out );
         writeText( argv[5], out );
         rc = j.value( "ok", false ) ? 0 : 1;
@@ -445,6 +449,37 @@ int main( int argc, char** argv )
         rc = j.value( "ok", false ) ? 0 : 1;
         result = j.dump();
         SHAREDCOPPER::SymLibFree( lib );
+    }
+    else if( cmd == "fplib" && argc == 6 && !strcmp( argv[2], "export" ) )
+    {
+        // As `lib export`, and once more over the files as they were read: none of them changes
+        const std::string in = libraryJson( argv[3] );
+        const int         lib = SHAREDCOPPER::FpLibLoad( in );
+
+        if( !lib )
+        {
+            fprintf( stderr, "load failed: %s\n", SHAREDCOPPER::FpLibError().c_str() );
+            return 1;
+        }
+
+        nlohmann::json j = nlohmann::json::parse( SHAREDCOPPER::FpLibExport( lib, argv[4], "" ) );
+        nlohmann::json files = j.value( "files", nlohmann::json::object() );
+        nlohmann::json was = nlohmann::json::parse( in )["files"];
+        nlohmann::json kept = nlohmann::json::parse( SHAREDCOPPER::FpLibExport( lib, argv[4], was.dump() ) );
+        std::filesystem::create_directories( argv[5] );
+
+        for( const auto& [file, text] : files.items() )
+            writeText( ( std::filesystem::path( argv[5] ) / file ).string().c_str(), text.get<std::string>() );
+
+        // (and what was just written is known to be the footprint)
+        nlohmann::json again = nlohmann::json::parse( SHAREDCOPPER::FpLibExport( lib, argv[4], files.dump() ) );
+
+        j.erase( "files" );
+        j["kept"] = kept.value( "files", nlohmann::json() ) == was;
+        j["again"] = again.value( "files", nlohmann::json() ) == files;
+        rc = j.value( "ok", false ) && j["kept"] && j["again"] ? 0 : 1;
+        result = j.dump();
+        SHAREDCOPPER::FpLibFree( lib );
     }
     else if( cmd == "fplib" && argc == 6 && !strcmp( argv[2], "info" ) )
     {

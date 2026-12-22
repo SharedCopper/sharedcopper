@@ -114,6 +114,7 @@
 #include "sch_symbols.h"
 #include "sch_viewer.h"
 #include "sym_library.h"
+#include "fp_library.h"
 #include "sym_pin_table.h"
 #include "sym_properties.h"
 #include "sym_tools.h"
@@ -399,6 +400,22 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "libSymbolCatalog", &SHAREDCOPPER::LibSymbolCatalog );
     emscripten::function( "libFilesChanged", &SHAREDCOPPER::LibFilesChanged );
     emscripten::function( "schProjectDir", &schProjectDir );
+    // A footprint library as a document (fp_library.h): here rather than in embind.cpp: a board alone never has one
+    emscripten::function( "fpLibLoad", &SHAREDCOPPER::FpLibLoad );
+    emscripten::function( "fpLibLoadLike", &SHAREDCOPPER::FpLibLoadLike );
+    emscripten::function( "fpLibError", &SHAREDCOPPER::FpLibError );
+    emscripten::function( "fpLibFree", &SHAREDCOPPER::FpLibFree );
+    emscripten::function( "fpLibSave", &SHAREDCOPPER::FpLibSave );
+    emscripten::function( "fpLibExport", &SHAREDCOPPER::FpLibExport );
+    emscripten::function( "fpLibApply", &SHAREDCOPPER::FpLibApply );
+    emscripten::function( "fpLibStateOf", &SHAREDCOPPER::FpLibStateOf );
+    emscripten::function( "fpLibFingerprints", &SHAREDCOPPER::FpLibFingerprints );
+    emscripten::function( "fpLibItems", &SHAREDCOPPER::FpLibItems );
+    emscripten::function( "fpLibFootprints", &SHAREDCOPPER::FpLibFootprints );
+    emscripten::function( "fpLibEdit", &SHAREDCOPPER::FpLibEdit );
+    emscripten::function( "fpLibBoard", &SHAREDCOPPER::FpLibBoard );
+    emscripten::function( "fpLibShow", &SHAREDCOPPER::FpLibShow );
+    emscripten::function( "fpLibShown", &SHAREDCOPPER::FpLibShown );
     // Symbol libraries as documents (sym_library.h) and the symbol editor's canvas (sym_viewer.h)
     emscripten::function( "symLibLoad", &SHAREDCOPPER::SymLibLoad );
     emscripten::function( "symLibLoadLike", &SHAREDCOPPER::SymLibLoadLike );

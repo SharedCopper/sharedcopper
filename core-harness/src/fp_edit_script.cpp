@@ -1,0 +1,294 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * SharedCopper: scripted collaborative edits of a footprint library (fp_edit_script.h).
+ */
+
+#include "fp_edit_script.h"
+#include "fp_library.h"
+#include "library_script.h"
+#include "sch_collab.h"
+#include "viewer.h"
+
+#include <kiid.h>
+
+#include <wx/string.h>
+
+#include <map>
+#include <set>
+
+using json = nlohmann::json;
+using namespace SHAREDCOPPER;
+
+namespace
+{
+
+/// What a client has on its canvas, and on its clipboard
+struct CANVAS
+{
+    int         viewer = 0;
+    std::string copied;
+};
+
+
+std::string footprintNamed( int aLib, const std::string& aName )
+{
+    for( const json& f : json::parse( FpLibFootprints( aLib ) ) )
+    {
+        if( f["name"] == aName )
+            return f["kiid"];
+    }
+
+    return "";
+}
+
+
+/// The items a step names: {"footprint", "class", "ref"?}
+std::vector<std::string> itemsNamed( int aLib, const json& aStep )
+{
+    const std::string        footprint = footprintNamed( aLib, aStep.value( "footprint", "" ) );
+    const std::string        cls = aStep.value( "class", "" ), ref = aStep.value( "ref", "" );
+    std::vector<std::string> found;
+
+    for( const json& item : json::parse( FpLibItems( aLib ) ) )
+    {
+        if( item["class"] == cls && ( cls == "FOOTPRINT" ? item["kiid"] == footprint : item["parent"] == footprint )
+            && ( ref.empty() || item.value( "ref", "" ) == ref ) )
+        {
+            found.push_back( item["kiid"] );
+        }
+    }
+
+    return found;
+}
+
+
+json stateOf( int aLib, const std::string& aKiid )
+{
+    return json::parse( FpLibStateOf( aLib, aKiid ) );
+}
+
+
+json applied( int aLib, const json& aOps )
+{
+    return json::parse( FpLibApply( aLib, aOps.dump(), true ) );
+}
+
+
+json replaceIn( int aLib, const json& aStep )
+{
+    const std::string from = aStep.value( "from", "" ), to = aStep.value( "to", "" );
+
+    for( const std::string& kiid : itemsNamed( aLib, aStep ) )
+    {
+        std::string text = SchBase64Decode( stateOf( aLib, kiid )["state"] );
+        size_t      at = text.find( from );
+
+        if( at == std::string::npos )
+            continue;
+
+        text.replace( at, from.size(), to );
+        return applied( aLib, { { { "kind", "modify" }, { "kiid", kiid }, { "state", SchBase64Encode( text ) } } } );
+    }
+
+    return { { "ok", false }, { "error", "no such item with \"" + from + "\"" } };
+}
+
+
+/// A new group of the footprint's pads, as an op of the page's would add it
+json groupPads( int aLib, const json& aStep )
+{
+    json        step = aStep;
+    std::string stands, members;
+    step["class"] = "PAD";
+
+    for( const std::string& kiid : itemsNamed( aLib, step ) )
+    {
+        stands += " (point (at 0 0) (size 1) (layer \"F.Fab\") (uuid \"" + kiid + "\"))";
+        members += " \"" + kiid + "\"";
+    }
+
+    const std::string id( KIID().AsString().utf8_str() );
+    const std::string text = "(footprint \"S\" (version 20261031) (generator \"pcbnew\") (layer \"F.Cu\")" + stands
+                             + " (group \"" + aStep.value( "name", "" ) + "\" (uuid \"" + id + "\") (members" + members + ")))";
+    return applied( aLib, { { { "kind", "add" },
+                              { "kiid", id },
+                              { "parent", footprintNamed( aLib, aStep["footprint"] ) },
+                              { "state", SchBase64Encode( text ) } } } );
+}
+
+
+/// The ops that make the live document the other one (server/src/library-session.ts planLibrary())
+json opsTo( int aLive, int aTarget )
+{
+    std::map<std::string, json> live, target;
+    json                        ops = json::array();
+
+    for( const auto& [lib, rows] : { std::pair( aLive, &live ), std::pair( aTarget, &target ) } )
+    {
+        for( const json& item : json::parse( FpLibItems( lib ) ) )
+            ( *rows )[item["kiid"]] = stateOf( lib, item["kiid"] );
+    }
+
+    for( const auto& [kiid, state] : live )
+    {
+        // (an item goes with its footprint)
+        if( !target.count( kiid ) && ( state["parent"] == "" || target.count( state["parent"] ) ) )
+            ops.push_back( { { "kind", "remove" }, { "kiid", kiid } } );
+    }
+
+    for( const auto& [kiid, state] : target )
+    {
+        if( !live.count( kiid ) )
+        {
+            if( state["parent"] != "" && !live.count( state["parent"] ) )
+                continue;
+
+            json op = { { "kind", "add" }, { "kiid", kiid }, { "parent", state["parent"] }, { "state", state["state"] } };
+
+            if( state.contains( "files" ) )
+                op["files"] = state["files"];
+
+            ops.push_back( op );
+        }
+        else if( live[kiid]["fp"] != state["fp"] )
+        {
+            ops.push_back( { { "kind", "modify" }, { "kiid", kiid }, { "state", state["state"] } } );
+        }
+    }
+
+    return ops;
+}
+
+
+json reload( int aLib, const json& aStep, json& aRow )
+{
+    json files = json::parse( FpLibExport( aLib, "", "" ) )["files"];
+    json changes = aStep.value( "files", json::object() );
+
+    for( const auto& [file, change] : changes.items() )
+    {
+        if( change.is_null() )
+        {
+            files.erase( file );
+            continue;
+        }
+
+        std::string text = files.value( file, "" );
+
+        for( const json& pair : change )
+        {
+            const std::string from = pair[0], to = pair[1];
+            const size_t      at = text.find( from );
+
+            if( at == std::string::npos )
+                return { { "ok", false }, { "error", file + " has no \"" + from + "\"" } };
+
+            text.replace( at, from.size(), to );
+        }
+
+        files[file] = text;
+    }
+
+    // A file with another name
+    json renames = aStep.value( "rename", json::object() );
+
+    for( const auto& [file, to] : renames.items() )
+    {
+        files[to.get<std::string>()] = files[file];
+        files.erase( file );
+    }
+
+    const int target = FpLibLoadLike( aLib, json{ { "files", files } }.dump() );
+
+    if( !target )
+        return { { "ok", false }, { "error", FpLibError() } };
+
+    const json ops = opsTo( aLib, target );
+    json       result = ops.empty() ? json{ { "ok", true }, { "ops", json::array() } } : applied( aLib, ops );
+    aRow["planned"] = ops.size();
+
+    if( result["ok"] && FpLibFingerprints( target ) != FpLibFingerprints( aLib ) )
+        result = { { "ok", false }, { "error", "the document isn't the files" } };
+    else if( aStep.contains( "ops" ) && aStep["ops"] != ops.size() )
+        result = { { "ok", false }, { "error", std::to_string( ops.size() ) + " ops" } };
+
+    FpLibFree( target );
+    return result;
+}
+
+} // namespace
+
+
+std::string SHAREDCOPPER::RunFpEditScript( const std::string& aLibraryJson, const std::string& aScriptJson )
+{
+    const LIBRARY_CALLS calls = { FpLibLoad, FpLibError, FpLibFree, FpLibSave, FpLibFingerprints, FpLibFidelity,
+                                  FpLibApply, FpLibStateOf };
+    std::map<std::string, CANVAS> canvases;
+
+    auto run = [&]( int me, const std::string& by, const json& step, json& row ) -> json
+    {
+        const std::string what = step.value( "do", "" );
+        CANVAS&           canvas = canvases[by];
+        json              result;
+
+        if( what == "replace" )
+        {
+            result = replaceIn( me, step );
+        }
+        else if( what == "remove" )
+        {
+            const std::vector<std::string> items = itemsNamed( me, step );
+            result = items.empty() ? json{ { "ok", false }, { "error", "no such item" } }
+                                   : applied( me, { { { "kind", "remove" }, { "kiid", items.front() } } } );
+        }
+        else if( what == "group" )
+        {
+            result = groupPads( me, step );
+        }
+        else if( what == "reload" )
+        {
+            result = reload( me, step, row );
+        }
+        else if( what == "show" )
+        {
+            const int board = FpLibBoard( me );
+
+            if( !canvas.viewer )
+                canvas.viewer = ViewerCreate( board, 400, 300 );
+
+            result = { { "ok", FpLibShow( me, footprintNamed( me, step.value( "footprint", "" ) ) ) },
+                       { "ops", json::array() } };
+        }
+        else
+        {
+            json edit = step;
+            edit["op"] = what;
+
+            if( step.contains( "footprint" ) )
+                edit["kiid"] = footprintNamed( me, step["footprint"] );
+
+            if( edit.value( "text", "" ) == "$copied" )
+                edit["text"] = canvas.copied;
+
+            result = json::parse( FpLibEdit( me, edit.dump() ) );
+            canvas.copied = result.value( "text", canvas.copied );
+        }
+
+        // Whoever shows a footprint keeps drawing it as others change it
+        for( const auto& [client, shown] : canvases )
+        {
+            if( shown.viewer )
+            {
+                ViewerZoomFit( shown.viewer );
+                ViewerRender( shown.viewer, true );
+            }
+        }
+
+        return result;
+    };
+
+    auto finish = []( int aLib, json& aOut ) { aOut["footprints"] = json::parse( FpLibFootprints( aLib ) ); };
+
+    return RunLibraryScript( calls, aLibraryJson, aScriptJson, run, finish );
+}

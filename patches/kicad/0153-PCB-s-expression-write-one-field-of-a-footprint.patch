@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 21 Dec 2026 20:25:00 -0800
+Subject: [PATCH] PCB s-expression: write one field of a footprint
+
+A field is written inside its footprint, so Format() leaves it out. FormatField() is
+the footprint writer's own code for one, for a host that keeps items one by one.
+
+Assisted-by: Claude Code
+---
+ .../pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp | 24 +++++++++++--------
+ .../pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h   |  4 ++++
+ 2 files changed, 18 insertions(+), 10 deletions(-)
+
+diff --git a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp
+index 52e49908b3ad815809bfd0e0be79e2450c9784bb..6e828f4e3d521e3a9a3a7694d2fa97cfc2029dff 100644
+--- a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp
++++ b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp
+@@ -390,6 +390,18 @@ void PCB_IO_KICAD_SEXPR::FormatFootprintLibFile( FOOTPRINT* aFootprint ) const
+ }
+ 
+ 
++void PCB_IO_KICAD_SEXPR::FormatField( const PCB_FIELD* aField ) const
++{
++    m_out->Print( "(property %s %s",
++                  m_out->Quotew( aField->GetUntranslatedName() ).c_str(),
++                  m_out->Quotew( aField->GetText() ).c_str() );
++
++    format( aField );
++
++    m_out->Print( ")" );
++}
++
++
+ void PCB_IO_KICAD_SEXPR::Format( const BOARD_ITEM* aItem ) const
+ {
+     switch( aItem->Type() )
+@@ -1605,16 +1617,8 @@ void PCB_IO_KICAD_SEXPR::format( const FOOTPRINT* aFootprint, bool aInLibFile )
+ 
+     for( const PCB_FIELD* field : aFootprint->GetFields() )
+     {
+-        if( !field )
+-            continue;
+-
+-        m_out->Print( "(property %s %s",
+-                      m_out->Quotew( field->GetUntranslatedName() ).c_str(),
+-                      m_out->Quotew( field->GetText() ).c_str() );
+-
+-        format( field );
+-
+-        m_out->Print( ")" );
++        if( field )
++            FormatField( field );
+     }
+ 
+     if( const COMPONENT_CLASS* compClass = aFootprint->GetStaticComponentClass() )
+diff --git a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h
+index 2103b07a2e00248f2e9216de46fa838661c2f0ae..4b3d1c89d873abbed9b1977e4702a54a04be2368 100644
+--- a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h
++++ b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h
+@@ -461,6 +461,10 @@ public:
+      */
+     void Format( const BOARD_ITEM* aItem ) const;
+ 
++    /// Output \a aField as the property of its footprint. #Format() writes nothing for a field, because its
++    /// footprint does.
++    void FormatField( const PCB_FIELD* aField ) const;
++
+     /**
+      * Output \a aFootprint as a complete footprint library file.
+      *

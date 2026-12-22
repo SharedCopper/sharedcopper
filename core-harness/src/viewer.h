@@ -15,6 +15,8 @@
 #include <set>
 #include <string>
 
+class FOOTPRINT;
+
 namespace SHAREDCOPPER
 {
 /// Create a viewer of the board behind @a aBoardHandle, @a aWidth x @a aHeight pixels, zoomed to
@@ -120,6 +122,9 @@ void ViewerConfigure( int aViewer, const std::string& aJson );
 /// replaced items again (commits move items in the view themselves, through the session's tool
 /// manager).
 void ViewerAfterCommit( int aBoardHandle );
+
+/// A footprint put on a footprint library's board (fp_library.h), drawn on every viewer of it.
+void ViewerAddFootprint( int aBoardHandle, FOOTPRINT* aFootprint );
 
 /// The board's project settings changed (project_pieces.h): every viewer of it loads the nets' colors again and
 /// draws every item again.

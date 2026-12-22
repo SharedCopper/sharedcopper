@@ -203,6 +203,7 @@ add_library( core_harness_sch STATIC
     src/sch_symbols.cpp
     src/sch_tool_state.cpp
     src/sch_viewer.cpp
+    src/library_script.cpp
     src/sym_edit_script.cpp
     src/sym_library.cpp
     src/sym_pin_table.cpp
@@ -275,6 +276,8 @@ add_library( core_harness_common STATIC
     src/design_rules.cpp
     src/footprints.cpp
     src/fp_catalog.cpp
+    src/fp_edit_script.cpp
+    src/fp_library.cpp
     src/global_edit.cpp
     src/harness.cpp
     src/headless_faces.cpp

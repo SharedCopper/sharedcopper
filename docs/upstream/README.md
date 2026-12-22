@@ -217,6 +217,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   the nickname's).
 - **Symbol libraries without a file:** 0143 (the library writer's formatting as `SCH_IO_KICAD_SEXPR_LIB_CACHE::FormatLibrary()`,
   which both kinds of library now use, and `SaveSymbolItem()` for one field, pin, or graphic; nothing written changes).
+- **Footprints without a file:** 0153 (`PCB_IO_KICAD_SEXPR::FormatField()`: one field of a footprint, as the footprint
+  writer's loop writes it; every other item already has `Format()`. Nothing written changes).
 - **The symbol editor's tools without the frame:** 0144 (the selection tool in a library symbol, with a host in place of
   `SYMBOL_EDIT_FRAME`), 0145 (the move, edit, and pin tools and `SCH_COMMIT` on that host, a move going one pointer event
   at a time), 0146 (the pin table's rows, values, numbers, and CSV as functions in `pin_table.cpp`, which the dialog now

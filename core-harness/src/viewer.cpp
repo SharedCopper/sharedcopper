@@ -296,37 +296,42 @@ void setLayerTargets( PCB_VIEW& aView )
 }
 
 
+/// The item and, for a footprint, what is in it.
+void collectDrawable( BOARD_ITEM* aItem, std::vector<VIEW_ITEM*>& aItems )
+{
+    // An item without view layers must not be added: VIEW::Add() stamps the view into it, but
+    // VIEW::Clear() only detaches the items it stored, so freeing the board after the view would
+    // call into the dead view (seen on api_kitchen_sink: "null function" in VIEW::unlinkItem).
+    // pcbnew skips constraints for the same reason.
+    auto drawable = []( BOARD_ITEM* aChild )
+    {
+        return aChild->Type() != PCB_CONSTRAINT_T && !aChild->ViewGetLayers().empty();
+    };
+
+    if( drawable( aItem ) )
+        aItems.push_back( aItem );
+
+    if( aItem->Type() == PCB_FOOTPRINT_T )
+    {
+        static_cast<FOOTPRINT*>( aItem )->RunOnChildren(
+                [&]( BOARD_ITEM* child )
+                {
+                    if( drawable( child ) )
+                        aItems.push_back( child );
+                },
+                RECURSE_MODE::NO_RECURSE );
+    }
+}
+
+
 /// PCB_DRAW_PANEL_GAL::DisplayBoard(): every board item, footprints expanded into their children.
 void addBoard( VIEWER& aViewer )
 {
     BOARD*                   board = aViewer.board;
     std::vector<VIEW_ITEM*> items;
 
-    // An item without view layers must not be added: VIEW::Add() stamps the view into it, but
-    // VIEW::Clear() only detaches the items it stored, so freeing the board after the view would
-    // call into the dead view (seen on api_kitchen_sink: "null function" in VIEW::unlinkItem).
-    // pcbnew skips constraints for the same reason.
-    auto drawable = []( BOARD_ITEM* aItem )
-    {
-        return aItem->Type() != PCB_CONSTRAINT_T && !aItem->ViewGetLayers().empty();
-    };
-
     for( BOARD_ITEM* item : board->GetItemSet() )
-    {
-        if( drawable( item ) )
-            items.push_back( item );
-
-        if( item->Type() == PCB_FOOTPRINT_T )
-        {
-            static_cast<FOOTPRINT*>( item )->RunOnChildren(
-                    [&]( BOARD_ITEM* child )
-                    {
-                        if( drawable( child ) )
-                            items.push_back( child );
-                    },
-                    RECURSE_MODE::NO_RECURSE );
-        }
-    }
+        collectDrawable( item, items );
 
     // The retained scene draws zones from their cached triangulation, as DisplayBoard prepares it
     if( aViewer.retained() )
@@ -357,6 +362,10 @@ void addBoard( VIEWER& aViewer )
         aViewer.decoupling = std::make_unique<SHAREDCOPPER::DECOUPLING_VIEW_ITEM>( board );
         aViewer.view->Add( aViewer.decoupling.get() );
     }
+
+    // The footprint editor has no sheet: it draws the grid and the axes instead
+    if( board->IsFootprintHolder() )
+        return;
 
     DS_PROXY_VIEW_ITEM* sheet = new DS_PROXY_VIEW_ITEM( pcbIUScale, &board->GetPageSettings(),
                                                         board->GetProject(), &board->GetTitleBlock(),
@@ -706,7 +715,8 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
     v->gal->SetWorldUnitLength( WORLD_UNIT_LENGTH );
     v->gal->SetGridVisibility( false );
 
-    v->painter = std::make_unique<PCB_PAINTER>( v->gal, FRAME_PCB_EDITOR );
+    v->painter = std::make_unique<PCB_PAINTER>( v->gal, board->IsFootprintHolder() ? FRAME_FOOTPRINT_EDITOR
+                                                                                    : FRAME_PCB_EDITOR );
 
     v->view = std::make_unique<PCB_VIEW>();
     v->view->SetGAL( v->gal );
@@ -730,6 +740,17 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
     addBoard( *v );
     applyNetColors( *v );
     applyVisibility( *v );
+
+    // The footprint editor's axes, and its grid from the start: a footprint is placed by its origin
+    if( board->IsFootprintHolder() )
+    {
+        v->options.m_axesEnabled = true;
+        v->options.NotifyChanged();
+        v->gal->SetGridVisibility( true );
+
+        if( v->gpu )
+            v->gpu->SetDrawGrid( true );
+    }
 
     // Commits on this board (local edits, remote ops) update this view, as pcbnew's canvas
     SHAREDCOPPER::SetSessionView( aBoardHandle, v->view.get() );
@@ -812,6 +833,26 @@ void SHAREDCOPPER::ViewerResize( int aViewer, int aWidth, int aHeight )
 }
 
 
+/// FOOTPRINT_EDIT_FRAME::GetDocumentExtents(): a footprint of nothing but texts (a new one) gets room to draw in
+static BOX2I footprintExtents( const FOOTPRINT* aFootprint )
+{
+    bool drawn = aFootprint && ( !aFootprint->Pads().empty() || !aFootprint->Zones().empty() );
+
+    if( aFootprint )
+    {
+        for( const BOARD_ITEM* item : aFootprint->GraphicalItems() )
+            drawn = drawn || ( item->Type() != PCB_TEXT_T && item->Type() != PCB_TEXTBOX_T );
+    }
+
+    if( drawn )
+        return aFootprint->GetBoundingBox( false );
+
+    BOX2I area( { 0, 0 }, { 0, 0 } );
+    area.Inflate( pcbIUScale.mmToIU( 12 ) );
+    return area;
+}
+
+
 void SHAREDCOPPER::ViewerZoomFit( int aViewer )
 {
     VIEWER* v = viewer( aViewer );
@@ -819,7 +860,8 @@ void SHAREDCOPPER::ViewerZoomFit( int aViewer )
     if( !v )
         return;
 
-    BOX2I bbox = v->board->ComputeBoundingBox( false );
+    BOX2I bbox = v->board->IsFootprintHolder() ? footprintExtents( v->board->GetFirstFootprint() )
+                                               : v->board->ComputeBoundingBox( false );
 
     if( bbox.GetWidth() <= 0 || bbox.GetHeight() <= 0 )
     {
@@ -944,6 +986,10 @@ bool SHAREDCOPPER::ViewerRender( int aViewer, bool aForce )
     {
         GAL_DRAWING_CONTEXT ctx( v->gal );
         v->view->ClearTargets();
+
+        if( v->board->IsFootprintHolder() )
+            v->gal->DrawGrid();
+
         v->view->Redraw();
     }
     v->drawMs = msSince( drawStart ) - v->cairo->CompositeMs() - v->cairo->ConvertMs();
@@ -1353,6 +1399,24 @@ void SHAREDCOPPER::ViewerProjectSettingsChanged( int aBoardHandle )
         applyVisibility( *v );
         v->view->UpdateAllItems( KIGFX::ALL );
         v->view->MarkDirty();
+    }
+}
+
+
+void SHAREDCOPPER::ViewerAddFootprint( int aBoardHandle, FOOTPRINT* aFootprint )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->boardHandle != aBoardHandle )
+            continue;
+
+        std::vector<VIEW_ITEM*> items;
+        collectDrawable( aFootprint, items );
+
+        if( v->retained() )
+            v->board->CacheTriangulation();
+
+        v->view->AddBatch( items );
     }
 }
 
