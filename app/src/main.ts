@@ -41,8 +41,9 @@ import type { Me } from "./account-types";
 import { IC } from "./collab/context-menu";
 import { resolveName } from "./collab/identity";
 import { startCollab, type CollabPage } from "./collab/ui";
+import type { LibraryPages } from "./libraries";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
-import { libraryUrl, pageTargetOf, parseRepoPage, userLibraryUrl, type PageTarget, type RepoInfo } from "./repo-urls";
+import { kicadLibraryUrl, libraryUrl, pageTargetOf, parseRepoPage, userLibraryUrl, type LibraryPageKind, type PageTarget, type RepoInfo } from "./repo-urls";
 import { ShortcutsOverlay, typing } from "./shortcuts-overlay";
 import { setFeedbackPage, type Box, type FeedbackSurface } from "./feedback/hooks";
 import { editorFeedbackButton } from "./feedback/button";
@@ -755,6 +756,11 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
   appliedSchTheme = schTheme;
   const repo = repoInfo;
   const dirPath = repo?.projects.find((p) => p.id === info.id)?.dirPath;
+  const libraryPages = (kind: LibraryPageKind): LibraryPages => ({
+    project: (path, part) => (repo && dirPath !== undefined ? libraryUrl(repo.url, kind, dirPath, path, part) : null),
+    user: (path, part) => userLibraryUrl(kind, path, part),
+    kicad: (name, part) => repo && kicadLibraryUrl(repo.url, kind, name, part),
+  });
   project = await openProject({
     client,
     project: info,
@@ -765,11 +771,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     status,
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
-    libraryEditor: {
-      project: (path, symbol) => (repo && dirPath !== undefined ? libraryUrl(repo.url, "symbols", dirPath, path, symbol) : null),
-      user: (path, symbol) => userLibraryUrl("symbols", path, symbol),
-      kicad: (name, symbol) => repo && `${repo.url}/-/symbols?${new URLSearchParams({ kicad: name, ...(symbol ? { symbol } : {}) })}`,
-    },
+    libraryEditor: { symbol: libraryPages("symbols"), footprint: libraryPages("footprints") },
     onRenderer: (r) => {
       if (r.fallback) status("WebGPU unavailable, using software canvas");
     },

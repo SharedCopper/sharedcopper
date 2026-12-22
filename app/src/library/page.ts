@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// What a kind of library brings to the library editor's page (main.ts): how its documents open in the core, its parts
+// (editor.ts PartKind), and its canvas's tools. symbol-page.ts and footprint-page.ts are the two.
+
+import type { CoreClient } from "../client";
+import type { CollabSession } from "../collab/session";
+import type { LibraryPageKind } from "../repo-urls";
+import type { Editor } from "../shortcuts-overlay";
+import type { CanvasTheme, ResolvedThemes } from "../theme";
+import type { BoardView } from "../view";
+import type { LibraryEditor, PartKind, PartRow } from "./editor";
+
+export interface PageDeps {
+  client: CoreClient;
+  status(text: string): void;
+}
+
+/** The page once its canvas and editor are there. */
+export interface PageParts<Row extends PartRow> extends PageDeps {
+  editor: LibraryEditor<Row>;
+  view: BoardView;
+  session: CollabSession | null;
+  stage: HTMLElement;
+  /** Other people's pointers and selections, drawn again. */
+  redrawPeople(): void;
+}
+
+/** The canvas's tools. */
+export interface PageTools {
+  /** The part shown changed, or whether it can be edited did. */
+  refresh(): Promise<unknown>;
+  /** A key pressed on the page; true: it was the tools'. */
+  key(e: KeyboardEvent): boolean;
+  /** Paste text onto the canvas; false: it isn't something the canvas takes, so it's for the list. */
+  paste(text: string): Promise<boolean>;
+  /** What the browser tests reach (window.sharedcopperLibrary). */
+  test?: Record<string, unknown>;
+}
+
+export interface LibraryPage<Row extends PartRow> {
+  /** As its page's address says it. */
+  readonly pages: LibraryPageKind;
+  /** The address's query that names the part shown. */
+  readonly param: string;
+  /** Its tab in the shortcuts dialog. */
+  readonly editor: Editor;
+  readonly session: "symbols" | "footprints";
+  readonly kind: PartKind<Row>;
+  theme(themes: ResolvedThemes): CanvasTheme;
+  /** Open the library in the core: the document's save, or one of KiCad's libraries, which @a kicad fetches (its
+   *  message says which there isn't). Its parts, and the board that draws them (0: none, it has a canvas of its own). */
+  open(from: { save: string } | { kicad: unknown }): Promise<{ rows: Row[]; board: number }>;
+  kicad(name: string): Promise<unknown>;
+  tools(page: PageParts<Row>): Promise<PageTools> | PageTools;
+}
+
+/** One of KiCad's libraries, as the server has it (scripts/symlib/, scripts/fplib/). */
+export async function kicadLibrary<T>(root: string, noun: string, name: string): Promise<T> {
+  const res = await fetch(`/${root}/libs/${encodeURIComponent(name)}.json`);
+  if (res.status === 404) throw new Error(`KiCad has no ${noun} library named ${name}.`);
+  if (!res.ok) throw new Error(`KiCad's library ${name} didn't load (HTTP ${res.status}).`);
+  return (await res.json()) as T;
+}

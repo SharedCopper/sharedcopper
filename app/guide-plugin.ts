@@ -12,7 +12,7 @@ import type { GuidePage, ShortcutSection } from "./src/docs/types";
 
 /** Where operator docs outside the guide (../deploy.md) are read: the repository on GitHub. */
 const REPO_DOCS = "https://github.com/sharedcopper/sharedcopper/blob/master/docs/";
-const SECTIONS = ["Everywhere", "Board editor", "Schematic editor", "Symbol editor"] as const;
+const SECTIONS = ["Everywhere", "Board editor", "Schematic editor", "Symbol editor", "Footprint editor"] as const;
 
 const isGuidePage = (id: string) => /[\\/]docs[\\/]guide[\\/][a-z0-9-]+\.md$/.test(id);
 

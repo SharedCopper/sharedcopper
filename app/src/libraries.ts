@@ -24,18 +24,18 @@ export function pathOf(side: keyof typeof ROOT, uri: string): string | null {
   return m && !m[1].split("/").includes("..") ? m[1] : null;
 }
 
-/** The symbol editor's pages, each at @a symbol if there is one: a project's library by its path, the user's own by its
- *  path, and one of KiCad's. Null: this page is outside a repo. */
+/** The pages of a kind of library's editor, each at @a part if there is one: a project's library by its path, the user's
+ *  own by its path, and one of KiCad's. Null: this page is outside a repo. */
 export interface LibraryPages {
-  project(path: string, symbol?: string): string | null;
-  user(path: string, symbol?: string): string;
-  kicad(name: string, symbol?: string): string | null;
+  project(path: string, part?: string): string | null;
+  user(path: string, part?: string): string;
+  kicad(name: string, part?: string): string | null;
 }
 
 /** The channel a user's pages in this browser tell each other on that their own libraries changed. */
 const CHANNEL = "sharedcopper.libraries";
 
-/** The user's own libraries changed here (the symbol editor): their other pages read them again. */
+/** The user's own libraries changed here (the library editor): their other pages read them again. */
 export function userLibrariesChanged() {
   const channel = new BroadcastChannel(CHANNEL);
   channel.postMessage("changed");

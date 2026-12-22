@@ -94,6 +94,26 @@ export type LibSymbolEdit =
   | { op: "copy"; kiid: string }
   | { op: "paste"; text: string };
 
+/** A footprint as the library's list shows it (fp_library.h FpLibFootprints()). */
+export interface LibFootprintRow {
+  kiid: string;
+  name: string;
+  description: string;
+  keywords: string;
+  pads: number;
+  /** Surface mount, through hole, or neither ("": KiCad's Other). */
+  type: "smd" | "tht" | "";
+}
+
+/** An edit of whole footprints, as the footprint editor's library tree makes it. */
+export type LibFootprintEdit =
+  | { op: "new"; name: string }
+  | { op: "duplicate" | "delete"; kiid: string }
+  | { op: "rename"; kiid: string; name: string }
+  /** As KiCad's clipboard text (EditResult's "text"), and from it. */
+  | { op: "copy"; kiid: string }
+  | { op: "paste"; text: string };
+
 /** The symbol on the symbol editor's canvas ("": none), and its unit and body style. */
 export interface LibSymbolShown {
   kiid: string;
@@ -2887,6 +2907,22 @@ export interface Requests {
   "sharedcopper.symlibdoc.v1.Show": [LibSymbolShown, { shown: LibSymbolShown }];
   /** The symbol editor's View menu; KiCad's defaults are all on but `pinAltIcons`. */
   "sharedcopper.symlibdoc.v1.SetDisplay": [LibSymbolDisplay, Record<string, never>];
+  /**
+   * A footprint library as a document (core-harness/src/fp_library.h), as symlibdoc's Open. The footprint shown is on
+   * a board of its own, `board`, which becomes the open board: attach the "board" surface to draw it, and the board's
+   * tools work on it.
+   */
+  "sharedcopper.fplibdoc.v1.Open": [{ save: string } | { files: Record<string, string> }, { footprints: LibFootprintRow[]; board: number; loadMs: number }];
+  "sharedcopper.fplibdoc.v1.Close": [Record<string, never>, Record<string, never>];
+  "sharedcopper.fplibdoc.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
+  "sharedcopper.fplibdoc.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string; files?: Record<string, string> }];
+  "sharedcopper.fplibdoc.v1.Save": [Record<string, never>, { save: string }];
+  /** The footprints, by name. */
+  "sharedcopper.fplibdoc.v1.Footprints": [Record<string, never>, { footprints: LibFootprintRow[] }];
+  /** An edit of whole footprints; `kiid`: the footprint to show after it. */
+  "sharedcopper.fplibdoc.v1.Edit": [LibFootprintEdit, EditResult & { kiid?: string; text?: string }];
+  /** Show a footprint ("" for none), and zoom to fit it. */
+  "sharedcopper.fplibdoc.v1.Show": [{ kiid: string }, Record<string, never>];
   /** One UI event of the symbol editor's tools, on the symbol shown. */
   "sharedcopper.symtool.v1.Event": [SymToolEvent, SymToolReply];
   /** The same for an event that edits. */

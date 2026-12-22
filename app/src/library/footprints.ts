@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Footprints in the library editor (editor.ts): KiCad's footprint library in the core (sharedcopper.fplibdoc.v1.*), one
+// footprint on the canvas, drawn as KiCad's footprint editor draws it.
+
+import type { CoreClient } from "../client";
+import type { LibFootprintRow } from "../protocol";
+import type { PartEdit, PartKind } from "./editor";
+
+const TYPES: Record<LibFootprintRow["type"], string> = { smd: "Surface mount", tht: "Through hole", "": "Other" };
+
+export class FootprintKind implements PartKind<LibFootprintRow> {
+  readonly noun = "footprint";
+  /** (The core has the footprint shown on a board of its own) */
+  readonly surface = "board" as const;
+  readonly renameNote = "Footprints already placed on boards keep the old name.";
+  readonly newFields = [];
+  readonly drawing = "";
+  /** Another footprint is on the canvas. */
+  onView: () => void = () => {};
+
+  constructor(private readonly client: CoreClient) {}
+
+  async rows() {
+    return (await this.client.request("sharedcopper.fplibdoc.v1.Footprints", {})).footprints;
+  }
+
+  edit(e: PartEdit) {
+    return this.client.request("sharedcopper.fplibdoc.v1.Edit", e);
+  }
+
+  async copy(row: LibFootprintRow) {
+    const r = await this.client.request("sharedcopper.fplibdoc.v1.Edit", { op: "copy", kiid: row.kiid });
+    if (!r.text) throw new Error(r.error ?? "Nothing was copied.");
+    return r.text;
+  }
+
+  async show(row: LibFootprintRow | null) {
+    await this.client.request("sharedcopper.fplibdoc.v1.Show", { kiid: row?.kiid ?? "" });
+    this.onView();
+  }
+
+  bar() {
+    return [];
+  }
+
+  facts(row: LibFootprintRow): [string, string][] {
+    return [
+      ["Description", row.description],
+      ["Keywords", row.keywords],
+      ["Pads", String(row.pads)],
+      ["Type", TYPES[row.type]],
+    ];
+  }
+
+  goWith() {
+    return [];
+  }
+
+  actions() {
+    return [];
+  }
+
+  tag() {
+    return "";
+  }
+}

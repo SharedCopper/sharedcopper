@@ -2,7 +2,7 @@
 //
 // A library's editor, whatever its parts are (plans/symbol-editor.md, "Seams for c"): the list of its parts, the
 // canvas showing one of them, and the edits of whole parts (new, duplicate, copy, paste, rename, delete). What a part is,
-// and how it's drawn and described, comes from a PartKind (symbols.ts; footprints come with M12 c).
+// and how it's drawn and described, comes from a PartKind (symbols.ts, footprints.ts).
 //
 // The editor works on the document itself, as every editor here does: other people's changes show as they arrive, and
 // there is no Save. A library to look at (one of KiCad's) has no session, and nothing in it can be changed.
@@ -69,8 +69,8 @@ export interface EditorDeps<Row extends PartRow> {
   onChange(): void;
   /** The canvas's tools get a key first; true: they took it. */
   toolKey(e: KeyboardEvent): boolean;
-  /** Paste from the browser's clipboard onto the canvas. */
-  toolPaste(text: string): Promise<void>;
+  /** Paste from the browser's clipboard onto the canvas; false: the text is for the list. */
+  toolPaste(text: string): Promise<boolean>;
 }
 
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -114,7 +114,10 @@ export class LibraryEditor<Row extends PartRow> {
       if (!this.editable || t?.closest?.("input, textarea, [contenteditable], dialog") || document.querySelector("dialog[open]")) return;
       e.preventDefault();
       const text = e.clipboardData?.getData("text/plain") ?? "";
-      void (this.inList ? this.pastePart(text) : this.d.toolPaste(text)).catch((err) => this.d.status(String(err)));
+      const paste = async () => {
+        if (this.inList || !(await this.d.toolPaste(text))) await this.pastePart(text);
+      };
+      void paste().catch((err) => this.d.status(String(err)));
     });
     session?.onChange(() => this.changed());
     // (Not a change yet: the page is still being put together)

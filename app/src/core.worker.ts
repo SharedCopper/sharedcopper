@@ -60,6 +60,8 @@ import type {
   PointEditResult,
   LibraryKind,
   LibSymbolDisplay,
+  GridSettings,
+  LibFootprintRow,
   LibSymbolRow,
   SymToolReply,
   LibSymbolShown,
@@ -325,6 +327,16 @@ interface KiCadCore {
   schCollabStateOf(sch: number, kiid: string): string;
   schCollabSave(sch: number): string;
   schListItems(sch: number, file: string, limit: number): string;
+  fpLibLoad(json: string): number;
+  fpLibError(): string;
+  fpLibFree(lib: number): void;
+  fpLibSave(lib: number): string;
+  fpLibApply(lib: number, opsJson: string, capture: boolean): string;
+  fpLibStateOf(lib: number, kiid: string): string;
+  fpLibFootprints(lib: number): string;
+  fpLibEdit(lib: number, json: string): string;
+  fpLibBoard(lib: number): number;
+  fpLibShow(lib: number, kiid: string): boolean;
   symLibLoad(json: string): number;
   symLibError(): string;
   symLibFree(lib: number): void;
@@ -469,6 +481,8 @@ let boardShown = 0;
 let sch = 0;
 /** The open symbol library, one symbol of which the "symbol" surface draws. */
 let symLib = 0;
+/** The open footprint library; `board` is then its board, with the footprint shown. */
+let fpLib = 0;
 let frameCount = 0;
 let frameScheduled = false;
 
@@ -515,6 +529,8 @@ interface SurfaceState {
     diff?: { board: number; before: number; json: string };
     /** The board's geometric constraint tool is up. */
     constraints?: boolean;
+    /** The board's grid (SetGrid). */
+    grid?: GridSettings;
     /** Symbol editor: the symbol shown, and its View menu. */
     symbol?: LibSymbolShown;
     display?: LibSymbolDisplay;
@@ -625,6 +641,27 @@ function closeSymLib() {
   resetSurface(surfaces.symbol);
   symLib = 0;
 }
+
+function needFpLib(): number {
+  if (!fpLib) throw new Error("no footprint library open");
+  return fpLib;
+}
+
+/** A footprint library edit: the core puts the footprint shown on its board again after it, the canvas draws it. */
+function fpEdit<T>(fn: (c: KiCadCore, lib: number) => string): T {
+  const r = JSON.parse(fn(need(), needFpLib())) as T;
+  if (surfaces.board.viewer) scheduleFrame(surfaces.board, true);
+  return r;
+}
+
+function closeFpLib() {
+  if (!fpLib) return;
+  need().fpLibFree(fpLib); // frees its board and viewer too
+  resetSurface(surfaces.board);
+  fpLib = board = 0;
+}
+
+const setGrid = (c: KiCadCore, viewer: number, { size, origin, snap, visible }: GridSettings) => c.viewerSetGrid(viewer, size[0], size[1], origin[0], origin[1], snap, visible);
 
 /** The core's viewer of what a surface draws; with a canvas's key (WebGPU's), 0 when it can't. */
 function createViewer(c: KiCadCore, s: SurfaceState, doc: number, width: number, height: number, key?: number) {
@@ -941,6 +978,45 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     const s = surfaces.symbol;
     s.state.display = { ...s.state.display, ...display };
     need().symViewerSetDisplay(needViewer(s), JSON.stringify(display));
+    scheduleFrame(s, true);
+    return {};
+  },
+
+  "sharedcopper.fplibdoc.v1.Open"(p) {
+    const c = need();
+    closeFpLib();
+    if (board) throw new Error("a board is open");
+    const t = performance.now();
+    fpLib = c.fpLibLoad("save" in p ? p.save : JSON.stringify(p));
+    if (!fpLib) throw new Error(c.fpLibError());
+    board = c.fpLibBoard(fpLib);
+    return { footprints: JSON.parse(c.fpLibFootprints(fpLib)) as LibFootprintRow[], board, loadMs: performance.now() - t };
+  },
+  "sharedcopper.fplibdoc.v1.Close"() {
+    closeFpLib();
+    return {};
+  },
+  "sharedcopper.fplibdoc.v1.Apply"({ ops, capture }) {
+    return fpEdit((c, l) => c.fpLibApply(l, JSON.stringify(ops), capture));
+  },
+  "sharedcopper.fplibdoc.v1.StateOf"({ kiid }) {
+    const r = JSON.parse(need().fpLibStateOf(needFpLib(), kiid)) as { state: string; parent: string; files?: Record<string, string> } | null;
+    return r ? { state: r.state, parent: r.parent, ...(r.files ? { files: r.files } : {}) } : { state: null };
+  },
+  "sharedcopper.fplibdoc.v1.Save"() {
+    return { save: need().fpLibSave(needFpLib()) };
+  },
+  "sharedcopper.fplibdoc.v1.Footprints"() {
+    return { footprints: JSON.parse(need().fpLibFootprints(needFpLib())) as LibFootprintRow[] };
+  },
+  "sharedcopper.fplibdoc.v1.Edit"(request) {
+    return fpEdit((c, l) => c.fpLibEdit(l, JSON.stringify(request)));
+  },
+  "sharedcopper.fplibdoc.v1.Show"({ kiid }) {
+    const c = need();
+    const s = surfaces.board;
+    if (!c.fpLibShow(needFpLib(), kiid)) throw new Error(`no footprint ${kiid}`);
+    if (kiid) c.viewerZoomFit(needViewer(s));
     scheduleFrame(s, true);
     return {};
   },
@@ -1514,8 +1590,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     };
   },
 
-  "sharedcopper.viewer.v1.SetGrid"({ size, origin, snap, visible }) {
-    need().viewerSetGrid(needViewer(), size[0], size[1], origin[0], origin[1], snap, visible);
+  "sharedcopper.viewer.v1.SetGrid"(grid) {
+    setGrid(need(), needViewer(), grid);
+    surfaces.board.state.grid = grid;
     scheduleFrame(surfaces.board, true);
     return {};
   },
@@ -1894,6 +1971,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
       if (symbol) c.symViewerShow(s.viewer, symbol.kiid, symbol.unit, symbol.bodyStyle);
       if (s.state.tools) c.symTool(doc, JSON.stringify(s.state.tools));
     }
+    if (s.id === "board" && s.state.grid) setGrid(c, s.viewer, s.state.grid);
     if (s.id === "sch") {
       // The schematic viewer starts on the root sheet: back to the sheet, highlight and selection shown
       const st = s.state;

@@ -30,7 +30,7 @@ export interface LibraryTablesDeps {
   core: CoreClient;
   /** The open project (null: a board alone, where only the user's own libraries apply). */
   project: { id: string; readOnly(): boolean } | null;
-  /** The library editor's pages. */
+  /** The pages of its kind's editor. */
   editor: LibraryPages;
   official: Record<LibraryKind, Official>;
   /** The name this page goes by (the history's author). */
@@ -380,7 +380,7 @@ export class LibraryTablesDialog {
       toggle("Enabled", "enabled"),
       ...(this.kind === "symbol" ? [toggle("Show in chooser", "visible")] : []),
       ...(r.type === "KiCad" ? [] : [el("span", "cv-tag", r.type === "Table" ? "Nested table" : r.type)]),
-      ...(this.kind === "symbol" ? [this.editorLink(name)] : []),
+      this.editorLink(name),
       order,
     );
     const main = el("div", "lib-main");
@@ -399,7 +399,7 @@ export class LibraryTablesDialog {
     const a = el("a", "lib-open", "Open");
     a.target = "_blank";
     a.rel = "noopener";
-    a.setAttribute("aria-label", `Open ${name} in the symbol editor (new tab)`);
+    a.setAttribute("aria-label", `Open ${name} in the ${this.kind} editor (new tab)`);
     if (href) a.href = href;
     a.hidden = !href;
     return a;
@@ -455,8 +455,9 @@ export class LibraryTablesDialog {
             const line = el("div", "lib-stock-row");
             line.dataset.library = l.name;
             line.append(new Switch(l.name, !mine[l.name]?.disabled, (on) => set(l.name, "disabled", !on)).el);
+            line.append(this.editorLink(l.name, this.deps.editor.kicad(l.name)));
             if (this.kind === "symbol")
-              line.append(this.editorLink(l.name, this.deps.editor.kicad(l.name)), new Switch("Show in chooser", !mine[l.name]?.hidden, (on) => set(l.name, "hidden", !on)).el);
+              line.append(new Switch("Show in chooser", !mine[l.name]?.hidden, (on) => set(l.name, "hidden", !on)).el);
             return line;
           }),
       );

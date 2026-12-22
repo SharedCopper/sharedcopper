@@ -104,7 +104,7 @@ export async function openProject(opts: {
   describe(text: string): void;
   onRenderer(info: RendererInfo): void;
   /** The library editor's pages. */
-  libraryEditor: LibraryPages;
+  libraryEditor: Record<LibraryKind, LibraryPages>;
   /** The schematic arrived from the server, then the core opened it. */
   onStep?(step: "receive" | "open"): void;
 }) {
@@ -256,7 +256,7 @@ export async function openProject(opts: {
   drawingBar = new DrawingBar(tools.drawing, $("sch-draw"), $("sch-draw-hint"), $("sch-stage"));
   // eeschema's symbol chooser over the pinned symbol libraries the server serves (/symlib/)
   const symbols = new SymbolLibrary(client, new URL("/symlib/", location.href).href);
-  const chooser = new SymbolChooser(symbols, opts.libraryEditor);
+  const chooser = new SymbolChooser(symbols, opts.libraryEditor.symbol);
   tools.drawing.chooseSymbol = (power) => chooser.choose(power);
   // The Properties panel (eeschema's, in place of its properties dialogs), read again after every op
   let changeSymbols: ChangeSymbolsPanel | null = null;
@@ -392,7 +392,7 @@ export async function openProject(opts: {
     let d = manage.get(kind);
     if (!d) {
       const official = { symbol: symbols, footprint: new FootprintLibrary(client, new URL("/fplib/", location.href).href) };
-      d = new LibraryTablesDialog({ core: client, project: { id: project.id, readOnly: () => session.readOnly }, editor: opts.libraryEditor, official, user: () => opts.user, status: opts.status }, kind);
+      d = new LibraryTablesDialog({ core: client, project: { id: project.id, readOnly: () => session.readOnly }, editor: opts.libraryEditor[kind], official, user: () => opts.user, status: opts.status }, kind);
       manage.set(kind, d);
     }
     void d.open();

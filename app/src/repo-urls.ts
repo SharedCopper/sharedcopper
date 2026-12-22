@@ -14,7 +14,10 @@
 //   /<org>/<repo>/-/symbols/<path>          a symbol library in its editor: its .kicad_sym file or .kicad_symdir
 //                                           folder, by its path in the repo; ?symbol=<name> opens at that symbol
 //   /<org>/<repo>/-/symbols?kicad=<name>    one of KiCad's own symbol libraries, to look at
-//   /settings/symbols/<name>                one of the signed-in user's own symbol libraries (no repo's: theirs alone)
+//   /<org>/<repo>/-/footprints/<path>       a footprint library in its editor: its .pretty folder; ?footprint=<name>,
+//                                           and ?kicad=<name> without a path, as symbols'
+//   /settings/symbols/<name>                one of the signed-in user's own symbol libraries (no repo's: theirs alone),
+//   /settings/footprints/<name>             or footprint libraries
 //
 // The server also answers /-/tree, /-/blob and /-/raw/<ref>/<path> and /<org>/<repo>.git/... (server/src/repo-http.ts).
 // No imports: the server loads this file as it is.
@@ -153,8 +156,11 @@ export function resolvePage(content: RepoContent, rest: string, board: boolean):
 }
 
 /** What /-/<what> calls a kind of library's editor. */
-export type LibraryPageKind = "symbols";
-const LIBRARY_PAGES: readonly string[] = ["symbols"] satisfies LibraryPageKind[];
+export type LibraryPageKind = "symbols" | "footprints";
+/** The query that names the part its page opens at. */
+const LIBRARY_PAGES: Record<LibraryPageKind, string> = { symbols: "symbol", footprints: "footprint" };
+const isLibraryPage = (kind: string): kind is LibraryPageKind => Object.hasOwn(LIBRARY_PAGES, kind);
+const partQuery = (kind: LibraryPageKind, part?: string) => (part ? `?${LIBRARY_PAGES[kind]}=${encodeURIComponent(part)}` : "");
 
 /** A library page's URL, taken apart: the repo's path, and the library's in the repo ("": one of KiCad's, by its query). */
 export interface LibraryPageUrl {
@@ -171,24 +177,29 @@ export function parseLibraryPage(pathname: string): LibraryPageUrl | null {
     return null;
   }
   const dash = parts.indexOf("-");
-  if (dash < 2 || !LIBRARY_PAGES.includes(parts[dash + 1])) return null;
-  return { repo: parts.slice(0, dash).join("/"), kind: parts[dash + 1] as LibraryPageKind, library: parts.slice(dash + 2).join("/") };
+  const kind = parts[dash + 1];
+  if (dash < 2 || !kind || !isLibraryPage(kind)) return null;
+  return { repo: parts.slice(0, dash).join("/"), kind, library: parts.slice(dash + 2).join("/") };
 }
 
 /** The page of the library at @a path in the project whose directory is @a dirPath, in the repo at @a base. */
-export const libraryUrl = (base: string, kind: LibraryPageKind, dirPath: string, path: string, symbol?: string) =>
-  `${base}/-/${kind}/${encodePath(dirPath ? `${dirPath}/${path}` : path)}${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`;
+export const libraryUrl = (base: string, kind: LibraryPageKind, dirPath: string, path: string, part?: string) =>
+  `${base}/-/${kind}/${encodePath(dirPath ? `${dirPath}/${path}` : path)}${partQuery(kind, part)}`;
+
+/** The page of KiCad's own library @a name, in the repo at @a base. */
+export const kicadLibraryUrl = (base: string, kind: LibraryPageKind, name: string, part?: string) =>
+  `${base}/-/${kind}?${new URLSearchParams({ kicad: name, ...(part ? { [LIBRARY_PAGES[kind]]: part } : {}) })}`;
 
 /** The page of the signed-in user's own library at @a path among their files ("libs/<name>": server/src/user-libs.ts). */
-export const userLibraryUrl = (kind: LibraryPageKind, path: string, symbol?: string) =>
-  `/settings/${kind}/${encodeURIComponent(path.replace(/^libs\//, ""))}${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`;
+export const userLibraryUrl = (kind: LibraryPageKind, path: string, part?: string) =>
+  `/settings/${kind}/${encodeURIComponent(path.replace(/^libs\//, ""))}${partQuery(kind, part)}`;
 
-/** The library a page of the user's own libraries opens, by its path among their files, or null: another page. */
-export function parseUserLibraryPage(pathname: string): string | null {
+/** The library a page of the user's own libraries opens, by its kind and its path among their files, or null: another page. */
+export function parseUserLibraryPage(pathname: string): Pick<LibraryPageUrl, "kind" | "library"> | null {
   const m = /^\/settings\/([^/]+)\/([^/]+)\/?$/.exec(pathname);
-  if (!m || !LIBRARY_PAGES.includes(m[1])) return null;
+  if (!m || !isLibraryPage(m[1])) return null;
   try {
-    return `libs/${decodeURIComponent(m[2])}`;
+    return { kind: m[1], library: `libs/${decodeURIComponent(m[2])}` };
   } catch {
     return null;
   }

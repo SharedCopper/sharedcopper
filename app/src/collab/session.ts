@@ -27,8 +27,8 @@
 //
 // One session per document: a board (the core's board, sharedcopper.collab.v1.*), a project's
 // schematic (the core's schematic, sharedcopper.schcollab.v1.*: every sheet of the project in one
-// document, each op naming its sheet file as "parent"), or a symbol library (sharedcopper.symlibdoc.v1.*:
-// an item's parent is its symbol). The rules are the same.
+// document, each op naming its sheet file as "parent"), or a library of symbols or footprints
+// (sharedcopper.symlibdoc.v1.*, sharedcopper.fplibdoc.v1.*: an item's parent is its symbol or footprint). The rules are the same.
 
 import type { CoreClient } from "../client";
 import type { EditResult, OpSource } from "../protocol";
@@ -145,7 +145,8 @@ const touchesProject = (ops: { kiid: string }[]) =>
 const API = {
   board: { apply: "sharedcopper.collab.v1.Apply", stateOf: "sharedcopper.collab.v1.StateOf" },
   schematic: { apply: "sharedcopper.schcollab.v1.Apply", stateOf: "sharedcopper.schcollab.v1.StateOf" },
-  library: { apply: "sharedcopper.symlibdoc.v1.Apply", stateOf: "sharedcopper.symlibdoc.v1.StateOf" },
+  symbols: { apply: "sharedcopper.symlibdoc.v1.Apply", stateOf: "sharedcopper.symlibdoc.v1.StateOf" },
+  footprints: { apply: "sharedcopper.fplibdoc.v1.Apply", stateOf: "sharedcopper.fplibdoc.v1.StateOf" },
 } as const;
 
 /** Inverse of an op, against whatever the item is now (see "Undo" in the design doc). */
@@ -385,7 +386,7 @@ export class CollabSession {
   /** "This board was deleted. …" (or the project that took it), for the page. */
   deletedText() {
     if (this.doc.startsWith("ulib:")) return "This library was removed from your libraries.";
-    return deletedNotice(this.deleted?.what?.kind ?? (this.kind === "schematic" ? "project" : this.kind));
+    return deletedNotice(this.deleted?.what?.kind ?? (this.kind === "schematic" ? "project" : this.kind === "board" ? "board" : "library"));
   }
 
   /** Let go of the socket (closing it if it isn't), without reacting to anything it still does. */
