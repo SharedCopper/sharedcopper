@@ -2,7 +2,7 @@
 // The library editor's URLs (src/repo-urls.ts): what they name, and that a link comes apart the way it was made.
 
 import { expect, test } from "bun:test";
-import { libraryProjects, libraryUrl, parseLibraryPage, parseRepoPage } from "../../src/repo-urls";
+import { kicadLibraryUrl, libraryProjects, libraryUrl, parseLibraryPage, parseRepoPage, parseUserLibraryPage, userLibraryUrl } from "../../src/repo-urls";
 
 test("a library's page", () => {
   expect(parseLibraryPage("/acme/widget/-/symbols/libs/My%20Parts.kicad_sym")).toEqual({ repo: "acme/widget", kind: "symbols", library: "libs/My Parts.kicad_sym" });
@@ -11,6 +11,8 @@ test("a library's page", () => {
   expect(parseLibraryPage("/acme/widget/-/symbols")).toEqual({ repo: "acme/widget", kind: "symbols", library: "" });
   for (const other of ["/acme/widget", "/acme/widget/-/board", "/acme/widget/-/settings", "/acme/-/symbols/a.kicad_sym", "/", "/acme/widget/-/symbols/%E0%A4%A"])
     expect(parseLibraryPage(other)).toBeNull();
+  expect(parseLibraryPage("/acme/widget/-/footprints/libs/Parts.pretty")).toEqual({ repo: "acme/widget", kind: "footprints", library: "libs/Parts.pretty" });
+  for (const other of ["/acme/widget/-/toString/a", "/acme/widget/-"]) expect(parseLibraryPage(other)).toBeNull();
   // The board editor's pages stay its own
   expect(parseRepoPage("/acme/widget/-/symbols/a.kicad_sym")).toBeNull();
 });
@@ -21,6 +23,16 @@ test("a link comes apart the way it was made", () => {
   expect(page.library).toBe("hw/main/libs/50% off #1.kicad_sym");
   expect(url.searchParams.get("symbol")).toBe("R&D?");
   expect(libraryProjects([{ id: "p", dirPath: "hw/main" }], page.library)).toEqual([{ project: "p", path: "libs/50% off #1.kicad_sym" }]);
+});
+
+test("each kind's own query, and the user's own libraries", () => {
+  expect(libraryUrl("/acme/widget", "footprints", "", "libs/Parts.pretty", "SOT-23")).toBe("/acme/widget/-/footprints/libs/Parts.pretty?footprint=SOT-23");
+  expect(kicadLibraryUrl("/acme/widget", "footprints", "Package_SO", "SOIC-8")).toBe("/acme/widget/-/footprints?kicad=Package_SO&footprint=SOIC-8");
+  expect(kicadLibraryUrl("/acme/widget", "symbols", "Device")).toBe("/acme/widget/-/symbols?kicad=Device");
+  expect(userLibraryUrl("footprints", "libs/My Parts.pretty")).toBe("/settings/footprints/My%20Parts.pretty");
+  expect(parseUserLibraryPage("/settings/footprints/My%20Parts.pretty")).toEqual({ kind: "footprints", library: "libs/My Parts.pretty" });
+  expect(parseUserLibraryPage("/settings/symbols/Mine.kicad_sym")).toEqual({ kind: "symbols", library: "libs/Mine.kicad_sym" });
+  expect(parseUserLibraryPage("/settings/tokens/x")).toBeNull();
 });
 
 test("the nearest project first", () => {

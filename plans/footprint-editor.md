@@ -70,7 +70,8 @@ The core puts the shown footprint on an `FPHOLDER` board with an ordinary board 
 drawing, point editor, and property dialogs then work on it unchanged, and so do the page's tools. The document owns the
 footprint; the board borrows it. Edits are captured by comparing the footprint's items before and after, as in b.
 
-`BOARD_COMMIT` and the tools take `m_isFootprintEditor` from `IsFootprintHolder()` when there is no frame.
+The harness sets the tools' `m_isFootprintEditor` from `IsFootprintHolder()` where it registers them (increment 2), so
+KiCad needs no patch for it.
 
 ### 4. Where it is
 
@@ -87,9 +88,9 @@ footprint; the board borrows it. Edits are captured by comparing the footprint's
 
 ## Increments (each merges alone)
 
-1. **The document and a viewer.** New, duplicate, rename, delete; undo, presence, history; layers; official libraries
+1. **The document and a viewer.** New, duplicate, rename, delete; undo, presence, history; official libraries
    read-only.
-2. **Pads.** Selection, move, rotate, mirror, delete; Add Pad; Pad Properties with padstacks; Copy, Paste, and Push Pad
+2. **Pads.** The layers (which are shown, and the active one); selection, move, rotate, mirror, delete; Add Pad; Pad Properties with padstacks; Copy, Paste, and Push Pad
    Properties; Renumber Pads; the pad table.
 3. **Graphics and fields.** The drawing tools and the point editor; text and fields; the clipboard; the anchor.
 4. **Footprint properties and 3D models.** Footprint Properties (general, clearances, layers, net ties, models with their
@@ -98,16 +99,15 @@ footprint; the board borrows it. Edits are captured by comparing the footprint's
 
 ## Steps for increment 1
 
-- [ ] KiCad patch 0153: format one item of a footprint
-- [ ] KiCad patch: commits and tools know a footprint holder without a frame
-- [ ] Core `fp_library.{h,cpp}`: load, load like, save, export (unchanged files kept), apply, state, edit
-- [ ] Core: the holder board, and capture on it
-- [ ] CLI script op (`core-harness fplib edit`, `fplib export`), bindings, server core
-- [ ] Server: `FootprintLibraryModel`, `LIBRARY_KINDS`, write-outs of changed files only
-- [ ] Worker calls; `library/main.ts` split by kind; the footprint kind; URLs and routes; Open in Manage Footprint
+- [x] KiCad patch 0153: format one field of a footprint
+- [x] Core `fp_library.{h,cpp}`: load, load like, save, export (unchanged files kept), apply, state, edit
+- [x] Core: the holder board, and capture on it
+- [x] CLI script op (`core-harness fplib edit`, `fplib export`), bindings, server core
+- [x] Server: `FootprintLibraryModel`, `LIBRARY_KINDS`, write-outs of changed files only
+- [x] Worker calls; `library/main.ts` split by kind; the footprint kind; URLs and routes; Open in Manage Footprint
       Libraries
-- [ ] `footprint-library-smoke` and `footprint-library` (browser), in `m10-all.sh` and `gate-map.txt`
-- [ ] The guide, `docs/design/collab-protocol.md`, `docs/build/README.md`, `docs/upstream/README.md`
+- [ ] `footprint-editor-smoke` and `footprint-editor` (browser) green; they are in `m10-all.sh` and `gate-map.txt`
+- [x] The guide, `docs/design/collab-protocol.md`, `docs/build/README.md`, `docs/upstream/README.md`
 - [ ] Gemini review; the **full** suite; merge; Build image
 
 ## Findings
