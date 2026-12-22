@@ -269,3 +269,15 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `↑` or `↓` | Show the previous or next symbol |
 | `PageUp` or `PageDown` | Move 10 symbols |
 | `Home` or `End` | Show the first or last symbol |
+
+## Footprint editor
+
+### Footprint list
+
+| Keys | Action |
+|---|---|
+| `↑` or `↓` | Show the previous or next footprint |
+| `PageUp` or `PageDown` | Move 10 footprints |
+| `Home` or `End` | Show the first or last footprint |
+| `Ctrl+C` | Copy the footprint |
+| `Ctrl+V` | Paste a footprint |

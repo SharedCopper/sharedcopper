@@ -321,6 +321,17 @@ bash scripts/library-editor-test.sh cairo webgpu   # server unit tests, then two
                                        # KiCad's own libraries, and phone width
 ```
 
+**Footprint editor** ([plan](../../plans/footprint-editor.md)): a footprint library as a live document (M12 c; KiCad
+patch 0153), in the core (`core-harness/src/fp_library.h`), and on the symbol editor's server code and page
+(`app/src/library/footprint-page.ts`):
+
+```bash
+bash scripts/library-editor/smoke.sh footprints   # as the symbol editor's, with 17 footprint libraries
+                                       # -> build/footprint-editor/summary.txt
+bash scripts/footprint-editor-test.sh cairo webgpu   # two browsers: as the symbol editor's (they share
+                                       # app/test/library-harness.mjs), and files nobody changed keep every byte
+```
+
 **Decoupling links** ([plan](../../plans/decoupling-links.md)): the "Decouples" field drawn as a line from each bypass
 capacitor to its part's pin (`core-harness/src/decoupling.h`), and the schematic suggester
 (`app/src/collab/schematic.ts`, `decoupling.ts`):

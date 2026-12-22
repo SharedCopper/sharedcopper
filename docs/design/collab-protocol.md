@@ -351,25 +351,31 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
 - Undo and redo are the board's (per user, inverse ops against the current state; an `add` inverse
   carries the item's sheet file).
 
-## Symbol libraries
+## Libraries
 
 A symbol library of a project is one more document, `lib:<project id>/<path>` (M12 b, `plans/symbol-editor.md`): the
 path of its `.kicad_sym` file or `.kicad_symdir` folder in the project. It is made the first time someone opens it, and
-its access is the project's repo's.
+its access is the project's repo's. A footprint library (M12 c, `plans/footprint-editor.md`) is one too, at the path of
+its `.pretty` folder. What is said of symbols below goes for footprints but where it says otherwise.
 
 - **Items**: a symbol (type `LIB_SYMBOL`: its name, parent, flags, units, body styles, keywords, filters, and embedded
   files), and each of its fields, pins, shapes, texts, and text boxes, with the symbol as the op's `parent`. An item's
   state is a `(symbol ...)` holding only that item, written by KiCad's library writer, so it carries its unit and body
   style. A symbol's add and remove carry its items in `files`.
+- **A footprint library's items** (`core-harness/src/fp_library.h`): a footprint (type `FOOTPRINT`: its name, texts,
+  attributes, clearances, 3D models, and embedded files), and each of its fields, pads, shapes, texts, tables, zones,
+  groups, and so on, with the footprint as `parent`. An item's state is a `(footprint ...)` holding only that item. The
+  save's files have the items' UUIDs; beside them are the footprints' own, and the fields' ordinals.
 - **Ids**: a library file has no UUIDs, so the document's save is JSON: the files' text, and each symbol's KIID with its
   items' KIIDs by the hash of their state. Every copy loads the same ids from it.
 - **The project's file follows the document** (`server/src/library-docs.ts`): an import with the source `Library edits`,
   20 s after the last edit and at least every 5 minutes, and before a download, a git fetch or push, a mirror sync, or
-  an import of library files. It is written for KiCad 10 unless that would lose something. `library.json` beside the
+  an import of library files. It is written for KiCad 10 unless that would lose something. A `.pretty` folder's file whose
+  footprint nobody changed keeps its bytes. `library.json` beside the
   journal records which seq the file holds, so a crash between the two is told apart from someone else's change.
 - **An import, push, or Manage Symbol Libraries save** of a library that has a document comes into it as one group,
   computed as an import of the sheets is: symbols matched by name, items by state, then fields by name and pins by unit,
-  body style, and number. A library removed from the project closes its document (`deleted`, kind `library`).
+  body style, and number (a footprint's by UUID, then by state, then pads by number and fields by name). A library removed from the project closes its document (`deleted`, kind `library`).
 - **Presence** carries the shown symbol's KIID as `sheet`, and its unit and body style as `drawing` (`2/1`): cursors,
   selection boxes, and drags show only to people looking at the same drawing.
 - **History**: `/api/projects/<id>/library/history?path=<path>`, as the schematic's.

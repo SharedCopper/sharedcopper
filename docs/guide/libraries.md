@@ -60,10 +60,11 @@ To update a library, add its new version with the same file or folder name. It r
 
 If there are library files that aren't in the table, the dialog lists them with a button to add each one.
 
-### Open a symbol library
+### Open a library
 
 In **Manage Symbol Libraries**, click **Open** in a row to open that library in the [symbol editor](#symbol-editor), in
-a new tab. Add and save a new library before you open it.
+a new tab. In **Manage Footprint Libraries**, it opens in the [footprint editor](#footprint-editor). Add and save a new
+library before you open it.
 
 - The project's libraries are under **This Project**.
 - Your own libraries are under **All My Projects**. Only you can open them.
@@ -226,6 +227,29 @@ give a derived symbol another parent, type part of the new parent's name in **De
   visibility, the size and style, and the position. It can also remove fields that the parent doesn't have.
 - **Flatten Symbol** gives the symbol its own copy of the parent's pins and graphics. It isn't derived anymore, and
   later changes to the parent don't affect it.
+
+## Footprint editor
+
+The footprint editor shows one library: its footprints on the left, the footprint you pick on the canvas, and its
+details on the right. Finding, zooming, saving, **Undo**, and **History** work as in the
+[symbol editor](#symbol-editor), and everyone with the library open sees each change as it happens. The lines
+through the canvas cross at the footprint's anchor, the point that places it on a board.
+
+You can work with whole footprints:
+
+- **New Footprint…** makes an empty footprint with the name you enter.
+- **Duplicate** copies a footprint with everything in it, under the same name with `_copy` added.
+- **Copy** (`Ctrl+C` in the list) puts a footprint on the clipboard. **Paste Footprint** (`Ctrl+V` in the list) adds it
+  to the library that's open. It works between projects and with desktop KiCad, and it's how to get an editable copy of
+  a footprint from one of KiCad's own libraries.
+- **Rename…** changes a footprint's name in the library. Footprints already placed on boards keep the old name.
+- **Delete…** removes a footprint. A library needs at least one, so you can't delete the last.
+
+Each footprint is a file of its own in the library's `.pretty` folder. Only the files of footprints you change are
+written again.
+
+Footprints already on a board don't change when their library does. To refresh one, select it on
+the board and click [Update](board-editor.md#updating-and-changing-footprints).
 
 ## Share a project that uses your own libraries
 
