@@ -205,9 +205,12 @@ step({ op: "areaMove", x: fx + fw + pad, y: fy + fh + pad, label: "window" }, { 
 step({ op: "areaEnd", x: fx + fw + pad, y: fy + fh + pad, label: "window takes the footprint" }, { includes: [F.fp.kiid], excludes: [F.pad.kiid, F.ref.kiid] });
 step({ op: "cancel" });
 step({ op: "dragStart", x: fx + fw + pad, y: fy - pad, mods: 0, label: "drag right to left" }, { action: "area" });
-step({ op: "areaMove", x: fx + fw / 2, y: fy + fh / 2, label: "crossing (direction latched from the previous event)" });
+step({ op: "areaMove", x: fx + fw / 2, y: fy + fh / 2, label: "crossing, from the first event" }, { mode: "touching" });
 step({ op: "areaMove", x: fx + fw / 2 - 1, y: fy + fh / 2 + 1, label: "crossing" }, { mode: "touching" });
 step({ op: "areaEnd", x: fx + fw / 2 - 1, y: fy + fh / 2 + 1, label: "crossing takes what it touches" }, { includes: [F.fp.kiid] });
+step({ op: "cancel" });
+step({ op: "dragStart", x: fx + fw + pad, y: fy - pad, mods: 0, label: "right to left again" }, { action: "area" });
+step({ op: "areaEnd", x: fx + fw / 2, y: fy + fh / 2, label: "a drag that came as one event" }, { includes: [F.fp.kiid] });
 step({ op: "set", kiids: [F2.fp.kiid] });
 step({ op: "dragStart", x: fx - pad, y: fy - pad, mods: SHIFT, label: "Shift+drag adds" }, { action: "area" });
 step({ op: "areaMove", x: fx + fw + pad, y: fy + fh + pad }, { additive: true });

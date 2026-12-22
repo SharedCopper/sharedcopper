@@ -510,7 +510,7 @@ try {
     await A.page.keyboard.press("Escape");
     const q = await toClient(A, F.body);
     await A.page.mouse.dblclick(q.x, q.y);
-    await A.page.waitForTimeout(400);
+    await waitIn(A, () => document.activeElement?.id === "prop-reference", null).catch(() => {});
     const focused = await ev(A, () => document.activeElement?.id);
     const propsShown = await ev(A, () => !document.getElementById("props").hidden);
     const selected = await sel(A);

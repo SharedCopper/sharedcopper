@@ -279,6 +279,9 @@ json SCH_TOOL_STATE::AreaMove( double aX, double aY )
     if( !areaActive )
         return Reply();
 
+    // KiCad takes the direction (inside or touching) from where the previous drag event left the area. The page sends
+    // the newest position only, so a fast drag may be one event: the second update has the first one's
+    sel->AreaUpdate( areaOrigin, toIU( aX, aY ) );
     const KIGFX::PREVIEW::SELECTION_AREA& area = sel->AreaUpdate( areaOrigin, toIU( aX, aY ) );
     json j = Reply();
     j["mode"] = area.GetMode() == SELECTION_MODE::TOUCHING_RECTANGLE ? "touching" : "inside";
@@ -293,7 +296,7 @@ json SCH_TOOL_STATE::AreaEnd( double aX, double aY )
 {
     if( areaActive )
     {
-        sel->AreaUpdate( areaOrigin, toIU( aX, aY ) );
+        AreaMove( aX, aY );
         sel->AreaEnd();
         areaActive = false;
     }

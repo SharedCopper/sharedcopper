@@ -845,6 +845,11 @@ std::string SHAREDCOPPER::SelectionAreaMove( int aBoard, double aX, double aY )
     VECTOR2I origin = s->areaOrigin;
 
     GetSessionControls( aBoard )->SetMouse( VECTOR2D( aX, aY ) );
+
+    // KiCad takes the direction (inside or touching) from where the previous drag event left the area. The page sends
+    // the newest position only, so a fast drag may be one event: the area is there first
+    s->area.SetOrigin( origin );
+    s->area.SetEnd( pt( aX, aY ) );
     s->tool->UpdateSelectionArea( s->area, origin, pt( aX, aY ) );
 
     json j = reply( *s );
