@@ -113,9 +113,20 @@ KiCad needs no patch for it.
 ## Findings
 
 - `sch-collab.mjs` has about 100 fixed waits. Fixing them isn't small, so its ISSUES.md entry stays.
-- The pinned KiCad writes `.kicad_mod` files as `(kicad_footprint_lib (version 20261217) … (footprint …))`, which KiCad 10
+- The pinned KiCad writes `.kicad_mod` files as `(kicad_footprint_lib (version 20261031) … (footprint …))`, which KiCad 10
   can't open. Every write-out goes through the downgrade writer unless that loses something.
 - `PCB_IO_KICAD_SEXPR::Format()` writes nothing for a field ("handled in the footprint formatter"), hence patch 0153.
+- KiCad writes a text by whether it is in a footprint: the item of a state parsed on its own came out as `gr_text`, which
+  no footprint can hold ("Expecting at, descr, … Got 'gr_text'"). A state's item needs a parent whenever it is written.
+- Old files have items without UUIDs, and each KiCad gives those random ones, so the smoke compares such files without
+  UUIDs, sorted, and checks that every UUID the file did have is kept.
+- KiCad 10.0.8 can't open a footprint that 10.0 can't hold (`metadata.pretty`: "Unable to load library"): it stays in
+  the newer format on purpose, and the page names it.
+- A quick loop on sentinel: a copy of the native tree in `~/ephemeral/SharedCopper/m12c/tree`, mounted at the checkout's
+  path (about 20 s for a change, 25 s for the scripts). Long runs there use `rbuild --detach`: a T3 restart stopped one
+  that wasn't.
+- Gemini 4 Neon on the guide and messages (2026-12-21): most taken. Not taken: sending people to desktop KiCad to edit
+  a footprint's inside, which comes back as a `_copy`.
 
 ## Things not to do
 
