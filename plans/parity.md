@@ -2472,7 +2472,8 @@ Findings (increment h):
   KiCad's pin, drawing, point, and clipboard tools, the pin table, Symbol Properties, and the Symbol Checker (patches 0143
   to 0152). KiCad's own libraries open read-only. The seams for c, and what d still has to do, are in the plan.
 - c. Footprint editor (pcbnew's `FOOTPRINT_EDIT_FRAME` tools): pads and padstacks, graphics, fields,
-  3D model offsets; footprint wizards only where they are not Python.
+  3D model offsets; footprint wizards only where they are not Python. — in progress,
+  [M12c: footprint editor](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:launch:fc8bacf866476380cc3d2a76542aa17367ec02335c91296b6ed2c6ea0fd971d2)
 - d. Library browsers (symbol and footprint viewers), "Save as copy" of a read-only official part
   into a project or team library, Edit in Library from the schematic/board and update back.
 - e. Design blocks (KiCad 9+), if they are in the pinned commit's model.
