@@ -219,15 +219,16 @@ export function diffDocument(model: DocModel, live: number, target: number, copy
       moved,
     });
 
-  // A sheet's add or remove carries its files and the items in them, as a library symbol's does its
+  // A sheet's add or remove carries its files and the items in them, as a library's symbol's or footprint's does its
   // items: those go first, then whatever still differs once they are applied
-  const isSheet = (kiid: string) => rows.get(kiid)?.class === "SCH_SHEET" || rows.get(kiid)?.class === "LIB_SYMBOL";
+  const holders = model.kind === "library" ? ["LIB_SYMBOL", "FOOTPRINT"] : ["SCH_SHEET"];
+  const isSheet = (kiid: string) => holders.includes(rows.get(kiid)?.class ?? "");
   if (ops.some((o) => isSheet(o.kiid))) {
     const sheets = ops.filter((o) => isSheet(o.kiid));
     const scratch = copyLive();
     try {
       const r = JSON.parse(model.apply(scratch, JSON.stringify(sheets), false)) as { ok: boolean; error?: string; index?: number };
-      if (!r.ok) throw new ImportError(422, `the imported ${model.kind === "library" ? "symbols" : "sheets"} do not apply: ${r.error}${which(r, sheets)}`);
+      if (!r.ok) throw new ImportError(422, `the imported ${model.kind === "library" ? "library's items" : "sheets"} do not apply: ${r.error}${which(r, sheets)}`);
       ops = [...sheets, ...opsAgainst(scratch, (k) => !isSheet(k))];
     } finally {
       model.free(scratch);

@@ -14,7 +14,7 @@
 //  - `pending` is what a write-out is about to put there. A crash after the project's file list changed and
 //    before `written` did would otherwise look like someone else's change, and undo the edits made since.
 //
-// Nothing here names a symbol: a footprint library (M12 c) needs its own model and an entry in LIBRARY_KINDS.
+// A kind of library is an entry in LIBRARY_KINDS and a model (model.ts libraryModel()).
 
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -36,8 +36,21 @@ export const WRITE_AFTER_MS = 20_000;
 /** ...and at least this often while it is being edited. */
 export const WRITE_EVERY_MS = 5 * 60_000;
 
-/** The kinds of library that open as documents: one file, or a folder of them. */
-const LIBRARY_KINDS = [{ file: /\.kicad_sym$/i, folder: /\.kicad_symdir$/i }];
+export type LibraryKind = "symbols" | "footprints";
+
+/** The kinds of library that open as documents: a folder of files, or (@a alone) one file. A footprint's file outside a
+ *  .pretty folder is no library to KiCad. */
+const LIBRARY_KINDS: { kind: LibraryKind; file: RegExp; folder: RegExp; alone: boolean }[] = [
+  { kind: "symbols", file: /\.kicad_sym$/i, folder: /\.kicad_symdir$/i, alone: true },
+  { kind: "footprints", file: /\.kicad_mod$/i, folder: /\.pretty$/i, alone: false },
+];
+
+/** A library's path in its project (or among a user's own), and what it is. */
+export interface LibraryPath {
+  path: string;
+  folder: boolean;
+  kind: LibraryKind;
+}
 
 export const libraryDocId = (project: string, path: string) => `${LIB_DOC_PREFIX}${project}/${path}`;
 
@@ -64,11 +77,11 @@ function parseDoc(prefix: string, id: string) {
 }
 
 /** The library a project's file (or a library's own path) belongs to, or null: not in one that opens as a document. */
-export function libraryOf(path: string): { path: string; folder: boolean } | null {
-  for (const kind of LIBRARY_KINDS) {
-    if (kind.folder.test(path)) return { path, folder: true };
-    if (kind.folder.test(posix.dirname(path)) && kind.file.test(path)) return { path: posix.dirname(path), folder: true };
-    if (kind.file.test(path)) return { path, folder: false };
+export function libraryOf(path: string): LibraryPath | null {
+  for (const { kind, file, folder, alone } of LIBRARY_KINDS) {
+    if (folder.test(path)) return { path, folder: true, kind };
+    if (folder.test(posix.dirname(path)) && file.test(path)) return { path: posix.dirname(path), folder: true, kind };
+    if (alone && file.test(path)) return { path, folder: false, kind };
   }
   return null;
 }

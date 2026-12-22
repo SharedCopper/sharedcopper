@@ -1918,8 +1918,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       if (parts.length === 1 && (parts[0] === "login" || parts[0] === "settings" || !slugProblem(parts[0])) && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
       // The operator's terms (terms.ts), where the server has them
       if (terms && parts.length === 1 && (parts[0] === "terms" || parts[0] === "privacy") && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;
-      // A user's own symbol library in its editor (the page asks /api/me/libraries, so the shell says nothing of it)
-      if (parts.length === 3 && parts[0] === "settings" && parts[1] === "symbols" && sendPage(req, res, appDir, "library.html", "shell", cfg.publicUrl)) return;
+      // A user's own library in its editor (the page asks /api/me/libraries, so the shell says nothing of it)
+      if (parts.length === 3 && parts[0] === "settings" && (parts[1] === "symbols" || parts[1] === "footprints") && sendPage(req, res, appDir, "library.html", "shell", cfg.publicUrl)) return;
       if (parts.length === 1 && parts[0] === "new" && sendPage(req, res, appDir, "boards.html", "shell", cfg.publicUrl)) return;
       // The server admins' pages: feedback, and orgs' name requests (each asks its /api/admin/... API, which says
       // who may read it)

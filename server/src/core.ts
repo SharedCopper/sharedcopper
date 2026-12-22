@@ -115,6 +115,18 @@ export interface KiCadCore {
   symLibApply(lib: number, opsJson: string, capture: boolean): string;
   symLibStateOf(lib: number, kiid: string): string;
   symLibItems(lib: number): string;
+  /** A footprint library as a document (core-harness/src/fp_library.h), as a symbol library's. */
+  fpLibLoad(json: string): number;
+  fpLibLoadLike(live: number, json: string): number;
+  fpLibError(): string;
+  fpLibFree(lib: number): void;
+  fpLibSave(lib: number): string;
+  /** Its files for an older KiCad, given the files now (@a current: {name: text} JSON), of which the ones that hold their
+   *  footprint as it is stay: {ok, files?, newer (the footprints only this KiCad can read), entries, error?} JSON. */
+  fpLibExport(lib: number, target: string, current: string): string;
+  fpLibApply(lib: number, opsJson: string, capture: boolean): string;
+  fpLibStateOf(lib: number, kiid: string): string;
+  fpLibItems(lib: number): string;
 }
 
 /** exportOlder's report (core-harness/src/harness.cpp ExportOlder). */

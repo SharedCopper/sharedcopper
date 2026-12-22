@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A user's own symbol libraries as documents (plans/symbol-editor.md, increment 5): "ulib:<user id>/<path>", which only
+// A user's own libraries as documents (plans/symbol-editor.md, increment 5): "ulib:<user id>/<path>", which only
 // that user opens (main.ts docLevel), in several tabs or on several machines at once. As a project's (projects.ts), the
 // library's file (user-libs.ts) follows the document, and the document takes in a file changed any other way:
 //
@@ -32,7 +32,7 @@ import {
   type LibraryRecord,
 } from "./library-docs.ts";
 import { openLibrarySession, planLibrary, type OpenLibrary } from "./library-session.ts";
-import type { SymbolLibraryModel } from "./model.ts";
+import type { LibraryModel } from "./model.ts";
 import type { DocSession } from "./session.ts";
 import type { UserLibraries, UserLibrariesChange, UserLibraryFile } from "./user-libs.ts";
 
@@ -161,7 +161,7 @@ export class UserLibraryDocs {
       if (!now.size) return this.writer.settled(docId);
 
       const seq = doc.seq;
-      const { files, newer } = doc.exportLibrary();
+      const { files, newer } = doc.exportLibrary(now);
       if (newer.length) this.o.log(`library ${path} of user ${user}: written in this KiCad's format, for ${newer.join(", ")}`);
       const pending = { seq, files: filesHash(files) };
       if (filesHash(now) !== pending.files) {
@@ -214,7 +214,7 @@ export class UserLibraryDocs {
           for (const [p, data] of change.files) if (libraryOf(p)?.path === path) files.set(posix.basename(p), data);
           const lease = await host.acquire(userLibraryDocId(userId, path));
           if (!lease) continue;
-          const library = { path, dir, doc: lease.doc, model: lease.doc.model as SymbolLibraryModel };
+          const library = { path, dir, doc: lease.doc, model: lease.doc.model as LibraryModel };
           open.push({ lease, library, files });
           // (A file KiCad can't read is refused before anything is saved)
           if (files.size) planLibrary(library, files);

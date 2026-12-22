@@ -33,10 +33,13 @@ import {
 const bytes = (s: string) => new TextEncoder().encode(s);
 
 test("which library a file is in", () => {
-  assert.deepEqual(libraryOf("lib/a.kicad_sym"), { path: "lib/a.kicad_sym", folder: false });
-  assert.deepEqual(libraryOf("lib/b.kicad_symdir/R.kicad_sym"), { path: "lib/b.kicad_symdir", folder: true });
-  assert.deepEqual(libraryOf("lib/b.kicad_symdir"), { path: "lib/b.kicad_symdir", folder: true });
-  for (const other of ["a.kicad_sch", "lib/x.pretty/R.kicad_mod", "sym-lib-table", "a.kicad_sym.bak", "lib/b.kicad_symdir/readme.md"])
+  assert.deepEqual(libraryOf("lib/a.kicad_sym"), { path: "lib/a.kicad_sym", folder: false, kind: "symbols" });
+  assert.deepEqual(libraryOf("lib/b.kicad_symdir/R.kicad_sym"), { path: "lib/b.kicad_symdir", folder: true, kind: "symbols" });
+  assert.deepEqual(libraryOf("lib/b.kicad_symdir"), { path: "lib/b.kicad_symdir", folder: true, kind: "symbols" });
+  assert.deepEqual(libraryOf("lib/c.pretty/R.kicad_mod"), { path: "lib/c.pretty", folder: true, kind: "footprints" });
+  assert.deepEqual(libraryOf("lib/c.pretty"), { path: "lib/c.pretty", folder: true, kind: "footprints" });
+  // (KiCad reads footprints from a .pretty folder only)
+  for (const other of ["a.kicad_sch", "lib/R.kicad_mod", "lib/c.pretty/R.kicad_sym.bak", "sym-lib-table", "a.kicad_sym.bak", "lib/b.kicad_symdir/readme.md"])
     assert.equal(libraryOf(other), null, other);
   const all = new Map([
     ["lib/a.kicad_sym", 1],
@@ -51,7 +54,7 @@ test("which library a file is in", () => {
 });
 
 test("a library document's id", () => {
-  for (const path of ["a.kicad_sym", "lib/a b.kicad_sym", "lib/b.kicad_symdir"])
+  for (const path of ["a.kicad_sym", "lib/a b.kicad_sym", "lib/b.kicad_symdir", "lib/c.pretty"])
     assert.deepEqual(parseLibraryDoc(libraryDocId("p1", path)), { project: "p1", path });
   // (A file inside a folder library isn't a library; the folder is)
   for (const id of ["sch:p1", "p1", "lib:p1", "lib:p1/", "lib:/a.kicad_sym", "lib:p1/a.kicad_sch", "lib:p1/b.kicad_symdir/R.kicad_sym"])
@@ -63,7 +66,7 @@ test("a user's library document's id is never a project's", () => {
   assert.deepEqual(parseUserLibraryDoc(id), { user: "u1", path: "libs/a.kicad_sym" });
   assert.equal(parseLibraryDoc(id), null);
   assert.equal(parseUserLibraryDoc(libraryDocId("u1", "libs/a.kicad_sym")), null);
-  for (const other of ["ulib:u1", "ulib:/a.kicad_sym", "ulib:u1/sym-lib-table", "ulib:u1/libs/F.pretty"]) assert.equal(parseUserLibraryDoc(other), null, other);
+  for (const other of ["ulib:u1", "ulib:/a.kicad_sym", "ulib:u1/sym-lib-table", "ulib:u1/libs/F.pretty/R.kicad_mod"]) assert.equal(parseUserLibraryDoc(other), null, other);
 });
 
 test("the files' hash", () => {

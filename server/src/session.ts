@@ -59,7 +59,7 @@ import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo }
 import type { Jobs, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
 import { autoroute, AutorouteCancelled, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
-import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, SymbolLibraryModel, type DocModel, type ItemSummary } from "./model.ts";
+import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, LibraryModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
 
 export type { JournalEntry } from "./journal.ts";
@@ -533,11 +533,11 @@ export class DocSession {
     }
   }
 
-  /** A library's files for its project, now (SymbolLibraryModel.toFiles). */
-  exportLibrary() {
+  /** A library's files for its project, which has @a now of them (LibraryModel.toFiles). */
+  exportLibrary(now: Map<string, Uint8Array>) {
     if (this.closed) throw new Error(`${this.id} is closed`);
-    if (!(this.model instanceof SymbolLibraryModel)) throw new Error("not a library");
-    return this.model.toFiles(this.h);
+    if (!(this.model instanceof LibraryModel)) throw new Error("not a library");
+    return this.model.toFiles(this.h, now);
   }
 
   /** A board's project file at @a seq (the upload's until a group changed it); null for a schematic. */

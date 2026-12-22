@@ -9,6 +9,7 @@
 
 import type { KiCadCore } from "./core.ts";
 import { typeOfState } from "./history.ts";
+import type { LibraryPath } from "./library-docs.ts";
 
 export type DocKind = "board" | "schematic" | "library";
 
@@ -247,77 +248,80 @@ export class SchematicModel implements DocModel {
 /** Released KiCad's file format, which a library is written in when that loses nothing. */
 const RELEASED = "10.0";
 
-/** What a library's file is written as (SymLibExport). */
+/** What a library's files are written as. */
 export interface LibraryExport {
   files: Map<string, Uint8Array>;
-  /** The features that keep it in this KiCad's own format, which released KiCad can't open ([]: none, it opens). */
+  /** What keeps some of it in this KiCad's own format, which released KiCad can't open ([]: nothing, it opens). */
   newer: string[];
 }
 
+interface LibraryCalls {
+  load: (json: string) => number;
+  loadLike: (live: number, json: string) => number;
+  error: () => string;
+  free: (h: number) => void;
+  save: (h: number) => string;
+  apply: (h: number, opsJson: string, capture: boolean) => string;
+  stateOf: (h: number, kiid: string) => string;
+  items: (h: number) => string;
+}
+
 /**
- * A symbol library: one .kicad_sym file, or a .kicad_symdir folder of them. Its save holds the files' text and the
- * KIIDs that KiCad's files don't have. What reads or writes the project's files is library-docs.ts.
+ * A library: one file, or a folder of them. Its save holds the files' text and the KIIDs that KiCad's files don't
+ * have. What reads or writes the project's files is library-docs.ts.
  */
-export class SymbolLibraryModel implements DocModel {
+export abstract class LibraryModel implements DocModel {
   readonly kind = "library" as const;
-  private readonly core: KiCadCore;
-  readonly folder: boolean;
+  protected readonly core: KiCadCore;
+  private readonly calls: LibraryCalls;
 
-  constructor(core: KiCadCore, folder: boolean) {
+  constructor(core: KiCadCore, calls: LibraryCalls) {
     this.core = core;
-    this.folder = folder;
+    this.calls = calls;
   }
 
-  private json(files: Map<string, Uint8Array>) {
-    return JSON.stringify({ files: Object.fromEntries([...files].map(([name, data]) => [name, fromUtf8.decode(data)])), folder: this.folder });
+  /** What the core reads the library's files as. */
+  protected json(files: Map<string, Uint8Array>): string {
+    return JSON.stringify({ files: Object.fromEntries([...files].map(([name, data]) => [name, fromUtf8.decode(data)])) });
   }
+
+  /** The library's files for the project, which has @a now: as released KiCad reads them, or in this KiCad's format
+   *  where they use something released KiCad doesn't have. */
+  abstract toFiles(h: number, now: Map<string, Uint8Array>): LibraryExport;
 
   private opened(h: number) {
-    if (!h) throw new Error(this.core.symLibError());
+    if (!h) throw new Error(this.calls.error());
     return h;
   }
 
   /** The library's files, by their names in it, as a new document; throws KiCad's message. */
   fromFiles(files: Map<string, Uint8Array>) {
-    return this.opened(this.core.symLibLoad(this.json(files)));
+    return this.opened(this.calls.load(this.json(files)));
   }
 
   /** The library's files as they are now, their items under the ids document @a live has for them. */
   fromFilesLike(live: number, files: Map<string, Uint8Array>) {
-    return this.opened(this.core.symLibLoadLike(live, this.json(files)));
-  }
-
-  /** The library's files for the project: as released KiCad reads them, or in this KiCad's format when it uses
-   *  something released KiCad doesn't have. */
-  toFiles(h: number): LibraryExport {
-    type Report = { ok: boolean; files?: Record<string, string>; lossy: boolean; entries: { bucket: string; feature: string }[]; error?: string };
-    let r = JSON.parse(this.core.symLibExport(h, RELEASED, false)) as Report;
-    const newer = r.ok ? [] : r.entries.filter((e) => e.bucket !== "keep").map((e) => e.feature);
-    // (An export that failed for another reason isn't one that lost something)
-    if (!r.ok && !newer.length) throw new Error(`the library's export failed: ${r.error}`);
-    if (!r.ok) r = JSON.parse(this.core.symLibExport(h, "", false)) as Report;
-    if (!r.ok || !r.files) throw new Error(`the library's export failed: ${r.error}`);
-    return { files: new Map(Object.entries(r.files).map(([name, text]) => [name, utf8.encode(text)])), newer };
+    return this.opened(this.calls.loadLike(live, this.json(files)));
   }
 
   load(data: Uint8Array) {
-    return this.opened(this.core.symLibLoad(fromUtf8.decode(data)));
+    return this.opened(this.calls.load(fromUtf8.decode(data)));
   }
 
   save(h: number) {
-    return utf8.encode(this.core.symLibSave(h));
+    return utf8.encode(this.calls.save(h));
   }
 
   apply(h: number, opsJson: string, capture: boolean) {
-    return this.core.symLibApply(h, opsJson, capture);
+    return this.calls.apply(h, opsJson, capture);
   }
 
   stateOf(h: number, kiid: string) {
-    return JSON.parse(this.core.symLibStateOf(h, kiid)) as { state: string; fp?: string; parent: string; files?: Record<string, string> } | null;
+    return JSON.parse(this.calls.stateOf(h, kiid)) as { state: string; fp?: string; parent: string; files?: Record<string, string> } | null;
   }
 
   items(h: number) {
-    return JSON.parse(this.core.symLibItems(h)) as ItemRow[];
+    return JSON.parse(this.calls.items(h)) as ItemRow[];
   }
 
   fingerprint(h: number, kiid: string) {
@@ -330,6 +334,78 @@ export class SymbolLibraryModel implements DocModel {
   }
 
   free(h: number) {
-    this.core.symLibFree(h);
+    this.calls.free(h);
   }
+}
+
+/** A symbol library: one .kicad_sym file, or a .kicad_symdir folder of them. */
+class SymbolLibraryModel extends LibraryModel {
+  private readonly folder: boolean;
+
+  constructor(core: KiCadCore, folder: boolean) {
+    super(core, {
+      load: (json) => core.symLibLoad(json),
+      loadLike: (live, json) => core.symLibLoadLike(live, json),
+      error: () => core.symLibError(),
+      free: (h) => core.symLibFree(h),
+      save: (h) => core.symLibSave(h),
+      apply: (h, ops, capture) => core.symLibApply(h, ops, capture),
+      stateOf: (h, kiid) => core.symLibStateOf(h, kiid),
+      items: (h) => core.symLibItems(h),
+    });
+    this.folder = folder;
+  }
+
+  protected override json(files: Map<string, Uint8Array>) {
+    return JSON.stringify({ ...(JSON.parse(super.json(files)) as object), folder: this.folder });
+  }
+
+  toFiles(h: number): LibraryExport {
+    type Report = { ok: boolean; files?: Record<string, string>; lossy: boolean; entries: { bucket: string; feature: string }[]; error?: string };
+    let r = JSON.parse(this.core.symLibExport(h, RELEASED, false)) as Report;
+    const newer = r.ok ? [] : r.entries.filter((e) => e.bucket !== "keep").map((e) => e.feature);
+    // (An export that failed for another reason isn't one that lost something)
+    if (!r.ok && !newer.length) throw new Error(`the library's export failed: ${r.error}`);
+    if (!r.ok) r = JSON.parse(this.core.symLibExport(h, "", false)) as Report;
+    if (!r.ok || !r.files) throw new Error(`the library's export failed: ${r.error}`);
+    return { files: new Map(Object.entries(r.files).map(([name, text]) => [name, utf8.encode(text)])), newer };
+  }
+}
+
+/** A footprint library: a .pretty folder, with a file for each footprint. One whose footprint didn't change stays as it
+ *  is, byte for byte, and each is written for released KiCad on its own. */
+class FootprintLibraryModel extends LibraryModel {
+  constructor(core: KiCadCore) {
+    super(core, {
+      load: (json) => core.fpLibLoad(json),
+      loadLike: (live, json) => core.fpLibLoadLike(live, json),
+      error: () => core.fpLibError(),
+      free: (h) => core.fpLibFree(h),
+      save: (h) => core.fpLibSave(h),
+      apply: (h, ops, capture) => core.fpLibApply(h, ops, capture),
+      stateOf: (h, kiid) => core.fpLibStateOf(h, kiid),
+      items: (h) => core.fpLibItems(h),
+    });
+  }
+
+  toFiles(h: number, now: Map<string, Uint8Array>): LibraryExport {
+    const current = Object.fromEntries([...now].map(([name, data]) => [name, fromUtf8.decode(data)]));
+    const r = JSON.parse(this.core.fpLibExport(h, RELEASED, JSON.stringify(current))) as {
+      ok: boolean;
+      files?: Record<string, string>;
+      newer: string[];
+      error?: string;
+    };
+    if (!r.ok || !r.files) throw new Error(`the library's export failed: ${r.error}`);
+    return {
+      // (The bytes of a file that stays, whatever a text made of them would be)
+      files: new Map(Object.entries(r.files).map(([name, text]) => [name, text === current[name] ? now.get(name)! : utf8.encode(text)])),
+      newer: r.newer,
+    };
+  }
+}
+
+/** The model of a library (library-docs.ts libraryOf()). */
+export function libraryModel(core: KiCadCore, library: LibraryPath): LibraryModel {
+  return library.kind === "symbols" ? new SymbolLibraryModel(core, library.folder) : new FootprintLibraryModel(core);
 }

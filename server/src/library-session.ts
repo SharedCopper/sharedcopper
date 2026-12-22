@@ -12,7 +12,7 @@ import { diffDocument, ImportError, type DocPlan } from "./import.ts";
 import type { Jobs } from "./jobs.ts";
 import { DbNameStore, fileDocStorage, hasFileDocBase, writeFileDocBase } from "./journal.ts";
 import { filesHash, libraryOf, readRecord, reconcile, writeRecord } from "./library-docs.ts";
-import { SymbolLibraryModel } from "./model.ts";
+import { libraryModel, type LibraryModel } from "./model.ts";
 import { DocSession } from "./session.ts";
 
 /** A library's open document, with where it is kept. */
@@ -20,7 +20,7 @@ export interface OpenLibrary {
   path: string;
   dir: string;
   doc: DocSession;
-  model: SymbolLibraryModel;
+  model: LibraryModel;
 }
 
 export interface LibrarySessionOptions {
@@ -47,7 +47,7 @@ export interface LibrarySessionOptions {
  */
 export function openLibrarySession(o: LibrarySessionOptions): { session: DocSession; unwritten: boolean } {
   const { path, dir, files, log } = o;
-  const model = new SymbolLibraryModel(o.core, libraryOf(path)!.folder);
+  const model = libraryModel(o.core, libraryOf(path)!);
   const hash = filesHash(files);
   if (!hasFileDocBase(dir, "base.json")) {
     const h = model.fromFiles(files);

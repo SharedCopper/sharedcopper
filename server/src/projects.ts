@@ -81,7 +81,7 @@ import {
 } from "./library-docs.ts";
 import { mainAuthor, openLibrarySession, planLibrary, type OpenLibrary } from "./library-session.ts";
 import { splitRules, withRules } from "./rules.ts";
-import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, SymbolLibraryModel } from "./model.ts";
+import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, type LibraryModel } from "./model.ts";
 import { DocSession } from "./session.ts";
 import { ID_RE, type BoardStore } from "./store.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
@@ -605,11 +605,11 @@ export class ProjectStore {
       const current = await this.readFiles(id, (k) => k !== "board");
 
       const seq = doc.seq;
-      const { files, newer } = doc.exportLibrary();
+      const now = libraryFiles(path, current);
+      const { files, newer } = doc.exportLibrary(now);
       if (newer.length) this.log(`library ${path} of project ${id}: written in this KiCad's format, for ${newer.join(", ")}`);
       const pending = { seq, files: filesHash(files) };
       const { folder } = libraryOf(path)!;
-      const now = libraryFiles(path, current);
       if (filesHash(now) !== pending.files) {
         for (const data of files.values()) await putAddressed(this.blobs, `projects/${id}/blobs`, data);
         // (Before the project's file list changes: library-docs.ts)
@@ -760,7 +760,7 @@ export class ProjectStore {
             taken.add(record.path);
             if (!input.dryRun) await this.writeLibraryLocked(id, record.path);
             const lease = await this.host.acquire(libraryDocId(id, record.path));
-            if (lease) libraries.push({ lease, open: { path: record.path, dir, doc: lease.doc, model: lease.doc.model as SymbolLibraryModel } });
+            if (lease) libraries.push({ lease, open: { path: record.path, dir, doc: lease.doc, model: lease.doc.model as LibraryModel } });
           }
           current = await this.readFiles(id, (k) => k !== "board");
           // (Someone may open another library meanwhile)
