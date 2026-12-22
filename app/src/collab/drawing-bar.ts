@@ -41,7 +41,7 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
   text: ["Click where the text goes (opens Text Properties)", "Click to place the text"],
   textBox: ["Click a corner", "Click the opposite corner (opens Text Box Properties)"],
   table: ["Click a corner", "Move to size the table, then click (opens Table Properties)"],
-  image: ["Click the board to choose an image file", "Click to place the image"],
+  image: ["Click to choose an image file", "Click to place the image"],
   importGraphics: ["Click to place the imported graphics", "Click to place the imported graphics"],
   alignedDimension: ["Click the first point to measure", "Click the second point, then click to place the dimension line"],
   orthogonalDimension: ["Click the first point to measure", "Click the second point, then click to place the dimension line"],

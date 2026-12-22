@@ -483,8 +483,11 @@ export class PcbDrawingTool implements ToolHandler {
     const answer = (data: string | null, name?: string) => {
       if (answered) return;
       answered = true;
-      this.picking = false;
-      void this.serial(() => this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "image", data, name })));
+      void this.serial(() => {
+        // (Not before: the answer to a move that was still waiting asks for the image too, and opened a second picker)
+        this.picking = false;
+        return this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "image", data, name }));
+      });
     };
     input.addEventListener("change", () => {
       const file = input.files?.[0];
