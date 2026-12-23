@@ -161,7 +161,8 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
 - [x] Both routers on esp-xb2-head through KiCad's export, import, and DRC (private results)
 - [x] The router problems in the private results fixed (its own thread), compared again: works (2026-12-23)
 - [x] Push this side (Cameron, 2026-12-22: "push when you think it's working")
-- [ ] A server gets the program (Open questions)
+- [ ] app.sharedcopper.com gets the program: mounted on the host, not in the public image (Cameron, 2026-12-23: yes).
+  Staged in the ops repo (branch `sharedcopper-router`), waiting for its token and the push
 
 ## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
 
@@ -174,8 +175,7 @@ needed there). Telling that thread is Cameron's call.
 
 ## Open questions
 
-1. How does app.sharedcopper.com get SharedCopper Router's program? Recommended: mounted into the container on the host,
-   with `SHAREDCOPPER_ROUTER` naming it. The image is public, so the program does not go in it.
+None.
 
 ## Things not to do
 
