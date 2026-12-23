@@ -2571,6 +2571,33 @@ body > .popup-menu {
   color: var(--text);
 }
 
+.popup-menu .popup-menu-choice {
+  margin: 2px 4px 5px;
+}
+
+.popup-menu .popup-menu-choice button {
+  flex: 1 0 auto;
+  width: auto;
+  justify-content: center;
+  padding: 4px 9px;
+  border-radius: 0;
+  font-size: 11.5px;
+}
+
+.popup-menu .popup-menu-choice button + button {
+  border-left: 1px solid var(--border);
+}
+
+.popup-menu .popup-menu-choice button[aria-checked="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
+.popup-menu .popup-menu-choice button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+
 .popup-menu button.danger {
   color: var(--danger);
 }

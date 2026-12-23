@@ -168,7 +168,8 @@ import { withDoc } from "./doc-host.ts";
 import { JobRunner, type PcbExportOptions, type SchExportKind } from "./jobs.ts";
 import { BoardRenderer, modelsBuildId, Packages3D, readModelsLock, SceneCache } from "./models.ts";
 import { freeroutingFromEnv } from "./router/freerouting.ts";
-import { autoroute } from "./router/router.ts";
+import { autoroute, Routers, type AutorouteOptions, type Router } from "./router/router.ts";
+import { sharedCopperRouterFromEnv } from "./router/sharedcopper.ts";
 import { availableParallelism } from "node:os";
 import { checkGit, DbGitCommitStore, FileGitBridge, GIT_BRANCH } from "./git.ts";
 import { ProjectGitSource } from "./git-source.ts";
@@ -304,13 +305,18 @@ const core = await loadCore(coreOptions);
 // The pinned fonts' index (web/font/fontconfig_web.cpp): a page's core knows every face from it and
 // fetches a font file only when a text first uses it
 const fontIndex = coreOptions.fontsDir ? core.fontIndex() : "";
-// Autorouting (plans/autoroute.md): the router process, if configured; runs share AUTOROUTE_SLOTS
-const router = freeroutingFromEnv(env, availableParallelism(), existsSync);
+// Autorouting (plans/autoroute.md): the routers configured, the default first; runs share AUTOROUTE_SLOTS
+const routers = new Routers([freeroutingFromEnv(env, availableParallelism(), existsSync), sharedCopperRouterFromEnv(env, availableParallelism())]);
+const autorouters = routers.infos;
 const routeSlots = Number(env.AUTOROUTE_SLOTS ?? 1);
 if (!Number.isInteger(routeSlots) || routeSlots < 1)
   throw new Error(`AUTOROUTE_SLOTS must be a whole number, at least 1 (got ${JSON.stringify(env.AUTOROUTE_SLOTS)})`);
-console.log(router ? `autorouting: ${router.name}, ${routeSlots} at a time` : "autorouting: off (FREEROUTING_JAR is not set)");
-const jobs = new JobRunner(coreOptions, router, routeSlots);
+console.log(
+  autorouters.length
+    ? `autorouting: ${autorouters.map((r) => r.name).join(", ")}, ${routeSlots} at a time`
+    : "autorouting: off (neither FREEROUTING_JAR nor SHAREDCOPPER_ROUTER is set)",
+);
+const jobs = new JobRunner(coreOptions, routers, routeSlots);
 // Converting other tools' boards (POST /api/convert), where the core's directory has the importer module
 const importer = importerModule(coreOptions.coreDir);
 const converter = importer ? new Converter({ ...coreOptions, module: importer }) : null;
@@ -969,20 +975,22 @@ async function historyApi(
  */
 async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
-  if (!router) return json(res, 503, { error: "autorouting is not set up on this server" });
+  if (!autorouters.length) return json(res, 503, { error: "autorouting is not set up on this server" });
   // (The router's time is the server's: an account's, where there are accounts, counted for its own org: quotas.ts)
   const viewer = auth ? await viewerOf(req) : null;
   if (auth && !viewer) return json(res, 401, { error: "sign in to autoroute" });
   const own = viewer && accounts && quotas ? await accounts.personalOrg(viewer.userId) : null;
   const runs = own && quotas ? jobs.metered(quotas.orgMeter(own.id)) : jobs;
   let upload: Awaited<ReturnType<typeof readUpload>>;
-  let options: Record<string, unknown> = {};
+  let options: AutorouteOptions = {};
+  let router: Router;
   try {
     const form = await readForm(req);
     upload = await uploadFrom(form);
     const o = form.get("options");
-    if (typeof o === "string" && o.trim()) options = JSON.parse(o) as Record<string, unknown>;
+    if (typeof o === "string" && o.trim()) options = JSON.parse(o) as AutorouteOptions;
     if (!options || typeof options !== "object" || Array.isArray(options)) throw bad(400, "options: expected a JSON object");
+    router = routers.pick(options);
   } catch (e) {
     return json(res, (e as { status?: number }).status ?? 400, { error: String((e as Error).message ?? e) });
   }
@@ -1825,7 +1833,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       boards: store ? store.count() : fileDocs.size,
       projects: projects ? projects.count() : 0,
       open: host.openIds().length,
-      autoroute: router?.name ?? null,
+      autoroute: autorouters[0]?.name ?? null,
+      autorouters,
       convert: converter !== null,
     });
   }

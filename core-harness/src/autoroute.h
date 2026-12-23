@@ -33,7 +33,7 @@
 namespace SHAREDCOPPER
 {
 /// The board as a Specctra DSN design. {"ok", "dsn", "ignoreClasses": [names], "routable": [kiids],
-/// "nets": n (nets to route), "report": [{"severity", "text"}], "ms"}, or {"ok": false, "error"}.
+/// "nets": n (nets to route), "minTrackWidth": mm (the board's: Board Setup > Constraints), "report": [{"severity", "text"}], "ms"}, or {"ok": false, "error"}.
 std::string AutorouteExportDsn( int aBoard, const std::string& aOptionsJson );
 
 /// Apply a router's session (@a aSes, the .ses text) to the board as one commit. Routes only: the

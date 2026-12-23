@@ -42,6 +42,7 @@ import type {
   AutorouteOptions,
   AutorouteProgress,
   AutorouteResult,
+  AutorouterInfo,
   DrcResult,
   ErcResult,
   McadNotice,
@@ -231,6 +232,8 @@ export class CollabSession {
     error?: string;
     applied?: number;
   } | null = null;
+  /** The autorouters the server has, the default first. */
+  autorouters: AutorouterInfo[] = [];
   /** Times this client asked for its run's routes again (the board moved on before they applied). */
   private autorouteReplans = 0;
   /** Everything measured, for the status bar and the tests. */
@@ -864,6 +867,7 @@ export class CollabSession {
     switch (msg.t) {
       case "welcome":
         this.readOnly = !!msg.readOnly;
+        this.autorouters = msg.autorouters ?? [];
         if (this.welcomed) {
           // A reconnect: catch up in turn with everything else that touches the core
           void this.run(() => (this.dragging ? (this.deferred.push(msg), Promise.resolve()) : this.handle(msg)));

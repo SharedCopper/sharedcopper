@@ -354,3 +354,11 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `core-harness import-graphics basic_test.svg '{"scale":1,"layerMode":"current","layer":17}' out.txt`,
   native and `node core-harness.js` (wasm), on sentinel; count `(gr_poly` in each `out.txt`.
 - **Why it matters:** a logo or label drawn as SVG text comes in without its text, where desktop KiCad draws it.
+
+## Autorouters can run tracks over copper text
+
+- **What:** text on a copper layer is not in the design an autorouter gets (KiCad's Specctra export), so tracks and vias
+  can land on it.
+- **Repro:** export the ESP-XB2 head test copy as a Specctra DSN: the "+" beside J2 is copper text on both sides of the
+  board, and the design has nothing there.
+- **Why it matters:** the routes have to be fixed by hand, and copper text can short two nets.

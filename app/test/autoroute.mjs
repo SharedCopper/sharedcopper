@@ -9,9 +9,13 @@
 //   3. a second run, cancelled by Bob from the same menu: both see "cancelled", no router process left
 //   4. the command line (scripts/autoroute/route.ts) routes a board file through this server
 //      (--server) and in its own process (--local)
+//   5. a router the server does not have, or does not know, is an error, on a board and in the API
+// With --router-bin (SharedCopper Router's program) the server has both routers: the menu offers the choice, and 1-4
+// run on SharedCopper Router. Without it the menu offers none, and they run on Freerouting.
 //
 //   node app/test/autoroute.mjs --server server/src/main.ts --core <dir> --fonts <dir> --app <dist>
-//     --jar <freerouting.jar> --board <stripped.kicad_pcb> --cli-board <board.kicad_pcb> --out <dir>
+//     --jar <freerouting.jar> [--router-bin <sharedcopper-router>] --board <stripped.kicad_pcb>
+//     --cli-board <board.kicad_pcb> --out <dir>
 // Writes <out>/results.json; exit status 0 only if every check holds.
 
 import { spawn, execFileSync } from "node:child_process";
@@ -30,6 +34,8 @@ const out = opt("out");
 const board = opt("board");
 const port = Number(opt("port", "8781"));
 const jar = opt("jar");
+const routerBin = opt("router-bin");
+const ours = !!routerBin;
 await mkdir(out, { recursive: true });
 const docDir = join(out, "doc");
 await mkdir(docDir, { recursive: true });
@@ -51,7 +57,7 @@ const server = spawn(
   process.execPath,
   [opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port),
     "--journal", join(out, "journal"), "--doc", `demo=${join(docDir, `${stem}.kicad_pcb`)}`],
-  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FREEROUTING_JAR: jar, AUTOROUTE_THREADS: "8" } },
+  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FREEROUTING_JAR: jar, SHAREDCOPPER_ROUTER: routerBin ?? "", AUTOROUTE_THREADS: "8" } },
 );
 const serverLog = [];
 server.stdout.on("data", (d) => serverLog.push(String(d)));
@@ -68,7 +74,9 @@ await new Promise((resolve, reject) => {
 });
 const base = `http://127.0.0.1:${port}`;
 const health = await (await fetch(`${base}/health`)).json();
-check("health names the router", /^Freerouting \d/.test(health.autoroute ?? ""), health.autoroute);
+check("health names the default router, Freerouting", /^Freerouting \d/.test(health.autoroute ?? ""), health.autoroute);
+const ids = ours ? ["freerouting", "sharedcopper"] : ["freerouting"];
+check("health lists the routers", JSON.stringify(health.autorouters?.map((r) => r.id)) === JSON.stringify(ids), health.autorouters);
 
 const browser = await chromium.launch({ headless: true });
 async function openClient(name) {
@@ -86,13 +94,13 @@ const B = await openClient("Bob");
 const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
 const job = (c) => ev(c, () => window.sharedcopper.collab.session.autorouteJob);
 const routes = (c) => ev(c, async () => (await window.sharedcopper.collab.list("*", 0)).filter((i) => /^PCB_(TRACK|VIA|ARC)$/.test(i.class)).length);
-const until = async (label, f, timeoutMs) => {
+const until = async (label, f, timeoutMs, everyMs = 250) => {
   const end = Date.now() + timeoutMs;
   for (;;) {
     const v = await f();
     if (v) return v;
     if (Date.now() > end) throw new Error(`timed out: ${label}`);
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, everyMs));
   }
 };
 async function converged(label) {
@@ -112,6 +120,29 @@ try {
   const start = await converged("start");
   const routes0 = await routes(A);
   log(`board ${stem}: ${routes0} tracks/vias at seq ${start.seq}`);
+
+  // ---- the menu's choice of router
+  const radios = (c) => c.page.locator(".popup-menu [role=menuitemradio]");
+  const checked = async (c) => (await radios(c).evaluateAll((bs) => bs.filter((b) => b.getAttribute("aria-checked") === "true").map((b) => b.dataset.value))).join();
+  await A.page.click("#autoroute");
+  await A.page.getByRole("menuitem", { name: "Route All Nets" }).waitFor();
+  if (ours) {
+    check("the menu offers both routers, Freerouting checked", (await radios(A).allTextContents()).join() === "Freerouting,SharedCopper Router" && (await checked(A)) === "freerouting");
+    check("the menu opens on its first command", await A.page.getByRole("menuitem", { name: "Route All Nets" }).evaluate((b) => b === document.activeElement));
+    await A.page.keyboard.press("ArrowUp");
+    await A.page.keyboard.press("ArrowRight");
+    check("the keyboard changes the choice", (await checked(A)) === "sharedcopper" && (await radios(A).nth(1).evaluate((b) => b === document.activeElement)));
+    await radios(A).nth(0).click();
+    check("a click changes it back, and the menu stays open", (await checked(A)) === "freerouting");
+    await radios(A).nth(1).click();
+    check("the choice shows its labels whole", await radios(A).evaluateAll((bs) => bs.every((b) => b.scrollWidth <= b.clientWidth)));
+    await A.page.locator(".popup-menu").screenshot({ path: join(out, "menu.png") });
+    await A.page.keyboard.press("Escape");
+    await A.page.click("#autoroute");
+    await A.page.getByRole("menuitem", { name: "Route All Nets" }).waitFor();
+    check("the choice is remembered", (await checked(A)) === "sharedcopper");
+  } else check("the menu offers no choice of one router", (await radios(A).count()) === 0);
+  await A.page.keyboard.press("Escape");
 
   // ---- 1. Alice routes the board from the toolbar
   await menuChoose(A, "Route All Nets");
@@ -133,6 +164,7 @@ try {
   const ja = await job(A);
   log(`routed: ${JSON.stringify({ ...ja.result, ops: ja.result.ops.length })}`);
   check("Bob saw the run's progress", stages.has("route") && [...seen].some((t) => t.includes("by Alice")), { stages: [...stages], texts: [...seen].slice(0, 6) });
+  check("the router asked for ran", new RegExp(ours ? "^SharedCopper Router \\d" : "^Freerouting \\d").test(ja.result.router), ja.result.router);
   check("the routes added tracks", ja.result.added > 0 && ja.applied > 0, { added: ja.result.added, applied: ja.applied });
   const routed = await converged("after the autoroute");
   check("one group", routed.seq === start.seq + 1, { from: start.seq, to: routed.seq });
@@ -153,19 +185,28 @@ try {
   check("undo removes every new track", (await routes(B)) === routes0);
 
   // ---- 3. a run Bob cancels
+  // (SharedCopper Router can be done with a small board before Bob gets to the menu: held still, as it starts, for him)
+  const pids = () => {
+    try {
+      // The router's own process (not this test, whose arguments name the program too)
+      return execFileSync("pgrep", ["-f", ours ? "^\\S*sharedcopper-router .*--progress" : "^\\S*java .*freerouting"], { encoding: "utf8" }).trim().split("\n");
+    } catch {
+      return [];
+    }
+  };
+  if (ours)
+    void until("the router's process", async () => {
+      const [pid] = pids();
+      if (pid) process.kill(Number(pid), "SIGSTOP");
+      return pid;
+    }, 5 * 60 * 1000, 5).catch(() => undefined);
   await menuChoose(A, "Route All Nets");
-  await until("the second run is routing", async () => ["fanout", "route", "optimize"].includes((await job(B))?.progress?.stage), 5 * 60 * 1000);
+  await until("the second run is routing", async () => ["starting", "fanout", "route", "optimize"].includes((await job(B))?.progress?.stage) && pids().length > 0, 5 * 60 * 1000);
   await menuChoose(B, "Cancel Autoroute");
   await until("cancelled on both pages", async () => (await job(A))?.status === "cancelled" && (await job(B))?.status === "cancelled", 60000);
   check("cancelled on both pages", true);
   await new Promise((r) => setTimeout(r, 6000));
-  let left = "";
-  try {
-    // The router's java process (not this test, whose arguments name the jar too)
-    left = execFileSync("pgrep", ["-af", "^\\S*java .*freerouting"], { encoding: "utf8" }).trim();
-  } catch {
-    left = "";
-  }
+  const left = pids().join(" ");
   check("no router process left after cancel", !left, left || undefined);
   const after = await converged("after cancel");
   check("a cancelled run changes nothing", after.seq === undone.seq && after.hash === start.hash);
@@ -174,10 +215,16 @@ try {
   const cli = opt("cli-board");
   for (const mode of ["server", "local"]) {
     const dest = join(out, `cli-${mode}.kicad_pcb`);
-    const argv = [join(process.cwd(), "scripts/autoroute/route.ts"), cli, "--out", dest, "--passes", "2", "--time-limit", "150",
+    const argv = [join(process.cwd(), "scripts/autoroute/route.ts"), cli, "--out", dest, "--time-limit", ours ? "60" : "150",
       "--result", join(out, `cli-${mode}.json`)];
+    if (ours) argv.push("--router", "sharedcopper");
+    else argv.push("--passes", "2");
     if (mode === "server") argv.push("--server", base);
-    else argv.push("--local", "--core", opt("core"), "--jar", jar, "--java", process.env.JAVA, "--threads", "8");
+    else {
+      argv.push("--local", "--core", opt("core"), "--threads", "8");
+      if (ours) argv.push("--router-bin", routerBin);
+      else argv.push("--jar", jar, "--java", process.env.JAVA);
+    }
     const r = await new Promise((resolve) => {
       const p = spawn(process.execPath, argv, { stdio: ["ignore", "pipe", "pipe"] });
       let text = "";
@@ -189,7 +236,23 @@ try {
     const routedText = await readFile(dest, "utf8").catch(() => "");
     const segs = (routedText.match(/\(segment\b/g) ?? []).length;
     const stats = JSON.parse(await readFile(join(out, `cli-${mode}.json`), "utf8").catch(() => "{}"));
-    check(`CLI --${mode} routes the board file`, r.code === 0 && segs > 0, { exit: r.code, segments: segs, ...stats, last: undefined });
+    check(`CLI --${mode} routes the board file`, r.code === 0 && segs > 0 && stats.router?.startsWith(ours ? "SharedCopper Router" : "Freerouting"), { exit: r.code, segments: segs, ...stats, last: undefined });
+  }
+
+  // ---- 5. a router that is not here, one nobody knows, and an option SharedCopper Router does not have
+  const refusals = [[{ router: "topola" }, /unknown router/]];
+  if (ours) refusals.push([{ router: "sharedcopper", passes: 2 }, /does not support a pass limit/]);
+  else refusals.push([{ router: "sharedcopper" }, /not set up on this server/]);
+  for (const [options, why] of refusals) {
+    await ev(A, (o) => window.sharedcopper.collab.session.autoroute(o), options);
+    const j = await until("the run is refused", async () => ((await job(A))?.status === "running" ? null : await job(A)), 30000);
+    check(`on a board, ${JSON.stringify(options)} is an error`, j.status === "error" && why.test(j.error), j.error);
+    const form = new FormData();
+    form.set("pcb", new Blob([await readFile(board)]), basename(board));
+    form.set("options", JSON.stringify(options));
+    const res = await fetch(`${base}/api/autoroute`, { method: "POST", body: form });
+    const text = await res.text();
+    check(`in the API, ${JSON.stringify(options)} is a 400`, res.status === 400 && why.test(text), { status: res.status, text });
   }
 } catch (e) {
   check("ran to the end", false, String(e?.stack ?? e));

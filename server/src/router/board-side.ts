@@ -11,7 +11,7 @@ export function exportDsnOn(c: KiCadCore, board: BoardSnapshot, options: { keepE
   try {
     const r = JSON.parse(c.autorouteExportDsn(h, JSON.stringify(options ?? {}))) as DsnExport & { ok: boolean; error?: string };
     if (!r.ok) throw new Error(`DSN export: ${r.error ?? "failed"}`);
-    return { dsn: r.dsn, ignoreClasses: r.ignoreClasses, routable: r.routable, nets: r.nets, report: r.report };
+    return { dsn: r.dsn, ignoreClasses: r.ignoreClasses, routable: r.routable, nets: r.nets, minTrackWidth: r.minTrackWidth, report: r.report };
   } finally {
     c.freeBoard(h);
   }

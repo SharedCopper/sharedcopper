@@ -10,7 +10,7 @@
 
 import { JobRunner, type DrcJob, type JobMeter } from "../src/jobs.ts";
 
-const jobs = new JobRunner({ coreDir: "" }, null, 1, new URL("./jobs-test-worker.ts", import.meta.url));
+const jobs = new JobRunner({ coreDir: "" }, undefined, 1, new URL("./jobs-test-worker.ts", import.meta.url));
 const job = (stem: string): Promise<{ threadId: number }> =>
   jobs.drc({ pcb: new Uint8Array(), pro: null, stem, seq: 0 } satisfies DrcJob) as Promise<never>;
 const outcome = (p: Promise<{ threadId: number }>) =>

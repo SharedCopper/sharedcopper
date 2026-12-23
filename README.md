@@ -59,9 +59,9 @@ in the app), or press `?` in either editor for keyboard shortcuts.
   request API, and a Node CLI (`scripts/exchange/`) that applies a list of changes to a live board as a collaborator.
 - **Decoupling links** ([plan](plans/decoupling-links.md)): Draw which part (and pin) each bypass capacitor belongs to,
   from a "Decouples" field that a suggester fills in from the project's schematics.
-- **Autoroute** ([usage](docs/deploy.md#autoroute)): Runs stock Freerouting on the server through KiCad's Specctra
-  export and session import. Everyone sees the progress, routes land as one undoable change, and a Node CLI routes a
-  board file without a browser.
+- **Autoroute** ([usage](docs/deploy.md#autoroute)): Runs stock Freerouting (or SharedCopper Router when configured) on
+  the server through KiCad's Specctra export and session import. Everyone sees the progress, routes land as one
+  undoable change, and a Node CLI routes a board file without a browser.
 
 ### Schematic editing
 

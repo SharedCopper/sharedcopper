@@ -9,6 +9,7 @@
 #include "harness.h"
 #include "report_collector.h"
 
+#include <base_units.h>
 #include <board.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
@@ -387,6 +388,7 @@ std::string SHAREDCOPPER::AutorouteExportDsn( int aBoard, const std::string& aOp
                { "ignoreClasses", ignoreClasses },
                { "routable", routable },
                { "nets", netsToRoute },
+               { "minTrackWidth", pcbIUScale.IUTomm( board->GetDesignSettings().m_TrackMinWidth ) },
                { "report", report.Json() },
                { "ms", msSince( start ) } };
     return r.dump();

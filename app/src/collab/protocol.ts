@@ -507,11 +507,29 @@ export interface OpSource {
   seqs?: number[];
 }
 
-/** Autorouting options (plans/autoroute.md; server/src/router/). Every key optional. */
+/** The autorouters SharedCopper knows (server/src/router/): the stock Freerouting, and SharedCopper Router. */
+export type AutorouterId = "freerouting" | "sharedcopper";
+
+/** An autorouter this server has. */
+export interface AutorouterInfo {
+  id: AutorouterId;
+  /** What a choice between routers calls it ("Freerouting"). */
+  label: string;
+  /** With its version ("Freerouting 2.6.0"). */
+  name: string;
+}
+
+/**
+ * Autorouting options (plans/autoroute.md; server/src/router/). Every key optional. A run that asks its
+ * router for something it cannot do is an error (SharedCopper Router: `passes`, `keepExisting: false`,
+ * `optimize: false`).
+ */
 export interface AutorouteOptions {
+  /** Which router (default: the server's first, Freerouting where it has it). One it does not have is an error. */
+  router?: AutorouterId;
   /** Upper limit on the router's passes (Freerouting's autorouter max_passes; default 100). */
   passes?: number;
-  /** Wall-clock budget of the run, seconds (default 15 minutes, at most 2 hours). */
+  /** Wall-clock budget of the run, seconds (default: Freerouting 15 minutes, SharedCopper Router 5; at most 2 hours). */
   timeLimit?: number;
   /** Route only these nets (names); default: every net. */
   nets?: string[];
@@ -597,6 +615,8 @@ export type ServerMessage =
       /** This connection may only watch (the repo's viewer, or signed out on a public repo): its ops are
        *  rejected, and it runs no jobs. Changes while connected come as `access`. */
       readOnly?: boolean;
+      /** A board: the autorouters this server has, the default first (none: autorouting is off). */
+      autorouters?: AutorouterInfo[];
       peers: Peer[];
       presence: Record<string, PresenceState>;
       lastDrc?: DrcResult;

@@ -1,10 +1,10 @@
-# Autoroute: router seam + Freerouting backend
+# Autoroute: router seam, Freerouting and SharedCopper Router
 
 ## Goal
 
 Autorouting in SharedCopper behind a router seam. Backend #1: the stock Freerouting release, run on
-the server as a separate headless process. A Rust/WASM router may become backend #2 later (separate
-research project). Driver: the ESP-XB2 board generator needs headless autorouting; its current path
+the server as a separate headless process. Backend #2 (2026-12-22): SharedCopper Router, our own native
+Rust router (its own project), the same way. Freerouting stays, and stays the default. Driver: the ESP-XB2 board generator needs headless autorouting; its current path
 (`hardware/pcb/tools/autoroute.py`) uses SWIG `pcbnew`, which is forbidden.
 
 Scope (from the brief):
@@ -30,7 +30,13 @@ Scope (from the brief):
 
 ## Decisions already made (don't re-ask)
 
-- Router seam in SharedCopper; Freerouting jar as backend #1; Rust/WASM maybe later (Cameron).
+- Router seam in SharedCopper; Freerouting jar as backend #1 (Cameron).
+- SharedCopper Router as backend #2 over the same Specctra path (Cameron, 2026-12-22). `SHAREDCOPPER_ROUTER` names the
+  program; unset, it is not offered. No fallback between routers: an unknown or missing one, or an option it lacks
+  (passes, reroute, no optimizer), is an error. A run that names no router gets the server's first, Freerouting where
+  it is set up.
+- SharedCopper Router is a separate, private project: its source is not published, and the public image does not have the
+  program. This side is pushed once the router works on esp-xb2-head (Cameron, 2026-12-22). Its results stay out of this repo (`plans/private/autorouter/comparison.md`).
 - Freerouting **v2.6.0** (latest, 2026-11-25), `freerouting-2.6.0.jar`, sha256
   `a2929fe37767a71d119f52ac99a1615a9aa2b0538742fa514ddafd72a7785729` (the release's checksum file
   lists only the CLI bundles; this is the hash of the downloaded release asset). Built by Temurin
@@ -50,7 +56,9 @@ Scope (from the brief):
 
 Seam (server, `server/src/router/`): `Router` interface
 `route(snapshot: {dsn, pro, pcb}, options, onProgress, signal) -> {ses, log, stats}`; backend
-`FreeroutingRouter` spawns java. The board side (DSN out, SES in → ops) is in the core and is
+`FreeroutingRouter` spawns java, `SharedCopperRouter` (`sharedcopper.ts`) the native program, both through
+`process.ts`. `Routers` holds what a server has and picks by the run's `router` option; a board's `welcome` and
+`/health` (`autorouters`) list them, and the menu shows a choice only when there are two. The board side (DSN out, SES in → ops) is in the core and is
 backend-independent: any router that speaks Specctra plugs in; a non-Specctra backend #2 would add
 its own board-side conversion behind the same interface.
 
@@ -82,7 +90,20 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
 6. Done (2026-11-27): image built on sentinel; scripts/autoroute/image-check.sh routes esp-xb2-head through the container (492 added, 76 unconnected at 2 passes); deploy-test.sh passed. Tests: server job + browser e2e (two clients, progress, apply, undo, cancel), CLI on esp-xb2-head;
    docs (README, deploy.md), ESP-XB2 hand-off notes.
 
+7. Backend #2, on branch `router-backend-2`: done, except what waits on the router and on Cameron (Open questions).
+
 ## Findings / gotchas
+
+- **KiCad master (`119b3188ce`, 2026-12-11) exports zones as `(wire (polygon ...) (type protect))`**, no longer as
+  `(plane ...)`, and a rule area with a hole as a keepout with a `(window ...)`. A Specctra router that takes the first
+  for solid copper, or skips the second, routes nothing on a board covered by a GND zone. Not worked around here: a
+  router should read what KiCad writes.
+- KiCad's DSN has no copper text, so a router can run tracks over it (esp-xb2-head: J2's "+"). Freerouting also gets
+  the `.kicad_pcb`. Logged in `ISSUES.md`.
+- A DSN has only the classes' track widths, not the board's minimum: the export gives it beside the design
+  (`minTrackWidth`), and SharedCopper Router gets it as `--min-width`.
+- Freerouting on esp-xb2-head, 2026-12-22 (300 s limit, 8 threads, loaded host): unconnected 107 → 20, 72 vias, DRC
+  violations 92 → 97 (+5 `starved_thermal`), 307 s. `scripts/autoroute/compare.sh` runs both routers and the DRC.
 
 - Pinned KiCad master already has `kicad-cli pcb export specctra` (job `JobExportSpecctraDsn`) and
   an IPC `ImportSpecctraSession` handler. kicad-cli 10 has neither. So the oracle can check our DSN.
@@ -135,6 +156,12 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
   `/healthz` names Freerouting 2.6.0; esp-xb2-head through `POST /api/autoroute` (2 passes) 492
   added, 76 unconnected, as image-check
 - [ ] Route esp-xb2-prog once it is placed
+- [x] Backend #2: server, protocol, API, CLI, menu (2026-12-22; `server/test/router-test.ts`,
+  `SHAREDCOPPER_ROUTER=... scripts/autoroute-test.sh`)
+- [x] Both routers on esp-xb2-head through KiCad's export, import, and DRC (private results)
+- [x] The router problems in the private results fixed (its own thread), compared again: works (2026-12-23)
+- [x] Push this side (Cameron, 2026-12-22: "push when you think it's working")
+- [ ] A server gets the program (Open questions)
 
 ## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
 
@@ -147,7 +174,8 @@ needed there). Telling that thread is Cameron's call.
 
 ## Open questions
 
-None. (`POST /api/autoroute` without a login: decided 2026-11-28, under "Decisions already made".)
+1. How does app.sharedcopper.com get SharedCopper Router's program? Recommended: mounted into the container on the host,
+   with `SHAREDCOPPER_ROUTER` naming it. The image is public, so the program does not go in it.
 
 ## Things not to do
 

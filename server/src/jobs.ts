@@ -9,7 +9,7 @@ import type { CapturedOp, DrcResult, ErcResult } from "../../app/src/collab/prot
 import type { CoreOptions, ExportReport } from "./core.ts";
 import type { McadApplyResult } from "./mcad/board-side.ts";
 import type { McadChange, McadExportOptions, McadModel } from "./mcad/model.ts";
-import { AutorouteCancelled, type BoardSide, type BoardSnapshot, type DsnExport, type Router, type SesImport } from "./router/router.ts";
+import { AutorouteCancelled, type BoardSide, type BoardSnapshot, type DsnExport, Routers, type SesImport } from "./router/router.ts";
 
 export interface DrcJob {
   pcb: Uint8Array;
@@ -185,7 +185,7 @@ export interface JobMeter {
 /** The jobs a document (or a request) runs: JobRunner's, or a view of them counted for someone (JobRunner.metered). */
 export type Jobs = Pick<
   JobRunner,
-  "router" | "boardSide" | "mcad" | "routeSlot" | "drc" | "erc" | "schExport" | "pcbExport" | "pcbModels" | "pcbRender" | "pcbModel" | "fill" | "exportOlder"
+  "routers" | "boardSide" | "mcad" | "routeSlot" | "drc" | "erc" | "schExport" | "pcbExport" | "pcbModels" | "pcbRender" | "pcbModel" | "fill" | "exportOlder"
 >;
 
 /** The global the core runs on (the server's lib has no WebAssembly types). */
@@ -220,8 +220,8 @@ export class JobRunner {
   private readonly pending = new Map<number, Pending>();
   private readonly coreOptions: CoreOptions;
   private readonly workerUrl: URL;
-  /** The autorouter (router/), if this server has one; runs share `routeSlots` at a time. */
-  readonly router: Router | null;
+  /** The autorouters (router/) this server has; runs share `routeSlots` at a time. */
+  readonly routers: Routers;
   private readonly routeSlots: number;
   private routesRunning = 0;
   private readonly routeQueue: (() => void)[] = [];
@@ -229,12 +229,12 @@ export class JobRunner {
   /** @a workerUrl: the job worker's script (tests give a stand-in). */
   constructor(
     coreOptions: CoreOptions,
-    router: Router | null = null,
+    routers = new Routers(),
     routeSlots = 1,
     workerUrl = new URL("./job-worker.ts", import.meta.url),
   ) {
     this.coreOptions = coreOptions;
-    this.router = router;
+    this.routers = routers;
     this.routeSlots = routeSlots;
     this.workerUrl = workerUrl;
   }
@@ -373,7 +373,7 @@ export class JobRunner {
   metered(meter: JobMeter): Jobs {
     const run = <T>(kind: string, job: object) => this.run<T>(kind, job, meter);
     return {
-      router: this.router,
+      routers: this.routers,
       boardSide: this.boardSide,
       mcad: {
         export: (board: BoardSnapshot, options: McadExportOptions = {}) => run<McadModel>("mcadExport", { ...board, mcadOptions: options }),

@@ -1,16 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Router backend #1: Freerouting (https://github.com/freerouting/freerouting, GPL-3.0), the stock
+// Router backend: Freerouting (https://github.com/freerouting/freerouting, GPL-3.0), the stock
 // release jar, run headless as a separate process per job (its command line interface,
 // docs/command_line_arguments.md of the release): the design and the board's KiCad files go into a
 // fresh temporary directory, the session comes back from it, progress is read from its log on stdout.
 // Cancel stops the process. Nothing is sent anywhere: analytics off, no API server.
 
-import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AutorouteCancelled, type AutorouteOptions, type AutorouteProgress, type RouteInput, type RouteResult, type Router } from "./router.ts";
+import { runRouter } from "./process.ts";
+import {
+  AutorouteCancelled,
+  autorouteThreads,
+  timeLimitOf,
+  type AutorouteOptions,
+  type AutorouteProgress,
+  type RouteInput,
+  type RouteResult,
+  type Router,
+} from "./router.ts";
 
 export interface FreeroutingConfig {
   /** The java launcher (a current LTS JRE). */
@@ -25,10 +34,9 @@ export interface FreeroutingConfig {
   threads: number;
 }
 
-/** Defaults the options leave open; a run never goes past MAX_TIME_LIMIT_S. */
+/** Defaults the options leave open. */
 export const DEFAULT_PASSES = 100;
 export const DEFAULT_TIME_LIMIT_S = 15 * 60;
-export const MAX_TIME_LIMIT_S = 2 * 60 * 60;
 
 const hhmmss = (s: number) =>
   [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, "0")).join(":");
@@ -36,7 +44,7 @@ const hhmmss = (s: number) =>
 /** Freerouting's arguments for a run (everything but the launcher and the files). */
 export function freeroutingArgs(cfg: FreeroutingConfig, options: AutorouteOptions, ignoreClasses: string[], userDir: string): string[] {
   const passes = Math.max(1, Math.min(10000, Math.round(options.passes ?? DEFAULT_PASSES)));
-  const limit = Math.max(10, Math.min(MAX_TIME_LIMIT_S, Math.round(options.timeLimit ?? DEFAULT_TIME_LIMIT_S)));
+  const limit = timeLimitOf(options, DEFAULT_TIME_LIMIT_S);
   const args = [
     "--gui.enabled=false",
     "--usage_and_diagnostic_data.disable_analytics=true",
@@ -88,12 +96,18 @@ export function parseFreeroutingLine(line: string): AutorouteProgress | null {
 }
 
 export class FreeroutingRouter implements Router {
+  readonly id = "freerouting";
+  readonly label = "Freerouting";
   readonly name: string;
   private readonly cfg: FreeroutingConfig;
 
   constructor(cfg: FreeroutingConfig) {
     this.cfg = cfg;
-    this.name = `Freerouting ${cfg.version}`;
+    this.name = `${this.label} ${cfg.version}`;
+  }
+
+  refusal() {
+    return null;
   }
 
   async route(input: RouteInput, options: AutorouteOptions, onProgress: (p: AutorouteProgress) => void, signal: AbortSignal): Promise<RouteResult> {
@@ -126,8 +140,7 @@ export class FreeroutingRouter implements Router {
         ...freeroutingArgs(this.cfg, options, input.ignoreClasses, join(dir, "freerouting")),
       ];
       onProgress({ stage: "starting", message: `Starting ${this.name}` });
-      const { code, tail, last } = await this.run(args, dir, onProgress, signal);
-      if (signal.aborted) throw new AutorouteCancelled();
+      const { code, tail, last } = await runRouter(this.cfg.java, args, dir, parseFreeroutingLine, onProgress, signal);
       const text = await readFile(ses, "utf8").catch(() => null);
       if (code !== 0 || !text)
         throw new Error(`${this.name} ${code !== 0 ? `exited with ${code}` : "wrote no session"}: ${tail.slice(-8).join("\n")}`);
@@ -136,50 +149,12 @@ export class FreeroutingRouter implements Router {
       await rm(dir, { recursive: true, force: true });
     }
   }
-
-  private run(args: string[], cwd: string, onProgress: (p: AutorouteProgress) => void, signal: AbortSignal) {
-    return new Promise<{ code: number | null; tail: string[]; last: AutorouteProgress | null }>((resolve, reject) => {
-      const child = spawn(this.cfg.java, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
-      const tail: string[] = [];
-      let last: AutorouteProgress | null = null;
-      let partial = "";
-      const onData = (chunk: Buffer) => {
-        const lines = (partial + chunk.toString("utf8")).split(/\r?\n/);
-        partial = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          tail.push(line);
-          if (tail.length > 40) tail.shift();
-          const p = parseFreeroutingLine(line);
-          if (p) onProgress((last = p));
-        }
-      };
-      child.stdout.on("data", onData);
-      child.stderr.on("data", onData);
-      let killTimer: NodeJS.Timeout | null = null;
-      const abort = () => {
-        child.kill("SIGTERM");
-        killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
-      };
-      signal.addEventListener("abort", abort, { once: true });
-      child.on("error", (e) => {
-        signal.removeEventListener("abort", abort);
-        reject(new Error(`cannot start ${this.cfg.java}: ${e.message}`));
-      });
-      child.on("close", (code) => {
-        signal.removeEventListener("abort", abort);
-        if (killTimer) clearTimeout(killTimer);
-        if (signal.aborted) reject(new AutorouteCancelled());
-        else resolve({ code, tail, last });
-      });
-    });
-  }
 }
 
 /**
- * The router from the environment: FREEROUTING_JAR (the release jar; unset: autorouting is off),
+ * The router from the environment: FREEROUTING_JAR (the release jar; unset: this server does not have it),
  * JAVA (the launcher, required with it), AUTOROUTE_HEAP (-Xmx, default 4g), AUTOROUTE_THREADS
- * (default: one less than the cores). Throws on a bad value.
+ * (autorouteThreads). Throws on a bad value.
  */
 export function freeroutingFromEnv(env: NodeJS.ProcessEnv, cpus: number, exists: (path: string) => boolean): FreeroutingRouter | null {
   const jar = env.FREEROUTING_JAR;
@@ -191,7 +166,5 @@ export function freeroutingFromEnv(env: NodeJS.ProcessEnv, cpus: number, exists:
   if (!version) throw new Error(`FREEROUTING_JAR must name the release jar, freerouting-<version>.jar (got ${JSON.stringify(jar)})`);
   const maxHeap = env.AUTOROUTE_HEAP ?? "4g";
   if (!/^\d+[mg]$/.test(maxHeap)) throw new Error(`AUTOROUTE_HEAP must be like 4g or 2048m (got ${JSON.stringify(maxHeap)})`);
-  const threads = Number(env.AUTOROUTE_THREADS ?? Math.max(1, cpus - 1));
-  if (!Number.isInteger(threads) || threads < 1) throw new Error(`AUTOROUTE_THREADS must be a whole number, at least 1 (got ${JSON.stringify(env.AUTOROUTE_THREADS)})`);
-  return new FreeroutingRouter({ java, jar, version, maxHeap, threads });
+  return new FreeroutingRouter({ java, jar, version, maxHeap, threads: autorouteThreads(env, cpus) });
 }

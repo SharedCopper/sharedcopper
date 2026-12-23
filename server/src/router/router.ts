@@ -6,14 +6,15 @@
 //  - the board side, in KiCad's core (core-harness/src/autoroute.h): the board as a Specctra DSN
 //    design, and a router's Specctra session back onto a board as one capturing commit. KiCad's own
 //    conversion, the same for every router that speaks Specctra.
-//  - a Router: design in, session out, with progress and cancel. Backend #1 is Freerouting, run as a
-//    separate process (freerouting.ts). A router that does not speak Specctra would bring its own
-//    board side behind the same autoroute() call.
+//  - a Router: design in, session out, with progress and cancel. The backends are Freerouting
+//    (freerouting.ts) and SharedCopper Router (sharedcopper.ts), each run as a separate process
+//    (process.ts). A router that does not speak Specctra would bring its own board side behind the
+//    same autoroute() call. Routers holds the ones a server has.
 //
 // autoroute() runs the two halves: export at one snapshot, route, import onto the newest snapshot
 // (a routing run takes minutes; collaborators keep editing meanwhile).
 
-import type { AutorouteOptions, AutorouteProgress, CapturedOp } from "../../../app/src/collab/protocol.ts";
+import type { AutorouteOptions, AutorouteProgress, AutorouterId, AutorouterInfo, CapturedOp } from "../../../app/src/collab/protocol.ts";
 
 export type { AutorouteOptions, AutorouteProgress };
 
@@ -34,6 +35,8 @@ export interface DsnExport {
   routable: string[];
   /** How many nets the router is asked to route. */
   nets: number;
+  /** The board's minimum track width (mm). */
+  minTrackWidth: number;
   report: { severity: string; text: string }[];
 }
 
@@ -62,6 +65,8 @@ export interface RouteInput {
   stem: string;
   dsn: string;
   ignoreClasses: string[];
+  /** The board's minimum track width (mm): a design has only its net classes' widths. */
+  minTrackWidth: number;
   /** The board's .kicad_pro and .kicad_pcb at the export's seq (Freerouting reads KiCad's
    *  minimum widths, clearances and zones from them). */
   pro: Uint8Array | null;
@@ -76,11 +81,58 @@ export interface RouteResult {
   ms: number;
 }
 
-export interface Router {
-  /** Shown to users ("Freerouting 2.6.0"). */
-  readonly name: string;
+export interface Router extends Readonly<AutorouterInfo> {
+  /** Why this router cannot do what @a options ask, or null if it can. */
+  refusal(options: AutorouteOptions): string | null;
   /** Route a design. Rejects with AbortError when @a signal aborts (the router process is stopped). */
   route(input: RouteInput, options: AutorouteOptions, onProgress: (p: AutorouteProgress) => void, signal: AbortSignal): Promise<RouteResult>;
+}
+
+const ROUTER_IDS: readonly AutorouterId[] = ["freerouting", "sharedcopper"];
+
+export function isRouterId(id: unknown): id is AutorouterId {
+  return (ROUTER_IDS as readonly unknown[]).includes(id);
+}
+
+/** The routers a server has, the default first. */
+export class Routers {
+  private readonly list: readonly Router[];
+
+  constructor(routers: readonly (Router | null)[] = []) {
+    this.list = routers.filter((r) => r !== null);
+  }
+
+  get infos(): AutorouterInfo[] {
+    return this.list.map(({ id, label, name }) => ({ id, label, name }));
+  }
+
+  /** The router @a options ask for, or the default if they name none. Throws, saying why, if that router is
+   *  unknown, not here, or cannot do what they ask: another one never stands in for it. */
+  pick(options: AutorouteOptions): Router {
+    const id: unknown = options.router;
+    if (!this.list.length) throw new Error("autorouting is not set up on this server");
+    if (id !== undefined && !isRouterId(id)) throw new Error(`unknown router ${JSON.stringify(id)}: expected ${ROUTER_IDS.join(" or ")}`);
+    const router = id === undefined ? this.list[0] : this.list.find((r) => r.id === id);
+    if (!router) throw new Error(`router "${id}" is not set up on this server (available: ${this.list.map((r) => r.id).join(", ")})`);
+    const refusal = router.refusal(options);
+    if (refusal) throw new Error(refusal);
+    return router;
+  }
+}
+
+/** AUTOROUTE_THREADS, a router's threads per run (default: one less than the cores). Throws on a bad value. */
+export function autorouteThreads(env: NodeJS.ProcessEnv, cpus: number): number {
+  const threads = Number(env.AUTOROUTE_THREADS ?? Math.max(1, cpus - 1));
+  if (!Number.isInteger(threads) || threads < 1) throw new Error(`AUTOROUTE_THREADS must be a whole number, at least 1 (got ${JSON.stringify(env.AUTOROUTE_THREADS)})`);
+  return threads;
+}
+
+/** A run never goes past this, whatever its options ask for. */
+export const MAX_TIME_LIMIT_S = 2 * 60 * 60;
+
+/** A run's wall-clock budget in whole seconds: what its options ask for, else @a byDefault. */
+export function timeLimitOf(options: AutorouteOptions, byDefault: number): number {
+  return Math.max(10, Math.min(MAX_TIME_LIMIT_S, Math.round(options.timeLimit ?? byDefault)));
 }
 
 export class AutorouteCancelled extends Error {
@@ -111,7 +163,14 @@ export async function autoroute(
   if (signal.aborted) throw new AutorouteCancelled();
   if (exported.nets === 0) throw new Error(options.nets?.length ? "none of the selected nets is on the board" : "the board has no nets to route");
   const route = await router.route(
-    { stem: start.stem, dsn: exported.dsn, ignoreClasses: exported.ignoreClasses, pro: start.pro, pcb: start.pcb },
+    {
+      stem: start.stem,
+      dsn: exported.dsn,
+      ignoreClasses: exported.ignoreClasses,
+      minTrackWidth: exported.minTrackWidth,
+      pro: start.pro,
+      pcb: start.pcb,
+    },
     options,
     onProgress,
     signal,

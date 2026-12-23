@@ -57,7 +57,7 @@ import type {
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { Jobs, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
-import { autoroute, AutorouteCancelled, type SesImport } from "./router/router.ts";
+import { autoroute, AutorouteCancelled, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, LibraryModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
@@ -625,6 +625,7 @@ export class DocSession {
       name: this.name,
       you: peer,
       ...(opts.readOnly ? { readOnly: true } : {}),
+      ...(this.model.kind === "board" ? { autorouters: this.jobs.routers.infos } : {}),
       peers: [...this.clients].map((o) => o.peer),
       presence,
       lastDrc: this.lastDrc,
@@ -992,8 +993,12 @@ export class DocSession {
    */
   private runAutoroute(c: Client, jid: string, options: AutorouteOptions) {
     const by = c.peer.clientId;
-    const router = this.jobs.router;
-    if (!router) return this.send(c, { t: "autoroute", jid, by, status: "error", error: "autorouting is not set up on this server" });
+    let router: Router;
+    try {
+      router = this.jobs.routers.pick(options);
+    } catch (e) {
+      return this.send(c, { t: "autoroute", jid, by, status: "error", error: (e as Error).message });
+    }
     if (this.autorouteRun)
       return this.send(c, { t: "autoroute", jid, by, status: "error", error: `an autoroute (by ${this.peerName(this.autorouteRun.by)}) is already running on this board` });
     const run = { jid, by, abort: new AbortController(), progress: null as AutorouteProgress | null };

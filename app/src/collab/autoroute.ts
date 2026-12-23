@@ -1,18 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Autoroute in the board editor (plans/autoroute.md): the toolbar's Autoroute button opens a menu
-// (route all nets, or the nets of the selection; Cancel while a run goes), and the Inspector's board
+// (route all nets, or the nets of the selection, and with which router where the server has more than one;
+// Cancel while a run goes), and the Inspector's board
 // health rows show the run: anyone's progress, and what the finished run did. The run is a server job
 // (CollabSession.autoroute); its routes arrive as one group of the client that asked, so one undo
 // takes them back.
 
 import type { CoreClient } from "../client";
-import type { AutorouteOptions } from "./protocol";
-import { PopupMenu } from "./menu";
+import type { AutorouteOptions, AutorouterId } from "./protocol";
+import { PopupMenu, type MenuItem } from "./menu";
 import type { CollabSession } from "./session";
 
 /** What the menu's runs ask the router for: existing tracks stay as they are. */
 const RUN_OPTIONS: AutorouteOptions = { keepExisting: true };
+
+/** The router picked last, remembered by this browser. */
+const ROUTER_KEY = "sharedcopper.autorouter";
+
+function pickedRouter(): string | null {
+  try {
+    return localStorage.getItem(ROUTER_KEY);
+  } catch {
+    return null;
+  }
+}
 
 export class AutorouteControl {
   private readonly menu = new PopupMenu(document.body);
@@ -82,18 +94,41 @@ export class AutorouteControl {
       return;
     }
     const nets = await this.selectedNets().catch(() => [] as string[]);
+    const routers = session.autorouters;
+    const picked = pickedRouter();
+    let router: AutorouterId | undefined = (routers.find((r) => r.id === picked) ?? routers[0])?.id;
+    const choice: MenuItem[] = [];
+    if (routers.length > 1)
+      choice.push(
+        {
+          choice: "Router",
+          options: routers.map((r) => [r.id, r.label]),
+          value: router!,
+          onChange: (id) => {
+            router = id as AutorouterId;
+            try {
+              localStorage.setItem(ROUTER_KEY, id);
+            } catch {
+              // private window: not remembered
+            }
+          },
+        },
+        "separator",
+      );
     this.menu.open({
       at: { x: r.right, y: r.bottom + 2 },
       label: "Autoroute",
       header: "Existing tracks stay as they are",
       returnFocus: this.button,
       items: [
+        ...choice,
         { id: "all", label: "Route All Nets" },
         { id: "selected", label: nets.length ? `Route Selected Nets (${nets.length})` : "Route Selected Nets", disabled: !nets.length },
       ],
       onChoose: (id) => {
         done();
-        const started = session.autoroute(id === "selected" ? { ...RUN_OPTIONS, nets } : RUN_OPTIONS);
+        const options = { ...RUN_OPTIONS, router };
+        const started = session.autoroute(id === "selected" ? { ...options, nets } : options);
         if (!started) this.deps.status("Autoroute not started: not connected, or a run is going");
       },
       onCancel: done,

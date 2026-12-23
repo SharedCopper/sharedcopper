@@ -90,6 +90,8 @@ image_build() { # tag
 S=$ROOT/scripts
 # the server's job runner (no core)
 step jobs in_image playwright node "$ROOT/server/test/jobs-test.ts"
+# the router seam (no core, no router)
+step router in_image playwright node "$ROOT/server/test/router-test.ts"
 # other tools' boards (plans/core-size.md)
 step convert bash "$S/convert/suite.sh"
 step convert-test bash "$S/convert-test.sh"

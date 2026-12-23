@@ -38,7 +38,7 @@ repo, where Renovate bumps the pin); this repo never deploys anything.
 |---|---|
 | Port | `8080` (HTTP + WebSocket at `/collab`). Put it behind a TLS reverse proxy; publish it on loopback only, e.g. `127.0.0.1:9083:8080` |
 | Volume | `/data`: the metadata database (`sharedcopper.db`), uploaded projects and boards, op journals, snapshots, and the trash of deleted ones ([Storage](#storage-and-restarts); a data dir from before accounts and repos is refused: [start a new one](#data-dirs-from-before-the-repo-model)). Owned by the image's `node` user (uid 1000) |
-| Health | `GET /health` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…,"projects":…,"open":…,"autoroute":…,"convert":true}` (`open`: documents open now; `convert`: whether server-side board conversion is available); the image's `HEALTHCHECK` polls it every 30 s |
+| Health | `GET /health` → `200 {"status":"ok","core":"10.99.0-unknown","revision":"<commit>","uptimeS":…,"boards":…,"projects":…,"open":…,"autoroute":…,"autorouters":[…],"convert":true}` (`open`: documents open now; `autoroute`: the default autorouter's name, or `null`; `autorouters`: each one's `id`, `label`, and `name`; `convert`: whether server-side board conversion is available); the image's `HEALTHCHECK` polls it every 30 s |
 | User | `node` (non-root) |
 | Stop | `SIGTERM` writes a snapshot of every changed board, then exits (allow ~10 s) |
 
@@ -97,8 +97,9 @@ All environment variables are optional unless noted; the image sets the bundled 
 
 | Variable | Default | Description |
 |---|---|---|
-| `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | The autorouter: [Autoroute](#autoroute). Unset `FREEROUTING_JAR`: autorouting is off (`/health` says `"autoroute": null`). With it set, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
-| `AUTOROUTE_SLOTS`, `AUTOROUTE_THREADS`, `AUTOROUTE_HEAP` | `1`, cores − 1, `4g` | Autoroute runs at a time on this server (more wait in a queue), Freerouting's thread ceiling per run, and its Java heap (`-Xmx`) |
+| `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | Freerouting, the default autorouter: [Autoroute](#autoroute). Unset `FREEROUTING_JAR`: this server does not have it. With it set, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
+| `SHAREDCOPPER_ROUTER` | (none) | SharedCopper Router's program (`sharedcopper-router`), a second autorouter people can choose. The image does not have it. Unset: it is not offered. A path that does not run stops the server at startup. With neither router set, autorouting is off (`/health` says `"autoroute": null`) |
+| `AUTOROUTE_SLOTS`, `AUTOROUTE_THREADS`, `AUTOROUTE_HEAP` | `1`, cores − 1, `4g` | Autoroute runs at a time on this server (more wait in a queue), a router's threads per run, and Freerouting's Java heap (`-Xmx`) |
 | `MODELS_LOCK` | `/app/models.lock` | KiCad's 3D model library for the git renders' 3D views ([Git](#git-clone-pull-and-push-a-project-b3b)): `kicad-packages3D` at the lock's commit, fetched from `gitlab.com` over HTTPS one model at a time as boards name them (the server needs outbound HTTPS to `gitlab.com`) and kept in `/data/models3d` |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: `kicad-footprints` 10.0.8), served at `/fplib/` |
 | `SYMLIB_DIR` | `/app/symlib` | KiCad's official symbol libraries, bundled at image build (`symlib.lock`: `kicad-symbols` 10.0.8), served at `/symlib/` |
@@ -769,7 +770,8 @@ The board editor's **Autoroute** button (beside DRC) routes the board on the ser
 Selected Nets* (the nets of the selected tracks, vias, pads, and footprints). Existing tracks stay as they are.
 Everyone on the board sees progress in the Inspector; the routes arrive as one change by whoever started the run, so
 one undo takes the whole run back, and the history lists it as "Autoroute: …". Anyone can cancel a run from the same
-button. Refill the zones after routing (the router leaves fills as they were).
+button. Refill the zones after routing (the router leaves fills as they were). On a server with both routers the menu
+also chooses between Freerouting (the default) and SharedCopper Router, and the browser remembers the choice.
 
 How it works ([plans/autoroute.md](../plans/autoroute.md)): KiCad's own Specctra export writes the board as a DSN
 design (what `kicad-cli pcb export specctra` writes, plus the board's minimum clearance and track width, which KiCad's
@@ -779,6 +781,10 @@ network listener) routes it using the board's `.kicad_pro` and `.kicad_pcb` for 
 brings the routes back onto the board as it is by then (tracks only, no footprint moves; any track someone drew
 meanwhile stays). The router seam is `server/src/router/`, so another router plugs in behind the same interface.
 
+SharedCopper Router (`SHAREDCOPPER_ROUTER`) runs the same way, as a separate process on the same DSN. It always keeps
+existing tracks, always optimizes, and has no pass limit. A run with `--reroute`, `--no-optimize`, or `--passes` fails
+with an error. Naming a router the server does not have also fails. The server never falls back to another router.
+
 Routing without a browser (the ESP-XB2 board generator's path):
 
 ```bash
@@ -787,9 +793,13 @@ node scripts/autoroute/route.ts board.kicad_pcb --out routed.kicad_pcb --server 
 # On this machine: the core (a kicad-web-core.mjs/.wasm build), the jar and a Java 25 runtime
 node scripts/autoroute/route.ts board.kicad_pcb --out routed.kicad_pcb --local \
   --core build/wasm/kicad/extra/core-harness --jar freerouting-2.6.0.jar --java java
+# The same with SharedCopper Router (through a server: --router sharedcopper)
+node scripts/autoroute/route.ts board.kicad_pcb --out routed.kicad_pcb --local \
+  --core build/wasm/kicad/extra/core-harness --router sharedcopper --router-bin sharedcopper-router
 ```
 
-Options: `--passes N` (default `100`), `--time-limit <seconds>` (default `900`), `--nets A,B`, `--reroute` (existing
+Options: `--router freerouting|sharedcopper` (default: the server's default), `--passes N` (default `100`),
+`--time-limit <seconds>` (default `900`, SharedCopper Router `300`), `--nets A,B`, `--reroute` (existing
 tracks may be replaced), `--no-optimize`, `--result <json>`, and `--require-complete` (exit `3` if connections remain).
 The `.kicad_pro` next to the board is sent along. The server's endpoint is `POST /api/autoroute` (multipart `pcb`,
 `pro`, and `options` JSON), answering NDJSON progress lines followed by the routed board.

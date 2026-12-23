@@ -4,7 +4,8 @@
 // selection clarification menu, the canvas right-click context menu (with submenus such as pcbnew's
 // Align/Distribute and Position), the toolbar's Placement menu, and the selection filter's "Only …"
 // menu. Keyboard: arrows, Home/End, Enter/Space, Esc, and each entry's accelerator key; ArrowRight
-// (or Enter) opens a submenu, ArrowLeft or Esc goes back to its parent. A press outside (which does
+// (or Enter) opens a submenu, ArrowLeft or Esc goes back to its parent. A menu can also hold a choice (one
+// of a few, as inline segments: ArrowLeft/ArrowRight change it, and it leaves the menu open). A press outside (which does
 // nothing else) or Tab closes the whole menu.
 
 export interface MenuEntry {
@@ -22,7 +23,19 @@ export interface MenuEntry {
   submenu?: MenuItem[];
 }
 
-export type MenuItem = MenuEntry | "separator";
+/** One of a few choices, shown as inline segments. Picking one leaves the menu open. */
+export interface MenuChoice {
+  /** Its accessible name. */
+  choice: string;
+  /** Each option's id and label. */
+  options: [string, string][];
+  value: string;
+  onChange(id: string): void;
+}
+
+export type MenuItem = MenuEntry | MenuChoice | "separator";
+
+const isEntry = (m: MenuItem): m is MenuEntry => m !== "separator" && !("choice" in m);
 
 export interface MenuOptions {
   /** Where to open, in CSS pixels relative to the host. */
@@ -94,13 +107,17 @@ export class PopupMenu {
       hdr.textContent = opts.header;
       menu.append(hdr);
     }
-    const hasIcons = opts.items.some((item) => item !== "separator" && !!item.icon);
+    const hasIcons = opts.items.some((item) => isEntry(item) && !!item.icon);
     for (const item of opts.items) {
       if (item === "separator") {
         const sep = document.createElement("div");
         sep.setAttribute("role", "separator");
         sep.className = "popup-menu-separator";
         menu.append(sep);
+        continue;
+      }
+      if (!isEntry(item)) {
+        menu.append(this.choiceRow(item));
         continue;
       }
       const b = document.createElement("button");
@@ -175,7 +192,40 @@ export class PopupMenu {
     this.el = menu;
     this.place(opts.at);
     if (!this.parent) document.addEventListener("pointerdown", this.onOutside, true);
-    this.buttons()[0]?.focus();
+    const buttons = this.buttons();
+    (buttons.find((b) => b.getAttribute("role") === "menuitem") ?? buttons[0])?.focus();
+  }
+
+  private choiceRow(item: MenuChoice) {
+    const row = document.createElement("div");
+    row.className = "segmented popup-menu-choice";
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", item.choice);
+    const pick = (b: HTMLButtonElement) => {
+      for (const o of radios) o.setAttribute("aria-checked", String(o === b));
+      b.focus();
+      item.onChange(b.dataset.value!);
+    };
+    const radios = item.options.map(([id, label], i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "menuitemradio");
+      b.setAttribute("aria-checked", String(id === item.value));
+      b.tabIndex = -1;
+      b.dataset.value = id;
+      b.textContent = label;
+      b.addEventListener("click", () => pick(b));
+      b.addEventListener("keydown", (e) => {
+        const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        e.stopPropagation();
+        pick(radios[(i + step + radios.length) % radios.length]);
+      });
+      return b;
+    });
+    row.append(...radios);
+    return row;
   }
 
   close() {
@@ -217,7 +267,7 @@ export class PopupMenu {
   /** Open the submenu of a menu entry by its id (keyboard users, tests). */
   openSubmenuById(id: string, focusFirst = true) {
     const b = this.el?.querySelector<HTMLButtonElement>(`:scope > [data-id="${CSS.escape(id)}"]`);
-    const item = this.opts?.items.find((m): m is MenuEntry => m !== "separator" && m.id === id);
+    const item = this.opts?.items.find((m): m is MenuEntry => isEntry(m) && m.id === id);
     if (b && item?.submenu) this.openSubmenu(b, item, focusFirst);
   }
 
@@ -276,8 +326,10 @@ export class PopupMenu {
     this.opts?.onHover?.(id);
   }
 
+  /** What ArrowUp and ArrowDown step through: the entries, and each choice's checked option. */
   private buttons() {
-    return [...(this.el?.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]:not(:disabled)') ?? [])];
+    const stops = ':scope > [role="menuitem"]:not(:disabled), :scope > .popup-menu-choice > [aria-checked="true"]';
+    return [...(this.el?.querySelectorAll<HTMLButtonElement>(stops) ?? [])];
   }
 
   /** Keep the menu inside the host: below and right of the point, flipped where it would not fit. */
@@ -339,7 +391,7 @@ export class PopupMenu {
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
     const focus = (n: number) => items[(n + items.length) % items.length]?.focus();
     e.stopPropagation();
-    const focused = i >= 0 ? this.opts?.items.find((m): m is MenuEntry => m !== "separator" && m.id === items[i].dataset.id) : undefined;
+    const focused = i >= 0 ? this.opts?.items.find((m): m is MenuEntry => isEntry(m) && m.id === items[i].dataset.id) : undefined;
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
@@ -388,7 +440,7 @@ export class PopupMenu {
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const hit = (this.opts?.items ?? []).find((m): m is MenuEntry => {
-      if (m === "separator" || m.disabled) return false;
+      if (!isEntry(m) || m.disabled) return false;
       const accel = m.accel ?? (m.key && m.key.length === 1 ? m.key : undefined);
       return !!accel && accel.toLowerCase() === e.key.toLowerCase();
     });

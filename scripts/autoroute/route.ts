@@ -3,18 +3,21 @@
 // Autoroute a .kicad_pcb from the command line (plans/autoroute.md), no browser: the routed board is
 // written to --out. Two ways to run the router:
 //
-//   --server <url>   a SharedCopper server routes it (POST /api/autoroute: its Freerouting, its core);
+//   --server <url>   a SharedCopper server routes it (POST /api/autoroute: its routers, its core);
 //                    nothing to install here but Node
 //   --local          here: KiCad's core (--core <dir with kicad-web-core.mjs/.wasm>) for the Specctra
-//                    conversion and Freerouting (--jar freerouting-<version>.jar, --java <launcher>)
+//                    conversion and the router: Freerouting (--jar freerouting-<version>.jar, --java
+//                    <launcher>) or SharedCopper Router (--router-bin <sharedcopper-router>)
 //
 //   node scripts/autoroute/route.ts <board.kicad_pcb> --out <routed.kicad_pcb>
-//     (--server <url> | --local --core <dir> --jar <jar> --java <java>)
+//     (--server <url> | --local --core <dir> (--jar <jar> --java <java> | --router sharedcopper --router-bin <program>))
+//     [--router freerouting|sharedcopper]  (default: the server's default, Freerouting with --local)
 //     [--pro <board.kicad_pro>]  (default: next to the board, if there)
 //     [--passes N] [--time-limit <seconds>] [--nets A,B,...] [--reroute] [--no-optimize]
 //     [--threads N] [--heap 4g] [--result <result.json>] [--require-complete]
 //
-// --reroute: the existing tracks may be replaced (default: they stay as they are). Progress goes to
+// --reroute: the existing tracks may be replaced (default: they stay as they are). SharedCopper Router has
+// no --reroute, --passes or --no-optimize: asking it for one is an error. Progress goes to
 // stderr. Exit status: 0 routed (the board written), 3 routed but connections are left
 // (--require-complete), 1 failed, 2 bad arguments.
 //
@@ -25,6 +28,7 @@ import { availableParallelism } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { AutorouteOptions, AutorouteProgress } from "../../app/src/collab/protocol.ts";
+import { isRouterId, type Router } from "../../server/src/router/router.ts";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -36,6 +40,8 @@ const { values, positionals } = parseArgs({
     core: { type: "string" },
     jar: { type: "string" },
     java: { type: "string" },
+    router: { type: "string" },
+    "router-bin": { type: "string" },
     passes: { type: "string" },
     "time-limit": { type: "string" },
     nets: { type: "string" },
@@ -63,7 +69,9 @@ const num = (name: string, v: string | undefined) => {
   if (!Number.isFinite(n) || n <= 0) fail(`--${name} must be a positive number (got ${JSON.stringify(v)})`);
   return n;
 };
+if (values.router !== undefined && !isRouterId(values.router)) fail(`--router must be freerouting or sharedcopper (got ${JSON.stringify(values.router)})`);
 const options: AutorouteOptions = {
+  router: values.router,
   passes: num("passes", values.passes),
   timeLimit: num("time-limit", values["time-limit"]),
   nets: values.nets ? values.nets.split(",").map((n) => n.trim()).filter(Boolean) : undefined,
@@ -116,21 +124,27 @@ async function viaServer(server: string): Promise<{ done: Done; pcb: Uint8Array 
   fail(`${server} closed the response before the result`, 1);
 }
 
-async function locally(): Promise<{ done: Done; pcb: Uint8Array }> {
-  if (!values.core || !values.jar || !values.java) fail("--local needs --core, --jar and --java");
-  const { loadCore } = await import("../../server/src/core.ts");
-  const { coreBoardSide } = await import("../../server/src/router/board-side.ts");
+/** The router --local runs. */
+async function localRouter(): Promise<Router> {
+  const threads = num("threads", values.threads) ?? Math.max(1, availableParallelism() - 1);
+  if (values.router === "sharedcopper") {
+    if (!values["router-bin"]) fail("--local --router sharedcopper needs --router-bin");
+    const { sharedCopperRouterAt } = await import("../../server/src/router/sharedcopper.ts");
+    return sharedCopperRouterAt(values["router-bin"], threads);
+  }
+  if (!values.jar || !values.java) fail("--local with Freerouting needs --jar and --java");
   const { FreeroutingRouter } = await import("../../server/src/router/freerouting.ts");
-  const { autoroute } = await import("../../server/src/router/router.ts");
   const version = /freerouting-(\d+\.\d+\.\d+)\.jar$/.exec(values.jar)?.[1];
   if (!version) fail(`--jar must be the release jar, freerouting-<version>.jar (got ${values.jar})`);
-  const router = new FreeroutingRouter({
-    java: values.java,
-    jar: values.jar,
-    version,
-    maxHeap: values.heap,
-    threads: num("threads", values.threads) ?? Math.max(1, availableParallelism() - 1),
-  });
+  return new FreeroutingRouter({ java: values.java, jar: values.jar, version, maxHeap: values.heap, threads });
+}
+
+async function locally(): Promise<{ done: Done; pcb: Uint8Array }> {
+  if (!values.core) fail("--local needs --core");
+  const { autoroute, Routers } = await import("../../server/src/router/router.ts");
+  const router = new Routers([await localRouter()]).pick(options);
+  const { loadCore } = await import("../../server/src/core.ts");
+  const { coreBoardSide } = await import("../../server/src/router/board-side.ts");
   const core = await loadCore({ coreDir: values.core });
   const abort = new AbortController();
   process.once("SIGINT", () => abort.abort());

@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The router seam (server/src/router/) without a core or a real router: which router a run gets
+// (Routers), and the SharedCopper Router backend against a stand-in program (its arguments, progress,
+// failures, cancel, and its set-up from the environment). Linux (the stand-in is a script).
+//
+//   node server/test/router-test.ts        exits 1 if any check fails
+
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FreeroutingRouter } from "../src/router/freerouting.ts";
+import { Routers, type AutorouteOptions, type AutorouteProgress } from "../src/router/router.ts";
+import { parseSharedCopperLine, SharedCopperRouter, sharedCopperRouterFromEnv } from "../src/router/sharedcopper.ts";
+
+let failed = 0;
+const check = (name: string, pass: boolean, detail?: unknown) => {
+  console.log(`${pass ? "ok  " : "FAIL"} ${name}${pass ? "" : `: ${JSON.stringify(detail)}`}`);
+  if (!pass) failed++;
+};
+const errorOf = (f: () => unknown): string => {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return (e as Error).message;
+  }
+};
+
+const dir = mkdtempSync(join(tmpdir(), "router-test-"));
+const program = (name: string, body: string) => {
+  const path = join(dir, name);
+  writeFileSync(path, `#!${process.execPath}\nconst fs = require("node:fs");\nconst args = process.argv.slice(2);\n${body}\n`, { mode: 0o755 });
+  return path;
+};
+const version = 'if (args[0] === "--version") { console.log("sharedcopper-router 1.2.3"); process.exit(0); }';
+
+// ---- which router
+const ours = new SharedCopperRouter({ bin: "unused", version: "1.2.3", threads: 2 });
+const freerouting = new FreeroutingRouter({ java: "java", jar: "freerouting-9.9.9.jar", version: "9.9.9", maxHeap: "1g", threads: 2 });
+const both = new Routers([freerouting, ours]);
+const one = new Routers([freerouting, null]);
+check("R1 the first router is the default", both.pick({}) === freerouting);
+check("R2 a run gets the router it names", both.pick({ router: "sharedcopper" }) === ours && both.pick({ router: "freerouting" }) === freerouting);
+check("R3 an unknown router is an error", /unknown router "topola"/.test(errorOf(() => both.pick({ router: "topola" } as never))));
+check("R4 a router not set up is an error", /"sharedcopper" is not set up/.test(errorOf(() => one.pick({ router: "sharedcopper" }))));
+check("R5 no router at all is an error", /not set up on this server/.test(errorOf(() => new Routers().pick({}))));
+check("R6 the infos leave out the one not set up", JSON.stringify(one.infos) === '[{"id":"freerouting","label":"Freerouting","name":"Freerouting 9.9.9"}]', one.infos);
+for (const [what, options] of Object.entries({ "to reroute": { keepExisting: false }, passes: { passes: 3 }, "no optimizer": { optimize: false } }))
+  check(
+    `R7 SharedCopper Router refuses ${what}, Freerouting does not`,
+    errorOf(() => both.pick({ router: "sharedcopper", ...options })) !== "" && both.pick(options) === freerouting,
+  );
+
+// ---- progress lines
+check("P1 a progress line, with a key it does not know", JSON.stringify(parseSharedCopperLine('{"stage":"route","round":3,"unrouted":12,"new":1}')) ===
+  '{"stage":"route","pass":3,"unrouted":12,"message":"Routing: round 3, 12 unrouted"}');
+check("P2 other lines are not progress", ["", "note: x", "{", '{"stage":"new","round":1,"unrouted":0}', "{}"].every((l) => parseSharedCopperLine(l) === null));
+
+// ---- runs
+const input = { stem: "a/b c", dsn: "(pcb x)", ignoreClasses: ["ignore_1", "ignore_2"], minTrackWidth: 0.15, pro: null, pcb: null };
+const route = (bin: string, options: AutorouteOptions, signal = new AbortController().signal, onProgress: (p: AutorouteProgress) => void = () => undefined) =>
+  new SharedCopperRouter({ bin, version: "1.2.3", threads: 2 }).route(input, options, onProgress, signal);
+
+const good = program(
+  "good",
+  `fs.writeFileSync(${JSON.stringify(join(dir, "ran.json"))}, JSON.stringify({ args, cwd: process.cwd(), dsn: fs.readFileSync(args[0], "utf8") }));
+  process.stderr.write("note: something\\n");
+  process.stdout.write('{"stage":"route","round":1,"unro');
+  setTimeout(() => {
+    process.stdout.write('uted":5}\\n{"stage":"optimize","round":2,"unrouted":0}');
+    fs.writeFileSync(args[1], "(session x)");
+  }, 50);`,
+);
+const seen: string[] = [];
+const r = await route(good, { timeLimit: 42 }, undefined, (p) => seen.push(`${p.stage} ${p.unrouted}`));
+const ran = JSON.parse(readFileSync(join(dir, "ran.json"), "utf8")) as { args: string[]; cwd: string; dsn: string };
+check("S1 the session comes back", r.ses === "(session x)" && ran.dsn === "(pcb x)", r);
+check("S2 its arguments", ran.args.slice(2).join(" ") === "--progress --threads=2 --time-limit=42 --min-width=0.15 --ignore-net-classes=ignore_1,ignore_2", ran.args);
+check("S3 progress, across split writes", seen.join(", ") === "starting undefined, route 5, optimize 0" && r.last?.stage === "optimize", seen);
+check("S4 its directory is gone after", !existsSync(ran.cwd), ran.cwd);
+await route(good, {});
+check("S5 five minutes by default", (JSON.parse(readFileSync(join(dir, "ran.json"), "utf8")) as typeof ran).args.includes("--time-limit=300"));
+
+const bad = await route(program("bad", 'console.error("error: no outline"); process.exit(1);'), {}).catch((e: Error) => e.message);
+check("S6 a failure says what the program said", typeof bad === "string" && /exited with 1: error: no outline/.test(bad), bad);
+const silent = await route(program("silent", ""), {}).catch((e: Error) => e.message);
+check("S7 no session is a failure", typeof silent === "string" && /wrote no session/.test(silent), silent);
+const missing = await route(join(dir, "missing"), {}).catch((e: Error) => e.message);
+check("S8 a program that is not there is a failure", typeof missing === "string" && /cannot start/.test(missing), missing);
+
+const pidFile = join(dir, "pid");
+const slow = program("slow", `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); console.log('{"stage":"route","round":1,"unrouted":9}'); setInterval(() => {}, 1000);`);
+const abort = new AbortController();
+const cancelled = await route(slow, {}, abort.signal, (p) => p.stage === "route" && abort.abort()).catch((e: Error) => e.name);
+check("S9 a cancelled run ends as cancelled", cancelled === "AbortError", cancelled);
+check("S10 and its process is gone", errorOf(() => process.kill(Number(readFileSync(pidFile, "utf8")), 0)).includes("ESRCH"));
+
+// ---- the environment
+check("E1 not set: not here", sharedCopperRouterFromEnv({}, 4) === null);
+const fromEnv = sharedCopperRouterFromEnv({ SHAREDCOPPER_ROUTER: program("versioned", version) }, 4);
+check("E2 named with its version", fromEnv?.name === "SharedCopper Router 1.2.3", fromEnv?.name);
+check("E3 a program that does not run stops the server", /^SHAREDCOPPER_ROUTER: /.test(errorOf(() => sharedCopperRouterFromEnv({ SHAREDCOPPER_ROUTER: join(dir, "missing") }, 4))));
+check("E4 so does another program", /is not SharedCopper Router/.test(errorOf(() => sharedCopperRouterFromEnv({ SHAREDCOPPER_ROUTER: program("other", 'console.log("other 1.0")') }, 4))));
+check("E5 so does a bad AUTOROUTE_THREADS", /AUTOROUTE_THREADS/.test(errorOf(() => sharedCopperRouterFromEnv({ SHAREDCOPPER_ROUTER: join(dir, "versioned"), AUTOROUTE_THREADS: "0" }, 4))));
+
+rmSync(dir, { recursive: true });
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);
