@@ -81,11 +81,34 @@ export interface RouteResult {
   ms: number;
 }
 
+/** What a router's process took, however it ended. */
+export interface RouterUsage {
+  ms: number;
+  /** Its peak resident memory, where the system says (Linux) and it ran long enough to be asked. */
+  peakBytes: number | null;
+}
+
+/** Told how a run goes (metrics.ts). */
+export interface RunWatch {
+  /** The design is out, with @a nets for the router to route. */
+  exported(nets: number): void;
+  /** The router's process ended: by itself, failed, or stopped. */
+  exited(usage: RouterUsage): void;
+}
+
 export interface Router extends Readonly<AutorouterInfo> {
   /** Why this router cannot do what @a options ask, or null if it can. */
   refusal(options: AutorouteOptions): string | null;
+  /** The seconds a run with @a options may route for. */
+  timeLimit(options: AutorouteOptions): number;
   /** Route a design. Rejects with AbortError when @a signal aborts (the router process is stopped). */
-  route(input: RouteInput, options: AutorouteOptions, onProgress: (p: AutorouteProgress) => void, signal: AbortSignal): Promise<RouteResult>;
+  route(
+    input: RouteInput,
+    options: AutorouteOptions,
+    onProgress: (p: AutorouteProgress) => void,
+    signal: AbortSignal,
+    onExit?: (usage: RouterUsage) => void,
+  ): Promise<RouteResult>;
 }
 
 const ROUTER_IDS: readonly AutorouterId[] = ["freerouting", "sharedcopper"];
@@ -142,6 +165,15 @@ export class AutorouteCancelled extends Error {
   }
 }
 
+/** What autoroute() gives: the import (ops against its seq), and the route it came from. */
+export interface Autorouted {
+  exported: DsnExport;
+  route: RouteResult;
+  imported: SesImport;
+  /** The seq the board was exported at. */
+  from: number;
+}
+
 /**
  * Route a board: export at the snapshot @a at() gives now, route, then import the session onto the
  * snapshot @a at() gives after routing. Removes are limited to what the export let the router
@@ -155,12 +187,14 @@ export async function autoroute(
   onProgress: (p: AutorouteProgress) => void,
   signal: AbortSignal,
   importOptions: { save?: boolean } = {},
-): Promise<{ exported: DsnExport; route: RouteResult; imported: SesImport; from: number }> {
+  watch?: RunWatch,
+): Promise<Autorouted> {
   const start = at();
   onProgress({ stage: "export", message: "Exporting the board for the router" });
   // The board's minimum clearance and width go to the router as KiCad's DRC applies them
   const exported = await side.exportDsn(start, { keepExisting: options.keepExisting, nets: options.nets, boardMinimums: true });
   if (signal.aborted) throw new AutorouteCancelled();
+  watch?.exported(exported.nets);
   if (exported.nets === 0) throw new Error(options.nets?.length ? "none of the selected nets is on the board" : "the board has no nets to route");
   const route = await router.route(
     {
@@ -174,6 +208,7 @@ export async function autoroute(
     options,
     onProgress,
     signal,
+    watch && ((usage) => watch.exited(usage)),
   );
   if (signal.aborted) throw new AutorouteCancelled();
   onProgress({ stage: "import", message: "Applying the routes to the board" });

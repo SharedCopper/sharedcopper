@@ -9,6 +9,7 @@
 //   node server/test/jobs-test.ts        exits 1 if any check fails
 
 import { JobRunner, type DrcJob, type JobMeter } from "../src/jobs.ts";
+import type { Router } from "../src/router/router.ts";
 
 const jobs = new JobRunner({ coreDir: "" }, undefined, 1, new URL("./jobs-test-worker.ts", import.meta.url));
 const job = (stem: string): Promise<{ threadId: number }> =>
@@ -76,11 +77,21 @@ const older = await jobs.metered(meter).exportOlder({ pcb: new Uint8Array(), pro
   () => false,
 );
 check("J9 a refused job doesn't run; a download is never metered", !m3.ok && m3.error === "over quota" && charged.length === 2 && older && admitted === 3, { m3, charged, older, admitted });
-const routed = await jobs.metered({ admit: async () => {}, charge: (ms) => void charged.push(ms) }).routeSlot(new AbortController().signal, async () => {
-  await new Promise((r) => setTimeout(r, 30));
-  return 1;
-});
-check("J10 an autoroute is charged its run in the slot", routed === 1 && charged.length === 3 && charged[2] >= 25, { charged });
+const router: Router = {
+  id: "freerouting",
+  label: "Stand-in",
+  name: "Stand-in 1",
+  refusal: () => null,
+  timeLimit: () => 60,
+  route: async () => {
+    await new Promise((r) => setTimeout(r, 30));
+    return { ses: "(session)", last: null, ms: 30 };
+  },
+};
+const routed = await jobs
+  .metered({ admit: async () => {}, charge: (ms) => void charged.push(ms) })
+  .autoroute(router, () => ({ pcb: new Uint8Array(), pro: null, stem: "ok", seq: 7 }), {}, () => undefined, new AbortController().signal);
+check("J10 an autoroute is charged its run in the slot", routed.from === 7 && charged.length === 3 && charged[2] >= 25, { charged });
 
 await jobs.close();
 console.log(failed ? `${failed} failed` : "all passed");

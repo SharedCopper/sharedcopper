@@ -9,7 +9,20 @@ import type { CapturedOp, DrcResult, ErcResult } from "../../app/src/collab/prot
 import type { CoreOptions, ExportReport } from "./core.ts";
 import type { McadApplyResult } from "./mcad/board-side.ts";
 import type { McadChange, McadExportOptions, McadModel } from "./mcad/model.ts";
-import { AutorouteCancelled, type BoardSide, type BoardSnapshot, type DsnExport, Routers, type SesImport } from "./router/router.ts";
+import { AutorouteMetrics } from "./metrics.ts";
+import {
+  autoroute,
+  AutorouteCancelled,
+  type Autorouted,
+  type AutorouteOptions,
+  type AutorouteProgress,
+  type BoardSide,
+  type BoardSnapshot,
+  type DsnExport,
+  type Router,
+  Routers,
+  type SesImport,
+} from "./router/router.ts";
 
 export interface DrcJob {
   pcb: Uint8Array;
@@ -185,7 +198,7 @@ export interface JobMeter {
 /** The jobs a document (or a request) runs: JobRunner's, or a view of them counted for someone (JobRunner.metered). */
 export type Jobs = Pick<
   JobRunner,
-  "routers" | "boardSide" | "mcad" | "routeSlot" | "drc" | "erc" | "schExport" | "pcbExport" | "pcbModels" | "pcbRender" | "pcbModel" | "fill" | "exportOlder"
+  "routers" | "boardSide" | "mcad" | "autoroute" | "drc" | "erc" | "schExport" | "pcbExport" | "pcbModels" | "pcbRender" | "pcbModel" | "fill" | "exportOlder"
 >;
 
 /** The global the core runs on (the server's lib has no WebAssembly types). */
@@ -225,6 +238,8 @@ export class JobRunner {
   private readonly routeSlots: number;
   private routesRunning = 0;
   private readonly routeQueue: (() => void)[] = [];
+  /** Every autoroute run, for Prometheus. */
+  readonly metrics: AutorouteMetrics;
 
   /** @a workerUrl: the job worker's script (tests give a stand-in). */
   constructor(
@@ -236,12 +251,54 @@ export class JobRunner {
     this.coreOptions = coreOptions;
     this.routers = routers;
     this.routeSlots = routeSlots;
+    this.metrics = new AutorouteMetrics(
+      routers.infos.map((r) => r.id),
+      routeSlots,
+      () => ({ waiting: this.routeQueue.length, running: this.routesRunning }),
+    );
     this.workerUrl = workerUrl;
   }
 
-  /** Run @a f once one of the server's autoroute slots is free (a run takes all the cores it is
-   *  given for minutes). Rejects with AutorouteCancelled if @a signal aborts while waiting. */
-  async routeSlot<T>(signal: AbortSignal, f: () => Promise<T>): Promise<T> {
+  /** Route a board (router/router.ts autoroute(), its board side on the job worker's core) once one of the server's
+   *  autoroute slots is free: a run takes all the cores it is given for minutes. Rejects with AutorouteCancelled if
+   *  @a signal aborts. */
+  autoroute(
+    router: Router,
+    at: () => BoardSnapshot,
+    options: AutorouteOptions,
+    onProgress: (p: AutorouteProgress) => void,
+    signal: AbortSignal,
+    importOptions: { save?: boolean } = {},
+  ): Promise<Autorouted> {
+    return this.route((f) => f(), router, at, options, onProgress, signal, importOptions);
+  }
+
+  /** autoroute(), its time in the slot run through @a inSlot. */
+  private async route(
+    inSlot: (f: () => Promise<Autorouted>) => Promise<Autorouted>,
+    router: Router,
+    at: () => BoardSnapshot,
+    options: AutorouteOptions,
+    onProgress: (p: AutorouteProgress) => void,
+    signal: AbortSignal,
+    importOptions: { save?: boolean },
+  ): Promise<Autorouted> {
+    const run = this.metrics.run(router.id, router.timeLimit(options));
+    try {
+      const r = await this.routeSlot(signal, () => {
+        run.started();
+        return inSlot(() => autoroute(this.boardSide, router, at, options, onProgress, signal, importOptions, run));
+      });
+      run.finished(r.imported.unconnected);
+      return r;
+    } catch (e) {
+      run.stopped(signal.aborted || e instanceof AutorouteCancelled);
+      throw e;
+    }
+  }
+
+  private async routeSlot<T>(signal: AbortSignal, f: () => Promise<T>): Promise<T> {
+    if (signal.aborted) throw new AutorouteCancelled();
     if (this.routesRunning >= this.routeSlots) {
       await new Promise<void>((resolve, reject) => {
         const go = () => {
@@ -368,7 +425,7 @@ export class JobRunner {
   /**
    * These jobs, each admitted by @a meter first and its time charged to it. Not charged on their own: a download in
    * an older format (exportOlder: getting one's data out is never refused), and the autorouter's board side, which
-   * runs inside routeSlot (charged for the whole run, not its wait for a slot).
+   * runs inside autoroute (charged for the whole run, not its wait for a slot).
    */
   metered(meter: JobMeter): Jobs {
     const run = <T>(kind: string, job: object) => this.run<T>(kind, job, meter);
@@ -379,9 +436,9 @@ export class JobRunner {
         export: (board: BoardSnapshot, options: McadExportOptions = {}) => run<McadModel>("mcadExport", { ...board, mcadOptions: options }),
         apply: (board: BoardSnapshot, changes: McadChange[]) => run<McadApplyResult>("mcadApply", { ...board, changes }),
       },
-      routeSlot: async <T>(signal: AbortSignal, f: () => Promise<T>) => {
+      autoroute: async (router, at, options, onProgress, signal, importOptions = {}) => {
         await meter.admit();
-        return this.routeSlot(signal, () => timed(meter, f));
+        return this.route((f) => timed(meter, f), router, at, options, onProgress, signal, importOptions);
       },
       drc: (job) => run<DrcResult>("drc", job),
       erc: (job) => run<ErcResult>("erc", job),

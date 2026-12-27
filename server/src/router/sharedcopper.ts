@@ -20,6 +20,7 @@ import {
   type AutorouteProgress,
   type RouteInput,
   type RouteResult,
+  type RouterUsage,
   type Router,
 } from "./router.ts";
 
@@ -76,7 +77,11 @@ export class SharedCopperRouter implements Router {
     return null;
   }
 
-  async route(input: RouteInput, options: AutorouteOptions, onProgress: (p: AutorouteProgress) => void, signal: AbortSignal): Promise<RouteResult> {
+  timeLimit(options: AutorouteOptions): number {
+    return timeLimitOf(options, DEFAULT_TIME_LIMIT_S);
+  }
+
+  async route(input: RouteInput, options: AutorouteOptions, onProgress: (p: AutorouteProgress) => void, signal: AbortSignal, onExit?: (usage: RouterUsage) => void): Promise<RouteResult> {
     if (signal.aborted) throw new AutorouteCancelled();
     const t0 = performance.now();
     const dir = await mkdtemp(join(tmpdir(), "sharedcopper-route-"));
@@ -86,7 +91,7 @@ export class SharedCopperRouter implements Router {
       await writeFile(dsn, input.dsn);
       onProgress({ stage: "starting", message: `Starting ${this.name}` });
       const args = sharedCopperArgs(this.cfg, options, input, dsn, ses);
-      const { code, tail, last } = await runRouter(this.cfg.bin, args, dir, parseSharedCopperLine, onProgress, signal);
+      const { code, tail, last } = await runRouter(this.cfg.bin, args, dir, parseSharedCopperLine, onProgress, signal, onExit);
       const text = await readFile(ses, "utf8").catch(() => null);
       if (code !== 0 || !text)
         throw new Error(`${this.name} ${code !== 0 ? `exited with ${code}` : "wrote no session"}: ${tail.slice(-8).join("\n")}`);

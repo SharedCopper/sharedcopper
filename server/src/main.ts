@@ -72,6 +72,8 @@
 //   GITHUB_API_URL, GITHUB_URL                 GitHub's API and web origins (https://api.github.com,
 //                                              https://github.com; GitHub Enterprise Server's instead)
 //   MIRROR_KEY_FILE                            32 bytes, base64: encrypts mirrors' tokens at rest
+//   METRICS_PORT                               GET /metrics for Prometheus (metrics.ts: the autoroute runs) on this port,
+//                                              without a login: not for the public. Unset: not served
 //   SHAREDCOPPER_REVISION                      source commit, reported by /health
 //   FEEDBACK_UPSTREAM_URL (https://sharedcopper.com/api/app-feedback)  where copies of feedback go when the sender
 //                                              asks to send one to the SharedCopper developers (feedback.ts); off:
@@ -168,7 +170,8 @@ import { withDoc } from "./doc-host.ts";
 import { JobRunner, type PcbExportOptions, type SchExportKind } from "./jobs.ts";
 import { BoardRenderer, modelsBuildId, Packages3D, readModelsLock, SceneCache } from "./models.ts";
 import { freeroutingFromEnv } from "./router/freerouting.ts";
-import { autoroute, Routers, type AutorouteOptions, type Router } from "./router/router.ts";
+import { metricsPortFromEnv, metricsServer } from "./metrics.ts";
+import { Routers, type AutorouteOptions, type Router } from "./router/router.ts";
 import { sharedCopperRouterFromEnv } from "./router/sharedcopper.ts";
 import { availableParallelism } from "node:os";
 import { checkGit, DbGitCommitStore, FileGitBridge, GIT_BRANCH } from "./git.ts";
@@ -268,6 +271,7 @@ const cfg = {
   publicUrl: env.PUBLIC_URL?.replace(/\/+$/, "") || null,
 };
 
+const metricsPort = metricsPortFromEnv(env, cfg.port);
 if (!cfg.coreDir) throw new Error("CORE_DIR / --core <dir with kicad-web-core.mjs> is required");
 // --doc documents have no repo, so no access control: only on a server without accounts
 if (cfg.dataDir && values.doc.length) throw new Error("--doc documents can't be used with a data dir (--data / DATA_DIR): they belong to no repo, so nobody's access would apply to them");
@@ -1004,9 +1008,7 @@ async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
   const board = { pcb: upload.pcb, pro: upload.pro, stem, seq: 0 };
   try {
     line({ progress: { stage: "queued", message: "Waiting for the router" } });
-    const r = await runs.routeSlot(abort.signal, () =>
-      autoroute(runs.boardSide, router, () => board, options, (p) => line({ progress: p }), abort.signal, { save: true }),
-    );
+    const r = await runs.autoroute(router, () => board, options, (p) => line({ progress: p }), abort.signal, { save: true });
     const { added, removed, kept, skipped, unconnected } = r.imported;
     line({ done: { added, removed, kept, skipped, unconnected, router: router.name, ms: r.route.ms, last: r.route.last }, pcb: Buffer.from(r.imported.pcb!).toString("base64") });
   } catch (e) {
@@ -2028,6 +2030,9 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
 });
 
 http.listen(cfg.port, cfg.host, () => console.log(`listening on http://${cfg.host}:${cfg.port}`));
+// Prometheus's metrics (metrics.ts), on a port of their own: whatever fronts the public one never reaches them
+const metricsHttp = metricsPort === null ? null : metricsServer(jobs.metrics.registry);
+metricsHttp?.listen(metricsPort!, cfg.host, () => console.log(`metrics on http://${cfg.host}:${metricsPort}/metrics`));
 mirrors?.start();
 projects?.resumeLibraries();
 void userLibraryDocs?.resume().catch((e) => console.error("users' libraries:", e));
@@ -2045,6 +2050,7 @@ const stop = async (signal: string) => {
   for (const c of wss.clients) c.close(1001, "server restarting");
   wss.close();
   http.close();
+  metricsHttp?.close();
   await mirrors?.stop();
   feedbackHttp?.upstream?.stop();
   thumbnails?.close();

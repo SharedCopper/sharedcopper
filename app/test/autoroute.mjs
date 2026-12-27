@@ -10,6 +10,7 @@
 //   4. the command line (scripts/autoroute/route.ts) routes a board file through this server
 //      (--server) and in its own process (--local)
 //   5. a router the server does not have, or does not know, is an error, on a board and in the API
+//   6. the metrics (METRICS_PORT) count 1, 3 and 4's run through the server, and are not on the public port
 // With --router-bin (SharedCopper Router's program) the server has both routers: the menu offers the choice, and 1-4
 // run on SharedCopper Router. Without it the menu offers none, and they run on Freerouting.
 //
@@ -57,7 +58,7 @@ const server = spawn(
   process.execPath,
   [opt("server"), "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port),
     "--journal", join(out, "journal"), "--doc", `demo=${join(docDir, `${stem}.kicad_pcb`)}`],
-  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FREEROUTING_JAR: jar, SHAREDCOPPER_ROUTER: routerBin ?? "", AUTOROUTE_THREADS: "8" } },
+  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, FREEROUTING_JAR: jar, SHAREDCOPPER_ROUTER: routerBin ?? "", AUTOROUTE_THREADS: "8", METRICS_PORT: String(port + 1000) } },
 );
 const serverLog = [];
 server.stdout.on("data", (d) => serverLog.push(String(d)));
@@ -254,6 +255,37 @@ try {
     const text = await res.text();
     check(`in the API, ${JSON.stringify(options)} is a 400`, res.status === 400 && why.test(text), { status: res.status, text });
   }
+
+  // ---- 6. the metrics: the run on the board, the cancelled one, and the command line's through the server
+  const metrics = await (await fetch(`http://127.0.0.1:${port + 1000}/metrics`)).text();
+  await writeFile(join(out, "metrics.txt"), metrics);
+  const total = (name, labels = {}) =>
+    metrics
+      .split("\n")
+      .filter((l) => new RegExp(`^sharedcopper_autoroute_${name}[{ ]`).test(l) && Object.entries(labels).every(([k, v]) => l.includes(`${k}="${v}"`)))
+      .reduce((n, l) => n + Number(l.split(" ").at(-1)), 0);
+  const router = ids.at(-1);
+  const counted = {
+    all: total("runs_total"),
+    cancelled: total("runs_total", { router, outcome: "cancelled" }),
+    done: total("runs_total", { router, outcome: "complete" }) + total("runs_total", { router, outcome: "left" }),
+    unsized: total("runs_total", { nets: "unknown" }),
+    waits: total("wait_seconds_count", { router }),
+    routed: total("route_seconds_count", { router }),
+    waiting: total("waiting"),
+    running: total("running"),
+  };
+  check(
+    "the metrics count the runs of both paths, and nothing refused",
+    JSON.stringify(counted) === JSON.stringify({ all: 3, cancelled: 1, done: 2, unsized: 0, waits: 3, routed: 2, waiting: 0, running: 0 }),
+    counted,
+  );
+  // (Read twice a second: the cancelled run can be gone before the first)
+  const memory = total("peak_memory_bytes_count", { router });
+  check("the metrics have the router's peak memory", memory >= counted.done && memory <= counted.all, memory);
+  check("the metrics do not name the board", !metrics.includes(stem) && !metrics.includes(basename(opt("cli-board"), ".kicad_pcb")));
+  const open = await fetch(`${base}/metrics`);
+  check("the metrics are not on the public port", !(await open.text()).includes("sharedcopper_autoroute"), { status: open.status });
 } catch (e) {
   check("ran to the end", false, String(e?.stack ?? e));
 } finally {

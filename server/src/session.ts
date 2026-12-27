@@ -57,7 +57,7 @@ import type {
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { Jobs, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
-import { autoroute, AutorouteCancelled, type Router, type SesImport } from "./router/router.ts";
+import { AutorouteCancelled, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, LibraryModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
@@ -1010,9 +1010,7 @@ export class DocSession {
     return this.job(async () => {
       try {
         progress({ stage: "queued", message: "Waiting for the router" });
-        const result = await this.jobs.routeSlot(run.abort.signal, () =>
-          autoroute(this.jobs.boardSide, router, () => this.snapshot(), options, progress, run.abort.signal),
-        );
+        const result = await this.jobs.autoroute(router, () => this.snapshot(), options, progress, run.abort.signal);
         if (this.closed) return;
         this.autorouteDone = { jid, by, ses: result.route.ses, routable: result.exported.routable, from: result.from, router: router.name, last: result.route.last, ms: result.route.ms, at: Date.now() };
         const done = this.autorouteResult(result.imported);

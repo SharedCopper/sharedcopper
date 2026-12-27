@@ -77,7 +77,9 @@ server/test/library-docs-test.ts -> library-editor
 server/src/library-docs.ts -> library-editor footprint-editor
 server/src/library-session.ts -> library-editor footprint-editor
 server/src/user-library-docs.ts -> library-editor footprint-editor library-tables
-server/test/jobs-test-worker.ts -> jobs
+server/test/jobs-test-worker.ts -> jobs metrics
+server/test/metrics-test.ts -> metrics
+server/src/metrics.ts -> jobs metrics router
 
 # A feature's own code: its steps. Only modules nothing else builds on (core-harness: headers included by no other
 # feature); add a feature's lines with its step. Anything else in core-harness runs everything.

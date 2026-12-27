@@ -22,6 +22,7 @@ repo, where Renovate bumps the pin); this repo never deploys anything.
   - [Board editor](#board-editor)
   - [HTTP API overview](#http-api-overview)
 - [Autoroute](#autoroute)
+- [Metrics](#metrics)
 - [MCAD sync (SolidWorks and other IDX tools)](#mcad-sync-solidworks-and-other-idx-tools)
 - [Importing files into a project (B3a)](#importing-files-into-a-project-b3a)
 - [Git: clone, pull, and push a project (B3b)](#git-clone-pull-and-push-a-project-b3b)
@@ -100,6 +101,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 | `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | Freerouting, the default autorouter: [Autoroute](#autoroute). Unset `FREEROUTING_JAR`: this server does not have it. With it set, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
 | `SHAREDCOPPER_ROUTER` | (none) | SharedCopper Router's program (`sharedcopper-router`), a second autorouter people can choose. The image does not have it. Unset: it is not offered. A path that does not run stops the server at startup. With neither router set, autorouting is off (`/health` says `"autoroute": null`) |
 | `AUTOROUTE_SLOTS`, `AUTOROUTE_THREADS`, `AUTOROUTE_HEAP` | `1`, cores − 1, `4g` | Autoroute runs at a time on this server (more wait in a queue), a router's threads per run, and Freerouting's Java heap (`-Xmx`) |
+| `METRICS_PORT` | (none: not served) | Prometheus metrics of the autoroute runs, at `GET /metrics` on this port: [Metrics](#metrics). There is no login on it: never make it public, or route it through the app's proxy. Must not be `PORT`; anything but a port number stops the server at startup |
 | `MODELS_LOCK` | `/app/models.lock` | KiCad's 3D model library for the git renders' 3D views ([Git](#git-clone-pull-and-push-a-project-b3b)): `kicad-packages3D` at the lock's commit, fetched from `gitlab.com` over HTTPS one model at a time as boards name them (the server needs outbound HTTPS to `gitlab.com`) and kept in `/data/models3d` |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: `kicad-footprints` 10.0.8), served at `/fplib/` |
 | `SYMLIB_DIR` | `/app/symlib` | KiCad's official symbol libraries, bundled at image build (`symlib.lock`: `kicad-symbols` 10.0.8), served at `/symlib/` |
@@ -803,6 +805,34 @@ Options: `--router freerouting|sharedcopper` (default: the server's default), `-
 tracks may be replaced), `--no-optimize`, `--result <json>`, and `--require-complete` (exit `3` if connections remain).
 The `.kicad_pro` next to the board is sent along. The server's endpoint is `POST /api/autoroute` (multipart `pcb`,
 `pro`, and `options` JSON), answering NDJSON progress lines followed by the routed board.
+
+## Metrics
+
+With `METRICS_PORT` set, `GET /metrics` on that port answers Prometheus metrics of the autoroute runs, from the board
+editor and from `POST /api/autoroute` alike. They show whether runs wait, run out of time, or need a faster machine.
+The port listens on `HOST`, with no login and no `ALLOWED_HOSTS` check, so never make it public. Scrape it over an
+internal container network or loopback, or through a reverse proxy that adds a login, on another host name than the app's.
+
+Labels are `router` (`freerouting`, `sharedcopper`), `nets` (how many the run was asked to route: `1-50`, `51-200`,
+`201-500`, `501+`, or, in `runs_total`, `unknown` for a run that ended before they were counted), and how the run ended.
+Nothing names a board, a user, an organization, or a net.
+
+| Metric (`sharedcopper_autoroute_...`) | Type | Labels | What it says |
+|---|---|---|---|
+| `slots`, `waiting`, `running` | gauge | (none) | Runs the server does at a time (`AUTOROUTE_SLOTS`), and those waiting and running now |
+| `wait_seconds` | histogram | `router` | Time a run waited for a slot; for one cancelled while waiting, until then |
+| `route_seconds` | histogram | `router`, `nets` | Time the router's process took, for runs that came back with a result |
+| `runs_total` | counter | `router`, `nets`, `outcome`, `time_limit` | Runs ended. `outcome`: `complete`, `left` (connections still open), `failed`, or `cancelled` (stopped by whoever ran it, or because their access or the document went away). `time_limit`: `reached` or `not_reached` |
+| `unconnected` | histogram | `router`, `nets` | Connections still open on the board after a run with a result (0 for `complete`) |
+| `cancelled_seconds` | histogram | `router`, `stage` | Time a cancelled run had spent in the `stage` it was cancelled in: `waiting` or `running` |
+| `peak_memory_bytes` | histogram | `router` | The router process's peak resident memory, read twice a second, on Linux only (no value for a run that ends before the first reading) |
+
+- **The time limit** is inferred from the time taken: neither router's result says why it stopped, so `reached` means that the
+  router's process ran for the run's limit or longer. A run that ended by itself and was still writing its result as
+  the limit passed counts too.
+- **Not counted:** a run refused by a quota, and one the server was stopped in the middle of. Counters and
+  histograms start at 0 when the server starts, so `increase()` sees the first run.
+- A run can end with connections `left` because the board can't be finished on any machine.
 
 ## MCAD sync (SolidWorks and other IDX tools)
 

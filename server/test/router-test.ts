@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FreeroutingRouter } from "../src/router/freerouting.ts";
-import { Routers, type AutorouteOptions, type AutorouteProgress } from "../src/router/router.ts";
+import { Routers, type AutorouteOptions, type AutorouteProgress, type RouterUsage } from "../src/router/router.ts";
 import { parseSharedCopperLine, SharedCopperRouter, sharedCopperRouterFromEnv } from "../src/router/sharedcopper.ts";
 
 let failed = 0;
@@ -59,8 +59,9 @@ check("P2 other lines are not progress", ["", "note: x", "{", '{"stage":"new","r
 
 // ---- runs
 const input = { stem: "a/b c", dsn: "(pcb x)", ignoreClasses: ["ignore_1", "ignore_2"], minTrackWidth: 0.15, pro: null, pcb: null };
+const usages: RouterUsage[] = [];
 const route = (bin: string, options: AutorouteOptions, signal = new AbortController().signal, onProgress: (p: AutorouteProgress) => void = () => undefined) =>
-  new SharedCopperRouter({ bin, version: "1.2.3", threads: 2 }).route(input, options, onProgress, signal);
+  new SharedCopperRouter({ bin, version: "1.2.3", threads: 2 }).route(input, options, onProgress, signal, (u) => usages.push(u));
 
 const good = program(
   "good",
@@ -95,6 +96,12 @@ const abort = new AbortController();
 const cancelled = await route(slow, {}, abort.signal, (p) => p.stage === "route" && abort.abort()).catch((e: Error) => e.name);
 check("S9 a cancelled run ends as cancelled", cancelled === "AbortError", cancelled);
 check("S10 and its process is gone", errorOf(() => process.kill(Number(readFileSync(pidFile, "utf8")), 0)).includes("ESRCH"));
+
+check("S11 what each process took: the failed and cancelled too, not one that never started", usages.length === 5 && usages.every((u) => u.ms > 0), usages);
+usages.length = 0;
+await route(program("big", "const b = Buffer.alloc(300 << 20, 1); setTimeout(() => fs.writeFileSync(args[1], String(b.length)), 1500);"), {});
+check("S12 its peak memory", (usages[0]?.peakBytes ?? 0) > 300 << 20 && usages[0].peakBytes! < 900 << 20, usages);
+check("S13 the seconds it may route", ours.timeLimit({}) === 300 && ours.timeLimit({ timeLimit: 42 }) === 42 && freerouting.timeLimit({}) === 900);
 
 // ---- the environment
 check("E1 not set: not here", sharedCopperRouterFromEnv({}, 4) === null);

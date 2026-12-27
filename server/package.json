@@ -25,6 +25,7 @@
     "@modelcontextprotocol/server": "2.5.0",
     "@octokit/auth-app": "8.3.1",
     "@octokit/request": "10.0.16",
+    "@prometheus-io/client": "0.16.1",
     "@resvg/resvg-wasm": "2.6.2",
     "@simplewebauthn/server": "13.3.3",
     "better-auth": "1.7.30",

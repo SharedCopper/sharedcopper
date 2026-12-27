@@ -76,6 +76,39 @@ Flow on a live board (session job, like zone fill):
 CLI: `scripts/autoroute/` — Node script, core in process (as `scripts/exchange/node-core.ts`),
 same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passes N] ...`.
 
+## Metrics: does autorouting need a bigger machine?
+
+The site routes on the machine it runs on (Cameron, 2026-12-27), and wants monitors and alerts that say whether a bigger
+one would have helped (Cameron, same day). Using a bigger one stays parked (Cameron, 2026-12-10).
+
+- **What is counted** (`server/src/metrics.ts`): every run, by either router, from the jobs queue or
+  `POST /api/autoroute`; both go through `JobRunner.autoroute()`. Slots, runs waiting and running, the wait, the routing
+  time by router and net bucket (1-50, 51-200, 201-500, 501+), how it ended, connections left, how long a cancelled run had
+  waited or routed, and the router's peak memory (Linux). No board, user, org, or net names, in labels or logs.
+- **How a run ended** (`outcome`: complete, left, failed, cancelled) is apart from `time_limit` (reached, not_reached).
+  Neither router's result says why it stopped. Both start their clock after their process starts, so a process that ran at
+  least as long as its limit reached it. A run still writing its result as the limit passes counts as reached too.
+- **Where:** `METRICS_PORT`, its own listener, off unless set, never on the public port (`docs/deploy.md`, "Metrics").
+- **Alerts,** over 7 days, and only from 10 runs up: more than 10% of a router's runs end at the time limit with
+  connections left; 90th percentile of the wait over 1 minute, or of a router's routing time over 5 minutes. Also when the
+  metrics stop arriving. SharedCopper Router's default limit is 5 minutes, so for it the routing-time alert is almost the
+  same as "10% reach the limit"; Freerouting's is 15.
+- **What an alert means:** a long wait says more slots (cores) help, whatever the router. The time limit and the routing
+  time only say a run was slow here; the calibration says how much faster the bigger machine is.
+- **Monitoring side** (scrape, dashboard, alert rules, push notifications): the private ops repo, staged on branch
+  `sharedcopper-metrics`, not pushed. It goes out after an image with these metrics is running.
+
+**Calibration** (after the deploy; Cameron says yes before anything runs on the site's machine):
+
+1. Three or four open benchmark boards, one per net bucket, already public. Never a user's board, on either machine.
+2. Both machines run the same image and router builds, the same DSN files, `--threads`, and time limit: once with the
+   site's own settings, once with a limit neither reaches, 3 runs each, one at a time, at a quiet hour, outside the site's
+   queue so the runs stay out of its metrics.
+3. Note for each: routing time, connections left, peak memory. The ratio of the medians, per bucket, is the speed-up.
+4. Then "would have helped" is: the runs that reached the limit, or took over 5 minutes, times that ratio. The ratio with
+   more threads on the bigger machine is a second number, since that is how it would be used.
+5. Results go to `plans/private`.
+
 ## Plan / steps
 
 1. Done: Specctra back into the headless core (patches 0073–0075), harness `AutorouteExportDsn` /
@@ -163,6 +196,10 @@ same seam module, local `java`: `route.ts in.kicad_pcb -o out.kicad_pcb [--passe
 - [x] Push this side (Cameron, 2026-12-22: "push when you think it's working")
 - [ ] app.sharedcopper.com gets the program: mounted on the host, not in the public image (Cameron, 2026-12-23: yes).
   Staged in the ops repo (branch `sharedcopper-router`), waiting for its token and the push
+- [x] Autoroute metrics in the server (2026-12-27; `server/test/metrics-test.ts`, `jobs-test.ts` J10, `router-test.ts` S11
+  to S13, `scripts/autoroute-test.sh`)
+- [ ] Scrape, dashboard, and alerts: staged in the ops repo, tested on a throwaway stack, waiting on Cameron
+- [ ] Calibration on both machines: waiting on the deploy and on Cameron
 
 ## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
 
@@ -175,7 +212,10 @@ needed there). Telling that thread is Cameron's call.
 
 ## Open questions
 
-None.
+Each needs Cameron's own yes:
+
+- Push the monitoring change, and create the token its alerts use. Recommended, once the image with the metrics runs.
+- The calibration on the site's machine. Recommended, after that.
 
 ## Things not to do
 
