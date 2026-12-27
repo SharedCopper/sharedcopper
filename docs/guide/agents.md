@@ -77,6 +77,12 @@ To revoke the agent's access, revoke its token on `/settings`.
 - `run_erc`: the electrical rules check on a project's schematic. The report also shows in the schematic editor.
 - `render_board`: a picture of one side of the board.
 
+**Ask** (on a server with [the assistant](#the-assistant)):
+
+- `ask_assistant`: SharedCopper's assistant answers questions about a board or project, such as for a design review. A
+  full review can take several minutes. It uses your monthly credits, or
+  [your own Claude API key](#use-your-own-api-key) if you've saved one.
+
 **Edit** (where your account is an editor or owner):
 
 - Boards: `place_footprints`, `move_items` (move and rotate), `flip_items`, `set_fields` (a footprint's reference,
@@ -141,12 +147,14 @@ runs appears in the editor's report for everyone under `Claude · <your name>`.
 - Ask a follow-up in the same box: Claude remembers the chat for a couple of hours. **New chat** starts over.
 - **Stop** ends the answer. The step Claude was on still finishes, and uses credits.
 
+Your own AI agents can ask it too, with the `ask_assistant` tool.
+
 Claude can be wrong: check its answers against the design before you act on them.
 
 An organization's owners can turn off the AI assistant for all of its designs. On `/<org>`, under **Organization
 settings**, turn off **Allow the AI assistant on this organization's designs**. The **Assistant** section is then hidden
 on the organization's boards, and Claude can't read them when someone asks about another organization's board. AI agents
-that members connect through API tokens or apps aren't affected.
+that members connect through API tokens or apps keep their access, but can't ask the assistant about those designs.
 
 ### Your credits
 
@@ -162,3 +170,15 @@ a shared monthly limit: when it's reached, the assistant pauses for everyone unt
 Credits aren't money and have no monetary value. They can't be bought, sold, transferred, or exchanged for cash, and
 unused ones don't carry over to the next month. How many you get, and how many a question uses, can change. On
 app.sharedcopper.com, the [credit terms](https://app.sharedcopper.com/terms#ai-credits) apply.
+
+### Use your own API key
+
+To go past your monthly credits, use your own Claude API key. Create one in the
+[Claude Console](https://platform.claude.com/settings/keys), then add it on `/settings` under **Assistant**. SharedCopper
+checks it with Anthropic before saving it.
+
+While your key is saved, it's used for every question you or your agents ask the assistant. Anthropic bills your account
+for them, your credits aren't touched, and the server's shared monthly limit doesn't apply to you. If the key stops
+working, the assistant tells you instead of switching to your credits.
+
+The key is stored encrypted and never shown again: Settings shows only its last four characters. Remove it there at any time to go back to credits.

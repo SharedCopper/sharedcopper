@@ -5,8 +5,8 @@
 // own access (the server's MCP tools, read-only), and answers as it goes. A follow-up continues the conversation.
 //
 // Shown only where the server has AI on and the signed-in user may ask about this document (GET /api/ai?doc=). Each
-// question is charged to the user's own allowance (their personal org's Usage card); the panel's head says what's
-// left. The answer streams from POST /api/ai/chat as server-sent events (server/src/ai/http.ts); Stop drops the
+// question is charged to the user's own allowance (their personal org's Usage card), and the panel's head says what's
+// left; with their own API key saved (Settings), it's asked with that instead and takes no credits. The answer streams from POST /api/ai/chat as server-sent events (server/src/ai/http.ts); Stop drops the
 // stream, and the server finishes (and charges) the model call it's in, then stops.
 
 import { creditsNumber, creditsText } from "../credits";
@@ -23,6 +23,8 @@ export interface AssistantDeps {
   status(text: string): void;
 }
 
+type EndLink = "usage" | "key";
+
 /** One question and its answer, as the panel shows them. */
 interface Exchange {
   question: string;
@@ -30,8 +32,8 @@ interface Exchange {
   /** Tools run for it, in order; ok is null while one runs. */
   tools: { name: string; ok: boolean | null }[];
   credits: number;
-  /** Set when it's over; usage: the note ends with a link to the Usage card. */
-  end: { note: string | null; error: boolean; usage?: boolean } | null;
+  /** Set when it's over; link: the note ends with a link to the Usage card, or to their API key's settings. */
+  end: { note: string | null; error: boolean; link?: EndLink } | null;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { className?: string } = {}, ...children: (Node | string)[]) => {
@@ -157,26 +159,44 @@ export class AssistantPanel {
     return el("a", { href: `/${encodeURIComponent(this.state?.on ? this.state.org : "")}#usage` }, text);
   }
 
+  /** A link to the user's own API key's settings. */
+  private keyLink(text: string) {
+    return el("a", { href: "/settings#assistant" }, text);
+  }
+
+  /** Whether the user asks with their own API key: credits and the server's limit don't matter. */
+  private ownKey() {
+    return !!this.state?.on && this.state.ownKey;
+  }
+
   /** Whether the user's allowance is used up for the month. */
   private spent() {
     const s = this.state;
-    return !!s?.on && s.limitCredits !== null && s.usedCredits >= s.limitCredits;
+    return !!s?.on && !s.ownKey && s.limitCredits !== null && s.usedCredits >= s.limitCredits;
+  }
+
+  /** Whether the user can't ask now: their allowance is used up, or the assistant is paused for everyone. */
+  private blocked() {
+    const s = this.state;
+    return !!s?.on && !s.ownKey && (s.paused || this.spent());
   }
 
   /** Whether the user's account gets no credits at all (an admin's limit of 0), so there's nothing to wait for. */
   private none() {
-    return !!this.state?.on && this.state.limitCredits === 0;
+    return !!this.state?.on && !this.state.ownKey && this.state.limitCredits === 0;
   }
 
   private renderNote(s: Extract<AiStatus, { on: true }>) {
     this.note.replaceChildren("Claude is read-only and can be wrong: check its answers against the design.");
-    if (s.creditTerms) this.note.append(" By asking, you agree to the ", el("a", { href: s.creditTerms, target: "_blank", rel: "noopener" }, "credit terms"), ".");
+    if (s.creditTerms && !s.ownKey) this.note.append(" By asking, you agree to the ", el("a", { href: s.creditTerms, target: "_blank", rel: "noopener" }, "credit terms"), ".");
+    if (this.blocked()) this.note.append(" To keep asking now, ", this.keyLink("add your own Claude API key"), ".");
   }
 
   private renderMeter(s: Extract<AiStatus, { on: true }>) {
-    const paused = s.paused || this.spent();
+    const paused = this.blocked();
     this.meter.classList.toggle("paused", paused);
-    if (this.none()) this.meter.replaceChildren("Your account doesn't get Assistant credits · ", this.usageLink());
+    if (s.ownKey) this.meter.replaceChildren("Using your Claude API key · ", this.keyLink("Settings"));
+    else if (this.none()) this.meter.replaceChildren("Your account doesn't get Assistant credits · ", this.usageLink());
     else if (s.paused) this.meter.replaceChildren(`Paused for everyone until ${day(s.resets)}: this server reached its shared monthly limit · `, this.usageLink());
     else if (s.limitCredits === null) this.meter.replaceChildren(`${creditsText(s.usedCredits)} used this month · `, this.usageLink());
     else if (paused) this.meter.replaceChildren(`All ${creditsText(s.limitCredits)} used · resets ${day(s.resets)} · `, this.usageLink());
@@ -185,7 +205,7 @@ export class AssistantPanel {
 
   private renderLog() {
     if (!this.exchanges.length) {
-      const intro = el("p", { className: "assistant-intro" }, "Ask Claude about this design. It reads the board and schematic, and runs DRC and ERC." + (this.state?.on && this.state.limitCredits ? " Questions use your free monthly credits." : ""));
+      const intro = el("p", { className: "assistant-intro" }, "Ask Claude about this design. It reads the board and schematic, and runs DRC and ERC." + (this.state?.on && !this.state.ownKey && this.state.limitCredits ? " Questions use your free monthly credits." : ""));
       const starters = el("div", { className: "assistant-starters" });
       starters.setAttribute("role", "group");
       starters.setAttribute("aria-label", "Questions to start from");
@@ -214,14 +234,14 @@ export class AssistantPanel {
     if (!x.answer && !x.end) answer.append(el("p", { className: "assistant-thinking" }, "Thinking…"));
     sec.append(answer);
     if (last) this.answerEl = answer;
-    if (x.end?.note) sec.append(el("p", { className: x.end.error ? "assistant-error" : "assistant-end" }, x.end.note, ...(x.end.usage ? [" ", this.usageLink("View usage")] : [])));
+    if (x.end?.note) sec.append(el("p", { className: x.end.error ? "assistant-error" : "assistant-end" }, x.end.note, ...(x.end.link === "usage" ? [" ", this.usageLink("View usage")] : x.end.link === "key" ? [" ", this.keyLink("API key settings")] : [])));
     if (x.end && x.credits > 0) sec.append(el("p", { className: "assistant-cost" }, `This answer: ${creditsText(x.credits)}`));
     return sec;
   }
 
   private renderControls() {
     const s = this.state;
-    const paused = (!!s?.on && s.paused) || this.spent();
+    const paused = this.blocked();
     const asking = !!this.asking;
     this.askBtn.textContent = asking ? "Stop" : "Ask";
     this.askBtn.className = asking ? "" : "primary-btn";
@@ -250,15 +270,15 @@ export class AssistantPanel {
 
   /** Ask @a question (or what's typed), going on from the conversation so far. */
   async ask(question = this.input.value.trim()) {
-    if (this.asking || !question || !this.state?.on || this.state.paused || this.spent()) return;
+    if (this.asking || !question || !this.state?.on || this.blocked()) return;
     const x: Exchange = { question, answer: "", tools: [], credits: 0, end: null };
     this.exchanges.push(x);
     if (question === this.input.value.trim()) this.input.value = "";
     const abort = (this.asking = new AbortController());
     this.render();
     this.log.scrollTop = this.log.scrollHeight;
-    const finish = (note: string | null, error = false, usage = false) => {
-      x.end ??= { note, error, usage };
+    const finish = (note: string | null, error = false, link?: EndLink) => {
+      x.end ??= { note, error, link };
     };
     try {
       const res = await fetch("/api/ai/chat", {
@@ -274,7 +294,7 @@ export class AssistantPanel {
       await readEvents(res.body, (event, data) => this.heard(x, event, data, finish));
       finish(null);
     } catch (e) {
-      if (abort.signal.aborted) finish("Stopped. The step Claude was on still uses credits.");
+      if (abort.signal.aborted) finish(this.ownKey() ? "Stopped. Anthropic bills you for the work done, including the step in progress." : "Stopped. The step Claude was on still uses credits.");
       else finish(`Claude couldn't answer: ${e instanceof Error ? e.message : e}`, true);
     }
     this.asking = null;
@@ -283,7 +303,7 @@ export class AssistantPanel {
     void this.load();
   }
 
-  private heard(x: Exchange, event: string, data: unknown, finish: (note: string | null, error?: boolean, usage?: boolean) => void) {
+  private heard(x: Exchange, event: string, data: unknown, finish: (note: string | null, error?: boolean, link?: EndLink) => void) {
     const e = data as AiStreamEvents[keyof AiStreamEvents];
     switch (event as keyof AiStreamEvents) {
       case "conversation":
@@ -317,10 +337,10 @@ export class AssistantPanel {
         const err = e as AiStreamEvents["error"];
         const s = this.state?.on ? this.state : null;
         // (the page's own words where it knows more: dates in the viewer's time zone, a link to Usage)
-        if (err.kind === "allowance" && s?.limitCredits === 0) finish("Your account doesn't get Assistant credits. A server admin can change that.", true, true);
-        else if (err.kind === "allowance" && s?.limitCredits != null) finish(`You've used your ${creditsText(s.limitCredits)} for this month. They reset ${day(s.resets)}.`, true, true);
+        if (err.kind === "allowance" && s?.limitCredits === 0) finish("Your account doesn't get Assistant credits. A server admin can change that.", true, "usage");
+        else if (err.kind === "allowance" && s?.limitCredits != null) finish(`You've used your ${creditsText(s.limitCredits)} for this month. They reset ${day(s.resets)}.`, true, "usage");
         else if (err.kind === "paused" && err.resets) finish(`The assistant is paused for everyone until ${day(err.resets)}: this server reached its shared monthly limit.`, true);
-        else finish(err.message, true);
+        else finish(err.message, true, err.kind === "key" ? "key" : undefined);
         return;
       }
     }

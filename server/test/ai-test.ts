@@ -17,16 +17,22 @@
 //  - the routes: the status a page gets; who may ask (signed in, the document readable, the same site) and what; an
 //    answer as server-sent events; the allowance (none at all too), a spent pool and the provider's credit as error
 //    events; AI off, and off for the design's org, whose documents the assistant's tools can't reach from another's
+//  - the operator's instructions (AI_PROMPTS_DIR): used whole, and a directory that isn't right stops the server
+//  - users' own keys: checked, encrypted, never shown; their questions take no credits and not the pool's; a key that
+//    fails is an error, never a fall back to credits; only a person in the browser changes one
+//  - ask_assistant, with MCP's own client: only the answer back, charged alike, progress as it goes, stopped when the
+//    agent goes; the assistant isn't offered it
 //
 //   node --test server/test/ai-test.ts
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Viewer } from "../src/access.ts";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
@@ -35,11 +41,13 @@ import { AiBusyError, Assistant, DESIGN_REVIEW, type AiEvent, type AiFeature, ty
 import { AnthropicBackend, attemptsOf } from "../src/ai/anthropic.ts";
 import { AiProviderError, type AiBackend, type AiToolResult, type AiTurn, type AiTurnRequest } from "../src/ai/backend.ts";
 import { aiConfig, parseDollars } from "../src/ai/config.ts";
-import { aiRoute, type AiHttp } from "../src/ai/http.ts";
+import { aiRoute, askForAgent, type AiHttp } from "../src/ai/http.ts";
+import { AiKeyError, AiKeys } from "../src/ai/keys.ts";
 import { AiMeter, AiPausedError } from "../src/ai/meter.ts";
 import { boundMicros, costMicros, formatMicros, priceOf } from "../src/ai/pricing.ts";
-import { assistantHost, type AiTools } from "../src/ai/tools.ts";
-import type { McpHost } from "../src/mcp.ts";
+import { aiFeatures } from "../src/ai/prompts.ts";
+import { assistantHost, REVIEW_TOOLS, type AiTools } from "../src/ai/tools.ts";
+import { mcpRoute, type McpHost } from "../src/mcp.ts";
 import { NO_LIMITS, QuotaError, Quotas } from "../src/quotas.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "sc-ai-"));
@@ -137,6 +145,7 @@ test("the meter: charged per org and month, the allowance and the pool", async (
     micros: 800_000,
     milliCredits: 80_000,
     providerId: "msg_1",
+    ownKey: false,
   });
   // Some allowance left: admitted, and that one call may take it over
   await (await m.admit(who.orgId, 1_000_000)).charge(call(who, 20_000));
@@ -529,6 +538,10 @@ test("the Anthropic backend: each attempt priced by the model that ran it (a ref
 
 // ---- The routes, over HTTP
 
+/** Users' own keys over the test's accounts: every key made to use @a backend, and checked by @a check. */
+const ownKeys = (backend: AiBackend, check: (k: string) => Promise<void> = async () => {}, secret = "s".repeat(32), used: string[] = []) =>
+  new AiKeys({ accounts, secret, check, now: () => DEC, backend: (k) => (used.push(k), backend) });
+
 /** A server of aiRoute alone, as main.ts mounts it; who a request is comes from x-test-user. */
 async function aiServer(d: AiHttp) {
   const http = createServer((req, res) => {
@@ -572,6 +585,8 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   const d: AiHttp = {
     assistant: new Assistant({ backend, meter: m, log: () => {} }),
     meter: m,
+    keys: ownKeys(new ScriptedBackend([])),
+    features: aiFeatures(null),
     creditTerms: "/terms#ai-credits",
     accounts,
     viewer: async (req) => viewers[String(req.headers["x-test-user"] ?? "")] ?? null,
@@ -590,7 +605,7 @@ test("the routes: status, who may ask, an answer streamed, and why one can't be"
   assert.deepEqual(await status(null, "b1"), { on: false, why: "signed-out" });
   assert.deepEqual(await status("ada", "b2"), { on: false, why: "no-doc" });
   assert.deepEqual(await status("stranger", "b1"), { on: false, why: "no-doc" });
-  assert.deepEqual(await status("ada", "b1"), { on: true, model: "claude-opus-5-5", org: "ai-http-ada", usedCredits: 0, limitCredits: 1, resets: Date.UTC(2027, 0, 1), paused: false, creditTerms: "/terms#ai-credits" });
+  assert.deepEqual(await status("ada", "b1"), { on: true, model: "claude-opus-5-5", org: "ai-http-ada", usedCredits: 0, limitCredits: 1, resets: Date.UTC(2027, 0, 1), paused: false, creditTerms: "/terms#ai-credits", ownKey: false });
 
   // Who may ask, and what
   const refused = async (r: Response, code: number, message: RegExp) => {
@@ -666,4 +681,231 @@ test("the assistant's tools can't reach a design whose org turned it off; the us
   assert.equal(await h.docLevel(viewer, "off"), null);
   assert.equal(await h.docLevel(viewer, "hidden"), null);
   assert.equal(await host.docLevel(viewer, "off"), "write");
+});
+
+test("AI_PROMPTS_DIR: each feature's instructions from its file, and nothing half-used", () => {
+  const at = (files: Record<string, string>) => {
+    const d = mkdtempSync(join(tmpdir(), "sc-prompts-"));
+    for (const [name, body] of Object.entries(files)) writeFileSync(join(d, name), body);
+    return d;
+  };
+  assert.equal(aiFeatures(null).designReview, DESIGN_REVIEW);
+  const own = aiFeatures(at({ "design-review.md": "Review it.\r\n\r\nCarefully.\r\n", "notes.txt": "x" })).designReview;
+  assert.deepEqual(own, { ...DESIGN_REVIEW, system: "Review it.\n\nCarefully." });
+  assert.throws(() => aiFeatures(join(dir, "nowhere")), /AI_PROMPTS_DIR .*ENOENT/);
+  assert.throws(() => aiFeatures(at({})), /has no design-review\.md/);
+  assert.throws(() => aiFeatures(at({ "design-review.md": " \n" })), /design-review\.md is empty/);
+  assert.throws(() => aiFeatures(at({ "design-review.md": "x", "desing-review.md": "y" })), /no feature for desing-review\.md/);
+});
+
+const KEY = `sk-ant-api03-${"k".repeat(40)}wxyz`;
+
+test("users' own keys: what's taken, kept encrypted, and only its owner's", async () => {
+  const a = await org("ai-key-a");
+  const b = await org("ai-key-b");
+  const used: string[] = [];
+  const backend = new ScriptedBackend([]);
+  const keys = ownKeys(backend, async (k) => {
+    if (k.endsWith("dead")) throw new AiKeyError("Anthropic didn't accept that key.");
+  }, undefined, used);
+  assert.equal(await keys.info(a.userId), null);
+  assert.equal(await keys.backend(a.userId), null);
+  // Not an API key (a subscription's token, an Admin key, anything else), or one the provider refuses: nothing saved
+  for (const k of ["", "hello", `sk-ant-oat01-${"k".repeat(40)}`, `sk-ant-admin01-${"k".repeat(40)}`, `${KEY}\nx`]) await assert.rejects(keys.set(a.userId, k), /doesn't look like a Claude API key/);
+  await assert.rejects(keys.set(a.userId, `sk-ant-api03-${"k".repeat(40)}dead`), /didn't accept/);
+  assert.equal(await keys.info(a.userId), null);
+  assert.deepEqual(await keys.set(a.userId, ` ${KEY}\n`), { end: "wxyz", added: DEC });
+  assert.equal(await keys.backend(a.userId), backend);
+  assert.deepEqual(used, [KEY]);
+  const row = meta.drizzle.select().from(t.aiUserKeys).get()!;
+  assert.ok(!JSON.stringify(row).includes("sk-ant") && !Buffer.from(row.sealed.slice(3), "base64").toString("latin1").includes("kkkk"));
+  // Another user's row can't take it over, and neither can a server with another secret
+  meta.drizzle.insert(t.aiUserKeys).values({ ...row, userId: b.userId }).run();
+  await assert.rejects(keys.backend(b.userId), /can't read your saved API key/);
+  await assert.rejects(ownKeys(backend, undefined, "z".repeat(32)).backend(a.userId), AiKeyError);
+  await keys.remove(b.userId);
+  await keys.remove(a.userId);
+  assert.equal(await keys.info(a.userId), null);
+});
+
+test("the key's check with Anthropic: a free call for the model, and what each refusal says", async () => {
+  const seen: string[] = [];
+  const checking = (status: number, type: string) =>
+    new AnthropicBackend({
+      apiKey: KEY,
+      model: "claude-opus-5-5",
+      client: new Anthropic({
+        apiKey: KEY,
+        maxRetries: 0,
+        fetch: async (url: string | URL | Request, init?: RequestInit) => {
+          seen.push(`${init?.method?.toUpperCase()} ${url}`);
+          const body = status === 200 ? { type: "model", id: "claude-opus-5-5", display_name: "x", created_at: "2026-01-01T00:00:00Z" } : { type: "error", error: { type, message: "nope" } };
+          return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+        },
+      }),
+    }).check();
+  await checking(200, "");
+  assert.deepEqual(seen, ["GET https://api.anthropic.com/v1/models/claude-opus-5-5"]);
+  await assert.rejects(checking(401, "authentication_error"), (e) => e instanceof AiKeyError && /didn't accept that key/.test(e.message));
+  await assert.rejects(checking(403, "permission_error"), /can't use the assistant's model/);
+  await assert.rejects(checking(404, "not_found_error"), /can't use the assistant's model/);
+  await assert.rejects(checking(500, "api_error"), /Try again in a minute/);
+});
+
+test("the routes with a user's own key: no credits, not the pool's, no fall back; only a person changes it", async (tc) => {
+  const ada = await org("ai-own-ada");
+  const person: Viewer = { userId: ada.userId, name: "Ada", admin: false, via: "session" };
+  // No credits at all, and a pool that's spent: her own key works all the same
+  const { meter: m, quotas } = meter({ aiCredits: 0, poolMicros: 1, now: () => DEC });
+  const ours = new ScriptedBackend([]);
+  const hers = new ScriptedBackend([() => ({ text: "Fine.", stop: "end" })]);
+  const d: AiHttp = {
+    assistant: new Assistant({ backend: ours, meter: m, log: () => {} }),
+    meter: m,
+    keys: ownKeys(hers),
+    features: aiFeatures(null),
+    creditTerms: null,
+    accounts,
+    viewer: async (req) => (req.headers["x-test-user"] === "ada" ? person : req.headers["x-test-user"] === "token" ? { ...person, via: "token" } : null),
+    docLevel: async () => "read",
+    orgAllows: async () => true,
+    subject: () => SUBJECT,
+    tools: async () => scriptedTools().factory(),
+  };
+  const server = await aiServer(d);
+  tc.after(server.close);
+  const send = (method: string, path: string, who: string | null, body?: unknown, extra: Record<string, string> = {}) =>
+    fetch(`${server.base}${path}`, { method, headers: { ...(who ? { "x-test-user": who } : {}), ...extra }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const ask = async () => (await events(await send("POST", "/api/ai/chat", "ada", { doc: "b1", question: "hi" }))).slice(1);
+
+  assert.equal((await send("GET", "/api/ai/key", null)).status, 401);
+  for (const method of ["GET", "PUT", "DELETE"]) assert.equal((await send(method, "/api/ai/key", "token", method === "PUT" ? { key: KEY } : undefined)).status, 403);
+  assert.equal((await send("PUT", "/api/ai/key", "ada", { key: KEY }, { origin: "https://evil.example" })).status, 403);
+  assert.equal((await send("PUT", "/api/ai/key", "ada", { key: "nope" })).status, 400);
+  assert.deepEqual(await (await send("GET", "/api/ai/key", "ada")).json(), { on: true, key: null });
+  assert.equal((await ask())[0].data.kind, "allowance");
+  const saved = await (await send("PUT", "/api/ai/key", "ada", { key: KEY })).text();
+  assert.deepEqual(JSON.parse(saved), { on: true, key: { end: "wxyz", added: DEC } });
+  assert.equal(((await (await send("GET", "/api/ai?doc=b1", "ada")).json()) as { ownKey: boolean }).ownKey, true);
+
+  assert.deepEqual((await ask()).map((e) => [e.event, e.data]), [["text", { text: "Fine." }], ["used", { credits: 0 }], ["done", { stop: "end" }]]);
+  assert.equal(ours.sent.length, 0);
+  assert.equal(await quotas.aiCredits(ada.orgId), 0);
+  // Recorded, at the provider's price, but not the pool's
+  assert.deepEqual((await m.calls(ada.orgId)).map((c) => [c.ownKey, c.micros, c.milliCredits]), [[true, 20_000, 0]]);
+  const spent = await m.poolSpent();
+  assert.equal((await meta.drizzle.select().from(t.aiCalls).all()).filter((c) => !c.ownKey && c.at >= Date.UTC(2026, 11, 1) && c.at < Date.UTC(2027, 0, 1)).reduce((n, c) => n + c.micros, 0), spent);
+
+  // Her key failing is hers to fix: ours is never asked
+  for (const [kind, shown, message] of [["credit", "key", /Your Anthropic credit balance is too low/], ["config", "key", /made with your API key/], ["busy", "busy", /your Anthropic account reached its rate limit/], ["other", "failed", /Anthropic returned an error/]] as const) {
+    hers.turn = async () => {
+      throw new AiProviderError(kind, "nope");
+    };
+    const [e] = await ask();
+    assert.equal(e.data.kind, shown);
+    assert.match(String(e.data.message), message);
+  }
+  d.keys = ownKeys(hers, undefined, "z".repeat(32));
+  assert.match(JSON.stringify(await events(await send("POST", "/api/ai/chat", "ada", { doc: "b1", question: "hi" }))), /can't read your saved API key/);
+  assert.equal(ours.sent.length, 0);
+  assert.deepEqual(await (await send("DELETE", "/api/ai/key", "ada")).json(), { on: true, key: null });
+  d.keys = null;
+  assert.deepEqual(await (await send("GET", "/api/ai/key", "ada")).json(), { on: false });
+});
+
+test("ask_assistant: an agent gets the answer alone, on the account's credits; stopped when it goes", async (tc) => {
+  const ada = await org("ai-mcp-ada");
+  const viewer: Viewer = { userId: ada.userId, name: "Ada", admin: false, via: "token", tokenName: "bot" };
+  const { meter: m, quotas } = meter({ aiCredits: 100, poolMicros: 100_000_000, now: () => DEC });
+  const script: ((r: AiTurnRequest) => Partial<AiTurn>)[] = [
+    () => ({ text: "Running DRC.", stop: "tool_use", toolCalls: [{ id: "t1", name: "run_drc", input: {} }] }),
+    () => ({ text: "Two errors.", stop: "end" }),
+  ];
+  const backend = new ScriptedBackend(script);
+  const secret = { ...DESIGN_REVIEW, system: "THE OPERATOR'S INSTRUCTIONS" };
+  const d: AiHttp = {
+    assistant: new Assistant({ backend, meter: m, log: () => {} }),
+    meter: m,
+    keys: ownKeys(new ScriptedBackend([])),
+    features: { designReview: secret },
+    creditTerms: null,
+    accounts,
+    viewer: async () => viewer,
+    docLevel: async (_, doc) => (doc === "b1" || doc === "sch:p1" ? "read" : null),
+    orgAllows: async () => true,
+    subject: (doc) => ({ ...SUBJECT, doc }),
+    tools: async () => scriptedTools().factory(),
+  };
+  const host = { viewer: async () => ({ viewer }), ask: (req, v, o) => askForAgent(d, req, v, o), revision: null, publicUrl: null } as Partial<McpHost> as McpHost;
+  const http = createServer((req, res) => void mcpRoute(host, req, res));
+  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  tc.after(() => (http.closeAllConnections(), http.close()));
+  const url = new URL(`http://127.0.0.1:${(http.address() as { port: number }).port}/api/mcp`);
+  const connect = async () => {
+    const c = new Client({ name: "ai-test", version: "1" });
+    await c.connect(new StreamableHTTPClientTransport(url));
+    return c;
+  };
+  const c = await connect();
+  type Result = { isError?: boolean; structuredContent?: Record<string, unknown>; content: { text: string }[] };
+  const steps: (string | undefined)[] = [];
+  const ask = async (args: Record<string, unknown>) => (await c.callTool({ name: "ask_assistant", arguments: args }, { onprogress: (p) => steps.push(p.message) })) as Result;
+
+  const tool = (await c.listTools()).tools.find((x) => x.name === "ask_assistant");
+  assert.equal(tool?.annotations?.readOnlyHint, false);
+  const first = await ask({ board: "b1", question: "Review it" });
+  const conversation = String(first.structuredContent?.conversation);
+  assert.deepEqual(first.structuredContent, { answer: "Running DRC.\n\nTwo errors.", stop: "end", conversation, credits: 4, paidWith: "credits" });
+  assert.deepEqual(steps, ["run_drc"]);
+  assert.equal(await quotas.aiCredits(ada.orgId), 4);
+  assert.equal(backend.sent[0].system, secret.system);
+  assert.ok(!JSON.stringify([first, tool]).includes("OPERATOR"));
+
+  // A follow-up; a project's schematic; what can't be asked
+  script.push(() => ({ text: "C4.", stop: "end" }));
+  assert.equal((await ask({ board: "b1", question: "Which?", conversation })).structuredContent?.conversation, conversation);
+  assert.equal(backend.sent[2].transcript.length, 5);
+  script.push(() => ({ text: "Ok.", stop: "end" }));
+  assert.equal((await ask({ project: "p1", question: "The schematic?" })).structuredContent?.answer, "Ok.");
+  for (const [args, why] of [[{ question: "hi" }, /a board or a project/], [{ board: "b1", project: "p1", question: "hi" }, /a board or a project/], [{ board: "b2", question: "hi" }, /no such document/], [{ board: "b1", question: " " }, /ask a question/]] as const) {
+    const r = await ask(args);
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text, why);
+  }
+  // Failed midway: why, and what was said (it was paid for)
+  script.push(
+    () => ({ text: "Looking.", stop: "tool_use", toolCalls: [{ id: "t1", name: "run_drc", input: {} }] }),
+    () => {
+      throw new AiProviderError("busy", "overloaded");
+    },
+  );
+  assert.match((await ask({ board: "b1", question: "hi" })).content[0].text, /^Claude is busy right now[^]*Before that, the assistant said:\n\nLooking\.$/);
+
+  // The agent goes away mid-answer: the model call it's in ends (charged), and there's no other
+  let release!: () => void;
+  const started = new Promise<void>((begun) => {
+    backend.turn = async (r) => {
+      backend.sent.push(r);
+      begun();
+      await new Promise<void>((go) => (release = go));
+      return { entry: {}, text: "", toolCalls: [{ id: "t1", name: "run_drc", input: {} }], stop: "tool_use", attempts: [attempt(1000)], model: backend.model, providerId: null };
+    };
+  });
+  const before = backend.sent.length;
+  const gone = await connect();
+  const abort = new AbortController();
+  const asked = gone.callTool({ name: "ask_assistant", arguments: { board: "b1", question: "hi" } }, { signal: abort.signal }).catch(() => "aborted");
+  await started;
+  abort.abort();
+  assert.equal(await asked, "aborted");
+  await gone.close();
+  await new Promise((r) => setTimeout(r, 200));
+  release();
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(backend.sent.length, before + 1);
+  await c.close();
+
+  // The assistant itself is never offered it
+  assert.equal(assistantHost(host, async () => true).ask, null);
+  assert.ok(!(REVIEW_TOOLS as readonly string[]).includes("ask_assistant"));
 });

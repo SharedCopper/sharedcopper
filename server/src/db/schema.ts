@@ -641,9 +641,23 @@ export const aiCalls = sqliteTable(
     milliCredits: integer("milli_credits").notNull().default(0),
     /** The provider's id for the response. */
     providerId: text("provider_id"),
+    /** Made with the user's own API key (ai/keys.ts): billed to them by the provider, so no credits and not the pool's. */
+    ownKey: integer("own_key", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [index("ai_calls_at").on(t.at), index("ai_calls_org").on(t.orgId, t.at)],
 );
+
+/** Users' own API keys for the assistant (ai/keys.ts), encrypted. */
+export const aiUserKeys = sqliteTable("ai_user_keys", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  sealed: text().notNull(),
+  /** Its last four characters, to tell it by. */
+  end: text().notNull(),
+  /** When it was saved, ms since the epoch */
+  at: real().notNull(),
+});
 
 /** A user's acceptance of the server's terms (terms.ts; TERMS_DIR): one row per pair of documents they accepted, kept
  *  as the record of it. The pair is named by the documents' effective dates. */

@@ -12,6 +12,8 @@
 //   - the allowance used up: the question box says when it's back; the server refuses before any model call
 //   - New chat clears the log; phone width: no sideways scroll
 //   - an account with no credits at all: the panel and the Usage card say so, with nothing to wait for
+//   - her own API key: a bad one refused; saved in Settings, the panel asks with it (the stand-in sees her key, and no
+//     credits are used), though she has none; removed, she's back to credits
 //   - the board's org turns the assistant off (its owner's switch): the section goes, asking is refused, and a
 //     question about another org's board can't read this one's
 // Writes results.json and screenshots to --out.
@@ -61,7 +63,16 @@ function sse(message) {
 }
 let boardId = "";
 const ANSWER = "## DRC\n\nKiCad's DRC found the board's issues. The ones to fix first:\n\n- **Clearance** near the connector\n- Unconnected items\n\nRun it again after you fix them.";
+// A key's check (GET /v1/models/<model>) isn't one of requests
+const OWN_KEY = `sk-ant-api03-${"k".repeat(40)}wxyz`;
+const keyOf = (req) => String(req.headers["x-api-key"] ?? req.headers.authorization ?? "").replace(/^Bearer /, "");
 const api = createServer((req, res) => {
+  if (req.method === "GET") {
+    const ok = req.url.startsWith("/v1/models/claude-opus-5-5") && keyOf(req) === OWN_KEY;
+    res.writeHead(ok ? 200 : 401, { "content-type": "application/json" });
+    res.end(JSON.stringify(ok ? { type: "model", id: "claude-opus-5-5", display_name: "Claude", created_at: "2026-01-01T00:00:00Z" } : { type: "error", error: { type: "authentication_error", message: "invalid key" } }));
+    return;
+  }
   let body = "";
   req.on("data", (d) => (body += d));
   req.on("end", () => {
@@ -277,7 +288,54 @@ try {
     note: JSON.stringify({ none, usageRow }),
   });
 
-  // ---- 7. The board's org turns the assistant off
+  // ---- 7. Her own API key, with no credits
+  const settings = await context.newPage();
+  await settings.goto(`${base}/settings#assistant`);
+  const keyCard = settings.locator('[data-section-card="assistant"], #assistant').first();
+  const keyInput = settings.locator("#assistant-key-input");
+  const saveKey = async (k) => {
+    await keyInput.fill(k);
+    await keyCard.locator("button[type=submit]").click();
+  };
+  await saveKey(OWN_KEY.replace("wxyz", "dead"));
+  await keyCard.getByText("Not saved: Anthropic didn't accept that key.").waitFor();
+  await saveKey(OWN_KEY);
+  await keyCard.getByText("Key saved. Your questions use it from now on.").waitFor();
+  const saved = { row: await settings.locator("#assistant-key").innerText(), input: await keyInput.inputValue(), type: await keyInput.getAttribute("type") };
+  await keyCard.screenshot({ path: join(out, "own-key-settings.png") });
+  await page.reload();
+  await page.waitForFunction(() => window.sharedcopper?.collab && !document.getElementById("assistant-panel").hidden, null, { timeout: 120000 });
+  if (await ev(() => document.getElementById("assistant-panel").classList.contains("collapsed"))) await page.locator("#assistant-panel .panel-toggle").click();
+  const ownMeter = await text("#assistant-body .assistant-meter");
+  await page.locator("#assistant-body .assistant-starters button", { hasText: "Review this board" }).click();
+  await page.waitForFunction(() => document.querySelector("#assistant-body .assistant-answer h4") && document.querySelector("#assistant-body .assistant-row button:first-child")?.textContent === "Ask", null, { timeout: 120000 });
+  const ownCost = await text("#assistant-body .assistant-cost");
+  await shot("own-key", "#assistant-panel");
+  const ownKeys = requests.slice(2).map((r) => keyOf(r));
+  await keyCard.getByRole("button", { name: "Remove your Claude API key" }).click();
+  await keyCard.getByRole("button", { name: "Remove key", exact: true }).click();
+  await keyCard.getByText("No key saved.").waitFor();
+  await settings.setViewportSize({ width: 390, height: 844 });
+  await keyCard.screenshot({ path: join(out, "own-key-phone.png") });
+  await settings.close();
+  const afterKey = await fetch(`${base}/api/ai?doc=${id}`, { headers: { cookie: signedIn({}, "Alice").storageState.cookies.filter((c) => c.domain === "127.0.0.1").map((c) => `${c.name}=${c.value}`).join("; ") } }).then((r) => r.json());
+  step({
+    name: "her own API key: a bad one refused; saved, the panel asks with it and takes no credits; removed",
+    ok:
+      /sk-ant-…wxyz/.test(saved.row) &&
+      saved.input === "" &&
+      saved.type === "password" &&
+      ownMeter === "Using your Claude API key · Settings" &&
+      ownCost === null &&
+      ownKeys.length === 2 &&
+      ownKeys.every((k) => k === OWN_KEY) &&
+      requests.slice(0, 2).every((r) => keyOf(r) === "sk-ant-test") &&
+      afterKey.ownKey === false &&
+      Math.floor(afterKey.usedCredits) === 5,
+    note: JSON.stringify({ saved, ownMeter, ownCost, own: ownKeys.map((k) => k === OWN_KEY), afterKey }),
+  });
+
+  // ---- 8. The board's org turns the assistant off
   await credits(100);
   const status = (doc) => fetch(`${base}/api/ai?doc=${doc}`, { headers: { cookie } }).then((r) => r.json());
   const ask = (doc) => fetch(`${base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ doc, question: "Review the other board" }) });
@@ -315,9 +373,9 @@ try {
       offNow.why === "org-off" &&
       askedOff.status === 403 &&
       /turned off for this organization/.test(askedOffBody) &&
-      sentOff === 2 &&
+      sentOff === 4 &&
       hidden &&
-      requests.length === 4 &&
+      requests.length === 6 &&
       otherResult?.is_error === true &&
       JSON.stringify(otherResult.content).includes(`no board ${id}`) &&
       /event: done/.test(other),

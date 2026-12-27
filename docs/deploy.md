@@ -113,6 +113,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 |---|---|---|
 | `ANTHROPIC_API_KEY` | (none) | The Claude API key the AI assistant's calls are billed to (a key from the Claude Console). Unset: there is no assistant. [The AI assistant](#the-ai-assistant) |
 | `AI` | Required with `ANTHROPIC_API_KEY` | `provider=anthropic,model=<model>,pool=$<dollars>,credit=$<dollars>`: the provider, the model it asks, the most the whole server spends on AI in a calendar month (UTC), and how much of the provider's price one credit covers (at least `$0.01`). The model must have a price in `server/src/ai/pricing.ts`. The server stops at startup with only one of the two set, or with an `AI` it can't read |
+| `AI_PROMPTS_DIR` | (none) | A directory with your own instructions for the assistant, in place of the built-in ones: `design-review.md`, whose whole text is the system prompt. The server stops at startup if the file is missing or empty, or if the directory has a `.md` file it doesn't know. Read once, at startup |
 
 #### Feedback
 
@@ -298,11 +299,20 @@ tools an agent of theirs could use, read-only ones only), and answers in the edi
 - **The record:** one row per call in the `ai_calls` table, with the provider's price (the pool adds these up, and the
   provider's message id reconciles them with its bill) and the credits charged. Members see the month's credits in the
   Usage card (`/<handle>#usage`).
+- **A user's own API key:** anyone can save their own Claude API key in their settings (`/settings#assistant`). While it's
+  saved, the model calls for their questions are made with it, by this server: their Anthropic account is billed, and
+  they take no credits and don't count toward the pool. A key that fails is an error, never a fall back to credits. It's
+  checked with Anthropic before it's saved, never returned by the API, and stored encrypted with a key made from
+  `BETTER_AUTH_SECRET` (or the generated one): if that changes, users must add their keys again.
+- **Agents can ask it:** the MCP tool `ask_assistant` puts a question about a board or project to the assistant, with the
+  account's access and on its credits (or its user's own key), and returns the answer.
 - **An organization can turn it off:** its owners' **Allow the AI assistant on this organization's designs** switch
   (`aiAssistant`, on `/<org>`). Its documents then answer `org-off`, and aren't there for the assistant's tools whichever
   document the question is about.
 - `GET /api/ai?doc=<id>`: whether the assistant is on for the signed-in user on that document, and their allowance.
   `POST /api/ai/chat` `{"doc", "question", "conversation"?}`: the answer as server-sent events.
+  `GET`, `PUT` `{"key"}`, and `DELETE /api/ai/key`: the signed-in person's own API key (its last four characters and when
+  it was added); an API token or app can't use these.
 
 Set a spend limit on the provider's side too (a Claude Console workspace limit for the key's workspace): the pool is
 the server's own count, and the provider's limit backs it.

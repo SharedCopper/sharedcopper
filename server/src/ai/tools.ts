@@ -27,6 +27,8 @@ export interface AiTools {
  *  question about another org's design can't read it either. */
 export const assistantHost = (host: McpHost, orgAllows: (docId: string) => Promise<boolean>): McpHost => ({
   ...host,
+  // (the assistant can't ask itself)
+  ask: null,
   docLevel: async (viewer, docId) => ((await orgAllows(docId)) ? host.docLevel(viewer, docId) : null),
 });
 

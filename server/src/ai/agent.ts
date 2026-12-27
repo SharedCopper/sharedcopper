@@ -118,6 +118,8 @@ export class Assistant {
     feature: AiFeature;
     question: string;
     conversationId?: string | null;
+    /** The provider with the user's own API key (keys.ts): its calls take no credits. Null: ours. */
+    own?: AiBackend | null;
     tools: () => Promise<AiTools>;
     emit: (e: AiEvent) => void;
     /** Whether the page asking is still there (checked between turns). */
@@ -134,7 +136,7 @@ export class Assistant {
 
   private async run(o: Parameters<Assistant["ask"]>[0]) {
     this.sweep();
-    const backend = this.opts.backend;
+    const backend = o.own ?? this.opts.backend;
     const kept = o.conversationId ? this.conversations.get(o.conversationId) : undefined;
     const fresh = !kept || kept.userId !== o.userId || kept.doc !== o.subject.doc || kept.feature !== o.feature.id;
     const c: Conversation = fresh ? { id: randomUUID(), userId: o.userId, doc: o.subject.doc, feature: o.feature.id, transcript: [], at: this.now() } : kept;
@@ -155,7 +157,7 @@ export class Assistant {
         const bound = boundMicros(backend.model, backend.boundInputTokens(request), o.feature.maxTokens, this.log);
         let hold;
         try {
-          hold = await this.opts.meter.admit(o.orgId, bound);
+          hold = o.own ? this.opts.meter.ownKey() : await this.opts.meter.admit(o.orgId, bound);
         } catch (e) {
           // The first turn: nothing was said, so the question is taken back and the refusal is the answer
           if (turn === 0) {

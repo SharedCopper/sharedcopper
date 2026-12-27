@@ -13,6 +13,8 @@
 //  - A call's cost is worked out from what the provider reports it used (pricing.ts), in dollars, and charged to the
 //    org in credits (AI's credit=, config.ts): one ai_calls row each with both (the dollars for the pool and for
 //    reconciling with the provider's bill), and the org's month in ai_credits. Users only ever see credits.
+//  - A call made with the user's own API key (keys.ts) is recorded too, but the provider bills them for it: it needs no
+//    admitting, takes no credits, and isn't the pool's.
 
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import type { AccountsDb } from "../accounts-db.ts";
@@ -101,7 +103,7 @@ export class AiMeter {
     const row = await this.opts.accounts.drizzle
       .select({ micros: sql<number>`coalesce(sum(${t.aiCalls.micros}), 0)` })
       .from(t.aiCalls)
-      .where(and(gte(t.aiCalls.at, m.start), lt(t.aiCalls.at, m.resets)))
+      .where(and(gte(t.aiCalls.at, m.start), lt(t.aiCalls.at, m.resets), eq(t.aiCalls.ownKey, false)))
       .get();
     return Number(row?.micros ?? 0);
   }
@@ -115,6 +117,11 @@ export class AiMeter {
       resets: monthOf(now).resets,
       paused: (await this.poolSpent(now)) >= this.opts.poolMicros,
     };
+  }
+
+  /** A call made with the user's own API key: nothing to hold, and charged as no credits. */
+  ownKey(): AiReservation {
+    return { release: () => {}, charge: (call) => this.charge(call, true) };
   }
 
   /** Admit a call charged to org @a orgId that may cost up to @a boundMicros, once the running calls leave room for it.
@@ -171,12 +178,12 @@ export class AiMeter {
     return spent + this.poolHeld + boundMicros <= this.opts.poolMicros;
   }
 
-  /** Record @a call and add its credits to its org's month; the credits. */
-  private async charge(call: AiCall): Promise<number> {
+  /** Record @a call and add its credits to its org's month (none when it was made with the user's @a ownKey); the credits. */
+  private async charge(call: AiCall, ownKey = false): Promise<number> {
     const at = this.now();
     const micros = call.attempts.reduce((sum, a) => sum + costMicros(a, this.log), 0);
     // (rounded up to a thousandth of a credit)
-    const milliCredits = Math.ceil((micros * 1000) / this.opts.creditMicros);
+    const milliCredits = ownKey ? 0 : Math.ceil((micros * 1000) / this.opts.creditMicros);
     const sumOf = (k: keyof Omit<AttemptUsage, "model">) => call.attempts.reduce((n, a) => n + a[k], 0);
     const d = this.opts.accounts.drizzle;
     await d
@@ -197,6 +204,7 @@ export class AiMeter {
         micros,
         milliCredits,
         providerId: call.providerId,
+        ownKey,
       })
       .run();
     if (milliCredits > 0) {

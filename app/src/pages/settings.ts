@@ -2,9 +2,10 @@
 //
 // /settings: the signed-in user's account, in a two-column layout with sticky sidebar navigation and quick search:
 // Profile (name & copyable handle), Appearance (editor light/dark themes + thumbnails), Signing in (passkeys &
-// linked accounts), Organizations & pending invitations, Usage & quotas, API tokens, Connected apps (OAuth/MCP),
+// linked accounts), Organizations & pending invitations, Usage & quotas, the assistant (one's own API key), API tokens, Connected apps (OAuth/MCP),
 // and (for server admins) Sign-up invite links.
 
+import type { AiKeyInfo, AiKeyStatus } from "../collab/protocol";
 import type { ConnectedApp, Me, Settings, SignInMethods } from "../account-types";
 import { personalKind, setPersonalKind } from "../thumbnail";
 import { PERSONAL_KINDS, THUMBNAIL_HINTS, THUMBNAIL_LABELS, type PersonalKind } from "../thumbnail-kinds";
@@ -78,7 +79,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   document.title = "Settings · SharedCopper";
   const user = me.user;
   const own = me.orgs.find((o) => o.personal);
-  const methods = await api<SignInMethods>("/api/sign-in-methods");
+  const [methods, assistant] = await Promise.all([api<SignInMethods>("/api/sign-in-methods"), api<AiKeyStatus>("/api/ai/key")]);
 
   main.classList.remove("narrow");
   main.classList.add("wide");
@@ -107,6 +108,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
       items: [
         { id: "organizations", label: "Organizations", icon: "org", badge: invitesBadge },
         ...(own ? [{ id: "usage", label: "Usage & quotas", icon: "gauge" as const }] : []),
+        ...(assistant.on ? [{ id: "assistant", label: "Assistant", icon: "sparkles" as const }] : []),
       ],
     },
     {
@@ -581,6 +583,13 @@ export async function settingsPage(main: HTMLElement, me: Me) {
     content.append(usage);
   }
 
+  // ---- The assistant: the user's own API key
+  if (assistant.on) {
+    const card = assistantCard(assistant);
+    content.append(card);
+    if (location.hash === "#assistant") card.scrollIntoView({ block: "start" });
+  }
+
   // ---- API tokens
   const tokens = h("ul", { className: "rows", id: "tokens", "aria-label": "API tokens" });
   const shown = h("div", { id: "new-token", role: "status" });
@@ -749,6 +758,90 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   if (user.admin) await invitesCard(content);
 
   shell.observe();
+}
+
+/** The assistant's card: the user's own Claude API key, saved, replaced or removed (@a s: what's saved now). */
+function assistantCard(s: Extract<AiKeyStatus, { on: true }>) {
+  const rows = h("ul", { className: "rows", id: "assistant-key", "aria-label": "Your Claude API key" });
+  const status = statusLine();
+  // (a password field, so it's masked; no password manager should offer to fill or save it)
+  const key = field("Claude API key", { id: "assistant-key-input", type: "password", maxlength: "320", placeholder: "sk-ant-api…", autocomplete: "off", "data-1p-ignore": "", "data-lpignore": "true" });
+  const save = h("button", { type: "submit", className: "primary" });
+  const render = (k: AiKeyInfo | null) => {
+    save.textContent = k ? "Replace key" : "Save key";
+    if (!k) {
+      rows.replaceChildren(h("li", { className: "row muted", text: "No key saved. Your questions use your monthly credits." }));
+      return;
+    }
+    const remove = h("button", { type: "button", className: "link-btn danger", text: "Remove", "aria-label": "Remove your Claude API key" });
+    confirmInline(remove, {
+      prompt: "Remove your key? Your questions will use your monthly credits again.",
+      confirm: "Remove key",
+      run: async () => {
+        await api("/api/ai/key", { method: "DELETE" });
+        render(null);
+        status.set("Key removed.");
+      },
+    });
+    rows.replaceChildren(
+      h(
+        "li",
+        { className: "row" },
+        h(
+          "div",
+          { className: "row-leading" },
+          h("span", { className: "row-icon", "aria-hidden": "true" }, icon("key")),
+          rowMain("Claude API key", [h("code", { text: `sk-ant-…${k.end}` }), h("span", {}, "Added ", time(k.added))]),
+        ),
+        h("span", { className: "status-pill ok", text: "In use" }),
+        remove,
+      ),
+    );
+  };
+  render(s.key);
+  return sectionCard(
+    {
+      id: "assistant",
+      title: "Assistant",
+      subtitle: "Use your own Claude API key instead of your monthly credits.",
+      icon: "sparkles",
+      keywords: "ai assistant claude anthropic api key credits byok",
+    },
+    h(
+      "p",
+      { className: "muted small" },
+      "With a key saved, Anthropic bills your account for every question you or your agents ask the assistant. The key is stored encrypted and used only for those questions. Create one in the ",
+      h("a", { href: "https://platform.claude.com/settings/keys", target: "_blank", rel: "noopener noreferrer", text: "Claude Console" }),
+      ".",
+    ),
+    rows,
+    h(
+      "form",
+      {
+        className: "inline-form",
+        onsubmit: async (e: Event) => {
+          e.preventDefault();
+          const v = key.input.value.trim();
+          if (!v) return status.set("Paste your key first.", true);
+          save.disabled = true;
+          status.set("Checking the key with Anthropic…");
+          try {
+            const r = await api<AiKeyStatus>("/api/ai/key", { method: "PUT", body: { key: v } });
+            key.input.value = "";
+            if (r.on) render(r.key);
+            status.set("Key saved. Your questions use it from now on.");
+          } catch (err) {
+            status.set(`Not saved: ${(err as Error).message}`, true);
+          } finally {
+            save.disabled = false;
+          }
+        },
+      },
+      key.el,
+      save,
+    ),
+    status.el,
+  );
 }
 
 /** @a s as a URL when it's an https one, else null. */

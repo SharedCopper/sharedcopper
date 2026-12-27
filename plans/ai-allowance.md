@@ -149,6 +149,12 @@ It is live (2026-12-18). The launch list:
 11. [ ] **(current)** Keep an eye on the credit limit with real, non-admin accounts (Cameron, 2026-12-20): a scheduled read-only check
     on 2026-12-30, before the month resets.
 
+12. [x] (2026-12-27) A user's own Claude API key (`server/src/ai/keys.ts`, `/settings#assistant`): a second credential for
+    the same backend, no credits and not the pool's, never a fall back to credits. Agents ask over MCP (`ask_assistant`),
+    paid the same two ways. An operator's own instructions: `AI_PROMPTS_DIR` (`server/src/ai/prompts.ts`).
+    `/api/mcp` now answers as server-sent events: a review outlasts a proxy's timeout, and the transport keeps the stream
+    alive. An MCP client with a short timeout of its own (the SDK's default is 60 s) must raise it or reset it on progress.
+
 ## Open questions (recommendation first)
 
 - (none open; answers are under Decisions)

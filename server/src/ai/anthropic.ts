@@ -12,6 +12,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import type { AttemptUsage } from "./pricing.ts";
+import { AiKeyError } from "./keys.ts";
 import { AiProviderError, type AiBackend, type AiStop, type AiToolCall, type AiToolResult, type AiTurn, type AiTurnRequest } from "./backend.ts";
 
 type Message = Anthropic.Beta.BetaMessage;
@@ -72,6 +73,19 @@ export class AnthropicBackend implements AiBackend {
   constructor(o: AnthropicBackendOptions) {
     this.model = o.model;
     this.client = o.client ?? new Anthropic({ apiKey: o.apiKey });
+  }
+
+  /** Ask the provider whether the key works for the model (a free call). Throws AiKeyError, for the key's user. */
+  async check(): Promise<void> {
+    try {
+      await this.client.models.retrieve(this.model);
+    } catch (e) {
+      if (e instanceof Anthropic.AuthenticationError) throw new AiKeyError("Anthropic didn't accept that key. Check that you copied all of it and that it's still active.");
+      if (e instanceof Anthropic.PermissionDeniedError || e instanceof Anthropic.NotFoundError)
+        throw new AiKeyError(`That key can't use the assistant's model (${this.model}). Check its workspace's model access in the Claude Console.`);
+      console.error(`ai: couldn't check a user's API key: ${(e as Error).message}`);
+      throw new AiKeyError("Couldn't check that key with Anthropic. Try again in a minute.");
+    }
   }
 
   userText(text: string): MessageParam {

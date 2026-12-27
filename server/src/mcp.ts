@@ -13,7 +13,11 @@
 // flip_items, set_fields, set_properties, delete_items, each one group in the board's history by the agent, live for
 // everyone (DocSession.agentEdit), with dryRun only what it would change, or with propose held for a person to accept
 // (list_proposals; the editor's Agent proposals panel). Schematics: schematic_summary, and set_symbol_fields (live or
-// dryRun: the schematic editor has no proposals panel yet).
+// dryRun: the schematic editor has no proposals panel yet). On a server with the AI assistant: ask_assistant, which asks
+// it about a design on the account's credits, or with its user's own API key (ai/http.ts askForAgent).
+//
+// Answers are server-sent events, not plain JSON: the transport keeps the stream alive while a slow tool (a check, the
+// assistant) works, so a proxy in between doesn't give up on it.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
@@ -62,6 +66,14 @@ export interface McpHost {
   /** The levels that make @a viewer's agent edits to @a docId wait for review (strictest wins: any one), or none. */
   agentReview(viewer: Viewer, docId: string): Promise<AgentReviewRule[]>;
   host: DocHost;
+  /** Ask the AI assistant for @a viewer's agent (ai/http.ts askForAgent); null: there's none here, and no tool for it. */
+  ask:
+    | ((
+        req: IncomingMessage,
+        viewer: Viewer,
+        o: { doc: string; question: string; conversation: string | null; signal: AbortSignal; step: (tool: string) => void },
+      ) => Promise<{ error: string } | { answer: string; stop: string; conversation: string; credits: number; paidWith: string }>)
+    | null;
   /** The server's public URL: pages' and downloads' links are absolute (null: the request's host, over http). */
   publicUrl: string | null;
   revision: string | null;
@@ -738,6 +750,47 @@ export function mcpServer(d: McpHost, req: IncomingMessage, viewer: Viewer): Mcp
     },
   );
 
+  const ask = d.ask;
+  if (ask)
+    mcp.registerTool(
+      "ask_assistant",
+      {
+        title: "Ask the assistant",
+        description:
+          "Ask SharedCopper's own AI assistant about a design, such as for a design review. It reads the design, runs DRC and ERC, looks at renders, and answers in Markdown; it changes nothing. It can take several minutes. Each question uses the account's monthly Assistant credits, or its owner's own Claude API key if they saved one, so ask only when the user wants its opinion. One question at a time per account.",
+        inputSchema: z.object({
+          board: z.string().optional().describe("The board's id. Give this or project"),
+          project: z.string().optional().describe("The project's id, to ask about its schematic (and its board, if it has one). Give this or board"),
+          question: z.string().describe("The question, at most 8,000 characters"),
+          conversation: z.string().optional().describe("To follow up: the conversation an earlier answer named, with the same board or project. It's kept for about two hours"),
+        }),
+        // (not read-only: it spends credits)
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      async ({ board, project, question, conversation }, ctx) => {
+        try {
+          if (!board === !project) throw new ToolError("give a board or a project (one of them)");
+          const progressToken = ctx.mcpReq._meta?.progressToken;
+          let steps = 0;
+          const r = await ask(req, viewer, {
+            doc: board ?? SCH_DOC_PREFIX + project,
+            question,
+            conversation: conversation ?? null,
+            signal: ctx.mcpReq.signal,
+            step: (tool) => {
+              if (progressToken === undefined) return;
+              // (the client may be gone: the assistant hears that from the signal)
+              ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, progress: ++steps, message: tool } }).catch(() => {});
+            },
+          });
+          if ("error" in r) throw new ToolError(r.error);
+          return result(r);
+        } catch (e) {
+          return failed(e);
+        }
+      },
+    );
+
   return mcp;
 }
 
@@ -756,7 +809,7 @@ export async function mcpRoute(d: McpHost, req: IncomingMessage, res: ServerResp
   if (req.method !== "POST") return json(res, 405, { error: "POST MCP messages here (Streamable HTTP, stateless)" }, { Allow: "POST" });
 
   const mcp = mcpServer(d, req, viewer);
-  const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => {
     void transport.close();
     void mcp.close();

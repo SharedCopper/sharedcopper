@@ -21,10 +21,11 @@
 
 import { createAppAuth } from "@octokit/auth-app";
 import { request } from "@octokit/request";
-import { createCipheriv, createDecipheriv, createPrivateKey, randomBytes } from "node:crypto";
+import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { MetaDb, MirrorRow } from "./db.ts";
 import { GitError, type FileGitBridge, type MirrorOutcome, type MirrorRemote } from "./git.ts";
+import { seal, unseal } from "./sealed.ts";
 
 export type MirrorKind = "github-app" | "token";
 
@@ -184,20 +185,12 @@ export class MirrorSecrets {
   }
 
   seal(repo: string, secret: string) {
-    const iv = randomBytes(12);
-    const c = createCipheriv("aes-256-gcm", this.key, iv);
-    c.setAAD(Buffer.from(repo, "utf8"));
-    const data = Buffer.concat([c.update(secret, "utf8"), c.final()]);
-    return `v1:${Buffer.concat([iv, c.getAuthTag(), data]).toString("base64")}`;
+    return seal(this.key, repo, secret);
   }
 
   open(repo: string, sealed: string) {
-    const raw = Buffer.from(sealed.replace(/^v1:/, ""), "base64");
-    const d = createDecipheriv("aes-256-gcm", this.key, raw.subarray(0, 12));
-    d.setAAD(Buffer.from(repo, "utf8"));
-    d.setAuthTag(raw.subarray(12, 28));
     try {
-      return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8");
+      return unseal(this.key, repo, sealed);
     } catch {
       throw new GitError("SharedCopper can't read this mirror's token: MIRROR_KEY_FILE changed since it was set. Set the mirror again with its token.");
     }

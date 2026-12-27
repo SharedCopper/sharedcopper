@@ -25,6 +25,9 @@ into the Service.
   Service.
 - **Repository mirrors:** if you mirror a repository to GitHub or another Git host, we store the connection details
   and its access token, encrypted.
+- **Your own AI provider key:** if you add one, we store it, encrypted, until you remove it or delete your account. We use
+  it only to check that it works and to send the AI requests you or your agents make. The provider handles those requests
+  under your own agreement with it.
 
 We use only the cookies the Service needs to work, such as the one that keeps you signed in. There are no advertising
 or analytics trackers.

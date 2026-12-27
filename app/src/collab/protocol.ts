@@ -213,7 +213,20 @@ export type AiStatus =
       paused: boolean;
       /** The page with the server's terms for credits, or null where it has none. */
       creditTerms: string | null;
+      /** They saved their own API key: questions are made with it, and use no credits. */
+      ownKey: boolean;
     };
+
+/** A user's own API key for the assistant, as the pages may show it (server/src/ai/keys.ts). */
+export interface AiKeyInfo {
+  /** Its last four characters. */
+  end: string;
+  /** When it was saved, ms since the epoch. */
+  added: number;
+}
+
+/** GET, PUT and DELETE /api/ai/key. */
+export type AiKeyStatus = { on: false } | { on: true; key: AiKeyInfo | null };
 
 /** POST /api/ai/chat's server-sent events (server/src/ai/agent.ts AiEvent, and `error`), by event name. */
 export interface AiStreamEvents {
@@ -225,7 +238,8 @@ export interface AiStreamEvents {
   used: { credits: number };
   /** turns: it took the most steps one question may; spend: the allowance or the server's budget ran out mid-answer. */
   done: { stop: "end" | "tool_use" | "max_tokens" | "refusal" | "other" | "turns" | "spend" | "gone" };
-  error: { kind: "allowance" | "paused" | "busy" | "failed"; message: string; resets?: number };
+  /** key: something is wrong with the user's own API key. */
+  error: { kind: "allowance" | "paused" | "busy" | "key" | "failed"; message: string; resets?: number };
 }
 
 /**

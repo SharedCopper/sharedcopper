@@ -56,6 +56,7 @@
 //                                              monthly pool, and what a credit covers, e.g.
 //                                              provider=anthropic,model=claude-opus-5-5,pool=$50,credit=$0.02
 //                                              (ai/config.ts, plans/ai-allowance.md)
+//   AI_PROMPTS_DIR                             the operator's own instructions for the assistant (ai/prompts.ts)
 //   TERMS_DIR                                  the operator's Terms of Service and Privacy Policy (terms.md and
 //                                              privacy.md there; terms.ts): every user accepts them before anything
 //                                              else. Unset: no terms. Needs a data dir
@@ -205,9 +206,11 @@ import { describeLimits, FsStorageMeter, Quotas, quotasPolicy } from "./quotas.t
 import { Assistant, type AiSubject } from "./ai/agent.ts";
 import { AnthropicBackend } from "./ai/anthropic.ts";
 import { aiConfig } from "./ai/config.ts";
-import { aiRoute, type AiHttp } from "./ai/http.ts";
+import { aiRoute, askForAgent, type AiHttp } from "./ai/http.ts";
+import { AiKeys } from "./ai/keys.ts";
 import { AiMeter } from "./ai/meter.ts";
 import { formatMicros } from "./ai/pricing.ts";
+import { aiFeatures } from "./ai/prompts.ts";
 import { assistantHost, assistantTools, REVIEW_TOOLS } from "./ai/tools.ts";
 import { loadLegal, Terms } from "./terms.ts";
 import type { DocGate } from "./doc-host.ts";
@@ -358,6 +361,10 @@ if (env.TERMS_DIR && !db) throw new Error("TERMS_DIR needs a data dir: terms are
 // The AI assistant (ai/; ANTHROPIC_API_KEY, AI), with accounts: its meter (each user's allowance, the server's pool) and the assistant
 let aiMeter: AiMeter | null = null;
 let assistant: Assistant | null = null;
+let aiKeys: AiKeys | null = null;
+const aiPromptsDir = env.AI_PROMPTS_DIR?.trim() || null;
+if (aiPromptsDir && !env.ANTHROPIC_API_KEY?.trim()) throw new Error("AI_PROMPTS_DIR is set, but there is no assistant to use it: set ANTHROPIC_API_KEY and AI too");
+const features = aiFeatures(aiPromptsDir);
 const aiSetting = values.ai ?? env.AI;
 if (!db && aiSetting?.trim()) throw new Error("AI needs a data dir: the assistant is for signed-in users");
 if (db) {
@@ -394,7 +401,9 @@ if (db) {
   if (ai) {
     aiMeter = new AiMeter({ accounts, quotas: q, poolMicros: ai.poolMicros, creditMicros: ai.creditMicros });
     assistant = new Assistant({ backend: new AnthropicBackend({ apiKey: ai.apiKey, model: ai.model }), meter: aiMeter });
-    console.log(`ai: the assistant is on (${ai.provider}, ${ai.model}); pool ${formatMicros(ai.poolMicros)} a month, a credit covers ${formatMicros(ai.creditMicros)} (AI); each user's allowance is the ai-credits quota`);
+    const withKey = (apiKey: string) => new AnthropicBackend({ apiKey, model: ai.model });
+    aiKeys = new AiKeys({ accounts, secret: settings.secret, backend: withKey, check: (apiKey) => withKey(apiKey).check() });
+    console.log(`ai: the assistant is on (${ai.provider}, ${ai.model}); pool ${formatMicros(ai.poolMicros)} a month, a credit covers ${formatMicros(ai.creditMicros)} (AI); each user's allowance is the ai-credits quota; instructions: ${aiPromptsDir ?? "built in"}`);
   } else console.log("ai: off (no ANTHROPIC_API_KEY)");
   // Each document's jobs count for its repo's org; its edits change the repo's size
   const metered = (doc: string) => jobs.metered(q.docMeter(doc));
@@ -703,6 +712,7 @@ const mcpHost: McpHost | null =
           return repoId && accounts ? accounts.agentReview(repoId, agentIdentity(viewer)) : [];
         },
         host,
+        ask: assistant ? (req, viewer, o) => askForAgent(aiHttp!, req, viewer, o) : null,
         publicUrl: cfg.publicUrl,
         revision: cfg.revision,
       }
@@ -714,6 +724,8 @@ const aiHttp: AiHttp | null =
     ? {
         assistant,
         meter: aiMeter,
+        keys: aiKeys,
+        features,
         creditTerms: terms?.creditTerms ?? null,
         accounts,
         viewer: viewerOf,

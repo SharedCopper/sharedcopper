@@ -106,6 +106,10 @@ Some AI features use credits, a monthly usage allowance we may give you at no ch
 - **They don't guarantee access.** We may limit or pause AI features, such as when the Service's shared monthly AI
   limit is reached, even if you have credits left. We don't owe you anything for credits you can't use.
 
+If you add your own API key for an AI provider, we use it to check the key and to send that provider the requests you or
+your agents make. Those requests don't use credits. The provider charges you for them, and handles them, under your own
+agreement with it, and you're responsible for those charges. You can remove the key at any time.
+
 ## Ending your use
 
 - **You can stop using the Service at any time.** To delete your account and content, email
