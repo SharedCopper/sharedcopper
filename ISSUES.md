@@ -20,6 +20,14 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** make the fixture with that script in a tree without one, then `bash scripts/import-test.sh store flow`.
 - **Why it matters:** a fresh tree on sentinel can't run these two steps; they passed only with the older, hand-made fixture.
 
+## The routes test's quota check for moving a repo fails
+
+- **What:** `server/test/routes-test.ts`, "quotas: making a repo private, or moving one into an org, needs room there",
+  expects `"quota-b" uses 0 B of 300 B of storage, and this needs 400 B: …` and gets `"quota-b" uses 400 B of 300 B of
+  storage: delete something to make room …`. The move is refused either way (master `876f0407`, 2026-12-27).
+- **Repro:** `cd server && node --test test/routes-test.ts`.
+- **Why it matters:** the file is always red, so a new failure in it is easy to miss.
+
 ## Groups and generated items don't copy
 
 - **What:** `Ctrl+C` with a group (or a tuning pattern or via stitch area) selected is refused ("copy: no editable
