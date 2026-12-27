@@ -16,7 +16,8 @@
  *    "boardMinimums": true  the board's minimum clearance and track width (Board Setup >
  *                           Constraints) as floors of every net class in the design. KiCad's DRC
  *                           holds tracks to them; its DSN export writes only the classes' values,
- *                           so a router given a class clearance below the board's routes too close}
+ *                           so a router given a class clearance below the board's routes too close,
+ *    "rules": true          also the rules a DSN has no words for ("rules": autoroute_rules.h)}
  * With no options the DSN is what kicad-cli pcb export specctra writes.
  * The board is as it was after the export (locks and net classes are changed for the export only).
  *
@@ -33,7 +34,8 @@
 namespace SHAREDCOPPER
 {
 /// The board as a Specctra DSN design. {"ok", "dsn", "ignoreClasses": [names], "routable": [kiids],
-/// "nets": n (nets to route), "minTrackWidth": mm (the board's: Board Setup > Constraints), "report": [{"severity", "text"}], "ms"}, or {"ok": false, "error"}.
+/// "nets": n (nets to route), "minTrackWidth": mm (the board's: Board Setup > Constraints), "report": [{"severity", "text"}], "ms",
+/// "rules" (if asked for: autoroute_rules.h)}, or {"ok": false, "error"}.
 std::string AutorouteExportDsn( int aBoard, const std::string& aOptionsJson );
 
 /// Apply a router's session (@a aSes, the .ses text) to the board as one commit. Routes only: the

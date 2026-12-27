@@ -5,6 +5,7 @@
  */
 
 #include "autoroute.h"
+#include "autoroute_rules.h"
 #include "capture.h"
 #include "harness.h"
 #include "report_collector.h"
@@ -251,6 +252,7 @@ std::string SHAREDCOPPER::AutorouteExportDsn( int aBoard, const std::string& aOp
     json                       routable = json::array();
     int                        netsToRoute = 0;
     std::string                dsn;
+    std::set<int>              leftOut;
 
     db.SetPCB( DSN::SPECCTRA_DB::MakePCB() );
     db.SetReporter( &report );
@@ -318,7 +320,6 @@ std::string SHAREDCOPPER::AutorouteExportDsn( int aBoard, const std::string& aOp
         // Nets left out: each original class gets an ignored copy (same sizes and clearance, so the
         // router keeps its distance from them as before), their tracks stay where they are
         std::map<wxString, std::shared_ptr<NETCLASS>> ignored;
-        std::set<int>                                 leftOut;
 
         for( NETINFO_ITEM* net : board->GetNetInfo() )
         {
@@ -391,6 +392,10 @@ std::string SHAREDCOPPER::AutorouteExportDsn( int aBoard, const std::string& aOp
                { "minTrackWidth", pcbIUScale.IUTomm( board->GetDesignSettings().m_TrackMinWidth ) },
                { "report", report.Json() },
                { "ms", msSince( start ) } };
+
+    if( opts.value( "rules", false ) )
+        r["rules"] = SHAREDCOPPER::AutorouteRules( board, dsn, leftOut );
+
     return r.dump();
 }
 

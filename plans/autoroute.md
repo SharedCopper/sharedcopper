@@ -123,7 +123,24 @@ one would have helped (Cameron, same day). Using a bigger one stays parked (Came
 6. Done (2026-11-27): image built on sentinel; scripts/autoroute/image-check.sh routes esp-xb2-head through the container (492 added, 76 unconnected at 2 passes); deploy-test.sh passed. Tests: server job + browser e2e (two clients, progress, apply, undo, cancel), CLI on esp-xb2-head;
    docs (README, deploy.md), ESP-XB2 hand-off notes.
 
+8. Board rules (current; Cameron, 2026-12-23 and 2026-12-25: yes): SharedCopper Router gets what a DSN leaves out. The
+   core's export option `rules` (`core-harness/src/autoroute_rules.{h,cpp}`) reads them as KiCad's DRC engine does;
+   `sharedcopper.ts` writes them as the router's `--constraints` file and `--min-via`. See "Board rules" below.
 7. Backend #2, on branch `router-backend-2`: done, except what waits on the router and on Cameron (Open questions).
+
+## Board rules
+
+- Sent: differential pairs (KiCad's P/N and +/- names, sized as the interactive router does), length and skew rules,
+  the smallest via diameter, each zone's clearance and minimum width, and rule areas without fills (footprints' too).
+- The router refuses a name, layer, or zone that the design does not have, so only those are sent (a net without pins
+  is not in KiCad's DSN network).
+- Not sent, and the run's progress says so: rules given as delays, skew without a maximum, skew between nets with
+  different pad-to-die lengths, and rules that match no net's tracks (from-to paths, net chains).
+- KiCad's DRC counts vias in a net's length; the router does not. A net that changes layers can come out too long for
+  its rule by the height of its vias.
+- **Push this only together with a server's switch to a router build that knows `zones`, `no_pour`, and `--min-via`**
+  (`9598d11` or newer): `build-d04fba6`, the release made for app.sharedcopper.com, fails on them. A new release and
+  its pin in ops need Cameron's yes.
 
 ## Findings / gotchas
 
@@ -200,6 +217,9 @@ one would have helped (Cameron, same day). Using a bigger one stays parked (Came
   to S13, `scripts/autoroute-test.sh`)
 - [ ] Scrape, dashboard, and alerts: staged in the ops repo, tested on a throwaway stack, waiting on Cameron
 - [ ] Calibration on both machines: waiting on the deploy and on Cameron
+- [ ] Board rules: written, server typecheck passes. Left: build the core, `server/test/router-test.ts`, a test board
+  with pair, length, skew, and zone rules through the core and the real router, `scripts/autoroute/compare.sh`,
+  `scripts/autoroute-test.sh`, docs (`docs/deploy.md`)
 
 ## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
 

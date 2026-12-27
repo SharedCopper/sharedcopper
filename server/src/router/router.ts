@@ -26,6 +26,21 @@ export interface BoardSnapshot {
   seq: number;
 }
 
+/** What a design leaves out of the board's rules (core-harness/src/autoroute_rules.h): lengths in mm, points on the
+ *  board (y down), and only nets, copper layers, and zones the design has. */
+export interface BoardRules {
+  /** The smallest via diameter every routed net may have (0: no minimum). */
+  minViaDiameter: number;
+  diffPairs: { positive: string; negative: string; width?: number; gap?: number }[];
+  lengths: { net: string; min?: number; max?: number }[];
+  skewGroups: { name: string; nets: string[]; maxSkew: number }[];
+  zones: { net: string; layers: string[]; clearance: number; minWidth: number }[];
+  /** Areas that no zone fills. */
+  noPour: { layers: string[]; outline: [number, number][]; holes: [number, number][][] }[];
+  /** Length and skew rules with no form here, and why. */
+  notSent: string[];
+}
+
 /** The board side's export (AutorouteExportDsn). */
 export interface DsnExport {
   dsn: string;
@@ -37,6 +52,8 @@ export interface DsnExport {
   nets: number;
   /** The board's minimum track width (mm). */
   minTrackWidth: number;
+  /** The rules the design leaves out; an error if the board's custom rules do not parse. */
+  rules: BoardRules | { error: string };
   report: { severity: string; text: string }[];
 }
 
@@ -67,6 +84,8 @@ export interface RouteInput {
   ignoreClasses: string[];
   /** The board's minimum track width (mm): a design has only its net classes' widths. */
   minTrackWidth: number;
+  /** The other rules a design leaves out. */
+  rules: DsnExport["rules"];
   /** The board's .kicad_pro and .kicad_pcb at the export's seq (Freerouting reads KiCad's
    *  minimum widths, clearances and zones from them). */
   pro: Uint8Array | null;
@@ -202,6 +221,7 @@ export async function autoroute(
       dsn: exported.dsn,
       ignoreClasses: exported.ignoreClasses,
       minTrackWidth: exported.minTrackWidth,
+      rules: exported.rules,
       pro: start.pro,
       pcb: start.pcb,
     },

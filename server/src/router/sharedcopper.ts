@@ -2,7 +2,9 @@
 //
 // Router backend: SharedCopper Router, a native program run as a separate process per job, like
 // Freerouting: the design goes into a fresh temporary directory, the session comes back from it, and
-// progress is a line of JSON on stdout per round (`--progress`). Cancel stops the process.
+// progress is a line of JSON on stdout per round (`--progress`). Cancel stops the process. The rules that
+// a design leaves out go beside it: the smallest track and via as arguments, the rest in a file
+// (`--constraints`). The router refuses a name the design does not have, and a key it does not know.
 //
 // It keeps the design's copper whatever the run asks, and has no passes and no switch for its
 // optimizer: a run that asks for one of those is refused, not routed another way.
@@ -18,6 +20,7 @@ import {
   timeLimitOf,
   type AutorouteOptions,
   type AutorouteProgress,
+  type BoardRules,
   type RouteInput,
   type RouteResult,
   type RouterUsage,
@@ -36,11 +39,30 @@ export interface SharedCopperRouterConfig {
 /** The router's own default. */
 export const DEFAULT_TIME_LIMIT_S = 5 * 60;
 
+/** The rules as the router's --constraints file: mm, in the design's axes (y up). */
+export function constraintsOf(rules: BoardRules): object {
+  const points = (ps: [number, number][]) => ps.map(([x, y]) => [x, 0 - y]);
+  return {
+    diff_pairs: rules.diffPairs,
+    lengths: rules.lengths.map(({ net, min, max }) => ({ nets: [net], min, max })),
+    skew_groups: rules.skewGroups.map(({ name, nets, maxSkew }) => ({ name, nets, max_skew: maxSkew })),
+    zones: rules.zones.map(({ net, layers, clearance, minWidth }) => ({ net, layers, clearance, min_width: minWidth })),
+    no_pour: rules.noPour.map(({ layers, outline, holes }) => ({ layers, outline: points(outline), holes: holes.map(points) })),
+  };
+}
+
 /** The router's arguments for a run. */
-export function sharedCopperArgs(cfg: SharedCopperRouterConfig, options: AutorouteOptions, input: Pick<RouteInput, "ignoreClasses" | "minTrackWidth">, dsn: string, ses: string): string[] {
-  const args = [dsn, ses, "--progress", `--threads=${cfg.threads}`, `--time-limit=${timeLimitOf(options, DEFAULT_TIME_LIMIT_S)}`];
+export function sharedCopperArgs(
+  cfg: SharedCopperRouterConfig,
+  options: AutorouteOptions,
+  input: Pick<RouteInput, "ignoreClasses" | "minTrackWidth"> & { rules: BoardRules },
+  files: { dsn: string; ses: string; constraints: string },
+): string[] {
+  const args = [files.dsn, files.ses, `--constraints=${files.constraints}`, "--progress", `--threads=${cfg.threads}`, `--time-limit=${timeLimitOf(options, DEFAULT_TIME_LIMIT_S)}`];
   // How far it may narrow a track beside a pad's close neighbours. A board without a minimum (0) leaves that to it
   if (input.minTrackWidth > 0) args.push(`--min-width=${input.minTrackWidth}`);
+  // Where a net's own via does not fit it may take a smaller one of the design's, down to this
+  if (input.rules.minViaDiameter > 0) args.push(`--min-via=${input.rules.minViaDiameter}`);
   if (input.ignoreClasses.length) args.push(`--ignore-net-classes=${input.ignoreClasses.join(",")}`);
   return args;
 }
@@ -83,14 +105,19 @@ export class SharedCopperRouter implements Router {
 
   async route(input: RouteInput, options: AutorouteOptions, onProgress: (p: AutorouteProgress) => void, signal: AbortSignal, onExit?: (usage: RouterUsage) => void): Promise<RouteResult> {
     if (signal.aborted) throw new AutorouteCancelled();
+    const { rules } = input;
+    if ("error" in rules) throw new Error(`the board's custom rules have an error: ${rules.error}`);
     const t0 = performance.now();
     const dir = await mkdtemp(join(tmpdir(), "sharedcopper-route-"));
     try {
       const dsn = join(dir, "board.dsn");
       const ses = join(dir, "board.ses");
+      const constraints = join(dir, "constraints.json");
       await writeFile(dsn, input.dsn);
+      await writeFile(constraints, JSON.stringify(constraintsOf(rules)));
+      for (const rule of rules.notSent) onProgress({ stage: "starting", message: `Not given to the router: ${rule}` });
       onProgress({ stage: "starting", message: `Starting ${this.name}` });
-      const args = sharedCopperArgs(this.cfg, options, input, dsn, ses);
+      const args = sharedCopperArgs(this.cfg, options, { ...input, rules }, { dsn, ses, constraints });
       const { code, tail, last } = await runRouter(this.cfg.bin, args, dir, parseSharedCopperLine, onProgress, signal, onExit);
       const text = await readFile(ses, "utf8").catch(() => null);
       if (code !== 0 || !text)

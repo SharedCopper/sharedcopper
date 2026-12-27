@@ -9,9 +9,9 @@ import type { BoardSide, BoardSnapshot, DsnExport, SesImport } from "./router.ts
 export function exportDsnOn(c: KiCadCore, board: BoardSnapshot, options: { keepExisting?: boolean; nets?: string[]; boardMinimums?: boolean }): DsnExport {
   const h = c.loadBoardNamed(board.pcb, board.pro, board.stem);
   try {
-    const r = JSON.parse(c.autorouteExportDsn(h, JSON.stringify(options ?? {}))) as DsnExport & { ok: boolean; error?: string };
+    const r = JSON.parse(c.autorouteExportDsn(h, JSON.stringify({ ...options, rules: true }))) as DsnExport & { ok: boolean; error?: string };
     if (!r.ok) throw new Error(`DSN export: ${r.error ?? "failed"}`);
-    return { dsn: r.dsn, ignoreClasses: r.ignoreClasses, routable: r.routable, nets: r.nets, minTrackWidth: r.minTrackWidth, report: r.report };
+    return { dsn: r.dsn, ignoreClasses: r.ignoreClasses, routable: r.routable, nets: r.nets, minTrackWidth: r.minTrackWidth, rules: r.rules, report: r.report };
   } finally {
     c.freeBoard(h);
   }

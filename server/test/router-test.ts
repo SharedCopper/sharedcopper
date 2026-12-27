@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FreeroutingRouter } from "../src/router/freerouting.ts";
-import { Routers, type AutorouteOptions, type AutorouteProgress, type RouterUsage } from "../src/router/router.ts";
+import { Routers, type AutorouteOptions, type AutorouteProgress, type BoardRules, type RouteInput, type RouterUsage } from "../src/router/router.ts";
 import { parseSharedCopperLine, SharedCopperRouter, sharedCopperRouterFromEnv } from "../src/router/sharedcopper.ts";
 
 let failed = 0;
@@ -58,14 +58,24 @@ check("P1 a progress line, with a key it does not know", JSON.stringify(parseSha
 check("P2 other lines are not progress", ["", "note: x", "{", '{"stage":"new","round":1,"unrouted":0}', "{}"].every((l) => parseSharedCopperLine(l) === null));
 
 // ---- runs
-const input = { stem: "a/b c", dsn: "(pcb x)", ignoreClasses: ["ignore_1", "ignore_2"], minTrackWidth: 0.15, pro: null, pcb: null };
+const rules: BoardRules = {
+  minViaDiameter: 0.45,
+  diffPairs: [{ positive: "D+", negative: "D-", width: 0.2, gap: 0.15 }],
+  lengths: [{ net: "CLK", min: 20 }],
+  skewGroups: [{ name: "ddr", nets: ["A", "B"], maxSkew: 0.5 }],
+  zones: [{ net: "GND", layers: ["F.Cu"], clearance: 0.25, minWidth: 0.2 }],
+  noPour: [{ layers: ["B.Cu"], outline: [[1, 2], [3, 0], [3, -4]], holes: [[[2, 1], [2, 2], [1, 1]]] }],
+  notSent: ["length rule x"],
+};
+const input: RouteInput = { stem: "a/b c", dsn: "(pcb x)", ignoreClasses: ["ignore_1", "ignore_2"], minTrackWidth: 0.15, rules, pro: null, pcb: null };
 const usages: RouterUsage[] = [];
-const route = (bin: string, options: AutorouteOptions, signal = new AbortController().signal, onProgress: (p: AutorouteProgress) => void = () => undefined) =>
-  new SharedCopperRouter({ bin, version: "1.2.3", threads: 2 }).route(input, options, onProgress, signal, (u) => usages.push(u));
+const route = (bin: string, options: AutorouteOptions, signal = new AbortController().signal, onProgress: (p: AutorouteProgress) => void = () => undefined, given = input) =>
+  new SharedCopperRouter({ bin, version: "1.2.3", threads: 2 }).route(given, options, onProgress, signal, (u) => usages.push(u));
 
 const good = program(
   "good",
-  `fs.writeFileSync(${JSON.stringify(join(dir, "ran.json"))}, JSON.stringify({ args, cwd: process.cwd(), dsn: fs.readFileSync(args[0], "utf8") }));
+  `fs.writeFileSync(${JSON.stringify(join(dir, "ran.json"))}, JSON.stringify({ args, cwd: process.cwd(), dsn: fs.readFileSync(args[0], "utf8"),
+    constraints: JSON.parse(fs.readFileSync(args[2].replace("--constraints=", ""), "utf8")) }));
   process.stderr.write("note: something\\n");
   process.stdout.write('{"stage":"route","round":1,"unro');
   setTimeout(() => {
@@ -75,11 +85,21 @@ const good = program(
 );
 const seen: string[] = [];
 const r = await route(good, { timeLimit: 42 }, undefined, (p) => seen.push(`${p.stage} ${p.unrouted}`));
-const ran = JSON.parse(readFileSync(join(dir, "ran.json"), "utf8")) as { args: string[]; cwd: string; dsn: string };
+const ran = JSON.parse(readFileSync(join(dir, "ran.json"), "utf8")) as { args: string[]; cwd: string; dsn: string; constraints: unknown };
 check("S1 the session comes back", r.ses === "(session x)" && ran.dsn === "(pcb x)", r);
-check("S2 its arguments", ran.args.slice(2).join(" ") === "--progress --threads=2 --time-limit=42 --min-width=0.15 --ignore-net-classes=ignore_1,ignore_2", ran.args);
-check("S3 progress, across split writes", seen.join(", ") === "starting undefined, route 5, optimize 0" && r.last?.stage === "optimize", seen);
+check("S2 its arguments", ran.args.slice(3).join(" ") === "--progress --threads=2 --time-limit=42 --min-width=0.15 --min-via=0.45 --ignore-net-classes=ignore_1,ignore_2", ran.args);
+check("S3 progress, across split writes", seen.join(", ") === "starting undefined, starting undefined, route 5, optimize 0" && r.last?.stage === "optimize", seen);
 check("S4 its directory is gone after", !existsSync(ran.cwd), ran.cwd);
+const wanted = {
+  diff_pairs: [{ positive: "D+", negative: "D-", width: 0.2, gap: 0.15 }],
+  lengths: [{ nets: ["CLK"], min: 20 }],
+  skew_groups: [{ name: "ddr", nets: ["A", "B"], max_skew: 0.5 }],
+  zones: [{ net: "GND", layers: ["F.Cu"], clearance: 0.25, min_width: 0.2 }],
+  no_pour: [{ layers: ["B.Cu"], outline: [[1, -2], [3, 0], [3, 4]], holes: [[[2, -1], [2, -2], [1, -1]]] }],
+};
+check("S11 the rules a design leaves out, in the router's format and axes", JSON.stringify(ran.constraints) === JSON.stringify(wanted), ran.constraints);
+const broken = await route(good, {}, undefined, undefined, { ...input, rules: { error: "line 3" } }).catch((e: Error) => e.message);
+check("S12 custom rules that do not parse are a failure", typeof broken === "string" && /custom rules have an error: line 3/.test(broken), broken);
 await route(good, {});
 check("S5 five minutes by default", (JSON.parse(readFileSync(join(dir, "ran.json"), "utf8")) as typeof ran).args.includes("--time-limit=300"));
 
