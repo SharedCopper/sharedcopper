@@ -23,8 +23,8 @@ answers `signed-out`, not `off`. Not yet tried there with a real question (step 
 
 ## Decisions already made (don't re-ask)
 
-- Every user gets a monthly AI allowance paid from a fixed monthly pool (Cameron, 2026-12-16). Amounts in the private
-  business plan.
+- Every user gets a monthly AI allowance paid from a fixed monthly pool (Cameron, 2026-12-16). The amounts aren't kept
+  here.
 - **Credits source (Cameron, 2026-12-16):** the monthly Claude API credits that come with his Ultra subscription,
   delivered to a linked Console organization. They are ordinary API credits (Claude API, Managed Agents, Agent SDK),
   spent through an API key; see Findings.
@@ -36,8 +36,7 @@ answers `signed-out`, not `off`. Not yet tried there with a real question (step 
 - **Charged to the acting user's personal org**, whichever org's project they're in (Cameron, 2026-12-16).
 - **Pool smaller than the sum of allowances:** first come, first served until the pool pauses for the month, then
   revisit the per-user amount (Cameron, 2026-12-16).
-- Business plan context (2026-11-25): AI is the first paid feature (Pro raises the allowance); bring-your-own key is
-  free on the hosted service and the only option self-hosted; designs never train the provider's models (API terms).
+- Designs never train the provider's models (API terms).
 
 ## Design (proposed)
 
@@ -50,10 +49,10 @@ answers `signed-out`, not `off`. Not yet tried there with a real question (step 
    handlers B5's MCP tools already call (`EditBackend`, `run_drc`, `run_erc`, `render_*`, reads), acting with the
    signed-in user's access. Edits land as a named collaborator ("Claude · <user>", `source: "agent"`) through B5's
    review step. Why not Managed Agents: the tools sit against the in-process `DocSession`; Managed Agents bills
-   session runtime on top of tokens, and isn't eligible for zero data retention, which the Business tier promises.
+   session runtime on top of tokens, and isn't eligible for zero data retention.
 4. **Model:** `claude-opus-5-5`, with prompt caching on the system prompt and tools and the server-side `fallbacks`
    parameter for refusals. Effort is set for each feature (Opus 5.5 defaults to `medium`). Measure tokens per run
-   before launch (business plan: price from measured runs).
+   before launch.
 5. **Metering:** each response's `usage` (input, output, cache write, cache read) × a price table in config →
    integer micro-dollars, one row per request (user, org, project, feature, model, tokens, cost, time UTC). Once a
    month, reconcile the total against the Anthropic Usage and Cost API.
@@ -69,7 +68,7 @@ answers `signed-out`, not `off`. Not yet tried there with a real question (step 
    ceiling even if our meter has a bug.
 8. **UI:** the Usage card gains an "AI" row (spent / allowance, reset in the viewer's time). The assistant itself
    is a new surface: it needs a yes (Q3). Copy gets a Gemini 4 Neon review.
-9. **Org controls:** an org setting turns AI off for the org's projects (the business plan's org-wide AI off switch).
+9. **Org controls:** an org setting turns AI off for the org's projects.
    Built (step 10): `aiAssistant` on the org, its owners' switch, on by default. It covers the assistant only: agents
    members connect themselves are theirs, and have their own review switch.
 

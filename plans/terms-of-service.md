@@ -9,7 +9,7 @@ SharedCopper internally, but won't share anything they make.
 
 - **Contracting party:** TWILL Technology Inc., a California corporation (the user is co-owner and on its board; the
   board approved SharedCopper). California law.
-- **AI training: reserved now, opt-out** (user, 2026-12-11, "Reserve it now"; matches the business plan's opt-out
+- **AI training: reserved now, opt-out** (user, 2026-12-11, "Reserve it now"; matches the opt-out
   decision of 2026-11-25). Public projects may be used; private projects too unless it's off for their organization.
 - **Only a paid plan, or an admin, turns AI training off** (user, 2026-12-12: "only if paid or admin controlled org").
   Owners see the setting; a server admin changes it (`PUT /api/orgs/<slug>/ai-training`, the org page's AI training
