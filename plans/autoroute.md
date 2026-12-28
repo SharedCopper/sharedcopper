@@ -259,11 +259,13 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
   Staged in the ops repo (branch `sharedcopper-router`), waiting for its token and the push
 - [x] Autoroute metrics in the server (2026-12-27; `server/test/metrics-test.ts`, `jobs-test.ts` J10, `router-test.ts` S11
   to S13, `scripts/autoroute-test.sh`)
-- [ ] Scrape, dashboard, and alerts: staged in the ops repo, tested on a throwaway stack, waiting on Cameron
+- [ ] Scrape, dashboard, and alerts: staged in the ops repo, tested on a throwaway stack. Cameron, 2026-12-28:
+  yes to the push. Its alert token exists. Push it once the ops repo's Cloudflare workflow is on again (paused
+  until about 2026-12-29 4 PM PST): a push before that would skip the alert receiver's half
 - [ ] Calibration on both machines: waiting on the deploy and on Cameron
 - [x] Board rules (2026-12-28; `server/test/router-rules-test.ts`, the wasm core and the real router)
 - [x] Pin swaps (2026-12-28; `scripts/pin-swap-test.sh`, both routers)
-- [ ] A router release that knows both, and its pin in ops: waiting on Cameron
+- [ ] A router release that knows both, and its pin in ops (Cameron, 2026-12-28: yes)
 
 ## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
 
@@ -276,10 +278,18 @@ needed there). Telling that thread is Cameron's call.
 
 ## Open questions
 
-Each needs Cameron's own yes:
+- The calibration on the site's machine. Recommended, once both routers and the monitoring are live. Needs Cameron's yes.
 
-- Push the monitoring change, and create the token its alerts use. Recommended, once the image with the metrics runs.
-- The calibration on the site's machine. Recommended, after that.
+## Going live with SharedCopper Router (Cameron, 2026-12-28: yes)
+
+A router release, then the staged ops change with that release's `tag` and `sha256`:
+
+1. Done 2026-12-28: the release's token is a secret of the ops repo (checked: reads that one repo only, expires 2027-12-28).
+2. The build passes `scripts/pin-swap-test.sh`, `scripts/autoroute-test.sh`, and `router-rules-test.ts`; then the release.
+3. The ops change, with the new pin from its first push. Never with `build-d04fba6`.
+
+An image with the board rules may deploy before that: without `SHAREDCOPPER_ROUTER` it offers only Freerouting and runs
+no other router. An older image works with the new router too: its arguments are a subset of today's.
 
 ## Things not to do
 
