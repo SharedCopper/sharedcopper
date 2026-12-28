@@ -797,6 +797,12 @@ SharedCopper Router (`SHAREDCOPPER_ROUTER`) runs the same way, as a separate pro
 existing tracks, always optimizes, and has no pass limit. A run with `--reroute`, `--no-optimize`, or `--passes` fails
 with an error. Naming a router the server does not have also fails. The server never falls back to another router.
 
+It also gets what a DSN leaves out, in a file (`--constraints`): differential pairs, length and skew rules, zones'
+clearances and minimum widths, and rule areas without fills, read as KiCad's DRC reads them; and the pins that the
+schematic's `Swap` fields let it swap ([the guide](guide/sync.md#swap-pins-while-routing)). The page that started the run
+reads the fields and makes the schematic follow, so `POST /api/autoroute` and the command line refuse swaps. The program
+must be a build that knows that file.
+
 Routing without a browser (the ESP-XB2 board generator's path):
 
 ```bash

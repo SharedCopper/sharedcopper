@@ -794,6 +794,8 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
   if (themes.resolved.schematic !== appliedSchTheme) void syncViewerThemes();
   // (Board Setup's net classes and text variables are the schematic's too: its Apply updates both)
   if (board) boardSetup?.setSchematic(project.session);
+  // (and the schematic follows the pins an autoroute swaps)
+  if (board) board.session.schematic = project.session;
 }
 
 const collabPage: CollabPage = {

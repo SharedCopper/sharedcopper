@@ -253,6 +253,8 @@ interface KiCadCore {
   projectUpdatePcbDefaults(): string;
   projectFootprintLibs(sch: number, libRoot: string): string;
   projectUpdatePcb(board: number, sch: number, libRoot: string, optsJson: string, dryRun: boolean): string;
+  projectSwaps(board: number, sch: number): string;
+  projectFollowSwaps(board: number, sch: number, requestJson: string): string;
   projectUpdateSchematicDefaults(): string;
   projectUpdateSchematic(sch: number, board: number, optsJson: string, dryRun: boolean): string;
   projectRelinkFootprints(board: number, sch: number, libRoot: string): string;
@@ -1284,6 +1286,13 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.project.v1.UpdateSchematic"({ options, dryRun }) {
     const r = schEdit<UpdateSchematicResult>((c, s) => c.projectUpdateSchematic(s, needBoard(), JSON.stringify(options), dryRun));
     return { ...r, ops: r.ops ?? [] };
+  },
+  "sharedcopper.project.v1.Swaps"() {
+    return JSON.parse(need().projectSwaps(needBoard(), needSch()));
+  },
+  "sharedcopper.project.v1.FollowSwaps"(request) {
+    // (both documents change: each side's viewers and tools are told, as edit() and schEdit() do)
+    return edit((c, b) => JSON.stringify(schEdit((_, s) => c.projectFollowSwaps(b, s, JSON.stringify(request)))));
   },
   "sharedcopper.project.v1.RelinkFootprints"() {
     const r = edit<EditResult>((c, b) => c.projectRelinkFootprints(b, needSch(), LIB_ROOT.footprint));

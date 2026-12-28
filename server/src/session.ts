@@ -57,7 +57,7 @@ import type {
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { Jobs, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
-import { AutorouteCancelled, type Router, type SesImport } from "./router/router.ts";
+import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, LibraryModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
@@ -242,7 +242,7 @@ export class DocSession {
   /** The board's autoroute run (one at a time), and the last finished one's session (kept so its
    *  routes can be planned again against a newer seq, `autoroutePlan`). */
   private autorouteRun: { jid: string; by: string; abort: AbortController; progress: AutorouteProgress | null } | null = null;
-  private autorouteDone: { jid: string; by: string; ses: string; routable: string[]; from: number; router: string; last: AutorouteProgress | null; ms: number; at: number } | null = null;
+  private autorouteDone: { jid: string; by: string; ses: string; routable: string[]; swaps: BoardSwap[]; from: number; router: string; last: AutorouteProgress | null; ms: number; at: number } | null = null;
   /** Recent plans' result boards (B1b), by plan id, oldest first. */
   private readonly plans = new Map<string, { data: Uint8Array; at: number }>();
 
@@ -1012,7 +1012,7 @@ export class DocSession {
         progress({ stage: "queued", message: "Waiting for the router" });
         const result = await this.jobs.autoroute(router, () => this.snapshot(), options, progress, run.abort.signal);
         if (this.closed) return;
-        this.autorouteDone = { jid, by, ses: result.route.ses, routable: result.exported.routable, from: result.from, router: router.name, last: result.route.last, ms: result.route.ms, at: Date.now() };
+        this.autorouteDone = { jid, by, ses: result.route.ses, routable: result.exported.routable, swaps: result.exported.swaps, from: result.from, router: router.name, last: result.route.last, ms: result.route.ms, at: Date.now() };
         const done = this.autorouteResult(result.imported);
         // The routes go to the client that asked (it applies them as its own group); the others get the summary
         for (const o of this.clients)
@@ -1040,7 +1040,7 @@ export class DocSession {
     if (!done || done.jid !== jid) return this.send(c, { t: "autoroute", jid, by: c.peer.clientId, status: "error", error: "that autoroute's result is gone; run it again" });
     return this.job(async () => {
       try {
-        const imported = await this.jobs.boardSide.importSes(this.snapshot(), done.ses, { routable: done.routable });
+        const imported = await this.jobs.boardSide.importSes(this.snapshot(), done.ses, { routable: done.routable, swaps: done.swaps });
         if (this.closed) return;
         this.send(c, { t: "autoroute", jid, by: done.by, status: "done", result: this.autorouteResult(imported) });
       } catch (e) {
@@ -1064,6 +1064,7 @@ export class DocSession {
       kept: imported.kept,
       skipped: imported.skipped,
       unconnected: imported.unconnected,
+      swapped: imported.swapped,
       last: done.last,
       ms: done.ms,
     };

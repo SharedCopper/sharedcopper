@@ -136,6 +136,7 @@ export async function openProject(opts: {
   opts.onStep?.("receive");
   const sheetsB64 = welcome.board;
   session.reloadWhenNeeded(opts.status, opts.deleted);
+  session.onNotice = opts.status;
   // An import that changed only libraries: into this page's core, once though both documents tell of it
   const libraries = PageLibraries.of(client);
   const libraryFiles = (change: { import: number; files: string[]; by: string }) =>

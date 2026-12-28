@@ -21,6 +21,7 @@ import {
   type AutorouteOptions,
   type AutorouteProgress,
   type BoardRules,
+  type BoardSwap,
   type RouteInput,
   type RouteResult,
   type RouterUsage,
@@ -39,12 +40,13 @@ export interface SharedCopperRouterConfig {
 /** The router's own default. */
 export const DEFAULT_TIME_LIMIT_S = 5 * 60;
 
-/** The rules as the router's --constraints file: mm, in the design's axes (y up). */
-export function constraintsOf(rules: BoardRules): object {
+/** The rules and the pins it may swap as the router's --constraints file: mm, in the design's axes (y up). */
+export function constraintsOf(rules: BoardRules, swaps: BoardSwap[] = []): object {
   const points = (ps: [number, number][]) => ps.map(([x, y]) => [x, 0 - y]);
   return {
     diff_pairs: rules.diffPairs,
     lengths: rules.lengths.map(({ net, min, max }) => ({ nets: [net], min, max })),
+    swaps: swaps.map(({ name, part, units }) => ({ name, part, units })),
     skew_groups: rules.skewGroups.map(({ name, nets, maxSkew }) => ({ name, nets, max_skew: maxSkew })),
     zones: rules.zones.map(({ net, layers, clearance, minWidth }) => ({ net, layers, clearance, min_width: minWidth })),
     no_pour: rules.noPour.map(({ layers, outline, holes }) => ({ layers, outline: points(outline), holes: holes.map(points) })),
@@ -114,7 +116,7 @@ export class SharedCopperRouter implements Router {
       const ses = join(dir, "board.ses");
       const constraints = join(dir, "constraints.json");
       await writeFile(dsn, input.dsn);
-      await writeFile(constraints, JSON.stringify(constraintsOf(rules)));
+      await writeFile(constraints, JSON.stringify(constraintsOf(rules, input.swaps)));
       for (const rule of rules.notSent) onProgress({ stage: "starting", message: `Not given to the router: ${rule}` });
       onProgress({ stage: "starting", message: `Starting ${this.name}` });
       const args = sharedCopperArgs(this.cfg, options, { ...input, rules }, { dsn, ses, constraints });

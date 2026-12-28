@@ -199,11 +199,13 @@ add_library( core_harness_sch STATIC
     src/sch_setup.cpp
     src/sch_find.cpp
     src/sch_exports.cpp
+    src/sch_swap.cpp
     src/sch_symbol_edits.cpp
     src/sch_symbols.cpp
     src/sch_tool_state.cpp
     src/sch_viewer.cpp
     src/library_script.cpp
+    src/swap_tags.cpp
     src/sym_edit_script.cpp
     src/sym_library.cpp
     src/sym_pin_table.cpp
@@ -266,6 +268,7 @@ configure_file( src/constraint_icons.inc.in ${CMAKE_CURRENT_BINARY_DIR}/generate
 add_library( core_harness_common STATIC
     src/autoroute.cpp
     src/autoroute_rules.cpp
+    src/autoroute_swap.cpp
     src/basics.cpp
     src/board_file_setup.cpp
     src/board_setup.cpp
@@ -295,6 +298,7 @@ add_library( core_harness_common STATIC
     src/point_edit.cpp
     src/project_decoupling.cpp
     src/project_libs.cpp
+    src/project_swap.cpp
     src/project_sync.cpp
     src/constraint_steps.cpp
     src/project_sync_script.cpp

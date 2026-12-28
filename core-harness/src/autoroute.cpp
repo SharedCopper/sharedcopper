@@ -6,6 +6,7 @@
 
 #include "autoroute.h"
 #include "autoroute_rules.h"
+#include "autoroute_swap.h"
 #include "capture.h"
 #include "harness.h"
 #include "report_collector.h"
@@ -20,6 +21,7 @@
 #include <locale_io.h>
 #include <netclass.h>
 #include <netinfo.h>
+#include <pad.h>
 #include <pcb_marker.h>
 #include <pcb_track.h>
 #include <project/net_settings.h>
@@ -396,6 +398,18 @@ std::string SHAREDCOPPER::AutorouteExportDsn( int aBoard, const std::string& aOp
     if( opts.value( "rules", false ) )
         r["rules"] = SHAREDCOPPER::AutorouteRules( board, dsn, leftOut );
 
+    if( opts.contains( "swaps" ) )
+    {
+        try
+        {
+            r["swaps"] = SHAREDCOPPER::AutorouteSwaps( board, opts["swaps"], leftOut );
+        }
+        catch( const std::exception& e )
+        {
+            return errorJson( std::string( "pin swaps: " ) + e.what() ).dump();
+        }
+    }
+
     return r.dump();
 }
 
@@ -440,7 +454,7 @@ std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSe
         {
             DSN::SPECCTRA_DB   db;
             LOCALE_IO          toggle;
-            STRING_LINE_READER reader( aSes, wxS( "session" ) );
+            STRING_LINE_READER reader( SHAREDCOPPER::SessionWithoutSwaps( aSes ), wxS( "session" ) );
 
             db.SetReporter( &report );
             db.SetImportPlacement( false );
@@ -462,6 +476,19 @@ std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSe
 
     if( rec.m_unexpected )
         return errorJson( "the session import staged changes other than tracks and vias" ).dump();
+
+    // The nets it moved between pads
+    std::vector<std::pair<PAD*, int>> padNets;
+    json                              swapped;
+
+    try
+    {
+        swapped = SHAREDCOPPER::AutorouteSwapped( board, aSes, opts.value( "swaps", json::array() ), padNets );
+    }
+    catch( const std::exception& e )
+    {
+        return errorJson( e.what() ).dump();
+    }
 
     // Match what came back against what is there, per net
     std::unordered_map<int, std::vector<PCB_TRACK*>> existing;
@@ -521,6 +548,17 @@ std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSe
 
                 for( std::unique_ptr<BOARD_ITEM>& item : toAdd )
                     aCommit.Add( item.release() );
+
+                std::set<BOARD_ITEM*> staged;
+
+                for( const auto& [pad, net] : padNets )
+                {
+                    if( BOARD_ITEM* edited = EditedItem( pad ); staged.insert( edited ).second )
+                        aCommit.Modify( edited );
+                }
+
+                for( const auto& [pad, net] : padNets )
+                    pad->SetNetCode( net );
             },
             _( "Autoroute" ) );
 
@@ -530,6 +568,7 @@ std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSe
     r["removed"] = removed;
     r["kept"] = kept;
     r["skipped"] = skipped;
+    r["swapped"] = swapped;
     r["unconnected"] = board->GetConnectivity()->GetUnconnectedCount( false );
     r["report"] = report.Json();
     r["ms"] = msSince( start );

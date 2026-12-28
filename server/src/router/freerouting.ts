@@ -107,8 +107,8 @@ export class FreeroutingRouter implements Router {
     this.name = `${this.label} ${cfg.version}`;
   }
 
-  refusal() {
-    return null;
+  refusal(options: AutorouteOptions): string | null {
+    return options.swaps?.length ? "Freerouting cannot swap pins" : null;
   }
 
   timeLimit(options: AutorouteOptions): number {

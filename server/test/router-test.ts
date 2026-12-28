@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FreeroutingRouter } from "../src/router/freerouting.ts";
-import { Routers, type AutorouteOptions, type AutorouteProgress, type BoardRules, type RouteInput, type RouterUsage } from "../src/router/router.ts";
+import { Routers, type AutorouteOptions, type AutorouteProgress, type BoardRules, type BoardSwap, type RouteInput, type RouterUsage } from "../src/router/router.ts";
 import { parseSharedCopperLine, SharedCopperRouter, sharedCopperRouterFromEnv } from "../src/router/sharedcopper.ts";
 
 let failed = 0;
@@ -52,6 +52,15 @@ for (const [what, options] of Object.entries({ "to reroute": { keepExisting: fal
     errorOf(() => both.pick({ router: "sharedcopper", ...options })) !== "" && both.pick(options) === freerouting,
   );
 
+const swap = { name: "U1 1", part: "U1", kind: "pins" as const, units: [["A3"], ["B4"]] };
+check("R8 pin swaps are for SharedCopper Router, Freerouting refuses them", both.pick({ router: "sharedcopper", swaps: [swap] }) === ours && /cannot swap pins/.test(errorOf(() => both.pick({ swaps: [swap] }))));
+check(
+  "R9 swaps that are not lists of as many pins are refused",
+  [{}, [null], [{ ...swap, part: 1 }], [{ ...swap, kind: "x" }], [{ ...swap, units: [["A3"]] }], [{ ...swap, units: [["A3"], ["B4", "C5"]] }], [{ ...swap, units: [[""], ["B4"]] }], [{ ...swap, units: [[], []] }]].every(
+    (swaps) => /^swaps: /.test(errorOf(() => both.pick({ router: "sharedcopper", swaps } as never))),
+  ),
+);
+
 // ---- progress lines
 check("P1 a progress line, with a key it does not know", JSON.stringify(parseSharedCopperLine('{"stage":"route","round":3,"unrouted":12,"new":1}')) ===
   '{"stage":"route","pass":3,"unrouted":12,"message":"Routing: round 3, 12 unrouted"}');
@@ -67,7 +76,8 @@ const rules: BoardRules = {
   noPour: [{ layers: ["B.Cu"], outline: [[1, 2], [3, 0], [3, -4]], holes: [[[2, 1], [2, 2], [1, 1]]] }],
   notSent: ["length rule x"],
 };
-const input: RouteInput = { stem: "a/b c", dsn: "(pcb x)", ignoreClasses: ["ignore_1", "ignore_2"], minTrackWidth: 0.15, rules, pro: null, pcb: null };
+const swaps: BoardSwap[] = [{ name: "U1 1", part: "U1", kind: "pins", units: [["A3"], ["B4"]], nets: [["DQ0"], ["DQ1"]] }];
+const input: RouteInput = { stem: "a/b c", dsn: "(pcb x)", ignoreClasses: ["ignore_1", "ignore_2"], minTrackWidth: 0.15, rules, swaps, pro: null, pcb: null };
 const usages: RouterUsage[] = [];
 const route = (bin: string, options: AutorouteOptions, signal = new AbortController().signal, onProgress: (p: AutorouteProgress) => void = () => undefined, given = input) =>
   new SharedCopperRouter({ bin, version: "1.2.3", threads: 2 }).route(given, options, onProgress, signal, (u) => usages.push(u));
@@ -93,6 +103,7 @@ check("S4 its directory is gone after", !existsSync(ran.cwd), ran.cwd);
 const wanted = {
   diff_pairs: [{ positive: "D+", negative: "D-", width: 0.2, gap: 0.15 }],
   lengths: [{ nets: ["CLK"], min: 20 }],
+  swaps: [{ name: "U1 1", part: "U1", units: [["A3"], ["B4"]] }],
   skew_groups: [{ name: "ddr", nets: ["A", "B"], max_skew: 0.5 }],
   zones: [{ net: "GND", layers: ["F.Cu"], clearance: 0.25, min_width: 0.2 }],
   no_pour: [{ layers: ["B.Cu"], outline: [[1, -2], [3, 0], [3, 4]], holes: [[[2, -1], [2, -2], [1, -1]]] }],

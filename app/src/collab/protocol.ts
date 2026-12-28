@@ -551,6 +551,27 @@ export interface AutorouteOptions {
   keepExisting?: boolean;
   /** Run the router's optimizer after routing (default true). */
   optimize?: boolean;
+  /** Pins whose nets the router may trade (SharedCopper Router only). The client that asks makes the schematic follow. */
+  swaps?: AutorouteSwap[];
+}
+
+/** Pins or whole units of a part whose nets the router may trade, by pad number (core-harness/src/project_swap.h):
+ *  what a schematic's Swap field allows. The pads of its units are in matching order. */
+export interface AutorouteSwap {
+  name: string;
+  /** The part's reference. */
+  part: string;
+  /** What changes on the schematic: single pins, or units of the symbol. */
+  kind: "pins" | "units";
+  units: string[][];
+}
+
+/** What a run traded within one of its swaps: the nets that were at `from` are at `to` now, all at once. */
+export interface AutorouteSwapped {
+  name: string;
+  part: string;
+  kind: AutorouteSwap["kind"];
+  moves: { from: string[]; to: string[]; nets: string[] }[];
 }
 
 /** Where an autoroute run is. */
@@ -578,6 +599,8 @@ export interface AutorouteResult {
   skipped: number;
   /** Unconnected items after the routes (KiCad's ratsnest count). */
   unconnected: number;
+  /** The nets it traded between pads: `ops` change them on the board, the schematic is to follow. */
+  swapped: AutorouteSwapped[];
   last: AutorouteProgress | null;
   ms: number;
 }

@@ -76,6 +76,9 @@
  *   the board, projectUpdateSchematicDefaults(), projectUpdateSchematic(sch, h, optsJson, dryRun) ->
  *   ops on the schematic, projectRelinkFootprints(h, sch, libRoot) -> ops on the board
  *
+ * Pin swaps by the autorouter (project_swap.h): projectSwaps(h, sch) -> what the schematic's Swap fields
+ *   allow, projectFollowSwaps(h, sch, json) -> ops on the board and on the schematic
+ *
  * Assign Footprints (cvpcb.h; CvPcb's model): cvpcbSetFootprintInfo(json),
  *   cvpcbSymbols(sch, libRoot, allowDuplicateSheetNames), cvpcbFootprints(sch, requestJson),
  *   cvpcbAssign(sch, requestJson) -> ops on the schematic
@@ -98,6 +101,7 @@
 #include "decoupling.h"
 #include "harness.h"
 #include "cvpcb.h"
+#include "project_swap.h"
 #include "project_sync.h"
 #include "sch_clipboard.h"
 #include "sch_collab.h"
@@ -393,6 +397,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "projectUpdateSchematicDefaults", &SHAREDCOPPER::ProjectUpdateSchematicDefaults );
     emscripten::function( "projectUpdateSchematic", &SHAREDCOPPER::ProjectUpdateSchematic );
     emscripten::function( "projectRelinkFootprints", &SHAREDCOPPER::ProjectRelinkFootprints );
+    // Pin swaps by the autorouter (project_swap.h)
+    emscripten::function( "projectSwaps", &SHAREDCOPPER::ProjectSwaps );
+    emscripten::function( "projectFollowSwaps", &SHAREDCOPPER::ProjectFollowSwaps );
     // Assign Footprints (cvpcb.h)
     emscripten::function( "cvpcbSetFootprintInfo", &SHAREDCOPPER::CvpcbSetFootprintInfo );
     emscripten::function( "cvpcbSymbols", &SHAREDCOPPER::CvpcbSymbols );

@@ -16,10 +16,10 @@
 # Targets: step names, `@area`, `all`, `none`. Paths under `kicad:` are KiCad's files that the changed patches in
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
-area pcb: pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
-area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor project-sync-smoke project-sync-oracle project-sync cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
+area pcb: pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
+area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area corpus: convert convert-test sch m0 plotrefs
-area service: jobs loading image deploy
+area service: jobs router metrics loading image deploy
 
 # app: the viewer in two browsers, a minute: a wasm module that won't start shows here
 always: *-smoke jobs app image deploy
@@ -79,6 +79,7 @@ server/src/library-session.ts -> library-editor footprint-editor
 server/src/user-library-docs.ts -> library-editor footprint-editor library-tables
 server/test/jobs-test-worker.ts -> jobs metrics
 server/test/metrics-test.ts -> metrics
+server/test/router-rules-test.ts -> router-rules
 server/src/metrics.ts -> jobs metrics router
 
 # A feature's own code: its steps. Only modules nothing else builds on (core-harness: headers included by no other
@@ -160,6 +161,9 @@ app/src/schematic/setup-panel.ts -> sch-setup
 app/src/schematic/footprints-panel.ts -> cvpcb
 app/src/schematic/decoupling-panel.ts -> sch-decoupling
 app/src/schematic/update-panel.ts -> project-sync
+app/src/collab/autoroute.ts -> pin-swap
+app/test/swap-router.mjs -> pin-swap
+core-harness/src/*swap*.* -> pin-swap
 app/src/schematic/symbol-chooser.ts -> sch-symbols
 app/src/schematic/change-symbols-panel.ts -> sch-symbols
 

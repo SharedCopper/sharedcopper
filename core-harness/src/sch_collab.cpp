@@ -74,6 +74,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <tuple>
 
 using json = nlohmann::json;
 
@@ -489,6 +490,26 @@ std::unique_ptr<SCH_ITEM> parseProto( SCH_SCREEN* aContainer, const std::string&
 }
 
 
+/// Do two library symbols have their pins at the same places? (Swapping pins moves them in the symbol's own copy.)
+bool samePinPlaces( const LIB_SYMBOL& aFirst, const LIB_SYMBOL& aSecond )
+{
+    auto places = []( const LIB_SYMBOL& aSymbol )
+    {
+        std::multiset<std::tuple<int, int, wxString, int, int, int, int>> all;
+
+        for( const SCH_PIN* pin : aSymbol.GetGraphicalPins() )
+        {
+            all.emplace( pin->GetUnit(), pin->GetBodyStyle(), pin->GetNumber(), pin->GetLocalPosition().x, pin->GetLocalPosition().y,
+                         (int) pin->GetOrientation(), pin->GetLength() );
+        }
+
+        return all;
+    };
+
+    return places( aFirst ) == places( aSecond );
+}
+
+
 /// A detached item from a state of either encoding: not in @a aContainer's items, but its parent.
 std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, const std::string& aState,
                                        std::string* aError )
@@ -513,13 +534,17 @@ std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, 
     // A symbol takes its library definition from its sheet file's cache when the file has it, as
     // loading the file links it (SCH_SCREEN::UpdateSymbolLinks). The definition parsed from the
     // state can differ from the cached one in what KiCad does not compare as the same (an empty
-    // field), which would make SCH_SCREEN::Append file it under a new name ("<name>_1").
+    // field), which would make SCH_SCREEN::Append file it under a new name ("<name>_1"). Not if the
+    // pins are elsewhere: their places are the edit (KiCad keeps the name if no other symbol uses it).
     if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item.get() ); symbol && aContainer )
     {
         auto it = aContainer->GetLibSymbols().find( symbol->GetSchSymbolLibraryName() );
 
-        if( it != aContainer->GetLibSymbols().end() && it->second )
+        if( it != aContainer->GetLibSymbols().end() && it->second
+            && ( !symbol->GetLibSymbolRef() || samePinPlaces( *it->second, *symbol->GetLibSymbolRef() ) ) )
+        {
             symbol->SetLibSymbol( new LIB_SYMBOL( *it->second ) );
+        }
     }
 
     // Not in the sheet file, but reaching the schematic through it: KiCad's property getters
@@ -680,8 +705,12 @@ void diffProps( SCHEMATIC& aSch, SCH_SCREEN* aScreen, const SCH_ITEM* aBefore, S
     std::unique_ptr<SCH_ITEM> probe( static_cast<SCH_ITEM*>( aBefore->Clone() ) );
     size_t                    failed = applyProps( probe.get(), aAfter, propNames( names ) );
 
+    // A symbol's unit by property is the one on the sheet its copy of the schematic shows (SetUnitProp()), and each
+    // copy shows its own: a change of unit travels as the whole symbol
+    const bool ofTheShownSheet = std::find( names.begin(), names.end(), "Unit" ) != names.end();
+
     aOp["props"] = names;
-    aOp["complete"] = failed == 0 && !names.empty()
+    aOp["complete"] = failed == 0 && !names.empty() && !ofTheShownSheet
                       && formatSexpr( aSch, aScreen, probe.get() ) == formatSexpr( aSch, aScreen, aAfter );
 }
 

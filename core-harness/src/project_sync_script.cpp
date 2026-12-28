@@ -5,6 +5,7 @@
  */
 
 #include "project_sync_script.h"
+#include "autoroute.h"
 #include "collab.h"
 #include "constraint_steps.h"
 #include "global_edit.h"
@@ -32,6 +33,7 @@
 #include "harness.h"
 #include "project_file.h"
 #include "project_pieces.h"
+#include "project_swap.h"
 #include "project_sync.h"
 #include "sch_collab.h"
 #include "sch_setup.h"
@@ -39,6 +41,7 @@
 #include "sch_fields_table.h"
 #include "sch_properties.h"
 #include "sch_viewer.h"
+#include "swap_tags.h"
 
 #include <board.h>
 #include <board_design_settings.h>
@@ -63,6 +66,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -3659,6 +3663,140 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                 out["ok"] = false;
                 out["error"] = "expected " + std::to_string( step.value( "expectGroups", 0 ) ) + " groups";
                 stepOk = false;
+            }
+        }
+        else if( what == "swap" )
+        {
+            // Pin swaps (project_swap.h): "tags" sets Swap fields by reference, then a stand-in for the router moves
+            // every net of each swap the tags allow "shift" units on (a ring), and the schematic follows
+            const json fields = step.value( "tags", json::object() );
+
+            for( const auto& [ref, text] : fields.items() )
+            {
+                for( const json& unit : json::parse( SchFindSymbols( aSchs[me], json::array( { ref } ).dump() ) ) )
+                {
+                    json r = json::parse( SchEditSetField( aSchs[me], unit["uuid"].get<std::string>(),
+                                                           json{ { "name", SWAP_FIELD }, { "text", text } }.dump() ) );
+
+                    if( !r.value( "ok", false ) )
+                        throw std::runtime_error( "tagging " + ref + ": " + r.value( "error", "" ) );
+
+                    if( !r["ops"].empty() )
+                        made.push_back( { true, r["ops"] } );
+                }
+            }
+
+            auto updates = [&]()
+            {
+                std::multiset<std::string> lines;
+
+                const json                 r = json::parse( ProjectUpdatePcb( aBoards[me], aSchs[me], aLibRoot, "{}", true ) );
+
+                for( const json& line : r.at( "report" ) )
+                    lines.insert( line.value( "text", "" ) );
+
+                return lines;
+            };
+
+            const json tags = json::parse( ProjectSwaps( aBoards[me], aSchs[me] ) );
+            const int  shift = step.value( "shift", 0 );
+            out["tags"] = tags;
+            stepOk = tags.value( "errors", json::array() ) == step.value( "expectErrors", json::array() )
+                     && tags.value( "notes", json::array() ) == step.value( "expectNotes", json::array() )
+                     && tags.value( "swaps", json::array() ).size() == step.value( "expectSwaps", (size_t) 0 );
+
+            if( stepOk && shift )
+            {
+                const std::multiset<std::string> before = updates();
+                const int                        board = aBoards[me];
+
+                json r = json::parse( AutorouteExportDsn( board, json{ { "swaps", tags["swaps"] } }.dump() ) );
+
+                if( !r.value( "ok", false ) )
+                    throw std::runtime_error( "export: " + r.value( "error", "" ) );
+
+                const json  swaps = r["swaps"];
+                std::string ses = "(session \"b (was_is\"\n  (base_design b)\n  (was_is";
+
+                for( const json& swap : swaps )
+                {
+                    const std::string part = swap["part"].get<std::string>();
+                    const size_t      count = swap["units"].size();
+
+                    for( size_t u = 0; u < count; u++ )
+                    {
+                        const size_t to = ( u + shift ) % count;
+
+                        for( size_t k = 0; k < swap["units"][u].size(); k++ )
+                        {
+                            const std::string net = swap["nets"][u][k].get<std::string>();
+
+                            if( !net.empty() && net != swap["nets"][to][k].get<std::string>() )
+                            {
+                                ses += "\n    (pins \"" + part + "-" + swap["units"][u][k].get<std::string>() + "\" " + part + "-"
+                                       + swap["units"][to][k].get<std::string>() + ")";
+                            }
+                        }
+                    }
+                }
+
+                ses += "\n  )\n  (routes (resolution um 10) (parser (host_cad \"test\") (host_version \"1\")) (library_out) "
+                       "(network_out))\n)\n";
+
+                r = json::parse( AutorouteImportSes( board, ses, json{ { "swaps", swaps }, { "routable", json::array() } }.dump() ) );
+
+                if( !r.value( "ok", false ) )
+                    throw std::runtime_error( "import: " + r.value( "error", "" ) );
+
+                json request = { { "swapped", r["swapped"] }, { "ops", r["ops"] } };
+                out["swapped"] = r["swapped"];
+
+                // "spoil": the nets are not what they were, so the schematic must refuse and stay as it is
+                if( step.value( "spoil", false ) )
+                    request["swapped"][0]["moves"][0]["nets"][0] = "another net";
+
+                json f = json::parse( ProjectFollowSwaps( board, aSchs[me], request.dump() ) );
+                out["result"] = { { "ok", f.value( "ok", false ) }, { "error", f.value( "error", "" ) }, { "notes", f.value( "notes", json::array() ) } };
+                stepOk = f.value( "ok", false ) != step.value( "spoil", false );
+
+                if( f.value( "ok", false ) )
+                {
+                    made.push_back( { true, f["schOps"] } );
+                    made.push_back( { false, f["ops"] } );
+
+                    // The two agree as they did: Update PCB would do nothing it would not have done before
+                    json added = json::array();
+
+                    for( const std::string& line : updates() )
+                    {
+                        if( !before.count( line ) )
+                            added.push_back( line );
+                    }
+
+                    out["updateWould"] = added;
+                    stepOk = stepOk && added.empty();
+                }
+                else
+                {
+                    // (the page takes the board's ops back)
+                    json back = json::parse( CollabApply( board, inverse( false, board, r["ops"] ).dump(), true ) );
+                    stepOk = stepOk && back.value( "ok", false );
+                }
+            }
+
+            if( !stepOk )
+                out["error"] = "not as expected";
+
+            // (the tags stand whatever came of them)
+            if( !stepOk || !shift )
+            {
+                for( const GROUP& g : made )
+                    distribute( out, me, g.sch, g.ops );
+
+                if( !made.empty() )
+                    undo[by].push_back( made );
+
+                made.clear();
             }
         }
         else if( what == "undo" )

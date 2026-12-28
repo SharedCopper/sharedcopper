@@ -138,9 +138,53 @@ one would have helped (Cameron, same day). Using a bigger one stays parked (Came
   different pad-to-die lengths, and rules that match no net's tracks (from-to paths, net chains).
 - KiCad's DRC counts vias in a net's length; the router does not. A net that changes layers can come out too long for
   its rule by the height of its vias.
-- **Push this only together with a server's switch to a router build that knows `zones`, `no_pour`, and `--min-via`**
-  (`9598d11` or newer): `build-d04fba6`, the release made for app.sharedcopper.com, fails on them. A new release and
-  its pin in ops need Cameron's yes.
+- **A server's router program must know `zones`, `no_pour`, `swaps`, and `--min-via`.** `build-d04fba6`, the release made
+  for app.sharedcopper.com, fails on them, so the staged ops change must not land with that pin. A new release and its
+  pin need Cameron's yes. The public image has no router program, so `master` alone changes nothing on the live site.
+
+## Pin swaps
+
+Goal: the schematic says ahead of time which pins may trade nets, SharedCopper Router picks the arrangement, and the board
+and the schematic end up agreeing.
+
+Decisions (Cameron, 2026-12-28: "sure" to the field, "yes" to building this side):
+
+- The tag is an ordinary symbol field, `Swap`: `AA4 AB4; Y2 AC2` (groups by `;`, pin numbers by spaces), or `units`. No
+  tokens of our own in KiCad's files (Cameron: extensions are backwards compatible or clearly marked).
+- A tag is the advance yes: tagged swaps happen without asking, nothing else is ever swapped, and a wrong tag stops the
+  run with an error.
+- Freerouting gets none. No new panel or page.
+
+How it works:
+
+- `core-harness/src/swap_tags.{h,cpp}` is the one place a tag is parsed. `sch_swap` turns tags into swaps by pad number
+  and makes the schematic follow, `autoroute_swap` does the board's half (what the export offers, what the session's
+  `was_is` moved), `project_swap` the two together.
+- The page that starts a run asks its own core for the swaps and sends them as `AutorouteOptions.swaps`. The routes come
+  back with `swapped`; the page puts them on the board, has the schematic follow (`project.v1.FollowSwaps`), and commits
+  a group on each document. Any failure takes the board's half back.
+- The two groups are a pair (`CollabSession.pairs`): undo and redo do both or refuse, and if the server refuses one half
+  the other is taken back.
+- A pin takes the place on the symbol of the pin whose net it got; a unit takes the other's letter. Wires and labels stay.
+- KiCad names a net without a label after one of its pins, so such nets get new names, on the board too. The netlists
+  before and after must pair up net by net, or the swap is refused.
+
+Findings:
+
+- KiCad's own Update Schematic from PCB cannot do this: it swaps only two pins that trade with each other (not three in a
+  ring), needs eeschema's "allow unconstrained pin swaps", and otherwise changes labels.
+- KiCad's session reader refuses a whole quoted pin in `was_is` (`"P3-2"`; it wants `"P3"-"2"`), so the list is taken out
+  before KiCad reads the session, and read by `autoroute_swap`.
+- A sheet keeps its own cached copy of a library symbol. Another page's copy of the schematic kept its cached one when a
+  symbol came with moved pins, so the swap did not show there: `sch_collab.cpp`'s `samePinPlaces()` compares them.
+- The property "Unit" sets the unit on the sheet its copy of the schematic shows, so a change of unit never travels as
+  properties only (`complete`).
+- A footprint also names its symbol's path and units. Both follow a unit swap, or Update PCB would still want changes.
+- Left out, with a note in the Inspector: parts on sheets used more than once or shared with another project, and parts
+  whose nets differ between board and schematic.
+
+Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (the core), `server/test/router-test.ts`
+(the options and the router's file), `scripts/pin-swap-test.sh` (two pages, with a stand-in router, and with the real one).
 
 ## Findings / gotchas
 
@@ -217,9 +261,9 @@ one would have helped (Cameron, same day). Using a bigger one stays parked (Came
   to S13, `scripts/autoroute-test.sh`)
 - [ ] Scrape, dashboard, and alerts: staged in the ops repo, tested on a throwaway stack, waiting on Cameron
 - [ ] Calibration on both machines: waiting on the deploy and on Cameron
-- [ ] Board rules: written, server typecheck passes. Left: build the core, `server/test/router-test.ts`, a test board
-  with pair, length, skew, and zone rules through the core and the real router, `scripts/autoroute/compare.sh`,
-  `scripts/autoroute-test.sh`, docs (`docs/deploy.md`)
+- [x] Board rules (2026-12-28; `server/test/router-rules-test.ts`, the wasm core and the real router)
+- [x] Pin swaps (2026-12-28; `scripts/pin-swap-test.sh`, both routers)
+- [ ] A router release that knows both, and its pin in ops: waiting on Cameron
 
 ## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
 

@@ -24,6 +24,7 @@ import { LIBRARY_MODELS_DIR, MODEL_SCENES_DIR } from "./models.ts";
 import { mcadApplyOn, mcadExportOn } from "./mcad/board-side.ts";
 import type { McadChange, McadExportOptions } from "./mcad/model.ts";
 import { exportDsnOn, importSesOn } from "./router/board-side.ts";
+import type { ExportOptions, ImportOptions } from "./router/router.ts";
 
 interface DrcReport {
   summary: { violations: number; unconnected: number; timings_ms?: Record<string, number>; error?: string };
@@ -317,7 +318,7 @@ type JobMessage = {
   command: string;
   options: Record<string, unknown>;
   ses: string;
-  routeOptions: { keepExisting?: boolean; nets?: string[]; boardMinimums?: boolean; routable: string[]; save?: boolean };
+  routeOptions: ExportOptions & ImportOptions;
   mcadOptions: McadExportOptions;
   changes: McadChange[];
 };

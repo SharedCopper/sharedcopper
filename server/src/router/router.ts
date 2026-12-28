@@ -14,7 +14,7 @@
 // autoroute() runs the two halves: export at one snapshot, route, import onto the newest snapshot
 // (a routing run takes minutes; collaborators keep editing meanwhile).
 
-import type { AutorouteOptions, AutorouteProgress, AutorouterId, AutorouterInfo, CapturedOp } from "../../../app/src/collab/protocol.ts";
+import type { AutorouteOptions, AutorouteProgress, AutorouterId, AutorouterInfo, AutorouteSwap, AutorouteSwapped, CapturedOp } from "../../../app/src/collab/protocol.ts";
 
 export type { AutorouteOptions, AutorouteProgress };
 
@@ -41,6 +41,9 @@ export interface BoardRules {
   notSent: string[];
 }
 
+/** A swap the router is offered, and the nets its units' pads have at the export. */
+export type BoardSwap = AutorouteSwap & { nets: string[][] };
+
 /** The board side's export (AutorouteExportDsn). */
 export interface DsnExport {
   dsn: string;
@@ -54,6 +57,8 @@ export interface DsnExport {
   minTrackWidth: number;
   /** The rules the design leaves out; an error if the board's custom rules do not parse. */
   rules: BoardRules | { error: string };
+  /** The options' swaps as the board allows them (without units that have a net not to route), with their nets. */
+  swaps: BoardSwap[];
   report: { severity: string; text: string }[];
 }
 
@@ -66,15 +71,31 @@ export interface SesImport {
   kept: number;
   skipped: number;
   unconnected: number;
+  /** The nets the session moved between pads, within the export's swaps. */
+  swapped: AutorouteSwapped[];
   report: { severity: string; text: string }[];
   /** The board file after the import (when asked: `save`). */
   pcb?: Uint8Array;
 }
 
+export interface ExportOptions {
+  keepExisting?: boolean;
+  nets?: string[];
+  boardMinimums?: boolean;
+  swaps?: AutorouteSwap[];
+}
+
+export interface ImportOptions {
+  /** The export's. */
+  routable: string[];
+  swaps: BoardSwap[];
+  save?: boolean;
+}
+
 /** KiCad's Specctra conversion, wherever the core runs (a job worker, or in process for the CLI). */
 export interface BoardSide {
-  exportDsn(board: BoardSnapshot, options: { keepExisting?: boolean; nets?: string[]; boardMinimums?: boolean }): Promise<DsnExport>;
-  importSes(board: BoardSnapshot, ses: string, options: { routable: string[]; save?: boolean }): Promise<SesImport>;
+  exportDsn(board: BoardSnapshot, options: ExportOptions): Promise<DsnExport>;
+  importSes(board: BoardSnapshot, ses: string, options: ImportOptions): Promise<SesImport>;
 }
 
 /** What a router gets: the design, the nets it must not route, and the files it may read rules from. */
@@ -86,6 +107,8 @@ export interface RouteInput {
   minTrackWidth: number;
   /** The other rules a design leaves out. */
   rules: DsnExport["rules"];
+  /** Pins whose nets it may trade. */
+  swaps: BoardSwap[];
   /** The board's .kicad_pro and .kicad_pcb at the export's seq (Freerouting reads KiCad's
    *  minimum widths, clearances and zones from them). */
   pro: Uint8Array | null;
@@ -136,6 +159,25 @@ export function isRouterId(id: unknown): id is AutorouterId {
   return (ROUTER_IDS as readonly unknown[]).includes(id);
 }
 
+/** The most pins a run's swaps may name in all. */
+const MAX_SWAP_PINS = 20_000;
+
+/** What is wrong with a run's swaps, or null. (Whether the board has these pins, the export says.) */
+export function badSwaps(swaps: unknown): string | null {
+  if (swaps === undefined) return null;
+  if (!Array.isArray(swaps)) return "swaps: expected a list";
+  let pins = 0;
+  for (const s of swaps as Partial<AutorouteSwap>[]) {
+    if (!s || typeof s.name !== "string" || typeof s.part !== "string" || (s.kind !== "pins" && s.kind !== "units") || !Array.isArray(s.units))
+      return "swaps: expected {name, part, kind, units} in each";
+    const size = Array.isArray(s.units[0]) ? s.units[0].length : 0;
+    if (s.units.length < 2 || !size || !s.units.every((u) => Array.isArray(u) && u.length === size && u.every((p) => typeof p === "string" && p)))
+      return `swaps: the units of ${s.part} are not lists of as many pins`;
+    pins += s.units.length * size;
+  }
+  return pins > MAX_SWAP_PINS ? `swaps: more than ${MAX_SWAP_PINS} pins` : null;
+}
+
 /** The routers a server has, the default first. */
 export class Routers {
   private readonly list: readonly Router[];
@@ -156,7 +198,7 @@ export class Routers {
     if (id !== undefined && !isRouterId(id)) throw new Error(`unknown router ${JSON.stringify(id)}: expected ${ROUTER_IDS.join(" or ")}`);
     const router = id === undefined ? this.list[0] : this.list.find((r) => r.id === id);
     if (!router) throw new Error(`router "${id}" is not set up on this server (available: ${this.list.map((r) => r.id).join(", ")})`);
-    const refusal = router.refusal(options);
+    const refusal = badSwaps(options.swaps) ?? router.refusal(options);
     if (refusal) throw new Error(refusal);
     return router;
   }
@@ -211,7 +253,7 @@ export async function autoroute(
   const start = at();
   onProgress({ stage: "export", message: "Exporting the board for the router" });
   // The board's minimum clearance and width go to the router as KiCad's DRC applies them
-  const exported = await side.exportDsn(start, { keepExisting: options.keepExisting, nets: options.nets, boardMinimums: true });
+  const exported = await side.exportDsn(start, { keepExisting: options.keepExisting, nets: options.nets, boardMinimums: true, swaps: options.swaps });
   if (signal.aborted) throw new AutorouteCancelled();
   watch?.exported(exported.nets);
   if (exported.nets === 0) throw new Error(options.nets?.length ? "none of the selected nets is on the board" : "the board has no nets to route");
@@ -222,6 +264,7 @@ export async function autoroute(
       ignoreClasses: exported.ignoreClasses,
       minTrackWidth: exported.minTrackWidth,
       rules: exported.rules,
+      swaps: exported.swaps,
       pro: start.pro,
       pcb: start.pcb,
     },
@@ -232,6 +275,6 @@ export async function autoroute(
   );
   if (signal.aborted) throw new AutorouteCancelled();
   onProgress({ stage: "import", message: "Applying the routes to the board" });
-  const imported = await side.importSes(at(), route.ses, { routable: exported.routable, ...importOptions });
+  const imported = await side.importSes(at(), route.ses, { routable: exported.routable, swaps: exported.swaps, ...importOptions });
   return { exported, route, imported, from: start.seq };
 }

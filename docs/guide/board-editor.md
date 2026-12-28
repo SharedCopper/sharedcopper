@@ -736,6 +736,9 @@ run) and choose **Cancel Autoroute** to stop a run. Completed routes arrive as a
 who started the run (`Autoroute: …` in History), with the zones its routes touch refilled (unless **Refill zones after
 edits** is off).
 
+**SharedCopper Router** can also swap pins you mark as interchangeable on the schematic, and updates the schematic to
+match: see [Swap pins while routing](sync.md#swap-pins-while-routing).
+
 ## Fabrication Outputs
 
 Open the `⋯` (**More actions**) menu and click **Fabrication Outputs…** to generate manufacturing files on the server

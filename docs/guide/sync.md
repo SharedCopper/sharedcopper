@@ -1,7 +1,7 @@
 # Schematic and board sync
 
 This page covers working with a project's schematic and PCB together: cross-probing, **Update PCB from Schematic**,
-**Update Schematic from PCB**, **Assign Footprints**, and decoupling links across both editors.
+**Update Schematic from PCB**, pin swaps while routing, **Assign Footprints**, and decoupling links across both editors.
 
 ## Cross-probing
 
@@ -60,6 +60,39 @@ or fields) back into the schematic:
 
 The schematic updates as one undoable edit for everyone. If re-linking was enabled, the board's footprint links are
 also updated in a single edit.
+
+## Swap pins while routing
+
+Often it doesn't matter which pin of a symbol a signal uses: the pins of a connector, the inputs of a gate, or the I/O
+pins of an FPGA. Mark them on the schematic, and **SharedCopper Router** may swap those pins' nets where that makes the
+board easier to route, updating the schematic to match.
+
+1. Select the symbol on the schematic and add a field named `Swap` in its properties:
+   - `2 3 4 5; 33 34 35`: pin numbers separated by spaces. Pins swap nets only within their own group, and a semicolon
+     starts another group. A group needs at least two pins, all in the same unit.
+   - `units`: the symbol's identical units (such as the four gates of a 74LS125) may trade places as a whole.
+2. If the board and the schematic differ, run **Update PCB from Schematic** or **Update Schematic from PCB**.
+3. Run [**Autoroute**](board-editor.md#autoroute) with **SharedCopper Router** selected, in a project with both a
+   schematic and a board.
+
+The field is your permission: pins it lists are swapped without asking, and no others ever are. When the run ends, the
+**Inspector** lists what moved: `U1 A3→B4` means the net from pin A3 is now on pin B4, and `U1 A3↔B4` that the two
+traded. On the board, the pads take the swapped nets. On the schematic, the pins trade places on the symbol, or the
+units trade letters (`U1A` and `U1B`), and wires and labels stay as they are.
+
+The new routes, pad nets, and schematic swaps are one undoable edit: undo on either side, and both revert together. If
+you edited the other side since, undo those edits first.
+
+- An invalid `Swap` field (a missing pin or one listed twice, for example) stops the run before routing starts, and the
+  message names the problem.
+- If the schematic can't take the swaps (someone deleted the symbol during the run, for example), the run fails and
+  neither side changes.
+- Symbols on a sheet that is used more than once or shared with another project, and symbols whose nets differ between
+  board and schematic, aren't swapped. The **Inspector** says why.
+- Pads with existing tracks keep their nets.
+- **Freerouting** can't swap pins. With it, the field has no effect.
+
+`Swap` is an ordinary symbol field, so the files open in KiCad as before, and KiCad keeps it.
 
 ## Assign Footprints
 

@@ -32,6 +32,11 @@
  *   {"do": "bom", "by", "options"?}                       SchBomJob (kicad-cli's options) on every copy
  *   {"do": "bomXml", "by"}                                SchBomXml on every copy (they must agree)
  *   {"do": "bomPreset", "by", "preset"}                   SchBomPresetSave (one op on the presets item)
+ *   {"do": "swap", "by", "tags": {"<ref>": text}, "expectSwaps"?, "expectErrors"?, "expectNotes"?, "shift"?,
+ *    "spoil"?}                                            project_swap.h: Swap fields set and read, every swap's
+ *                                                         nets moved "shift" units on through a session, and
+ *                                                         the schematic following ("spoil": refusing); then
+ *                                                         Update PCB has nothing new to do
  *   {"do": "undo", "by"}                                  the client's last group(s) inverted
  * ]}
  * Output: per step the report, the ops, the server's canonical ops, the copies' fingerprints and

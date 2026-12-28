@@ -10,7 +10,7 @@
 // "kiapi.board.commands.GetItems") and `payload` its decoded message, next to our own
 // "sharedcopper.*" messages. Names are versioned like protobuf packages.
 
-import type { ApplyOp, CapturedOp, ErcViolation, ItemState, OpSource, PcbDrcReport } from "./collab/protocol";
+import type { ApplyOp, AutorouteSwap, AutorouteSwapped, CapturedOp, ErcViolation, ItemState, OpSource, PcbDrcReport } from "./collab/protocol";
 export type { OpSource } from "./collab/protocol";
 
 export interface Envelope<T extends string = string, P = unknown> {
@@ -3240,6 +3240,13 @@ export interface Requests {
   "sharedcopper.project.v1.UpdatePcb": [{ options: Partial<UpdatePcbOptions>; dryRun: boolean }, UpdatePcbResult];
   "sharedcopper.project.v1.UpdateSchematicDefaults": [Record<string, never>, UpdateSchematicOptions];
   "sharedcopper.project.v1.UpdateSchematic": [{ options: Partial<UpdateSchematicOptions>; dryRun: boolean }, UpdateSchematicResult];
+  /** Pin swaps by the autorouter (core-harness/src/project_swap.h): what the schematic's Swap fields allow, and the
+   *  schematic following `swapped`, whose routes are on the board as `ops` (`ops` back: with its nets' new names). */
+  "sharedcopper.project.v1.Swaps": [Record<string, never>, { ok: boolean; error?: string; swaps?: AutorouteSwap[]; notes?: string[] }];
+  "sharedcopper.project.v1.FollowSwaps": [
+    { swapped: AutorouteSwapped[]; ops: CapturedOp[] },
+    { ok: true; ops: CapturedOp[]; schOps: CapturedOp[]; notes: string[] } | { ok: false; error: string },
+  ];
   /** Re-linking's step on the board after Update Schematic from PCB (MAIL_PCB_UPDATE_LINKS). */
   "sharedcopper.project.v1.RelinkFootprints": [Record<string, never>, EditResult & { report?: ReportLine[] }];
   /** Assign Footprints (CvPcb's model, core-harness/src/cvpcb.h): the official libraries' footprint

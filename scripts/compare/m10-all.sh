@@ -92,6 +92,8 @@ S=$ROOT/scripts
 step jobs in_image playwright node "$ROOT/server/test/jobs-test.ts"
 # the router seam (no core, no router)
 step router in_image playwright node "$ROOT/server/test/router-test.ts"
+# the board rules a DSN leaves out, through the wasm core (no router)
+step router-rules in_image playwright node "$ROOT/server/test/router-rules-test.ts" --core "$BUILD/wasm/kicad/extra/core-harness" --demos "$BUILD/src/kicad/demos"
 # the autoroute runs' metrics (no core, no router)
 step metrics in_image playwright node "$ROOT/server/test/metrics-test.ts"
 # other tools' boards (plans/core-size.md)
@@ -142,6 +144,9 @@ step footprint-editor bash "$S/footprint-editor-test.sh" cairo webgpu
 step project-sync-smoke bash "$S/project-sync/smoke.sh"
 step project-sync-oracle bash "$S/project-sync/oracle.sh" "$BUILD/project-sync/fplib"
 step project-sync bash "$S/project-sync-test.sh" cairo webgpu
+# pin swaps: the core, and two browsers with a stand-in router
+step pin-swap-smoke env STEPS="$S/project-sync/swap" OUT="$BUILD/project-swap" bash "$S/project-sync/smoke.sh"
+step pin-swap bash "$S/pin-swap-test.sh"
 step cvpcb-smoke bash "$S/cvpcb/smoke.sh"
 step cvpcb bash "$S/cvpcb-test.sh" cairo webgpu
 step sch-decoupling-smoke bash "$S/sch-decoupling/smoke.sh"

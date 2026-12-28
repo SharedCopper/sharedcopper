@@ -13,7 +13,7 @@
 import type { CoreClient } from "../client";
 import { Switch } from "../collab/controls";
 import { FootprintLibrary } from "../collab/footprints";
-import type { CollabSession } from "../collab/session";
+import { acrossDocuments, type CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
 import type { ReportLine, UpdatePcbOptions, UpdatePcbResult, UpdateSchematicOptions, UpdateSchematicResult } from "../protocol";
 import { helpLink, type HelpTopic } from "../help";
@@ -301,14 +301,16 @@ export class UpdatePcbPanel {
       return { ok: false, error: "schematic edits pending", ops: [] };
     }
     let result: UpdatePcbResult = { ok: false, error: "not run", ops: [] };
-    await schematic.exclusive(() =>
-      board.edit(async () => {
-        if (schematic.pendingCount) return (result = { ok: false, error: "schematic edits pending", ops: [] });
-        const seq = schematic.serverSeq;
-        const r = await this.deps.core.request("sharedcopper.project.v1.UpdatePcb", { options: this.options(), dryRun: false });
-        result = r.ok ? { ...r, source: { doc: schematic.doc, seq, what: "Update PCB from Schematic" } } : r;
-        return result;
-      }),
+    await acrossDocuments(() =>
+      schematic.exclusive(() =>
+        board.edit(async () => {
+          if (schematic.pendingCount) return (result = { ok: false, error: "schematic edits pending", ops: [] });
+          const seq = schematic.serverSeq;
+          const r = await this.deps.core.request("sharedcopper.project.v1.UpdatePcb", { options: this.options(), dryRun: false });
+          result = r.ok ? { ...r, source: { doc: schematic.doc, seq, what: "Update PCB from Schematic" } } : r;
+          return result;
+        }),
+      ),
     );
     this.last = result;
     if (!result.ok) {
@@ -456,8 +458,10 @@ export class UpdateSchematicPanel {
     this.updateButton.disabled = true;
     let result: UpdateSchematicResult = { ok: false, error: "not run", ops: [] };
     const options = this.options();
-    await board.exclusive(() =>
-      schematic.edit(async () => (result = await this.deps.core.request("sharedcopper.project.v1.UpdateSchematic", { options, dryRun: false }))),
+    await acrossDocuments(() =>
+      board.exclusive(() =>
+        schematic.edit(async () => (result = await this.deps.core.request("sharedcopper.project.v1.UpdateSchematic", { options, dryRun: false }))),
+      ),
     );
     this.last = result;
     this.report.set("Changes Applied to Schematic", result.report ?? []);

@@ -8,9 +8,9 @@
 // takes them back.
 
 import type { CoreClient } from "../client";
-import type { AutorouteOptions, AutorouterId } from "./protocol";
+import type { AutorouteOptions, AutorouterId, AutorouteSwapped } from "./protocol";
 import { PopupMenu, type MenuItem } from "./menu";
-import type { CollabSession } from "./session";
+import { exclusiveBoth, type CollabSession } from "./session";
 
 /** What the menu's runs ask the router for: existing tracks stay as they are. */
 const RUN_OPTIONS: AutorouteOptions = { keepExisting: true };
@@ -24,6 +24,28 @@ function pickedRouter(): string | null {
   } catch {
     return null;
   }
+}
+
+/** The most moved pins the row names. */
+const MOVES_SHOWN = 8;
+
+/** Which nets moved: "U1 A3→B4" is the net that was at A3 and is at B4 now, "U1 A3↔B4" two that traded. */
+function movesText(swapped: AutorouteSwapped[]): string {
+  const all = swapped.flatMap(({ part, moves }) => {
+    const to = new Map(moves.flatMap((m) => m.from.map((pin, i) => [pin, m.to[i]] as const)));
+    const texts: string[] = [];
+    for (const [pin, at] of to) {
+      if (to.get(at) !== pin) texts.push(`${part} ${pin}→${at}`);
+      else {
+        texts.push(`${part} ${pin}↔${at}`);
+        to.delete(at);
+      }
+    }
+    return texts;
+  });
+  if (!all.length) return "";
+  const more = all.length - MOVES_SHOWN;
+  return `. Pins swapped: ${all.slice(0, MOVES_SHOWN).join(", ")}${more > 0 ? `, and ${more} more` : ""}`;
 }
 
 export class AutorouteControl {
@@ -128,11 +150,37 @@ export class AutorouteControl {
       onChoose: (id) => {
         done();
         const options = { ...RUN_OPTIONS, router };
-        const started = session.autoroute(id === "selected" ? { ...options, nets } : options);
-        if (!started) this.deps.status("Autoroute not started: not connected, or a run is going");
+        void this.start(id === "selected" ? { ...options, nets } : options);
       },
       onCancel: done,
     });
+  }
+
+  /** Start a run; our router gets the pins the schematic's Swap fields let it swap (a wrong field stops the run). */
+  private async start(options: AutorouteOptions) {
+    const { client, session, status } = this.deps;
+    const { schematic } = session;
+    let started = false;
+    if (options.router === "sharedcopper" && schematic && !schematic.readOnly) {
+      if (!(await session.settled()) || !(await schematic.settled())) {
+        status("Autoroute not started: your edits haven't synced yet. Try again in a moment.");
+        return;
+      }
+      const r = await exclusiveBoth(session, schematic, () => client.request("sharedcopper.project.v1.Swaps", {})).catch((e: unknown) => ({
+        ok: false,
+        error: String(e),
+        swaps: undefined,
+        notes: undefined,
+      }));
+      if (!r.ok) {
+        session.autorouteRefused(r.error ?? "the schematic's Swap fields could not be read");
+        return;
+      }
+      started = session.autoroute(options, r.swaps, r.notes);
+    } else {
+      started = session.autoroute(options);
+    }
+    if (!started) status("Autoroute not started: not connected, or a run is going");
   }
 
   /** Show the board's run (on every render). */
@@ -140,6 +188,7 @@ export class AutorouteControl {
     const job = this.deps.session.autorouteJob;
     const mine = job?.by === this.deps.session.clientId;
     const who = job && !mine ? ` · by ${this.deps.nameOf(job.by)}` : "";
+    const notes = mine ? this.deps.session.autorouteNotes.map((n) => `. ${n}`).join("") : "";
     this.row.hidden = !job;
     this.badge.hidden = true;
     this.label.textContent = "Autoroute";
@@ -161,7 +210,7 @@ export class AutorouteControl {
       this.summary.textContent =
         `Added ${r.added} track${r.added === 1 ? "" : "s"} and vias` +
         (r.removed ? `, replaced ${r.removed}` : "") +
-        `; ${r.unconnected} unconnected (${r.router}, ${took})${applied}${who}`;
+        `; ${r.unconnected} unconnected (${r.router}, ${took})${applied}${who}${movesText(r.swapped)}${notes}`;
       this.badge.hidden = false;
       this.badge.className = `drc-badge ${r.unconnected === 0 ? "ok" : ""}`;
       this.badge.textContent = String(r.unconnected);

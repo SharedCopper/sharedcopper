@@ -1,0 +1,5 @@
+{
+  "steps": [
+    {"do": "swap", "by": "a", "tags": {"U201": "units"}, "expectNotes": ["Skipped swaps on U201: its sheet is used more than once", "Skipped swaps on U301: its sheet is used more than once"]}
+  ]
+}

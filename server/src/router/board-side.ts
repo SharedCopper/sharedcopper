@@ -4,24 +4,33 @@
 // core (job-worker.ts), the command line on one in its own process (scripts/autoroute/route.ts).
 
 import type { KiCadCore } from "../core.ts";
-import type { BoardSide, BoardSnapshot, DsnExport, SesImport } from "./router.ts";
+import type { BoardSide, BoardSnapshot, DsnExport, ExportOptions, ImportOptions, SesImport } from "./router.ts";
 
-export function exportDsnOn(c: KiCadCore, board: BoardSnapshot, options: { keepExisting?: boolean; nets?: string[]; boardMinimums?: boolean }): DsnExport {
+export function exportDsnOn(c: KiCadCore, board: BoardSnapshot, options: ExportOptions): DsnExport {
   const h = c.loadBoardNamed(board.pcb, board.pro, board.stem);
   try {
-    const r = JSON.parse(c.autorouteExportDsn(h, JSON.stringify({ ...options, rules: true }))) as DsnExport & { ok: boolean; error?: string };
+    const r = JSON.parse(c.autorouteExportDsn(h, JSON.stringify({ ...options, swaps: options.swaps ?? [], rules: true }))) as DsnExport & { ok: boolean; error?: string };
     if (!r.ok) throw new Error(`DSN export: ${r.error ?? "failed"}`);
-    return { dsn: r.dsn, ignoreClasses: r.ignoreClasses, routable: r.routable, nets: r.nets, minTrackWidth: r.minTrackWidth, rules: r.rules, report: r.report };
+    return {
+      dsn: r.dsn,
+      ignoreClasses: r.ignoreClasses,
+      routable: r.routable,
+      nets: r.nets,
+      minTrackWidth: r.minTrackWidth,
+      rules: r.rules,
+      swaps: r.swaps,
+      report: r.report,
+    };
   } finally {
     c.freeBoard(h);
   }
 }
 
 /** The session onto @a board; with `save`, also the board file after (KiCad's formatter). */
-export function importSesOn(c: KiCadCore, board: BoardSnapshot, ses: string, options: { routable: string[]; save?: boolean }): SesImport {
+export function importSesOn(c: KiCadCore, board: BoardSnapshot, ses: string, options: ImportOptions): SesImport {
   const h = c.loadBoardNamed(board.pcb, board.pro, board.stem);
   try {
-    const r = JSON.parse(c.autorouteImportSes(h, ses, JSON.stringify({ routable: options.routable }))) as SesImport & { ok: boolean; error?: string };
+    const r = JSON.parse(c.autorouteImportSes(h, ses, JSON.stringify({ routable: options.routable, swaps: options.swaps }))) as SesImport & { ok: boolean; error?: string };
     if (!r.ok) throw new Error(`session import: ${r.error ?? "failed"}`);
     const out: SesImport = {
       seq: board.seq,
@@ -31,6 +40,7 @@ export function importSesOn(c: KiCadCore, board: BoardSnapshot, ses: string, opt
       kept: r.kept,
       skipped: r.skipped,
       unconnected: r.unconnected,
+      swapped: r.swapped,
       report: r.report,
     };
     if (options.save) out.pcb = c.saveBoard(h);

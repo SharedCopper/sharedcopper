@@ -1,0 +1,17 @@
+{
+  "steps": [
+    {"do": "swap", "by": "a", "tags": {"U2": "units"}, "expectSwaps": 1},
+    {"do": "swap", "by": "a", "expectSwaps": 1, "shift": 1, "spoil": true},
+    {"do": "swap", "by": "a", "expectSwaps": 1, "shift": 1},
+    {"do": "undo", "by": "a"},
+    {"do": "swap", "by": "b", "expectSwaps": 1, "shift": 2},
+    {"do": "swap", "by": "a", "tags": {"U2": "", "P3": "2 3 4 5 6; 33 34 35 36"}, "expectSwaps": 2},
+    {"do": "swap", "by": "a", "expectSwaps": 2, "shift": 1},
+    {"do": "swap", "by": "b", "expectSwaps": 2, "shift": 3},
+    {"do": "undo", "by": "b"},
+    {"do": "undo", "by": "a"},
+    {"do": "swap", "by": "a", "tags": {"P3": "2 3 99; 4 3; 5"}, "expectErrors": ["P3's Swap field: pin 3 is listed more than once", "P3's Swap field: pin 5 is alone in its group (use spaces within a group and semicolons between groups)", "P3's Swap field: there is no pin 99"]},
+    {"do": "swap", "by": "a", "tags": {"P3": " UNITS "}, "expectErrors": ["P3's Swap field: \"units\" needs at least two identical placed units"]},
+    {"do": "swap", "by": "a", "tags": {"P3": " ; ", "U2": "1 2; 2 5"}, "expectErrors": ["U2's Swap field: pin 2 is listed more than once", "U2's Swap field: pin 5 is in a different unit from the first pin in its group (all pins of a group must be in the same unit)"]}
+  ]
+}

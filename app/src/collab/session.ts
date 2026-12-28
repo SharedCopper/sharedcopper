@@ -43,6 +43,7 @@ import type {
   AutorouteProgress,
   AutorouteResult,
   AutorouterInfo,
+  AutorouteSwap,
   DrcResult,
   ErcResult,
   McadNotice,
@@ -170,6 +171,32 @@ function inverse(op: CapturedOp, exists: boolean): ApplyOp | null {
   }
 }
 
+/**
+ * One edit of two documents: an autoroute that traded nets between pins, and the schematic that followed. A
+ * group on each, undone and redone together: `board` and `schematic` are the groups as they are on their undo (or
+ * redo) stacks now.
+ */
+interface Pair {
+  board: { session: CollabSession; ops: CapturedOp[] };
+  schematic: { session: CollabSession; ops: CapturedOp[] };
+}
+
+/** Work on two documents at once waits here, one piece at a time: two that took the documents' queues in opposite
+ *  order would wait for each other for ever. */
+let acrossQueue: Promise<unknown> = Promise.resolve();
+
+/** Run @a fn, which takes the queues of two sessions (not to be nested). */
+export function acrossDocuments<T>(fn: () => Promise<T>): Promise<T> {
+  const p = acrossQueue.then(fn);
+  acrossQueue = p.catch(() => undefined);
+  return p;
+}
+
+/** Run @a fn with both sessions' queues held (nothing the server sends either is applied meanwhile). */
+export function exclusiveBoth<T>(a: CollabSession, b: CollabSession, fn: () => Promise<T>): Promise<T> {
+  return acrossDocuments(() => a.exclusive(() => b.exclusive(fn)));
+}
+
 export class CollabSession {
   readonly clientId = uid();
   readonly doc: string;
@@ -234,6 +261,13 @@ export class CollabSession {
   } | null = null;
   /** The autorouters the server has, the default first. */
   autorouters: AutorouterInfo[] = [];
+  /** A board: its project's schematic, when the page has it open: it follows the pins an autoroute swaps. */
+  schematic: CollabSession | null = null;
+  /** What this client's last autoroute has to say beyond the job: parts whose pins it could not swap, net classes
+   *  that changed with a net's name. */
+  autorouteNotes: string[] = [];
+  /** Groups of the undo and redo stacks that are half of an edit of two documents. */
+  private readonly pairs = new Map<CapturedOp[], Pair>();
   /** Times this client asked for its run's routes again (the board moved on before they applied). */
   private autorouteReplans = 0;
   /** Everything measured, for the status bar and the tests. */
@@ -609,7 +643,7 @@ export class CollabSession {
     const group: PendingGroup = { gid: uid(), baseSeq: this.serverSeq, ops, sentAt: Date.now(), origin, source };
     this.pending.push(group);
     if (origin === "redo" || origin === "edit") this.undoStack.push(ops);
-    if (origin === "edit") this.redoStack.length = 0;
+    if (origin === "edit") this.clearRedo();
     if (origin === "undo") this.redoStack.push(ops);
     if (origin === "retract") this.undoStack.pop();
     this.send({ t: "ops", gid: group.gid, baseSeq: group.baseSeq, ops, sentAt: group.sentAt, source });
@@ -682,11 +716,107 @@ export class CollabSession {
   }
 
   undo() {
-    return this.run(() => this.invert(this.undoStack, "undo"));
+    return this.unwind("undo");
   }
 
   redo() {
-    return this.run(() => this.invert(this.redoStack, "redo"));
+    return this.unwind("redo");
+  }
+
+  /** Undo or redo this client's last group; half of an edit of two documents, with its other half. */
+  private async unwind(origin: "undo" | "redo"): Promise<boolean> {
+    for (;;) {
+      const r = await this.run(async () => {
+        const stack = this.stackOf(origin);
+        return this.pairs.get(stack[stack.length - 1]) ?? (await this.invert(stack, origin));
+      });
+      if (typeof r === "boolean") return r;
+      const done = await this.unwindPair(r, origin);
+      if (done !== null) return done;
+    }
+  }
+
+  private stackOf(origin: "undo" | "redo") {
+    return origin === "undo" ? this.undoStack : this.redoStack;
+  }
+
+  private clearRedo() {
+    for (const ops of this.redoStack) {
+      const pair = this.pairs.get(ops);
+      if (!pair) continue;
+      this.pairs.delete(ops);
+      // The other half can't be done again alone, nor what was undone before it
+      const { session, ops: theirs } = pair.board.session === this ? pair.schematic : pair.board;
+      session.pairs.delete(theirs);
+      const at = session.redoStack.indexOf(theirs);
+      if (at < 0) continue;
+      for (const dropped of session.redoStack.splice(0, at + 1)) session.pairs.delete(dropped);
+      session.changed();
+    }
+    this.redoStack.length = 0;
+  }
+
+  /** Undo or redo both halves of @a pair, or neither. Null: it is not the last group here any more. */
+  private unwindPair(pair: Pair, origin: "undo" | "redo"): Promise<boolean | null> {
+    const halves = [pair.board, pair.schematic];
+    return exclusiveBoth(pair.board.session, pair.schematic.session, async () => {
+      const last = (h: Pair["board"]) => h.session.stackOf(origin).at(-1) === h.ops;
+      const mine = halves.find((h) => h.session === this)!;
+      const other = halves.find((h) => h.session !== this)!;
+      if (this.pairs.get(mine.ops) !== pair || !last(mine)) return null;
+      const refuse = (why: string) => {
+        this.note(`${origin} refused: ${why}`);
+        this.onNotice?.(why);
+        return false;
+      };
+      const there = other.session.kind === "schematic" ? "schematic" : "board";
+      if (!last(other))
+        return refuse(`Can't ${origin}: this also ${origin === "undo" ? "reverts" : "repeats"} pin swaps on the ${there}, which you edited afterward. ${origin === "undo" ? "Undo" : "Redo"} those ${there} edits first.`);
+      if (halves.some((h) => h.session.dragging || h.session.readOnly || h.session.ended)) return refuse(`Can't ${origin} the pin swaps: the board and the schematic must both be editable.`);
+      const back = origin === "undo" ? "redo" : "undo";
+      for (const [i, h] of halves.entries()) {
+        const { session } = h;
+        const was = h.ops;
+        const stack = session.stackOf(origin);
+        if (await session.invert(stack, origin)) {
+          // (its inverse went on the other stack)
+          h.ops = session.stackOf(back).at(-1)!;
+          session.pairs.delete(was);
+          session.pairs.set(h.ops, pair);
+          continue;
+        }
+        // (as any group that can't be undone, it is off the stack: so is the other half, put back if it went through)
+        const rest = halves[1 - i];
+        pair.board.session.pairs.delete(pair.board.ops);
+        pair.schematic.session.pairs.delete(pair.schematic.ops);
+        if (i === 1 && !(await rest.session.invert(rest.session.stackOf(back), back)))
+          return refuse(`The schematic could not ${origin} the pin swaps, but the board did. Update one from the other.`);
+        rest.session.stackOf(origin).pop();
+        rest.session.changed();
+        return refuse(`Couldn't ${origin} the pin swaps on the ${session.kind}, so nothing changed.`);
+      }
+      return true;
+    });
+  }
+
+  /** The server refused this half of @a pair (it is taken back here already): the other half goes too. */
+  private async dropOtherHalf(pair: Pair) {
+    const other = pair.board.session === this ? pair.schematic : pair.board;
+    const { session } = other;
+    await session.run(async () => {
+      if (session.pairs.get(other.ops) !== pair) return;
+      session.pairs.delete(other.ops);
+      for (const origin of ["undo", "redo"] as const) {
+        const stack = session.stackOf(origin);
+        if (stack.at(-1) !== other.ops || !(await session.invert(stack, origin))) continue;
+        // (neither to be done again: the other document would not follow)
+        session.stackOf(origin === "undo" ? "redo" : "undo").pop();
+        session.onNotice?.(`The server rejected the pin swaps on the ${this.kind}, so the ${session.kind} changes were reverted.`);
+        session.changed();
+        return;
+      }
+      session.onNotice?.(`The server rejected the pin swaps on the ${this.kind}. Update it from the ${session.kind}.`);
+    });
   }
 
   private async invert(stack: CapturedOp[][], origin: "undo" | "redo") {
@@ -739,9 +869,10 @@ export class CollabSession {
   /**
    * Autoroute the board on the server (plans/autoroute.md): everyone sees the progress; the routes
    * come back to this client, which applies them as one group of its own (one undo step). False
-   * (nothing sent) while not connected or while a run is going.
+   * (nothing sent) while not connected or while a run is going. @a swaps: what the schematic lets the router
+   * trade; it follows what was traded, in the same undo step. @a notes: see autorouteNotes.
    */
-  autoroute(options: AutorouteOptions) {
+  autoroute(options: AutorouteOptions, swaps: AutorouteSwap[] = [], notes: string[] = []) {
     if (!this.connected) {
       this.note("autoroute not started: not connected");
       return false;
@@ -749,8 +880,9 @@ export class CollabSession {
     if (this.autorouteJob?.status === "running") return false;
     const jid = uid();
     this.autorouteReplans = 0;
+    this.autorouteNotes = [...notes];
     this.autorouteJob = { jid, by: this.clientId, status: "running", progress: { stage: "queued", message: "Starting" } };
-    this.sendNow({ t: "autoroute", jid, options });
+    this.sendNow({ t: "autoroute", jid, options: swaps.length ? { ...options, swaps } : options });
     this.changed();
     return true;
   }
@@ -764,7 +896,9 @@ export class CollabSession {
   /** A finished run of this client's: its routes in one commit, or (the board moved on) ask again. */
   private async applyAutoroute(jid: string, result: AutorouteResult) {
     // (pcbnew's Specctra import commit refills the zones the routes touch too)
-    const r = await this.applyHistory({ doc: this.doc, seq: result.from, what: "Autoroute" }, result.at, result.ops, { refill: true });
+    const r = await (result.swapped.length
+      ? this.applySwapped(result)
+      : this.applyHistory({ doc: this.doc, seq: result.from, what: "Autoroute" }, result.at, result.ops, { refill: true }));
     const job = this.autorouteJob;
     if (job?.jid !== jid) return;
     if (r.ok) job.applied = r.ops;
@@ -777,6 +911,51 @@ export class CollabSession {
       job.status = "error";
       job.error = r.error;
     }
+    this.changed();
+  }
+
+  /** Routes that traded nets between pins: on the board, and the schematic follows, as one undo step; or neither. */
+  private async applySwapped(result: AutorouteResult): ReturnType<CollabSession["applyHistory"]> {
+    const { schematic } = this;
+    if (!schematic) return { ok: false, error: "the router swapped pins, and the schematic is not open to follow" };
+    await schematic.settled();
+    return exclusiveBoth<Awaited<ReturnType<CollabSession["applyHistory"]>>>(this, schematic, async () => {
+      if (!this.connected || !schematic.connected) return { ok: false, error: "not connected to the server" };
+      if (schematic.readOnly) return { ok: false, error: "the router swapped pins, and you can't edit the schematic" };
+      if (this.serverSeq !== result.at || this.pending.length || this.dragging || schematic.pending.length || schematic.dragging)
+        return { ok: false, stale: true, error: "the board or the schematic changed meanwhile" };
+      const routed = await this.applyCore(result.ops, true);
+      if (!routed.ok) return { ok: false, error: routed.error ?? "the autoroute did not apply" };
+      const r = await this.core
+        .request("sharedcopper.project.v1.FollowSwaps", { swapped: result.swapped, ops: routed.ops })
+        .catch((e: unknown) => ({ ok: false as const, error: String(e) }));
+      if (!r.ok) {
+        const back: ApplyOp[] = [];
+        for (const op of [...routed.ops].reverse()) {
+          const { state } = await this.core.request(this.api.stateOf, { kiid: op.kiid });
+          const inv = inverse(op, state !== null);
+          if (inv) back.push(inv);
+        }
+        const undone = await this.applyCore(back, false);
+        if (!undone.ok)
+          return { ok: false, error: `couldn't apply the pin swaps to the schematic (${r.error}), and the routes could not be taken back (${undone.error}): reload the page` };
+        return { ok: false, error: `couldn't apply the pin swaps to the schematic, so neither the board nor the schematic changed: ${r.error}` };
+      }
+      this.autorouteNotes.push(...r.notes);
+      const ops = await this.refill(r.ops);
+      const gid = this.commitLocal(ops, "edit", { doc: this.doc, seq: result.from, what: "Autoroute" });
+      schematic.commitLocal(r.schOps, "edit", { doc: this.doc, seq: result.from, what: "Autoroute pin swaps" });
+      const pair: Pair = { board: { session: this, ops }, schematic: { session: schematic, ops: r.schOps } };
+      this.pairs.set(ops, pair);
+      schematic.pairs.set(r.schOps, pair);
+      return { ok: true, ops: ops.length, gid };
+    });
+  }
+
+  /** A run that never started: @a error in its place. */
+  autorouteRefused(error: string) {
+    this.autorouteJob = { jid: uid(), by: this.clientId, status: "error", error };
+    this.autorouteNotes = [];
     this.changed();
   }
 
@@ -1155,7 +1334,7 @@ export class CollabSession {
 
     if (adopt && taken.length) {
       this.undoStack.push(taken);
-      this.redoStack.length = 0;
+      this.clearRedo();
     }
     this.forgetSettled();
     const applyMs = performance.now() - t;
@@ -1174,6 +1353,7 @@ export class CollabSession {
     const i = this.pending.findIndex((g) => g.gid === gid);
     if (i < 0) return;
     const [group] = this.pending.splice(i, 1);
+    const pair = this.pairs.get(group.ops);
     this.rejected.push({ gid, error });
     this.note(`rejected: ${error}`);
 
@@ -1187,6 +1367,10 @@ export class CollabSession {
       await this.reapplyPending(kiid);
     }
     this.forgetSettled();
+    if (pair) {
+      this.pairs.delete(group.ops);
+      void this.dropOtherHalf(pair);
+    }
   }
 
   /** Drop confirmed states nothing pending refers to any more. */

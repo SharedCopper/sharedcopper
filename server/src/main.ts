@@ -1007,6 +1007,8 @@ async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
     if (typeof o === "string" && o.trim()) options = JSON.parse(o) as AutorouteOptions;
     if (!options || typeof options !== "object" || Array.isArray(options)) throw bad(400, "options: expected a JSON object");
     router = routers.pick(options);
+    // (nothing here would make a schematic follow)
+    if (options.swaps?.length) throw bad(400, "swaps: a board file alone has no schematic to follow them; autoroute on the project's page");
   } catch (e) {
     return json(res, (e as { status?: number }).status ?? 400, { error: String((e as Error).message ?? e) });
   }
