@@ -13,5 +13,7 @@
   (user, 2026-12-10; `plans/retire-sentinel-instance.md`). Don't build it unasked.
 - Plans: `plans/` (`prototype.md` is the main one). Anything that must stay private goes in
   `plans/private/` (its own private repo, ignored here), never in this repo.
+- The editors have their own modern web UI. KiCad guides how they behave, not how they look, and how it feels to
+  use comes first (user, 2026-12-28).
 - Upstream candidates: `docs/upstream/README.md`. A new or dropped patch in `patches/kicad/`, or a
   fix for another project, updates that list in the same commit.
