@@ -11,14 +11,14 @@ import type { HelpTopic } from "../help";
 import { caret, h } from "../pages/ui";
 import { saveBlob } from "../save-blob";
 import type { GerberDoc } from "./doc";
-import { boardLayerTitle, fileName, layerTitle } from "./names";
+import { boardLayerTitle, fileName, fromUnit, inUnit, layerTitle, unitName } from "./names";
 import type { DrillFormat, GerberCompared, GerberLayer } from "./types";
 
 const note = (text: string) => h("p", { className: "dlg-note", text });
 
 /** A button that has one of many choices on it, and opens them as a menu. */
 class Choice<T extends string> {
-  readonly el = h("button", { type: "button", className: "gv-choice", "aria-haspopup": "menu" });
+  readonly el = h("button", { type: "button", className: "gv-choice", "aria-haspopup": "menu", "aria-expanded": "false" });
   private readonly menu: PopupMenu;
 
   constructor(
@@ -34,7 +34,16 @@ class Choice<T extends string> {
     this.el.addEventListener("click", () => {
       const r = this.el.getBoundingClientRect();
       const d = dialog.getBoundingClientRect();
-      this.menu.open({ at: { x: r.left - d.left, y: r.bottom - d.top + dialog.scrollTop + 2 }, label: name, returnFocus: this.el, items: items(), onChoose: (id) => this.set(id as T, true) });
+      const closed = () => this.el.setAttribute("aria-expanded", "false");
+      this.el.setAttribute("aria-expanded", "true");
+      this.menu.open({
+        at: { x: r.left - d.left, y: r.bottom - d.top + dialog.scrollTop + 2 },
+        label: name,
+        returnFocus: this.el,
+        items: items(),
+        onChoose: (id) => (closed(), this.set(id as T, true)),
+        onCancel: closed,
+      });
     });
     this.sync();
   }
@@ -66,16 +75,16 @@ function boardLayers(inner: number): MenuItem[] {
     entry("Edge.Cuts"),
     "separator",
     entry("F.Cu"),
-    { id: "inner", label: "Inner copper", accel: "", submenu: Array.from({ length: inner }, (_, i) => entry(`In${i + 1}.Cu`)) },
+    { id: "inner", label: "Inner Copper", accel: "", submenu: Array.from({ length: inner }, (_, i) => entry(`In${i + 1}.Cu`)) },
     entry("B.Cu"),
     "separator",
-    { id: "tech", label: "Mask, paste, and silkscreen", accel: "", submenu: sides(["Mask", "Paste", "SilkS", "Adhes"]) },
-    { id: "more", label: "Drawings and other", accel: "", submenu: [...sides(["CrtYd", "Fab"]), entry("Dwgs.User"), entry("Cmts.User"), entry("Eco1.User"), entry("Eco2.User"), entry("Margin"), ...Array.from({ length: 9 }, (_, i) => entry(`User.${i + 1}`))] },
+    { id: "tech", label: "Mask, Paste, and Silkscreen", accel: "", submenu: sides(["Mask", "Paste", "SilkS", "Adhes"]) },
+    { id: "more", label: "Drawings and Other", accel: "", submenu: [...sides(["CrtYd", "Fab"]), entry("Dwgs.User"), entry("Cmts.User"), entry("Eco1.User"), entry("Eco2.User"), entry("Margin"), ...Array.from({ length: 9 }, (_, i) => entry(`User.${i + 1}`))] },
   ];
 }
 
 export class GerberDialogs {
-  private readonly picker = new NetColorDialog({ id: "layer-color", clearable: true, clear: "Use the Default Color" });
+  private readonly picker = new NetColorDialog({ id: "layer-color", clearable: true, clear: "Use Default Color" });
 
   constructor(
     private readonly doc: GerberDoc,
@@ -107,9 +116,11 @@ export class GerberDialogs {
   }
 
   position(l: GerberLayer) {
-    const x = new Entry("Right", "length", l.offset[0], { reset: { label: "Not moved to the right", run: () => x.setValue(0) } });
-    const y = new Entry("Up", "length", -l.offset[1], { reset: { label: "Not moved up", run: () => y.setValue(0) } });
-    const turn = new Entry("Rotation (counterclockwise)", "angle", l.rotation, { reset: { label: "Not rotated", run: () => turn.setValue(0) } });
+    const { units } = this.doc;
+    const unit = unitName(units);
+    const x = new Entry("Right", "number", inUnit(l.offset[0], units), { unit, reset: { label: "Reset the move to the right", run: () => x.setValue(0) } });
+    const y = new Entry("Up", "number", inUnit(-l.offset[1], units), { unit, reset: { label: "Reset the move up", run: () => y.setValue(0) } });
+    const turn = new Entry("Rotation (counterclockwise)", "angle", l.rotation, { reset: { label: "Reset the rotation", run: () => turn.setValue(0) } });
     this.show(
       "gerber-position", "layer-position",
       `Position of ${layerTitle(l)}`,
@@ -117,7 +128,7 @@ export class GerberDialogs {
       async () => {
         const [dx, dy, a] = [x.value(), y.value(), turn.value()];
         if (dx === null || dy === null || a === null) return false;
-        await this.doc.place(l, [dx, dy ? -dy : 0], a);
+        await this.doc.place(l, [fromUnit(dx, units), dy ? -fromUnit(dy, units) : 0], a);
         return true;
       },
       ({ body }) => body.append(note("Lines up a file that was made with another origin. Nothing in the file changes."), row(x.el, y.el), turn.el),
@@ -125,8 +136,8 @@ export class GerberDialogs {
   }
 
   drillFormat(l: GerberLayer) {
-    const whole = new Entry("Digits before the decimal point", "count", l.format[0]);
-    const decimals = new Entry("Digits after it", "count", l.format[1]);
+    const whole = new Entry("Integer digits", "count", l.format[0]);
+    const decimals = new Entry("Decimal digits", "count", l.format[1]);
     const mm = new Segmented<"mm" | "in">(
       "Units",
       [
@@ -138,7 +149,7 @@ export class GerberDialogs {
       (unit) => (whole.setValue(unit === "mm" ? 3 : 2), decimals.setValue(unit === "mm" ? 3 : 4)),
     );
     const zeros = new Segmented<"trailing" | "leading">(
-      "Zeros left out",
+      "Suppressed zeros",
       [
         ["leading", "Leading"],
         ["trailing", "Trailing"],
@@ -148,7 +159,7 @@ export class GerberDialogs {
     this.show(
       "gerber-drill", "drill-format",
       "Drill File Format",
-      "Read Again",
+      "Apply",
       async () => {
         const [integer, mantissa] = [whole.value(), decimals.value()];
         if (!integer || !mantissa || integer > 6 || mantissa > 6) throw new Error("Use 1 to 6 digits on each side of the decimal point.");
@@ -163,7 +174,7 @@ export class GerberDialogs {
         body.append(
           note(`${fileName(l.name)} doesn't say how its numbers are written. If the holes are the wrong size or in the wrong place, choose what your design tool wrote.`),
           ...(l.assumed?.includes("units") ? [labelled("Units", mm.el)] : []),
-          ...(l.assumed?.includes("zeros") ? [labelled("Zeros left out", zeros.el)] : []),
+          ...(l.assumed?.includes("zeros") ? [labelled("Suppressed zeros", zeros.el)] : []),
           ...(l.assumed?.includes("digits") ? [row(whole.el, decimals.el)] : []),
         ),
     );
@@ -198,7 +209,7 @@ export class GerberDialogs {
       async () => {
         const d = dpi.value();
         const p = pixels();
-        if (!d || d < 25 || d > 9600) throw new Error("Use a resolution from 25 to 9,600 dpi.");
+        if (!d || d < 25 || d > 9600) throw new Error("Use a resolution from 25 to 9,600\u00a0dpi.");
         if (p && p[0] * p[1] > 200e6) throw new Error("That image would be too large. Use a lower resolution.");
         const how = { black: ["#000000", "#ffffff"], white: ["#ffffff", "#000000"], layer: [l.color, null] }[colors.get()] as [string, string | null];
         const { data } = await this.doc.client.request("sharedcopper.gerber.v1.Png", { layer: l.id, dpi: d, antialias: smooth.get(), foreground: how[0], background: how[1] });
@@ -208,7 +219,7 @@ export class GerberDialogs {
       ({ body }) => {
         dpi.input.addEventListener("input", show);
         show();
-        body.append(labelled("Colors", colors.el), row(dpi.el, size), smooth.el, note("In the layer's color, the background is transparent."));
+        body.append(labelled("Colors", colors.el), note("Layer color has a transparent background."), dpi.el, size, smooth.el);
       },
     );
   }
@@ -222,7 +233,7 @@ export class GerberDialogs {
     const to = other(from) ?? layers.find((o) => o !== from)!;
     let before: Choice<string>;
     let after: Choice<string>;
-    const align = new Switch("Line up the layers first", false);
+    const align = new Switch("Line up the layers first (for files with different origins)", false);
     this.show(
       "gerber-compare", "compare-layers",
       "Compare Two Layers",
@@ -244,7 +255,7 @@ export class GerberDialogs {
         const items = () => layers.map((o) => ({ id: String(o.id), label: text(String(o.id)), accel: "" }));
         before = new Choice(dialog, "Before", String(from.id), text, items);
         after = new Choice(dialog, "After", String(to.id), text, items);
-        body.append(labelled("Before", before.el), labelled("After", after.el), align.el, note("Shows what was added and what was removed. To compare two versions of a board, open both sets of files."));
+        body.append(note("Shows what was added and what was removed. To compare two versions of a board, open both sets of files."), labelled("Before", before.el), labelled("After", after.el), align.el);
       },
     );
   }
@@ -277,9 +288,10 @@ export class GerberDialogs {
       },
       ({ body, dialog }) => {
         dialog.classList.add("gv-to-board");
-        for (const l of layers) choices.push([l, new Choice<string>(dialog, `Board layer for ${fileName(l.name)}`, l.boardLayer ?? "", (v) => (v ? (v === "holes" ? "Holes" : boardLayerTitle(v)) : "Leave out"), () => boardLayers(30))]);
+        for (const l of layers) choices.push([l, new Choice<string>(dialog, `Board layer for ${fileName(l.name)}`, l.boardLayer ?? "", (v) => (v ? (v === "holes" ? "Holes" : boardLayerTitle(v)) : "Leave Out"), () => boardLayers(30))]);
         body.append(
-          note("Makes a KiCad board file (.kicad_pcb) from the layers, to look up or redraw what you only have Gerber files for. It has tracks, vias, and shapes, but no parts, since Gerber files don't have them."),
+          note("Saves the open layers as a KiCad board file (.kicad_pcb), to look things up or redraw the board. It has tracks, vias, and shapes, but no footprints, nets, or schematic."),
+          h("div", { className: "gv-board-layer gv-board-head", "aria-hidden": "true" }, h("span", { text: "File" }), h("span", { text: "Board layer" })),
           h("div", { className: "gv-board-layers" }, ...choices.map(([l, c]) => h("div", { className: "gv-board-layer" }, h("span", { className: "gv-path", text: fileName(l.name) }), c.el))),
         );
       },

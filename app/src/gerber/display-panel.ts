@@ -65,10 +65,11 @@ export class DisplayPanel {
       return h("div", { className: "gv-field" }, h("span", { className: "gv-field-label", "aria-hidden": "true", text: label }), control);
     };
     host.append(
-      field("Other layers", others.el),
+      field("Inactive layers", others.el),
       opacity.el,
       h("div", { className: "gv-switches" }, onOff("fillFlashes", "Fill pads"), onOff("fillLines", "Fill lines"), onOff("fillRegions", "Fill areas")),
       h("div", { className: "gv-switches" }, onOff("showClear", "Show cleared areas"), onOff("dcodes", "Show D-codes"), onOff("xor", "Cancel out overlaps (XOR)")),
+      h("div", { className: "gv-rule" }),
       field("Background", background.el),
       field("Units", units.el),
     );

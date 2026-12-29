@@ -2,7 +2,8 @@
 //
 // The editors' keyboard shortcut overlay (plans/app-docs.md): ? or the toolbar's help button opens it. Its tables
 // are the user guide's shortcuts page (docs/guide/shortcuts.md, read at build time by guide-plugin.ts), so the
-// overlay and the guide can't disagree. The editor the user is in is shown first; "Everywhere" is always shown.
+// overlay and the guide can't disagree. The editor the user is in is shown first, then "Everywhere", but for the
+// Gerber viewer, which edits nothing: its own section has all of its keys.
 
 import shortcutsPage from "../../docs/guide/shortcuts.md";
 import { Segmented } from "./collab/controls";
@@ -55,6 +56,8 @@ export class ShortcutsOverlay {
   readonly dialog: HTMLDialogElement;
   private readonly editorPick: Segmented<Editor>;
   private readonly editorTable: HTMLDivElement;
+  private readonly everywhere: HTMLElement[];
+  private readonly guide: HTMLAnchorElement;
 
   constructor() {
     this.dialog = document.createElement("dialog");
@@ -66,7 +69,7 @@ export class ShortcutsOverlay {
     head.className = "dialog-head";
     const title = document.createElement("h3");
     title.id = "shortcuts-title";
-    title.textContent = "Keyboard shortcuts";
+    title.textContent = "Keyboard Shortcuts";
     const close = document.createElement("button");
     close.type = "button";
     close.className = "icon-btn";
@@ -105,11 +108,13 @@ export class ShortcutsOverlay {
       a.textContent = text;
       return a;
     };
-    foot.append("Open in a new tab: ", link("/docs", "User guide"), " · ", link("/docs/shortcuts", "Shortcuts page"));
+    this.guide = link("/docs", "User guide");
+    foot.append("Open in a new tab: ", this.guide, " · ", link("/docs/shortcuts", "Shortcuts page"));
 
     const body = document.createElement("div");
     body.className = "shortcuts-body";
-    body.append(this.editorTable, everywhere, table(section("Everywhere")));
+    this.everywhere = [everywhere, table(section("Everywhere"))];
+    body.append(this.editorTable, ...this.everywhere);
     // The editor choice stays in view while the tables scroll
     this.editorPick.el.classList.add("shortcuts-pick");
     this.dialog.append(head, this.editorPick.el, body, foot);
@@ -123,7 +128,10 @@ export class ShortcutsOverlay {
   }
 
   private show(editor: Editor) {
+    const viewer = editor === "Gerber viewer";
     this.editorTable.replaceChildren(table(section(editor)));
+    for (const el of this.everywhere) el.hidden = viewer;
+    this.guide.href = viewer ? "/docs/gerber-viewer" : "/docs";
   }
 
   /** Open it on @a editor's shortcuts (the one the user is in). */

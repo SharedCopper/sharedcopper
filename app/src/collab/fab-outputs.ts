@@ -260,7 +260,7 @@ export class FabOutputsDialog {
     look.addEventListener("click", () => void this.openViewer());
     const about = document.createElement("span");
     about.className = "dlg-note";
-    about.textContent = "Checks the Gerbers and drill files together, in a new tab. Nothing is downloaded.";
+    about.textContent = "Opens the Gerbers and drill files together in a new tab, made with these settings. Nothing is downloaded.";
     this.look = document.createElement("div");
     this.look.className = "fab-look";
     this.look.append(look, about);

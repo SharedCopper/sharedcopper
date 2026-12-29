@@ -137,6 +137,13 @@ export function lengthText(nm: number, units: GerberUnits, fixed = false): strin
   return /^-0(\.0*)?$/.test(t) ? t.slice(1) : t;
 }
 
+/** A length as a number in a unit, and back. */
+export const inUnit = (nm: number, units: GerberUnits) => +lengthText(nm, units);
+export const fromUnit = (v: number, units: GerberUnits) => Math.round(v * PER_UNIT[units]);
+
+/** What a file calls an aperture, or a drill file a tool: "D12", "T3". */
+export const apertureCode = (dcode: number, drill = false) => `${drill ? "T" : "D"}${dcode}`;
+
 export const withUnit = (nm: number, units: GerberUnits) => `${lengthText(nm, units)}\u00a0${unitName(units)}`;
 
 /** An aperture's shape and size: "Circle, 0.2 mm", "Rectangle, 1 × 0.5 mm". */
@@ -181,7 +188,7 @@ export function openedNotes(messages: GerberMessage[]): string[] {
   say("unknown", (n) => `${n} isn't a Gerber or drill file, so it wasn't opened.`, (n) => `${n} aren't Gerber or drill files, so they weren't opened.`);
   say("unreadable", (n) => `${n} couldn't be read.`, (n) => `${n} couldn't be read.`);
   say("zip-bad", (n) => `${n} couldn't be unzipped. It may be damaged.`, (n) => `${n} couldn't be unzipped. They may be damaged.`);
-  say("no-room", (n) => `${n} wasn't opened: 128 layers is the most that can be open at once.`, (n) => `${n} weren't opened: 128 layers is the most that can be open at once.`);
+  say("no-room", (n) => `${n} wasn't opened. At most 128 layers can be open at once.`, (n) => `${n} weren't opened. At most 128 layers can be open at once.`);
   say("memory", (n) => `${n} is too large to open here.`, (n) => `${n} are too large to open here.`);
   say("job-old", (n) => `${n} is a job file in an old format, so its board details weren't read.`, (n) => `${n} are job files in an old format, so their board details weren't read.`);
   say("job-bad", (n) => `${n} is a job file that couldn't be read.`, (n) => `${n} are job files that couldn't be read.`);

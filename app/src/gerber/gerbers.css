@@ -101,13 +101,37 @@ body.gv-page:not(.gv-empty) .inspector {
   color: #4a5568;
 }
 
-.gv-banner,
+.gv-sep {
+  color: var(--border-strong, var(--muted));
+}
+
+.gv-top {
+  position: absolute;
+  inset: 12px 12px auto;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.gv-top > * {
+  pointer-events: auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .gv-notes {
   position: absolute;
   inset-inline: 12px;
   width: fit-content;
   margin-inline: auto;
   z-index: 4;
+}
+
+.gv-banner,
+.gv-notes {
   display: flex;
   align-items: center;
   background: var(--panel);
@@ -118,7 +142,6 @@ body.gv-page:not(.gv-empty) .inspector {
 }
 
 .gv-banner {
-  top: 12px;
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px 14px;
@@ -377,6 +400,10 @@ body.gv-page:not(.gv-empty) .inspector {
   color: var(--muted);
 }
 
+.gv-rule {
+  border-top: 1px solid var(--border);
+}
+
 .gv-switches {
   display: grid;
   gap: 4px;
@@ -399,6 +426,19 @@ body.gv-page:not(.gv-empty) .inspector {
   text-transform: none;
   letter-spacing: 0;
   color: var(--text);
+}
+
+.gv-head {
+  min-width: 0;
+}
+
+.gv-kind {
+  margin: 0 0 1px;
+  font-size: 10.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
 }
 
 .gv-head-actions {
@@ -478,7 +518,9 @@ body.gv-page:not(.gv-empty) .inspector {
   color: var(--muted);
 }
 
+/* (What tells two pads apart is at the end of the line) */
 .gv-stack .gv-row-note {
+  white-space: normal;
   text-align: right;
 }
 
@@ -544,10 +586,27 @@ body.gv-page:not(.gv-empty) .inspector {
   gap: 10px;
 }
 
-/* ---- On a phone: the canvas over the layers, over the inspector ---- */
+.gv-board-head {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.gv-to-board .gv-board-layers {
+  margin-bottom: 6px;
+}
+
+.gv-panes {
+  display: none;
+}
+
+/* ---- On a phone: the canvas, and one panel under it ---- */
 
 @media (max-width: 760px) {
-  .toolbar :is(.brand span, .gv-title) {
+  .gv-sep {
+    display: none;
+  }
+
+  .toolbar :is(.brand span, .gv-title, #open span) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -564,7 +623,7 @@ body.gv-page:not(.gv-empty) .inspector {
 
   .gv-layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 3fr);
+    grid-template-rows: minmax(0, 11fr) auto minmax(0, 9fr);
   }
 
   .gv-empty .gv-layout {
@@ -576,19 +635,38 @@ body.gv-page:not(.gv-empty) .inspector {
     min-height: 0;
   }
 
-  .gv-layout .right-dock {
+  .gv-page:not(.gv-empty) .gv-panes {
     order: 2;
+    display: block;
+    padding: 6px 10px;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+  }
+
+  .gv-layout .right-dock {
+    order: 3;
     height: auto;
     border-left: 0;
-    border-top: 1px solid var(--border);
     overflow-y: auto;
+  }
+
+  .gv-layout .right-dock > section,
+  .gv-layout .right-dock > details {
+    border: 0;
+  }
+
+  .gv-page:is([data-pane="layers"], [data-pane="display"]) .gv-layout .inspector,
+  .gv-page[data-pane="inspect"] .gv-layout .right-dock,
+  .gv-page[data-pane="layers"] .gv-display,
+  .gv-page[data-pane="display"] .gv-layers-section,
+  .gv-display summary {
+    display: none;
   }
 
   .gv-layout .inspector {
     order: 3;
     max-height: none;
     border-right: 0;
-    border-top: 1px solid var(--border);
   }
 
   .gv-layers-section,
@@ -605,6 +683,21 @@ body.gv-page:not(.gv-empty) .inspector {
   .gv-lists .gv-list {
     flex: none;
     overflow: visible;
+  }
+
+  .gv-layer .gv-more {
+    opacity: 1 !important;
+  }
+
+  .gv-notes {
+    inset-inline: 0;
+    bottom: 0;
+    width: auto;
+    justify-content: space-between;
+    padding: 2px 4px 2px 12px;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   .gv-page #renderer-status,

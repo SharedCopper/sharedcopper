@@ -359,12 +359,14 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+O` | Open files |
 | `Ctrl+Shift+R` | Reload the files after they changed |
 | `Home` | Zoom to fit |
+| `Shift+Wheel` | Pan horizontally |
 | `F` | Look from the back, or from the front again |
 | `PageDown` or `PageUp` | Make the next or previous layer the active one |
+| `↑` or `↓` | Go to the layer above or below (with a layer's name focused) |
 | `Alt+↑` or `Alt+↓` | Move a layer up or down (with the layer's name focused) |
 | `Alt+Click` | On a layer's eye: show only that layer |
 | `Ctrl+F` | Find a net |
-| `Ctrl+Shift+M` | Measure Tool |
+| `Ctrl+Shift+M` | Measure |
 | `Ctrl` | Measure from anywhere, without snapping (hold) |
 | `Shift` | Measure at 0°, 45°, or 90° (hold) |
 | `Ctrl+C` | Copy the measurement |

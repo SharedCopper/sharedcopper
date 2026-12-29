@@ -8,7 +8,7 @@ import { Segmented } from "../collab/controls";
 import { iconSvg } from "../icons";
 import { copyAction, h } from "../pages/ui";
 import type { GerberDoc } from "./doc";
-import { apertureText, fileName, functionTitle, itemTitle, layerTitle, lengthText, unitName } from "./names";
+import { apertureCode, apertureText, fileName, functionTitle, itemTitle, layerTitle, lengthText, unitName } from "./names";
 import type { MeasureTool } from "./tools";
 import type { GerberHighlight, GerberItem, GerberLayer, Vec } from "./types";
 
@@ -61,7 +61,7 @@ export class GerberInspector {
       this.itemCard,
       this.layerCard,
       this.boardCard,
-      h("section", { className: "panel-card gv-lists", "aria-label": "In the files" }, h("div", { className: "card-head" }, h("h2", { text: "In These Files" })), this.tabs.el, this.filter, this.count, this.list),
+      h("section", { className: "panel-card gv-lists", "aria-label": "In These Files" }, h("div", { className: "card-head" }, h("h2", { text: "In These Files" })), this.tabs.el, this.filter, this.count, this.list),
     );
     doc.onChange((what) => {
       if (what === "layers" || what === "picked" || what === "highlight" || what === "options") this.renderItem();
@@ -78,7 +78,7 @@ export class GerberInspector {
   /** A length in the unit in use. */
   private length(nm: number): (Node | string)[] {
     const { units } = this.doc;
-    return [lengthText(nm, units), h("span", { className: "unit", text: ` ${unitName(units)}` })];
+    return [lengthText(nm, units), h("span", { className: "unit", text: `\u00a0${unitName(units)}` })];
   }
 
   /** A place as the files have it: y up. */
@@ -104,8 +104,10 @@ export class GerberInspector {
     });
   }
 
-  private head(title: string, ...actions: (Node | null)[]) {
-    return h("div", { className: "card-head" }, h("h2", { text: title }), h("span", { className: "gv-head-actions" }, ...actions));
+  /** @a kind: what the card is about, over a title that is only a name. */
+  private head(title: string, kind: string, ...actions: (Node | null)[]) {
+    const name = h("h2", { text: title });
+    return h("div", { className: "card-head" }, kind ? h("div", { className: "gv-head" }, h("p", { className: "gv-kind", text: kind }), name) : name, h("span", { className: "gv-head-actions" }, ...actions));
   }
 
   private iconButton(name: "close", label: string, run: () => void) {
@@ -119,19 +121,22 @@ export class GerberInspector {
   renderRuler(active: boolean) {
     const m = this.measure.measured;
     this.rulerCard.hidden = !active;
+    // (A click measures now: nothing to say about selecting)
+    this.itemCard.hidden = active && !this.doc.item;
     if (!active) return;
     const { units } = this.doc;
     const angle = m && `${+m.angle.toFixed(2)}`;
     this.rulerCard.replaceChildren(
-      this.head("Measurement", m && this.measure.done ? copyAction(this.rulerText, "Copy", "Copy the measurement") : null),
+      this.head("Measurement", "", m && this.measure.done ? copyAction(this.rulerText, "Copy", "Copy the measurement") : null),
       ...(m
         ? [
-            this.line("Distance", h("strong", { text: lengthText(m.distance, units, true) }), h("span", { className: "unit", text: ` ${unitName(units)}` })),
-            this.line("X", lengthText(m.dx, units, true), h("span", { className: "unit", text: ` ${unitName(units)}` })),
-            this.line("Y", lengthText(m.dy, units, true), h("span", { className: "unit", text: ` ${unitName(units)}` })),
+            this.line("Distance", h("strong", { text: lengthText(m.distance, units, true) }), h("span", { className: "unit", text: `\u00a0${unitName(units)}` })),
+            this.line("X", lengthText(m.dx, units, true), h("span", { className: "unit", text: `\u00a0${unitName(units)}` })),
+            this.line("Y", lengthText(m.dy, units, true), h("span", { className: "unit", text: `\u00a0${unitName(units)}` })),
             this.line("Angle", angle!, h("span", { className: "unit", text: "°" })),
           ]
         : [h("p", { className: "empty-note", text: "Click two points, or drag between them. The ends snap to centers, line ends, and corners." })]),
+      h("p", { className: "empty-note", text: "Hold Ctrl to measure without snapping, or Shift for 45° steps." }),
     );
   }
 
@@ -148,8 +153,9 @@ export class GerberInspector {
   private renderItem() {
     const { doc } = this;
     const { item, picked, at } = doc;
+    this.itemCard.hidden = !item && !this.rulerCard.hidden;
     if (!item) {
-      this.itemCard.replaceChildren(this.head("Selection"), h("p", { className: "empty-note", text: "Click anything in the files to see its net, part, and size." }));
+      this.itemCard.replaceChildren(this.head("Selection", ""), h("p", { className: "empty-note", text: "Click anything in the files to see its net, part, and size." }));
       return;
     }
     const layer = doc.layer(item.layer);
@@ -161,7 +167,7 @@ export class GerberInspector {
     if (item.function) rows.push(this.line("Use", this.mark({ function: item.function }, functionTitle(item.function))));
     if (item.aperture && item.dcode !== undefined) {
       const text = apertureText(item.aperture, doc.units, layer?.drill);
-      rows.push(this.line(layer?.drill ? "Tool" : "Aperture", this.mark({ layer: item.layer, dcode: item.dcode }, `${layer?.drill ? "T" : "D"}${item.dcode}`), ` ${text}`));
+      rows.push(this.line(layer?.drill ? "Tool" : "Aperture", this.mark({ layer: item.layer, dcode: item.dcode }, apertureCode(item.dcode, layer?.drill)), ` ${text}`));
     }
     if (item.at) rows.push(this.line("Center", ...this.place(item.at)));
     if (item.shape === "circle" || item.shape === "arc") {
@@ -174,9 +180,9 @@ export class GerberInspector {
     if (item.length) rows.push(this.line("Length", ...this.length(item.length)));
     if (item.shape === "region") rows.push(this.line("Size", lengthText(item.bbox[2], doc.units), " × ", ...this.length(item.bbox[3])));
     this.itemCard.replaceChildren(
-      this.head(itemTitle(item, layer), this.iconButton("close", "Clear the selection", () => void doc.pick([]).catch(this.failed))),
+      this.head(itemTitle(item, layer), "", this.iconButton("close", "Clear selection", () => void doc.pick([]).catch(this.failed))),
       h("div", { className: "gv-facts" }, ...rows),
-      ...(picked.length > 1 ? [h("div", { className: "dock-subhead", text: `${plural(picked.length, "item")} at this point` }), h("div", { className: "gv-stack" }, ...picked.map((p, i) => this.stacked(p, i, i === at)))] : []),
+      ...(picked.length > 1 ? [h("div", { className: "dock-subhead", text: `${plural(picked.length, "item")} at this point` }), h("div", { className: "gv-stack", role: "group", "aria-label": "Items at this point" }, ...picked.map((p, i) => this.stacked(p, i, i === at)))] : []),
     );
   }
 
@@ -206,7 +212,7 @@ export class GerberInspector {
     const [whole, decimals] = l.format;
     const rows = [
       this.line("File", h("span", { className: "gv-path", text: l.archive ? `${l.archive}: ${l.name}` : l.name })),
-      this.line("Format", `${kind}, ${l.mm ? "mm" : "in"}, ${whole}.${decimals} digits`),
+      this.line("Format", `${kind}, ${l.mm ? "mm" : "in"}, ${whole}.${decimals} format`),
       this.line("Items", l.items.toLocaleString("en")),
     ];
     if (l.bbox) rows.push(this.line("Size", lengthText(l.bbox[2], units), " × ", ...this.length(l.bbox[3])));
@@ -219,7 +225,7 @@ export class GerberInspector {
       ...l.messages,
     ];
     this.layerCard.replaceChildren(
-      this.head(layerTitle(l), this.iconButton("close", "No active layer", () => void this.doc.activate(null).catch(this.failed))),
+      this.head(layerTitle(l), "Active layer", this.iconButton("close", "Clear active layer", () => void this.doc.activate(null).catch(this.failed))),
       h("div", { className: "gv-facts" }, ...rows),
       ...(troubles.length ? [h("div", { className: "dock-subhead", text: "Problems in the file" }), h("ul", { className: "gv-troubles" }, ...troubles.slice(0, 20).map((t) => h("li", { text: t })), troubles.length > 20 ? h("li", { text: `And ${troubles.length - 20} more` }) : null)] : []),
     );
@@ -239,7 +245,7 @@ export class GerberInspector {
     if (job.thickness) rows.push(this.line("Thickness", ...this.length(job.thickness)));
     if (job.finish) rows.push(this.line("Finish", job.finish));
     this.boardCard.replaceChildren(
-      this.head(job.name || "Board"),
+      this.head(job.name || "Board", job.name ? "Board" : ""),
       h("div", { className: "gv-facts" }, ...rows),
       ...(missing.length ? [h("p", { className: "empty-note", text: `The job file also lists ${plural(missing.length, "file")} that ${missing.length === 1 ? "isn't" : "aren't"} open: ${missing.join(", ")}` })] : []),
     );
@@ -259,7 +265,7 @@ export class GerberInspector {
       case "apertures":
         return lists.apertures.map((a) => {
           const layer = this.doc.layer(a.layer);
-          const code = `${layer?.drill ? "T" : "D"}${a.dcode}`;
+          const code = apertureCode(a.dcode, layer?.drill);
           const note = apertureText(a, units, layer?.drill);
           const use = a.function ? functionTitle(a.function) : "";
           return { h: { layer: a.layer, dcode: a.dcode }, title: code, note: [note, use].filter(Boolean).join(" · "), items: a.items, search: `${code} ${note} ${use} ${layer ? layerTitle(layer) : ""}`, color: layer?.color };
@@ -275,7 +281,7 @@ export class GerberInspector {
     this.filter.placeholder = `Find ${what}`;
     this.filter.setAttribute("aria-label", `Find ${what}`);
     this.filter.hidden = !all.length;
-    this.list.setAttribute("aria-label", what);
+    this.list.setAttribute("aria-label", what[0].toUpperCase() + what.slice(1));
     this.count.textContent = !all.length
       ? { nets: "These files don't name their nets. Gerber X2 files do.", components: "These files don't name their parts. Gerber X2 files do.", functions: "These files don't say what their shapes are for. Gerber X2 files do.", apertures: "No apertures." }[this.tab]
       : found.length > LISTED

@@ -33,12 +33,14 @@
           </svg>
           <span>SharedCopper</span>
         </a>
+        <span class="gv-sep" aria-hidden="true">/</span>
         <h1 class="gv-title">Gerber Viewer</h1>
+        <span class="gv-sep with-files" aria-hidden="true">/</span>
         <span id="files-title" class="gv-files"></span>
       </div>
       <div class="toolbar-right">
         <div class="tool-group with-files" role="group" aria-label="Tools">
-          <button id="tool-select" type="button" aria-pressed="true" data-tip="Select items, drag to pan" data-key="Esc">
+          <button id="tool-select" type="button" aria-pressed="true" data-tip="Select items, drag to pan" data-key="Esc" aria-keyshortcuts="Escape">
             <svg data-icon="select"></svg>
             <span>Select</span>
           </button>
@@ -72,16 +74,21 @@
 
       <section id="stage" class="stage gv-stage" aria-label="Canvas">
         <div id="canvas" class="gv-canvas"></div>
-        <div id="banner" class="gv-banner" role="status" hidden></div>
+        <div class="gv-top">
+          <div id="banner" class="gv-banner" role="region" aria-label="Layer comparison" hidden></div>
+          <div id="highlight" class="gv-banner" role="region" aria-label="Highlight" hidden></div>
+        </div>
         <div id="notes" class="gv-notes" role="status" hidden></div>
         <div id="placeholder" class="placeholder" hidden></div>
         <div id="welcome" class="gv-welcome">
-          <h2>Drop Gerber files here</h2>
-          <p>Gerber and drill files, a job file, a folder, or a zip of them.</p>
+          <h2>Drop or open Gerber files</h2>
+          <p>Gerber and drill files, a <code>.gbrjob</code> file, a folder, or a <code>.zip</code> archive.</p>
           <button id="open-first" type="button" class="primary-btn">Open Files…</button>
           <p class="gv-private">Your files stay on your computer: they're read in your browser and never uploaded.</p>
         </div>
       </section>
+
+      <div id="panes" class="gv-panes with-files"></div>
 
       <aside class="right-dock with-files" aria-label="Layers and display">
         <section id="layers" class="dock-section gv-layers-section" aria-label="Layers"></section>

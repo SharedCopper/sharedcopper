@@ -107,7 +107,7 @@ export class LayersPanel {
     const flag = h("span", { className: "gv-flag", role: "img", hidden: true });
     flag.innerHTML = iconSvg("warning");
     const name = h("button", { type: "button", className: "gv-layer-name", onclick: () => run(this.doc.activate(layer())) }, title, file);
-    const more = h("button", { type: "button", className: "icon-btn gv-more", "aria-haspopup": "menu" });
+    const more = h("button", { type: "button", className: "icon-btn gv-more", "aria-haspopup": "menu", "aria-expanded": "false" });
     more.innerHTML = iconSvg("more");
     more.addEventListener("click", () => {
       const r = more.getBoundingClientRect();
@@ -197,12 +197,17 @@ export class LayersPanel {
       "separator",
       { id: "close", label: "Close File", accel: "", icon: "close" },
     ];
+    const button = returnFocus.classList.contains("gv-more") ? returnFocus : null;
+    const closed = () => button?.setAttribute("aria-expanded", "false");
+    button?.setAttribute("aria-expanded", "true");
     this.menu.open({
       at,
       label: `${layerTitle(l)}: actions`,
       returnFocus,
       items,
+      onCancel: closed,
       onChoose: (id) => {
+        closed();
         const run = (p: Promise<unknown>) => void p.catch(this.failed);
         if (id === "only") run(doc.showOnly((x) => x === l));
         else if (id === "up") run(doc.move(l, i - 1));
@@ -235,10 +240,10 @@ export class LayersPanel {
       row.swatch.setAttribute("aria-label", `Color of ${title}`);
       (row.swatch.firstElementChild as HTMLElement).style.background = l.color;
       row.name.setAttribute("aria-pressed", String(l === active));
-      row.el.querySelector(".gv-more")!.setAttribute("aria-label", `More for ${title}`);
+      row.el.querySelector(".gv-more")!.setAttribute("aria-label", `Actions for ${title}`);
       const trouble = l.messages.length > 0 || !!l.missingApertures;
       row.flag.hidden = !trouble;
-      row.flag.setAttribute("aria-label", "The file has problems: pick the layer to read them");
+      row.flag.setAttribute("aria-label", "The file has problems. Make the layer active to read them.");
     }
     for (const [b, which] of this.presets) {
       b.setAttribute("aria-pressed", String(layers.length > 0 && layers.every((l) => l.visible === which(l))));

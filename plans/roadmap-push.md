@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). M14 is in progress. Next: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). M14 is written, reviewed, and passes here too. M17 is in progress. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -26,7 +26,7 @@ Checked against the code on 2026-12-28.
 3. **M12 f: organizations' libraries.** Written. Steps below.
 4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, and the wall of library warnings in a first DRC are written. Left: the page crash in the history test, which happens only in the Linux test container (four runs on Windows were fine). The test now prints the crash's code.
 5. **M13: the 3D viewer.** The view, Render Image, and Export 3D are written. So are a footprint's models, and presence. Steps below.
-6. **M14: the Gerber viewer.** In progress. Steps below.
+6. **M14: the Gerber viewer.** Written; the gate is left. Steps below.
 7. **M17: imports.** Boards of other tools convert (`server/src/convert.ts`, `app/src/convert-formats.ts`). Left: schematics and whole projects, and older formats KiCad reads.
 8. **M16: utilities.** Nothing yet: Image Converter, the drawing sheet editor, New from template, archive and unarchive. The PCB Calculator goes on M18.
 9. **KiCad's own tools that no milestone names.** For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
@@ -160,7 +160,27 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] c. Inspect, highlight, lists of nets, parts, and D-codes, messages of the readers, measure
 - [x] d. From a board, export to a board, save as PNG, compare two layers
 - [x] The guide, a browser test (`app/test/gerbers.mjs`, `scripts/gerbers-test.sh`: all of it passes on this machine with Cairo, and with WebGPU in the installed Chrome), and a step in the gate
-- [ ] A Gemini review (with M13 g's one new line in the guide)
+- [x] A Gemini review (with M13 g's one new line in the guide)
+- [ ] The gate, merge
+
+## M17: imports
+
+### Decisions in M17
+
+- **Whole projects of other tools, schematic and board together**, with KiCad's own importers: the ones `kicad-cli sch import` and `kicad-cli import` have. The board converter (one board file) is there already and stays.
+- **The import module gets eeschema's importers.** Patch 0087 took other tools' readers out of the editors' modules; they go in an object library of their own (`eeschema_core_importers`), which only the import module and the native harness link, and `SCH_IO_MGR::FindPlugin` asks it when it's there. The editors' modules don't grow.
+- **OrCAD and PADS Logic come along**, without the libraries for WMF and EMF pictures embedded in them. KiCad's importers already warn about a picture they can't draw and go on. Database libraries stay out.
+- **The rules are the desktop's** (`kicad/import_proj.cpp`): which files belong together, the schematic first, then the board, whose nets take the schematic's names. Our driver (`core-harness/src/import_project.cpp`) follows them without a window. Where the desktop asks which board (EasyEDA Pro), the module answers with the choices and the page asks.
+- **What comes out**: a project when there's a schematic, a board alone otherwise, as now.
+- **Several files, a folder, or a zip** of another tool's project, dropped where projects are uploaded. No new page.
+- **Older KiCad projects** (`.pro`, `.sch` with `-cache.lib`, a legacy `.brd` or `.kicad_pcb`) are converted the same way.
+
+### Steps
+
+- [ ] a. Patches 0168 to 0170 (importers apart; the schematic import job on its own; both jobs take a source project's libraries and netlist), the driver, `importProject()` in the module, `core-harness import-project`
+- [ ] b. The home page and the server: files, folders, and zips; which board; the report of what didn't come along
+- [ ] c. Older KiCad projects
+- [ ] The guide, tests (against `kicad-cli import`), a step in the gate, and a Gemini review
 - [ ] The gate, merge
 
 ## Findings

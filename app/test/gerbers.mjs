@@ -22,7 +22,8 @@
 //   E1  a layer as an image of the size it says
 //   E2  a board from the layers, which KiCad's reader takes
 //   B1  a board's own files, from Fabrication Outputs; and again after it changed
-//   F1  phone width (390 px): nothing is wider than the screen, and the dialogs fit
+//   F1  phone width (390 px): nothing is wider than the screen, the dialogs fit, and there's one panel under the canvas,
+//       which is the one that something is said in
 //
 //   node gerbers.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos>
 //                    --out <dir> [--renderer cairo|webgpu] [--port n] [--only O1,O2] [--channel chrome]
@@ -300,6 +301,7 @@ try {
     await p.locator(".gv-item .gv-mark", { hasText: TRACK.net }).click();
     const on = await state();
     const listed = await p.locator('.gv-list .gv-row[aria-pressed="true"]').textContent();
+    const pill = await words("#highlight");
     const other1 = await pixel(...elsewhere);
     await shot("P2");
     await p.keyboard.press("Escape");
@@ -307,16 +309,18 @@ try {
     const track1 = await pixel(TRACK.x, TRACK.y);
     await p.keyboard.press("Escape");
     const second = await state();
+    const pillGone = !(await p.isVisible("#highlight"));
     const [track2, other2] = [await pixel(TRACK.x, TRACK.y), await pixel(...elsewhere)];
     step("P2 a net highlighted, and Esc", {
       on: on.highlight?.net === TRACK.net && !!on.item,
       listed: listed.startsWith(TRACK.net),
+      pill: pill === `Highlighting net ${TRACK.net} Clear` && pillGone,
       dimmed: light(other1) < light(other0) * 0.8,
       escItem: !first.item && first.highlight?.net === TRACK.net,
       kept: near(track1, track0, 12),
       escNet: !second.highlight,
       back: near(track2, track0, 6) && near(other2, other0, 6),
-    }, { track0, track1, track2, other0, other1, other2 });
+    }, { pill, track0, track1, track2, other0, other1, other2 });
   });
 
   await part("P3", async () => {
@@ -338,7 +342,8 @@ try {
     const apertures = await p.locator(".gv-list .gv-row").count();
     await p.locator(".gv-list .gv-row").first().click();
     const aperture = (await state()).highlight;
-    await p.locator(".gv-list .gv-row").first().click();
+    const pill = await words("#highlight");
+    await p.click("#highlight button");
     const off = (await state()).highlight;
     await p.locator(".gv-lists [role=radio]", { hasText: "Nets" }).click();
     step("P3 the lists", {
@@ -348,8 +353,9 @@ try {
       part: part?.component === "U6",
       none: /^No apertures match/.test(none),
       apertures: apertures > 0 && aperture?.dcode > 0,
+      pill: new RegExp(`^Highlighting aperture D${aperture?.dcode} Clear$`).test(pill),
       off: off === null,
-    }, { nets, net, part, none, aperture, off });
+    }, { nets, net, part, none, aperture, pill, off });
   });
 
   await part("L1", async () => {
@@ -393,7 +399,7 @@ try {
     await p.keyboard.press("Escape");
     step("L2 the active layer", {
       active: on.active === `${NAME}-B_Cu.gbr`,
-      facts: /Format Gerber X2, mm, 4\.6 digits/.test(facts) && /Items [\d,]+/.test(facts),
+      facts: /Format Gerber X2, mm, 4\.6 format/.test(facts) && /Items [\d,]+/.test(facts),
       onTop: near(top, color, 40) || near(alone, color, 40),
       next: next.active === `${NAME}-B_Mask.gbr`,
       none: (await state()).active === null,
@@ -419,7 +425,7 @@ try {
     await settled();
     const dragged = await titles();
     const { active } = await state();
-    await more("Sort Layers as on the Board");
+    await more("Sort Layers by Board Order");
     await settled();
     step("L3 another order", {
       up: up.includes("Front copper,Front solder mask,Inner copper 1"),
@@ -566,7 +572,7 @@ try {
     await settled();
     step("C1 two versions compared", {
       chosen: chosen.length === 2 && chosen.every((c) => c.includes("Front copper")),
-      banner: /Front copper → Front copper/.test(banner) && /Removed (?!<)[\d.]+ mm²/.test(banner),
+      banner: banner.includes(`Front copper: ${NAME}-F_Cu.gbr → newer-F_Cu.gbr`) && /Removed (?!<)[\d.]+ mm²/.test(banner),
       ended,
     }, { chosen, banner });
   });
@@ -607,7 +613,7 @@ try {
   });
 
   await part("E2", async () => {
-    await more("Make a Board From These…");
+    await more("Make a Board…");
     const chosen = await p.locator("dialog[open] .gv-choice").allTextContents();
     const [d] = await Promise.all([p.waitForEvent("download", { timeout: 120000 }), p.click("dialog[open] .primary-btn")]);
     const pcb = await readFile(await d.path());
@@ -656,8 +662,8 @@ try {
       return r1.kiid;
     });
     await tab.click("#more");
-    await tab.locator(".popup-menu [role=menuitem]", { hasText: "Update From the Board" }).click();
-    await tab.waitForFunction(() => /read again/i.test(document.querySelector("#status").textContent), null, { timeout: 180000 });
+    await tab.locator(".popup-menu [role=menuitem]", { hasText: "Reload From Board" }).click();
+    await tab.waitForFunction(() => /files reloaded/i.test(document.querySelector("#status").textContent), null, { timeout: 180000 });
     await settled(tab);
     const after = await layers(tab);
     step("B1 a board's own files", {
@@ -675,10 +681,22 @@ try {
     await put(files, phone);
     const wide = () => phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".toolbar button:not([hidden]), .gv-layer, .gv-row")].every((e) => { const r = e.getBoundingClientRect(); return !r.width || r.right <= innerWidth + 1; }));
     const canvas = await phone.locator("#canvas").boundingBox();
+    const panels = async () => {
+      const [layers, inspect, display] = await Promise.all([".gv-layers", "#inspector", "#display"].map((s) => phone.locator(s).first().isVisible()));
+      const tab = await phone.locator('#panes [aria-checked="true"]').textContent();
+      return { layers, inspect, display, tab };
+    };
+    const first = await panels();
     const fits = await wide();
     await shot("F1", phone);
+    await phone.locator("#panes [role=radio]", { hasText: "Display" }).click();
+    const display = await panels();
+    const fitsDisplay = await wide();
+    await phone.waitForTimeout(300); // (the tabs' colors fade)
+    await shot("F1-display", phone);
+    await phone.locator("#panes [role=radio]", { hasText: "Layers" }).click();
     const dialogs = {};
-    for (const t of ["Compare Two Layers…", "Make a Board From These…"]) {
+    for (const t of ["Compare Two Layers…", "Make a Board…"]) {
       await more(t, phone);
       const b = await phone.locator("dialog[open]").boundingBox();
       dialogs[t] = b.x >= 0 && b.x + b.width <= 390 && b.y >= 0 && b.y + b.height <= 844;
@@ -689,7 +707,11 @@ try {
     await phone.touchscreen.tap(...c);
     await settled(phone);
     const tapped = (await state(phone)).item;
-    step("F1 phone width", { fits, canvas: canvas.height > 260, dialogs: Object.values(dialogs).every(Boolean), tapped: !!tapped }, { canvas, dialogs });
+    const told = await panels();
+    const fitsItem = await wide();
+    await shot("F1-item", phone);
+    const only1 = ({ tab, ...now }, id) => tab.toLowerCase() === id && Object.keys(now).every((k) => now[k] === (k === id));
+    step("F1 phone width", { fits, fitsDisplay, fitsItem, layersFirst: only1(first, "layers"), display: only1(display, "display"), told: only1(told, "inspect"), canvas: canvas.height > 260, dialogs: Object.values(dialogs).every(Boolean), tapped: !!tapped }, { canvas, dialogs, first, display, told });
     await phone.context().close();
   });
 } finally {

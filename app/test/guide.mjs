@@ -165,7 +165,7 @@ try {
     const thrown = errors.filter((e) => e.startsWith("pageerror"));
     step({
       name: "G6 shortcuts overlay",
-      ok: board.title === "Keyboard shortcuts" && board.checked === "Board" && board.rows > 10 && board.everywhere === "Everywhere" && board.kbd > 10 &&
+      ok: board.title === "Keyboard Shortcuts" && board.checked === "Board" && board.rows > 10 && board.everywhere === "Everywhere" && board.kbd > 10 &&
         sch.checked === "Schematic" && sch.rows > 10 && closed && viaButton && typed && notInField && !thrown.length,
       board, sch, closed, viaButton, notInField, thrown,
     });

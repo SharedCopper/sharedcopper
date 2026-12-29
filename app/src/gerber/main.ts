@@ -8,6 +8,7 @@
 import "../feedback/errors";
 import "./gerbers.css";
 import { CoreClient } from "../client";
+import { Segmented } from "../collab/controls";
 import { boardFabFiles } from "../collab/fab-outputs";
 import { PopupMenu } from "../collab/menu";
 import { savedRenderer, startCore } from "../core-start";
@@ -26,7 +27,7 @@ import { GerberDoc } from "./doc";
 import { chosen, dropped, pickFiles } from "./files";
 import { GerberInspector } from "./inspector";
 import { LayersPanel } from "./layers-panel";
-import { filesTitle, layerTitle, lengthText, openedNotes, unitName, withUnit } from "./names";
+import { apertureCode, fileName, filesTitle, functionTitle, layerTitle, lengthText, openedNotes, unitName, withUnit } from "./names";
 import { MeasureTool, SelectTool } from "./tools";
 import type { NamedFile } from "./doc";
 import type { GerberMessage } from "./types";
@@ -62,11 +63,15 @@ const dialogs = new GerberDialogs(doc, title, status, (c) => {
   banner.hidden = !c;
   if (!c) return;
   const { result } = c;
-  const mm2 = (v: number) => h("span", {}, v < 0.01 ? "<0.01" : v.toFixed(2), h("span", { className: "unit", text: " mm²" }));
+  const mm2 = (v: number) => h("span", {}, v < 0.01 ? "<0.01" : v.toFixed(2), h("span", { className: "unit", text: "\u00a0mm²" }));
   const part = (kind: "added" | "removed", area: number) => h("span", { className: `gv-diff ${kind}` }, h("span", { className: "gv-diff-key", "aria-hidden": "true" }), kind === "added" ? "Added " : "Removed ", mm2(area));
   const [dx, dy] = result.shift;
+  // (Two versions of a layer: which is which, by their files)
+  const [a, b] = [c.from, c.to].map(layerTitle);
+  const versions = a === b && fileName(c.from.name) !== fileName(c.to.name);
+  const names = versions ? [c.from, c.to].map((l) => fileName(l.name)) : [a, b];
   banner.replaceChildren(
-    h("span", { className: "gv-diff-names" }, h("strong", { text: layerTitle(c.from) }), " → ", h("strong", { text: layerTitle(c.to) })),
+    h("span", { className: "gv-diff-names" }, versions ? `${a}: ` : "", h("strong", { text: names[0] }), " → ", h("strong", { text: names[1] })),
     ...(result.added || result.removed ? [part("added", result.added), part("removed", result.removed)] : [h("span", { text: "No differences" })]),
     dx || dy ? h("span", { className: "gv-diff-shift", text: `Lined up by ${lengthText(dx, doc.units)}, ${withUnit(-dy, doc.units)}` }) : "",
     h("button", { type: "button", text: "Done", onclick: () => void dialogs.stopComparing().catch(failed) }),
@@ -74,6 +79,45 @@ const dialogs = new GerberDialogs(doc, title, status, (c) => {
 });
 new LayersPanel($("layers"), doc, { color: (l) => dialogs.color(l), position: (l) => dialogs.position(l), drillFormat: (l) => dialogs.drillFormat(l), picture: (l) => dialogs.picture(l), compare: (l) => dialogs.compare(l) }, failed);
 new DisplayPanel($("display"), doc, themes, failed);
+
+/** What is highlighted, over the canvas, and the way out of it. */
+function highlighted() {
+  const now = doc.options.highlight;
+  const pill = $("highlight");
+  pill.hidden = !now;
+  if (!now) return;
+  const [kind, name] =
+    "net" in now
+      ? ["net", now.net || "No net"]
+      : "component" in now
+        ? ["part", now.component]
+        : "function" in now
+          ? ["use", functionTitle(now.function)]
+          : ["aperture", apertureCode(now.dcode, doc.layer(now.layer)?.drill)];
+  const clear = h("button", { type: "button", text: "Clear", onclick: () => void doc.highlight(null).catch(failed) });
+  pill.replaceChildren(h("span", {}, `Highlighting ${kind} `, h("strong", { text: name })), clear);
+}
+
+// On a phone there's room for one panel under the canvas: which one
+type Pane = "layers" | "inspect" | "display";
+const panes = new Segmented<Pane>(
+  "Panel",
+  [
+    ["layers", "Layers"],
+    ["inspect", "Inspect"],
+    ["display", "Display"],
+  ],
+  "layers",
+  (p) => showPane(p),
+);
+$("panes").append(panes.el);
+function showPane(p: Pane) {
+  panes.set(p);
+  document.body.dataset.pane = p;
+  // (Its heading, which folds it, isn't shown there)
+  if (p === "display") ($("display") as HTMLDetailsElement).open = true;
+}
+showPane("layers");
 
 // ---- Tools
 const pointer = new ToolPointer(host, themes, "pcb", () => (view?.panning ? "grabbing" : measuring() ? "measure" : "select"));
@@ -100,6 +144,7 @@ function useTool(tool: "select" | "measure") {
   view.tool = tool === "measure" ? measure : select;
   $("tool-select").setAttribute("aria-pressed", String(tool === "select"));
   $("tool-measure").setAttribute("aria-pressed", String(tool === "measure"));
+  if (!was && tool === "measure") showPane("inspect");
   if (was && tool === "select") void measure.clear().catch(failed);
   measured();
   pointer.refresh();
@@ -165,7 +210,7 @@ function stop(text: string) {
 function cursor(p: { x: number; y: number } | null) {
   const { units } = doc;
   // (Y up, as in the files)
-  $("cursor").replaceChildren(...(p ? [`X ${lengthText(p.x, units, true)}  Y ${lengthText(-p.y, units, true)}`, h("span", { className: "unit", text: ` ${unitName(units)}` })] : []));
+  $("cursor").replaceChildren(...(p ? [`X ${lengthText(p.x, units, true)}  Y ${lengthText(-p.y, units, true)}`, h("span", { className: "unit", text: `\u00a0${unitName(units)}` })] : []));
 }
 
 /** One set of files after another. */
@@ -196,7 +241,7 @@ async function opening(read: (onFile: (n: number, name: string) => void) => Prom
     else tell([...openedNotes(r.messages)]);
     if (first && doc.layers.length) view.fit();
     await view.drawn();
-    status(doc.layers.length ? (r.replaced && !r.opened ? "Files read again" : "Ready") : "");
+    status(doc.layers.length ? (r.replaced && !r.opened ? "Files reloaded" : "Ready") : "");
   } finally {
     loading?.close();
     loading = null;
@@ -230,6 +275,8 @@ const openBoard = () =>
 
 doc.onChange((what) => {
   if (what === "layers") showing();
+  if (what === "highlight") highlighted();
+  if (what === "picked" && doc.item) showPane("inspect");
   // A picked item, and what's compared, are gone with a layer
   if (what === "options") {
     $("flip").setAttribute("aria-pressed", String(!!doc.options.flip));
@@ -278,11 +325,11 @@ $("more").addEventListener("click", () => {
     label: "More actions",
     returnFocus: b,
     items: [
-      { id: "reload", label: board ? "Update From the Board" : "Reload Files", key: shownKey("Ctrl+Shift+R"), accel: "", icon: "refresh", disabled: !board && !doc.reloadable },
-      { id: "sort", label: "Sort Layers as on the Board", accel: "", icon: "layers" },
+      { id: "reload", label: board ? "Reload From Board" : "Reload Files", key: shownKey("Ctrl+Shift+R"), accel: "", icon: "refresh", disabled: !board && !doc.reloadable },
+      { id: "sort", label: "Sort Layers by Board Order", accel: "", icon: "layers" },
       { id: "compare", label: "Compare Two Layers…", accel: "", disabled: doc.layers.length < 2 },
       "separator",
-      { id: "board", label: "Make a Board From These…", accel: "" },
+      { id: "board", label: "Make a Board…", accel: "" },
       "separator",
       { id: "close", label: "Close All Files", accel: "", icon: "close" },
     ],
@@ -338,7 +385,7 @@ window.addEventListener("keydown", (e) => {
   if (ctrl && e.shiftKey && key === "m") return does(() => useTool("measure"));
   if (ctrl && e.shiftKey && key === "r" && (board || doc.reloadable)) return does(reload);
   if (ctrl && !e.shiftKey && key === "c" && measuring() && measure.measured) return does(() => void navigator.clipboard.writeText(inspector.rulerText).then(() => status("Measurement copied"), failed));
-  if (ctrl && !e.shiftKey && key === "f") return does(() => inspector.find("nets"));
+  if (ctrl && !e.shiftKey && key === "f") return does(() => (showPane("inspect"), inspector.find("nets")));
   if (ctrl || e.altKey) return;
   if (key === "Escape") return does(() => void escape().catch(failed));
   if (key === "Home") return does(() => view.fit());
