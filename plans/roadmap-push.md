@@ -56,11 +56,13 @@ Why M12 e and f come before M13: they build on the library documents while those
 
 ### Steps
 
-- [x] d1, committed. Its core part (`lib_tables.cpp`, `sch_properties.cpp`) hasn't been compiled yet, so F2, F3, F4, E1, and E2 of `library-loop` haven't run.
-- [x] d2, committed; C1 to C3 pass here
-- [x] d3, committed; U1 to U3 pass here
-- [x] d4, committed; B1 and B2 pass here. B3, B4, and undimmed derived symbols need the new core.
-- [ ] The guide (d1 to d3 are in), a Gemini review, the gate, merge
+- [x] d1
+- [x] d2
+- [x] d3
+- [x] d4
+- [x] The guide, and a Gemini 4 Neon review (its changes are in `924130d6`)
+- [x] Every step of `library-loop` passes on the new core (2026-12-28, Cairo)
+- [ ] The tiered gate, merge
 
 ## Findings
 

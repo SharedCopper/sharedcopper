@@ -130,7 +130,7 @@ try {
   }
 
   if (runs("F2") || runs("F3")) {
-    const kiid = await selectSymbol(alice, /DIP-8/);
+    const kiid = await selectSymbol(alice, /CP_Axial/);
     const { symbol } = await ev(alice, () => window.sharedcopper.project.inspector.shown);
     const was = await fieldOf(alice, kiid);
     await alice.page.click("#sch-props .choose-btn");
@@ -140,9 +140,9 @@ try {
     await alice.page.click(`${FIELD} [data-filter=pins]`);
     const anyPads = await chooser(alice, FIELD);
     await alice.page.click(`${FIELD} [data-filter=pins]`);
-    const dip = await find(alice, FIELD, "DIP-8_W7.62mm_Socket");
+    const others = await find(alice, FIELD, "CP_Axial_L10.0mm_D6.0mm");
     if (runs("F2")) {
-      const target = "Package_DIP:DIP-8_W7.62mm_Socket";
+      const target = "Capacitor_THT:CP_Axial_L10.0mm_D6.0mm_P15.00mm_Horizontal";
       await alice.page.click(`${FIELD} [data-id="${target}"]`);
       await alice.page.click(`${FIELD} button[type=submit]`);
       await gone(alice, FIELD);
@@ -150,19 +150,19 @@ try {
       await ev(alice, () => window.sharedcopper.project.session.undo());
       const undone = await until(async () => (await fieldOf(alice, kiid)) === was, 10000);
       step("F2 a symbol's footprint: the one it has first, then what fits the symbol; one undo", {
-        needs: symbol.pins === 8 && symbol.filters.length > 0,
+        needs: symbol.pins === 2 && symbol.filters.length > 0,
         first: now.ids[0] === was && now.picked === was,
-        filters: now.filters.pins === "8 pads: true" && now.filters.filters?.endsWith("true") === true,
+        filters: now.filters.pins === "2 pads: true" && now.filters.filters?.endsWith("true") === true,
         fewer: Number(now.count.split(" of ")[1].replace(/,/g, "")) < Number(anyPads.count.split(" of ")[1].replace(/,/g, "")),
         kept: anyPads.picked === was,
-        listed: dip.ids.includes(target),
+        listed: others.ids.includes(target),
         changed,
         undone,
       }, { symbol, was, ids: now.ids.slice(0, 5), counts: [now.count, anyPads.count] });
     }
     if (runs("F3")) {
       if (runs("F2")) {
-        await selectSymbol(alice, /DIP-8/);
+        await selectSymbol(alice, /CP_Axial/);
         await alice.page.click("#sch-props .choose-btn");
         await opened(alice, FIELD);
       }
@@ -180,8 +180,8 @@ try {
       await gone(alice, FIELD);
       step("F3 nothing fits the symbol: the way to see the rest, for this time", {
         nothing: nothing.ids.length === 0 && /No footprint matches with these/.test(nothing.none ?? ""),
-        all: all.ids.includes("Resistor_SMD:R_0603_1608Metric") && all.filters.pins === "8 pads: false",
-        again: again.filters.pins === "8 pads: true",
+        all: all.ids.includes("Resistor_SMD:R_0603_1608Metric") && all.filters.pins === "2 pads: false",
+        again: again.filters.pins === "2 pads: true",
       }, { nothing: nothing.none, all: all.ids.length });
     }
   }
@@ -201,7 +201,8 @@ try {
     const target = own.ids[0];
     await lib.page.click(`${FIELD} button[type=submit]`);
     await gone(lib, FIELD);
-    const typed = await lib.page.inputValue('#symbol-properties input[aria-label="Footprint: value"]');
+    let typed = "";
+    await until(async () => (typed = await lib.page.inputValue('#symbol-properties input[aria-label="Footprint: value"]')) === target, 5000);
     await lib.page.click("#symbol-properties button[type=submit]");
     await lib.page.waitForSelector("#symbol-properties", { state: "detached", timeout: 30000 });
     const saved = await ev(lib, async () => {
@@ -348,7 +349,7 @@ try {
   }
 
   if (runs("E2")) {
-    await selectSymbol(alice, /DIP-8/);
+    await selectSymbol(alice, /CP_Axial/);
     const { symbol } = await ev(alice, () => window.sharedcopper.project.inspector.shown);
     const link = alice.page.locator("#sch-props a.sym-open");
     await link.waitFor({ state: "visible", timeout: 15000 });
