@@ -336,6 +336,7 @@ add_library( core_harness_common STATIC
     src/text_properties.cpp
     src/dimension_properties.cpp
     src/reference_image_properties.cpp
+    src/barcode_properties.cpp
     src/via_stitch.cpp
     src/track_edit.cpp
     src/board_commands.cpp

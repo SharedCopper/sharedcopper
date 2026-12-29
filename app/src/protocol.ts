@@ -985,6 +985,8 @@ export interface ViewerOptions {
   hiddenNets?: string[];
   /** pcbnew's Net colors (the Display panel; .kicad_prl's net_color_mode). */
   netColorMode?: NetColorMode;
+  /** Board: the angles its lines, polygons, and zones are drawn at. */
+  lineAngles?: LineAngles;
   /** Board: what moved items and drawn points snap to besides the grid. */
   snap?: SnapOptions;
 }
@@ -1147,6 +1149,8 @@ export type SelectionAction =
   | "breakTrack"
   | "lines"
   | "simplify"
+  | "increment"
+  | "copyAsText"
   | "heal"
   | "polygons"
   | "outset"
@@ -1184,6 +1188,8 @@ export type BoardCommandRequest = { items: string[] } & (
   | { command: "healShapes" | "simplifyPolygons"; tolerance: number }
   | { command: "extendLines" | "mergePolygons" | "subtractPolygons" | "intersectPolygons" | "convertToArc" }
   | { command: "swap" | "trackLayer"; layer: number }
+  | { command: "increment"; delta: 1 | -1 }
+  | { command: "setCorner"; corner: number; x: number; y: number }
   | ({ command: "convertToPoly"; layer: number } & OutlineSettings)
   | { command: "convertToLines" | "convertToTracks"; layer: number; deleteOriginals: boolean }
   | {
@@ -1199,6 +1205,15 @@ export type BoardCommandRequest = { items: string[] } & (
     }
 );
 export type BoardCommandName = BoardCommandRequest["command"];
+
+/** A polygon's or zone's corners in nm; contours: where each outline or hole starts. */
+export interface ItemCorners {
+  ok: boolean;
+  error?: string;
+  corners: [number, number][];
+  contours: { at: number; hole: boolean }[];
+  locked: boolean;
+}
 
 /** message: why less was done than asked for; select: what to select now. */
 export type BoardCommandResult = EditResult & { message?: string; select?: string[] };
@@ -1989,7 +2004,7 @@ export interface ZoneDrawState {
   points?: Pt[];
   leader?: Pt[];
   loop?: Pt[];
-  mode?: "45" | "free";
+  mode?: LineAngles;
   /** Set when the zone was created: the ops (the zone, filled), and its KIID. */
   ops?: CapturedOp[];
   kiid?: string;
@@ -2083,6 +2098,9 @@ export interface PcbTuningState {
 }
 
 /** The Draw Arc actions' modes. */
+/** KiCad's angle snap mode: multiples of 45°, only 90°, or any angle. */
+export type LineAngles = "45" | "90" | "free";
+
 export type PcbArcMode = "center" | "startEndMid" | "startEndCenter" | "tangent" | "startDirEnd";
 
 export type PcbDrawAction =
@@ -2372,6 +2390,36 @@ export interface ReferenceImageControls {
 }
 
 /** Reference Image Properties for a board's reference image. */
+export type BarcodeKind = "code39" | "code128" | "dataMatrix" | "qr" | "microQr";
+
+/** core-harness/src/barcode_properties.h: lengths in nm, the rotation in degrees. */
+export interface BarcodeControls {
+  text: string;
+  kind: BarcodeKind;
+  errorCorrection: "L" | "M" | "Q" | "H";
+  layer: number;
+  locked: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  showText: boolean;
+  textSize: number;
+  knockout: boolean;
+  marginX: number;
+  marginY: number;
+}
+
+export interface BarcodeDialog {
+  ok: boolean;
+  error?: string;
+  /** (Then there is no Locked.) */
+  footprintHolder: boolean;
+  layers: { id: number; name: string }[];
+  controls: BarcodeControls;
+}
+
 export interface ReferenceImageDialog {
   ok: boolean;
   error?: string;
@@ -3971,6 +4019,12 @@ export interface Requests extends GerberRequests {
   /** pcbnew's Dimension Properties dialog (Properties…, E): one commit; with preview, nothing changes (the text the dialog's Preview shows). */
   "sharedcopper.edit.v1.DimensionProperties": [{ kiid: string }, DimensionDialog];
   "sharedcopper.edit.v1.SetDimensionProperties": [{ kiid: string; controls: DimensionControls; preview?: boolean }, EditResult & { preview?: string }];
+  /** pcbnew's Barcode Properties dialog, of a barcode or of a new one at a point (nm). */
+  "sharedcopper.edit.v1.BarcodeProperties": [{ kiid: string } | { x: number; y: number; layer: number }, BarcodeDialog];
+  /** What the dialog's controls draw: an SVG path (nm) around the barcode's middle, and its box. */
+  "sharedcopper.edit.v1.BarcodePreview": [{ controls: BarcodeControls }, { ok: boolean; error?: string; path?: string; box?: [number, number, number, number] }];
+  /** The dialog's OK: one commit; without a KIID it adds the barcode. */
+  "sharedcopper.edit.v1.SetBarcodeProperties": [{ kiid?: string; controls: BarcodeControls }, EditResult & { kiid?: string }];
   "sharedcopper.edit.v1.ReferenceImageProperties": [{ kiid: string }, ReferenceImageDialog];
   /** "confirm": pcbnew's "very large" question (nothing changed): asked again with confirmLarge. */
   /** The image as Convert to Outlines will trace it (core-harness/src/image_preview.h). */
@@ -4024,6 +4078,9 @@ export interface Requests extends GerberRequests {
     { ok: boolean; error?: string; x: number; y: number },
   ];
   "sharedcopper.edit.v1.PickEnd": [Record<string, never>, Record<string, never>];
+  "sharedcopper.edit.v1.Corners": [{ kiid: string }, ItemCorners];
+  /** pcbnew's Copy as Text: what the items say, a line for each. */
+  "sharedcopper.edit.v1.ItemsText": [{ kiids: string[] }, { ok: boolean; error?: string; text: string }];
   /** Which commands fit the selection: BoardCommandName's, SelectionCommand's, and the menus' others. */
   "sharedcopper.edit.v1.CommandState": [Record<string, never>, { ok: boolean; error?: string; commands?: string[] }];
   "sharedcopper.edit.v1.Command": [BoardCommandRequest, BoardCommandResult];
@@ -4085,6 +4142,11 @@ export interface Requests extends GerberRequests {
     SelectionResult & { mode: "inside" | "touching"; additive: boolean; subtractive: boolean },
   ];
   "sharedcopper.select.v1.AreaEnd": [{ x: number; y: number }, SelectionResult];
+  /** A lasso in place of the box: the outline so far (x, y, ...). One of fewer than three points takes nothing, and has no mode. */
+  "sharedcopper.select.v1.Lasso": [
+    { points: number[]; end: boolean },
+    SelectionResult & { mode?: "inside" | "touching"; additive?: boolean; subtractive?: boolean },
+  ];
   "sharedcopper.select.v1.Cancel": [Record<string, never>, SelectionResult & { cleared: "selection" | "group" | "highlight" | "" }];
   /** Enter the selected group, as a double click does; leaving selects it. */
   "sharedcopper.select.v1.EnterGroup": [Record<string, never>, SelectionResult];
@@ -4171,7 +4233,7 @@ export interface Requests extends GerberRequests {
   /** settings.cutout: pcbnew's Add Zone Cutout, the outline is taken out of that zone. settings.similar: its
    *  Add a Similar Zone, the new zone has that one's settings. */
   "sharedcopper.zone.v1.DrawBegin": [
-    { x: number; y: number; settings: ZoneSettings & { mode?: "45" | "free"; cutout?: string; similar?: string } },
+    { x: number; y: number; settings: ZoneSettings & { mode?: LineAngles; cutout?: string; similar?: string } },
     ZoneDrawState,
   ];
   "sharedcopper.zone.v1.DrawMove": [RouterPoint, ZoneDrawState];
@@ -4179,7 +4241,7 @@ export interface Requests extends GerberRequests {
   "sharedcopper.zone.v1.DrawUndo": [Record<string, never>, ZoneDrawState];
   "sharedcopper.zone.v1.DrawFinish": [Record<string, never>, ZoneDrawState];
   "sharedcopper.zone.v1.DrawCancel": [Record<string, never>, ZoneDrawState];
-  "sharedcopper.zone.v1.DrawMode": [{ mode: "45" | "free" }, ZoneDrawState];
+  "sharedcopper.zone.v1.DrawMode": [{ mode: LineAngles }, ZoneDrawState];
   "sharedcopper.zone.v1.SetSettings": [{ kiid: string; settings: ZoneSettings; refill: boolean }, EditResult];
   "sharedcopper.zone.v1.SetOutline": [{ kiid: string; outline: Pt[]; holes?: Pt[][]; refill: boolean }, EditResult];
   "sharedcopper.zone.v1.Fill": [{ kiids: string[]; unfill?: boolean }, EditResult & { ms?: number; zones?: number }];

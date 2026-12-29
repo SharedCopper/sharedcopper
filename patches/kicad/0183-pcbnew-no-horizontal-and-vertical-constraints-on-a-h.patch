@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 13:13:19 -0800
+Subject: [PATCH] pcbnew: no horizontal and vertical constraints on a host's
+ lines
+
+Drawing at 45 or 90 degrees gives each horizontal and vertical line a
+constraint of its own while automatic constraints are on. That takes the
+angle mode for a choice of the user's; a program without a frame may have
+one of them as its default.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/drawing_tool.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index 0f0dc06b831e4bebde97e17e736c1c976504af64..c27781a4dd5ffae0bc97ac4de5f5df6a9a0daf6c 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -748,8 +748,11 @@ public:
+ 
+             if( m_tool.GetAutoConstraints() )
+             {
++                // Without a frame the angle mode is the host's default, not a sign that the line is meant to stay
++                // horizontal or vertical
+                 snaps = stageAutoConstraints( m_tool.m_board, line, m_parent, *m_commit,
+-                                              m_tool.GetAngleSnapMode() != LEADER_MODE::DIRECT );
++                                              m_tool.m_frame
++                                                      && m_tool.GetAngleSnapMode() != LEADER_MODE::DIRECT );
+             }
+ 
+             m_commit->Push( _( "Draw Line" ) );

@@ -8,6 +8,7 @@
 // in move-commands.ts.
 
 import type { BoardCommandName, BoardCommandRequest, BoardCommandResult, ItemInfo, SelectionAction, SelectionCommand, ZonesFromItemsRequest } from "../protocol";
+import { TextClipboard } from "../clipboard";
 import type { MenuEntry, MenuItem } from "./menu";
 import type { BoardCommandDialogs } from "./board-command-dialogs";
 import { isMoveCommand, MoveCommands, type MoveCommandDeps } from "./move-commands";
@@ -16,7 +17,7 @@ type Point = { x: number; y: number };
 type Layer = { id: number; name: string };
 
 /** What a request says besides the items, which the command takes from the selection. */
-export type CommandValues = BoardCommandRequest extends infer R ? (R extends unknown ? Omit<R, "items"> : never) : never;
+export type CommandValues = Exclude<BoardCommandRequest, { command: "setCorner" }> extends infer R ? (R extends unknown ? Omit<R, "items"> : never) : never;
 
 export interface BoardCommandDeps extends MoveCommandDeps {
   dialogs: BoardCommandDialogs;
@@ -26,6 +27,8 @@ export interface BoardCommandDeps extends MoveCommandDeps {
   activeLayer(): number;
   /** The router's Route Selected, or from the other end (not in the footprint editor). */
   routeSelected?(otherEnd: boolean): void;
+  /** The corners table of the selected polygon or zone. */
+  editCorners(): void;
   /** Trim Shape, and Extend Line or Arc: drawing tools, which stay on. */
   startTool(name: "trim" | "extend"): void;
 }
@@ -35,8 +38,9 @@ const PREFIX = "cmd:";
 const LAYER = "trackLayer:";
 
 /** What each command takes from the selection (select.v1.ForAction). */
-const ACTIONS: Record<BoardCommandName, SelectionAction> = {
+const ACTIONS: Record<Exclude<BoardCommandName, "setCorner">, SelectionAction> = {
   swap: "swap",
+  increment: "increment",
   filletTracks: "tracks",
   trackLayer: "tracks",
   filletLines: "lines",
@@ -93,8 +97,10 @@ export const COPY_WITH_REFERENCE = entry("copyWithReference", "Copy with Referen
 
 export class BoardCommands {
   readonly moves: MoveCommands;
+  private readonly clipboard: TextClipboard;
 
   constructor(private readonly d: BoardCommandDeps) {
+    this.clipboard = new TextClipboard((text) => d.status(text));
     this.moves = new MoveCommands(d);
   }
 
@@ -127,8 +133,12 @@ export class BoardCommands {
     const layers = this.trackLayers();
     return {
       move: menu("move", "Move", "position", moves),
-      copy: this.d.tool.selection.length ? [COPY_WITH_REFERENCE] : [],
-      transform: [...mirror, ...some([entry("swap", "Swap Positions", { key: "Alt+S", icon: "swap" })])],
+      copy: this.d.tool.selection.length ? [COPY_WITH_REFERENCE, ...some([entry("copyAsText", "Copy as Text", { icon: "text" })])] : [],
+      transform: [
+        ...mirror,
+        ...some([entry("swap", "Swap Positions", { key: "Alt+S", icon: "swap" })]),
+        ...some([entry("increment", "Increase Number", { icon: "plus" }), entry("decrement", "Decrease Number", { icon: "minus" })]),
+      ],
       shape: [
         ...menu(
           "shape",
@@ -137,7 +147,7 @@ export class BoardCommands {
           some(
             [entry("filletLines", "Fillet Lines…"), entry("chamferLines", "Chamfer Lines…"), entry("dogboneCorners", "Dogbone Corners…"), entry("extendLines", "Extend Lines to Meet")],
             [entry("trim", "Trim Shape", { icon: "trim" }), entry("extend", "Extend Line or Arc", { icon: "extend" })],
-            [entry("healShapes", "Heal Shapes…"), entry("simplifyPolygons", "Simplify Polygons…")],
+            [entry("editCorners", "Edit Corners"), entry("healShapes", "Heal Shapes…"), entry("simplifyPolygons", "Simplify Polygons…")],
             [entry("mergePolygons", "Merge Polygons"), entry("subtractPolygons", "Subtract Polygons"), entry("intersectPolygons", "Intersect Polygons")],
           ),
         ),
@@ -209,11 +219,14 @@ export class BoardCommands {
     else if (name === "routeSelected" || name === "routeOtherEnd") this.d.routeSelected?.(name === "routeOtherEnd");
     else if (name === "deleteFull") await tool.deleteFullTrack();
     else if (name === "breakTrack") await this.breakTrack();
+    else if (name === "editCorners") this.d.editCorners();
+    else if (name === "copyAsText") await this.copyAsText();
+    else if (name === "increment" || name === "decrement") await this.apply({ command: "increment", delta: name === "increment" ? 1 : -1 });
     else if (name === "trim" || name === "extend") this.d.startTool(name);
     else if (name === "convertToZone" || name === "convertToRuleArea") await this.zones(name === "convertToRuleArea");
     else if (name === "unrouteSegment" || name === "unrouteSelected") await this.unroute(name);
     else if (name in SELECTS) await this.select(name as SelectionCommand);
-    else await this.command(name as BoardCommandName);
+    else await this.command(name as keyof typeof ACTIONS);
     return true;
   }
 
@@ -233,8 +246,22 @@ export class BoardCommands {
     if (r && !r.pending && !r.ops?.length) this.d.status("No tracks to unroute here.");
   }
 
+  /** EDIT_TOOL::copyToClipboardAsText: what the texts say, a line for each. */
+  private async copyAsText() {
+    const { tool, client, status } = this.d;
+    const text = await this.clipboard.write(
+      tool.forAction("copyAsText").then(async (a) => {
+        if (!a?.items?.length) return null;
+        const r = await client.request("sharedcopper.edit.v1.ItemsText", { kiids: a.items });
+        await tool.endAction(!!a.hover);
+        return (r.ok && r.text) || null;
+      }),
+    );
+    status(text ? "Text copied" : "The selection has no text to copy.");
+  }
+
   /** A command by its name: with its dialog, if it has one. */
-  async command(name: BoardCommandName) {
+  async command(name: keyof typeof ACTIONS) {
     switch (name) {
       case "filletTracks":
       case "filletLines":
@@ -252,6 +279,7 @@ export class BoardCommands {
         await this.apply({ command: "swap", layer: this.d.activeLayer() });
         return;
       case "trackLayer":
+      case "increment":
         return;
       default:
         await this.apply({ command: name });
@@ -259,7 +287,7 @@ export class BoardCommands {
   }
 
   /** What the command @a name takes, or null (the status says why nothing). */
-  private async take(name: BoardCommandName) {
+  private async take(name: keyof typeof ACTIONS) {
     const a = await this.d.tool.forAction(ACTIONS[name]);
     if (!a || a.items?.length) return a;
     if (!a.lockedFiltered) this.d.status("Nothing in the selection can be used for this.");
@@ -280,7 +308,7 @@ export class BoardCommands {
   }
 
   /** Ask for the command's values; the dialog stays open while the core refuses them. */
-  private async asked(name: BoardCommandName) {
+  private async asked(name: keyof typeof ACTIONS) {
     const a = await this.take(name);
     if (!a) return;
     let done: BoardCommandResult | null = null;

@@ -42,11 +42,13 @@ import { BoardCommandDialogs } from "./board-command-dialogs";
 import { BoardCommands, selectedLayer } from "./board-commands";
 import { BoardContextMenu, DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "./context-menu";
 import { DimensionPropertiesDialog } from "./dimension-dialog";
+import { BARCODE_CLASS, BarcodePropertiesDialog } from "./barcode-dialog";
 import { ReferenceImagePropertiesDialog } from "./image-dialog";
 import { ImportGraphicsDialog } from "./import-dialog";
 import { OutlinesDialog } from "./outlines-dialog";
 import { DecouplingDialog } from "./decoupling-dialog";
-import { drawableLayers, isShapeEditTool, PcbDrawingTool } from "./drawing";
+import { drawableLayers, isShapeEditTool, LINE_ANGLE_TOOLS, PcbDrawingTool } from "./drawing";
+import { LineAngleSetting } from "./line-angles";
 import { ConstraintTool, constraintMenu } from "./constraints";
 import { ConstraintsPanel } from "./constraints-panel";
 import { MeasureTool } from "./measure";
@@ -86,7 +88,7 @@ import { colorFor, resolveName } from "./identity";
 import { CollabSession } from "./session";
 import type { ModelsForm } from "../models3d/models-form";
 import { followViewOnly } from "./view-only";
-import { paintSelectionBox, SelectMoveTool, platformName } from "./tools";
+import { LASSO_HINT, paintSelectionBox, SelectMoveTool, platformName } from "./tools";
 import { PageLibraries, type LibraryPages } from "../libraries";
 import { offerPlaced, openedFrom } from "../placed";
 import { ToolPointer } from "../pointers/pointer";
@@ -229,15 +231,15 @@ const MEASURE_PROMPT = "Measure: click start and end, or drag";
 const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measure" | "constrain", string> = {
   select: "R rotate · F flip · E properties · L lock · Right-click menu",
   route: "V via · Shift+V pair · / posture · W width · +/- layer · End finish · Esc cancel",
-  zone: "/ 45°/free · Bksp undo corner · Double-click close · Esc cancel",
-  draw: "Ctrl off grid, any angle (45° for rectangles, circles, ellipses) · Shift no snap to items · Bksp delete point · Ctrl++ / Ctrl+- width · Esc cancel",
+  zone: "/ line angles · Ctrl off grid · Bksp delete last point · Double-click close · Esc cancel",
+  draw: "/ line angles · Ctrl off grid, any angle (45° for rectangles, circles, ellipses) · Shift no snap to items · Bksp delete point · Ctrl++ / Ctrl+- width · Esc cancel",
   place: "Click to place · R rotate · F flip side · Esc cancel",
   measure: `Click or drag · Shift 45°, no item snap · ${shownKey("Ctrl+").slice(0, -1)} off grid · ${shownKey("Ctrl+C")} copy · Esc clear / exit`,
   constrain: `Click shapes or points · Shift no item snap · ${shownKey("Ctrl+").slice(0, -1)} off grid · Esc exit`,
 };
 
 /** The draw tools that change the shape under the pointer have none of the drawing keys. */
-const SHAPE_EDIT_HINTS = "Click once for each change · Esc done";
+const SHAPE_EDIT_HINTS = "Click shapes to edit · Esc done";
 
 /** pcbnew's Ctrl+Shift keys of its drawing tools. */
 const DRAW_KEYS: Record<string, PcbDrawToolName> = {
@@ -329,7 +331,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onRejected: (categories) => selectionPanel.flash(categories),
     onProperties: () => inspector.focusPrimary(),
     onConstraint: (row) => constraints.badgeSelected(row),
-    onGroup: (group) => groupHint.sync(group),
+    onGroup: (group) => {
+      groupHint.sync(group);
+      syncHints();
+    },
     onConstraintValue: (row) => void constraints.editValue(row).then(() => tool.refresh()),
     onConstraintDelete: () => constraints.removeSelected(),
     onHover: (world) => constraints.pointerAt(world),
@@ -339,9 +344,17 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const groupHint = new GroupHint(page.stage, () => void tool.leaveGroup());
   // PCB_PICKER_TOOL, for the commands and dialogs that ask for an item or a point
   const stepHint = new StepHint(page.stage, () => {
-    groupHint.allow(toolName === "select" && !stepHint.shown);
+    syncHints();
     pointer?.refresh();
   });
+  const lassoHint = new StepHint(page.stage, () => {});
+  /** What the canvas says while the Select tool is on: what the next click is for, the group entered, or the lasso. */
+  const syncHints = () => {
+    const free = toolName === "select" && !stepHint.shown;
+    groupHint.allow(free);
+    if (free && tool.lasso && !tool.group) lassoHint.show(LASSO_HINT, { Done: { key: "Esc", run: () => setLasso(false) } });
+    else lassoHint.hide();
+  };
   const picker = new PointPicker(page.client, view, stepHint);
 
   // pcbnew's geometric constraints (constraints.ts): the Constraints menus, picking, badges and values
@@ -712,12 +725,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // pcbnew's point editor on selected graphic shapes and zones: the core draws the handles
   const pointEditor = new PointEditor(page.client, session, () => pointer?.refresh());
   tool.pointEditor = pointEditor;
-  const zoneTool = new ZoneDrawTool(page.client, view, session, {
+  const angles = new LineAngleSetting(page.client);
+  await angles.init();
+  const zoneTool = new ZoneDrawTool(page.client, view, session, angles, {
     newZoneSettings: () => ({ ...newZoneExtra, ...readZoneSettings() }),
     onState(s, message) {
       zoneStatus.textContent = s?.drawing
-        ? `Drawing ${zoneTool.cutoutOf ? "cutout" : zoneRuleArea ? "rule area" : "zone"}: ${s.points?.length ?? 0} corners (${s.mode === "free" ? "free" : "45°"})${message ? ` · ${message}` : ""}`
+        ? `Drawing ${zoneTool.cutoutOf ? "cutout" : zoneRuleArea ? "rule area" : "zone"}: ${s.points?.length ?? 0} corners${message ? ` · ${message}` : ""}`
         : message ?? "";
+      syncZoneHint();
       overlay.draw();
     },
     onCreated: () =>
@@ -726,6 +742,21 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       ),
     onContextMenu: (world, css) => contextMenu.openZone(world, css),
   });
+
+  // What the zone tool's next click does, and its keys as buttons
+  const zoneHint = new StepHint(page.stage, () => {}, angles.control());
+  const syncZoneHint = () => {
+    if (toolName !== "zone") return zoneHint.hide();
+    const what = zoneTool.cutoutOf ? "Zone Cutout" : zoneTool.similarTo ? "Similar Zone" : zoneRuleArea ? "Draw Rule Area" : "Draw Zone";
+    const corners = zoneTool.state?.points?.length ?? 0;
+    if (!zoneTool.drawing) zoneHint.show(`${what}: Click the first corner`, { Done: () => setTool("select") });
+    else
+      zoneHint.show(`${what}: Click the next corner${corners > 2 ? "; to finish, double-click, click the first corner, or press End" : ""}`, {
+        "Delete Last Point": () => zoneTool.undoCorner(),
+        ...(corners > 2 && { "Close Outline": () => zoneTool.finish() }),
+        Cancel: () => zoneTool.cancel(),
+      });
+  };
 
   overlay.painters.push(
     (ctx) => zoneTool.paint(ctx),
@@ -981,7 +1012,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
 
   // pcbnew's Properties panel, under the inspector's quick controls
-  const itemProperties = new ItemProperties({ client: page.client, session, status: page.status }, $<HTMLDetailsElement>("all-props"), page.stage);
+  const itemProperties = new ItemProperties({ client: page.client, session, status: page.status, redraw: () => overlay.draw() }, $<HTMLDetailsElement>("all-props"), page.stage);
+  overlay.painters.push((ctx) => itemProperties.corners.paint(ctx, view));
   // Instantiate Properties Inspector
   inspector = new PropertiesInspector({
     selectProperties: (kiids) => itemProperties.select(kiids),
@@ -1064,7 +1096,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     onMessage: (text) => page.status(text),
   });
-  const drawing = new PcbDrawingTool(page.client, session, document.body, {
+  const drawing = new PcbDrawingTool(page.client, session, document.body, angles, {
     onState(s) {
       drawHint.sync(s);
       pointer?.refresh();
@@ -1088,7 +1120,21 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const textDialog = new TextPropertiesDialog({ client: page.client, session, status: page.status });
   // pcbnew's Dimension Properties (Properties…, E; a new leader)
   const dimensionDialog = new DimensionPropertiesDialog({ client: page.client, session, status: page.status });
+  /** The drawing tools' layer: pcbnew's active layer. */
+  const activeLayer = async () => {
+    const s = await page.client.request("sharedcopper.pcbdraw.v1.State", {});
+    if (s.layer === undefined) throw new Error(s.error ?? "The board has no active layer.");
+    return s.layer;
+  };
   const imageDialog = new ReferenceImagePropertiesDialog({ client: page.client, session, status: page.status });
+  const barcodeDialog = new BarcodePropertiesDialog({
+    client: page.client,
+    session,
+    status: page.status,
+    pick: (kind, prompt) => picker.pick(kind, prompt),
+    activeLayer,
+    select: (kiids) => tool.select(kiids),
+  });
   const outlinesDialog = new OutlinesDialog("board", { client: page.client, session, status: page.status, select: (kiids) => tool.select(kiids) });
   const viaStitchDialog = new ViaStitchPropertiesDialog({ client: page.client, session, status: page.status });
   /** pcbnew's Exclude From Stitching (stitch vias) and Clear Via Stitching Exclusions (stitches): one op group each. */
@@ -1129,12 +1175,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const importDialog = new ImportGraphicsDialog({
     target: "board",
     client: page.client,
-    activeLayer: async () => {
-      // (the drawing tools' layer: pcbnew's active layer)
-      const s = await page.client.request("sharedcopper.pcbdraw.v1.State", {});
-      if (s.layer === undefined) throw new Error(s.error ?? "The board has no active layer.");
-      return s.layer;
-    },
+    activeLayer,
     place: async (imported) => {
       setTool("draw");
       const r = await drawing.setTool("importGraphics", { at: page.coords.last ?? tool.pointer, import: imported });
@@ -1164,7 +1205,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
           constraints.choose(id);
         } else if (id === "importGraphics") void importDialog.open();
         else if (id === "design-block") void placeDesignBlock();
-        else startDrawing(id as PcbDrawToolName);
+        else if (id === "barcode") {
+          setTool("select");
+          void barcodeDialog.add();
+        } else startDrawing(id as PcbDrawToolName);
       },
       onCancel: done,
     });
@@ -1181,6 +1225,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const TOOLS: ToolName[] = ["select", "route", "zone"];
   let toolName: ToolName = "select";
   const hintsEl = $("tool-hints");
+  const syncToolButtons = () => {
+    const selecting = toolName === "select" || toolName === "place";
+    for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === "select" ? selecting && !tool.lasso : n === toolName));
+    $("tool-lasso").setAttribute("aria-pressed", String(selecting && tool.lasso));
+  };
   const setTool = (next: ToolName) => {
     if (next === toolName) return;
     contextMenu.close();
@@ -1197,16 +1246,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     view.tool =
       { select: tool, route, zone: zoneTool, draw: drawing, place: placeTool, measure, constrain: constraints }[next];
     if (next === "measure") void measure.start();
-    groupHint.allow(next === "select" && !stepHint.shown);
+    syncHints();
     pointer?.refresh();
-    for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === next || (n === "select" && next === "place")));
+    syncToolButtons();
     drawBtn.setAttribute("aria-pressed", String(next === "draw"));
     hintsEl.textContent = TOOL_HINTS[next];
     page.status(
       next === "route"
         ? "Route: click a pad or track to start"
         : next === "zone"
-          ? "Zone: click corners to outline, double-click to close"
+          ? "Draw Zone"
           : next === "draw"
             ? "Draw"
             : next === "measure"
@@ -1224,12 +1273,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       zoneTool.cutoutOf = null;
       zoneTool.similarTo = null;
     }
+    syncZoneHint();
   };
   /** pcbnew's Add Zone Cutout (Shift+C): the zone tool draws outlines taken out of the zone. */
   const startZoneCutout = (kiid: string) => {
     setTool("zone");
     zoneTool.similarTo = null;
     zoneTool.cutoutOf = kiid;
+    syncZoneHint();
     zoneStatus.textContent = "Zone cutout: click corners, double-click to close";
     page.status("Zone cutout: click corners to cut out, double-click to close (Esc to stop)");
   };
@@ -1238,11 +1289,26 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     setTool("zone");
     zoneTool.cutoutOf = null;
     zoneTool.similarTo = kiid;
+    syncZoneHint();
     zoneStatus.textContent = "Similar zone: click corners, double-click to close";
     page.status("Similar zone: click corners to outline, double-click to close (Esc to stop)");
   };
   hintsEl.textContent = TOOL_HINTS.select;
-  for (const n of TOOLS) $(`tool-${n}`).addEventListener("click", () => setTool(n));
+  /** The Select tool drags a lasso, or a box; it stays so when another tool ends. */
+  const setLasso = (on: boolean) => {
+    tool.lasso = on;
+    syncToolButtons();
+    syncHints();
+  };
+  for (const n of TOOLS)
+    $(`tool-${n}`).addEventListener("click", () => {
+      setTool(n);
+      if (n === "select") setLasso(false);
+    });
+  $("tool-lasso").addEventListener("click", () => {
+    setTool("select");
+    setLasso(true);
+  });
 
   // pcbnew's placement actions (Align/Distribute) and dialogs (Move Exactly, Position Relative To,
   // Create Array), and the toolbar's Arrange menu
@@ -1322,6 +1388,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     activeLayer: () => drawing.state.layer ?? route.activeLayer,
     routeSelected: (otherEnd) => routeSelection(otherEnd ? "otherEnd" : "route"),
     startTool: (name) => startDrawing(name),
+    editCorners: () => void itemProperties.editCorners(),
     dialogs: new BoardCommandDialogs({
       zoneDialog,
       layers: boardLayers,
@@ -1369,6 +1436,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     openTextProperties: (kiid) => void textDialog.open(kiid),
     openDimensionProperties: (kiid) => void dimensionDialog.open(kiid),
     openImageProperties: (kiid) => void imageDialog.open(kiid),
+    openBarcodeProperties: (kiid) => void barcodeDialog.open(kiid),
     imageToOutlines: (kiid) => void outlinesDialog.open(kiid),
     outlineFromCourtyards: (kiids) =>
       void session.edit(() => page.client.request("sharedcopper.edit.v1.OutlineFromCourtyards", { kiids })).then((r) => {
@@ -1889,8 +1957,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       return;
     }
     // Space: the local coordinates origin goes to the cursor (pcbnew's Reset Local Coordinates); Shift+Space
-    // while drawing a zone is the zone tool's (45° or free angle)
-    if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.shiftKey && toolName === "zone")) {
+    // is the next line angle for the tools that have them
+    if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.shiftKey && (toolName === "zone" || (toolName === "draw" && LINE_ANGLE_TOOLS.has(drawing.tool))))) {
       e.preventDefault();
       const p = page.coords.last ?? tool.pointer;
       page.coords.setLocalOrigin(snapToGrid(p));
@@ -2079,6 +2147,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       else if (only && TEXT_CLASSES.has(only.class)) void textDialog.open(only.kiid);
       else if (only && DIMENSION_CLASSES.has(only.class)) void dimensionDialog.open(only.kiid);
       else if (only?.class === REFERENCE_IMAGE_CLASS) void imageDialog.open(only.kiid);
+      else if (only?.class === BARCODE_CLASS) void barcodeDialog.open(only.kiid);
       // a via stitch's, or one of its vias': Via Stitching Properties
       else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
       else if (only?.class === "ZONE") void openZoneProperties(only.kiid);
@@ -2135,7 +2204,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       e.preventDefault();
       void session.redo();
     } else if (e.key === "Escape") {
-      void tool.cancel();
+      // (with nothing selected, Esc ends the lasso, as it ends the other tools)
+      if (tool.lasso && !tool.selection.length && !tool.group) setLasso(false);
+      else void tool.cancel();
     }
   });
 
@@ -2237,6 +2308,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     textDialog,
     dimensionDialog,
     imageDialog,
+    barcodeDialog,
     importDialog,
     viaStitchDialog,
     padActions,

@@ -16,6 +16,10 @@
 
 #include <board.h>
 #include <board_commit.h>
+#include <footprint_editor_settings.h>
+#include <pcbnew_settings.h>
+#include <scoped_set_reset.h>
+#include <settings/settings_manager.h>
 #include <tool/edit_points.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_actions.h>
@@ -38,6 +42,26 @@ int kicadMods( int aMods )
 {
     return ( aMods & 1 ? MD_SHIFT : 0 ) | ( aMods & 2 ? MD_CTRL : 0 ) | ( aMods & 4 ? MD_ALT : 0 );
 }
+
+
+/// The angles that drawn lines keep to (Configure's lineAngles) are the drawing tools'. KiCad's point editor would keep
+/// every handle to them too, a rectangle's corner included; here the handles move freely.
+class FREE_ANGLES
+{
+public:
+    FREE_ANGLES()
+    {
+        if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
+            m_board.emplace( cfg->m_AngleSnapMode, LEADER_MODE::DIRECT );
+
+        if( FOOTPRINT_EDITOR_SETTINGS* cfg = GetAppSettings<FOOTPRINT_EDITOR_SETTINGS>( "fpedit" ) )
+            m_footprint.emplace( cfg->m_AngleSnapMode, LEADER_MODE::DIRECT );
+    }
+
+private:
+    std::optional<SCOPED_SET_RESET<LEADER_MODE>> m_board;
+    std::optional<SCOPED_SET_RESET<LEADER_MODE>> m_footprint;
+};
 
 
 struct STATE
@@ -235,6 +259,8 @@ std::string SHAREDCOPPER::PointEditEvent( int aBoard, const std::string& aJson )
         if( WEB_VIEW_CONTROLS* c = GetSessionControls( aBoard ) )
             c->SetMouse( pos );
     }
+
+    FREE_ANGLES free;
 
     editor->HostEvent( evt ); // (for a corner: what is under the pointer)
 

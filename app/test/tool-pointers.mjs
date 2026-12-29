@@ -99,8 +99,8 @@ try {
 
   const boxes = async () => ({ board: await page.locator("#stage").boundingBox(), sch: await page.locator("#sch-canvas").boundingBox() });
   const { board, sch } = await boxes();
-  /** An empty corner of each canvas, and the board's middle. */
-  const BOARD = { x: board.x + 30, y: board.y + board.height - 30 };
+  /** An empty corner of each canvas (the board's above the tools' notes), and the board's middle. */
+  const BOARD = { x: board.x + 30, y: board.y + board.height - 110 };
   const SCH = { x: sch.x + 30, y: sch.y + sch.height - 30 };
   /** Ctrl, or Cmd where the page takes the browser for a Mac's (Playwright's WebKit says so everywhere). */
   const CTRL = (await page.evaluate(() => /mac/i.test(navigator.platform + navigator.userAgent))) ? "Meta" : "Control";

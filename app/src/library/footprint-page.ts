@@ -80,6 +80,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
       session,
       status,
       editable,
+      redraw,
       actions: () => {
         const actions = tools.actions();
         return actions.length ? h("div", { className: "props-actions" }, ...actions.map(([text, run]) => h("button", { type: "button", text, onclick: () => void run() }))) : null;
@@ -88,6 +89,8 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     itemInfo,
     document.body,
   );
+
+  painters.push((ctx) => panel.corners.paint(ctx, view));
 
   // ---- Beside the toolbar
   const openPadTable = () => padTable({ client, session, row: editor.current!, editable: editable(), status }).open().catch(failed);
@@ -136,6 +139,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     onLayer: (layer) => layers.setActive(layer),
     onGrid: (label) => (gridBtn.textContent = `Grid: ${label}`),
     focusProperties: () => itemInfo.querySelector<HTMLElement>("input, button")?.focus(),
+    editCorners: () => void panel.editCorners().catch(failed),
     padTable: () => void openPadTable(),
   });
   itemInfo.hidden = true;

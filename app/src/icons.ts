@@ -28,6 +28,7 @@ const DUPLICATE = box(5.5, 5.5, 8, 8, 1.4) + line("M3.5 10.5H3a1 1 0 0 1-1-1V3a1
 export const ICONS = {
   // ---- The editors' tools (a pointer has the same drawing: pointers/art.ts)
   select: line("M3.5 2.5 12.5 8l-4 1.2L6.8 13z"),
+  barcode: line("M2.5 3v10M5.2 3v7M7.9 3v7M10.6 3v7M13.4 3v10M5.2 13h5.4"),
   lasso: `<path d="M6.2 10C3.8 9.6 2 8.2 2 6.4 2 4.1 4.7 2.3 8 2.3s6 1.8 6 4.1-2.7 4.1-6 4.1" stroke-dasharray="2.2 2.4"/>` + ring(6.2, 11, 1.5) + line("M5.3 12.3c-.4 1-1.4 1.4-2.5 1.3"),
   route: ring(3.7, 12.3, 1.7) + ring(12.3, 3.7, 1.7) + line("M5 11 8 8h2.2L11 5"),
   zone: `<path d="M3 4 12 2.8l1.2 9L4.3 13.2z" ${TINT}/>`,
@@ -130,7 +131,7 @@ export const ICONS = {
   justifyRight: line("M2.5 4h11M7 8h6.5M4.5 12h9"),
   fillet: line("M2.5 13.8V9a6.5 6.5 0 0 1 6.5-6.5h4.8") + `<path d="M2.5 6V2.5H6" ${DASH}/>`,
   // A line cut off at the one it crosses, and one that goes on to the next
-  trim: line("M10 2v12M10 8h4") + `<path d="M2 8h8" ${DASH}/>`,
+  trim: line("M6.6 2v12M1.6 8h5M10.2 5.8l4.4 4.4M14.6 5.8l-4.4 4.4"),
   extend: line("M13 2v12M2 8h4.6M9.2 5.8 11.4 8 9.2 10.2") + `<path d="M6.6 8h4.8" ${DASH}/>`,
   breakWire: line("M2 12.2 8 5l6 7.2") + dot(8, 5, 2),
   sliceWire: line("M1.8 8h4.4M9.8 8h4.4M9.4 3.2 6.6 12.8"),

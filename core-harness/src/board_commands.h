@@ -33,11 +33,20 @@ std::string BoardCommandState( int aBoard );
 ///   extendLines; simplifyPolygons {"tolerance"}; healShapes {"tolerance"};
 ///   mergePolygons, subtractPolygons, intersectPolygons (the first item is the one the others are taken from);
 ///   swap {"layer"}: the items change places, in order; trackLayer {"layer"};
+///   increment {"delta": 1|-1}: the last number of each text, and in the footprint editor of each pad's;
+///   setCorner {"corner", "x", "y"}: one corner of a polygon or a zone, as BoardCorners() counts them;
 ///   convertToPoly {"strategy": "copyWidth"|"centerline"|"hull", "gap", "width", "layer", "deleteOriginals"};
 ///   convertToLines, convertToTracks {"layer", "deleteOriginals"}; convertToArc;
 ///   outsetItems {"distance", "round", "sourceLayers", "sourceWidths", "layer", "width", "grid"?, "deleteOriginals"}.
 /// {"ok", "ops", "message"?: why less was done than asked for, "select"?: [KIIDs] to be selected afterwards}.
 std::string BoardCommand( int aBoard, const std::string& aJson );
+
+/// The corners of a polygon or a zone, as KiCad's corners table lists them: {"ok", "corners": [[x, y]], "contours":
+/// [{"at": the first corner's index, "hole"}], "locked"}.
+std::string BoardCorners( int aBoard, const std::string& aKiid );
+
+/// What Copy as Text puts on the clipboard for these items: {"ok", "text"}, a line for each, a table's cells by tabs.
+std::string BoardItemsText( int aBoard, const std::string& aKiids );
 
 // For zones.cpp, which makes zones from a selection the same way:
 

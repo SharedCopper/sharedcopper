@@ -321,20 +321,28 @@ Pin and gate swaps belong to the router's thread.
 ### Decisions in 9c2b: shapes, zones, and barcodes
 
 - Trim Shape and Extend Line or Arc are KiCad's own (patch 0181). They work on what the pointer is over, not on the selection, so starting one clears it. They are in the Draw menu and, with a shape selected, under Modify Shapes.
+- **Line angles** (45°, 90°, or any) are one setting for lines, polygons, zones, and rule areas, in the board and the footprint editor, on the tool's note and with `/` or `Shift+Space`. The default is 45°: the guide always said so, zones did it, and lines on boards drew free. KiCad's own setting also holds every edit handle to those angles (a rectangle's corner then has 8 directions to go), with nothing on screen to say so. Here handles stay free (`FREE_ANGLES` in `point_edit.cpp`).
+- KiCad gives each horizontal or vertical line a constraint while an angle mode is on, because there the mode is chosen. Here 45° is the default, so a drawn line's end could no longer be dragged off its axis. Such lines stay free (patch 0183); lines that start on a line's end are still tied to it.
+- **Barcodes**: Add Barcode is one click and a dialog, with the barcode drawn as you type; a new one is a 10 mm QR code, and the next starts as the last one was.
+- **Corners** are a table under Properties, not KiCad's separate pane: it is where the item's other numbers are.
+- The lasso is a selection tool of its own beside Select, as on sheets. A drag that starts within KiCad's 20 pixels of a selected item moves that item, lasso or not.
 
 ### Steps in 9c2b
 
 - [x] Trim Shape, Extend Line or Arc; patch 0181
-- [ ] Lasso on boards
-- [ ] The 90° mode for zones
-- [ ] Barcodes
-- [ ] A table of a shape's corners
-- [ ] Copy as text, increment
-- [ ] Guide, tests, Gemini review
+- [x] Lasso on boards
+- [x] The 90° mode for zones, and for lines and polygons
+- [x] Barcodes; patch 0182 (a barcode's change by the API, or by someone else, kept only its knockout and lock)
+- [x] Lines drawn at the default 45° get no horizontal or vertical constraint of their own; patch 0183
+- [x] A table of a shape's corners
+- [x] Copy as text, increment
+- [x] Guide, tests
+- [x] Gemini review. 17 points taken; not "…" on Add Barcode, a tool whose first step is a click
 - [ ] The gate (with 9c1's), merge
 
 ## Findings
 
+- KiCad's 90° angle mode doesn't reach its edit handles: `Is45Limited()` is true for it too, and `PCB_POINT_EDITOR` asks `Is45Limited() ? 45.0 : 90.0`. It doesn't matter here, as handles stay free.
 - KiCad's snap-line manager also offers the line of a shown alignment guide as a point to snap to, above the alignments themselves. A move at any angle clears its directions, as `EDIT_TOOL` does.
 - Five core tests counted a failed check as passed when its details had `ok: true` in them (collab, mcad, router, tuning, zones). Fixed; none had hidden a failure.
 - A push is refused when a commit in it adds a private name, plans included: check `git diff` for them before a commit.
@@ -346,7 +354,7 @@ Pin and gate swaps belong to the router's thread.
 - A Zoom to Fit right after a panel came or went fitted the canvas's old size. `BoardView.fit()` now tells the Worker the size first; the board editor has it too.
 - KiCad's reader ignores a chosen drill format when the file's header gives the units, so Drill File Format is offered only for what a file leaves out.
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
-- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0181 is the last patch).
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0183 is the last patch).
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.

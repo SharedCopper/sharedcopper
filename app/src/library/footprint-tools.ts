@@ -7,11 +7,13 @@
 import type { CoreClient } from "../client";
 import { BoardCommandDialogs } from "../collab/board-command-dialogs";
 import { BoardCommands, COPY_WITH_REFERENCE, selectedLayer } from "../collab/board-commands";
+import { LineAngleSetting } from "../collab/line-angles";
 import { DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "../collab/context-menu";
 import { DimensionPropertiesDialog } from "../collab/dimension-dialog";
 import { drawableLayers, isShapeEditTool, PcbDrawingTool, PCB_ANCHOR_TOOL, PCB_DIMENSION_TOOLS, PCB_DRAW_TOOLS, PCB_PAD_TOOLS, PCB_POINT_TOOL, PCB_SHAPE_EDIT_TOOLS } from "../collab/drawing";
 import { DrawingHint } from "../collab/drawing-bar";
 import { groupingKey, groupingMenu, insideGroup, runGrouping } from "../collab/groups";
+import { BARCODE_CLASS, BarcodePropertiesDialog, PCB_BARCODE_TOOL } from "../collab/barcode-dialog";
 import { ReferenceImagePropertiesDialog } from "../collab/image-dialog";
 import { ImportGraphicsDialog } from "../collab/import-dialog";
 import { MeasureTool } from "../collab/measure";
@@ -23,7 +25,7 @@ import { PointPicker, StepHint } from "../collab/point-picker";
 import type { PresenceState } from "../collab/protocol";
 import type { CollabSession, ToolSession } from "../collab/session";
 import { TextPropertiesDialog } from "../collab/text-dialog";
-import { paintSelectionBox, platformName, SelectMoveTool } from "../collab/tools";
+import { LASSO_HINT, paintSelectionBox, platformName, SelectMoveTool } from "../collab/tools";
 import { ZoneDrawTool } from "../collab/zone";
 import { ZonePropertiesDialog } from "../collab/zone-dialog";
 import { type IconName } from "../icons";
@@ -47,7 +49,9 @@ export const GRIDS: { label: string; nm: number }[] = [
 ];
 
 /** The drawing tool's (collab/drawing.ts), and the ones that are tools of their own. */
-export type FootprintTool = Exclude<PcbDrawToolName, "via" | "viaStitch" | PcbTuneToolName> | "ruleArea" | "renumber" | "measure";
+export type FootprintTool = Exclude<PcbDrawToolName, "via" | "viaStitch" | PcbTuneToolName> | "ruleArea" | "renumber" | "measure" | "barcode";
+/** The one in use: adding a barcode is one click and a dialog, not a tool that stays. */
+type ToolInUse = Exclude<FootprintTool, "barcode">;
 
 const tools = (of: { tool: string; label: string; key: string; icon: IconName }[]) => of as BarTool<FootprintTool>[];
 
@@ -63,12 +67,23 @@ const IMPORT: BarTool<FootprintTool> = {
   key: "Ctrl+Shift+F",
   icon: "importGraphics",
 };
-const GRAPHICS = [...tools(PCB_DRAW_TOOLS), ...tools([PCB_POINT_TOOL])];
+const CURVES: string[] = ["bezier", "ellipse", "ellipseArc"];
+const GRAPHICS: (BarTool<FootprintTool> | ToolFlyout<FootprintTool>)[] = [
+  ...tools(PCB_DRAW_TOOLS.filter((t) => !CURVES.includes(t.tool))),
+  { label: "Draw Curves", of: tools(PCB_DRAW_TOOLS.filter((t) => CURVES.includes(t.tool))) },
+  ...tools([PCB_BARCODE_TOOL, PCB_POINT_TOOL]),
+];
 
-const TOOLS: (BarTool<FootprintTool> | ToolFlyout<FootprintTool>)[][] = [
-  [{ tool: "", label: "Select", key: "Esc", icon: "select" }],
+/** The toolbar's: "lasso" is the selection tool too. */
+type BarToolName = FootprintTool | "lasso";
+
+const TOOLS: (BarTool<BarToolName> | ToolFlyout<BarToolName>)[][] = [
+  [
+    { tool: "", label: "Select", key: "Esc", icon: "select" },
+    { tool: "lasso", label: "Lasso Select", key: "", icon: "lasso" },
+  ],
   [...tools(PCB_PAD_TOOLS), RULE_AREA],
-  [...GRAPHICS, ...tools(PCB_SHAPE_EDIT_TOOLS), { label: "Draw Dimensions", of: tools(PCB_DIMENSION_TOOLS) }, IMPORT],
+  [...GRAPHICS, { label: "Modify Shapes", of: tools(PCB_SHAPE_EDIT_TOOLS) }, { label: "Draw Dimensions", of: tools(PCB_DIMENSION_TOOLS) }, IMPORT],
   tools([PCB_ANCHOR_TOOL]),
   [{ tool: "measure", label: "Measure Tool", key: "Ctrl+Shift+M", icon: "measure" }],
 ];
@@ -91,7 +106,7 @@ const KEYS: Record<string, FootprintTool> = {
 const ALT_KEYS: Record<string, FootprintTool> = { KeyT: "text", KeyH: "orthogonalDimension", KeyN: "anchor" };
 
 /** One of the drawing tool's. */
-const isDrawn = (tool: FootprintTool): tool is Exclude<FootprintTool, "" | "ruleArea" | "renumber" | "measure"> =>
+const isDrawn = (tool: ToolInUse): tool is Exclude<ToolInUse, "" | "ruleArea" | "renumber" | "measure"> =>
   !["", "ruleArea", "renumber", "measure"].includes(tool);
 
 /** The rest are for the pointer what these tools of the board's are (pointers/when.ts); renumbering picks pads. */
@@ -128,11 +143,13 @@ export interface FootprintToolsDeps {
   onLayer(layer: number): void;
   /** The selection's properties, for the keyboard. */
   focusProperties(): void;
+  /** The corners table of the selected polygon. */
+  editCorners(): void;
   padTable(): void;
 }
 
 export class FootprintTools {
-  tool: FootprintTool = "";
+  tool: ToolInUse = "";
   grid = 0;
   readonly select: SelectMoveTool;
   readonly drawing: PcbDrawingTool;
@@ -144,7 +161,10 @@ export class FootprintTools {
   readonly textDialog: TextPropertiesDialog;
   readonly dimensionDialog: DimensionPropertiesDialog;
   readonly imageDialog: ReferenceImagePropertiesDialog;
+  readonly barcodeDialog: BarcodePropertiesDialog;
   readonly outlinesDialog: OutlinesDialog;
+  private readonly angles: LineAngleSetting;
+  private readonly angleChoice: HTMLElement;
   readonly importDialog: ImportGraphicsDialog;
   readonly zoneDialog: ZonePropertiesDialog;
   /** Mirror, Swap, Modify Shapes, and Create from Selection. */
@@ -160,7 +180,7 @@ export class FootprintTools {
   /** What a command that asks for points wants clicked, in place of the tool's hint. */
   private readonly steps: StepHint;
   private readonly picker: PointPicker;
-  private readonly bar: ToolBar<FootprintTool>;
+  private readonly bar: ToolBar<BarToolName>;
   private readonly menu: PopupMenu;
   private readonly hintText = h("span", { className: "draw-hint-text" });
   private readonly hintActions = h("div", { className: "draw-hint-actions" });
@@ -201,7 +221,9 @@ export class FootprintTools {
     });
     this.picker = new PointPicker(client, view, this.steps);
     // (The drawing tool's own calls go through whether or not they are edits: it isn't in use where nothing can be edited)
-    this.drawing = new PcbDrawingTool(client, { ...edits, beginDrag: (fn) => session!.beginDrag(fn) }, d.canvas, {
+    this.angles = new LineAngleSetting(client);
+    this.angleChoice = this.angles.control();
+    this.drawing = new PcbDrawingTool(client, { ...edits, beginDrag: (fn) => session!.beginDrag(fn) }, d.canvas, this.angles, {
       onState: (s) => {
         hint.sync(s);
         this.toolPointer?.refresh();
@@ -231,6 +253,12 @@ export class FootprintTools {
     this.textDialog = new TextPropertiesDialog(dialogs);
     this.dimensionDialog = new DimensionPropertiesDialog(dialogs);
     this.imageDialog = new ReferenceImagePropertiesDialog(dialogs);
+    this.barcodeDialog = new BarcodePropertiesDialog({
+      ...dialogs,
+      pick: (kind, prompt) => this.picker.pick(kind, prompt),
+      activeLayer: async () => (await client.request("sharedcopper.pcbdraw.v1.State", {})).layer ?? SILKSCREEN,
+      select: (kiids) => this.select.select(kiids),
+    });
     this.outlinesDialog = new OutlinesDialog("board", { ...dialogs, select: (kiids) => this.select.select(kiids) });
     this.importDialog = new ImportGraphicsDialog({
       target: "board",
@@ -261,6 +289,7 @@ export class FootprintTools {
       copperLayers,
       activeLayer,
       startTool: (name) => void this.setTool(name),
+      editCorners: () => d.editCorners(),
       dialogs: new BoardCommandDialogs({
         zoneDialog: this.zoneDialog,
         layers,
@@ -271,7 +300,7 @@ export class FootprintTools {
         footprintEditor: true,
       }),
     });
-    this.ruleArea = new ZoneDrawTool(client, view, { ...edits, color: session?.color ?? "" }, {
+    this.ruleArea = new ZoneDrawTool(client, view, { ...edits, color: session?.color ?? "" }, this.angles, {
       newZoneSettings: () => this.askArea(),
       onState: (_s, message) => {
         if (message) status(message);
@@ -283,9 +312,12 @@ export class FootprintTools {
     const pads = { ...dialogs, footprintEditor: true };
     this.padDialog = new PadDialog(pads);
     this.pads = new PadActions(pads);
-    this.bar = new ToolBar(d.bar, TOOLS, stage, (t) => void this.setTool(t));
+    this.bar = new ToolBar(d.bar, TOOLS, stage, (t) => {
+      if (!t || t === "lasso") this.select.lasso = !!t;
+      void this.setTool(t === "lasso" ? "" : t).then(() => this.sync());
+    });
     d.hint.setAttribute("aria-live", "polite");
-    d.hint.append(this.hintText, this.hintActions);
+    d.hint.append(this.hintText, this.angleChoice, this.hintActions);
     d.painters.push(
       (ctx) => this.select.box && paintSelectionBox(ctx, view, this.select.box, stage.dataset.theme === "light"),
       (ctx) => this.renumber.paint(ctx),
@@ -317,6 +349,7 @@ export class FootprintTools {
     await this.d.client.request("sharedcopper.select.v1.Configure", { platform: platformName() });
     // (KiCad's footprint editor's own defaults)
     await this.d.client.request("sharedcopper.viewer.v1.Configure", { snap: { pads: true, tracks: false, graphics: true, allLayers: false, guides: false } });
+    await this.angles.init();
     await this.setGrid(grid);
     await this.setLayer(SILKSCREEN);
   }
@@ -336,6 +369,10 @@ export class FootprintTools {
     if (tool === this.tool && tool !== "renumber" && tool !== "importGraphics") return;
     if (tool && tool !== "measure" && !this.d.editable()) return;
     if (tool === "importGraphics") return this.importDialog.open();
+    if (tool === "barcode") {
+      await this.end();
+      return this.barcodeDialog.add();
+    }
     if (tool === "renumber") {
       await this.end();
       if (!(await this.renumber.ask()) || !this.d.editable()) return;
@@ -346,7 +383,7 @@ export class FootprintTools {
     await this.start(tool, { at: tool === "anchor" ? undefined : at });
   }
 
-  private async start(tool: FootprintTool, opts: { at?: { x: number; y: number }; import?: ImportedGraphics }) {
+  private async start(tool: ToolInUse, opts: { at?: { x: number; y: number }; import?: ImportedGraphics }) {
     await this.end();
     this.use(tool);
     if (tool === "measure") await this.measure.start();
@@ -368,7 +405,7 @@ export class FootprintTools {
     this.use("");
   }
 
-  private use(tool: FootprintTool) {
+  private use(tool: ToolInUse) {
     this.tool = tool;
     this.d.view.tool = tool === "" ? this.select : isDrawn(tool) ? this.drawing : this[tool];
     this.sync();
@@ -376,13 +413,16 @@ export class FootprintTools {
 
   /** The hint's Done. */
   private async done() {
-    if (this.tool === "renumber") await this.renumber.finish();
+    if (!this.tool) {
+      this.select.lasso = false;
+      this.sync();
+    } else if (this.tool === "renumber") await this.renumber.finish();
     else await this.setTool("");
   }
 
   private sync() {
     const editable = this.d.editable();
-    this.bar.sync(this.tool, (t) => t === "" || t === "measure" || editable);
+    this.bar.sync(this.tool || (this.select.lasso ? "lasso" : ""), (t) => t === "" || t === "lasso" || t === "measure" || editable);
     this.d.onTool(this.tool);
     this.toolPointer.refresh();
     this.syncHint();
@@ -391,6 +431,7 @@ export class FootprintTools {
   /** The hint over the canvas: what the tool in use does now, and its keys as buttons (the drawing tool has its own). */
   private hint(): { text: string; actions: Record<string, () => unknown> } | null {
     const done = { Done: () => this.done() };
+    const closes = (this.ruleArea.state?.points?.length ?? 0) > 2;
     switch (this.tool) {
       case "renumber":
         return {
@@ -402,12 +443,16 @@ export class FootprintTools {
       case "ruleArea":
         if (!this.ruleArea.drawing) return { text: "Draw Rule Areas: Click the first corner (opens Rule Area Properties)", actions: done };
         return {
-          text: "Draw Rule Areas: Click the next corner; double-click or click the first corner to close",
-          actions: { "Delete Last Point": () => this.ruleArea.undoCorner(), "Close Outline": () => this.ruleArea.finish(), Cancel: () => this.ruleArea.cancel() },
+          text: `Draw Rule Areas: Click the next corner${closes ? "; to finish, double-click, click the first corner, or press End" : ""}`,
+          actions: {
+            "Delete Last Point": () => this.ruleArea.undoCorner(),
+            ...(closes && { "Close Outline": () => this.ruleArea.finish() }),
+            Cancel: () => this.ruleArea.cancel(),
+          },
         };
       case "":
         if (this.select.group) return { text: insideGroup(this.select.group), actions: { "Leave Group": () => this.select.leaveGroup() } };
-        if (!this.editedPad) return null;
+        if (!this.editedPad) return this.select.lasso ? { text: LASSO_HINT, actions: done } : null;
         return {
           text: "Editing a pad as graphic shapes. Draw, move, or delete copper shapes. Shapes that touch the pad become part of it.",
           actions: { "Finish Pad Edit": () => this.editPad() },
@@ -420,6 +465,7 @@ export class FootprintTools {
   private syncHint() {
     const now = this.steps?.shown ? null : this.hint();
     this.d.hint.hidden = !now;
+    this.angleChoice.hidden = this.tool !== "ruleArea";
     if (now) {
       if (this.hintText.textContent !== now.text) this.hintText.textContent = now.text;
       // (The same buttons stay, one of them may have the keyboard)
@@ -481,6 +527,7 @@ export class FootprintTools {
     if (TEXT_CLASSES.has(c)) return ["Text Properties…", (k) => this.textDialog.open(k)];
     if (DIMENSION_CLASSES.has(c)) return ["Dimension Properties…", (k) => this.dimensionDialog.open(k)];
     if (c === REFERENCE_IMAGE_CLASS) return ["Reference Image Properties…", (k) => this.imageDialog.open(k)];
+    if (c === BARCODE_CLASS) return ["Barcode Properties…", (k) => this.barcodeDialog.open(k)];
     if (c === "ZONE") return ["Rule Area Properties…", (k) => this.openArea(k)];
     return null;
   }
@@ -523,7 +570,12 @@ export class FootprintTools {
 
   private areaMenu(at: { x: number; y: number }) {
     const actions = this.hint()?.actions ?? {};
-    this.menu.open({ at, label: "Rule Area", items: Object.keys(actions).map((id) => ({ id, label: id, accel: "" })), onChoose: (id) => void actions[id]?.() });
+    this.menu.open({
+      at,
+      label: "Rule Area",
+      items: [...Object.keys(actions).map((id) => ({ id, label: id, accel: "" })), "separator", ...this.angles.menuItems()],
+      onChoose: (id) => void (this.angles.choose(id) || actions[id]?.()),
+    });
   }
 
   // ---- A pad as graphic shapes
@@ -631,7 +683,9 @@ export class FootprintTools {
 
     const { select } = this;
     if (e.key === "Escape") {
-      void select.cancel();
+      // (with nothing selected, Esc ends the lasso, as it ends the other tools)
+      if (select.lasso && !select.selection.length && !select.group) void this.done();
+      else void select.cancel();
       return true;
     }
     const undoes = mod && (k === "z" || k === "y");
@@ -747,7 +801,7 @@ export class FootprintTools {
     }
     if (some) {
       add("Copy", "Ctrl+C", () => select.copySelection());
-      items.push(COPY_WITH_REFERENCE);
+      items.push(...(commands?.copy ?? [COPY_WITH_REFERENCE]));
     }
     if (editable) {
       add("Paste", "Ctrl+V", () => this.pasteFromMenu(world));
@@ -763,7 +817,7 @@ export class FootprintTools {
           for (const t of of) runs.set(t.label, () => this.setTool(t.tool));
           items.push({ id: label, label, accel: "", submenu: of.map((t) => ({ id: t.label, label: t.label, key: t.key ? shownKey(t.key) : undefined, accel: "" })) });
         };
-        place("Draw", [...GRAPHICS, RULE_AREA, IMPORT]);
+        place("Draw", [...tools(PCB_DRAW_TOOLS), ...tools([PCB_BARCODE_TOOL, PCB_POINT_TOOL]), RULE_AREA, IMPORT]);
         place("Draw Dimensions", tools(PCB_DIMENSION_TOOLS));
         add(PCB_ANCHOR_TOOL.label, PCB_ANCHOR_TOOL.key, () => this.setTool("anchor"));
         line();

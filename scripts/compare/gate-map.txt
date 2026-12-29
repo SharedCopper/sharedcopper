@@ -130,6 +130,7 @@ core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch import-gra
 core-harness/src/dimension_properties.cpp -> pcb-drawing footprint-editor
 core-harness/src/text_properties.cpp -> pcb-drawing footprint-editor
 core-harness/src/reference_image_properties.* -> pcb-drawing footprint-editor
+core-harness/src/barcode_properties.* -> board-commands footprint-editor
 core-harness/src/image_preview.h -> import-graphics pcb-drawing footprint-editor sch-collab
 core-harness/src/sch_images.* -> sch-collab
 app/src/collab/image-trace.ts -> pcb-drawing footprint-editor library-editor sch-collab
@@ -216,6 +217,9 @@ app/src/collab/teardrops-dialog.ts -> cleanup-teardrops
 app/src/collab/text-dialog.ts -> pcb-drawing footprint-editor
 app/src/collab/dimension-dialog.ts -> pcb-drawing footprint-editor
 app/src/collab/image-dialog.ts -> pcb-drawing footprint-editor
+app/src/collab/barcode-dialog.ts -> board-commands footprint-editor
+app/src/collab/corners-table.ts -> board-commands footprint-editor
+app/src/collab/line-angles.ts -> board-commands pcb-drawing layout footprint-editor
 app/src/collab/drawing.ts -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
 app/src/collab/image-file.ts -> pcb-drawing sheet-drawing
 app/src/collab/shape-hints.ts -> library-editor sheet-drawing

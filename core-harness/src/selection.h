@@ -72,6 +72,10 @@ std::string SelectionAreaMove( int aBoard, double aX, double aY );
 /// The button went up: select what the area takes.
 std::string SelectionAreaEnd( int aBoard, double aX, double aY );
 
+/// A lasso in place of the box, after the same drag start: @a aPoints is the outline drawn so far (JSON [x, y, ...]), and
+/// @a aEnd selects what it takes.  Clockwise is "inside", counterclockwise "touching".  Answers as SelectionAreaMove().
+std::string SelectionLasso( int aBoard, const std::string& aPoints, bool aEnd );
+
 /// Esc: {"cleared": "selection"|"group"|"highlight"|""} ("highlight": clear the net highlight, as
 /// pcbnew's Esc does with an empty selection).
 std::string SelectionCancel( int aBoard );

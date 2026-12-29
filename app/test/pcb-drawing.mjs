@@ -375,6 +375,7 @@ try {
     const hovered = await ev(alice, () => window.sharedcopper.collab.pointEditor.hovered);
     const s0 = await seqOf(alice);
     const from = await at(alice, pt(26, -6));
+    // (at any angle: the line angles are the drawing tools')
     const to = await at(alice, pt(28, -3));
     await shifted(alice, async () => {
       await alice.page.mouse.down();
@@ -399,6 +400,7 @@ try {
       }),
       handles,
       bbox: info?.bbox,
+      constraints: (await ev(bob, () => window.sharedcopper.collab.boardText())).match(/\(constraint[\s\S]{0,300}/)?.[0],
     });
 
     // D9: Esc during a drag puts the handle back

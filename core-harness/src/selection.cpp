@@ -502,6 +502,12 @@ CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
         };
     }
 
+    if( aAction == "increment" ) // EDIT_TOOL::Increment
+        return onlyUnlocked<PCB_PAD_T, PCB_TEXT_T>;
+
+    if( aAction == "copyAsText" ) // EDIT_TOOL::copyToClipboardAsText, which passes over what has none
+        return []( const VECTOR2I&, GENERAL_COLLECTOR&, PCB_SELECTION_TOOL* ) {};
+
     if( aAction == "tracks" ) // EDIT_TOOL::FilletTracks, ChangeTrackLayer
         return onlyUnlocked<PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T>;
 
@@ -1057,6 +1063,51 @@ std::string SHAREDCOPPER::SelectionAreaEnd( int aBoard, double aX, double aY )
     s->areaActive = false;
     s->tool->FinishSelectionArea( s->area );
     return reply( *s ).dump();
+}
+
+
+std::string SHAREDCOPPER::SelectionLasso( int aBoard, const std::string& aPoints, bool aEnd )
+{
+    STATE*     s = stateOf( aBoard );
+    const json points = json::parse( aPoints, nullptr, false );
+
+    if( !s )
+        return noViewer();
+
+    if( !s->areaActive || !points.is_array() )
+        return R"({"ok":false,"error":"no selection area","selection":[]})";
+
+    SHAPE_LINE_CHAIN outline;
+    outline.SetClosed( true );
+
+    for( size_t ii = 0; ii + 1 < points.size(); ii += 2 )
+        outline.Append( pt( points[ii].get<double>(), points[ii + 1].get<double>() ) );
+
+    if( aEnd )
+        s->areaActive = false;
+
+    // (A line takes nothing: it was a click that slipped)
+    if( aEnd && outline.PointCount() < 3 )
+        return reply( *s ).dump();
+
+    // SelectPolyArea(): clockwise takes what is inside, counterclockwise what it touches
+    const double size = outline.Area( false );
+    const bool   inside = s->view->IsMirroredX() ? size < 0 : size > 0;
+
+    // (its modifiers, and the selection before it cleared, as for a box)
+    s->tool->UpdateSelectionArea( s->area, s->areaOrigin, s->areaOrigin );
+    outline.GenerateBBoxCache();
+    s->area.SetPoly( outline );
+    s->area.SetMode( inside ? SELECTION_MODE::INSIDE_LASSO : SELECTION_MODE::TOUCHING_LASSO );
+
+    if( aEnd )
+        s->tool->FinishSelectionArea( s->area );
+
+    json j = reply( *s );
+    j["mode"] = inside ? "inside" : "touching";
+    j["additive"] = s->area.IsAdditive();
+    j["subtractive"] = s->area.IsSubtractive();
+    return j.dump();
 }
 
 

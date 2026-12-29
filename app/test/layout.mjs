@@ -1127,7 +1127,7 @@ try {
     await waitIn(B, ([k, x]) => window.sharedcopper.collab.info(k).then((i) => i.x !== x), [placed, before.x]);
     const after = await ev(B, (k) => window.sharedcopper.collab.info(k), placed);
     const dx = after.x - before.x, dy = after.y - before.y;
-    step({ name: "B1 grid 0.5 mm: Alice drags a footprint; it moves by multiples of 0.5 mm", ok: dx % 500000 === 0 && dy % 500000 === 0 && (dx || dy),
+    step({ name: "B1 grid 0.5 mm: Alice drags a footprint; what it is held by lands on the grid", ok: after.x % 500000 === 0 && after.y % 500000 === 0 && !!(dx || dy),
       dx, dy, ...(await converged("B1")) });
   }
 

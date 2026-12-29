@@ -82,6 +82,23 @@ check("box (window) takes the footprint inside", inside.includes(fps[1].kiid), i
 const touching = box(x + w + 1e5, y - 1e5, x + w / 2, y + h / 2);
 check("box (crossing) takes what it touches", touching.includes(fps[1].kiid), touching);
 
+/** The same with a lasso along @a points (x, y, ...). */
+const lasso = (points) => {
+  core.selectionCancel(A);
+  core.selectionDragStart(A, points[0], points[1], 0);
+  const { mode } = J(core.selectionLasso(A, JSON.stringify(points), false));
+  return { mode, taken: J(core.selectionLasso(A, JSON.stringify(points), true)).selection };
+};
+const around = [x - 1e5, y - 1e5, x + w + 1e5, y - 1e5, x + w + 1e5, y + h + 1e5, x - 1e5, y + h + 1e5];
+const clockwise = lasso(around);
+check("lasso, clockwise: takes the footprint inside", clockwise.mode === "inside" && clockwise.taken.includes(fps[1].kiid), clockwise);
+const half = [x - 1e5, y - 1e5, x + w / 2, y - 1e5, x + w / 2, y + h + 1e5, x - 1e5, y + h + 1e5];
+const partly = lasso(half);
+check("lasso, clockwise around half of it: doesn't", partly.mode === "inside" && !partly.taken.includes(fps[1].kiid), partly);
+const counter = lasso([half[0], half[1], half[6], half[7], half[4], half[5], half[2], half[3]]);
+check("lasso, counterclockwise around half of it: takes what it touches", counter.mode === "touching" && counter.taken.includes(fps[1].kiid), counter);
+check("lasso: a line takes nothing", lasso(half.slice(0, 4)).taken.length === 0);
+
 const c = J(core.editCopy(A, JSON.stringify([fps[1].kiid])));
 check("copy: KiCad clipboard text", c.ok && /^\(kicad_pcb|^\(footprint/.test(c.text.trim()), { ok: c.ok, head: c.text?.slice(0, 120) });
 const n0 = J(core.listItems(A, "FOOTPRINT", 0)).length;

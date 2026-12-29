@@ -733,7 +733,7 @@ export async function openProject(opts: {
         void updatePcb.show();
         return;
       }
-      if (pane.key(e)) {
+      if ((e.key === "Escape" && drawingBar?.leaveLasso()) || pane.key(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
       }

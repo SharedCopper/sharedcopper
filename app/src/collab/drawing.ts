@@ -62,6 +62,7 @@ import type {
 import type { ToolHandler } from "../view";
 import { ARC_MODES } from "./arc-modes";
 import { base64Of, pickImageFile } from "./image-file";
+import { isLineAngleKey, type LineAngleSetting } from "./line-angles";
 import { PopupMenu, type MenuItem } from "./menu";
 import { modsOf, MoveQueue } from "./route";
 import type { ToolSession } from "./session";
@@ -129,6 +130,9 @@ export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; key: string; 
   { tool: "padPaste", label: "Add Paste Aperture Pad", key: "", icon: "padPaste" },
 ];
 
+/** The tools whose sides are lines: they are drawn at the angles of line-angles.ts. */
+export const LINE_ANGLE_TOOLS: ReadonlySet<PcbDrawToolName> = new Set(["line", "polygon"]);
+
 /** pcbnew's Trim Shape and Extend Line or Arc: they change the shape under the pointer, one click after another. */
 export const PCB_SHAPE_EDIT_TOOLS: { tool: "trim" | "extend"; label: string; key: string; icon: IconName }[] = [
   { tool: "trim", label: "Trim Shape", key: "", icon: "trim" },
@@ -190,8 +194,11 @@ export class PcbDrawingTool implements ToolHandler {
     private readonly core: CoreClient,
     private readonly session: ToolSession,
     host: HTMLElement,
+    readonly angles: LineAngleSetting,
     private readonly events: PcbDrawingEvents = {},
   ) {
+    // (what is being drawn follows at once)
+    angles.onChange(() => this.active && this.motions.push({ ...this.pointer, mods: 0 }));
     this.menu = new PopupMenu(host);
     this.motions = new MoveQueue(async (p) => {
       if (!this.active) return;
@@ -343,6 +350,7 @@ export class PcbDrawingTool implements ToolHandler {
       this.menu.open({ at: css, label: "Dimensions", items, onChoose: (id) => void this.action(id as PcbDrawAction) });
       return;
     }
+    if (LINE_ANGLE_TOOLS.has(s.tool)) items.push(...this.angles.menuItems(), "separator");
     if (s.tool === "polygon") items.push({ id: "closeOutline", label: "Close Outline", disabled: !s.inProgress });
     items.push({ id: "deleteLastPoint", label: "Delete Last Point", key: "Backspace", disabled: !s.inProgress });
     if (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier") items.push({ id: "finish", label: "Finish", key: "End", disabled: !s.inProgress });
@@ -357,6 +365,7 @@ export class PcbDrawingTool implements ToolHandler {
       label: "Drawing",
       items,
       onChoose: (id) => {
+        if (this.angles.choose(id)) return;
         if (id.startsWith("arc:")) void this.action("arcMode", id.slice(4) as PcbArcMode);
         else void this.action(id as PcbDrawAction);
       },
@@ -391,6 +400,11 @@ export class PcbDrawingTool implements ToolHandler {
       if (!action) return false;
       e.preventDefault();
       void this.action(action);
+      return true;
+    }
+    if (LINE_ANGLE_TOOLS.has(this.state.tool) && (isLineAngleKey(e) || (e.key === "/" && !mod && !e.altKey))) {
+      e.preventDefault();
+      void this.angles.next();
       return true;
     }
     if (e.key === "Escape") action = "cancel";

@@ -69,6 +69,25 @@ const nets = J(core.listNets(A));
 const gnd = nets.find((n) => n.name === "GND") ?? nets[1];
 check("board has nets", nets.length > 1, { n: nets.length });
 
+// 0. The 90° mode: the leader's sides are level and upright, and closing it squares the outline
+{
+  core.zoneDrawBegin(A, x0, y0, JSON.stringify({ ...J(core.zoneDefaults(A, 2)), layers: [2], mode: "90" }));
+  const square = (points) => points.every(([x, y], i) => !i || x === points[i - 1][0] || y === points[i - 1][1]);
+  const lean = J(core.zoneDrawMove(A, x1, y0 + 700000, 0));
+  check("draw at 90°: the leader has a corner", lean.mode === "90" && lean.leader.length === 3 && square(lean.leader), lean);
+  const free = J(core.zoneDrawMode(A, "free"));
+  check("draw: any angle from there", free.mode === "free", free);
+  check("draw: 90° again", J(core.zoneDrawMode(A, "90")).mode === "90");
+  J(core.zoneDrawClick(A, x1, y0 + 700000, 0));
+  J(core.zoneDrawMove(A, x0 + 500000, y1, 0));
+  const done = J(core.zoneDrawClick(A, x0 + 500000, y1, 0));
+  check("draw at 90°: the corners so far", square(done.points), done.points);
+  const closed = J(core.zoneDrawFinish(A));
+  const made = closed.kiid && J(core.zoneInfo(A, closed.kiid));
+  check("draw at 90°: the outline is all level and upright", !!made && square([...made.outline, made.outline[0]]), made?.outline ?? closed);
+  if (closed.kiid) core.editDelete(A, JSON.stringify([closed.kiid]));
+}
+
 // 1. Draw a zone (45° mode): 4 corners, then a click on the first closes it
 let t = performance.now();
 const defaults = J(core.zoneDefaults(A, 2));

@@ -130,9 +130,11 @@
  * Point editing (point_edit.h; {ok, active, hovered, dragging, points, ops?}): pointEditBegin(h),
  *   pointEditEvent(h, json), pointEditEnd(h)
  *
+ * Barcode Properties (barcode_properties.h): boardBarcodeProperties(h, json), boardBarcodePreview(h, json),
+ *   boardSetBarcodeProperties(h, json) -> ops
  * Zones (zones.h): listNets(h), zoneDefaults(h, layer), zoneInfo(h, kiid),
  *   zoneDrawBegin(h, x, y, settingsJson), zoneDrawMove(h, x, y, mods), zoneDrawClick(h, x, y, mods),
- *   zoneDrawUndo(h), zoneDrawFinish(h), zoneDrawCancel(h), zoneDrawMode(h, "45"|"free"),
+ *   zoneDrawUndo(h), zoneDrawFinish(h), zoneDrawCancel(h), zoneDrawMode(h, "45"|"90"|"free"),
  *   zoneSetSettings(h, kiid, json, refill), zoneSetOutline(h, kiid, json, refill),
  *   zoneFill(h, kiidsJson, unfill) -> ops, zoneRefillStale(h, opsJson, exceptJson) -> ops,
  *   zoneList(h), zonePriority(h, kiid, "top"|"raise"|"lower"|"bottom") -> ops,
@@ -187,6 +189,7 @@
  *   selectionConfigure(h, json), selectionClick(h, x, y, mods), selectionDisambiguate(h, x, y, mods),
  *   selectionChoose(h, json), selectionBrighten(h, kiidsJson), selectionDoubleClick(h, x, y, mods),
  *   selectionDragStart(h, x, y, mods), selectionAreaMove(h, x, y), selectionAreaEnd(h, x, y),
+ *   selectionLasso(h, pointsJson, end),
  *   selectionCancel(h), selectionSet(h, kiidsJson), selectionGet(h), selectionSelectNets(h, namesJson),
  *   selectionExpandConnection(h), selectionEnterGroup(h), selectionLeaveGroup(h),
  *   selectionForAction(h, action, x, y), selectionEndAction(h), selectionCandidates(h, x, y),
@@ -234,6 +237,7 @@
 #include "text_properties.h"
 #include "dimension_properties.h"
 #include "reference_image_properties.h"
+#include "barcode_properties.h"
 #include "pcb_exports.h"
 #include "selection.h"
 #include "viewer.h"
@@ -690,6 +694,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardSetTextProperties", &SHAREDCOPPER::BoardSetTextProperties );
     emscripten::function( "boardDimensionProperties", &SHAREDCOPPER::BoardDimensionProperties );
     emscripten::function( "boardSetDimensionProperties", &SHAREDCOPPER::BoardSetDimensionProperties );
+    emscripten::function( "boardBarcodeProperties", &SHAREDCOPPER::BoardBarcodeProperties );
+    emscripten::function( "boardBarcodePreview", &SHAREDCOPPER::BoardBarcodePreview );
+    emscripten::function( "boardSetBarcodeProperties", &SHAREDCOPPER::BoardSetBarcodeProperties );
     emscripten::function( "boardReferenceImageProperties", &SHAREDCOPPER::BoardReferenceImageProperties );
     emscripten::function( "boardSetReferenceImageProperties", &SHAREDCOPPER::BoardSetReferenceImageProperties );
     emscripten::function( "boardImagePreview",
@@ -700,6 +707,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardTracksAndViasInfo", &SHAREDCOPPER::BoardTracksAndViasInfo );
     emscripten::function( "boardEditTracksAndVias", &SHAREDCOPPER::BoardEditTracksAndVias );
     emscripten::function( "boardStepTrackViaSize", &SHAREDCOPPER::BoardStepTrackViaSize );
+    emscripten::function( "boardCorners", &SHAREDCOPPER::BoardCorners );
+    emscripten::function( "boardItemsText", &SHAREDCOPPER::BoardItemsText );
     emscripten::function( "boardCommandState", &SHAREDCOPPER::BoardCommandState );
     emscripten::function( "boardCommand", &SHAREDCOPPER::BoardCommand );
     emscripten::function( "zonesFromItems", &SHAREDCOPPER::ZonesFromItems );
@@ -893,6 +902,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "selectionDragStart", &SHAREDCOPPER::SelectionDragStart );
     emscripten::function( "selectionAreaMove", &SHAREDCOPPER::SelectionAreaMove );
     emscripten::function( "selectionAreaEnd", &SHAREDCOPPER::SelectionAreaEnd );
+    emscripten::function( "selectionLasso", &SHAREDCOPPER::SelectionLasso );
     emscripten::function( "selectionCancel", &SHAREDCOPPER::SelectionCancel );
     emscripten::function( "selectionEnterGroup", &SHAREDCOPPER::SelectionEnterGroup );
     emscripten::function( "selectionLeaveGroup", &SHAREDCOPPER::SelectionLeaveGroup );

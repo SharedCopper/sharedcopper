@@ -29,6 +29,8 @@
 #ifndef SHAREDCOPPER_ZONES_H
 #define SHAREDCOPPER_ZONES_H
 
+#include <geometry/geometry_utils.h>
+
 #include <string>
 
 namespace SHAREDCOPPER
@@ -42,7 +44,7 @@ std::string ZoneDefaults( int aBoard, int aLayer );
 /// A zone's settings, its outline and whether it is filled: {"kiid", "settings", "outline", "filled"}.
 std::string ZoneInfo( int aBoard, const std::string& aKiid );
 
-/// Draw a new zone: begin at a point with its settings (+ "mode": "45" | "free"), add corners with
+/// Draw a new zone: begin at a point with its settings (+ "mode": "45" | "90" | "free"), add corners with
 /// clicks, see the leader follow the pointer; a click on the first corner, or finish, closes it and
 /// creates the zone (filled, as pcbnew's automatic refill does). Points snap to the view's grid.
 /// Each returns {"ok", "error"?, "drawing", "points", "leader", "loop", "ops"? (when created)}.
@@ -56,7 +58,11 @@ std::string ZoneDrawClick( int aBoard, double aX, double aY, int aMods );
 std::string ZoneDrawUndo( int aBoard );
 std::string ZoneDrawFinish( int aBoard );
 std::string ZoneDrawCancel( int aBoard );
-/// Leader mode while drawing: "45" or "free".
+/// KiCad's angle snap mode by its name: "45", "90", or "free".
+LEADER_MODE LeaderMode( const std::string& aName );
+const char* LeaderModeName( LEADER_MODE aMode );
+
+/// The same while drawing.
 std::string ZoneDrawMode( int aBoard, const std::string& aMode );
 
 /// Change a zone's settings; @a aRefill refills it in the same commit. Returns the ops.

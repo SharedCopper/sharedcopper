@@ -3,7 +3,7 @@
 // The zone tool on top of the core (core-harness/src/zones.h):
 //
 //  - ZoneDrawTool (KiCad's "Add Filled Zone", Ctrl+Shift+Z): each click adds a corner, the leader
-//    follows the pointer with KiCad's polygon geometry manager (45° or free; / toggles), a click on
+//    follows the pointer with KiCad's polygon geometry manager (at the angles of line-angles.ts), a click on
 //    the first corner or a double click closes the outline and creates the zone with the settings
 //    in the zone panel, filled (or a rule area, Ctrl+Shift+K). Backspace removes the last corner,
 //    Escape abandons the outline. With cutoutOf set (pcbnew's Add Zone Cutout, Shift+C), the
@@ -17,6 +17,7 @@
 import type { CoreClient } from "../client";
 import type { EditResult, Pt, ZoneDrawState, ZoneSettings } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
+import { isLineAngleKey, type LineAngleSetting } from "./line-angles";
 import { modsOf, MoveQueue } from "./route";
 import type { ToolSession } from "./session";
 
@@ -45,7 +46,6 @@ export function strokeWorld(ctx: CanvasRenderingContext2D, view: BoardView, pts:
 
 export class ZoneDrawTool implements ToolHandler {
   state: ZoneDrawState | null = null;
-  mode: "45" | "free" = "45";
   /** pcbnew's Add Zone Cutout: the zone the next outline is cut out of. */
   cutoutOf: string | null = null;
   /** pcbnew's Add a Similar Zone: the zone whose settings the next ones get. */
@@ -58,8 +58,14 @@ export class ZoneDrawTool implements ToolHandler {
     private readonly core: CoreClient,
     private readonly view: BoardView,
     private readonly session: ToolSession & { readonly color: string },
+    readonly angles: LineAngleSetting,
     private readonly callbacks: ZoneCallbacks,
   ) {
+    angles.onChange((mode) =>
+      this.serial(async () => {
+        if (this.drawing) this.update(await this.core.request("sharedcopper.zone.v1.DrawMode", { mode }));
+      }),
+    );
     this.moves = new MoveQueue(async (p) => {
       if (!this.drawing) return;
       this.update(await this.core.request("sharedcopper.zone.v1.DrawMove", p));
@@ -110,10 +116,10 @@ export class ZoneDrawTool implements ToolHandler {
           x: p.x,
           y: p.y,
           settings: this.cutoutOf
-            ? { cutout: this.cutoutOf, mode: this.mode }
+            ? { cutout: this.cutoutOf, mode: this.angles.value }
             : this.similarTo
-              ? { similar: this.similarTo, mode: this.mode }
-              : { ...settings, mode: this.mode },
+              ? { similar: this.similarTo, mode: this.angles.value }
+              : { ...settings, mode: this.angles.value },
         });
         this.update(r);
         return r;
@@ -148,14 +154,6 @@ export class ZoneDrawTool implements ToolHandler {
     return this.serial(async () => this.update(await this.core.request("sharedcopper.zone.v1.DrawUndo", {})));
   }
 
-  toggleMode() {
-    this.mode = this.mode === "45" ? "free" : "45";
-    return this.serial(async () => {
-      if (this.drawing) this.update(await this.core.request("sharedcopper.zone.v1.DrawMode", { mode: this.mode }));
-      else this.callbacks.onState?.(this.state);
-    });
-  }
-
   key(e: KeyboardEvent): boolean {
     if (e.key === "Escape") {
       if (!this.drawing) return false;
@@ -164,8 +162,8 @@ export class ZoneDrawTool implements ToolHandler {
       void this.undoCorner();
     } else if (e.key === "End" && this.drawing) {
       void this.finish();
-    } else if (e.key === "/" || (e.key === " " && e.shiftKey)) {
-      void this.toggleMode();
+    } else if (e.key === "/" || isLineAngleKey(e)) {
+      void this.angles.next();
     } else {
       return false;
     }
@@ -209,7 +207,6 @@ export class ZoneDrawTool implements ToolHandler {
 
   private update(r: ZoneDrawState) {
     if (r.ok || r.drawing !== undefined) this.state = r;
-    if (r.mode) this.mode = r.mode;
     this.callbacks.onState?.(this.state, r.ok ? r.warning : r.error);
     const now = performance.now();
     if (this.drawing && now - this.lastPresence > 30) {

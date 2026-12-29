@@ -8,6 +8,7 @@ import type { CoreClient } from "../client";
 import { iconSvg } from "../icons";
 import type { BoardProperty, PropertyKeyAction } from "../protocol";
 import { parseLength, mmValue, Segmented, Switch } from "./controls";
+import { CornersTable } from "./corners-table";
 import { PopupMenu } from "./menu";
 import type { CollabSession } from "./session";
 
@@ -22,12 +23,16 @@ export interface ItemPropertiesDeps {
   editable?(): boolean;
   /** What else can be done with the selection, under the panel's title. */
   actions?(): HTMLElement | null;
+  /** The corner marked over the canvas is another one, or none. */
+  redraw(): void;
 }
 
 export class ItemProperties {
   /** The selected items' ids, and the properties shown (tests read them). */
   kiids: string[] = [];
   shown: BoardProperty[] = [];
+  /** Edit Corners: of a polygon or a zone. */
+  readonly corners: CornersTable;
   /** The groups with an add row (Fields, Custom Properties). */
   private addable: string[] = [];
   /** The field or custom property being renamed (its label is an entry). */
@@ -46,7 +51,8 @@ export class ItemProperties {
   ) {
     this.menu = new PopupMenu(menuHost);
     this.body.className = "item-properties";
-    host.append(this.body);
+    this.corners = new CornersTable({ client: deps.client, session: deps.session, status: deps.status, editable: () => this.editable, redraw: deps.redraw });
+    host.append(this.body, this.corners.el);
     if (host instanceof HTMLDetailsElement) {
       host.addEventListener("toggle", () => {
         try {
@@ -81,9 +87,17 @@ export class ItemProperties {
     void this.refresh();
   }
 
+  /** Edit Corners…: the one selected item's table, in use. */
+  async editCorners() {
+    if (this.host instanceof HTMLDetailsElement) this.host.open = true;
+    await this.corners.edit(this.kiids.length === 1 ? this.kiids[0] : null);
+  }
+
   /** The properties again (a selection, an edit); not while the panel is closed. */
   async refresh() {
-    if ((this.host instanceof HTMLDetailsElement && !this.host.open) || !this.kiids.length) return;
+    const closed = this.host instanceof HTMLDetailsElement && !this.host.open;
+    void this.corners.show(!closed && this.kiids.length === 1 ? this.kiids[0] : null);
+    if (closed || !this.kiids.length) return;
     const request = ++this.request;
     const r = await this.deps.client.request("sharedcopper.edit.v1.Properties", { kiids: this.kiids });
     if (request !== this.request) return;

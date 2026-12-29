@@ -42,7 +42,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 
 | Keys | Action |
 |---|---|
-| `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, reference image, via stitch area, or zone; with a geometric constraint's badge selected, change its value (if it has one) |
+| `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, barcode, reference image, via stitch area, or zone; with a geometric constraint's badge selected, change its value (if it has one) |
 | `M` | Move selection or item under pointer: it follows the pointer until you click (`Esc` puts it back) |
 | `Shift` | Hold while moving to snap only to the grid |
 | `Ctrl` | Hold while moving to move off the grid |
@@ -100,8 +100,8 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 |---|---|
 | `B` | Fill all copper zones |
 | `Ctrl+B` | Unfill all copper zones |
-| `/` or `Shift+Space` | Toggle 45° or free angle while drawing a zone |
-| `Backspace` | Undo last zone corner while drawing |
+| `/` or `Shift+Space` | Go to the next line angle while drawing a zone: 45°, 90°, or any |
+| `Backspace` | Delete the last point while drawing a zone |
 | `End` | Close the outline while drawing (fills copper zones) |
 | `Ctrl+Shift+K` | Draw a rule area (keepout) |
 | `Shift+C` | Add a cutout to the selected zone |
@@ -121,6 +121,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 
 | Keys | Action |
 |---|---|
+| `/` or `Shift+Space` | Go to the next line angle while drawing lines or polygons: 45°, 90°, or any |
 | `/` | Switch arc direction while drawing an arc |
 | `Alt+/` | Cycle arc drawing mode while drawing an arc |
 | `Ctrl++` or `Ctrl+=` | Increase line width while drawing |
@@ -329,7 +330,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 
 | Keys | Action |
 |---|---|
-| `E` | Properties of the pad, text, table, dimension, image, or rule area, or the panel's of anything else |
+| `E` | Properties of the pad, text, table, dimension, barcode, image, or rule area, or the panel's of anything else |
 | `Ctrl+E` | Edit Pad as Graphic Shapes, or Finish Pad Edit |
 | `M` | Move selection or item under pointer |
 | `Shift` | Hold while moving to snap only to the grid |
@@ -366,7 +367,8 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+Shift+K` | Draw rule areas |
 | `Ctrl+Shift+F` | Import Graphics |
 | `Ctrl+Shift+N` or `Alt+Shift+N` | Place the Footprint Anchor (`Alt+Shift+N` where the browser keeps the other) |
-| `/` | Switch arc direction, or 45° or free angle for a rule area |
+| `/` or `Shift+Space` | Go to the next line angle for lines, polygons, and rule areas: 45°, 90°, or any |
+| `/` | Switch arc direction |
 | `Alt+/` | Cycle arc drawing mode |
 | `Ctrl++` or `Ctrl+-` | Increase / decrease line width |
 | `Backspace` | Take back the last point |

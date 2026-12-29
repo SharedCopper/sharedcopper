@@ -51,6 +51,11 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0117** A via's and a pad's `operator=` leave out their zone layer overrides (conditional flashing, saved as
   `zone_layer_connections`): `CopyFrom()` and undo's `swapData()` keep the item's old flashing, and a pad's copy has
   none.
+- **0182** IPC API: updating a barcode changes nothing but its knockout and lock. `PCB_BARCODE` has no `CopyFrom()` of its
+  own, so the base class copies only what every item has.
+- **0183** Lines drawn while automatic constraints are on get a horizontal or vertical constraint whenever an angle mode is
+  set, which reads the mode as a choice made for these lines. The patch leaves that out for a program without a frame,
+  whose default may be 45°. KiCad's own lines are as before.
 - **0118** A zone fill recomputes every via's and pad's conditional flashing outside its commit: undoing the fill
   leaves the flashing it set, and the commit's consumers never see the change.
 - **0124** `kicad-cli pcb export stats --format json` under `LC_ALL=C` (a container's default) writes every area as

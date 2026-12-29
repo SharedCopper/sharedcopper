@@ -215,8 +215,8 @@ number gets a suffix, such as `9-UB` in unit B, for you to replace. Turn **Sync 
 ### Draw and edit graphics
 
 The toolbar above the canvas has KiCad's drawing tools: rectangles, circles, ellipses, arcs, elliptical arcs, Bézier
-curves, lines, polygons, text, and text boxes. A line at the bottom of the canvas says what the next click does. A tool
-stays on until you press `Esc`.
+curves, lines, polygons, text, and text boxes. Bézier curves, ellipses, and elliptical arcs share a button. A hint card at
+the bottom of the canvas says what the next click does. A tool stays on until you press `Esc`.
 
 - To finish lines or a polygon, double-click, press `End`, or click **Finish**.
 - `Backspace` (or **Delete Last Point**) removes the last point of an arc or a Bézier curve. `Esc` or `Ctrl+Z` cancels
@@ -322,9 +322,12 @@ plating), and **Add Paste Aperture Pad** (an opening in the paste stencil, witho
 pad you placed or copied to the defaults (see below). The new pad follows the pointer, with the next free number. Click
 to place it, and click again for the next one. Press `Esc` when you're done.
 
-Click a pad to select it, or drag a box around several. `Shift` adds to the selection. The panel on the right shows the
-properties of what's selected. With several pads selected, a change there goes to all of them. Right-click for the
-commands. Most keys are KiCad's:
+Click a pad to select it, or drag a box around several. `Shift` adds to the selection. **Lasso Select** draws an outline
+around them instead: clockwise to select what is inside, or counterclockwise to select everything it touches. Press
+`Esc` to go back to boxes.
+
+The panel on the right shows the properties of what's selected. With several pads selected, a change there goes to all of
+them. Right-click for the commands. Most keys are KiCad's:
 
 - `M`, or drag: move the selection. It snaps to the grid, and to pads and graphics. Hold `Shift` to snap only to the grid,
   or `Ctrl` to move off the grid. **Move** in the right-click menu also has **Move with Reference…** and **Move
@@ -332,6 +335,8 @@ commands. Most keys are KiCad's:
 - `R` and `Shift+R`: rotate. `F` (**Change Side / Flip**): flip to the other side. They also work while you move or
   place a pad.
 - `E`, or a double click: [**Pad Properties**](board-editor.md#pad-properties), as on a board, but without a net.
+- **Increase Number** and **Decrease Number**, in the right-click menu: change the numbers of the selected pads, or
+  the last number in the selected texts, by one.
 - `Ctrl+D` (**Duplicate**): copy the selection. The copies keep their numbers.
 - `Ctrl+Shift+D` (**Duplicate and Increment**): the same, but the copies get the next free numbers.
 - `Ctrl+G` and `Ctrl+Shift+G`: group the selection, or ungroup it. Double-click a group to work inside it, and press
@@ -360,18 +365,20 @@ Press `Esc` to clear the ruler, and again to stop.
 ### Draw in a footprint
 
 The toolbar also has the board's [drawing tools](board-editor.md#drawing-graphic-shapes-and-editing-handles): lines, arcs, circles, polygons, text,
-tables, reference images, dimensions, and more. A line at the bottom of the canvas says what the next click does. A tool
-stays on until you press `Esc`.
+tables, reference images, dimensions, [barcodes](board-editor.md#barcodes), and more. A hint card at the bottom of the
+canvas says what the next click does. A tool stays on until you press `Esc`.
 
 New graphics go on the active layer: click a layer's name under **Layers**, on the right, to make it the active one. The
 eye next to a name shows or hides that layer, for you only.
 
 - Select a shape to see its points, and drag one to reshape it.
-- `E`, or a double click, opens the properties of text, a table, a dimension, an image, or a rule area. Anything else
-  has its properties in the panel. Fields, such as the reference designator, are text too.
+- `E`, or a double click, opens the properties of text, a table, a dimension, a barcode, an image, or a rule area. Anything
+  else has its properties in the panel. Fields, such as the reference designator, are text too.
+- **Modify Shapes** in the toolbar has **Trim Shape** and **Extend Line or Arc**.
 - **Place Point** adds a point that other items snap to.
-- The right-click menu has the board's commands for shapes, such as **Mirror Horizontally**, **Modify Shapes**, and
-  **Create from Selection**. See [Change what is selected](board-editor.md#change-what-is-selected). `Alt+S` swaps the
+- The right-click menu has the board's commands for shapes, such as **Mirror Horizontally**, **Modify Shapes**,
+  **Create from Selection**, and **Copy as Text**. **Modify Shapes > Edit Corners** opens a table of a polygon's or a rule
+  area's corners in the panel. See [Change what is selected](board-editor.md#change-what-is-selected). `Alt+S` swaps the
   positions of two pads.
 - **Import Graphics…** places the shapes of a DXF or SVG drawing, or an image traced to filled shapes. See [Importing
   graphics](board-editor.md#importing-graphics).
@@ -379,7 +386,8 @@ eye next to a name shows or hides that layer, for you only.
   images](board-editor.md#reference-images).
 - **Draw Rule Areas** keeps things out of an area, such as copper under an antenna. The first click opens **Rule Area
   Properties**. Choose the layers and what to keep out, click **OK**, and then click the other corners. Click the first
-  corner again, or double-click, to close the outline.
+  corner again, or double-click, to close the outline. As on a board, the hint card has the angles its sides can have:
+  **45°**, **90°**, or **Any**.
 - **Place the Footprint Anchor** moves the footprint's origin, the point that places it on a board, to where you click.
 
 ### Make a pad with its own shape

@@ -992,6 +992,9 @@ try {
     await alice.page.click('#sch-draw-hint button:has-text("Done")');
     checks["Done: a box again, no hint"] = !(await toolsOf(alice)).lasso && (await alice.page.locator("#sch-draw-hint").isHidden());
     await alice.page.click('#sch-draw [data-tool="lasso"]');
+    for (let i = 0; i < 3 && (await toolsOf(alice)).lasso; i++) await key(alice, "Escape");
+    checks["Esc: the selection, then the lasso"] = !(await toolsOf(alice)).lasso && !(await toolsOf(alice)).selection.length;
+    await alice.page.click('#sch-draw [data-tool="lasso"]');
     await tool(alice, "");
     checks["Select: a box again"] = !(await toolsOf(alice)).lasso;
     step("D19 the lasso selects what it goes around", checks, info);

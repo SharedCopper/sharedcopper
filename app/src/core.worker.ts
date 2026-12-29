@@ -176,6 +176,9 @@ interface KiCadCore extends CanvasCore {
   boardSetTextProperties(board: number, json: string): string;
   boardDimensionProperties(board: number, json: string): string;
   boardSetDimensionProperties(board: number, json: string): string;
+  boardBarcodeProperties(board: number, json: string): string;
+  boardBarcodePreview(board: number, json: string): string;
+  boardSetBarcodeProperties(board: number, json: string): string;
   boardReferenceImageProperties(board: number, json: string): string;
   boardSetReferenceImageProperties(board: number, json: string): string;
   boardImagePreview(board: number, json: string): GraphicsPreview;
@@ -292,6 +295,8 @@ interface KiCadCore extends CanvasCore {
   editFlip(board: number, kiidsJson: string): string;
   editMirrorLine(board: number, kiidsJson: string, x1: number, y1: number, x2: number, y2: number): string;
   editMirror(board: number, kiidsJson: string, vertical: boolean): string;
+  boardCorners(board: number, kiid: string): string;
+  boardItemsText(board: number, kiidsJson: string): string;
   boardCommandState(board: number): string;
   boardCommand(board: number, json: string): string;
   editLock(board: number, kiidsJson: string, mode: string): string;
@@ -317,6 +322,7 @@ interface KiCadCore extends CanvasCore {
   selectionDragStart(board: number, x: number, y: number, mods: number): string;
   selectionAreaMove(board: number, x: number, y: number): string;
   selectionAreaEnd(board: number, x: number, y: number): string;
+  selectionLasso(board: number, points: string, end: boolean): string;
   selectionCancel(board: number): string;
   selectionEnterGroup(board: number): string;
   selectionLeaveGroup(board: number): string;
@@ -1477,6 +1483,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     scheduleFrame(surfaces.board);
     return {};
   },
+  "sharedcopper.edit.v1.Corners"({ kiid }) {
+    return JSON.parse(need().boardCorners(needBoard(), kiid));
+  },
+  "sharedcopper.edit.v1.ItemsText"({ kiids }) {
+    return JSON.parse(need().boardItemsText(needBoard(), JSON.stringify(kiids)));
+  },
   "sharedcopper.edit.v1.CommandState"() {
     return JSON.parse(need().boardCommandState(needBoard()));
   },
@@ -1705,6 +1717,15 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.edit.v1.SetDimensionProperties"(request) {
     if (request.preview) return JSON.parse(need().boardSetDimensionProperties(needBoard(), JSON.stringify(request))) as EditResult & { preview?: string };
     return edit((c, b) => c.boardSetDimensionProperties(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.BarcodeProperties"(request) {
+    return JSON.parse(need().boardBarcodeProperties(needBoard(), JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.BarcodePreview"(request) {
+    return JSON.parse(need().boardBarcodePreview(needBoard(), JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.SetBarcodeProperties"(request) {
+    return edit((c, b) => c.boardSetBarcodeProperties(b, JSON.stringify(request)));
   },
   "sharedcopper.edit.v1.ReferenceImageProperties"(request) {
     return JSON.parse(need().boardReferenceImageProperties(needBoard(), JSON.stringify(request))) as ReferenceImageDialog;
@@ -2094,6 +2115,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.select.v1.AreaEnd"({ x, y }) {
     return edit((c, b) => c.selectionAreaEnd(b, x, y));
+  },
+  "sharedcopper.select.v1.Lasso"({ points, end }) {
+    return edit((c, b) => c.selectionLasso(b, JSON.stringify(points), end));
   },
   "sharedcopper.select.v1.Cancel"() {
     return edit((c, b) => c.selectionCancel(b));

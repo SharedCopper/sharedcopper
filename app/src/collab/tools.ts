@@ -157,10 +157,24 @@ export interface ToolCallbacks {
   onContextMenu?(world: Point, css: Point, e: PointerEvent): void;
 }
 
+/** What the lasso does, for its hint. */
+export const LASSO_HINT = "Lasso Select: Drag clockwise to select what is inside, or counterclockwise to select everything it touches";
+
+/** The lasso's @a outline (x, y, ...) goes on to @a to, if that is at least 2 pixels away. */
+export function extendOutline(view: Pick<BoardView, "worldToCss">, outline: number[], to: Point) {
+  const last = view.worldToCss(outline.at(-2)!, outline.at(-1)!);
+  const next = view.worldToCss(to.x, to.y);
+  if (last && next && Math.hypot(next.x - last.x, next.y - last.y) < 2) return false;
+  outline.push(to.x, to.y);
+  return true;
+}
+
 /** The selection box as pcbnew's SELECTION_AREA draws it. */
 export interface SelectionBox {
   from: Point;
   to: Point;
+  /** A lasso's outline so far (x, y, ...), instead of the box. */
+  outline?: number[];
   mode: "inside" | "touching";
   additive: boolean;
   subtractive: boolean;
@@ -174,6 +188,19 @@ export function paintSelectionBox(ctx: CanvasRenderingContext2D, view: Pick<Boar
   ctx.fillStyle = box.additive ? "rgba(77, 179, 77, 0.3)" : box.subtractive ? "rgba(179, 77, 77, 0.3)" : "rgba(77, 77, 179, 0.3)";
   ctx.strokeStyle = box.mode === "inside" ? (light ? "rgb(176, 126, 0)" : "rgb(255, 255, 102)") : "rgb(102, 102, 255)";
   ctx.lineWidth = 1;
+  if (box.outline) {
+    ctx.beginPath();
+    for (let i = 0; i < box.outline.length; i += 2) {
+      const c = view.worldToCss(box.outline[i], box.outline[i + 1]);
+      if (c) ctx.lineTo(c.x, c.y);
+    }
+    ctx.lineTo(q.x, q.y);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
   const x = Math.round(Math.min(p.x, q.x)) + 0.5, y = Math.round(Math.min(p.y, q.y)) + 0.5;
   const w = Math.round(Math.abs(q.x - p.x)), h = Math.round(Math.abs(q.y - p.y));
   ctx.strokeRect(x, y, w, h);
@@ -211,6 +238,8 @@ export class SelectMoveTool implements ToolHandler {
   pointEditor: PointEditor | null = null;
   /** The selection box being dragged (world nm), for the overlay. */
   box: SelectionBox | null = null;
+  /** A drag from an empty place draws an outline around what to select, not a box. */
+  lasso = false;
   /** The modifiers it began with (modsOf): what it does until it ends. */
   boxMods = 0;
   /**
@@ -407,11 +436,14 @@ export class SelectMoveTool implements ToolHandler {
     // Several candidates under a drag-any start: the clarification menu is up, the gesture ends here
     if (!r || !r.action || r.pending) return "none";
     if (r.action === "area") {
-      this.box = { from: start, to: start, mode: "inside", additive: false, subtractive: false };
+      const outline = this.lasso ? [start.x, start.y] : undefined;
+      this.box = { from: start, to: start, outline, mode: "inside", additive: false, subtractive: false };
       this.boxMods = mods;
       this.callbacks.onBox?.();
       this.areaMoves = new MoveQueue(async (p) => {
-        const a = await this.core.request("sharedcopper.select.v1.AreaMove", { x: p.x, y: p.y });
+        const a = outline
+          ? await this.core.request("sharedcopper.select.v1.Lasso", { points: outline, end: false })
+          : await this.core.request("sharedcopper.select.v1.AreaMove", { x: p.x, y: p.y });
         if (this.box) Object.assign(this.box, { mode: a.mode, additive: a.additive, subtractive: a.subtractive });
         this.setSelection(a);
         this.callbacks.onBox?.();
@@ -500,6 +532,7 @@ export class SelectMoveTool implements ToolHandler {
     if (!this.box || !this.areaMoves) return;
     this.box.to = to;
     this.callbacks.onBox?.();
+    if (this.box.outline && !extendOutline(this.view, this.box.outline, to)) return;
     this.areaMoves.push({ x: to.x, y: to.y });
   }
 
@@ -511,8 +544,13 @@ export class SelectMoveTool implements ToolHandler {
       await moves.flush();
     }
     const from = this.box?.from ?? _from;
+    const outline = this.box?.outline;
     this.box = null;
     this.callbacks.onBox?.();
+    if (outline) {
+      this.setSelection(await this.core.request("sharedcopper.select.v1.Lasso", { points: [...outline, to.x, to.y], end: true }));
+      return;
+    }
     this.setSelection(await this.core.request("sharedcopper.select.v1.AreaEnd", { x: to.x, y: to.y }));
     this.lastArea = [Math.min(from.x, to.x), Math.min(from.y, to.y), Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
   }

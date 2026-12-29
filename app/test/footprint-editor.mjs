@@ -32,6 +32,8 @@
 //   G7  the menu's commands: two lines with a round corner, mirrored; a rule area in a rectangle's place; two pads
 //       swapped (Alt+S)
 //   G8  Trim Shape: a line cut off at the one that crosses it
+//   G9  the lasso around a pad, and that pad's number up; a rule area at right angles, a corner of it in the table; a
+//       barcode
 //   D1  Footprint Properties, and someone else's change meanwhile; what is refused
 //   D2  3D models, one embedded, with their offsets; an extruded body
 //   D3  net ties, jumper groups, a stackup, and private layers
@@ -1450,6 +1452,91 @@ try {
     const trimmed = await until(async () => (await itemsOf(bob, "Trimmed", "fp_line")).map(ends).includes("-2,-2 0,-2"));
     await selecting(alice);
     step("G8 Trim Shape: a line is cut off at the one that crosses it", { cleared, trimmed, converged: await converge([alice, bob]) }, { lines: await itemsOf(bob, "Trimmed", "fp_line") });
+  }
+
+  // G9 the board's newer tools: the lasso, line angles, Edit Corners, barcodes, and numbers
+  if (runs("G9")) {
+    await makeFootprint([alice, bob], "Newer", "smd", 3, 1800);
+    const page = alice.page;
+    const menu = async (x, y, ...commands) => {
+      const c = await at(alice, x, y);
+      await page.mouse.click(c.x, c.y, { button: "right" });
+      for (const command of commands) await page.click(`[role="menu"] [data-id="cmd:${command}"]`);
+    };
+    // Clockwise around the third pad
+    await deselect(alice);
+    await page.click(drawButton("Lasso Select"));
+    const path = [];
+    for (const [x, y] of [[4.2, -1.2], [5.9, -1.2], [5.9, 1], [4.2, 1], [4.2, -1]]) path.push(await at(alice, x, y));
+    await page.mouse.move(path[0].x, path[0].y);
+    await page.mouse.down();
+    for (const q of path.slice(1)) await page.mouse.move(q.x, q.y, { steps: 6 });
+    await page.screenshot({ path: join(out, "lasso.png") });
+    await page.mouse.up();
+    const lassoed = await selects(alice, 1);
+    const stays = (await page.getAttribute(drawButton("Lasso Select"), "aria-pressed")) === "true";
+    await menu(5.08, 0, "increment");
+    const numbered = await until(async () => (await numbers(bob, "Newer")) === "1,2,4");
+    await page.click(drawButton("Select"));
+    await deselect(alice);
+    // A rule area whose sides are at right angles
+    await pickLayer(alice, "F.Cu");
+    await page.click(drawButton("Draw Rule Areas"));
+    await toolIs(alice, "ruleArea");
+    await page.locator('#draw-hint [role="radio"]', { hasText: "90°" }).click();
+    await clickAt(alice, -1.8, -1.4);
+    await opened(alice, AREA);
+    await page.click(`${AREA} button[type=submit]`);
+    await shut(alice, AREA);
+    await until(async () => /Click the next corner/.test(await hint(alice)), 10000);
+    await clickAt(alice, -0.9, -1.2);
+    await clickAt(alice, -1.1, 0.8);
+    await page.screenshot({ path: join(out, "rule-area-90.png") });
+    await page.click('#draw-hint button:text-is("Close Outline")');
+    const added = await counts(bob, "Newer", "zone", 1);
+    await selecting(alice);
+    await pickLayer(alice, "F.Silkscreen");
+    // Its corners, in the table
+    const entry = (corner, axis) => page.locator(`#item-info .corners input[aria-label="Corner ${corner} ${axis}, mm"]`);
+    await deselect(alice);
+    await clickAt(alice, -1.4, -1.4);
+    await selects(alice, 1);
+    await menu(-1.4, -1.4, "shape-menu", "editCorners");
+    await entry(1, "X").waitFor();
+    const focused = await until(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Corner 1 X, mm"), 5000);
+    const corners = async () => (await page.locator("#item-info .corners input").evaluateAll((all) => all.map((i) => Number(i.value)))).reduce((a, v, i) => (i % 2 ? (a.at(-1).push(v), a) : [...a, [v]]), []);
+    const were = await corners();
+    const square = were.every((p, i) => i === were.length - 1 || p[0] === were[i + 1][0] || p[1] === were[i + 1][1]);
+    await entry(2, "Y").fill("-1.7");
+    await entry(2, "Y").press("Enter");
+    const moved = await until(async () => JSON.stringify((await itemsOf(bob, "Newer", "zone"))[0]).includes('"-1.7"'));
+    await page.screenshot({ path: join(out, "corners.png") });
+    await page.evaluate(() => document.activeElement?.blur());
+    await deselect(alice);
+    // A barcode
+    const dialog = page.locator("#barcode-props");
+    await page.click(drawButton("Add Barcode"));
+    await until(async () => /center of the barcode/.test(await page.locator(".step-hint:not([hidden])").textContent()), 10000);
+    await clickAt(alice, 1.2, 0.9);
+    await dialog.waitFor();
+    await dialog.locator('[data-control="text"]').fill("SC-0042");
+    await dialog.locator("button[type=submit]").click();
+    await dialog.waitFor({ state: "hidden" });
+    const coded = await counts(bob, "Newer", "barcode", 1);
+    const picked = await selects(alice, 1);
+    await page.screenshot({ path: join(out, "barcode.png") });
+    step("G9 the lasso, a pad's number up, a rule area at right angles, its corners in a table, and a barcode", {
+      lassoed,
+      stays,
+      numbered,
+      added,
+      focused,
+      square: were.length >= 3 && square,
+      moved,
+      coded,
+      picked,
+      converged: await converge([alice, bob]),
+    }, { were, pads: await numbers(bob, "Newer"), zone: await itemsOf(bob, "Newer", "zone") });
   }
 
   // D1 Footprint Properties, by two people at once

@@ -39,7 +39,7 @@ import { groupingKey, type GroupingState, type GroupingTool } from "../collab/gr
 import type { CollabSession } from "../collab/session";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
-import { LongClick, modsOf, platformName } from "../collab/tools";
+import { extendOutline, LongClick, modsOf, platformName } from "../collab/tools";
 import { saveBlob } from "../save-blob";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import { SchematicDrawing } from "./drawing";
@@ -371,17 +371,8 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   }
 
   boxMove(_from: Point, to: Point) {
-    if (this.outline && !this.extendOutline(this.outline, to)) return;
+    if (this.outline && !extendOutline(this.view, this.outline, to)) return;
     this.areaMoves?.push({ x: to.x, y: to.y });
-  }
-
-  /** The lasso goes on to @a to, if that is at least 2 pixels away. */
-  private extendOutline(outline: number[], to: Point) {
-    const last = this.view.worldToCss(outline.at(-2)!, outline.at(-1)!);
-    const next = this.view.worldToCss(to.x, to.y);
-    if (last && next && Math.hypot(next.x - last.x, next.y - last.y) < 2) return false;
-    outline.push(to.x, to.y);
-    return true;
   }
 
   async boxEnd(_from: Point, to: Point) {

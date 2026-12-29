@@ -135,6 +135,9 @@ KiCad's own pcbnew selection tool runs in your browser:
   for **Show More Choices…**, or `Esc` to cancel.
 - **Selection box**: left-drag from empty space. Dragging left to right selects items fully inside the box; dragging
   right to left selects items the box touches (`Shift` adds, `Ctrl+Shift` removes).
+- **Lasso Select**: click it in the toolbar, then drag around the items. Draw the outline clockwise to select only what
+  is completely inside it, or counterclockwise to select everything it touches. Press `Esc` or click **Select** to go
+  back to boxes.
 - **Connected tracks**: with a track, via, or pad selected, press `Tab` to add the connected tracks on the same copper
   layer, stopping at pads (vias are passed through, not selected). Press `Tab` again to include vias and connected
   tracks on other layers, still stopping at pads. A through via or through-hole pad is on every copper layer, so with
@@ -222,8 +225,11 @@ These commands are in the right-click menu when they fit what is selected. Each 
   a board: flip them with `F`.
 - **Mirror About a Line…**: click two points of the line. Hold `Ctrl` to keep it at a multiple of 45°.
 - **Swap Positions** (`Alt+S`): two items change places. With more, each goes to the next one's place.
+- **Increase Number** and **Decrease Number**: the last number in a selected graphic text goes up or down by one,
+  so `TP9` becomes `TP10`. Reference designators don't change this way.
+- **Copy as Text**: copies what the selected texts, dimensions, and tables say, to paste into another program.
 
-**Modify Shapes** changes graphic shapes (**Simplify Polygons** also works on zones):
+**Modify Shapes** changes graphic shapes (**Simplify Polygons…** and **Edit Corners** also work on zones and rule areas):
 
 | Command | What it does |
 |---|---|
@@ -233,10 +239,14 @@ These commands are in the right-click menu when they fit what is selected. Each 
 | **Extend Lines to Meet** | Lengthens two lines to the point where they cross |
 | **Heal Shapes…** | Closes the small gaps between the ends of lines and arcs |
 | **Simplify Polygons…** | Removes corners that hardly change the outline |
-| **Trim Shape** | Removes the part of a shape you click, up to where other shapes cross it |
-| **Extend Line or Arc** | Lengthens the end you click until it reaches the next shape |
+| **Edit Corners** | Opens a table of a polygon's or a zone's corners, to type exact positions |
+| **Trim Shape** | Starts a tool: click the part of a shape to remove, up to where other shapes cross it |
+| **Extend Line or Arc** | Starts a tool: click near the end of a line or an arc to extend it to the next shape |
 | **Merge Polygons**, **Intersect Polygons** | Makes one polygon of them all, or of the area they share |
 | **Subtract Polygons** | Cuts the others out of the one you selected last |
+
+The corners table is at the end of the **Properties** section in the **Inspector**. The corner whose row you're in is
+circled on the canvas. Press `Enter` to apply a value and go to the next corner.
 
 **Trim Shape** and **Extend Line or Arc** are also in the **Draw** menu. Point at a shape to see what a click will change.
 They stay on, so you can click one shape after another. Press `Esc` when you're done. Only shapes on the same layer count.
@@ -359,7 +369,7 @@ KiCad's tuning patterns (meanders) lengthen a track to a target: press `7` for *
 for **Tune Length of a Differential Pair**, or `9` for **Tune Skew of a Differential Pair** (or pick them near the end
 of the **Draw** menu).
 
-1. Point at a track: the card at the bottom of the canvas names its net.
+1. Point at a track: the hint card at the bottom of the canvas names its net.
 2. Click where the pattern starts, then move the pointer along the track: the meanders follow it, on the side of the
    track the pointer is on. The card shows the length (or the pair's skew) against the target, and whether it is too
    short, too long, or tuned.
@@ -383,7 +393,7 @@ place it, and each pattern is one undoable change.
 ### Placing vias
 
 **Place Vias** (`Ctrl+Shift+X`, or near the bottom of the **Draw** menu) places free-standing through vias, outside a route.
-A via in the current size follows the pointer, and the card at the bottom of the canvas shows its diameter and
+A via in the current size follows the pointer, and the hint card at the bottom of the canvas shows its diameter and
 drill; `'` / `\` step through the pre-defined via sizes. Each click places one via and readies the next.
 
 - The via snaps to the grid and to nearby tracks, pads, and copper shapes, as **Magnetic items** in KiCad. Hold
@@ -428,8 +438,12 @@ cancel. Each drag is one undo step.
    layers), **Priority** (leave it blank for the lowest unused priority), **Clearance**, **Min width**, **Pads**,
    **Relief gap**, **Spoke width**, **Fill** (**Solid** or **Hatched**), and **Name**, or click **All settings…** for
    the full dialog (see [Zone properties](#zone-properties)).
-3. Click each corner of the outline (`/` or `Shift+Space` toggles 45° or free angle; `Backspace` removes the last
-   corner). Double-click, press `End`, or click the first corner to close and fill the zone.
+3. Click each corner of the outline (`Backspace` removes the last one). Double-click, press `End`, or click the first
+   corner to close and fill the zone.
+
+The hint card at the bottom of the canvas says what the next click does. On it, choose the angles the sides can have:
+**45°**, **90°**, or **Any** (`/` or `Shift+Space` goes to the next one). [Lines and
+polygons](#drawing-graphic-shapes-and-editing-handles) use the same setting.
 
 **Rule areas**: press `Ctrl+Shift+K` (pcbnew's Draw Rule Area), or pick **Rule area** under **Kind** in the zone
 settings, and draw the outline the same way. A rule area has no net and isn't filled; under **Keep out**, choose what
@@ -573,7 +587,7 @@ Rectangles**, **Draw Circles** (`Ctrl+Shift+C`), **Draw Polygons** (`Ctrl+Shift+
 the browser reserves `Ctrl+Shift+T`), **Draw Text Boxes**, **Draw Tables**, **Draw Aligned Dimensions**, **Draw
 Orthogonal Dimensions** (`Ctrl+Shift+H`, or `Alt+Shift+H`), **Draw Center Dimensions**, **Draw Radial Dimensions**, or
 **Draw Leaders**. Pressing a shortcut starts the tool with its first point at the pointer. The menu also has **Place
-Reference Images** and **Import Graphics…** (`Ctrl+Shift+F`).
+Reference Images**, **Import Graphics…** (`Ctrl+Shift+F`), and [**Add Barcode**](#barcodes).
 
 While a drawing tool is active, a hint card at the bottom of the canvas shows the active **Layer**, line width (`−` /
 `+`, or `Ctrl+-` / `Ctrl++`), arc **Mode** (**Center, Start, End**, **Start, End, Midpoint**, **Start, End, Center**,
@@ -581,9 +595,13 @@ While a drawing tool is active, a hint card at the bottom of the canvas shows th
 shape is in progress, **Delete Last Point** (`Backspace`), **Close Outline** (polygons), and **Finish** (`End`; arcs,
 elliptical arcs, and Bézier curves), plus **Cancel** (`Esc`; reads **Done** when nothing is in progress).
 
-Shapes snap to the grid, to other items' points, and (for lines, arcs, polygons, and curves) to 45° angles. Hold
-`Shift` to disable snapping to other items' points. Hold `Ctrl` to move off the grid and free angles (for rectangles,
-circles, ellipses, and elliptical arcs, which are free by default, holding `Ctrl` constrains to 45°).
+Lines and the sides of polygons are drawn at multiples of **45°** or **90°**, or at **Any** angle: choose it on the hint
+card, or press `/` or `Shift+Space` for the next one. Zones and rule areas use the same setting, and your browser
+remembers it.
+
+Shapes snap to the grid and to other items' points. Hold `Shift` to disable snapping to other items' points. Hold `Ctrl`
+to move off the grid and to any angle (for rectangles, circles, ellipses, and elliptical arcs, which are free by default,
+holding `Ctrl` constrains to 45°).
 
 Selecting any drawn shape shows pcbnew's edit handles on the canvas. Drag a handle to reshape it (joined shapes with
 geometric constraints move along); press `Esc` during a drag to cancel. Each shape or handle drag is one undo step.
@@ -639,6 +657,23 @@ white, as the preview shows, and its black areas become filled polygons where th
 **Layer** you choose. Move **Threshold** to choose what counts as black, or turn on **Invert colors** to
 trace the light areas instead. The shapes replace the image; undo brings it back. To trace an image that isn't on the
 board, use [Import Graphics](#importing-graphics).
+
+### Barcodes
+
+**Add Barcode** in the **Draw** menu puts a QR code or another barcode on the board, for example with a web address or a
+part number. Click where its center goes, enter the text, and click **Add Barcode**. The preview shows what will be
+drawn.
+
+- **Type**: **QR Code**, **Micro QR Code** (smaller, for short texts), **Data Matrix**, **Code 128**, or **Code 39**
+  (uppercase letters, digits, and a few symbols).
+- **Error correction** (QR codes): a higher level can still be read when more of the code is damaged, but needs smaller
+  squares.
+- **Show text below** prints the encoded text under the barcode.
+- **Knockout** draws a filled box with the barcode cut out of it, for a light barcode on a dark board.
+
+Text variables such as `${REVISION}` work, and the barcode changes with them. To change a barcode, double-click it, or
+select it and press `E`. Before you order boards, scan the barcode in a [render](#images-of-the-board) or a print at full
+size: squares narrower than the manufacturer's smallest silkscreen line may not come out.
 
 ### Importing graphics
 

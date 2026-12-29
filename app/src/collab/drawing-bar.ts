@@ -15,6 +15,7 @@ import {
   isPadTool,
   isShapeEditTool,
   isTuneTool,
+  LINE_ANGLE_TOOLS,
   PCB_ANCHOR_TOOL,
   PCB_DIMENSION_TOOLS,
   PCB_DRAW_TOOLS,
@@ -28,6 +29,7 @@ import {
 } from "./drawing";
 import { shownKey } from "../shortcut-key";
 import { ARC_MODES } from "./arc-modes";
+import { PCB_BARCODE_TOOL } from "./barcode-dialog";
 import { PopupMenu, type MenuItem } from "./menu";
 import { stepHint, type Hints } from "./shape-hints";
 
@@ -61,7 +63,7 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc" | "ellipseArc" | "bezier
   point: ["Click to place a point that other items snap to", "Click to place a point that other items snap to"],
   anchor: ["Click where the footprint's anchor goes, the point that places it on a board", ""],
   trim: ["Click the part of a shape to remove, up to where other shapes cross it", ""],
-  extend: ["Click a line or an arc near the end to extend, up to the next shape", ""],
+  extend: ["Click near the end of a line or an arc to extend it to the next shape", ""],
   via: ["Click to place a via; it takes the net of any track, pad, or zone it lands on", "Choose the via's net"],
   viaStitch: [
     "Click the first corner of the stitching area",
@@ -84,6 +86,7 @@ export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
   });
   return [
     ...PCB_DRAW_TOOLS.map(item),
+    item(PCB_BARCODE_TOOL),
     // pcbnew's Import Graphics… (its dialog first: ui.ts opens it)
     item({ tool: "importGraphics", label: "Import Graphics…", key: "Ctrl+Shift+F", icon: "importGraphics" }),
     "separator",
@@ -121,6 +124,7 @@ export class DrawingHint {
   private readonly narrower: HTMLButtonElement;
   private readonly wider: HTMLButtonElement;
   private readonly arcModeBtn: HTMLButtonElement;
+  private readonly angles: HTMLElement;
   private readonly undoPoint: HTMLButtonElement;
   private readonly close: HTMLButtonElement;
   private readonly finish: HTMLButtonElement;
@@ -199,11 +203,12 @@ export class DrawingHint {
     this.arcModeBtn = button("", () => this.openArcModes());
     this.arcModeBtn.setAttribute("aria-haspopup", "menu");
     this.arcModeBtn.className = "props-menu-btn";
+    this.angles = drawing.angles.control();
     this.undoPoint = button("Delete Last Point", () => void drawing.action("deleteLastPoint"));
     this.close = button("Close Outline", () => void drawing.action("closeOutline"));
     this.finish = button("Finish", () => void drawing.action("finish"));
     this.cancel = button("Cancel", () => void drawing.action("cancel"));
-    actions.append(this.layerBtn, width, this.arcModeBtn, this.tuneSteps, this.tuneSettings, this.arrows, this.turn, this.undoPoint, this.close, this.finish, this.cancel);
+    actions.append(this.layerBtn, width, this.angles, this.arcModeBtn, this.tuneSteps, this.tuneSettings, this.arrows, this.turn, this.undoPoint, this.close, this.finish, this.cancel);
     this.el.append(this.text, this.status, actions);
     host.append(this.el);
   }
@@ -215,6 +220,7 @@ export class DrawingHint {
       if (this.menu.isOpen) this.menu.cancel();
       return;
     }
+    this.el.classList.toggle("compact", isShapeEditTool(s.tool));
     const busy = !!s.inProgress;
     const tuning = isTuneTool(s.tool);
     const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL, ...PCB_PAD_TOOLS, PCB_POINT_TOOL, PCB_ANCHOR_TOOL, ...PCB_SHAPE_EDIT_TOOLS].find((t) => t.tool === s.tool)?.label ?? "";
@@ -243,6 +249,7 @@ export class DrawingHint {
     this.arrows.hidden = !(busy && isDimensionTool(s.tool) && s.tool !== "centerDimension" && s.tool !== "leader");
     this.layerBtn.textContent = `Layer: ${s.layerName ?? ""}`;
     this.widthText.textContent = s.width !== undefined ? formatMm(s.width) : "";
+    this.angles.hidden = !LINE_ANGLE_TOOLS.has(s.tool);
     this.arcModeBtn.hidden = s.tool !== "arc";
     this.arcModeBtn.textContent = `Mode: ${ARC_MODES.find((m) => m.mode === s.arcMode)?.label ?? ""}`;
     this.undoPoint.hidden = !busy || !(LINE_TOOLS.has(s.tool) || s.tool === "viaStitch");

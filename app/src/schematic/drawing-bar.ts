@@ -10,6 +10,7 @@ import { ARC_MODES } from "../collab/arc-modes";
 import { Segmented } from "../collab/controls";
 import { PopupMenu } from "../collab/menu";
 import { SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
+import { LASSO_HINT } from "../collab/tools";
 import { ToolBar, type BarTool } from "../collab/tool-bar";
 import { iconSvg, type IconName } from "../icons";
 import type { PcbArcMode, SchDrawResult, SchDrawToolName, SchMoveKind } from "../protocol";
@@ -72,7 +73,6 @@ const MOVES: Record<SchMoveKind | "place", [string, string]> = {
   slice: ["Slice", "Click to place the cut end"],
 };
 
-const LASSO_HINT = "Lasso Select: Drag clockwise to select what is inside, or counterclockwise to select everything it touches";
 
 const EDIT_ICONS: Record<keyof EditActions, IconName> = {
   cut: "cut",
@@ -254,6 +254,16 @@ export class DrawingBar {
     this.hint.append(this.hintText, this.actions);
     this.hint.hidden = true;
     this.sync(drawing.state);
+  }
+
+  /** Esc with nothing selected or begun ends the lasso, as it ends the other tools; whether it did. */
+  leaveLasso() {
+    const { tools } = this;
+    const s = this.drawing.state;
+    if (!tools.lasso || tools.selection.length || tools.group || tools.moving || s.tool || s.pin || s.unfolding) return false;
+    tools.lasso = false;
+    this.sync();
+    return true;
   }
 
   /** The drawing tools' state changed, or what follows the pointer. */

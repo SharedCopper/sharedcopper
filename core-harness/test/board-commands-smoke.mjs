@@ -39,7 +39,8 @@ const load = (text) => {
 // (from one save: what the text above leaves out gets the same IDs in both)
 const saved = new TextDecoder().decode(core.collabSave(load(board)));
 const A = load(saved), B = load(saved);
-core.viewerSetGrid(core.viewerCreate(A, 1200, 900), 0.1 * MM, 0.1 * MM, 0, 0, true, false);
+const viewer = core.viewerCreate(A, 1200, 900);
+core.viewerSetGrid(viewer, 0.1 * MM, 0.1 * MM, 0, 0, true, false);
 const sha = (h) => createHash("sha256").update(core.collabSave(h)).digest("hex").slice(0, 16);
 const out = { checks: [] };
 const strip = (v) => JSON.parse(JSON.stringify(v ?? {}, (k, x) => (typeof x === "string" && x.length > 160 ? `<${x.length} chars>` : x)));
@@ -255,8 +256,105 @@ check("select unconnected: a part it still has to reach", names(s.selection).som
   check("an unknown command is refused", !n.ok, n);
 }
 
+// ---- The drawing tools' line angles leave the handles free
+{
+  core.viewerConfigure(viewer, JSON.stringify({ lineAngles: "45" }));
+  core.viewerSetViewport(viewer, 90 * MM, 25 * MM, 0.03 * MM, 1200, 900);
+  select(310);
+  core.pointEditBegin(A);
+  const event = (type, x, y) => J(core.pointEditEvent(A, JSON.stringify({ type, x: x * MM, y: y * MM, mods: 0 })));
+  event("motion", 105, 40);
+  event("down", 105, 40);
+  event("drag", 107, 42);
+  event("drag", 108, 43);
+  const r = event("up", 108, 43);
+  core.pointEditEnd(A);
+  const [, , w, h] = info(310).bbox;
+  check("handles: a line's end goes to any angle", near(w, 8.2 * MM) && near(h, 3.2 * MM), { w, h, r });
+  undone("handles", r);
+}
+
+// ---- Edit Corners, Copy as Text, and Increment
+{
+  const corners = (n) => J(core.boardCorners(A, typeof n === "number" ? id(n) : n));
+  const move = (n, corner, x, y) => J(core.boardCommand(A, JSON.stringify({ command: "setCorner", items: [id(n)], corner, x, y })));
+  check("menu: a polygon's corners, a text's letters", commands(430).includes("editCorners") && !commands(400).includes("editCorners") && commands(440).includes("copyAsText")
+    && !commands(440, 430).includes("copyAsText"), [commands(430), commands(440)]);
+  const c = corners(430);
+  check("corners: five, in order", c.ok && c.corners.length === 5 && c.corners[1].join() === "175000000,20100000" && c.contours.length === 1 && !c.contours[0].hole && !c.locked, c);
+  check("corners: a rectangle has none", !corners(400).ok);
+  let r = move(430, 1, 175 * MM, 15 * MM);
+  check("set corner: one change, that corner only", r.ok && kinds(r) === "modify" && corners(430).corners.map((p, i) => (p.join() === c.corners[i].join() ? "" : i)).join("") === "1"
+    && corners(430).corners[1][1] === 15 * MM, { r, now: corners(430) });
+  undone("set corner", r);
+  r = move(430, 1, 175 * MM, 20.1 * MM);
+  check("set corner: where it is already, nothing", r.ok && r.ops.length === 0, r);
+  check("set corner: one that isn't there, or no number, is refused", !move(430, 5, 0, 0).ok && !move(430, 0, null, 0).ok && !move(430, 0, 3e9, 0).ok && sha(A) === start);
+
+  const text = (...n) => J(core.boardItemsText(A, JSON.stringify(n.map(id))));
+  check("copy as text: a line for each text, nothing for the rest", text(440, 430, 101).text === "ABC\nR1", text(440, 430, 101));
+
+  const label = (s) => {
+    const p = J(core.boardSetItemProperties(A, JSON.stringify({ kiids: [id(440)], values: { Text: s } })));
+    if (!p.ok) throw new Error(p.error);
+    return p;
+  };
+  const says = () => text(440).text;
+  const back = label("TP9");
+  for (const [delta, want] of [[1, "TP10"], [-1, "TP9"], [-1, "TP8"]]) {
+    const a = take("increment", 440, 430);
+    r = J(core.boardCommand(A, JSON.stringify({ command: "increment", items: a.items, delta })));
+    check(`increment by ${delta}: ${want}`, a.items.length === 1 && r.ok && kinds(r) === "modify" && says() === want, { a, r, says: says() });
+  }
+  check("menu: a text with a number can count", commands(440).includes("increment") && !commands(430).includes("increment"));
+  J(core.collabApply(A, JSON.stringify([{ kind: "modify", kiid: id(440), state: back.ops[0].before }]), false));
+  check("the text is as it was", sha(A) === start);
+}
+
+// ---- Barcodes (core-harness/src/barcode_properties.cpp)
+let sticker;
+{
+  const ask = (r) => J(core.boardBarcodeProperties(A, JSON.stringify(r)));
+  const set = (r) => J(core.boardSetBarcodeProperties(A, JSON.stringify(r)));
+  const preview = (controls) => J(core.boardBarcodePreview(A, JSON.stringify({ controls })));
+  const d = ask({ x: 70 * MM, y: 90 * MM, layer: F_SILK });
+  const c = d.controls;
+  check("barcode: a new one is a 10 mm QR code there, on the active layer", d.ok && c.kind === "qr" && c.width === 10 * MM && c.height === 10 * MM
+    && c.x === 70 * MM && c.y === 90 * MM && c.layer === F_SILK && c.text === "" && d.layers.some((l) => l.id === F_SILK), d);
+  check("barcode: nothing to encode is refused, with nothing changed", set({ controls: c }).error === "Enter the text to encode." && sha(A) === start, set({ controls: c }));
+  const qr = { ...c, text: "https://example.com/board/1", showText: false };
+  const p = preview(qr);
+  check("barcode: the preview is what it draws, 10 mm wide around its middle", p.ok && /^M-?\d/.test(p.path) && p.path.endsWith("Z")
+    && [p.box[2], p.box[3]].every((v) => near(v, 10 * MM, 20_000)) && near(p.box[0], -5 * MM, 20_000), { box: p.box, error: p.error });
+  const long = preview({ ...qr, kind: "microQr" });
+  check("barcode: a text that is too long says why", !long.ok && long.error.length > 5, long);
+  check("barcode: a size of zero is refused", !preview({ ...qr, width: 0 }).ok);
+  let r = set({ controls: qr });
+  check("barcode: added", r.ok && r.ops.length === 1 && r.ops[0].kind === "add" && r.kiid && info(r.kiid)?.class === "BARCODE", { ...r, info: info(r.kiid ?? "") });
+  undone("add barcode", r);
+  sticker = (h = A) => J(core.boardSetBarcodeProperties(h, JSON.stringify({ controls: qr })));
+
+  // Another kind, turned, with its text, on a board that has it
+  r = sticker();
+  const kiid = r.kiid;
+  const had = sha(A);
+  const line = { ...ask({ kiid }).controls, text: "SC-0042", kind: "code128", width: 30 * MM, height: 6 * MM, rotation: 90, showText: true, textSize: 1.5 * MM, knockout: true, marginX: 1 * MM, marginY: 2 * MM };
+  const m = set({ kiid, controls: line });
+  const now = ask({ kiid }).controls;
+  check("barcode: every control is kept", m.ok && m.ops.length === 1 && m.ops[0].kind === "modify" && Object.keys(line).every((k) => now[k] === line[k]), { m, now, line });
+  const [, , w, h] = info(kiid).bbox;
+  check("barcode: turned, it is taller than wide", h >= 30 * MM && w < 20 * MM, { w, h });
+  const bad = set({ kiid, controls: { ...line, kind: "code39", text: "\u00e9" } });
+  check("barcode: a letter Code 39 doesn't have changes nothing", !bad.ok && ask({ kiid }).controls.kind === "code128", bad);
+  J(core.collabApply(A, JSON.stringify([{ kind: "modify", kiid, state: m.ops[0].before }]), false));
+  check("barcode: undo gives the first one back", sha(A) === had);
+  J(core.collabApply(A, JSON.stringify([{ kind: "remove", kiid }]), false));
+  check("barcode: and the board without it", sha(A) === start);
+}
+
 // ---- A board with what the commands make, for KiCad to read
 {
+  sticker();
   const done = [];
   const keep = (action, picked, request) => {
     const a = take(action, ...picked);

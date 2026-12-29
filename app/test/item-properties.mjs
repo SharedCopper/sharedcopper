@@ -115,7 +115,7 @@ async function select(p, kiids) {
   await ev(p, (k) => window.sharedcopper.collab.tool.select(k), kiids);
   await p.page.waitForFunction((n) => window.sharedcopper.collab.itemProperties.kiids.length === n, kiids.length, { timeout: 30000 });
   const details = p.page.locator("#all-props");
-  if (!(await details.evaluate((d) => d.open))) await details.locator("summary").click();
+  if (!(await details.evaluate((d) => d.open))) await details.locator("> summary").click();
   await p.page.waitForFunction((n) => {
     const ip = window.sharedcopper.collab.itemProperties;
     return ip.kiids.length === n && ip.shown.length > 0 && document.querySelector("#all-props .props-title");
@@ -510,8 +510,8 @@ try {
     const phone = await open("Phone", board.url, { width: 390, height: 844 }, true);
     await ev(phone, (k) => window.sharedcopper.collab.tool.select([k]), footprints[0].kiid);
     const details = phone.page.locator("#all-props");
-    await details.locator("summary").scrollIntoViewIfNeeded();
-    if (!(await details.evaluate((d) => d.open))) await details.locator("summary").tap();
+    await details.locator("> summary").scrollIntoViewIfNeeded();
+    if (!(await details.evaluate((d) => d.open))) await details.locator("> summary").tap();
     await phone.page.waitForFunction(() => window.sharedcopper.collab.itemProperties.shown.length > 0, null, { timeout: 30000 });
     await phone.page.waitForTimeout(400);
     const fit = await ev(phone, () => {

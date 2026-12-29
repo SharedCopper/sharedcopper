@@ -740,7 +740,7 @@ json drawState( ZONE_DRAW* aDraw )
         j["points"] = chainJson( aDraw->mgr.GetLockedInPoints() );
         j["leader"] = chainJson( aDraw->mgr.GetLeaderLinePoints() );
         j["loop"] = chainJson( aDraw->mgr.GetLoopLinePoints() );
-        j["mode"] = aDraw->mgr.GetLeaderMode() == LEADER_MODE::DIRECT ? "free" : "45";
+        j["mode"] = SHAREDCOPPER::LeaderModeName( aDraw->mgr.GetLeaderMode() );
     }
 
     return j;
@@ -1125,7 +1125,7 @@ std::string SHAREDCOPPER::ZoneDrawBegin( int aBoard, double aX, double aY, const
     if( cfg.is_object() && cfg.contains( "priority" ) )
         draw->ownPriority = true;
 
-    draw->mgr.SetLeaderMode( cfg.value( "mode", "45" ) == "free" ? LEADER_MODE::DIRECT : LEADER_MODE::DEG45 );
+    draw->mgr.SetLeaderMode( LeaderMode( cfg.value( "mode", "45" ) ) );
     draw->mgr.AddPoint( snap( aBoard, aX, aY, 0 ) );
     ZONE_DRAW* d = draw.get();
     g_draws[aBoard] = std::move( draw );
@@ -1217,6 +1217,18 @@ std::string SHAREDCOPPER::ZoneDrawCancel( int aBoard )
 }
 
 
+LEADER_MODE SHAREDCOPPER::LeaderMode( const std::string& aName )
+{
+    return aName == "free" ? LEADER_MODE::DIRECT : aName == "90" ? LEADER_MODE::DEG90 : LEADER_MODE::DEG45;
+}
+
+
+const char* SHAREDCOPPER::LeaderModeName( LEADER_MODE aMode )
+{
+    return aMode == LEADER_MODE::DIRECT ? "free" : aMode == LEADER_MODE::DEG90 ? "90" : "45";
+}
+
+
 std::string SHAREDCOPPER::ZoneDrawMode( int aBoard, const std::string& aMode )
 {
     auto it = g_draws.find( aBoard );
@@ -1224,7 +1236,7 @@ std::string SHAREDCOPPER::ZoneDrawMode( int aBoard, const std::string& aMode )
     if( it == g_draws.end() )
         return drawState( nullptr ).dump();
 
-    it->second->mgr.SetLeaderMode( aMode == "free" ? LEADER_MODE::DIRECT : LEADER_MODE::DEG45 );
+    it->second->mgr.SetLeaderMode( LeaderMode( aMode ) );
     return drawState( it->second.get() ).dump();
 }
 

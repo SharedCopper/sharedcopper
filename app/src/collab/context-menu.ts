@@ -7,6 +7,7 @@
 import type { CoreClient } from "../client";
 import type { HitItem, ItemInfo, PointEditCorner } from "../protocol";
 import type { BoardView } from "../view";
+import { BARCODE_CLASS } from "./barcode-dialog";
 import type { BoardCommands, CommandMenus } from "./board-commands";
 import { constraintMenu, type ConstraintTool } from "./constraints";
 import type { PlaceTool } from "./footprints";
@@ -53,6 +54,8 @@ export interface ContextMenuDeps {
   openDimensionProperties(kiid: string): void;
   /** pcbnew's Properties of a reference image: its Reference Image Properties dialog (image-dialog.ts). */
   openImageProperties(kiid: string): void;
+  /** pcbnew's Properties of a barcode (barcode-dialog.ts). */
+  openBarcodeProperties(kiid: string): void;
   /** pcbnew's Convert to Outlines… on an image. */
   imageToOutlines(kiid: string): void;
   /** Copy Courtyard to Edge.Cuts: the footprints' courtyard shapes copied onto Edge.Cuts (a board outline) */
@@ -606,8 +609,9 @@ export class BoardContextMenu {
     const items: MenuItem[] = drawing
       ? [
           { id: "finish", label: zoneTool.cutoutOf ? "Close Cutout" : "Close & Fill Zone", key: "End", accel: "", icon: "check" },
-          { id: "undo-corner", label: "Undo Last Corner", key: "Bksp", accel: "", icon: "undo" },
-          { id: "toggle-mode", label: `Switch to ${zoneTool.mode === "free" ? "45°" : "Free"} Angle`, key: "/", icon: "swap" },
+          { id: "undo-corner", label: "Delete Last Point", key: "Bksp", accel: "", icon: "undo" },
+          "separator",
+          ...zoneTool.angles.menuItems(),
           "separator",
           { id: "cancel", label: zoneTool.cutoutOf ? "Cancel Cutout" : "Cancel Zone", key: "Esc", accel: "", danger: true, icon: "close" },
         ]
@@ -627,7 +631,7 @@ export class BoardContextMenu {
       onChoose: (id) => {
         if (id === "finish") void zoneTool.finish();
         else if (id === "undo-corner") void zoneTool.undoCorner();
-        else if (id === "toggle-mode") void zoneTool.toggleMode();
+        else if (zoneTool.angles.choose(id)) return;
         else if (id === "cancel") void zoneTool.cancel();
         else if (id === "fill-zones") this.deps.fillZones(false);
         else if (id === "unfill-zones") this.deps.fillZones(true);
@@ -678,6 +682,7 @@ export class BoardContextMenu {
         else if (target && !Array.isArray(target) && TEXT_CLASSES.has(target.class)) this.deps.openTextProperties(target.kiid);
         else if (target && !Array.isArray(target) && DIMENSION_CLASSES.has(target.class)) this.deps.openDimensionProperties(target.kiid);
         else if (target && !Array.isArray(target) && target.class === REFERENCE_IMAGE_CLASS) this.deps.openImageProperties(target.kiid);
+        else if (target && !Array.isArray(target) && target.class === BARCODE_CLASS) this.deps.openBarcodeProperties(target.kiid);
         // A via stitch's (or one of its vias'): Via Stitching Properties
         else if (target && !Array.isArray(target) && target.stitch) this.deps.stitch.open(target.stitch.kiid);
         else if (target && !Array.isArray(target) && target.class === "ZONE") this.deps.zones.properties(target.kiid);

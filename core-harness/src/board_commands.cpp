@@ -15,14 +15,22 @@
 #include <board_commit.h>
 #include <board_design_settings.h>
 #include <footprint.h>
+#include <increment.h>
 #include <netinfo.h>
+#include <pad.h>
 #include <pcb_shape.h>
+#include <pcb_table.h>
+#include <pcb_tablecell.h>
+#include <pcb_text.h>
+#include <pcb_textbox.h>
 #include <pcb_track.h>
 #include <tools/convert_ops.h>
 #include <tools/pcb_selection.h>
 #include <tools/pcb_selection_conditions.h>
 #include <tools/shape_edit_ops.h>
 #include <zone.h>
+
+#include <geometry/shape_poly_set.h>
 
 #include <cmath>
 #include <functional>
@@ -47,6 +55,73 @@ std::string err( const std::string& aMessage )
 }
 
 
+/// What EDIT_TOOL::Increment() makes of a text, or in the footprint editor of a pad's number: nothing when there is
+/// nothing in it to count up.
+std::optional<wxString> incremented( BOARD_ITEM* aItem, bool aInFootprint, int aDelta )
+{
+    STRING_INCREMENTER incrementer;
+    incrementer.SetSkipIOSQXZ( true );
+
+    if( aItem->Type() == PCB_TEXT_T )
+        return incrementer.Increment( static_cast<PCB_TEXT*>( aItem )->GetText(), aDelta, 0 );
+
+    if( aItem->Type() == PCB_PAD_T && aInFootprint && static_cast<PAD*>( aItem )->CanHaveNumber() )
+        return incrementer.Increment( static_cast<PAD*>( aItem )->GetNumber(), aDelta, 0 );
+
+    return std::nullopt;
+}
+
+
+/// The outline "Edit Corners" is for (itemHasEditableCorners(), PCB_VERTEX_EDITOR_PANE::getPoly()), or null
+SHAPE_POLY_SET* cornersOf( BOARD_ITEM* aItem )
+{
+    if( aItem && aItem->Type() == PCB_ZONE_T && !static_cast<ZONE*>( aItem )->IsTeardropArea() )
+        return static_cast<ZONE*>( aItem )->Outline();
+
+    if( aItem && aItem->IsType( { PCB_SHAPE_LOCATE_POLY_T } ) )
+        return &static_cast<PCB_SHAPE*>( aItem )->GetPolyShape();
+
+    return nullptr;
+}
+
+
+/// getItemText() of EDIT_TOOL::copyToClipboardAsText()
+wxString textOf( const BOARD_ITEM& aItem )
+{
+    switch( aItem.Type() )
+    {
+    case PCB_TEXT_T:
+    case PCB_FIELD_T:
+    case PCB_DIM_ALIGNED_T:
+    case PCB_DIM_LEADER_T:
+    case PCB_DIM_CENTER_T:
+    case PCB_DIM_RADIAL_T:
+    case PCB_DIM_ORTHOGONAL_T: return static_cast<const PCB_TEXT&>( aItem ).GetShownText( FOR_CANVAS );
+
+    case PCB_TEXTBOX_T:
+    case PCB_TABLECELL_T: return static_cast<const PCB_TEXTBOX&>( aItem ).GetShownText( FOR_CANVAS );
+
+    case PCB_TABLE_T:
+    case PCB_DRILL_CHART_T:
+    case PCB_STACKUP_TABLE_T:
+    {
+        const PCB_TABLE& table = static_cast<const PCB_TABLE&>( aItem );
+        wxString         s;
+
+        for( int row = 0; row < table.GetRowCount(); ++row )
+        {
+            for( int col = 0; col < table.GetColCount(); ++col )
+                s << ( col ? "\t" : row ? "\n" : "" ) << table.GetCell( row, col )->GetShownText( FOR_CANVAS );
+        }
+
+        return s;
+    }
+
+    default: return wxEmptyString;
+    }
+}
+
+
 /// The menus' conditions: EDIT_TOOL::Init(), makeShapeModificationMenu(), makeRoutingToolsMenu(), CONVERT_TOOL::Init()
 json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
 {
@@ -65,6 +140,10 @@ json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
                                       PCB_TEXT_T,                 PCB_BARCODE_T };
     static const TYPES polyTypes = { PCB_ZONE_T, PCB_SHAPE_LOCATE_POLY_T, PCB_SHAPE_LOCATE_RECT_T,
                                      PCB_SHAPE_LOCATE_ELLIPSE_T, PCB_SHAPE_LOCATE_ELLIPSE_ARC_T };
+
+    static const TYPES textTypes = { PCB_FIELD_T,       PCB_TEXT_T,          PCB_TEXTBOX_T,         PCB_DIM_ALIGNED_T,
+                                     PCB_DIM_LEADER_T,  PCB_DIM_CENTER_T,    PCB_DIM_RADIAL_T,      PCB_DIM_ORTHOGONAL_T,
+                                     PCB_TABLE_T,       PCB_DRILL_CHART_T,   PCB_STACKUP_TABLE_T,   PCB_TABLECELL_T };
 
     json out = json::array();
 
@@ -85,6 +164,7 @@ json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
     const int  count = aSelection.Size();
     int        swappable = 0, tracks = 0, straight = 0;
     bool       mirrorable = false, simplifiable = false, net = false, chain = false, generated = false;
+    bool       numbered = false;
 
     for( EDA_ITEM* item : aSelection )
     {
@@ -96,6 +176,7 @@ json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
         straight += item->Type() == PCB_TRACE_T;
         tracks += item->Type() == PCB_TRACE_T || item->Type() == PCB_ARC_T;
         generated |= item->Type() == PCB_GENERATOR_T;
+        numbered |= incremented( static_cast<BOARD_ITEM*>( item ), inFootprint, 1 ).has_value();
         simplifiable |= item->IsType( { PCB_SHAPE_LOCATE_POLY_T } )
                         || ( item->Type() == PCB_ZONE_T && !static_cast<ZONE*>( item )->IsTeardropArea() );
 
@@ -122,6 +203,10 @@ json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
     add( anyPolys, { "convertToLines" } );
     add( only( { PCB_PAD_T, PCB_SHAPE_T } ), { "outsetItems" } );
     add( count == 1 && only( toArcTypes ), { "convertToArc" } );
+
+    add( count == 1 && simplifiable, { "editCorners" } );
+    add( only( textTypes ), { "copyAsText" } );
+    add( numbered, { "increment", "decrement" } );
 
     if( inFootprint )
         return out;
@@ -156,6 +241,61 @@ std::string SHAREDCOPPER::BoardCommandState( int aBoard )
         return err( "no board is shown" );
 
     return json{ { "ok", true }, { "commands", commandsFor( board, *selection ) } }.dump();
+}
+
+
+std::string SHAREDCOPPER::BoardCorners( int aBoard, const std::string& aKiid )
+{
+    BOARD*      board = GetBoard( aBoard );
+    BOARD_ITEM* item = board ? board->ResolveItem( KIID( aKiid ), true ) : nullptr;
+
+    if( const SHAPE_POLY_SET* poly = cornersOf( item ) )
+    {
+        json corners = json::array(), starts = json::array();
+        int  n = 0, outline = -1, contour = -1;
+
+        for( auto it = poly->CIterateWithHoles(); it; ++it, ++n )
+        {
+            if( it.GetIndex().m_polygon != outline || it.GetIndex().m_contour != contour )
+            {
+                outline = it.GetIndex().m_polygon;
+                contour = it.GetIndex().m_contour;
+                starts.push_back( { { "at", n }, { "hole", contour > 0 } } );
+            }
+
+            corners.push_back( { it->x, it->y } );
+        }
+
+        return json{ { "ok", true }, { "corners", corners }, { "contours", starts }, { "locked", item->IsLocked() } }.dump();
+    }
+
+    return json{ { "ok", false }, { "error", "This item has no corners to edit." } }.dump();
+}
+
+
+std::string SHAREDCOPPER::BoardItemsText( int aBoard, const std::string& aKiids )
+{
+    BOARD*                   board = GetBoard( aBoard );
+    std::vector<BOARD_ITEM*> items;
+
+    if( !board )
+        return err( "bad board handle" );
+
+    if( std::string why = ItemsOf( board, json{ { "items", json::parse( aKiids, nullptr, false ) } }, items ); !why.empty() )
+        return err( why );
+
+    wxString text;
+
+    for( const BOARD_ITEM* item : items )
+    {
+        wxString one = textOf( *item );
+        one.Trim( false ).Trim( true );
+
+        if( !one.IsEmpty() )
+            text << ( text.IsEmpty() ? "" : "\n" ) << one;
+    }
+
+    return json{ { "ok", true }, { "text", utf8( text ) } }.dump();
 }
 
 
@@ -415,6 +555,66 @@ std::string SHAREDCOPPER::BoardCommand( int aBoard, const std::string& aJson )
         edit = [&]( BOARD_COMMIT& c )
         {
             SwapItemPositions( items, layer, c );
+        };
+    }
+    else if( command == "increment" ) // EDIT_TOOL::Increment
+    {
+        const int delta = req.contains( "delta" ) && req["delta"] == -1 ? -1 : 1;
+
+        message = delta > 0 ? _( "Increment" ) : _( "Decrement" );
+        edit = [&, delta]( BOARD_COMMIT& c )
+        {
+            for( BOARD_ITEM* item : items )
+            {
+                std::optional<wxString> next = incremented( item, footprint != nullptr, delta );
+
+                if( !next )
+                    continue;
+
+                c.Modify( item );
+
+                if( item->Type() == PCB_PAD_T )
+                    static_cast<PAD*>( item )->SetNumber( *next );
+                else
+                    static_cast<PCB_TEXT*>( item )->SetText( *next );
+            }
+        };
+    }
+    else if( command == "setCorner" ) // PCB_VERTEX_EDITOR_PANE::OnGridCellChange
+    {
+        SHAPE_POLY_SET* poly = items.size() == 1 ? cornersOf( items.front() ) : nullptr;
+        const int       corner = req.contains( "corner" ) && req["corner"].is_number_integer() ? req["corner"].get<int>() : -1;
+
+        if( !poly || corner < 0 || corner >= poly->TotalVertices() )
+            return err( "This corner isn't there any more." );
+
+        for( const char* key : { "x", "y" } )
+        {
+            // (KiCad's coordinates end at about two metres)
+            if( !req.contains( key ) || !req[key].is_number() || std::abs( req[key].get<double>() ) > 2e9 )
+                return err( "Enter a position within 2000 mm." );
+        }
+
+        const VECTOR2I to( KiROUND( req["x"].get<double>() ), KiROUND( req["y"].get<double>() ) );
+
+        message = _( "Edit Vertex" );
+        edit = [&, poly, corner, to]( BOARD_COMMIT& c )
+        {
+            if( poly->CVertex( corner ) == to )
+                return;
+
+            BOARD_ITEM* item = items.front();
+
+            c.Modify( item );
+            poly->SetVertex( corner, to );
+
+            if( item->Type() == PCB_ZONE_T )
+            {
+                ZONE* zone = static_cast<ZONE*>( item );
+                zone->UnFill();
+                zone->SetNeedRefill( true );
+                zone->HatchBorder();
+            }
         };
     }
     else if( command == "trackLayer" ) // EDIT_TOOL::ChangeTrackLayer

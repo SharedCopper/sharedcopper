@@ -39,7 +39,8 @@ KiCad's eeschema selection and move tools run directly in the browser:
   to open eeschema's clarification menu (`1`–`9` picks an item, `A` selects all, `M` shows more choices, `Esc`
   cancels).
 - **Lasso Select**: click it in the toolbar, then drag around the items. Draw the outline clockwise to select only what
-  is completely inside it, or counterclockwise to select everything it touches.
+  is completely inside it, or counterclockwise to select everything it touches. Press `Esc` or click **Select** to go
+  back to boxes.
 - **Selection Filter**: use the **Selection Filter** chips in the right dock (**All items**, **Rule Areas**,
   **Symbols**, **Pins**, **Wires**, **Labels**, **Graphics**, **Images**, **Text**, **Other items**, **Locked items**)
   to filter clicks and boxes. Chips flash when a click hits only filtered-out items.

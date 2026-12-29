@@ -21,6 +21,7 @@
 #include "pcb_constraints.h"
 #include "point_edit.h"
 #include "selection.h"
+#include "zones.h"
 
 #include <board.h>
 #include <board_design_settings.h>
@@ -42,6 +43,7 @@
 #include <pcb_draw_panel_gal.h>
 #include <pcb_painter.h>
 #include <pcb_view.h>
+#include <footprint_editor_settings.h>
 #include <pcbnew_settings.h>
 #include <project.h>
 #include <project/net_settings.h>
@@ -1347,6 +1349,18 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
         }
 
         updateRatsnest( *v );
+    }
+
+    if( j.contains( "lineAngles" ) && j["lineAngles"].is_string() )
+    {
+        // Both editors' own: the tools read the one of the editor they are in (PCB_TOOL_BASE::GetAngleSnapMode())
+        const LEADER_MODE mode = LeaderMode( j["lineAngles"].get<std::string>() );
+
+        if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
+            cfg->m_AngleSnapMode = mode;
+
+        if( FOOTPRINT_EDITOR_SETTINGS* cfg = GetAppSettings<FOOTPRINT_EDITOR_SETTINGS>( "fpedit" ) )
+            cfg->m_AngleSnapMode = mode;
     }
 
     if( j.contains( "snap" ) && j["snap"].is_object() )

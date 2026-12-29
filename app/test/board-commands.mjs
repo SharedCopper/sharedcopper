@@ -14,6 +14,11 @@
 //   B8 Outsets…, Lines…, and Tracks…, with their layers
 //   B9 Alt+S: two parts change places
 //   B10 on a phone's width the dialogs fit
+//   B11 Trim Shape, and Extend Line or Arc: tools that stay on
+//   B12 the lasso: clockwise and counterclockwise
+//   B13 lines at 45°, 90°, or any angle: one setting for lines and zones
+//   B14 Add Barcode, and Barcode Properties (E)
+//   B15 Edit Corners, Copy as Text, and Increase and Decrease Number
 //
 //   node board-commands.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --out <dir>
 //                           [--renderer cairo|webgpu] [--only B4]
@@ -96,7 +101,7 @@ const info = (p, kiid) => ev(p, (k) => window.sharedcopper.collab.info(k), typeo
 /** Every item of the board, by the end of its KIID or (a new one) all of it, with its class and layer. */
 const items = async (p) => {
   const text = await ev(p, () => window.sharedcopper.collab.boardText());
-  return [...text.matchAll(/\n\t\((segment|arc|via|gr_line|gr_arc|gr_rect|gr_poly|zone|footprint)\b[\s\S]*?\n\t\)/g)].map(([t, kind]) => ({
+  return [...text.matchAll(/\n\t\((segment|arc|via|gr_line|gr_arc|gr_rect|gr_poly|zone|footprint|barcode)\b[\s\S]*?\n\t\)/g)].map(([t, kind]) => ({
     kind,
     kiid: t.match(/\(uuid "([^"]+)"\)/)?.[1],
     layer: t.match(/\(layers? "([^"]+)"/)?.[1],
@@ -431,6 +436,224 @@ try {
     await alice.page.locator("#tool-select").click();
   }
 
+  if (wanted("B12")) {
+    await zoomTo(alice, 110, 10, 80);
+    await select(alice);
+    /** The mouse along @a path (mm), its button down; then what is selected, once @a last is (or in 5 s). */
+    const around = async (picture, last, ...path) => {
+      const [first, ...rest] = await Promise.all(path.map(([x, y]) => at(alice, x, y)));
+      await alice.page.mouse.move(first.x, first.y);
+      await alice.page.mouse.down();
+      for (const q of rest) await alice.page.mouse.move(q.x, q.y, { steps: 8 });
+      await alice.page.waitForTimeout(200);
+      if (picture) await shot(alice, picture);
+      await alice.page.mouse.up();
+      await alice.page.waitForFunction((k) => !window.sharedcopper.collab.tool.box && window.sharedcopper.collab.tool.selection.includes(k), id(last), { timeout: 5000 }).catch(() => {});
+      await ev(alice, () => window.sharedcopper.collab.tool.settledSelection());
+      return selectedNumbers(alice);
+    };
+    const pressed = (id) => alice.page.locator(`#${id}`).getAttribute("aria-pressed");
+    const hint = alice.page.locator(".step-hint:not([hidden])");
+    await alice.page.locator("#tool-lasso").click();
+    const says = await hint.textContent();
+    const on = [await pressed("tool-lasso"), await pressed("tool-select")].join();
+    // Clockwise around 400 (130..140, 20..30), with a corner of 401
+    const inside = await around("lasso", 400, [128, 18], [142, 18], [142, 32], [128, 32], [128, 20]);
+    // The other way around what is between them: both have a corner in it. (Nothing selected first: a drag that starts
+    // within the grip margin of a selected item moves that item, as in KiCad)
+    await select(alice);
+    const touched = await around("", 401, [141, 22], [134, 22], [134, 31], [141, 31], [141, 24]);
+    await alice.page.keyboard.press("x");
+    await alice.page.locator('#tool-route[aria-pressed="true"]').waitFor();
+    await alice.page.waitForTimeout(300);
+    await alice.page.keyboard.press("Escape");
+    await alice.page.locator('#tool-route[aria-pressed="false"]').waitFor();
+    const kept = await pressed("tool-lasso");
+    // Esc: the selection first, then the lasso
+    await select(alice, 400);
+    await alice.page.keyboard.press("Escape");
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.tool.selection.length);
+    const still = await pressed("tool-lasso");
+    await alice.page.keyboard.press("Escape");
+    step("B12 the lasso: clockwise takes what is inside, counterclockwise what it touches", {
+      says: /clockwise.*counterclockwise.*Done/s.test(says.trim()),
+      on: on === "true,false",
+      inside: inside.includes(400) && !inside.includes(401),
+      touched: touched.includes(400) && touched.includes(401),
+      kept: kept === "true" && still === "true",
+      done: (await pressed("tool-lasso")) === "false" && (await pressed("tool-select")) === "true" && (await hint.count()) === 0,
+    }, { says, on, inside, touched, kept });
+    await select(alice);
+  }
+
+  if (wanted("B13")) {
+    await zoomTo(alice, 60, 80, 60);
+    const angle = (name) => alice.page.locator('.board-draw-hint [role="radio"], .step-hint:not([hidden]) [role="radio"]').filter({ hasText: name });
+    const chosen = () => alice.page.locator('.step-hint:not([hidden]) [aria-checked="true"]').textContent();
+    const idle = () => ev(alice, () => window.sharedcopper.collab.drawing.idle());
+    const click = async (x, y, n = 1) => {
+      const q = await pointAt(alice, x, y);
+      await alice.page.mouse.click(q.x, q.y, { clickCount: n });
+      await idle();
+    };
+    const lines = async () => [...(await ev(bob, () => window.sharedcopper.collab.boardText())).matchAll(/\(gr_line\s+\(start (\S+) (\S+)\)\s+\(end (\S+) (\S+)\)/g)].map((m) => m.slice(1).map(Number));
+    const drawn = {};
+    const pick = { "45°": [], "90°": [], Any: [] };
+    for (const name of Object.keys(pick)) {
+      await alice.page.locator("#tool-draw").click();
+      await alice.page.locator('[role="menu"] [data-id="line"]').click();
+      await idle();
+      await angle(name).first().click();
+      const were = (await lines()).map(String);
+      const before = were.length;
+      await click(70, 90);
+      await click(80, 93.3);
+      if (name === "45°") await shot(alice, "line-angles");
+      await alice.page.keyboard.press("Escape");
+      await idle();
+      await alice.page.keyboard.press("Escape");
+      await settled([alice, bob]);
+      const all = await lines();
+      drawn[name] = { n: all.length - before, slope: all.filter((l) => !were.includes(String(l))).map(([a, b, c, d]) => [Math.abs(c - a), Math.abs(d - b)]) };
+      while ((await lines()).length > before) {
+        await ev(alice, () => window.sharedcopper.collab.session.undo());
+        await settled([alice, bob]);
+      }
+    }
+    const level = ([x, y]) => x < 1e-6 || y < 1e-6;
+    // The same setting is the zone tool's; / takes the next one
+    await alice.page.keyboard.press("z");
+    await alice.page.waitForTimeout(200);
+    const zoneHint = (await alice.page.locator(".step-hint:not([hidden])").textContent()).trim();
+    const same = await chosen();
+    await alice.page.keyboard.press("/");
+    const next = await chosen();
+    await shot(alice, "zone-hint");
+    await alice.page.keyboard.press("Escape");
+    step("B13 lines at 45°, 90°, or any angle: one setting, for zones too", {
+      at45: drawn["45°"].slope.length > 0 && drawn["45°"].slope.every((s) => level(s) || Math.abs(s[0] - s[1]) < 1e-6),
+      at90: drawn["90°"].slope.length > 0 && drawn["90°"].slope.every(level),
+      any: drawn.Any.slope.length === 1 && !level(drawn.Any.slope[0]) && Math.abs(drawn.Any.slope[0][0] - drawn.Any.slope[0][1]) > 1,
+      zone: zoneHint.startsWith("Draw Zone: Click the first corner"),
+      same: same === "Any",
+      next: next === "45°",
+      over: (await alice.page.locator(".step-hint:not([hidden])").count()) === 0,
+    }, { drawn, zoneHint, same, next });
+  }
+
+  if (wanted("B14")) {
+    const d = alice.page.locator("#barcode-props");
+    const kind = (name) => d.getByRole("radio", { name, exact: true });
+    const note = d.locator(".barcode-note");
+    const field = (name) => d.locator(`[data-control="${name}"]`);
+    const drawnPath = () => d.locator(".barcode-preview path").getAttribute("d");
+    await zoomTo(alice, 60, 80, 60);
+    let first;
+    await change("B14 Draw > Add Barcode: a click, its text, and it is there, selected", async () => {
+      await alice.page.locator("#tool-draw").click();
+      await alice.page.locator('[role="menu"] [data-id="barcode"]').click();
+      await alice.page.locator(".step-hint:not([hidden])", { hasText: "center of the barcode" }).waitFor();
+      const q = await pointAt(alice, 80, 95);
+      await alice.page.mouse.click(q.x, q.y);
+      await d.waitFor();
+      first = { empty: await note.textContent(), focus: await field("text").evaluate((e) => e === document.activeElement) };
+      await field("text").fill("https://example.com/board/1");
+      await alice.page.waitForFunction(() => document.querySelector("#barcode-props .barcode-note").textContent === "");
+      first.preview = (await drawnPath()).length;
+      await shot(alice, "barcode");
+      // Micro QR can't hold it
+      await kind("Micro QR Code").click();
+      await alice.page.waitForFunction(() => document.querySelector("#barcode-props .barcode-note").textContent !== "");
+      first.long = await note.textContent();
+      first.high = await kind("High").isDisabled();
+      first.square = (await d.getByLabel("Size", { exact: true }).isVisible()) && !(await field("height").isVisible());
+      await ok(d);
+      await d.locator(".dlg-error:not(:empty)").waitFor();
+      await kind("QR Code").click();
+      await ok(d);
+      await d.waitFor({ state: "hidden" });
+    }, async (now, was) => ({
+      added: count(now, "barcode") === count(was, "barcode") + 1,
+      selected: (await selected(alice)).join() === now.find((i) => i.kind === "barcode")?.kiid,
+      empty: first.empty === "Enter the text to encode.",
+      focus: first.focus,
+      preview: first.preview > 500,
+      long: first.long.length > 5,
+      high: first.high,
+      square: first.square,
+    }));
+    // Another: it starts as the last one was; E changes it
+    await ev(alice, () => window.sharedcopper.collab.session.redo());
+    await settled([alice, bob]);
+    const kiid = (await items(bob)).find((i) => i.kind === "barcode").kiid;
+    await ev(alice, (k) => window.sharedcopper.collab.select([k]), kiid);
+    await change("B14 E: a barcode's properties", async () => {
+      await alice.page.keyboard.press("e");
+      await d.waitFor();
+      await field("text").fill("SC-0042");
+      await kind("Code 128").click();
+      await field("width").fill("30");
+      await field("height").fill("6");
+      if ((await field("showText").getAttribute("aria-checked")) !== "true") await field("showText").click();
+      await field("knockout").click();
+      await alice.page.waitForTimeout(300);
+      await shot(alice, "barcode-128");
+      await ok(d);
+      await d.waitFor({ state: "hidden" });
+    }, async () => {
+      const text = await ev(bob, () => window.sharedcopper.collab.boardText());
+      const it = text.match(/\n\t\(barcode[\s\S]*?\n\t\)/)?.[0] ?? "";
+      return { text: it.includes('"SC-0042"'), kind: /code128/i.test(it), size: /\(size 30 6\)/.test(it), knockout: /knockout/.test(it) };
+    });
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await settled([alice, bob]);
+  }
+
+  if (wanted("B15")) {
+    const entryOf = (corner, axis) => alice.page.locator(`#all-props .corners input[aria-label="Corner ${corner} ${axis}, mm"]`);
+    const outline = async () => (await ev(bob, () => window.sharedcopper.collab.boardText())).match(/\(gr_poly\s+\(pts\s+([\s\S]*?)\n\t\t\)/)[1].replace(/\s+/g, " ").trim();
+    await zoomTo(alice, 150, 5, 60);
+    await select(alice, 430);
+    let first;
+    await change("B15 Modify Shapes > Edit Corners: a table; an entry moves that corner", async () => {
+      await menu(alice, 180, 25, "cmd:shape-menu", "cmd:editCorners");
+      await entryOf(1, "X").waitFor();
+      await alice.page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Corner 1 X, mm");
+      first = { rows: await alice.page.locator("#all-props .corners input").count(), title: await alice.page.locator("#all-props .corners summary").textContent() };
+      await entryOf(2, "Y").fill("wide");
+      await entryOf(2, "Y").press("Enter");
+      first.wrong = await entryOf(2, "Y").getAttribute("aria-invalid");
+      await entryOf(2, "Y").fill("15");
+      await entryOf(2, "Y").press("Enter");
+      first.next = await alice.page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+      await alice.page.waitForTimeout(300);
+      await shot(alice, "corners");
+    }, async () => ({
+      rows: first.rows === 10 && first.title === "Corners (5)",
+      wrong: first.wrong === "true",
+      next: first.next === "Corner 3 Y, mm",
+      moved: (await outline()) === "(xy 170 20) (xy 175 15) (xy 180 20) (xy 180 30) (xy 170 30)",
+    }));
+    await alice.page.waitForFunction(() => document.querySelector('#all-props .corners input[aria-label="Corner 2 Y, mm"]').value === "20.1", null, { timeout: 5000 }).catch(() => {});
+    step("B15 undo is in the table too", { back: (await entryOf(2, "Y").inputValue()) === "20.1" });
+    await alice.page.evaluate(() => document.activeElement?.blur());
+
+    // A text's words, and its number up and down
+    await alice.ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await zoomTo(alice, 150, 35, 60);
+    await select(alice, 440);
+    await menu(alice, 171, 50, "cmd:copyAsText");
+    await alice.page.waitForFunction(() => document.querySelector("#status").textContent === "Text copied", null, { timeout: 5000 }).catch(() => {});
+    step("B15 Copy as Text", { copied: (await alice.page.evaluate(() => navigator.clipboard.readText())) === "ABC" }, { status: await status(alice) });
+    await ev(alice, (k) => window.sharedcopper.collab.itemProperties.kiids.includes(k) && window.sharedcopper.collab.itemProperties.set("Text", "TP9"), id(440));
+    await settled([alice, bob]);
+    const words = async () => (await ev(bob, () => window.sharedcopper.collab.boardText())).match(/\(gr_text "([^"]*)"/)[1];
+    await change("B15 Increase Number: TP9 is TP10", () => menu(alice, 171, 50, "cmd:increment"), async () => ({ up: (await words()) === "TP10" }));
+    await change("B15 Decrease Number: TP9 is TP8", () => menu(alice, 171, 50, "cmd:decrement"), async () => ({ down: (await words()) === "TP8" }));
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await settled([alice, bob]);
+  }
+
   if (wanted("B10")) {
     const phone = await open("Phone", doc.url, { width: 390, height: 780 });
     const fits = {};
@@ -447,6 +670,14 @@ try {
       await d.getByRole("button", { name: "Cancel" }).click();
       await d.waitFor({ state: "hidden" });
     }
+    await ev(phone, () => void window.sharedcopper.collab.barcodeDialog.show(null, { x: 80e6, y: 95e6, layer: 5 }));
+    const barcode = phone.page.locator("#barcode-props");
+    await barcode.waitFor();
+    await barcode.locator('[data-control="text"]').fill("SC-0042");
+    await phone.page.waitForTimeout(300);
+    fits.barcode = await barcode.evaluate((e) => e.scrollWidth <= e.clientWidth && [...e.querySelectorAll("button, input")].filter((b) => b.offsetParent).every((b) => b.scrollWidth <= b.clientWidth + 1));
+    await shot(phone, "phone-barcode");
+    await barcode.getByRole("button", { name: "Cancel" }).click();
     step("B10 on a phone's width the dialogs fit", fits);
     await phone.ctx.close();
   }

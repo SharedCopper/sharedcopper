@@ -154,7 +154,7 @@ KiCad needs no patch for it.
 
 - **No automatic constraints in a footprint.** KiCad's footprint editor adds them while drawing, and a footprint with
   one is written in a format that KiCad 10 can't open. The constraint tools follow once the format is released.
-- **No barcodes yet:** the board has no barcode tool either. They come to both together.
+- **Barcodes** came to both editors together, with M12's leftovers (`plans/roadmap-push.md`, 9c2b).
 - **Points are included** (Place Point), though the board's Draw menu doesn't have them.
 - **A pad edited as shapes is each person's own mode**, as KiCad's is a window's. Its shapes are ordinary graphics
   meanwhile, which others see. It ends by Finish Pad Edit (which another footprint picked does first), by an undo of its
@@ -200,7 +200,7 @@ KiCad needs no patch for it.
   (`app/src/main.ts`); Add Footprint's link and the symbol chooser's use them.
 - **The library browsers**, and **the footprint chooser for symbols** (a symbol's Footprint field and the pin map take its
   name as text).
-- Not d's: barcodes and constraint tools (with the board's), and the 3D preview and an extruded body's STEP file (M13).
+- Not d's: constraint tools (with the board's), and the 3D preview and an extruded body's STEP file (M13).
 
 ## Findings
 

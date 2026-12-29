@@ -30,11 +30,15 @@ export class StepHint {
   private readonly actions = h("div", { className: "draw-hint-actions" });
   private readonly el = h("div", { className: "sch-draw-hint step-hint", "aria-live": "polite", hidden: true }, this.text, this.actions);
 
-  /** @a onChange: it shows or is gone (it takes the place of the tool's own note). */
+  private runs: Record<string, HintAction> = {};
+
+  /** @a onChange: it shows or is gone (it takes the place of the tool's own note); @a control: before its buttons. */
   constructor(
     host: HTMLElement,
     private readonly onChange: () => void,
+    control?: HTMLElement,
   ) {
+    if (control) this.actions.before(control);
     host.append(this.el);
   }
 
@@ -43,13 +47,22 @@ export class StepHint {
   }
 
   show(text: string, actions: Record<string, HintAction>) {
-    this.text.textContent = text;
-    this.actions.replaceChildren(
-      ...Object.entries(actions).map(([label, action]) => {
-        const { key, run } = typeof action === "function" ? { key: "", run: action } : action;
-        return h("button", { type: "button", onclick: () => void run() }, label, ...(key ? [h("span", { className: "hint-key", text: ` (${key})` })] : []));
-      }),
-    );
+    if (this.text.textContent !== text) this.text.textContent = text;
+    // (The same buttons stay: one of them may have the keyboard)
+    const same = Object.keys(actions).join() === Object.keys(this.runs).join();
+    this.runs = actions;
+    if (!same) {
+      this.actions.replaceChildren(
+        ...Object.entries(actions).map(([label, action]) => {
+          const key = typeof action === "function" ? "" : action.key;
+          const run = () => {
+            const now = this.runs[label];
+            return void (typeof now === "function" ? now() : now.run());
+          };
+          return h("button", { type: "button", onclick: run }, label, ...(key ? [h("span", { className: "hint-key", text: ` (${key})` })] : []));
+        }),
+      );
+    }
     this.set(true);
   }
 
