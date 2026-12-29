@@ -50,7 +50,11 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `F` | Flip to opposite side (in place, while dragging, or while placing a footprint) |
 | `L` | Lock or unlock the selection or the item under the pointer (if anything selected is locked, unlock all of it) |
 | `Tab` | Add connected tracks on the same copper layer; press again to include vias and other layers |
-| `Delete` or `Backspace` | Delete hovered zone corner, selected items, or item under pointer |
+| `U` | Select the connection of the selected items or the item under the pointer; press again to go further |
+| `O` | Select the footprints with unrouted connections to the selected ones; press again to go further |
+| `Alt+S` | Swap the positions of the selected items |
+| `Delete` or `Backspace` | Delete hovered zone corner, selected items, or item under pointer (with a track selected, `Backspace` is Unroute Segment) |
+| `Shift+Delete` | Delete Full Track: the whole connection |
 | `Ctrl+C` | Copy selection or item under pointer |
 | `Ctrl+V` | Paste at pointer: the copy follows the pointer until you click (`Esc` takes it away) |
 | `Ctrl+D` | Duplicate selection at pointer: the copy follows the pointer until you click |
@@ -76,10 +80,11 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `-` | Switch to previous copper layer |
 | `PageUp` | Switch active copper layer to F.Cu |
 | `PageDown` | Switch active copper layer to B.Cu |
-| `Backspace` | Undo last routed segment |
+| `Backspace` | Undo last routed segment while routing |
 | `End` | Finish current route |
 | `F` | Attempt Finish: route on to the net's nearest unrouted end and finish there |
 | `Ctrl+E` | Route From Other End: keep what is placed, route on from the net's nearest unrouted end |
+| `Backspace` | Unroute Segment: delete the selected track and select the next one (Select tool) |
 | `Shift+X` | Route Selected: route the selection's unrouted connections one after another (Select tool) |
 | `Shift+E` | Route Selected From Other End (Select tool) |
 | `Shift+F` | Attempt Finish Selected: the router finishes the selection's unrouted connections (Select tool) |
@@ -325,6 +330,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `R` | Rotate 90° counterclockwise (in place, while moving, or while placing a pad) |
 | `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing a pad) |
 | `F` | Change Side / Flip (in place, while moving, or while placing a pad) |
+| `Alt+S` | Swap the positions of the selected items |
 | `Delete` or `Backspace` | Delete selection or item under pointer |
 | `Ctrl+C` | Copy selection or item under pointer; in the list, copy the footprint |
 | `Ctrl+X` | Cut selection or item under pointer |

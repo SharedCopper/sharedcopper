@@ -199,7 +199,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   image's placement as host steps of the schematic's drawing tools), 0174 (which of a shape's points the graphic tools
   wait for, so that a host's hint can name it), 0175 (align, justify, change type, lock, the table commands, sheet pin
   clean-up, Break and Slice, and what Repeat Last Item keeps, without a frame), 0176 (rule areas, placing one sheet pin,
-  Unfold Bus, and the lasso as host steps of the schematic's drawing and selection tools), 0099 (the 3D model export job,
+  Unfold Bus, and the lasso as host steps of the schematic's drawing and selection tools), 0178 (Shape Modification,
+  Create from Selection, Swap, and Mirror as functions on items and a commit, out of the edit and conversion tools), 0179
+  (the board selection tool's Select Connection, net, sheet, and Unroute actions as host steps, on the host's commit), 0099 (the 3D model export job,
   STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
   OpenCASCADE leaves all of it out), 0109 (the length tuning tools' loop as begin / event / end steps, as the
   drawing tools', so a host drives Tune Length, Diff Pair Length and Skew one event at a time; their info bar

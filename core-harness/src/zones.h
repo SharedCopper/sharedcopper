@@ -93,6 +93,11 @@ std::string ZoneDuplicate( int aBoard, const std::string& aKiid, const std::stri
 /// What a placement rule area can hold the footprints of: {"ok", "sheets", "classes", "groups"} (names).
 std::string ZonePlacementSources( int aBoard );
 
+/// pcbnew's Create Zone from Selection and Create Rule Area from Selection (KiCad patch 0178): {"items", "strategy",
+/// "gap", "width", "deleteOriginals": as BoardCommand()'s convertToPoly, "settings": as ZoneSetSettings()}. The new
+/// zones are filled: {"ok", "ops", "select": [KIIDs], "filled": [KIIDs], "message"?}.
+std::string ZonesFromItems( int aBoard, const std::string& aJson );
+
 /// pcbnew's Generate Placement Rule Areas: the areas that could be made, {"ok", "areas": [{"sourceType",
 /// "source", "sheetFile", "footprints", "exists"}]}, and making some: {"areas": [{"sourceType", "source"}],
 /// "replaceExisting", "groupItems"}, which returns the ops and "kiids" (the new areas).

@@ -76,6 +76,8 @@
  *   (track_edit.h): boardTracksAndViasInfo(h), boardEditTracksAndVias(h, json) -> ops, boardStepTrackViaSize(h,
  *   json) -> ops; Cleanup Tracks & Vias and Edit Teardrops (cleanup_edit.h): boardCleanupTracksAndVias(h, json)
  *   -> the list of changes (and ops), boardTeardropsInfo(h), boardEditTeardrops(h, json) -> ops;
+ *   the commands on what is selected (board_commands.h): boardCommandState(h) (which ones fit),
+ *   boardCommand(h, json) -> ops;
  *   the DRC panel (pcb_drc.h): drcLibraryNeeds(h, sch, libRoot) (the libraries to fetch first: drc_libraries.h),
  *   pcbDrcRun(h, sch, optsJson), pcbDrcReport(h), pcbDrcShow(h, reportJson),
  *   pcbDrcClear(h), pcbDrcExclude(h, json) -> the report and ops, pcbDrcSaveReport(h, json);
@@ -117,7 +119,7 @@
  *   routerRouteSelectedSkip(h), routerSwitchLayer(h, layer),
  *   routerPlaceVia(h, type), routerFlipPosture(h), routerConfigure(h, json), routerInfo(h),
  *   routerDragBegin(h, x, y, freeAngle, mods, kiidsJson), routerDragMove(h, x, y, mods),
- *   routerDragEnd(h, x, y, mods), routerDragCancel(h)
+ *   routerDragEnd(h, x, y, mods), routerDragCancel(h), routerBreakTrack(h, kiid, x, y, mods) -> ops
  *
  * Drawing tools (pcb_drawing.h; every call returns JSON {ok, tool, inProgress, layer, preview?, ops?, ...}):
  *   pcbDrawTool(h, json), pcbDrawEvent(h, json), pcbDrawLayer(h, layer), pcbDrawDialog(h, json), pcbDrawState(h),
@@ -132,7 +134,7 @@
  *   zoneFill(h, kiidsJson, unfill) -> ops, zoneRefillStale(h, opsJson, exceptJson) -> ops,
  *   zoneList(h), zonePriority(h, kiid, "top"|"raise"|"lower"|"bottom") -> ops,
  *   zoneReorder(h, kiid, "up"|"down"|"top"|"bottom", amongJson) -> ops, zoneAutoPriorities(h) -> ops,
- *   zoneMerge(h, kiidsJson) -> ops, zoneDuplicate(h, kiid, settingsJson) -> ops,
+ *   zoneMerge(h, kiidsJson) -> ops, zoneDuplicate(h, kiid, settingsJson) -> ops, zonesFromItems(h, json) -> ops,
  *   zonePlacementSources(h), zonePotentialAreas(h), zoneGenerateAreas(h, json) -> ops
  *
  * Autorouting, the board side (autoroute.h; the router runs outside the core):
@@ -162,6 +164,7 @@
  * Groups (groups.h): editGroup(h, action, kiidsJson, name) -> ops ("group", "ungroup", "add", "remove", "block")
  *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
+ *   editMirror(h, kiidsJson, vertical) -> ops,
  *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y, mode), editPasteDrag(h, text, x, y, mode) -> {kiids}
  *     (the copy follows the pointer: editDragMove, then editDragEnd -> paste and move as one group)
  *
@@ -182,12 +185,14 @@
  *   selectionDragStart(h, x, y, mods), selectionAreaMove(h, x, y), selectionAreaEnd(h, x, y),
  *   selectionCancel(h), selectionSet(h, kiidsJson), selectionGet(h), selectionSelectNets(h, namesJson),
  *   selectionExpandConnection(h), selectionEnterGroup(h), selectionLeaveGroup(h),
- *   selectionForAction(h, action, x, y), selectionEndAction(h), selectionCandidates(h, x, y)
+ *   selectionForAction(h, action, x, y), selectionEndAction(h), selectionCandidates(h, x, y),
+ *   selectionCommand(h, command, x, y) (selectConnection, selectNet, unrouteSelected, ...)
  */
 
 #include "autoroute.h"
 #include "mcad.h"
 #include "basics.h"
+#include "board_commands.h"
 #include "placement.h"
 #include "collab.h"
 #include "decoupling.h"
@@ -690,6 +695,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardTracksAndViasInfo", &SHAREDCOPPER::BoardTracksAndViasInfo );
     emscripten::function( "boardEditTracksAndVias", &SHAREDCOPPER::BoardEditTracksAndVias );
     emscripten::function( "boardStepTrackViaSize", &SHAREDCOPPER::BoardStepTrackViaSize );
+    emscripten::function( "boardCommandState", &SHAREDCOPPER::BoardCommandState );
+    emscripten::function( "boardCommand", &SHAREDCOPPER::BoardCommand );
+    emscripten::function( "zonesFromItems", &SHAREDCOPPER::ZonesFromItems );
+    emscripten::function( "routerBreakTrack", &SHAREDCOPPER::RouterBreakTrack );
     emscripten::function( "boardCleanupTracksAndVias", &SHAREDCOPPER::BoardCleanupTracksAndVias );
     emscripten::function( "boardTeardropsInfo", &SHAREDCOPPER::BoardTeardropsInfo );
     emscripten::function( "boardEditTeardrops", &SHAREDCOPPER::BoardEditTeardrops );
@@ -845,6 +854,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardOutlineFromCourtyards", &SHAREDCOPPER::BoardOutlineFromCourtyards );
 
     emscripten::function( "editRotate", &SHAREDCOPPER::EditRotate );
+    emscripten::function( "editMirror", &SHAREDCOPPER::EditMirror );
     emscripten::function( "editFlip", &SHAREDCOPPER::EditFlip );
     emscripten::function( "editGroup", &SHAREDCOPPER::EditGroup );
     emscripten::function( "editCopy", &SHAREDCOPPER::EditCopy );
@@ -880,6 +890,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "selectionExpandConnection", &SHAREDCOPPER::SelectionExpandConnection );
     emscripten::function( "selectionSelectNets", &SHAREDCOPPER::SelectionSelectNets );
     emscripten::function( "selectionForAction", &SHAREDCOPPER::SelectionForAction );
+    emscripten::function( "selectionCommand", &SHAREDCOPPER::SelectionCommand );
     emscripten::function( "selectionEndAction", &SHAREDCOPPER::SelectionEndAction );
     emscripten::function( "selectionCandidates", &SHAREDCOPPER::SelectionCandidates );
 }

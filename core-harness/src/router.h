@@ -91,6 +91,9 @@ std::string RouterConfigure( int aBoard, const std::string& aJson );
 /// "drill"}}.
 std::string RouterInfo( int aBoard );
 
+/// pcbnew's Break Track: the track or arc @a aKiid in two, at the point of it nearest to (aX, aY). Its ops.
+std::string RouterBreakTrack( int aBoard, const std::string& aKiid, double aX, double aY, int aMods );
+
 /// Drag existing tracks and vias with the router (KiCad's drag 45° / free angle): begin on the
 /// track or via under the point, follow the pointer, end (commit, Ctrl: even with violations in
 /// highlight mode) or cancel.

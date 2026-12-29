@@ -204,6 +204,7 @@ interface KiCadCore extends CanvasCore {
   routerInfo(board: number): string;
   routerDragBegin(board: number, x: number, y: number, freeAngle: boolean, mods: number, kiidsJson: string): string;
   routerDragMove(board: number, x: number, y: number, mods: number): string;
+  routerBreakTrack(board: number, kiid: string, x: number, y: number, mods: number): string;
   routerDragEnd(board: number, x: number, y: number, mods: number): string;
   routerDragCancel(board: number): string;
   listNets(board: number): string;
@@ -228,6 +229,7 @@ interface KiCadCore extends CanvasCore {
   zoneSetSettings(board: number, kiid: string, settingsJson: string, refill: boolean): string;
   zoneSetOutline(board: number, kiid: string, outlineJson: string, refill: boolean): string;
   zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
+  zonesFromItems(board: number, json: string): string;
   zoneRefillStale(board: number, opsJson: string, exceptJson: string): string;
   zoneList(board: number): string;
   zonePriority(board: number, kiid: string, move: string): string;
@@ -283,6 +285,9 @@ interface KiCadCore extends CanvasCore {
   boardOutlineFromCourtyards(board: number, json: string): string;
   editRotate(board: number, kiidsJson: string, degrees: number): string;
   editFlip(board: number, kiidsJson: string): string;
+  editMirror(board: number, kiidsJson: string, vertical: boolean): string;
+  boardCommandState(board: number): string;
+  boardCommand(board: number, json: string): string;
   editLock(board: number, kiidsJson: string, mode: string): string;
   editGroup(board: number, action: string, kiidsJson: string, name: string): string;
   editCopy(board: number, kiidsJson: string): string;
@@ -312,6 +317,7 @@ interface KiCadCore extends CanvasCore {
   selectionGet(board: number): string;
   selectionExpandConnection(board: number): string;
   selectionForAction(board: number, action: string, x: number, y: number): string;
+  selectionCommand(board: number, command: string, x: number, y: number): string;
   selectionEndAction(board: number): string;
   selectionCandidates(board: number, x: number, y: number): string;
   schLoad(files: Record<string, Uint8Array>, root: string): number;
@@ -1436,6 +1442,15 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.edit.v1.Flip"({ kiids }) {
     return edit((c, b) => c.editFlip(b, JSON.stringify(kiids)));
   },
+  "sharedcopper.edit.v1.Mirror"({ kiids, vertical }) {
+    return edit((c, b) => c.editMirror(b, JSON.stringify(kiids), vertical));
+  },
+  "sharedcopper.edit.v1.CommandState"() {
+    return JSON.parse(need().boardCommandState(needBoard()));
+  },
+  "sharedcopper.edit.v1.Command"(request) {
+    return edit((c, b) => c.boardCommand(b, JSON.stringify(request)));
+  },
   "sharedcopper.edit.v1.Lock"({ kiids, mode }) {
     return edit((c, b) => c.editLock(b, JSON.stringify(kiids), mode));
   },
@@ -1769,6 +1784,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.router.v1.DragMove"({ x, y, mods }) {
     return edit((c, b) => c.routerDragMove(b, x, y, mods ?? 0));
   },
+  "sharedcopper.router.v1.BreakTrack"({ kiid, x, y, mods }) {
+    return edit((c, b) => c.routerBreakTrack(b, kiid, x, y, mods ?? 0));
+  },
   "sharedcopper.router.v1.DragEnd"({ x, y, mods }) {
     return edit((c, b) => c.routerDragEnd(b, x, y, mods ?? 0));
   },
@@ -1982,6 +2000,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.zone.v1.Fill"({ kiids, unfill }) {
     return edit((c, b) => c.zoneFill(b, JSON.stringify(kiids), !!unfill));
   },
+  "sharedcopper.zone.v1.FromItems"(request) {
+    return edit((c, b) => c.zonesFromItems(b, JSON.stringify(request)));
+  },
   "sharedcopper.zone.v1.RefillStale"({ ops, except }) {
     return edit((c, b) => c.zoneRefillStale(b, JSON.stringify(ops), JSON.stringify(except ?? [])));
   },
@@ -2061,6 +2082,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.select.v1.ForAction"({ action, x, y }) {
     return edit((c, b) => c.selectionForAction(b, action, x, y));
+  },
+  "sharedcopper.select.v1.Command"({ command, x, y }) {
+    return edit((c, b) => c.selectionCommand(b, command, x, y));
   },
   "sharedcopper.select.v1.EndAction"() {
     return edit((c, b) => c.selectionEndAction(b));

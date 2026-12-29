@@ -249,9 +249,9 @@ export class ZonePropertiesDialog {
 
   /**
    * The dialog on @a settings until @a submit takes what OK reads (true) or Cancel (false). @a title: the
-   * action it is open for, if not the zone's properties.
+   * action it is open for, if not the zone's properties. @a lead: that action's own controls, above the rest.
    */
-  async ask(settings: ZoneSettings, submit: Submit, title?: string): Promise<boolean> {
+  async ask(settings: ZoneSettings, submit: Submit, title?: string, lead?: HTMLElement): Promise<boolean> {
     const { nets } = await this.deps.client.request("sharedcopper.board.v1.Nets", {});
     this.nets = nets.map((n) => (n.code ? n.name : ""));
     if (settings.ruleArea) {
@@ -313,9 +313,12 @@ export class ZonePropertiesDialog {
 
     this.submit = submit;
     this.sync();
+    if (lead) this.shell.body.prepend(lead);
+    this.shell.ok.textContent = lead ? "Create" : "OK";
     const closed = this.shell.closed();
     this.shell.open();
     const how = await closed;
+    lead?.remove();
     this.submit = null;
     return how === "ok";
   }

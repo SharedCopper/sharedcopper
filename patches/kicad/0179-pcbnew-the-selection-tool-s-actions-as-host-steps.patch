@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 11:32:31 -0800
+Subject: [PATCH] pcbnew: the selection tool's actions as host steps
+
+HostRunAction() runs Select Connection, the net and net chain selections, Select Unconnected Footprints, Items in Same
+Hierarchical Sheet, Unroute Selected and Unroute Segment for a program that has the tool but doesn't run the tool
+manager's event loop.  Unroute makes its commit with makeCommit(), which asks the host's factory if there is one, and
+expandConnection() only writes to the status bar if there is a frame.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/pcb_selection_tool.cpp | 50 +++++++++++++++++++++++++----
+ pcbnew/tools/pcb_selection_tool.h   | 20 ++++++++++++
+ 2 files changed, 64 insertions(+), 6 deletions(-)
+
+diff --git a/pcbnew/tools/pcb_selection_tool.cpp b/pcbnew/tools/pcb_selection_tool.cpp
+index 72b6550dcc37ebf8a5f864541aa706b1c4a0ecce..10cfaa05c34d3891f41484e78652f19ddae602af 100644
+--- a/pcbnew/tools/pcb_selection_tool.cpp
++++ b/pcbnew/tools/pcb_selection_tool.cpp
+@@ -2262,8 +2262,9 @@ int PCB_SELECTION_TOOL::unrouteSelected( const TOOL_EVENT& aEvent )
+     // Get the tracks on our list of pads, then delete them
+     selectAllConnectedTracks( toUnroute, STOP_CONDITION::STOP_AT_PAD );
+ 
+-    BOARD_COMMIT          commit( m_toolMgr );
+-    std::set<BOARD_ITEM*> removed;
++    std::unique_ptr<BOARD_COMMIT> made = makeCommit();
++    BOARD_COMMIT&                 commit = *made;
++    std::set<BOARD_ITEM*>         removed;
+ 
+     for( EDA_ITEM* item : m_selection )
+     {
+@@ -2397,8 +2398,9 @@ int PCB_SELECTION_TOOL::unrouteSegment( const TOOL_EVENT& aEvent )
+             toSelectAfter.push_back( item );
+     }
+ 
+-    BOARD_COMMIT          commit( m_toolMgr );
+-    std::set<BOARD_ITEM*> removed;
++    std::unique_ptr<BOARD_COMMIT> made = makeCommit();
++    BOARD_COMMIT&                 commit = *made;
++    std::set<BOARD_ITEM*>         removed;
+ 
+     for( EDA_ITEM* item : toDelete )
+     {
+@@ -2477,7 +2479,8 @@ int PCB_SELECTION_TOOL::expandConnection( const TOOL_EVENT& aEvent )
+             selectCursor( true, connectedItemFilter );
+     }
+ 
+-    m_frame->SetStatusText( _( "Select/Expand Connection..." ) );
++    if( m_frame )
++        m_frame->SetStatusText( _( "Select/Expand Connection..." ) );
+ 
+     for( STOP_CONDITION stopCondition : { STOP_AT_JUNCTION, STOP_AT_PAD, STOP_NEVER } )
+     {
+@@ -2517,7 +2520,8 @@ int PCB_SELECTION_TOOL::expandConnection( const TOOL_EVENT& aEvent )
+             break;
+     }
+ 
+-    m_frame->SetStatusText( wxEmptyString );
++    if( m_frame )
++        m_frame->SetStatusText( wxEmptyString );
+ 
+     // Inform other potentially interested tools
+     m_toolMgr->ProcessEvent( EVENTS::SelectedEvent );
+@@ -2526,6 +2530,40 @@ int PCB_SELECTION_TOOL::expandConnection( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
++std::unique_ptr<BOARD_COMMIT> PCB_SELECTION_TOOL::makeCommit()
++{
++    return m_hostCommits ? m_hostCommits() : std::make_unique<BOARD_COMMIT>( m_toolMgr );
++}
++
++
++bool PCB_SELECTION_TOOL::HostRunAction( const TOOL_ACTION& aAction )
++{
++    using HANDLER = int ( PCB_SELECTION_TOOL::* )( const TOOL_EVENT& );
++
++    const std::pair<const TOOL_ACTION*, HANDLER> handlers[] = {
++        { &PCB_ACTIONS::selectConnection, &PCB_SELECTION_TOOL::expandConnection },
++        { &PCB_ACTIONS::selectNet, &PCB_SELECTION_TOOL::selectNet },
++        { &PCB_ACTIONS::deselectNet, &PCB_SELECTION_TOOL::selectNet },
++        { &PCB_ACTIONS::selectNetChain, &PCB_SELECTION_TOOL::selectNetChain },
++        { &PCB_ACTIONS::selectUnconnected, &PCB_SELECTION_TOOL::selectUnconnected },
++        { &PCB_ACTIONS::selectSameSheet, &PCB_SELECTION_TOOL::selectSameSheet },
++        { &PCB_ACTIONS::unrouteSelected, &PCB_SELECTION_TOOL::unrouteSelected },
++        { &PCB_ACTIONS::unrouteSegment, &PCB_SELECTION_TOOL::unrouteSegment },
++    };
++
++    for( const auto& [action, handler] : handlers )
++    {
++        if( action == &aAction )
++        {
++            ( this->*handler )( aAction.MakeEvent() );
++            return true;
++        }
++    }
++
++    return false;
++}
++
++
+ bool PCB_SELECTION_TOOL::ExpandConnectionByLayer()
+ {
+     std::vector<BOARD_CONNECTED_ITEM*> startItems;
+diff --git a/pcbnew/tools/pcb_selection_tool.h b/pcbnew/tools/pcb_selection_tool.h
+index 34f06ca3ec0dbc32802a34500b8a0e1e029aba50..bee998a37fae1d5c4ae4dc7cb8825ff954549c2c 100644
+--- a/pcbnew/tools/pcb_selection_tool.h
++++ b/pcbnew/tools/pcb_selection_tool.h
+@@ -40,6 +40,7 @@
+ #include <tools/pcb_selection.h>
+ 
+ class PCB_BASE_FRAME;
++class BOARD_COMMIT;
+ class BOARD_ITEM;
+ class GENERAL_COLLECTOR;
+ class PAD;
+@@ -432,6 +433,21 @@ public:
+      */
+     bool ExpandConnectionByLayer();
+ 
++    /**
++     * Run one of the tool's menu actions, for a host that doesn't run the tool manager's event loop:
++     * selectConnection, selectNet, deselectNet, selectNetChain, selectUnconnected, selectSameSheet,
++     * unrouteSelected, or unrouteSegment.  The last two push a commit from the host's factory.
++     *
++     * @return false if the action isn't one of these.
++     */
++    bool HostRunAction( const TOOL_ACTION& aAction );
++
++    /// Where the tool's own commits come from.  Without one they are the edit frame's.
++    void SetHostCommitFactory( std::function<std::unique_ptr<BOARD_COMMIT>()> aCommits )
++    {
++        m_hostCommits = std::move( aCommits );
++    }
++
+     /// What a left drag does, decided when it starts (Main()'s IsDrag( BUT_LEFT )).
+     enum class DRAG_START
+     {
+@@ -637,6 +653,9 @@ private:
+      */
+     int unrouteSegment( const TOOL_EVENT& aEvent );
+ 
++    /// A commit for the tool's own edits: the host's, or the edit frame's.
++    std::unique_ptr<BOARD_COMMIT> makeCommit();
++
+     /**
+      * Select all copper connections belonging to the same net(s) as the items in the selection.
+      */
+@@ -773,6 +792,7 @@ private:
+     PCB_TABLECELL*           m_previousFirstCell;    ///< Anchor cell for shift+click range selection in a PCB_TABLE.
+ 
+     CLARIFY_HANDLER          m_clarifyHandler;       ///< Replaces the clarification menu if set.
++    std::function<std::unique_ptr<BOARD_COMMIT>()> m_hostCommits;   ///< The host's, instead of the frame's.
+     REJECTED_HANDLER         m_rejectedHandler;      ///< Replaces the filter highlight if set.
+ 
+     class PRIV;                                      ///< Private state (opaque pointer/compilation firewall)

@@ -16,7 +16,7 @@
 # Targets: step names, `@area`, `all`, `none`. Paths under `kicad:` are KiCad's files that the changed patches in
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
-area pcb: view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
+area pcb: view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops board-commands-smoke board-commands place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
 area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor library-loop org-libraries drawing-sheet-smoke drawing-sheet sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
@@ -100,6 +100,10 @@ core-harness/src/model_glb.* -> view3d
 core-harness/src/pcb_measure.cpp -> measure footprint-editor
 core-harness/src/via_stitch.cpp -> via-stitch
 core-harness/src/track_edit.* -> track-via
+core-harness/src/board_commands.* -> board-commands footprint-editor
+core-harness/test/board-commands-* -> board-commands
+scripts/board-commands/** -> board-commands-smoke
+app/src/collab/board-command*.ts -> board-commands footprint-editor
 core-harness/src/cleanup_edit.* -> cleanup-teardrops
 core-harness/src/item_properties.* -> item-properties footprint-editor
 core-harness/src/pad_properties.* -> item-properties footprint-editor

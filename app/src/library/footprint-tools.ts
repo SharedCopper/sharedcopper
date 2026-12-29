@@ -5,9 +5,11 @@
 // selection tool.
 
 import type { CoreClient } from "../client";
+import { BoardCommandDialogs } from "../collab/board-command-dialogs";
+import { BoardCommands, selectedLayer } from "../collab/board-commands";
 import { DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "../collab/context-menu";
 import { DimensionPropertiesDialog } from "../collab/dimension-dialog";
-import { PcbDrawingTool, PCB_ANCHOR_TOOL, PCB_DIMENSION_TOOLS, PCB_DRAW_TOOLS, PCB_PAD_TOOLS, PCB_POINT_TOOL } from "../collab/drawing";
+import { drawableLayers, PcbDrawingTool, PCB_ANCHOR_TOOL, PCB_DIMENSION_TOOLS, PCB_DRAW_TOOLS, PCB_PAD_TOOLS, PCB_POINT_TOOL } from "../collab/drawing";
 import { DrawingHint } from "../collab/drawing-bar";
 import { groupingKey, groupingMenu, insideGroup, runGrouping } from "../collab/groups";
 import { ReferenceImagePropertiesDialog } from "../collab/image-dialog";
@@ -144,6 +146,8 @@ export class FootprintTools {
   readonly outlinesDialog: OutlinesDialog;
   readonly importDialog: ImportGraphicsDialog;
   readonly zoneDialog: ZonePropertiesDialog;
+  /** Mirror, Swap, Modify Shapes, and Create from Selection. */
+  readonly commands: BoardCommands;
   /** What the pointer over the canvas shows. */
   readonly toolPointer: ToolPointer;
   /** The pad being edited as graphic shapes, or "". */
@@ -234,6 +238,26 @@ export class FootprintTools {
       client,
       layers: (s) => view.layers.filter((l) => (s.ruleArea ? l.kind !== "object" : l.kind === "copper")),
       footprintEditor: true,
+    });
+    const layers = () => drawableLayers(view.layers);
+    const copperLayers = () => view.layers.filter((l) => l.kind === "copper");
+    const activeLayer = () => this.drawing.state.layer ?? SILKSCREEN;
+    this.commands = new BoardCommands({
+      client,
+      session: edits,
+      tool: this.select,
+      status,
+      copperLayers,
+      activeLayer,
+      dialogs: new BoardCommandDialogs({
+        zoneDialog: this.zoneDialog,
+        layers,
+        copperLayers,
+        activeLayer,
+        selectedLayer: () => selectedLayer(this.select.selectedItems, layers()),
+        newZone: () => this.newArea(),
+        footprintEditor: true,
+      }),
     });
     this.ruleArea = new ZoneDrawTool(client, view, { ...edits, color: session?.color ?? "" }, {
       newZoneSettings: () => this.askArea(),
@@ -452,12 +476,16 @@ export class FootprintTools {
 
   // ---- Rule areas
 
+  /** What a new rule area starts with: the last one's settings. */
+  private async newArea(): Promise<ZoneSettings> {
+    const { settings } = await this.d.client.request("sharedcopper.zone.v1.Defaults", { layer: this.drawing.state.layer ?? SILKSCREEN });
+    return { ...settings, ruleArea: true, ...this.areaSettings };
+  }
+
   /** A new rule area's settings, before its first corner (KiCad's order). */
   private async askArea(): Promise<ZoneSettings | null> {
-    const layer = this.drawing.state.layer ?? SILKSCREEN;
-    const { settings } = await this.d.client.request("sharedcopper.zone.v1.Defaults", { layer });
     let chosen: ZoneSettings | null = null;
-    await this.zoneDialog.ask({ ...settings, ruleArea: true, ...this.areaSettings }, async (s) => {
+    await this.zoneDialog.ask(await this.newArea(), async (s) => {
       chosen = s;
       return "";
     });
@@ -594,6 +622,10 @@ export class FootprintTools {
       if (editable && some) void select.flipSelection();
       return true;
     }
+    if (e.altKey && !mod && !e.shiftKey && e.code === "KeyS") {
+      if (editable) void this.commands.command("swap");
+      return true;
+    }
     // (No undo of a move under way: Esc)
     if (select.keyboardDragging) return undoes;
     if (mod && !e.altKey) {
@@ -658,6 +690,7 @@ export class FootprintTools {
     if (!there && select.selection.length) await select.select([]);
     const editable = this.d.editable();
     const some = select.selection.length > 0;
+    const commands = some && editable ? await this.commands.menus() : null;
     const items: MenuItem[] = [];
     const runs = new Map<string, () => unknown>();
     const add = (label: string, key: string, run: () => unknown, o: { danger?: boolean; submenu?: MenuItem[] } = {}) => {
@@ -676,11 +709,12 @@ export class FootprintTools {
       add("Rotate Counterclockwise", "R", () => select.rotateSelection(90));
       add("Rotate Clockwise", "Shift+R", () => select.rotateSelection(-90));
       add("Change Side / Flip", "F", () => select.flipSelection());
+      items.push(...commands!.transform);
       line();
       const own = this.dialog?.[0];
       for (const [label, run] of this.actions()) add(label, label === own ? "E" : label.startsWith("Edit Pad") ? "Ctrl+E" : "", run);
       line();
-      items.push(...groupingMenu(select, true));
+      items.push(...groupingMenu(select, true), ...commands!.shape);
       line();
       add("Cut", "Ctrl+X", () => select.cutSelection());
     }
@@ -711,7 +745,7 @@ export class FootprintTools {
       line();
       add("Finish Pad Edit", "Ctrl+E", () => this.editPad());
     }
-    if (items.length) this.menu.open({ at: css, label: "Edit", items, onChoose: (id) => void (runGrouping(select, id) || runs.get(id)?.()) });
+    if (items.length) this.menu.open({ at: css, label: "Edit", items, onChoose: (id) => void (runGrouping(select, id) || (runs.get(id) ?? (() => this.commands.run(id, world)))()) });
   }
 
   private async pasteFromMenu(at: { x: number; y: number }) {

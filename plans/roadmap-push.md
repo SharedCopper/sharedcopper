@@ -218,12 +218,17 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 
 ## Item 9: KiCad's own tools that no milestone names
 
-In three increments, each merged on its own. What is in them comes from reading the code against the private checklist.
+In increments, each its own commit. What is in them comes from reading the code against the private checklist.
 
 - **9a, drawing on sheets:** rectangles, circles, ellipses, arcs, curves, polygons, text boxes, tables, and images (also dropped or pasted); points to drag on shapes, sheets, images, text boxes, and tables; Table Properties.
 - **9b1, commands on sheets:** align, align to grid, justify, change type, increment, autoplace fields, lock, break and slice wires, select connection, sheet pins, table rows and columns with CSV, Paste Special, copy as text, select all, and repeat last item.
 - **9b2, the rest on sheets:** rule areas, placing one sheet pin, unfold bus, lasso, assign net class, links, datasheet (`D`), keys for a symbol's reference, value, and footprint (`U`, `V`, `F`), hidden pins and fields.
-- **9c, boards:** the 90° mode for zones, unroute, break and fillet tracks, delete a full track, select connection, change track layer, tracks and zones from a selection, swap, pack and move, move with reference, offset, flip the board view, lasso, barcodes, shape modification, edit corners, layer presets and viewports, outline modes, stackup and drill tables, append a board, settings from another board, repeat layout, geographical reannotation, and the rest of the zone and teardrop tools. Also what M13 left: VRML and IDF export, bounding boxes, and missing model markers. Pin and gate swaps belong to the router's thread.
+- **9c1, boards, change what is selected:** mirror, swap, shape modification, polygons, zones, rule areas, lines, tracks, arcs, and outsets from a selection, unroute, break and fillet tracks, change track layer, delete a full track, and the Select menu (connection, net, net chain, unconnected, same sheet).
+- **9c2, boards, with the pointer:** pack and move (`P`), move and copy with a reference point, move one by one, offset and trim or extend, get and move a footprint (`T`), take unconnected footprints along (`Shift+O`), the lasso, the 90° mode for zones, barcodes, and a table of corners.
+- **9c3, boards, the view:** flip the board view, layer presets and viewports, outline modes (`K`), and how zones are shown.
+- **9c4, boards, the rest:** stackup, characteristics, and drill tables, append a board, settings from another board, repeat layout, geographical reannotation, and the rest of the zone and teardrop tools. Also what M13 left: VRML and IDF export, bounding boxes, and missing model markers.
+
+Pin and gate swaps belong to the router's thread.
 
 ### Decisions in 9a
 
@@ -280,6 +285,23 @@ In three increments, each merged on its own. What is in them comes from reading 
 - [x] Gemini review. Taken: a hint for the lasso with what each direction selects, only Cancel until an unfolded label is placed, the sheet pin's name in its hint, the View button pressed while something hidden shows, a tidier net class dialog, wording. Not taken: a scroll cue for the toolbar (its edge fades already)
 - [ ] The gate, merge
 
+### Decisions in 9c1
+
+- The work of KiCad's edit and conversion tools moved into functions that take the items and a commit (patch 0178), and the selection tool runs its own actions as host steps (patch 0179). The core says which commands fit the selection, by KiCad's own conditions, so the right-click menu has only those.
+- The same commands are in the footprint editor, without what only a board has.
+- Create Zone and Create Rule Area ask for the outline and the zone's settings in one dialog, where KiCad shows two. A new zone starts with the net the selected items share.
+- Locked originals stay when "Delete the originals" is on, and the status line says so.
+- `Ctrl++` and `Ctrl+-`, KiCad's keys for a track's layer, zoom the page in a browser. **Move to Layer** is in the menu instead.
+- `Backspace` on selected tracks is Unroute Segment, as in KiCad. On anything else it deletes.
+
+### Steps in 9c1
+
+- [x] KiCad patches 0178 and 0179; the core's commands
+- [x] The page: menus, dialogs, keys, the footprint editor
+- [x] Guide, shortcuts, browser tests (`board-commands`, `footprint-editor` G7), a core test (`board-commands-smoke`), gate steps
+- [x] Gemini review: applied, except lowercase "from" in "Route Selected From Other End" (KiCad's name, used elsewhere too)
+- [ ] The gate, merge
+
 ## Findings
 
 - Five core tests counted a failed check as passed when its details had `ok: true` in them (collab, mcad, router, tuning, zones). Fixed; none had hidden a failure.
@@ -292,7 +314,7 @@ In three increments, each merged on its own. What is in them comes from reading 
 - A Zoom to Fit right after a panel came or went fitted the canvas's old size. `BoardView.fit()` now tells the Worker the size first; the board editor has it too.
 - KiCad's reader ignores a chosen drill format when the file's header gives the units, so Drill File Format is offered only for what a file leaves out.
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
-- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0177 is the last patch).
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0179 is the last patch).
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.

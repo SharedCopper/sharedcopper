@@ -26,6 +26,7 @@
 #include <string>
 
 class EDA_GROUP;
+class PCB_SELECTION;
 
 namespace SHAREDCOPPER
 {
@@ -45,7 +46,8 @@ std::string SelectionClick( int aBoard, double aX, double aY, int aMods );
 std::string SelectionDisambiguate( int aBoard, double aX, double aY, int aMods );
 
 /// The answer to a clarification menu, for the same event again: {"x", "y", "mods", "kind":
-/// "click"|"disambiguate"|"double"|"drag"|"action", "action"?: as SelectionForAction, "choice":
+/// "click"|"disambiguate"|"double"|"drag"|"action"|"command", "action"?: as SelectionForAction (or
+/// SelectionCommand) takes it, "choice":
 /// KIID | "all" | "", "more": bool (the full list, after "Show More Choices")}. An empty choice with
 /// "more" lists every candidate again (a new "pending").
 std::string SelectionChoose( int aBoard, const std::string& aJson );
@@ -96,12 +98,22 @@ std::string SelectionExpandConnection( int aBoard );
 /// The items an edit acts on, as the EDIT_TOOL action takes them with RequestSelection() and its
 /// client filter: aAction "move", "drag", "rotate", "flip", "delete", "duplicate", "copy", and the
 /// placement tools' "align", "distribute", "moveExact", "positionRelative", "createArray"
-/// (placement.h); "distribute" and "positionRelative" take nothing when locked items were filtered
-/// out (those tools stop there, as pcbnew's do). With an
+/// (placement.h); "distribute", "positionRelative", and "outset" take nothing when locked items were
+/// filtered out (those tools stop there, as pcbnew's do). For board_commands.h: "swap" (in the order they
+/// were selected), "mirror", "tracks", "breakTrack", "lines", "simplify", "heal", "polygons" (the last one
+/// selected first), "outset", "convert", "toLines", "toArc". With an
 /// empty selection, the item under (aX, aY) is taken (pcbnew's hover selection; "hover": true, and
 /// it is cleared after the edit, as the edit tools do). {"items", "hover", "lockedFiltered",
 /// "promoted" (delete: pads became their footprints and nothing is deleted this time)}.
 std::string SelectionForAction( int aBoard, const std::string& aAction, double aX, double aY );
+
+/// The selection tool's own commands on what is selected (or, for the first four, on the item under (aX, aY)):
+/// "selectConnection", "selectNet", "deselectNet", "selectNetChain", "selectUnconnected", "selectSameSheet";
+/// "unrouteSelected" and "unrouteSegment" delete tracks. The selection's reply, and "ops".
+std::string SelectionCommand( int aBoard, const std::string& aCommand, double aX, double aY );
+
+/// What is selected, or nullptr without a viewer.
+const PCB_SELECTION* CurrentSelection( int aBoard );
 
 /// After an edit: drop a hover selection (the edit tools' selectionClear).
 std::string SelectionEndAction( int aBoard );

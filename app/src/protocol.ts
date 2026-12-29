@@ -1118,7 +1118,68 @@ export type SelectionAction =
   | "distribute"
   | "moveExact"
   | "positionRelative"
-  | "createArray";
+  | "createArray"
+  /** The commands on a selection (core-harness/src/board_commands.h). */
+  | "swap"
+  | "mirror"
+  | "tracks"
+  | "breakTrack"
+  | "lines"
+  | "simplify"
+  | "heal"
+  | "polygons"
+  | "outset"
+  | "convert"
+  | "toLines"
+  | "toArc";
+
+/** The selection tool's own commands, on the selection or the item at a point; the two that unroute delete tracks. */
+export type SelectionCommand =
+  | "selectConnection"
+  | "selectNet"
+  | "deselectNet"
+  | "selectNetChain"
+  | "selectUnconnected"
+  | "selectSameSheet"
+  | "unrouteSelected"
+  | "unrouteSegment";
+
+/** How an outline is made from items (KiCad's Conversion Settings): lengths in nm. */
+export interface OutlineSettings {
+  strategy: "centerline" | "copyWidth" | "hull";
+  gap: number;
+  width: number;
+  deleteOriginals: boolean;
+}
+
+/** A command on items, with its dialog's values (core-harness/src/board_commands.h); lengths in nm. */
+export type BoardCommandRequest = { items: string[] } & (
+  | { command: "filletTracks" | "filletLines"; radius: number }
+  | { command: "chamferLines"; setback: number }
+  | { command: "dogboneCorners"; radius: number; slots: boolean }
+  | { command: "healShapes" | "simplifyPolygons"; tolerance: number }
+  | { command: "extendLines" | "mergePolygons" | "subtractPolygons" | "intersectPolygons" | "convertToArc" }
+  | { command: "swap" | "trackLayer"; layer: number }
+  | ({ command: "convertToPoly"; layer: number } & OutlineSettings)
+  | { command: "convertToLines" | "convertToTracks"; layer: number; deleteOriginals: boolean }
+  | {
+      command: "outsetItems";
+      distance: number;
+      round: boolean;
+      sourceLayers: boolean;
+      sourceWidths: boolean;
+      layer: number;
+      width: number;
+      grid?: number;
+      deleteOriginals: boolean;
+    }
+);
+export type BoardCommandName = BoardCommandRequest["command"];
+
+/** message: why less was done than asked for; select: what to select now. */
+export type BoardCommandResult = EditResult & { message?: string; select?: string[] };
+
+export type ZonesFromItemsRequest = OutlineSettings & { items: string[]; settings: ZoneSettings };
 
 /** A dialog's offset entry: Cartesian, or polar (KiCad's FromPolar; board coordinates, Y down). nm, degrees. */
 export type OffsetEntry = { dx: number; dy: number; polar?: false } | { polar: true; r: number; angle: number };
@@ -1185,8 +1246,8 @@ export interface SelectionChoice {
   x: number;
   y: number;
   mods: number;
-  kind: "click" | "disambiguate" | "double" | "drag" | "action";
-  action?: SelectionAction;
+  kind: "click" | "disambiguate" | "double" | "drag" | "action" | "command";
+  action?: SelectionAction | SelectionCommand;
   /** A candidate's KIID, "all", or "" (with more: list every candidate). */
   choice: string;
   more?: boolean;
@@ -3922,6 +3983,11 @@ export interface Requests extends GerberRequests {
   /** Editing basics (core-harness/src/basics.h). */
   "sharedcopper.edit.v1.Rotate": [{ kiids: string[]; degrees: number }, EditResult];
   "sharedcopper.edit.v1.Flip": [{ kiids: string[] }, EditResult];
+  /** pcbnew's Mirror; message: what it left out (footprints are flipped, not mirrored). */
+  "sharedcopper.edit.v1.Mirror": [{ kiids: string[]; vertical: boolean }, EditResult & { message?: string }];
+  /** Which commands fit the selection: BoardCommandName's, SelectionCommand's, and the menus' others. */
+  "sharedcopper.edit.v1.CommandState": [Record<string, never>, { ok: boolean; error?: string; commands?: string[] }];
+  "sharedcopper.edit.v1.Command": [BoardCommandRequest, BoardCommandResult];
   /** pcbnew's Toggle Lock, Lock and Unlock (BOARD_EDITOR_CONTROL::modifyLockSelected): one commit. Toggle
    *  unlocks when any item is locked; locked and count say what it did. */
   "sharedcopper.edit.v1.Lock": [{ kiids: string[]; mode: "toggle" | "lock" | "unlock" }, EditResult & { locked?: boolean; count?: number }];
@@ -3966,7 +4032,8 @@ export interface Requests extends GerberRequests {
   ];
   "sharedcopper.select.v1.Click": [{ x: number; y: number; mods: number }, SelectionResult];
   "sharedcopper.select.v1.Disambiguate": [{ x: number; y: number; mods: number }, SelectionResult & { skipped?: boolean }];
-  "sharedcopper.select.v1.Choose": [SelectionChoice, SelectionResult & ActionItems & { properties?: boolean }];
+  "sharedcopper.select.v1.Choose": [SelectionChoice, SelectionResult & ActionItems & { properties?: boolean; ops?: CapturedOp[] }];
+  "sharedcopper.select.v1.Command": [{ command: SelectionCommand; x: number; y: number }, SelectionResult & { ops?: CapturedOp[] }];
   "sharedcopper.select.v1.Brighten": [{ kiids: string[] }, SelectionResult];
   "sharedcopper.select.v1.DoubleClick": [{ x: number; y: number; mods: number }, SelectionResult & { properties?: boolean }];
   "sharedcopper.select.v1.DragStart": [
@@ -4035,6 +4102,8 @@ export interface Requests extends GerberRequests {
   /** kiids: the items to drag (D on a selection: tracks and vias, or one footprint); else what is at the point. */
   "sharedcopper.router.v1.DragBegin": [RouterPoint & { freeAngle?: boolean; kiids?: string[] }, RouterResult];
   "sharedcopper.router.v1.DragMove": [RouterPoint, RouterResult];
+  /** pcbnew's Break Track: in two at the point of it nearest to (x, y). */
+  "sharedcopper.router.v1.BreakTrack": [RouterPoint & { kiid: string }, RouterResult];
   "sharedcopper.router.v1.DragEnd": [RouterPoint, RouterResult];
   "sharedcopper.router.v1.DragCancel": [Record<string, never>, RouterResult];
 
@@ -4084,6 +4153,8 @@ export interface Requests extends GerberRequests {
   /** Merge Zones: into the first (kiid); skipped: why others were left out. */
   "sharedcopper.zone.v1.Merge": [{ kiids: string[] }, EditResult & { kiid?: string; skipped?: string[] }];
   /** Duplicate Zone onto Layer: a copy with these settings, not filled. */
+  /** Create from Selection: zones, or rule areas, with outlines made from the items. The new ones are filled. */
+  "sharedcopper.zone.v1.FromItems": [ZonesFromItemsRequest, BoardCommandResult & { filled?: string[] }];
   "sharedcopper.zone.v1.Duplicate": [{ kiid: string; settings: ZoneSettings }, EditResult & { kiid?: string }];
   "sharedcopper.zone.v1.PlacementSources": [
     Record<string, never>,

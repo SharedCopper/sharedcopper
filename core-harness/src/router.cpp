@@ -20,9 +20,11 @@
 #include <connectivity/connectivity_data.h>
 #include <drc/drc_engine.h>
 #include <footprint.h>
+#include <generators/pcb_via_stack.h>
 #include <layer_ids.h>
 #include <lset.h>
 #include <pad.h>
+#include <pcb_generator.h>
 #include <pcb_track.h>
 #include <pcbnew_settings.h>
 #include <ratsnest/ratsnest_data.h>
@@ -952,6 +954,38 @@ public:
         m_gridHelper->SetAuxAxes( true, m_startSnapPoint );
         m_endSnapPoint = m_startSnapPoint;
         return result();
+    }
+
+    /// ROUTER_TOOL::InlineBreakTrack() and breakTrack(): the track or arc in two, at the point of it nearest to the
+    /// pointer.
+    json BreakTrack( const std::string& aKiid, double aX, double aY, int aMods )
+    {
+        if( m_router->RoutingInProgress() )
+            return error( "already routing" );
+
+        BOARD_ITEM* item = board()->ResolveItem( KIID( aKiid ), true );
+
+        if( !item || ( item->Type() != PCB_TRACE_T && item->Type() != PCB_ARC_T ) )
+            return error( "Select one track." );
+
+        // The stack manages its trace as a unit, and a fragment would drop out of the group
+        if( PCB_GENERATOR* generator = dynamic_cast<PCB_GENERATOR*>( item->GetParentGroup() ) )
+        {
+            if( generator->GetGeneratorType() == PCB_VIA_STACK::GENERATOR_TYPE )
+                return error( "The tracks of a via stack can't be broken." );
+        }
+
+        updateStartItem( Motion( aX, aY, aMods ) ); // (grid and snapping, as the modifiers have them)
+        m_router->SyncWorld();
+
+        PNS::ITEM* track = m_router->GetWorld()->FindItemByParent( item );
+
+        if( !track || !track->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T ) )
+            return error( "Select one track." );
+
+        m_router->BreakSegmentOrArc( track, snapToItem( track, VECTOR2I( KiROUND( aX ), KiROUND( aY ) ) ) );
+        m_iface->SetCommitFlags( 0 );
+        return endInteraction();
     }
 
     json DragMove( double aX, double aY, int aMods )
@@ -1971,6 +2005,12 @@ std::string SHAREDCOPPER::RouterDragBegin( int aBoard, double aX, double aY, boo
 {
     json kiids = aKiidsJson.empty() ? json() : json::parse( aKiidsJson, nullptr, false );
     return call( aBoard, aX, aY, [&]( WEB_ROUTER_TOOL& t ) { return t.DragBegin( aX, aY, aFreeAngle, aMods, kiids ); } );
+}
+
+
+std::string SHAREDCOPPER::RouterBreakTrack( int aBoard, const std::string& aKiid, double aX, double aY, int aMods )
+{
+    return call( aBoard, aX, aY, [&]( WEB_ROUTER_TOOL& t ) { return t.BreakTrack( aKiid, aX, aY, aMods ); } );
 }
 
 

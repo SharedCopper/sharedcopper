@@ -1,0 +1,4105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 11:32:31 -0800
+Subject: [PATCH] pcbnew: shape edits, conversions, swap and mirror without a
+ frame
+
+The Shape Modification, Create from Selection, Swap and Mirror commands do their work inside EDIT_TOOL and CONVERT_TOOL,
+between reading the selection and pushing a commit, so nothing without a PCB_EDIT_FRAME can run them.  That work is now
+in shape_edit_ops and convert_ops: functions that take the items, the values the dialogs give, and a commit to stage in.
+The tools call them, and keep the selection, the dialogs and the messages.
+
+The tests of CONVERT_TOOL's polygons call the functions directly and are no longer a friend of the tool.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt                 |   2 +
+ pcbnew/tools/convert_ops.cpp          | 906 +++++++++++++++++++++++++
+ pcbnew/tools/convert_ops.h            | 107 +++
+ pcbnew/tools/convert_tool.cpp         | 923 +-------------------------
+ pcbnew/tools/convert_tool.h           |  35 -
+ pcbnew/tools/edit_tool.cpp            | 712 +++-----------------
+ pcbnew/tools/edit_tool.h              |   2 -
+ pcbnew/tools/edit_tool_move_fct.cpp   |  75 +--
+ pcbnew/tools/shape_edit_ops.cpp       | 714 ++++++++++++++++++++
+ pcbnew/tools/shape_edit_ops.h         | 131 ++++
+ qa/tests/pcbnew/test_convert_tool.cpp |  25 +-
+ 11 files changed, 1986 insertions(+), 1646 deletions(-)
+ create mode 100644 pcbnew/tools/convert_ops.cpp
+ create mode 100644 pcbnew/tools/convert_ops.h
+ create mode 100644 pcbnew/tools/shape_edit_ops.cpp
+ create mode 100644 pcbnew/tools/shape_edit_ops.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index abbfb2681991e123335e374c8fc32f0f61ddd2f1..5957ea6da00835532fc65831909d83076000655e 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -532,6 +532,7 @@ set( PCBNEW_CLASS_SRCS
+     tools/board_inspection_tool.cpp
+     tools/board_reannotate_ops.cpp
+     tools/board_reannotate_tool.cpp
++    tools/convert_ops.cpp
+     tools/convert_tool.cpp
+     tools/diff_phase_skew_tool.cpp
+     tools/creepage_overlay.cpp
+@@ -577,6 +578,7 @@ set( PCBNEW_CLASS_SRCS
+     tools/multichannel_tool.cpp
+     tools/placement_area_generator.cpp
+     tools/repeat_layout.cpp
++    tools/shape_edit_ops.cpp
+ 
+     footprint_preview_panel.cpp
+     footprint_tree_pane.cpp
+diff --git a/pcbnew/tools/convert_ops.cpp b/pcbnew/tools/convert_ops.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..839f3c6b11fd2517c3f2dd0bf35f830476d0e3bb
+--- /dev/null
++++ b/pcbnew/tools/convert_ops.cpp
+@@ -0,0 +1,906 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include <functional>
++#include <map>
++#include <ranges>
++
++#include <board.h>
++#include <board_commit.h>
++#include <board_design_settings.h>
++#include <convert_basic_shapes_to_polygon.h>
++#include <footprint.h>
++#include <geometry/roundrect.h>
++#include <geometry/shape_ellipse.h>
++#include <geometry/shape_rect.h>
++#include <pad.h>
++#include <pcb_barcode.h>
++#include <pcb_shape.h>
++#include <pcb_track.h>
++#include <tools/convert_ops.h>
++#include <tools/pcb_tool_utils.h>
++#include <trigo.h>
++#include <zone.h>
++#include <zone_settings.h>
++
++
++static std::optional<SEG> getStartEndPoints( EDA_ITEM* aItem )
++{
++    switch( aItem->Type() )
++    {
++    case PCB_SHAPE_T:
++    {
++        PCB_SHAPE* shape = static_cast<PCB_SHAPE*>( aItem );
++
++        switch( shape->GetShape() )
++        {
++        case SHAPE_T::SEGMENT:
++        case SHAPE_T::ARC:
++        case SHAPE_T::POLY:
++        case SHAPE_T::BEZIER:
++            if( shape->GetStart() == shape->GetEnd() )
++                return std::nullopt;
++
++            return std::make_optional<SEG>( VECTOR2I( shape->GetStart() ), VECTOR2I( shape->GetEnd() ) );
++
++        default:
++            return std::nullopt;
++        }
++    }
++
++    case PCB_TRACE_T:
++    {
++        PCB_TRACK* line = static_cast<PCB_TRACK*>( aItem );
++        return std::make_optional<SEG>( VECTOR2I( line->GetStart() ), VECTOR2I( line->GetEnd() ) );
++    }
++
++    case PCB_ARC_T:
++    {
++        PCB_ARC* arc = static_cast<PCB_ARC*>( aItem );
++        return std::make_optional<SEG>( VECTOR2I( arc->GetStart() ), VECTOR2I( arc->GetEnd() ) );
++    }
++
++    default:
++        return std::nullopt;
++    }
++}
++
++
++SHAPE_POLY_SET MakePolysFromChainedSegs( const std::deque<EDA_ITEM*>& aItems, CONVERT_STRATEGY aStrategy )
++{
++    // This intentionally does not delegate to ConvertOutlineToPolygon.  That routine accepts only
++    // PCB_SHAPEs, so the tracks in this tool's heterogeneous selection would need throwaway shapes
++    // built for them.  It also fails the whole conversion on any unclosed contour and resolves an
++    // outline/hole hierarchy, whereas this tool is best-effort, silently dropping chains that fail
++    // to close and emitting only flat top-level outlines.
++
++    // Using a large epsilon here to allow for sloppy drawing can cause the algorithm to miss very
++    // short segments in a converted bezier.  So use an epsilon only large enough to cover for
++    // rouding errors in the conversion.
++    int chainingEpsilon = 100; // max dist from one endPt to next startPt in IU
++
++    SHAPE_POLY_SET poly;
++
++    // Stores pairs of (anchor, item) where anchor == 0 -> SEG.A, anchor == 1 -> SEG.B
++    std::map<VECTOR2I, std::vector<std::pair<int, EDA_ITEM*>>> connections;
++
++    // Canonical key each (item, anchor) endpoint was filed under.  Re-running findInsertionPoint()
++    // during the walk is order-dependent and could resolve to a different bucket once the map is
++    // fully populated, so the walk reuses these stored keys instead.
++    std::map<std::pair<EDA_ITEM*, int>, VECTOR2I> connectionKeys;
++
++    std::deque<EDA_ITEM*> toCheck;
++
++    auto closeEnough =
++            []( const VECTOR2I& aLeft, const VECTOR2I& aRight, int aLimit )
++            {
++                return ( aLeft - aRight ).SquaredEuclideanNorm() <= SEG::Square( aLimit );
++            };
++
++    auto findInsertionPoint =
++            [&]( const VECTOR2I& aPoint ) -> VECTOR2I
++            {
++                if( connections.count( aPoint ) )
++                    return aPoint;
++
++                for( const auto& candidatePair : connections )
++                {
++                    if( closeEnough( aPoint, candidatePair.first, chainingEpsilon ) )
++                        return candidatePair.first;
++                }
++
++                return aPoint;
++            };
++
++    for( EDA_ITEM* item : aItems )
++    {
++        if( std::optional<SEG> seg = getStartEndPoints( item ) )
++        {
++            toCheck.push_back( item );
++
++            VECTOR2I keyA = findInsertionPoint( seg->A );
++            VECTOR2I keyB = findInsertionPoint( seg->B );
++
++            connections[keyA].emplace_back( std::make_pair( 0, item ) );
++            connections[keyB].emplace_back( std::make_pair( 1, item ) );
++
++            connectionKeys[{ item, 0 }] = keyA;
++            connectionKeys[{ item, 1 }] = keyB;
++        }
++    }
++
++    while( !toCheck.empty() )
++    {
++        std::vector<BOARD_ITEM*> insertedItems;
++
++        EDA_ITEM* candidate = toCheck.front();
++        toCheck.pop_front();
++
++        if( candidate->GetFlags() & SKIP_STRUCT )
++            continue;
++
++        SHAPE_LINE_CHAIN outline;
++
++        auto insert =
++                [&]( EDA_ITEM* aItem, const VECTOR2I& aAnchor, bool aDirection )
++                {
++                    if( aItem->IsType( { PCB_ARC_T, PCB_SHAPE_LOCATE_ARC_T } ) )
++                    {
++                        SHAPE_ARC arc;
++
++                        if( aItem->Type() == PCB_ARC_T )
++                        {
++                            PCB_ARC* pcb_arc = static_cast<PCB_ARC*>( aItem );
++                            arc = *static_cast<SHAPE_ARC*>( pcb_arc->GetEffectiveShape().get() );
++                        }
++                        else
++                        {
++                            PCB_SHAPE* pcb_shape = static_cast<PCB_SHAPE*>( aItem );
++                            arc = SHAPE_ARC( pcb_shape->GetStart(), pcb_shape->GetArcMid(),
++                                             pcb_shape->GetEnd(), pcb_shape->GetWidth() );
++                        }
++
++                        if( aDirection )
++                            outline.Append( aAnchor == arc.GetP0() ? arc : arc.Reversed() );
++                        else
++                            outline.Insert( 0, aAnchor == arc.GetP0() ? arc : arc.Reversed() );
++
++                        insertedItems.push_back( static_cast<BOARD_ITEM*>( aItem ) );
++                    }
++                    else if( aItem->IsType( { PCB_SHAPE_LOCATE_BEZIER_T } ) )
++                    {
++                        PCB_SHAPE* graphic = static_cast<PCB_SHAPE*>( aItem );
++
++                        if( aAnchor == graphic->GetStart() )
++                        {
++                            for( const VECTOR2I& pt : graphic->GetBezierPoints() )
++                            {
++                                if( aDirection )
++                                    outline.Append( pt );
++                                else
++                                    outline.Insert( 0, pt );
++                            }
++
++                        }
++                        else
++                        {
++                            for( const VECTOR2I& pt : std::ranges::reverse_view( graphic->GetBezierPoints() ) )
++                            {
++                                if( aDirection )
++                                    outline.Append( pt );
++                                else
++                                    outline.Insert( 0, pt );
++                            }
++                        }
++
++                        insertedItems.push_back( static_cast<BOARD_ITEM*>( aItem ) );
++                    }
++                    else if( std::optional<SEG> nextSeg = getStartEndPoints( aItem ) )
++                    {
++                        VECTOR2I& point = ( aAnchor == nextSeg->A ) ? nextSeg->B : nextSeg->A;
++
++                        if( aDirection )
++                            outline.Append( point );
++                        else
++                            outline.Insert( 0, point );
++
++                        insertedItems.push_back( static_cast<BOARD_ITEM*>( aItem ) );
++                    }
++                };
++
++        // Walk by anchor index rather than by point.  MCAD splines leave sub-chainingEpsilon gaps
++        // at the junctions, so neighbouring endpoints do not compare equal and a point-based lookup
++        // would dead-end the walk; connectionKeys maps each (item, anchor) back to the bucket it was
++        // filed under.
++
++        // aDirection == true for walking "right" and appending to the end of points
++        // false for walking "left" and prepending to the beginning
++        std::function<void( EDA_ITEM*, int, bool )> process =
++                [&]( EDA_ITEM* aItem, int aAnchor, bool aDirection )
++                {
++                    if( aItem->GetFlags() & SKIP_STRUCT )
++                        return;
++
++                    aItem->SetFlags( SKIP_STRUCT );
++
++                    std::optional<SEG> anchors = getStartEndPoints( aItem );
++                    wxASSERT( anchors );
++
++                    insert( aItem, aAnchor == 0 ? anchors->A : anchors->B, aDirection );
++
++                    int nextAnchor = 1 - aAnchor;
++
++                    for( std::pair<int, EDA_ITEM*> pair : connections[connectionKeys.at( { aItem, nextAnchor } )] )
++                    {
++                        if( pair.second == aItem )
++                            continue;
++
++                        process( pair.second, pair.first, aDirection );
++                    }
++                };
++
++        std::optional<SEG> anchors = getStartEndPoints( candidate );
++        wxASSERT( anchors );
++
++        // Start with the first object and walk "right"
++        // Note if the first object is an arc, we don't need to insert its first point here, the
++        // whole arc will be inserted at anchor B inside process()
++        if( !candidate->IsType( { PCB_ARC_T, PCB_SHAPE_LOCATE_ARC_T } ) )
++            insert( candidate, anchors->A, true );
++
++        process( candidate, 1, true );
++
++        // check for any candidates on the "left"
++        EDA_ITEM* left = nullptr;
++        int       leftAnchor = 0;
++
++        for( std::pair<int, EDA_ITEM*> possibleLeft : connections[connectionKeys.at( { candidate, 0 } )] )
++        {
++            if( possibleLeft.second != candidate )
++            {
++                left = possibleLeft.second;
++                leftAnchor = possibleLeft.first;
++                break;
++            }
++        }
++
++        if( left )
++            process( left, leftAnchor, false );
++
++        if( outline.PointCount() < 3
++                || !closeEnough( outline.GetPoint( 0 ), outline.GetPoint( -1 ), chainingEpsilon ) )
++        {
++            for( EDA_ITEM* item : insertedItems )
++                item->ClearFlags( SKIP_STRUCT );
++
++            continue;
++        }
++
++        outline.SetClosed( true );
++
++        poly.AddOutline( outline );
++
++        if( aStrategy == BOUNDING_HULL )
++        {
++            for( BOARD_ITEM* item : insertedItems )
++                item->TransformShapeToPolygon( poly, UNDEFINED_LAYER, 0, item->GetMaxError(), ERROR_INSIDE );
++        }
++
++        insertedItems.clear();
++    }
++
++    return poly;
++}
++
++
++SHAPE_POLY_SET MakePolysFromOpenGraphics( const std::deque<EDA_ITEM*>& aItems, int aGap )
++{
++    SHAPE_POLY_SET poly;
++
++    for( EDA_ITEM* item : aItems )
++    {
++        if( item->GetFlags() & SKIP_STRUCT )
++            continue;
++
++        switch( item->Type() )
++        {
++        case PCB_SHAPE_T:
++        {
++            PCB_SHAPE* shape = static_cast<PCB_SHAPE*>( item );
++
++            if( shape->IsClosed() )
++                continue;
++
++            shape->TransformShapeToPolygon( poly, UNDEFINED_LAYER, aGap, shape->GetMaxError(), ERROR_INSIDE );
++            shape->SetFlags( SKIP_STRUCT );
++
++            break;
++        }
++
++        case PCB_TRACE_T:
++        case PCB_ARC_T:
++        case PCB_VIA_T:
++        {
++            PCB_TRACK* track = static_cast<PCB_TRACK*>( item );
++
++            track->TransformShapeToPolygon( poly, UNDEFINED_LAYER, aGap, track->GetMaxError(), ERROR_INSIDE );
++            track->SetFlags( SKIP_STRUCT );
++
++            break;
++        }
++
++        default:
++            continue;
++        }
++    }
++
++    return poly;
++}
++
++
++SHAPE_POLY_SET MakePolysFromClosedGraphics( const std::deque<EDA_ITEM*>& aItems, CONVERT_STRATEGY aStrategy )
++{
++    SHAPE_POLY_SET poly;
++
++    for( EDA_ITEM* item : aItems )
++    {
++        if( item->GetFlags() & SKIP_STRUCT )
++            continue;
++
++        switch( item->Type() )
++        {
++        case PCB_SHAPE_T:
++        {
++            PCB_SHAPE* shape = static_cast<PCB_SHAPE*>( item );
++            FILL_T     wasFilled = shape->GetFillMode();
++
++            if( !shape->IsClosed() )
++                continue;
++
++            if( shape->GetShape() == SHAPE_T::CIRCLE && aStrategy != BOUNDING_HULL )
++            {
++                VECTOR2I  c = shape->GetCenter();
++                int       R = shape->GetRadius();
++                SHAPE_ARC arc( c - VECTOR2I( R, 0 ), c + VECTOR2I( R, 0 ), c - VECTOR2I( R, 0 ), 0 );
++
++                poly.NewOutline();
++                poly.Append( arc );
++            }
++            else
++            {
++                if( aStrategy != BOUNDING_HULL )
++                    shape->SetFilled( true );
++
++                shape->TransformShapeToPolygon( poly, UNDEFINED_LAYER, 0, shape->GetMaxError(), ERROR_INSIDE,
++                                                aStrategy != BOUNDING_HULL );
++
++                if( aStrategy != BOUNDING_HULL )
++                    shape->SetFillMode( wasFilled );
++            }
++
++            shape->SetFlags( SKIP_STRUCT );
++            break;
++        }
++
++        case PCB_ZONE_T:
++            poly.Append( *static_cast<ZONE*>( item )->Outline() );
++            item->SetFlags( SKIP_STRUCT );
++            break;
++
++        case PCB_FIELD_T:
++        case PCB_TEXT_T:
++        {
++            PCB_TEXT* text = static_cast<PCB_TEXT*>( item );
++            text->TransformTextToPolySet( poly, 0, text->GetMaxError(), ERROR_INSIDE );
++            text->SetFlags( SKIP_STRUCT );
++            break;
++        }
++
++        case PCB_BARCODE_T:
++        {
++            PCB_BARCODE* barcode = static_cast<PCB_BARCODE*>( item );
++
++            if( aStrategy == BOUNDING_HULL )
++                barcode->GetBoundingHull( poly, UNDEFINED_LAYER, 0, barcode->GetMaxError(), ERROR_INSIDE );
++            else
++                barcode->TransformShapeToPolySet( poly, UNDEFINED_LAYER, 0, barcode->GetMaxError(), ERROR_INSIDE );
++
++            barcode->SetFlags( SKIP_STRUCT );
++            break;
++        }
++
++        case PCB_PAD_T:
++        {
++            PAD* pad = static_cast<PAD*>( item );
++
++            pad->Padstack().ForEachUniqueLayer(
++                    [&]( PCB_LAYER_ID aLayer )
++                    {
++                        SHAPE_POLY_SET layerPoly;
++                        pad->TransformShapeToPolygon( layerPoly, aLayer, 0, pad->GetMaxError(), ERROR_INSIDE );
++                        poly.BooleanAdd( layerPoly );
++                    } );
++
++            pad->SetFlags( SKIP_STRUCT );
++            break;
++        }
++
++
++        default:
++            continue;
++        }
++    }
++
++    return poly;
++}
++
++
++std::vector<SHAPE_POLY_SET> MakePolysFromItems( const std::deque<EDA_ITEM*>& aItems, const CONVERT_SETTINGS& aSettings,
++                                                int aMaxError )
++{
++    std::vector<SHAPE_POLY_SET> polys;
++
++    for( EDA_ITEM* item : aItems )
++        item->ClearTempFlags();
++
++    SHAPE_POLY_SET polySet;
++
++    polySet.Append( MakePolysFromClosedGraphics( aItems, aSettings.m_Strategy ) );
++
++    if( aSettings.m_Strategy == BOUNDING_HULL )
++    {
++        polySet.Append( MakePolysFromOpenGraphics( aItems, 0 ) );
++
++        polySet.ClearArcs();
++        polySet.Simplify();
++
++        // Now inflate the bounding hull by aSettings.m_Gap
++        polySet.Inflate( aSettings.m_Gap, CORNER_STRATEGY::ROUND_ALL_CORNERS, aMaxError, ERROR_OUTSIDE );
++    }
++    else
++    {
++        polySet.Append( MakePolysFromChainedSegs( aItems, aSettings.m_Strategy ) );
++    }
++
++    if( polySet.IsEmpty() )
++        return polys;
++
++    for( int ii = 0; ii < polySet.OutlineCount(); ++ii )
++    {
++        polys.emplace_back( SHAPE_POLY_SET( polySet.COutline( ii ) ) );
++
++        for( int jj = 0; jj < polySet.HoleCount( ii ); ++jj )
++            polys.back().AddHole( polySet.Hole( ii, jj ) );
++    }
++
++    return polys;
++}
++
++
++std::vector<BOARD_ITEM*> CreatePolygonsFromItems( const std::deque<EDA_ITEM*>& aItems, const CONVERT_SETTINGS& aSettings,
++                                                  PCB_LAYER_ID aLayer, const BOARD_DESIGN_SETTINGS& aDesignSettings,
++                                                  FOOTPRINT* aFootprint, BOARD_COMMIT& aCommit )
++{
++    CONVERT_SETTINGS resolvedSettings = aSettings;
++
++    if( resolvedSettings.m_Strategy != CENTERLINE )
++    {
++        if( resolvedSettings.m_LineWidth == 0 )
++            resolvedSettings.m_LineWidth = aDesignSettings.m_LineThickness[aDesignSettings.GetLayerClass( aLayer )];
++    }
++
++    if( resolvedSettings.m_Strategy == BOUNDING_HULL )
++    {
++        if( resolvedSettings.m_Gap > 0 )
++            resolvedSettings.m_Gap += KiROUND( (double) resolvedSettings.m_LineWidth / 2.0 );
++    }
++
++    std::vector<BOARD_ITEM*> created;
++
++    for( const SHAPE_POLY_SET& poly : MakePolysFromItems( aItems, resolvedSettings, aDesignSettings.m_MaxError ) )
++    {
++        PCB_SHAPE* graphic = new PCB_SHAPE( aFootprint );
++
++        if( resolvedSettings.m_Strategy == COPY_LINEWIDTH )
++        {
++            BOARD_ITEM* topLeftItem = nullptr;
++            VECTOR2I    pos;
++
++            for( EDA_ITEM* item : aItems )
++            {
++                if( !item->IsBOARD_ITEM() )
++                    continue;
++
++                BOARD_ITEM* candidate = static_cast<BOARD_ITEM*>( item );
++
++                if( candidate->HasLineStroke() )
++                {
++                    pos = candidate->GetPosition();
++
++                    if( !topLeftItem
++                        || ( pos.x < topLeftItem->GetPosition().x )
++                        || ( topLeftItem->GetPosition().x == pos.x
++                                && pos.y < topLeftItem->GetPosition().y ) )
++                    {
++                        topLeftItem = candidate;
++                        resolvedSettings.m_LineWidth = topLeftItem->GetStroke().GetWidth();
++                    }
++                }
++            }
++        }
++
++        graphic->SetShape( SHAPE_T::POLY );
++        graphic->SetStroke( STROKE_PARAMS( resolvedSettings.m_LineWidth, LINE_STYLE::SOLID,
++                                           COLOR4D::UNSPECIFIED ) );
++        graphic->SetFilled( resolvedSettings.m_Strategy == CENTERLINE );
++        graphic->SetLayer( aLayer );
++        graphic->SetPolyShape( poly );
++
++        aCommit.Add( graphic );
++        created.push_back( graphic );
++    }
++
++    return created;
++}
++
++
++std::vector<BOARD_ITEM*> CreateZonesFromItems( const std::deque<EDA_ITEM*>& aItems, const CONVERT_SETTINGS& aSettings,
++                                               const ZONE_SETTINGS& aZoneSettings, int aMaxError,
++                                               BOARD_ITEM_CONTAINER* aParent, BOARD_COMMIT& aCommit )
++{
++    std::vector<BOARD_ITEM*> created;
++
++    for( const SHAPE_POLY_SET& poly : MakePolysFromItems( aItems, aSettings, aMaxError ) )
++    {
++        ZONE* zone = new ZONE( aParent );
++
++        *zone->Outline() = poly;
++        zone->HatchBorder();
++
++        aZoneSettings.ExportSetting( *zone );
++
++        aCommit.Add( zone );
++        created.push_back( zone );
++    }
++
++    return created;
++}
++
++
++std::vector<BOARD_ITEM*> CreateLinesFromItems( const std::deque<EDA_ITEM*>& aItems, bool aTracks, PCB_LAYER_ID aLayer,
++                                               BOARD_ITEM_CONTAINER* aParent, FOOTPRINT* aFootprint,
++                                               BOARD_COMMIT& aCommit )
++{
++    std::vector<BOARD_ITEM*> created;
++
++    auto add =
++            [&]( BOARD_ITEM* aItem )
++            {
++                aCommit.Add( aItem );
++                created.push_back( aItem );
++            };
++
++    auto handleGraphicSeg = [&]( EDA_ITEM* aItem, NETINFO_ITEM* aNet )
++    {
++        if( aItem->Type() != PCB_SHAPE_T )
++            return false;
++
++        PCB_SHAPE* graphic = static_cast<PCB_SHAPE*>( aItem );
++
++        if( graphic->GetShape() == SHAPE_T::SEGMENT )
++        {
++            PCB_TRACK* track = new PCB_TRACK( aParent );
++
++            track->SetLayer( aLayer );
++            track->SetStart( graphic->GetStart() );
++            track->SetEnd( graphic->GetEnd() );
++            track->SetWidth( graphic->GetWidth() );
++
++            if( aNet )
++                track->SetNet( aNet );
++
++            add( track );
++
++            return true;
++        }
++        else if( graphic->GetShape() == SHAPE_T::ARC )
++        {
++            std::unique_ptr<PCB_TRACK> arc = PCB_ARC::CreateFromThreePoints( aParent, graphic->GetStart(),
++                                                                             graphic->GetArcMid(), graphic->GetEnd() );
++
++            arc->SetLayer( aLayer );
++            arc->SetWidth( graphic->GetWidth() );
++
++            if( aNet )
++                arc->SetNet( aNet );
++
++            add( arc.release() );
++
++            return true;
++        }
++
++        return false;
++    };
++
++    auto addGraphicChain =
++            [&]( const SHAPE_LINE_CHAIN& aChain, std::optional<int> aWidth )
++            {
++                for( size_t si = 0; si < aChain.GetSegmentCount(); ++si )
++                {
++                    const SEG seg = aChain.GetSegment( si );
++
++                    if( seg.Length() == 0 )
++                        continue;
++
++                    if( aChain.IsArcSegment( si ) )
++                        continue;
++
++                    PCB_SHAPE* graphic = new PCB_SHAPE( aFootprint, SHAPE_T::SEGMENT );
++
++                    graphic->SetLayer( aLayer );
++                    graphic->SetStart( seg.A );
++                    graphic->SetEnd( seg.B );
++
++                    if( aWidth && *aWidth > 0 )
++                        graphic->SetWidth( *aWidth );
++
++                    add( graphic );
++                }
++
++                for( size_t ai = 0; ai < aChain.ArcCount(); ++ai )
++                {
++                    const SHAPE_ARC& arc = aChain.Arc( ai );
++
++                    if( arc.GetP0() == arc.GetP1() )
++                        continue;
++
++                    PCB_SHAPE* graphic = new PCB_SHAPE( aFootprint, SHAPE_T::ARC );
++
++                    graphic->SetLayer( aLayer );
++                    graphic->SetFilled( false );
++                    graphic->SetArcGeometry( arc.GetP0(), arc.GetArcMid(), arc.GetP1() );
++
++                    if( aWidth && *aWidth > 0 )
++                        graphic->SetWidth( *aWidth );
++
++                    add( graphic );
++                }
++            };
++
++    auto addTrackChain = [&]( const SHAPE_LINE_CHAIN& aChain, std::optional<int> aWidth, NETINFO_ITEM* aNet )
++    {
++        for( size_t si = 0; si < aChain.GetSegmentCount(); ++si )
++        {
++            const SEG seg = aChain.GetSegment( si );
++
++            if( seg.Length() == 0 )
++                continue;
++
++            if( aChain.IsArcSegment( si ) )
++                continue;
++
++            PCB_TRACK* track = new PCB_TRACK( aParent );
++
++            track->SetLayer( aLayer );
++            track->SetStart( seg.A );
++            track->SetEnd( seg.B );
++
++            if( aWidth && *aWidth > 0 )
++                track->SetWidth( *aWidth );
++
++            if( aNet )
++                track->SetNet( aNet );
++
++            add( track );
++        }
++
++        for( size_t ai = 0; ai < aChain.ArcCount(); ++ai )
++        {
++            const SHAPE_ARC& arc = aChain.Arc( ai );
++
++            if( arc.GetP0() == arc.GetP1() )
++                continue;
++
++            std::unique_ptr<PCB_TRACK> trackArc =
++                    PCB_ARC::CreateFromThreePoints( aParent, arc.GetP0(), arc.GetArcMid(), arc.GetP1() );
++
++            trackArc->SetLayer( aLayer );
++
++            if( aWidth && *aWidth > 0 )
++                trackArc->SetWidth( *aWidth );
++
++            if( aNet )
++                trackArc->SetNet( aNet );
++
++            add( trackArc.release() );
++        }
++    };
++
++    auto processChain = [&]( const SHAPE_LINE_CHAIN& aChain, std::optional<int> aWidth, NETINFO_ITEM* aNet )
++    {
++        if( aChain.GetSegmentCount() == 0 && aChain.ArcCount() == 0 )
++            return;
++
++        if( aTracks && !aFootprint )
++            addTrackChain( aChain, aWidth, aNet );
++        else
++            addGraphicChain( aChain, aWidth );
++    };
++
++    auto processPolySet = [&]( const SHAPE_POLY_SET& aPoly, std::optional<int> aWidth, NETINFO_ITEM* aNet )
++    {
++        for( int oi = 0; oi < aPoly.OutlineCount(); ++oi )
++        {
++            processChain( aPoly.COutline( oi ), aWidth, aNet );
++
++            for( int hi = 0; hi < aPoly.HoleCount( oi ); ++hi )
++                processChain( aPoly.CHole( oi, hi ), aWidth, aNet );
++        }
++    };
++
++    for( EDA_ITEM* item : aItems )
++    {
++        if( !item->IsBOARD_ITEM() )
++            continue;
++
++        BOARD_CONNECTED_ITEM* connected = dynamic_cast<BOARD_CONNECTED_ITEM*>( item );
++        NETINFO_ITEM*         sourceNet = connected ? connected->GetNet() : nullptr;
++
++        if( handleGraphicSeg( item, sourceNet ) )
++            continue;
++
++        BOARD_ITEM& boardItem = static_cast<BOARD_ITEM&>( *item );
++        std::optional<int> itemWidth = GetBoardItemWidth( boardItem );
++
++        if( boardItem.Type() == PCB_SHAPE_T )
++        {
++            PCB_SHAPE* graphic = static_cast<PCB_SHAPE*>( item );
++
++            switch( graphic->GetShape() )
++            {
++            case SHAPE_T::RECTANGLE:
++            {
++                SHAPE_RECT rect( graphic->GetStart(), graphic->GetEnd() );
++                ROUNDRECT  rrect( rect, graphic->GetCornerRadius(), true );
++                SHAPE_POLY_SET poly;
++
++                rrect.TransformToPolygon( poly, graphic->GetMaxError() );
++                processPolySet( poly, itemWidth, sourceNet );
++                break;
++            }
++
++            case SHAPE_T::POLY: processPolySet( graphic->GetPolyShape(), itemWidth, sourceNet ); break;
++
++            case SHAPE_T::ELLIPSE:
++            case SHAPE_T::ELLIPSE_ARC:
++            {
++                SHAPE_ELLIPSE e =
++                        graphic->GetShape() == SHAPE_T::ELLIPSE_ARC
++                                ? SHAPE_ELLIPSE( graphic->GetEllipseCenter(), graphic->GetEllipseMajorRadius(),
++                                                 graphic->GetEllipseMinorRadius(), graphic->GetEllipseRotation(),
++                                                 graphic->GetEllipseStartAngle(), graphic->GetEllipseEndAngle() )
++                                : SHAPE_ELLIPSE( graphic->GetEllipseCenter(), graphic->GetEllipseMajorRadius(),
++                                                 graphic->GetEllipseMinorRadius(), graphic->GetEllipseRotation() );
++
++                SHAPE_LINE_CHAIN chain = e.ConvertToPolyline( graphic->GetMaxError() );
++                SHAPE_POLY_SET   poly;
++                poly.AddOutline( chain );
++                processPolySet( poly, itemWidth, sourceNet );
++                break;
++            }
++
++            default:
++                wxFAIL_MSG( wxT( "Unhandled graphic shape type in PolyToLines" ) );
++                break;
++            }
++        }
++        else if( boardItem.Type() == PCB_ZONE_T )
++        {
++            ZONE* zone = static_cast<ZONE*>( item );
++            processPolySet( *zone->Outline(), itemWidth, sourceNet );
++        }
++        else
++        {
++            wxFAIL_MSG( wxT( "Unhandled type in PolyToLines" ) );
++        }
++    }
++
++    return created;
++}
++
++
++BOARD_ITEM* CreateArcFromItem( BOARD_ITEM* aSource, BOARD_ITEM_CONTAINER* aParent, BOARD_COMMIT& aCommit )
++{
++    VECTOR2I start, end, mid;
++
++    // Offset the midpoint along the normal a little bit so that it's more obviously an arc
++    const double offsetRatio = 0.1;
++
++    if( std::optional<SEG> seg = getStartEndPoints( aSource ) )
++    {
++        start = seg->A;
++        end   = seg->B;
++
++        VECTOR2I normal = ( seg->B - seg->A ).Perpendicular().Resize( offsetRatio * seg->Length() );
++        mid = seg->Center() + normal;
++    }
++    else
++    {
++        return nullptr;
++    }
++
++    PCB_LAYER_ID layer = aSource->GetLayer();
++    BOARD_ITEM*  created = nullptr;
++
++    if( aSource->Type() == PCB_SHAPE_T && static_cast<PCB_SHAPE*>( aSource )->GetShape() == SHAPE_T::SEGMENT )
++    {
++        PCB_SHAPE* line = static_cast<PCB_SHAPE*>( aSource );
++        PCB_SHAPE* arc  = new PCB_SHAPE( aParent, SHAPE_T::ARC );
++
++        VECTOR2I center = CalcArcCenter( start, mid, end );
++
++        arc->SetFilled( false );
++        arc->SetLayer( layer );
++        arc->SetStroke( line->GetStroke() );
++
++        arc->SetCenter( center );
++        arc->SetStart( start );
++        arc->SetEnd( end );
++
++        created = arc;
++    }
++    else if( aSource->Type() == PCB_SHAPE_T && static_cast<PCB_SHAPE*>( aSource )->GetShape() == SHAPE_T::ARC )
++    {
++        PCB_SHAPE* source_arc = static_cast<PCB_SHAPE*>( aSource );
++        std::unique_ptr<PCB_TRACK> arc = PCB_ARC::CreateFromThreePoints( aParent, start, source_arc->GetArcMid(), end );
++
++        arc->SetLayer( layer );
++        arc->SetWidth( source_arc->GetWidth() );
++
++        created = arc.release();
++    }
++    else if( aSource->Type() == PCB_TRACE_T )
++    {
++        PCB_TRACK* line = static_cast<PCB_TRACK*>( aSource );
++        std::unique_ptr<PCB_TRACK> arc = PCB_ARC::CreateFromThreePoints( aParent, start, mid, end );
++
++        arc->SetLayer( layer );
++        arc->SetWidth( line->GetWidth() );
++        arc->SetNet( line->GetNet() );
++
++        created = arc.release();
++    }
++    else if( aSource->Type() == PCB_ARC_T )
++    {
++        PCB_ARC* source_arc = static_cast<PCB_ARC*>( aSource );
++        PCB_SHAPE* arc  = new PCB_SHAPE( aParent, SHAPE_T::ARC );
++
++        arc->SetFilled( false );
++        arc->SetLayer( layer );
++        arc->SetWidth( source_arc->GetWidth() );
++
++        arc->SetArcGeometry( source_arc->GetStart(), source_arc->GetMid(), source_arc->GetEnd() );
++        created = arc;
++    }
++
++    if( created )
++        aCommit.Add( created );
++
++    return created;
++}
+diff --git a/pcbnew/tools/convert_ops.h b/pcbnew/tools/convert_ops.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..be2d34c6af1d5784a00177fb2284ba7116a22fb8
+--- /dev/null
++++ b/pcbnew/tools/convert_ops.h
+@@ -0,0 +1,107 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef CONVERT_OPS_H
++#define CONVERT_OPS_H
++
++#include <deque>
++#include <vector>
++
++#include <geometry/shape_poly_set.h>
++#include <layer_ids.h>
++#include <pcbnew_settings.h>
++
++class BOARD_COMMIT;
++class BOARD_DESIGN_SETTINGS;
++class BOARD_ITEM;
++class BOARD_ITEM_CONTAINER;
++class EDA_ITEM;
++class FOOTPRINT;
++class ZONE_SETTINGS;
++
++/*
++ * What Create from Selection does, apart from its menu and dialogs.
++ */
++
++/**
++ * Try to make polygons from chained segments in the given items.
++ *
++ * Polygons are formed from chains of lines/arcs.  Each set containing two or more lines/arcs that are
++ * connected will be added to the return SHAPE_POLY_SET as an outline.  No attempt is made to guess at
++ * holes.  The items used get SKIP_STRUCT.
++ */
++SHAPE_POLY_SET MakePolysFromChainedSegs( const std::deque<EDA_ITEM*>& aItems, CONVERT_STRATEGY aStrategy );
++
++/**
++ * Make polygons from the outlines of graphic shapes that aren't closed, and of tracks and vias.  The items
++ * used get SKIP_STRUCT.
++ */
++SHAPE_POLY_SET MakePolysFromOpenGraphics( const std::deque<EDA_ITEM*>& aItems, int aGap );
++
++/**
++ * Make polygons from closed graphic shapes, zones, text, barcodes, and pads.  The items used get SKIP_STRUCT.
++ */
++SHAPE_POLY_SET MakePolysFromClosedGraphics( const std::deque<EDA_ITEM*>& aItems, CONVERT_STRATEGY aStrategy );
++
++/**
++ * The polygons the given items make, one outline with its holes in each.  The items used have SKIP_STRUCT
++ * afterwards, the others don't.
++ */
++std::vector<SHAPE_POLY_SET> MakePolysFromItems( const std::deque<EDA_ITEM*>& aItems, const CONVERT_SETTINGS& aSettings,
++                                                int aMaxError );
++
++/**
++ * Stage graphic polygons made from the given items.
++ *
++ * @param aFootprint is the footprint the polygons go into, or nullptr for the board.
++ * @return the polygons, none if the items don't make any.  The items used have SKIP_STRUCT.
++ */
++std::vector<BOARD_ITEM*> CreatePolygonsFromItems( const std::deque<EDA_ITEM*>& aItems, const CONVERT_SETTINGS& aSettings,
++                                                  PCB_LAYER_ID aLayer, const BOARD_DESIGN_SETTINGS& aDesignSettings,
++                                                  FOOTPRINT* aFootprint, BOARD_COMMIT& aCommit );
++
++/**
++ * Stage zones or rule areas made from the given items.
++ *
++ * @return the zones, none if the items don't make any.  The items used have SKIP_STRUCT.
++ */
++std::vector<BOARD_ITEM*> CreateZonesFromItems( const std::deque<EDA_ITEM*>& aItems, const CONVERT_SETTINGS& aSettings,
++                                               const ZONE_SETTINGS& aZoneSettings, int aMaxError,
++                                               BOARD_ITEM_CONTAINER* aParent, BOARD_COMMIT& aCommit );
++
++/**
++ * Stage lines and arcs along the outlines of zones, polygons, rectangles, and ellipses.  Lines and arcs
++ * become tracks.
++ *
++ * @param aTracks is true for tracks, false for graphic lines.
++ * @param aFootprint is the footprint being edited, or nullptr on a board.  Outlines become graphic lines
++ *                   there, even with aTracks.
++ */
++std::vector<BOARD_ITEM*> CreateLinesFromItems( const std::deque<EDA_ITEM*>& aItems, bool aTracks, PCB_LAYER_ID aLayer,
++                                               BOARD_ITEM_CONTAINER* aParent, FOOTPRINT* aFootprint,
++                                               BOARD_COMMIT& aCommit );
++
++/**
++ * Stage an arc made from a line or a track (bent a little), or the other kind of arc from an arc.
++ *
++ * @return the arc, or nullptr if the item has no two ends.
++ */
++BOARD_ITEM* CreateArcFromItem( BOARD_ITEM* aSource, BOARD_ITEM_CONTAINER* aParent, BOARD_COMMIT& aCommit );
++
++#endif // CONVERT_OPS_H
+diff --git a/pcbnew/tools/convert_tool.cpp b/pcbnew/tools/convert_tool.cpp
+index b646f4ee17eb12a98b239d4c0f395b9ef7b797a5..b32de643351609f38c1bf99affcb3042ef696fd1 100644
+--- a/pcbnew/tools/convert_tool.cpp
++++ b/pcbnew/tools/convert_tool.cpp
+@@ -34,25 +34,20 @@
+ #include <board_design_settings.h>
+ #include <collectors.h>
+ #include <confirm.h>
+-#include <convert_basic_shapes_to_polygon.h>
+ #include <dialogs/dialog_outset_items.h>
+ #include <footprint.h>
+ #include <footprint_edit_frame.h>
+-#include <geometry/roundrect.h>
+-#include <geometry/shape_compound.h>
+-#include <geometry/shape_ellipse.h>
+ #include <pcb_edit_frame.h>
+ #include <pcb_shape.h>
+ #include <pcb_track.h>
+-#include <pcb_barcode.h>
+ #include <pad.h>
+ #include <string_utils.h>
+ #include <tool/tool_manager.h>
++#include <tools/convert_ops.h>
+ #include <tools/edit_tool.h>
+ #include <tools/pcb_actions.h>
+ #include <tools/pcb_selection_tool.h>
+-#include <tools/pcb_tool_utils.h>
+-#include <trigo.h>
++#include <tools/shape_edit_ops.h>
+ #include <macros.h>
+ #include <zone.h>
+ 
+@@ -343,10 +338,9 @@ void CONVERT_TOOL::initUserSettings()
+ 
+ int CONVERT_TOOL::CreatePolys( const TOOL_EVENT& aEvent )
+ {
+-    BOARD_DESIGN_SETTINGS&      bds = m_frame->GetBoard()->GetDesignSettings();
+-    std::vector<SHAPE_POLY_SET> polys;
+-    PCB_LAYER_ID                destLayer = m_frame->GetActiveLayer();
+-    FOOTPRINT*                  parentFootprint = nullptr;
++    BOARD_DESIGN_SETTINGS& bds = m_frame->GetBoard()->GetDesignSettings();
++    PCB_LAYER_ID           destLayer = m_frame->GetActiveLayer();
++    FOOTPRINT*             parentFootprint = nullptr;
+ 
+     PCB_SELECTION& selection = m_selectionTool->RequestSelection(
+             []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+@@ -356,58 +350,16 @@ int CONVERT_TOOL::CreatePolys( const TOOL_EVENT& aEvent )
+     if( selection.Empty() )
+         return 0;
+ 
+-    auto getPolys =
+-            [&]( CONVERT_SETTINGS cfg )
+-            {
+-                polys.clear();
+-
+-                for( EDA_ITEM* item : selection )
+-                    item->ClearTempFlags();
+-
+-                SHAPE_POLY_SET polySet;
+-
+-                polySet.Append( makePolysFromClosedGraphics( selection.GetItems(), cfg.m_Strategy ) );
+-
+-                if( cfg.m_Strategy == BOUNDING_HULL )
+-                {
+-                    polySet.Append( makePolysFromOpenGraphics( selection.GetItems(), 0 ) );
+-
+-                    polySet.ClearArcs();
+-                    polySet.Simplify();
+-
+-                    // Now inflate the bounding hull by cfg.m_Gap
+-                    polySet.Inflate( cfg.m_Gap, CORNER_STRATEGY::ROUND_ALL_CORNERS, bds.m_MaxError, ERROR_OUTSIDE );
+-                }
+-                else
+-                {
+-                    polySet.Append( makePolysFromChainedSegs( selection.GetItems(), cfg.m_Strategy ) );
+-                }
+-
+-                if( polySet.IsEmpty() )
+-                    return false;
+-
+-                for( int ii = 0; ii < polySet.OutlineCount(); ++ii )
+-                {
+-                    polys.emplace_back( SHAPE_POLY_SET( polySet.COutline( ii ) ) );
+-
+-                    for( int jj = 0; jj < polySet.HoleCount( ii ); ++jj )
+-                        polys.back().AddHole( polySet.Hole( ii, jj ) );
+-                }
+-
+-                return true;
+-            };
+-
+-    // Pre-flight getPolys() to see if there's anything to convert.
++    // Pre-flight to see if there's anything to convert.
+     CONVERT_SETTINGS preflightSettings = m_userSettings;
+     preflightSettings.m_Strategy = BOUNDING_HULL;
+ 
+-    if( !getPolys( preflightSettings ) )
++    if( MakePolysFromItems( selection.GetItems(), preflightSettings, bds.m_MaxError ).empty() )
+         return 0;
+ 
+     if( selection.Front() && selection.Front()->IsBOARD_ITEM() )
+         parentFootprint = static_cast<BOARD_ITEM*>( selection.Front() )->GetParentFootprint();
+ 
+-    PCB_LAYER_ID layer = m_frame->GetActiveLayer();
+     BOARD_COMMIT commit( m_frame );
+ 
+     if( aEvent.IsAction( &PCB_ACTIONS::convertToPoly ) )
+@@ -430,25 +382,12 @@ int CONVERT_TOOL::CreatePolys( const TOOL_EVENT& aEvent )
+         if( dlg.ShowModal() != wxID_OK )
+             return 0;
+ 
+-        CONVERT_SETTINGS resolvedSettings = m_userSettings;
+-
+-        if( resolvedSettings.m_Strategy != CENTERLINE )
+-        {
+-            if( resolvedSettings.m_LineWidth == 0 )
+-                resolvedSettings.m_LineWidth = bds.m_LineThickness[ bds.GetLayerClass( layer ) ];
+-        }
+-
+-        if( resolvedSettings.m_Strategy == BOUNDING_HULL )
+-        {
+-            if( resolvedSettings.m_Gap > 0 )
+-                resolvedSettings.m_Gap += KiROUND( (double) resolvedSettings.m_LineWidth / 2.0 );
+-        }
+-
+-        if( !getPolys( resolvedSettings ) )
++        if( CreatePolygonsFromItems( selection.GetItems(), m_userSettings, destLayer, bds, parentFootprint, commit )
++                    .empty() )
+         {
+             wxString msg;
+ 
+-            if( resolvedSettings.m_Strategy == BOUNDING_HULL )
++            if( m_userSettings.m_Strategy == BOUNDING_HULL )
+                 msg = _( "Resulting polygon would be empty" );
+             else
+                 msg = _( "Objects must form a closed shape" );
+@@ -458,48 +397,6 @@ int CONVERT_TOOL::CreatePolys( const TOOL_EVENT& aEvent )
+             m_userSettings = previousSettings;
+             return 0;
+         }
+-
+-        for( const SHAPE_POLY_SET& poly : polys )
+-        {
+-            PCB_SHAPE* graphic = new PCB_SHAPE( parentFootprint );
+-
+-            if( resolvedSettings.m_Strategy == COPY_LINEWIDTH )
+-            {
+-                BOARD_ITEM* topLeftItem = nullptr;
+-                VECTOR2I    pos;
+-
+-                for( EDA_ITEM* item : selection )
+-                {
+-                    if( !item->IsBOARD_ITEM() )
+-                        continue;
+-
+-                    BOARD_ITEM* candidate = static_cast<BOARD_ITEM*>( item );
+-
+-                    if( candidate->HasLineStroke() )
+-                    {
+-                        pos = candidate->GetPosition();
+-
+-                        if( !topLeftItem
+-                            || ( pos.x < topLeftItem->GetPosition().x )
+-                            || ( topLeftItem->GetPosition().x == pos.x
+-                                    && pos.y < topLeftItem->GetPosition().y ) )
+-                        {
+-                            topLeftItem = candidate;
+-                            resolvedSettings.m_LineWidth = topLeftItem->GetStroke().GetWidth();
+-                        }
+-                    }
+-                }
+-            }
+-
+-            graphic->SetShape( SHAPE_T::POLY );
+-            graphic->SetStroke( STROKE_PARAMS( resolvedSettings.m_LineWidth, LINE_STYLE::SOLID,
+-                                               COLOR4D::UNSPECIFIED ) );
+-            graphic->SetFilled( resolvedSettings.m_Strategy == CENTERLINE );
+-            graphic->SetLayer( destLayer );
+-            graphic->SetPolyShape( poly );
+-
+-            commit.Add( graphic );
+-        }
+     }
+     else
+     {
+@@ -537,19 +434,10 @@ int CONVERT_TOOL::CreatePolys( const TOOL_EVENT& aEvent )
+         if( ret == wxID_CANCEL )
+             return 0;
+ 
+-        if( !getPolys( m_userSettings ) )
+-            return 0;
+-
+-        for( const SHAPE_POLY_SET& poly : polys )
++        if( CreateZonesFromItems( selection.GetItems(), m_userSettings, zoneInfo, bds.m_MaxError, parent, commit )
++                    .empty() )
+         {
+-            ZONE* zone = new ZONE( parent );
+-
+-            *zone->Outline() = poly;
+-            zone->HatchBorder();
+-
+-            zoneInfo.ExportSetting( *zone );
+-
+-            commit.Add( zone );
++            return 0;
+         }
+     }
+ 
+@@ -584,377 +472,6 @@ int CONVERT_TOOL::CreatePolys( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-SHAPE_POLY_SET CONVERT_TOOL::makePolysFromChainedSegs( const std::deque<EDA_ITEM*>& aItems,
+-                                                       CONVERT_STRATEGY aStrategy )
+-{
+-    // This intentionally does not delegate to ConvertOutlineToPolygon.  That routine accepts only
+-    // PCB_SHAPEs, so the tracks in this tool's heterogeneous selection would need throwaway shapes
+-    // built for them.  It also fails the whole conversion on any unclosed contour and resolves an
+-    // outline/hole hierarchy, whereas this tool is best-effort, silently dropping chains that fail
+-    // to close and emitting only flat top-level outlines.
+-
+-    // Using a large epsilon here to allow for sloppy drawing can cause the algorithm to miss very
+-    // short segments in a converted bezier.  So use an epsilon only large enough to cover for
+-    // rouding errors in the conversion.
+-    int chainingEpsilon = 100; // max dist from one endPt to next startPt in IU
+-
+-    SHAPE_POLY_SET poly;
+-
+-    // Stores pairs of (anchor, item) where anchor == 0 -> SEG.A, anchor == 1 -> SEG.B
+-    std::map<VECTOR2I, std::vector<std::pair<int, EDA_ITEM*>>> connections;
+-
+-    // Canonical key each (item, anchor) endpoint was filed under.  Re-running findInsertionPoint()
+-    // during the walk is order-dependent and could resolve to a different bucket once the map is
+-    // fully populated, so the walk reuses these stored keys instead.
+-    std::map<std::pair<EDA_ITEM*, int>, VECTOR2I> connectionKeys;
+-
+-    std::deque<EDA_ITEM*> toCheck;
+-
+-    auto closeEnough =
+-            []( const VECTOR2I& aLeft, const VECTOR2I& aRight, int aLimit )
+-            {
+-                return ( aLeft - aRight ).SquaredEuclideanNorm() <= SEG::Square( aLimit );
+-            };
+-
+-    auto findInsertionPoint =
+-            [&]( const VECTOR2I& aPoint ) -> VECTOR2I
+-            {
+-                if( connections.count( aPoint ) )
+-                    return aPoint;
+-
+-                for( const auto& candidatePair : connections )
+-                {
+-                    if( closeEnough( aPoint, candidatePair.first, chainingEpsilon ) )
+-                        return candidatePair.first;
+-                }
+-
+-                return aPoint;
+-            };
+-
+-    for( EDA_ITEM* item : aItems )
+-    {
+-        if( std::optional<SEG> seg = getStartEndPoints( item ) )
+-        {
+-            toCheck.push_back( item );
+-
+-            VECTOR2I keyA = findInsertionPoint( seg->A );
+-            VECTOR2I keyB = findInsertionPoint( seg->B );
+-
+-            connections[keyA].emplace_back( std::make_pair( 0, item ) );
+-            connections[keyB].emplace_back( std::make_pair( 1, item ) );
+-
+-            connectionKeys[{ item, 0 }] = keyA;
+-            connectionKeys[{ item, 1 }] = keyB;
+-        }
+-    }
+-
+-    while( !toCheck.empty() )
+-    {
+-        std::vector<BOARD_ITEM*> insertedItems;
+-
+-        EDA_ITEM* candidate = toCheck.front();
+-        toCheck.pop_front();
+-
+-        if( candidate->GetFlags() & SKIP_STRUCT )
+-            continue;
+-
+-        SHAPE_LINE_CHAIN outline;
+-
+-        auto insert =
+-                [&]( EDA_ITEM* aItem, const VECTOR2I& aAnchor, bool aDirection )
+-                {
+-                    if( aItem->IsType( { PCB_ARC_T, PCB_SHAPE_LOCATE_ARC_T } ) )
+-                    {
+-                        SHAPE_ARC arc;
+-
+-                        if( aItem->Type() == PCB_ARC_T )
+-                        {
+-                            PCB_ARC* pcb_arc = static_cast<PCB_ARC*>( aItem );
+-                            arc = *static_cast<SHAPE_ARC*>( pcb_arc->GetEffectiveShape().get() );
+-                        }
+-                        else
+-                        {
+-                            PCB_SHAPE* pcb_shape = static_cast<PCB_SHAPE*>( aItem );
+-                            arc = SHAPE_ARC( pcb_shape->GetStart(), pcb_shape->GetArcMid(),
+-                                             pcb_shape->GetEnd(), pcb_shape->GetWidth() );
+-                        }
+-
+-                        if( aDirection )
+-                            outline.Append( aAnchor == arc.GetP0() ? arc : arc.Reversed() );
+-                        else
+-                            outline.Insert( 0, aAnchor == arc.GetP0() ? arc : arc.Reversed() );
+-
+-                        insertedItems.push_back( static_cast<BOARD_ITEM*>( aItem ) );
+-                    }
+-                    else if( aItem->IsType( { PCB_SHAPE_LOCATE_BEZIER_T } ) )
+-                    {
+-                        PCB_SHAPE* graphic = static_cast<PCB_SHAPE*>( aItem );
+-
+-                        if( aAnchor == graphic->GetStart() )
+-                        {
+-                            for( const VECTOR2I& pt : graphic->GetBezierPoints() )
+-                            {
+-                                if( aDirection )
+-                                    outline.Append( pt );
+-                                else
+-                                    outline.Insert( 0, pt );
+-                            }
+-
+-                        }
+-                        else
+-                        {
+-                            for( const VECTOR2I& pt : std::ranges::reverse_view( graphic->GetBezierPoints() ) )
+-                            {
+-                                if( aDirection )
+-                                    outline.Append( pt );
+-                                else
+-                                    outline.Insert( 0, pt );
+-                            }
+-                        }
+-
+-                        insertedItems.push_back( static_cast<BOARD_ITEM*>( aItem ) );
+-                    }
+-                    else if( std::optional<SEG> nextSeg = getStartEndPoints( aItem ) )
+-                    {
+-                        VECTOR2I& point = ( aAnchor == nextSeg->A ) ? nextSeg->B : nextSeg->A;
+-
+-                        if( aDirection )
+-                            outline.Append( point );
+-                        else
+-                            outline.Insert( 0, point );
+-
+-                        insertedItems.push_back( static_cast<BOARD_ITEM*>( aItem ) );
+-                    }
+-                };
+-
+-        // Walk by anchor index rather than by point.  MCAD splines leave sub-chainingEpsilon gaps
+-        // at the junctions, so neighbouring endpoints do not compare equal and a point-based lookup
+-        // would dead-end the walk; connectionKeys maps each (item, anchor) back to the bucket it was
+-        // filed under.
+-
+-        // aDirection == true for walking "right" and appending to the end of points
+-        // false for walking "left" and prepending to the beginning
+-        std::function<void( EDA_ITEM*, int, bool )> process =
+-                [&]( EDA_ITEM* aItem, int aAnchor, bool aDirection )
+-                {
+-                    if( aItem->GetFlags() & SKIP_STRUCT )
+-                        return;
+-
+-                    aItem->SetFlags( SKIP_STRUCT );
+-
+-                    std::optional<SEG> anchors = getStartEndPoints( aItem );
+-                    wxASSERT( anchors );
+-
+-                    insert( aItem, aAnchor == 0 ? anchors->A : anchors->B, aDirection );
+-
+-                    int nextAnchor = 1 - aAnchor;
+-
+-                    for( std::pair<int, EDA_ITEM*> pair : connections[connectionKeys.at( { aItem, nextAnchor } )] )
+-                    {
+-                        if( pair.second == aItem )
+-                            continue;
+-
+-                        process( pair.second, pair.first, aDirection );
+-                    }
+-                };
+-
+-        std::optional<SEG> anchors = getStartEndPoints( candidate );
+-        wxASSERT( anchors );
+-
+-        // Start with the first object and walk "right"
+-        // Note if the first object is an arc, we don't need to insert its first point here, the
+-        // whole arc will be inserted at anchor B inside process()
+-        if( !candidate->IsType( { PCB_ARC_T, PCB_SHAPE_LOCATE_ARC_T } ) )
+-            insert( candidate, anchors->A, true );
+-
+-        process( candidate, 1, true );
+-
+-        // check for any candidates on the "left"
+-        EDA_ITEM* left = nullptr;
+-        int       leftAnchor = 0;
+-
+-        for( std::pair<int, EDA_ITEM*> possibleLeft : connections[connectionKeys.at( { candidate, 0 } )] )
+-        {
+-            if( possibleLeft.second != candidate )
+-            {
+-                left = possibleLeft.second;
+-                leftAnchor = possibleLeft.first;
+-                break;
+-            }
+-        }
+-
+-        if( left )
+-            process( left, leftAnchor, false );
+-
+-        if( outline.PointCount() < 3
+-                || !closeEnough( outline.GetPoint( 0 ), outline.GetPoint( -1 ), chainingEpsilon ) )
+-        {
+-            for( EDA_ITEM* item : insertedItems )
+-                item->ClearFlags( SKIP_STRUCT );
+-
+-            continue;
+-        }
+-
+-        outline.SetClosed( true );
+-
+-        poly.AddOutline( outline );
+-
+-        if( aStrategy == BOUNDING_HULL )
+-        {
+-            for( BOARD_ITEM* item : insertedItems )
+-                item->TransformShapeToPolygon( poly, UNDEFINED_LAYER, 0, item->GetMaxError(), ERROR_INSIDE );
+-        }
+-
+-        insertedItems.clear();
+-    }
+-
+-    return poly;
+-}
+-
+-
+-SHAPE_POLY_SET CONVERT_TOOL::makePolysFromOpenGraphics( const std::deque<EDA_ITEM*>& aItems, int aGap )
+-{
+-    SHAPE_POLY_SET poly;
+-
+-    for( EDA_ITEM* item : aItems )
+-    {
+-        if( item->GetFlags() & SKIP_STRUCT )
+-            continue;
+-
+-        switch( item->Type() )
+-        {
+-        case PCB_SHAPE_T:
+-        {
+-            PCB_SHAPE* shape = static_cast<PCB_SHAPE*>( item );
+-
+-            if( shape->IsClosed() )
+-                continue;
+-
+-            shape->TransformShapeToPolygon( poly, UNDEFINED_LAYER, aGap, shape->GetMaxError(), ERROR_INSIDE );
+-            shape->SetFlags( SKIP_STRUCT );
+-
+-            break;
+-        }
+-
+-        case PCB_TRACE_T:
+-        case PCB_ARC_T:
+-        case PCB_VIA_T:
+-        {
+-            PCB_TRACK* track = static_cast<PCB_TRACK*>( item );
+-
+-            track->TransformShapeToPolygon( poly, UNDEFINED_LAYER, aGap, track->GetMaxError(), ERROR_INSIDE );
+-            track->SetFlags( SKIP_STRUCT );
+-
+-            break;
+-        }
+-
+-        default:
+-            continue;
+-        }
+-    }
+-
+-    return poly;
+-}
+-
+-
+-SHAPE_POLY_SET CONVERT_TOOL::makePolysFromClosedGraphics( const std::deque<EDA_ITEM*>& aItems,
+-                                                          CONVERT_STRATEGY aStrategy )
+-{
+-    SHAPE_POLY_SET poly;
+-
+-    for( EDA_ITEM* item : aItems )
+-    {
+-        if( item->GetFlags() & SKIP_STRUCT )
+-            continue;
+-
+-        switch( item->Type() )
+-        {
+-        case PCB_SHAPE_T:
+-        {
+-            PCB_SHAPE* shape = static_cast<PCB_SHAPE*>( item );
+-            FILL_T     wasFilled = shape->GetFillMode();
+-
+-            if( !shape->IsClosed() )
+-                continue;
+-
+-            if( shape->GetShape() == SHAPE_T::CIRCLE && aStrategy != BOUNDING_HULL )
+-            {
+-                VECTOR2I  c = shape->GetCenter();
+-                int       R = shape->GetRadius();
+-                SHAPE_ARC arc( c - VECTOR2I( R, 0 ), c + VECTOR2I( R, 0 ), c - VECTOR2I( R, 0 ), 0 );
+-
+-                poly.NewOutline();
+-                poly.Append( arc );
+-            }
+-            else
+-            {
+-                if( aStrategy != BOUNDING_HULL )
+-                    shape->SetFilled( true );
+-
+-                shape->TransformShapeToPolygon( poly, UNDEFINED_LAYER, 0, shape->GetMaxError(), ERROR_INSIDE,
+-                                                aStrategy != BOUNDING_HULL );
+-
+-                if( aStrategy != BOUNDING_HULL )
+-                    shape->SetFillMode( wasFilled );
+-            }
+-
+-            shape->SetFlags( SKIP_STRUCT );
+-            break;
+-        }
+-
+-        case PCB_ZONE_T:
+-            poly.Append( *static_cast<ZONE*>( item )->Outline() );
+-            item->SetFlags( SKIP_STRUCT );
+-            break;
+-
+-        case PCB_FIELD_T:
+-        case PCB_TEXT_T:
+-        {
+-            PCB_TEXT* text = static_cast<PCB_TEXT*>( item );
+-            text->TransformTextToPolySet( poly, 0, text->GetMaxError(), ERROR_INSIDE );
+-            text->SetFlags( SKIP_STRUCT );
+-            break;
+-        }
+-
+-        case PCB_BARCODE_T:
+-        {
+-            PCB_BARCODE* barcode = static_cast<PCB_BARCODE*>( item );
+-
+-            if( aStrategy == BOUNDING_HULL )
+-                barcode->GetBoundingHull( poly, UNDEFINED_LAYER, 0, barcode->GetMaxError(), ERROR_INSIDE );
+-            else
+-                barcode->TransformShapeToPolySet( poly, UNDEFINED_LAYER, 0, barcode->GetMaxError(), ERROR_INSIDE );
+-
+-            barcode->SetFlags( SKIP_STRUCT );
+-            break;
+-        }
+-
+-        case PCB_PAD_T:
+-        {
+-            PAD* pad = static_cast<PAD*>( item );
+-
+-            pad->Padstack().ForEachUniqueLayer(
+-                    [&]( PCB_LAYER_ID aLayer )
+-                    {
+-                        SHAPE_POLY_SET layerPoly;
+-                        pad->TransformShapeToPolygon( layerPoly, aLayer, 0, pad->GetMaxError(), ERROR_INSIDE );
+-                        poly.BooleanAdd( layerPoly );
+-                    } );
+-
+-            pad->SetFlags( SKIP_STRUCT );
+-            break;
+-        }
+-
+-
+-        default:
+-            continue;
+-        }
+-    }
+-
+-    return poly;
+-}
+-
+-
+ int CONVERT_TOOL::CreateLines( const TOOL_EVENT& aEvent )
+ {
+     auto& selection = m_selectionTool->RequestSelection(
+@@ -1003,172 +520,6 @@ int CONVERT_TOOL::CreateLines( const TOOL_EVENT& aEvent )
+     if( fpEditor )
+         footprint = fpEditor->GetBoard()->GetFirstFootprint();
+ 
+-    auto handleGraphicSeg = [&]( EDA_ITEM* aItem, NETINFO_ITEM* aNet )
+-    {
+-        if( aItem->Type() != PCB_SHAPE_T )
+-            return false;
+-
+-        PCB_SHAPE* graphic = static_cast<PCB_SHAPE*>( aItem );
+-
+-        if( graphic->GetShape() == SHAPE_T::SEGMENT )
+-        {
+-            PCB_TRACK* track = new PCB_TRACK( parent );
+-
+-            track->SetLayer( targetLayer );
+-            track->SetStart( graphic->GetStart() );
+-            track->SetEnd( graphic->GetEnd() );
+-            track->SetWidth( graphic->GetWidth() );
+-
+-            if( aNet )
+-                track->SetNet( aNet );
+-
+-            commit.Add( track );
+-
+-            return true;
+-        }
+-        else if( graphic->GetShape() == SHAPE_T::ARC )
+-        {
+-            std::unique_ptr<PCB_TRACK> arc = PCB_ARC::CreateFromThreePoints( parent, graphic->GetStart(),
+-                                                                             graphic->GetArcMid(), graphic->GetEnd() );
+-
+-            arc->SetLayer( targetLayer );
+-            arc->SetWidth( graphic->GetWidth() );
+-
+-            if( aNet )
+-                arc->SetNet( aNet );
+-
+-            commit.Add( arc.release() );
+-
+-            return true;
+-        }
+-
+-        return false;
+-    };
+-
+-    auto addGraphicChain =
+-            [&]( const SHAPE_LINE_CHAIN& aChain, std::optional<int> aWidth )
+-            {
+-                for( size_t si = 0; si < aChain.GetSegmentCount(); ++si )
+-                {
+-                    const SEG seg = aChain.GetSegment( si );
+-
+-                    if( seg.Length() == 0 )
+-                        continue;
+-
+-                    if( aChain.IsArcSegment( si ) )
+-                        continue;
+-
+-                    PCB_SHAPE* graphic = new PCB_SHAPE( footprint, SHAPE_T::SEGMENT );
+-
+-                    graphic->SetLayer( targetLayer );
+-                    graphic->SetStart( seg.A );
+-                    graphic->SetEnd( seg.B );
+-
+-                    if( aWidth && *aWidth > 0 )
+-                        graphic->SetWidth( *aWidth );
+-
+-                    commit.Add( graphic );
+-                }
+-
+-                for( size_t ai = 0; ai < aChain.ArcCount(); ++ai )
+-                {
+-                    const SHAPE_ARC& arc = aChain.Arc( ai );
+-
+-                    if( arc.GetP0() == arc.GetP1() )
+-                        continue;
+-
+-                    PCB_SHAPE* graphic = new PCB_SHAPE( footprint, SHAPE_T::ARC );
+-
+-                    graphic->SetLayer( targetLayer );
+-                    graphic->SetFilled( false );
+-                    graphic->SetArcGeometry( arc.GetP0(), arc.GetArcMid(), arc.GetP1() );
+-
+-                    if( aWidth && *aWidth > 0 )
+-                        graphic->SetWidth( *aWidth );
+-
+-                    commit.Add( graphic );
+-                }
+-            };
+-
+-    auto addTrackChain = [&]( const SHAPE_LINE_CHAIN& aChain, std::optional<int> aWidth, NETINFO_ITEM* aNet )
+-    {
+-        for( size_t si = 0; si < aChain.GetSegmentCount(); ++si )
+-        {
+-            const SEG seg = aChain.GetSegment( si );
+-
+-            if( seg.Length() == 0 )
+-                continue;
+-
+-            if( aChain.IsArcSegment( si ) )
+-                continue;
+-
+-            PCB_TRACK* track = new PCB_TRACK( parent );
+-
+-            track->SetLayer( targetLayer );
+-            track->SetStart( seg.A );
+-            track->SetEnd( seg.B );
+-
+-            if( aWidth && *aWidth > 0 )
+-                track->SetWidth( *aWidth );
+-
+-            if( aNet )
+-                track->SetNet( aNet );
+-
+-            commit.Add( track );
+-        }
+-
+-        for( size_t ai = 0; ai < aChain.ArcCount(); ++ai )
+-        {
+-            const SHAPE_ARC& arc = aChain.Arc( ai );
+-
+-            if( arc.GetP0() == arc.GetP1() )
+-                continue;
+-
+-            std::unique_ptr<PCB_TRACK> trackArc =
+-                    PCB_ARC::CreateFromThreePoints( parent, arc.GetP0(), arc.GetArcMid(), arc.GetP1() );
+-
+-            trackArc->SetLayer( targetLayer );
+-
+-            if( aWidth && *aWidth > 0 )
+-                trackArc->SetWidth( *aWidth );
+-
+-            if( aNet )
+-                trackArc->SetNet( aNet );
+-
+-            commit.Add( trackArc.release() );
+-        }
+-    };
+-
+-    auto processChain = [&]( const SHAPE_LINE_CHAIN& aChain, std::optional<int> aWidth, NETINFO_ITEM* aNet )
+-    {
+-        if( aChain.GetSegmentCount() == 0 && aChain.ArcCount() == 0 )
+-            return;
+-
+-        if( aEvent.IsAction( &PCB_ACTIONS::convertToLines ) )
+-        {
+-            addGraphicChain( aChain, aWidth );
+-        }
+-        else if( fpEditor )
+-        {
+-            addGraphicChain( aChain, aWidth );
+-        }
+-        else
+-        {
+-            addTrackChain( aChain, aWidth, aNet );
+-        }
+-    };
+-
+-    auto processPolySet = [&]( const SHAPE_POLY_SET& aPoly, std::optional<int> aWidth, NETINFO_ITEM* aNet )
+-    {
+-        for( int oi = 0; oi < aPoly.OutlineCount(); ++oi )
+-        {
+-            processChain( aPoly.COutline( oi ), aWidth, aNet );
+-
+-            for( int hi = 0; hi < aPoly.HoleCount( oi ); ++hi )
+-                processChain( aPoly.CHole( oi, hi ), aWidth, aNet );
+-        }
+-    };
+-
+     if( aEvent.IsAction( &PCB_ACTIONS::convertToTracks ) )
+     {
+         if( !IsCopperLayer( targetLayer ) )
+@@ -1187,72 +538,8 @@ int CONVERT_TOOL::CreateLines( const TOOL_EVENT& aEvent )
+             return true;
+     }
+ 
+-    for( EDA_ITEM* item : selection )
+-    {
+-        if( !item->IsBOARD_ITEM() )
+-            continue;
+-
+-        BOARD_CONNECTED_ITEM* connected = dynamic_cast<BOARD_CONNECTED_ITEM*>( item );
+-        NETINFO_ITEM*         sourceNet = connected ? connected->GetNet() : nullptr;
+-
+-        if( handleGraphicSeg( item, sourceNet ) )
+-            continue;
+-
+-        BOARD_ITEM& boardItem = static_cast<BOARD_ITEM&>( *item );
+-        std::optional<int> itemWidth = GetBoardItemWidth( boardItem );
+-
+-        if( boardItem.Type() == PCB_SHAPE_T )
+-        {
+-            PCB_SHAPE* graphic = static_cast<PCB_SHAPE*>( item );
+-
+-            switch( graphic->GetShape() )
+-            {
+-            case SHAPE_T::RECTANGLE:
+-            {
+-                SHAPE_RECT rect( graphic->GetStart(), graphic->GetEnd() );
+-                ROUNDRECT  rrect( rect, graphic->GetCornerRadius(), true );
+-                SHAPE_POLY_SET poly;
+-
+-                rrect.TransformToPolygon( poly, graphic->GetMaxError() );
+-                processPolySet( poly, itemWidth, sourceNet );
+-                break;
+-            }
+-
+-            case SHAPE_T::POLY: processPolySet( graphic->GetPolyShape(), itemWidth, sourceNet ); break;
+-
+-            case SHAPE_T::ELLIPSE:
+-            case SHAPE_T::ELLIPSE_ARC:
+-            {
+-                SHAPE_ELLIPSE e =
+-                        graphic->GetShape() == SHAPE_T::ELLIPSE_ARC
+-                                ? SHAPE_ELLIPSE( graphic->GetEllipseCenter(), graphic->GetEllipseMajorRadius(),
+-                                                 graphic->GetEllipseMinorRadius(), graphic->GetEllipseRotation(),
+-                                                 graphic->GetEllipseStartAngle(), graphic->GetEllipseEndAngle() )
+-                                : SHAPE_ELLIPSE( graphic->GetEllipseCenter(), graphic->GetEllipseMajorRadius(),
+-                                                 graphic->GetEllipseMinorRadius(), graphic->GetEllipseRotation() );
+-
+-                SHAPE_LINE_CHAIN chain = e.ConvertToPolyline( graphic->GetMaxError() );
+-                SHAPE_POLY_SET   poly;
+-                poly.AddOutline( chain );
+-                processPolySet( poly, itemWidth, sourceNet );
+-                break;
+-            }
+-
+-            default:
+-                wxFAIL_MSG( wxT( "Unhandled graphic shape type in PolyToLines" ) );
+-                break;
+-            }
+-        }
+-        else if( boardItem.Type() == PCB_ZONE_T )
+-        {
+-            ZONE* zone = static_cast<ZONE*>( item );
+-            processPolySet( *zone->Outline(), itemWidth, sourceNet );
+-        }
+-        else
+-        {
+-            wxFAIL_MSG( wxT( "Unhandled type in PolyToLines" ) );
+-        }
+-    }
++    CreateLinesFromItems( selection.GetItems(), aEvent.IsAction( &PCB_ACTIONS::convertToTracks ), targetLayer, parent,
++                          footprint, commit );
+ 
+     if( m_userSettings.m_DeleteOriginals )
+     {
+@@ -1286,129 +573,20 @@ int CONVERT_TOOL::SegmentToArc( const TOOL_EVENT& aEvent )
+     if( selection.Empty() || !selection.Front()->IsBOARD_ITEM() )
+         return -1;
+ 
+-    BOARD_ITEM* source = static_cast<BOARD_ITEM*>( selection.Front() );
+-    VECTOR2I    start, end, mid;
+-
+-    // Offset the midpoint along the normal a little bit so that it's more obviously an arc
+-    const double offsetRatio = 0.1;
+-
+-    if( std::optional<SEG> seg = getStartEndPoints( source ) )
+-    {
+-        start = seg->A;
+-        end   = seg->B;
++    BOARD_COMMIT commit( m_frame );
+ 
+-        VECTOR2I normal = ( seg->B - seg->A ).Perpendicular().Resize( offsetRatio * seg->Length() );
+-        mid = seg->Center() + normal;
+-    }
+-    else
++    if( !CreateArcFromItem( static_cast<BOARD_ITEM*>( selection.Front() ), getEditFrame<PCB_BASE_EDIT_FRAME>()->GetModel(),
++                            commit ) )
+     {
+         return -1;
+     }
+ 
+-    PCB_BASE_EDIT_FRAME*  frame  = getEditFrame<PCB_BASE_EDIT_FRAME>();
+-    BOARD_ITEM_CONTAINER* parent = frame->GetModel();
+-    PCB_LAYER_ID          layer = source->GetLayer();
+-    BOARD_COMMIT          commit( m_frame );
+-
+-    if( source->Type() == PCB_SHAPE_T && static_cast<PCB_SHAPE*>( source )->GetShape() == SHAPE_T::SEGMENT )
+-    {
+-        PCB_SHAPE* line = static_cast<PCB_SHAPE*>( source );
+-        PCB_SHAPE* arc  = new PCB_SHAPE( parent, SHAPE_T::ARC );
+-
+-        VECTOR2I center = CalcArcCenter( start, mid, end );
+-
+-        arc->SetFilled( false );
+-        arc->SetLayer( layer );
+-        arc->SetStroke( line->GetStroke() );
+-
+-        arc->SetCenter( center );
+-        arc->SetStart( start );
+-        arc->SetEnd( end );
+-
+-        commit.Add( arc );
+-    }
+-    else if( source->Type() == PCB_SHAPE_T && static_cast<PCB_SHAPE*>( source )->GetShape() == SHAPE_T::ARC )
+-    {
+-        PCB_SHAPE* source_arc = static_cast<PCB_SHAPE*>( source );
+-        std::unique_ptr<PCB_TRACK> arc = PCB_ARC::CreateFromThreePoints( parent, start, source_arc->GetArcMid(), end );
+-
+-        arc->SetLayer( layer );
+-        arc->SetWidth( source_arc->GetWidth() );
+-
+-        commit.Add( arc.release() );
+-    }
+-    else if( source->Type() == PCB_TRACE_T )
+-    {
+-        PCB_TRACK* line = static_cast<PCB_TRACK*>( source );
+-        std::unique_ptr<PCB_TRACK> arc = PCB_ARC::CreateFromThreePoints( parent, start, mid, end );
+-
+-        arc->SetLayer( layer );
+-        arc->SetWidth( line->GetWidth() );
+-        arc->SetNet( line->GetNet() );
+-
+-        commit.Add( arc.release() );
+-    }
+-    else if( source->Type() == PCB_ARC_T )
+-    {
+-        PCB_ARC* source_arc = static_cast<PCB_ARC*>( source );
+-        PCB_SHAPE* arc  = new PCB_SHAPE( parent, SHAPE_T::ARC );
+-
+-        arc->SetFilled( false );
+-        arc->SetLayer( layer );
+-        arc->SetWidth( source_arc->GetWidth() );
+-
+-        arc->SetArcGeometry( source_arc->GetStart(), source_arc->GetMid(), source_arc->GetEnd() );
+-        commit.Add( arc );
+-    }
+-
+     commit.Push( _( "Create Arc" ) );
+ 
+     return 0;
+ }
+ 
+ 
+-std::optional<SEG> CONVERT_TOOL::getStartEndPoints( EDA_ITEM* aItem )
+-{
+-    switch( aItem->Type() )
+-    {
+-    case PCB_SHAPE_T:
+-    {
+-        PCB_SHAPE* shape = static_cast<PCB_SHAPE*>( aItem );
+-
+-        switch( shape->GetShape() )
+-        {
+-        case SHAPE_T::SEGMENT:
+-        case SHAPE_T::ARC:
+-        case SHAPE_T::POLY:
+-        case SHAPE_T::BEZIER:
+-            if( shape->GetStart() == shape->GetEnd() )
+-                return std::nullopt;
+-
+-            return std::make_optional<SEG>( VECTOR2I( shape->GetStart() ), VECTOR2I( shape->GetEnd() ) );
+-
+-        default:
+-            return std::nullopt;
+-        }
+-    }
+-
+-    case PCB_TRACE_T:
+-    {
+-        PCB_TRACK* line = static_cast<PCB_TRACK*>( aItem );
+-        return std::make_optional<SEG>( VECTOR2I( line->GetStart() ), VECTOR2I( line->GetEnd() ) );
+-    }
+-
+-    case PCB_ARC_T:
+-    {
+-        PCB_ARC* arc = static_cast<PCB_ARC*>( aItem );
+-        return std::make_optional<SEG>( VECTOR2I( arc->GetStart() ), VECTOR2I( arc->GetEnd() ) );
+-    }
+-
+-    default:
+-        return std::nullopt;
+-    }
+-}
+-
+-
+ int CONVERT_TOOL::OutsetItems( const TOOL_EVENT& aEvent )
+ {
+     PCB_BASE_EDIT_FRAME& frame = *getEditFrame<PCB_BASE_EDIT_FRAME>();
+@@ -1432,49 +610,6 @@ int CONVERT_TOOL::OutsetItems( const TOOL_EVENT& aEvent )
+     if( m_selectionTool->ReportFilteredLockedItems() )
+         return 0;
+ 
+-    BOARD_COMMIT commit( this );
+-
+-    for( EDA_ITEM* item : selection )
+-        item->ClearFlags( STRUCT_DELETED );
+-
+-    // List of thing to select at the end of the operation
+-    // (doing it as we go will invalidate the iterator)
+-    std::vector<BOARD_ITEM*> items_to_select_on_success;
+-
+-    // Handle modifications to existing items by the routine
+-    // How to deal with this depends on whether we're in the footprint editor or not
+-    // and whether the item was conjured up by decomposing a polygon or rectangle
+-    auto item_modification_handler =
+-            [&]( BOARD_ITEM& aItem )
+-            {
+-            };
+-
+-    bool any_items_created = false;
+-
+-    auto item_creation_handler =
+-            [&]( std::unique_ptr<BOARD_ITEM> aItem )
+-            {
+-                any_items_created = true;
+-                items_to_select_on_success.push_back( aItem.get() );
+-                commit.Add( aItem.release() );
+-            };
+-
+-    auto item_removal_handler =
+-            [&]( BOARD_ITEM& aItem )
+-            {
+-                // If you do an outset on a FP pad, do you really want to delete
+-                // the parent?
+-                if( !aItem.GetParentFootprint() )
+-                {
+-                    commit.Remove( &aItem );
+-                }
+-            };
+-
+-    // Combine these callbacks into a CHANGE_HANDLER to inject in the ROUTINE
+-    ITEM_MODIFICATION_ROUTINE::CALLABLE_BASED_HANDLER change_handler( item_creation_handler,
+-                                                                      item_modification_handler,
+-                                                                      item_removal_handler );
+-
+     // Persistent settings between dialog invocations
+     // Init with some sensible defaults
+     static OUTSET_ROUTINE::PARAMETERS outset_params_fp_edit
+@@ -1511,34 +646,34 @@ int CONVERT_TOOL::OutsetItems( const TOOL_EVENT& aEvent )
+             return 0;
+     }
+ 
+-    OUTSET_ROUTINE outset_routine( frame.GetModel(), change_handler, outset_params );
++    std::vector<BOARD_ITEM*> items;
+ 
+     for( EDA_ITEM* item : selection )
+     {
+-        if( !item->IsBOARD_ITEM() )
+-            continue;
+-
+-        BOARD_ITEM* board_item = static_cast<BOARD_ITEM*>( item );
+-        outset_routine.ProcessItem( *board_item );
++        if( item->IsBOARD_ITEM() )
++            items.push_back( static_cast<BOARD_ITEM*>( item ) );
+     }
+ 
++    BOARD_COMMIT      commit( this );
++    SHAPE_EDIT_RESULT result = CreateOutsets( items, outset_params, frame.GetModel(), commit );
++
+     // Deselect all the original items
+     m_selectionTool->ClearSelection();
+ 
+     // Select added and modified items
+-    for( BOARD_ITEM* item : items_to_select_on_success )
++    for( BOARD_ITEM* item : result.m_Select )
+         m_selectionTool->AddItemToSel( item, true );
+ 
+-    if( any_items_created )
++    if( !result.m_Select.empty() )
+         m_toolMgr->ProcessEvent( EVENTS::SelectedEvent );
+ 
+     // Notify other tools of the changes
+     m_toolMgr->ProcessEvent( EVENTS::SelectedItemsModified );
+ 
+-    commit.Push( outset_routine.GetCommitDescription() );
++    commit.Push( result.m_CommitMessage );
+ 
+-    if( const std::optional<wxString> msg = outset_routine.GetStatusMessage() )
+-        frame.ShowInfoBarMsg( *msg );
++    if( result.m_Message )
++        frame.ShowInfoBarMsg( *result.m_Message );
+ 
+     return 0;
+ }
+diff --git a/pcbnew/tools/convert_tool.h b/pcbnew/tools/convert_tool.h
+index 7aceb29da7832e465aa4929647d1fa2f749e8a3d..34d500ad9b396f23ec8119cdc3a595eea62d4cf5 100644
+--- a/pcbnew/tools/convert_tool.h
++++ b/pcbnew/tools/convert_tool.h
+@@ -32,8 +32,6 @@ class PCB_BASE_FRAME;
+ 
+ class CONVERT_TOOL : public PCB_TOOL_BASE
+ {
+-    friend class CONVERT_TOOL_TEST_FIXTURE;
+-
+ public:
+     CONVERT_TOOL();
+     virtual ~CONVERT_TOOL();
+@@ -68,39 +66,6 @@ public:
+     void setTransitions() override;
+ 
+ private:
+-    /**
+-     * Retrieve the start and end points for a generic item.
+-     *
+-     * @param aItem is an item that has a start and end point.
+-     * @return a segment from start to end, or std::nullopt if invalid.
+-     */
+-    static std::optional<SEG> getStartEndPoints( EDA_ITEM* aItem );
+-
+-    /**
+-     * Try to make polygons from chained segments in the selected items.
+-     *
+-     * Polygons are formed from chains of lines/arcs.  Each set containing two or more lines/arcs
+-     * that are connected will be added to the return SHAPE_POLY_SET as an outline.  No attempt
+-     * is made to guess at holes.
+-     *
+-     * @param aItems is a list of items to process.
+-     * @param aStrategy is the conversion strategy.
+-     * @return a #SHAPE_POLY_SET containing any polygons that were created.
+-     */
+-    SHAPE_POLY_SET makePolysFromChainedSegs( const std::deque<EDA_ITEM*>& aItems,
+-                                             CONVERT_STRATEGY aStrategy );
+-
+-    /**
+-     * Make polygons from graphic shapes and zones.
+-     *
+-     * @param aItems is a list of items to process.
+-     * @param aGap
+-     * @return a #SHAPE_POLY_SET containing any polygons that were created.
+-     */
+-    SHAPE_POLY_SET makePolysFromOpenGraphics( const std::deque<EDA_ITEM*>& aItems, int aGap );
+-    SHAPE_POLY_SET makePolysFromClosedGraphics( const std::deque<EDA_ITEM*>& aItems,
+-                                                CONVERT_STRATEGY aStrategy );
+-
+     /**
+      * Initialize the user settings for the tool.
+      */
+diff --git a/pcbnew/tools/edit_tool.cpp b/pcbnew/tools/edit_tool.cpp
+index bf4584ab5be7a48b5c0e26fb6193bb1dfa176ac6..3fdec7f827569366b8aa798ca048c8d64887a9ec 100644
+--- a/pcbnew/tools/edit_tool.cpp
++++ b/pcbnew/tools/edit_tool.cpp
+@@ -55,6 +55,7 @@
+ #include <tools/pcb_selection_tool.h>
+ #include <tools/constraint_edit_tool.h>
+ #include <tools/edit_tool.h>
++#include <tools/shape_edit_ops.h>
+ #include <tools/multichannel_tool.h>
+ #include <tools/graphic_edit.h>
+ #include <tools/item_modification_routine.h>
+@@ -73,7 +74,6 @@
+ #include <connectivity/connectivity_algo.h>
+ #include <pcbnew_id.h>
+ #include <core/kicad_algo.h>
+-#include <fix_board_shape.h>
+ #include <bitmaps.h>
+ #include <functional>
+ using namespace std::placeholders;
+@@ -134,51 +134,18 @@ static const std::vector<KICAD_T> groupTypes = { PCB_GROUP_T };
+ 
+ static const std::vector<KICAD_T> trackTypes = { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T };
+ 
+-static const std::vector<KICAD_T> baseConnectedTypes = { PCB_PAD_T, PCB_VIA_T, PCB_TRACE_T, PCB_ARC_T };
+-
+ static const std::vector<KICAD_T> connectedTypes = { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T, PCB_PAD_T, PCB_ZONE_T };
+ 
+ static const std::vector<KICAD_T> routableTypes = { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T, PCB_PAD_T, PCB_FOOTPRINT_T };
+ 
+ 
+-// Types with no Mirror() override, which would fall through to the warning-dialog
+-// BOARD_ITEM::Mirror.
+-static const std::vector<KICAD_T> nonMirrorableTypes = {
+-    PCB_FOOTPRINT_T, PCB_TARGET_T,
+-};
+-
+-
+-// A group is mirrorable only if none of its members hit BOARD_ITEM::Mirror.
+-static bool groupMirrorable( const PCB_GROUP* aGroup )
+-{
+-    bool ok = true;
+-
+-    aGroup->RunOnChildren(
+-            [&]( BOARD_ITEM* aChild )
+-            {
+-                if( aChild->IsType( nonMirrorableTypes ) )
+-                    ok = false;
+-            },
+-            RECURSE_MODE::RECURSE );
+-
+-    return ok;
+-}
+-
+-
+ // True if at least one selected item can be mirrored. A group counts only if all its members can.
+ static bool selectionMirrorable( const SELECTION& aSelection )
+ {
+     for( EDA_ITEM* item : aSelection )
+     {
+-        if( item->Type() == PCB_GROUP_T )
+-        {
+-            if( groupMirrorable( static_cast<PCB_GROUP*>( item ) ) )
+-                return true;
+-        }
+-        else if( item->IsType( EDIT_TOOL::MirrorableItems ) )
+-        {
++        if( item->IsBOARD_ITEM() && CanMirrorItem( static_cast<BOARD_ITEM*>( item ) ) )
+             return true;
+-        }
+     }
+ 
+     return false;
+@@ -752,7 +719,7 @@ bool EDIT_TOOL::Init()
+                 if( SELECTION_CONDITIONS::HasTypes( groupTypes )( aSelection ) )
+                     return true;
+ 
+-                return SELECTION_CONDITIONS::HasTypes( EDIT_TOOL::MirrorableItems )( aSelection );
++                return SELECTION_CONDITIONS::HasTypes( MirrorableItemTypes() )( aSelection );
+             };
+ 
+     auto singleFootprintCondition = SELECTION_CONDITIONS::OnlyTypes( footprintTypes )
+@@ -1428,6 +1395,36 @@ int EDIT_TOOL::ChangeTrackLayer( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
++/// The board items of a selection, in its order.
++static std::vector<BOARD_ITEM*> boardItems( const PCB_SELECTION& aSelection )
++{
++    std::vector<BOARD_ITEM*> items;
++
++    for( EDA_ITEM* item : aSelection )
++    {
++        if( item->IsBOARD_ITEM() )
++            items.push_back( static_cast<BOARD_ITEM*>( item ) );
++    }
++
++    return items;
++}
++
++
++/// The shapes of a selection, in its order.
++static std::vector<PCB_SHAPE*> boardShapes( const PCB_SELECTION& aSelection )
++{
++    std::vector<PCB_SHAPE*> shapes;
++
++    for( EDA_ITEM* item : aSelection )
++    {
++        if( PCB_SHAPE* shape = dynamic_cast<PCB_SHAPE*>( item ) )
++            shapes.push_back( shape );
++    }
++
++    return shapes;
++}
++
++
+ int EDIT_TOOL::FilletTracks( const TOOL_EVENT& aEvent )
+ {
+     // Store last used fillet radius to allow pressing "enter" if repeat fillet is required
+@@ -1464,165 +1461,17 @@ int EDIT_TOOL::FilletTracks( const TOOL_EVENT& aEvent )
+ 
+     filletRadius = dlg.GetValue();
+ 
+-    struct FILLET_OP
+-    {
+-        PCB_TRACK* t1;
+-        PCB_TRACK* t2;
+-        // Start point of track is modified after PCB_ARC is added, otherwise the end point:
+-        bool t1Start = true;
+-        bool t2Start = true;
+-    };
+-
+-    std::vector<FILLET_OP> filletOperations;
+-    bool                   operationPerformedOnAtLeastOne = false;
+-    bool                   didOneAttemptFail = false;
+-    std::set<PCB_TRACK*>   processedTracks;
+-
+-    auto processFilletOp =
+-            [&]( PCB_TRACK* aTrack, bool aStartPoint )
+-            {
+-                std::shared_ptr<CONNECTIVITY_DATA> c = board()->GetConnectivity();
+-                VECTOR2I                           anchor = aStartPoint ? aTrack->GetStart() : aTrack->GetEnd();
+-                std::vector<BOARD_CONNECTED_ITEM*> itemsOnAnchor;
+-
+-                itemsOnAnchor = c->GetConnectedItemsAtAnchor( aTrack, anchor, baseConnectedTypes );
+-
+-                if( itemsOnAnchor.size() > 0 && selection.Contains( itemsOnAnchor.at( 0 ) )
+-                    && itemsOnAnchor.at( 0 )->Type() == PCB_TRACE_T )
+-                {
+-                    PCB_TRACK* trackOther = static_cast<PCB_TRACK*>( itemsOnAnchor.at( 0 ) );
+-
+-                    // Make sure we don't fillet the same pair of tracks twice
+-                    if( processedTracks.find( trackOther ) == processedTracks.end() )
+-                    {
+-                        if( itemsOnAnchor.size() == 1 )
+-                        {
+-                            FILLET_OP filletOp;
+-                            filletOp.t1 = aTrack;
+-                            filletOp.t2 = trackOther;
+-                            filletOp.t1Start = aStartPoint;
+-                            filletOp.t2Start = aTrack->IsPointOnEnds( filletOp.t2->GetStart() );
+-                            filletOperations.push_back( filletOp );
+-                        }
+-                        else
+-                        {
+-                            // User requested to fillet these two tracks but not possible as
+-                            // there are other elements connected at that point
+-                            didOneAttemptFail = true;
+-                        }
+-                    }
+-                }
+-            };
+-
+-    for( EDA_ITEM* item : selection )
+-    {
+-        if( item->Type() == PCB_TRACE_T )
+-        {
+-            PCB_TRACK* track = static_cast<PCB_TRACK*>( item );
+-
+-            if( track->GetLength() > 0 )
+-            {
+-                processFilletOp( track, true );  // on the start point of track
+-                processFilletOp( track, false ); // on the end point of track
+-
+-                processedTracks.insert( track );
+-            }
+-        }
+-    }
+-
+-    BOARD_COMMIT             commit( this );
+-    std::vector<BOARD_ITEM*> itemsToAddToSelection;
+-
+-    for( FILLET_OP filletOp : filletOperations )
+-    {
+-        PCB_TRACK* track1 = filletOp.t1;
+-        PCB_TRACK* track2 = filletOp.t2;
+-
+-        bool trackOnStart = track1->IsPointOnEnds( track2->GetStart() );
+-        bool trackOnEnd = track1->IsPointOnEnds( track2->GetEnd() );
+-
+-        if( trackOnStart && trackOnEnd )
+-            continue; // Ignore duplicate tracks
+-
+-        if( ( trackOnStart || trackOnEnd ) && track1->GetLayer() == track2->GetLayer() )
+-        {
+-            SEG t1Seg( track1->GetStart(), track1->GetEnd() );
+-            SEG t2Seg( track2->GetStart(), track2->GetEnd() );
+-
+-            if( t1Seg.ApproxCollinear( t2Seg ) )
+-                continue;
+-
+-            SHAPE_ARC sArc( t1Seg, t2Seg, filletRadius );
+-            VECTOR2I  t1newPoint, t2newPoint;
+-
+-            auto setIfPointOnSeg =
+-                    []( VECTOR2I& aPointToSet, const SEG& aSegment, const VECTOR2I& aVecToTest )
+-                    {
+-                        VECTOR2I segToVec = aSegment.NearestPoint( aVecToTest ) - aVecToTest;
+-
+-                        // Find out if we are on the segment (minimum precision)
+-                        if( segToVec.EuclideanNorm() < SHAPE_ARC::MIN_PRECISION_IU )
+-                        {
+-                            aPointToSet.x = aVecToTest.x;
+-                            aPointToSet.y = aVecToTest.y;
+-                            return true;
+-                        }
+-
+-                        return false;
+-                    };
+-
+-            //Do not draw a fillet if the end points of the arc are not within the track segments
+-            if( !setIfPointOnSeg( t1newPoint, t1Seg, sArc.GetP0() )
+-                && !setIfPointOnSeg( t2newPoint, t2Seg, sArc.GetP0() ) )
+-            {
+-                didOneAttemptFail = true;
+-                continue;
+-            }
+-
+-            if( !setIfPointOnSeg( t1newPoint, t1Seg, sArc.GetP1() )
+-                && !setIfPointOnSeg( t2newPoint, t2Seg, sArc.GetP1() ) )
+-            {
+-                didOneAttemptFail = true;
+-                continue;
+-            }
+-
+-            PCB_ARC* tArc = new PCB_ARC( frame()->GetBoard(), &sArc );
+-            tArc->SetLayer( track1->GetLayer() );
+-            tArc->SetWidth( track1->GetWidth() );
+-            tArc->SetNet( track1->GetNet() );
+-            tArc->SetLocked( track1->IsLocked() );
+-            tArc->SetHasSolderMask( track1->HasSolderMask() );
+-            tArc->SetLocalSolderMaskMargin( track1->GetLocalSolderMaskMargin() );
+-            commit.Add( tArc );
+-            itemsToAddToSelection.push_back( tArc );
+-
+-            commit.Modify( track1 );
+-            commit.Modify( track2 );
+-
+-            if( filletOp.t1Start )
+-                track1->SetStart( t1newPoint );
+-            else
+-                track1->SetEnd( t1newPoint );
+-
+-            if( filletOp.t2Start )
+-                track2->SetStart( t2newPoint );
+-            else
+-                track2->SetEnd( t2newPoint );
+-
+-            operationPerformedOnAtLeastOne = true;
+-        }
+-    }
++    BOARD_COMMIT      commit( this );
++    SHAPE_EDIT_RESULT result = FilletTrackCorners( board(), boardItems( selection ), filletRadius, commit );
+ 
+-    commit.Push( _( "Fillet Tracks" ) );
++    commit.Push( result.m_CommitMessage );
+ 
+     //select the newly created arcs
+-    for( BOARD_ITEM* item : itemsToAddToSelection )
++    for( BOARD_ITEM* item : result.m_Select )
+         m_selectionTool->AddItemToSel( item );
+ 
+-    if( !operationPerformedOnAtLeastOne )
+-        frame()->ShowInfoBarMsg( _( "Unable to fillet the selected track segments." ) );
+-    else if( didOneAttemptFail )
+-        frame()->ShowInfoBarMsg( _( "Some of the track segments could not be filleted." ) );
++    if( result.m_Message )
++        frame()->ShowInfoBarMsg( *result.m_Message );
+ 
+     return 0;
+ }
+@@ -1746,144 +1595,24 @@ int EDIT_TOOL::ModifyLines( const TOOL_EVENT& aEvent )
+ 
+     m_selectionTool->ReportFilteredLockedItems();
+ 
+-    std::set<PCB_SHAPE*>    lines_to_add;
+-    std::vector<PCB_SHAPE*> items_to_remove;
+-
+-    for( EDA_ITEM* item : selection )
+-    {
+-        std::vector<VECTOR2I> pts;
+-        PCB_SHAPE*            graphic = static_cast<PCB_SHAPE*>( item );
+-        PCB_LAYER_ID          layer = graphic->GetLayer();
+-        int                   width = graphic->GetWidth();
+-
+-        if( graphic->GetShape() == SHAPE_T::RECTANGLE )
+-        {
+-            items_to_remove.push_back( graphic );
+-            VECTOR2I start( graphic->GetStart() );
+-            VECTOR2I end( graphic->GetEnd() );
+-            pts.emplace_back( start );
+-            pts.emplace_back( VECTOR2I( end.x, start.y ) );
+-            pts.emplace_back( end );
+-            pts.emplace_back( VECTOR2I( start.x, end.y ) );
+-        }
+-
+-        if( graphic->GetShape() == SHAPE_T::POLY )
+-        {
+-            items_to_remove.push_back( graphic );
+-
+-            for( int jj = 0; jj < graphic->GetPolyShape().VertexCount(); ++jj )
+-                pts.emplace_back( graphic->GetPolyShape().CVertex( jj ) );
+-        }
+-
+-        for( size_t jj = 1; jj < pts.size(); ++jj )
+-        {
+-            PCB_SHAPE* line = new PCB_SHAPE( frame()->GetModel(), SHAPE_T::SEGMENT );
+-
+-            line->SetStart( pts[jj - 1] );
+-            line->SetEnd( pts[jj] );
+-            line->SetWidth( width );
+-            line->SetLayer( layer );
+-            lines_to_add.insert( line );
+-        }
+-
+-        if( pts.size() > 1 )
+-        {
+-            PCB_SHAPE* line = new PCB_SHAPE( frame()->GetModel(), SHAPE_T::SEGMENT );
+-
+-            line->SetStart( pts.back() );
+-            line->SetEnd( pts.front() );
+-            line->SetWidth( width );
+-            line->SetLayer( layer );
+-            lines_to_add.insert( line );
+-        }
+-    }
+-
+-    int segmentCount = selection.CountType( PCB_SHAPE_LOCATE_SEGMENT_T ) + lines_to_add.size();
++    std::vector<PCB_SHAPE*> shapes = boardShapes( selection );
++    int                     segmentCount = LineEditSegmentCount( shapes );
+ 
+     if( aEvent.IsAction( &PCB_ACTIONS::extendLines ) && segmentCount != 2 )
+     {
+         frame()->ShowInfoBarMsg( _( "Exactly two lines must be selected to extend them." ) );
+-
+-        for( PCB_SHAPE* line : lines_to_add )
+-            delete line;
+-
+         return 0;
+     }
+     else if( segmentCount < 2 )
+     {
+         frame()->ShowInfoBarMsg( _( "A shape with at least two lines must be selected." ) );
+-
+-        for( PCB_SHAPE* line : lines_to_add )
+-            delete line;
+-
+         return 0;
+     }
+ 
+-    BOARD_COMMIT commit( this );
+-
+-    // Items created like lines from a rectangle
+-    for( PCB_SHAPE* item : lines_to_add )
+-    {
+-        commit.Add( item );
+-        selection.Add( item );
+-    }
+-
+-    // Remove items like rectangles that we decomposed into lines
+-    for( PCB_SHAPE* item : items_to_remove )
+-    {
+-        selection.Remove( item );
+-        commit.Remove( item );
+-    }
+-
+-    for( EDA_ITEM* item : selection )
+-        item->ClearFlags( STRUCT_DELETED );
+-
+-    // List of thing to select at the end of the operation
+-    // (doing it as we go will invalidate the iterator)
+-    std::vector<BOARD_ITEM*> items_to_select_on_success;
+-
+-    // And same for items to deselect
+-    std::vector<BOARD_ITEM*> items_to_deselect_on_success;
+-
+-    // Handle modifications to existing items by the routine
+-    // How to deal with this depends on whether we're in the footprint editor or not
+-    // and whether the item was conjured up by decomposing a polygon or rectangle
+-    auto item_modification_handler =
+-            [&]( BOARD_ITEM& aItem )
+-            {
+-                // If the item was "conjured up" it will be added later separately
+-                if( !alg::contains( lines_to_add, &aItem ) )
+-                {
+-                    commit.Modify( &aItem );
+-                    items_to_select_on_success.push_back( &aItem );
+-                }
+-            };
++    using HANDLER = ITEM_MODIFICATION_ROUTINE::CHANGE_HANDLER;
+ 
+-    bool any_items_created = !lines_to_add.empty();
+-    auto item_creation_handler =
+-            [&]( std::unique_ptr<BOARD_ITEM> aItem )
+-            {
+-                any_items_created = true;
+-                items_to_select_on_success.push_back( aItem.get() );
+-                commit.Add( aItem.release() );
+-            };
+-
+-    bool any_items_removed = !items_to_remove.empty();
+-    auto item_removal_handler =
+-            [&]( BOARD_ITEM& aItem )
+-            {
+-                aItem.SetFlags( STRUCT_DELETED );
+-                any_items_removed = true;
+-                items_to_deselect_on_success.push_back( &aItem );
+-                commit.Remove( &aItem );
+-            };
+-
+-    // Combine these callbacks into a CHANGE_HANDLER to inject in the ROUTINE
+-    ITEM_MODIFICATION_ROUTINE::CALLABLE_BASED_HANDLER change_handler( item_creation_handler, item_modification_handler,
+-                                                                      item_removal_handler );
+-
+-    // Construct an appropriate tool
+-    std::unique_ptr<PAIRWISE_LINE_ROUTINE> pairwise_line_routine;
++    BOARD_ITEM_CONTAINER* model = frame()->GetModel();
++    LINE_ROUTINE_FACTORY  make_routine;
+ 
+     if( aEvent.IsAction( &PCB_ACTIONS::filletLines ) )
+     {
+@@ -1892,8 +1621,10 @@ int EDIT_TOOL::ModifyLines( const TOOL_EVENT& aEvent )
+ 
+         if( filletRadiusIU.has_value() )
+         {
+-            pairwise_line_routine = std::make_unique<LINE_FILLET_ROUTINE>( frame()->GetModel(), change_handler,
+-                                                                           *filletRadiusIU );
++            make_routine = [=]( HANDLER& aHandler )
++            {
++                return std::make_unique<LINE_FILLET_ROUTINE>( model, aHandler, *filletRadiusIU );
++            };
+         }
+     }
+     else if( aEvent.IsAction( &PCB_ACTIONS::dogboneCorners ) )
+@@ -1902,8 +1633,10 @@ int EDIT_TOOL::ModifyLines( const TOOL_EVENT& aEvent )
+ 
+         if( dogboneParams.has_value() )
+         {
+-            pairwise_line_routine = std::make_unique<DOGBONE_CORNER_ROUTINE>( frame()->GetModel(), change_handler,
+-                                                                              *dogboneParams );
++            make_routine = [=]( HANDLER& aHandler )
++            {
++                return std::make_unique<DOGBONE_CORNER_ROUTINE>( model, aHandler, *dogboneParams );
++            };
+         }
+     }
+     else if( aEvent.IsAction( &PCB_ACTIONS::chamferLines ) )
+@@ -1912,56 +1645,48 @@ int EDIT_TOOL::ModifyLines( const TOOL_EVENT& aEvent )
+ 
+         if( chamfer_params.has_value() )
+         {
+-            pairwise_line_routine = std::make_unique<LINE_CHAMFER_ROUTINE>( frame()->GetModel(), change_handler,
+-                                                                            *chamfer_params );
++            make_routine = [=]( HANDLER& aHandler )
++            {
++                return std::make_unique<LINE_CHAMFER_ROUTINE>( model, aHandler, *chamfer_params );
++            };
+         }
+     }
+     else if( aEvent.IsAction( &PCB_ACTIONS::extendLines ) )
+     {
+-        pairwise_line_routine = std::make_unique<LINE_EXTENSION_ROUTINE>( frame()->GetModel(), change_handler );
++        make_routine = [=]( HANDLER& aHandler )
++        {
++            return std::make_unique<LINE_EXTENSION_ROUTINE>( model, aHandler );
++        };
+     }
+ 
+-    if( !pairwise_line_routine )
+-    {
+-        // Didn't construct any mofication routine - user must have cancelled
+-        commit.Revert();
++    // Didn't choose any modification routine - user must have cancelled
++    if( !make_routine )
+         return 0;
+-    }
+ 
+-    // Apply the tool to every line pair
+-    alg::for_all_pairs( selection.begin(), selection.end(),
+-                        [&]( EDA_ITEM* a, EDA_ITEM* b )
+-                        {
+-                            if( ( a->GetFlags() & STRUCT_DELETED ) == 0 && ( b->GetFlags() & STRUCT_DELETED ) == 0 )
+-                            {
+-                                PCB_SHAPE* line_a = static_cast<PCB_SHAPE*>( a );
+-                                PCB_SHAPE* line_b = static_cast<PCB_SHAPE*>( b );
+-
+-                                pairwise_line_routine->ProcessLinePair( *line_a, *line_b );
+-                            }
+-                        } );
++    BOARD_COMMIT      commit( this );
++    SHAPE_EDIT_RESULT result = EditLinePairs( shapes, model, make_routine, commit );
+ 
+     // Select added and modified items
+-    for( BOARD_ITEM* item : items_to_select_on_success )
++    for( BOARD_ITEM* item : result.m_Select )
+         m_selectionTool->AddItemToSel( item, true );
+ 
+     // Deselect removed items
+-    for( BOARD_ITEM* item : items_to_deselect_on_success )
++    for( BOARD_ITEM* item : result.m_Deselect )
+         m_selectionTool->RemoveItemFromSel( item, true );
+ 
+-    if( any_items_removed )
++    if( !result.m_Deselect.empty() )
+         m_toolMgr->ProcessEvent( EVENTS::UnselectedEvent );
+ 
+-    if( any_items_created )
++    if( !result.m_Select.empty() )
+         m_toolMgr->ProcessEvent( EVENTS::SelectedEvent );
+ 
+     // Notify other tools of the changes
+     m_toolMgr->ProcessEvent( EVENTS::SelectedItemsModified );
+ 
+-    commit.Push( pairwise_line_routine->GetCommitDescription() );
++    commit.Push( result.m_CommitMessage );
+ 
+-    if( const std::optional<wxString> msg = pairwise_line_routine->GetStatusMessage( segmentCount ) )
+-        frame()->ShowInfoBarMsg( *msg );
++    if( result.m_Message )
++        frame()->ShowInfoBarMsg( *result.m_Message );
+ 
+     return 0;
+ }
+@@ -2009,27 +1734,7 @@ int EDIT_TOOL::SimplifyPolygons( const TOOL_EVENT& aEvent )
+ 
+     BOARD_COMMIT commit{ this };
+ 
+-    std::vector<PCB_SHAPE*> shapeList;
+-
+-    for( EDA_ITEM* item : selection )
+-    {
+-        commit.Modify( item );
+-
+-        if( PCB_SHAPE* shape = dyn_cast<PCB_SHAPE*>( item ) )
+-        {
+-            SHAPE_POLY_SET& poly = shape->GetPolyShape();
+-
+-            poly.SimplifyOutlines( s_toleranceValue );
+-        }
+-
+-        if( ZONE* zone = dyn_cast<ZONE*>( item ) )
+-        {
+-            SHAPE_POLY_SET* poly = zone->Outline();
+-
+-            poly->SimplifyOutlines( s_toleranceValue );
+-            zone->HatchBorder();
+-        }
+-    }
++    SimplifyPolygonItems( boardItems( selection ), s_toleranceValue, commit );
+ 
+     commit.Push( _( "Simplify Polygons" ) );
+ 
+@@ -2082,18 +1787,9 @@ int EDIT_TOOL::HealShapes( const TOOL_EVENT& aEvent )
+ 
+     BOARD_COMMIT commit{ this };
+ 
+-    std::vector<PCB_SHAPE*> shapeList;
++    std::vector<PCB_SHAPE*> shapes = boardShapes( selection );
+ 
+-    for( EDA_ITEM* item : selection )
+-    {
+-        if( PCB_SHAPE* shape = dynamic_cast<PCB_SHAPE*>( item ) )
+-        {
+-            shapeList.push_back( shape );
+-            commit.Modify( shape );
+-        }
+-    }
+-
+-    ConnectBoardShapes( shapeList, s_toleranceValue );
++    HealShapeEnds( shapes, s_toleranceValue, commit );
+ 
+     commit.Push( _( "Heal Shapes" ) );
+ 
+@@ -2147,121 +1843,26 @@ int EDIT_TOOL::BooleanPolygons( const TOOL_EVENT& aEvent )
+ 
+     BOARD_COMMIT commit{ this };
+ 
+-    // Handle modifications to existing items by the routine
+-    auto item_modification_handler =
+-            [&]( BOARD_ITEM& aItem )
+-            {
+-                commit.Modify( &aItem );
+-            };
+-
+-    std::vector<BOARD_ITEM*> items_to_select_on_success;
+-
+-    auto item_creation_handler =
+-            [&]( std::unique_ptr<BOARD_ITEM> aItem )
+-            {
+-                items_to_select_on_success.push_back( aItem.get() );
+-                commit.Add( aItem.release() );
+-            };
+-
+-    auto item_removal_handler =
+-            [&]( BOARD_ITEM& aItem )
+-            {
+-                commit.Remove( &aItem );
+-            };
+-
+-    // Combine these callbacks into a CHANGE_HANDLER to inject in the ROUTINE
+-    ITEM_MODIFICATION_ROUTINE::CALLABLE_BASED_HANDLER change_handler( item_creation_handler, item_modification_handler,
+-                                                                      item_removal_handler );
+-
+-    // Construct an appropriate routine
+-    std::unique_ptr<POLYGON_BOOLEAN_ROUTINE> boolean_routine;
+-
+-    const auto create_routine =
+-            [&]() -> std::unique_ptr<POLYGON_BOOLEAN_ROUTINE>
+-            {
+-                // (Re-)construct the boolean routine based on the action
+-                // This is done here so that we can re-init the routine if we need to
+-                // go again in the reverse order.
+-
+-                BOARD_ITEM_CONTAINER* const model = frame()->GetModel();
+-                wxCHECK( model, nullptr );
+-
+-                if( aEvent.IsAction( &PCB_ACTIONS::mergePolygons ) )
+-                {
+-                    return std::make_unique<POLYGON_MERGE_ROUTINE>( model, change_handler );
+-                }
+-                else if( aEvent.IsAction( &PCB_ACTIONS::subtractPolygons ) )
+-                {
+-                    return std::make_unique<POLYGON_SUBTRACT_ROUTINE>( model, change_handler );
+-                }
+-                else if( aEvent.IsAction( &PCB_ACTIONS::intersectPolygons ) )
+-                {
+-                    return std::make_unique<POLYGON_INTERSECT_ROUTINE>( model, change_handler );
+-                }
+-                return nullptr;
+-            };
+-
+-    const auto run_routine =
+-            [&]()
+-            {
+-                // Perform the operation on each polygon
+-                for( PCB_SHAPE* shape : items_to_process )
+-                    boolean_routine->ProcessShape( *shape );
+-
+-                boolean_routine->Finalize();
+-            };
+-
+-    boolean_routine = create_routine();
+-
+-    wxCHECK_MSG( boolean_routine, 0, "Could not find a polygon routine for this action" );
+-
+-    // First run the routine and see what we get
+-    run_routine();
+-
+-    // If we are doing a non-commutative operation (e.g. subtract), and we just got null,
+-    // assume the user meant go in a different opposite order
+-    if( !boolean_routine->IsCommutative() && items_to_select_on_success.empty() )
+-    {
+-        // Clear the commit and the selection
+-        commit.Revert();
+-        items_to_select_on_success.clear();
++    POLYGON_BOOLEAN operation = POLYGON_BOOLEAN::MERGE;
+ 
+-        std::map<const PCB_SHAPE*, VECTOR2I::extended_type> items_area;
++    if( aEvent.IsAction( &PCB_ACTIONS::subtractPolygons ) )
++        operation = POLYGON_BOOLEAN::SUBTRACT;
++    else if( aEvent.IsAction( &PCB_ACTIONS::intersectPolygons ) )
++        operation = POLYGON_BOOLEAN::INTERSECT;
+ 
+-        for( PCB_SHAPE* shape : items_to_process )
+-        {
+-            VECTOR2I::extended_type area = shape->GetBoundingBox().GetArea();
+-            items_area[shape] = area;
+-        }
+-
+-        // Sort the shapes by their bounding box area in descending order
+-        // This way we will start with the largest shape first and subtract the smaller ones
+-        // This may not work perfectly in all cases, but it works well when the larger
+-        // shape completely contains the smaller ones, which is probably the most common case.
+-        // In other cases, the user will need to select the shapes in the correct order (i.e.
+-        // the largest shape last), or do the subtractions in multiple steps.
+-        std::sort( items_to_process.begin(), items_to_process.end(),
+-                   [&]( const PCB_SHAPE* a, const PCB_SHAPE* b )
+-                   {
+-                       return items_area[a] > items_area[b];
+-                   } );
+-
+-        // Run the routine again
+-        boolean_routine = create_routine();
+-        run_routine();
+-    }
++    SHAPE_EDIT_RESULT result = CombinePolygons( items_to_process, operation, frame()->GetModel(), commit );
+ 
+     // Select new items
+-    for( BOARD_ITEM* item : items_to_select_on_success )
++    for( BOARD_ITEM* item : result.m_Select )
+         m_selectionTool->AddItemToSel( item, true );
+ 
+     // Notify other tools of the changes
+     m_toolMgr->ProcessEvent( EVENTS::SelectedItemsModified );
+ 
+-    commit.Push( boolean_routine->GetCommitDescription() );
++    commit.Push( result.m_CommitMessage );
+ 
+-    if( const std::optional<wxString> msg = boolean_routine->GetStatusMessage() )
+-        frame()->ShowInfoBarMsg( *msg );
++    if( result.m_Message )
++        frame()->ShowInfoBarMsg( *result.m_Message );
+ 
+     return 0;
+ }
+@@ -2676,147 +2277,6 @@ int EDIT_TOOL::Rotate( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-const std::vector<KICAD_T> EDIT_TOOL::MirrorableItems = {
+-    PCB_SHAPE_T,
+-    PCB_FIELD_T,
+-    PCB_TEXT_T,
+-    PCB_TEXTBOX_T,
+-    PCB_ZONE_T,
+-    PCB_PAD_T,
+-    PCB_TRACE_T,
+-    PCB_ARC_T,
+-    PCB_VIA_T,
+-    PCB_GROUP_T,
+-    PCB_GENERATOR_T,
+-    PCB_POINT_T,
+-    PCB_TABLE_T,
+-    PCB_REFERENCE_IMAGE_T,
+-    PCB_DRILL_CHART_T,
+-    PCB_STACKUP_TABLE_T,
+-    PCB_GRID_ITEM_T,
+-};
+-
+-
+-// True if a group holds an item that can only be mirrored about the X or Y axis, which the
+-// group's arbitrary-axis mirror cannot handle.
+-static bool groupHasAxisAlignedItems( const PCB_GROUP* aGroup )
+-{
+-    bool found = false;
+-
+-    aGroup->RunOnChildren(
+-            [&]( BOARD_ITEM* aChild )
+-            {
+-                if( dynamic_cast<PCB_TABLE*>( aChild ) )
+-                    found = true;
+-            },
+-            RECURSE_MODE::RECURSE );
+-
+-    return found;
+-}
+-
+-
+-/*
+- * Get the items that a mirror of the selection has to transform.
+- */
+-static std::vector<BOARD_ITEM*> mirrorTargets( const SELECTION& aSelection )
+-{
+-    std::vector<BOARD_ITEM*> targets;
+-
+-    for( EDA_ITEM* item : aSelection )
+-    {
+-        if( !item->IsBOARD_ITEM() )
+-            continue;
+-
+-        BOARD_ITEM* target = static_cast<BOARD_ITEM*>( item );
+-
+-        if( EDA_GROUP* parent = target->GetParentGroup() )
+-        {
+-            PCB_GENERATOR* generator = dynamic_cast<PCB_GENERATOR*>( parent->AsEdaItem() );
+-
+-            if( generator && generator->ChildrenAreIndividuallySelectable() )
+-                target = generator;
+-        }
+-
+-        if( !alg::contains( targets, target ) )
+-            targets.push_back( target );
+-    }
+-
+-    return targets;
+-}
+-
+-
+-/**
+- * What a mirror operation could not move, so the caller can say why.
+- */
+-struct MIRROR_SKIPS
+-{
+-    size_t footprints = 0;
+-    size_t groups = 0;
+-    size_t items = 0;
+-};
+-
+-
+-/**
+- * Mirror the selection about aAxis, staging an undo entry for everything that moves.
+- *
+- * Items without an arbitrary-axis mirror, are skipped for an oblique axis and mirrored
+- * the axis-aligned way otherwise.
+- */
+-static MIRROR_SKIPS mirrorSelection( BOARD_COMMIT& aCommit, const SELECTION& aSelection, const SEG& aAxis )
+-{
+-    MIRROR_SKIPS skips;
+-
+-    const bool axisAligned = ( aAxis.A.x == aAxis.B.x ) || ( aAxis.A.y == aAxis.B.y );
+-
+-    for( BOARD_ITEM* item : mirrorTargets( aSelection ) )
+-    {
+-        if( !item->IsType( EDIT_TOOL::MirrorableItems ) )
+-        {
+-            if( item->Type() == PCB_FOOTPRINT_T )
+-                skips.footprints++;
+-
+-            continue;
+-        }
+-
+-        // Skip groups that hold non-mirrorable items, else the rest would tear away from them.
+-        if( item->Type() == PCB_GROUP_T )
+-        {
+-            PCB_GROUP* group = static_cast<PCB_GROUP*>( item );
+-
+-            if( !groupMirrorable( group ) || ( !axisAligned && groupHasAxisAlignedItems( group ) ) )
+-            {
+-                skips.groups++;
+-                continue;
+-            }
+-        }
+-
+-        PCB_TABLE* table = dynamic_cast<PCB_TABLE*>( item );
+-
+-        if( table && !axisAligned )
+-        {
+-            skips.items++;
+-            continue;
+-        }
+-
+-        aCommit.Modify( item, nullptr, RECURSE_MODE::RECURSE );
+-
+-        if( table )
+-        {
+-            const FLIP_DIRECTION flipDirection =
+-                    ( aAxis.A.x == aAxis.B.x ) ? FLIP_DIRECTION::LEFT_RIGHT : FLIP_DIRECTION::TOP_BOTTOM;
+-
+-            table->Mirror( aAxis.A, flipDirection );
+-        }
+-        else
+-        {
+-            item->Mirror( aAxis );
+-        }
+-    }
+-
+-    return skips;
+-}
+-
+-
+ int EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+ {
+     if( isRouterActive() )
+@@ -2852,7 +2312,7 @@ int EDIT_TOOL::Mirror( const TOOL_EVENT& aEvent )
+             aEvent.IsAction( &PCB_ACTIONS::mirrorV ) ? FLIP_DIRECTION::TOP_BOTTOM : FLIP_DIRECTION::LEFT_RIGHT;
+ 
+     const SEG          mirrorAxis = MIRROR_AXIS( mirrorPoint, flipDirection );
+-    const MIRROR_SKIPS skips = mirrorSelection( *commit, selection, mirrorAxis );
++    const MIRROR_SKIPS skips = MirrorItems( boardItems( selection ), mirrorAxis, *commit );
+ 
+     // Don't push a separate undo entry when we're in the middle of a move operation.
+     // The parent move will handle the commit.
+@@ -2951,7 +2411,7 @@ int EDIT_TOOL::MirrorInteractive( const TOOL_EVENT& aEvent )
+     {
+         BOARD_COMMIT commit( this );
+ 
+-        const MIRROR_SKIPS skips = mirrorSelection( commit, selection, aAxis );
++        const MIRROR_SKIPS skips = MirrorItems( boardItems( selection ), aAxis, commit );
+ 
+         if( !commit.Empty() )
+         {
+diff --git a/pcbnew/tools/edit_tool.h b/pcbnew/tools/edit_tool.h
+index 437220682361c2e982cf3f911f36cd12d8841315..3381d348487d82ac79d9cf2a818640f06b6fa375 100644
+--- a/pcbnew/tools/edit_tool.h
++++ b/pcbnew/tools/edit_tool.h
+@@ -100,8 +100,6 @@ public:
+      */
+     int MirrorInteractive( const TOOL_EVENT& aEvent );
+ 
+-    static const std::vector<KICAD_T> MirrorableItems;
+-
+     /**
+      * Set the justification on any text items (or fields) in the current selection.
+      */
+diff --git a/pcbnew/tools/edit_tool_move_fct.cpp b/pcbnew/tools/edit_tool_move_fct.cpp
+index 8592a5738e1c91100015b2c151e64cc8be2e0be6..0ff9252dcd7e165dcb31a12a262fcd3f0512520c 100644
+--- a/pcbnew/tools/edit_tool_move_fct.cpp
++++ b/pcbnew/tools/edit_tool_move_fct.cpp
+@@ -42,6 +42,7 @@
+ #include <tools/pcb_selection_tool.h>
+ #include <tools/constraint_edit_tool.h>
+ #include <tools/edit_tool.h>
++#include <tools/shape_edit_ops.h>
+ #include <tools/pcb_grid_helper.h>
+ #include <tools/drc_tool.h>
+ #include <tools/generator_tool.h>
+@@ -190,78 +191,16 @@ int EDIT_TOOL::Swap( const TOOL_EVENT& aEvent )
+     if( !commit )
+         commit = &localCommit;
+ 
+-    std::vector<EDA_ITEM*> sorted = selection.GetItemsSortedBySelectionOrder();
++    std::vector<BOARD_ITEM*> items;
+ 
+-    // Save items, so changes can be undone
+-    for( EDA_ITEM* item : selection )
+-        commit->Modify( item, nullptr, RECURSE_MODE::RECURSE );
+-
+-    for( size_t i = 0; i < sorted.size() - 1; i++ )
++    for( EDA_ITEM* item : selection.GetItemsSortedBySelectionOrder() )
+     {
+-        EDA_ITEM* edaItemA = sorted[i];
+-        EDA_ITEM* edaItemB = sorted[( i + 1 ) % sorted.size()];
+-
+-        if( !edaItemA->IsBOARD_ITEM() || !edaItemB->IsBOARD_ITEM() )
+-            continue;
+-
+-        BOARD_ITEM* a = static_cast<BOARD_ITEM*>( edaItemA );
+-        BOARD_ITEM* b = static_cast<BOARD_ITEM*>( edaItemB );
+-
+-        // Pads may have a copper shape offset from the anchor/hole, so swap visible shape
+-        // centers rather than anchor positions.  See PAD::SwapShapePositions.
+-        if( a->Type() == PCB_PAD_T && b->Type() == PCB_PAD_T )
+-        {
+-            PAD::SwapShapePositions( static_cast<PAD*>( a ), static_cast<PAD*>( b ), editFrame->GetActiveLayer() );
+-
+-            PCB_LAYER_ID aLayer = a->GetLayer(), bLayer = b->GetLayer();
+-            std::swap( aLayer, bLayer );
+-            a->SetLayer( aLayer );
+-            b->SetLayer( bLayer );
+-
+-            continue;
+-        }
+-
+-        // Swap X,Y position
+-        VECTOR2I aPos = a->GetPosition(), bPos = b->GetPosition();
+-        std::swap( aPos, bPos );
+-        a->SetPosition( aPos );
+-        b->SetPosition( bPos );
+-
+-        // Handle footprints specially. They can be flipped to the back of the board which
+-        // requires a special transformation.
+-        if( a->Type() == PCB_FOOTPRINT_T && b->Type() == PCB_FOOTPRINT_T )
+-        {
+-            FOOTPRINT* aFP = static_cast<FOOTPRINT*>( a );
+-            FOOTPRINT* bFP = static_cast<FOOTPRINT*>( b );
+-
+-            // Store initial orientation of footprints, before flipping them.
+-            EDA_ANGLE aAngle = aFP->GetOrientation();
+-            EDA_ANGLE bAngle = bFP->GetOrientation();
+-
+-            // Flip both if needed
+-            if( aFP->IsFlipped() != bFP->IsFlipped() )
+-            {
+-                aFP->Flip( aPos, FLIP_DIRECTION::TOP_BOTTOM );
+-                bFP->Flip( bPos, FLIP_DIRECTION::TOP_BOTTOM );
+-            }
+-
+-            // Set orientation
+-            std::swap( aAngle, bAngle );
+-            aFP->SetOrientation( aAngle );
+-            bFP->SetOrientation( bAngle );
+-        }
+-        // We can also do a layer swap safely for two objects of the same type,
+-        // except groups which don't support layer swaps.
+-        else if( a->Type() == b->Type() && a->Type() != PCB_GROUP_T )
+-        {
+-            // Swap layers
+-            PCB_LAYER_ID aLayer = a->GetLayer(), bLayer = b->GetLayer();
+-            std::swap( aLayer, bLayer );
+-            a->SetLayer( aLayer );
+-            b->SetLayer( bLayer );
+-        }
++        if( item->IsBOARD_ITEM() )
++            items.push_back( static_cast<BOARD_ITEM*>( item ) );
+     }
+ 
++    SwapItemPositions( items, editFrame->GetActiveLayer(), *commit );
++
+     if( !localCommit.Empty() )
+         localCommit.Push( _( "Swap" ) );
+ 
+diff --git a/pcbnew/tools/shape_edit_ops.cpp b/pcbnew/tools/shape_edit_ops.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..65f58bac56edb8922ab01d82d53a22e56f2d7d69
+--- /dev/null
++++ b/pcbnew/tools/shape_edit_ops.cpp
+@@ -0,0 +1,714 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include <algorithm>
++#include <map>
++#include <set>
++
++#include <board.h>
++#include <board_commit.h>
++#include <connectivity/connectivity_data.h>
++#include <core/kicad_algo.h>
++#include <fix_board_shape.h>
++#include <footprint.h>
++#include <pad.h>
++#include <pcb_generator.h>
++#include <pcb_group.h>
++#include <pcb_table.h>
++#include <pcb_track.h>
++#include <tools/shape_edit_ops.h>
++#include <zone.h>
++
++
++SHAPE_EDIT_RESULT FilletTrackCorners( BOARD* aBoard, const std::vector<BOARD_ITEM*>& aItems, int aRadius,
++                                      BOARD_COMMIT& aCommit )
++{
++    static const std::vector<KICAD_T> baseConnectedTypes = { PCB_PAD_T, PCB_VIA_T, PCB_TRACE_T, PCB_ARC_T };
++
++    SHAPE_EDIT_RESULT result;
++
++    struct FILLET_OP
++    {
++        PCB_TRACK* t1;
++        PCB_TRACK* t2;
++        // Start point of track is modified after PCB_ARC is added, otherwise the end point:
++        bool t1Start = true;
++        bool t2Start = true;
++    };
++
++    std::vector<FILLET_OP> filletOperations;
++    bool                   operationPerformedOnAtLeastOne = false;
++    bool                   didOneAttemptFail = false;
++    std::set<PCB_TRACK*>   processedTracks;
++
++    auto processFilletOp =
++            [&]( PCB_TRACK* aTrack, bool aStartPoint )
++            {
++                std::shared_ptr<CONNECTIVITY_DATA> c = aBoard->GetConnectivity();
++                VECTOR2I                           anchor = aStartPoint ? aTrack->GetStart() : aTrack->GetEnd();
++                std::vector<BOARD_CONNECTED_ITEM*> itemsOnAnchor;
++
++                itemsOnAnchor = c->GetConnectedItemsAtAnchor( aTrack, anchor, baseConnectedTypes );
++
++                if( itemsOnAnchor.size() > 0 && alg::contains( aItems, itemsOnAnchor.at( 0 ) )
++                    && itemsOnAnchor.at( 0 )->Type() == PCB_TRACE_T )
++                {
++                    PCB_TRACK* trackOther = static_cast<PCB_TRACK*>( itemsOnAnchor.at( 0 ) );
++
++                    // Make sure we don't fillet the same pair of tracks twice
++                    if( processedTracks.find( trackOther ) == processedTracks.end() )
++                    {
++                        if( itemsOnAnchor.size() == 1 )
++                        {
++                            FILLET_OP filletOp;
++                            filletOp.t1 = aTrack;
++                            filletOp.t2 = trackOther;
++                            filletOp.t1Start = aStartPoint;
++                            filletOp.t2Start = aTrack->IsPointOnEnds( filletOp.t2->GetStart() );
++                            filletOperations.push_back( filletOp );
++                        }
++                        else
++                        {
++                            // User requested to fillet these two tracks but not possible as
++                            // there are other elements connected at that point
++                            didOneAttemptFail = true;
++                        }
++                    }
++                }
++            };
++
++    for( EDA_ITEM* item : aItems )
++    {
++        if( item->Type() == PCB_TRACE_T )
++        {
++            PCB_TRACK* track = static_cast<PCB_TRACK*>( item );
++
++            if( track->GetLength() > 0 )
++            {
++                processFilletOp( track, true );  // on the start point of track
++                processFilletOp( track, false ); // on the end point of track
++
++                processedTracks.insert( track );
++            }
++        }
++    }
++
++    for( FILLET_OP filletOp : filletOperations )
++    {
++        PCB_TRACK* track1 = filletOp.t1;
++        PCB_TRACK* track2 = filletOp.t2;
++
++        bool trackOnStart = track1->IsPointOnEnds( track2->GetStart() );
++        bool trackOnEnd = track1->IsPointOnEnds( track2->GetEnd() );
++
++        if( trackOnStart && trackOnEnd )
++            continue; // Ignore duplicate tracks
++
++        if( ( trackOnStart || trackOnEnd ) && track1->GetLayer() == track2->GetLayer() )
++        {
++            SEG t1Seg( track1->GetStart(), track1->GetEnd() );
++            SEG t2Seg( track2->GetStart(), track2->GetEnd() );
++
++            if( t1Seg.ApproxCollinear( t2Seg ) )
++                continue;
++
++            SHAPE_ARC sArc( t1Seg, t2Seg, aRadius );
++            VECTOR2I  t1newPoint, t2newPoint;
++
++            auto setIfPointOnSeg =
++                    []( VECTOR2I& aPointToSet, const SEG& aSegment, const VECTOR2I& aVecToTest )
++                    {
++                        VECTOR2I segToVec = aSegment.NearestPoint( aVecToTest ) - aVecToTest;
++
++                        // Find out if we are on the segment (minimum precision)
++                        if( segToVec.EuclideanNorm() < SHAPE_ARC::MIN_PRECISION_IU )
++                        {
++                            aPointToSet.x = aVecToTest.x;
++                            aPointToSet.y = aVecToTest.y;
++                            return true;
++                        }
++
++                        return false;
++                    };
++
++            //Do not draw a fillet if the end points of the arc are not within the track segments
++            if( !setIfPointOnSeg( t1newPoint, t1Seg, sArc.GetP0() )
++                && !setIfPointOnSeg( t2newPoint, t2Seg, sArc.GetP0() ) )
++            {
++                didOneAttemptFail = true;
++                continue;
++            }
++
++            if( !setIfPointOnSeg( t1newPoint, t1Seg, sArc.GetP1() )
++                && !setIfPointOnSeg( t2newPoint, t2Seg, sArc.GetP1() ) )
++            {
++                didOneAttemptFail = true;
++                continue;
++            }
++
++            PCB_ARC* tArc = new PCB_ARC( aBoard, &sArc );
++            tArc->SetLayer( track1->GetLayer() );
++            tArc->SetWidth( track1->GetWidth() );
++            tArc->SetNet( track1->GetNet() );
++            tArc->SetLocked( track1->IsLocked() );
++            tArc->SetHasSolderMask( track1->HasSolderMask() );
++            tArc->SetLocalSolderMaskMargin( track1->GetLocalSolderMaskMargin() );
++            aCommit.Add( tArc );
++            result.m_Select.push_back( tArc );
++
++            aCommit.Modify( track1 );
++            aCommit.Modify( track2 );
++
++            if( filletOp.t1Start )
++                track1->SetStart( t1newPoint );
++            else
++                track1->SetEnd( t1newPoint );
++
++            if( filletOp.t2Start )
++                track2->SetStart( t2newPoint );
++            else
++                track2->SetEnd( t2newPoint );
++
++            operationPerformedOnAtLeastOne = true;
++        }
++    }
++
++    result.m_CommitMessage = _( "Fillet Tracks" );
++
++    if( !operationPerformedOnAtLeastOne )
++        result.m_Message = _( "Unable to fillet the selected track segments." );
++    else if( didOneAttemptFail )
++        result.m_Message = _( "Some of the track segments could not be filleted." );
++
++    return result;
++}
++
++
++int LineEditSegmentCount( const std::vector<PCB_SHAPE*>& aShapes )
++{
++    int count = 0;
++
++    for( const PCB_SHAPE* shape : aShapes )
++    {
++        if( shape->GetShape() == SHAPE_T::SEGMENT )
++            count++;
++        else if( shape->GetShape() == SHAPE_T::RECTANGLE )
++            count += 4;
++        else if( shape->GetShape() == SHAPE_T::POLY && shape->GetPolyShape().VertexCount() > 1 )
++            count += shape->GetPolyShape().VertexCount();
++    }
++
++    return count;
++}
++
++
++SHAPE_EDIT_RESULT EditLinePairs( const std::vector<PCB_SHAPE*>& aShapes, BOARD_ITEM_CONTAINER* aParent,
++                                 const LINE_ROUTINE_FACTORY& aMakeRoutine, BOARD_COMMIT& aCommit )
++{
++    SHAPE_EDIT_RESULT       result;
++    std::vector<PCB_SHAPE*> lines;
++
++    // The lines rectangles and polygons are taken apart into: staged as additions, so a change to one needs no more
++    std::set<BOARD_ITEM*>   addedLines;
++
++    // An item can't be in the commit twice, as modified and as removed
++    std::set<BOARD_ITEM*>   deleted;
++
++    auto addLine =
++            [&]( const VECTOR2I& aStart, const VECTOR2I& aEnd, const PCB_SHAPE& aSource )
++            {
++                PCB_SHAPE* line = new PCB_SHAPE( aParent, SHAPE_T::SEGMENT );
++
++                line->SetStart( aStart );
++                line->SetEnd( aEnd );
++                line->SetWidth( aSource.GetWidth() );
++                line->SetLayer( aSource.GetLayer() );
++
++                aCommit.Add( line );
++                addedLines.insert( line );
++                lines.push_back( line );
++                result.m_Select.push_back( line );
++            };
++
++    for( PCB_SHAPE* shape : aShapes )
++    {
++        std::vector<VECTOR2I> pts;
++
++        if( shape->GetShape() == SHAPE_T::RECTANGLE )
++        {
++            pts = shape->GetRectCorners();
++        }
++        else if( shape->GetShape() == SHAPE_T::POLY )
++        {
++            for( int ii = 0; ii < shape->GetPolyShape().VertexCount(); ++ii )
++                pts.push_back( shape->GetPolyShape().CVertex( ii ) );
++        }
++        else
++        {
++            lines.push_back( shape );
++            continue;
++        }
++
++        if( pts.size() < 2 )
++            continue;
++
++        for( size_t ii = 0; ii < pts.size(); ++ii )
++            addLine( pts[ii], pts[( ii + 1 ) % pts.size()], *shape );
++
++        aCommit.Remove( shape );
++        result.m_Deselect.push_back( shape );
++    }
++
++    ITEM_MODIFICATION_ROUTINE::CALLABLE_BASED_HANDLER handler(
++            [&]( std::unique_ptr<BOARD_ITEM> aItem )
++            {
++                result.m_Select.push_back( aItem.get() );
++                aCommit.Add( aItem.release() );
++            },
++            [&]( BOARD_ITEM& aItem )
++            {
++                if( !addedLines.count( &aItem ) )
++                {
++                    aCommit.Modify( &aItem );
++                    result.m_Select.push_back( &aItem );
++                }
++            },
++            [&]( BOARD_ITEM& aItem )
++            {
++                deleted.insert( &aItem );
++                std::erase( result.m_Select, &aItem );
++                result.m_Deselect.push_back( &aItem );
++                aCommit.Remove( &aItem );
++            } );
++
++    std::unique_ptr<PAIRWISE_LINE_ROUTINE> routine = aMakeRoutine( handler );
++    const int                              segmentCount = (int) lines.size();
++
++    alg::for_all_pairs( lines.begin(), lines.end(),
++                        [&]( PCB_SHAPE* aLineA, PCB_SHAPE* aLineB )
++                        {
++                            if( !deleted.count( aLineA ) && !deleted.count( aLineB ) )
++                                routine->ProcessLinePair( *aLineA, *aLineB );
++                        } );
++
++    result.m_CommitMessage = routine->GetCommitDescription();
++    result.m_Message = routine->GetStatusMessage( segmentCount );
++    return result;
++}
++
++
++void SimplifyPolygonItems( const std::vector<BOARD_ITEM*>& aItems, int aTolerance, BOARD_COMMIT& aCommit )
++{
++    for( BOARD_ITEM* item : aItems )
++    {
++        aCommit.Modify( item );
++
++        if( PCB_SHAPE* shape = dyn_cast<PCB_SHAPE*>( item ) )
++        {
++            SHAPE_POLY_SET& poly = shape->GetPolyShape();
++
++            poly.SimplifyOutlines( aTolerance );
++        }
++
++        if( ZONE* zone = dyn_cast<ZONE*>( item ) )
++        {
++            SHAPE_POLY_SET* poly = zone->Outline();
++
++            poly->SimplifyOutlines( aTolerance );
++            zone->HatchBorder();
++        }
++    }
++}
++
++
++void HealShapeEnds( std::vector<PCB_SHAPE*>& aShapes, int aTolerance, BOARD_COMMIT& aCommit )
++{
++    for( PCB_SHAPE* shape : aShapes )
++        aCommit.Modify( shape );
++
++    ConnectBoardShapes( aShapes, aTolerance );
++}
++
++
++SHAPE_EDIT_RESULT CombinePolygons( std::vector<PCB_SHAPE*> aShapes, POLYGON_BOOLEAN aOperation,
++                                   BOARD_ITEM_CONTAINER* aParent, BOARD_COMMIT& aCommit )
++{
++    SHAPE_EDIT_RESULT result;
++
++    // Handle modifications to existing items by the routine
++    auto item_modification_handler =
++            [&]( BOARD_ITEM& aItem )
++            {
++                aCommit.Modify( &aItem );
++            };
++
++    auto item_creation_handler =
++            [&]( std::unique_ptr<BOARD_ITEM> aItem )
++            {
++                result.m_Select.push_back( aItem.get() );
++                aCommit.Add( aItem.release() );
++            };
++
++    auto item_removal_handler =
++            [&]( BOARD_ITEM& aItem )
++            {
++                aCommit.Remove( &aItem );
++            };
++
++    // Combine these callbacks into a CHANGE_HANDLER to inject in the ROUTINE
++    ITEM_MODIFICATION_ROUTINE::CALLABLE_BASED_HANDLER change_handler( item_creation_handler, item_modification_handler,
++                                                                      item_removal_handler );
++
++    // Construct an appropriate routine
++    std::unique_ptr<POLYGON_BOOLEAN_ROUTINE> boolean_routine;
++
++    const auto create_routine =
++            [&]() -> std::unique_ptr<POLYGON_BOOLEAN_ROUTINE>
++            {
++                // (Re-)construct the boolean routine based on the action
++                // This is done here so that we can re-init the routine if we need to
++                // go again in the reverse order.
++                switch( aOperation )
++                {
++                case POLYGON_BOOLEAN::MERGE:
++                    return std::make_unique<POLYGON_MERGE_ROUTINE>( aParent, change_handler );
++
++                case POLYGON_BOOLEAN::SUBTRACT:
++                    return std::make_unique<POLYGON_SUBTRACT_ROUTINE>( aParent, change_handler );
++
++                case POLYGON_BOOLEAN::INTERSECT:
++                    return std::make_unique<POLYGON_INTERSECT_ROUTINE>( aParent, change_handler );
++                }
++
++                return nullptr;
++            };
++
++    const auto run_routine =
++            [&]()
++            {
++                // Perform the operation on each polygon
++                for( PCB_SHAPE* shape : aShapes )
++                    boolean_routine->ProcessShape( *shape );
++
++                boolean_routine->Finalize();
++            };
++
++    boolean_routine = create_routine();
++
++    wxCHECK_MSG( boolean_routine, result, "Could not find a polygon routine for this action" );
++
++    // First run the routine and see what we get
++    run_routine();
++
++    // If we are doing a non-commutative operation (e.g. subtract), and we just got null,
++    // assume the user meant go in a different opposite order
++    if( !boolean_routine->IsCommutative() && result.m_Select.empty() )
++    {
++        // Clear the commit and the selection
++        aCommit.Revert();
++        result.m_Select.clear();
++
++        std::map<const PCB_SHAPE*, VECTOR2I::extended_type> items_area;
++
++        for( PCB_SHAPE* shape : aShapes )
++        {
++            VECTOR2I::extended_type area = shape->GetBoundingBox().GetArea();
++            items_area[shape] = area;
++        }
++
++        // Sort the shapes by their bounding box area in descending order
++        // This way we will start with the largest shape first and subtract the smaller ones
++        // This may not work perfectly in all cases, but it works well when the larger
++        // shape completely contains the smaller ones, which is probably the most common case.
++        // In other cases, the user will need to select the shapes in the correct order (i.e.
++        // the largest shape last), or do the subtractions in multiple steps.
++        std::sort( aShapes.begin(), aShapes.end(),
++                   [&]( const PCB_SHAPE* a, const PCB_SHAPE* b )
++                   {
++                       return items_area[a] > items_area[b];
++                   } );
++
++        // Run the routine again
++        boolean_routine = create_routine();
++        run_routine();
++    }
++
++    result.m_CommitMessage = boolean_routine->GetCommitDescription();
++    result.m_Message = boolean_routine->GetStatusMessage();
++    return result;
++}
++
++
++SHAPE_EDIT_RESULT CreateOutsets( const std::vector<BOARD_ITEM*>& aItems, const OUTSET_ROUTINE::PARAMETERS& aParams,
++                                 BOARD_ITEM_CONTAINER* aParent, BOARD_COMMIT& aCommit )
++{
++    SHAPE_EDIT_RESULT result;
++
++    ITEM_MODIFICATION_ROUTINE::CALLABLE_BASED_HANDLER handler(
++            [&]( std::unique_ptr<BOARD_ITEM> aItem )
++            {
++                result.m_Select.push_back( aItem.get() );
++                aCommit.Add( aItem.release() );
++            },
++            []( BOARD_ITEM& aItem )
++            {
++            },
++            [&]( BOARD_ITEM& aItem )
++            {
++                // If you do an outset on a FP pad, do you really want to delete
++                // the parent?
++                if( !aItem.GetParentFootprint() )
++                    aCommit.Remove( &aItem );
++            } );
++
++    OUTSET_ROUTINE routine( aParent, handler, aParams );
++
++    for( BOARD_ITEM* item : aItems )
++        routine.ProcessItem( *item );
++
++    result.m_Deselect = aItems;
++    result.m_CommitMessage = routine.GetCommitDescription();
++    result.m_Message = routine.GetStatusMessage();
++    return result;
++}
++
++
++void SwapItemPositions( const std::vector<BOARD_ITEM*>& aItems, PCB_LAYER_ID aActiveLayer, BOARD_COMMIT& aCommit )
++{
++    // Save items, so changes can be undone
++    for( BOARD_ITEM* item : aItems )
++        aCommit.Modify( item, nullptr, RECURSE_MODE::RECURSE );
++
++    for( size_t i = 0; i + 1 < aItems.size(); i++ )
++    {
++        BOARD_ITEM* a = aItems[i];
++        BOARD_ITEM* b = aItems[i + 1];
++
++        // Pads may have a copper shape offset from the anchor/hole, so swap visible shape
++        // centers rather than anchor positions.  See PAD::SwapShapePositions.
++        if( a->Type() == PCB_PAD_T && b->Type() == PCB_PAD_T )
++        {
++            PAD::SwapShapePositions( static_cast<PAD*>( a ), static_cast<PAD*>( b ), aActiveLayer );
++
++            PCB_LAYER_ID aLayer = a->GetLayer(), bLayer = b->GetLayer();
++            std::swap( aLayer, bLayer );
++            a->SetLayer( aLayer );
++            b->SetLayer( bLayer );
++
++            continue;
++        }
++
++        // Swap X,Y position
++        VECTOR2I aPos = a->GetPosition(), bPos = b->GetPosition();
++        std::swap( aPos, bPos );
++        a->SetPosition( aPos );
++        b->SetPosition( bPos );
++
++        // Handle footprints specially. They can be flipped to the back of the board which
++        // requires a special transformation.
++        if( a->Type() == PCB_FOOTPRINT_T && b->Type() == PCB_FOOTPRINT_T )
++        {
++            FOOTPRINT* aFP = static_cast<FOOTPRINT*>( a );
++            FOOTPRINT* bFP = static_cast<FOOTPRINT*>( b );
++
++            // Store initial orientation of footprints, before flipping them.
++            EDA_ANGLE aAngle = aFP->GetOrientation();
++            EDA_ANGLE bAngle = bFP->GetOrientation();
++
++            // Flip both if needed
++            if( aFP->IsFlipped() != bFP->IsFlipped() )
++            {
++                aFP->Flip( aPos, FLIP_DIRECTION::TOP_BOTTOM );
++                bFP->Flip( bPos, FLIP_DIRECTION::TOP_BOTTOM );
++            }
++
++            // Set orientation
++            std::swap( aAngle, bAngle );
++            aFP->SetOrientation( aAngle );
++            bFP->SetOrientation( bAngle );
++        }
++        // We can also do a layer swap safely for two objects of the same type,
++        // except groups which don't support layer swaps.
++        else if( a->Type() == b->Type() && a->Type() != PCB_GROUP_T )
++        {
++            // Swap layers
++            PCB_LAYER_ID aLayer = a->GetLayer(), bLayer = b->GetLayer();
++            std::swap( aLayer, bLayer );
++            a->SetLayer( aLayer );
++            b->SetLayer( bLayer );
++        }
++    }
++}
++
++
++// Types with no Mirror() override, which would fall through to the warning-dialog
++// BOARD_ITEM::Mirror.
++static const std::vector<KICAD_T> nonMirrorableTypes = {
++    PCB_FOOTPRINT_T, PCB_TARGET_T,
++};
++
++
++// A group is mirrorable only if none of its members hit BOARD_ITEM::Mirror.
++static bool groupMirrorable( const PCB_GROUP* aGroup )
++{
++    bool ok = true;
++
++    aGroup->RunOnChildren(
++            [&]( BOARD_ITEM* aChild )
++            {
++                if( aChild->IsType( nonMirrorableTypes ) )
++                    ok = false;
++            },
++            RECURSE_MODE::RECURSE );
++
++    return ok;
++}
++
++
++const std::vector<KICAD_T>& MirrorableItemTypes()
++{
++    static const std::vector<KICAD_T> types = {
++        PCB_SHAPE_T,
++        PCB_FIELD_T,
++        PCB_TEXT_T,
++        PCB_TEXTBOX_T,
++        PCB_ZONE_T,
++        PCB_PAD_T,
++        PCB_TRACE_T,
++        PCB_ARC_T,
++        PCB_VIA_T,
++        PCB_GROUP_T,
++        PCB_GENERATOR_T,
++        PCB_POINT_T,
++        PCB_TABLE_T,
++        PCB_REFERENCE_IMAGE_T,
++        PCB_DRILL_CHART_T,
++        PCB_STACKUP_TABLE_T,
++        PCB_GRID_ITEM_T,
++    };
++
++    return types;
++}
++
++
++bool CanMirrorItem( const BOARD_ITEM* aItem )
++{
++    if( aItem->Type() == PCB_GROUP_T )
++        return groupMirrorable( static_cast<const PCB_GROUP*>( aItem ) );
++
++    return aItem->IsType( MirrorableItemTypes() );
++}
++
++
++// True if a group holds an item that can only be mirrored about the X or Y axis, which the
++// group's arbitrary-axis mirror cannot handle.
++static bool groupHasAxisAlignedItems( const PCB_GROUP* aGroup )
++{
++    bool found = false;
++
++    aGroup->RunOnChildren(
++            [&]( BOARD_ITEM* aChild )
++            {
++                if( dynamic_cast<PCB_TABLE*>( aChild ) )
++                    found = true;
++            },
++            RECURSE_MODE::RECURSE );
++
++    return found;
++}
++
++
++/*
++ * Get the items that a mirror of the given ones has to transform.
++ */
++static std::vector<BOARD_ITEM*> mirrorTargets( const std::vector<BOARD_ITEM*>& aItems )
++{
++    std::vector<BOARD_ITEM*> targets;
++
++    for( BOARD_ITEM* target : aItems )
++    {
++        if( EDA_GROUP* parent = target->GetParentGroup() )
++        {
++            PCB_GENERATOR* generator = dynamic_cast<PCB_GENERATOR*>( parent->AsEdaItem() );
++
++            if( generator && generator->ChildrenAreIndividuallySelectable() )
++                target = generator;
++        }
++
++        if( !alg::contains( targets, target ) )
++            targets.push_back( target );
++    }
++
++    return targets;
++}
++
++
++MIRROR_SKIPS MirrorItems( const std::vector<BOARD_ITEM*>& aItems, const SEG& aAxis, BOARD_COMMIT& aCommit )
++{
++    MIRROR_SKIPS skips;
++
++    const bool axisAligned = ( aAxis.A.x == aAxis.B.x ) || ( aAxis.A.y == aAxis.B.y );
++
++    for( BOARD_ITEM* item : mirrorTargets( aItems ) )
++    {
++        if( !item->IsType( MirrorableItemTypes() ) )
++        {
++            if( item->Type() == PCB_FOOTPRINT_T )
++                skips.footprints++;
++
++            continue;
++        }
++
++        // Skip groups that hold non-mirrorable items, else the rest would tear away from them.
++        if( item->Type() == PCB_GROUP_T )
++        {
++            PCB_GROUP* group = static_cast<PCB_GROUP*>( item );
++
++            if( !groupMirrorable( group ) || ( !axisAligned && groupHasAxisAlignedItems( group ) ) )
++            {
++                skips.groups++;
++                continue;
++            }
++        }
++
++        PCB_TABLE* table = dynamic_cast<PCB_TABLE*>( item );
++
++        if( table && !axisAligned )
++        {
++            skips.items++;
++            continue;
++        }
++
++        aCommit.Modify( item, nullptr, RECURSE_MODE::RECURSE );
++
++        if( table )
++        {
++            const FLIP_DIRECTION flipDirection =
++                    ( aAxis.A.x == aAxis.B.x ) ? FLIP_DIRECTION::LEFT_RIGHT : FLIP_DIRECTION::TOP_BOTTOM;
++
++            table->Mirror( aAxis.A, flipDirection );
++        }
++        else
++        {
++            item->Mirror( aAxis );
++        }
++    }
++
++    return skips;
++}
+diff --git a/pcbnew/tools/shape_edit_ops.h b/pcbnew/tools/shape_edit_ops.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8ee95aa64a4c7d75056172e6250568671003fe0
+--- /dev/null
++++ b/pcbnew/tools/shape_edit_ops.h
+@@ -0,0 +1,131 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef SHAPE_EDIT_OPS_H
++#define SHAPE_EDIT_OPS_H
++
++#include <functional>
++#include <memory>
++#include <optional>
++#include <vector>
++
++#include <layer_ids.h>
++#include <tools/item_modification_routine.h>
++#include <wx/string.h>
++
++class BOARD;
++class BOARD_COMMIT;
++class BOARD_ITEM;
++class BOARD_ITEM_CONTAINER;
++class PCB_SHAPE;
++
++/*
++ * What EDIT_TOOL and CONVERT_TOOL do to shapes, polygons, and tracks, apart from the selection and the
++ * dialogs.  Each stages its changes in the commit it is given.
++ */
++
++/// What an edit made, and what to say about it.
++struct SHAPE_EDIT_RESULT
++{
++    std::vector<BOARD_ITEM*> m_Select;          ///< to be selected afterwards
++    std::vector<BOARD_ITEM*> m_Deselect;        ///< selected items that go
++    wxString                 m_CommitMessage;
++    std::optional<wxString>  m_Message;         ///< why less was done than asked for
++};
++
++/**
++ * Round the corners between tracks: every two straight ones among @a aItems that meet with nothing else
++ * connected there.
++ */
++SHAPE_EDIT_RESULT FilletTrackCorners( BOARD* aBoard, const std::vector<BOARD_ITEM*>& aItems, int aRadius,
++                                      BOARD_COMMIT& aCommit );
++
++/// How many lines EditLinePairs() works on: lines, and the sides of rectangles and polygons.
++int LineEditSegmentCount( const std::vector<PCB_SHAPE*>& aShapes );
++
++/// Makes the routine that edits each pair of lines.
++using LINE_ROUTINE_FACTORY = std::function<std::unique_ptr<PAIRWISE_LINE_ROUTINE>(
++        ITEM_MODIFICATION_ROUTINE::CHANGE_HANDLER& aHandler )>;
++
++/**
++ * Fillet, chamfer, dogbone, or extend lines: run a routine on every pair of them.
++ *
++ * @param aShapes are lines, rectangles, and polygons.  The last two are taken apart into lines.
++ */
++SHAPE_EDIT_RESULT EditLinePairs( const std::vector<PCB_SHAPE*>& aShapes, BOARD_ITEM_CONTAINER* aParent,
++                                 const LINE_ROUTINE_FACTORY& aMakeRoutine, BOARD_COMMIT& aCommit );
++
++/// Remove the corners of graphic polygons and zones that lie within the tolerance of a straight line.
++void SimplifyPolygonItems( const std::vector<BOARD_ITEM*>& aItems, int aTolerance, BOARD_COMMIT& aCommit );
++
++/// Join the ends of lines, arcs, and curves that lie within the tolerance of each other.
++void HealShapeEnds( std::vector<PCB_SHAPE*>& aShapes, int aTolerance, BOARD_COMMIT& aCommit );
++
++enum class POLYGON_BOOLEAN
++{
++    MERGE,
++    SUBTRACT,
++    INTERSECT
++};
++
++/**
++ * Combine polygons, rectangles, and circles into polygons.
++ *
++ * @param aShapes has the shape the others are taken from, and that gives the result its properties, first.
++ *                If nothing would be left, the largest one is taken instead.
++ */
++SHAPE_EDIT_RESULT CombinePolygons( std::vector<PCB_SHAPE*> aShapes, POLYGON_BOOLEAN aOperation,
++                                   BOARD_ITEM_CONTAINER* aParent, BOARD_COMMIT& aCommit );
++
++/// Draw outlines around pads and shapes, at a distance.
++SHAPE_EDIT_RESULT CreateOutsets( const std::vector<BOARD_ITEM*>& aItems, const OUTSET_ROUTINE::PARAMETERS& aParams,
++                                 BOARD_ITEM_CONTAINER* aParent, BOARD_COMMIT& aCommit );
++
++/**
++ * Let the given items change places, each with the next one.
++ *
++ * @param aActiveLayer is the layer whose copper shape counts as a pad's place.
++ */
++void SwapItemPositions( const std::vector<BOARD_ITEM*>& aItems, PCB_LAYER_ID aActiveLayer, BOARD_COMMIT& aCommit );
++
++/// The kinds of item that can be mirrored: not footprints, which are flipped.
++const std::vector<KICAD_T>& MirrorableItemTypes();
++
++/// Can this item be mirrored? A group can if all its members can.
++bool CanMirrorItem( const BOARD_ITEM* aItem );
++
++/**
++ * What a mirror operation could not move, so the caller can say why.
++ */
++struct MIRROR_SKIPS
++{
++    size_t footprints = 0;
++    size_t groups = 0;
++    size_t items = 0;
++};
++
++/**
++ * Mirror the items about aAxis, staging an undo entry for everything that moves.
++ *
++ * Items without an arbitrary-axis mirror, are skipped for an oblique axis and mirrored
++ * the axis-aligned way otherwise.
++ */
++MIRROR_SKIPS MirrorItems( const std::vector<BOARD_ITEM*>& aItems, const SEG& aAxis, BOARD_COMMIT& aCommit );
++
++#endif // SHAPE_EDIT_OPS_H
+diff --git a/qa/tests/pcbnew/test_convert_tool.cpp b/qa/tests/pcbnew/test_convert_tool.cpp
+index f89f10a940cfbd76e9ec1c6abca32c2758fb7201..9da67c0b1e492adebf3df242b2f4655846a68a6c 100644
+--- a/qa/tests/pcbnew/test_convert_tool.cpp
++++ b/qa/tests/pcbnew/test_convert_tool.cpp
+@@ -29,29 +29,12 @@
+ #include <geometry/shape_poly_set.h>
+ #include <import_gfx/dxf_import_plugin.h>
+ #include <import_gfx/graphics_importer_pcbnew.h>
+-#include <tools/convert_tool.h>
++#include <tools/convert_ops.h>
+ 
+ #include <pcbnew_utils/board_file_utils.h>
+ 
+ 
+-/**
+- * Exposes CONVERT_TOOL's private chaining routine so the regression test can drive the real
+- * production code rather than a reimplementation.
+- */
+-class CONVERT_TOOL_TEST_FIXTURE
+-{
+-public:
+-    SHAPE_POLY_SET MakePolys( const std::deque<EDA_ITEM*>& aItems )
+-    {
+-        return m_tool.makePolysFromChainedSegs( aItems, CENTERLINE );
+-    }
+-
+-private:
+-    CONVERT_TOOL m_tool;
+-};
+-
+-
+-BOOST_FIXTURE_TEST_SUITE( ConvertTool, CONVERT_TOOL_TEST_FIXTURE )
++BOOST_AUTO_TEST_SUITE( ConvertTool )
+ 
+ 
+ /**
+@@ -93,7 +76,7 @@ BOOST_AUTO_TEST_CASE( CreatePolygonFromSplineOutline )
+     for( EDA_ITEM* item : items )
+         item->ClearFlags( SKIP_STRUCT );
+ 
+-    SHAPE_POLY_SET result = MakePolys( items );
++    SHAPE_POLY_SET result = MakePolysFromChainedSegs( items, CENTERLINE );
+ 
+     BOOST_CHECK_MESSAGE( result.OutlineCount() == 1,
+                          "Spline+line outline should chain into exactly one closed polygon, got "
+@@ -109,7 +92,7 @@ BOOST_AUTO_TEST_CASE( CreatePolygonFromSplineOutline )
+     }
+ 
+     // A closed subset loop would also satisfy the checks above, so confirm that every imported
+-    // shape was actually chained.  makePolysFromChainedSegs marks consumed items with SKIP_STRUCT.
++    // shape was actually chained.  MakePolysFromChainedSegs marks consumed items with SKIP_STRUCT.
+     size_t chainedItems = std::count_if( items.begin(), items.end(),
+                                          []( EDA_ITEM* aItem )
+                                          {

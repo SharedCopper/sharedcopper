@@ -7,6 +7,7 @@
 import type { CoreClient } from "../client";
 import type { HitItem, ItemInfo, PointEditCorner } from "../protocol";
 import type { BoardView } from "../view";
+import type { BoardCommands, CommandMenus } from "./board-commands";
 import { constraintMenu, type ConstraintTool } from "./constraints";
 import type { PlaceTool } from "./footprints";
 import { PopupMenu, type MenuItem } from "./menu";
@@ -38,6 +39,8 @@ export interface ContextMenuDeps {
   zoneTool: ZoneDrawTool;
   placeTool: PlaceTool;
   placement: PlacementActions;
+  /** Mirror, Swap, and the Select, Routing, Modify Shapes, and Create from Selection menus (board-commands.ts). */
+  commands: BoardCommands;
   /** pcbnew's geometric constraints (constraints.ts): the Constraints submenu. */
   constraints: ConstraintTool;
   setTool(name: "select" | "route" | "zone" | "place"): void;
@@ -186,8 +189,8 @@ export class BoardContextMenu {
       tool.lastArea = inArea;
     }
 
-    // (which constraints the selection can make)
-    await this.deps.constraints.refresh();
+    // (which constraints the selection can make, and which commands fit it)
+    const [commands] = await Promise.all([this.deps.commands.menus(), this.deps.constraints.refresh()]);
     const selected = tool.selectedItems;
     const onEmpty = candidates.length === 0;
 
@@ -197,7 +200,7 @@ export class BoardContextMenu {
     }
 
     if (selected.length > 1) {
-      this.openMultiMenu(world, css, selected, candidates.length > 1);
+      this.openMultiMenu(world, css, selected, candidates.length > 1, commands);
       return;
     }
 
@@ -254,6 +257,7 @@ export class BoardContextMenu {
         { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: "rotateCcw", disabled: item.locked },
         { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: "rotateCw", disabled: item.locked },
         { id: "flip", label: "Flip / Change Side", key: "F", icon: "flip", disabled: item.locked },
+        ...commands.transform,
       );
     }
     // pcbnew's Position submenu and Create Array (one item: no Align/Distribute)
@@ -263,6 +267,7 @@ export class BoardContextMenu {
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
       ...groupingMenu(tool),
       ...(isTop ? blockItems([item]) : []),
+      ...commands.shape,
     );
     if (isTop) {
       items.push({
@@ -284,6 +289,7 @@ export class BoardContextMenu {
       );
     }
 
+    if (commands.tracks.length) items.push("separator", ...commands.tracks);
     if (item.net) {
       const hidden = this.deps.isNetHidden(item.net);
       items.push(
@@ -349,6 +355,7 @@ export class BoardContextMenu {
       { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: "copy" },
       { id: "paste", label: "Paste Here", key: "Ctrl+V", accel: "", icon: "paste" },
       { id: "delete", label: "Delete", key: "Del", accel: "", danger: true, icon: "trash", disabled: item.locked },
+      ...commands.remove,
     );
 
     items.push(...historyItems(tool, selected));
@@ -370,7 +377,7 @@ export class BoardContextMenu {
     });
   }
 
-  private openMultiMenu(world: Point, css: Point, selected: ItemInfo[], hasMore: boolean) {
+  private openMultiMenu(world: Point, css: Point, selected: ItemInfo[], hasMore: boolean, commands: CommandMenus) {
     const fps = selected.filter((i) => i.class === "FOOTPRINT");
     const top = selected.filter((i) => !i.parent);
     const anyLocked = top.some((i) => i.locked);
@@ -378,6 +385,7 @@ export class BoardContextMenu {
       { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: "rotateCcw" },
       { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: "rotateCw" },
       { id: "flip", label: "Flip / Change Side", key: "F", icon: "flip" },
+      ...commands.transform,
     ];
     if (top.length) {
       items.push({
@@ -396,7 +404,9 @@ export class BoardContextMenu {
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
       ...groupingMenu(this.deps.tool),
       ...blockItems(top),
+      ...commands.shape,
     );
+    if (commands.tracks.length) items.push("separator", ...commands.tracks);
     if (selected.some((i) => i.stitch?.member)) items.push("separator", { id: "stitch-exclude-multi", label: "Exclude From Stitching", icon: "trash" });
     if (selected.some((i) => !i.stitch?.member && i.stitch?.hasExclusions))
       items.push("separator", { id: "stitch-clear-multi", label: "Clear Via Stitching Exclusions", icon: "refresh" });
@@ -438,6 +448,7 @@ export class BoardContextMenu {
       { id: "duplicate", label: "Duplicate", key: "Ctrl+D", accel: "", icon: "duplicate" },
       { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: "copy" },
       { id: "delete", label: "Delete Selection", key: "Del", accel: "", danger: true, icon: "trash" },
+      ...commands.remove,
       ...historyItems(this.deps.tool, selected),
       "separator",
       { id: "clear-sel", label: "Clear Selection", key: "Esc", accel: "", icon: "close" },
@@ -812,7 +823,7 @@ export class BoardContextMenu {
         await tool.cancel();
         return;
       default:
-        await this.deps.placement.run(id, world);
+        if (!(await this.deps.commands.run(id, world))) await this.deps.placement.run(id, world);
         return;
     }
   }

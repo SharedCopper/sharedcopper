@@ -38,13 +38,15 @@ import { CleanupDialog } from "./cleanup-dialog";
 import { TeardropsDialog } from "./teardrops-dialog";
 import { PageSettingsDialog, type ProjectSheets } from "../page-settings";
 import { PadActions, PadDialog } from "./pad-dialog";
+import { BoardCommandDialogs } from "./board-command-dialogs";
+import { BoardCommands, selectedLayer } from "./board-commands";
 import { BoardContextMenu, DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "./context-menu";
 import { DimensionPropertiesDialog } from "./dimension-dialog";
 import { ReferenceImagePropertiesDialog } from "./image-dialog";
 import { ImportGraphicsDialog } from "./import-dialog";
 import { OutlinesDialog } from "./outlines-dialog";
 import { DecouplingDialog } from "./decoupling-dialog";
-import { PcbDrawingTool } from "./drawing";
+import { drawableLayers, PcbDrawingTool } from "./drawing";
 import { ConstraintTool, constraintMenu } from "./constraints";
 import { ConstraintsPanel } from "./constraints-panel";
 import { MeasureTool } from "./measure";
@@ -1331,6 +1333,45 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     }
   });
 
+  // pcbnew's commands on the selection: Select, Routing, Modify Shapes, Create from Selection, Mirror, and Swap
+  const boardLayers = () => drawableLayers(view.layers);
+  const commands = new BoardCommands({
+    client: page.client,
+    session,
+    tool,
+    status: page.status,
+    copperLayers: () => route.info?.copperLayers ?? [],
+    activeLayer: () => drawing.state.layer ?? route.activeLayer,
+    routeSelected: (otherEnd) => routeSelection(otherEnd ? "otherEnd" : "route"),
+    dialogs: new BoardCommandDialogs({
+      zoneDialog,
+      layers: boardLayers,
+      copperLayers: () => route.info?.copperLayers ?? [],
+      activeLayer: () => drawing.state.layer ?? route.activeLayer,
+      selectedLayer: () => selectedLayer(tool.selectedItems, boardLayers()),
+      newZone: (ruleArea) => {
+        if (ruleArea) return { ...zoneDefaults, layers: [route.activeLayer], ruleArea: true, keepout: { ...zoneKeepout } };
+        // (the card has the next zone's settings, unless it shows a selected zone's; copper keeps its net)
+        const next = selectedZone || zoneKind() !== "copper" ? { ...zoneDefaults, layers: [route.activeLayer] } : { ...zoneDefaults, ...newZoneExtra, ...readZoneSettings() };
+        const nets = new Set(tool.selectedItems.map((i) => i.net ?? ""));
+        return nets.size === 1 && !nets.has("") ? { ...next, net: [...nets][0] } : next;
+      },
+    }),
+  });
+  /** pcbnew's Route Selected (Shift+X), from the other end (Shift+E), and Attempt Finish Selected (Shift+F). */
+  const routeSelection = (kind: "route" | "otherEnd" | "autoroute") => {
+    const kiids = [...tool.selection];
+    if (!kiids.length) {
+      page.status("Select pads, footprints, tracks or vias to route");
+      return;
+    }
+    void tool.select([]);
+    setTool("route");
+    void route.routeSelected(kiids, kind).then((r) => {
+      if (r && !r.ok) page.status(`Route Selected: ${r.error}`);
+    });
+  };
+
   // Instantiate Right-Click Context Menu
   contextMenu = new BoardContextMenu({
     client: page.client,
@@ -1341,6 +1382,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zoneTool,
     placeTool,
     placement,
+    commands,
     constraints,
     setTool,
     focusProperties: () => inspector.focusPrimary(),
@@ -2012,17 +2054,19 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     // (Shift+F): the selection's unrouted connections, one after another, in the route tool
     if (toolName === "select" && e.shiftKey && !mod && !e.altKey && (k === "x" || k === "e" || k === "f")) {
       e.preventDefault();
-      const kiids = [...tool.selection];
-      if (!kiids.length) {
-        page.status("Select pads, footprints, tracks or vias to route");
-        return;
-      }
-      const kind = k === "x" ? "route" : k === "e" ? "otherEnd" : "autoroute";
-      void tool.select([]);
-      setTool("route");
-      void route.routeSelected(kiids, kind).then((r) => {
-        if (r && !r.ok) page.status(`Route Selected: ${r.error}`);
-      });
+      routeSelection(k === "x" ? "route" : k === "e" ? "otherEnd" : "autoroute");
+      return;
+    }
+    // pcbnew's Select Connection (U) and Select All Unconnected Footprints (O)
+    if (toolName === "select" && !mod && !e.altKey && !e.shiftKey && (k === "u" || k === "o")) {
+      e.preventDefault();
+      void commands.select(k === "u" ? "selectConnection" : "selectUnconnected");
+      return;
+    }
+    // pcbnew's Swap (Alt+S; by e.code: macOS's Option changes e.key)
+    if (toolName === "select" && e.altKey && !mod && !e.shiftKey && e.code === "KeyS") {
+      e.preventDefault();
+      void commands.command("swap");
       return;
     }
     // pcbnew's Switch Track Width to Next / Previous (W / Shift+W) and Increase / Decrease Via Size (' / \):
@@ -2090,7 +2134,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void tool.highlightNetAtPointer();
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
-      void tool.deleteAtPointer();
+      // pcbnew's Delete Full Track (Shift+Delete), and Unroute Segment (Backspace on tracks: the next one is selected)
+      if (e.shiftKey) void tool.deleteFullTrack();
+      else if (e.key === "Backspace" && tool.selectedItems.length && tool.selectedItems.every((i) => i.class === "PCB_TRACK" || i.class === "PCB_ARC")) void commands.unroute("unrouteSegment");
+      else void tool.deleteAtPointer();
     } else if (mod && k === "z") {
       e.preventDefault();
       void (e.shiftKey ? session.redo() : session.undo());
@@ -2231,6 +2278,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zoneDialog,
     zoneManager,
     placementAreas,
+    commands,
     drawing,
     drawMenu,
     startDrawing,

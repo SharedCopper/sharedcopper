@@ -368,6 +368,9 @@ eye next to a name shows or hides that layer, for you only.
 - `E`, or a double click, opens the properties of text, a table, a dimension, an image, or a rule area. Anything else
   has its properties in the panel. Fields, such as the reference designator, are text too.
 - **Place Point** adds a point that other items snap to.
+- The right-click menu has the board's commands for shapes, such as **Mirror Horizontally**, **Modify Shapes**, and
+  **Create from Selection**. See [Change what is selected](board-editor.md#change-what-is-selected). `Alt+S` swaps the
+  positions of two pads.
 - **Import Graphics…** places the shapes of a DXF or SVG drawing, or an image traced to filled shapes. See [Importing
   graphics](board-editor.md#importing-graphics).
 - **Convert to Outlines…**, on a selected image, replaces it with a group of filled shapes. See [Reference

@@ -127,6 +127,7 @@ export const ICONS = {
   justifyLeft: line("M2.5 4h11M2.5 8h6.5M2.5 12h9"),
   justifyCenter: line("M2.5 4h11M4.8 8h6.4M3.5 12h9"),
   justifyRight: line("M2.5 4h11M7 8h6.5M4.5 12h9"),
+  fillet: line("M2.5 13.8V9a6.5 6.5 0 0 1 6.5-6.5h4.8") + `<path d="M2.5 6V2.5H6" ${DASH}/>`,
   breakWire: line("M2 12.2 8 5l6 7.2") + dot(8, 5, 2),
   sliceWire: line("M1.8 8h4.4M9.8 8h4.4M9.4 3.2 6.6 12.8"),
   repeat: line("M2.8 7.6V6.5a2 2 0 0 1 2-2h7.9M10.4 2.2l2.3 2.3-2.3 2.3M13.2 8.4v1.1a2 2 0 0 1-2 2H3.3M5.6 9.2l-2.3 2.3 2.3 2.3"),

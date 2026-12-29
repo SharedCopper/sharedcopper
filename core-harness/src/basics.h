@@ -28,6 +28,10 @@ FLIP_DIRECTION FlipDirectionOf( int aBoard );
 /// the grid).
 std::string EditRotate( int aBoard, const std::string& aKiidsJson, double aDegrees );
 
+/// EDIT_TOOL::Mirror (KiCad patch 0178): about a vertical axis through the selection, or a horizontal one (@a aVertical:
+/// Mirror Vertically). Footprints aren't mirrored: "message" says what was left out.
+std::string EditMirror( int aBoard, const std::string& aKiidsJson, bool aVertical );
+
 /// Flip items to the other side (footprints change side), about the same point, in the flip
 /// direction of the editor settings.
 std::string EditFlip( int aBoard, const std::string& aKiidsJson );

@@ -29,6 +29,8 @@
 //   G4  a rule area: its dialog, its outline, and its properties changed
 //   G5  a pad edited as graphic shapes: its new shape, an undo that ends it, and another footprint picked meanwhile
 //   G6  the anchor: everything moves the other way
+//   G7  the menu's commands: two lines with a round corner, mirrored; a rule area in a rectangle's place; two pads
+//       swapped (Alt+S)
 //   D1  Footprint Properties, and someone else's change meanwhile; what is refused
 //   D2  3D models, one embedded, with their offsets; an extruded body
 //   D3  net ties, jumper groups, a stackup, and private layers
@@ -1332,6 +1334,94 @@ try {
       back,
       converged: await converge([alice, bob]),
     }, { says, before, pads: await padsOf(bob, "Anchor") });
+  }
+
+  // G7 the commands on what is selected
+  if (runs("G7")) {
+    await makeFootprint([alice, bob], "Commands", "smd", 2, 1650);
+    const page = alice.page;
+    // (The footprint has a line to (2, -2))
+    await page.click(drawButton("Draw Lines"));
+    await clickAt(alice, 2, -2);
+    await drawingIs(alice, true);
+    await clickAt(alice, 2, 2);
+    await counts(bob, "Commands", "fp_line", 2);
+    await selecting(alice);
+    const choose = async (x, y, menu, command) => {
+      const c = await at(alice, x, y);
+      await page.mouse.click(c.x, c.y, { button: "right" });
+      if (menu) await page.click(`[role="menu"] [data-id="cmd:${menu}"]`);
+      await page.click(`[role="menu"] [data-id="cmd:${command}"]`);
+    };
+    // Both lines, each by a click
+    const pickLines = async () => {
+      await deselect(alice);
+      await clickAt(alice, -1, -2);
+      await selects(alice, 1);
+      const c = await at(alice, 2, 1.5);
+      await page.keyboard.down("Shift");
+      await page.mouse.click(c.x, c.y);
+      await page.keyboard.up("Shift");
+      return await selects(alice, 2);
+    };
+    const both = await pickLines();
+    await choose(-1, -2, "shape-menu", "filletLines");
+    await opened(alice, "#command-filletLines");
+    const radius = page.locator("#command-filletLines").getByLabel("Radius", { exact: true });
+    await radius.fill("0.5");
+    await radius.blur();
+    await page.click('#command-filletLines button[type="submit"]');
+    await shut(alice, "#command-filletLines").catch(async () => {
+      throw new Error(`Fillet Lines: ${await page.textContent("#command-filletLines .dlg-error")} ${JSON.stringify(await ev(alice, () => window.sharedcopperLibrary.tools.select.selectedItems))}`);
+    });
+    const round = await counts(bob, "Commands", "fp_arc", 1);
+    await pickLines();
+    const before = (await itemsOf(bob, "Commands", "fp_line")).map((l) => [l.start, l.end].join());
+    await choose(-1, -2, "", "mirror:h");
+    const mirrored = await until(async () => {
+      const now = (await itemsOf(bob, "Commands", "fp_line")).map((l) => [l.start, l.end].join());
+      return now.length === 2 && now.every((l) => !before.includes(l));
+    });
+    // A rectangle that becomes a rule area
+    await page.click(drawButton("Draw Rectangles"));
+    await clickAt(alice, -1, 1);
+    await drawingIs(alice, true);
+    await clickAt(alice, 1, 2);
+    const drawn = await counts(bob, "Commands", "fp_rect", 1);
+    await selecting(alice);
+    await deselect(alice);
+    await clickAt(alice, -1, 1.5);
+    await selects(alice, 1);
+    await choose(-1, 1.5, "create-menu", "convertToRuleArea");
+    await until(async () => (await page.locator("dialog[open]").count()) === 1, 10000);
+    const area = await page.locator("dialog[open]").textContent();
+    await page.screenshot({ path: join(out, "create-rule-area.png") });
+    await page.click('dialog[open] button[type="submit"]');
+    await until(async () => (await page.locator("dialog[open]").count()) === 0, 10000);
+    const made = await counts(bob, "Commands", "zone", 1);
+    const replaced = await counts(bob, "Commands", "fp_rect", 0);
+    // The pads change places
+    const pads = (await padsOf(bob, "Commands")).map((p) => [p.number, p.x]);
+    await pickPad(alice, "Commands", "1");
+    const second = (await padsOf(alice, "Commands"))[1];
+    const c = await at(alice, second.x, second.y);
+    await page.keyboard.down("Shift");
+    await page.mouse.click(c.x, c.y);
+    await page.keyboard.up("Shift");
+    await selects(alice, 2);
+    await page.keyboard.press("Alt+s");
+    const swapped = await until(async () => same((await padsOf(bob, "Commands")).map((p) => [p.number, p.x]).sort(), [[pads[0][0], pads[1][1]], [pads[1][0], pads[0][1]]].sort()));
+    step("G7 the menu's commands: Fillet Lines, Mirror, and Create Rule Area; Alt+S swaps two pads", {
+      both,
+      round,
+      mirrored,
+      drawn,
+      area: /Create Rule Area/.test(area),
+      made,
+      replaced,
+      swapped,
+      converged: await converge([alice, bob]),
+    }, { before, lines: await itemsOf(bob, "Commands", "fp_line"), area: String(area).slice(0, 300), pads: await padsOf(bob, "Commands") });
   }
 
   // D1 Footprint Properties, by two people at once

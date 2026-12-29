@@ -171,6 +171,52 @@ KiCad's own pcbnew selection tool runs in your browser:
 - **Undo and redo**: `Ctrl+Z` undoes your last edit and `Ctrl+Shift+Z` (or `Ctrl+Y`) redoes it. Each collaborator has
   their own undo stack.
 
+### Select more from what is selected
+
+Right-click an item and open **Select**:
+
+- **Connection** (`U`): the tracks and vias from there to the next junction or pad. Press `U` again to go on to the pads, and
+  again to go past them.
+- **All Tracks in Net** and **All Tracks in Net Chain**: every track on the item's net, or on all the nets of its net
+  chain if it is in one.
+- **Unconnected Footprints** (`O`): the nearest footprints with unrouted connections to the selected ones. Press `O` again
+  to go one step further.
+- **Items on the Same Schematic Sheet**: with one footprint selected, all footprints of its schematic sheet and the tracks
+  between them.
+
+### Change what is selected
+
+These commands are in the right-click menu when they fit what is selected. Each is one undoable change.
+
+- **Mirror Horizontally** and **Mirror Vertically**: around the middle of the selection. Footprints can't be mirrored on
+  a board: flip them with `F`.
+- **Swap Positions** (`Alt+S`): two items change places. With more, each goes to the next one's place.
+
+**Modify Shapes** changes graphic shapes (**Simplify Polygons** also works on zones):
+
+| Command | What it does |
+|---|---|
+| **Fillet Lines…** | Rounds the corners where lines meet, with the radius you enter |
+| **Chamfer Lines…** | Cuts the corners off, starting at the distance you enter |
+| **Dogbone Corners…** | Adds room in inside corners for a round milling cutter, so that a square part fits |
+| **Extend Lines to Meet** | Lengthens two lines to the point where they cross |
+| **Heal Shapes…** | Closes the small gaps between the ends of lines and arcs |
+| **Simplify Polygons…** | Removes corners that hardly change the outline |
+| **Merge Polygons**, **Intersect Polygons** | Makes one polygon of them all, or of the area they share |
+| **Subtract Polygons** | Cuts the others out of the one you selected last |
+
+**Create from Selection** makes something new from what is selected:
+
+- **Polygon…**, **Zone…**, and **Rule Area…** need an outline. **Along the lines** follows lines and arcs that form a
+  closed shape. For a polygon, **Along the lines, same width** also keeps the lines' width. **Around the items** goes
+  around everything selected, with the gap you enter, and works for text, tracks, and shapes that aren't closed.
+- **Lines…** and **Tracks…** take a polygon, a zone, or a rectangle apart into its sides. **Tracks…** also turns lines and
+  arcs into tracks on the layer you choose.
+- **Arc** adds an arc between the ends of a line or a track, and keeps the original. Drag its middle point to bend it.
+- **Outsets…** draws a shape around each item at the distance you enter, for example a courtyard.
+
+Turn on **Delete the originals** to remove the items you started from. Locked items always stay.
+
 ## Routing tracks
 
 Interactive routing, zones, and library footprint placement are actively developed (in progress) and run KiCad's
@@ -211,6 +257,17 @@ tracks.
 
 Dragging a selected track or via in the **Select** tool drags it with KiCad's 45° router drag. Everyone connected sees
 your route preview as you draw, and finishing commits the route as one undoable edit.
+
+**Change or remove tracks**: right-click a track and open **Routing**:
+
+- **Break Track** cuts it in two where you clicked.
+- **Fillet Tracks…** rounds the corners between the selected tracks.
+- **Move to Layer** puts the selected tracks on another copper layer. It adds no vias.
+- **Unroute Segment** (`Backspace`) deletes the track and selects the next one, so you can press it again to remove a
+  route piece by piece.
+- **Unroute Selected** deletes the selected items' tracks as far as the next pads.
+
+To remove the whole connection, choose **Delete Full Track** (`Shift+Delete`), next to **Delete** in the same menu.
 
 Press `D` (pcbnew's Drag) on a selected track, via, or footprint, or with the pointer over one, to drag it with the router
 without holding the button: tracks and vias drag 45°, and a footprint moves with the tracks on its pads following

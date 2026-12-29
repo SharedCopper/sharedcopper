@@ -2285,8 +2285,8 @@ body.showing-3d .layers-section {
 }
 
 /* (A long one: OK, and what it refused, stay in view) */
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog) .dlg-actions,
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog) .dlg-error:not(:empty) {
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog) .dlg-actions,
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog) .dlg-error:not(:empty) {
   position: sticky;
   bottom: -16px;
   z-index: 2;
@@ -2296,11 +2296,11 @@ body.showing-3d .layers-section {
   background: var(--panel);
 }
 
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog) .dlg-error:not(:empty) + .dlg-actions {
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog) .dlg-error:not(:empty) + .dlg-actions {
   border-top: 0;
 }
 
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog) .dlg-error:not(:empty) {
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog) .dlg-error:not(:empty) {
   bottom: 40px;
   margin-bottom: 0;
   padding: 8px 0;

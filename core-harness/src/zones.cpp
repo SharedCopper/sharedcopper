@@ -11,6 +11,7 @@
  */
 
 #include "zones.h"
+#include "board_commands.h"
 #include "capture.h"
 #include "harness.h"
 #include "viewer.h"
@@ -28,6 +29,7 @@
 #include <pcb_group.h>
 #include <preview_items/polygon_geom_manager.h>
 #include <tool/tool_manager.h>
+#include <tools/convert_ops.h>
 #include <tools/multichannel_tool.h>
 #include <tools/placement_area_generator.h>
 #include <view/view.h>
@@ -967,6 +969,115 @@ std::string SHAREDCOPPER::ZoneInfo( int aBoard, const std::string& aKiid )
     }
 
     return j.dump();
+}
+
+
+std::string SHAREDCOPPER::ZonesFromItems( int aBoard, const std::string& aJson )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   req = json::parse( aJson, nullptr, false );
+
+    if( !board || !req.is_object() )
+        return errorJson( "bad request" ).dump();
+
+    std::vector<BOARD_ITEM*> items;
+    CONVERT_SETTINGS         convert;
+    ZONE_SETTINGS            zs = board->GetDesignSettings().GetDefaultZoneSettings();
+    json                     settings = req.value( "settings", json::object() );
+
+    for( const std::string& why : { ItemsOf( board, req, items ), ConvertSettingsOf( req, convert ),
+                                    applySettings( board, settings, zs ) } )
+    {
+        if( !why.empty() )
+            return errorJson( why ).dump();
+    }
+
+    BOARD_ITEM_CONTAINER* parent = board;
+
+    if( board->IsFootprintHolder() )
+    {
+        parent = board->GetFirstFootprint();
+
+        if( !parent )
+            return errorJson( "no footprint is shown" ).dump();
+    }
+
+    const std::deque<EDA_ITEM*> all( items.begin(), items.end() );
+    const bool                  ownPriority = settings.contains( "priority" );
+    EDIT                        edit{ aBoard, GetToolManager( aBoard ) };
+    std::vector<ZONE*>          made;
+    json                        result = json::object();
+
+    {
+        std::unique_ptr<BOARD_COMMIT> commit = edit.commit();
+
+        for( BOARD_ITEM* item :
+             CreateZonesFromItems( all, convert, zs, board->GetDesignSettings().m_MaxError, parent, *commit ) )
+        {
+            made.push_back( static_cast<ZONE*>( item ) );
+        }
+
+        if( !made.empty() && convert.m_DeleteOriginals && RemoveOriginals( all, *commit, true ) )
+            result["message"] = LOCKED_ORIGINALS_STAY;
+
+        for( EDA_ITEM* item : all )
+            item->ClearFlags( SKIP_STRUCT );
+
+        if( made.empty() )
+            return errorJson( NothingMade( convert ) ).dump();
+
+        // Each has a name and a priority of its own, as one that is drawn
+        std::set<wxString> names;
+        unsigned           priority = FirstUnusedZonePriority( board );
+
+        auto inUse = [&]()
+        {
+            return std::ranges::any_of( board->Zones(),
+                                        [&]( const ZONE* zone )
+                                        {
+                                            return zone->GetAssignedPriority() == priority;
+                                        } );
+        };
+
+        for( ZONE* zone : made )
+        {
+            wxString name = board->GetUniqueZoneName( zs.m_Name );
+
+            for( int n = 1; !name.IsEmpty() && names.contains( name ); ++n )
+                name = board->GetUniqueZoneName( wxString::Format( wxS( "%s_%d" ), zs.m_Name, n ) );
+
+            names.insert( name );
+            zone->SetZoneName( name );
+
+            if( ownPriority || zs.GetIsRuleArea() )
+                continue;
+
+            while( zone != made.front() && inUse() )
+                priority++;
+
+            zone->SetAssignedPriority( priority++ );
+        }
+
+        commit->Push( convert.m_DeleteOriginals ? _( "Convert to Zone" ) : _( "Create Zone" ) );
+    }
+
+    std::string warning;
+
+    if( !zs.GetIsRuleArea() )
+        fillZones( edit, board, made, false, &warning );
+
+    result["select"] = json::array();
+
+    for( ZONE* zone : made )
+        result["select"].push_back( utf8( zone->m_Uuid.AsString() ) );
+
+    if( !zs.GetIsRuleArea() )
+        result["filled"] = result["select"];
+
+    if( !warning.empty() )
+        result["message"] = warning;
+
+    return edit.finish( result ).dump();
 }
 
 

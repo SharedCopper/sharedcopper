@@ -34,6 +34,7 @@
 #include <gal/graphics_abstraction_layer.h>
 #include <tool/tool_manager.h>
 #include <tools/pad_tool.h>
+#include <tools/shape_edit_ops.h>
 #include <view/view.h>
 #include <zone.h>
 
@@ -446,6 +447,46 @@ std::string SHAREDCOPPER::EditFlip( int aBoard, const std::string& aKiidsJson )
                 SolveAfterMove( board, items, c );
             },
             wxS( "Change Side / Flip" ) );
+
+    return withNotice( r, board, items ).dump();
+}
+
+
+std::string SHAREDCOPPER::EditMirror( int aBoard, const std::string& aKiidsJson, bool aVertical )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return errorJson( "bad board handle" ).dump();
+
+    std::vector<BOARD_ITEM*> items;
+
+    if( std::string err = resolveAll( board, aKiidsJson, items, false, false, true ); !err.empty() )
+        return errorJson( "mirror: " + err ).dump();
+
+    const SEG    axis = MIRROR_AXIS( pivotOf( aBoard, items ),
+                                     aVertical ? FLIP_DIRECTION::TOP_BOTTOM : FLIP_DIRECTION::LEFT_RIGHT );
+    MIRROR_SKIPS skips;
+
+    json r = SHAREDCOPPER::PushEdit(
+            aBoard,
+            [&]( BOARD_COMMIT& c )
+            {
+                skips = MirrorItems( items, axis, c );
+                SolveAfterMove( board, items, c );
+            },
+            _( "Mirror" ) );
+
+    if( skips.footprints > 0 )
+    {
+        r["message"] = utf8( _( "Footprints cannot be mirrored. Use Flip to move them to "
+                                "the other side of the board." ) );
+    }
+    else if( skips.groups > 0 )
+    {
+        r["message"] = utf8( _( "Groups containing footprints or other items that cannot be "
+                                "mirrored were skipped." ) );
+    }
 
     return withNotice( r, board, items ).dump();
 }

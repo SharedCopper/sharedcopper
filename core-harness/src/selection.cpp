@@ -14,6 +14,7 @@
 #include "harness.h"
 #include "pcb_constraints.h"
 #include "view_controls.h"
+#include "viewer.h"
 
 #include <base_units.h>
 #include <board.h>
@@ -32,10 +33,12 @@
 #include <tools/align_distribute_ops.h>
 #include <tools/array_ops.h>
 #include <tools/move_exact_ops.h>
+#include <tools/pcb_actions.h>
 #include <tools/pcb_selection_tool.h>
 #include <tools/position_relative_ops.h>
 #include <units_provider.h>
 #include <view/view.h>
+#include <zone.h>
 
 #include <nlohmann/json.hpp>
 
@@ -94,6 +97,8 @@ struct STATE
     bool                           areaActive = false;
     SELECTION                      brightened;       ///< the menu's highlight group
     std::vector<KIID>              brightenedIds;
+    std::vector<json>              groups;           ///< what the tool's own commits captured (Unroute)
+    std::vector<BOARD_ITEM*>       orphans;
 };
 
 std::map<int, std::unique_ptr<STATE>> g_states;
@@ -257,6 +262,12 @@ STATE* stateOf( int aBoard )
                     return false; // the item went meanwhile
                 } );
 
+        s->tool->SetHostCommitFactory(
+                [tools, raw]()
+                {
+                    return SHAREDCOPPER::MakeCaptureCommit( tools, &raw->groups, &raw->orphans );
+                } );
+
         s->tool->SetRejectedHandler(
                 [raw]( const PCB_SELECTION_FILTER_OPTIONS& aRejected )
                 {
@@ -374,6 +385,36 @@ VECTOR2I pt( double aX, double aY )
 }
 
 
+template <typename FITS>
+void keepIf( GENERAL_COLLECTOR& aCollector, FITS&& aFits )
+{
+    // (from the back, so removals don't matter)
+    for( int i = aCollector.GetCount() - 1; i >= 0; --i )
+    {
+        BOARD_ITEM* item = aCollector[i];
+
+        if( !aFits( item ) )
+            aCollector.Remove( item );
+    }
+}
+
+
+/// The filters most commands on the selection have: items of some types, with the locked ones or without.
+template <KICAD_T... TYPES>
+void onlyTypes( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* )
+{
+    keepIf( aCollector, []( BOARD_ITEM* aItem ) { return aItem->IsType( { TYPES... } ); } );
+}
+
+
+template <KICAD_T... TYPES>
+void onlyUnlocked( const VECTOR2I& aPos, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+{
+    onlyTypes<TYPES...>( aPos, aCollector, sTool );
+    sTool->FilterCollectorForLockedItems( aCollector );
+}
+
+
 /// EDIT_TOOL's client filters for RequestSelection() (pcbnew defaults: not the footprint editor, no
 /// free pads).
 CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
@@ -390,7 +431,7 @@ CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
         };
     }
 
-    if( aAction == "rotate" || aAction == "flip" ) // EDIT_TOOL::Rotate (second request), Flip
+    if( aAction == "rotate" || aAction == "flip" || aAction == "mirror" ) // EDIT_TOOL::Rotate (second request), Flip, Mirror
     {
         return []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
         {
@@ -437,6 +478,61 @@ CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
     if( aAction == "createArray" ) // ARRAY_TOOL::CreateArray
         return ArraySelectionFilter;
 
+    if( aAction == "swap" ) // EDIT_TOOL::Swap
+    {
+        return []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+        {
+            sTool->FilterCollectorForMarkers( aCollector );
+            sTool->FilterCollectorForHierarchy( aCollector, true );
+            sTool->FilterCollectorForFreePads( aCollector );
+            keepIf( aCollector, []( BOARD_ITEM* aItem ) { return aItem->Type() != PCB_TRACE_T; } );
+            sTool->FilterCollectorForLockedItems( aCollector );
+        };
+    }
+
+    if( aAction == "tracks" ) // EDIT_TOOL::FilletTracks, ChangeTrackLayer
+        return onlyUnlocked<PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T>;
+
+    if( aAction == "breakTrack" ) // ROUTER_TOOL::InlineBreakTrack, which asks about a locked track
+        return onlyUnlocked<PCB_TRACE_T, PCB_ARC_T>;
+
+    if( aAction == "lines" ) // EDIT_TOOL::ModifyLines
+        return onlyUnlocked<PCB_SHAPE_LOCATE_SEGMENT_T, PCB_SHAPE_LOCATE_POLY_T, PCB_SHAPE_LOCATE_RECT_T>;
+
+    if( aAction == "simplify" ) // EDIT_TOOL::SimplifyPolygons
+    {
+        return []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+        {
+            keepIf( aCollector,
+                    []( BOARD_ITEM* aItem )
+                    {
+                        if( aItem->Type() == PCB_ZONE_T )
+                            return !static_cast<ZONE*>( aItem )->IsTeardropArea();
+
+                        return aItem->IsType( { PCB_SHAPE_LOCATE_POLY_T } );
+                    } );
+            sTool->FilterCollectorForLockedItems( aCollector );
+        };
+    }
+
+    if( aAction == "heal" ) // EDIT_TOOL::HealShapes
+        return onlyUnlocked<PCB_SHAPE_LOCATE_SEGMENT_T, PCB_SHAPE_LOCATE_ARC_T, PCB_SHAPE_LOCATE_BEZIER_T>;
+
+    if( aAction == "polygons" ) // EDIT_TOOL::BooleanPolygons
+        return onlyUnlocked<PCB_SHAPE_LOCATE_POLY_T, PCB_SHAPE_LOCATE_RECT_T, PCB_SHAPE_LOCATE_CIRCLE_T>;
+
+    if( aAction == "outset" ) // CONVERT_TOOL::OutsetItems
+        return onlyUnlocked<PCB_PAD_T, PCB_SHAPE_T>;
+
+    if( aAction == "toLines" ) // CONVERT_TOOL::CreateLines
+    {
+        return onlyTypes<PCB_SHAPE_LOCATE_SEGMENT_T, PCB_SHAPE_LOCATE_ARC_T, PCB_SHAPE_LOCATE_POLY_T,
+                         PCB_SHAPE_LOCATE_RECT_T, PCB_ZONE_T>;
+    }
+
+    if( aAction == "toArc" ) // CONVERT_TOOL::SegmentToArc
+        return onlyTypes<PCB_SHAPE_T, PCB_TRACE_T, PCB_ARC_T>;
+
     if( aAction == "drag" ) // EDIT_TOOL::Drag (the router's drag), for a hover selection
     {
         return []( const VECTOR2I& aPt, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
@@ -454,7 +550,7 @@ CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
 /// Whether the tool behind an action stops when RequestSelection() filtered locked items out.
 bool actionStopsOnLocked( const std::string& aAction )
 {
-    return aAction == "distribute" || aAction == "positionRelative";
+    return aAction == "distribute" || aAction == "positionRelative" || aAction == "outset";
 }
 
 
@@ -504,8 +600,9 @@ json forAction( int aBoard, STATE& s, const std::string& aAction, double aX, dou
     {
         CLIENT_SELECTION_FILTER filter = actionFilter( aAction );
 
-        // (BOARD_EDITOR_CONTROL::modifyLockSelected() asks without a filter: locked items are what it is for)
-        if( !filter && aAction != "lock" )
+        // (BOARD_EDITOR_CONTROL::modifyLockSelected() asks without a filter: locked items are what it is for. So does
+        // CONVERT_TOOL::CreatePolys(), "convert")
+        if( !filter && aAction != "lock" && aAction != "convert" )
             return { { "ok", false }, { "error", "unknown action " + aAction } };
 
         sel = &tool.RequestSelection( filter );
@@ -520,7 +617,17 @@ json forAction( int aBoard, STATE& s, const std::string& aAction, double aX, dou
 
     if( !none )
     {
-        for( EDA_ITEM* item : *sel )
+        // Swap goes by the order of selection; EDIT_TOOL::BooleanPolygons() starts from the last item selected
+        std::vector<EDA_ITEM*> items = aAction == "swap" ? sel->GetItemsSortedBySelectionOrder()
+                                                         : std::vector<EDA_ITEM*>( sel->begin(), sel->end() );
+
+        if( aAction == "polygons" )
+        {
+            if( auto last = std::ranges::find( items, sel->GetLastAddedItem() ); last != items.end() )
+                std::iter_swap( items.begin(), last );
+        }
+
+        for( EDA_ITEM* item : items )
             j["items"].push_back( kiidStr( item->m_Uuid ) );
     }
 
@@ -530,6 +637,44 @@ json forAction( int aBoard, STATE& s, const std::string& aAction, double aX, dou
     if( aAction == "delete" )
         j["promoted"] = promoted;
 
+    return j;
+}
+
+
+/// One of the selection tool's commands; what Unroute changed is in "ops".
+json command( int aBoard, STATE& s, const std::string& aName )
+{
+    static const std::map<std::string, const TOOL_ACTION*> actions = {
+        { "selectConnection", &PCB_ACTIONS::selectConnection },   { "selectNet", &PCB_ACTIONS::selectNet },
+        { "deselectNet", &PCB_ACTIONS::deselectNet },             { "selectNetChain", &PCB_ACTIONS::selectNetChain },
+        { "selectUnconnected", &PCB_ACTIONS::selectUnconnected }, { "selectSameSheet", &PCB_ACTIONS::selectSameSheet },
+        { "unrouteSelected", &PCB_ACTIONS::unrouteSelected },     { "unrouteSegment", &PCB_ACTIONS::unrouteSegment },
+    };
+
+    json j = { { "ops", json::array() } };
+    auto it = actions.find( aName );
+
+    if( it == actions.end() || !s.tool->HostRunAction( *it->second ) )
+    {
+        j["ok"] = false;
+        j["error"] = "unknown command " + aName;
+        return j;
+    }
+
+    if( s.groups.empty() )
+        return j;
+
+    j["ops"] = SHAREDCOPPER::MergeOpGroups( aBoard, s.groups );
+    s.groups.clear();
+
+    for( BOARD_ITEM* item : s.orphans )
+        delete item;
+
+    s.orphans.clear();
+
+    // (the tool selected what comes next: what was selected before doesn't come back)
+    syncKiids( s );
+    SHAREDCOPPER::ViewerAfterCommit( aBoard );
     return j;
 }
 
@@ -738,6 +883,10 @@ std::string SHAREDCOPPER::SelectionChoose( int aBoard, const std::string& aJson 
                     else if( kind == "action" )
                     {
                         return forAction( aBoard, s, action, x, y );
+                    }
+                    else if( kind == "command" )
+                    {
+                        return command( aBoard, s, action );
                     }
                     else
                     {
@@ -1049,6 +1198,23 @@ std::string SHAREDCOPPER::SelectionForAction( int aBoard, const std::string& aAc
                 {
                     return forAction( aBoard, s, aAction, aX, aY );
                 } );
+}
+
+
+std::string SHAREDCOPPER::SelectionCommand( int aBoard, const std::string& aCommand, double aX, double aY )
+{
+    return run( aBoard, aX, aY, 0, std::nullopt,
+                [&]( STATE& s, const VECTOR2I& ) -> json
+                {
+                    return command( aBoard, s, aCommand );
+                } );
+}
+
+
+const PCB_SELECTION* SHAREDCOPPER::CurrentSelection( int aBoard )
+{
+    STATE* s = stateOf( aBoard );
+    return s ? &s->tool->GetSelection() : nullptr;
 }
 
 

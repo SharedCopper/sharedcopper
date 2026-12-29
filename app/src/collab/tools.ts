@@ -24,9 +24,11 @@ import type {
   RouterState,
   SelectionAction,
   SelectionChoice,
+  SelectionCommand,
   SelectionResult,
 } from "../protocol";
 import type { BoardView, DragMode, ToolHandler } from "../view";
+import type { CapturedOp } from "./protocol";
 import type { ToolSession } from "./session";
 import { PopupMenu, type MenuItem } from "./menu";
 import { MoveQueue, routePresence } from "./route";
@@ -189,6 +191,11 @@ interface RouterDrag {
 }
 
 /** The pcbnew message for an edit held back by locked items. */
+const TRACK_CLASSES = new Set(["PCB_TRACK", "PCB_ARC", "PCB_VIA"]);
+
+/** The edits with a key to press again once a clarification menu has said what they are for; the others are menu commands. */
+const KEY_ACTIONS = new Set<string>(["move", "drag", "rotate", "flip", "delete", "duplicate", "copy", "lock", "swap"]);
+
 const LOCKED = "Selection contains locked items: unlock them to change them";
 
 export class SelectMoveTool implements ToolHandler {
@@ -693,6 +700,38 @@ export class SelectMoveTool implements ToolHandler {
     else await this.refresh();
   }
 
+  /**
+   * One of the core's selection commands, on the selection or the item under the pointer. What the Unroute commands
+   * delete is an edit, and the core selects what comes next.
+   */
+  async command(command: SelectionCommand) {
+    if (this.holding || this.kbd) return null;
+    const at = this.pointer;
+    return this.step({ kind: "command", action: command, x: at.x, y: at.y, mods: 0 }, this.cssOf(at), () =>
+      this.commanded(command, () => this.core.request("sharedcopper.select.v1.Command", { command, x: at.x, y: at.y })),
+    );
+  }
+
+  private commanded<R extends SelectionResult & { ops?: CapturedOp[] }>(command: SelectionCommand, request: () => Promise<R>): Promise<R> {
+    if (command !== "unrouteSelected" && command !== "unrouteSegment") return request();
+    return this.session.edit(async () => {
+      const r = await request();
+      return { ...r, ops: r.ops ?? [] };
+    });
+  }
+
+  /** Shift+Delete: pcbnew's Delete Full Track, the selected tracks' whole connections; anything else as Delete. */
+  async deleteFullTrack() {
+    const a = await this.forAction("delete");
+    if (!a || a.promoted) return this.removeTaken(a);
+    const infos = await Promise.all((a.items ?? []).map((kiid) => this.core.request("sharedcopper.edit.v1.ItemInfo", { kiid })));
+    if (!infos.some(({ info }) => info && TRACK_CLASSES.has(info.class))) return this.removeTaken(a);
+    const grown = await this.command("selectConnection");
+    if (!grown || grown.pending) return null;
+    const all = await this.forAction("delete");
+    return this.removeTaken(all && { ...all, hover: a.hover });
+  }
+
   /** R / Shift+R: rotate 90° counter-clockwise / clockwise. */
   async rotateSelection(degrees: number) {
     if (this.drag) return this.transformDrag(this.drag, "rotate", degrees);
@@ -834,7 +873,11 @@ export class SelectMoveTool implements ToolHandler {
       await this.refresh();
       return null;
     }
-    const a = await this.forAction("delete");
+    return this.removeTaken(await this.forAction("delete"));
+  }
+
+  /** EDIT_TOOL::Remove, once it has what it takes. */
+  private async removeTaken(a: (SelectionResult & ActionItems) | null) {
     if (!a) return null;
     if (a.promoted) {
       // pcbnew: pads become their footprints and nothing is deleted; a second Delete deletes them
@@ -982,7 +1025,8 @@ export class SelectMoveTool implements ToolHandler {
       onChoose: (id) => {
         brighten([]);
         const choice: SelectionChoice = { ...replay, choice: id === "more" ? "" : id, more: more || id === "more" };
-        void this.core.request("sharedcopper.select.v1.Choose", choice).then((r) => {
+        const choose = () => this.core.request("sharedcopper.select.v1.Choose", choice);
+        void (replay.kind === "command" ? this.commanded(replay.action as SelectionCommand, choose) : choose()).then((r) => {
           if (r.pending) {
             this.showMenu(r.pending, replay, at, true);
             return;
@@ -990,7 +1034,8 @@ export class SelectMoveTool implements ToolHandler {
           this.setSelection(r);
           if (r.description) this.callbacks.onDescribe?.(r.description);
           if (replay.kind === "double" && r.properties) void this.published.then(() => this.callbacks.onProperties?.());
-          if (replay.kind === "action") this.callbacks.onMessage?.(`Selected: press the key again to ${replay.action} it`);
+          if (replay.kind === "action")
+            this.callbacks.onMessage?.(KEY_ACTIONS.has(replay.action ?? "") ? `Selected: press the key again to ${replay.action} it` : "Selected: choose the command again");
         });
       },
     });

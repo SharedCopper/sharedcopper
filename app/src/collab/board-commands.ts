@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// pcbnew's commands on what is selected: the Select, Routing, Shape Modification and Create from Selection menus, Mirror,
+// Swap, and a track's layer, for the board and the footprint editor. The core says which ones fit the selection
+// (edit.v1.CommandState, by KiCad's own conditions) and what each takes from it (select.v1.ForAction); the work is KiCad's
+// (core-harness/src/board_commands.h). The commands that need values ask first, and remember them for the session
+// (board-command-dialogs.ts). Each is one commit: one op group, one undo step.
+
+import type { CoreClient } from "../client";
+import type { BoardCommandName, BoardCommandRequest, BoardCommandResult, ItemInfo, SelectionAction, SelectionCommand, ZonesFromItemsRequest } from "../protocol";
+import type { MenuEntry, MenuItem } from "./menu";
+import type { BoardCommandDialogs } from "./board-command-dialogs";
+import type { ToolSession } from "./session";
+import type { SelectMoveTool } from "./tools";
+
+type Point = { x: number; y: number };
+type Layer = { id: number; name: string };
+
+/** What a request says besides the items, which the command takes from the selection. */
+export type CommandValues = BoardCommandRequest extends infer R ? (R extends unknown ? Omit<R, "items"> : never) : never;
+
+export interface BoardCommandDeps {
+  client: CoreClient;
+  session: ToolSession;
+  tool: SelectMoveTool;
+  dialogs: BoardCommandDialogs;
+  status(text: string): void;
+  /** The copper layers, front to back. */
+  copperLayers(): Layer[];
+  /** Where new graphics go. */
+  activeLayer(): number;
+  /** The router's Route Selected, or from the other end (not in the footprint editor). */
+  routeSelected?(otherEnd: boolean): void;
+}
+
+/** Menu entries of the board's commands are "cmd:<name>". */
+const PREFIX = "cmd:";
+const LAYER = "trackLayer:";
+
+/** What each command takes from the selection (select.v1.ForAction). */
+const ACTIONS: Record<BoardCommandName, SelectionAction> = {
+  swap: "swap",
+  filletTracks: "tracks",
+  trackLayer: "tracks",
+  filletLines: "lines",
+  chamferLines: "lines",
+  dogboneCorners: "lines",
+  extendLines: "lines",
+  healShapes: "heal",
+  simplifyPolygons: "simplify",
+  mergePolygons: "polygons",
+  subtractPolygons: "polygons",
+  intersectPolygons: "polygons",
+  convertToPoly: "convert",
+  convertToLines: "toLines",
+  convertToTracks: "toLines",
+  convertToArc: "toArc",
+  outsetItems: "outset",
+};
+
+/** The selection tool's own commands, and what they are called when they find nothing. */
+const SELECTS: Partial<Record<SelectionCommand, string>> = {
+  selectConnection: "Point at a track, via, or pad to select its connection.",
+  selectNet: "Select an item that has a net.",
+  selectNetChain: "Select an item whose net is in a net chain.",
+  selectUnconnected: "Nothing here has a connection left to route.",
+  selectSameSheet: "Select one footprint that comes from a schematic.",
+};
+
+/** The layer all of @a items are on, if it is one of @a layers. */
+export function selectedLayer(items: ItemInfo[], layers: Layer[]) {
+  const on = new Set(items.map((i) => i.layer));
+  return on.size === 1 ? (layers.find((l) => on.has(l.name))?.id ?? null) : null;
+}
+
+const entry = (name: string, label: string, more: Partial<MenuEntry> = {}): MenuEntry => ({ id: PREFIX + name, label, accel: "", ...more });
+
+/** The menu entries that fit the selection, by where a menu has them. */
+export interface CommandMenus {
+  /** Mirror and Swap: beside Rotate and Flip. */
+  transform: MenuItem[];
+  /** Shape Modification and Create from Selection. */
+  shape: MenuItem[];
+  /** Select and Routing. */
+  tracks: MenuItem[];
+  /** Delete Full Track: beside Delete. */
+  remove: MenuItem[];
+}
+
+export class BoardCommands {
+  constructor(private readonly d: BoardCommandDeps) {}
+
+  /** What the selection's menu has of these commands. */
+  async menus(): Promise<CommandMenus> {
+    const r = await this.d.client.request("sharedcopper.edit.v1.CommandState", {});
+    const fits = new Set(r.commands ?? []);
+    if (!this.d.routeSelected) fits.delete("routeSelected");
+    else if (fits.has("routeSelected")) fits.add("routeOtherEnd");
+    const some = (...groups: MenuEntry[][]) => {
+      const out: MenuItem[] = [];
+      for (const group of groups) {
+        const shown = group.filter((e) => fits.has(e.id.slice(PREFIX.length)));
+        if (shown.length) out.push(...(out.length ? ["separator" as const] : []), ...shown);
+      }
+      return out;
+    };
+    const menu = (name: string, label: string, icon: MenuEntry["icon"], items: MenuItem[]): MenuItem[] =>
+      items.length ? [{ id: `${PREFIX}${name}-menu`, label, icon, submenu: items }] : [];
+
+    const mirror: MenuItem[] = fits.has("mirror")
+      ? [entry("mirror:h", "Mirror Horizontally", { icon: "mirrorH" }), entry("mirror:v", "Mirror Vertically", { icon: "mirrorV" })]
+      : [];
+    const layers = this.trackLayers();
+    return {
+      transform: [...mirror, ...some([entry("swap", "Swap Positions", { key: "Alt+S", icon: "swap" })])],
+      shape: [
+        ...menu(
+          "shape",
+          "Modify Shapes",
+          "fillet",
+          some(
+            [entry("filletLines", "Fillet Lines…"), entry("chamferLines", "Chamfer Lines…"), entry("dogboneCorners", "Dogbone Corners…"), entry("extendLines", "Extend Lines to Meet")],
+            [entry("healShapes", "Heal Shapes…"), entry("simplifyPolygons", "Simplify Polygons…")],
+            [entry("mergePolygons", "Merge Polygons"), entry("subtractPolygons", "Subtract Polygons"), entry("intersectPolygons", "Intersect Polygons")],
+          ),
+        ),
+        ...menu(
+          "create",
+          "Create from Selection",
+          "changeTo",
+          some(
+            [
+              entry("convertToPoly", "Polygon…"),
+              entry("convertToZone", "Zone…"),
+              entry("convertToRuleArea", "Rule Area…"),
+              entry("convertToLines", "Lines…"),
+              entry("convertToTracks", "Tracks…"),
+              entry("convertToArc", "Arc"),
+            ],
+            [entry("outsetItems", "Outsets…")],
+          ),
+        ),
+      ],
+      tracks: [
+        ...menu(
+          "select",
+          "Select",
+          "select",
+          some(
+            [
+              entry("selectConnection", "Connection", { key: "U" }),
+              entry("selectNet", "All Tracks in Net"),
+              entry("selectNetChain", "All Tracks in Net Chain"),
+            ],
+            [entry("selectUnconnected", "Unconnected Footprints", { key: "O" }), entry("selectSameSheet", "Items on the Same Schematic Sheet")],
+          ),
+        ),
+        ...menu(
+          "routing",
+          "Routing",
+          "route",
+          some(
+            [entry("routeSelected", "Route Selected", { key: "Shift+X" }), entry("routeOtherEnd", "Route Selected From Other End", { key: "Shift+E" })],
+            [
+              entry("breakTrack", "Break Track"),
+              entry("filletTracks", "Fillet Tracks…"),
+              ...(layers.length > 1 ? [entry("trackLayer", "Move to Layer", { submenu: layers })] : []),
+            ],
+            [entry("unrouteSegment", "Unroute Segment", { key: "Backspace" }), entry("unrouteSelected", "Unroute Selected")],
+          ),
+        ),
+      ],
+      remove: some([entry("deleteFull", "Delete Full Track", { key: "Shift+Del", icon: "trash", danger: true })]),
+    };
+  }
+
+  /** The copper layers a selected track can go to; the one they are all on is checked. */
+  private trackLayers(): MenuItem[] {
+    const on = new Set(this.d.tool.selectedItems.filter((i) => i.class === "PCB_TRACK" || i.class === "PCB_ARC").map((i) => i.layer));
+    return this.d.copperLayers().map((l) => ({ id: `${PREFIX}${LAYER}${l.id}`, label: l.name, accel: "", checked: on.size === 1 && on.has(l.name) }));
+  }
+
+  /** Run a menu entry's command, with the pointer at @a at. False: the entry isn't one of these. */
+  async run(id: string, at?: Point): Promise<boolean> {
+    if (!id.startsWith(PREFIX)) return false;
+    const name = id.slice(PREFIX.length);
+    const { tool } = this.d;
+    if (at) tool.pointer = at;
+    if (name.startsWith(LAYER)) await this.apply({ command: "trackLayer", layer: Number(name.slice(LAYER.length)) });
+    else if (name === "mirror:h" || name === "mirror:v") await this.mirror(name === "mirror:v");
+    else if (name === "routeSelected" || name === "routeOtherEnd") this.d.routeSelected?.(name === "routeOtherEnd");
+    else if (name === "deleteFull") await tool.deleteFullTrack();
+    else if (name === "breakTrack") await this.breakTrack();
+    else if (name === "convertToZone" || name === "convertToRuleArea") await this.zones(name === "convertToRuleArea");
+    else if (name === "unrouteSegment" || name === "unrouteSelected") await this.unroute(name);
+    else if (name in SELECTS) await this.select(name as SelectionCommand);
+    else await this.command(name as BoardCommandName);
+    return true;
+  }
+
+  /** U, O, and the Select menu. */
+  async select(command: SelectionCommand) {
+    const { tool, status } = this.d;
+    const before = tool.selection.join();
+    const r = await tool.command(command);
+    if (!r || r.pending) return;
+    if (!r.selection.length || (command === "selectUnconnected" && r.selection.join() === before)) status(SELECTS[command] ?? "Nothing to select.");
+    else status(`Selected ${r.selection.length} item${r.selection.length === 1 ? "" : "s"}`);
+  }
+
+  /** Unroute Segment (Backspace on tracks): it goes, and the next one is selected. Unroute Selected: up to the pads. */
+  async unroute(command: "unrouteSegment" | "unrouteSelected") {
+    const r = await this.d.tool.command(command);
+    if (r && !r.pending && !r.ops?.length) this.d.status("No tracks to unroute here.");
+  }
+
+  /** A command by its name: with its dialog, if it has one. */
+  async command(name: BoardCommandName) {
+    switch (name) {
+      case "filletTracks":
+      case "filletLines":
+      case "chamferLines":
+      case "dogboneCorners":
+      case "healShapes":
+      case "simplifyPolygons":
+      case "outsetItems":
+      case "convertToPoly":
+      case "convertToLines":
+      case "convertToTracks":
+        await this.asked(name);
+        return;
+      case "swap":
+        await this.apply({ command: "swap", layer: this.d.activeLayer() });
+        return;
+      case "trackLayer":
+        return;
+      default:
+        await this.apply({ command: name });
+    }
+  }
+
+  /** What the command @a name takes, or null (the status says why nothing). */
+  private async take(name: BoardCommandName) {
+    const a = await this.d.tool.forAction(ACTIONS[name]);
+    if (!a || a.items?.length) return a;
+    if (!a.lockedFiltered) this.d.status("Nothing in the selection can be used for this.");
+    await this.d.tool.endAction(!!a.hover);
+    return null;
+  }
+
+  /** Run a command whose values are known. */
+  private async apply(values: CommandValues) {
+    const a = await this.take(values.command);
+    if (!a) return;
+    const r = await this.edit({ ...values, items: a.items! } as BoardCommandRequest);
+    if (r.ok) await this.finish(r, !!a.hover);
+    else {
+      this.d.status(r.error ?? "This could not be done.");
+      await this.d.tool.endAction(!!a.hover);
+    }
+  }
+
+  /** Ask for the command's values; the dialog stays open while the core refuses them. */
+  private async asked(name: BoardCommandName) {
+    const a = await this.take(name);
+    if (!a) return;
+    let done: BoardCommandResult | null = null;
+    await this.d.dialogs.ask(name, a.items!.length, async (values) => {
+      const r = await this.edit({ ...values, items: a.items! } as BoardCommandRequest);
+      if (r.ok) done = r;
+      return r.ok ? "" : (r.error ?? "This could not be done.");
+    });
+    if (done) await this.finish(done, !!a.hover);
+    else await this.d.tool.endAction(!!a.hover);
+  }
+
+  private edit(request: BoardCommandRequest) {
+    return this.d.session.edit(() => this.d.client.request("sharedcopper.edit.v1.Command", request));
+  }
+
+  /** What was made is selected, and the status says what was left out. */
+  private async finish(r: BoardCommandResult, hover: boolean) {
+    if (r.message) this.d.status(r.message);
+    else if (!r.ops.length) this.d.status("No changes were needed.");
+    if (r.select?.length) await this.d.tool.select(r.select);
+    else await this.d.tool.endAction(hover);
+  }
+
+  /** EDIT_TOOL::Mirror. Footprints aren't mirrored: the status says so. */
+  private async mirror(vertical: boolean) {
+    const { tool, session, client, status } = this.d;
+    const a = await tool.forAction("mirror");
+    if (!a?.items?.length) return;
+    const kiids = a.items;
+    const r = await session.edit(() => client.request("sharedcopper.edit.v1.Mirror", { kiids, vertical }));
+    if (!r.ok) status(`Can't mirror: ${r.error}`);
+    else if (r.message) status(r.message);
+    await tool.endAction(!!a.hover);
+  }
+
+  /** ROUTER_TOOL::InlineBreakTrack: in two where the pointer is. */
+  private async breakTrack() {
+    const { tool, session, client, status } = this.d;
+    const at = tool.pointer;
+    const a = await tool.forAction("breakTrack");
+    if (!a?.items?.length) return;
+    const [kiid] = a.items;
+    const r = await session.edit(async () => {
+      const broken = await client.request("sharedcopper.router.v1.BreakTrack", { kiid, x: at.x, y: at.y });
+      return { ok: broken.ok, error: broken.error, ops: broken.ops ?? [] };
+    });
+    if (!r.ok) status(r.error ?? "The track could not be broken.");
+    else status(r.ops.length ? "Track broken in two" : "Point along the track, away from its ends, to break it.");
+    await tool.endAction(true);
+  }
+
+  /** Zone…, Rule Area…: the zone dialog, with how to make the outline at its top. */
+  private async zones(ruleArea: boolean) {
+    const { tool, session, client, dialogs } = this.d;
+    const a = await tool.forAction("convert");
+    if (!a?.items?.length) return;
+    let made: BoardCommandResult | null = null;
+    await dialogs.askZone(ruleArea, a.items.length, async (request: Omit<ZonesFromItemsRequest, "items">) => {
+      // (just filled: the refill after an edit leaves them)
+      const refill: string[] = [];
+      const r = await session.edit(
+        async () => {
+          const z = await client.request("sharedcopper.zone.v1.FromItems", { ...request, items: a.items! });
+          refill.push(...(z.filled ?? []));
+          return z;
+        },
+        { refill },
+      );
+      if (r.ok) made = r;
+      return r.ok ? "" : (r.error ?? (ruleArea ? "The rule area could not be created." : "The zone could not be created."));
+    });
+    if (made) await this.finish(made, false);
+    else await tool.endAction(!!a.hover);
+  }
+}
