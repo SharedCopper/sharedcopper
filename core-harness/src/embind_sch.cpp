@@ -65,6 +65,11 @@
  *   symViewerCreate(lib, w, h) -> v, symViewerCreateGpu(lib, w, h, canvasKey) -> v | 0 (schViewerGpuError());
  *   symViewerShow(v, kiid, unit, bodyStyle) -> bool, symViewerShown(v) -> JSON, symViewerSetDisplay(v, json)
  *
+ * Drawing sheets (wks_document.h; one document = one .kicad_wks file): wksLoad(json) -> sheet | 0 (wksError()),
+ *   wksLoadLike(sheet, json), wksFree(sheet), wksSave(sheet) -> the canonical save, wksExport(sheet) -> KiCad's file;
+ *   wksApply(sheet, opsJson, capture), wksStateOf(sheet, kiid), wksItems(sheet), wksEdit(sheet, json) -> ops;
+ *   wksDraw(sheet, json) -> what the drawing sheet editor draws, wksChoices()
+ *
  * Schematic Setup (sch_setup.h): schSetup(sch) -> every page's settings, schSetupSet(sch, json) -> ops,
  *   schPageSettings(sch, sheetPath), schPageApply(sch, json) -> ops, schPagePreview(sch, json) (sch_page.h),
  *   schEmbeddedFileAdd(sch, json) -> ops, schEmbeddedFileData(sch, name), schNetChainPotentials(sch),
@@ -137,6 +142,7 @@
 #include "sym_tools.h"
 #include "sym_viewer.h"
 #include "schematic.h"
+#include "wks_document.h"
 
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
@@ -305,6 +311,18 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     SchViewerCalls() = &g_schViewerCalls;
 
     emscripten::function( "schLoad", &schLoad );
+    emscripten::function( "wksLoad", &SHAREDCOPPER::WksLoad );
+    emscripten::function( "wksLoadLike", &SHAREDCOPPER::WksLoadLike );
+    emscripten::function( "wksError", &SHAREDCOPPER::WksError );
+    emscripten::function( "wksFree", &SHAREDCOPPER::WksFree );
+    emscripten::function( "wksSave", &SHAREDCOPPER::WksSave );
+    emscripten::function( "wksExport", &SHAREDCOPPER::WksExport );
+    emscripten::function( "wksApply", &SHAREDCOPPER::WksApply );
+    emscripten::function( "wksStateOf", &SHAREDCOPPER::WksStateOf );
+    emscripten::function( "wksItems", &SHAREDCOPPER::WksItems );
+    emscripten::function( "wksEdit", &SHAREDCOPPER::WksEdit );
+    emscripten::function( "wksDraw", &SHAREDCOPPER::WksDraw );
+    emscripten::function( "wksChoices", &SHAREDCOPPER::WksChoices );
     emscripten::function( "schSave", &schSave );
     emscripten::function( "schErc", &schErc );
     emscripten::function( "schNetlist", &schNetlist );

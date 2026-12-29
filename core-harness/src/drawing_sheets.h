@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
 
+class DS_DATA_MODEL;
 class EMBEDDED_FILES;
 class PAGE_INFO;
 class PROJECT;
@@ -65,9 +66,30 @@ void PageNormalize( nlohmann::json& aState );
 /// The dialog's checks (@a aAt: the page's pointer in its piece). A message, @a aInvalid the pointer refused.
 std::string PageCheck( const nlohmann::json& aState, int aMaxMils, const std::string& aAt, std::string* aInvalid );
 
-/// What Page Settings offers: {"papers": [{"type", "width", "height"}] (mm, landscape), "minSize", "maxSize"
-/// (mm), "projectSheets": [paths in the project], "embeddedSheets": [names], "problem"}.
+/// The page sizes to choose from: {"papers": [{"type", "width", "height"}] (mm, landscape), "minSize", "maxSize" (mm)}
+nlohmann::json PagePapers( int aMaxMils );
+
+/// What Page Settings offers: PagePapers(), "projectSheets": [paths in the project], "embeddedSheets": [names],
+/// "problem".
 nlohmann::json PageChoices( const DRAWING_SHEET& aSheet, int aMaxMils );
+
+/// While it lives, a model of its own is KiCad's drawing sheet.
+class DRAWING_SHEET_SCOPE
+{
+public:
+    explicit DRAWING_SHEET_SCOPE( DS_DATA_MODEL& aModel );
+    ~DRAWING_SHEET_SCOPE();
+
+    DRAWING_SHEET_SCOPE( const DRAWING_SHEET_SCOPE& ) = delete;
+    DRAWING_SHEET_SCOPE& operator=( const DRAWING_SHEET_SCOPE& ) = delete;
+
+private:
+    DS_DATA_MODEL* m_before;
+};
+
+/// Read a .kicad_wks file's text (or the clipboard's) into @a aModel, KiCad's drawing sheet now (DRAWING_SHEET_SCOPE).
+/// @return what KiCad says is wrong with it, or "".
+std::string ReadDrawingSheet( DS_DATA_MODEL& aModel, const std::string& aText );
 
 /// What a page looks like with a drawing sheet: @a layout (a .kicad_wks file's text) when given, else @a sheet's.
 struct PAGE_PREVIEW

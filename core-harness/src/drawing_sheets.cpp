@@ -354,7 +354,7 @@ std::string SHAREDCOPPER::PageCheck( const json& aState, int aMaxMils, const std
 }
 
 
-json SHAREDCOPPER::PageChoices( const DRAWING_SHEET& aSheet, int aMaxMils )
+json SHAREDCOPPER::PagePapers( int aMaxMils )
 {
     json papers = json::array();
 
@@ -368,6 +368,12 @@ json SHAREDCOPPER::PageChoices( const DRAWING_SHEET& aSheet, int aMaxMils )
                             { "height", mm( page.GetHeightMils() ) } } );
     }
 
+    return { { "papers", papers }, { "minSize", mm( MIN_PAGE_SIZE_MILS ) }, { "maxSize", mm( aMaxMils ) } };
+}
+
+
+json SHAREDCOPPER::PageChoices( const DRAWING_SHEET& aSheet, int aMaxMils )
+{
     json           project = json::array(), embedded = json::array();
     const wxString extension = wxS( "." ) + wxString( FILEEXT::DrawingSheetFileExtension );
 
@@ -394,42 +400,64 @@ json SHAREDCOPPER::PageChoices( const DRAWING_SHEET& aSheet, int aMaxMils )
         }
     }
 
-    return { { "papers", papers },
-             { "minSize", mm( MIN_PAGE_SIZE_MILS ) },
-             { "maxSize", mm( aMaxMils ) },
-             { "projectSheets", project },
-             { "embeddedSheets", embedded },
-             { "problem", DrawingSheetProblem( aSheet.document ) } };
+    json choices = PagePapers( aMaxMils );
+    choices["projectSheets"] = project;
+    choices["embeddedSheets"] = embedded;
+    choices["problem"] = DrawingSheetProblem( aSheet.document );
+    return choices;
+}
+
+
+SHAREDCOPPER::DRAWING_SHEET_SCOPE::DRAWING_SHEET_SCOPE( DS_DATA_MODEL& aModel ) :
+        m_before( g_current )
+{
+    setInstance( &aModel );
+}
+
+
+SHAREDCOPPER::DRAWING_SHEET_SCOPE::~DRAWING_SHEET_SCOPE()
+{
+    setInstance( m_before );
+}
+
+
+std::string SHAREDCOPPER::ReadDrawingSheet( DS_DATA_MODEL& aModel, const std::string& aText )
+{
+    // (through a file, as KiCad says what is wrong with one only then)
+    const wxString path = wxFileName::CreateTempFileName( wxS( "sharedcopper-sheet" ) );
+    wxString       message;
+
+    {
+        wxFFile file( path, wxS( "wb" ) );
+        file.Write( aText.data(), aText.size() );
+    }
+
+    const bool read = aModel.LoadDrawingSheet( path, &message );
+    wxRemoveFile( path );
+
+    if( read )
+        return "";
+
+    message.Replace( path, wxS( "the file" ) );
+    return message.IsEmpty() ? "File could not be read." : utf8( message );
 }
 
 
 json SHAREDCOPPER::PagePreview( const PAGE_PREVIEW& aPreview )
 {
-    DS_DATA_MODEL  model;
-    DS_DATA_MODEL* before = g_current;
-    std::string    problem;
-
-    setInstance( &model );
+    DS_DATA_MODEL       model;
+    DRAWING_SHEET_SCOPE scope( model );
+    std::string         problem;
 
     if( aPreview.layout )
     {
-        // (through a file, as KiCad says what is wrong with one only then)
-        const wxString layout = wxFileName::CreateTempFileName( wxS( "sharedcopper-sheet" ) );
-        wxString       message;
+        problem = ReadDrawingSheet( model, *aPreview.layout );
 
+        if( !problem.empty() )
         {
-            wxFFile file( layout, wxS( "wb" ) );
-            file.Write( aPreview.layout->data(), aPreview.layout->size() );
-        }
-
-        if( !model.LoadDrawingSheet( layout, &message ) )
-        {
-            message.Replace( layout, wxS( "the file" ) );
-            problem = "File isn't a drawing sheet. " + utf8( message );
+            problem = "File isn't a drawing sheet. " + problem;
             model.SetDefaultLayout();
         }
-
-        wxRemoveFile( layout );
     }
     else
     {
@@ -462,8 +490,6 @@ json SHAREDCOPPER::PagePreview( const PAGE_PREVIEW& aPreview )
             drawn = true;
         }
     }
-
-    setInstance( before );
 
     wxString svg;
 

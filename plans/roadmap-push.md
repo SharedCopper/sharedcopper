@@ -197,6 +197,10 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 - Choosing one of KiCad's drawing sheets, or a file from the computer, embeds it in the board or schematic in the same edit: one undo, it works for a board alone, and it travels with the file. The project's own `.kicad_wks` files are listed too and stay files.
 - The project's `.kicad_wks` files go into the folder of each open board in the browser, and beside the board's snapshot in the server's DRC and plots. An import of only those files doesn't reload open pages.
 - KiCad's drawing sheets come from the same pinned template release as the project templates. One drawn for a paper size sets the paper with it.
+- **The drawing sheet editor (g).** A project's `.kicad_wks` file is a live document, like a library file: edits are ops, so several people can edit it, with history and undo, and it is written to the project's file, which open boards and schematics then show. The core half is `core-harness/src/wks_document.h`.
+- An item's state is JSON, not KiCad's text: its keys merge one by one, so two people can change an item's text and its position at once. Page defaults and margins are one more item, `sheet-setup`.
+- Its page is `/<repo>/-/drawing-sheets/<path>`. The canvas is SVG drawn from the shapes the core returns (KiCad's own text layout and repeats), so hover, selection, and dragging stay in the page.
+- Page Settings opens it: Edit for a project's drawing sheet, and New Drawing Sheet, which starts from the one shown. A board without a project has neither: its sheet is embedded.
 - KiCad's "Export to other sheets" boxes are a toggle on each field, shown only when the schematic has several sheets.
 
 ### Steps
