@@ -86,6 +86,12 @@ const NOUNS: Record<string, [string, string]> = {
   ERC_EXCLUSIONS: ["ERC exclusion list", "ERC exclusion lists"],
   BOM_PRESETS: ["BOM preset list", "BOM preset lists"],
   PROJECT_FILE: ["project settings", "project settings"],
+  DS_LINE: ["line", "lines"],
+  DS_RECT: ["rectangle", "rectangles"],
+  DS_TEXT: ["text", "texts"],
+  DS_POLYGON: ["shape", "shapes"],
+  DS_BITMAP: ["image", "images"],
+  DS_SETUP: ["drawing sheet settings", "drawing sheet settings"],
 };
 
 /** Project settings items (one per project, set as a whole): "changed ERC exclusions". */
@@ -93,6 +99,7 @@ const SETTINGS_PHRASES: Record<string, string> = {
   "ERC exclusion list": "changed ERC exclusions",
   "BOM preset list": "changed BOM presets",
   "project settings": "changed the project settings",
+  "drawing sheet settings": "changed the margins and defaults",
 };
 
 const nounOf = (type: string): [string, string] =>
@@ -122,7 +129,8 @@ export function typeOfState(state: string | undefined): string {
   return url.slice(url.lastIndexOf(".") + 1);
 }
 
-const MOVE_PROPS = new Set(["Position X", "Position Y", "Start X", "Start Y", "End X", "End Y", "Center X", "Center Y", "Mid X", "Mid Y"]);
+/** (The last two: a drawing sheet's items) */
+const MOVE_PROPS = new Set(["Position X", "Position Y", "Start X", "Start Y", "End X", "End Y", "Center X", "Center Y", "Mid X", "Mid Y", "start", "end"]);
 
 /** A library's own parts, as the core and their states name them. */
 const LIBRARY_PARTS = new Set(["LIB_SYMBOL", "library_symbol", "FOOTPRINT", "footprint"]);
@@ -135,7 +143,7 @@ function verbOf(op: { kind: string; props?: string[] }, noun: string, type: stri
     // (What a library has isn't placed anywhere)
     if (library && LIBRARY_PARTS.has(type)) return "added";
     if (noun === "footprint" || noun === "symbol" || noun === "via") return "placed";
-    if (noun === "wire" || noun === "zone" || noun === "graphic") return "drew";
+    if (noun === "wire" || noun === "zone" || noun === "graphic" || type === "DS_LINE" || type === "DS_RECT") return "drew";
     return "added";
   }
   const props = op.props ?? [];
@@ -143,7 +151,7 @@ function verbOf(op: { kind: string; props?: string[] }, noun: string, type: stri
   if (library && LIBRARY_PARTS.has(type) && props.length === 1 && props[0] === "name") return "renamed";
   // (a footprint changes side only by flipping, which also mirrors its orientation)
   if (noun === "footprint" && props.includes("Layer")) return "flipped";
-  if (props.includes("Orientation") || props.includes("Angle")) return "rotated";
+  if (["Orientation", "Angle", "rotation"].some((p) => props.includes(p))) return "rotated";
   return "edited";
 }
 

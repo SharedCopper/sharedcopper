@@ -16,6 +16,7 @@
 //   /<org>/<repo>/-/symbols?kicad=<name>    one of KiCad's own symbol libraries, to look at
 //   /<org>/<repo>/-/footprints/<path>       a footprint library in its editor: its .pretty folder; ?footprint=<name>,
 //                                           and ?kicad=<name> without a path, as symbols'
+//   /<org>/<repo>/-/drawing-sheets/<path>   a drawing sheet in its editor: its .kicad_wks file, by its path in the repo
 //   /settings/symbols/<name>                one of the signed-in user's own symbol libraries (no repo's: theirs alone),
 //   /settings/footprints/<name>             or footprint libraries
 //   /<org>/-/symbols/<name>                 one of an organization's symbol libraries (its members'), or
@@ -189,6 +190,22 @@ export function parseLibraryPage(pathname: string): LibraryPageUrl | null {
 /** The page of the library at @a path in the project whose directory is @a dirPath, in the repo at @a base. */
 export const libraryUrl = (base: string, kind: LibraryPageKind, dirPath: string, path: string, part?: string) =>
   `${base}/-/${kind}/${encodePath(dirPath ? `${dirPath}/${path}` : path)}${partQuery(kind, part)}`;
+
+/** The page of the drawing sheet at @a path in the project whose directory is @a dirPath, in the repo at @a base. */
+export const drawingSheetUrl = (base: string, dirPath: string, path: string) => `${base}/-/drawing-sheets/${encodePath(dirPath ? `${dirPath}/${path}` : path)}`;
+
+/** A drawing sheet page's URL, taken apart: the repo's path, and the file's in the repo. */
+export function parseDrawingSheetPage(pathname: string): { repo: string; sheet: string } | null {
+  let parts: string[];
+  try {
+    parts = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+  const dash = parts.indexOf("-");
+  if (dash < 2 || parts[dash + 1] !== "drawing-sheets" || parts.length < dash + 3) return null;
+  return { repo: parts.slice(0, dash).join("/"), sheet: parts.slice(dash + 2).join("/") };
+}
 
 /** The page of KiCad's own library @a name, in the repo at @a base. */
 export const kicadLibraryUrl = (base: string, kind: LibraryPageKind, name: string, part?: string) =>

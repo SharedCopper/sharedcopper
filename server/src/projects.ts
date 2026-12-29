@@ -373,7 +373,9 @@ export class ProjectStore {
   }
 
   /** The project's drawing sheets, by path. */
-  drawingSheets(id: string) {
+  async drawingSheets(id: string) {
+    // (With the last edits made in the drawing sheet editor)
+    await this.settleLibraries(id);
     return this.filesWhere(id, (path) => /\.kicad_wks$/i.test(path));
   }
 

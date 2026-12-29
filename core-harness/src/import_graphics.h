@@ -42,8 +42,8 @@ IMAGE_PREVIEW GraphicsPreview( const std::string& aSettingsJson );
 /**
  * DIALOG_IMPORT_GRAPHICS::TransferDataFromWindow(): the file's items, as pcbnew makes them.
  *
- * @param aSettingsJson {"target": "board" (footprints too) | "schematic" | "symbol", "group" (a schematic's: two or
- *        more items in one), "dxfUnits", "lineWidth" (nm, the DXF default line width), "scale", "scaleY" (an image's
+ * @param aSettingsJson {"target": "board" (footprints too) | "schematic" | "symbol" |
+ *        "drawing-sheet", "group" (a schematic's: two or more items in one), "dxfUnits", "lineWidth" (nm, the DXF default line width), "scale", "scaleY" (an image's
  *        own, where its height / width ratio isn't kept), "threshold" and "invert" (an image's), "x", "y" (nm, Place
  *        at), "origin": [x, y] (nm, the From: choice's point), "layerMode": "current" | "single" | "map", "layer" (the
  *        current or chosen layer), "layerMap": {DXF layer: layer id}}.

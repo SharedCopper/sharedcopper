@@ -10,12 +10,14 @@
 #include "import_graphics_sch.h"
 
 #include <board.h>
+#include <drawing_sheet/ds_data_model.h>
 #include <kicad_clipboard.h>
 #include <locale_io.h>
 #include <import_gfx/bitmap_import_plugin.h>
 #include <import_gfx/dxf_import_plugin.h>
 #include <import_gfx/graphics_import_mgr.h>
 #include <import_gfx/graphics_importer_pcbnew.h>
+#include <import_gfx/graphics_importer_pl_editor.h>
 #include <import_gfx/svg_import_plugin.h>
 
 #include <nlohmann/json.hpp>
@@ -265,7 +267,29 @@ std::string SHAREDCOPPER::ImportGraphics( const std::string& aPath, const std::s
     std::string       text;
     wxString          warnings;
 
-    if( target != "board" )
+    if( target == "drawing-sheet" )
+    {
+        GRAPHICS_IMPORTER_PL_EDITOR importer;
+
+        run( importer );
+        warnings = importer.GetMessages();
+        count = importer.GetDataItems().size();
+
+        if( count )
+        {
+            // As the drawing sheet editor's clipboard has them (PL_EDIT_TOOL::Copy())
+            DS_DATA_MODEL              model;
+            std::vector<DS_DATA_ITEM*> items;
+            wxString                   saved;
+
+            for( const std::unique_ptr<DS_DATA_ITEM>& item : importer.GetDataItems() )
+                items.push_back( item.get() );
+
+            model.SaveInString( items, &saved );
+            text = utf8( saved );
+        }
+    }
+    else if( target != "board" )
     {
         std::unique_ptr<SCH_GRAPHICS> graphics = MakeSchGraphics( target == "symbol" );
 

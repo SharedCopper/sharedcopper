@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// KiCad's Import Graphics dialogs (a board's DIALOG_IMPORT_GRAPHICS, pcbnew/import_gfx; a schematic's and a symbol's
-// DIALOG_IMPORT_GFX, common/dialogs, which have no layers to choose and no gaps to close): a DXF, SVG, or image file
+// KiCad's Import Graphics dialogs (a board's DIALOG_IMPORT_GRAPHICS, pcbnew/import_gfx; a schematic's, a symbol's,
+// and a drawing sheet's DIALOG_IMPORT_GFX, common/dialogs, which have no layers to choose and no gaps to close): a DXF, SVG, or image file
 // read in this browser by KiCad's importers (the importer module in a worker of the dialog's own, graphics.worker.ts;
 // core-harness/src/import_graphics.h), then placed by the editor's tool in the core (a board's is pcb_drawing.h's
 // "importGraphics", KiCad's IMPORT_RUN; the others' is their paste): following the pointer until a click, or at once
@@ -34,7 +34,7 @@ export interface BoardImportDeps extends CommonDeps {
 }
 
 export interface SheetImportDeps extends CommonDeps {
-  target: "schematic" | "symbol";
+  target: "schematic" | "symbol" | "drawing-sheet";
   /** Place the items: on the pointer, or with Place at where they are, @a at being the drawing's origin there. */
   place(text: string, at: { x: number; y: number } | null): Promise<string>;
 }
@@ -68,7 +68,7 @@ const choices = () => ({
   fix: true,
   tolerance: 1000000,
 });
-const kept = { board: choices(), schematic: choices(), symbol: choices() };
+const kept = { board: choices(), schematic: choices(), symbol: choices(), "drawing-sheet": choices() };
 
 export class ImportGraphicsDialog {
   private readonly shell: DialogShell;
@@ -326,7 +326,10 @@ export class ImportGraphicsDialog {
       this.y.disabled = !on;
     });
     placeAt.el.dataset.control = "placeAt";
-    const placeNote = Object.assign(document.createElement("div"), { className: "dlg-note", textContent: "When Place at is off, the graphics follow the pointer until you click." });
+    const placeNote = Object.assign(document.createElement("div"), {
+      className: "dlg-note",
+      textContent: `${this.deps.target === "drawing-sheet" ? "X and Y are measured from the top left corner of the margins. " : ""}When Place at is off, the graphics follow the pointer until you click.`,
+    });
 
     // Layer (a board's)
     const modes: [LayerMode, string][] = [["current", "Current layer"]];
@@ -375,8 +378,8 @@ export class ImportGraphicsDialog {
       ),
       fieldset("Placement", row(placeAt.el), row(this.x.el, this.y.el), ...(board ? [this.labelled("From", origin.el)] : []), placeNote),
       ...(board ? [fieldset("Layers", ...layerParts)] : []),
-      // (A symbol has no groups)
-      ...(this.deps.target === "symbol" ? [] : [fieldset("Options", row(group.el), ...(board ? [row(fix.el, this.tolerance.el)] : []))]),
+      // (Symbols and drawing sheets have no groups)
+      ...(this.deps.target === "symbol" || this.deps.target === "drawing-sheet" ? [] : [fieldset("Options", row(group.el), ...(board ? [row(fix.el, this.tolerance.el)] : []))]),
     );
   }
 

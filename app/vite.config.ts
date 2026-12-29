@@ -23,7 +23,8 @@ export default defineConfig({
     // index.html: the board page (editor / viewer); boards.html: the home page the server shows at / (and /new);
     // account.html: the account pages (sign in, settings, an org's page, a repo's settings: src/pages/);
     // docs.html: the user guide at /docs (src/docs/); library.html: the library editor (src/library/);
+    // drawing-sheet.html: the drawing sheet editor (src/sheet/);
     // gerbers.html: the Gerber viewer at /gerbers (src/gerber/)
-    rollupOptions: { input: { index: "index.html", boards: "boards.html", account: "account.html", docs: "docs.html", library: "library.html", gerbers: "gerbers.html" } },
+    rollupOptions: { input: { index: "index.html", boards: "boards.html", account: "account.html", docs: "docs.html", library: "library.html", "drawing-sheet": "drawing-sheet.html", gerbers: "gerbers.html" } },
   },
 });

@@ -5,6 +5,7 @@
 
 import type { SymbolTool } from "../library/symbol-tools";
 import type { PcbDrawToolName, SchDrawToolName } from "../protocol";
+import type { SheetTool } from "../sheet/tools";
 import type { ArrowPointer, PointerName } from "./art";
 
 /** A drawn pointer, or the system's closed hand while the view is panned. */
@@ -127,4 +128,21 @@ export function symbolPointer(s: SymbolPointerState): Shown {
   if (!s.tool) return s.handle && s.box === null ? "move" : selecting(s);
   if (s.placing || s.tool === "pin" || s.tool === "anchor") return "cross";
   return s.tool === "text" || s.tool === "textBox" ? "text" : "draw";
+}
+
+export interface SheetPointerState extends Selecting {
+  tool: SheetTool;
+  /** A new item follows the pointer. */
+  placing: boolean;
+  /** The end of a line, or a corner, is under the pointer or being dragged. */
+  handle: boolean;
+  panning: boolean;
+}
+
+/** The drawing sheet editor's. */
+export function sheetPointer(s: SheetPointerState): Shown {
+  if (s.panning) return "grabbing";
+  if (s.placing) return "cross";
+  if (!s.tool) return s.handle && s.box === null ? "move" : selecting(s);
+  return s.tool === "text" ? "text" : "draw";
 }

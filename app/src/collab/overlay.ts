@@ -10,10 +10,13 @@ import type { BoardView } from "../view";
 import type { DrcMarker, PresenceState } from "./protocol";
 import type { CollabSession } from "./session";
 
+/** What it draws over: where a point (nm) is on the page now. */
+export type OverlaidView = Pick<BoardView, "worldToCss" | "cssPerNm">;
+
 export class Overlay {
   readonly canvas: HTMLCanvasElement;
   private readonly host: HTMLElement;
-  private readonly view: BoardView;
+  private readonly view: OverlaidView;
   private readonly session: Pick<CollabSession, "peers">;
   private queued = false;
   /** Local tool graphics (zone outline in progress, corner handles), drawn last. */
@@ -26,7 +29,7 @@ export class Overlay {
   /** Which peers' presence to draw (a schematic: only those on the sheet shown). */
   private readonly shows: (p: PresenceState) => boolean;
 
-  constructor(host: HTMLElement, view: BoardView, session: Pick<CollabSession, "peers">, shows: (p: PresenceState) => boolean = () => true) {
+  constructor(host: HTMLElement, view: OverlaidView, session: Pick<CollabSession, "peers">, shows: (p: PresenceState) => boolean = () => true) {
     this.host = host;
     this.view = view;
     this.session = session;

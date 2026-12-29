@@ -167,7 +167,7 @@ export interface SelectionBox {
 }
 
 /** @a box over the canvas, in pcbnew's colors; @a light: on a light canvas. */
-export function paintSelectionBox(ctx: CanvasRenderingContext2D, view: BoardView, box: SelectionBox, light: boolean) {
+export function paintSelectionBox(ctx: CanvasRenderingContext2D, view: Pick<BoardView, "worldToCss">, box: SelectionBox, light: boolean) {
   const p = view.worldToCss(box.from.x, box.from.y), q = view.worldToCss(box.to.x, box.to.y);
   if (!p || !q) return;
   ctx.save();

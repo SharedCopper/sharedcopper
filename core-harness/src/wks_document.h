@@ -74,7 +74,7 @@ std::string WksEdit( int aSheet, const std::string& aJson );
 ///  it is filled), "color"?}]}]}], "images": {"<key>": {"type", "data" (base64)}} (those not known)}
 std::string WksDraw( int aSheet, const std::string& aJson );
 
-/// {"papers", "minSize", "maxSize" (drawing_sheets.h PagePapers()), "vars": [KiCad's text variables],
+/// {"papers", "minSize", "maxSize" (drawing_sheets.h PagePapers()), "vars": [KiCad's text variables], "fonts",
 /// "defaults" (the setup KiCad's own drawing sheet has)}
 std::string WksChoices();
 } // namespace SHAREDCOPPER

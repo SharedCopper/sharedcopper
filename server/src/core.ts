@@ -139,6 +139,18 @@ export interface KiCadCore {
   fpLibStateOf(lib: number, kiid: string): string;
   fpLibItems(lib: number): string;
   fpLibEdit(lib: number, editJson: string): string;
+  /** A drawing sheet as a document (core-harness/src/wks_document.h), as a symbol library's. */
+  wksLoad(json: string): number;
+  wksLoadLike(live: number, json: string): number;
+  wksError(): string;
+  wksFree(sheet: number): void;
+  wksSave(sheet: number): string;
+  /** Its file: {ok, files?, error?} JSON. */
+  wksExport(sheet: number): string;
+  wksApply(sheet: number, opsJson: string, capture: boolean): string;
+  wksStateOf(sheet: number, kiid: string): string;
+  wksItems(sheet: number): string;
+  wksEdit(sheet: number, editJson: string): string;
   /** KiCad's library tables, @a kind symbol or footprint (core-harness/src/lib_tables.h): a table's rows, their text, and
    *  the row KiCad adds for a library at @a uri. */
   libTableRead(kind: string, text: string): string;

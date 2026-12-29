@@ -72,7 +72,7 @@ export interface RepoHttp {
   tokenViewer(req: IncomingMessage): Promise<Viewer | null | "invalid">;
   /** Serve one of the app's pages (index.html: the editor; account.html: the account pages) with these caching
    *  headers; false: this server has no app. */
-  shell(req: IncomingMessage, res: ServerResponse, cache: "shell" | "private", page?: "index.html" | "account.html" | "library.html"): boolean;
+  shell(req: IncomingMessage, res: ServerResponse, cache: "shell" | "private", page?: "index.html" | "account.html" | "library.html" | "drawing-sheet.html"): boolean;
   /** Move repo @a repo's documents to the trash (their deletion, as DELETE /api/projects/<id> does), and the repo
    *  with them: what went, and the trash folders. */
   trashRepo(repo: Repo): Promise<RepoDeleted>;
@@ -300,6 +300,15 @@ async function chrome(d: RepoHttp, req: IncomingMessage, res: ServerResponse, re
         : !library || projects.some((p) => p.dirPath === library);
     if (!found) return text(res, 404, `no ${what === "symbols" ? "symbol" : "footprint"} library or project there\n`);
     if (!d.shell(req, res, (await d.access.isPublic(repo)) ? "shell" : "private", "library.html")) text(res, 404, "this server has no web app (APP_DIR)\n");
+    return;
+  }
+  if (what === "drawing-sheets") {
+    if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
+    const sheet = more.join("/");
+    const { projects } = d.db.repoContent(repo.id);
+    const found = libraryOf(sheet)?.kind === "sheets" && libraryProjects(projects, sheet).some(({ project, path }) => d.db.projectFiles(project).some((f) => f.path === path));
+    if (!found) return text(res, 404, "no drawing sheet there\n");
+    if (!d.shell(req, res, (await d.access.isPublic(repo)) ? "shell" : "private", "drawing-sheet.html")) text(res, 404, "this server has no web app (APP_DIR)\n");
     return;
   }
   if (what !== "tree" && what !== "blob" && what !== "raw") return text(res, 404, "not a repo page\n");

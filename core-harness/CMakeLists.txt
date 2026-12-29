@@ -182,6 +182,7 @@ add_library( core_harness_import STATIC
     # pcbnew's Import Graphics, its file half (the importer of common/import_gfx's plugins)
     src/import_graphics.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/import_gfx/graphics_importer_pcbnew.cpp
+    ${CMAKE_SOURCE_DIR}/pagelayout_editor/import_gfx/graphics_importer_pl_editor.cpp
     )
 
 # eeschema's engine (KiCad patch "eeschema: build the schematic engine into the web core"). Its
@@ -382,6 +383,8 @@ endforeach()
 
 # (with the 3D subset: the headless app registers the 3D viewer's settings, pcb render's defaults)
 target_link_libraries( core_harness_base PUBLIC argparse::argparse core_harness_3d ${SHAREDCOPPER_HARNESS_LIBS} )
+# (After pcbnew's: the drawing sheet editor's importer, for import_graphics.cpp)
+target_include_directories( core_harness_import PRIVATE ${CMAKE_SOURCE_DIR}/pagelayout_editor )
 target_link_libraries( core_harness_import PUBLIC core_harness_sch core_harness_base )
 target_link_libraries( core_harness_common PUBLIC core_harness_sch core_harness_base )
 

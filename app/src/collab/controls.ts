@@ -84,7 +84,7 @@ export class Segmented<T extends string> {
         e.preventDefault();
         const enabled = this.options.filter(([o]) => !this.buttons.get(o)!.disabled);
         const i = enabled.findIndex(([o]) => o === this.value);
-        const next = enabled[(i + step + enabled.length) % enabled.length][0];
+        const next = enabled[i < 0 ? (step > 0 ? 0 : enabled.length - 1) : (i + step + enabled.length) % enabled.length][0];
         this.set(next, true);
         this.buttons.get(next)!.focus();
       });
@@ -118,10 +118,11 @@ export class Segmented<T extends string> {
   }
 
   private sync() {
+    // (None chosen, as when several items differ: Tab still gets to the first)
+    const at = this.buttons.has(this.value) ? this.value : this.options[0]?.[0];
     for (const [v, b] of this.buttons) {
-      const on = v === this.value;
-      b.setAttribute("aria-checked", String(on));
-      b.tabIndex = on ? 0 : -1;
+      b.setAttribute("aria-checked", String(v === this.value));
+      b.tabIndex = v === at ? 0 : -1;
     }
   }
 }

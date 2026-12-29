@@ -9,6 +9,7 @@
 
 #include "wks_document.h"
 #include "drawing_sheets.h"
+#include "global_edit.h"
 #include "sch_collab.h"
 
 #include <base_units.h>
@@ -1726,6 +1727,7 @@ std::string SHAREDCOPPER::WksChoices()
     model.SetDefaultLayout();
 
     out["vars"] = vars;
+    out["fonts"] = FontNames();
     out["defaults"] = settledSetup( setupOf( model ) );
     return out.dump();
 }

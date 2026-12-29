@@ -2173,7 +2173,7 @@ export interface ImportGraphicsSettings {
   x: number;
   y: number;
   /** What the items are for: a board's by default. */
-  target?: "board" | "schematic" | "symbol";
+  target?: "board" | "schematic" | "symbol" | "drawing-sheet";
   /** A schematic's items in one group (a board's are grouped as they are placed). */
   group?: boolean;
   origin?: [number, number];
@@ -2857,6 +2857,133 @@ export interface PagePreview {
   problem?: string;
 }
 
+/** The corner of a drawing sheet's page (inside its margins) that a point is measured from, inwards. */
+export type SheetCorner = "lt" | "rt" | "lb" | "rb";
+/** mm from its corner. */
+export interface SheetPoint {
+  x: number;
+  y: number;
+  corner: SheetCorner;
+}
+/**
+ * An item of a drawing sheet (core-harness/src/wks_document.h): every key its type has, always. Lengths are mm; one of 0
+ * in a text's or a line's size is the sheet's default.
+ */
+export interface SheetItemState {
+  type: "line" | "rect" | "text" | "polygon" | "bitmap";
+  name: string;
+  comment: string;
+  /** The pages it's on. */
+  page: "all" | "first" | "later";
+  start: SheetPoint;
+  repeat: number;
+  stepX: number;
+  stepY: number;
+  order: number;
+  /** line, rect */
+  end?: SheetPoint;
+  /** line, rect, polygon, text */
+  lineWidth?: number;
+  /** text */
+  text?: string;
+  /** "": KiCad's */
+  font?: string;
+  width?: number;
+  height?: number;
+  bold?: boolean;
+  italic?: boolean;
+  h?: "left" | "center" | "right";
+  v?: "top" | "center" | "bottom";
+  /** "": the sheet's */
+  color?: string;
+  maxWidth?: number;
+  maxHeight?: number;
+  labelStep?: number;
+  /** text, polygon: degrees */
+  rotation?: number;
+  points?: [number, number][][];
+  /** bitmap: its file (base64), not in a drawing */
+  data?: string;
+  scale?: number;
+}
+/** The page's margins, and what an item's 0 stands for (mm). */
+export interface SheetSetup {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  lineWidth: number;
+  textWidth: number;
+  textHeight: number;
+  textThickness: number;
+}
+/** Some of an item's keys, or of the setup's (and some of a point's). */
+export type SheetItemPatch = Partial<Omit<SheetItemState, "start" | "end">> & { start?: Partial<SheetPoint>; end?: Partial<SheetPoint> };
+export type SheetPatches = Record<string, SheetItemPatch | Partial<SheetSetup>>;
+/** The setup's id among the items. */
+export const SHEET_SETUP = "sheet-setup";
+export type SheetEdit = { op: "edit"; set?: SheetPatches; add?: SheetItemPatch[]; remove?: string[] };
+/** The page a drawing sheet is drawn on. */
+export interface SheetPage {
+  page: PageState;
+  pageNumber: string;
+  pageCount: number;
+  firstPage: boolean;
+  fileName: string;
+  sheetName: string;
+  sheetPath: string;
+  /** Texts as they are written, with their ${VARIABLES}. */
+  edit: boolean;
+  /** The project's text variables. */
+  vars: Record<string, string>;
+}
+export interface SheetDrawRequest extends SheetPage {
+  /** A preview: nothing changes. */
+  set?: SheetPatches;
+  add?: SheetItemPatch[];
+  /** These items (and what is added) alone. */
+  only?: string[];
+  /** The images the page has already. */
+  known?: string[];
+}
+/** One of an item's repeats as it is on the page, mm. */
+export interface SheetItemCopy {
+  n: number;
+  x: number;
+  y: number;
+  box: [number, number, number, number];
+  /** `width`: a stroke's; without it, filled. */
+  paths: { d: string; width?: number; color?: string }[];
+}
+export interface SheetDrawnItem {
+  /** One of `add`: "new-<n>". */
+  kiid: string;
+  /** (An image's without its data) */
+  state: SheetItemState;
+  image?: { key: string; width: number; height: number; ppi: number };
+  /** On the page drawn. */
+  shown: boolean;
+  copies: SheetItemCopy[];
+}
+export interface SheetDrawing {
+  ok: boolean;
+  error?: string;
+  page: { width: number; height: number };
+  setup: SheetSetup;
+  items: SheetDrawnItem[];
+  images: Record<string, { type: string; data: string }>;
+}
+export interface SheetChoices {
+  papers: PageChoices["papers"];
+  minSize: number;
+  maxSize: number;
+  /** KiCad's text variables. */
+  vars: string[];
+  fonts: string[];
+  /** KiCad's own drawing sheet's. */
+  defaults: SheetSetup;
+}
+
 /** DIALOG_SCH_FIND's options (core-harness/src/sch_find.h). */
 export interface SchFindOptions {
   matchCase?: boolean;
@@ -3290,6 +3417,19 @@ export interface Requests extends GerberRequests {
   "sharedcopper.symlibdoc.v1.Show": [LibSymbolShown, { shown: LibSymbolShown }];
   /** The symbol editor's View menu; KiCad's defaults are all on but `pinAltIcons`. */
   "sharedcopper.symlibdoc.v1.SetDisplay": [LibSymbolDisplay, Record<string, never>];
+  /** A drawing sheet as a document (core-harness/src/wks_document.h), as symlibdoc's. */
+  "sharedcopper.sheetdoc.v1.Open": [{ save: string } | { files: Record<string, string> }, Record<string, never>];
+  "sharedcopper.sheetdoc.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
+  "sharedcopper.sheetdoc.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string }];
+  "sharedcopper.sheetdoc.v1.Save": [Record<string, never>, { save: string }];
+  /** One commit; `kiids`: what it added. `invalid`: the pointer refused ("/<key>"). */
+  "sharedcopper.sheetdoc.v1.Edit": [SheetEdit, EditResult & { kiids?: string[]; invalid?: string }];
+  /** KiCad's clipboard text of these items. */
+  "sharedcopper.sheetdoc.v1.Copy": [{ kiids: string[] }, { text: string }];
+  /** The items of a drawing sheet's text (the clipboard's, a file's), to add. */
+  "sharedcopper.sheetdoc.v1.Read": [{ text: string }, { ok: boolean; error?: string; items?: SheetItemState[] }];
+  "sharedcopper.sheetdoc.v1.Draw": [SheetDrawRequest, SheetDrawing];
+  "sharedcopper.sheetdoc.v1.Choices": [Record<string, never>, SheetChoices];
   /**
    * A footprint library as a document (core-harness/src/fp_library.h), as symlibdoc's Open. The footprint shown is on
    * a board of its own, `board`, which becomes the open board: attach the "board" surface to draw it, and the board's

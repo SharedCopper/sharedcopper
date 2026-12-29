@@ -1719,7 +1719,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     const found =
       at !== null &&
       (await withDoc(host, libraryDocId(id, at.path), (doc) =>
-        historyApi(req, res, doc, parts.slice(5), query, { at: meta.createdAt, by: meta.uploadedBy ?? null, what: "Library as first opened" }, who),
+        historyApi(req, res, doc, parts.slice(5), query, { at: meta.createdAt, by: meta.uploadedBy ?? null, what: `${at.kind === "sheets" ? "Drawing sheet" : "Library"} as first opened` }, who),
       )) !== null;
     if (!found) json(res, 404, { error: "no such library in this project" });
     return;

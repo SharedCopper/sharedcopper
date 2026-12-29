@@ -415,7 +415,37 @@ class FootprintLibraryModel extends LibraryModel {
   }
 }
 
+/** A drawing sheet: one .kicad_wks file, whose format released KiCad has too. */
+class DrawingSheetModel extends LibraryModel {
+  constructor(core: KiCadCore) {
+    super(core, {
+      load: (json) => core.wksLoad(json),
+      loadLike: (live, json) => core.wksLoadLike(live, json),
+      error: () => core.wksError(),
+      free: (h) => core.wksFree(h),
+      save: (h) => core.wksSave(h),
+      apply: (h, ops, capture) => core.wksApply(h, ops, capture),
+      stateOf: (h, kiid) => core.wksStateOf(h, kiid),
+      items: (h) => core.wksItems(h),
+      edit: (h, json) => core.wksEdit(h, json),
+    });
+  }
+
+  toFiles(h: number): LibraryExport {
+    const r = JSON.parse(this.core.wksExport(h)) as { ok: boolean; files?: Record<string, string>; error?: string };
+    if (!r.ok || !r.files) throw new Error(`the drawing sheet's export failed: ${r.error}`);
+    return { files: new Map(Object.entries(r.files).map(([name, text]) => [name, utf8.encode(text)])), newer: [] };
+  }
+}
+
 /** The model of a library (library-docs.ts libraryOf()). */
 export function libraryModel(core: KiCadCore, library: LibraryPath): LibraryModel {
-  return library.kind === "symbols" ? new SymbolLibraryModel(core, library.folder) : new FootprintLibraryModel(core);
+  switch (library.kind) {
+    case "symbols":
+      return new SymbolLibraryModel(core, library.folder);
+    case "footprints":
+      return new FootprintLibraryModel(core);
+    case "sheets":
+      return new DrawingSheetModel(core);
+  }
 }

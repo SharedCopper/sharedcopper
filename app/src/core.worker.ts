@@ -344,6 +344,15 @@ interface KiCadCore extends CanvasCore {
   fpEditPadShapes(lib: number, json: string): string;
   fpEditedPad(lib: number): string;
   fpProperties(lib: number, json: string): string;
+  wksLoad(json: string): number;
+  wksError(): string;
+  wksFree(sheet: number): void;
+  wksSave(sheet: number): string;
+  wksApply(sheet: number, opsJson: string, capture: boolean): string;
+  wksStateOf(sheet: number, kiid: string): string;
+  wksEdit(sheet: number, json: string): string;
+  wksDraw(sheet: number, json: string): string;
+  wksChoices(): string;
   symLibLoad(json: string): number;
   symLibError(): string;
   symLibFree(lib: number): void;
@@ -511,6 +520,8 @@ let boardShown = 0;
 let sch = 0;
 /** The open symbol library, one symbol of which the "symbol" surface draws. */
 let symLib = 0;
+/** The open drawing sheet's document (the drawing sheet editor). */
+let sheetDoc = 0;
 /** The open footprint library; `board` is then its board, with the footprint shown. */
 let fpLib = 0;
 
@@ -634,6 +645,11 @@ function closeLibrarySurface(s: SurfaceState) {
   const now = surfaces[s.id];
   now.lastSeq = s.lastSeq;
   now.state = { ...now.state, layers, options, grid, display, tools };
+}
+
+function needSheetDoc(): number {
+  if (!sheetDoc) throw new Error("no drawing sheet open");
+  return sheetDoc;
 }
 
 function closeSymLib() {
@@ -893,6 +909,41 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     need().symViewerSetDisplay(needViewer(s), JSON.stringify(display));
     scheduleFrame(s, true);
     return {};
+  },
+
+  "sharedcopper.sheetdoc.v1.Open"(p) {
+    const c = need();
+    if (sheetDoc) c.wksFree(sheetDoc);
+    sheetDoc = c.wksLoad("save" in p ? p.save : JSON.stringify(p));
+    if (!sheetDoc) throw new Error(c.wksError());
+    return {};
+  },
+  "sharedcopper.sheetdoc.v1.Apply"({ ops, capture }) {
+    return JSON.parse(need().wksApply(needSheetDoc(), JSON.stringify(ops), capture));
+  },
+  "sharedcopper.sheetdoc.v1.StateOf"({ kiid }) {
+    const r = JSON.parse(need().wksStateOf(needSheetDoc(), kiid)) as { state: string; parent: string } | null;
+    return r ? { state: r.state, parent: r.parent } : { state: null };
+  },
+  "sharedcopper.sheetdoc.v1.Save"() {
+    return { save: need().wksSave(needSheetDoc()) };
+  },
+  "sharedcopper.sheetdoc.v1.Edit"(edit) {
+    return JSON.parse(need().wksEdit(needSheetDoc(), JSON.stringify(edit)));
+  },
+  "sharedcopper.sheetdoc.v1.Copy"({ kiids }) {
+    const r = JSON.parse(need().wksEdit(needSheetDoc(), JSON.stringify({ op: "copy", kiids }))) as { ok: boolean; error?: string; text?: string };
+    if (!r.ok || !r.text) throw new Error(r.error ?? "nothing to copy");
+    return { text: r.text };
+  },
+  "sharedcopper.sheetdoc.v1.Read"({ text }) {
+    return JSON.parse(need().wksEdit(needSheetDoc(), JSON.stringify({ op: "read", text })));
+  },
+  "sharedcopper.sheetdoc.v1.Draw"(request) {
+    return JSON.parse(need().wksDraw(needSheetDoc(), JSON.stringify(request)));
+  },
+  "sharedcopper.sheetdoc.v1.Choices"() {
+    return JSON.parse(need().wksChoices());
   },
 
   "sharedcopper.fplibdoc.v1.Open"(p) {

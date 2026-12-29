@@ -11,7 +11,7 @@ import type { DownloadProgress } from "./protocol";
 import { thumbnailPicture } from "./thumbnail";
 
 /** What a page opens. */
-export type LoadingDocument = "project" | "board" | "library" | "files";
+export type LoadingDocument = "project" | "board" | "library" | "drawing sheet" | "files";
 
 /** The steps, each with its share of the bar (they overlap: the document is asked for while the core downloads). */
 export const STEPS = { download: 60, start: 10, receive: 10, open: 15, draw: 5 } as const;

@@ -9,13 +9,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import type { KiCadCore } from "./core.ts";
 import { diffDocument, ImportError } from "./import.ts";
-import { libraryOf, pathInProject, type LibraryKind } from "./library-docs.ts";
+import { libraryOf, pathInProject, type PartLibraryKind } from "./library-docs.ts";
 import { libraryModel, type LibraryModel } from "./model.ts";
 import type { DocSession } from "./session.ts";
 
 /** What Save a Copy asks for. */
 export interface PartCopy {
-  kind: LibraryKind;
+  kind: PartLibraryKind;
   /** KiCad's clipboard text of the part (the core's "copy"). */
   text: string;
   /** What the part is called there. */

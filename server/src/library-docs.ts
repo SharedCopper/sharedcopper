@@ -41,13 +41,17 @@ export const WRITE_AFTER_MS = 20_000;
 /** ...and at least this often while it is being edited. */
 export const WRITE_EVERY_MS = 5 * 60_000;
 
-export type LibraryKind = "symbols" | "footprints";
+/** The kinds of library that hold parts a design places. */
+export type PartLibraryKind = "symbols" | "footprints";
+/** (A drawing sheet is a file of the project's that opens as a document of its own, as a library does) */
+export type LibraryKind = PartLibraryKind | "sheets";
 
-/** The kinds of library that open as documents: a folder of files, or (@a alone) one file. A footprint's file outside a
- *  .pretty folder is no library to KiCad. */
-const LIBRARY_KINDS: { kind: LibraryKind; file: RegExp; folder: RegExp; alone: boolean }[] = [
+/** The kinds of library that open as documents: a folder of files (@a folder), or (@a alone) one file. A footprint's
+ *  file outside a .pretty folder is no library to KiCad. */
+const LIBRARY_KINDS: { kind: LibraryKind; file: RegExp; folder?: RegExp; alone: boolean }[] = [
   { kind: "symbols", file: /\.kicad_sym$/i, folder: /\.kicad_symdir$/i, alone: true },
   { kind: "footprints", file: /\.kicad_mod$/i, folder: /\.pretty$/i, alone: false },
+  { kind: "sheets", file: /\.kicad_wks$/i, alone: true },
 ];
 
 /** A library's path in its project (or among its owner's), and what it is. */
@@ -87,8 +91,8 @@ function parseDoc(prefix: string, id: string) {
 /** The library a project's file (or a library's own path) belongs to, or null: not in one that opens as a document. */
 export function libraryOf(path: string): LibraryPath | null {
   for (const { kind, file, folder, alone } of LIBRARY_KINDS) {
-    if (folder.test(path)) return { path, folder: true, kind };
-    if (folder.test(posix.dirname(path)) && file.test(path)) return { path: posix.dirname(path), folder: true, kind };
+    if (folder?.test(path)) return { path, folder: true, kind };
+    if (folder?.test(posix.dirname(path)) && file.test(path)) return { path: posix.dirname(path), folder: true, kind };
     if (alone && file.test(path)) return { path, folder: false, kind };
   }
   return null;

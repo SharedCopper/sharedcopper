@@ -9,7 +9,7 @@ import shortcutsPage from "../../docs/guide/shortcuts.md";
 import { Segmented } from "./collab/controls";
 import type { ShortcutSection } from "./docs/types";
 
-export type Editor = "Board editor" | "3D view" | "Schematic editor" | "Symbol editor" | "Footprint editor" | "Gerber viewer";
+export type Editor = "Board editor" | "3D view" | "Schematic editor" | "Symbol editor" | "Footprint editor" | "Drawing sheet editor" | "Gerber viewer";
 
 const sections = shortcutsPage.shortcuts!;
 const section = (name: string): ShortcutSection => sections.find((s) => s.name === name)!;
@@ -87,6 +87,7 @@ export class ShortcutsOverlay {
         ["Schematic editor", "Schematic"],
         ["Symbol editor", "Symbol"],
         ["Footprint editor", "Footprint"],
+        ["Drawing sheet editor", "Drawing sheet"],
         ["Gerber viewer", "Gerber"],
       ],
       "Board editor",
@@ -142,8 +143,8 @@ export class ShortcutsOverlay {
   }
 }
 
-/** Whether a key press belongs to a text field (where ? is just a character). */
-export function typing(e: KeyboardEvent): boolean {
+/** Whether a key press (or a paste) belongs to a text field (where ? is just a character). */
+export function typing(e: Event): boolean {
   const t = e.target;
   return t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t instanceof HTMLElement && t.isContentEditable);
 }

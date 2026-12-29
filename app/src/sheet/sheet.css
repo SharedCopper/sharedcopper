@@ -1,0 +1,293 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The drawing sheet editor (drawing-sheet.html), over the library editors' library.css: the page, and its properties. */
+
+/* ---- The canvas (view.ts) */
+
+/* (Around the page; the page itself is lighter, or darker) */
+.lib-stage {
+  --sheet-paper: #ffffff;
+  --sheet-ink: #3b3f46;
+  --sheet-dot: #c3c7ce;
+  --sheet-margins: #9aa7bd;
+  background: #e4e5e3;
+}
+
+.lib-stage[data-theme="dark"] {
+  --sheet-paper: #1c2129;
+  --sheet-ink: #d3d8e0;
+  --sheet-dot: #3f4754;
+  --sheet-margins: #56657f;
+  background: #0d1015;
+}
+
+.sheet-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  cursor: var(--tool-pointer, auto);
+}
+
+.sheet-paper {
+  fill: var(--sheet-paper);
+  stroke: var(--sheet-dot);
+  stroke-width: var(--px);
+}
+
+.sheet-grid-dot {
+  fill: var(--sheet-dot);
+}
+
+.sheet-margins {
+  fill: none;
+  stroke: var(--sheet-margins);
+  stroke-width: var(--px);
+  stroke-dasharray: calc(4 * var(--px)) calc(4 * var(--px));
+}
+
+/* (Never thinner than the screen can show) */
+.sheet-stroke {
+  fill: none;
+  stroke: var(--ink, var(--sheet-ink));
+  stroke-width: max(var(--w), var(--px));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sheet-fill {
+  fill: var(--ink, var(--sheet-ink));
+  fill-rule: evenodd;
+}
+
+.sheet-in-hand {
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.lib-bar-part .segmented button {
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+/* ---- The items (list.ts) */
+
+.sheet-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 0 8px;
+  contain-intrinsic-height: auto 42px;
+}
+
+.sheet-row-icon {
+  grid-row: 1 / 3;
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.sheet-row-what,
+.sheet-row-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-row-detail {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+/* (Not on the page shown) */
+.sheet-row.elsewhere .sheet-row-what {
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* ---- The properties (panel.ts) */
+
+.sheet-panel,
+.sheet-text-fields {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.sheet-panel-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sheet-panel-head .props-title {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 13px;
+}
+
+.sheet-group {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sheet-group > legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.sheet-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sheet-group input[type="text"] {
+  width: 100%;
+}
+
+.sheet-group textarea {
+  width: 100%;
+  min-height: 3.6em;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.sheet-group textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: var(--accent);
+}
+
+.sheet-group [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.sheet-choice {
+  display: grid;
+  gap: 3px;
+}
+
+.sheet-label {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* (A corner's buttons are where the corner is) */
+.sheet-corners .segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.sheet-corners .segmented button {
+  border-left: 0;
+}
+
+.sheet-corners .segmented button:nth-child(even) {
+  border-left: 1px solid var(--border);
+}
+
+.sheet-corners .segmented button:nth-child(n + 3) {
+  border-top: 1px solid var(--border);
+}
+
+.sheet-panel .segmented[inert] {
+  opacity: 0.6;
+}
+
+.sheet-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.sheet-hint,
+.sheet-problem {
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.sheet-problem {
+  margin: 0;
+  color: var(--danger);
+}
+
+.sheet-problem[hidden] {
+  display: none;
+}
+
+.sheet-color {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 7px;
+}
+
+.sheet-color-chip {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--sheet-ink, var(--muted));
+}
+
+/* ---- The page it's tried on (preview-page.ts) */
+
+.sheet-page-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 6px 14px;
+}
+
+/* (Over the properties, not the page, which shows what is chosen) */
+.sheet-page-dialog::backdrop {
+  background: none;
+  backdrop-filter: none;
+}
+
+@media (min-width: 900px) {
+  dialog.sheet-page-dialog {
+    width: 272px;
+    margin: 48px 4px auto auto;
+  }
+}
+
+.sheet-page-field > span {
+  flex: none;
+  width: 70px;
+  color: var(--muted);
+}
+
+.sheet-page-field > input {
+  flex: 1 1 auto;
+}
+
+.sheet-page-dialog .page-custom[hidden],
+.sheet-page-dialog .segmented[hidden] {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .sheet-row {
+    contain-intrinsic-height: auto 48px;
+  }
+}
+
+@media (max-width: 760px) {
+  .statusbar #pointer-at {
+    display: none;
+  }
+}
