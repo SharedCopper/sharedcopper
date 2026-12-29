@@ -3849,6 +3849,17 @@ dialog::backdrop {
   overflow: auto;
 }
 
+/* An image's preview, black where it will be traced */
+.image-trace-preview {
+  display: block;
+  width: auto;
+  max-width: 220px;
+  max-height: 220px;
+  margin: 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
 .tp-text-wrap {
   display: grid;
   gap: 4px;

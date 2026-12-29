@@ -41,6 +41,7 @@ const EDIT_ICONS: Record<keyof EditActions, IconName> = {
   paste: "paste",
   duplicate: "duplicate",
   designBlock: "designBlock",
+  importGraphics: "importGraphics",
   annotate: "annotate",
   syncPins: "syncPins",
   erc: "rulesCheck",
@@ -64,6 +65,7 @@ export interface EditActions {
   paste(): void;
   duplicate(): void;
   designBlock(): void;
+  importGraphics(): void;
   annotate(): void;
   syncPins(): void;
   erc(): void;
@@ -100,6 +102,7 @@ export class EditBar {
       ["paste", "Paste", "Ctrl+V"],
       ["duplicate", "Duplicate", "Ctrl+D"],
       ["designBlock", "Place Design Block", ""],
+      ["importGraphics", "Import Graphics", "Ctrl+Shift+F"],
       ["annotate", "Annotate Schematic", ""],
       ["syncPins", "Sync Sheet Pins", ""],
       ["erc", "Electrical Rules Checker", ""],

@@ -333,7 +333,31 @@ json pasteItems( TOOLS& s, const json& in )
     if( text.empty() )
         return fail( s, "Nothing to paste" );
 
-    json j = moveBegin( s, in, [&]( SCH_COMMIT& aCommit ) { return s.edit->PasteItems( text, aCommit ); } );
+    // ("graphics": Import Graphics' items. The pointer holds the drawing's origin; or with "stay" they stay where they are,
+    // to be dropped there at once. KiCad's Paste brings the top left item to the pointer.)
+    const bool graphics = in.value( "graphics", false );
+    json j = moveBegin( s, in,
+                        [&]( SCH_COMMIT& aCommit )
+                        {
+                            if( !s.edit->PasteItems( text, aCommit ) )
+                                return false;
+
+                            if( graphics )
+                            {
+                                SCH_SELECTION& selection = s.sel->GetSelection();
+
+                                // (The move takes them from the reference point to the cursor, and keeps the point of
+                                // what is moving)
+                                for( EDA_ITEM* item : selection )
+                                    item->SetFlags( IS_MOVING );
+
+                                selection.SetReferencePoint( in.value( "stay", false )
+                                                                     ? VECTOR2I( s.controls->GetCursorPosition( true ) )
+                                                                     : VECTOR2I( 0, 0 ) );
+                            }
+
+                            return true;
+                        } );
 
     if( !j.value( "ok", false ) )
         j["error"] = "Nothing to paste";

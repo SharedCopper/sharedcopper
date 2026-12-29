@@ -82,8 +82,8 @@ export class SymbolTools implements ToolHandler {
   pointer: Point = { x: 0, y: 0 };
   /** The pointer is over the canvas. */
   over = false;
-  /** Items that follow the pointer (M, a drag of the selection, or a paste). */
-  moving: { kind: "key" | "drag"; moves: MoveQueue; began: Promise<boolean>; from: Point; ending: boolean } | null = null;
+  /** Items that follow the pointer (M, a drag of the selection, or a paste; "fixed" ones are placed where they are). */
+  moving: { kind: "key" | "drag" | "fixed"; moves: MoveQueue; began: Promise<boolean>; from: Point; ending: boolean } | null = null;
   /** ... and the core has them (M over nothing takes nothing up). */
   holding = false;
   /** A new pin or text on the pointer. */
@@ -164,7 +164,7 @@ export class SymbolTools implements ToolHandler {
 
   private moved(world: Point) {
     this.pointer = world;
-    if (this.moving && !this.moving.ending) {
+    if (this.moving && !this.moving.ending && this.moving.kind !== "fixed") {
       this.moving.moves.push(world);
       this.d.onMoving(this.moving.from, world);
     } else this.d.onPointer(world);
@@ -292,7 +292,7 @@ export class SymbolTools implements ToolHandler {
   // ---- Moves
 
   /** The selection, or the item at @a at, follows the pointer (KiCad's Move); or what @a begin puts there. */
-  async beginMove(at: Point, kind: "key" | "drag", pick: Answer = {}, begin?: Begin): Promise<boolean> {
+  async beginMove(at: Point, kind: "key" | "drag" | "fixed", pick: Answer = {}, begin?: Begin): Promise<boolean> {
     if (this.moving || this.busy || this.dragged || !this.d.editable()) return false;
     let resolveBegan!: (ok: boolean) => void;
     const began = new Promise<boolean>((r) => (resolveBegan = r));
@@ -530,6 +530,21 @@ export class SymbolTools implements ToolHandler {
     if (!content) return this.d.status("Nothing to paste");
     await this.setTool("");
     await this.beginMove(this.pointer, "key", {}, (at) => this.event({ op: "paste", text: content, x: at.x, y: at.y }));
+  }
+
+  /** Import Graphics' items: held by the drawing's origin they follow the pointer; with @a at they are placed at once. */
+  async placeGraphics(text: string, at: Point | null): Promise<string> {
+    if (!this.d.ownEditable()) return "This symbol is read-only.";
+    await this.setTool("");
+    let error = "";
+    const started = await this.beginMove(at ?? this.pointer, at ? "fixed" : "key", {}, async (p) => {
+      const r = await this.event({ op: "paste", text, x: p.x, y: p.y, graphics: true, stay: !!at });
+      if (!r.ok) error = r.error ?? "";
+      return r;
+    });
+    if (!started) return error || "Finish the current move first.";
+    if (at) await this.finishMove();
+    return "";
   }
 
   /** A copy of the selection, or of the item under the pointer, that follows the pointer until a click. */

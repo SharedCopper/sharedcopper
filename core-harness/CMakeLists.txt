@@ -209,6 +209,7 @@ add_library( core_harness_sch STATIC
     src/sch_setup.cpp
     src/sch_find.cpp
     src/sch_groups.cpp
+    src/sch_images.cpp
     src/sch_exports.cpp
     src/sch_swap.cpp
     src/sch_symbol_edits.cpp
@@ -216,6 +217,8 @@ add_library( core_harness_sch STATIC
     src/sch_tool_state.cpp
     src/sch_viewer.cpp
     src/library_script.cpp
+    # Import Graphics into schematics and symbols, the file half (the importer module and the command line link it)
+    src/import_graphics_sch.cpp
     src/swap_tags.cpp
     src/sym_edit_script.cpp
     src/sym_library.cpp

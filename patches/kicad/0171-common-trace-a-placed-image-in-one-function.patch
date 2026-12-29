@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 06:11:58 -0800
+Subject: [PATCH] common: trace a placed image in one function
+
+Convert to Outlines traced a reference image, scaled the outlines to its size, and moved and rotated them to where it stands, once in pcbnew's drawing tool and once in eeschema's edit tool. TraceReferenceImage() does it for both, and for a program without their frames.
+
+Assisted-by: Claude Code
+---
+ common/bitmap_tracing.cpp        | 25 +++++++++++++++++++++++++
+ eeschema/tools/sch_edit_tool.cpp | 14 +-------------
+ include/bitmap_tracing.h         | 14 ++++++++++++++
+ pcbnew/tools/drawing_tool.cpp    | 14 +-------------
+ 4 files changed, 41 insertions(+), 26 deletions(-)
+
+diff --git a/common/bitmap_tracing.cpp b/common/bitmap_tracing.cpp
+index d6fb6a4bf2b25e5f91539daa96ee4bfd861ba03e..a1142b8537f3c5e636adc276e82f0191410b052e 100644
+--- a/common/bitmap_tracing.cpp
++++ b/common/bitmap_tracing.cpp
+@@ -26,8 +26,10 @@
+ #include <vector>
+ 
+ #include <bitmap.h>
++#include <bitmap_base.h>
+ #include <math/util.h>
+ #include <potracelib.h>
++#include <reference_image.h>
+ #include <reporter.h>
+ #include <wx/translation.h>
+ 
+@@ -286,3 +288,26 @@ SHAPE_POLY_SET TraceBilevelImage( const wxImage& aBilevelImage, double aScaleX,
+ 
+     return result;
+ }
++
++
++SHAPE_POLY_SET TraceReferenceImage( const REFERENCE_IMAGE& aImage, double aThreshold, bool aInvert,
++                                    REPORTER& aReporter )
++{
++    const wxImage* source = aImage.GetImage().GetImageData();
++
++    if( !source || !source->IsOk() )
++        return SHAPE_POLY_SET();
++
++    wxImage  bilevel = ConvertImageToBilevel( *source, aThreshold, aInvert );
++    VECTOR2I size = aImage.GetSize();
++    double   scaleX = (double) size.x / bilevel.GetWidth();
++    double   scaleY = (double) size.y / bilevel.GetHeight();
++
++    SHAPE_POLY_SET traced = TraceBilevelImage( bilevel, scaleX, scaleY, aReporter );
++
++    // Images are drawn rotated, so the traced outlines need to be moved and rotated accordingly.
++    traced.Move( aImage.GetPosition() - size / 2 );
++    traced.Rotate( aImage.GetOrientation(), aImage.GetPosition() );
++
++    return traced;
++}
+diff --git a/eeschema/tools/sch_edit_tool.cpp b/eeschema/tools/sch_edit_tool.cpp
+index 8011f851b9ccfebf393205bd50c0e837db58fbd4..5f4311f3388d62f736f0888a26d3a5104ccd565f 100644
+--- a/eeschema/tools/sch_edit_tool.cpp
++++ b/eeschema/tools/sch_edit_tool.cpp
+@@ -3985,14 +3985,8 @@ int SCH_EDIT_TOOL::ConvertImageToOutlines( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    wxImage bilevel = ConvertImageToBilevel( source, dialog.GetThreshold(), dialog.GetInvert() );
+-
+-    VECTOR2I size = refImage.GetSize();
+-    double   scaleX = (double) size.x / bilevel.GetWidth();
+-    double   scaleY = (double) size.y / bilevel.GetHeight();
+-
+     WX_STRING_REPORTER reporter;
+-    SHAPE_POLY_SET     traced = TraceBilevelImage( bilevel, scaleX, scaleY, reporter );
++    SHAPE_POLY_SET     traced = TraceReferenceImage( refImage, dialog.GetThreshold(), dialog.GetInvert(), reporter );
+     wxString           warnings = reporter.GetMessages();
+ 
+     warnings.Trim();
+@@ -4008,12 +4002,6 @@ int SCH_EDIT_TOOL::ConvertImageToOutlines( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    // Images are drawn rotated, so the traced outlines need to be moved and rotated accordingly.
+-    VECTOR2I origin = refImage.GetPosition() - size / 2;
+-
+-    traced.Move( origin );
+-    traced.Rotate( refImage.GetOrientation(), refImage.GetPosition() );
+-
+     SCH_COMMIT commit( m_toolMgr );
+     SCH_GROUP* group = new SCH_GROUP( m_frame->GetScreen() );
+ 
+diff --git a/include/bitmap_tracing.h b/include/bitmap_tracing.h
+index 10c83e0ce4c78127aba4ac256f33b64317d09301..4953b97309e9821d2890d812f60ed83f24fd563d 100644
+--- a/include/bitmap_tracing.h
++++ b/include/bitmap_tracing.h
+@@ -22,6 +22,7 @@
+ #include <geometry/shape_poly_set.h>
+ #include <wx/image.h>
+ 
++class REFERENCE_IMAGE;
+ class REPORTER;
+ 
+ 
+@@ -66,3 +67,16 @@ wxImage MakeBilevelPreview( const wxImage& aImage, double aThreshold, bool aInve
+  * @return the traced polygons, empty if nothing was traced.
+  */
+ SHAPE_POLY_SET TraceBilevelImage( const wxImage& aBilevelImage, double aScaleX, double aScaleY, REPORTER& aReporter );
++
++
++/**
++ * Trace a placed image where it stands: at its position, size, and orientation.
++ *
++ * @param aImage is the image, whose picture has to be loaded.
++ * @param aThreshold is the brightness cut, from 0 to 1.
++ * @param aInvert inverts the greyscale before the cut is applied.
++ * @param aReporter receives errors.
++ * @return the traced polygons, empty if nothing was traced.
++ */
++SHAPE_POLY_SET TraceReferenceImage( const REFERENCE_IMAGE& aImage, double aThreshold, bool aInvert,
++                                    REPORTER& aReporter );
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index 95f8b91537239a6878e87c5f9ee62457138e79fa..c800ad9be4ac5a56f2864538819e31e89ce6ca69 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -3961,14 +3961,8 @@ int DRAWING_TOOL::ConvertImageToOutlines( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    wxImage bilevel = ConvertImageToBilevel( source, dialog.GetThreshold(), dialog.GetInvert() );
+-
+-    VECTOR2I size = refImage.GetSize();
+-    double   scaleX = (double) size.x / bilevel.GetWidth();
+-    double   scaleY = (double) size.y / bilevel.GetHeight();
+-
+     WX_STRING_REPORTER reporter;
+-    SHAPE_POLY_SET     traced = TraceBilevelImage( bilevel, scaleX, scaleY, reporter );
++    SHAPE_POLY_SET     traced = TraceReferenceImage( refImage, dialog.GetThreshold(), dialog.GetInvert(), reporter );
+     wxString           warnings = reporter.GetMessages();
+ 
+     warnings.Trim();
+@@ -3984,12 +3978,6 @@ int DRAWING_TOOL::ConvertImageToOutlines( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    // Images are drawn rotated, so the traced outlines need to be moved and rotated accordingly.
+-    VECTOR2I origin = refImage.GetPosition() - size / 2;
+-
+-    traced.Move( origin );
+-    traced.Rotate( refImage.GetOrientation(), refImage.GetPosition() );
+-
+     PCB_LAYER_ID layer = layerIds[dialog.GetLayerSelection()];
+ 
+     BOARD_COMMIT commit( m_frame );

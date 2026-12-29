@@ -66,6 +66,13 @@ the right of the same toolbar; hover one to see its name.
 - **No Connect** (`Q`): click a pin to place a no-connect flag (click again to remove).
 - **Junction** (`J`) and **Bus Entry** (`Z`): click to place (`R`, `X`, and `Y` orient a bus entry before placing).
 
+**Import Graphics** (`Ctrl+Shift+F`) adds a DXF or SVG drawing, or an image such as a logo traced to filled shapes. The
+items follow the pointer until you click, or go to **X** and **Y** at once if you turn on **Place at**. **Group imported
+items** keeps them together. [Importing graphics](board-editor.md#importing-graphics) explains the dialog's options.
+
+**Convert to Outlines…**, in the right dock while an image is selected, traces an image that is on the sheet: a group of
+filled shapes takes its place. See [Reference images](board-editor.md#reference-images).
+
 While a drawing tool is active, a hint bar at the bottom of the sheet shows instructions and a **Cancel** button
 (**Done** when nothing is in progress). Line tools add **Free** / **90°** / **45°**, and while a line is in progress,
 **Undo Segment** and **Finish**. Press `Esc` once to cancel what is in progress and again to return to **Select**.

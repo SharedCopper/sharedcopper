@@ -891,6 +891,7 @@ std::string SHAREDCOPPER::SchSelectionActions( int aSch )
     j["ok"] = true;
     j["swap"] = sel.GetSize() > 1 && sel.OnlyContains( SCH_EDIT_TOOL::SwappableItems );
     j["swapPinLabels"] = multiplePins;
+    j["image"] = sel.GetSize() == 1 && sel.OnlyContains( { SCH_BITMAP_T } );
     j["swapUnitLabels"] = !GetSameSymbolMultiUnitSelection( sel ).empty();
     j["swapPins"] = multiplePins && cfg && cfg->m_Input.allow_unconstrained_pin_swaps;
 

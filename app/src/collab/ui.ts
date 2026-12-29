@@ -41,6 +41,7 @@ import { BoardContextMenu, DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSE
 import { DimensionPropertiesDialog } from "./dimension-dialog";
 import { ReferenceImagePropertiesDialog } from "./image-dialog";
 import { ImportGraphicsDialog } from "./import-dialog";
+import { OutlinesDialog } from "./outlines-dialog";
 import { DecouplingDialog } from "./decoupling-dialog";
 import { PcbDrawingTool } from "./drawing";
 import { ConstraintTool, constraintMenu } from "./constraints";
@@ -1073,6 +1074,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // pcbnew's Dimension Properties (Properties…, E; a new leader)
   const dimensionDialog = new DimensionPropertiesDialog({ client: page.client, session, status: page.status });
   const imageDialog = new ReferenceImagePropertiesDialog({ client: page.client, session, status: page.status });
+  const outlinesDialog = new OutlinesDialog("board", { client: page.client, session, status: page.status, select: (kiids) => tool.select(kiids) });
   const viaStitchDialog = new ViaStitchPropertiesDialog({ client: page.client, session, status: page.status });
   /** pcbnew's Exclude From Stitching (stitch vias) and Clear Via Stitching Exclusions (stitches): one op group each. */
   const stitchEdit = async (what: "sharedcopper.edit.v1.ExcludeStitchVias" | "sharedcopper.edit.v1.ClearStitchExclusions", kiids: string[]) => {
@@ -1108,6 +1110,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
   // pcbnew's Import Graphics… (Ctrl+Shift+F): its dialog, then the drawing tool places what it read
   const importDialog = new ImportGraphicsDialog({
+    target: "board",
     client: page.client,
     activeLayer: async () => {
       // (the drawing tools' layer: pcbnew's active layer)
@@ -1342,6 +1345,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     openTextProperties: (kiid) => void textDialog.open(kiid),
     openDimensionProperties: (kiid) => void dimensionDialog.open(kiid),
     openImageProperties: (kiid) => void imageDialog.open(kiid),
+    imageToOutlines: (kiid) => void outlinesDialog.open(kiid),
     outlineFromCourtyards: (kiids) =>
       void session.edit(() => page.client.request("sharedcopper.edit.v1.OutlineFromCourtyards", { kiids })).then((r) => {
         if (!r.ok) page.status(r.error ?? "Could not copy the courtyard to Edge.Cuts.");

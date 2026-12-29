@@ -65,6 +65,9 @@ scripts/sch-view-test.sh -> schview
 scripts/app-test.sh -> app app-webgpu
 scripts/fplib/** -> image deploy cvpcb project-sync library-tables
 scripts/symlib/** -> image deploy @sch
+scripts/templates/** -> image deploy project
+server/src/templates.ts -> project
+app/src/templates.ts -> project
 
 # A feature's tests: its steps
 scripts/{name}/** -> {name}
@@ -106,8 +109,15 @@ core-harness/src/drc_libraries.* -> drc board-setup
 core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
 core-harness/src/dimension_properties.cpp -> pcb-drawing footprint-editor
 core-harness/src/text_properties.cpp -> pcb-drawing footprint-editor
-core-harness/src/reference_image_properties.cpp -> pcb-drawing footprint-editor
-core-harness/src/import_graphics.cpp -> import-graphics pcb-drawing footprint-editor
+core-harness/src/reference_image_properties.* -> pcb-drawing footprint-editor
+core-harness/src/image_preview.h -> import-graphics pcb-drawing footprint-editor sch-collab
+core-harness/src/sch_images.* -> sch-collab
+app/src/collab/image-trace.ts -> pcb-drawing footprint-editor library-editor sch-collab
+app/src/collab/outlines-dialog.ts -> pcb-drawing footprint-editor sch-collab
+core-harness/src/import_graphics.* -> import-graphics pcb-drawing footprint-editor
+core-harness/src/import_graphics_sch.* -> import-graphics library-editor sch-collab
+app/src/collab/import-dialog.ts -> pcb-drawing footprint-editor library-editor sch-collab
+app/src/graphics.worker.ts -> pcb-drawing library-editor
 core-harness/src/constraint_steps.* -> constraints
 core-harness/src/pcb_exports_3d.cpp -> view3d pcb-exports @corpus
 core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus

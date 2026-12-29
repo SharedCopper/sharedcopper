@@ -50,6 +50,8 @@ export interface ContextMenuDeps {
   openDimensionProperties(kiid: string): void;
   /** pcbnew's Properties of a reference image: its Reference Image Properties dialog (image-dialog.ts). */
   openImageProperties(kiid: string): void;
+  /** pcbnew's Convert to Outlines… on an image. */
+  imageToOutlines(kiid: string): void;
   /** Copy Courtyard to Edge.Cuts: the footprints' courtyard shapes copied onto Edge.Cuts (a board outline) */
   outlineFromCourtyards(kiids: string[]): void;
   /** pcbnew's via stitch actions (via-stitch-dialog.ts): its Properties, Exclude From Stitching, Clear Via Stitching Exclusions. */
@@ -174,10 +176,10 @@ export class BoardContextMenu {
     // under a filled zone, the click lands on the zone).
     const inside = ([x, y, w, h]: [number, number, number, number]) => world.x >= x && world.x <= x + w && world.y >= y && world.y <= y + h;
     const inArea = tool.lastArea && inside(tool.lastArea) ? tool.lastArea : null;
-    // (a track under a selected part is the candidate, not the part: the selection stays anyway)
+    // (a track under a selected part, or a text over a selected image, is the candidate: the selection stays anyway)
     const hitInSelection =
       candidates.some((c: HitItem) => [c.uuid, c.top, c.group].some((id) => id && tool.selection.includes(id))) ||
-      tool.selectedItems.some((i) => (i.class === "FOOTPRINT" || i.class === "PCB_GROUP") && inside(i.bbox));
+      tool.selectedItems.some((i) => (i.class === "FOOTPRINT" || i.class === "PCB_GROUP" || i.class === REFERENCE_IMAGE_CLASS) && inside(i.bbox));
     if (candidates.length > 0 && !hitInSelection) {
       await tool.select([candidates[0].group ?? candidates[0].uuid]);
       await tool.settledSelection();
@@ -212,6 +214,8 @@ export class BoardContextMenu {
     const items: MenuItem[] = [
       { id: "props", label: "Properties…", key: "E", icon: "sliders" },
     ];
+
+    if (item.class === REFERENCE_IMAGE_CLASS) items.push({ id: "image-outlines", label: "Convert to Outlines…", icon: "polygon", disabled: item.locked });
 
     // pcbnew's point editor entries: what it can do to the corner or edge under the pointer
     const corners = isZone || item.class === "PCB_SHAPE" ? await tool.pointEditor?.probe(world) : null;
@@ -662,6 +666,9 @@ export class BoardContextMenu {
         else if (target && !Array.isArray(target) && target.stitch) this.deps.stitch.open(target.stitch.kiid);
         else if (target && !Array.isArray(target) && target.class === "ZONE") this.deps.zones.properties(target.kiid);
         else this.deps.focusProperties();
+        return;
+      case "image-outlines":
+        if (target && !Array.isArray(target)) this.deps.imageToOutlines(target.kiid);
         return;
       case "stitch-exclude":
       case "stitch-exclude-multi":

@@ -143,7 +143,7 @@ std::string SchEditSwap( int aSch, const std::string& aKind, double aX, double a
 std::string SchEditToggleAttribute( int aSch, const std::string& aName, double aX, double aY );
 
 /// What the selection's context menus offer: {"ok", "swap", "swapPins", "swapPinLabels",
-/// "swapUnitLabels": bool, "attributes": {"<name>": checked} (only when the Attributes menu shows),
+/// "swapUnitLabels", "image" (one image: Convert to Outlines): bool, "attributes": {"<name>": checked} (only when the Attributes menu shows),
 /// "symbols": n (a selection of symbols only: Change / Update Symbol(s))}.
 std::string SchSelectionActions( int aSch );
 

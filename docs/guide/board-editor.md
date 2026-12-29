@@ -539,19 +539,36 @@ Greyscale**, **Invert Colors**, and **Remove Background** (which makes a chosen 
 applied when you click **OK**. Drag a selected image's corner handles to scale it. Placing an image, applying changes in
 **Reference Image Properties**, or dragging a handle is one undo step.
 
+To turn an image into shapes, right-click it and choose **Convert to Outlines…**. The image is reduced to black and
+white, as the preview shows, and its black areas become filled polygons where the image was, in one group on the
+**Layer** you choose. Move **Black / white threshold** to choose what counts as black, or turn on **Invert colors** to
+trace the light areas instead. The shapes replace the image; undo brings it back. To trace an image that isn't on the
+board, use [Import Graphics](#importing-graphics).
+
 ### Importing graphics
 
-Use **Import Graphics…** to bring a DXF or SVG drawing, such as an enclosure outline or a logo, onto the board as
-lines, arcs, circles, and polygons. Choose a file in the dialog. Your browser reads it; the file is not uploaded or
-stored, and only the imported shapes are added to the board. Set **Import scale** (or **Imported width** or **Imported
-height**, which keep the aspect ratio), and for a DXF file, **DXF default line width** and **DXF default units**.
-Choose where the graphics go: **Current layer**, a **Single layer**, or, for a DXF file, **Map layers** to assign each
-of its layers to a board layer (set a layer to **Not imported** to skip it). **Group imported items** puts the graphics
-in one group, and **Fix discontinuities** joins endpoints closer than **Tolerance**.
+Use **Import Graphics…** to bring a drawing, such as an enclosure outline or a logo, onto the board as lines, arcs,
+circles, and polygons. It reads DXF and SVG drawings, and PNG, JPEG, BMP, and GIF images. Choose a file, or drop one on
+the dialog. Your browser reads it; the file is not uploaded or stored, and only the imported shapes are added to the
+board.
+
+- **Size**: set **Import scale**, or **Imported width** or **Imported height**, which keep the aspect ratio. A DXF file
+  also has **DXF default line width** and **DXF default units**.
+- **Image**: an image is reduced to black and white, and its black areas become filled polygons, as the preview shows.
+  Move **Black / white threshold** to choose what counts as black, or turn on **Invert colors** to trace the light areas
+  instead. Turn off **Keep height / width ratio** to stretch the image.
+- **Layers**: choose the **Current layer**, a **Single layer**, or, for a DXF file, **Map layers** to assign each of its
+  layers to a board layer (set a layer to **Not imported** to skip it).
+- **Options**: **Group imported items** puts the graphics in one group, and **Fix discontinuities** joins endpoints
+  closer than **Tolerance**.
 
 After **OK**, the graphics follow the pointer; click to place them (press `Esc` to cancel). Turn on **Place at** to
 place them at once at **X** and **Y** from the **Page origin**, the **Drill/place file origin**, or the **Grid
 origin**. Placing them is one undo step.
+
+Import Graphics works the same way in the [footprint editor](libraries.md#draw-in-a-footprint), and, without the
+layers, in the [symbol editor](libraries.md#draw-and-edit-graphics) and on
+[schematics](schematic-editor.md#drawing-wires-buses-labels-and-graphics).
 
 ### Board outline from a courtyard
 

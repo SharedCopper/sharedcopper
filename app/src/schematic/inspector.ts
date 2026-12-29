@@ -25,6 +25,8 @@ export interface InspectorActions {
   toggleAttribute(name: SchAttribute): Promise<unknown>;
   /** Groups: what the selection allows, and what does it. */
   grouping: GroupingState & GroupingTool;
+  /** eeschema's Convert to Outlines…, on an image. */
+  imageToOutlines(kiid: string): void;
   /** eeschema's Change Symbol… / Update Symbol… (the dialog on the selection). */
   changeSymbols(mode: "change" | "update"): void;
   /** Save the selection as a design block (collab/design-block-dialogs.ts). */
@@ -157,6 +159,13 @@ export class SchematicInspector {
       const b = Object.assign(document.createElement("button"), { type: "button", textContent: label });
       b.dataset.action = kind;
       b.addEventListener("click", () => void run.swap(kind));
+      buttons.append(b);
+    }
+    if (a.image) {
+      const [kiid] = this.selection;
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: "Convert to Outlines…" });
+      b.dataset.action = "imageOutlines";
+      b.addEventListener("click", () => run.imageToOutlines(kiid));
       buttons.append(b);
     }
     if (a.symbols > 0) {

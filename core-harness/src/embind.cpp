@@ -666,6 +666,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardSetDimensionProperties", &SHAREDCOPPER::BoardSetDimensionProperties );
     emscripten::function( "boardReferenceImageProperties", &SHAREDCOPPER::BoardReferenceImageProperties );
     emscripten::function( "boardSetReferenceImageProperties", &SHAREDCOPPER::BoardSetReferenceImageProperties );
+    emscripten::function( "boardImagePreview",
+                          +[]( int aBoard, const std::string& aJson )
+                          { return PreviewVal( SHAREDCOPPER::BoardImagePreview( aBoard, aJson ) ); } );
+    emscripten::function( "boardImageToOutlines", &SHAREDCOPPER::BoardImageToOutlines );
     emscripten::function( "boardPadSettings", &SHAREDCOPPER::BoardPadSettings );
     emscripten::function( "boardTracksAndViasInfo", &SHAREDCOPPER::BoardTracksAndViasInfo );
     emscripten::function( "boardEditTracksAndVias", &SHAREDCOPPER::BoardEditTracksAndVias );

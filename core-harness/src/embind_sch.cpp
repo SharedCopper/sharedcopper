@@ -118,6 +118,7 @@
 #include "sch_fields_table.h"
 #include "sch_find.h"
 #include "sch_groups.h"
+#include "sch_images.h"
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
@@ -342,6 +343,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schEditMirror", &SHAREDCOPPER::SchEditMirror );
     emscripten::function( "schEditDeleteSelection", &SHAREDCOPPER::SchEditDeleteSelection );
     emscripten::function( "schEditGroup", &SHAREDCOPPER::SchEditGroup );
+    emscripten::function( "schImagePreview",
+                          +[]( int aSch, const std::string& aJson )
+                          { return PreviewVal( SHAREDCOPPER::SchImagePreview( aSch, aJson ) ); } );
+    emscripten::function( "schImageToOutlines", &SHAREDCOPPER::SchImageToOutlines );
     emscripten::function( "schEditSwap", &SHAREDCOPPER::SchEditSwap );
     emscripten::function( "schEditToggleAttribute", &SHAREDCOPPER::SchEditToggleAttribute );
     emscripten::function( "schSelectionActions", &SHAREDCOPPER::SchSelectionActions );
@@ -384,6 +389,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schClipboardCopy", &SHAREDCOPPER::SchClipboardCopy );
     emscripten::function( "schClipboardCut", &SHAREDCOPPER::SchClipboardCut );
     emscripten::function( "schClipboardPaste", &SHAREDCOPPER::SchClipboardPaste );
+    emscripten::function( "schGraphicsPlace", &SHAREDCOPPER::SchGraphicsPlace );
     emscripten::function( "schClipboardDuplicate", &SHAREDCOPPER::SchClipboardDuplicate );
     emscripten::function( "schBlockText", &SHAREDCOPPER::SchBlockText );
     emscripten::function( "schBlockPreview", &SHAREDCOPPER::SchBlockPreview );

@@ -155,6 +155,7 @@ json SYM_TOOL::moveBegin( TOOLS& s, const json& in, const std::function<bool( SC
     drawEndPoints( s );
     s.pending.reset();
     s.PointAt( in.value( "x", 0.0 ), in.value( "y", 0.0 ) );
+    s.controls->ForceCursorPosition( false ); // (a drawing tool may have left the cursor held where it ended)
 
     if( in.contains( "choice" ) )
         s.choice = SCH_TOOL_CHOICE{ in.value( "choice", "" ), in.value( "more", false ) };

@@ -45,7 +45,9 @@
 //   K1  Ctrl+C on a symbol, Ctrl+V on another sheet: KiCad's clipboard text on the system clipboard,
 //       the copy follows the pointer, a click drops it; K2 Ctrl+X cuts a wire, Ctrl+V pastes it;
 //       K3 Ctrl+D duplicates; K4 Esc drops a paste in progress; K5 the clipboard pastes into another
-//       project; K6 at phone width, Duplicate from the edit actions
+//       project; K6 at phone width, Duplicate from the edit actions; K7 Import Graphics: an SVG as one group, on
+//       the pointer until a click, and with Place at as typed; K8 Convert to Outlines: a pasted image becomes a group of
+//       filled shapes
 //   N1  the Annotate panel (reset, by Y): references renumbered, eeschema's messages, one undo step;
 //       N2 Clear Annotation of the current sheet, then Annotate again
 //   H1  S draws a hierarchical sheet with a new file (Bob's sheet tree lists it); H2 a sheet linked to
@@ -1160,6 +1162,107 @@ try {
       await alice.page.waitForTimeout(800);
       r = await converge([alice, bob], "K4");
       step({ name: "K4 Esc drops a paste in progress: nothing changes", ok: started && !(await moving()) && r.converged && r.seq === seq1, started, ...r });
+    }
+
+    // K7 Import Graphics: an SVG of two shapes as one group, on the pointer until a click; with Place at, as typed
+    {
+      await show(rootPath());
+      const p = await rootFree();
+      await zoomTo(p);
+      const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="5mm" viewBox="0 0 10 5"><path fill="none" stroke="#000" stroke-width="0.2" d="M1 1L10 1L10 5"/><path fill="none" stroke="#000" stroke-width="0.2" d="M1 1L1 5L10 5"/></svg>');
+      const importing = (yes) => alice.page.waitForFunction((y) => document.querySelector("#sch-import-gfx").open === y, yes, { timeout: 60000 });
+      const importFile = async (placeAt) => {
+        await importing(true);
+        const picker = alice.page.waitForEvent("filechooser", { timeout: 30000 });
+        await alice.page.locator("#sch-import-gfx button", { hasText: "Choose File" }).click();
+        await (await picker).setFiles({ name: "corner.svg", mimeType: "image/svg+xml", buffer: svg });
+        await alice.page.waitForFunction(() => document.querySelector('#sch-import-gfx input[data-control="width"]').value, null, { timeout: 60000 });
+        if (placeAt) {
+          await alice.page.locator('#sch-import-gfx [data-control="placeAt"]').click();
+          await alice.page.locator('#sch-import-gfx input[data-control="x"]').fill(String(placeAt[0]));
+          await alice.page.locator('#sch-import-gfx input[data-control="y"]').fill(String(placeAt[1]));
+        }
+        await alice.page.screenshot({ path: join(out, "import-graphics.png") });
+        await alice.page.locator("#sch-import-gfx button[type=submit]").click();
+        await importing(false);
+      };
+      // (where each polyline starts, and the groups)
+      const read = async () => {
+        const text = await serverFile(rootFile);
+        return { groups: count(text, /\(group "/g), starts: [...text.matchAll(/\(polyline\s*\(pts\s*\(xy ([-\d.]+) ([-\d.]+)\)/g)].map((m) => `${m[1]},${m[2]}`) };
+      };
+      const before = await read();
+      const seq0 = await seqNow();
+      await hover(p.x, p.y);
+      await alice.page.click('#sch-draw [data-action="importGraphics"]');
+      await importFile();
+      const following = await moving();
+      await hover(p.x + 2 * G, p.y);
+      await clickAt(p.x + 2 * G, p.y);
+      const r1 = await settleEdit();
+      const one = await read();
+      // (1 mm in from the drawing's origin)
+      const at = `${+((p.x + 2 * G) / 1e6 + 1).toFixed(4)},${+(p.y / 1e6 + 1).toFixed(4)}`;
+      await alice.page.keyboard.press("Control+Shift+F");
+      await importFile([21.3, 33.7]);
+      const r2 = await settleEdit();
+      const two = await read();
+      await alice.page.keyboard.press("Control+z");
+      await settleEdit();
+      await alice.page.keyboard.press("Control+z");
+      const u = await settleEdit();
+      const back = await read();
+      const n = (s, w) => s.starts.filter((x) => x === w).length;
+      step({
+        name: "K7 Import Graphics: an SVG's shapes as one group follow the pointer to a click; with Place at they go where that says",
+        ok:
+          following && r1.converged && r1.seq === seq0 + 1 && one.groups === before.groups + 1 && one.starts.length === before.starts.length + 4 && n(one, at) === 2 &&
+          r2.converged && r2.seq === seq0 + 2 && two.groups === one.groups + 1 && two.starts.length === one.starts.length + 4 && n(two, "22.3,34.7") === 2 &&
+          u.converged && back.groups === before.groups && back.starts.length === before.starts.length,
+        following, at, before, one, two, back, log: await sessionLog(), ...r2,
+      });
+    }
+
+    // K8 Convert to Outlines, on an image that comes from KiCad's clipboard (a 24 x 16 px checkerboard)
+    {
+      const held = await alice.page.evaluate(() => navigator.clipboard.readText());
+      const p = await rootFree();
+      await zoomTo(p);
+      const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAJUlEQVR42mP4jwROaGjAEaniDMPYIEo0I4sPZ4NG09FoOqKCQQDTVA/uj1/8ogAAAABJRU5ErkJggg==";
+      await alice.page.evaluate((t) => navigator.clipboard.writeText(t), `(image (at 0 0) (scale 2) (uuid "5d2f0c1e-7a35-4b3a-9a55-0c8f3c6f1b11") (data "${png}"))`);
+      const read = async () => {
+        const text = await serverFile(rootFile);
+        return { images: count(text, /\(image\s/g), groups: count(text, /\(group "/g), polys: count(text, /\(polyline\s/g) };
+      };
+      await hover(p.x, p.y);
+      await alice.page.keyboard.press("Control+v");
+      for (const t0 = Date.now(); !(await moving()) && Date.now() - t0 < 15000; ) await alice.page.waitForTimeout(50);
+      await clickAt(p.x, p.y);
+      await settleEdit();
+      const one = await read();
+      const seq0 = await seqNow();
+      await alice.page.locator('[data-action="imageOutlines"]').click();
+      await alice.page.waitForFunction(() => document.querySelector("#sch-image-outlines canvas")?.dataset.drawn, null, { timeout: 30000 });
+      await alice.page.screenshot({ path: join(out, "image-outlines.png") });
+      await alice.page.locator("#sch-image-outlines button[type=submit]").click();
+      await alice.page.waitForFunction(() => !document.querySelector("#sch-image-outlines").open, null, { timeout: 30000 });
+      const r = await settleEdit();
+      const two = await read();
+      await alice.page.screenshot({ path: join(out, "image-outlined.png") });
+      await alice.page.keyboard.press("Control+z");
+      await settleEdit();
+      const back = await read();
+      await alice.page.keyboard.press("Control+z");
+      const u = await settleEdit();
+      const none = await read();
+      await alice.page.evaluate((t) => navigator.clipboard.writeText(t), held);
+      step({
+        name: "K8 Convert to Outlines: an image becomes one group of filled shapes, one edit; undo brings it back",
+        ok:
+          one.images === none.images + 1 && r.converged && r.seq === seq0 + 1 && two.images === none.images && two.groups === one.groups + 1 && two.polys > one.polys &&
+          JSON.stringify(back) === JSON.stringify(one) && u.converged && none.groups === one.groups && none.polys === one.polys,
+        one, two, back, none, log: await sessionLog(), ...r,
+      });
     }
 
     // K5 paste into another project (the same clipboard, another project's page)

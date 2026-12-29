@@ -1172,9 +1172,19 @@ try {
     const pictured = await counts(bob, "Files", "image", 1);
     await alice.page.screenshot({ path: join(out, "import-image.png") });
     const off = await selecting(alice);
-    step("G3 graphics from an SVG file, and a reference image", {
+    // Convert to Outlines, from the panel
+    const polys = await count(bob, "Files", "fp_poly");
+    await clickAt(alice, -2, -2);
+    await alice.page.getByRole("button", { name: "Convert to Outlines…" }).click();
+    await opened(alice, "#image-outlines");
+    await alice.page.locator("#image-outlines").screenshot({ path: join(out, "image-outlines.png") });
+    await alice.page.click("#image-outlines button[type=submit]");
+    await shut(alice, "#image-outlines");
+    const outlined = (await counts(bob, "Files", "image", 0)) && (await count(bob, "Files", "fp_poly")) > polys;
+    step("G3 graphics from an SVG file, a reference image, and its outlines", {
       imported,
       pictured,
+      outlined,
       once: pickers === 1,
       off,
       converged: await converge([alice, bob]),

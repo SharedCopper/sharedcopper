@@ -4,6 +4,7 @@
 // Symbol Properties around it.
 
 import { Switch } from "../collab/controls";
+import { ImportGraphicsDialog } from "../collab/import-dialog";
 import { PopupMenu } from "../collab/menu";
 import { h } from "../pages/ui";
 import type { EditResult, LibSymbolDisplay, LibSymbolRow } from "../protocol";
@@ -143,7 +144,15 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, t
     },
     onTool: () => bar.sync(),
   });
-  const bar = new SymbolBar(tools, $("canvas-draw"), $("draw-hint"), stage);
+  const importDialog = new ImportGraphicsDialog({
+    target: "symbol",
+    status,
+    place: (text, at) => tools.placeGraphics(text, at),
+  });
+  const importGraphics = () => {
+    if (ownEditable()) void importDialog.open();
+  };
+  const bar = new SymbolBar(tools, $("canvas-draw"), $("draw-hint"), stage, importGraphics);
   view.tool = tools;
   kind.onView = () => {
     editor.presence({ cursor: null, selection: [], boxes: [], drag: null });
@@ -152,7 +161,13 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, t
   };
   return {
     refresh: () => tools.refresh(),
-    key: (e) => tools.key(e),
+    key: (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        importGraphics();
+        return true;
+      }
+      return tools.key(e);
+    },
     paste: async (text) => {
       await tools.paste(text);
       return true;

@@ -34,10 +34,14 @@
 //       places it: one group, the image in Bob's save; pcbnew selects it
 //   D20 E on it opens Reference Image Properties: a scale of 2 doubles Width and Height; with Invert Colors, OK is one
 //       group, and Bob sees the image twice as wide
+//   D20b its right-click menu's Convert to Outlines…: the preview follows Invert colors; Convert is one group: a group of
+//       filled shapes on the image's layer, selected, in the image's place in Bob's save; undo brings the image back
 //   D21 Import Graphics (the Draw menu's): a DXF chosen in its dialog is read in this browser (its size shows);
 //       after OK the graphics follow the pointer and a click places them: one group (a group of the lines and the
 //       circle), as Bob sees it
 //   D22 Import Graphics with Place at (50, 40) mm: placed at once, one group, the first line at (50, 40) in Bob's save
+//   D22b Import Graphics of an image: the preview follows the threshold (a grey square goes white below it); with the
+//       ratio unlocked, a height of its own; OK places what is black, as Bob sees it
 //   D23 a footprint's right-click menu: Copy Courtyard to Edge.Cuts is one group; Bob sees more Edge.Cuts shapes
 //
 //   node pcb-drawing.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
@@ -814,6 +818,65 @@ try {
       after: after?.bbox,
     });
     await key(alice, "Escape");
+
+    // D20b: Convert to Outlines (a part's text lies over the image, which is selected and stays so)
+    const g2 = await graphics(bob);
+    await ev(alice, async (k) => {
+      await window.sharedcopper.collab.tool.select([k]);
+      await window.sharedcopper.collab.tool.settledSelection();
+    }, kiid);
+    const [x, y, bw, bh] = after.bbox;
+    const q = await ev(alice, ([a, b]) => window.sharedcopper.collab.toClient(a, b), [x + bw / 2, y + bh / 2]);
+    await alice.page.mouse.click(q.x, q.y, { button: "right" });
+    await alice.page.locator('.popup-menu [data-id="image-outlines"]').click({ timeout: 10000 });
+    const drawn = (inverted) =>
+      alice.page.waitForFunction((v) => document.querySelector("#image-outlines canvas")?.dataset.drawn?.endsWith(v), `,${inverted}`, { timeout: 30000 });
+    const black = () =>
+      ev(alice, () => {
+        const c = document.querySelector("#image-outlines canvas");
+        const { data } = c.getContext("2d").getImageData(0, 0, c.width, c.height);
+        let n = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] < 128) n++;
+        return n / (c.width * c.height);
+      });
+    await drawn(false);
+    const black1 = await black();
+    await alice.page.locator('#image-outlines [data-control="invert"]').click();
+    await drawn(true);
+    const black2 = await black();
+    await alice.page.screenshot({ path: join(out, "image-outlines.png") });
+    const s2 = await seqOf(alice);
+    await alice.page.locator("#image-outlines button[type=submit]").click();
+    await alice.page.waitForFunction(() => !document.querySelector("#image-outlines").open, null, { timeout: 30000 });
+    await settled([alice, bob]);
+    const g3 = await graphics(bob);
+    const picked = await ev(alice, () => window.sharedcopper.collab.tool.selection.slice());
+    const placed = picked.length === 1 ? await ev(bob, (k) => window.sharedcopper.collab.info(k), picked[0]) : null;
+    const edits = (await seqOf(alice)) - s2;
+    await alice.page.screenshot({ path: join(out, "image-outlined.png") });
+    await key(alice, "Control+z");
+    await settled([alice, bob]);
+    const g4 = await graphics(bob);
+    step({
+      name: "D20b Convert to Outlines from the image's right-click menu: the preview follows Invert colors; one group of filled shapes takes the image's place, selected; undo brings the image back",
+      ...checked({
+        preview: black1 > 0.2 && black2 > 0.2 && Math.abs(black1 + black2 - 1) < 0.02,
+        one: edits === 1,
+        replaced: g3.image === g2.image - 1 && g3.group === g2.group + 1 && g3.poly > g2.poly,
+        selected: placed?.class === "PCB_GROUP",
+        // (KiCad's box of a group is 0.25 mm larger all around)
+        inPlace: !!placed && [x - 25e4, y - 25e4, bw + 5e5, bh + 5e5].every((v, k) => Math.abs(placed.bbox[k] - v) < 2e4),
+        undone: g4.image === g2.image && g4.group === g2.group && g4.poly === g2.poly,
+      }),
+      black1,
+      black2,
+      g2,
+      g3,
+      g4,
+      placed,
+      image: after.bbox,
+    });
+    await key(alice, "Escape");
   }
 
   // M11 c5: Import Graphics, a 10 x 8 mm rectangle of lines and a circle in a DXF without units (mm)
@@ -911,6 +974,56 @@ try {
         at: /\(gr_line\s+\(start 50 40\)/.test(saved),
       }),
       g2,
+    });
+
+    // D22b: a black and a grey square, 60 x 30 px (5.08 x 2.54 mm at KiCad's 300 dpi)
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAADwAAAAeCAIAAAD/+uoYAAAAUElEQVR42u3YMQrAIAxAUVO8dE6QY6d7BwdBivD+5hLeYJZEd4/besaFQUMvmp93RGzPWu90Zm5PrirfAxoaGhoaGhoaGhoa+njhWAMN/X8vKn4MN1bD+2YAAAAASUVORK5CYII=", "base64");
+    await alice.page.keyboard.press("Control+Shift+F");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.importDialog.shown, null, { timeout: 30000 });
+    const picker = alice.page.waitForEvent("filechooser", { timeout: 30000 });
+    await alice.page.locator("#import-gfx button", { hasText: "Choose File" }).click();
+    await (await picker).setFiles({ name: "squares.png", mimeType: "image/png", buffer: png });
+    // (the middles of the two squares, once the preview shows these settings)
+    const preview = async (drawn) => {
+      await alice.page.waitForFunction((d) => document.querySelector("#import-gfx canvas")?.dataset.drawn === d, drawn, { timeout: 60000 });
+      return ev(alice, () => {
+        const c = document.querySelector("#import-gfx canvas");
+        return [15, 45].map((x) => c.getContext("2d").getImageData((x / 60) * c.width, c.height / 2, 1, 1).data[0]);
+      });
+    };
+    const both = await preview("0.5,false");
+    await alice.page.locator('#import-gfx [data-control="threshold"] [role="slider"]').focus();
+    for (let i = 0; i < 4; i++) await alice.page.keyboard.press("ArrowLeft");
+    const black = await preview("0.3,false");
+    await alice.page.locator('#import-gfx [data-control="lockRatio"]').click();
+    await alice.page.locator('#import-gfx input[data-control="height"]').fill("10");
+    const imageWidth = Number(await alice.page.locator('#import-gfx input[data-control="width"]').inputValue());
+    await alice.page.screenshot({ path: join(out, "import-image.png") });
+    const s2 = await seqOf(alice);
+    await alice.page.locator("#import-gfx button[type=submit]").click();
+    await alice.page.waitForFunction(() => !window.sharedcopper.collab.importDialog.shown, null, { timeout: 60000 });
+    await idle(alice);
+    await settled([alice, bob]);
+    const g3 = await graphics(bob);
+    // (Place at is still on: the black square's corner is at 5 px, 5/60 of the width and 5/30 of the height)
+    const polys = ((await ev(bob, () => window.sharedcopper.collab.boardText())).match(/\(gr_poly[\s\S]*?\(layer/g) ?? []).map((p) =>
+      [...p.matchAll(/\(xy ([-\d.]+) ([-\d.]+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]),
+    );
+    const near = (a, b) => Math.abs(a - b) < 0.2;
+    step({
+      name: "D22b Import Graphics of an image: the preview follows the threshold, the height is its own, and the black square is placed",
+      ...checked({
+        both: both.every((v) => v === 0),
+        black: black[0] === 0 && black[1] === 255,
+        width: Math.abs(imageWidth - 5.08) < 0.01,
+        one: (await seqOf(alice)) - s2 === 1,
+        items: g3.poly - g2.poly === 1,
+        placed: polys.some((p) => near(Math.min(...p.map((q) => q[0])), 50 + 5.08 / 12) && near(Math.min(...p.map((q) => q[1])), 40 + 10 / 6) && near(Math.max(...p.map((q) => q[1])), 40 + 10 * (25 / 30))),
+      }),
+      both,
+      black,
+      imageWidth,
+      g3,
     });
   }
 

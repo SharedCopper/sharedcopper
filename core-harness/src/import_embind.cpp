@@ -14,11 +14,14 @@
  *                                 the converted project, or the designs to choose from, and then the
  *                                 same call with options {"choice"} converts that one
  *   graphicsInfo(name, data, settings) -> JSON (import_graphics.h's GraphicsInfo): what pcbnew's
- *                                 Import Graphics dialog reads of a DXF or SVG file
+ *                                 Import Graphics dialog reads of a DXF, SVG, or image file
+ *   graphicsPreview(settings) -> {width, height, level: Uint8Array}: the image graphicsInfo() read last,
+ *                                 black where it will be traced (GraphicsPreview)
  *   importGraphics(name, data, settings) -> JSON (ImportGraphics): its items, as pcbnew's clipboard
  *   version()
  */
 
+#include "embind_util.h"
 #include "headless_app.h"
 #include "import_graphics.h"
 #include "import_project.h"
@@ -149,6 +152,12 @@ std::string graphicsInfo( std::string aName, val aData, std::string aSettings )
 }
 
 
+val graphicsPreview( std::string aSettings )
+{
+    return SHAREDCOPPER::EMBIND::PreviewVal( SHAREDCOPPER::GraphicsPreview( aSettings ) );
+}
+
+
 std::string importGraphics( std::string aName, val aData, std::string aSettings )
 {
     return SHAREDCOPPER::ImportGraphics( graphicsFile( aName, aData ), aSettings );
@@ -170,6 +179,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_import )
     emscripten::function( "addFile", &addFile );
     emscripten::function( "importProject", &importProject );
     emscripten::function( "graphicsInfo", &graphicsInfo );
+    emscripten::function( "graphicsPreview", &graphicsPreview );
     emscripten::function( "importGraphics", &importGraphics );
     emscripten::function( "version", &version );
 }

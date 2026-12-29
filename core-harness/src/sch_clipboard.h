@@ -35,6 +35,10 @@ std::string SchClipboardCut( int aSch, double aX, double aY );
 /// "messages"?} or {"ok": false, "error"}.
 std::string SchClipboardPaste( int aSch, const std::string& aText, double aX, double aY );
 
+/// Import Graphics (import_graphics.h): @a aText pasted, and held by the drawing's origin as it follows the pointer; or
+/// where its items say they are, to be dropped there at once.
+std::string SchGraphicsPlace( int aSch, const std::string& aText, double aX, double aY, bool aByOrigin );
+
 /// Duplicate (Ctrl+D): the selection (or the item under the pointer) copied aside and pasted, its
 /// connection point nearest the pointer under the pointer, following it as Paste's.
 std::string SchClipboardDuplicate( int aSch, double aX, double aY );

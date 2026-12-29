@@ -95,7 +95,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   /** The selection filter took everything at a click: its boxes (the page flashes them). */
   onRejected: ((categories: string[]) => void) | null = null;
   /** A move or drag that follows the pointer (M, G, or a drag of the selection). */
-  moving: { kind: "key" | "drag"; moves: MoveQueue; began: Promise<boolean>; from: Point } | null = null;
+  moving: { kind: "key" | "drag" | "fixed"; moves: MoveQueue; began: Promise<boolean>; from: Point } | null = null;
   /** eeschema's drawing tools (drawing.ts). */
   readonly drawing: SchematicDrawing;
   /** After what follows the pointer is dropped: place another one (placeBlock()). */
@@ -258,7 +258,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   dragMove(world: Point) {
     this.pointer = world;
     this.events.onPointer?.(world);
-    if (!this.moving) return;
+    if (!this.moving || this.moving.kind === "fixed") return;
     this.moving.moves.push(world);
     this.events.onMoving?.(this.moving.from, world);
   }
@@ -294,7 +294,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   beginMove(
     drag: boolean,
     at: Point,
-    kind: "key" | "drag",
+    kind: "key" | "drag" | "fixed",
     begin?: () => Promise<SchSelectionResult & { error?: string; messages?: string[] }>,
   ) {
     let resolveBegan!: (ok: boolean) => void;
@@ -391,12 +391,25 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     if (!placed && this.again === again) this.again = null;
   }
 
-  private async startPasteMove(begin: (at: Point) => Promise<SchSelectionResult & { error?: string; messages?: string[] }>) {
+  /** Import Graphics' items: held by the drawing's origin they follow the pointer; with @a at they are placed at once. */
+  async placeGraphics(text: string, at: Point | null): Promise<string> {
+    let error = "";
+    const started = await this.startPasteMove(async (pointer) => {
+      const r = await this.core.request("sharedcopper.schclip.v1.Graphics", { text, ...(at ?? pointer), byOrigin: !at });
+      if (!r.ok) error = r.error ?? "";
+      return r;
+    }, at ? "fixed" : "key");
+    if (!started) return error || "Finish the current move first.";
+    if (at) await this.finishMove();
+    return "";
+  }
+
+  private async startPasteMove(begin: (at: Point) => Promise<SchSelectionResult & { error?: string; messages?: string[] }>, kind: "key" | "fixed" = "key") {
     if (this.moving) return;
     // eeschema's paste leaves the drawing tool it was in
     if (this.drawing.active) await this.drawing.setTool("");
     const at = this.pointer;
-    return this.beginMove(false, at, "key", () => begin(at));
+    return this.beginMove(false, at, kind, () => begin(at));
   }
 
   /** Drop the moving items where they are. */

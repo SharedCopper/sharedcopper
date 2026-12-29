@@ -7,10 +7,12 @@
  */
 
 #include "import_graphics.h"
+#include "import_graphics_sch.h"
 
 #include <board.h>
 #include <kicad_clipboard.h>
 #include <locale_io.h>
+#include <import_gfx/bitmap_import_plugin.h>
 #include <import_gfx/dxf_import_plugin.h>
 #include <import_gfx/graphics_import_mgr.h>
 #include <import_gfx/graphics_importer_pcbnew.h>
@@ -29,6 +31,9 @@ using json = nlohmann::json;
 
 namespace
 {
+constexpr double NM_PER_MM = 1e6;
+
+
 std::string utf8( const wxString& aText )
 {
     return std::string( aText.utf8_str() );
@@ -41,8 +46,11 @@ json errorJson( const wxString& aMessage )
 }
 
 
-/// The file's plugin, DXF or SVG (@a aKind "dxf" or "svg"), or null: the dialog's bitmap tracing
-/// is not offered here
+/// The dialog's m_previewSource: the image that GraphicsInfo() read last, if it was one
+wxImage g_previewSource;
+
+
+/// The file's plugin (@a aKind "dxf", "svg" or "image"), or null
 std::unique_ptr<GRAPHICS_IMPORT_PLUGIN> pluginFor( const std::string& aPath, std::string& aKind )
 {
     GRAPHICS_IMPORT_MGR                     mgr;
@@ -53,6 +61,8 @@ std::unique_ptr<GRAPHICS_IMPORT_PLUGIN> pluginFor( const std::string& aPath, std
         aKind = "dxf";
     else if( dynamic_cast<SVG_IMPORT_PLUGIN*>( plugin.get() ) )
         aKind = "svg";
+    else if( dynamic_cast<BITMAP_IMPORT_PLUGIN*>( plugin.get() ) )
+        aKind = "image";
     else
         plugin.reset();
 
@@ -99,7 +109,8 @@ std::string SHAREDCOPPER::GraphicsInfo( const std::string& aPath, const std::str
     for( const wxString& unit : GetDxfImportUnitChoices() )
         j["units"].push_back( utf8( unit ) );
 
-    DXF_IMPORT_PLUGIN* dxfPlugin = dynamic_cast<DXF_IMPORT_PLUGIN*>( plugin.get() );
+    DXF_IMPORT_PLUGIN*    dxfPlugin = dynamic_cast<DXF_IMPORT_PLUGIN*>( plugin.get() );
+    BITMAP_IMPORT_PLUGIN* bitmapPlugin = dynamic_cast<BITMAP_IMPORT_PLUGIN*>( plugin.get() );
 
     if( dxfPlugin )
         dxfPlugin->SetUnit( DxfImportUnitFromChoice( s.value( "dxfUnits", 0 ) ) );
@@ -113,15 +124,24 @@ std::string SHAREDCOPPER::GraphicsInfo( const std::string& aPath, const std::str
     BOARD                    board;
     GRAPHICS_IMPORTER_PCBNEW importer( &board );
     importer.SetPlugin( std::move( plugin ) );
+    g_previewSource.Destroy();
 
     if( importer.Load( wxString::FromUTF8( aPath ) ) )
     {
+        // The image data is shared, so this keeps the pixels without reading the file again.
+        if( bitmapPlugin )
+            g_previewSource = bitmapPlugin->GetImage();
+
         const VECTOR2D read( importer.GetImageWidthMM(), importer.GetImageHeightMM() );
 
         // A file holding no geometry leaves its bounding box unset.
         if( std::isfinite( read.x ) && std::isfinite( read.y ) && read.x > 0 && read.y > 0 )
             size = read;
     }
+
+    // (the dialog only leaves the preview empty; here the person learns why)
+    if( bitmapPlugin && !g_previewSource.IsOk() )
+        return errorJson( _( "This image can't be read." ) ).dump();
 
     j["width"] = size.x;
     j["height"] = size.y;
@@ -148,6 +168,12 @@ std::string SHAREDCOPPER::GraphicsInfo( const std::string& aPath, const std::str
 }
 
 
+SHAREDCOPPER::IMAGE_PREVIEW SHAREDCOPPER::GraphicsPreview( const std::string& aSettingsJson )
+{
+    return PreviewImage( g_previewSource, settingsOf( aSettingsJson ) );
+}
+
+
 std::string SHAREDCOPPER::ImportGraphics( const std::string& aPath, const std::string& aSettingsJson )
 {
     json        s = settingsOf( aSettingsJson );
@@ -161,90 +187,135 @@ std::string SHAREDCOPPER::ImportGraphics( const std::string& aPath, const std::s
     const std::string layerMode = s.value( "layerMode", std::string( "current" ) );
     const double      scale = s.value( "scale", 1.0 );
 
-    if( !( scale > 0.0 ) || scale >= std::numeric_limits<double>::max() )
+    BITMAP_IMPORT_PLUGIN* bitmapPlugin = dynamic_cast<BITMAP_IMPORT_PLUGIN*>( plugin.get() );
+
+    // Only a traced image may be stretched (updateSizeControls())
+    const double scaleY = bitmapPlugin ? s.value( "scaleY", scale ) : scale;
+
+    if( !( scale > 0.0 ) || scale >= std::numeric_limits<double>::max() || !( scaleY > 0.0 )
+        || scaleY >= std::numeric_limits<double>::max() )
         return errorJson( _( "Import scale must be a positive number." ) ).dump();
 
-    // A scratch board holding every layer, whose items go out as pcbnew's clipboard
-    BOARD board;
-    board.SetCopperLayerCount( MAX_CU_LAYERS );
-    board.SetEnabledLayers( LSET::AllLayersMask() );
-
-    GRAPHICS_IMPORTER_PCBNEW importer( &board );
-
-    // (the display's inverted axes are not offered: x and y scale alike)
-    double   xscale = scale;
-    double   yscale = scale;
-    VECTOR2D origin( s.value( "x", 0.0 ) / xscale, s.value( "y", 0.0 ) / yscale );
+    // (the dialogs' inverted axes are not offered. They divide Place at by the scale here, but the importers add the
+    // offset after they scale: at any scale but 1, the graphics land elsewhere than the dialog says)
+    VECTOR2D origin( s.value( "x", 0.0 ), s.value( "y", 0.0 ) );
 
     if( s.contains( "origin" ) && s["origin"].is_array() && s["origin"].size() == 2 )
         origin += VECTOR2D( s["origin"][0].get<double>(), s["origin"][1].get<double>() );
 
-    DXF_IMPORT_PLUGIN* dxfPlugin = dynamic_cast<DXF_IMPORT_PLUGIN*>( plugin.get() );
+    // KICAD_WEB_SEED: the items' UUIDs from this seed, in the importer's order, so the test compares every
+    // build's output byte for byte (seeded after the import: what a process makes on first use takes UUIDs
+    // too). Unset everywhere else; the document takes the items with new UUIDs anyway.
+    const char* seed = std::getenv( "KICAD_WEB_SEED" );
+    LOCALE_IO   dummy; // Ensure floats can be read.
 
-    if( dxfPlugin )
+    /// TransferDataFromWindow() up to what the importer made; false when its layer map is empty
+    auto run = [&]( GRAPHICS_IMPORTER& aImporter )
     {
-        dxfPlugin->SetUnit( DxfImportUnitFromChoice( s.value( "dxfUnits", 0 ) ) );
-        importer.SetLineWidthMM( pcbIUScale.IUTomm( s.value( "lineWidth", pcbIUScale.mmToIU( 0.2 ) ) ) );
+        DXF_IMPORT_PLUGIN* dxfPlugin = dynamic_cast<DXF_IMPORT_PLUGIN*>( plugin.get() );
+
+        if( dxfPlugin )
+        {
+            dxfPlugin->SetUnit( DxfImportUnitFromChoice( s.value( "dxfUnits", 0 ) ) );
+            aImporter.SetLineWidthMM( s.value( "lineWidth", 200000.0 ) / NM_PER_MM );
+        }
+        else
+        {
+            aImporter.SetLineWidthMM( 0.0 );
+        }
+
+        if( bitmapPlugin )
+        {
+            bitmapPlugin->SetThreshold( s.value( "threshold", BITMAP_IMPORT_PLUGIN::DEFAULT_THRESHOLD ) );
+            bitmapPlugin->SetInvert( s.value( "invert", false ) );
+        }
+
+        aImporter.SetPlugin( std::move( plugin ) );
+        aImporter.SetImportOffsetMM( origin / NM_PER_MM );
+
+        if( aImporter.Load( wxString::FromUTF8( aPath ) ) )
+        {
+            auto* toBoard = dynamic_cast<GRAPHICS_IMPORTER_PCBNEW*>( &aImporter );
+
+            if( toBoard && layerMode == "map" && dxfPlugin && s.contains( "layerMap" ) && s["layerMap"].is_object() )
+            {
+                std::map<wxString, PCB_LAYER_ID> layerMap;
+
+                for( const auto& [name, layer] : s["layerMap"].items() )
+                    layerMap[wxString::FromUTF8( name )] = ToLAYER_ID( layer.get<int>() );
+
+                // DIALOG_MAP_LAYERS cancelled: nothing is imported
+                if( layerMap.empty() )
+                    return false;
+
+                toBoard->SetLayerMap( layerMap );
+            }
+
+            aImporter.Import( VECTOR2D( scale, scaleY ) );
+        }
+
+        if( seed )
+            KIID::SeedGenerator( static_cast<unsigned int>( std::strtoul( seed, nullptr, 10 ) ) );
+
+        return true;
+    };
+
+    const std::string target = s.value( "target", std::string( "board" ) );
+    size_t            count = 0;
+    std::string       text;
+    wxString          warnings;
+
+    if( target != "board" )
+    {
+        std::unique_ptr<SCH_GRAPHICS> graphics = MakeSchGraphics( target == "symbol" );
+
+        run( graphics->Importer() );
+        warnings = graphics->Importer().GetMessages();
+        text = graphics->Text( s.value( "group", false ), count );
     }
     else
     {
-        importer.SetLineWidthMM( 0.0 );
-    }
+        // A scratch board holding every layer, whose items go out as pcbnew's clipboard
+        BOARD board;
+        board.SetCopperLayerCount( MAX_CU_LAYERS );
+        board.SetEnabledLayers( LSET::AllLayersMask() );
 
-    importer.SetPlugin( std::move( plugin ) );
-    importer.ClearLayerMap();
-    importer.SetLayer( ToLAYER_ID( s.value( "layer", int( F_SilkS ) ) ) );
-    importer.SetImportOffsetMM( origin * pcbIUScale.IUTomm( 1 ) );
+        GRAPHICS_IMPORTER_PCBNEW importer( &board );
+        importer.ClearLayerMap();
+        importer.SetLayer( ToLAYER_ID( s.value( "layer", int( F_SilkS ) ) ) );
 
-    LOCALE_IO dummy; // Ensure floats can be read.
+        if( !run( importer ) )
+            return errorJson( wxEmptyString ).dump();
 
-    if( importer.Load( wxString::FromUTF8( aPath ) ) )
-    {
-        if( layerMode == "map" && dxfPlugin && s.contains( "layerMap" ) && s["layerMap"].is_object() )
+        // The items on the scratch board (the coordinates stay the importer's)
+        for( std::unique_ptr<EDA_ITEM>& ptr : importer.GetItems() )
         {
-            std::map<wxString, PCB_LAYER_ID> layerMap;
+            if( !ptr->IsBOARD_ITEM() )
+                continue;
 
-            for( const auto& [name, layer] : s["layerMap"].items() )
-                layerMap[wxString::FromUTF8( name )] = ToLAYER_ID( layer.get<int>() );
+            BOARD_ITEM* item = static_cast<BOARD_ITEM*>( ptr.release() );
 
-            // DIALOG_MAP_LAYERS cancelled: nothing is imported
-            if( layerMap.empty() )
-                return errorJson( wxEmptyString ).dump();
+            if( seed )
+                item->ResetUuidDirect();
 
-            importer.SetLayerMap( layerMap );
+            board.Add( item, ADD_MODE::APPEND, true );
+            count++;
         }
 
-        importer.Import( VECTOR2D( xscale, yscale ) );
+        importer.ClearItems();
+        warnings = importer.GetMessages();
+
+        if( count )
+        {
+            // As pcbnew's clipboard holds a board: the board saved whole, its items in the file's order (a
+            // selection would go in pointer order, which differs from build to build)
+            wxString     saved;
+            CLIPBOARD_IO io;
+            io.SetWriter( [&]( const wxString& aData ) { saved = aData; } );
+            io.SaveBoard( wxEmptyString, board );
+            text = utf8( saved );
+        }
     }
-
-    // KICAD_WEB_SEED: the items' UUIDs from this seed, in the importer's order, so the test compares every
-    // build's output byte for byte (seeded here, not before the import: what a process makes on first use
-    // takes UUIDs too). Unset everywhere else; the board takes the items with new UUIDs anyway.
-    const char* seed = std::getenv( "KICAD_WEB_SEED" );
-
-    if( seed )
-        KIID::SeedGenerator( static_cast<unsigned int>( std::strtoul( seed, nullptr, 10 ) ) );
-
-    // The items on the scratch board (the coordinates stay the importer's)
-    size_t count = 0;
-
-    for( std::unique_ptr<EDA_ITEM>& ptr : importer.GetItems() )
-    {
-        if( !ptr->IsBOARD_ITEM() )
-            continue;
-
-        BOARD_ITEM* item = static_cast<BOARD_ITEM*>( ptr.release() );
-
-        if( seed )
-            item->ResetUuidDirect();
-
-        board.Add( item, ADD_MODE::APPEND, true );
-        count++;
-    }
-
-    importer.ClearItems();
-
-    wxString warnings = importer.GetMessages();
 
 #ifdef __EMSCRIPTEN__
     // The browser build has no Fontconfig (web/stubs/fontconfig_stub.c matches no font), so nanosvg draws no SVG
@@ -265,18 +336,6 @@ std::string SHAREDCOPPER::ImportGraphics( const std::string& aPath, const std::s
     j["ok"] = true;
     j["count"] = count;
     j["warnings"] = utf8( warnings );
-    j["text"] = "";
-
-    if( count )
-    {
-        // As pcbnew's clipboard holds a board: the board saved whole, its items in the file's order (a
-        // selection would go in pointer order, which differs from build to build)
-        wxString     text;
-        CLIPBOARD_IO io;
-        io.SetWriter( [&]( const wxString& aData ) { text = aData; } );
-        io.SaveBoard( wxEmptyString, board );
-        j["text"] = utf8( text );
-    }
-
+    j["text"] = text;
     return j.dump();
 }

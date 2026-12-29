@@ -44,6 +44,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -205,7 +206,8 @@ void takeBlock( SCHEMATIC& aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, KIGFX::VIE
 
 /// Paste(): the content loaded, then the move of what was pasted.
 std::string doPaste( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::string& aContent, bool aDuplicate,
-                     double aX, double aY, const BLOCK_PLACE* aBlock = nullptr )
+                     double aX, double aY, const BLOCK_PLACE* aBlock = nullptr,
+                     const std::function<VECTOR2I()>& aHeldAt = nullptr )
 {
     SCHEMATIC*         sch = SHAREDCOPPER::GetSchematic( aSch );
     EESCHEMA_SETTINGS* cfg = settings();
@@ -216,6 +218,7 @@ std::string doPaste( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::s
 
     SHAREDCOPPER::SchMoveCancel( aSch );
     SHAREDCOPPER::SchDrawTool( aSch, "" );
+    t.controls->ForceCursorPosition( false ); // (a drawing tool may have left the cursor held where it ended)
     t.controls->SetCursorPosition( VECTOR2D( aX / 100.0, aY / 100.0 ), false );
 
     // The copied sheets' screens that are still in the hierarchy (a sheet cut since has given its
@@ -316,6 +319,9 @@ std::string doPaste( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::s
     if( aBlock )
         takeBlock( *sch, t, view, *aBlock, *commit );
 
+    if( aHeldAt )
+        t.sel->GetSelection().SetReferencePoint( aHeldAt() );
+
     json j = json::parse( SHAREDCOPPER::SchMoveBeginCommit( aSch, std::move( commit ), aX, aY ) );
 
     if( !messages.empty() )
@@ -375,6 +381,19 @@ std::string SHAREDCOPPER::SchClipboardPaste( int aSch, const std::string& aText,
         return R"({"ok":false,"error":"the schematic's tools need its viewer","ops":[]})";
 
     return doPaste( aSch, t, aText, false, aX, aY );
+}
+
+
+std::string SHAREDCOPPER::SchGraphicsPlace( int aSch, const std::string& aText, double aX, double aY, bool aByOrigin )
+{
+    SCH_TOOL_SET t = SchTools( aSch );
+
+    if( !t.sel || !t.move )
+        return R"({"ok":false,"error":"the schematic's tools need its viewer","ops":[]})";
+
+    // (The move takes the items from their reference point to the cursor: held by the cursor, they stay)
+    return doPaste( aSch, t, aText, false, aX, aY, nullptr,
+                    [&]() -> VECTOR2I { return aByOrigin ? VECTOR2D() : t.controls->GetCursorPosition( true ); } );
 }
 
 

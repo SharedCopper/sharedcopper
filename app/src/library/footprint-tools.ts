@@ -13,6 +13,7 @@ import { groupingKey, groupingMenu, insideGroup, runGrouping } from "../collab/g
 import { ReferenceImagePropertiesDialog } from "../collab/image-dialog";
 import { ImportGraphicsDialog } from "../collab/import-dialog";
 import { MeasureTool } from "../collab/measure";
+import { OutlinesDialog } from "../collab/outlines-dialog";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { PadActions, PadDialog } from "../collab/pad-dialog";
 import { PointEditor } from "../collab/point-edit";
@@ -140,6 +141,7 @@ export class FootprintTools {
   readonly textDialog: TextPropertiesDialog;
   readonly dimensionDialog: DimensionPropertiesDialog;
   readonly imageDialog: ReferenceImagePropertiesDialog;
+  readonly outlinesDialog: OutlinesDialog;
   readonly importDialog: ImportGraphicsDialog;
   readonly zoneDialog: ZonePropertiesDialog;
   /** What the pointer over the canvas shows. */
@@ -216,7 +218,9 @@ export class FootprintTools {
     this.textDialog = new TextPropertiesDialog(dialogs);
     this.dimensionDialog = new DimensionPropertiesDialog(dialogs);
     this.imageDialog = new ReferenceImagePropertiesDialog(dialogs);
+    this.outlinesDialog = new OutlinesDialog("board", { ...dialogs, select: (kiids) => this.select.select(kiids) });
     this.importDialog = new ImportGraphicsDialog({
+      target: "board",
       client,
       status,
       activeLayer: async () => (await client.request("sharedcopper.pcbdraw.v1.State", {})).layer ?? SILKSCREEN,
@@ -506,7 +510,14 @@ export class FootprintTools {
     const ids = this.padIds;
     if (!this.d.editable()) return [];
     const { dialog } = this;
-    if (!ids.length) return dialog ? [[dialog[0], () => this.properties()]] : [];
+    if (!ids.length) {
+      const { selectedItems: items } = this.select;
+      const image = items.length === 1 && items[0].class === REFERENCE_IMAGE_CLASS ? items[0].kiid : null;
+      return [
+        ...(dialog ? [[dialog[0], () => this.properties()] as [string, () => unknown]] : []),
+        ...(image ? [["Convert to Outlines…", () => this.outlinesDialog.open(image)] as [string, () => unknown]] : []),
+      ];
+    }
     const one = this.select.selection.length === 1;
     const paste: [string, () => unknown][] = this.pads.buffer ? [["Paste Default Pad Properties to Selected", () => this.pads.paste(ids)]] : [];
     if (!one) return paste;

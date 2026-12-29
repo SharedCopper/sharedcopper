@@ -11,6 +11,7 @@
 // "sharedcopper.*" messages. Names are versioned like protobuf packages.
 
 import type { ApplyOp, AutorouteSwap, AutorouteSwapped, CapturedOp, ErcViolation, ItemState, OpSource, PcbDrcReport } from "./collab/protocol";
+import type { GraphicsPreview } from "./convert-formats";
 import type { GerberRequests } from "./gerber/types";
 export type { OpSource } from "./collab/protocol";
 
@@ -520,7 +521,8 @@ export type SymToolEvent =
   | ({ op: "placeText"; text: string } & SymAt)
   | ({ op: "drawTool"; tool: SymShapeTool | ""; mode?: PcbArcMode } & Partial<SymAt>)
   | ({ op: "copy" } & Partial<SymAt> & SymPick)
-  | ({ op: "paste"; text: string } & SymAt)
+  /** graphics: Import Graphics' items, held by the drawing's origin; stay: left where they are (else: KiCad's Paste). */
+  | ({ op: "paste"; text: string; graphics?: boolean; stay?: boolean } & SymAt)
   | ({ op: "duplicate" } & SymAt & SymPick)
   | ({ op: "pointMotion" | "pointDown" | "pointDrag"; mods: number } & SymAt)
   | { op: "pointCancel" }
@@ -2163,9 +2165,18 @@ export interface ImportGraphicsSettings {
   dxfUnits: number;
   lineWidth: number;
   scale: number;
+  /** An image's own, where its height / width ratio isn't kept. */
+  scaleY?: number;
+  /** An image: what is darker than this (0 to 1) is traced, or with invert, what is lighter. */
+  threshold?: number;
+  invert?: boolean;
   x: number;
   y: number;
-  origin: [number, number];
+  /** What the items are for: a board's by default. */
+  target?: "board" | "schematic" | "symbol";
+  /** A schematic's items in one group (a board's are grouped as they are placed). */
+  group?: boolean;
+  origin?: [number, number];
   layerMode: "current" | "single" | "map";
   layer: number;
   layerMap?: Record<string, number>;
@@ -2175,7 +2186,7 @@ export interface ImportGraphicsSettings {
 export interface GraphicsInfo {
   ok: boolean;
   error?: string;
-  kind: "dxf" | "svg";
+  kind: "dxf" | "svg" | "image";
   /** mm at scale 1 (0: no geometry) */
   width: number;
   height: number;
@@ -2194,6 +2205,22 @@ export interface GraphicsImport {
 }
 
 /** DIALOG_REFERENCE_IMAGE_PROPERTIES' controls (nm, degrees; core-harness/src/reference_image_properties.h). */
+export interface ImagePreviewRequest {
+  kiid: string;
+  threshold: number;
+  invert: boolean;
+  /** The room for it, in pixels. */
+  width: number;
+  height: number;
+}
+
+/** What Convert to Outlines made: its group, how many shapes, and what could not be traced. */
+export interface ImageOutlines {
+  kiids?: string[];
+  count?: number;
+  warnings?: string;
+}
+
 export interface ReferenceImageControls {
   x: number;
   y: number;
@@ -2360,6 +2387,8 @@ export interface SchSelectionActions {
   swapUnitLabels: boolean;
   /** The Attributes menu's toggles, each checked when every item has it (absent: no menu). */
   attributes: Partial<Record<SchAttribute, boolean>>;
+  /** One image: Convert to Outlines. */
+  image: boolean;
   /** A selection of symbols only: how many (Change / Update Symbol(s)). */
   symbols: number;
 }
@@ -3285,6 +3314,9 @@ export interface Requests extends GerberRequests {
   "sharedcopper.schedit.v1.Delete": [{ x: number; y: number }, EditResult & SchSelectionResult];
   /** As sharedcopper.edit.v1.Group, on the sheet shown (core-harness/src/sch_groups.h). */
   "sharedcopper.schedit.v1.Group": [{ action: GroupAction; kiids: string[]; name?: string }, EditResult & { kiids?: string[] }];
+  /** As sharedcopper.edit.v1.ImagePreview and ImageToOutlines, for an image on the sheet shown. */
+  "sharedcopper.schedit.v1.ImagePreview": [ImagePreviewRequest, GraphicsPreview];
+  "sharedcopper.schedit.v1.ImageToOutlines": [{ kiid: string; threshold: number; invert: boolean }, EditResult & ImageOutlines];
   /** eeschema's Swap / Swap Pins / Swap Pin Labels / Swap Unit Labels on the selection; `message` is
    *  eeschema's info-bar reason when it refuses. During a move, Swap swaps the moving items. */
   "sharedcopper.schedit.v1.Swap": [
@@ -3356,6 +3388,11 @@ export interface Requests extends GerberRequests {
   "sharedcopper.schclip.v1.Paste": [
     { text: string; x: number; y: number },
     SchSelectionResult & { items?: string[]; messages?: string[]; sheetsPasted?: boolean; error?: string },
+  ];
+  /** Import Graphics' items pasted: held by the drawing's origin, or left where they are. */
+  "sharedcopper.schclip.v1.Graphics": [
+    { text: string; x: number; y: number; byOrigin: boolean },
+    SchSelectionResult & { items?: string[]; messages?: string[]; error?: string },
   ];
   /** A design block's sheet placed as Paste places its text. */
   "sharedcopper.schclip.v1.Block": [DesignBlockPlacement & { x: number; y: number }, SchSelectionResult & { items?: string[]; messages?: string[]; error?: string }];
@@ -3481,6 +3518,10 @@ export interface Requests extends GerberRequests {
   "sharedcopper.edit.v1.SetDimensionProperties": [{ kiid: string; controls: DimensionControls; preview?: boolean }, EditResult & { preview?: string }];
   "sharedcopper.edit.v1.ReferenceImageProperties": [{ kiid: string }, ReferenceImageDialog];
   /** "confirm": pcbnew's "very large" question (nothing changed): asked again with confirmLarge. */
+  /** The image as Convert to Outlines will trace it (core-harness/src/image_preview.h). */
+  "sharedcopper.edit.v1.ImagePreview": [ImagePreviewRequest, GraphicsPreview];
+  /** pcbnew's Convert to Outlines: the image becomes a group of filled shapes on the layer. */
+  "sharedcopper.edit.v1.ImageToOutlines": [{ kiid: string; threshold: number; invert: boolean; layer: number }, EditResult & ImageOutlines];
   "sharedcopper.edit.v1.SetReferenceImageProperties": [{ kiid: string; controls: ReferenceImageControls }, EditResult & { confirm?: string }];
   /** With orig (the controls the dialog opened with), only what differs from it is applied: others' changes since then stay. */
   "sharedcopper.edit.v1.SetPadProperties": [

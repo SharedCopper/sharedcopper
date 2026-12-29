@@ -26,6 +26,7 @@
 //   G3  text and a text box: the text asked for, then placed; the panel has the rest
 //   G4  edit points: a corner dragged, one added from the context menu and taken away with Delete, Esc
 //   G5  the clipboard: graphics into another symbol, a symbol as a whole, Cut and Duplicate
+//   G5b Import Graphics: an SVG on the pointer until a click, and with Place at where it says; read by the others
 //   G6  the anchor moved with the picture staying; a derived symbol's fields, and nothing else of it
 //   G7  the grid (N) and the View menu
 //   K1  the pointer shows the tool, what a click does to the selection, a move, and an edit point
@@ -1068,6 +1069,65 @@ try {
       back,
       converged: await converge([alice, bob]),
     }, { text: String(text).slice(0, 200), copy, graphics: await graphicsOf(bob, "Pasted") });
+  }
+
+  // G5b Import Graphics
+  if (runs("G5b")) {
+    await pick(alice, "Shapes");
+    await pick(bob, "Shapes");
+    const before = await graphicsOf(bob, "Shapes");
+    const added = async () => (await graphicsOf(bob, "Shapes")).filter((g) => !before.includes(g));
+    // (An open line, which KiCad reads as two, 1 mm in from the drawing's origin)
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="5mm" viewBox="0 0 10 5"><path fill="none" stroke="#000" stroke-width="0.2" d="M1 1L10 1L10 5"/></svg>');
+    const importing = (yes) => alice.page.waitForFunction((y) => document.querySelector("#import-gfx").open === y, yes, { timeout: 60000 });
+    const choose = async () => {
+      await importing(true);
+      const picker = alice.page.waitForEvent("filechooser", { timeout: 30000 });
+      await alice.page.locator("#import-gfx button", { hasText: "Choose File" }).click();
+      await (await picker).setFiles({ name: "corner.svg", mimeType: "image/svg+xml", buffer: svg });
+      await alice.page.waitForFunction(() => document.querySelector('#import-gfx input[data-control="width"]').value, null, { timeout: 60000 });
+    };
+    const ok = async () => {
+      await alice.page.locator("#import-gfx button[type=submit]").click();
+      await importing(false);
+    };
+    await deselect(alice);
+    await moveTo(alice, 0, 0);
+    await alice.page.click(drawButton("Import Graphics…"));
+    await choose();
+    const size = await alice.page.locator('#import-gfx input[data-control="width"]').inputValue();
+    const fields = await alice.page.locator("#import-gfx fieldset legend").allTextContents();
+    await alice.page.screenshot({ path: join(out, "import-graphics.png") });
+    await ok();
+    const follows = await until(() => ev(alice, () => window.sharedcopperLibrary.tools.holding), 10000);
+    await moveTo(alice, 5.08, 5.08);
+    await clickAt(alice, 2.54, 5.08);
+    const clicked = await until(async () => (await added()).length === 2);
+    const first = await added();
+    await alice.page.keyboard.press("Control+z");
+    const undone = await until(async () => (await added()).length === 0);
+    // Place at: off the grid, as typed
+    await alice.page.keyboard.press("Control+Shift+F");
+    await choose();
+    await alice.page.locator('#import-gfx [data-control="placeAt"]').click();
+    await alice.page.locator('#import-gfx input[data-control="x"]').fill("1.1");
+    await alice.page.locator('#import-gfx input[data-control="y"]').fill("2.3");
+    await ok();
+    const placed = await until(async () => (await added()).length === 2);
+    const second = await added();
+    await alice.page.keyboard.press("Control+z");
+    await until(async () => (await added()).length === 0);
+    step("G5b Import Graphics: an SVG follows the pointer to a click; with Place at it goes where that says; undo", {
+      size: Number(size) === 10,
+      fields: !fields.some((f) => /Layers|Options/.test(f)),
+      follows,
+      clicked,
+      where: first.join() === "polyline 12.54 -6.08 12.54 -10.08,polyline 3.54 -6.08 12.54 -6.08",
+      undone,
+      placed,
+      exact: second.join() === "polyline 11.1 -3.3 11.1 -7.3,polyline 2.1 -3.3 11.1 -3.3",
+      converged: await converge([alice, bob]),
+    }, { size, fields, first, second });
   }
 
   // G6 the anchor, and a derived symbol's fields

@@ -9,6 +9,8 @@
 #ifndef SHAREDCOPPER_EMBIND_UTIL_H
 #define SHAREDCOPPER_EMBIND_UTIL_H
 
+#include "image_preview.h"
+
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 
@@ -93,6 +95,19 @@ inline val ToUint8Array( const std::string& aData )
                                                    reinterpret_cast<const uint8_t*>( aData.data() ) ) );
     // Copy out of the wasm heap: the view dies with aData.
     return val::global( "Uint8Array" ).new_( view );
+}
+
+
+/// {width, height, level: Uint8Array}
+inline val PreviewVal( const SHAREDCOPPER::IMAGE_PREVIEW& aPreview )
+{
+    val r = val::object();
+    r.set( "width", aPreview.width );
+    r.set( "height", aPreview.height );
+    // (a copy, as above)
+    r.set( "level", val::global( "Uint8Array" ).new_( val( emscripten::typed_memory_view( aPreview.level.size(),
+                                                                                          aPreview.level.data() ) ) ) );
+    return r;
 }
 
 

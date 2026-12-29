@@ -40,6 +40,8 @@ import { DesignBlockLibrary } from "../collab/design-blocks";
 import { footprintFieldChooser } from "../collab/footprint-chooser";
 import { FootprintLibrary } from "../collab/footprints";
 import { GroupHint } from "../collab/groups";
+import { ImportGraphicsDialog } from "../collab/import-dialog";
+import { OutlinesDialog } from "../collab/outlines-dialog";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
 import { isLibraryFile, isModelFile, PageLibraries, type LibraryPages } from "../libraries";
 import { offerPlaced, openedFrom } from "../placed";
@@ -285,10 +287,12 @@ export async function openProject(opts: {
   const footprintLibrary = new FootprintLibrary(client, new URL("/fplib/", location.href).href);
   // The Properties panel (eeschema's, in place of its properties dialogs), read again after every op
   let changeSymbols: ChangeSymbolsPanel | null = null;
+  const outlinesDialog = new OutlinesDialog("schematic", { client, session, status: opts.status, select: (kiids) => tools.select(kiids) });
   inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, {
     swap: (kind) => tools.swap(kind),
     toggleAttribute: (name) => tools.toggleAttribute(name),
     grouping: tools,
+    imageToOutlines: (kiid) => void outlinesDialog.open(kiid),
     changeSymbols: (mode) => void changeSymbols?.show(mode),
     saveDesignBlock: () => void saveDesignBlock(blockDialogs),
     chooseFootprint: footprintFieldChooser(footprintLibrary, () => opts.libraryEditor.footprint),
@@ -488,12 +492,18 @@ export async function openProject(opts: {
   const exportDeps = { api: `/api/projects/${encodeURIComponent(project.id)}`, schematic: session, currentPage: () => pane.current?.page, onMessage: opts.status };
   const plotPanel = new SchematicPlotPanel(exportDeps, panelHost("sch-plot"));
   const netlistPanel = new SchematicNetlistPanel(exportDeps, panelHost("sch-netlist"));
+  const importDialog = new ImportGraphicsDialog({
+    target: "schematic",
+    status: opts.status,
+    place: (text, at) => tools.placeGraphics(text, at),
+  });
   new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
     paste: () => void tools.paste(),
     duplicate: () => void tools.duplicate(),
     designBlock: () => void placeDesignBlock(),
+    importGraphics: () => void importDialog.open(),
     annotate: () => void annotatePanel.toggle(),
     syncPins: () => void sheetPins.toggle(),
     erc: () => void ercPanel.toggle(),
@@ -593,6 +603,13 @@ export async function openProject(opts: {
         e.stopImmediatePropagation();
         if (findPanel.find) void findPanel.next();
         else findPanel.show();
+        return;
+      }
+      // Ctrl+Shift+F: Import Graphics (eeschema's key)
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        void importDialog.open();
         return;
       }
       // Ctrl+Shift+E: Edit Library Symbol (eeschema's key)

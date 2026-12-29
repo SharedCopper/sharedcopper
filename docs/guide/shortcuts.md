@@ -32,7 +32,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+Shift+B` | Draw Bézier curves starting at pointer |
 | `Ctrl+Shift+T` or `Alt+Shift+T` | Draw text at pointer |
 | `Ctrl+Shift+H` or `Alt+Shift+H` | Draw orthogonal dimensions starting at pointer |
-| `Ctrl+Shift+F` | Open Import Graphics dialog (DXF or SVG) |
+| `Ctrl+Shift+F` | Import Graphics |
 | `Ctrl+Shift+M` or `Alt+Shift+M` | Measure Tool |
 | `7` | Tune the length of a single track |
 | `8` | Tune the length of a differential pair |
@@ -217,6 +217,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `A` | Open Add Symbol chooser |
 | `P` | Open Add Power Symbol chooser |
 | `S` | Draw hierarchical sheet |
+| `Ctrl+Shift+F` | Import Graphics |
 | `Shift+Space` | Cycle line drawing mode (Free, 90°, 45°) |
 | `Shift` | Hold to turn off grid snapping while drawing or moving |
 | `/` | Flip corner posture while drawing a wire, bus, or line |
@@ -286,6 +287,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Backspace` | Take back the last point |
 | `/` | Draw the arc in the other direction |
 | `Alt+/` | Switch to the next arc mode |
+| `Ctrl+Shift+F` | Import Graphics |
 | `N` | Switch to the next grid (100, 50, 25, or 10 mil) |
 | `Shift+N` | Switch to the previous grid |
 

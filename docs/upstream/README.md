@@ -139,6 +139,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   after edits (ours is opt-in; upstream could make it the default).
 - **0001** CMake replaces `CMAKE_MODULE_PATH` instead of appending, so cross builds can't add Find
   modules. Small, harmless for desktop.
+- **No patch.** Import Graphics with Place at and a scale other than 1 puts the graphics in the wrong place: both dialogs
+  (`DIALOG_IMPORT_GRAPHICS` and `DIALOG_IMPORT_GFX`) divide the position by the scale, but `MapCoordinate()` adds the
+  offset after scaling. X = 50 mm at scale 2 lands at 25 mm. Our `import_graphics.cpp` leaves the division out.
 - **No patch.** Footprint editor: Duplicate and Increment of several pads gives them all the same number.
   `GetNextPadNumber()` asks the footprint, and the copies aren't in it yet. (Ours counts the numbers it has given.)
 
@@ -186,7 +189,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   the jobs handler as `PCB_EXPORT_JOBS`, on whatever board the host names, so a host runs `kicad-cli`'s own
   `pcb export` commands against a board it has), 0097 (`pcb render`'s 3D render job joins them in
   `PCB_EXPORT_JOBS`, so a host renders a board it has with KiCad's raytracer), 0169 (`kicad-cli sch import`'s job out of
-  the jobs handler as `RunSchImportJob()`, as `RunPcbImportJob()` is), 0099 (the 3D model export job,
+  the jobs handler as `RunSchImportJob()`, as `RunPcbImportJob()` is), 0171 (Convert to Outlines' tracing of a placed
+  image out of the board's and the schematic's tools, which each had a copy, as `TraceReferenceImage()`), 0099 (the 3D model export job,
   STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
   OpenCASCADE leaves all of it out), 0109 (the length tuning tools' loop as begin / event / end steps, as the
   drawing tools', so a host drives Tune Length, Diff Pair Length and Skew one event at a time; their info bar

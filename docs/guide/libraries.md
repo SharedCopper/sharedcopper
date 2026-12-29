@@ -232,6 +232,10 @@ center, its endpoints, or its radius.
 Right-click for the other commands on the selection. **Copy**, **Cut**, **Paste**, and **Duplicate** work between symbols,
 libraries, and desktop KiCad: what you paste follows the pointer until you click.
 
+**Import Graphics…** (`Ctrl+Shift+F`) adds the shapes of a DXF or SVG drawing, or an image traced to filled shapes. They
+follow the pointer until you click, or go to **X** and **Y** at once if you turn on **Place at**. [Importing
+graphics](board-editor.md#importing-graphics) explains the dialog's options.
+
 **Move Symbol Anchor** changes the symbol's origin, the point that places it on a schematic. You can move and rotate
 fields, such as the reference designator and the value, like anything else, and change their text in the panel. In a
 derived symbol, you can change only the fields.
@@ -364,7 +368,10 @@ eye next to a name shows or hides that layer, for you only.
 - `E`, or a double click, opens the properties of text, a table, a dimension, an image, or a rule area. Anything else
   has its properties in the panel. Fields, such as the reference designator, are text too.
 - **Place Point** adds a point that other items snap to.
-- **Import Graphics…** places the shapes of an SVG or DXF file.
+- **Import Graphics…** places the shapes of a DXF or SVG drawing, or an image traced to filled shapes. See [Importing
+  graphics](board-editor.md#importing-graphics).
+- **Convert to Outlines…**, on a selected image, replaces it with a group of filled shapes. See [Reference
+  images](board-editor.md#reference-images).
 - **Draw Rule Areas** keeps things out of an area, such as copper under an antenna. The first click opens **Rule Area
   Properties**. Choose the layers and what to keep out, click **OK**, and then click the other corners. Click the first
   corner again, or double-click, to close the outline.

@@ -14,6 +14,13 @@ import { ToolBar, type BarTool } from "./tool-bar";
 /** What a click does with the tool: before anything is drawn, and once something is. */
 type Hints = [idle: string, busy: string];
 
+const IMPORT: BarTool<SymbolTool | "importGraphics"> = {
+  tool: "importGraphics",
+  label: "Import Graphics…",
+  key: "Ctrl+Shift+F",
+  icon: "importGraphics",
+};
+
 export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints: Hints })[] = [
   { tool: "", label: "Select", key: "Esc", icon: "select", hints: ["", ""] },
   { tool: "pin", label: "Draw Pins", key: "P", icon: "pin", hints: ["Click where a new pin goes", "Click to place the pin (R rotates, X and Y mirror)"] },
@@ -34,7 +41,10 @@ export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints: Hints })[] = [
 const GROUPS: SymbolTool[] = ["", "pin", "text", "rectangle", "anchor"];
 const grouped = () => {
   const at = GROUPS.map((g) => SYMBOL_TOOLS.findIndex((t) => t.tool === g));
-  return at.map((from, i) => SYMBOL_TOOLS.slice(from, at[i + 1]));
+  return at.map((from, i): BarTool<SymbolTool | "importGraphics">[] => {
+    const tools = SYMBOL_TOOLS.slice(from, at[i + 1]);
+    return GROUPS[i] === "rectangle" ? [...tools, IMPORT] : tools;
+  });
 };
 
 /** Drawn point by point, until the user says it ends. */
@@ -44,7 +54,7 @@ const POINTS = new Set<SymbolTool>(["lines", "polygon"]);
 const STEPS = new Set<SymbolTool>(["arc", "ellipseArc", "bezier"]);
 
 export class SymbolBar {
-  private readonly bar: ToolBar<SymbolTool>;
+  private readonly bar: ToolBar<SymbolTool | "importGraphics">;
   private readonly text = h("span", { className: "draw-hint-text" });
   private readonly arcMode: HTMLButtonElement;
   private readonly direction: HTMLButtonElement;
@@ -58,8 +68,9 @@ export class SymbolBar {
     bar: HTMLElement,
     private readonly hint: HTMLElement,
     tipHost: HTMLElement,
+    importGraphics: () => void,
   ) {
-    this.bar = new ToolBar(bar, grouped(), tipHost, (tool) => void tools.setTool(tool));
+    this.bar = new ToolBar(bar, grouped(), tipHost, (tool) => (tool === "importGraphics" ? importGraphics() : void tools.setTool(tool)));
 
     const action = (text: string, run: () => void) => h("button", { type: "button", text, onclick: run });
     this.arcMode = action("", () => this.openArcModes());

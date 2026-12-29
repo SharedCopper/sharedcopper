@@ -72,6 +72,7 @@ import type {
   ViewerOptions,
 } from "./protocol";
 import type { PcbDrcReport } from "./collab/protocol";
+import type { GraphicsPreview } from "./convert-formats";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -170,6 +171,8 @@ interface KiCadCore extends CanvasCore {
   boardSetDimensionProperties(board: number, json: string): string;
   boardReferenceImageProperties(board: number, json: string): string;
   boardSetReferenceImageProperties(board: number, json: string): string;
+  boardImagePreview(board: number, json: string): GraphicsPreview;
+  boardImageToOutlines(board: number, json: string): string;
   boardPadSettings(board: number, json: string): string;
   itemInfo(board: number, kiid: string): string;
   listRatsnest(board: number, limit: number): string;
@@ -379,6 +382,8 @@ interface KiCadCore extends CanvasCore {
   schEditMirror(sch: number, vertical: boolean, x: number, y: number): string;
   schEditDeleteSelection(sch: number, x: number, y: number): string;
   schEditGroup(sch: number, action: string, kiidsJson: string, name: string): string;
+  schImagePreview(sch: number, json: string): GraphicsPreview;
+  schImageToOutlines(sch: number, json: string): string;
   schEditSwap(sch: number, kind: string, x: number, y: number): string;
   schEditToggleAttribute(sch: number, name: string, x: number, y: number): string;
   schSelectionActions(sch: number): string;
@@ -425,6 +430,7 @@ interface KiCadCore extends CanvasCore {
   schClipboardCopy(sch: number, x: number, y: number): string;
   schClipboardCut(sch: number, x: number, y: number): string;
   schClipboardPaste(sch: number, text: string, x: number, y: number): string;
+  schGraphicsPlace(sch: number, text: string, x: number, y: number, byOrigin: boolean): string;
   schBlockText(sch: number, kiidsJson: string): string;
   schBlockPreview(sch: number, json: string): string;
   schBlockPlace(sch: number, json: string, x: number, y: number): string;
@@ -994,6 +1000,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.schedit.v1.Group"({ action, kiids, name }) {
     return schEdit((c, s) => c.schEditGroup(s, action, JSON.stringify(kiids), name ?? ""));
   },
+  "sharedcopper.schedit.v1.ImagePreview"(request) {
+    return need().schImagePreview(needSch(), JSON.stringify(request));
+  },
+  "sharedcopper.schedit.v1.ImageToOutlines"(request) {
+    return schEdit((c, s) => c.schImageToOutlines(s, JSON.stringify(request)));
+  },
   "sharedcopper.schedit.v1.Swap"({ kind, x, y }) {
     return schEdit((c, s) => c.schEditSwap(s, kind, x, y));
   },
@@ -1127,6 +1139,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schclip.v1.Paste"({ text, x, y }) {
     return schEdit((c, s) => c.schClipboardPaste(s, text, x, y));
+  },
+  "sharedcopper.schclip.v1.Graphics"({ text, x, y, byOrigin }) {
+    return schEdit((c, s) => c.schGraphicsPlace(s, text, x, y, byOrigin));
   },
   "sharedcopper.schclip.v1.Block"({ x, y, ...block }) {
     return schEdit((c, s) => c.schBlockPlace(s, JSON.stringify(block), x, y));
@@ -1515,6 +1530,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.edit.v1.SetReferenceImageProperties"(request) {
     return edit((c, b) => c.boardSetReferenceImageProperties(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.ImagePreview"(request) {
+    return need().boardImagePreview(needBoard(), JSON.stringify(request));
+  },
+  "sharedcopper.edit.v1.ImageToOutlines"(request) {
+    return edit((c, b) => c.boardImageToOutlines(b, JSON.stringify(request)));
   },
   "sharedcopper.edit.v1.PadSettings"(request) {
     return edit((c, b) => c.boardPadSettings(b, JSON.stringify(request)));

@@ -16,8 +16,12 @@
 #include <bitmap_base.h>
 #include <board.h>
 #include <board_commit.h>
+#include <footprint.h>
+#include <pcb_group.h>
 #include <pcb_reference_image.h>
+#include <pcb_shape.h>
 #include <reference_image.h>
+#include <reporter.h>
 
 #include <nlohmann/json.hpp>
 
@@ -272,4 +276,85 @@ std::string SHAREDCOPPER::BoardSetReferenceImageProperties( int aBoard, const st
     // The bitmap is cached in the GAL: as ShowReferenceImagePropertiesDialog()'s RecacheAllItems()
     ViewerAfterCommit( aBoard );
     return json{ { "ok", true }, { "ops", ops } }.dump();
+}
+
+
+SHAREDCOPPER::IMAGE_PREVIEW SHAREDCOPPER::BoardImagePreview( int aBoard, const std::string& aJson )
+{
+    const json           req = json::parse( aJson, nullptr, false );
+    BOARD*               board = GetBoard( aBoard );
+    PCB_REFERENCE_IMAGE* image = board ? imageOf( board, req ) : nullptr;
+    const wxImage*       source = image ? image->GetReferenceImage().GetImage().GetImageData() : nullptr;
+
+    return source ? PreviewImage( *source, req ) : IMAGE_PREVIEW();
+}
+
+
+std::string SHAREDCOPPER::BoardImageToOutlines( int aBoard, const std::string& aJson )
+{
+    const json           req = json::parse( aJson, nullptr, false );
+    BOARD*               board = GetBoard( aBoard );
+    PCB_REFERENCE_IMAGE* image = board ? imageOf( board, req ) : nullptr;
+
+    if( !image )
+        return err( "This image isn't on the board any more." );
+
+    PCB_LAYER_ID layer = image->GetLayer();
+    std::string  error;
+
+    if( !TC::LayerOf( board, req, layer, layer, error ) )
+        return err( error );
+
+    WX_STRING_REPORTER reporter;
+    SHAPE_POLY_SET     traced = TraceReferenceImage( image->GetReferenceImage(),
+                                                     req.value( "threshold", DEFAULT_TRACE_THRESHOLD ),
+                                                     req.value( "invert", false ), reporter );
+    const std::string  warnings = utf8( wxString( reporter.GetMessages() ).Trim() );
+
+    if( traced.IsEmpty() )
+        return err( warnings.empty() ? "Nothing to trace at this threshold." : warnings );
+
+    // DRAWING_TOOL::ConvertImageToOutlines()
+    BOARD_ITEM_CONTAINER* model = board;
+
+    if( InFootprintEditor( image ) )
+        model = board->GetFirstFootprint();
+
+    PCB_GROUP* group = new PCB_GROUP( model );
+
+    json r = PushEdit(
+            aBoard,
+            [&]( BOARD_COMMIT& c )
+            {
+                for( int ii = 0; ii < traced.OutlineCount(); ii++ )
+                {
+                    PCB_SHAPE* shape = new PCB_SHAPE( model );
+
+                    shape->SetShape( SHAPE_T::POLY );
+                    shape->SetFilled( true );
+                    shape->SetLayer( layer );
+                    shape->SetPolyShape( traced.Outline( ii ) );
+                    shape->SetStroke( STROKE_PARAMS( 0 ) );
+
+                    group->AddItem( shape );
+                    c.Add( shape );
+                }
+
+                // (The image may be in a group, whose member the outlines become)
+                if( EDA_GROUP* parent = image->GetParentGroup() )
+                {
+                    c.Modify( parent->AsEdaItem(), nullptr, RECURSE_MODE::NO_RECURSE );
+                    parent->RemoveItem( image );
+                    parent->AddItem( group );
+                }
+
+                c.Remove( image );
+                c.Add( group );
+            },
+            wxS( "Convert Image to Outlines" ) );
+
+    r["kiids"] = { utf8( group->m_Uuid.AsString() ) };
+    r["count"] = traced.OutlineCount();
+    r["warnings"] = warnings;
+    return r.dump();
 }
