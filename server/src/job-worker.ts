@@ -4,6 +4,7 @@
 // document (the board as KiCad saved it at the job's seq) and replies with the result tagged with
 // that seq. A job that aborts the core is answered as fatal, and the runner moves on to a new worker.
 
+import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
@@ -13,6 +14,7 @@ import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from ".
 import {
   jobFailure,
   type BoardFiles,
+  type DrcJob,
   type PcbExportOptions,
   type PcbModelJob,
   type PcbModelResult,
@@ -63,11 +65,44 @@ const getModels = () =>
     return mod.default(coreModuleArgs("kicad-web-models"));
   })());
 
-function drc(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; seq: number }): DrcResult {
+/** Where a DRC job's official footprints are, one folder a library. */
+const FPLIB_ROOT = "/fplib";
+/** The ones that are there ("library/footprint"): they stay for the next job. */
+const placed = new Set<string>();
+
+/** The footprints that board @a h's footprints are compared with: the project's libraries beside it, and the ones it
+ *  names of KiCad's official libraries (only those: a whole library is megabytes). */
+function drcLibraries(c: KiCadCore, h: number, job: Pick<DrcJob, "pcb" | "libraries">) {
+  const dir = c.boardProjectDir(h);
+  for (const [path, data] of Object.entries(job.libraries ?? {})) {
+    c.FS.mkdirTree(posix.dirname(`${dir}/${path}`));
+    c.FS.writeFile(`${dir}/${path}`, data);
+  }
+  const { fplibDir } = workerData as CoreOptions;
+  if (!fplibDir) return;
+  const named = new Map<string, Set<string>>();
+  for (const [, lib, name] of new TextDecoder().decode(job.pcb).matchAll(/\(footprint "((?:[^":\\]|\\.)+):((?:[^"\\]|\\.)+)"/g))
+    named.set(lib, (named.get(lib) ?? new Set()).add(name.replace(/\\(.)/g, "$1")));
+  const { libs = [] } = JSON.parse(c.drcLibraryNeeds(h, 0, FPLIB_ROOT)) as { libs?: { nickname: string; official?: string }[] };
+  for (const { nickname, official } of libs) {
+    const file = official && join(fplibDir, "libs", `${official}.json`);
+    const names = [...(named.get(nickname) ?? [])].filter((n) => !placed.has(`${official}/${n}`));
+    if (!file || !names.length || !existsSync(file)) continue;
+    const { footprints } = JSON.parse(readFileSync(file, "utf8")) as { footprints: Record<string, string> };
+    c.FS.mkdirTree(`${FPLIB_ROOT}/${official}.pretty`);
+    for (const n of names) {
+      if (footprints[n] !== undefined) c.FS.writeFile(`${FPLIB_ROOT}/${official}.pretty/${n}.kicad_mod`, footprints[n]);
+      placed.add(`${official}/${n}`);
+    }
+  }
+}
+
+function drc(c: KiCadCore, job: DrcJob): DrcResult {
   const t = performance.now();
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
   try {
-    const r = JSON.parse(c.runDrc(h, "{}")) as DrcReport;
+    drcLibraries(c, h, job);
+    const r = JSON.parse(c.runDrc(h, JSON.stringify({ libRoot: FPLIB_ROOT }))) as DrcReport;
     if (r.summary.error) throw new Error(r.summary.error);
     // The report is kicad-cli's JSON (`pcb drc --format json --units mm`): positions in mm
     const scale = r.report.coordinate_units === "in" ? 25.4e6 : r.report.coordinate_units === "mils" ? 25.4e3 : 1e6;

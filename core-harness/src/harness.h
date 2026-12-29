@@ -51,8 +51,10 @@ std::string ExportOlder( int aHandle, const wxString& aTarget, bool aDryRun, boo
 bool SaveBoard( int aHandle, const wxString& aOutPath, wxString* aError );
 
 /// `kicad-cli pcb drc --format json --units mm --severity-all [--refill-zones]`: writes the
-/// report to @a aJsonPath (if not empty) and returns a JSON summary with counts and timings.
-std::string RunDrc( int aHandle, bool aRefillZones, const wxString& aJsonPath );
+/// report to @a aJsonPath (if not empty) and returns a JSON summary with counts and timings. @a aLibRoot: the board's
+/// footprints are compared with its project's libraries and the official ones there (drc_libraries.h); empty: with
+/// those of KiCad's own configuration, as kicad-cli does.
+std::string RunDrc( int aHandle, bool aRefillZones, const wxString& aJsonPath, const std::string& aLibRoot = {} );
 
 /// Fill every zone as ZONE_FILLER_TOOL::FillAllZones does for the CLI; returns a JSON summary.
 std::string FillZones( int aHandle );

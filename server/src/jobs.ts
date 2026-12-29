@@ -29,6 +29,8 @@ export interface DrcJob {
   pro: Uint8Array | null;
   stem: string;
   seq: number;
+  /** The project's footprint library table and libraries, by path (fill has no use for them). */
+  libraries?: Record<string, Uint8Array>;
 }
 
 export interface ExportJob {

@@ -491,13 +491,6 @@ try {
   // ---- The project: KiCad's pic_programmer demo, uploaded by Alex into their org
   {
     const files = await walk(join(demos, PROJECT));
-    // The footprint library checks set to Ignore (Board Setup > Violation Severity): they check the footprints
-    // against the libraries the server's DRC has configured, not the board (history-report.ts's LIBRARY), and
-    // report every official-library footprint there. Desktop KiCad 10 finds no errors on this board.
-    const pro = JSON.parse(new TextDecoder().decode(files[`${PROJECT}.kicad_pro`]));
-    const sev = (pro.board.design_settings.rule_severities ??= {});
-    Object.assign(sev, { lib_footprint_issues: "ignore", lib_footprint_mismatch: "ignore" });
-    files[`${PROJECT}.kicad_pro`] = new TextEncoder().encode(JSON.stringify(pro, null, 2) + "\n");
     const zip = zipSync(Object.fromEntries(Object.entries(files).map(([p, d]) => [`${PROJECT}/${p}`, d])));
     const form = new FormData();
     form.append("zip", new Blob([zip]), `${PROJECT}.zip`);

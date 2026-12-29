@@ -10,6 +10,7 @@
 
 #include "pcb_drc.h"
 #include "collab.h"
+#include "drc_libraries.h"
 #include "harness.h"
 #include "project_libs.h"
 #include "sch_collab.h"
@@ -47,6 +48,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <tuple>
 
@@ -418,7 +420,13 @@ std::string SHAREDCOPPER::PcbDrcRun( int aBoard, int aSch, const std::string& aO
     }
 
     // Running DRC requires the footprint libraries be loaded (JobExportDrc())
-    if( board->GetProject() )
+    std::optional<DRC_LIBRARIES> libraries;
+
+    if( const std::string root = opts.value( "libRoot", std::string() ); !root.empty() )
+    {
+        libraries.emplace( *board, aSch > 0 ? LibProject( aSch ) : board->GetProject(), root );
+    }
+    else if( board->GetProject() )
     {
         FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( board->GetProject() );
         adapter->AsyncLoad();

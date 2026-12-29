@@ -22,6 +22,8 @@ export interface DrcPanelHost {
   goTo(v: DrcViolation): Promise<void>;
   /** Fill every zone as an edit everyone gets (pcbnew's Refill all zones before performing DRC). */
   fillAll(): Promise<{ ok: boolean; error?: string }>;
+  /** Have the libraries the board's footprints name, which DRC compares them with. */
+  libraries(): Promise<void>;
   /** Open Board Setup at a page. */
   boardSetup(page: "board-severities" | "design-rules"): void;
   /** The violation's resolution report (BOARD_INSPECTION_TOOL::InspectDRCError). */
@@ -250,6 +252,8 @@ export class DrcPanel {
         const f = await this.ui.fillAll();
         if (!f.ok) throw new Error(`Could not fill zones: ${f.error ?? "unknown error"}.`);
       }
+      this.status.textContent = "Loading footprint libraries…";
+      await this.ui.libraries();
       const seq = this.session.serverSeq;
       this.status.textContent = "Running DRC…";
       const r = await this.session.exclusive(() =>

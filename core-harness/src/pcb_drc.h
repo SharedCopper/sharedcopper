@@ -33,7 +33,8 @@ namespace SHAREDCOPPER
 /// Board Setup's piece that is the project's DRC exclusion set.
 inline constexpr const char* DRC_EXCLUSIONS_KIID = "board-drc-exclusions";
 
-/// Run DRC (the dialog's Run DRC: the markers there were go first) with {"allTrackErrors"?, "parity"?}:
+/// Run DRC (the dialog's Run DRC: the markers there were go first) with {"allTrackErrors"?, "parity"?, "libRoot"? (where
+/// the official libraries are that DrcLibraryNeeds() asked for; without it, KiCad's own configuration counts)}:
 /// the report. With @a aSch (a schematic handle, or 0) and "parity", the schematic parity tests run on its
 /// netlist. Zone refill is the caller's (an edit everyone gets).
 std::string PcbDrcRun( int aBoard, int aSch, const std::string& aOptsJson );

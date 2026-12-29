@@ -7,6 +7,7 @@
  */
 
 #include "harness.h"
+#include "drc_libraries.h"
 #include "headless_app.h"
 #include "design_rules.h"
 #include "pcb_drawing.h"
@@ -60,6 +61,7 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 
 namespace
@@ -468,7 +470,8 @@ bool SHAREDCOPPER::SaveBoard( int aHandle, const wxString& aOutPath, wxString* a
 }
 
 
-std::string SHAREDCOPPER::RunDrc( int aHandle, bool aRefillZones, const wxString& aJsonPath )
+std::string SHAREDCOPPER::RunDrc( int aHandle, bool aRefillZones, const wxString& aJsonPath,
+                                  const std::string& aLibRoot )
 {
     SESSION* s = session( aHandle );
 
@@ -479,9 +482,18 @@ std::string SHAREDCOPPER::RunDrc( int aHandle, bool aRefillZones, const wxString
     auto   start = CLOCK::now();
 
     // JobExportDrc(), for --format json --units mm --severity-all, no parity, no variant.
-    FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( brd->GetProject() );
-    adapter->AsyncLoad();
-    adapter->BlockUntilLoaded();
+    std::optional<DRC_LIBRARIES> libraries;
+
+    if( !aLibRoot.empty() )
+    {
+        libraries.emplace( *brd, brd->GetProject(), aLibRoot );
+    }
+    else
+    {
+        FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( brd->GetProject() );
+        adapter->AsyncLoad();
+        adapter->BlockUntilLoaded();
+    }
 
     const EDA_UNITS units = EDA_UNITS::MM;
     const int severity = RPT_SEVERITY_ERROR | RPT_SEVERITY_WARNING | RPT_SEVERITY_EXCLUSION;

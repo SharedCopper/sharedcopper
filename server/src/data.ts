@@ -84,6 +84,7 @@ export async function openData(opts: DataOptions) {
   // Update PCB from Schematic's group on a board names the schematic's seq it was computed from
   b.seqOf = (doc) => (doc.startsWith(SCH_DOC_PREFIX) ? p.schLastSeq(doc.slice(SCH_DOC_PREFIX.length)) : undefined);
   b.projectRules = (id) => p.rules(id);
+  b.projectFootprints = (id) => p.footprintLibraries(id);
   boards = b;
   projects = p;
   return { host, db, blobs, trash, boards: b, projects: p, openUserLibraries };

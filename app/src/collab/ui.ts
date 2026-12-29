@@ -1562,6 +1562,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       await tool.select(v.items.filter((i) => i.description !== undefined).map((i) => i.kiid));
     },
     fillAll: () => fillAll(),
+    libraries: async () => {
+      await fplib.libraries.ready();
+      const { libs = [] } = await page.client.request("sharedcopper.pcbdrc.v1.Libraries", {});
+      // One the server doesn't have stays missing: DRC reports its footprints
+      await Promise.all(libs.filter((l) => l.official && !l.available).map((l) => fplib.fetch(l.official!).catch(() => undefined)));
+    },
     boardSetup: (p) => void boardSetup.show(p),
     inspect: (v) => void inspectReport?.violation(v.key),
     onMessage: page.status,

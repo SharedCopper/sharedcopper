@@ -74,7 +74,8 @@
  *   (track_edit.h): boardTracksAndViasInfo(h), boardEditTracksAndVias(h, json) -> ops, boardStepTrackViaSize(h,
  *   json) -> ops; Cleanup Tracks & Vias and Edit Teardrops (cleanup_edit.h): boardCleanupTracksAndVias(h, json)
  *   -> the list of changes (and ops), boardTeardropsInfo(h), boardEditTeardrops(h, json) -> ops;
- *   the DRC panel (pcb_drc.h): pcbDrcRun(h, sch, optsJson), pcbDrcReport(h), pcbDrcShow(h, reportJson),
+ *   the DRC panel (pcb_drc.h): drcLibraryNeeds(h, sch, libRoot) (the libraries to fetch first: drc_libraries.h),
+ *   pcbDrcRun(h, sch, optsJson), pcbDrcReport(h), pcbDrcShow(h, reportJson),
  *   pcbDrcClear(h), pcbDrcExclude(h, json) -> the report and ops, pcbDrcSaveReport(h, json);
  *   via stitching (via_stitch.h): boardViaStitchPreview(h, json), boardViaStitchProperties(h, json),
  *   boardSetViaStitchProperties(h, json) -> ops, boardExcludeStitchVias(h, json) -> ops,
@@ -313,11 +314,20 @@ val saveBoard( int aHandle ) { return saveBoardWith( aHandle, false ); }
 val collabSave( int aHandle ) { return saveBoardWith( aHandle, true ); }
 
 
+/// The board's folder in the virtual filesystem, its project's: library tables and libraries go here, before runDrc().
+std::string boardProjectDir( int aHandle )
+{
+    return g_paths[aHandle];
+}
+
+
 std::string runDrc( int aHandle, std::string aOptsJson )
 {
-    bool        refill = aOptsJson.find( "\"refillZones\":true" ) != std::string::npos;
-    std::string report = g_paths[aHandle] + "/drc.json";
-    std::string summary = SHAREDCOPPER::RunDrc( aHandle, refill, wxString::FromUTF8( report ) );
+    nlohmann::json opts = nlohmann::json::parse( aOptsJson, nullptr, false );
+    bool           refill = opts.is_object() && opts.value( "refillZones", false );
+    std::string    libRoot = opts.is_object() ? opts.value( "libRoot", std::string() ) : std::string();
+    std::string    report = g_paths[aHandle] + "/drc.json";
+    std::string    summary = SHAREDCOPPER::RunDrc( aHandle, refill, wxString::FromUTF8( report ), libRoot );
     return "{\"summary\":" + summary + ",\"report\":" + TakeText( report ) + "}";
 }
 
@@ -545,6 +555,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "saveBoard", &saveBoard );
     emscripten::function( "collabSave", &collabSave );
     emscripten::function( "runDrc", &runDrc );
+    emscripten::function( "boardProjectDir", &boardProjectDir );
     emscripten::function( "fillZones", &fillZones );
     emscripten::function( "exportOlder", &exportOlder );
     emscripten::function( "pcbExportJob", &SHAREDCOPPER::PcbExportJob );
@@ -603,6 +614,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardCleanupTracksAndVias", &SHAREDCOPPER::BoardCleanupTracksAndVias );
     emscripten::function( "boardTeardropsInfo", &SHAREDCOPPER::BoardTeardropsInfo );
     emscripten::function( "boardEditTeardrops", &SHAREDCOPPER::BoardEditTeardrops );
+    emscripten::function( "drcLibraryNeeds", &SHAREDCOPPER::DrcLibraryNeeds );
     emscripten::function( "pcbDrcRun", &SHAREDCOPPER::PcbDrcRun );
     emscripten::function( "pcbDrcReport", &SHAREDCOPPER::PcbDrcReport );
     emscripten::function( "pcbDrcShow", &SHAREDCOPPER::PcbDrcShow );

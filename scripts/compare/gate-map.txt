@@ -71,6 +71,7 @@ scripts/{name}-test.sh -> {name}
 app/test/{name}.mjs -> {name}
 core-harness/test/{name}-smoke.mjs -> {name}
 server/test/jobs-test.ts -> jobs
+server/test/drc-libraries-test.ts -> drc
 server/test/user-libs-test.ts -> library-tables
 server/src/user-libs.ts -> library-tables library-editor footprint-editor
 server/test/library-docs-test.ts -> library-editor
@@ -94,6 +95,7 @@ core-harness/src/item_properties.* -> item-properties footprint-editor
 core-harness/src/pad_properties.* -> item-properties footprint-editor
 core-harness/src/board_setup.cpp -> board-setup
 core-harness/src/pcb_drc.cpp -> drc board-setup inspect layer-pairs net-colors
+core-harness/src/drc_libraries.* -> drc board-setup
 core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
 core-harness/src/dimension_properties.cpp -> pcb-drawing footprint-editor
 core-harness/src/text_properties.cpp -> pcb-drawing footprint-editor

@@ -29,6 +29,10 @@ export interface KiCadCore {
   freeBoard(board: number): void;
   stats(board: number): string;
   runDrc(board: number, optsJson: string): string;
+  /** Where the board's project is in the core's filesystem: its library table and libraries go there. */
+  boardProjectDir(board: number): string;
+  /** The libraries the board's footprints name (core-harness/src/drc_libraries.h). */
+  drcLibraryNeeds(board: number, sch: number, libRoot: string): string;
   /** The DRC panel's report of the markers the board has (core-harness/src/pcb_drc.h). */
   pcbDrcReport(board: number): string;
   collabApply(board: number, opsJson: string, capture: boolean): string;
@@ -158,6 +162,9 @@ export interface CoreOptions {
   /** Directory of .ttf/.otf files (the pinned font set), optional. */
   fontsDir?: string;
   threads?: number;
+  /** KiCad's footprint libraries as scripts/fplib/ bundles them, optional: a job worker's DRC compares footprints with
+   *  them. */
+  fplibDir?: string;
   /** Which build: kicad-web-core (the browsers'), or kicad-web-core-mcad (the same with OCCT and the 3D model
    *  exports: the job worker's). */
   build?: "kicad-web-core" | "kicad-web-core-mcad";

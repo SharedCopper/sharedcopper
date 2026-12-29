@@ -301,6 +301,7 @@ const coreOptions = {
   coreDir: resolve(cfg.coreDir),
   fontsDir: cfg.fontsDir ? resolve(cfg.fontsDir) : undefined,
   threads: cfg.threads,
+  fplibDir: cfg.fplibDir ? resolve(cfg.fplibDir) : undefined,
 };
 const appDir = cfg.appDir ? resolve(cfg.appDir) : undefined;
 // Pages link to /source; a server serving them without both values cannot say what it runs

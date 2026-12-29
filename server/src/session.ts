@@ -233,6 +233,7 @@ export class DocSession {
   lastChange = 0;
   /** Called after each accepted group (onChange). */
   private readonly changeListeners: ((seq: number) => void)[] = [];
+  private readonly libraries: () => Promise<Record<string, Uint8Array>>;
   /** Closed or deleted: the document is freed; late messages and job results are dropped. */
   private closed = false;
   /** Jobs running on the document now (DRC, ERC, fill, exports), and when the last one ended (ms
@@ -262,12 +263,15 @@ export class DocSession {
     /** ...and once the groups since the last one cost this long to replay (ms; default
      *  CHECKPOINT_REPLAY_MS; 0: by the number of groups only). */
     checkpointReplayMs?: number;
+    /** A project's board: its footprint library table and libraries now, by path (DRC compares footprints with them). */
+    libraries?: () => Promise<Record<string, Uint8Array>>;
     /** The current seq of another open document, for groups that name their source (undefined if
      *  that document is unknown or not open). */
     seqOf?: (doc: string) => number | undefined;
     log?: (msg: string) => void;
   }) {
     this.seqOf = opts.seqOf ?? (() => undefined);
+    this.libraries = opts.libraries ?? (async () => ({}));
     this.core = opts.core;
     this.model = opts.model ?? new BoardModel(opts.core, opts.pro);
     this.id = opts.id;
@@ -872,10 +876,13 @@ export class DocSession {
   drc(jid: string, by: string): Promise<DrcResult> {
     if (!(this.model instanceof BoardModel)) return Promise.reject(new Error("DRC is for boards"));
     return this.job(async () => {
-      const seq = this.seq;
+      let seq = this.seq;
       this.broadcast({ t: "job", jid, kind: "drc", status: "running", by, seq });
       try {
-        const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq });
+        const libraries = await this.libraries();
+        if (this.closed) throw new Error("the board was closed");
+        seq = this.seq;
+        const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq, libraries });
         if (!this.lastDrc || result.seq >= this.lastDrc.seq) this.lastDrc = result;
         this.broadcast({ t: "job", jid, kind: "drc", status: "done", by, seq, result });
         return result;

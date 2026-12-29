@@ -316,6 +316,7 @@ add_library( core_harness_common STATIC
     src/via_stitch.cpp
     src/track_edit.cpp
     src/pcb_drc.cpp
+    src/drc_libraries.cpp
     src/pcb_find.cpp
     src/pcb_net_inspector.cpp
     src/pcb_inspect.cpp

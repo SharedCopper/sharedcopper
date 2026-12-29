@@ -59,6 +59,7 @@ import type {
   PadProperties,
   PointEditResult,
   LibraryKind,
+  LibraryNeed,
   TableKind,
   LibSymbolDisplay,
   GridSettings,
@@ -152,6 +153,7 @@ interface KiCadCore {
   boardCleanupTracksAndVias(board: number, json: string): string;
   boardTeardropsInfo(board: number): string;
   boardEditTeardrops(board: number, json: string): string;
+  drcLibraryNeeds(board: number, sch: number, libRoot: string): string;
   pcbDrcRun(board: number, sch: number, optsJson: string): string;
   pcbDrcReport(board: number): string;
   pcbDrcShow(board: number, json: string): string;
@@ -1533,8 +1535,11 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return edit((c, b) => c.boardStepTrackViaSize(b, JSON.stringify(request)));
   },
   // The DRC panel (core-harness/src/pcb_drc.h): the parity tests take the project's schematic when it is open
+  "sharedcopper.pcbdrc.v1.Libraries"() {
+    return JSON.parse(need().drcLibraryNeeds(needBoard(), sch, LIB_ROOT.footprint)) as { ok: boolean; libs?: LibraryNeed[] };
+  },
   "sharedcopper.pcbdrc.v1.Run"(opts) {
-    return edit((c, b) => c.pcbDrcRun(b, sch, JSON.stringify(opts)));
+    return edit((c, b) => c.pcbDrcRun(b, sch, JSON.stringify({ ...opts, libRoot: LIB_ROOT.footprint })));
   },
   "sharedcopper.pcbdrc.v1.Report"() {
     return JSON.parse(need().pcbDrcReport(needBoard())) as PcbDrcReport;

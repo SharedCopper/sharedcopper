@@ -356,6 +356,12 @@ export class ProjectStore {
     return data ? new TextDecoder().decode(data) : null;
   }
 
+  /** The project's footprint library table and the footprints in its folder, by path. */
+  async footprintLibraries(id: string): Promise<Record<string, Uint8Array>> {
+    const files = this.db.projectFiles(id).filter((f) => f.path === "fp-lib-table" || f.path.endsWith(".kicad_mod"));
+    return Object.fromEntries(await Promise.all(files.map(async (f) => [f.path, await this.need(id, f.sha256, f.path)] as const)));
+  }
+
   /** The project's files (as uploaded or last imported) whose kind @a want takes, by path. */
   private async readFiles(id: string, want: (kind: FileKind) => boolean) {
     const files = new Map<string, Uint8Array>();

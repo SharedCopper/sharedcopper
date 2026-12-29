@@ -3,7 +3,8 @@
 // (core-harness/src/pcb_drc.h), with the document server (data dir) and headless Chromium pages (Alice, Bob) on
 // KiCad's complex_hierarchy board alone.
 //   R1  the DRC button opens the panel; Run DRC finds violations in the browser, with markers on the board, and
-//       lists them by tab (the counts on the tabs, the chips filter by severity)
+//       lists them by tab (the counts on the tabs, the chips filter by severity); KiCad's own libraries are there,
+//       fetched for it, so none of their footprints is flagged as from a library that isn't
 //   R2  choosing a violation centres the view on its marker and selects its items
 //   X1  Exclude with comment… (the row's ⋯ menu): one group; Bob's DRC finds it excluded with the comment
 //   X2  Bob removes the exclusion: Alice's list follows; Bob's undo puts it back
@@ -14,7 +15,7 @@
 //   P1  phone width (390 px): the panel fits
 //
 //   node drc.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
-//                --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
+//                --fplib <dir> --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
 import { spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -40,7 +41,7 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 const server = spawn(
   process.execPath,
-  withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
+  withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--fplib", opt("fplib"), "--port", String(port), "--data", join(out, "data")]),
   { stdio: ["ignore", "pipe", "pipe"] },
 );
 const serverLog = [];
@@ -104,7 +105,7 @@ const reportOf = (p) =>
       errors: r.errors,
       warnings: r.warnings,
       excluded: r.excluded,
-      violations: r.violations.map((v) => ({ key: v.key, code: v.code, excluded: v.excluded, comment: v.comment, severity: v.severity })),
+      violations: r.violations.map((v) => ({ key: v.key, code: v.code, description: v.description, excluded: v.excluded, comment: v.comment, severity: v.severity })),
       unconnected: r.unconnected.length,
       ignored: r.ignored.map((t) => t.code),
       source: d.source,
@@ -168,6 +169,7 @@ try {
         tabCount: tab === `Violations (${first?.violations.length})`,
         chips: withoutErrors === listed - errors,
         inBrowser: status.includes("in the browser"),
+        libraries: !first?.violations.some((v) => /does not include the footprint library/.test(v.description)),
       }),
       ms,
       errors: first?.errors,
@@ -314,6 +316,7 @@ try {
       ...checked({
         same: JSON.stringify(a.violations) === JSON.stringify(b.violations),
         asLocal: a.violations.length === local.violations.length,
+        libraries: !a.violations.some((v) => /does not include the footprint library/.test(v.description)),
         excluded: a.violations.find((v) => v.key === excludedKey)?.excluded === true,
         status: status.includes("on the server"),
       }),

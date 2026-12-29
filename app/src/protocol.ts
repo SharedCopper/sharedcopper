@@ -3383,6 +3383,8 @@ export interface Requests {
   "sharedcopper.scherc.v1.Show": [{ report: { violations: ErcViolation[] } }, SchErcReport];
   "sharedcopper.scherc.v1.Clear": [Record<string, never>, Record<string, never>];
   "sharedcopper.scherc.v1.Exclude": [{ key: string; exclude: boolean; comment?: string }, SchErcReport & EditResult];
+  /** The libraries the board's footprints name: the official ones that aren't here yet are fetched before a run. */
+  "sharedcopper.pcbdrc.v1.Libraries": [Record<string, never>, { ok: boolean; libs?: LibraryNeed[] }];
   "sharedcopper.pcbdrc.v1.Run": [{ allTrackErrors?: boolean; parity?: boolean }, PcbDrcReport];
   "sharedcopper.pcbdrc.v1.Report": [Record<string, never>, PcbDrcReport];
   "sharedcopper.pcbdrc.v1.Show": [{ report: PcbDrcReport }, PcbDrcReport];
