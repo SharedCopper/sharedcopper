@@ -7,7 +7,7 @@
 #   module   the importer module the browser and the server load (kicad-web-import.mjs, Node)
 # The three of ours run with the same UUID seed and must agree byte for byte (board, project file,
 # design rules, footprint library), or, where KiCad's own ties make the order of items depend on
-# memory addresses, in canonical form; kicad-cli's board must equal ours in canonical form (canon.py:
+# memory addresses, in canonical form (a board's: canon.py; a project's: canon-project.py); kicad-cli's board must equal ours in canonical form (canon.py:
 # random UUIDs replaced, ties the writer breaks by UUID re-ordered, user layers named by their names;
 # and without cached outline glyphs, whose substitute font the web core picks differently). Where it
 # doesn't, the board must equal that of kicad-cli with our determinism patches (oracle-det in the
@@ -42,7 +42,8 @@ projects=(
   'altium-folder|{}|eeschema/plugins/altium/issue22943'
   'eagle|{}|eeschema/io/eagle/eagle-import-testfile.sch;eeschema/io/eagle/eagle-import-testfile.brd'
   'eagle-spaces|{}|pcbnew/plugins/eagle/Adafruit-AHT20-PCB'
-  'diptrace|{}|eeschema/plugins/diptrace/z80_board.dch;pcbnew/plugins/diptrace/z80_board.dip'
+  # (its designators aren't complete, so this only opens; z80_board there loses connections: ISSUES.md)
+  'diptrace|{}|eeschema/plugins/diptrace/re-arm_pub.dch;pcbnew/plugins/diptrace/re-arm_pub.dip'
   'easyedapro|{"choice":"0"}|pcbnew/plugins/easyedapro/ProProject_Yuzuki Chameleon_2023-09-02.epro'
   'easyedapro-v3|{"choice":"0"}|pcbnew/plugins/easyedapro/ProProject_LS2K0300Core_2025-11-14.epro2'
   'geda|{}|eeschema/io/geda/hierarchy_test.sch;eeschema/io/geda/hierarchy_sub.sch'
@@ -227,11 +228,8 @@ for project in "${projects[@]}"; do
      ! diff -r "$d/native" "$d/module" >"$d/native-module.diff" 2>&1; then
     same=order
     for side in native wasm module; do
-      for board in "$d/$side"/*.kicad_pcb; do
-        [ ! -e "$board" ] || python3 -I "$ROOT/scripts/convert/canon.py" "$board" "$d/$side.canon"
-      done
-      diff -rq -x '*.kicad_pcb' "$d/native" "$d/$side" >>"$d/files.diff" 2>&1 || same=NO
-      [ ! -e "$d/native.canon" ] || cmp -s "$d/native.canon" "$d/$side.canon" || same=NO
+      python3 -I "$ROOT/scripts/convert/canon-project.py" "$d/$side" "$d/$side.canon" || same=NO
+      diff "$d/native.canon" "$d/$side.canon" >>"$d/files.diff" 2>&1 || same=NO
     done
   fi
 

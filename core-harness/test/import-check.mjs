@@ -8,7 +8,7 @@
 // kind, with "examples"), and "error" where it stopped ("annotation": the source's own designators aren't complete, as on
 // the desktop). Exit 1 if the schematic has no symbols, the board doesn't open, or a part would be added or replaced.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -53,7 +53,8 @@ if (files[`${name}.kicad_sch`]) {
     if (!r.ok) Object.assign(out, { error: r.error, annotation: r.annotation });
   }
 }
-console.log(JSON.stringify(out, null, 1));
+// (written whole: exiting drops what a pipe hasn't taken yet)
+for (let rest = Buffer.from(JSON.stringify(out, null, 1) + "\n"); rest.length; ) rest = rest.subarray(writeSync(1, rest));
 const changed = Object.keys(out.updates ?? {}).filter((k) => /^action: (Add|Replace|Change|Reconnect|Disconnect)/.test(k));
 const failed = !out.symbols || (existsSync(pcb) && !board) || (out.error && !out.annotation) || changed.length > 0;
 process.exit(failed ? 1 : 0);

@@ -9,6 +9,7 @@ User layers are named by their names.  --no-render-cache leaves out outline font
 (the web core picks a substitute font differently from Fontconfig).
 
   canon.py [--no-render-cache] <in.kicad_pcb> <out>
+  canon.py --items <in> <out>    (items one after another, as import-graphics writes them)
 """
 import hashlib
 import re
@@ -99,7 +100,17 @@ def by_name_user_layers(tree, drop_render_cache):
     return walk(tree)
 
 
+def items(source, out):
+    tree = parse("(items " + open(source, encoding="utf-8").read() + ")")
+    names = {}
+    name_uuids(tree, names)
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(line + "\n" for line in sorted(canonical(c, names, 2) for c in tree[1:]))
+
+
 def main():
+    if sys.argv[1] == "--items":
+        return items(*sys.argv[2:4])
     args = [a for a in sys.argv[1:] if a != "--no-render-cache"]
     source, out = args[0], args[1]
     tree = by_name_user_layers(parse(open(source, encoding="utf-8").read()), len(args) != len(sys.argv) - 1)

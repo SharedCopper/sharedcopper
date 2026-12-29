@@ -97,10 +97,14 @@ r = json.loads(last[len("RESULT "):])["result"] if last.startswith("RESULT ") el
 open(sys.argv[1] + ".result", "w", encoding="utf-8").write(json.dumps(r, sort_keys=True))
 ' "$f" 2>>"$d/compare.log" || : >"$f.result"
   done
+  # (joining lines that nearly meet goes through a set of pointers: the same shapes, in any order)
+  for side in native wasm module; do
+    python3 -I "$ROOT/scripts/convert/canon.py" --items "$d/$side.txt" "$d/$side.canon" 2>>"$d/compare.log" || : >"$d/$side.canon"
+  done
   count=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("count", 0))' "$d/native.json.result" 2>/dev/null || echo 0)
   same=NO
   if [ "${ok[native]}${ok[wasm]}${ok[module]}" = 000 ] &&
-     cmp -s "$d/native.txt" "$d/wasm.txt" && cmp -s "$d/native.txt" "$d/module.txt" &&
+     cmp -s "$d/native.canon" "$d/wasm.canon" && cmp -s "$d/native.canon" "$d/module.canon" &&
      cmp -s "$d/native.info.result" "$d/wasm.info.result" && cmp -s "$d/native.info.result" "$d/module.info.result" &&
      cmp -s "$d/native.json.result" "$d/wasm.json.result" && cmp -s "$d/native.json.result" "$d/module.json.result"; then
     same=yes

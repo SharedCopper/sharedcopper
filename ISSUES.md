@@ -3,6 +3,15 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
+## A converted DipTrace design can lose connections
+
+- **What:** converting KiCad's sample `z80_board` (`.dch` and `.dip`), the schematic opens, but **Update PCB from Schematic**
+  wants to move dozens of pads from nets such as `5V` and `3v3` to new single-pin nets, although the design's own board has
+  them connected (2026-12-29).
+- **Repro:** import `qa/data/eeschema/plugins/diptrace/z80_board.dch` with `qa/data/pcbnew/plugins/diptrace/z80_board.dip`
+  (both in KiCad's source), then run **Update PCB from Schematic**, or `core-harness/test/import-check.mjs` on the result.
+- **Why it matters:** someone who converts a DipTrace project and then updates its board could disconnect copper that was right.
+
 ## The import test's store and flow steps fail on the fixture its script makes
 
 - **What:** `scripts/testboards/esp-xb2-import.sh` with its default commit (`9e93807`) puts only the schematic and the

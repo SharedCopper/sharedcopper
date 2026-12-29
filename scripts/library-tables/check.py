@@ -65,6 +65,10 @@ def expected(case, kind):
 
 def listed(case, kind):
     own = OWN[case]
+    if kind == "block" and "Power" in own:
+        # (there is no Power of KiCad's for the user's to replace: it is where its own row is)
+        own = [n for n in own if n != "Power"]
+        own.insert(own.index("Deep"), "Power")
     if kind == "block" and case != "user":
         at = own.index("R&D \u00b5 1") + 1
         return own[:at] + ["Alias"] + own[at:]
