@@ -261,3 +261,43 @@
     height: 34vh;
   }
 }
+
+/* The others' pointers (peers.ts), as the board's canvas draws them */
+.peers-3d {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.peer-3d {
+  position: absolute;
+  top: 0;
+  left: 0;
+  filter: drop-shadow(0 0 0.7px #fff) drop-shadow(0 0 0.7px #fff);
+}
+
+.peer-3d i {
+  position: absolute;
+  width: 11px;
+  height: 16px;
+  background: var(--peer);
+  clip-path: polygon(0 0, 0 100%, 41% 75%, 100% 75%);
+}
+
+.peer-3d span {
+  position: absolute;
+  top: 14px;
+  left: 10px;
+  padding: 1px 4px;
+  background: var(--peer);
+  color: #fff;
+  font-size: 12px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+/* (On the side of the board that is turned away) */
+.peer-3d.far {
+  opacity: 0.45;
+}

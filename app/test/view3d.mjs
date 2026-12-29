@@ -22,6 +22,8 @@
 //   D15 Export 3D: a mesh and exact shapes, what is in them, their origin, the models left out, and Esc
 //   D16 a part's 3D models: the preview follows the arrow keys and what is typed, one is chosen from the library, one is
 //       embedded, one can't be shown; saved as one change that Bob gets; undo; a viewer can only look
+//   D17 the others in 3D: Hal's pointer and selection on the board are in Ida's 3D view, not in her picture of it; hers in
+//       3D is on his board, and in his 3D view, on the side it is on; gone when she leaves
 //
 //   node view3d.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
 //                   --out <dir> [--only "D1|D3"]
@@ -885,6 +887,69 @@ try {
       { title, first, raised, turned, chosen, two, three, was: was.models, now: m, file, looks },
     );
     await Promise.all([p, bob, vera].map((q) => q.ctx.close()));
+  }
+
+  // ---- D17
+  if (runs("D17")) {
+    const ida = await open("Ida");
+    const hal = await open("Hal");
+    await hal.page.click('#view-switch [data-mode="board"]');
+    await show(ida, "3d");
+    const tags = (p) => ev(p, () => [...document.querySelectorAll(".peer-3d")].map((t) => ({ name: t.textContent, far: t.classList.contains("far"), x: t.getBoundingClientRect().x, y: t.getBoundingClientRect().y })));
+    const tag = async (p, name) => (await tags(p)).find((t) => t.name === name);
+    const pointer = (p, name) => ev(p, (name) => [...window.sharedcopper.collab.session.peers.values()].find((q) => q.name === name)?.presence.cursor, name);
+    const picture = () => ev(ida, async () => {
+      const data = await window.sharedcopper.get3d().board3d.picture().then((b) => b.arrayBuffer());
+      return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].join();
+    });
+    const lines = () => ev(ida, () => window.v3.stats().others);
+    // (Another step's people may still be leaving)
+    await waitFor("nobody else's lines", async () => (await lines()) === 0);
+    const clean = await picture();
+
+    const board = await hal.page.locator("#stage").boundingBox();
+    await hal.page.mouse.move(board.x + board.width / 2, board.y + board.height / 2);
+    await hal.page.mouse.move(board.x + board.width / 2 + 9, board.y + board.height / 2 + 5);
+    const came = await waitFor("Hal's pointer in Ida's 3D view", async () => !!(await tag(ida, "Hal")));
+    const stage = await ida.page.locator("#stage-3d").boundingBox();
+    const his = await tag(ida, "Hal");
+    await ev(hal, (id) => window.sharedcopper.collab.select([id]), (await ev(ida, () => window.v3.parts()))[0].id);
+    const outlined = await waitFor("what Hal selected", async () => (await lines()) === 1);
+    const same = (await picture()) === clean;
+    await ida.page.screenshot({ path: join(out, "others.png") });
+
+    const [part] = await ev(ida, () => window.v3.parts());
+    await ida.page.mouse.move(part.x, part.y);
+    const hers = await waitFor("Ida's pointer on Hal's board", async () => (await pointer(hal, "Ida"))?.z > 0);
+    const over = await ev(ida, ([x, y]) => {
+      const r = document.querySelector("#stage-3d").getBoundingClientRect();
+      return window.sharedcopper.get3d().board3d.pick(x - r.x, y - r.y)?.id;
+    }, [part.x, part.y]);
+    await show(hal, "3d");
+    const both = await waitFor("Ida's pointer in Hal's 3D view", async () => !!(await tag(hal, "Ida")));
+    const near = await tag(hal, "Ida");
+    await key(hal, "f");
+    await still(hal);
+    const behind = await waitFor("it is on the far side", async () => (await tag(hal, "Ida"))?.far === true);
+    await hal.page.screenshot({ path: join(out, "others-far.png") });
+    await ida.page.mouse.move(stage.x + 4, stage.y + 4);
+    const away = await waitFor("her pointer left the board", async () => (await pointer(hal, "Ida")) === null && !(await tag(hal, "Ida")));
+    await hal.ctx.close();
+    const left = await waitFor("Hal left", async () => !(await tag(ida, "Hal")) && (await lines()) === 0);
+    step(
+      "D17 the others in 3D",
+      {
+        "a pointer on the board, about where it is": came && Math.abs(his.x - (stage.x + stage.width / 2)) < stage.width / 4 && !his.far,
+        "what is selected": outlined,
+        "neither is in a picture": same,
+        "a pointer in 3D is on the board": hers && over === part.id,
+        "and in 3D, on its own side": both && near.far === false && behind,
+        "gone with the pointer": away,
+        "gone with the person": left,
+      },
+      { his, near, stage },
+    );
+    await ida.ctx.close();
   }
 
   step("no page error", { none: !pageErrors.length }, { pageErrors });

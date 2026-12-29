@@ -725,6 +725,15 @@ function hover3d(footprint: SceneFootprint | null) {
   stage3d.classList.toggle("over-part", !!footprint);
 }
 
+/** The others see this page's pointer in 3D too: on the board, and in their own 3D view. */
+let lastPoint = 0;
+function point3d(at: { x: number; y: number; z: number } | null) {
+  const now = performance.now();
+  if (at && now - lastPoint < 30) return;
+  lastPoint = now;
+  boardSession?.presence({ cursor: at });
+}
+
 /** A part clicked in 3D: selected on the board (which selects it in 3D), or alone there in the bare viewer. */
 function pick3d(footprint: SceneFootprint | null, add: boolean) {
   const had = selected3d;
@@ -775,6 +784,8 @@ async function open3d() {
       version: () => `${boardsOpened}/${boardSession ? boardSession.serverSeq + boardSession.pendingCount : 0}`,
       saved: saved3d?.state ?? {},
       save: (state) => saved3d?.save(state),
+      peers: () => boardSession?.peers.values() ?? [],
+      onPoint: point3d,
       onHover: hover3d,
       onPick: pick3d,
     });
@@ -976,7 +987,10 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     },
     save: (state) => api.viewState.patch({ view3d: { ...api.viewState.state.view3d, ...state } }),
   };
-  api.session.onChange(() => pane3d?.changed());
+  api.session.onChange(() => {
+    pane3d?.changed();
+    pane3d?.peersChanged();
+  });
   // A link to an item (the admins' feedback page: ?focus=<x,y,w,h in mm>[&item=<uuid>]): zoomed to it, selected
   const focus = params.get("focus")?.split(",").map(Number);
   if (focus?.length === 4 && focus.every(Number.isFinite)) {

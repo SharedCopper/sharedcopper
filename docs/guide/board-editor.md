@@ -47,6 +47,8 @@ The colors come from the board's stackup. The view updates as anyone edits the b
 - **Select parts**: click a part to select it. Hold `Shift` or `Ctrl` to add parts to the selection or remove them from
   it. It's the same selection as on the board, so the **Inspector** shows the part's properties, and in **Split** you
   can find a part from either side.
+- **See the others**: their pointers, selections, and what they're moving or routing show in 3D too, in their colors.
+  They see your pointer on the board, and in 3D. A pointer on the other side of the board is faint.
 - **Choose what's shown**: the **3D View** panel in the right dock switches between **Perspective** and
   **Orthographic**. It also shows or hides parts by how they're mounted, parts marked **Do not populate**, the board
   body, solder mask, silkscreen, and solder paste, and draws a grid under the board. **Clip silkscreen at mask

@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d to f and M13 a to f are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). Next: M13 g. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). Next: the history crash, then M14. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -134,7 +134,7 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] d. Copy, Save, and Render Image: KiCad's raytracer from the current camera, to a PNG
 - [x] e. Export 3D: STEP, GLB, STL, 3D PDF, PLY, U3D, BREP, and XAO, from the ⋯ menu and the 3D view
 - [x] f. A footprint's list of models, with offset, rotation, and scale, shown in 3D: a page of Footprint Properties, and **3D Models…** for a part on a board. KiCad's library is searched like its footprints
-- [ ] g. Others' presence in 3D
+- [x] g. Others' presence in 3D: pointers, selections, moves, and routes in progress. A pointer in 3D is on the others' boards too
 - [x] The guide for a to e, and a Gemini review of a to c
 - [x] A Gemini review of d and e
 - [ ] A Gemini review of f

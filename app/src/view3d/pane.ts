@@ -13,6 +13,7 @@ import type { StandardView } from "./camera";
 import { ViewCube } from "./cube";
 import { sentence, type ModelPlace } from "./model-source";
 import { Models, RETRY_MS } from "./models";
+import { fromScene, Peers3D, type Peer3D } from "./peers";
 import { saveBlob } from "../save-blob";
 import { copyPng, RenderDialog } from "./render-dialog";
 import { readScene, type SceneFootprint } from "./scene";
@@ -45,6 +46,10 @@ export interface Pane3DOptions {
   save(state: View3DState): void;
   /** A click on a part (null: beside every part); @a add with Shift or Ctrl held. */
   onPick(footprint: SceneFootprint | null, add: boolean): void;
+  /** The others who have the board open. */
+  peers(): Iterable<Peer3D>;
+  /** The pointer is over this point of the board or of a part, nm (z: above the board's middle); null: over neither. */
+  onPoint(at: { x: number; y: number; z: number } | null): void;
   /** The pointer is over a part. */
   onHover(footprint: SceneFootprint | null): void;
 }
@@ -58,6 +63,7 @@ const VIEW_KEYS: Record<string, [plain: StandardView, shifted: StandardView]> = 
 
 export class Pane3D {
   private view: Board3D | null = null;
+  private peers: Peers3D | null = null;
   private readonly models: Models;
   private readonly shown: Shown;
   private clipSilk: boolean;
@@ -218,7 +224,9 @@ export class Pane3D {
   setVisible(on: boolean) {
     this.visible = on;
     this.view?.run(on);
-    if (on) void this.load();
+    if (!on) return;
+    this.peersChanged();
+    void this.load();
   }
 
   /** The board may have changed. */
@@ -226,6 +234,11 @@ export class Pane3D {
     if (!this.visible || this.at === this.opts.version()) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.load(), Math.max(SETTLE_MS, this.took));
+  }
+
+  /** The others moved, came, or left. */
+  peersChanged() {
+    if (this.visible) this.peers?.update(this.opts.peers());
   }
 
   /** The project's files changed. */
@@ -259,6 +272,7 @@ export class Pane3D {
         this.camera = undefined;
       }
       view.select(this.selected);
+      this.peersChanged();
       this.at = version;
       this.message.hidden = !scene.head.outline;
       this.message.classList.toggle("is-warning", !!scene.head.outline);
@@ -284,6 +298,8 @@ export class Pane3D {
         onRest: () => this.save(),
         onModels: (s) => this.showModels(s),
         onHover: (f) => this.opts.onHover(f),
+        onPoint: (p) => this.opts.onPoint(p && fromScene(this.view!.where!.origin, p)),
+        onDrawn: () => this.peers?.place(),
         onPick: (f, add) => this.opts.onPick(f, add),
       });
     } catch (e) {
@@ -294,11 +310,13 @@ export class Pane3D {
     view.canvas.addEventListener("webglcontextrestored", () => {
       this.camera = view.state;
       view.dispose();
-      this.view = null;
+      this.peers?.dispose();
+      this.view = this.peers = null;
       this.at = null;
       if (this.visible) void this.load();
     });
     this.view = view;
+    this.peers = new Peers3D(this.opts.stage, view);
     this.accent();
     if (this.projection.get() === "orthographic") view.setProjection("orthographic");
     view.show(this.shown);

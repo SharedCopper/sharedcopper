@@ -68,8 +68,8 @@ export interface PresenceState {
   sheet?: string;
   /** A symbol library: which unit and body style of the symbol ("1/1"). */
   drawing?: string;
-  /** Pointer position on the board (or the sheet), nm. */
-  cursor?: { x: number; y: number } | null;
+  /** Pointer position on the board (or the sheet), nm; in the 3D view also how far above the board's middle. */
+  cursor?: { x: number; y: number; z?: number } | null;
   /** Selected top-level items, and their bounding boxes [x, y, w, h] in nm. */
   selection?: string[];
   boxes?: [number, number, number, number][];

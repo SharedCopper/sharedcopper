@@ -39,6 +39,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import { directionOf, distanceTo, ease, fitDistance, flipped, nearestTurn, POLE, toCamera, VIEWS, type Box3, type Direction, type StandardView, type Vec3 } from "./camera";
 import type { Embedded } from "./model-source";
 import { ModelProblem, type Models } from "./models";
+import type { PeerLines } from "./peers";
 import { extrude, ringGroups, type BoardScene, type Faces, type MeshData, type Rgba, type SceneFootprint, type ScenePart } from "./scene";
 
 export type Projection = "perspective" | "orthographic";
@@ -92,6 +93,10 @@ export interface Board3DEvents {
   onModels?(state: ModelsState): void;
   /** The pointer is over footprint @a id (null: over none). */
   onHover?(footprint: SceneFootprint | null): void;
+  /** The pointer is over this point of a part or of the board, mm (null: over neither). */
+  onPoint?(at: Vec3 | null): void;
+  /** The view was drawn: what is laid over it goes with it. */
+  onDrawn?(): void;
   /** A click on @a footprint (null: beside every part), with Shift or Ctrl held for @a add. */
   onPick?(footprint: SceneFootprint | null, add: boolean): void;
 }
@@ -149,6 +154,8 @@ export class Board3D {
   private readonly boardGroup = new Group();
   private readonly partsGroup = new Group();
   private readonly marks = new Group();
+  /** What the others who have the board open do (peers.ts). */
+  private readonly others = new Group();
   private readonly gridGroup = new Group();
   /** What Shown switches, by its name. */
   private readonly switched = new Map<string, Object3D[]>();
@@ -199,7 +206,7 @@ export class Board3D {
     const key = new DirectionalLight(0xffffff, 3);
     key.position.set(-0.5, 0.9, 1);
     this.lights.add(key, key.target, new AmbientLight(0xffffff, 0.5));
-    this.scene.add(this.lights, this.boardGroup, this.partsGroup, this.marks, this.gridGroup);
+    this.scene.add(this.lights, this.boardGroup, this.partsGroup, this.marks, this.others, this.gridGroup);
 
     for (const c of [this.perspective, this.orthographic]) c.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, this.canvas);
@@ -255,6 +262,7 @@ export class Board3D {
     this.lights.quaternion.copy(this.camera.quaternion);
     this.scene.environmentRotation.setFromQuaternion(this.camera.quaternion);
     this.renderer.render(this.scene, this.camera);
+    this.events.onDrawn?.();
   }
 
   private resize() {
@@ -858,9 +866,54 @@ export class Board3D {
     }
   }
 
+  // ---- Others
+
+  /** What a point of the board is worked out with (null: no board yet). */
+  get where() {
+    return this.data?.head ?? null;
+  }
+
+  /** The others' lines, in place of those before. */
+  setLines(lines: PeerLines[]) {
+    this.clearLines();
+    for (const { color: css, width, through, points } of lines) {
+      const material = new LineMaterial({ color: new Color(css), linewidth: width, toneMapped: false, depthTest: !through, transparent: true });
+      const line = new LineSegments2(new LineSegmentsGeometry().setPositions(points), material);
+      line.renderOrder = 1;
+      this.others.add(line);
+    }
+    this.invalidate();
+  }
+
+  private clearLines() {
+    for (const o of this.others.children as LineSegments2[]) {
+      o.geometry.dispose();
+      o.material.dispose();
+    }
+    this.others.clear();
+  }
+
+  /** Is the board looked at from its back? */
+  get fromBelow() {
+    return this.camera.position.z < this.controls.target.z;
+  }
+
+  /** Where the view has a point, CSS pixels; null when that is outside it. */
+  toScreen(p: Vec3): { x: number; y: number } | null {
+    this.camera.updateMatrixWorld();
+    const v = new Vector3(...p).project(this.camera);
+    if (Math.abs(v.x) > 1 || Math.abs(v.y) > 1 || v.z > 1) return null;
+    return { x: ((v.x + 1) / 2) * this.host.clientWidth, y: ((1 - v.y) / 2) * this.host.clientHeight };
+  }
+
   /** The footprint at a point of the canvas (CSS pixels), or null. */
   pick(x: number, y: number): SceneFootprint | null {
-    if (!this.data) return null;
+    return this.at(x, y).footprint;
+  }
+
+  /** What is at a point of the canvas (CSS pixels): the footprint, and where the part or the board itself is met. */
+  private at(x: number, y: number): { footprint: SceneFootprint | null; point: Vec3 | null } {
+    if (!this.data) return { footprint: null, point: null };
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
     this.raycaster.setFromCamera(new Vector2((x / w) * 2 - 1, 1 - (y / h) * 2), this.camera);
@@ -874,14 +927,15 @@ export class Board3D {
 
     // Where the ray meets the board: its nearest side
     const { origin, direction } = this.raycaster.ray;
+    const along = (distance: number): Vec3 => new Vector3().copy(direction).multiplyScalar(distance).add(origin).toArray();
     if (Math.abs(direction.z) > 1e-6) {
       const back = direction.z > 0;
       const distance = ((back ? -thickness / 2 : thickness / 2) - origin.z) / direction.z;
-      const at = new Vector3().copy(direction).multiplyScalar(distance).add(origin);
+      const at = new Vector3(...along(distance));
       const [bw, bh] = this.data.head.size;
       const onBoard = distance > 0 && Math.abs(at.x) <= bw / 2 && Math.abs(at.y) <= bh / 2;
       const hit = best as { distance: number; footprint: number } | null;
-      if (hit && (!onBoard || hit.distance <= distance)) return footprints[hit.footprint];
+      if (hit && (!onBoard || hit.distance <= distance)) return { footprint: footprints[hit.footprint], point: along(hit.distance) };
       // The smallest footprint there, on this side (or through the board, for its pins)
       let smallest: SceneFootprint | null = null;
       let area = Infinity;
@@ -894,16 +948,18 @@ export class Board3D {
         smallest = f;
         area = size;
       }
-      return smallest;
+      return { footprint: smallest, point: onBoard ? along(distance) : null };
     }
     const hit = best as { distance: number; footprint: number } | null;
-    return hit && footprints[hit.footprint];
+    return hit ? { footprint: footprints[hit.footprint], point: along(hit.distance) } : { footprint: null, point: null };
   }
 
   private hover() {
     const at = this.hoverAt!;
     this.hoverAt = null;
-    this.setHovered(this.pick(at.x, at.y));
+    const { footprint, point } = this.at(at.x, at.y);
+    this.setHovered(footprint);
+    this.events.onPoint?.(point);
   }
 
   private pointer() {
@@ -926,6 +982,7 @@ export class Board3D {
     c.addEventListener("pointerleave", () => {
       this.hoverAt = null;
       this.setHovered(null);
+      this.events.onPoint?.(null);
     });
     c.addEventListener("pointerup", (e) => {
       if (!down || down.id !== e.pointerId) return;
@@ -951,6 +1008,7 @@ export class Board3D {
       parts: this.data?.head.parts.length ?? 0,
       models: this.models3d.reduce((n, g) => n + g.drawn.length, 0),
       marks: this.marks.children.length,
+      others: this.others.children.length,
     };
   }
 
@@ -959,12 +1017,13 @@ export class Board3D {
     return this.data?.head.footprints.find((f) => f.id === id) ?? null;
   }
 
-  /** A picture of the view as it is, at the canvas's own size: without the marks of what is selected and pointed at. */
+  /** A picture of the view as it is, at the canvas's own size: without the marks of what is selected and pointed at, or
+   *  the others'. */
   async picture(): Promise<Blob> {
-    this.marks.visible = false;
+    this.marks.visible = this.others.visible = false;
     this.render();
     const blob = new Promise<Blob>((done, fail) => this.canvas.toBlob((b) => (b ? done(b) : fail(new Error("the browser couldn't write the image"))), "image/png"));
-    this.marks.visible = true;
+    this.marks.visible = this.others.visible = true;
     this.render();
     return blob;
   }
@@ -990,6 +1049,7 @@ export class Board3D {
     this.controls.dispose();
     this.empty(this.boardGroup);
     this.empty(this.partsGroup);
+    this.clearLines();
     this.renderer.dispose();
     // (A browser has few of them, and takes the oldest one away for the next)
     this.renderer.forceContextLoss();
