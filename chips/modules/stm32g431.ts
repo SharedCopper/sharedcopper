@@ -17,6 +17,11 @@ export default stm32({
       revision: 'Rev 6',
       url: 'https://www.st.com/resource/en/datasheet/stm32g431cb.pdf',
     },
+    {
+      title: 'stm32g4xx_hal_flash.h: the option bits nSWBOOT0, nBOOT0, and NRST_MODE',
+      revision: 'master, 2026-12-28',
+      url: 'https://github.com/STMicroelectronics/stm32g4xx-hal-driver/blob/master/Inc/stm32g4xx_hal_flash.h',
+    },
   ],
   table,
   // The datasheet's table 12 (and KiCad) have it on PB7.
@@ -26,10 +31,17 @@ export default stm32({
     PA14: debug,
     PB4: usbC('PA10'),
     PB6: usbC('PA9'),
-    PB8: 'BOOT0: read at reset, unless the option bytes say otherwise.',
     PC13: weak,
     PC14: weak,
     PC15: weak,
-    PG10: 'The reset pin, unless the option bytes say otherwise.',
   },
+  startup: {
+    PB8: { high: 'the loader starts instead of the firmware (BOOT0).', needs: 'low', unless: 'BOOT0 pin off' },
+    PG10: { idle: 'pulled up' },
+  },
+  config: {
+    'BOOT0 pin off': { how: 'Option bits nSWBOOT0 = 0 and nBOOT0 = 1: the pin no longer starts the loader.' },
+    'Reset pin off': { how: 'Option bits NRST_MODE = 2: PG10 is a GPIO, and nothing outside can reset the chip.' },
+  },
+  only: { PG10: 'Reset pin off' },
 });
