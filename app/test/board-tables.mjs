@@ -307,7 +307,7 @@ try {
       "T5 Drill Symbols: letters, two that look the same, and Save and Select Holes",
       {
         rows: n === 3, sizes: sizes.every((t) => / mm$/.test(t)), empty: /one to three characters/.test(empty), typed: typed === "Q",
-        twin: twin.length === 2 && twin.every((t) => /^Same symbol as /.test(t)), none: none === 0,
+        twin: twin.length === 2 && twin.every((t) => /^Same symbol as .*\. Choose another mark\.$/.test(t)), none: none === 0,
         holes: same([...holes].sort(), [id(600), id(601)]), chart: a.some((c) => c[1] === "Q") && a.some((c) => c[1] === "R"), same: same(a, b),
       },
       { n, sizes, empty, typed, twin, holes, a },

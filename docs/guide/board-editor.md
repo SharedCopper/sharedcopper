@@ -700,40 +700,44 @@ size: squares narrower than the manufacturer's smallest silkscreen line may not 
 
 ### Board information and drill charts
 
-**Board Information** in the **Draw** menu adds what a manufacturer's drawing often shows. Choose one, move the pointer,
-and click to place it:
+**Board Information** in the **Draw** menu adds the tables and hole marks a manufacturer's drawing often has. For a table,
+move the pointer and click to place it (`R` rotates it, `Esc` cancels). **Drill Map** is added right away, as it marks the
+holes where they are:
 
 - **Board Characteristics**: a table with the board's size, thickness, layer count, smallest track and hole, finish, and
   more. It is filled in once, when you add it, and you can edit its text like any [table](#text-text-boxes-and-tables).
 - **Stackup Table**: the layers from **Physical Stackup** in [Board Setup](#board-setup), with their materials and
   thicknesses.
 - **Drill Chart**: each kind of hole with its symbol, size, plating, and count.
-- **Drill Map**: marks each hole with its symbol, right where the hole is. It has nothing to place.
+- **Drill Map**: marks each hole on the board with its symbol. A layer has at most one.
 
-Stackup tables, drill charts, and drill maps update themselves when the board changes. They go on the active layer if it
-is one for drawings or comments, and otherwise on the first such layer, such as **User.Drawings**. Plot that layer to
-include them.
+Stackup tables, drill charts, and drill maps update as the board changes. All four go on the active layer if it is one for
+drawings or comments, and otherwise on the first such layer, such as **User.Drawings**. Plot that layer to include them.
 
-To change a stackup table or a drill chart, select it and press `E`:
+To change a stackup table or a drill chart, right-click it and choose **Properties…**, or select it and press `E`:
 
-- **Units** and **Decimal places** set how lengths are written.
+- **Layer**, **Units**, and **Decimal places** set where the table is and how lengths are written.
+- **Holes** (drill charts): choose which kinds of holes to count, and whether to show the totals row.
 - **Columns**: turn columns on or off, reorder them with the arrows, and change their headings and alignment. A column is
-  as wide as its text unless you enter a **Min width**. **Reset Columns** brings back the usual ones.
-- **Holes** (drill charts): choose which kinds of holes to count, and whether to show the total.
+  as wide as its text unless you enter a **Min width**. **Reset Columns** restores the defaults.
+- **Borders and separators**: choose which lines to draw, and how wide they are.
 
-A selected drill map has its **Symbol Size**, **Hole Span**, and other settings under **Properties** in the inspector.
+A selected drill map has its **Symbol Size**, **Hole Span**, and other settings under **Properties** in the **Inspector**.
 
 ### Drill symbols
 
 Drill charts and drill maps mark holes of the same kind with the same symbol. To choose the symbols, open **Draw ▸ Board
-Information ▸ Drill Symbols…**, or right-click a drill chart or a drill map.
+Information ▸ Drill Symbols…**, right-click a drill chart or a drill map and choose **Drill Symbols…**, or use the button in
+**Drill Chart Properties**.
 
 Select a kind of hole in the list, and mark it with a **Shape**, with a **Letter** (up to three characters), or with its
-**Hole size**. A **Description** can appear in the drill chart's description column. A note warns you when two kinds of
-holes look the same. **Select Holes** closes the dialog and selects those holes on the board.
+**Hole size**. A **Description** shows in the drill chart once you turn on the **Description** column in **Drill Chart
+Properties**. A note warns you when two kinds of holes look the same. **Select Holes** saves your changes, closes the
+dialog, and selects those holes on the board.
 
 **Keep these symbols when holes change** is on for new boards, so a drawing you already sent out stays right: new kinds of
-holes get symbols that aren't in use yet. Turn it off to hand out all symbols again whenever the holes change.
+holes get symbols that aren't in use yet. Editing a symbol turns it on too. If you turn it off, all symbols are assigned
+again whenever the holes change, and the ones you chose are no longer used.
 
 **Group Holes By…** opens **Drill Chart** in [Board Setup](#board-setup), where you choose what makes two holes different,
 such as their size, plating, or layers.

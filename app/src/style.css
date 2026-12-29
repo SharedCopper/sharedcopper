@@ -4103,6 +4103,19 @@ dialog::backdrop {
   min-height: 28px;
 }
 
+.board-table-dialog [data-control="precision"] {
+  max-width: 110px;
+}
+
+.board-table-dialog .bt-lines {
+  grid-template-columns: 1fr 1fr 130px;
+}
+
+.bt-totals {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .bt-columns {
   display: grid;
   grid-template-columns: auto minmax(90px, 1fr) auto 92px auto;
@@ -4238,6 +4251,14 @@ dialog::backdrop {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ds-desc {
+  color: var(--muted);
+}
+
+.ds-detail input[data-control="letter"] {
+  max-width: 9em;
 }
 
 .ds-about,

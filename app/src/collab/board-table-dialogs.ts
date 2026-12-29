@@ -35,7 +35,7 @@ export const boardTableMenu = (): MenuItem => ({
 });
 
 export const BOARD_TABLE_NAMES: Record<BoardTableKind, string> = {
-  characteristics: "board characteristics",
+  characteristics: "board characteristics table",
   stackup: "stackup table",
   drillChart: "drill chart",
 };
@@ -69,6 +69,9 @@ export class BoardTablePropertiesDialog {
   private precision!: Entry;
   private borderWidth!: Entry;
   private separatorsWidth!: Entry;
+  /** The controls as they were opened, to tell what has changed. */
+  private before = "";
+  private links: { button: HTMLButtonElement; text: string; changed: string }[] = [];
   private readonly columns = h("div", { className: "bt-columns", role: "group", "aria-label": "Columns" });
 
   constructor(private readonly deps: BoardTableDialogDeps) {
@@ -77,6 +80,7 @@ export class BoardTablePropertiesDialog {
     const menuHost = h("div", { className: "tg-menu-host" });
     this.shell.dialog.append(menuHost);
     this.menu = new PopupMenu(menuHost);
+    for (const type of ["input", "click"]) this.shell.body.addEventListener(type, () => this.nameLinks());
   }
 
   get shown() {
@@ -85,12 +89,13 @@ export class BoardTablePropertiesDialog {
 
   async open(kiid: string) {
     const d = await this.deps.client.request("sharedcopper.edit.v1.BoardTableProperties", { kiid });
-    if (!d.ok) return this.deps.status(d.error ?? "Could not open the table's properties.");
+    if (!d.ok) return this.deps.status(d.error ?? "Could not open the table's properties. Try again.");
     this.d = d;
     this.kiid = kiid;
     this.c = structuredClone(d.controls);
     this.shell.dialog.querySelector("h3")!.textContent = d.type === "stackup" ? "Stackup Table Properties" : "Drill Chart Properties";
     this.render();
+    this.before = JSON.stringify(this.read());
     this.shell.open();
   }
 
@@ -101,21 +106,31 @@ export class BoardTablePropertiesDialog {
       return false;
     }
     const r = await this.deps.session.edit(() => this.deps.client.request("sharedcopper.edit.v1.SetBoardTableProperties", { kiid: this.kiid, controls: c }));
-    if (!r.ok) this.shell.error.textContent = r.error ?? "Could not save the table.";
+    if (!r.ok) this.shell.error.textContent = r.error ?? "Could not save the table properties. Try again.";
     return r.ok;
+  }
+
+  private get changed() {
+    return JSON.stringify(this.read()) !== this.before;
+  }
+
+  /** The buttons that lead to another dialog save first, and say so. */
+  private nameLinks() {
+    const { changed } = this;
+    for (const l of this.links) l.button.textContent = changed ? l.changed : l.text;
   }
 
   /** The controls, or the first entry's error. */
   private read(): BoardTableControls | string {
     const precision = this.precision.value();
     if (precision === null || precision < 0 || precision > 6) return "Decimal places: enter a whole number from 0 to 6.";
-    const bad = this.columns.querySelector<HTMLInputElement>('[aria-invalid="true"]');
-    if (bad) return `${bad.getAttribute("aria-label")}: enter a length in mm from 0 to 1000, or nothing to fit the text.`;
+    const bad = this.columns.querySelector<HTMLInputElement>('[aria-invalid="true"]:not(:disabled)');
+    if (bad) return `${bad.getAttribute("aria-label")}: enter a length from 0 to 1000 mm, or leave it blank for Auto.`;
     if (!this.c.columns.some((c) => c.shown)) return "Show at least one column.";
     const width = (e: Entry) => (e.input.disabled ? null : e.value());
     const [borderWidth, separatorsWidth] = [width(this.borderWidth), width(this.separatorsWidth)];
     for (const [e, v] of [[this.borderWidth, borderWidth], [this.separatorsWidth, separatorsWidth]] as const)
-      if (!e.input.disabled && (v === null || v < 0)) return `${e.label}: enter a length in mm.`;
+      if (!e.input.disabled && (v === null || v < 0)) return `${e.label}: enter a length of 0 mm or more.`;
     return { ...this.c, precision, borderWidth, separatorsWidth };
   }
 
@@ -172,12 +187,18 @@ export class BoardTablePropertiesDialog {
     };
     enable();
 
+    const lines = (...controls: HTMLElement[]) => {
+      const r = row(...controls);
+      r.classList.add("bt-lines");
+      return r;
+    };
     const body: HTMLElement[] = [
-      h("p", { className: "dlg-note", text: d.type === "stackup" ? "Filled in from Board Setup's Physical Stackup. It updates itself." : "Counts the board's holes. It updates itself." }),
+      h("p", { className: "dlg-note", text: d.type === "stackup" ? "Filled in from Board Setup > Physical Stackup. It updates as the board changes." : "Counts the board's holes, and updates as they change." }),
       labelled("Layer", layer),
       labelled("Units", units.el),
       row(this.precision.el, this.switchOf("locked", "Locked")),
     ];
+    this.links = [];
     if (d.type === "drillChart") {
       const filter = c.filter!;
       const switches = FILTERS.map(([key, label]) => {
@@ -185,23 +206,30 @@ export class BoardTablePropertiesDialog {
         s.el.dataset.control = key;
         return s.el;
       });
-      const link = (text: string, run: () => void) => {
+      const link = (text: string, changed: string, run: () => void) => {
         const b = h("button", { type: "button", text });
-        b.addEventListener("click", () => {
-          this.shell.dialog.close("cancel");
+        b.addEventListener("click", async () => {
+          if (this.changed && !(await this.ok())) return;
+          this.shell.dialog.close("ok");
           run();
         });
+        this.links.push({ button: b, text, changed });
         return b;
       };
+      const totals = this.switchOf("totals", "Show totals row");
+      totals.classList.add("bt-totals");
       body.push(
-        fieldset("Holes", row(...switches.slice(0, 2)), row(...switches.slice(2, 4)), row(...switches.slice(4)), this.switchOf("totals", "Total at the bottom")),
-        h("div", { className: "bt-links" }, link("Drill Symbols…", this.deps.drillSymbols), link("Group Holes By…", this.deps.grouping)),
+        fieldset("Holes", row(...switches.slice(0, 2)), row(...switches.slice(2, 4)), row(...switches.slice(4)), totals),
+        h("div", { className: "bt-links" }, link("Drill Symbols…", "Save and Edit Drill Symbols…", this.deps.drillSymbols), link("Group Holes By…", "Save and Group Holes By…", this.deps.grouping)),
       );
     }
     body.push(
       fieldset("Columns", this.columns, reset),
-      fieldset("Borders", row(this.switchOf("border", "External border", enable), this.switchOf("headerBorder", "Header border", enable)), row(this.borderWidth.el)),
-      fieldset("Separators", row(this.switchOf("rowSeparators", "Row lines", enable), this.switchOf("colSeparators", "Column lines", enable)), row(this.separatorsWidth.el)),
+      fieldset(
+        "Borders and separators",
+        lines(this.switchOf("border", "External border", enable), this.switchOf("headerBorder", "Header border", enable), this.borderWidth.el),
+        lines(this.switchOf("rowSeparators", "Row lines", enable), this.switchOf("colSeparators", "Column lines", enable), this.separatorsWidth.el),
+      ),
     );
     this.shell.body.replaceChildren(...body);
   }
@@ -255,7 +283,10 @@ export class BoardTablePropertiesDialog {
       return b;
     };
     const cells = [heading, align.el, h("span", { className: "bt-width" }, width, unitSpan("mm"))];
-    const sync = () => cells.forEach((el) => el.classList.toggle("off", !col.shown));
+    const sync = () => {
+      for (const el of cells) el.classList.toggle("off", !col.shown);
+      for (const el of [heading, width, ...align.el.querySelectorAll("button")]) el.disabled = !col.shown;
+    };
     sync();
     return [shown.el, ...cells, h("span", { className: "bt-moves" }, step(-1, "up", "up", i === 0), step(1, "down", "down", i === this.c.columns.length - 1))];
   }
@@ -285,10 +316,16 @@ export class DrillSymbolsDialog {
   private changed = false;
   private readonly list = h("div", { className: "ds-list", role: "listbox", "aria-label": "Holes" });
   private readonly detail = h("fieldset", { className: "dlg-group ds-detail" });
+  private readonly grouping = h("button", { type: "button" });
 
   constructor(private readonly deps: DrillSymbolsDeps) {
     this.shell = new DialogShell("drill-symbols", "Drill Symbols", "OK", () => this.ok(), "drillSymbols");
     this.shell.dialog.classList.add("drill-symbols-dialog");
+    this.grouping.addEventListener("click", async () => {
+      if (!(await this.ok())) return;
+      this.shell.dialog.close("ok");
+      this.deps.grouping();
+    });
     this.list.addEventListener("keydown", (e) => {
       const to = { ArrowDown: this.at + 1, ArrowUp: this.at - 1, Home: 0, End: this.groups.length - 1 }[e.key];
       if (to === undefined) return;
@@ -303,24 +340,20 @@ export class DrillSymbolsDialog {
 
   async open() {
     const d = await this.deps.client.request("sharedcopper.edit.v1.DrillSymbols", {});
-    if (!d.ok) return this.deps.status(d.error ?? "Could not read the board's holes.");
+    if (!d.ok) return this.deps.status(d.error ?? "Could not read the board's holes. Try again.");
     this.d = d;
     this.groups = structuredClone(d.groups);
     this.changed = false;
     this.at = 0;
-    this.freeze = new Switch("Keep these symbols when holes change", d.frozen, () => (this.changed = true));
+    this.freeze = new Switch("Keep these symbols when holes change", d.frozen, () => this.touch());
     this.freeze.el.dataset.control = "freeze";
-    const grouping = h("button", { type: "button", text: "Group Holes By…" });
-    grouping.addEventListener("click", () => {
-      this.shell.dialog.close("cancel");
-      this.deps.grouping();
-    });
+    this.grouping.textContent = "Group Holes By…";
     this.shell.ok.disabled = !this.groups.length;
     this.shell.body.replaceChildren(
       ...(this.groups.length
         ? [this.list, this.detail, this.freeze.el]
-        : [h("p", { className: "dlg-note", text: "The board has no holes yet. Holes from pads and vias appear here." })]),
-      h("div", { className: "bt-links" }, grouping),
+        : [h("p", { className: "dlg-note", text: "This board has no holes yet. Add through-hole pads or vias, then choose their symbols here." })]),
+      h("div", { className: "bt-links" }, this.grouping),
     );
     this.render();
     this.shell.open();
@@ -345,7 +378,7 @@ export class DrillSymbolsDialog {
     const changes: Record<string, unknown> = { "/freeze_assignments": keep };
     if (keep) changes["/assignments"] = Object.fromEntries(this.groups.map((g) => [g.key, { mark: g.mark, shape: g.shape, letter: g.letter.trim(), description: g.description }]));
     const r = await this.deps.session.edit(() => this.deps.client.request("sharedcopper.boardsetup.v1.Set", { kiid: "board-drill-chart", changes: changes as never }));
-    return r.ok ? "" : (r.error ?? "Could not save the drill symbols.");
+    return r.ok ? "" : (r.error ?? "Could not save the drill symbols. Try again.");
   }
 
   /** The holes of the chosen group, on the canvas. */
@@ -357,6 +390,14 @@ export class DrillSymbolsDialog {
     this.shell.dialog.close("ok");
     await this.deps.select(g.items);
     this.deps.status(`${sizeOf(g)}: ${g.items.length} ${g.items.length === 1 ? "item" : "items"} selected`);
+  }
+
+  /** Something changed: the buttons that leave the dialog save it. */
+  private touch() {
+    this.changed = true;
+    this.grouping.textContent = "Save and Group Holes By…";
+    const select = this.detail.querySelector("[data-select]");
+    if (select) select.textContent = "Save and Select Holes";
   }
 
   private choose(i: number, focus = false) {
@@ -392,10 +433,10 @@ export class DrillSymbolsDialog {
           "div",
           { className: "ds-row", role: "option", "aria-selected": String(on), tabindex: on ? "0" : "-1", "data-key": g.key },
           h("span", { className: "ds-mark" }, this.mark(g, g)),
-          h("span", { className: "ds-size" }, h("b", { text: sizeOf(g) }), g.description ? ` ${g.description}` : ""),
+          h("span", { className: "ds-size" }, h("b", { text: sizeOf(g) }), g.description ? h("span", { className: "ds-desc", text: ` · ${g.description}` }) : null),
           h("span", { className: "ds-about", text: aboutOf(g) }),
-          h("span", { className: "ds-count", text: `×${g.sites}` }),
-          twin ? h("span", { className: "ds-same", text: `Same symbol as ${sizeOf(twin)}` }) : null,
+          h("span", { className: "ds-count", text: `${g.sites} ${g.sites === 1 ? "hole" : "holes"}` }),
+          twin ? h("span", { className: "ds-same", text: `Same symbol as ${sizeOf(twin) === sizeOf(g) ? `${sizeOf(twin)} (${aboutOf(twin)})` : sizeOf(twin)}. Choose another mark.` }) : null,
         );
         el.addEventListener("click", () => this.choose(i, true));
         return el;
@@ -408,7 +449,7 @@ export class DrillSymbolsDialog {
   private renderDetail(g: DrillSymbolGroup) {
     // An edited symbol is kept from now on: otherwise the next change to the holes would give out new ones
     const edited = (again = false) => {
-      this.changed = true;
+      this.touch();
       this.shell.error.textContent = "";
       this.freeze.set(true);
       if (again) return this.render();
@@ -447,7 +488,7 @@ export class DrillSymbolsDialog {
       shapes.append(b);
     });
     const text = (key: "letter" | "description", max: number) => {
-      const input = h("input", { type: "text", className: "tp-text", maxlength: String(max), "data-control": key, autocomplete: "off", spellcheck: "false", "aria-label": key === "letter" ? "Letter" : "Description" });
+      const input = h("input", { type: "text", className: "tp-text", maxlength: String(max), "data-control": key, autocomplete: "off", spellcheck: "false", "aria-label": key === "letter" ? "Letter" : "Description", placeholder: key === "letter" ? "1–3 characters" : "Optional note for the chart" });
       input.value = g[key];
       input.addEventListener("input", () => {
         g[key] = input.value;
@@ -455,7 +496,7 @@ export class DrillSymbolsDialog {
       });
       return input;
     };
-    const select = h("button", { type: "button", text: this.changed ? "Save and Select Holes" : "Select Holes" });
+    const select = h("button", { type: "button", "data-select": "", text: this.changed ? "Save and Select Holes" : "Select Holes" });
     select.addEventListener("click", () => void this.selectHoles());
     this.detail.replaceChildren(
       h("legend", { text: `Symbol for ${sizeOf(g)}` }),
