@@ -175,6 +175,8 @@ export class PcbDrawingTool implements ToolHandler {
   layerPair?: [number, number];
   /** The context menu while drawing (tests read its labels). */
   readonly menu: PopupMenu;
+  /** The tool asked for, until the core has it. */
+  private starting: PcbDrawToolName = "";
   private held = false;
   private secondPress = false;
   private pointer: Point = { x: 0, y: 0 };
@@ -204,6 +206,11 @@ export class PcbDrawingTool implements ToolHandler {
     return this.state.tool !== "";
   }
 
+  /** The tool in use, from the moment it is asked for. */
+  get tool() {
+    return this.starting || this.state.tool;
+  }
+
   get inProgress() {
     return !!this.state.inProgress;
   }
@@ -218,6 +225,7 @@ export class PcbDrawingTool implements ToolHandler {
    * (pcbnew takes that as the first point). What was in progress is dropped.
    */
   setTool(tool: PcbDrawToolName, opts: { arcMode?: PcbArcMode; at?: Point; import?: ImportedGraphics } = {}) {
+    this.starting = tool;
     return this.serial(async () => {
       this.motions.clear();
       await this.motions.flush();
@@ -230,6 +238,7 @@ export class PcbDrawingTool implements ToolHandler {
           import: opts.import,
         }),
       );
+      if (this.starting === tool) this.starting = "";
       if (tool && !r.ok) this.events.onMessage?.(r.error ?? "The tool did not start.");
       // A tuning tool from its key picks the track under the pointer at once
       else if (r.ok && opts.at && isTuneTool(tool)) this.motions.push({ ...opts.at, mods: 0 });
@@ -411,7 +420,7 @@ export class PcbDrawingTool implements ToolHandler {
 
   /** The tool ends (another tool, or the page leaves the board). */
   stop() {
-    return this.active ? this.setTool("") : Promise.resolve(this.state);
+    return this.tool ? this.setTool("") : Promise.resolve(this.state);
   }
 
   private pointerEvent(type: "click" | "double", world: Point, mods: number) {

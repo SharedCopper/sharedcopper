@@ -1110,6 +1110,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const startDrawing = (name: PcbDrawToolName, at?: { x: number; y: number }) => {
     setTool("draw");
     void drawing.setTool(name, { at });
+    pointer?.refresh();
   };
   // pcbnew's Import Graphics… (Ctrl+Shift+F): its dialog, then the drawing tool places what it read
   const importDialog = new ImportGraphicsDialog({
@@ -1720,7 +1721,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         box: tool.box && tool.boxMods,
         holding: tool.holding,
         tool: toolName,
-        draw: drawing.state.tool,
+        draw: drawing.tool,
         drawing: !!drawing.state.inProgress,
         handle: pointEditor.hovered || pointEditor.dragging,
         picking: !!picking,
