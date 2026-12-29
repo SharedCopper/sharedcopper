@@ -16,7 +16,7 @@ import type { ChooseFootprint } from "../collab/footprint-chooser";
 import { groupingActions, runGrouping, type GroupingState, type GroupingTool } from "../collab/groups";
 import { PopupMenu } from "../collab/menu";
 import type { CollabSession } from "../collab/session";
-import type { EditResult, SchAttribute, SchCommandName, SchProperties, SchSelectionActions, SchSwapKind } from "../protocol";
+import type { EditResult, SchAttribute, SchCommandName, SchLink, SchProperties, SchSelectionActions, SchSwapKind } from "../protocol";
 import { iconSvg, type IconName } from "../icons";
 import { attachTooltip } from "../tooltip";
 import { PropertyRows, addChooseButton, entry, labelled } from "./property-rows";
@@ -35,6 +35,11 @@ export interface InspectorActions {
   tableProperties(kiid: string): void;
   /** eeschema's Change Symbol… / Update Symbol… (the dialog on the selection). */
   changeSymbols(mode: "change" | "update"): void;
+  /** Follow a link of the selected item (links.ts). */
+  openLink(link: SchLink): unknown;
+  openDatasheet(): unknown;
+  /** eeschema's Assign Netclass…, for the selection's nets. */
+  assignNetClass(): unknown;
   /** Save the selection as a design block (collab/design-block-dialogs.ts). */
   saveDesignBlock(): void;
   /** A symbol's footprint, picked in the chooser. */
@@ -45,8 +50,8 @@ export interface InspectorActions {
   allowPinSwaps(on: boolean): Promise<unknown>;
 }
 
-const SWAPS: [SchSwapKind, string][] = [
-  ["swap", "Swap"],
+const SWAPS: [SchSwapKind, string, key?: string][] = [
+  ["swap", "Swap", "Alt+S"],
   ["swapPins", "Swap Pins"],
   ["swapPinLabels", "Swap Pin Labels"],
   ["swapUnitLabels", "Swap Unit Labels"],
@@ -61,36 +66,52 @@ const ATTRIBUTES: [SchAttribute, string][] = [
   ["dnp", "Do not populate"],
 ];
 
-/** eeschema's align actions, in its menu's order. */
+/** eeschema's align actions, in its menu's order: across, then up and down. */
 export const ALIGN_COMMANDS: [SchCommandName & IconName, string][] = [
-  ["alignLeft", "Align to Left"],
-  ["alignCenterX", "Align to Horizontal Center"],
-  ["alignRight", "Align to Right"],
-  ["alignTop", "Align to Top"],
-  ["alignCenterY", "Align to Vertical Center"],
-  ["alignBottom", "Align to Bottom"],
+  ["alignLeft", "Left"],
+  ["alignCenterX", "Horizontal Center"],
+  ["alignRight", "Right"],
+  ["alignTop", "Top"],
+  ["alignCenterY", "Vertical Center"],
+  ["alignBottom", "Bottom"],
 ];
 
 /** One of what can be done with the selection, beyond moving and turning it. */
 export interface SelectionAction {
   id: string;
   label: string;
+  icon: IconName;
   key?: string;
   run(): unknown;
 }
 
+/** What the selected item leads to. This changes nothing, so someone who only watches has it too. */
+export function linkActions(a: SchSelectionActions, run: InspectorActions): SelectionAction[] {
+  const links = a.links ?? [];
+  const out: SelectionAction[] = links.map((link, i) => ({
+    id: `link:${i}`,
+    label: link.page ? `Go to ${link.label}` : links.length > 1 ? `Open ${link.label}` : "Open Link",
+    icon: link.page ? "sheet" : link.file ? "download" : "newTab",
+    run: () => run.openLink(link),
+  }));
+  if (a.datasheet) out.push({ id: "datasheet", label: "Open Datasheet", icon: "datasheet", key: "D", run: () => run.openDatasheet() });
+  return out;
+}
+
 /** What the selection allows of eeschema's context menus, in the panel (as buttons) and in the menu. */
 export function selectionActions(a: SchSelectionActions, kiids: string[], run: InspectorActions): SelectionAction[] {
-  const out: SelectionAction[] = SWAPS.filter(([kind]) => a[kind]).map(([kind, label]) => ({ id: kind, label, run: () => run.swap(kind) }));
-  if (a.table) out.push({ id: "tableProperties", label: "Table Properties…", key: "E", run: () => run.tableProperties(a.table) });
-  if (a.image) out.push({ id: "imageOutlines", label: "Convert to Outlines…", run: () => run.imageToOutlines(kiids[0]) });
+  const out: SelectionAction[] = SWAPS.filter(([kind]) => a[kind]).map(([kind, label, key]) => ({ id: kind, label, icon: "swap", key, run: () => run.swap(kind) }));
+  if (a.table) out.push({ id: "tableProperties", label: "Table Properties…", icon: "sliders", key: "E", run: () => run.tableProperties(a.table) });
+  if (a.image) out.push({ id: "imageOutlines", label: "Convert to Outlines…", icon: "outline", run: () => run.imageToOutlines(kiids[0]) });
+  if (a.commands.includes("assignNetClass")) out.push({ id: "assignNetClass", label: "Assign Net Class…", icon: "tag", run: () => run.assignNetClass() });
+  out.push(...linkActions(a, run));
   const s = a.symbols > 1 ? "s" : "";
   if (a.symbols > 0) {
-    out.push({ id: "changeSymbols", label: `Change Symbol${s}…`, run: () => run.changeSymbols("change") });
-    out.push({ id: "updateSymbols", label: `Update Symbol${s}…`, run: () => run.changeSymbols("update") });
+    out.push({ id: "changeSymbols", label: `Change Symbol${s}…`, icon: "changeSymbols", run: () => run.changeSymbols("change") });
+    out.push({ id: "updateSymbols", label: `Update Symbol${s}…`, icon: "refresh", run: () => run.changeSymbols("update") });
   }
-  for (const item of groupingActions(run.grouping)) out.push({ id: item.id, label: item.label, key: item.key, run: () => runGrouping(run.grouping, item.id) });
-  if (run.grouping.groups + run.grouping.loose > 0) out.push({ id: "saveDesignBlock", label: "Save as Design Block…", run: () => run.saveDesignBlock() });
+  for (const { id, label, key, icon } of groupingActions(run.grouping)) out.push({ id, label, key, icon: icon ?? "group", run: () => runGrouping(run.grouping, id) });
+  if (run.grouping.groups + run.grouping.loose > 0) out.push({ id: "saveDesignBlock", label: "Save as Design Block…", icon: "designBlock", run: () => run.saveDesignBlock() });
   return out;
 }
 
@@ -173,6 +194,20 @@ export class SchematicInspector {
     return this.apply(() => this.core.request("sharedcopper.schedit.v1.SetProps", { kiid, values: { [name]: value } }));
   }
 
+  /** Edit a field of the one symbol (or sheet, or label) selected: its entry, once it is shown. */
+  async editField(name: string, selection: string[]) {
+    await this.select(selection);
+    const i = this.shown?.fields?.findIndex((f) => f.name === name) ?? -1;
+    const input = this.host.querySelectorAll<HTMLInputElement>(".props-field input")[i];
+    if (!input) {
+      this.status(`Select one symbol to edit its ${name.toLowerCase()}.`);
+      return;
+    }
+    input.scrollIntoView({ block: "nearest" });
+    input.focus();
+    input.select();
+  }
+
   setField(name: string, change: { text?: string; visible?: boolean }) {
     const kiid = this.shown?.kiid;
     if (!kiid) return Promise.resolve(null);
@@ -232,13 +267,15 @@ export class SchematicInspector {
     row.className = "props-align";
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", "Align");
-    for (const [command, label] of ALIGN_COMMANDS) {
+    for (const [command, to] of ALIGN_COMMANDS) {
+      const label = `Align to ${to}`;
       const b = Object.assign(document.createElement("button"), { type: "button", innerHTML: iconSvg(command) });
       b.dataset.action = command;
       b.setAttribute("aria-label", label);
       b.addEventListener("click", () => void this.run!.align(command));
+      b.classList.toggle("group-start", command === "alignTop");
       row.append(b);
-      attachTooltip(b, label, row);
+      attachTooltip(b, label, row, "above");
     }
     return row;
   }
@@ -323,7 +360,7 @@ export class SchematicInspector {
     const row = document.createElement("div");
     row.className = "props-row props-add";
     const name = entry("", async () => undefined);
-    name.input.placeholder = "Field name";
+    name.input.placeholder = "Name";
     name.input.setAttribute("aria-label", "New field name");
     const value = entry("", async () => undefined);
     value.input.placeholder = "Value";

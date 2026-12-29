@@ -222,8 +222,8 @@ In three increments, each merged on its own. What is in them comes from reading 
 
 - **9a, drawing on sheets:** rectangles, circles, ellipses, arcs, curves, polygons, text boxes, tables, and images (also dropped or pasted); points to drag on shapes, sheets, images, text boxes, and tables; Table Properties.
 - **9b1, commands on sheets:** align, align to grid, justify, change type, increment, autoplace fields, lock, break and slice wires, select connection, sheet pins, table rows and columns with CSV, Paste Special, copy as text, select all, and repeat last item.
-- **9b2, the rest on sheets:** rule areas, placing one sheet pin, unfold bus, lasso, interactive delete, assign net class, hyperlinks, datasheet link (`D`), keys for a symbol's reference, value, and footprint (`U`, `V`, `F`), hidden pins and fields.
-- **9c, boards:** unroute, break and fillet tracks, delete a full track, select connection, change track layer, tracks and zones from a selection, swap, pack and move, move with reference, offset, flip the board view, lasso, barcodes, shape modification, edit corners, layer presets and viewports, outline modes, stackup and drill tables, append a board, settings from another board, repeat layout, geographical reannotation, and the rest of the zone and teardrop tools. Also what M13 left: VRML and IDF export, bounding boxes, and missing model markers. Pin and gate swaps belong to the router's thread.
+- **9b2, the rest on sheets:** rule areas, placing one sheet pin, unfold bus, lasso, assign net class, links, datasheet (`D`), keys for a symbol's reference, value, and footprint (`U`, `V`, `F`), hidden pins and fields.
+- **9c, boards:** the 90° mode for zones, unroute, break and fillet tracks, delete a full track, select connection, change track layer, tracks and zones from a selection, swap, pack and move, move with reference, offset, flip the board view, lasso, barcodes, shape modification, edit corners, layer presets and viewports, outline modes, stackup and drill tables, append a board, settings from another board, repeat layout, geographical reannotation, and the rest of the zone and teardrop tools. Also what M13 left: VRML and IDF export, bounding boxes, and missing model markers. Pin and gate swaps belong to the router's thread.
 
 ### Decisions in 9a
 
@@ -258,10 +258,33 @@ In three increments, each merged on its own. What is in them comes from reading 
 - [x] KiCad patches 0174 and 0175; the core's commands
 - [x] The page: menu, keys, align buttons
 - [x] Guide, shortcuts, browser steps (`sheet-drawing` D12 to D16), a core test (`sch-commands-smoke`), gate step
-- [ ] Gemini review
+- [x] Gemini review. Taken: a hint with Cancel while a key's move goes on, a Paste Special menu that says what each choice does, icons for every command, Break and Slice next to the moves, plainer names, guide wording. Not taken: another word for a symbol's "Reference" field (it is the field's name in the file)
+- [ ] The gate, merge
+
+### Decisions in 9b2
+
+- No tool for clicking items away one by one: `Delete` already deletes the item under the pointer, the right-click menu has Delete, and on a phone you select, then delete.
+- The lasso is a way for the Select tool to drag, so it stays on after another tool ends. Clockwise takes what is inside, counterclockwise what it touches, as in KiCad.
+- Unfold Bus is in the bus's menu, with its nets, instead of a tool that then asks for one.
+- Assign Net Class writes Schematic Setup's assignments, through the same code, so the board gets them too.
+- Hidden pins and fields are this browser's setting, not the project's: nobody else sees them.
+- A link opens in a new tab without access to ours; a link to a sheet shows the sheet; a datasheet kept in the schematic is downloaded.
+- A rule area follows the 90° mode (KiCad draws it at 45° then). That mode closed a polygon over its own sides, on boards too: patch 0177.
+- A menu in a dialog may reach past the dialog's edge (`PopupMenu` keeps it in the window), so it no longer covers its own button.
+
+### Steps in 9b2
+
+- [x] KiCad patches 0176 and 0177; the core's commands, links, lasso
+- [x] The page: tools, menu, keys, the net class dialog, View
+- [x] Guide, shortcuts, browser steps (`sheet-drawing` D17 to D22), more of `sch-commands-smoke`, gate map
+- [x] Gemini review. Taken: a hint for the lasso with what each direction selects, only Cancel until an unfolded label is placed, the sheet pin's name in its hint, the View button pressed while something hidden shows, a tidier net class dialog, wording. Not taken: a scroll cue for the toolbar (its edge fades already)
 - [ ] The gate, merge
 
 ## Findings
+
+- Five core tests counted a failed check as passed when its details had `ok: true` in them (collab, mcad, router, tuning, zones). Fixed; none had hidden a failure.
+- A push is refused when a commit in it adds a private name, plans included: check `git diff` for them before a commit.
+- Undo of a net class change on the schematic leaves the board's copy as it was. It was so before Assign Net Class: `ISSUES.md`.
 
 - A right-click on one via of a stitched area took the whole area: M12 e's groups treated the area as an ordinary group. Fixed before it was merged (`selection.cpp`); the `via-stitch` test caught it.
 
@@ -269,7 +292,7 @@ In three increments, each merged on its own. What is in them comes from reading 
 - A Zoom to Fit right after a panel came or went fitted the canvas's old size. `BoardView.fit()` now tells the Worker the size first; the board editor has it too.
 - KiCad's reader ignores a chosen drill format when the file's header gives the units, so Drill File Format is offered only for what a file leaves out.
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
-- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0175 is the last patch).
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0177 is the last patch).
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.

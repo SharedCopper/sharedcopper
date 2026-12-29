@@ -8,8 +8,8 @@ import type { CoreClient } from "../client";
 import { PopupMenu, type MenuEntry, type MenuItem } from "../collab/menu";
 import type { IconName } from "../icons";
 import { shownKey } from "../shortcut-key";
-import type { PasteAnnotations, SchCommandName } from "../protocol";
-import { ALIGN_COMMANDS, selectionActions, type InspectorActions } from "./inspector";
+import type { PasteAnnotations, SchBusMember, SchCommandName, SchOfferName } from "../protocol";
+import { ALIGN_COMMANDS, linkActions, selectionActions, type InspectorActions } from "./inspector";
 import { PASTE_CHOICES, READING_COMMANDS, REPEAT_KEY, type SchematicTools } from "./tools";
 
 type Point = { x: number; y: number };
@@ -25,33 +25,44 @@ const CHANGE_TO: [SchCommandName, string, IconName][] = [
   ["toLabel", "Label", "label"],
   ["toGlobalLabel", "Global Label", "globalLabel"],
   ["toHierLabel", "Hierarchical Label", "hierLabel"],
-  ["toDirectiveLabel", "Directive Label", "classLabel"],
+  ["toDirectiveLabel", "Net Class Directive", "classLabel"],
   ["toText", "Text", "text"],
   ["toTextBox", "Text Box", "textBox"],
 ];
 
-/** What is done with a table's cells, in the menu's groups. */
-const TABLE: [SchCommandName, string][][] = [
+/** What is done with a table's cells, in the menu's groups; for a single row or column its own name. */
+const TABLE: [SchCommandName, string, one?: string][][] = [
   [
     ["addRowAbove", "Insert Row Above"],
     ["addRowBelow", "Insert Row Below"],
-    ["addColBefore", "Insert Column Before"],
-    ["addColAfter", "Insert Column After"],
+    ["addColBefore", "Insert Column Left"],
+    ["addColAfter", "Insert Column Right"],
   ],
   [
     ["mergeCells", "Merge Cells"],
     ["unmergeCells", "Unmerge Cells"],
   ],
   [
-    ["selectRows", "Select Rows"],
-    ["selectColumns", "Select Columns"],
+    ["selectRows", "Select Rows", "Select Row"],
+    ["selectColumns", "Select Columns", "Select Column"],
     ["selectTable", "Select Table"],
+    ["exportTableCsv", "Download as CSV"],
   ],
-  [["exportTableCsv", "Download as CSV"]],
   [
-    ["deleteRows", "Delete Rows"],
-    ["deleteColumns", "Delete Columns"],
+    ["deleteRows", "Delete Rows", "Delete Row"],
+    ["deleteColumns", "Delete Columns", "Delete Column"],
   ],
+];
+
+/** What is shown on this browser's sheets besides what a print has. */
+export interface SheetView {
+  hiddenPins: boolean;
+  hiddenFields: boolean;
+}
+
+export const VIEW_CHOICES: [keyof SheetView, string][] = [
+  ["hiddenPins", "Show Hidden Pins"],
+  ["hiddenFields", "Show Hidden Fields"],
 ];
 
 export interface SheetMenuDeps {
@@ -59,6 +70,7 @@ export interface SheetMenuDeps {
   tools: SchematicTools;
   readOnly(): boolean;
   selection: InspectorActions;
+  view: { shown: SheetView; toggle(what: keyof SheetView): void };
 }
 
 export class SheetContextMenu {
@@ -88,7 +100,7 @@ export class SheetContextMenu {
       if (items.length && items.at(-1) !== "separator") items.push("separator");
     };
     const a = await core.request("sharedcopper.schselect.v1.Actions", {});
-    const offers = (id: SchCommandName | "break" | "slice") => a.ok && a.commands.includes(id) && (editable || READING_COMMANDS.has(id));
+    const offers = (id: SchOfferName) => a.ok && a.commands.includes(id) && (editable || READING_COMMANDS.has(id));
     const command = (id: SchCommandName, label: string, icon?: IconName, key = "") => entry(id, label, () => tools.command(id), icon, key);
     const offer = (id: SchCommandName, label: string, icon?: IconName, key = "") => {
       if (offers(id)) items.push(command(id, label, icon, key));
@@ -105,41 +117,52 @@ export class SheetContextMenu {
     if (some && editable) {
       add("move", "Move", "M", () => tools.moveKey("move", tools.pointer), "move");
       add("drag", "Drag", "G", () => tools.moveKey("drag", tools.pointer), "drag");
-      if (offers("break")) add("break", "Break Wire", "", () => tools.moveKey("break", world), "breakWire");
-      if (offers("slice")) add("slice", "Slice Wire", "", () => tools.moveKey("slice", world), "sliceWire");
       add("rotateCcw", "Rotate Counterclockwise", "R", () => tools.rotate(false), "rotateCcw");
       add("rotateCw", "Rotate Clockwise", "Shift+R", () => tools.rotate(true), "rotateCw");
       add("mirrorH", "Mirror Horizontally", "X", () => tools.mirror(false), "mirrorH");
       add("mirrorV", "Mirror Vertically", "Y", () => tools.mirror(true), "mirrorV");
       line();
+      if (offers("break")) add("break", "Break", "", () => tools.moveKey("break", world), "breakWire");
+      if (offers("slice")) add("slice", "Slice", "", () => tools.moveKey("slice", world), "sliceWire");
+      if (a.unfold) {
+        const bus = tools.selection[0];
+        const member = (m: SchBusMember): MenuEntry =>
+          "members" in m
+            ? { id: `bus:${m.label}`, label: m.label, submenu: m.members.map(member) }
+            : entry(`unfold:${m.net}`, m.label, () => tools.drawing.startAt("wire", world, { unfold: { bus, net: m.net } }));
+        submenu("unfold", "Unfold Bus", "unfoldBus", a.unfold.map(member));
+      }
       if (offers("alignLeft")) {
         const aligns: MenuItem[] = ALIGN_COMMANDS.map(([id, label]) => command(id, label, id));
         aligns.splice(3, 0, "separator");
-        submenu("align", "Align", "alignLeft", [...aligns, "separator", command("alignToGrid", "Align to Grid", "alignGrid")]);
+        submenu("align", "Align", "alignLeft", [...aligns, "separator", command("alignToGrid", "Grid", "alignGrid")]);
       } else offer("alignToGrid", "Align to Grid", "alignGrid");
       if (offers("justifyLeft")) {
         const now = JUSTIFY.find(([id]) => id.toLowerCase() === `justify${a.justify}`)?.[0];
         submenu("justify", "Justify", now ?? "justifyLeft", JUSTIFY.map(([id, label]) => ({ ...command(id, label, id), checked: id === now })));
       }
-      submenu("changeTo", "Change To", "swap", CHANGE_TO.filter(([id]) => offers(id)).map(([id, label, icon]) => command(id, label, icon)));
+      submenu("changeTo", "Change To", "changeTo", CHANGE_TO.filter(([id]) => offers(id)).map(([id, label, icon]) => command(id, label, icon)));
       offer("autoplaceFields", "Autoplace Fields", "sparkles", "O");
       offer("increment", "Increase Number", "plus");
       offer("decrement", "Decrease Number", "minus");
-      offer("placeSheetPins", "Place Missing Sheet Pins", "syncPins");
+      if (offers("placeSheetPin")) add("placeSheetPin", "Place Sheet Pin", "", () => tools.drawing.startAt("sheetPin", world, { sheet: tools.selection[0] }), "sheetPin");
+      offer("placeSheetPins", "Place All Missing Sheet Pins", "syncPins");
       offer("cleanupSheetPins", "Remove Unmatched Sheet Pins", "syncPins");
     }
     if (offers("selectTable")) {
       const groups = TABLE.map((group) => group.filter(([id]) => offers(id)));
+      const single = (id: SchCommandName) => a.cells?.[id.endsWith("Rows") ? "rows" : "cols"] === 1;
       submenu("table", "Table", "table", groups.filter((g) => g.length).flatMap((g, i): MenuItem[] => [
         ...(i ? (["separator"] as const) : []),
-        ...g.map(([id, label]) =>
-          id === "exportTableCsv" ? entry(id, label, () => tools.downloadTable(), "download") : { ...command(id, label), danger: id.startsWith("delete") },
+        ...g.map(([id, label, one]) =>
+          id === "exportTableCsv" ? entry(id, label, () => tools.downloadTable()) : { ...command(id, one && single(id) ? one : label), danger: id.startsWith("delete") },
         ),
       ]));
-    }
-    line();
+      if (!editable) line();
+    } else line();
+    if (!editable) for (const { id, label, icon, key, run } of linkActions(a, this.d.selection)) add(id, label, key ?? "", run, icon);
     if (some && editable && a.ok) {
-      for (const { id, label, key, run } of selectionActions(a, tools.selection, this.d.selection)) add(id, label, key ?? "", run);
+      for (const { id, label, icon, key, run } of selectionActions(a, tools.selection, this.d.selection)) add(id, label, key ?? "", run, icon);
       offer("lock", "Lock", "lock");
       offer("unlock", "Unlock", "unlock");
       line();
@@ -153,11 +176,16 @@ export class SheetContextMenu {
     if (offers("copyAsText")) add("copyAsText", "Copy as Text", "Ctrl+Shift+C", () => tools.copyAsText(), "text");
     if (editable) {
       add("paste", "Paste", "Ctrl+V", () => tools.paste(), "paste");
-      submenu("pasteSpecial", "Paste Special", "paste", PASTE_CHOICES.map(([id, label]) => entry(`paste-${id}`, label, () => tools.paste(undefined, id as PasteAnnotations))));
+      submenu("pasteSpecial", "Paste Special", "pasteSpecial", PASTE_CHOICES.map(([id, label]) => entry(`paste-${id}`, label, () => tools.paste(undefined, id as PasteAnnotations))));
     }
     if (some && editable) {
       add("duplicate", "Duplicate", "Ctrl+D", () => tools.duplicate(), "duplicate");
       add("delete", "Delete", "Delete", () => tools.remove(), "trash", true);
+    }
+    if (!some) {
+      line();
+      const { shown, toggle } = this.d.view;
+      submenu("view", "View", "eye", VIEW_CHOICES.map(([id, label]) => ({ ...entry(`view:${id}`, label, () => toggle(id)), checked: shown[id] })));
     }
     if (items.at(-1) === "separator") items.pop();
     if (items.length) this.menu.open({ at: css, label: "Edit", items, onChoose: (id) => void runs.get(id)!() });

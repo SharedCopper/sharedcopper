@@ -33,11 +33,10 @@ class Choice<T extends string> {
     this.menu = new PopupMenu(dialog);
     this.el.addEventListener("click", () => {
       const r = this.el.getBoundingClientRect();
-      const d = dialog.getBoundingClientRect();
       const closed = () => this.el.setAttribute("aria-expanded", "false");
       this.el.setAttribute("aria-expanded", "true");
       this.menu.open({
-        at: { x: r.left - d.left, y: r.bottom - d.top + dialog.scrollTop + 2 },
+        at: { x: r.left, y: r.bottom + 2 },
         label: name,
         returnFocus: this.el,
         items: items(),

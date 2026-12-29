@@ -2743,7 +2743,8 @@ body.showing-3d .layers-section {
   box-shadow: var(--shadow);
 }
 
-body > .popup-menu {
+body > .popup-menu,
+dialog > .popup-menu {
   position: fixed;
 }
 
@@ -4905,6 +4906,15 @@ dialog::backdrop {
   gap: 4px;
 }
 
+.props-align > .group-start {
+  margin-left: 8px;
+}
+
+/* Three short choices stay on one row */
+.props-row .segmented.wrap:not(.stack) button {
+  padding-inline: 4px;
+}
+
 .props-align > button {
   flex: 1;
   display: grid;
@@ -4971,6 +4981,12 @@ dialog::backdrop {
   display: grid;
   gap: 4px;
   min-width: 0;
+}
+
+.assign-net-class-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .setup-label {

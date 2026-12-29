@@ -28,6 +28,7 @@ const DUPLICATE = box(5.5, 5.5, 8, 8, 1.4) + line("M3.5 10.5H3a1 1 0 0 1-1-1V3a1
 export const ICONS = {
   // ---- The editors' tools (a pointer has the same drawing: pointers/art.ts)
   select: line("M3.5 2.5 12.5 8l-4 1.2L6.8 13z"),
+  lasso: `<path d="M6.2 10C3.8 9.6 2 8.2 2 6.4 2 4.1 4.7 2.3 8 2.3s6 1.8 6 4.1-2.7 4.1-6 4.1" stroke-dasharray="2.2 2.4"/>` + ring(6.2, 11, 1.5) + line("M5.3 12.3c-.4 1-1.4 1.4-2.5 1.3"),
   route: ring(3.7, 12.3, 1.7) + ring(12.3, 3.7, 1.7) + line("M5 11 8 8h2.2L11 5"),
   zone: `<path d="M3 4 12 2.8l1.2 9L4.3 13.2z" ${TINT}/>`,
   ruleArea: line("M3 4 12 2.8l1.2 9L4.3 13.2zM6.4 6.4l3.4 3.4M9.8 6.4 6.4 9.8"),
@@ -71,6 +72,7 @@ export const ICONS = {
   wire: line("M3 12h5V4h5.5") + dot(3, 12, 1.8),
   bus: `<path d="M3 12h5V4h5" stroke-width="2.8"/>`,
   busEntry: `<path d="M3.6 3v10" stroke-width="2.8"/>` + line("M4.2 10.4 8 6.5h6"),
+  unfoldBus: `<path d="M3.6 2.4v11.2" stroke-width="2.8"/>` + line("M4.2 8.2 6.8 5.4H14M4.2 13 6.8 10.2H14"),
   noConnect: line("M1.8 8h8.4M7.2 5l6 6M13.2 5l-6 6"),
   junction: line("M2 8h12M8 8v6") + dot(8, 8, 2.6),
   label: line("M2 13.5h12M5 10.2l3-7.6 3 7.6M6.1 7.6h3.8"),
@@ -80,6 +82,7 @@ export const ICONS = {
   symbol: line("M4.8 3v10L12 8zM1.8 5.8h3M1.8 10.2h3M12 8h2.2"),
   power: line("M8 2v6.5M2.5 8.5h11M4.8 11.2h6.4M7 13.9h2"),
   sheet: box(2, 2.8, 12, 10.4) + line("M2 6.4h3M2 9.6h3"),
+  sheetPin: `<path d="M6.5 13.2h6a1 1 0 0 0 1-1V3.8a1 1 0 0 0-1-1h-6" ${DASH}/>` + line("M6.5 2.4v11.2M1.8 8h4.7M9.9 5.6 6.5 8l3.4 2.4"),
   pageSettings: box(2, 2.8, 12, 10.4) + line("M8 13.2V9.6h6"),
   everySheet: box(4.8, 2, 9.2, 7.6) + line("M11.2 12H3.4a1 1 0 0 1-1-1V5.2M8.6 14H1.6"),
   pin: ring(3.7, 8, 1.9) + line("M5.6 8h7M12.6 3.4v9.2"),
@@ -93,6 +96,7 @@ export const ICONS = {
   cut: ring(4.4, 12, 1.9) + ring(11.6, 12, 1.9) + line("M5.5 10.4 11.2 2.5M10.5 10.4 4.8 2.5"),
   copy: DUPLICATE,
   paste: box(3, 3.3, 10, 10.7, 1.4) + line("M6 3.3V2.6a.6.6 0 0 1 .6-.6h2.8a.6.6 0 0 1 .6.6v.7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1M5.8 8h4.4M5.8 11h4.4"),
+  pasteSpecial: box(3, 3.3, 10, 10.7, 1.4) + line("M6 3.3V2.6a.6.6 0 0 1 .6-.6h2.8a.6.6 0 0 1 .6.6v.7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1M5.4 7.9h5.2M5.4 11.1h5.2") + dot(9.1, 7.9, 1.4) + dot(6.9, 11.1, 1.4),
   duplicate: DUPLICATE + line("M9.5 7.8v3.4M7.8 9.5h3.4"),
   trash: line("M2.8 4.5h10.4M6 4.5V3.2a.7.7 0 0 1 .7-.7h2.6a.7.7 0 0 1 .7.7v1.3M4.2 4.5l.6 8a1 1 0 0 0 1 1h4.4a1 1 0 0 0 1-1l.6-8"),
   edit: PENCIL,
@@ -106,6 +110,7 @@ export const ICONS = {
   flip: `<path d="M8 2v12" ${DASH}/>` + line("M5.2 4.4v7.2H2z") + `<path d="M10.8 4.4v7.2H14z" ${TINT}/>`,
   lock: box(3.5, 7, 9, 6.5, 1.5) + line("M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"),
   unlock: box(3.5, 7, 9, 6.5, 1.5) + line("M5.5 7V5.2a2.5 2.5 0 0 1 4.7-1.2"),
+  changeTo: box(2, 2, 5.4, 5.4) + ring(11.3, 11.3, 2.7) + line("M10 4.4h1.6v2.4M9.9 5.4l1.7 1.6 1.7-1.6"),
   swap: line("M3 5.3h10M10.5 2.8 13 5.3l-2.5 2.5M13 10.7H3M5.5 8.2 3 10.7l2.5 2.5"),
   clarify: dot(3.4, 4.2) + dot(3.4, 8) + dot(3.4, 11.8) + line("M6.8 4.2h6.7M6.8 8h6.7M6.8 11.8h6.7"),
   outline: box(2.2, 2.2, 11.6, 11.6) + `<rect x="5.6" y="5.6" width="4.8" height="4.8" rx="0.5" ${DASH}/>`,
@@ -149,6 +154,7 @@ export const ICONS = {
   search: ring(7, 7, 4.4) + line("M10.3 10.3 13.6 13.6"),
   netNav: line("M2 8h4.6M6.6 3.4v9.2M6.6 3.4h4M6.6 8h4M6.6 12.6h4") + dot(12.4, 3.4, 1.6) + dot(12.4, 8, 1.6) + dot(12.4, 12.6, 1.6),
   plot: line("M4.6 5.8V2.2h6.8v3.6M4.6 11.2H3.4A1.4 1.4 0 0 1 2 9.8V7.2a1.4 1.4 0 0 1 1.4-1.4h9.2A1.4 1.4 0 0 1 14 7.2v2.6a1.4 1.4 0 0 1-1.4 1.4h-1.2") + box(4.6, 9, 6.8, 5, 0.6),
+  datasheet: line("M9.2 2H4.4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h7.2a1 1 0 0 0 1-1V5.4zM9.2 2v3.4h3.4M6 8.3h4M6 11h4"),
   netlist: line("M8.5 2H4.2a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h2.6M8.5 2l4 4v1.6M8.5 2v3a1 1 0 0 0 1 1h3M8.4 11.4h5.4M11.9 9.4l2 2-2 2"),
 
   // ---- The board's toolbar and menus

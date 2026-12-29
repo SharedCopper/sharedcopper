@@ -13,10 +13,10 @@
 //   D8  someone else's edit arrives while a shape is being drawn, and the shape goes on; a table holds edits back
 //   D9  the tool goes on, on another sheet
 //   D10 watching only: no points, and only what changes nothing in the menu
-//   D11 phone width (390 px): a rectangle by taps, and a submenu
+//   D11 phone width (390 px): a rectangle by taps
 //   D12 Align from the menu and from the panel's buttons, for several items
 //   D13 Change To and Justify on a label; O, and Insert to repeat it
-//   D14 Break Wire and Slice Wire from the menu; Ctrl+4 takes the whole connection
+//   D14 Break and Slice from the menu; Ctrl+4 takes the whole connection
 //   D15 a table's rows and columns from the menu, and its CSV file
 //   D16 Ctrl+Shift+V asks about the designators; Ctrl+A, Ctrl+Shift+A, Ctrl+Shift+C
 //
@@ -519,7 +519,7 @@ try {
     await key(alice, "Delete");
     checks["Delete: a corner less"] = (await points(alice))?.at.length === n && (await items(alice, "SCH_SHAPE")).some((i) => i.kiid === poly.kiid);
     info.empty = await menu(70, 60);
-    checks["on nothing: what empty paper has"] = info.empty.join() === "Select All,Paste,Paste Special";
+    checks["on nothing: what empty paper has"] = info.empty.join() === "Select All,Paste,Paste Special,View";
     await key(alice, "Escape");
     step("D6 a polygon's corners from the menu, and Delete on one", checks, info);
   }
@@ -803,6 +803,8 @@ try {
     await alice.page.mouse.move(to.x, to.y, { steps: 4 });
     await alice.page.waitForTimeout(250);
     await shot(alice, "break");
+    info.hint = await hint(alice);
+    checks["the hint has the next click, and Cancel"] = /Break: Click to place the new corner/.test(info.hint) && /Cancel/.test(info.hint);
     await click(alice, x, y + 10);
     await settled(alice, bob);
     info.broken = [n, (await wires()).length];
@@ -817,7 +819,7 @@ try {
     await alice.page.mouse.move(to.x, to.y, { steps: 4 });
     await key(alice, "Escape");
     checks["Esc: not sliced"] = (await wires()).length === n && (await seq(alice)) === s0 + 2;
-    step("D14 Break Wire, Slice Wire, and the whole connection", checks, info);
+    step("D14 Break, Slice, and the whole connection", checks, info);
   }
 
   if (runs("D15")) {
@@ -888,6 +890,259 @@ try {
     info.text = await ev(alice, () => navigator.clipboard.readText());
     checks["Ctrl+Shift+C: its text"] = info.text === "Rev B only";
     step("D16 Paste Special, Select All, and Copy as Text", checks, info);
+  }
+
+  const toolsOf = (p) => ev(p, () => ({ selection: [...window.sharedcopper.project.tools.selection], holding: window.sharedcopper.project.tools.holding, lasso: window.sharedcopper.project.tools.lasso }));
+  /** A bus down the sheet from (dx, dy) with its label on it: the bus. */
+  const bus = async (label, dx, dy) =>
+    (await place("SCH_LINE", `(bus (pts (xy 50.8 50.8) (xy 50.8 76.2)) (stroke (width 0) (type default)) ${uuid()})\n(label "${label}" (at 50.8 50.8 90) ${FONT} ${uuid()})`, dx, dy))[0];
+
+  if (runs("D17")) {
+    const checks = {};
+    const info = {};
+    await view(alice);
+    const areas = () => items(alice, "SCH_RULE_AREA");
+    const [before, s0] = [await areas(), await seq(alice)];
+    await tool(alice, "ruleArea");
+    info.hints = [await hint(alice)];
+    await click(alice, -20, 40);
+    await click(alice, -5, 40);
+    info.hints.push(await hint(alice));
+    await click(alice, -5, 50);
+    await shot(alice, "rule-area");
+    await alice.page.click('#sch-draw-hint button:has-text("Finish")');
+    await idle(alice);
+    await settled(alice, bob);
+    const [one] = added(before, await areas());
+    checks["one rule area, one group"] = !!one && (await seq(alice)) === s0 + 1 && (await same(one.kiid, alice, bob));
+    checks["the tool goes on"] = (await state(alice)).tool === "ruleArea" && /first corner/.test(info.hints[0]) && /Finish/.test(info.hints[1]);
+    await tool(alice, "");
+    checks["in the file"] = rootOf(await download(project)).includes("(rule_area");
+    step("D17 a rule area from the toolbar", checks, info);
+  }
+
+  if (runs("D18")) {
+    const checks = {};
+    const info = {};
+    await view(alice);
+    const b = await bus("DATA[0..2]", -60, 15);
+    const [x, y] = await middle(b.kiid);
+    const labels = await items(alice, "SCH_LABEL");
+    const s0 = await seq(alice);
+    await select(alice, [b.kiid]);
+    await click(alice, x, y, { button: "right" });
+    await alice.page.waitForSelector(".popup-menu", { timeout: 5000 });
+    await alice.page.locator('.popup-menu [data-id="unfold"]').click();
+    await alice.page.waitForTimeout(250);
+    info.members = await alice.page.locator(".popup-menu").last().locator("[role=menuitem]").evaluateAll((all) => all.map((e) => e.dataset.label));
+    await shot(alice, "unfold-menu");
+    await alice.page.locator(".popup-menu").last().locator('[data-label="DATA1"]').click();
+    await alice.page.waitForTimeout(300);
+    const to = await pt(alice, x + 8, y + 3);
+    await alice.page.mouse.move(to.x, to.y, { steps: 4 });
+    await alice.page.waitForTimeout(200);
+    info.hint = await hint(alice);
+    checks["only Cancel until the label is placed"] = /wire\s+Cancel$/.test(info.hint.trim());
+    checks["the hint says what the click does"] = /Unfold Bus: Click to place the label/.test(info.hint) && (await state(alice)).unfolding === true;
+    await shot(alice, "unfold");
+    await click(alice, x + 8, y + 3, { quick: true });
+    await alice.page.waitForTimeout(200);
+    await click(alice, x + 16, y + 3, { quick: true });
+    await alice.page.waitForTimeout(200);
+    await alice.page.keyboard.press("End");
+    await alice.page.waitForTimeout(200);
+    await settled(alice, bob);
+    const made = added(labels, await items(alice, "SCH_LABEL"));
+    checks["the members are in the menu"] = info.members.filter((m) => /^DATA/.test(m)).join() === "DATA0,DATA1,DATA2";
+    checks["the member's label, one group, with Bob"] = made.length === 1 && (await says(bob, made[0].kiid, "DATA1")) && (await seq(alice)) === s0 + 1;
+    checks["back to Select"] = (await state(alice)).tool === "";
+    await shot(alice, "unfolded");
+    step("D18 Unfold Bus from its menu", checks, info);
+  }
+
+  if (runs("D19")) {
+    const checks = {};
+    const info = {};
+    await view(alice, { x: AT.x, y: AT.y + 60 * MM });
+    const at = (dx, dy) => [dx, dy + 60];
+    const three = [await rectangle(alice, ...at(-60, 0), ...at(-55, 5)), await rectangle(alice, ...at(-50, 0), ...at(-45, 5)), await rectangle(alice, ...at(-60, 10), ...at(-55, 15))].map((r) => r.kiid);
+    await key(alice, "Escape");
+    await alice.page.click('#sch-draw [data-tool="lasso"]');
+    await idle(alice);
+    // Around the first and the third, past the second
+    const path = [at(-62, -2), at(-53, -2), at(-53, 7), at(-52, 17), at(-62, 17), at(-62, 0)];
+    const [first, ...rest] = await Promise.all(path.map((p) => pt(alice, ...p)));
+    await alice.page.mouse.move(first.x, first.y);
+    await alice.page.mouse.down();
+    await alice.page.mouse.move(first.x + 8, first.y, { steps: 2 });
+    await alice.page.waitForTimeout(150);
+    for (const p of rest) await alice.page.mouse.move(p.x, p.y, { steps: 8 });
+    await alice.page.waitForTimeout(200);
+    await shot(alice, "lasso");
+    await alice.page.mouse.up();
+    await alice.page.waitForTimeout(400);
+    info.lasso = await toolsOf(alice);
+    checks["the hint has both ways to turn"] = /clockwise.*counterclockwise.*\s+Done$/s.test((await hint(alice)).trim());
+    checks["what the lasso goes around"] = info.lasso.selection.join() === [three[0], three[2]].sort().join();
+    checks["the tool is pressed, and Select isn't"] =
+      (await alice.page.locator('#sch-draw [data-tool="lasso"]').getAttribute("aria-pressed")) === "true" && (await alice.page.locator('#sch-draw [data-tool=""]').getAttribute("aria-pressed")) === "false";
+    await tool(alice, "wire");
+    await key(alice, "Escape");
+    checks["still the lasso after another tool"] = (await toolsOf(alice)).lasso && (await alice.page.locator('#sch-draw [data-tool="lasso"]').getAttribute("aria-pressed")) === "true";
+    await alice.page.click('#sch-draw-hint button:has-text("Done")');
+    checks["Done: a box again, no hint"] = !(await toolsOf(alice)).lasso && (await alice.page.locator("#sch-draw-hint").isHidden());
+    await alice.page.click('#sch-draw [data-tool="lasso"]');
+    await tool(alice, "");
+    checks["Select: a box again"] = !(await toolsOf(alice)).lasso;
+    step("D19 the lasso selects what it goes around", checks, info);
+  }
+
+  if (runs("D20")) {
+    const checks = {};
+    const info = {};
+    const [root, child] = await ev(alice, () => window.sharedcopper.project.pane.sheets.map((s) => ({ path: s.path, name: s.name })));
+    const show = (path) => ev(alice, (p) => window.sharedcopper.project.pane.showSheet(p), path);
+    await show(child.path);
+    await view(alice);
+    await place("SCH_HIERLABEL", ["CLK", "RST"].map((s, i) => `(hierarchical_label "${s}" (shape input) (at 50.8 ${50.8 + i * 5.08} 0) (effects (font (size 1.27 1.27)) (justify left)) ${uuid()})`).join("\n"), 0, 0);
+    await show(root.path);
+    const all = await items(alice, "SCH_SHEET");
+    let sheet = null;
+    for (const s of all) if (await says(alice, s.kiid, child.name)) sheet = s.kiid;
+    const [bx, by, bw, bh] = await boxOf(sheet);
+    await view(alice, { x: bx + bw / 2, y: by + bh / 2 });
+    const at = (fx, fy) => [(bx + bw * fx - AT.x) / MM, (by + bh * fy - AT.y) / MM];
+    const s0 = await seq(alice);
+    await select(alice, [sheet]);
+    await choose(...at(0.5, 0.5), "placeSheetPin");
+    await alice.page.waitForTimeout(300);
+    const near = await pt(alice, ...at(0.02, 0.4));
+    await alice.page.mouse.move(near.x, near.y, { steps: 4 });
+    await alice.page.waitForTimeout(200);
+    info.hint = await hint(alice);
+    await shot(alice, "sheet-pin");
+    await click(alice, ...at(0.02, 0.4), { quick: true });
+    await alice.page.waitForTimeout(400);
+    info.after = await state(alice);
+    checks["the hint names the pin"] = /place CLK/.test(info.hint) && info.after.pin === "RST";
+    checks["the next pin follows"] = info.after.tool === "sheetPin" && info.after.placing;
+    await click(alice, ...at(0.98, 0.6), { quick: true });
+    await alice.page.waitForTimeout(400);
+    await settled(alice, bob);
+    info.status = await status(alice);
+    checks["the last one ends the tool"] = (await state(alice)).tool === "" && /have sheet pins/.test(info.status);
+    checks["two pins, two groups, with Bob"] = (await seq(alice)) === s0 + 2 && (await says(bob, sheet, "CLK")) && (await says(bob, sheet, "RST"));
+    await shot(alice, "sheet-pins");
+    step("D20 the sheet's missing pins, one after another", checks, info);
+  }
+
+  if (runs("D21")) {
+    const checks = {};
+    const info = {};
+    await view(alice);
+    const settings = (p) => ev(p, () => window.sharedcopper.project.setup.load().then((r) => r.pages["net-settings"]));
+    const b = await bus("ADDR[0..3]", -40, 15);
+    await choose(...(await middle(b.kiid)), "assignNetClass");
+    await alice.page.waitForSelector("#assign-net-class[open]", { timeout: 5000 });
+    info.pattern = await alice.page.locator("#assign-net-class input").inputValue();
+    await alice.page.waitForTimeout(200);
+    await shot(alice, "net-class-none");
+    // No class but Default yet: Schematic Setup has them
+    await alice.page.click('#assign-net-class button:has-text("Edit Net Classes")');
+    await alice.page.waitForSelector("#sch-setup:not([hidden])", { timeout: 5000 });
+    await alice.page.click('#sch-setup button:has-text("Add Net Class")');
+    const name = alice.page.locator('#sch-setup li[data-netclass^="Untitled"] input').first();
+    await name.fill("Fast");
+    await alice.page.keyboard.press("Tab");
+    await alice.page.click('#sch-setup button:has-text("Apply")');
+    await idle(alice);
+    await settled(alice, bob);
+    info.classes = Object.keys((await settings(alice)).classes ?? {});
+    const s0 = await seq(alice);
+    await choose(...(await middle(b.kiid)), "assignNetClass");
+    await alice.page.waitForSelector("#assign-net-class[open]", { timeout: 5000 });
+    await alice.page.waitForTimeout(200);
+    await alice.page.click("#assign-net-class .props-menu-btn");
+    await alice.page.waitForTimeout(200);
+    await shot(alice, "net-class");
+    await alice.page.click('#assign-net-class .popup-menu [data-id="Fast"]');
+    await alice.page.click('#assign-net-class button[type="submit"]');
+    await alice.page.waitForSelector("#assign-net-class", { state: "hidden", timeout: 5000 });
+    await settled(alice, bob);
+    info.patterns = (await settings(bob)).netclass_patterns;
+    info.status = await status(alice);
+    checks["the bus's pattern"] = /ADDR\*$/.test(info.pattern);
+    checks["Bob has the assignment, one group"] = info.patterns.some((p) => p.pattern === info.pattern && p.netclass === "Fast") && (await seq(alice)) === s0 + 1;
+    await undo(alice);
+    checks["undo"] = !((await settings(alice)).netclass_patterns ?? []).some((p) => p.netclass === "Fast");
+    await alice.page.click('#sch-setup [aria-label="Close"], #sch-setup button:has-text("Close")').catch(() => undefined);
+    step("D21 Assign Net Class on a bus", checks, info);
+  }
+
+  if (runs("D22")) {
+    const checks = {};
+    const info = {};
+    await view(alice);
+    await alice.ctx.route("https://example.com/**", (r) => r.fulfill({ body: "opened", contentType: "text/plain" }));
+    const opened = async (act) => {
+      const page = alice.ctx.waitForEvent("page", { timeout: 5000 });
+      await act();
+      const p = await page;
+      await p.waitForLoadState().catch(() => undefined);
+      const url = p.url();
+      const opener = await p.evaluate(() => window.opener === null).catch(() => null);
+      await p.close();
+      return { url, opener };
+    };
+    const [t] = await place("SCH_TEXT", `(text "Notes: https://example.com/notes." (exclude_from_sim no) (at 50.8 50.8 0) ${FONT} ${uuid()})`, -10, 45);
+    await click(alice, ...(await middle(t.kiid)), { button: "right" });
+    await alice.page.waitForTimeout(250);
+    await shot(alice, "link-menu");
+    await key(alice, "Escape");
+    info.link = await opened(async () => choose(...(await middle(t.kiid)), "link:0"));
+    checks["Open Link: a new tab of its own"] = info.link.url === "https://example.com/notes" && info.link.opener === true;
+    const symbol = (await items(alice, "SCH_SYMBOL")).find((i) => !i.power).kiid;
+    await ev(alice, (k) => window.sharedcopper.project.tools.select([k]), symbol);
+    await alice.page.waitForSelector("#sch-props .props-field");
+    // U, V, F: the symbol's fields, ready to type
+    const focused = () => ev(alice, () => document.activeElement?.closest(".props-field")?.querySelector("label")?.textContent ?? "");
+    info.fields = [];
+    for (const k of ["u", "v", "f"]) {
+      await key(alice, k);
+      await alice.page.waitForTimeout(150);
+      info.fields.push(await focused());
+      await alice.page.keyboard.press("Escape");
+      await ev(alice, () => document.activeElement?.blur());
+    }
+    checks["U, V, and F"] = info.fields.join() === "Reference,Value,Footprint";
+    const s0 = await seq(alice);
+    await ev(alice, (k) => window.sharedcopper.project.setField(k, { name: "Datasheet", text: "https://example.com/part.pdf" }), symbol);
+    await settled(alice, bob);
+    info.sheet = await opened(() => alice.page.keyboard.press("d"));
+    checks["D: the datasheet"] = info.sheet.url === "https://example.com/part.pdf";
+    await shot(alice, "datasheet");
+    checks["nothing else changed"] = (await seq(alice)) === s0 + 1;
+    // Hidden fields: drawn on this browser only, and still after a reload
+    await tool(alice, "");
+    await key(alice, "Escape");
+    const [sx, sy, sw, sh] = await boxOf(symbol);
+    await view(alice, { x: sx + sw / 2, y: sy + sh / 2 });
+    const picture = async () => (await alice.page.locator("#sch-canvas").screenshot()).toString("base64");
+    const plain = await picture();
+    await alice.page.click('#sch-draw [data-action="view"]');
+    await alice.page.waitForTimeout(200);
+    await shot(alice, "view-menu");
+    await alice.page.click('.popup-menu [data-id="hiddenFields"]');
+    await alice.page.waitForTimeout(500);
+    checks["the button shows it"] = (await alice.page.locator('#sch-draw [data-action="view"]').getAttribute("aria-pressed")) === "true";
+    checks["hidden fields are drawn"] = (await picture()) !== plain;
+    await shot(alice, "hidden-fields");
+    await alice.page.click('#sch-draw [data-action="view"]');
+    checks["and marked"] = (await alice.page.locator('.popup-menu [data-id="hiddenFields"]').getAttribute("aria-current")) === "true";
+    await alice.page.click('.popup-menu [data-id="hiddenFields"]');
+    await alice.page.waitForTimeout(500);
+    checks["and gone again"] = (await picture()) === plain;
+    step("D22 links, the datasheet, the field keys, and hidden fields", checks, info);
   }
 } catch (e) {
   failed = e;

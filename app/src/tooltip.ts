@@ -7,9 +7,9 @@ let tipIds = 0;
 /**
  * A tooltip of our own (no native title tooltips): opens shortly after the pointer comes over the
  * button or on keyboard focus, closes on leave, blur or Escape. On touch the button's action runs
- * and the hint line names the tool instead.
+ * and the hint line names the tool instead. @a side: where it goes, when what is below must stay in view.
  */
-export function attachTooltip(button: HTMLElement, text: string, host: HTMLElement) {
+export function attachTooltip(button: HTMLElement, text: string, host: HTMLElement, side: "below" | "above" = "below") {
   const tip = document.createElement("div");
   tip.className = "tooltip";
   tip.id = `tip-${++tipIds}`;
@@ -26,7 +26,7 @@ export function attachTooltip(button: HTMLElement, text: string, host: HTMLEleme
     const w = tip.offsetWidth;
     const left = Math.max(4, Math.min(h.width - w - 4, b.left - h.left + b.width / 2 - w / 2));
     tip.style.left = `${left}px`;
-    tip.style.top = `${b.bottom - h.top + 6}px`;
+    tip.style.top = side === "below" ? `${b.bottom - h.top + 6}px` : `${b.top - h.top - tip.offsetHeight - 6}px`;
   };
   const hide = () => {
     if (timer) clearTimeout(timer);

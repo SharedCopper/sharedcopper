@@ -42,7 +42,7 @@ export type MenuItem = MenuEntry | MenuChoice | "separator";
 const isEntry = (m: MenuItem): m is MenuEntry => m !== "separator" && !("choice" in m);
 
 export interface MenuOptions {
-  /** Where to open, in CSS pixels relative to the host. */
+  /** Where to open, in CSS pixels relative to the host (of a page or a dialog: relative to the window). */
   at: { x: number; y: number };
   /** Accessible name of the menu. */
   label: string;
@@ -79,6 +79,11 @@ export class PopupMenu {
   };
 
   constructor(private readonly host: HTMLElement) {}
+
+  /** What the menu stays inside: the host, or the window for a dialog's menu (it may reach past the dialog's edge). */
+  private bounds() {
+    return this.host instanceof HTMLDialogElement ? new DOMRect(0, 0, innerWidth, innerHeight) : this.host.getBoundingClientRect();
+  }
 
   get isOpen() {
     return !!this.el;
@@ -302,7 +307,7 @@ export class PopupMenu {
     menu.parent = this;
     this.child = { menu, button };
     button.setAttribute("aria-expanded", "true");
-    const host = this.host.getBoundingClientRect();
+    const host = this.bounds();
     const r = button.getBoundingClientRect();
     menu.open({
       at: { x: r.right - host.left - 4, y: r.top - host.top - 6 },
@@ -345,7 +350,7 @@ export class PopupMenu {
   /** Keep the menu inside the host: below and right of the point, flipped where it would not fit. */
   private place(at: { x: number; y: number }) {
     const menu = this.el!;
-    const host = this.host.getBoundingClientRect();
+    const host = this.bounds();
     menu.style.maxHeight = `${Math.max(120, host.height - 16)}px`;
     menu.style.maxWidth = `${Math.max(180, host.width - 16)}px`;
     const r = menu.getBoundingClientRect();
@@ -363,7 +368,7 @@ export class PopupMenu {
    */
   private placeBeside(parentEl: HTMLElement, entry: DOMRect, title: string) {
     const menu = this.el!;
-    const host = this.host.getBoundingClientRect();
+    const host = this.bounds();
     const p = parentEl.getBoundingClientRect();
     const r = menu.getBoundingClientRect();
     let x: number;

@@ -688,7 +688,9 @@ export type SchDrawToolName =
   | "sheet"
   | SchShapeToolName
   | "table"
-  | "image";
+  | "image"
+  | "ruleArea"
+  | "sheetPin";
 
 /** Those that draw a shape click by click, each its own edit (KiCad's EE_GRAPHIC_TOOL). */
 export type SchShapeToolName = Exclude<SymShapeTool, "lines">;
@@ -777,6 +779,9 @@ export interface SchSymbolPick {
   allUnits?: boolean;
 }
 
+/** What the wire tool unfolds from a bus (then it ends), and the sheet whose missing pins the sheet pin tool places. */
+export type SchDrawSource = { unfold: { bus: string; net: string } } | { sheet: string };
+
 /** The image tool's file. */
 export interface SchImagePick {
   image: string; // base64
@@ -794,6 +799,10 @@ export interface SchDrawResult {
   step: number;
   /** A label or text follows the pointer until the click that places it. */
   placing: boolean;
+  /** The label of a bus's member being unfolded follows the pointer: the first click places it. */
+  unfolding?: boolean;
+  /** The name of the sheet pin that follows the pointer. */
+  pin?: string;
   lineMode: "free" | "90" | "45";
   ops?: CapturedOp[];
   /** eeschema's status text (why a junction was refused, an empty label). */
@@ -965,6 +974,9 @@ export interface ViewerOptions {
   ratsnest?: boolean;
   /** Schematic: the decoupling links overlay (core-harness/src/sch_decoupling.h; on by default). */
   decoupling?: boolean;
+  /** Schematic: draw hidden pins and fields, faded (off by default). */
+  hiddenPins?: boolean;
+  hiddenFields?: boolean;
   antialias?: "none" | "fast" | "good";
   opacity?: Partial<ObjectOpacity>;
   highContrast?: HighContrastMode;
@@ -2429,10 +2441,36 @@ export interface SchSelectionActions {
   table: string;
   /** A selection of symbols only: how many (Change / Update Symbol(s)). */
   symbols: number;
-  /** The commands that would do something here (break and slice start a move). */
-  commands: (SchCommandName | "break" | "slice")[];
+  /** The commands that would do something here (break and slice start a move, placeSheetPin is a drawing tool, and
+   *  assignNetClass is of the nets that "netPatterns" gives). */
+  commands: SchOfferName[];
   /** How all the selected texts are justified ("": not all the same way, or none can be). */
   justify: "left" | "center" | "right" | "";
+  /** Table cells: how many rows and columns they span. */
+  cells?: { rows: number; cols: number };
+  /** One bus: what can be unfolded from it. */
+  unfold?: SchBusMember[];
+  /** One item: where its text or its fields lead. */
+  links?: SchLink[];
+  /** One symbol that has a datasheet. */
+  datasheet?: boolean;
+}
+
+export type SchOfferName = SchCommandName | "break" | "slice" | "placeSheetPin" | "assignNetClass";
+
+/** A net of a bus, or a bus within it. */
+export type SchBusMember = { label: string; net: string } | { label: string; members: { label: string; net: string }[] };
+
+/** Where an item leads (core-harness/src/sch_links.h): one of these, or why it can't be opened. */
+export interface SchLink {
+  label: string;
+  /** http, https, or ftp. */
+  url?: string;
+  /** The path of a sheet. */
+  page?: string;
+  /** The name of an embedded file: "linkFile" has it. */
+  file?: string;
+  message?: string;
 }
 
 /** What a move of the selection starts as: Move (M), Drag (G: wires follow), or a split of the selected wires. */
@@ -2480,6 +2518,16 @@ export type SchCommandName =
   | "copyAsText"
   | "exportTableCsv"
   | "repeat";
+
+/** What a command answers besides the selection. */
+export interface SchCommandReply {
+  message?: string;
+  text?: string;
+  follow?: boolean;
+  patterns?: string[];
+  link?: SchLink;
+  file?: { name: string; data: string } | null;
+}
 
 /** Paste Special: what becomes of the pasted symbols' reference designators. */
 export type PasteAnnotations = "unique" | "keep" | "remove";
@@ -3586,6 +3634,8 @@ export interface Requests extends GerberRequests {
   ];
   "sharedcopper.schselect.v1.AreaMove": [{ x: number; y: number }, SchSelectionResult & { mode?: "inside" | "touching" }];
   "sharedcopper.schselect.v1.AreaEnd": [{ x: number; y: number }, SchSelectionResult];
+  /** The whole outline drawn so far (x, y, x, y, ...), instead of AreaMove and AreaEnd. */
+  "sharedcopper.schselect.v1.Lasso": [{ points: number[]; end: boolean }, SchSelectionResult];
   "sharedcopper.schselect.v1.Cancel": [Record<string, never>, SchSelectionResult & { cleared?: string }];
   "sharedcopper.schselect.v1.Set": [{ kiids: string[] }, SchSelectionResult];
   "sharedcopper.schselect.v1.Get": [Record<string, never>, SchSelectionResult];
@@ -3620,10 +3670,11 @@ export interface Requests extends GerberRequests {
   "sharedcopper.schselect.v1.Actions": [Record<string, never>, SchSelectionActions];
   /** A menu command on the selection, or on what is under the pointer (core-harness/src/sch_commands.h). `message`: why
    *  nothing was done. `text`: what "copyAsText" or "exportTableCsv" makes. `follow`: "repeat" is of a symbol, which
-   *  "repeatSymbol" starts to move. */
+   *  "repeatSymbol" starts to move. `patterns`: "netPatterns", which take the selection's nets into a net class.
+   *  `link`: "datasheet", of the symbol selected or under the pointer. `file`: "linkFile", what a link names. */
   "sharedcopper.schedit.v1.Command": [
-    { command: SchCommandName | "repeatSymbol"; x: number; y: number },
-    EditResult & SchSelectionResult & { message?: string; text?: string; follow?: boolean },
+    { command: SchCommandName | "repeatSymbol" | "netPatterns" | "datasheet" | "linkFile"; x: number; y: number; name?: string },
+    EditResult & SchSelectionResult & SchCommandReply,
   ];
   /** The points of what is selected; "up", "add", and "remove" have ops. */
   "sharedcopper.schselect.v1.Points": [SchPointEvent, SchSelectionResult & EditResult];
@@ -3681,7 +3732,7 @@ export interface Requests extends GerberRequests {
   ];
   "sharedcopper.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
   "sharedcopper.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45"; arcMode?: PcbArcMode }, SchDrawResult];
-  "sharedcopper.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick | SchImagePick }, SchDrawResult];
+  "sharedcopper.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick | SchImagePick | SchDrawSource }, SchDrawResult];
   "sharedcopper.schdraw.v1.Click": [{ x: number; y: number; snap: boolean; double: boolean }, SchDrawResult];
   /** What a finished text box or table waits for; null drops it. Not ok: the table goes on waiting. */
   "sharedcopper.schdraw.v1.Props": [{ text: string } | { controls: TableControls } | null, SchDrawResult];

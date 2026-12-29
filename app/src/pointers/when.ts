@@ -101,6 +101,7 @@ const SCHEMATIC_DRAW: Partial<Record<SchDrawToolName, PointerName>> = {
   wire: "wire",
   bus: "bus",
   lines: "draw",
+  ruleArea: "draw",
   sheet: "draw",
   label: "text",
   globalLabel: "text",

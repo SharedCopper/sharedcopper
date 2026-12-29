@@ -30,6 +30,7 @@ import type {
   PcbArcMode,
   SchDrawResult,
   SchDrawSheetResult,
+  SchDrawSource,
   SchDrawToolName,
   SchImagePick,
   SchLabelProps,
@@ -59,6 +60,7 @@ export const DRAW_TOOLS: { tool: SchDrawToolName; label: string; key: string }[]
   { tool: "junction", label: "Junction", key: "J" },
   { tool: "label", label: "Label", key: "L" },
   { tool: "classLabel", label: "Net Class Directive", key: "" },
+  { tool: "ruleArea", label: "Rule Area", key: "" },
   { tool: "globalLabel", label: "Global Label", key: "Ctrl+L" },
   { tool: "hierLabel", label: "Hierarchical Label", key: "H" },
   { tool: "text", label: "Text", key: "T" },
@@ -76,10 +78,14 @@ export const DRAW_TOOLS: { tool: SchDrawToolName; label: string; key: string }[]
   { tool: "symbol", label: "Symbol", key: "A" },
   { tool: "power", label: "Power Symbol", key: "P" },
   { tool: "sheet", label: "Hierarchical Sheet", key: "S" },
+  { tool: "sheetPin", label: "Sheet Pin", key: "" },
 ];
 
 /** Tools whose first click (or key) brings an item to place: a dialog or the chooser first. */
 const LABEL_TOOLS: SchDrawToolName[] = ["label", "globalLabel", "hierLabel", "classLabel", "text", "symbol", "power"];
+
+/** Drawn corner by corner, until End or a double click. */
+export const isChain = (tool: SchDrawToolName) => tool === "wire" || tool === "bus" || tool === "lines" || tool === "ruleArea";
 
 const SHAPE_TOOLS: readonly SchDrawToolName[] = ["rectangle", "circle", "ellipse", "arc", "ellipseArc", "bezier", "polygon", "textBox"] satisfies SchShapeToolName[];
 
@@ -186,7 +192,7 @@ export class SchematicDrawing {
         else await this.after(await this.core.request("sharedcopper.schdraw.v1.Click", { ...at, double: false }));
         return;
       }
-      const lines = s.tool === "wire" || s.tool === "bus" || s.tool === "lines";
+      const lines = isChain(s.tool);
       if (lines && !s.drawing) {
         if (!double) await this.begin(world, !shift);
         return;
@@ -215,9 +221,9 @@ export class SchematicDrawing {
   }
 
   /** The tool's hotkey where the pointer is: eeschema starts drawing there at once. */
-  async startAt(tool: SchDrawToolName, at: Point, props?: SchLabelProps) {
+  async startAt(tool: SchDrawToolName, at: Point, props?: SchLabelProps | SchDrawSource) {
     await this.setTool(tool);
-    if (tool === "wire" || tool === "bus" || tool === "lines" || tool === "sheet" || LABEL_TOOLS.includes(tool))
+    if (isChain(tool) || tool === "sheet" || tool === "sheetPin" || LABEL_TOOLS.includes(tool))
       await this.serial(() => this.begin(at, true, props));
   }
 
@@ -278,7 +284,7 @@ export class SchematicDrawing {
       void this.cancel();
       return true;
     }
-    if (!ctrl && !e.altKey && (k === "r" || k === "x" || k === "y") && (s.placing || s.tool === "busEntry")) {
+    if (!ctrl && !e.altKey && (k === "r" || k === "x" || k === "y") && (s.placing || s.tool === "busEntry" || (s.unfolding && k === "r"))) {
       // R counter-clockwise, Shift+R clockwise; Y mirrors vertically, X horizontally
       const rotate = k === "r";
       const ccwOrVertical = rotate ? !e.shiftKey : k === "y";
@@ -387,9 +393,9 @@ export class SchematicDrawing {
     }
   }
 
-  private async begin(at: Point, snap: boolean, props?: SchLabelProps | SchSymbolPick | SchImagePick) {
+  private async begin(at: Point, snap: boolean, props?: SchLabelProps | SchSymbolPick | SchImagePick | SchDrawSource) {
     // In the session's queue: others' edits wait from here until the chain or the label is done
-    const start = async (p: Point, q?: SchLabelProps | SchSymbolPick | SchImagePick) => {
+    const start = async (p: Point, q?: typeof props) => {
       let r!: SchDrawResult;
       await this.session.beginDrag(async () => {
         r = await this.core.request("sharedcopper.schdraw.v1.Begin", { x: p.x, y: p.y, snap, props: q });
@@ -420,6 +426,7 @@ export class SchematicDrawing {
     }
     this.publish(r);
     if (!r.ok && r.error) this.events.onMessage?.(r.error);
+    else if (tool === "sheetPin" && r.message) this.events.onMessage?.(r.message);
   }
 
   /** After a click or End: when the chain or the label is done, its ops go out as one edit. */

@@ -329,3 +329,13 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** export the ESP-XB2 head test copy as a Specctra DSN: the "+" beside J2 is copper text on both sides of the
   board, and the design has nothing there.
 - **Why it matters:** the routes have to be fixed by hand, and copper text can short two nets.
+
+## Undo of a net class or text variable change on the schematic leaves the board's copy
+
+- **What:** a project's schematic and board share the net classes, their assignments, and the text variables. Schematic
+  Setup (and Assign Net Class) changes both copies, each as an edit of its own document. Undo on the schematic takes back
+  only the schematic's, so the board keeps the new values.
+- **Repro:** in a project, right-click a wire, **Assign Net Class…**, assign a class, then undo. Board Setup's Net
+  Classes still lists the assignment; Schematic Setup's doesn't. The same the other way round, from Board Setup.
+- **Why it matters:** the two editors show different net classes for one project, and the board's rules keep a change
+  that was taken back.

@@ -24,6 +24,7 @@ import type {
   PasteAnnotations,
   SchAttribute,
   SchCommandName,
+  SchCommandReply,
   SchDrawResult,
   SchDrawToolName,
   SchEditPoints,
@@ -61,6 +62,10 @@ export interface SchematicToolEvents {
   onDrawState?(s: SchDrawResult): void;
   /** `holding`, `box`, `handle` or the picker changed: what the pointer does here. */
   onHold?(): void;
+  /** D: the datasheet of the selected symbol, or of the one under the pointer. */
+  onDatasheet?(): void;
+  /** U, V, or F: that field of the one symbol selected. */
+  onField?(name: string): void;
   /** E, or a double click on something without a sheet or a group to enter. */
   onProperties?(): void;
   /** A right click, on what is selected now. */
@@ -112,10 +117,13 @@ export const REPEAT_KEY = platformName() === "mac" ? "F1" : "Insert";
 
 /** What Paste Special makes of the designators. */
 export const PASTE_CHOICES: [PasteAnnotations, string][] = [
-  ["unique", "Paste with New Designators"],
-  ["keep", "Paste with the Same Designators"],
-  ["remove", "Paste without Designators"],
+  ["unique", "New Designators"],
+  ["keep", "Keep Designators"],
+  ["remove", "Clear Designator Numbers"],
 ];
+
+/** eeschema's keys to a symbol's fields. */
+const FIELD_KEYS: Record<string, string> = { u: "Reference", v: "Value", f: "Footprint" };
 
 export class SchematicTools implements ToolHandler, GroupingTool, GroupingState {
   /** eeschema's selection: KIIDs, sorted. */
@@ -133,7 +141,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   /** The selection filter took everything at a click: its boxes (the page flashes them). */
   onRejected: ((categories: string[]) => void) | null = null;
   /** A move or drag that follows the pointer (M, G, or a drag of the selection). */
-  moving: { kind: "key" | "drag" | "fixed"; moves: MoveQueue; began: Promise<boolean>; from: Point } | null = null;
+  moving: { kind: "key" | "drag" | "fixed"; what: SchMoveKind | "place"; moves: MoveQueue; began: Promise<boolean>; from: Point } | null = null;
   /** eeschema's drawing tools (drawing.ts). */
   readonly drawing: SchematicDrawing;
   /** After what follows the pointer is dropped: place another one (placeBlock()). */
@@ -155,6 +163,10 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   private readonly longPress = new LongClick();
   private heldMods = 0;
   private areaMoves: MoveQueue | null = null;
+  /** A drag from an empty place draws an outline around what to select, not a box. */
+  lasso = false;
+  /** The outline drawn so far: x, y, x, y, ... */
+  private outline: number[] | null = null;
 
   constructor(
     private readonly core: CoreClient,
@@ -323,8 +335,13 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     );
     if (!r || r.pending || !("action" in r)) return "none";
     if (r.action === "area") {
+      const outline = (this.outline = this.lasso ? [start.x, start.y] : null);
       this.areaMoves = new MoveQueue(async (p) => {
-        this.publish(await this.core.request("sharedcopper.schselect.v1.AreaMove", { x: p.x, y: p.y }));
+        this.publish(
+          outline
+            ? await this.core.request("sharedcopper.schselect.v1.Lasso", { points: outline, end: false })
+            : await this.core.request("sharedcopper.schselect.v1.AreaMove", { x: p.x, y: p.y }),
+        );
       });
       this.box = mods;
       this.events.onHold?.();
@@ -354,19 +371,35 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   }
 
   boxMove(_from: Point, to: Point) {
+    if (this.outline && !this.extendOutline(this.outline, to)) return;
     this.areaMoves?.push({ x: to.x, y: to.y });
+  }
+
+  /** The lasso goes on to @a to, if that is at least 2 pixels away. */
+  private extendOutline(outline: number[], to: Point) {
+    const last = this.view.worldToCss(outline.at(-2)!, outline.at(-1)!);
+    const next = this.view.worldToCss(to.x, to.y);
+    if (last && next && Math.hypot(next.x - last.x, next.y - last.y) < 2) return false;
+    outline.push(to.x, to.y);
+    return true;
   }
 
   async boxEnd(_from: Point, to: Point) {
     const moves = this.areaMoves;
+    const { outline } = this;
     this.areaMoves = null;
+    this.outline = null;
     this.box = null;
     this.events.onHold?.();
     if (moves) {
       moves.clear();
       await moves.flush();
     }
-    this.publish(await this.core.request("sharedcopper.schselect.v1.AreaEnd", { x: to.x, y: to.y }));
+    this.publish(
+      outline
+        ? await this.core.request("sharedcopper.schselect.v1.Lasso", { points: [...outline, to.x, to.y], end: true })
+        : await this.core.request("sharedcopper.schselect.v1.AreaEnd", { x: to.x, y: to.y }),
+    );
   }
 
   // ---- The points of what is selected
@@ -451,10 +484,10 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
 
   /**
    * Start a move (M) or drag (G, wires follow) of the selection, or the item at @a at, or split its wires there; or,
-   * with @a begin, the move a paste or duplicate starts (what it pasted follows the pointer).
+   * with @a begin, the move a paste or duplicate starts (what it pasted follows the pointer: "place").
    */
   beginMove(
-    what: SchMoveKind,
+    what: SchMoveKind | "place",
     at: Point,
     kind: "key" | "drag" | "fixed",
     begin?: () => Promise<SchSelectionResult & { error?: string; messages?: string[] }>,
@@ -465,12 +498,12 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       if (!(await began)) return;
       this.core.notify("sharedcopper.schedit.v1.MoveTo", { x: p.x, y: p.y, snap: !(this.heldMods & 1) });
     });
-    this.moving = { kind, moves, began, from: at };
+    this.moving = { kind, what, moves, began, from: at };
     void this.session
       .beginDrag(async () => {
         const r: SchSelectionResult & { error?: string; messages?: string[] } = begin
           ? await begin()
-          : await this.core.request("sharedcopper.schedit.v1.MoveBegin", { kind: what, x: at.x, y: at.y });
+          : await this.core.request("sharedcopper.schedit.v1.MoveBegin", { kind: what === "place" ? "move" : what, x: at.x, y: at.y });
         if (r.ok) this.publish(r);
         for (const m of r.messages ?? []) this.events.onMessage?.(m);
         if (!r.ok && begin && r.error) this.events.onMessage?.(r.error);
@@ -547,6 +580,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     this.menu.open({
       at: this.view.worldToCss(this.pointer.x, this.pointer.y) ?? { x: 0, y: 0 },
       label: "Paste Special",
+      header: "Paste Special",
       items: PASTE_CHOICES.map(([id, label]) => ({ id, label })),
       onChoose: (id) => void this.paste(text, id as PasteAnnotations),
     });
@@ -585,7 +619,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     // eeschema's paste leaves the drawing tool it was in
     if (this.drawing.active) await this.drawing.setTool("");
     const at = this.pointer;
-    return this.beginMove("move", at, kind, () => begin(at));
+    return this.beginMove("place", at, kind, () => begin(at));
   }
 
   /** Drop the moving items where they are. */
@@ -734,6 +768,16 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
         if (e.shiftKey) return false;
         this.events.onProperties?.();
         return true;
+      case "d":
+        if (e.shiftKey) return false;
+        this.events.onDatasheet?.();
+        return true;
+      case "u":
+      case "v":
+      case "f":
+        if (e.shiftKey) return false;
+        void this.editField(FIELD_KEYS[k], at);
+        return true;
       case "delete":
         // (The corner under the pointer goes first)
         if (this.points?.hovered && this.points.corners.remove) void this.corner("remove", at);
@@ -783,6 +827,41 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       if (!r.ok && r.error) this.events.onMessage?.(r.error);
     }
     return answer as { text?: string; follow?: boolean } | null;
+  }
+
+  /** What a command that only reads answers; what it says instead goes to the status line. */
+  private async ask(command: "netPatterns" | "datasheet" | "linkFile", at: Point, name?: string): Promise<SchCommandReply> {
+    const r = await this.core.request("sharedcopper.schedit.v1.Command", { command, x: at.x, y: at.y, name });
+    const text = r.message ?? (r.ok ? undefined : r.error);
+    if (text) this.events.onMessage?.(text);
+    return r;
+  }
+
+  /** Which names the selection's nets go by in the net class assignments, or null (the status line has why). */
+  async netPatterns() {
+    return (await this.ask("netPatterns", OFF_SHEET)).patterns ?? null;
+  }
+
+  /** The datasheet of the selected symbol, or of the one under the pointer. */
+  async datasheet() {
+    return (await this.ask("datasheet", this.pointer)).link ?? null;
+  }
+
+  /** An embedded file that the selected item leads to. */
+  async linkFile(name: string) {
+    return (await this.ask("linkFile", OFF_SHEET, name)).file ?? null;
+  }
+
+  /** Edit a field of the symbol selected; with nothing selected, of the one under the pointer. */
+  private async editField(name: string, at: Point) {
+    if (!this.selection.length) {
+      const css = this.view.worldToCss(at.x, at.y) ?? { x: 0, y: 0 };
+      const r = await this.step({ kind: "click", x: at.x, y: at.y, mods: 0 }, css, () =>
+        this.core.request("sharedcopper.schselect.v1.Click", { x: at.x, y: at.y, mods: 0 }),
+      );
+      if (!r || r.pending) return;
+    }
+    this.events.onField?.(name);
   }
 
   /** eeschema's Repeat Last Item: a symbol follows the pointer, anything else is placed beside the last one. */

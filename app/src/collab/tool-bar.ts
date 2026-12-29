@@ -94,6 +94,9 @@ export class ToolBar<T extends string> {
       b.tabIndex = used ? 0 : -1;
       if (used && tools.length > 1) b.innerHTML = iconSvg(used.icon);
     }
+    // (A tool that has no button here: the toolbar can still be reached)
+    const shown = [...this.buttons.keys()].filter((b) => !b.hidden);
+    if (shown.length && shown.every((b) => b.tabIndex < 0)) shown[0].tabIndex = 0;
     for (const g of this.groups) g.el.hidden = !g.tools.some(there);
   }
 }

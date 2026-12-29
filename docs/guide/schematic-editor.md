@@ -19,6 +19,9 @@ without a board opens the schematic alone. In Split view, keyboard shortcuts go 
   value, symbol library ID, footprint, pin info, and net) in the item card under **Sheets** and highlight its net.
   Click **Clear Highlight** or press `Esc` to clear the highlight. On a project with a board, selecting a symbol or
   highlighting a net cross-probes automatically (see [Schematic and board sync](sync.md#cross-probing)).
+- **Hidden pins and fields**: click **View** in the schematic toolbar, or right-click empty paper and choose **View**, then
+  **Show Hidden Pins** or **Show Hidden Fields**. They are drawn in gray, in this browser only: what others see doesn't
+  change.
 - **Remembered view**: your active mode (**Board**, **Schematic**, **3D**, or **Split**), current sheet, and per-sheet zoom
   and pan are remembered per account and project (or in your browser when signed out).
 
@@ -35,6 +38,8 @@ KiCad's eeschema selection and move tools run directly in the browser:
   `Ctrl` on macOS), or drag from empty paper to draw a selection box. On overlapping items, click or long-press (½ s)
   to open eeschema's clarification menu (`1`–`9` picks an item, `A` selects all, `M` shows more choices, `Esc`
   cancels).
+- **Lasso Select**: click it in the toolbar, then drag around the items. Draw the outline clockwise to select only what
+  is completely inside it, or counterclockwise to select everything it touches.
 - **Selection Filter**: use the **Selection Filter** chips in the right dock (**All items**, **Rule Areas**,
   **Symbols**, **Pins**, **Wires**, **Labels**, **Graphics**, **Images**, **Text**, **Other items**, **Locked items**)
   to filter clicks and boxes. Chips flash when a click hits only filtered-out items.
@@ -48,8 +53,9 @@ KiCad's eeschema selection and move tools run directly in the browser:
   `Ctrl+D` (**Duplicate**). Clipboard data uses KiCad's native format, so you can copy and paste between sheets,
   between projects, and to or from desktop KiCad. Pasted or duplicated items follow the pointer until you click (`Esc`
   cancels).
-- **Paste Special**: press `Ctrl+Shift+V`, or right-click and choose **Paste Special**, to paste symbols with new
-  designators, the same ones, or none.
+- **Paste Special**: press `Ctrl+Shift+V`, or right-click and choose **Paste Special**. **New Designators** gives the
+  pasted symbols the next free numbers, **Keep Designators** leaves them as they were copied, and **Clear Designator
+  Numbers** leaves only the letters (`R?`).
 - **Repeat Last Item** (`Insert`, or `F1` on macOS) places the last wire, label, or symbol again. A number at the end of
   a label goes up by one each time.
 - **Copy as Text** (`Ctrl+Shift+C`) copies the text of labels, texts, and table cells.
@@ -60,19 +66,28 @@ KiCad's eeschema selection and move tools run directly in the browser:
 
 These are in the right-click menu when they apply to the selection:
 
-- **Align** lines up several selected items by an edge or their centers, or puts each on the grid. The item you
-  right-clicked stays where it is, or the locked one if there is one. The buttons in the right dock align to the
-  outermost item.
+- **Align** lines up the selected items by an edge or by their centers. A locked item stays where it is, and the others
+  move to it. Without one, they move to the item you right-clicked, or to the outermost item when you use the buttons in
+  the right dock. **Grid** moves each item to the grid. For a single item, the menu has **Align to Grid**.
 - **Justify** sets a text's or label's alignment to **Left**, **Center**, or **Right**.
 - **Change To** turns a label or text into another kind: **Label**, **Global Label**, **Hierarchical Label**,
-  **Directive Label**, **Text**, or **Text Box**.
+  **Net Class Directive**, **Text**, or **Text Box**.
 - **Increase Number** and **Decrease Number** change the last number in the selected labels or texts.
 - **Autoplace Fields** (`O`) arranges a symbol's fields around it.
-- **Lock** keeps items from being moved or selected by accident. To select a locked item, turn on **Locked items** in
-  the **Selection Filter**.
-- **Break Wire** adds a corner to a wire at the pointer. **Slice Wire** cuts it in two there. Move the new end, then
-  click.
-- **Select Connection** (`Ctrl+4`) selects the wires connected to the selection. Choose it again to go further.
+- **Lock** keeps an item where it is: moving, rotating, and mirroring skip it. To leave locked items out of a selection
+  too, turn off **Locked items** in the **Selection Filter**.
+- **Break** adds a corner to a wire, bus, or line at the pointer and keeps it connected. **Slice** cuts it in two there.
+  Move the new corner or end, then click.
+- **Select Connection** (`Ctrl+4`) selects the wires connected to the selection. Choose it again to select more of the
+  connection.
+- **Assign Net Class…** sets the net class of the nets you selected by their wires, buses, labels, or pins. The nets need
+  names, so label them first. You can change a net's name to a pattern: `*` stands for any characters and `?` for a
+  single one, so `/DATA*` matches `/DATA0` and `/DATA1`. **Schematic Setup** > **Net Classes** lists all assignments.
+- **Open Datasheet** (`D`) opens a symbol's datasheet. **Open Link** opens the web address or embedded file that a text
+  links to, and **Go to** shows a linked sheet.
+
+To edit the reference, value, or footprint of the selected symbol, or of the one under the pointer, press `U`, `V`, or
+`F`.
 
 ### Drawing wires, buses, and labels
 
@@ -90,6 +105,10 @@ the right of the same toolbar; hover one to see its name.
   (`R` rotates, `X` and `Y` mirror) until you click to place it.
 - **No Connect** (`Q`): click a pin to place a no-connect flag (click again to remove).
 - **Junction** (`J`) and **Bus Entry** (`Z`): click to place (`R`, `X`, and `Y` orient a bus entry before placing).
+- **Unfold Bus**: right-click a bus, choose **Unfold Bus**, and pick the net to bring out. Click to place its label (`R`
+  rotates), then draw its wire.
+- **Rule Area**: click to place the corners. To finish, double-click, press `End`, or click the first corner. A
+  **Net Class Directive** on the area's edge applies its net class to everything inside.
 
 While a drawing tool is active, a hint bar at the bottom of the sheet shows instructions and a **Cancel** button
 (**Done** when nothing is in progress). Line tools add **Free** / **90°** / **45°**, and while a line is in progress,
@@ -168,6 +187,9 @@ when you link an existing file, confirm with **Link to This File**.
 - **Sync Sheet Pins**: click **Sync Sheet Pins** in the schematic toolbar to compare each sub-sheet's hierarchical
   labels with its sheet pins. Add missing sheet pins, rename or match shapes, remove unmatched pins or labels, or place
   a matching hierarchical label inside the sub-sheet.
+- **Place sheet pins yourself**: right-click a sheet and choose **Place Sheet Pin**, then click along its edge for each
+  missing pin. **Place All Missing Sheet Pins** adds them all at once, and **Remove Unmatched Sheet Pins** removes the
+  ones without a hierarchical label.
 
 To reuse part of a schematic, on a sheet of its own or not, see [Design blocks](libraries.md#design-blocks).
 

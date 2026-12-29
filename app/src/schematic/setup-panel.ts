@@ -74,6 +74,36 @@ function pageState(setup: SchSetup, page: SchSetupPage): State {
   return { chains: setup.pages["net-chains"].chains ?? {}, net_chain_classes: setup.pages["net-settings"].net_chain_classes ?? {} };
 }
 
+/** Changes to one page: JSON pointer -> value. */
+export interface SetupRequest {
+  kiid: SchSetupPage;
+  changes: Record<string, Json>;
+}
+
+/** Make @a requests one edit of the schematic; the board's copy of what they share takes them too (KiCad has one project file). */
+export async function setSchematicSetup(deps: SetupDeps, requests: SetupRequest[]): Promise<SendResult> {
+  let res: SendResult = { ok: false, ops: [] };
+  const r = await deps.schematic.edit(async () => {
+    const ops: EditResult["ops"] = [];
+    for (const req of requests) {
+      res = await deps.core.request("sharedcopper.schsetup.v1.Set", req);
+      // (the chains' classes after the chains: the chains' own op stands if their classes are refused)
+      if (!res.ok) return ops.length ? { ok: true, ops } : res;
+      ops.push(...res.ops);
+    }
+    return { ok: true, ops };
+  });
+  if (!r.ok) return { ...r, invalid: res.invalid };
+  if (!res.ok) return { ...res, applied: true };
+  const { board } = deps;
+  const shared = requests.filter((q) => (SHARED as SchSetupPage[]).includes(q.kiid));
+  for (const req of board ? shared : []) {
+    const b = await board!.edit(() => deps.core.request("sharedcopper.boardsetup.v1.Set", { kiid: req.kiid as SharedSetupPage, changes: req.changes }));
+    if (!b.ok) return { ok: false, ops: [], error: `Applied to the schematic, but updating the board failed: ${b.error ?? "unknown error"}`, applied: true };
+  }
+  return r;
+}
+
 export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
   /** Every page as the document has it, with the Violation Severity rows and the pin types (tests read it). */
   setup: SchSetup | null = null;
@@ -108,33 +138,13 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
 
   protected async send(page: SchSetupPage, changes: Record<string, Json>): Promise<SendResult> {
     // The Net Chains page sets the chains, then their classes (the net settings' net_chain_classes)
-    const requests: { kiid: SchSetupPage; changes: Record<string, Json> }[] = [];
+    const requests: SetupRequest[] = [];
     if (page === "net-chains") {
       const of = (prefix: string) => Object.fromEntries(Object.entries(changes).filter(([p]) => p === prefix || p.startsWith(`${prefix}/`)));
       for (const [kiid, prefix] of [["net-chains", "/chains"], ["net-settings", "/net_chain_classes"]] as const)
         if (Object.keys(of(prefix)).length) requests.push({ kiid, changes: of(prefix) });
     } else requests.push({ kiid: page, changes });
-    let res: SendResult = { ok: false, ops: [] };
-    const r = await this.deps.schematic.edit(async () => {
-      const ops: EditResult["ops"] = [];
-      for (const req of requests) {
-        res = await this.deps.core.request("sharedcopper.schsetup.v1.Set", req);
-        // (the chains' classes after the chains: the chains' own op stands if their classes are refused)
-        if (!res.ok) return ops.length ? { ok: true, ops } : res;
-        ops.push(...res.ops);
-      }
-      return { ok: true, ops };
-    });
-    if (!r.ok) return { ...r, invalid: res.invalid };
-    if (!res.ok) return { ...res, applied: true };
-    // The board's copy of the project takes the same change (as KiCad's one project file)
-    const board = this.deps.board;
-    const shared = requests.filter((q) => (SHARED as SchSetupPage[]).includes(q.kiid));
-    for (const req of board ? shared : []) {
-      const b = await board!.edit(() => this.deps.core.request("sharedcopper.boardsetup.v1.Set", { kiid: req.kiid as SharedSetupPage, changes: req.changes }));
-      if (!b.ok) return { ok: false, ops: [], error: `Applied to the schematic, but updating the board failed: ${b.error ?? "unknown error"}`, applied: true };
-    }
-    return r;
+    return setSchematicSetup(this.deps, requests);
   }
 
   protected fill(page: SchSetupPage): HTMLElement[] {

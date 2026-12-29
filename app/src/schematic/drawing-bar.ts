@@ -12,21 +12,25 @@ import { PopupMenu } from "../collab/menu";
 import { SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
 import { ToolBar, type BarTool } from "../collab/tool-bar";
 import { iconSvg, type IconName } from "../icons";
-import type { PcbArcMode, SchDrawResult, SchDrawToolName } from "../protocol";
+import type { PcbArcMode, SchDrawResult, SchDrawToolName, SchMoveKind } from "../protocol";
 import { shownKey } from "../shortcut-key";
 import { attachTooltip } from "../tooltip";
-import { DRAW_TOOLS, isShape, type SchematicDrawing } from "./drawing";
+import { DRAW_TOOLS, isChain, isShape, type SchematicDrawing } from "./drawing";
+import type { SchematicTools } from "./tools";
 
 /** (The other tools' icons have the tool's name.) */
 const toolIcon = (tool: SchDrawToolName): IconName => (tool === "" ? "select" : tool === "lines" ? "line" : tool);
 
-const barTool = (tool: SchDrawToolName): BarTool<SchDrawToolName> => ({ ...DRAW_TOOLS.find((t) => t.tool === tool)!, icon: toolIcon(tool) });
+/** The toolbar's: "lasso" is the selection tool too. */
+type BarToolName = SchDrawToolName | "lasso";
+
+const barTool = (tool: SchDrawToolName): BarTool<BarToolName> => ({ ...DRAW_TOOLS.find((t) => t.tool === tool)!, icon: toolIcon(tool) });
 const SHAPES: SchDrawToolName[] = ["rectangle", "circle", "ellipse", "arc", "ellipseArc", "bezier", "polygon"];
 
 const GROUPS = [
-  [barTool("")],
+  [barTool(""), { tool: "lasso" as const, label: "Lasso Select", icon: "lasso" as const }],
   (["wire", "bus", "busEntry", "noConnect", "junction"] as const).map(barTool),
-  (["label", "classLabel", "globalLabel", "hierLabel"] as const).map(barTool),
+  (["label", "globalLabel", "hierLabel", "classLabel", "ruleArea"] as const).map(barTool),
   (["text", "textBox", "table"] as const).map(barTool),
   [barTool("lines"), { label: "Shapes", of: SHAPES.map(barTool) }, barTool("image")],
   (["symbol", "power", "sheet"] as const).map(barTool),
@@ -53,10 +57,22 @@ const HINTS: Partial<Record<SchDrawToolName, Hints>> = {
   symbol: ["Click to choose a symbol", "Click to place (R rotates, X and Y mirror)"],
   power: ["Click to choose a power symbol", "Click to place (R rotates, X and Y mirror)"],
   sheet: ["Click to place the first corner", "Click to place the opposite corner"],
+  ruleArea: ["Click to place the first corner", "Click to add a corner; double-click, press End, or click the first corner to finish"],
   table: ["Click a corner", "Click the opposite corner, then fill in the table"],
   image: ["Click to choose an image file, or drop one on the sheet", "Click to place the image"],
   ...SHAPE_HINTS,
 };
+
+/** What follows the pointer until a click, by a key or a menu command: its name and what the click does. */
+const MOVES: Record<SchMoveKind | "place", [string, string]> = {
+  move: ["Move", "Click to place; wires detach (R rotates, X and Y mirror)"],
+  drag: ["Drag", "Click to place; wires stay connected (R rotates, X and Y mirror)"],
+  place: ["Place", "Click to place (R rotates, X and Y mirror)"],
+  break: ["Break", "Click to place the new corner"],
+  slice: ["Slice", "Click to place the cut end"],
+};
+
+const LASSO_HINT = "Lasso Select: Drag clockwise to select what is inside, or counterclockwise to select everything it touches";
 
 const EDIT_ICONS: Record<keyof EditActions, IconName> = {
   cut: "cut",
@@ -79,6 +95,7 @@ const EDIT_ICONS: Record<keyof EditActions, IconName> = {
   pageSettings: "pageSettings",
   find: "search",
   netNav: "netNav",
+  view: "eye",
   plot: "plot",
   netlist: "netlist",
 };
@@ -104,6 +121,8 @@ export interface EditActions {
   pageSettings(): void;
   find(): void;
   netNav(): void;
+  /** The View menu, at @a button. */
+  view(button: HTMLButtonElement): void;
   plot(): void;
   netlist(): void;
 }
@@ -142,6 +161,7 @@ export class EditBar {
       ["pageSettings", "Page Settings", ""],
       ["find", "Find and Replace", "Ctrl+F"],
       ["netNav", "Net Navigator", ""],
+      ["view", "View", ""],
       ["plot", "Plot", ""],
       ["netlist", "Export Netlist", ""],
     ];
@@ -155,16 +175,23 @@ export class EditBar {
       if (key) b.setAttribute("aria-keyshortcuts", key.replace("Ctrl", mac ? "Meta" : "Control"));
       b.innerHTML = iconSvg(EDIT_ICONS[id]);
       // A paste from here starts where the pointer last was on the canvas and follows it from there
-      b.addEventListener("click", () => actions[id]());
+      b.addEventListener("click", () => actions[id](b));
+      if (id === "view") b.setAttribute("aria-haspopup", "menu");
       attachTooltip(b, key ? `${label} (${shownKey(key)})` : label, tipHost);
       this.el.append(b);
     }
     bar.append(this.el);
   }
+
+  /** Whether what the button @a id shows is on. */
+  press(id: keyof EditActions, on: boolean) {
+    this.el.querySelector(`[data-action="${id}"]`)!.setAttribute("aria-pressed", String(on));
+  }
 }
 
 export class DrawingBar {
-  private readonly bar: ToolBar<SchDrawToolName>;
+  private readonly bar: ToolBar<BarToolName>;
+  private readonly drawing: SchematicDrawing;
   private readonly menu = new PopupMenu(document.body);
   private readonly hintText: HTMLSpanElement;
   private readonly actions: HTMLDivElement;
@@ -176,14 +203,18 @@ export class DrawingBar {
   private readonly direction: HTMLButtonElement;
 
   constructor(
-    private readonly drawing: SchematicDrawing,
+    private readonly tools: SchematicTools,
     bar: HTMLElement,
     private readonly hint: HTMLElement,
     tipHost: HTMLElement,
   ) {
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", "Draw");
-    this.bar = new ToolBar(bar, GROUPS, tipHost, (tool) => void this.drawing.setTool(tool));
+    const drawing = (this.drawing = tools.drawing);
+    this.bar = new ToolBar<BarToolName>(bar, GROUPS, tipHost, (tool) => {
+      if (!tool || tool === "lasso") tools.lasso = !!tool;
+      void drawing.setTool(tool === "lasso" ? "" : tool);
+    });
 
     this.hintText = document.createElement("span");
     this.hintText.className = "draw-hint-text";
@@ -198,7 +229,12 @@ export class DrawingBar {
     };
     this.finish = action("Finish", () => void this.drawing.key(new KeyboardEvent("keydown", { key: "End" })));
     this.undoSegment = action("Undo Segment", () => void this.drawing.key(new KeyboardEvent("keydown", { key: "Backspace" })));
-    this.cancel = action("Cancel", () => void this.drawing.cancel());
+    this.cancel = action("Cancel", () => {
+      if (tools.moving) return void tools.cancelMove();
+      if (drawing.state.tool) return void drawing.cancel();
+      tools.lasso = false;
+      this.sync();
+    });
     this.arcMode = action("", () => this.openArcModes());
     this.arcMode.setAttribute("aria-haspopup", "menu");
     this.arcMode.className = "props-menu-btn";
@@ -220,12 +256,23 @@ export class DrawingBar {
     this.sync(drawing.state);
   }
 
-  /** The drawing tools' state changed. */
-  sync(s: SchDrawResult) {
-    this.bar.sync(s.tool);
+  /** The drawing tools' state changed, or what follows the pointer. */
+  sync(s: SchDrawResult = this.drawing.state) {
+    this.bar.sync(s.tool || (this.tools.lasso ? "lasso" : ""));
+    const { moving, holding } = this.tools;
+    const only = (text: string, cancel: string) => {
+      this.hint.hidden = false;
+      this.hintText.textContent = text;
+      for (const el of this.actions.children as HTMLCollectionOf<HTMLElement>) el.hidden = el !== this.cancel;
+      this.cancel.textContent = cancel;
+    };
+    if (holding && moving?.kind === "key") return only(MOVES[moving.what].join(": "), "Cancel");
+    if (s.unfolding) return only("Unfold Bus: Click to place the label (R rotates), then draw its wire", "Cancel");
+    if (s.pin) return only(`Sheet Pin: Click along the sheet's edge to place ${s.pin}`, "Done");
+    if (!s.tool && this.tools.lasso) return only(LASSO_HINT, "Done");
     if (s.tool !== "arc" && this.menu.isOpen) this.menu.cancel();
     this.lineMode.set(s.lineMode);
-    const lines = s.tool === "wire" || s.tool === "bus" || s.tool === "lines";
+    const lines = isChain(s.tool);
     this.hint.hidden = !s.tool;
     const arc = s.tool === "arc";
     const shape = isShape(s.tool);
@@ -240,6 +287,7 @@ export class DrawingBar {
     this.finish.hidden = !(s.drawing && (!shape || s.tool === "polygon"));
     this.undoSegment.hidden = !(s.drawing && (!shape || STEPS.has(s.tool)));
     this.undoSegment.textContent = shape ? "Delete Last Point" : "Undo Segment";
+    this.cancel.hidden = false;
     this.cancel.textContent = s.drawing || s.placing ? "Cancel" : "Done";
   }
 

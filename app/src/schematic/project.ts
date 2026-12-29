@@ -15,7 +15,7 @@ import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
 import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/identity";
-import type { CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SheetInfo, TableKind } from "../protocol";
+import type { CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SchLink, SheetInfo, TableKind } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import type { ThemeController } from "../theme";
 import type { ViewMode, Views } from "../views";
@@ -25,7 +25,10 @@ import { ChangeSymbolsPanel } from "./change-symbols-panel";
 import { VariantsPanel } from "./variants-panel";
 import { SchematicNetlistPanel, SchematicPlotPanel } from "./export-panel";
 import { NetNavigatorPanel, SchematicFindPanel } from "./find-panel";
-import { SchematicSetupPanel } from "./setup-panel";
+import { SchematicSetupPanel, type SetupDeps } from "./setup-panel";
+import { NetClassDialog } from "./net-class-dialog";
+import { PopupMenu } from "../collab/menu";
+import { saveBlob } from "../save-blob";
 import { PageSettingsDialog, type ProjectSheets } from "../page-settings";
 import { DecouplingPanel } from "./decoupling-panel";
 import { ErcPanel } from "./erc-panel";
@@ -35,7 +38,7 @@ import { FootprintsPanel } from "./footprints-panel";
 import { FieldsPanel } from "./fields-panel";
 import { UpdatePcbPanel, UpdateSchematicPanel } from "./update-panel";
 import { SchematicFilterPanel } from "./filter-panel";
-import { SheetContextMenu } from "./context-menu";
+import { SheetContextMenu, VIEW_CHOICES, type SheetView } from "./context-menu";
 import { SchematicInspector, type InspectorActions } from "./inspector";
 import { DesignBlockChooser, saveDesignBlock, type BlockDialogDeps } from "../collab/design-block-dialogs";
 import { DesignBlockLibrary } from "../collab/design-blocks";
@@ -88,6 +91,8 @@ export interface BoardSide {
 const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 /** eeschema's "allow unconstrained pin swaps" preference, per browser (KiCad keeps it in its settings). */
 const PIN_SWAPS_KEY = "sharedcopper.sch.allowPinSwaps";
+/** What this browser shows on every schematic (SheetView). */
+const VIEW_KEY = "sharedcopper.sch.view";
 
 /** The board's references in a selection: footprints, and the footprints of pads and fields. */
 function refsOf(items: ItemInfo[]) {
@@ -267,6 +272,13 @@ export async function openProject(opts: {
         drawingBar?.sync(s);
         groupHint?.allow(!s.tool);
       },
+      onHold: () => {
+        drawingBar?.sync();
+        const { tools } = pane;
+        groupHint?.allow(!tools?.drawing.active && !(tools?.holding && tools.moving?.kind === "key"));
+      },
+      onDatasheet: () => void selectionRuns.openDatasheet(),
+      onField: (name) => void inspector?.editField(name, pane.tools?.selection ?? []),
       onProperties: async () => {
         // (A double click selects as well: the panel hasn't read the new selection yet)
         const a = session.readOnly ? null : await client.request("sharedcopper.schselect.v1.Actions", {});
@@ -289,7 +301,7 @@ export async function openProject(opts: {
   await pane.attach(opened.sheets, opts.renderer, opts.theme);
   const tools = pane.enableEditing(session, $("sch-canvas"), opts.themes);
   // eeschema's drawing tools: wires, buses, labels, flags, junctions, text
-  drawingBar = new DrawingBar(tools.drawing, $("sch-draw"), $("sch-draw-hint"), $("sch-stage"));
+  drawingBar = new DrawingBar(tools, $("sch-draw"), $("sch-draw-hint"), $("sch-stage"));
   groupHint = new GroupHint($("sch-stage"), () => void tools.leaveGroup());
   // eeschema's symbol chooser over the pinned symbol libraries the server serves (/symlib/)
   const symbols = new SymbolLibrary(client, new URL("/symlib/", location.href).href);
@@ -299,6 +311,41 @@ export async function openProject(opts: {
   // The Properties panel (eeschema's, in place of its properties dialogs), read again after every op
   let changeSymbols: ChangeSymbolsPanel | null = null;
   const outlinesDialog = new OutlinesDialog("schematic", { client, session, status: opts.status, select: (kiids) => tools.select(kiids) });
+  /** Where an item leads: a web page in a new tab, a sheet here, an embedded file as a download. */
+  const openLink = async ({ url, page, file, message }: SchLink) => {
+    if (url) window.open(url, "_blank", "noopener,noreferrer");
+    else if (page) await pane.showSheet(page);
+    else if (file) {
+      const f = await tools.linkFile(file);
+      if (f) saveBlob(new Blob([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))]), f.name);
+      else opts.status(`Couldn't open ${file}: it isn't embedded in the schematic or symbol.`);
+    } else if (message) opts.status(message);
+  };
+  const setupDeps: SetupDeps = { core: client, schematic: session, board: board?.session ?? null, onMessage: opts.status };
+  const netClassDialog = new NetClassDialog(setupDeps, () => void setup.show("net-settings"));
+  // eeschema's Show Hidden Pins and Show Hidden Fields, as this browser left them
+  const shown: SheetView = { hiddenPins: false, hiddenFields: false };
+  try {
+    Object.assign(shown, JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}"));
+  } catch {
+    // (KiCad's defaults: neither)
+  }
+  const view = {
+    shown,
+    toggle: (what: keyof SheetView) => {
+      shown[what] = !shown[what];
+      try {
+        localStorage.setItem(VIEW_KEY, JSON.stringify(shown));
+      } catch {
+        // (not remembered)
+      }
+      void client.request("sharedcopper.viewer.v1.Configure", { surface: "sch", [what]: shown[what] });
+      pressView();
+    },
+  };
+  const pressView = () => editBar.press("view", shown.hiddenPins || shown.hiddenFields);
+  if (shown.hiddenPins || shown.hiddenFields) void client.request("sharedcopper.viewer.v1.Configure", { surface: "sch", ...shown });
+  const viewMenu = new PopupMenu(document.body);
   const selectionRuns: InspectorActions = {
     swap: (kind) => tools.swap(kind),
     toggleAttribute: (name) => tools.toggleAttribute(name),
@@ -307,6 +354,15 @@ export async function openProject(opts: {
     imageToOutlines: (kiid) => void outlinesDialog.open(kiid),
     tableProperties: (kiid) => void tools.drawing.tableDialog.open(kiid),
     changeSymbols: (mode) => void changeSymbols?.show(mode),
+    openLink: (link) => openLink(link),
+    openDatasheet: async () => {
+      const link = await tools.datasheet();
+      if (link) await openLink(link);
+    },
+    assignNetClass: async () => {
+      const patterns = await tools.netPatterns();
+      if (patterns?.length) await netClassDialog.open(patterns);
+    },
     saveDesignBlock: () => void saveDesignBlock(blockDialogs),
     chooseFootprint: footprintFieldChooser(footprintLibrary, () => opts.libraryEditor.footprint),
     symbolPage: async ({ lib, name }, kiid) => {
@@ -324,7 +380,7 @@ export async function openProject(opts: {
     },
   };
   inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, selectionRuns);
-  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.readOnly, selection: selectionRuns });
+  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.readOnly, selection: selectionRuns, view });
   // eeschema's pin swap preference as this browser left it
   try {
     if (localStorage.getItem(PIN_SWAPS_KEY) === "1") await client.request("sharedcopper.schselect.v1.Configure", { allowPinSwaps: true });
@@ -495,7 +551,7 @@ export async function openProject(opts: {
   await variants.restore();
   // eeschema's Schematic Setup: the project's settings, one op group per page's Apply
   const setup = new SchematicSetupPanel(
-    { core: client, schematic: session, board: board?.session ?? null, onMessage: opts.status },
+    setupDeps,
     panelHost("sch-setup"),
     document.body,
   );
@@ -514,7 +570,7 @@ export async function openProject(opts: {
     status: opts.status,
     place: (text, at) => tools.placeGraphics(text, at),
   });
-  new EditBar($("sch-draw"), $("sch-stage"), {
+  const editBar = new EditBar($("sch-draw"), $("sch-stage"), {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
     paste: () => void tools.paste(),
@@ -535,9 +591,20 @@ export async function openProject(opts: {
     pageSettings: () => void pageSettings.open(),
     find: () => void findPanel.toggle(),
     netNav: () => void netNav.toggle(),
+    view: (button) => {
+      const r = button.getBoundingClientRect();
+      viewMenu.open({
+        at: { x: r.left, y: r.bottom + 4 },
+        label: "View",
+        returnFocus: button,
+        items: VIEW_CHOICES.map(([id, label]) => ({ id, label, checked: shown[id] })),
+        onChoose: (id) => view.toggle(id as keyof SheetView),
+      });
+    },
     plot: () => plotPanel.toggle(),
     netlist: () => netlistPanel.toggle(),
   });
+  pressView();
   // Watching only (view-only.ts): the drawing and edit bars are off, and so are the editing keys and pastes
   followViewOnly(session, (on) => {
     $("sch-draw").inert = on;

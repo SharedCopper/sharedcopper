@@ -197,11 +197,15 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+C` | Copy selection or item under pointer |
 | `Ctrl+X` | Cut selection or item under pointer |
 | `Ctrl+V` | Paste items or an image at pointer |
-| `Ctrl+Shift+V` | Paste with new, the same, or no designators |
+| `Ctrl+Shift+V` | Paste Special: new, kept, or cleared designator numbers |
 | `Ctrl+Shift+C` | Copy the selection's text |
 | `Ctrl+D` | Duplicate selection or item under pointer |
 | `Insert` or `F1` | Repeat the last item (`F1` on macOS only) |
 | `O` | Autoplace fields |
+| `U` | Edit the reference of the selected symbol or the one under the pointer |
+| `V` | Edit the value of the selected symbol or the one under the pointer |
+| `F` | Edit the footprint of the selected symbol or the one under the pointer |
+| `D` | Open the datasheet of the selected symbol or the one under the pointer |
 | `Ctrl+A` | Select everything on the sheet |
 | `Ctrl+Shift+A` | Clear the selection |
 | `Ctrl+4` | Select the connected wires; again to go further |
@@ -231,8 +235,8 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Shift` | Hold to turn off grid snapping while drawing or moving |
 | `/` | Flip corner posture while drawing a wire, bus, or line, or draw the arc the other way around |
 | `Alt+/` | Switch to the next arc mode |
-| `Backspace` or `Delete` | Undo last segment while drawing a wire, bus, or line, or take back the last point of an arc or curve |
-| `End` | Finish wire, bus, line, or polygon |
+| `Backspace` or `Delete` | Undo last segment while drawing a wire, bus, line, or rule area, or take back the last point of an arc or curve |
+| `End` | Finish wire, bus, line, polygon, or rule area |
 
 ### Menus and selection
 

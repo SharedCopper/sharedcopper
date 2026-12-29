@@ -45,6 +45,12 @@ export interface SchematicPaneEvents {
   onDrawState?(s: SchDrawResult): void;
   /** Properties… was asked for (E, a double click). */
   onProperties?(): void;
+  /** What follows the pointer, or no longer does. */
+  onHold?(): void;
+  /** D: the datasheet. */
+  onDatasheet?(): void;
+  /** U, V, F: a field of the selected symbol. */
+  onField?(name: string): void;
   /** A right click, on what is selected now. */
   onMenu?(world: Point, css: Point): void;
   onRenderer?(info: RendererInfo): void;
@@ -156,8 +162,13 @@ export class SchematicPane {
         this.pointer?.refresh();
         this.events.onDrawState?.(s);
       },
-      onHold: () => this.pointer?.refresh(),
+      onHold: () => {
+        this.pointer?.refresh();
+        this.events.onHold?.();
+      },
       onProperties: () => this.events.onProperties?.(),
+      onDatasheet: () => this.events.onDatasheet?.(),
+      onField: (name) => this.events.onField?.(name),
       onMenu: (world, css) => this.events.onMenu?.(world, css),
     });
     this.tools = tools;

@@ -378,6 +378,7 @@ interface KiCadCore extends CanvasCore {
   schSelectionDoubleClick(sch: number, x: number, y: number, mods: number): string;
   schSelectionDragStart(sch: number, x: number, y: number, mods: number): string;
   schSelectionAreaMove(sch: number, x: number, y: number): string;
+  schSelectionLasso(sch: number, points: string, end: boolean): string;
   schSelectionAreaEnd(sch: number, x: number, y: number): string;
   schSelectionCancel(sch: number): string;
   schSelectionSet(sch: number, kiidsJson: string): string;
@@ -1054,6 +1055,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schselect.v1.AreaEnd"({ x, y }) {
     return schEdit((c, s) => c.schSelectionAreaEnd(s, x, y));
+  },
+  "sharedcopper.schselect.v1.Lasso"({ points, end }) {
+    return schEdit((c, s) => c.schSelectionLasso(s, JSON.stringify(points), end));
   },
   "sharedcopper.schselect.v1.Cancel"() {
     return schEdit((c, s) => c.schSelectionCancel(s));
