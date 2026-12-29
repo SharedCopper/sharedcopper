@@ -295,6 +295,10 @@ export class ProjectGitSource implements GitProjectSource {
     });
   }
 
+  models(id: string, state: GitState): Set<string> {
+    return this.projects.modelsAt(id, state.imports);
+  }
+
   names(id: string): Promise<GitName[]> {
     return this.withDocs(id, ({ sch, board }) => [
       ...sch.names().map((n) => ({ doc: "schematic" as const, ...n })),
@@ -476,7 +480,7 @@ export class ProjectGitSource implements GitProjectSource {
       ...(result.versions.board !== undefined ? [`PCB version ${result.versions.board}`] : []),
     ];
     const files = result.files.filter((f) => f.action !== "unchanged").length;
-    if (files) made.push(`${files} library or settings file${files === 1 ? "" : "s"}`);
+    if (files) made.push(`${files} library, settings, or 3D model file${files === 1 ? "" : "s"}`);
     return {
       ok: true,
       state: this.stateOf(id, d),

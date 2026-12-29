@@ -10,7 +10,7 @@
 // replaced settings (their cores read them when they opened); the URL's #after-import=<n> brings this dialog back on its last step after the reload,
 // with import n from the project's import log.
 
-import { inDesignBlock, isLibraryFile } from "../libraries";
+import { inDesignBlock, isLibraryFile, isModelFile } from "../libraries";
 import { DialogShell } from "./dialog-shell";
 
 /** A dry run's or an import's answer (server/src/import.ts ImportResult), the parts shown here. */
@@ -133,8 +133,8 @@ export class UpdateFilesDialog {
     const intro = document.createElement("p");
     intro.className = "dlg-note";
     intro.textContent =
-      "Bring in files you changed in desktop KiCad: schematic sheets, the PCB, libraries, or the project file. " +
-      "Schematic and PCB changes apply as one version each; libraries and settings are replaced directly." +
+      "Bring in files you changed in desktop KiCad: schematic sheets, the PCB, libraries, 3D models, or the project file. " +
+      "Schematic and PCB changes apply as one version each; the other files are replaced directly." +
       (deps.project.hasBoard ? " A PCB version can be restored from its History panel." : "");
 
     this.drop = document.createElement("div");
@@ -301,9 +301,9 @@ export class UpdateFilesDialog {
     return (p.documents.schematic?.ops ?? 0) + (p.documents.board?.ops ?? 0) + p.files.filter((f) => f.action !== "unchanged").length;
   }
 
-  /** Whether open pages reload for it: files their cores read as they opened, not libraries. */
+  /** Whether open pages reload for it: files their cores read as they opened, not libraries or 3D models. */
   private reloads(p: ImportAnswer) {
-    return p.files.some((f) => f.action !== "unchanged" && !isLibraryFile(f.path));
+    return p.files.some((f) => f.action !== "unchanged" && !isLibraryFile(f.path) && !isModelFile(f.path));
   }
 
   /** The project file among the chosen files, if any (it is in both documents, shown as a file). */
@@ -413,7 +413,7 @@ export class UpdateFilesDialog {
     this.shell.ok.disabled = false;
     this.shell.ok.textContent = "Close";
     const made = [o.versions.schematic !== undefined ? `schematic version ${o.versions.schematic}` : "", o.versions.board !== undefined ? `PCB version ${o.versions.board}` : ""].filter(Boolean);
-    const what = made.length ? `Files updated: ${made.join(" and ")}.` : o.libraries ? "Files updated: libraries or settings replaced." : "Files updated.";
+    const what = made.length ? `Files updated: ${made.join(" and ")}.` : o.libraries ? "Files updated: libraries, 3D models, or settings replaced." : "Files updated.";
     this.preview.replaceChildren(this.note(o.reloaded ? `${what} The page reloaded for the new settings.` : what, "dlg-question"));
     this.next.replaceChildren();
     this.next.hidden = true;

@@ -494,6 +494,13 @@ export class DocSession {
     return this.clients.size;
   }
 
+  /** A 3D model embedded in a footprint of the board, or in the board: its bytes, or null. */
+  embeddedModel(footprint: string, name: string): Uint8Array | null {
+    if (this.model.kind !== "board") return null;
+    const r = JSON.parse(this.core.boardEmbeddedModel(this.h, footprint, name)) as { ok: boolean; data?: string };
+    return r.ok ? Buffer.from(r.data!, "base64") : null;
+  }
+
   /** "KiCad 10.0" compatibility of the board now (dry run of the export; does not modify it). */
   compatibility(target: string) {
     if (this.model.kind !== "board") throw new Error("only a board has a compatibility report");

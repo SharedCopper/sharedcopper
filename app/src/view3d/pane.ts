@@ -10,7 +10,7 @@ import { icon, type IconName } from "../icons";
 import { attachTooltip } from "../tooltip";
 import type { StandardView } from "./camera";
 import { ViewCube } from "./cube";
-import { Models, RETRY_MS } from "./models";
+import { type ModelPlace, Models, RETRY_MS } from "./models";
 import { readScene, type SceneFootprint } from "./scene";
 import { Board3D, SHOWN, type CameraState, type Grid, type ModelsState, type Projection, type Shown } from "./view";
 
@@ -28,7 +28,7 @@ export interface Pane3DOptions {
   stage: HTMLElement;
   panel: HTMLElement;
   /** The project the board is in (its own model files). */
-  project(): string | null;
+  place(): ModelPlace;
   /** Changes when the board does. */
   version(): string;
   saved: View3DState;
@@ -73,7 +73,7 @@ export class Pane3D {
 
   constructor(private readonly opts: Pane3DOptions) {
     const { stage, panel, saved } = opts;
-    this.models = new Models(opts.project);
+    this.models = new Models(opts.place);
     this.shown = { ...SHOWN, ...saved.shown };
     this.clipSilk = saved.clipSilk ?? false;
     this.camera = saved.camera;
@@ -203,7 +203,7 @@ export class Pane3D {
       this.at = version;
       this.message.hidden = !scene.head.outline;
       this.message.classList.toggle("is-warning", !!scene.head.outline);
-      this.message.textContent = scene.head.outline ? `The board's outline has a problem, so its shape here is a guess: ${scene.head.outline}` : "";
+      this.message.textContent = scene.head.outline ? `The board's outline has a problem, so its shape here is a guess. Fix it on the Edge.Cuts layer: ${scene.head.outline}` : "";
     } catch (e) {
       // (Not asked again until the board changes)
       this.at = version;
@@ -229,7 +229,7 @@ export class Pane3D {
       });
     } catch (e) {
       console.error("3D view:", e);
-      throw new Error("this browser has no WebGL 2, or it is turned off");
+      throw new Error("it needs WebGL 2, which this browser doesn't have or has turned off. Turn on graphics acceleration in its settings, or use another browser.");
     }
     // The browser took the graphics memory back (a phone does, for a page in the background): the view is made anew
     view.canvas.addEventListener("webglcontextrestored", () => {
@@ -274,6 +274,7 @@ export class Pane3D {
     this.note.hidden = !loading && !n;
     this.note.disabled = loading;
     this.note.textContent = loading ? `Loading models: ${s.done} of ${s.total}` : `${n} ${n === 1 ? "model isn't" : "models aren't"} shown`;
+    if (!loading) this.note.append(icon("chevronRight"));
     this.missing.hidden = loading || !n;
     if (loading) return;
     if (this.retry) clearTimeout(this.retry);

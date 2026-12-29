@@ -72,13 +72,22 @@
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--text) 30%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--text) 45%, var(--panel));
   border-radius: 3px;
-  background: color-mix(in srgb, var(--panel) 94%, var(--text));
+  background: color-mix(in srgb, var(--panel) var(--lit, 86%), var(--text));
   color: var(--text);
   font-size: 11px;
   font-weight: 600;
   backface-visibility: hidden;
+}
+
+/* (As lit from above and to the right, so that the faces are told apart) */
+.view-cube-face.top {
+  --lit: 98%;
+}
+
+.view-cube-face:is(.left, .back, .bottom) {
+  --lit: 78%;
 }
 
 .view-cube-face:hover {
@@ -125,6 +134,17 @@
   color: var(--text);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.note-3d:not(:disabled) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-color: var(--warn);
+}
+
+.note-3d[hidden] {
+  display: none;
 }
 
 .note-3d:disabled {

@@ -17,6 +17,7 @@
 //   D10 a phone: the board is wholly in view, a tap selects
 //   D11 a board alone (its core without the schematic editor) has 3D too, and it is remembered
 //   D12 a browser without WebGL is told so
+//   D13 models of the project's own and embedded ones: one that's missing appears once the project has it
 //
 //   node view3d.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
 //                   --out <dir> [--only "D1|D3"]
@@ -25,6 +26,8 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createServer } from "node:http";
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
+import { zstdCompressSync } from "node:zlib";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -51,19 +54,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- The library: a gray box of 5 x 3 x 2 mm on the board (VRML counts tenths of an inch)
 const fetched = [];
-const library = createServer((req, res) => {
-  const name = decodeURIComponent(req.url.split("/").pop());
-  fetched.push(name);
-  if (name.replace(/\.\w+$/, "") === MISSING.replace(/\.\w+$/, "") || !name.endsWith(".wrl")) return void res.writeHead(404).end();
+const box = () => {
   const [x, y, z] = [2.5 / 2.54, 1.5 / 2.54, 2 / 2.54];
   const points = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => [c & 1 ? x : -x, c & 2 ? y : -y, c & 4 ? z : 0].map((v) => v.toFixed(5)).join(" "));
   const faces = ["0 2 3 1", "4 5 7 6", "0 1 5 4", "2 6 7 3", "0 4 6 2", "1 3 7 5"];
-  res.end(`#VRML V2.0 utf8
+  return `#VRML V2.0 utf8
 Transform { children [ Shape {
   appearance Appearance { material Material { diffuseColor 0.35 0.36 0.4 } }
   geometry IndexedFaceSet { coord Coordinate { point [ ${points.join(", ")} ] } coordIndex [ ${faces.map((f) => `${f} -1`).join(" ")} ] }
 } ] }
-`);
+`;
+};
+const library = createServer((req, res) => {
+  const name = decodeURIComponent(req.url.split("/").pop());
+  fetched.push(name);
+  if (name.replace(/\.\w+$/, "") === MISSING.replace(/\.\w+$/, "") || !name.endsWith(".wrl")) return void res.writeHead(404).end();
+  res.end(box());
 });
 await new Promise((r) => library.listen(0, "127.0.0.1", r));
 const lock = join(out, "models.lock");
@@ -498,9 +504,48 @@ try {
     });
     const p = await open("Dan", { ctx });
     await p.page.click('#view-switch [data-mode="3d"]');
-    const said = await waitFor("the message", async () => /no WebGL 2/.test(await p.page.textContent(".message-3d").catch(() => "")));
+    const said = await waitFor("the message", async () => /needs WebGL 2/.test(await p.page.textContent(".message-3d").catch(() => "")));
     await p.page.click('#view-switch [data-mode="board"]');
     step("D12 without WebGL the page says so, and the board still works", { said, board: await visible(p, "#stage") }, { text: await p.page.textContent(".message-3d") });
+    await p.ctx.close();
+  }
+
+  // ---- D13
+  if (runs("D13")) {
+    // The first two parts: one with a file of the project's (which it doesn't have yet), one with an embedded file
+    let n = 0;
+    const own = text.replace(/\(model "[^"]+"/g, (m) => [`(model "\${KIPRJMOD}/3d/own.wrl"`, `(model "kicad-embed://in.wrl"`][n++] ?? m);
+    const data = zstdCompressSync(Buffer.from(box()), { pledgedSrcSize: box().length }).toString("base64");
+    const sha = createHash("sha256").update(box()).digest("hex");
+    const embedded = own.replace(/\)\s*$/, `(embedded_files (file (name "in.wrl") (type model) (data |${data}|) (checksum "${sha}"))))\n`);
+    const mine = new FormData();
+    mine.append("zip", new Blob([zipSync({ ...files, [`${PROJECT}.kicad_pcb`]: Buffer.from(embedded) })]), "own.zip");
+    mine.append("org", TEST_ORG);
+    const r = await fetch(`${base}/api/projects`, { method: "POST", body: mine });
+    if (r.status !== 201) throw new Error(`upload: ${r.status} ${await r.text()}`);
+    const { url, id } = await r.json();
+    const p = await open("Alice", { url });
+    await show(p, "3d");
+    const before = await ev(p, () => window.v3.stats().models);
+    const said = await p.page.textContent(".missing-3d");
+    await ev(p, () => (window.sameP = true));
+    const add = new FormData();
+    add.append("files", new Blob([box()]), "own.wrl");
+    add.append("paths", JSON.stringify(["3d/own.wrl"]));
+    const added = await fetch(`${base}/api/projects/${id}/files`, { method: "POST", body: add });
+    const shown = await waitFor("the project's model", async () => (await ev(p, () => window.v3.stats().models)) === before + 1);
+    const now = await p.page.textContent(".missing-3d");
+    const list = await (await fetch(`${base}/api/projects/${id}`)).json();
+    step(
+      "D13 the project's own models and embedded ones",
+      {
+        "the missing one says what to do": /own\.wrl/.test(said) && /add it with Update Files…/.test(said),
+        "the embedded one is there": !/in\.wrl/.test(said),
+        "taken into the project": added.status === 200 && list.files.some((f) => f.path === "3d/own.wrl" && f.kind === "model"),
+        "it appears without a reload": shown && !/own\.wrl/.test(now) && (await ev(p, () => window.sameP)) === true,
+      },
+      { before, said, now, added: added.status, answer: added.ok ? undefined : await added.text() },
+    );
     await p.ctx.close();
   }
 

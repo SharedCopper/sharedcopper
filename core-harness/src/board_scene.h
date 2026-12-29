@@ -22,6 +22,10 @@
 
 namespace SHAREDCOPPER
 {
+/// A model file embedded in footprint @a aFootprint (a KIID) or, as KiCad looks it up next, in the board:
+/// {"ok", "data": base64} ("error" if neither has a file named @a aName).
+std::string BoardEmbeddedModel( int aBoard, const std::string& aFootprint, const std::string& aName );
+
 /**
  * The scene of a board, for a 3D view.
  *

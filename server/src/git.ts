@@ -224,6 +224,9 @@ export interface GitProjectSource {
   steps(project: string, from: GitState, to: GitState): Promise<GitStep[]>;
   /** The named versions of both documents. */
   names(project: string): Promise<GitName[]>;
+  /** The 3D models among the project's files at a state: any other model in the repository is a file outside the
+   *  project (projects.ts isProjectPath). */
+  models(project: string, state: GitState): Set<string>;
   /** The project's files at a state, by path. Throws GitError when they can't be made. */
   tree(project: string, state: GitState): Promise<Map<string, Uint8Array>>;
   /** Check a push against the live state and import it, the check and the import together (nothing
@@ -683,7 +686,7 @@ export class FileGitBridge implements GitBridge {
     const commits: FiCommit[] = [];
     if (plans.length) {
       // The project's paths in the parent: the ones a commit that no longer has them deletes
-      let had = new Set(last ? (await this.lsTree(p.repo, last.sha)).map((e) => e.path).filter(isProjectPath) : []);
+      let had = new Set(last ? (await this.lsTree(p.repo, last.sha)).map((e) => e.path).filter(this.projectPaths(project, last.state)) : []);
       plans.forEach((plan, i) =>
         commits.push({
           plan,
@@ -732,6 +735,12 @@ export class FileGitBridge implements GitBridge {
       if (m && m[3] !== RENDERS_REF) refs.push({ refName: m[3], sha: m[2] || m[1], kind: m[4] === "heads" ? "branch" : "tag" });
     }
     await this.onRefs(project, refs);
+  }
+
+  /** Is a path one of the project's files, in a commit of @a state? */
+  private projectPaths(project: string, state: GitState): (path: string) => boolean {
+    const models = this.source.models(project, state);
+    return (path) => isProjectPath(path) || models.has(path);
   }
 
   async file(project: string, rev: string, path: string): Promise<{ sha: string; bytes: Buffer } | null> {
@@ -1314,14 +1323,15 @@ export class FileGitBridge implements GitBridge {
     const before = await this.lsTree(repo, old, [], env);
     const after = await this.lsTree(repo, sha, [], env);
     const was = new Map(before.map((e) => [e.path, `${e.mode} ${e.blob}`]));
-    const odd = after.filter((e) => isProjectPath(e.path) && e.mode !== "100644" && e.mode !== "100755").map((e) => e.path);
+    const ours = this.projectPaths(project, base.state);
+    const odd = after.filter((e) => ours(e.path) && e.mode !== "100644" && e.mode !== "100755").map((e) => e.path);
     if (odd.length) return reject("SharedCopper can't accept this push:", ...odd.map((p) => `  ${p}: symlink or submodule, not a regular file.`), "Fix the files above, commit, and push again.");
     const now = new Set(after.map((e) => e.path));
     const touched = after.filter((e) => was.get(e.path) !== `${e.mode} ${e.blob}`);
     const gone = before.filter((e) => !now.has(e.path));
-    const changedEntries = touched.filter((e) => isProjectPath(e.path) && e.blob !== was.get(e.path)?.slice(7));
-    const removed = gone.map((e) => e.path).filter(isProjectPath);
-    const opaque = [...touched, ...gone].map((e) => e.path).filter((p) => !isProjectPath(p)).sort();
+    const changedEntries = touched.filter((e) => ours(e.path) && e.blob !== was.get(e.path)?.slice(7));
+    const removed = gone.map((e) => e.path).filter(ours);
+    const opaque = [...touched, ...gone].map((e) => e.path).filter((p) => !ours(p)).sort();
     const changed = new Map<string, Uint8Array>();
     if (changedEntries.length) {
       const out = (await git(["cat-file", "--batch"], { input: changedEntries.map((e) => `${e.blob}\n`).join("") })).stdout;
@@ -1345,8 +1355,8 @@ export class FileGitBridge implements GitBridge {
       author,
       changed,
       removed,
-      oldPaths: before.map((e) => e.path).filter(isProjectPath),
-      paths: after.map((e) => e.path).filter(isProjectPath),
+      oldPaths: before.map((e) => e.path).filter(ours),
+      paths: after.map((e) => e.path).filter(ours),
       opaque,
       via,
     });
@@ -1497,7 +1507,7 @@ export class FileGitBridge implements GitBridge {
     const base = (await this.inRepo(repo, ["merge-base", tip.sha, theirs], { ok: [0, 1] })).stdout.toString().trim();
     if (!base) return null;
     const changes = (await this.inRepo(repo, ["diff", "--name-only", "-z", "--no-renames", base, theirs])).stdout.toString("utf8").split("\0").filter(Boolean);
-    if (!changes.length || changes.some(isProjectPath)) return null;
+    if (!changes.length || changes.some(this.projectPaths(project, tip.state))) return null;
     const m = await this.inRepo(repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", tip.sha, theirs], { ok: [0, 1] });
     const [tree, ...conflicts] = m.stdout.toString("utf8").split("\0").filter(Boolean);
     let merged = tree;

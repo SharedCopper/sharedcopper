@@ -30,6 +30,8 @@ export interface ScenePart {
 export interface SceneModel {
   /** As the footprint names it, "${KICAD10_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step". */
   file: string;
+  /** Embedded in the footprint or the board: its content's hash. */
+  embedded?: string;
   /** Column-major, from the model's millimeters to the scene. */
   matrix: number[];
   opacity: number;

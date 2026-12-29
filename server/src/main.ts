@@ -170,7 +170,7 @@ import { loadCore } from "./core.ts";
 import { openData } from "./data.ts";
 import { withDoc } from "./doc-host.ts";
 import { JobRunner, type PcbExportOptions, type SchExportKind } from "./jobs.ts";
-import { isModelFile, ModelError, ModelGlbs, type ModelGlb } from "./model-glb.ts";
+import { ModelError, ModelGlbs, type ModelGlb } from "./model-glb.ts";
 import { BoardRenderer, modelsBuildId, Packages3D, readModelsLock, SceneCache } from "./models.ts";
 import { freeroutingFromEnv } from "./router/freerouting.ts";
 import { metricsPortFromEnv, metricsServer } from "./metrics.ts";
@@ -197,7 +197,7 @@ import { emptyProjectFiles, projectName } from "./new-project.ts";
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
-import { isProjectPath, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
+import { isModelFile, isProjectPath, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
@@ -1222,6 +1222,14 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
 
   if (what === "compat") return json(res, 200, doc.compatibility(query.get("target") ?? "10.0"));
 
+  // A 3D model embedded in a footprint or the board (?v= names its content, so an answer never goes stale)
+  if (what === "models3d" && parts.length === 4) {
+    if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
+    const name = query.get("name") ?? "";
+    const data = isModelFile(name) ? doc.embeddedModel(query.get("footprint") ?? "", name) : null;
+    return sendModel(req, res, async () => data && modelGlbs!.glb(name, data), { "Cache-Control": "private, max-age=31536000, immutable" });
+  }
+
   // Agents' proposals (B5 review; mcp.ts): GET lists them; POST .../<pid>/plan previews one (a History plan),
   // POST .../<pid>/answer {accept, reason?} accepts (one group) or rejects it
   if (what === "proposals") {
@@ -1794,7 +1802,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   if (what === "models3d" && parts.length === 4) {
     if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
     const path = query.get("path") ?? "";
-    const data = isModelFile(path) ? await projects.file(id, path) : null;
+    // The project's own, else one that came to its repository with a push
+    const data = isModelFile(path) ? ((await projects.file(id, path)) ?? (await gitBridge?.file(id, `refs/heads/${GIT_BRANCH}`, path))?.bytes ?? null) : null;
     // (Asked for again each time, a 304 while it's the same: the file can change)
     const cache = { ...(await dataHeaders(repo)), "Cache-Control": `${repo?.visibility === "public" ? "public" : "private"}, no-cache` };
     return sendModel(req, res, async () => data && modelGlbs!.glb(path, data), cache);

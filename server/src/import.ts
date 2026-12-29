@@ -49,7 +49,7 @@ export interface ImportInput {
   /** The files by their path in the project (relative to the .kicad_pro's directory; a top directory
    *  holding the .kicad_pro or the root sheet is taken off). */
   files: Map<string, Uint8Array>;
-  /** Library and settings files to remove from the project. */
+  /** Library, settings, and 3D model files to remove from the project. */
   remove?: string[];
   /** The document seqs the files were made from: a document that changed since is a conflict. */
   base?: { schematic?: number; board?: number };

@@ -28,7 +28,7 @@ export class ViewCube {
     for (const f of FACES) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "view-cube-face";
+      b.className = `view-cube-face ${f.view}`;
       b.dataset.view = f.view;
       b.textContent = f.label;
       b.setAttribute("aria-label", `Look from the ${f.label.toLowerCase()}`);

@@ -34,6 +34,8 @@ export interface KiCadCore {
   boardProjectDir(board: number): string;
   /** The libraries the board's footprints name (core-harness/src/drc_libraries.h). */
   drcLibraryNeeds(board: number, sch: number, libRoot: string): string;
+  /** A model file embedded in a footprint or the board (core-harness/src/board_scene.h): JSON {ok, data, error}. */
+  boardEmbeddedModel(board: number, footprint: string, name: string): string;
   /** The DRC panel's report of the markers the board has (core-harness/src/pcb_drc.h). */
   pcbDrcReport(board: number): string;
   collabApply(board: number, opsJson: string, capture: boolean): string;

@@ -6,6 +6,7 @@
  */
 
 #include "board_scene.h"
+#include "embedded_piece.h"
 #include "harness.h"
 
 #include <3d_canvas/board_adapter.h>
@@ -28,6 +29,9 @@
 #include <settings/app_settings.h>
 #include <settings/settings_manager.h>
 #include <string_utils.h>
+#include <wildcards_and_files_ext.h>
+
+#include <wx/base64.h>
 
 #include <nlohmann/json.hpp>
 
@@ -705,6 +709,25 @@ void SCENE::addBody( FOOTPRINT* aFootprint )
 }
 
 
+/// The file a model named "kicad-embed://<name>" is: the footprint's, else the board's (FILENAME_RESOLVER's order), and
+/// null for any other model or when neither has it.
+EMBEDDED_FILES::EMBEDDED_FILE* embeddedModel( BOARD* aBoard, FOOTPRINT* aFootprint, const wxString& aModel )
+{
+    wxString name;
+
+    if( !aModel.StartsWith( wxString( FILEEXT::KiCadUriPrefix ) + wxS( "://" ), &name ) )
+        return nullptr;
+
+    if( aFootprint )
+    {
+        if( EMBEDDED_FILES::EMBEDDED_FILE* file = aFootprint->GetEmbeddedFiles()->GetEmbeddedFile( name ) )
+            return file;
+    }
+
+    return aBoard->GetEmbeddedFiles()->GetEmbeddedFile( name );
+}
+
+
 void SCENE::addFootprints()
 {
     const wxString variant = m_board->GetCurrentVariant();
@@ -729,9 +752,15 @@ void SCENE::addFootprints()
                                              SFVEC3F( model.m_Rotation.x, model.m_Rotation.y, model.m_Rotation.z ),
                                              SFVEC3F( model.m_Scale.x, model.m_Scale.y, model.m_Scale.z ) );
 
-            models.push_back( { { "file", std::string( model.m_Filename.utf8_str() ) },
-                                { "matrix", matrixJson( m ) },
-                                { "opacity", model.m_Opacity } } );
+            json entry = { { "file", std::string( model.m_Filename.utf8_str() ) },
+                           { "matrix", matrixJson( m ) },
+                           { "opacity", model.m_Opacity } };
+
+            // (two footprints can have different files of one name)
+            if( const EMBEDDED_FILES::EMBEDDED_FILE* file = embeddedModel( m_board, fp, model.m_Filename ) )
+                entry["embedded"] = file->data_hash;
+
+            models.push_back( std::move( entry ) );
         }
 
         const int   attributes = fp->GetAttributes();
@@ -853,4 +882,24 @@ std::vector<uint8_t> SHAREDCOPPER::BoardScene( int aBoard, const std::string& aO
 
         return {};
     }
+}
+
+
+std::string SHAREDCOPPER::BoardEmbeddedModel( int aBoard, const std::string& aFootprint, const std::string& aName )
+{
+    BOARD*      board = GetBoard( aBoard );
+    std::string bytes;
+
+    if( board )
+    {
+        FOOTPRINT* footprint = dynamic_cast<FOOTPRINT*>( board->ResolveItem( KIID( aFootprint ), true ) );
+
+        if( ( footprint && EmbeddedBytes( *footprint->GetEmbeddedFiles(), aName, &bytes ) && !bytes.empty() )
+            || ( EmbeddedBytes( *board->GetEmbeddedFiles(), aName, &bytes ) && !bytes.empty() ) )
+        {
+            return json{ { "ok", true }, { "data", wxBase64Encode( bytes.data(), bytes.size() ).ToStdString() } }.dump();
+        }
+    }
+
+    return json{ { "ok", false }, { "error", "the board has no such embedded file" } }.dump();
 }

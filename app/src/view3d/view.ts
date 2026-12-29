@@ -37,7 +37,7 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { directionOf, distanceTo, ease, fitDistance, flipped, nearestTurn, POLE, toCamera, VIEWS, type Box3, type Direction, type StandardView, type Vec3 } from "./camera";
-import { ModelProblem, type Models } from "./models";
+import { type Embedded, ModelProblem, type Models } from "./models";
 import { extrude, ringGroups, type BoardScene, type Faces, type MeshData, type Rgba, type SceneFootprint, type ScenePart } from "./scene";
 
 export type Projection = "perspective" | "orthographic";
@@ -106,6 +106,7 @@ const COPPER: Rgba = [0.75, 0.47, 0.25, 1];
 /** Where one file's model goes, at one opacity. */
 interface ModelPlaces {
   file: string;
+  embedded?: Embedded;
   opacity: number;
   places: Matrix4[];
   /** The footprint of each place (an index into the scene's). */
@@ -621,9 +622,9 @@ export class Board3D {
     const files = new Map<string, ModelPlaces>();
     for (const [i, f] of data.head.footprints.entries()) {
       for (const m of f.models) {
-        const key = `${m.opacity} ${m.file}`;
+        const key = `${m.opacity} ${m.embedded ?? ""} ${m.file}`;
         let entry = files.get(key);
-        if (!entry) files.set(key, (entry = { file: m.file, opacity: m.opacity, places: [], footprints: [] }));
+        if (!entry) files.set(key, (entry = { file: m.file, ...(m.embedded ? { embedded: { hash: m.embedded, footprint: f.id } } : {}), opacity: m.opacity, places: [], footprints: [] }));
         entry.places.push(new Matrix4().fromArray(m.matrix));
         entry.footprints.push(i);
       }
@@ -647,9 +648,9 @@ export class Board3D {
     const say = () => this.events.onModels?.({ ...state, retry: this.failed.length > 0, missing: [...missing].sort((a, b) => a.file.localeCompare(b.file)) });
     say();
     for (const model of wanted) {
-      const { file, opacity, places, footprints } = model;
+      const { file, embedded, opacity, places, footprints } = model;
       this.library
-        .get(file)
+        .get(file, embedded)
         .then(
           (meshes) => {
             if (this.generation === generation) this.addModel(meshes, opacity, places, footprints);
@@ -807,11 +808,14 @@ export class Board3D {
     this.marks.clear();
     if (!this.data) return;
     const { footprints, thickness } = this.data.head;
+    // (Bright on any part's color, whatever the theme's accent is)
     const accent = new Color(this.accent);
+    const hsl = accent.getHSL({ h: 0, s: 0, l: 0 });
+    accent.setHSL(hsl.h, 1, 0.6);
     const tint = (opacity: number) =>
       new MeshBasicMaterial({ color: accent, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, toneMapped: false });
     for (const [ids, opacity, width] of [
-      [this.selected, 0.42, 2.5],
+      [this.selected, 0.55, 3],
       [new Set(this.hovered && !this.selected.has(this.hovered) ? [this.hovered] : []), 0.2, 1.5],
     ] as const) {
       const wanted = new Set([...footprints.keys()].filter((i) => ids.has(footprints[i].id)));
@@ -845,7 +849,9 @@ export class Board3D {
         });
         for (let c = 0; c < 4; c++) lines.push(...corners[c], ...corners[(c + 1) % 4]);
       }
-      const outline = new LineSegments2(new LineSegmentsGeometry().setPositions(lines), new LineMaterial({ color: accent, linewidth: width, toneMapped: false }));
+      const outline = new LineSegments2(new LineSegmentsGeometry().setPositions(lines), new LineMaterial({ color: accent, linewidth: width, toneMapped: false, depthTest: false, transparent: true }));
+      // (Seen through the part, which mostly covers it)
+      outline.renderOrder = 1;
       outline.userData.own = true;
       this.marks.add(outline);
     }

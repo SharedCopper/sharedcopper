@@ -610,6 +610,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardSetupStackup", &SHAREDCOPPER::BoardSetupStackup );
     emscripten::function( "boardEmbeddedFileAdd", &SHAREDCOPPER::BoardEmbeddedFileAdd );
     emscripten::function( "boardEmbeddedFileData", &SHAREDCOPPER::BoardEmbeddedFileData );
+    emscripten::function( "boardEmbeddedModel", &SHAREDCOPPER::BoardEmbeddedModel );
     emscripten::function( "boardItemProperties", &SHAREDCOPPER::BoardItemProperties );
     emscripten::function( "boardSetItemProperties", &SHAREDCOPPER::BoardSetItemProperties );
     emscripten::function( "boardItemPropertyKey", &SHAREDCOPPER::BoardItemPropertyKey );

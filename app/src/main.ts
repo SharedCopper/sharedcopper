@@ -745,7 +745,7 @@ async function open3d() {
       client,
       stage: stage3d,
       panel: $("view3d-options"),
-      project: () => feedbackProject?.id ?? null,
+      place: () => ({ project: feedbackProject?.id ?? null, board: boardSession?.doc ?? null }),
       // (An edit's own number, once the server has given it one, is the one it was waiting for: the sum stays)
       version: () => `${boardsOpened}/${boardSession ? boardSession.serverSeq + boardSession.pendingCount : 0}`,
       saved: saved3d?.state ?? {},
@@ -888,6 +888,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     status,
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
+    onModelFiles: () => pane3d?.filesChanged(),
     libraryEditor: { symbol: libraryPages("symbols", info.id), footprint: libraryPages("footprints", info.id) },
     onRenderer: (r) => {
       if (r.fallback) status("WebGPU unavailable, using software canvas");

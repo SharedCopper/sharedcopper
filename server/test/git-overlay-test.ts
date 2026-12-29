@@ -108,6 +108,11 @@ class FakeSource implements GitProjectSource {
   async state() {
     return this.live();
   }
+  /** The 3D models the project has. */
+  owned = new Set<string>();
+  models() {
+    return this.owned;
+  }
   async initial() {
     const state = { schematic: 0, board: 0, imports: 0 };
     return { state, plan: uploadCommit({ state, at: T0, by: "Uploader", title: "fake" }) };
@@ -435,6 +440,20 @@ try {
   const tip7 = await head(c1);
   await gitOk(c1, ["pull", "-q"]);
   check("and then nothing: no churn", (await head(c1)) === tip7 && source.renders === 0);
+
+  // ---- 7a. a 3D model: a file like any other when only the repository has it, the project's when the project does
+  write(c1, "lib/3d/J9.step", "J9 v1\n");
+  await gitOk(c1, ["add", "-A"]);
+  await gitOk(c1, ["commit", "-q", "-m", "A model"]);
+  r = await git(c1, ["push", "-q", "origin", "HEAD:master"]);
+  check("a model only the repository has: kept as it is, not imported", r.code === 0 && /nothing to import/.test(r.err) && /kept as they are: lib\/3d\/J9\.step/.test(r.err), r.err);
+  source.owned.add("lib/3d/J9.step");
+  write(c1, "lib/3d/J9.step", "J9 v2\n");
+  await gitOk(c1, ["commit", "-q", "-am", "The project's model"]);
+  r = await git(c1, ["push", "-q", "origin", "HEAD:master"]);
+  check("a model the project has: the push imports it (which the fake refuses)", r.code !== 0 && /lib\/3d\/J9\.step: the fake keeps only/.test(r.err), r.err);
+  source.owned.clear();
+  await gitOk(c1, ["reset", "-q", "--hard", "HEAD^"]);
 
   // ---- 7b. the pusher's access gone while the push uploaded: refused at the import, master unchanged
   write(c1, "docs/late.md", "late\n");

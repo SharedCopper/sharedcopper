@@ -67,22 +67,29 @@ describe("camera", () => {
 });
 
 describe("where a model is", () => {
+  const IN = { project: "p1", board: "b1" };
+  const ALONE = { project: null, board: "b1" };
   const library = { url: "/api/models3d/Package_SO.3dshapes/SOIC-8%20x.step", library: true };
   test("KiCad's library, by any version's variable, or none", () => {
-    for (const v of ["${KICAD10_3DMODEL_DIR}/", "${KICAD6_3DMODEL_DIR}/", "${KISYS3DMOD}/", "$(KISYS3DMOD)/", ""]) expect(modelSource(`${v}Package_SO.3dshapes/SOIC-8 x.step`, null)).toEqual(library);
+    for (const v of ["${KICAD10_3DMODEL_DIR}/", "${KICAD6_3DMODEL_DIR}/", "${KISYS3DMOD}/", "$(KISYS3DMOD)/", ""]) expect(modelSource(`${v}Package_SO.3dshapes/SOIC-8 x.step`, ALONE)).toEqual(library);
   });
   test("the project's own files, by its folder or beside the board", () => {
     const own = { url: "/api/projects/p1/models3d?path=lib%2F3d%2Fa.step", library: false };
-    expect(modelSource("${KIPRJMOD}/lib/3d/a.step", "p1")).toEqual(own);
-    expect(modelSource("${KIPRJMOD}/./lib\\x/../3d/a.step", "p1")).toEqual(own);
-    expect(modelSource("lib/3d/a.step", "p1")).toEqual(own);
-    expect(modelSource("${KIPRJMOD}/lib/3d/a.step", null)).toHaveProperty("problem");
-    expect(modelSource("${KIPRJMOD}/../elsewhere/a.step", "p1")).toEqual({ problem: "It is outside the project's folder" });
+    expect(modelSource("${KIPRJMOD}/lib/3d/a.step", IN)).toEqual(own);
+    expect(modelSource("${KIPRJMOD}/./lib\\x/../3d/a.step", IN)).toEqual(own);
+    expect(modelSource("lib/3d/a.step", IN)).toEqual(own);
+    expect(modelSource("${KIPRJMOD}/lib/3d/a.step", ALONE)).toHaveProperty("problem");
+    expect(modelSource("${KIPRJMOD}/../elsewhere/a.step", IN)).toEqual({ problem: "It is outside the project's folder" });
   });
   test("what can't be here says why", () => {
-    expect(modelSource("${MY_MODELS}/a.step", "p1")).toEqual({ problem: "The path variable MY_MODELS isn't set here" });
-    for (const f of ["C:/models/a.step", "/usr/share/a.step", "~/a.step"]) expect(modelSource(f, "p1")).toEqual({ problem: "It is a file on someone's computer" });
-    expect(modelSource("${KICAD8_3DMODEL_DIR}/a.step", "p1")).toHaveProperty("problem");
-    expect(modelSource("kicad-embed://a.step", "p1")).toHaveProperty("problem");
+    expect(modelSource("${MY_MODELS}/a.step", IN)).toEqual({ problem: "The path variable MY_MODELS isn't set here" });
+    for (const f of ["C:/models/a.step", "/usr/share/a.step", "~/a.step"]) expect(modelSource(f, IN)).toEqual({ problem: "It is a file on someone's computer" });
+    expect(modelSource("${KICAD8_3DMODEL_DIR}/a.step", IN)).toHaveProperty("problem");
+    expect(modelSource("kicad-embed://a.step", IN)).toHaveProperty("problem");
+  });
+  test("a file embedded in the board, by what it holds", () => {
+    const embedded = { hash: "h+1", footprint: "u1" };
+    expect(modelSource("kicad-embed://a b.step", ALONE, embedded)).toEqual({ url: "/api/boards/b1/models3d?footprint=u1&name=a+b.step&v=h%2B1", library: false });
+    expect(modelSource("kicad-embed://a.step", { project: "p1", board: null }, embedded)).toHaveProperty("problem");
   });
 });

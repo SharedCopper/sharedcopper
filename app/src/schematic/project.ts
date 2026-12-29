@@ -41,7 +41,7 @@ import { footprintFieldChooser } from "../collab/footprint-chooser";
 import { FootprintLibrary } from "../collab/footprints";
 import { GroupHint } from "../collab/groups";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
-import { isLibraryFile, PageLibraries, type LibraryPages } from "../libraries";
+import { isLibraryFile, isModelFile, PageLibraries, type LibraryPages } from "../libraries";
 import { offerPlaced, openedFrom } from "../placed";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { symbolsPlaced } from "./symbols-placed";
@@ -112,6 +112,8 @@ export async function openProject(opts: {
   deleted(text: string): void;
   describe(text: string): void;
   onRenderer(info: RendererInfo): void;
+  /** An import changed the project's own 3D models. */
+  onModelFiles?(): void;
   /** The library editor's pages. */
   libraryEditor: Record<LibraryKind, LibraryPages>;
   /** The schematic arrived from the server, then the core opened it. */
@@ -123,7 +125,7 @@ export async function openProject(opts: {
   // ---- The schematic into the core: every file KiCad reads for it (not the board), the sheets as
   // the schematic document holds them now (the welcome), the rest as uploaded
   opts.status(`Loading schematic for ${project.name}…`);
-  const wanted = project.files.filter((f) => f.kind !== "board" && f.kind !== "schematic");
+  const wanted = project.files.filter((f) => f.kind !== "board" && f.kind !== "schematic" && f.kind !== "model");
   const files: Record<string, ArrayBuffer> = {};
   await Promise.all(
     wanted.map(async (f) => {
@@ -144,12 +146,21 @@ export async function openProject(opts: {
   const sheetsB64 = welcome.board;
   session.reloadWhenNeeded(opts.status, opts.deleted);
   session.onNotice = opts.status;
-  // An import that changed only libraries: into this page's core, once though both documents tell of it
+  // An import that changed only libraries and 3D models: into this page, once though both documents tell of it
   const libraries = PageLibraries.of(client);
-  const libraryFiles = (change: { import: number; files: string[]; by: string }) =>
-    change.files.every(isLibraryFile)
-      ? libraries.projectFilesChanged(project.id, change).then(() => opts.status(`${change.by || "Someone"} updated the project's libraries`))
-      : null;
+  let modelImport = 0;
+  const libraryFiles = (change: { import: number; files: string[]; by: string }) => {
+    const parts = change.files.filter((f) => !isModelFile(f));
+    if (!parts.every(isLibraryFile)) return null;
+    const who = change.by || "Someone";
+    if (parts.length < change.files.length && change.import > modelImport) {
+      modelImport = change.import;
+      opts.onModelFiles?.();
+      if (!parts.length) opts.status(`${who} updated the project's 3D models`);
+    }
+    if (!parts.length) return Promise.resolve();
+    return libraries.projectFilesChanged(project.id, { ...change, files: parts }).then(() => opts.status(`${who} updated the project's libraries`));
+  };
   session.libraryFiles = libraryFiles;
   libraries.follow(session);
   if (board) board.session.libraryFiles = libraryFiles;

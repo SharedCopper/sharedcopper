@@ -101,7 +101,7 @@ export interface SheetInfo {
   pageMils: [number, number];
 }
 
-export type FileKind = "project" | "schematic" | "board" | "library" | "settings";
+export type FileKind = "project" | "schematic" | "board" | "library" | "settings" | "model";
 
 export interface ProjectFile {
   path: string;
@@ -123,7 +123,7 @@ export interface ProjectMeta {
   /** The root sheet's file (`<name>.kicad_sch`). */
   root: string;
   files: ProjectFile[];
-  /** Files the upload had that are not part of what KiCad opens (backups, outputs, 3D models...). */
+  /** Files the upload had that are not part of what KiCad opens (backups, outputs...). */
   skipped: string[];
   sheets: SheetInfo[];
   /** `(version N)` of the root sheet, and the KiCad release that wrote it. */
@@ -136,7 +136,13 @@ export interface ProjectMeta {
 /** A file of a design block in its library: <library>.kicad_blocks/<block>.kicad_block/<block>.<ext> (KiCad's DESIGN_BLOCK_IO). */
 export const DESIGN_BLOCK_FILE = /(?:^|\/)[^/]+\.kicad_blocks\/([^/]+)\.kicad_block\/\1\.(?:kicad_sch|kicad_pcb|json)$/;
 
-/** What a project upload keeps: KiCad's own project, schematic, board, library and settings files. */
+/** A 3D model, as KiCad's 3D view reads one (kicad-web-models convert()). */
+export const isModelFile = (path: string) => /\.(stp|step|stpz|stepz|igs|iges|wrl|wrz|x3d)$|\.(stp|step)\.gz$/i.test(path);
+
+/** The largest 3D model a project keeps: git hosts take no file over 100 MB, and warn at half of that. */
+export const MAX_MODEL_BYTES = 50 * 1000 * 1000;
+
+/** What a project upload keeps: KiCad's own project, schematic, board, library and settings files, and 3D models. */
 export function kindOf(path: string): FileKind | null {
   // (a block's sheet and layout are none of the project's own; KiCad reads nothing else in its folder)
   if (/\.kicad_block\//i.test(path)) return DESIGN_BLOCK_FILE.test(path) ? "library" : null;
@@ -147,7 +153,7 @@ export function kindOf(path: string): FileKind | null {
   if (/\.(kicad_sym|kicad_mod|kicad_wks|kicad_dbl|kicad_httplib)$/i.test(base)) return "library";
   if (/^(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(base) || /\.(kicad_prl|kicad_dru|kicad_jobset)$/i.test(base))
     return "settings";
-  return null;
+  return isModelFile(base) ? "model" : null;
 }
 
 /** Editor leftovers that look like project files but are not the project. */
@@ -157,9 +163,12 @@ export function isLeftover(path: string) {
 
 /** A path of the KiCad project in its git repository (B3b/B3d): what a push imports through B3a and
  *  SharedCopper's commits write. Every other path (README.md, docs/, firmware/, editor leftovers,
- *  SharedCopper's own .sharedcopper/) is kept in git as it is and never imported. */
+ *  SharedCopper's own .sharedcopper/) is kept in git as it is and never imported. A 3D model is of the
+ *  project when the project has it (an upload or an import brought it: modelsAt()); one that only the
+ *  repository has is a file like any other there. */
 export function isProjectPath(path: string) {
-  return !!kindOf(path) && !isLeftover(path) && !path.startsWith(".sharedcopper/");
+  const kind = kindOf(path);
+  return !!kind && kind !== "model" && !isLeftover(path) && !path.startsWith(".sharedcopper/");
 }
 
 /** An uploaded path as a clean relative POSIX path, or null if it cannot be one. */
@@ -220,7 +229,7 @@ export function selectProject(input: Map<string, Uint8Array>) {
     const rel = p.slice(dir.length);
     const kind = kindOf(rel);
     // Only the project's own board (KiCad opens <name>.kicad_pcb with <name>.kicad_pro)
-    if (!kind || isLeftover(rel) || (kind === "board" && rel !== `${name}.kicad_pcb`) || (kind === "project" && rel !== `${name}.kicad_pro`)) {
+    if (!kind || isLeftover(rel) || (kind === "model" && data.length > MAX_MODEL_BYTES) || (kind === "board" && rel !== `${name}.kicad_pcb`) || (kind === "project" && rel !== `${name}.kicad_pro`)) {
       skipped.push(p);
       continue;
     }
@@ -243,6 +252,8 @@ function loadError(e: unknown, prefix: RegExp) {
 
 /** The document kinds whose files the documents hold (not the project's other files). */
 const DOC_KINDS = new Set<string>(["schematic", "project", "board"]);
+/** The files the core reads for the schematic: not the board (its own document), nor the 3D models. */
+const forSchematic = (kind: FileKind) => kind !== "board" && kind !== "model";
 
 export class ProjectStore {
   private readonly dir: string;
@@ -378,7 +389,7 @@ export class ProjectStore {
 
     // The schematic as the browsers will load it: sheets, project, libraries and settings
     const schFiles: Record<string, Uint8Array> = {};
-    for (const [path, data] of p.files) if (p.kinds.get(path) !== "board") schFiles[path] = data;
+    for (const [path, data] of p.files) if (forSchematic(p.kinds.get(path)!)) schFiles[path] = data;
     let sheets: SheetInfo[];
     let h = 0;
     try {
@@ -510,7 +521,7 @@ export class ProjectStore {
     if (!this.has(id)) return null;
     const t0 = performance.now();
     const meta = this.meta(id);
-    const files = Object.fromEntries(await this.readFiles(id, (k) => k !== "board"));
+    const files = Object.fromEntries(await this.readFiles(id, forSchematic));
     const model = new SchematicModel(this.core, files, meta.root);
     const d = join(this.projectDir(id), "sch");
     if (!hasFileDocBase(d, "base.json")) {
@@ -613,7 +624,7 @@ export class ProjectStore {
       const { board: boardId } = this.meta(id);
       const board = boardId ? await this.host.acquire(boardId) : null;
       if (board) others.push(board);
-      const current = await this.readFiles(id, (k) => k !== "board");
+      const current = await this.readFiles(id, forSchematic);
 
       const seq = doc.seq;
       const now = libraryFiles(path, current);
@@ -714,6 +725,19 @@ export class ProjectStore {
     return files;
   }
 
+  /** The paths of the 3D models the project had after its first @a n imports. */
+  modelsAt(id: string, n: number): Set<string> {
+    const models = new Set(this.db.projectFiles(id).filter((f) => f.kind === "model").map((f) => f.path));
+    for (const r of this.imports(id).slice(n).reverse()) {
+      for (const f of r.files) {
+        if (f.kind !== "model") continue;
+        if (f.action === "added") models.delete(f.path);
+        else models.add(f.path);
+      }
+    }
+    return models;
+  }
+
   /** Run @a f with the project's lock (one import at a time per project). */
   private async locked<T>(id: string, f: () => Promise<T>): Promise<T> {
     const prev = this.locks.get(id) ?? Promise.resolve();
@@ -773,7 +797,7 @@ export class ProjectStore {
             const lease = await this.host.acquire(libraryDocId(id, record.path));
             if (lease) libraries.push({ lease, open: { path: record.path, dir, doc: lease.doc, model: lease.doc.model as LibraryModel } });
           }
-          current = await this.readFiles(id, (k) => k !== "board");
+          current = await this.readFiles(id, forSchematic);
           // (Someone may open another library meanwhile)
         } while (notTaken().length);
         return this.importNow(id, input, sch.doc, board?.doc ?? null, current, libraries.map((l) => l.open));
@@ -785,7 +809,7 @@ export class ProjectStore {
     });
   }
 
-  /** importFiles() once the files are read (@a current: every file but the board) and stored. @a libraries: the
+  /** importFiles() once the files are read (@a current: the schematic's, forSchematic()) and stored. @a libraries: the
    *  library documents that take their files' changes (none for a library's own write-out). */
   private importNow(
     id: string,
@@ -835,6 +859,10 @@ export class ProjectStore {
         warnings.push(`skipped ${p}: not a file KiCad opens with the project`);
         continue;
       }
+      if (kind === "model" && data.length > MAX_MODEL_BYTES) {
+        warnings.push(`skipped ${p}: a 3D model can be at most ${MAX_MODEL_BYTES / 1e6} MB`);
+        continue;
+      }
       if (kind === "schematic") sheets.set(p, data);
       else if (kind === "project") {
         if (p !== `${meta.name}.kicad_pro`) warnings.push(`skipped ${p}: the project's file is ${meta.name}.kicad_pro`);
@@ -874,7 +902,7 @@ export class ProjectStore {
       const old = stored.get(p);
       const action = !old ? "added" : old.sha256 !== sha256(data) ? "replaced" : "unchanged";
       fileChanges.push({ path: p, kind, action, bytes: data.length, ...(old ? { previousBytes: old.bytes } : {}) });
-      projectFiles[p] = data;
+      if (forSchematic(kind)) projectFiles[p] = data;
     }
     for (const p of removals) fileChanges.push({ path: p, kind: stored.get(p)!.kind, action: "removed", bytes: 0, previousBytes: stored.get(p)!.bytes });
 
@@ -1065,11 +1093,11 @@ export class ProjectStore {
 
     // The schematic loads (jobs, rebuilds) with the new files; open pages reload them
     if (changedFiles.length) {
-      // Every file of the new list but the board: imported now, or as it was
+      // Every file of the new list that the schematic loads with: imported now, or as it was
       const imported = new Map<string, Uint8Array>([...[...others].map(([p, o]) => [p, o.data] as const), ...docFiles.map(([p, d]) => [p, d] as const)]);
       const now: Record<string, Uint8Array> = {};
       for (const f of newFiles) {
-        if (f.kind === "board") continue;
+        if (!forSchematic(f.kind)) continue;
         const data = imported.get(f.path) ?? current.get(f.path);
         if (!data) throw new Error(`project ${id}: ${f.path} is in the file list but was not read`);
         now[f.path] = data;

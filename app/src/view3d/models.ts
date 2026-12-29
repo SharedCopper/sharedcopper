@@ -23,15 +23,33 @@ function within(path: string): string | null {
   return out.join("/");
 }
 
-/** Where the model a footprint names @a file is: KiCad's library, or project @a project's files (null: no project). */
-export function modelSource(file: string, project: string | null): ModelSource {
+/** A file embedded in a footprint or its board: what it holds, as a hash, and a footprint that uses it. */
+export interface Embedded {
+  hash: string;
+  footprint: string;
+}
+
+/** Where models are looked for: the project whose files a board's own models are, and the board (null: there is none). */
+export interface ModelPlace {
+  project: string | null;
+  board: string | null;
+}
+
+const EMBED = "kicad-embed://";
+
+/** Where the model a footprint names @a file is: KiCad's library, the project's files, or in the board itself. */
+export function modelSource(file: string, { project, board }: ModelPlace, embedded?: Embedded): ModelSource {
   const library = (path: string): ModelSource => ({ url: `/api/models3d/${path.split("/").map(encodeURIComponent).join("/")}`, library: true });
   const own = (path: string | null): ModelSource => {
     if (path === null) return { problem: "It is outside the project's folder" };
     if (!project) return { problem: "This board isn't in a project, so its own model files aren't here" };
     return { url: `/api/projects/${encodeURIComponent(project)}/models3d?path=${encodeURIComponent(path)}`, library: false };
   };
-  if (file.startsWith("kicad-embed://")) return { problem: "Models embedded in the board aren't shown yet" };
+  if (file.startsWith(EMBED)) {
+    if (!embedded || !board) return { problem: "Neither the footprint nor the board has a file of this name embedded" };
+    const query = new URLSearchParams({ footprint: embedded.footprint, name: file.slice(EMBED.length), v: embedded.hash });
+    return { url: `/api/boards/${encodeURIComponent(board)}/models3d?${query}`, library: false };
+  }
   const named = NAMED.exec(file);
   if (named) {
     const path = within(named[2]);
@@ -65,24 +83,25 @@ export const RETRY_MS = 60_000;
 /** Loads models, each file once for as long as the page is open. */
 export class Models {
   private readonly loader = new GLTFLoader();
+  /** By URL; an embedded one by its content. */
   private readonly files = new Map<string, { meshes: Promise<Mesh[]> }>();
   private busy = 0;
   private readonly waiting: (() => void)[] = [];
 
-  /** @a project: the project the board is in, whose files its own models are. */
-  constructor(private readonly project: () => string | null) {}
+  constructor(private readonly place: () => ModelPlace) {}
 
   /** The meshes of the model a footprint names @a file, in the model's millimeters. Rejects with a ModelProblem. */
-  get(file: string): Promise<Mesh[]> {
-    const source = modelSource(file, this.project());
+  get(file: string, embedded?: Embedded): Promise<Mesh[]> {
+    const source = modelSource(file, this.place(), embedded);
     if ("problem" in source) return Promise.reject(new ModelProblem(source.problem));
-    const kept = this.files.get(source.url);
+    const key = embedded ? `${embedded.hash} ${file}` : source.url;
+    const kept = this.files.get(key);
     if (kept) return kept.meshes;
     const entry = { meshes: this.load(source.url, source.library) };
-    this.files.set(source.url, entry);
+    this.files.set(key, entry);
     entry.meshes.catch((e: unknown) => {
       if (e instanceof ModelProblem && !e.retry) return;
-      if (this.files.get(source.url) === entry) this.files.delete(source.url);
+      if (this.files.get(key) === entry) this.files.delete(key);
     });
     return entry.meshes;
   }
@@ -98,12 +117,12 @@ export class Models {
     let data: ArrayBuffer;
     try {
       const res = await fetch(url).catch(() => {
-        throw new ModelProblem("The server can't be reached", true);
+        throw new ModelProblem("The server can't be reached; it will be tried again in a minute", true);
       });
       if (!res.ok) {
         const said = ((await res.json().catch(() => ({}))) as { error?: string }).error;
-        if (res.status === 404) throw new ModelProblem(library ? "KiCad's 3D model library has no such model" : "The project has no such file");
-        throw new ModelProblem(said ?? `The server answered ${res.status}`, res.status !== 422);
+        if (res.status === 404) throw new ModelProblem(library ? "KiCad's 3D model library has no such model" : url.startsWith("/api/projects/") ? "The project has no such file: add it with Update Files…" : "The board doesn't have this embedded file anymore");
+        throw new ModelProblem(said ?? `It couldn't be loaded (HTTP ${res.status}); it will be tried again in a minute`, res.status !== 422);
       }
       data = await res.arrayBuffer();
     } finally {
@@ -118,7 +137,7 @@ export class Models {
     scene.traverse((o) => {
       if ((o as Mesh).isMesh) meshes.push(o as Mesh);
     });
-    if (!meshes.length) throw new ModelProblem("There is nothing in the file");
+    if (!meshes.length) throw new ModelProblem("The file has no 3D shapes in it");
     return meshes;
   }
 }

@@ -17,6 +17,8 @@
 //     takes it; `expect` refuses one made from a file that changed since
 //  5. a board file: one board group (a footprint's value changed in the file); 409 on a stale base
 //  6. sheets: removing a sheet from a hierarchy and adding it back (KiCad's complex_hierarchy demo)
+//  7. 3D models: kept from an upload, added, replaced, and removed by imports without touching the documents; one that is
+//     too large is skipped; which ones the project had after each import (for git)
 //
 //   node server/test/import-test.ts --core <dir> --fonts <dir> --fixture <dir> --demos <dir> --out <dir>
 // --fixture: live/ (the project) and new/ (the files to import), .cache/testboards/esp-xb2-import.
@@ -35,7 +37,7 @@ import { decodeSheets, PROJECT_FILE_KIID } from "../src/model.ts";
 import { openData } from "../src/data.ts";
 import { testRepo } from "./test-org.ts";
 import type { DocHost } from "../src/doc-host.ts";
-import type { ProjectStore } from "../src/projects.ts";
+import { MAX_MODEL_BYTES, type ProjectStore } from "../src/projects.ts";
 import type { DocSession } from "../src/session.ts";
 
 const { values: opt } = parseArgs({
@@ -338,6 +340,24 @@ try {
       addPlan.named.added.includes(sheet.ref!) && addPlan.exact && JSON.stringify(Object.keys(now).sort()) === JSON.stringify(Object.keys(orig).sort()) && Object.keys(orig).every((p) => now[p] === orig[p]),
       { added: addPlan.named.added, ops: addPlan.ops, exact: addPlan.exact, differs: addPlan.differs },
     );
+
+    // ---- 7. 3D models
+    const withModel = await projects.create({ files: new Map([...demo, ["complex_hierarchy/3d/a.step", enc.encode("a1")]]), uploadedBy: "test", repo: await repo() });
+    const models = () => projects.meta(withModel.id).files.filter((f) => f.kind === "model").map((f) => f.path);
+    const text = async (p: string) => Buffer.from((await projects.file(withModel.id, p)) ?? []).toString();
+    check("models: an upload's are kept", models().join() === "3d/a.step" && (await text("3d/a.step")) === "a1" && !withModel.skipped.some((p) => p.endsWith(".step")), models());
+    const dm = await open(host, `sch:${withModel.id}`);
+    const seqBefore = dm.seq;
+    const big = new Uint8Array(MAX_MODEL_BYTES + 1);
+    const more = await projects.importFiles(withModel.id, { files: new Map([["3d/a.step", enc.encode("a2")], ["3d/b.wrl", enc.encode("b1")], ["3d/big.step", big]]), author: "test" });
+    check(
+      "models: an import replaces and adds them, and leaves the documents alone",
+      models().sort().join() === "3d/a.step,3d/b.wrl" && (await text("3d/a.step")) === "a2" && dm.seq === seqBefore && !more.versions.schematic && more.warnings.some((w) => w.includes("3d/big.step") && w.includes("50 MB")),
+      { models: models(), seq: [seqBefore, dm.seq], warnings: more.warnings },
+    );
+    await projects.importFiles(withModel.id, { files: new Map(), remove: ["3d/a.step"], author: "test" });
+    const at = [0, 1, 2].map((n) => [...projects.modelsAt(withModel.id, n)].sort().join());
+    check("models: an import removes one; which there were after each import", models().join() === "3d/b.wrl" && at.join(" | ") === "3d/a.step | 3d/a.step,3d/b.wrl | 3d/b.wrl", { models: models(), at });
   }
 
   void boards;
