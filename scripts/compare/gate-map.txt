@@ -120,6 +120,7 @@ core-harness/src/fp_library.* -> footprint-editor
 core-harness/src/fp_edit_script.* -> footprint-editor
 core-harness/src/fp_pads.* -> footprint-editor
 core-harness/src/fp_properties.* -> footprint-editor
+core-harness/src/fp_models.* -> view3d footprint-editor
 core-harness/src/fp_catalog.* -> library-tables cvpcb project-sync exchange
 core-harness/src/sch_find.* -> sch-find
 core-harness/src/sch_groups.* -> sch-symbols
@@ -152,6 +153,7 @@ app/src/library/library-tree.ts -> library-loop
 app/src/library/** -> library-editor footprint-editor
 app/src/view3d/** -> view3d
 app/src/export3d/** -> view3d
+app/src/models3d/** -> view3d footprint-editor
 app/src/views.ts -> view3d project viewstate layout sch-collab
 app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop

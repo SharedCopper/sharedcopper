@@ -76,7 +76,7 @@ std::string convert( const std::string& aModel, const std::string& aOutDir )
     }
 
     if( !graph )
-        return fail( status.diagnostic.empty() ? "KiCad's loader rejected the model" : status.diagnostic ).dump();
+        return fail( status.diagnostic.empty() ? "the file is damaged, or isn't what its name says" : status.diagnostic ).dump();
 
     std::string out = aOutDir + "/" + scene;
     bool        written = S3D::WriteCache( out.c_str(), true, reinterpret_cast<SGNODE*>( graph ),

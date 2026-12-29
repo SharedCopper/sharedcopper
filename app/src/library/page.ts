@@ -24,6 +24,8 @@ export interface PageParts<Row extends PartRow> extends PageDeps {
   session: CollabSession | null;
   /** The library browser: parts to look at, drawn as a schematic or a board shows them. */
   browsing: boolean;
+  /** The project the library is in, or whose libraries are browsed. */
+  project: string | null;
   stage: HTMLElement;
   themes: ThemeController;
   /** Picks a symbol's footprint, from the libraries the library's project and user have. */

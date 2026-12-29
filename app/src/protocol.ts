@@ -405,6 +405,10 @@ export type FpPropertyChanges = Partial<Omit<FpProperties, "fields" | "pads" | "
   embedded?: SymPropertyChanges["embedded"];
 };
 
+/** The 3D models of a footprint on the board, as their dialog has them (core-harness/src/fp_models.h). */
+export type FootprintModels = Pick<FpProperties, "name" | "height" | "models" | "body" | "embedded"> & { reference: string };
+export type FootprintModelChanges = Pick<FpPropertyChanges, "models" | "body" | "embedded">;
+
 export interface FpCleanupOptions {
   /** Four lines that form a rectangle become one. */
   rectangles: boolean;
@@ -3429,6 +3433,13 @@ export interface Requests {
   "sharedcopper.pcbinspect.v1.DrcCodes": [Record<string, never>, Record<string, "clearance" | "constraints">];
   /** What a 3D view of the board draws (core-harness/src/board_scene.h; read by app/src/view3d/scene.ts). */
   "sharedcopper.board3d.v1.Scene": [{ layers?: string[]; clipSilk?: boolean }, { data: ArrayBuffer }];
+  /** The same of one footprint alone, its front up, with these models and this body in place of its own; in a library, of
+   *  the footprint shown (core-harness/src/fp_models.h). */
+  "sharedcopper.board3d.v1.FootprintScene": [{ kiid: string; models?: FpModel[]; body?: FpBody | null }, { data: ArrayBuffer }];
+  "sharedcopper.board3d.v1.FootprintModels": [{ kiid: string }, FootprintModels];
+  /** A file embedded in the footprint, else in the board, as base64. */
+  "sharedcopper.board3d.v1.FootprintFile": [{ kiid: string; name: string }, { data: string }];
+  "sharedcopper.edit.v1.FootprintModels": [{ kiid: string; changes: FootprintModelChanges }, EditResult & { at?: string }];
   /** KiCad's raytracer (core-harness/src/board_render.h; used by app/src/view3d/render.ts): one picture at a time. */
   "sharedcopper.board3d.v1.RenderStart": [{ options: BoardRenderOptions; models: { key: string; data: ArrayBuffer }[] }, Record<string, never>];
   /** A step of it (under a second), with the picture so far: every @a every th pixel (0: none), all of them when it is done. */

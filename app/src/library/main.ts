@@ -300,7 +300,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   const footprintPages = libraryPagesOf("footprints", repo, dirPath, org);
   const chooseFootprint = footprintFieldChooser(new FootprintLibrary(client, new URL("/fplib/", location.href).href), () => footprintPages);
   const over = (overlay = new Overlay($("canvas"), view, session ?? { peers: new Map() }, (p) => !!editor.current && p.sheet === editor.current.kiid && p.drawing === kind.drawing));
-  tools = await lib.tools({ client, status, editor, view, session, browsing: !!browser, stage, themes, chooseFootprint, redraw: () => over.draw(), painters: over.painters });
+  tools = await lib.tools({ client, status, editor, view, session, browsing: !!browser, project, stage, themes, chooseFootprint, redraw: () => over.draw(), painters: over.painters });
 
   $<HTMLButtonElement>("fit").addEventListener("click", () => view.fit());
   let shortcuts: ShortcutsOverlay | null = null;

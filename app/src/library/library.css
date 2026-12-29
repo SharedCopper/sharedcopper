@@ -670,26 +670,10 @@ button.lib-layer-name[aria-pressed="true"] {
   margin: 0;
 }
 
-.symbol-group,
-.symbol-list {
-  display: grid;
-  gap: 8px;
-}
-
 .symbol-switches {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 6px 16px;
-}
-
-.symbol-list-row {
-  display: flex;
-  gap: 4px;
-}
-
-.symbol-list-row input {
-  flex: 1 1 auto;
-  min-width: 0;
 }
 
 .symbol-units {
@@ -738,11 +722,6 @@ button.lib-layer-name[aria-pressed="true"] {
 .symbol-pin-maps thead tr:last-child th {
   color: var(--muted);
   border-bottom: 1px solid var(--border);
-}
-
-/* (A count has no unit) */
-.symbol-group .entry-box .unit:empty {
-  display: none;
 }
 
 .symbol-properties-dialog .setup-fields li:has(.props-actions) {
@@ -810,43 +789,22 @@ button.lib-layer-name[aria-pressed="true"] {
 .symbol-properties-dialog .dlg-actions,
 .symbol-properties-dialog .dlg-error:not(:empty) {
   position: sticky;
-  bottom: 0;
-  z-index: 1;
-  padding: 8px 0;
+  bottom: -16px;
+  z-index: 2;
+  padding: 8px 0 16px;
+  margin-bottom: -16px;
   background: var(--panel);
 }
 
 .symbol-properties-dialog .dlg-error:not(:empty) {
-  bottom: 44px;
+  bottom: 40px;
+  margin-bottom: 0;
+  padding: 8px 0;
 }
 
 .footprint-properties-dialog .dlg-row > * {
   flex: 1 1 0;
   min-width: 0;
-}
-
-.footprint-properties-dialog .fp-model {
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-.footprint-properties-dialog .fp-color,
-.footprint-properties-dialog .fp-model-file {
-  align-items: end;
-}
-
-.footprint-properties-dialog .fp-model-file .field,
-.footprint-properties-dialog .fp-color .field {
-  flex: 1 1 auto;
-}
-
-.fp-swatch {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
 }
 
 /* (Its label is said, not shown: the list's heading says it) */

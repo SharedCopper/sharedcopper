@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # M13 core-level test: the 3D view's scene (core-harness/src/board_scene.h). `core-harness scene` on KiCad's demo
 # boards, native and wasm, each read and checked as the page reads it (scripts/view3d/check.mjs), native == wasm. Then
-# Render Image in the wasm core (core-harness/test/view3d-smoke.mjs).
+# Render Image (core-harness/test/view3d-smoke.mjs) and a footprint's 3D models (fp-models-smoke.mjs) in the wasm core.
 #
 #   scripts/view3d/smoke.sh [demos/<dir>/<name>.kicad_pcb ...]
 # Output: build/view3d/ (native/ and wasm/: the scenes; summary.txt)
@@ -58,4 +58,6 @@ for pcb in demos/pic_programmer/pic_programmer.kicad_pcb demos/ecc83/ecc83-pp.ki
   in_image emsdk node "$ROOT/core-harness/test/view3d-smoke.mjs" "$BUILD/wasm/kicad/extra/core-harness/kicad-web-core.mjs" "$SRC/$pcb" 2>"$OUT/render.txt" || status=1
   grep -E "^(ok|FAIL) " "$OUT/render.txt" | tee -a "$OUT/summary.txt" || tail -20 "$OUT/render.txt"
 done
+in_image emsdk node "$ROOT/core-harness/test/fp-models-smoke.mjs" "$BUILD/wasm/kicad/extra/core-harness/kicad-web-core.mjs" "$SRC/demos/stickhub/StickHub.kicad_pcb" 2>"$OUT/models.txt" || status=1
+grep -E "^(ok|FAIL) " "$OUT/models.txt" | tee -a "$OUT/summary.txt" || tail -20 "$OUT/models.txt"
 exit "$status"

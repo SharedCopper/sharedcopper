@@ -991,6 +991,8 @@ export class Board3D {
     this.empty(this.boardGroup);
     this.empty(this.partsGroup);
     this.renderer.dispose();
+    // (A browser has few of them, and takes the oldest one away for the next)
+    this.renderer.forceContextLoss();
     this.canvas.remove();
   }
 }

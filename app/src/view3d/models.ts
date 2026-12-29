@@ -4,7 +4,7 @@
 
 import type { Mesh } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { modelSource, type Embedded, type ModelPlace } from "./model-source";
+import { embeddedName, modelSource, type Embedded, type ModelPlace } from "./model-source";
 
 /** A model that isn't there, or can't be read: @a retry when that may pass. */
 export class ModelProblem extends Error {
@@ -21,6 +21,12 @@ const AT_ONCE = 8;
 /** How long after the library couldn't be reached a model is asked for again (pane.ts does). */
 export const RETRY_MS = 60_000;
 
+/** A file embedded in a footprint, as the page has it: @a key names what it holds. */
+export interface HeldFile {
+  key: string;
+  data(): Promise<Blob>;
+}
+
 /** Loads models, each file once for as long as the page is open. */
 export class Models {
   private readonly loader = new GLTFLoader();
@@ -29,16 +35,22 @@ export class Models {
   private busy = 0;
   private readonly waiting: (() => void)[] = [];
 
-  constructor(private readonly place: () => ModelPlace) {}
+  /** @a held: the page's own copy of the file embedded under a name, which goes before the server's. */
+  constructor(
+    private readonly place: () => ModelPlace,
+    private readonly held: (name: string) => HeldFile | null = () => null,
+  ) {}
 
   /** The meshes of the model a footprint names @a file, in the model's millimeters. Rejects with a ModelProblem. */
   get(file: string, embedded?: Embedded): Promise<Mesh[]> {
-    const source = modelSource(file, this.place(), embedded);
+    const name = embeddedName(file);
+    const held = name === null ? null : this.held(name);
+    const source = held ? { url: `/api/models3d?name=${encodeURIComponent(name!)}`, library: false } : modelSource(file, this.place(), embedded);
     if ("problem" in source) return Promise.reject(new ModelProblem(source.problem));
-    const key = embedded ? `${embedded.hash} ${file}` : source.url;
+    const key = held ? `held ${held.key} ${file}` : embedded ? `${embedded.hash} ${file}` : source.url;
     const kept = this.files.get(key);
     if (kept) return kept.meshes;
-    const entry = { meshes: this.load(source.url, source.library) };
+    const entry = { meshes: this.load(source.url, source.library, held) };
     this.files.set(key, entry);
     entry.meshes.catch((e: unknown) => {
       if (e instanceof ModelProblem && !e.retry) return;
@@ -52,18 +64,19 @@ export class Models {
     for (const url of this.files.keys()) if (url.startsWith("/api/projects/")) this.files.delete(url);
   }
 
-  private async load(url: string, library: boolean): Promise<Mesh[]> {
+  private async load(url: string, library: boolean, held: HeldFile | null): Promise<Mesh[]> {
     if (this.busy >= AT_ONCE) await new Promise<void>((go) => this.waiting.push(go));
     this.busy++;
     let data: ArrayBuffer;
     try {
-      const res = await fetch(url).catch(() => {
+      const body = await held?.data();
+      const res = await fetch(url, body ? { method: "POST", body } : {}).catch(() => {
         throw new ModelProblem("The server can't be reached; it will be tried again in a minute", true);
       });
       if (!res.ok) {
         const said = ((await res.json().catch(() => ({}))) as { error?: string }).error;
         if (res.status === 404) throw new ModelProblem(library ? "KiCad's 3D model library has no such model" : url.startsWith("/api/projects/") ? "The file isn't in the project. Add it with Update Files…" : "The board doesn't have this embedded file anymore");
-        throw new ModelProblem(said ?? `It couldn't be loaded (HTTP ${res.status}); it will be tried again in a minute`, res.status !== 422);
+        throw new ModelProblem(said ?? `It couldn't be loaded (HTTP ${res.status}); it will be tried again in a minute`, ![401, 413, 422].includes(res.status));
       }
       data = await res.arrayBuffer();
     } finally {

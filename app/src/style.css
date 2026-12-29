@@ -4142,6 +4142,28 @@ dialog::backdrop {
   }
 }
 
+/* What the properties dialogs of library parts, and a footprint's 3D models, are made of (library/properties-parts.ts) */
+.symbol-group,
+.symbol-list {
+  display: grid;
+  gap: 8px;
+}
+
+.symbol-list-row {
+  display: flex;
+  gap: 4px;
+}
+
+.symbol-list-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* (A count has no unit) */
+.symbol-group .entry-box .unit:empty {
+  display: none;
+}
+
 /* Which library something is saved in (library-picker.ts) */
 .save-copy-list {
   max-height: min(34vh, 260px);

@@ -11,8 +11,9 @@
 // its file's SHA-256 so a model is converted once.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
+import { baseEnv, run } from "./git.ts";
 import type { ModelsSummary } from "./git-readme.ts";
 import type { JobRunner, ModelFit, PcbExportOptions, PcbModel } from "./jobs.ts";
 
@@ -31,6 +32,8 @@ export interface ModelLibrary {
   readonly id: string;
   /** The file, or null when the library has none there; throws when the library can't be reached. */
   get(path: string): Promise<Uint8Array | null>;
+  /** The path of every file in it; throws when the library can't be reached. */
+  list(): Promise<string[]>;
 }
 
 /** models.lock (in the repository root; /app/models.lock in the image). */
@@ -72,6 +75,7 @@ export class Packages3D implements ModelLibrary {
   private downUntil = 0;
   static readonly RETRY_AFTER_MS = 5 * 60_000;
   static readonly TIMEOUT_MS = 20_000;
+  static readonly LIST_TIMEOUT_MS = 60_000;
 
   constructor(lock: ModelsLock, cacheDir: string, fetchImpl: typeof fetch = fetch) {
     this.lock = lock;
@@ -98,6 +102,39 @@ export class Packages3D implements ModelLibrary {
       this.inflight.set(p, pending);
     }
     return pending;
+  }
+
+  private listing: Promise<string[]> | null = null;
+
+  /** From the commit's trees alone, which git fetches in a second or so (the forge's own API has 100 names a page). */
+  list(): Promise<string[]> {
+    const file = `${this.dir}.files.json`;
+    this.listing ??= (async () => {
+      if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as string[];
+      mkdirSync(dirname(file), { recursive: true });
+      const repo = mkdtempSync(`${this.dir}.git-`);
+      try {
+        const git = async (...args: string[]) => {
+          const r = await run("git", ["--git-dir", repo, ...args], { env: { ...baseEnv(), GIT_TERMINAL_PROMPT: "0" }, timeoutMs: Packages3D.LIST_TIMEOUT_MS });
+          if (r.code) throw new Error(`${this.name}: git ${args[0]}: ${r.stderr.trim()}`);
+          return r.stdout.toString("utf8");
+        };
+        await git("init", "--quiet", "--bare");
+        const url = this.lock.url.replace(/\/-\/raw$/, ".git");
+        await git("fetch", "--quiet", "--depth=1", "--filter=blob:none", "--no-tags", url, this.lock.commit);
+        const files = (await git("ls-tree", "-r", "-z", "--name-only", this.lock.commit)).split("\0").filter((p) => libraryPath(p) === p);
+        const tmp = `${file}.${process.pid}.part`;
+        writeFileSync(tmp, JSON.stringify(files));
+        renameSync(tmp, file);
+        return files;
+      } finally {
+        rmSync(repo, { recursive: true, force: true });
+      }
+    })().catch((e: unknown) => {
+      this.listing = null;
+      throw e;
+    });
+    return this.listing;
   }
 
   private async download(p: string, file: string): Promise<Uint8Array | null> {

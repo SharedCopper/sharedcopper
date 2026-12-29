@@ -29,6 +29,7 @@ export interface InspectorDeps {
   layerColor(layerName: string): string | null;
   highlightNetByName(name: string): Promise<void>;
   openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
+  openFootprintModels(kiid: string): void;
   updateFootprint(kiid: string): void;
   /** Its page in the footprint editor, or null: its library isn't here. */
   libraryPage(id: { lib: string; name: string }, kiid: string): Promise<string | null>;
@@ -483,6 +484,9 @@ export class PropertiesInspector {
     this.fpLockBtn.addEventListener("click", () => void this.deps.tool.toggleLock());
     $("prop-change").addEventListener("click", () => {
       if (this.current?.class === "FOOTPRINT") this.deps.openChangeFootprint(this.current);
+    });
+    $("prop-models").addEventListener("click", () => {
+      if (this.current?.class === "FOOTPRINT") this.deps.openFootprintModels(this.current.kiid);
     });
     $("prop-update").addEventListener("click", () => {
       if (this.current?.class === "FOOTPRINT") this.deps.updateFootprint(this.current.kiid);

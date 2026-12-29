@@ -20,6 +20,8 @@
 //   D13 models of the project's own and embedded ones: one that's missing appears once the project has it
 //   D14 an image of the board: Save Image, and Render Image (the preview, a size, a background, Save, Copy)
 //   D15 Export 3D: a mesh and exact shapes, what is in them, their origin, the models left out, and Esc
+//   D16 a part's 3D models: the preview follows the arrow keys and what is typed, one is chosen from the library, one is
+//       embedded, one can't be shown; saved as one change that Bob gets; undo; a viewer can only look
 //
 //   node view3d.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
 //                   --out <dir> [--only "D1|D3"]
@@ -30,7 +32,7 @@ import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { gunzipSync, zstdCompressSync } from "node:zlib";
-import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
+import { TEST_ORG, signedIn, testAccount, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -67,6 +69,7 @@ Transform { children [ Shape {
 } ] }
 `;
 };
+const box3d = box;
 const library = createServer((req, res) => {
   const name = decodeURIComponent(req.url.split("/").pop());
   fetched.push(name);
@@ -76,6 +79,11 @@ const library = createServer((req, res) => {
 await new Promise((r) => library.listen(0, "127.0.0.1", r));
 const lock = join(out, "models.lock");
 await writeFile(lock, `MODELS3D_VERSION=test\nMODELS3D_COMMIT=test\nMODELS3D_URL=http://127.0.0.1:${library.address().port}\n`);
+
+// What is in it: the server has the list already (server/test/model-glb-test.ts gets one with git)
+await mkdir(join(out, "data", "models3d", "packages3D"), { recursive: true });
+const LISTED = ["Package_DIP.3dshapes/DIP-8_W7.62mm.wrl", "Package_DIP.3dshapes/DIP-14_W7.62mm.wrl", "Package_SO.3dshapes/SOIC-8_3.9x4.9mm_P1.27mm.wrl"];
+await writeFile(join(out, "data", "models3d", "packages3D", "test.files.json"), JSON.stringify(LISTED));
 
 async function walk(dir) {
   const files = {};
@@ -776,6 +784,107 @@ try {
       { solid, mesh, said, centered, moved, kept, chosen, names: [glb.name, zipped.name], bytes: [glb.data.length, zipped.data.length] },
     );
     await p.ctx.close();
+  }
+
+  // ---- D16
+  if (runs("D16")) {
+    const p = await open("Fay");
+    const bob = await open("Gus");
+    await p.page.click('#view-switch [data-mode="board"]');
+    const dialog = p.page.locator("#board-models");
+    const box = (name) => dialog.getByRole("textbox", { name, exact: true }).first();
+    const read = (who, kiid) => ev(who, (kiid) => window.sharedcopper.client.request("sharedcopper.board3d.v1.FootprintModels", { kiid }), kiid);
+    const ready = async (who = p) => {
+      await who.page.waitForFunction(() => window.sharedcopper.collab.modelsForm?.shown?.settled, null, { timeout: 60000 });
+      return ev(who, () => {
+        const form = window.sharedcopper.collab.modelsForm.shown.board3d;
+        return { models: form.stats().models, matrix: form.footprint(form.footprints[0].id).models.map((m) => m.matrix) };
+      });
+    };
+    const settledAfter = async (act) => {
+      await act();
+      await sleep(250);
+      return ready();
+    };
+    const openFor = async (who, kiid) => {
+      await ev(who, (id) => window.sharedcopper.collab.tool.select([id]), kiid);
+      await who.page.click("#prop-models");
+      await who.page.locator("#board-models").waitFor();
+      return ready(who);
+    };
+    const id = (await ev(p, () => window.sharedcopper.collab.list("FOOTPRINT")))[0].kiid;
+    const was = await read(p, id);
+    const first = await openFor(p, id);
+    const title = await dialog.getByRole("heading").first().textContent();
+    const raised = await settledAfter(async () => {
+      await box("Offset Z").focus();
+      await p.page.keyboard.press("ArrowUp");
+      await p.page.keyboard.press("ArrowUp");
+      await p.page.keyboard.press("Shift+ArrowDown");
+    });
+    const turned = await settledAfter(() => box("Rotation Z").fill("30"));
+
+    // Another one of the library, on the footprint before it is chosen
+    await dialog.getByRole("button", { name: "Add from Library…" }).click();
+    const chooser = p.page.locator("#choose-model");
+    await chooser.getByRole("option").first().waitFor();
+    await chooser.locator("#model-search").fill("soic");
+    const found = await waitFor("one model is found", async () => (await chooser.getByRole("option").count()) === 1);
+    await p.page.screenshot({ path: join(out, "models-library.png") });
+    await p.page.keyboard.press("Enter");
+    await chooser.waitFor({ state: "detached" });
+    const chosen = await box("Model 2").inputValue();
+    const two = await settledAfter(() => {});
+    await dialog.locator("input[type=file]").setInputFiles({ name: "mine.wrl", mimeType: "model/vrml", buffer: Buffer.from(box3d()) });
+    await box("Model 3").waitFor();
+    const three = await settledAfter(() => {});
+    await dialog.getByRole("button", { name: "Add by Path" }).click();
+    await box("Model 4").fill("${KIPRJMOD}/3d/none.step");
+    await box("Model 4").press("Tab");
+    const why = await waitFor("why it isn't shown", async () => /^Not shown\. .*[.…]$/.test(await dialog.locator(".fp-model-why").nth(3).textContent()));
+    await p.page.screenshot({ path: join(out, "models.png") });
+    await dialog.getByRole("button", { name: "Remove Model 4" }).click();
+    await dialog.getByRole("button", { name: "OK", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    const got = await waitFor("Bob has them", async () => (await read(bob, id)).models.length === 3);
+    const now = await read(bob, id);
+    const file = await ev(bob, (kiid) => window.sharedcopper.client.request("sharedcopper.board3d.v1.FootprintFile", { kiid, name: "mine.wrl" }).then((r) => atob(r.data).slice(0, 5)), id).catch((e) => e.message);
+    await ev(p, () => document.activeElement?.blur());
+    await p.page.keyboard.press("Control+z");
+    const undone = await waitFor("undo takes it all back", async () => JSON.stringify(await read(bob, id)) === JSON.stringify(was));
+
+    // Someone who can only look
+    const { cookie } = testAccount(join(out, "data"), { login: "vera", name: "Vera", role: "viewer" });
+    const cookies = cookie.split(/;\s*/).map((c) => ({ name: c.slice(0, c.indexOf("=")), value: c.slice(c.indexOf("=") + 1), domain: "127.0.0.1", path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" }));
+    const vera = await open("Vera", { ctx: await browser.newContext({ viewport: { width: 1400, height: 900 }, storageState: { cookies, origins: [] } }) });
+    await openFor(vera, id);
+    const looks = await ev(vera, () => {
+      const d = document.querySelector("#board-models");
+      return { off: [...d.querySelectorAll(".models-form input:not([hidden]), .models-form .fp-model button, .models-form .props-actions button")].every((e) => e.disabled), buttons: [...d.querySelectorAll(".dlg-actions button")].map((b) => b.textContent) };
+    });
+    await vera.page.screenshot({ path: join(out, "models-viewer.png") });
+
+    // (column-major, mm: where the model's own zero is, and its x axis)
+    const height = (m) => m.matrix[0][14];
+    const across = (m) => Math.abs(Math.atan2(m.matrix[0][1], m.matrix[0][0]) - Math.atan2(raised.matrix[0][1], raised.matrix[0][0]));
+    const m = now.models;
+    step(
+      "D16 a part's 3D models",
+      {
+        "it is named, with its model shown": title === `3D Models: ${was.reference}` && first.models === 1,
+        "the arrow keys raise it by 0.5 and 0.1 mm": Math.abs(height(raised) - height(first) - 0.9) < 1e-3,
+        "what is typed turns it": Math.abs(across(turned) - Math.PI / 6) < 1e-3,
+        "the library's list": found && chosen === "${KICAD10_3DMODEL_DIR}/" + LISTED[2],
+        "each is shown": two.models === 2 && three.models === 3,
+        "why one isn't": why,
+        "Bob has them": got && Math.abs(m[0].offset[2] - was.models[0].offset[2] - 0.9) < 1e-6 && m[0].rotation[2] === was.models[0].rotation[2] - 30 && m[1].file === chosen && m[2].file === "kicad-embed://mine.wrl",
+        "and the embedded file": file === "#VRML",
+        "one undo": undone,
+        "a viewer can only look": looks.off && looks.buttons.join() === "Done",
+      },
+      { title, first, raised, turned, chosen, two, three, was: was.models, now: m, file, looks },
+    );
+    await Promise.all([p, bob, vera].map((q) => q.ctx.close()));
   }
 
   step("no page error", { none: !pageErrors.length }, { pageErrors });

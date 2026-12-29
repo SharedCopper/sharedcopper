@@ -39,6 +39,7 @@ export const HELP = {
   "footprint-pads": "libraries#edit-pads",
   "symbol-properties": "libraries#symbol-properties",
   "footprint-properties": "libraries#footprint-properties",
+  "footprint-models": "board-editor#a-parts-3d-models",
   "footprint-checks": "libraries#check-a-footprint-and-clean-up-its-graphics",
   "derived-symbols": "libraries#derived-symbols",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",

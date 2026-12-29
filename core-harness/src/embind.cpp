@@ -87,6 +87,7 @@
  *   pcbInspectClearance(h, json), pcbInspectConstraints(h, json), pcbInspectDrcItem(h, json) -> the pages,
  *   pcbInspectDrcCodes();
  *   the 3D view's scene (board_scene.h): boardScene(h, json) -> Uint8Array, or what went wrong;
+ *   a footprint's 3D models (fp_models.h): boardFootprintModels(h, json) -> json, footprintScene(h, json) -> its scene;
  *   Render Image (board_render.h): boardRenderStart(h, json), boardRenderModel(key, Uint8Array), boardRenderStep()
  *   -> JSON, boardRenderImage(every) -> {width, height, data} | null, boardRenderEnd();
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
@@ -207,6 +208,7 @@
 #include "pcb_inspect.h"
 #include "board_render.h"
 #include "board_scene.h"
+#include "fp_models.h"
 #include "item_properties.h"
 #include "pad_properties.h"
 #include "pcb_design_blocks.h"
@@ -426,6 +428,19 @@ val boardScene( int aHandle, std::string aOptsJson )
 {
     std::string          err;
     std::vector<uint8_t> scene = SHAREDCOPPER::BoardScene( aHandle, aOptsJson, &err );
+
+    if( scene.empty() )
+        return val( err );
+
+    return val::global( "Uint8Array" ).new_( val( emscripten::typed_memory_view( scene.size(), scene.data() ) ) );
+}
+
+
+/// The scene of one footprint alone, with the models given (fp_models.h); a string says why there is none.
+val footprintScene( int aHandle, std::string aJson )
+{
+    std::string          err;
+    std::vector<uint8_t> scene = SHAREDCOPPER::FootprintScene( aHandle, aJson, &err );
 
     if( scene.empty() )
         return val( err );
@@ -681,6 +696,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbInspectDrcItem", &SHAREDCOPPER::PcbInspectDrcItem );
     emscripten::function( "pcbInspectDrcCodes", &SHAREDCOPPER::PcbInspectDrcCodes );
     emscripten::function( "boardScene", &boardScene );
+    emscripten::function( "footprintScene", &footprintScene );
+    emscripten::function( "boardFootprintModels", &SHAREDCOPPER::BoardFootprintModels );
     emscripten::function( "boardRenderStart", &SHAREDCOPPER::BoardRenderStart );
     emscripten::function( "boardRenderModel", &boardRenderModel );
     emscripten::function( "boardRenderStep", &SHAREDCOPPER::BoardRenderStep );

@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d to f and M13 a to e are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). Next: M13 f. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d to f and M13 a to f are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). Next: M13 g. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -133,10 +133,11 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] c. The view: camera, standard views, perspective and orthographic, layers, model filters, selection, live updates, touch
 - [x] d. Copy, Save, and Render Image: KiCad's raytracer from the current camera, to a PNG
 - [x] e. Export 3D: STEP, GLB, STL, 3D PDF, PLY, U3D, BREP, and XAO, from the ⋯ menu and the 3D view
-- [ ] f. The footprint properties' list of models, with offset, rotation, and scale, shown in 3D
+- [x] f. A footprint's list of models, with offset, rotation, and scale, shown in 3D: a page of Footprint Properties, and **3D Models…** for a part on a board. KiCad's library is searched like its footprints
 - [ ] g. Others' presence in 3D
 - [x] The guide for a to e, and a Gemini review of a to c
 - [x] A Gemini review of d and e
+- [ ] A Gemini review of f
 - [ ] The gate, merge (a to e first, then f and g)
 
 ## Findings
@@ -148,6 +149,9 @@ A shared organization has library tables and libraries of its own, for every pro
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.
 - **A page can only use the threads its pool was made with** (`PTHREAD_POOL_SIZE_STRICT=2`), where node starts more as they're asked for. OpenCASCADE's own pool takes one per processor besides KiCad's, and then waited forever for threads that never started: a GLB with copper hung the page. `pcb_exports_3d.cpp` now caps it at KiCad's count, and the module's pool has room for both.
 - **"Page crashed" from Playwright can be the test's own time limit** ending the browser. The step was waiting for a download while the dialog said what was wrong. The 3D test now fails with the dialog's text.
+
+- **KiCad's dialogs turn a 3D model the other way than its files do:** what is typed as -90° is stored as 90. The 3D Models page does the same, so its numbers are KiCad's.
+- The names in KiCad's 3D model library come from a partial `git fetch` of the pinned commit's trees (about 1 s, 7,256 models), kept in the data folder. The forge's own API has 100 names a page.
 
 ## Open questions for Cameron
 

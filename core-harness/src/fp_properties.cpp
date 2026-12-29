@@ -10,6 +10,7 @@
 #include "capture.h"
 #include "embedded_piece.h"
 #include "fp_library.h"
+#include "fp_models.h"
 #include "fp_pads.h"
 #include "harness.h"
 #include "sch_collab.h"
@@ -27,7 +28,6 @@
 #include <layer_ids.h>
 #include <layer_utils.h>
 #include <pad.h>
-#include <pcb_3d_body.h>
 #include <pcb_field.h>
 #include <string_utils.h>
 #include <template_fieldnames.h>
@@ -55,17 +55,9 @@ using namespace SHAREDCOPPER;
 namespace
 {
 
-/// What is wrong with a change, and the key of it
-struct REFUSED
-{
-    std::string error;
-    std::string at;
-};
-
-
 [[noreturn]] void refuse( const std::string& aError, const std::string& aAt )
 {
-    throw REFUSED{ aError, aAt };
+    throw FP_REFUSED{ aError, aAt };
 }
 
 
@@ -129,18 +121,6 @@ json orNull( const std::optional<int>& aValue )
 }
 
 
-json vectorJson( const VECTOR3D& aVector )
-{
-    return json::array( { aVector.x, aVector.y, aVector.z } );
-}
-
-
-VECTOR3D vectorOf( const json& aValue )
-{
-    return VECTOR3D( aValue.at( 0 ).get<double>(), aValue.at( 1 ).get<double>(), aValue.at( 2 ).get<double>() );
-}
-
-
 json layerIds( const LSET& aLayers )
 {
     json ids = json::array();
@@ -184,23 +164,6 @@ void clearSelection( TOOL_MANAGER& aTools )
 
 // ---------------------------------------------------------------------------------------------
 // Footprint Properties: TransferDataToWindow()
-
-struct NAMED_LAYER
-{
-    const char*  name;
-    PCB_LAYER_ID layer;
-};
-
-/// PANEL_FP_PROPERTIES_3D_MODEL's outline sources
-const NAMED_LAYER BODY_LAYERS[] = { { "auto", UNDEFINED_LAYER },
-                                    { "courtyard", F_CrtYd },
-                                    { "fab", F_Fab },
-                                    { "silkscreen", F_SilkS },
-                                    { "pads", UNSELECTED_LAYER } };
-
-/// EXTRUSION_MATERIAL's
-const char* const MATERIALS[] = { "plastic", "matte", "metal", "copper" };
-
 
 struct NAMED_CONNECTION
 {
@@ -282,36 +245,6 @@ std::set<wxString> padNumbers( const FOOTPRINT& aFootprint )
 }
 
 
-json bodyJson( const FOOTPRINT& f )
-{
-    const EXTRUDED_3D_BODY* body = f.GetBody() ? f.GetBody()->GetExtruded() : nullptr;
-
-    if( !body )
-        return nullptr;
-
-    std::string layer = "auto", color;
-
-    for( const NAMED_LAYER& source : BODY_LAYERS )
-    {
-        if( source.layer == body->m_layer )
-            layer = source.name;
-    }
-
-    if( body->m_color != KIGFX::COLOR4D::UNSPECIFIED )
-        color = utf8( body->m_color.ToHexString() );
-
-    return { { "height", body->m_height },
-             { "standoff", body->m_standoff },
-             { "layer", layer },
-             { "color", color },
-             { "material", MATERIALS[std::clamp( (int) body->m_material, 0, 3 )] },
-             { "show", body->m_show },
-             { "offset", vectorJson( body->m_offset ) },
-             { "scale", vectorJson( body->m_scale ) },
-             { "rotation", vectorJson( body->m_rotation ) } };
-}
-
-
 json stackupJson( int aCopper, const LSET& aLayers )
 {
     return { { "copper", aCopper }, { "user", layerIds( aLayers & LSET::UserDefinedLayersMask() ) } };
@@ -374,19 +307,8 @@ json propertiesJson( const BOARD& aBoard, FOOTPRINT& f )
 
     const LSET used = LAYER_UTILS::GetUsedFootprintLayers( f );
     j["usedStackup"] = stackupJson( LAYER_UTILS::MinimalCopperLayerCount( used ), used );
-    j["models"] = json::array();
-
-    for( const FP_3DMODEL& model : f.Models() )
-    {
-        j["models"].push_back( { { "file", utf8( model.m_Filename ) },
-                                 { "show", model.m_Show },
-                                 { "opacity", model.m_Opacity },
-                                 { "offset", vectorJson( model.m_Offset ) },
-                                 { "scale", vectorJson( model.m_Scale ) },
-                                 { "rotation", vectorJson( model.m_Rotation ) } } );
-    }
-
-    j["body"] = bodyJson( f );
+    j["models"] = FpModelsJson( f );
+    j["body"] = FpBodyJson( f );
     j["embedded"] = EmbeddedView( f, EmbeddedJson( f ) );
     j["layers"] = layerChoices( aBoard, aBoard.GetEnabledLayers() );
     j["userLayers"] = layerChoices( aBoard, LSET::UserDefinedLayersMask() );
@@ -662,137 +584,6 @@ void changeJumpers( FOOTPRINT& f, const json& aGroups )
 }
 
 
-void changeModels( FOOTPRINT& f, const json& aModels )
-{
-    std::vector<FP_3DMODEL> models;
-
-    for( const json& row : aModels )
-    {
-        FP_3DMODEL model;
-        model.m_Filename = trimmed( row.at( "file" ) );
-        model.m_Show = row.value( "show", true );
-        model.m_Opacity = std::clamp( row.value( "opacity", 1.0 ), 0.0, 1.0 );
-
-        // PANEL_FP_PROPERTIES_3D_MODEL::cleanupFilename()
-        for( const wxString& c : { wxS( "\n" ), wxS( "\r" ), wxS( "\t" ) } )
-            model.m_Filename.Replace( c, wxEmptyString );
-
-        model.m_Filename.Replace( wxS( "\\" ), wxS( "/" ) );
-
-        if( model.m_Filename.IsEmpty() )
-            refuse( "A 3D model needs a file name.", "models" );
-
-        if( row.contains( "offset" ) )
-            model.m_Offset = vectorOf( row["offset"] );
-
-        if( row.contains( "scale" ) )
-            model.m_Scale = vectorOf( row["scale"] );
-
-        if( row.contains( "rotation" ) )
-            model.m_Rotation = vectorOf( row["rotation"] );
-
-        models.push_back( model );
-    }
-
-    f.Models() = std::move( models );
-}
-
-
-void changeBody( FOOTPRINT& f, const json& c )
-{
-    if( c.is_null() )
-    {
-        f.ClearBody();
-        return;
-    }
-
-    EXTRUDED_3D_BODY body = f.GetBody() ? *f.GetBody()->GetExtruded() : EXTRUDED_3D_BODY();
-
-    if( c.contains( "height" ) )
-        body.m_height = length( c["height"] );
-
-    if( c.contains( "standoff" ) )
-        body.m_standoff = std::max( 0, length( c["standoff"] ) );
-
-    if( body.m_height <= 0 )
-        refuse( "Overall height must be greater than zero.", "body" );
-
-    if( body.m_standoff >= body.m_height )
-        refuse( utf8( _( "Standoff height must be less than the overall height." ) ), "body" );
-
-    if( c.contains( "layer" ) )
-    {
-        for( const NAMED_LAYER& source : BODY_LAYERS )
-        {
-            if( c["layer"].get<std::string>() == source.name )
-                body.m_layer = source.layer;
-        }
-    }
-
-    if( c.contains( "material" ) )
-    {
-        for( int i = 0; i < 4; ++i )
-        {
-            if( c["material"].get<std::string>() == MATERIALS[i] )
-                body.m_material = static_cast<EXTRUSION_MATERIAL>( i );
-        }
-    }
-
-    if( c.contains( "color" ) )
-    {
-        body.m_color = KIGFX::COLOR4D::UNSPECIFIED;
-
-        if( !text( c["color"] ).IsEmpty() && !body.m_color.SetFromHexString( text( c["color"] ) ) )
-            refuse( "The body's color must be a hex color, such as #B3B3B3. Leave it empty for the material's own.", "body" );
-    }
-
-    if( c.contains( "show" ) )
-        body.m_show = c["show"].get<bool>();
-
-    if( c.contains( "offset" ) )
-        body.m_offset = vectorOf( c["offset"] );
-
-    if( c.contains( "scale" ) )
-        body.m_scale = vectorOf( c["scale"] );
-
-    if( c.contains( "rotation" ) )
-        body.m_rotation = vectorOf( c["rotation"] );
-
-    *f.EnsureBody().MutableExtruded() = body;
-}
-
-
-void changeEmbedded( FOOTPRINT& f, const json& c )
-{
-    json state = EmbeddedJson( f );
-
-    if( c.contains( "fonts" ) )
-        state["embedded_fonts"] = c["fonts"].get<bool>();
-
-    for( const json& name : c.value( "remove", json::array() ) )
-        state["files"].erase( name.get<std::string>() );
-
-    for( const json& add : c.value( "add", json::array() ) )
-    {
-        const std::string name = add.value( "name", "" );
-        std::string       error;
-        json              entry = EmbeddedEntry( name, SchBase64Decode( add.value( "data", "" ) ), &error );
-
-        if( entry.is_null() )
-            refuse( error, "embedded" );
-
-        state["files"][name] = entry;
-    }
-
-    std::string invalid;
-
-    if( std::string error = EmbeddedCheck( state, &invalid ); !error.empty() )
-        refuse( error, "embedded" );
-
-    EmbeddedSet( f, state );
-}
-
-
 /// @a aView as for changeFields()
 void changeFootprint( const BOARD& aBoard, FOOTPRINT& f, const json& c, KIGFX::VIEW* aView )
 {
@@ -821,8 +612,7 @@ void changeFootprint( const BOARD& aBoard, FOOTPRINT& f, const json& c, KIGFX::V
     if( c.contains( "fields" ) || c.contains( "removedFields" ) )
         changeFields( f, c, aBoard.GetEnabledLayers(), aView );
 
-    if( c.contains( "embedded" ) )
-        changeEmbedded( f, c["embedded"] );
+    FpChangeModels( f, c );
 
     int attributes = f.GetAttributes();
 
@@ -909,12 +699,6 @@ void changeFootprint( const BOARD& aBoard, FOOTPRINT& f, const json& c, KIGFX::V
 
     if( c.contains( "stackup" ) )
         changeStackup( aBoard, f, c["stackup"] );
-
-    if( c.contains( "models" ) )
-        changeModels( f, c["models"] );
-
-    if( c.contains( "body" ) )
-        changeBody( f, c["body"] );
 }
 
 
@@ -1188,7 +972,7 @@ std::string SHAREDCOPPER::FpProperties( int aLib, const std::string& aJson )
     {
         return step( aLib, in ).dump();
     }
-    catch( const REFUSED& e )
+    catch( const FP_REFUSED& e )
     {
         return fail( e.error, e.at ).dump();
     }

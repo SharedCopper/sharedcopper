@@ -352,7 +352,7 @@ export async function checkGit(git = "git") {
 }
 
 /** Run a command to completion; stdin from @a input. */
-function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: Buffer | string; cwd?: string; timeoutMs?: number } = {}): Promise<Run> {
+export function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: Buffer | string; cwd?: string; timeoutMs?: number } = {}): Promise<Run> {
   return new Promise((ok, fail) => {
     const p = spawn(cmd, args, { env: opts.env ?? process.env, cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}) });
     const out: Buffer[] = [];
@@ -382,7 +382,7 @@ function configEnv(settings: [string, string][]) {
 }
 
 /** The environment for git processes: this one's, without any repository it may point at. */
-function baseEnv(): NodeJS.ProcessEnv {
+export function baseEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (/^(GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_COUNT|CONFIG_KEY_|CONFIG_VALUE_|CONFIG_PARAMETERS|NAMESPACE|QUARANTINE_PATH|PROTOCOL|ASKPASS)|SSH_ASKPASS)/.test(k)) delete env[k];
   return env;

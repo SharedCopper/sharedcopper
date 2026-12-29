@@ -1,0 +1,182 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* A footprint's 3D models (models-form.ts), the footprint in 3D beside them (preview.ts), and the model chooser */
+
+.models-form {
+  display: grid;
+  gap: 14px;
+}
+
+.models-preview {
+  min-width: 0;
+}
+
+.preview-3d {
+  position: relative;
+  height: 280px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.fp-model {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.fp-model-why {
+  margin: 0;
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+
+.fp-color,
+.fp-model-file {
+  align-items: end;
+}
+
+.fp-model-file .field,
+.fp-color .field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.models-form .dlg-row > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.fp-swatch {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+/* Offset, scale, or rotation: one line, each entry with its axis in it (its label is said, not shown) */
+.fp-xyz {
+  display: grid;
+  grid-template-columns: 4.6em repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+}
+
+.fp-xyz .entry {
+  position: relative;
+}
+
+.fp-xyz .entry label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.fp-xyz .entry::before {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  content: attr(data-axis);
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+.fp-xyz .entry input {
+  width: 100%;
+  padding-left: 22px;
+}
+
+.fp-xyz .entry:not([data-axis]) input {
+  padding-left: 8px;
+}
+
+.fp-xyz .entry-box {
+  gap: 3px;
+}
+
+/* On a board (board-models.ts): the footprint stays in view beside the list */
+.place-dialog.board-models-dialog {
+  width: min(1000px, 96vw);
+}
+
+.board-models-dialog .dlg-actions,
+.board-models-dialog .dlg-error:not(:empty) {
+  position: sticky;
+  bottom: -16px;
+  z-index: 2;
+  padding: 8px 0 16px;
+  margin-bottom: -16px;
+  background: var(--panel);
+}
+
+.board-models-dialog .dlg-error:not(:empty) {
+  bottom: 40px;
+  margin-bottom: 0;
+  padding: 8px 0;
+}
+
+@media (min-width: 900px) {
+  .board-models-dialog .models-form {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .board-models-dialog .models-preview {
+    position: sticky;
+    top: 0;
+    order: 1;
+  }
+
+  .board-models-dialog .preview-3d {
+    height: min(56vh, 460px);
+  }
+}
+
+/* The chooser (model-chooser.ts) */
+.place-dialog.model-chooser {
+  width: min(1000px, 96vw);
+}
+
+.model-chooser .fp-body {
+  margin: 0;
+}
+
+.model-chooser .sym-list {
+  height: min(52vh, 440px);
+}
+
+.model-side {
+  flex: 1 1 50%;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.model-side .fp-info {
+  overflow-wrap: anywhere;
+}
+
+.model-chooser .preview-3d {
+  height: min(44vh, 380px);
+}
+
+@media (max-width: 640px) {
+  .model-chooser .fp-body {
+    flex-direction: column;
+  }
+
+  .model-chooser .sym-list {
+    flex: none;
+    height: 30vh;
+  }
+
+  .preview-3d,
+  .model-chooser .preview-3d {
+    height: 220px;
+  }
+}

@@ -60,6 +60,9 @@ std::string BoardEmbeddedModel( int aBoard, const std::string& aFootprint, const
  * @return empty with @a aError set when there is no such board.
  */
 std::vector<uint8_t> BoardScene( int aBoard, const std::string& aOptsJson, std::string* aError );
+
+/// The same, of a board that has no handle
+std::vector<uint8_t> SceneOf( BOARD& aBoard, const std::string& aOptsJson, std::string* aError );
 } // namespace SHAREDCOPPER
 
 #endif

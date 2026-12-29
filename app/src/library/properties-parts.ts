@@ -6,6 +6,7 @@ import { Switch } from "../collab/controls";
 import { iconSvg, type IconName } from "../icons";
 import { h } from "../pages/ui";
 import type { SymProperties, SymPropertyChanges } from "../protocol";
+import type { HeldFile } from "../view3d/models";
 
 type Embedded = SymProperties["embedded"];
 type EmbeddedChanges = NonNullable<SymPropertyChanges["embedded"]>;
@@ -96,7 +97,8 @@ export class TextList {
 export class FilesPage {
   readonly el = h("div", { className: "dlg-stack" });
   private readonly list = h("ul", { className: "setup-fields", "aria-label": "Embedded files" });
-  private readonly added: { name: string; data: string; size: number }[] = [];
+  private readonly added: { id: number; name: string; data: string; size: number }[] = [];
+  private ids = 0;
   private readonly removed = new Set<string>();
   private readonly fonts: Switch;
 
@@ -118,9 +120,17 @@ export class FilesPage {
       let s = "";
       for (let i = 0; i < data.length; i += 0x8000) s += String.fromCharCode(...data.subarray(i, i + 0x8000));
       const at = this.added.findIndex((a) => a.name === f.name);
-      this.added.splice(at < 0 ? this.added.length : at, at < 0 ? 0 : 1, { name: f.name, data: btoa(s), size: f.size });
+      this.added.splice(at < 0 ? this.added.length : at, at < 0 ? 0 : 1, { id: ++this.ids, name: f.name, data: btoa(s), size: f.size });
     }
     this.render();
+  }
+
+  /** The page's copy of file @a name: one added here, or (@a kept) one that is embedded already. */
+  held(name: string, kept: boolean): HeldFile | null {
+    const added = this.added.find((a) => a.name === name);
+    const blob = (data: string) => new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]);
+    if (added) return { key: `added ${added.id}`, data: async () => blob(added.data) };
+    return kept && this.embedded.files[name] && !this.removed.has(name) ? { key: "embedded", data: async () => blob(await this.read(name)) } : null;
   }
 
   /** (A name that isn't there is no matter.) */

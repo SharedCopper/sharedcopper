@@ -417,13 +417,11 @@ Click **Footprint Properties…** for everything about the footprint as a whole:
   connected inside the part. Enter the pad numbers with commas, such as `1, 2`.
 - **Layers** sets a custom stackup (for a footprint that needs certain copper or user layers) and private layers.
   What's on a private layer shows only in the footprint editor, not on boards.
-- **3D Models** lists the models with their offset, scale, rotation, and opacity. Enter a model's path, or click
-  **Embed Model File…** to keep the file inside the footprint. If you don't have a model, **Extrude a body from the
-  footprint** makes a simple one from its outline.
+- **3D Models** lists the models with their offset, scale, rotation, and opacity, and shows the footprint with them in
+  3D. **Add from Library…** finds a model in KiCad's 3D model library, and **Embed Model File…** keeps a file of yours
+  inside the footprint. If you don't have a model, **Extrude a body from the footprint** makes a simple one from its
+  outline. It's the page that a [part on a board](board-editor.md#a-parts-3d-models) has too.
 - **Files** embeds files in the footprint (such as a datasheet) and the fonts it uses.
-
-There's no 3D preview here yet. To check a model, look at the footprint on a board in the
-[3D view](board-editor.md#3d-view).
 
 **OK** saves everything as one change, so one undo takes it all back. If someone else changes the footprint while your
 dialog is open, their changes stay, except for values you changed too.

@@ -1,12 +1,19 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* The 3D view's stage (view3d/pane.ts): the canvas, its cube and buttons, and its section in the dock */
 
-#stage-3d {
+#stage-3d,
+.preview-3d {
   background: radial-gradient(120% 90% at 50% 35%, #39414d 0%, #20252d 60%, #161a20 100%);
 }
 
 #stage-3d[data-theme="light"] {
   background: radial-gradient(120% 90% at 50% 35%, #ffffff 0%, #eceff4 60%, #d9dee7 100%);
+}
+
+@media (prefers-color-scheme: light) {
+  .preview-3d {
+    background: radial-gradient(120% 90% at 50% 35%, #ffffff 0%, #eceff4 60%, #d9dee7 100%);
+  }
 }
 
 .canvas-3d {

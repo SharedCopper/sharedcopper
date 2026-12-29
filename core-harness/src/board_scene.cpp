@@ -832,7 +832,18 @@ std::vector<uint8_t> SCENE::Make()
     m_colors = m_adapter.GetLayerColors();
 
     m_out.m_Head["origin"] = json::array( { mm( m_origin.x ), mm( m_origin.y ) } );
-    m_out.m_Head["size"] = json::array( { mm( m_adapter.GetBoardSize().x ), mm( m_adapter.GetBoardSize().y ) } );
+
+    // (The outline KiCad gives a footprint alone, or a board without one, is larger than what is on it)
+    VECTOR2D size = m_adapter.GetBoardSize();
+
+    if( const SHAPE_POLY_SET& outline = m_adapter.GetBoardPoly(); outline.OutlineCount() )
+    {
+        const BOX2I box = outline.BBox();
+        size.x = std::max( size.x, 2 * std::max( box.GetRight() - m_origin.x, m_origin.x - box.GetLeft() ) );
+        size.y = std::max( size.y, 2 * std::max( box.GetBottom() - m_origin.y, m_origin.y - box.GetTop() ) );
+    }
+
+    m_out.m_Head["size"] = json::array( { mm( size.x ), mm( size.y ) } );
     m_out.m_Head["thickness"] = z( m_adapter.GetBoardBodyThickness() );
     wxString outline = m_warning->GetMessages();
     m_out.m_Head["outline"] = std::string( outline.Trim().utf8_str() );
@@ -869,11 +880,17 @@ std::vector<uint8_t> SHAREDCOPPER::BoardScene( int aBoard, const std::string& aO
         return {};
     }
 
+    return SceneOf( *board, aOptsJson, aError );
+}
+
+
+std::vector<uint8_t> SHAREDCOPPER::SceneOf( BOARD& aBoard, const std::string& aOptsJson, std::string* aError )
+{
     json opts = json::parse( aOptsJson.empty() ? "{}" : aOptsJson, nullptr, false );
 
     try
     {
-        return SCENE( board, opts.is_object() ? opts : json::object() ).Make();
+        return SCENE( &aBoard, opts.is_object() ? opts : json::object() ).Make();
     }
     catch( const std::exception& e )
     {

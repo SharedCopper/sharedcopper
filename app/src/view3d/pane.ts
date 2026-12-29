@@ -11,7 +11,7 @@ import { icon, type IconName } from "../icons";
 import { attachTooltip } from "../tooltip";
 import type { StandardView } from "./camera";
 import { ViewCube } from "./cube";
-import type { ModelPlace } from "./model-source";
+import { sentence, type ModelPlace } from "./model-source";
 import { Models, RETRY_MS } from "./models";
 import { saveBlob } from "../save-blob";
 import { copyPng, RenderDialog } from "./render-dialog";
@@ -345,7 +345,7 @@ export class Pane3D {
       const parts = m.references.length > 6 ? `${m.references.slice(0, 5).join(", ")}, and ${m.references.length - 5} more` : m.references.join(", ");
       li.append(
         Object.assign(document.createElement("span"), { className: "missing-file", textContent: m.file.split(/[/\\]/).pop() ?? m.file }),
-        Object.assign(document.createElement("span"), { className: "missing-why", textContent: `${m.why}. For ${parts}.` }),
+        Object.assign(document.createElement("span"), { className: "missing-why", textContent: `${sentence(m.why)} For ${parts}.` }),
       );
       list.append(li);
     }

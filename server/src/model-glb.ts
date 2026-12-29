@@ -8,8 +8,12 @@
 //   GET /api/models3d/<library>.3dshapes/<file>            KiCad's library's (anyone)
 //   GET /api/projects/<id>/models3d?path=<path>            a file of the project, or of its repository (who can read it)
 //   GET /api/boards/<id>/models3d?footprint=<uuid>&name=<name>&v=<hash>   one embedded in a footprint or the board
+//   POST /api/models3d?name=<name>                        a file in the request's body, kept nowhere (a user): one that
+//                                                         a dialog has, or a library's footprint has embedded
 // All answer model/gltf-binary, gzipped; with &file=1, the model's file itself, which Export 3D needs (its name in
 // Content-Disposition: a library's STEP file stands for the VRML one a footprint names).
+//
+//   GET /api/models3d      KiCad's library's files: {version, models: {<library>: [<file>]}}
 
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -91,6 +95,28 @@ export class ModelGlbs {
     if (this.missing.size > 20_000) this.missing.clear();
     this.missing.set(p, Date.now() + ModelGlbs.MISSING_MS);
     return null;
+  }
+
+  private names: Promise<{ gz: Buffer; tag: string }> | null = null;
+
+  /** What the library has, as it is sent: gzipped JSON. Throws when the library can't be reached. */
+  list() {
+    this.names ??= this.opts.library.list().then(
+      (paths) => {
+        const models: Record<string, string[]> = {};
+        for (const p of paths) {
+          const [folder, name] = p.split("/");
+          if (isModelFile(name)) (models[folder.replace(/\.3dshapes$/, "")] ??= []).push(name);
+        }
+        const text = JSON.stringify({ library: this.opts.library.name, models });
+        return { gz: gzipSync(text, { level: 9 }), tag: createHash("sha256").update(text).digest("hex") };
+      },
+      (e: unknown) => {
+        this.names = null;
+        throw e;
+      },
+    );
+    return this.names;
   }
 
   /** The GLB of a model file. Throws a ModelError when no loader reads it. */

@@ -53,12 +53,30 @@ The colors come from the board's stackup. The view updates as anyone edits the b
   openings** leaves out the silkscreen that a board house would remove from pads.
 
 Parts use the models their footprints name: from KiCad's 3D model library, from the project's own files, or embedded in
-the footprint or the board. To add a model of your own to a project, upload it with the project or with
-**Update Files…**, in the folder where the footprint looks for it, such as `${KIPRJMOD}/3d/`. STEP, IGES, VRML, and X3D
-files up to 50 MB work.
+the footprint or the board. [A part's 3D models](#a-parts-3d-models) can be changed here. To add a model of your own to
+a project, upload it with the project or with **Update Files…**, in the folder where the footprint looks for it, such as
+`${KIPRJMOD}/3d/`. STEP, IGES, VRML, and X3D files up to 50 MB work.
 
 If a model can't be shown, **Models not shown** in the panel gives the file, the reason, and the parts that use it. Your
 view and settings are saved for you alone.
+
+### A part's 3D models
+
+Select a footprint and click **3D Models…** in the **Inspector**, or right-click it and choose **3D Models…**, to change
+the models of that part on this board. Its library stays as it is. The footprint in 3D follows each change you make.
+
+- **Add from Library…** opens KiCad's 3D model library and the project's own model files. It starts with models named
+  like the footprint. Pick one to see it on the footprint. **Choose…** beside a model picks another file for it, with
+  the same offset, scale, and rotation.
+- **Embed Model File…** keeps a file of yours inside the footprint, so it goes wherever the footprint goes.
+- **Add by Path** adds an empty row, for a path you type. `${KIPRJMOD}` is the project's folder.
+- **Offset**, **Scale**, and **Rotation** put the model in place. The up and down arrow keys change a value in steps of
+  0.5 mm, 0.1, or 90°. With `Shift`, the steps are 0.1 mm, 0.02, or 1°.
+- **Extrude a body from the footprint** makes a simple body from the footprint's outline, for a part without a model.
+
+If a file can't be shown, the reason is under its name. **OK** saves everything as one change. To change the footprint
+in its library instead, use the same page in the
+[footprint editor](libraries.md#footprint-properties).
 
 ### Images of the board
 

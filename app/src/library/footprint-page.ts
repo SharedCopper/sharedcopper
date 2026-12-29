@@ -41,7 +41,7 @@ export function footprintPage({ client }: PageDeps): LibraryPage<LibFootprintRow
   };
 }
 
-async function footprintTools(kind: FootprintKind, { client, editor, view, session, stage, themes, status, redraw, painters, browsing }: PageParts<LibFootprintRow>): Promise<PageTools> {
+async function footprintTools(kind: FootprintKind, { client, editor, view, session, stage, themes, status, redraw, painters, browsing, project }: PageParts<LibFootprintRow>): Promise<PageTools> {
   const editable = () => editor.editable && !!editor.current;
   const failed = (e: unknown) => status(String(e));
 
@@ -67,7 +67,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     ctx.restore();
   });
   kind.dialogs = {
-    properties: (row) => footprintProperties({ client, editor, row, activeLayer: tools.drawing.state.layer ?? SILKSCREEN, status }).catch(failed),
+    properties: (row) => footprintProperties({ client, editor, row, activeLayer: tools.drawing.state.layer ?? SILKSCREEN, place: { project, board: null }, status }).catch(failed),
     check: (row) => checker.open(row).catch(failed),
     cleanup: (row) => cleanupGraphics(client, editor, row, status).catch(failed),
   };

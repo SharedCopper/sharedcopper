@@ -1399,8 +1399,11 @@ try {
     await entry(first, "Scale Z").fill("2");
     await entry(first, "Rotation Z").fill("-90");
     await entry(first, "Opacity").fill("50");
-    await props(alice).getByRole("button", { name: "Add Model" }).click();
+    await props(alice).getByRole("button", { name: "Add by Path" }).click();
     await entry(group("Model 2"), "Model 2").fill("${KICAD10_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step");
+    // In 3D beside them, with what can't be shown said
+    const shown = await until(() => ev(alice, () => document.querySelector("#footprint-properties .preview-3d canvas")?.width > 0));
+    const why = await until(async () => /^Not shown\. /.test(await first.locator(".fp-model-why").textContent()));
     await props(alice).screenshot({ path: join(out, "footprint-models.png") });
     await okProps(alice);
     const models = (await until(async () => {
@@ -1427,7 +1430,10 @@ try {
     const m = models.models[0] ?? {};
     step("D2 3D models: a file embedded with its offset, scale, rotation, and opacity; the file goes with it; an extruded body; undo", {
       named: named === "kicad-embed://part.step",
-      placed: Math.abs(m.offset?.[0] - 1.5) < 1e-6 && Math.abs(m.offset?.[2] - 0.508) < 1e-6 && m.scale?.[2] === 2 && m.rotation?.[2] === -90 && m.opacity === 0.5,
+      shown,
+      why,
+      // (KiCad's dialogs turn the other way than its files do)
+      placed: Math.abs(m.offset?.[0] - 1.5) < 1e-6 && Math.abs(m.offset?.[2] - 0.508) < 1e-6 && m.scale?.[2] === 2 && m.rotation?.[2] === 90 && m.opacity === 0.5,
       second: /SOIC-8\.step$/.test(models.models[1]?.file),
       embedded: Object.keys(models.embedded.files).join() === "part.step",
       inFile: text.length === 2,

@@ -198,7 +198,7 @@ import { emptyProjectFiles, projectName } from "./new-project.ts";
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
-import { isModelFile, isProjectPath, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
+import { isModelFile, isProjectPath, MAX_MODEL_BYTES, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
@@ -829,13 +829,13 @@ async function boardsWithUrls<T extends { id: string; repo: string; project?: st
 /** The caching headers of @a repo's data (repo-http.ts repoHeaders): class `public` (or `immutable`) when it can be
  *  read signed out, so the response must be the same for every viewer; `private` otherwise. */
 /** A 3D model for the browser's 3D view (model-glb.ts), or why there is none. */
-async function sendModel(req: IncomingMessage, res: ServerResponse, get: () => Promise<ModelGlb | null>, cache: Record<string, string>) {
-  if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+async function sendModel(req: IncomingMessage, res: ServerResponse, get: () => Promise<ModelGlb | null>, cache: Record<string, string>, { type = "model/gltf-binary", post = false } = {}) {
+  if (req.method !== "GET" && req.method !== "HEAD" && !(post && req.method === "POST")) return json(res, 405, { error: "method not allowed" });
   let glb: ModelGlb | null;
   try {
     glb = await get();
   } catch (e) {
-    if (e instanceof ModelError) return json(res, 422, { error: `KiCad's loaders can't read this model: ${e.message}` });
+    if (e instanceof ModelError) return json(res, 422, { error: `This model can't be read: ${e.message}` });
     console.warn(`3D model ${req.url}: ${(e as Error).message}`);
     return json(res, 503, { error: "The 3D model library can't be reached right now." }, { "Retry-After": "60", "Cache-Control": "no-store" });
   }
@@ -847,7 +847,7 @@ async function sendModel(req: IncomingMessage, res: ServerResponse, get: () => P
   }
   const gzip = /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
   const body = gzip ? glb.gz : gunzipSync(glb.gz);
-  res.writeHead(200, { ...headers, "Content-Type": "model/gltf-binary", ...(gzip ? { "Content-Encoding": "gzip" } : {}), "Content-Length": String(body.length) });
+  res.writeHead(200, { ...headers, "Content-Type": type, ...(gzip ? { "Content-Encoding": "gzip" } : {}), "Content-Length": String(body.length) });
   res.end(req.method === "HEAD" ? undefined : body);
 }
 
@@ -2094,7 +2094,20 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   // A support tool (the SharedCopper CRM) with a support key: accounts and feedback, read only (support.ts)
   if (auth && accounts && (await supportRoute({ auth, accounts, feedback: feedbackHttp?.feedback ?? null, publicUrl: cfg.publicUrl }, req, res, parts, url.searchParams))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
+  // A 3D model that a dialog has, to look at (one that is being embedded, or a library's footprint has)
+  if (parts[0] === "api" && parts[1] === "models3d" && parts.length === 2 && req.method === "POST") {
+    if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
+    if (auth && !(await viewerOf(req))) return json(res, 401, { error: "Sign in to see this model" });
+    const name = url.searchParams.get("name") ?? "";
+    if (!isModelFile(name)) return json(res, 422, { error: "This kind of file isn't a 3D model that can be shown" });
+    const data = await readBytes(req, MAX_MODEL_BYTES, `${MAX_MODEL_BYTES / 1e6} MB`);
+    return sendModel(req, res, () => modelGlbs!.glb(name, data), { "Cache-Control": "no-store" }, { post: true });
+  }
   // KiCad's library's 3D models: the same for everyone, and a file changes only with models.lock
+  if (parts[0] === "api" && parts[1] === "models3d" && parts.length === 2) {
+    if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
+    return sendModel(req, res, () => modelGlbs!.list(), { "Cache-Control": "public, max-age=3600" }, { type: "application/json; charset=utf-8" });
+  }
   if (parts[0] === "api" && parts[1] === "models3d" && parts.length === 4) {
     if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
     const path = `${parts[2]}/${parts[3]}`;

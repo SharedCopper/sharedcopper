@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Where the model a footprint names is fetched from: for the 3D view (models.ts) and Export 3D (../export3d/).
 
+/** A reason (ModelProblem's) as a sentence. */
+export const sentence = (why: string) => (/[.!?…]$/.test(why) ? why : `${why}.`);
+
 /** Where a model is fetched from, or why it can't be. */
 export type ModelSource = { url: string; library: boolean; /** Its path in KiCad's library or in the project; none for an embedded one. */ path?: string } | { problem: string };
 
@@ -31,7 +34,9 @@ export interface ModelPlace {
   board: string | null;
 }
 
-const EMBED = "kicad-embed://";
+export const EMBED = "kicad-embed://";
+/** The name an embedded file is kept under, when @a file is one. */
+export const embeddedName = (file: string) => (file.startsWith(EMBED) ? file.slice(EMBED.length) : null);
 
 /** Where the model a footprint names @a file is: KiCad's library, the project's files, or in the board itself. */
 export function modelSource(file: string, { project, board }: ModelPlace, embedded?: Embedded): ModelSource {

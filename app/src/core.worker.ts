@@ -31,6 +31,7 @@ import type {
   CameraOp,
   EditResult,
   Envelope,
+  FootprintModels,
   Events,
   FootprintPreview,
   FrameStats,
@@ -181,6 +182,8 @@ interface KiCadCore {
   pcbInspectDrcItem(board: number, json: string): string;
   pcbInspectDrcCodes(): string;
   boardScene(board: number, json: string): Uint8Array<ArrayBuffer> | string;
+  footprintScene(board: number, json: string): Uint8Array<ArrayBuffer> | string;
+  boardFootprintModels(board: number, json: string): string;
   boardRenderStart(board: number, json: string): string;
   boardRenderModel(key: string, model: Uint8Array): string;
   boardRenderStep(): string;
@@ -649,6 +652,13 @@ function edit<T>(fn: (c: KiCadCore, b: number) => string): T {
   scheduleFrame(surfaces.board);
   // The schematic draws the decoupling links the board resolves (the core marks it after a commit)
   if (surfaces.sch.viewer) scheduleFrame(surfaces.sch);
+  return r;
+}
+
+/** A step of the 3D models dialog that changes nothing. */
+function footprintModels<T>(step: { op: "get" | "file"; kiid: string; name?: string }): T {
+  const r = JSON.parse(need().boardFootprintModels(needBoard(), JSON.stringify(step))) as T & { ok: boolean; error?: string };
+  if (!r.ok) throw new Error(r.error);
   return r;
 }
 
@@ -1604,6 +1614,20 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     if (typeof scene === "string") throw new Error(scene);
     return { data: scene.buffer };
   },
+  "sharedcopper.board3d.v1.FootprintScene"(of) {
+    const scene = need().footprintScene(needBoard(), JSON.stringify(of));
+    if (typeof scene === "string") throw new Error(scene);
+    return { data: scene.buffer };
+  },
+  "sharedcopper.board3d.v1.FootprintModels"({ kiid }) {
+    return footprintModels<FootprintModels>({ op: "get", kiid });
+  },
+  "sharedcopper.board3d.v1.FootprintFile"(of) {
+    return footprintModels<{ data: string }>({ op: "file", ...of });
+  },
+  "sharedcopper.edit.v1.FootprintModels"(of) {
+    return edit((c, b) => c.boardFootprintModels(b, JSON.stringify({ op: "set", ...of })));
+  },
   "sharedcopper.board3d.v1.RenderStart"({ options, models }) {
     const c = need();
     const check = (json: string) => {
@@ -2410,7 +2434,7 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
     const transfer =
       type === "sharedcopper.viewer.v1.Snapshot"
         ? [(result as { rgba: ArrayBuffer }).rgba]
-        : type === "sharedcopper.board.v1.Save" || type === "sharedcopper.board3d.v1.Scene"
+        : type === "sharedcopper.board.v1.Save" || type === "sharedcopper.board3d.v1.Scene" || type === "sharedcopper.board3d.v1.FootprintScene"
           ? [(result as { data: ArrayBuffer }).data]
           : type === "sharedcopper.board3d.v1.RenderStep" && (result as { image: BoardRenderImage | null }).image
             ? [(result as { image: BoardRenderImage }).image.data.buffer]

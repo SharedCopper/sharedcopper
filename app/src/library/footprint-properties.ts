@@ -7,10 +7,13 @@
 
 import type { CoreClient } from "../client";
 import { Combo } from "../collab/combo";
-import { Entry, row as inRow, Segmented, Switch } from "../collab/controls";
+import { row as inRow, Segmented, Switch } from "../collab/controls";
 import { DialogShell } from "../collab/dialog-shell";
+import { Values } from "../collab/values";
+import { labeled, ModelsForm } from "../models3d/models-form";
 import { h } from "../pages/ui";
-import type { EditResult, FpBody, FpModel, FpProperties, FpPropertyChanges, FpPropertyField, LibFootprintRow, LayerChoice } from "../protocol";
+import type { EditResult, FpProperties, FpPropertyChanges, FpPropertyField, LibFootprintRow, LayerChoice } from "../protocol";
+import type { ModelPlace } from "../view3d/model-source";
 import type { LibraryEditor } from "./editor";
 import { field, FilesPage, group, iconButton, note, same, TextList, textInput } from "./properties-parts";
 
@@ -20,6 +23,8 @@ export interface FootprintPropertiesDeps {
   row: LibFootprintRow;
   /** The canvas's active layer, which a new field goes on. */
   activeLayer: number;
+  /** Where its models are looked for. */
+  place: ModelPlace;
   status(text: string): void;
 }
 
@@ -36,48 +41,6 @@ type Page = (typeof PAGES)[number][0];
 
 /** The page each of the core's refusals is about ("at"). */
 const PAGE_OF: Record<string, Page> = { name: "general", fields: "fields", clearance: "clearances", jumperGroups: "pads", stackup: "layers", privateLayers: "layers", models: "models", body: "models", embedded: "files" };
-
-const MM = 1_000_000;
-const EMBEDDED = "kicad-embed://";
-/** What KiCad draws an extruded body in when it has no color of its own (EXTRUDED_3D_BODY::GetDefaultColor()). */
-const MATERIAL_COLORS: Record<FpBody["material"], string> = { plastic: "#333333", matte: "#666666", metal: "#B3B3B3", copper: "#B87333" };
-
-type Invalid = { page: Page; text: string; input: HTMLInputElement };
-
-/** Entries that write a value into the dialog's copy of the properties, and what is wrong with them. */
-class Values {
-  private readonly checks: (() => Invalid | null)[] = [];
-
-  /** @a set gets the value when it is right, and null for an empty optional one (its placeholder says what applies). */
-  entry(page: Page, label: string, kind: "length" | "angle" | "number", value: number | null, set: (v: number | null) => void, opts: { optional?: string; unit?: string } = {}) {
-    const e = new Entry(label, kind, value ?? 0, opts.unit ? { unit: opts.unit } : {});
-    if (value === null) e.input.value = "";
-    if (opts.optional) e.input.placeholder = opts.optional;
-    const was = e.input.value;
-    const blank = () => opts.optional !== undefined && !e.input.value.trim();
-    const check = () => {
-      // (What wasn't typed in keeps its digits)
-      if (!e.input.isConnected) return null;
-      if (e.input.value === was) return set(value), null;
-      const v = blank() ? null : e.value();
-      if (v === null && !blank()) return { page, text: `${label}: enter ${kind === "length" ? "a length, such as 0.5 mm or 20 mil" : kind === "angle" ? "an angle in degrees" : "a number"}.`, input: e.input };
-      set(v);
-      return null;
-    };
-    this.checks.push(check);
-    e.input.addEventListener("change", check);
-    return e;
-  }
-
-  /** The first one that isn't right. */
-  invalid() {
-    for (const check of this.checks) {
-      const wrong = check();
-      if (wrong) return wrong;
-    }
-    return null;
-  }
-}
 
 /** What can only be looked at. */
 function disable(el: HTMLElement) {
@@ -100,7 +63,7 @@ class FieldsPage {
   constructor(
     fields: FpPropertyField[],
     private readonly layers: LayerChoice[],
-    private readonly values: Values,
+    private readonly values: Values<Page>,
     private readonly fresh: (count: number) => Promise<FpPropertyField>,
     private readonly editable: boolean,
   ) {
@@ -247,112 +210,8 @@ class LayerList {
   }
 }
 
-// ---- 3D models
-
-type Vector = [number, number, number];
-
-/** The offset, scale, and rotation of a model or a body. */
-function placement(values: Values, of: { offset: Vector; scale: Vector; rotation: Vector }) {
-  const three = (label: string, key: "offset" | "scale" | "rotation", kind: "length" | "angle" | "number", by: number) =>
-    inRow(...["X", "Y", "Z"].map((axis, i) => values.entry("models", `${label} ${axis}`, kind, of[key][i] * by, (v) => (of[key][i] = v! / by)).el));
-  return [three("Offset", "offset", "length", MM), three("Scale", "scale", "number", 1), three("Rotation", "rotation", "angle", 1)];
-}
-
-class ModelsPage {
-  readonly el = h("div", { className: "dlg-stack" });
-  private readonly list = h("div", { className: "dlg-stack" });
-  private readonly bodyBox = h("div", { className: "symbol-group" });
-
-  constructor(
-    private readonly c: FpProperties,
-    private readonly values: Values,
-    private readonly files: FilesPage,
-  ) {
-    const picker = h("input", { type: "file", accept: ".step,.stp,.stpz,.wrl,.wrz,.gz", hidden: true, "aria-hidden": "true" });
-    picker.addEventListener("change", () => void this.embed([...(picker.files ?? [])]).finally(() => (picker.value = "")));
-    const body = new Switch("Extrude a body from the footprint", !!c.body, (on) => {
-      // (KiCad's defaults, but for the height: it starts from the footprint's own)
-      c.body = on ? { height: c.height || MM, standoff: 0, layer: "auto", color: "", material: "plastic", show: true, offset: [0, 0, 0], scale: [1, 1, 1], rotation: [0, 0, 0] } : null;
-      this.renderBody();
-    });
-    this.el.append(
-      group(
-        "3D models",
-        note("A path is on the computer where the board is viewed, such as ${KICAD10_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step. To share a model with everyone, embed its file in the footprint."),
-        this.list,
-        h("div", { className: "props-actions" }, h("button", { type: "button", text: "Add Model", onclick: () => this.add("") }), h("button", { type: "button", text: "Embed Model File…", onclick: () => picker.click() }), picker),
-      ),
-      group("Extruded body", note("A simple 3D body, for a footprint without a model."), body.el, this.bodyBox),
-    );
-    this.render();
-    this.renderBody();
-  }
-
-  private add(file: string) {
-    this.c.models.push({ file, show: true, opacity: 1, offset: [0, 0, 0], scale: [1, 1, 1], rotation: [0, 0, 0] });
-    this.render();
-    this.list.querySelector<HTMLInputElement>(".fp-model:last-child input")?.focus();
-  }
-
-  private async embed(files: File[]) {
-    await this.files.add(files);
-    for (const f of files) this.add(EMBEDDED + f.name);
-  }
-
-  private render() {
-    const { models } = this.c;
-    this.list.replaceChildren(
-      ...models.map((m: FpModel, i) => {
-        const name = `Model ${i + 1}`;
-        const file = textInput(name, m.file);
-        file.addEventListener("input", () => (m.file = file.value));
-        const remove = iconButton(`Remove ${name}`, "remove", () => {
-          models.splice(i, 1);
-          // (KiCad: its embedded file goes with it, unless another one uses it)
-          if (m.file.startsWith(EMBEDDED) && !models.some((x) => x.file === m.file)) this.files.remove(m.file.slice(EMBEDDED.length));
-          this.render();
-        });
-        return h(
-          "div",
-          { className: "symbol-group fp-model", role: "group", "aria-label": name },
-          h("div", { className: "symbol-list-row fp-model-file" }, field(name, file), remove),
-          ...placement(this.values, m),
-          inRow(this.values.entry("models", "Opacity", "number", m.opacity * 100, (v) => (m.opacity = Math.min(100, Math.max(0, v!)) / 100), { unit: "%" }).el, new Switch("Show", m.show, (on) => (m.show = on)).el),
-        );
-      }),
-    );
-  }
-
-  private renderBody() {
-    const b = this.c.body;
-    this.bodyBox.hidden = !b;
-    if (!b) return this.bodyBox.replaceChildren();
-    const swatch = h("span", { className: "fp-swatch", "aria-hidden": "true" });
-    const color = textInput("Color", b.color, { placeholder: MATERIAL_COLORS[b.material] });
-    const paint = () => {
-      color.placeholder = MATERIAL_COLORS[b.material];
-      swatch.style.background = b.color || MATERIAL_COLORS[b.material];
-    };
-    color.addEventListener("input", () => ((b.color = color.value.trim()), paint()));
-    const outline = new Segmented<FpBody["layer"]>("Outline from", [["auto", "Automatic"], ["courtyard", "Courtyard"], ["fab", "Fabrication"], ["silkscreen", "Silkscreen"], ["pads", "Pads"]], b.layer, (v) => (b.layer = v));
-    const material = new Segmented<FpBody["material"]>("Material", [["plastic", "Plastic"], ["matte", "Matte"], ["metal", "Metal"], ["copper", "Copper"]], b.material, (v) => ((b.material = v), paint()));
-    for (const s of [outline, material]) s.el.classList.add("compact", "wrap");
-    paint();
-    this.bodyBox.replaceChildren(
-      inRow(this.values.entry("models", "Overall height", "length", b.height, (v) => (b.height = v!)).el, this.values.entry("models", "Standoff height", "length", b.standoff, (v) => (b.standoff = v!)).el),
-      labeled("Outline from", outline.el),
-      labeled("Material", material.el),
-      h("div", { className: "symbol-list-row fp-color" }, field("Color", color), swatch),
-      ...placement(this.values, b),
-      new Switch("Show", b.show, (on) => (b.show = on)).el,
-    );
-  }
-}
-
-const labeled = (label: string, control: HTMLElement) => h("div", { className: "field" }, h("span", { "aria-hidden": "true", text: label }), control);
-
 /** Show @a row's properties, and change them if the library can be edited. */
-export async function footprintProperties({ client, editor, row, activeLayer, status }: FootprintPropertiesDeps) {
+export async function footprintProperties({ client, editor, row, activeLayer, place, status }: FootprintPropertiesDeps) {
   const request = (step: Parameters<typeof client.request<"sharedcopper.fplibdoc.v1.Properties">>[1]) => client.request("sharedcopper.fplibdoc.v1.Properties", step);
   const r = await request({ op: "get", kiid: row.kiid });
   if (!r.ok) throw new Error(r.error);
@@ -360,7 +219,7 @@ export async function footprintProperties({ client, editor, row, activeLayer, st
   /** As the dialog has it. */
   const c = structuredClone(p);
   const editable = editor.editable;
-  const values = new Values();
+  const values = new Values<Page>((page) => page === "models" && models.changed());
 
   const segmented = <T extends string>(label: string, options: [T, string][], value: T, set: (v: T) => void) => {
     const s = new Segmented<T>(label, options, value, set);
@@ -469,13 +328,14 @@ export async function footprintProperties({ client, editor, row, activeLayer, st
     },
     status,
   );
-  const models = new ModelsPage(c, values, files);
+  const models: ModelsForm = new ModelsForm(c, { client, kiid: row.kiid, name: p.name, values, files, place });
 
   // ---- The dialog
   const pages: Record<Page, HTMLElement> = { general, fields: fields.el, clearances, pads, layers, models: models.el, files: files.el };
   const show = (page: Page) => {
     for (const [k, el] of Object.entries(pages)) el.hidden = k !== page;
     tabs.set(page);
+    if (page === "models") void models.start();
   };
   const tabs = new Segmented<Page>("Pages", PAGES.map(([k, t]): [Page, string] => [k, t]), "general", show);
   tabs.el.classList.add("compact", "wrap");
@@ -539,7 +399,10 @@ export async function footprintProperties({ client, editor, row, activeLayer, st
     shell.cancel.remove();
     for (const el of Object.values(pages)) disable(el);
   }
-  shell.dialog.addEventListener("close", () => shell.dialog.remove());
+  shell.dialog.addEventListener("close", () => {
+    models.stop();
+    shell.dialog.remove();
+  });
   shell.open();
   name.focus();
 }

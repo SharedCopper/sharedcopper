@@ -79,6 +79,7 @@ import { mountRotationAngle, rotationAngle } from "./rotation";
 import { SelectionPanel } from "./selection-panel";
 import { colorFor, resolveName } from "./identity";
 import { CollabSession } from "./session";
+import type { ModelsForm } from "../models3d/models-form";
 import { followViewOnly } from "./view-only";
 import { paintSelectionBox, SelectMoveTool, setMoveGrid, platformName } from "./tools";
 import { PageLibraries, type LibraryPages } from "../libraries";
@@ -940,6 +941,17 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   offerPlaced(footprintsPlaced({ client: page.client, session, fplib, project: page.projectId }));
   const decouplingDialog = new DecouplingDialog({ client: page.client, session, status: page.status });
 
+  /** The 3D models of the footprint @a kiid. (Loaded when it's first asked for; three.js after that) */
+  let modelsForm: ModelsForm | null = null;
+  const openFootprintModels = async (kiid: string) => {
+    try {
+      const { boardModels } = await import("../models3d/board-models");
+      modelsForm = await boardModels({ client: page.client, session, place: { project: page.projectId() ?? null, board: session.doc }, status: page.status }, kiid);
+    } catch (e) {
+      page.status(`3D models: ${(e as Error).message}`);
+    }
+  };
+
   const updateFootprintById = async (kiid: string) => {
     const { id } = await page.client.request("sharedcopper.edit.v1.FootprintLibId", { kiid });
     if (!id) return page.status("This footprint isn't from a library");
@@ -965,6 +977,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     layerColor: page.layerColor,
     highlightNetByName,
     openChangeFootprint: (target) => void exchangeDialog.open(target),
+    openFootprintModels: (kiid) => void openFootprintModels(kiid),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
     libraryPage: (id, kiid) => fplib.pageOf(page.footprintLibraryPages(), id.lib, id.name).then((href) => href && openedFrom(href, kiid), () => null),
     onZoneSelected: (kiid) => zoneSelectedHook(kiid),
@@ -1348,6 +1361,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     openAddFootprint: () => void openChooser(),
     saveDesignBlock: () => void saveDesignBlock(blockDialogs),
     openChangeFootprint: (target) => void exchangeDialog.open(target),
+    openFootprintModels: (kiid) => void openFootprintModels(kiid),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
     libraryPage: () => inspector.libraryPage,
     fillZones: (unfill) => void fillAll(unfill),
@@ -2165,6 +2179,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     inspector,
     itemProperties,
     exchangeDialog,
+    get modelsForm() {
+      return modelsForm;
+    },
     fabOutputs,
     textGraphics,
     trackVia,
