@@ -222,7 +222,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
     toolPaste: async (text) => (await tools?.paste(text)) ?? false,
   });
   const over = (overlay = new Overlay($("canvas"), view, session ?? { peers: new Map() }, (p) => !!editor.current && p.sheet === editor.current.kiid && p.drawing === kind.drawing));
-  tools = await lib.tools({ client, status, editor, view, session, stage, redraw: () => over.draw(), painters: over.painters });
+  tools = await lib.tools({ client, status, editor, view, session, stage, themes, redraw: () => over.draw(), painters: over.painters });
 
   $<HTMLButtonElement>("fit").addEventListener("click", () => view.fit());
   let shortcuts: ShortcutsOverlay | null = null;

@@ -42,7 +42,7 @@ export function symbolPage({ client, status }: PageDeps): LibraryPage<LibSymbolR
   };
 }
 
-function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, status, redraw }: PageParts<LibSymbolRow>): PageTools {
+function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, themes, status, redraw }: PageParts<LibSymbolRow>): PageTools {
   kind.dialogs = {
     properties: (row) => symbolProperties({ client, editor, row, status }).catch((e) => status(String(e))),
     check: (row) => checkSymbol(client, row, tools.grid).catch((e) => status(String(e))),
@@ -103,6 +103,7 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, s
     client,
     view,
     session,
+    themes,
     host: $("canvas"),
     editable: () => editor.editable && !!editor.current,
     ownEditable,

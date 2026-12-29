@@ -2,9 +2,9 @@
 
 ## Goal
 
-The pointer over a canvas shows what the active tool will do there, in the board and schematic editors. User (2026-12-28): "only if we can replace the native pointer... it's no good with both pointers I think. give users choice", "I like our distinct modern look", and "most important thing is that if feels "right". like a fancy modern web app. and we can do that better with our own UI layer".
+The pointer over a canvas shows what the active tool will do there, in every editor (board, schematic, symbol, and footprint). User (2026-12-28): "only if we can replace the native pointer... it's no good with both pointers I think. give users choice", "I like our distinct modern look", and "most important thing is that if feels "right". like a fancy modern web app. and we can do that better with our own UI layer".
 
-**Status: on by default in the board and schematic editors.** User (2026-12-28): "Land it. On by default. Ours. Yes, keep going. Make it all visually consistent and optimal. Change a lot if you like." Next: the symbol and footprint editors, then one look for the pointers and all four editors' toolbars.
+**Status: on by default in the board, schematic, symbol, and footprint editors.** User (2026-12-28): "Land it. On by default. Ours. Yes, keep going. Make it all visually consistent and optimal. Change a lot if you like." Next: one look for the pointers and all four editors' toolbars.
 
 ## Decisions
 
@@ -43,9 +43,13 @@ Where this leaves KiCad's choices, and why:
 - **KiCad's images**, if ever wanted: several come from Inkscape (GPL-2.0-or-later), the rest are under KiCad's GPL-3.0-or-later (`resources/bitmaps_png/cursors/README.md`). Both fit our AGPL-3.0 with attribution. None are used here.
 - **Plain http on a LAN address can't run the editor** (no secure context, so no `SharedArrayBuffer`): try a local copy on `localhost`.
 
+- **A stage with a toolbar in it must not get the layer under the canvas** (`#stage::before`): in the library editors it covered the toolbar and took its clicks. Fixed the same day (dbb89d5c); the library editors' tests now check the pointer and the toolbar in one page.
+- **Esc right after starting a drawing tool left it running in the core** (an old race the WebKit run showed). `PcbDrawingTool.tool` is now the tool asked for, so the pointer also changes once, not twice.
+
 ## Checks
 
 - `app/test/unit/pointers.test.ts`: which pointer for every state, and the images' sizes, margins, and hotspots.
+- Step K1 of `scripts/library-editor-test.sh` and `scripts/footprint-editor-test.sh`: the library editors' tools, keys, moves, and handles.
 - `scripts/tool-pointers-test.sh`: the computed `cursor` under the mouse through the tools, keys, gestures, both themes, and the setting, in Chromium, Firefox, and WebKit. All steps passed (2026-12-28).
 
 ## Steps
@@ -55,7 +59,7 @@ Where this leaves KiCad's choices, and why:
 3. [x] The user decided: land it, on by default, our own set, and go on
 4. [x] A review of the setting's wording and the guide's text
 5. [x] Land the board and schematic editors' pointers
-6. [ ] The symbol and footprint editors
+6. [x] The symbol and footprint editors
 7. [ ] One look: pointers and toolbar icons from one source, in all four editors
 8. [ ] A look on Windows and on a Mac (Chrome and Safari)
 

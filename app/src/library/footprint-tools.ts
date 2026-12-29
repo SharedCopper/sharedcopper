@@ -22,8 +22,11 @@ import { paintSelectionBox, platformName, SelectMoveTool, setMoveGrid } from "..
 import { ZoneDrawTool } from "../collab/zone";
 import { ZonePropertiesDialog } from "../collab/zone-dialog";
 import { h } from "../pages/ui";
+import { ToolPointer } from "../pointers/pointer";
+import { boardPointer } from "../pointers/when";
 import type { DimensionDialog, EditResult, ImportedGraphics, ItemInfo, PasteMode, PcbDrawToolName, PcbTuneToolName, TextDialog, ZoneSettings } from "../protocol";
 import { shownKey } from "../shortcut-key";
+import type { ThemeController } from "../theme";
 import type { BoardView } from "../view";
 import { RenumberPads } from "./renumber-pads";
 import { ToolBar, type BarTool, type ToolFlyout } from "./tool-bar";
@@ -85,6 +88,9 @@ const ALT_KEYS: Record<string, FootprintTool> = { KeyT: "text", KeyH: "orthogona
 const isDrawn = (tool: FootprintTool): tool is Exclude<FootprintTool, "" | "ruleArea" | "renumber" | "measure"> =>
   !["", "ruleArea", "renumber", "measure"].includes(tool);
 
+/** The rest are for the pointer what these tools of the board's are (pointers/when.ts); renumbering picks pads. */
+const POINTER_TOOLS = { "": "select", ruleArea: "zone", measure: "measure", renumber: "constrain" } as const;
+
 /** F.Silkscreen: where KiCad's footprint editor draws at first. */
 export const SILKSCREEN = 5;
 
@@ -97,6 +103,7 @@ export interface FootprintToolsDeps {
   view: BoardView;
   /** null: a library to look at. */
   session: CollabSession | null;
+  themes: ThemeController;
   stage: HTMLElement;
   /** Under the canvas: the canvas's element, the toolbar's, and the hint's. */
   canvas: HTMLElement;
@@ -133,6 +140,8 @@ export class FootprintTools {
   readonly imageDialog: ReferenceImagePropertiesDialog;
   readonly importDialog: ImportGraphicsDialog;
   readonly zoneDialog: ZonePropertiesDialog;
+  /** What the pointer over the canvas shows. */
+  readonly toolPointer: ToolPointer;
   /** The pad being edited as graphic shapes, or "". */
   editedPad = "";
   /** What the next rule area is like: the last one. */
@@ -162,17 +171,22 @@ export class FootprintTools {
       onSelection: (_kiids, _info, items) => d.onSelection(items),
       onDescribe: status,
       onMessage: status,
-      onBox: d.redraw,
+      onBox: () => {
+        d.redraw();
+        this.toolPointer?.refresh();
+      },
+      onHold: () => this.toolPointer?.refresh(),
       onProperties: () => void this.properties(),
       onHover: (w) => d.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
       onContextMenu: (world, css) => void this.openMenu(world, css).catch((e) => status(String(e))),
     });
     this.menu = new PopupMenu(d.canvas);
-    this.points = new PointEditor(client, edits);
+    this.points = new PointEditor(client, edits, () => this.toolPointer?.refresh());
     // (The drawing tool's own calls go through whether or not they are edits: it isn't in use where nothing can be edited)
     this.drawing = new PcbDrawingTool(client, { ...edits, beginDrag: (fn) => session!.beginDrag(fn) }, d.canvas, {
       onState: (s) => {
         hint.sync(s);
+        this.toolPointer?.refresh();
         if (s.layer !== undefined) d.onLayer(s.layer);
         // Esc with nothing in progress ends KiCad's tool: back to selecting
         if (!s.tool && isDrawn(this.tool)) this.use("");
@@ -237,6 +251,22 @@ export class FootprintTools {
     d.canvas.addEventListener("pointerenter", () => (this.over = true));
     d.canvas.addEventListener("pointerleave", () => (this.over = false));
     view.tool = this.select;
+    this.toolPointer = new ToolPointer(d.canvas, d.themes, "pcb", (mods) => {
+      const { tool, select, points, drawing } = this;
+      return boardPointer({
+        mods,
+        box: select.box && select.boxMods,
+        holding: select.holding,
+        tool: isDrawn(tool) ? "draw" : POINTER_TOOLS[tool as keyof typeof POINTER_TOOLS],
+        draw: drawing.tool,
+        drawing: drawing.inProgress,
+        handle: points.hovered || points.dragging,
+        picking: false,
+        readOnly: false,
+        panning: view.panning,
+      });
+    });
+    view.onPanning = () => this.toolPointer.refresh();
   }
 
   /** Before the first footprint is shown. */
@@ -305,6 +335,7 @@ export class FootprintTools {
     const editable = this.d.editable();
     this.bar.sync(this.tool, (t) => t === "" || t === "measure" || editable);
     this.d.onTool(this.tool);
+    this.toolPointer.refresh();
     this.syncHint();
   }
 

@@ -159,6 +159,18 @@ export const moveTo = async (p, x, y) => {
   const c = await at(p, x, y);
   await p.page.mouse.move(c.x, c.y, { steps: 5 });
 };
+/** The pointer over @a p's canvas becomes @a name, and is drawn (app/src/pointers/); else what it is instead. */
+export async function pointerIs(p, name) {
+  const now = () =>
+    ev(p, () => {
+      const css = getComputedStyle(document.querySelector("#canvas .board-canvas")).cursor;
+      return { shown: window.sharedcopperLibrary.tools.toolPointer.shown, css: css.startsWith("image-set(") ? "drawn" : css };
+    });
+  const right = (s) => s.shown === name && s.css === (name === "grabbing" ? "grabbing" : "drawn");
+  await until(async () => right(await now()), 5000);
+  const s = await now();
+  return right(s) || `${s.shown}, ${s.css}`;
+}
 export const clickAt = async (p, x, y) => {
   await moveTo(p, x, y);
   await p.page.mouse.down();

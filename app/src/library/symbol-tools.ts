@@ -13,8 +13,11 @@ import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
 import type { CollabSession } from "../collab/session";
 import { LongClick, modsOf } from "../collab/tools";
+import { ToolPointer } from "../pointers/pointer";
+import { symbolPointer } from "../pointers/when";
 import type { EditResult, PcbArcMode, SchSelectionChoice, SymArcEditMode, SymDrawKey, SymEditEvent, SymPin, SymShapeTool, SymToolEvent, SymToolReply } from "../protocol";
 import { shownKey } from "../shortcut-key";
+import type { ThemeController } from "../theme";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import type { ItemAction } from "./item-panel";
 
@@ -35,6 +38,7 @@ export interface SymbolToolsDeps {
   view: BoardView;
   /** The library's session (null: a library to look at). */
   session: CollabSession | null;
+  themes: ThemeController;
   /** Where menus open: the canvas's box. */
   host: HTMLElement;
   /** The symbol shown can be edited. */
@@ -72,12 +76,16 @@ export class SymbolTools implements ToolHandler {
   selection: string[] = [];
   boxes: [number, number, number, number][] = [];
   readonly menu: PopupMenu;
+  /** What the pointer over the canvas shows. */
+  readonly toolPointer: ToolPointer;
   /** Last pointer position (world nm): where keyboard actions act. */
   pointer: Point = { x: 0, y: 0 };
   /** The pointer is over the canvas. */
   over = false;
   /** Items that follow the pointer (M, a drag of the selection, or a paste). */
   moving: { kind: "key" | "drag"; moves: MoveQueue; began: Promise<boolean>; from: Point; ending: boolean } | null = null;
+  /** ... and the core has them (M over nothing takes nothing up). */
+  holding = false;
   /** A new pin or text on the pointer. */
   placing: { moves: MoveQueue; ending: boolean } | null = null;
   tool: SymbolTool = "";
@@ -97,6 +105,8 @@ export class SymbolTools implements ToolHandler {
   private readonly longPress = new LongClick();
   private heldMods = 0;
   private areaMoves: MoveQueue | null = null;
+  /** The modifiers the selection box in progress began with (modsOf), or null. */
+  private box: number | null = null;
   private asking = false;
 
   constructor(private readonly d: SymbolToolsDeps) {
@@ -104,12 +114,25 @@ export class SymbolTools implements ToolHandler {
     this.clipboard = new TextClipboard(d.status);
     this.motions = new MoveQueue(async (p) => {
       if (this.points && !this.dragged) this.points = (await this.event({ op: "pointMotion", x: p.x, y: p.y, mods: p.mods ?? 0 })).points;
+      this.toolPointer.refresh();
     });
     const track = (e: KeyboardEvent) => (this.heldMods = modsOf(e));
     window.addEventListener("keydown", track, true);
     window.addEventListener("keyup", track, true);
     d.host.addEventListener("pointerenter", () => (this.over = true));
     d.host.addEventListener("pointerleave", () => (this.over = false));
+    this.toolPointer = new ToolPointer(d.host, d.themes, "schematic", (mods) =>
+      symbolPointer({
+        mods,
+        box: this.box,
+        holding: this.holding,
+        tool: this.tool,
+        placing: !!this.placing,
+        handle: !!this.points?.hovered || !!this.dragged,
+        panning: d.view.panning,
+      }),
+    );
+    d.view.onPanning = () => this.toolPointer.refresh();
   }
 
   private event(e: SymToolEvent) {
@@ -217,6 +240,8 @@ export class SymbolTools implements ToolHandler {
     if (!r || r.pending) return "none";
     if (r.action === "area") {
       this.areaMoves = new MoveQueue(async (p) => this.publish(await this.event({ op: "areaMove", x: p.x, y: p.y })));
+      this.box = mods;
+      this.toolPointer.refresh();
       return "box";
     }
     if ((r.action === "move" || r.action === "drag") && this.d.editable()) {
@@ -244,6 +269,8 @@ export class SymbolTools implements ToolHandler {
   async boxEnd(_from: Point, to: Point) {
     const moves = this.areaMoves;
     this.areaMoves = null;
+    this.box = null;
+    this.toolPointer.refresh();
     if (moves) {
       moves.clear();
       await moves.flush();
@@ -282,6 +309,7 @@ export class SymbolTools implements ToolHandler {
     });
     const { ok, pending } = reply! as SymToolReply;
     if (!ok && this.moving === move) this.moving = null;
+    this.hold(ok && this.moving === move);
     resolveBegan(ok);
     if (!ok && pending) this.clarify(pending, this.css(at), !!pick.more, (choice, more) => void this.beginMove(this.pointer, "key", { choice, more }, begin));
     // (M over empty space does nothing, as in KiCad)
@@ -307,9 +335,15 @@ export class SymbolTools implements ToolHandler {
       }
     }
     this.moving = null;
+    this.hold(false);
     this.d.onMoving(m.from, null);
     this.report(r);
     this.publish(r);
+  }
+
+  private hold(on: boolean) {
+    this.holding = on;
+    this.toolPointer.refresh();
   }
 
   private async endMove(anyway: boolean): Promise<SymToolReply> {
@@ -322,6 +356,7 @@ export class SymbolTools implements ToolHandler {
     const m = this.moving;
     if (!m) return;
     this.moving = null;
+    this.hold(false);
     this.d.onMoving(m.from, null);
     m.moves.clear();
     await m.moves.flush();
@@ -367,6 +402,7 @@ export class SymbolTools implements ToolHandler {
     const key = [this.tool, this.busy, this.arcMode].join();
     if (key === this.toolKey) return;
     this.toolKey = key;
+    this.toolPointer.refresh();
     this.d.onTool();
   }
 
@@ -431,6 +467,7 @@ export class SymbolTools implements ToolHandler {
         this.points = (await this.event({ op: "pointDrag", x: p.x, y: p.y, mods: p.mods ?? 0 })).points;
       }),
     };
+    this.toolPointer.refresh();
     return true;
   }
 
@@ -444,6 +481,7 @@ export class SymbolTools implements ToolHandler {
     let r!: SymToolReply & EditResult;
     await this.d.session!.endDrag(async () => (r = await this.d.client.request("sharedcopper.symtool.v1.Edit", { op: "pointUp", x: at.x, y: at.y, mods })));
     this.dragged = null;
+    this.toolPointer.refresh();
     this.report(r);
     this.publish(r);
   }
@@ -459,6 +497,7 @@ export class SymbolTools implements ToolHandler {
       return {} as Record<string, never>;
     });
     this.dragged = null;
+    this.toolPointer.refresh();
   }
 
   /** What an arc's points keep as they're dragged, from now on. */
@@ -736,6 +775,7 @@ export class SymbolTools implements ToolHandler {
     this.selection = r.selection;
     this.boxes = r.boxes ?? [];
     this.points = r.points;
+    this.toolPointer.refresh();
     if (isShape(this.tool)) {
       // (Another symbol is shown, say, where nothing can be drawn)
       if (r.tool !== this.tool) this.tool = "";

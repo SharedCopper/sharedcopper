@@ -28,6 +28,7 @@
 //   G5  the clipboard: graphics into another symbol, a symbol as a whole, Cut and Duplicate
 //   G6  the anchor moved with the picture staying; a derived symbol's fields, and nothing else of it
 //   G7  the grid (N) and the View menu
+//   K1  the pointer shows the tool, what a click does to the selection, a move, and an edit point
 //   S1  Symbol Properties: a name in use refused; a new name, a field, and someone else's keywords meanwhile all stay
 //   S2  units added, named, and taken away; body styles; undo
 //   S3  footprint filters, a pin map, and an embedded file, as someone else opens them; one undo
@@ -51,7 +52,7 @@ import { testAccount } from "../../server/test/test-org.ts";
 import {
   action, api, at, base, boxAll, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog,
   dragBetween, ev, fileOf, fill, finish, git, has, importLog, listed, moveTo, openLibrary, out, pageErrors, pick,
-  picture, PROJECT, ready, renderer, row, runs, settled, shown, site, sleep, start, status, step, stop, submit, until,
+  picture, pointerIs, PROJECT, ready, renderer, row, runs, settled, shown, site, sleep, start, status, step, stop, submit, until,
   unzipSync, upload, viewer, watch, WRITE_AFTER_MS, written,
 } from "./library-harness.mjs";
 
@@ -1128,6 +1129,63 @@ try {
   }
 
   // S1 a symbol's properties, by two people at once
+  // K1 the pointer
+  if (runs("K1")) {
+    await makeSymbol(alice, "Pointer");
+    const checks = {};
+    const { keyboard, mouse } = alice.page;
+    const setTool = (t) => ev(alice, (tool) => window.sharedcopperLibrary.tools.setTool(tool), t);
+    await moveTo(alice, -5.08, 5.08);
+    checks.select = await pointerIs(alice, "select");
+    for (const [key, name] of [["Shift", "add"], ["Control", "toggle"]]) {
+      await keyboard.down(key);
+      checks[key] = await pointerIs(alice, name);
+      await keyboard.up(key);
+    }
+    for (const [tool, name] of [["rectangle", "draw"], ["text", "text"], ["textBox", "text"], ["pin", "cross"], ["anchor", "cross"]]) {
+      await setTool(tool);
+      checks[tool] = await pointerIs(alice, name);
+      await setTool("");
+      checks[`${tool} over`] = await pointerIs(alice, "select");
+    }
+    await setTool("rectangle");
+    await clickAt(alice, -2.54, -2.54);
+    await clickAt(alice, 2.54, 2.54);
+    await setTool("");
+    await keyboard.down("Shift");
+    await moveTo(alice, -7.62, 7.62);
+    await mouse.down();
+    await moveTo(alice, -6.35, 6.35);
+    checks["Shift box"] = await pointerIs(alice, "add");
+    await mouse.up();
+    await keyboard.up("Shift");
+    // (With something to paste, which the middle button's release does on Linux)
+    await clickAt(alice, 0, 2.54);
+    await selects(alice, 1);
+    await keyboard.press("Control+c");
+    await sleep(300);
+    await deselect(alice);
+    await moveTo(alice, -6.35, 6.35);
+    await mouse.down({ button: "middle" });
+    await moveTo(alice, -6, 6);
+    checks.pan = await pointerIs(alice, "grabbing");
+    await mouse.up({ button: "middle" });
+    await sleep(500);
+    checks["pan over"] = await pointerIs(alice, "select");
+    await deselect(alice);
+    await clickAt(alice, 0, 2.54);
+    await selects(alice, 1);
+    await moveTo(alice, -2.54, -2.54);
+    checks["edit point"] = await pointerIs(alice, "move");
+    await moveTo(alice, 0, 2.54);
+    await keyboard.press("m");
+    checks.M = await pointerIs(alice, "move");
+    await keyboard.press("Escape");
+    await moveTo(alice, -5.08, 5.08);
+    checks["M, Esc"] = await pointerIs(alice, "select");
+    step("K1 the pointer shows the tool, what a click does to the selection, a move, and an edit point", checks, { checks });
+  }
+
   if (runs("S1")) {
     await makeSymbol(alice, "Props");
     await has(bob, "Props");

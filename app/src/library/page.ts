@@ -7,7 +7,7 @@ import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
 import type { LibraryPageKind } from "../repo-urls";
 import type { Editor } from "../shortcuts-overlay";
-import type { CanvasTheme, ResolvedThemes } from "../theme";
+import type { CanvasTheme, ResolvedThemes, ThemeController } from "../theme";
 import type { BoardView } from "../view";
 import type { LibraryEditor, PartKind, PartRow } from "./editor";
 
@@ -22,6 +22,7 @@ export interface PageParts<Row extends PartRow> extends PageDeps {
   view: BoardView;
   session: CollabSession | null;
   stage: HTMLElement;
+  themes: ThemeController;
   /** What is drawn over the canvas (other people's pointers and selections, and the painters), drawn again. */
   redraw(): void;
   /** What the canvas's tools draw over it, besides. */

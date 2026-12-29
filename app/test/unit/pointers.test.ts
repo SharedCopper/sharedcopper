@@ -2,17 +2,19 @@
 import { describe, expect, test } from "bun:test";
 import { renderPointer } from "../../pointer-plugin";
 import { ARROW_POINTERS, CROSS_POINTERS, hotspot, POINTER_SCALES, POINTER_SIZE, POINTERS } from "../../src/pointers/art";
-import { boardPointer, schematicPointer, type BoardPointerState, type SchematicPointerState } from "../../src/pointers/when";
+import { boardPointer, schematicPointer, symbolPointer, type BoardPointerState, type SchematicPointerState, type SymbolPointerState } from "../../src/pointers/when";
 
 const SHIFT = 1, CTRL = 2, ALT = 4;
 const board = (s: Partial<BoardPointerState>) =>
   boardPointer({ mods: 0, box: null, holding: false, tool: "select", draw: "", drawing: false, handle: false, picking: false, readOnly: false, panning: false, ...s });
 const sch = (s: Partial<SchematicPointerState>) =>
   schematicPointer({ mods: 0, box: null, holding: false, draw: "", placing: false, picking: false, panning: false, ...s });
+const symbol = (s: Partial<SymbolPointerState>) =>
+  symbolPointer({ mods: 0, box: null, holding: false, tool: "", placing: false, handle: false, panning: false, ...s });
 
 describe("which pointer", () => {
-  test("selecting: the keys show what a click does, in both editors", () => {
-    for (const at of [board, sch]) {
+  test("selecting: the keys show what a click does, in every editor", () => {
+    for (const at of [board, sch, symbol]) {
       expect(at({})).toBe("select");
       expect(at({ mods: SHIFT })).toBe("add");
       expect(at({ mods: CTRL })).toBe("toggle");
@@ -22,7 +24,7 @@ describe("which pointer", () => {
   });
 
   test("a selection box keeps what it began with; either key adds", () => {
-    for (const at of [board, sch]) {
+    for (const at of [board, sch, symbol]) {
       expect(at({ box: 0, mods: SHIFT })).toBe("select");
       expect(at({ box: SHIFT })).toBe("add");
       expect(at({ box: CTRL })).toBe("add");
@@ -68,6 +70,19 @@ describe("which pointer", () => {
     expect(sch({ draw: "globalLabel", placing: true })).toBe("cross");
     expect(sch({ draw: "symbol" })).toBe("cross");
     expect(sch({ draw: "noConnect" })).toBe("cross");
+  });
+
+  test("the symbol editor's tools, a move, and an edit point", () => {
+    expect(symbol({ tool: "polygon", mods: SHIFT })).toBe("draw");
+    expect(symbol({ tool: "text" })).toBe("text");
+    expect(symbol({ tool: "text", placing: true })).toBe("cross");
+    expect(symbol({ tool: "textBox" })).toBe("text");
+    expect(symbol({ tool: "pin" })).toBe("cross");
+    expect(symbol({ tool: "anchor" })).toBe("cross");
+    expect(symbol({ holding: true, mods: SHIFT })).toBe("move");
+    expect(symbol({ handle: true })).toBe("move");
+    expect(symbol({ handle: true, box: SHIFT })).toBe("add");
+    expect(symbol({ panning: true, tool: "pin" })).toBe("grabbing");
   });
 });
 

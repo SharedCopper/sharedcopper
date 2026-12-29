@@ -41,7 +41,7 @@ export function footprintPage({ client }: PageDeps): LibraryPage<LibFootprintRow
   };
 }
 
-async function footprintTools(kind: FootprintKind, { client, editor, view, session, stage, status, redraw, painters }: PageParts<LibFootprintRow>): Promise<PageTools> {
+async function footprintTools(kind: FootprintKind, { client, editor, view, session, stage, themes, status, redraw, painters }: PageParts<LibFootprintRow>): Promise<PageTools> {
   const editable = () => editor.editable && !!editor.current;
   const failed = (e: unknown) => status(String(e));
 
@@ -117,6 +117,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     client,
     view,
     session,
+    themes,
     stage,
     canvas: $("canvas"),
     bar: $("canvas-draw"),

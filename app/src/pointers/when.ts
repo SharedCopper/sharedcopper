@@ -3,6 +3,7 @@
 // Which pointer the editors show, from the page's own state: the active tool, what it holds, and the modifier keys.
 // KiCad's choices are the guide (plans/tool-pointers.md has where these differ, and why).
 
+import type { SymbolTool } from "../library/symbol-tools";
 import type { PcbDrawToolName, SchDrawToolName } from "../protocol";
 import type { ArrowPointer, PointerName } from "./art";
 
@@ -110,4 +111,20 @@ export function schematicPointer(s: SchematicPointerState): Shown {
   if (s.picking) return "cross";
   if (!s.draw) return selecting(s);
   return s.placing ? "cross" : (SCHEMATIC_DRAW[s.draw] ?? "cross");
+}
+
+export interface SymbolPointerState extends Selecting {
+  tool: SymbolTool;
+  /** A new pin or text follows the pointer. */
+  placing: boolean;
+  /** An edit point is under the pointer, or being dragged. */
+  handle: boolean;
+  panning: boolean;
+}
+
+export function symbolPointer(s: SymbolPointerState): Shown {
+  if (s.panning) return "grabbing";
+  if (!s.tool) return s.handle && s.box === null ? "move" : selecting(s);
+  if (s.placing || s.tool === "pin" || s.tool === "anchor") return "cross";
+  return s.tool === "text" || s.tool === "textBox" ? "text" : "draw";
 }

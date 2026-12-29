@@ -22,6 +22,7 @@
 //   P5  the pad table: cells, a pad added and one deleted, CSV out and in, someone else's edit meanwhile; one undo
 //   P6  Renumber Pads: clicks, a number given back, a drag, Esc, and Enter
 //   P7  the grid (N) and the Measure Tool; a pad resized by a corner
+//   K1  the pointer shows the tool, what a click does to the selection, a move, and a corner
 //   G1  lines, a rectangle on another layer picked in the layers panel, and a circle by its key; a layer hidden
 //   G2  text with its dialog, changed again with E; a dimension from the toolbar's menu
 //   G3  graphics imported from a file, and a reference image
@@ -47,7 +48,7 @@ import { join } from "node:path";
 import { testAccount } from "../../server/test/test-org.ts";
 import {
   action, api, at, base, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog, dragBetween, ev, fileOf, fill, finish, git,
-  has, importLog, listed, MM, moveTo, openLibrary, out, pageErrors, pick, picture, ready, renderer, row, runs, settled, shown, site,
+  has, importLog, listed, MM, moveTo, openLibrary, out, pageErrors, pick, picture, pointerIs, ready, renderer, row, runs, settled, shown, site,
   sleep, start, status, step, stop, submit, until, unzipSync, upload, viewer, watch, WRITE_AFTER_MS, written, PROJECT,
 } from "./library-harness.mjs";
 
@@ -941,6 +942,48 @@ try {
       undone,
       converged: await converge([alice, bob]),
     }, { refused, now: await places(bob, "Number") });
+  }
+
+  // K1 the pointer
+  if (runs("K1")) {
+    await makeFootprint([alice, bob], "Pointer", "smd", 1, 1900);
+    const checks = {};
+    const { keyboard, mouse } = alice.page;
+    await moveTo(alice, -1.5, 1.5);
+    checks.select = await pointerIs(alice, "select");
+    for (const [key, name] of [["Shift", "add"], ["Control", "toggle"]]) {
+      await keyboard.down(key);
+      checks[key] = await pointerIs(alice, name);
+      await keyboard.up(key);
+    }
+    for (const [tool, name] of [["line", "draw"], ["textBox", "text"], ["alignedDimension", "measure"], ["ruleArea", "zone"], ["measure", "measure"], ["pad", "cross"], ["anchor", "cross"]]) {
+      await ev(alice, (t) => window.sharedcopperLibrary.tools.setTool(t), tool);
+      checks[tool] = await pointerIs(alice, name);
+      await ev(alice, () => window.sharedcopperLibrary.tools.setTool(""));
+      checks[`${tool} over`] = await pointerIs(alice, "select");
+    }
+    await keyboard.down("Shift");
+    await mouse.down();
+    await moveTo(alice, -1.2, 1.2);
+    checks["Shift box"] = await pointerIs(alice, "add");
+    await mouse.up();
+    await keyboard.up("Shift");
+    await mouse.down({ button: "middle" });
+    await moveTo(alice, -0.9, 1.5);
+    checks.pan = await pointerIs(alice, "grabbing");
+    await mouse.up({ button: "middle" });
+    checks["pan over"] = await pointerIs(alice, "select");
+    await pickPad(alice, "Pointer", "1");
+    await until(() => ev(alice, () => window.sharedcopperLibrary.tools.select.pointEditor?.state.active), 10000);
+    await moveTo(alice, 0.6, 0.8);
+    checks.corner = await pointerIs(alice, "move");
+    await moveTo(alice, 0, 0);
+    checks["off it"] = await pointerIs(alice, "select");
+    await keyboard.press("m");
+    checks.M = await pointerIs(alice, "move");
+    await keyboard.press("Escape");
+    checks["M, Esc"] = await pointerIs(alice, "select");
+    step("K1 the pointer shows the tool, what a click does to the selection, a move, and a corner", checks, { checks });
   }
 
   // P7 the grid, the ruler, and a pad's corners
