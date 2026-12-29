@@ -24,6 +24,8 @@
 //                                              fp-info.json: server/scripts/fp-info.mjs)
 //   SYMLIB_DIR / --symlib                      KiCad's symbol libraries, bundled (scripts/symlib/),
 //                                              served at /symlib/ (index.json, libs/<Library>.json)
+//   TEMPLATES_DIR / --templates                KiCad's project templates, bundled (scripts/templates/): GET /api/templates
+//                                              (its index.json), /api/templates/images/<file>
 //   MODELS_LOCK                 ../../models.lock  KiCad's 3D model library (kicad-packages3D) for the git
 //                                              renders' 3D views (models.ts), with kicad-web-models in
 //                                              CORE_DIR and a data dir: files fetched as boards name them
@@ -131,8 +133,8 @@
 // proposals both ways and their answers, the board page's review of a peer's proposals (merged, previewed as a
 // History plan, answered as one group).
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
-// list of each file's path in a dropped folder); title?, by?, org; or JSON {name, title?, org?, folder?}: a new,
-// empty project, new-project.ts); GET /api/projects/<id> (info);
+// list of each file's path in a dropped folder); title?, by?, org; or JSON {name, title?, org?, folder?, template?}: a
+// new project, empty (new-project.ts) or from one of KiCad's templates (templates.ts)); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
 // POST /api/projects/<id>/files (B3a: import changed files; multipart: zip, or files (+ paths); base, source,
 // author, force, dryRun, remove; see docs/deploy.md); GET /api/projects/<id>/imports (the import log);
@@ -196,6 +198,7 @@ import { splitRules, withRules } from "./rules.ts";
 import { convertedDesign, importFailure, summaryOf } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { emptyProjectFiles, projectName } from "./new-project.ts";
+import { Templates } from "./templates.ts";
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
@@ -234,6 +237,7 @@ const { values } = parseArgs({
     app: { type: "string" },
     fplib: { type: "string" },
     symlib: { type: "string" },
+    templates: { type: "string" },
     port: { type: "string" },
     host: { type: "string" },
     data: { type: "string" },
@@ -255,6 +259,7 @@ const cfg = {
   appDir: values.app ?? env.APP_DIR,
   fplibDir: values.fplib ?? env.FPLIB_DIR,
   symlibDir: values.symlib ?? env.SYMLIB_DIR,
+  templatesDir: values.templates ?? env.TEMPLATES_DIR,
   dataDir: values.data ?? env.DATA_DIR,
   allowedHosts: (values["allowed-hosts"] ?? env.ALLOWED_HOSTS ?? "")
     .split(",")
@@ -307,6 +312,7 @@ const coreOptions = {
   threads: cfg.threads,
   fplibDir: cfg.fplibDir ? resolve(cfg.fplibDir) : undefined,
 };
+const templates = cfg.templatesDir ? new Templates(resolve(cfg.templatesDir)) : null;
 const appDir = cfg.appDir ? resolve(cfg.appDir) : undefined;
 // Pages link to /source; a server serving them without both values cannot say what it runs
 const sourceUrl = cfg.source && cfg.revision ? `${cfg.source}/tree/${cfg.revision}` : null;
@@ -1591,14 +1597,16 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       const viewer = await viewerOf(req);
       if (!viewer) return json(res, 401, { error: "sign in to upload" });
       if (/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
-        // A new, empty project (new-project.ts)
+        // A new project: empty (new-project.ts), or from one of KiCad's templates (templates.ts)
         const b = await readJson(req);
         const name = projectName(b.name);
         if (name instanceof Error) return json(res, 400, { error: name.message });
+        const template = b.template === undefined ? null : templates?.find(b.template);
+        if (template === undefined) return json(res, 400, { error: "no such template" });
         const where = { org: typeof b.org === "string" ? b.org : undefined, folder: typeof b.folder === "string" && b.folder ? b.folder : undefined };
         const title = typeof b.title === "string" ? b.title : undefined;
         try {
-          const files = emptyProjectFiles(core, name);
+          const files = template ? await templates!.files(template, name) : emptyProjectFiles(core, name);
           const bytes = [...files.values()].reduce((n, f) => n + f.length, 0);
           const meta = await inNewRepo(viewer, where, name, bytes, (repo) => projects!.create({ files, title, uploadedBy: viewer.name, repo }));
           return json(res, 201, (await projectsWithUrls([meta]))[0]);
@@ -2106,6 +2114,12 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   }
   // A support tool (the SharedCopper CRM) with a support key: accounts and feedback, read only (support.ts)
   if (auth && accounts && (await supportRoute({ auth, accounts, feedback: feedbackHttp?.feedback ?? null, publicUrl: cfg.publicUrl }, req, res, parts, url.searchParams))) return;
+  if (parts[0] === "api" && parts[1] === "templates") {
+    if (!templates) return json(res, 404, { error: "this server has no project templates" });
+    if (req.method === "GET" && parts.length === 2) return json(res, 200, templates.index);
+    if (req.method === "GET" && parts[2] === "images" && parts.length === 4 && sendFile(req, res, join(templates.dir, "images"), parts[3], "shared")) return;
+    return json(res, 404, { error: "not found" });
+  }
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   // A 3D model that a dialog has, to look at (one that is being embedded, or a library's footprint has)
   if (parts[0] === "api" && parts[1] === "models3d" && parts.length === 2 && req.method === "POST") {

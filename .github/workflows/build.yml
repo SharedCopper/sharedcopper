@@ -148,6 +148,9 @@ jobs:
           curl -fsS -H 'Accept-Encoding: br' -o /dev/null http://127.0.0.1:8080/fplib/index.json
           curl -fsS -o /dev/null http://127.0.0.1:8080/fplib/libs/Resistor_SMD.json
           curl -fsS -D - -o /dev/null http://127.0.0.1:8080/fplib/LICENSE.md | grep -qi "^content-type: text/plain"
+          # KiCad's project templates, for the New repository page
+          curl -fsS http://127.0.0.1:8080/api/templates | grep -q '"id":"Arduino_Uno"'
+          curl -fsS -o /dev/null http://127.0.0.1:8080/api/templates/images/Arduino_Uno.png
           docker logs sc
           docker rm -f sc
 

@@ -115,6 +115,16 @@ COPY scripts/symlib scripts/symlib
 COPY server/scripts/precompress.mjs server/scripts/precompress.mjs
 RUN bash scripts/symlib/fetch.sh >/tmp/symlib-dir  && mv "$(tail -1 /tmp/symlib-dir)" /out-symlib && rm -rf build .cache /tmp/symlib-dir  && node server/scripts/precompress.mjs /out-symlib
 
+# ---- templates: KiCad's official project templates (templates.lock), the same way (scripts/templates/)
+FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS templates
+ENV ROOT=/src
+WORKDIR /src
+COPY templates.lock templates.lock
+COPY scripts/lib scripts/lib
+COPY scripts/inputs scripts/inputs
+COPY scripts/templates scripts/templates
+RUN bash scripts/templates/fetch.sh >/tmp/templates-dir && mv "$(tail -1 /tmp/templates-dir)" /out-templates && rm -rf build .cache /tmp/templates-dir
+
 # ---- web: build the app; typecheck the app and the server (the server imports the app's types)
 FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS web
 WORKDIR /src
@@ -154,6 +164,7 @@ COPY --from=core /out/core core
 COPY --from=fonts /out/fonts fonts
 COPY --from=fplib /out-fplib fplib
 COPY --from=symlib /out-symlib symlib
+COPY --from=templates /out-templates templates
 COPY --from=web /src/app/dist web
 COPY --from=jre /opt/java/openjdk /opt/java/openjdk
 COPY --from=freerouting /out/freerouting freerouting
@@ -198,6 +209,7 @@ ENV NODE_ENV=production \
     APP_DIR=/app/web \
     FPLIB_DIR=/app/fplib \
     SYMLIB_DIR=/app/symlib \
+    TEMPLATES_DIR=/app/templates \
     JAVA=/opt/java/openjdk/bin/java \
     FREEROUTING_JAR=/app/freerouting/freerouting-${FREEROUTING_VERSION}.jar \
     SHAREDCOPPER_REVISION=${GIT_SHA} \

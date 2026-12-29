@@ -1,6 +1,6 @@
 # Projects, uploads, and downloads
 
-This page explains how to start an empty KiCad project, upload KiCad projects and standalone boards, convert designs
+This page explains how to start an empty KiCad project or one from a template, upload KiCad projects and standalone boards, convert designs
 from other tools and older KiCad versions, download designs back to desktop KiCad, bring in desktop edits with
 **Update Files…**, and delete items to the server trash.
 
@@ -18,6 +18,18 @@ To start a project from scratch without KiCad installed:
 The project contains the same files that KiCad's **File → New Project** creates: a project file from KiCad's default
 template, an empty A4 root sheet, and an empty board with KiCad's default design rules. It opens ready to edit, with
 the schematic and board side by side on screens wider than 900 px. Download it any time to continue in desktop KiCad.
+
+## Starting from a template
+
+KiCad's project templates give you a board outline with its connectors and mounting holes in place, for boards such as
+Arduino shields, Raspberry Pi HATs, and Eurocards:
+
+1. On the **New repository** page, choose **Template** under **Start from**.
+2. Click a template to see what it's for and who made it.
+3. Change the **Project name** if you like. The project's files are named after it.
+4. Click **Create and open**.
+
+The project is a copy of the template, and yours to change.
 
 ## Uploading a KiCad project or standalone board
 
@@ -38,12 +50,12 @@ are subject to the server's upload size limit (100 MB by default).
 ### What a KiCad project upload keeps
 
 Upload either a folder containing a `.kicad_pro` and `.kicad_sch` files (and optionally the matching `.kicad_pcb`) or
-a `.zip` containing them. SharedCopper keeps what KiCad opens:
+a `.zip` containing them, such as the one KiCad's **File → Archive Project** makes. SharedCopper keeps what KiCad opens:
 
 - The `.kicad_pro` project file and every `.kicad_sch` sheet in the hierarchy.
 - The matching `.kicad_pcb` board file, if present.
 - The project's own symbol, footprint, and design block libraries, library tables (`sym-lib-table`, `fp-lib-table`,
-  `design-block-lib-table`), settings, `.kicad_dru` custom rules, and drawing sheets.
+  `design-block-lib-table`), settings, `.kicad_dru` custom rules, drawing sheets, and simulation workbooks.
 - 3D models of up to 50 MB each (STEP, IGES, VRML, and X3D), for the [3D view](board-editor.md#3d-view).
 
 Backups and generated outputs are skipped. On the home page, each project card displays its sheet

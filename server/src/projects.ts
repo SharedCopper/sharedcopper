@@ -151,7 +151,7 @@ export function kindOf(path: string): FileKind | null {
   if (/\.kicad_sch$/i.test(base)) return "schematic";
   if (/\.kicad_pcb$/i.test(base)) return "board";
   if (/\.(kicad_sym|kicad_mod|kicad_wks|kicad_dbl|kicad_httplib)$/i.test(base)) return "library";
-  if (/^(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(base) || /\.(kicad_prl|kicad_dru|kicad_jobset)$/i.test(base))
+  if (/^(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(base) || /\.(kicad_prl|kicad_dru|kicad_jobset|wbk)$/i.test(base))
     return "settings";
   return isModelFile(base) ? "model" : null;
 }

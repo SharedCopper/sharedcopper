@@ -38,10 +38,14 @@
 //       "This board was deleted. …" with a link back to the list
 //   P21 a new, empty project from /new (Start from: Empty project, named): KiCad's .kicad_pro, .kicad_sch and
 //       .kicad_pcb in this KiCad's file versions; its page opens the schematic and the board; bad names are a 400
+//   P21b a new project from one of KiCad's templates (Start from: Template): a picture and a text for each, the project
+//       named after the one chosen until a name is typed, its files renamed as KiCad renames them; each template makes one
+//   P21c KiCad's archive of a project (File > Archive Project: its files, without a folder of their own) uploads, and the
+//       download has every file of it again, the workbook of the simulator too
 // Run once per renderer (--renderer cairo | webgpu).
 //
-//   node project.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
-//                    --out <dir> [--renderer cairo|webgpu] [--port 8772]
+//   node project.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --templates <dir>
+//                    --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu] [--port 8772]
 import { spawn } from "node:child_process";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -92,7 +96,7 @@ const serverLog = [];
 async function startServer() {
   const proc = spawn(
     process.execPath,
-    withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
+    withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--templates", opt("templates"), "--port", String(port), "--data", dataDir]),
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   const from = serverLog.length;
@@ -916,6 +920,72 @@ try {
         s.sheets === 1 && !!meta.board && meta.fileVersion > 20250114 && /^\(kicad_pcb\s*\(version (\d+)\)/.test(pcb) &&
         opened.sheets === 1 && opened.layers > 5 && Object.values(refused).every((c) => c === 400),
       ...s,
+    });
+  }
+
+  // ---- P21b a new project from one of KiCad's templates (Start from: Template), and every template makes one
+  {
+    const { page } = await newPage();
+    await page.goto(`${base}/new`);
+    await page.click(`#into [data-org="${TEST_ORG}"]`);
+    await page.click('#start [data-value="template"]');
+    await page.waitForSelector("#templates .template");
+    const before = await page.evaluate(() => ({ cards: document.querySelectorAll(".template").length, submitDisabled: document.getElementById("submit").disabled }));
+    await page.click('[data-template="Arduino_Uno"]');
+    const suggested = await page.inputValue("#name");
+    await page.keyboard.press("ArrowRight");
+    const next = { id: await page.evaluate(() => document.activeElement.dataset.template), name: await page.inputValue("#name") };
+    await page.keyboard.press("ArrowLeft");
+    const about = await page.textContent(".template-about");
+    await page.waitForFunction(() => document.querySelector('[data-template="Arduino_Uno"] img').naturalWidth > 0);
+    await shot(page, "new-from-template");
+    await page.fill("#name", "Motor shield");
+    await Promise.all([page.waitForURL(onRepoPage, { timeout: 120000 }), page.click("#submit")]);
+    const id = (await repoAt(page)).info.projects[0]?.id;
+    const meta = await (await fetch(`${base}/api/projects/${id}`)).json();
+    await projectReady(page);
+    await page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 });
+    await shot(page, "new-from-template-open");
+    await page.close();
+    const post = (body) => fetch(`${base}/api/projects`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ org: TEST_ORG, ...body }) });
+    const { templates } = await (await fetch(`${base}/api/templates`)).json();
+    const made = [];
+    for (const [i, t] of templates.entries()) {
+      const r = await post({ name: `From template ${i}`, template: t.id });
+      const p = await r.json();
+      made.push({ id: t.id, ok: r.status === 201 && !!p.board && p.root === `From template ${i}.kicad_sch` && !!t.description, error: p.error });
+    }
+    const unknown = (await post({ name: "Unknown", template: "../Arduino_Uno" })).status;
+    const s = { before, suggested, next, about, files: meta.files?.map((f) => f.path), board: meta.board, failed: made.filter((m) => !m.ok), unknown };
+    step({
+      name: "P21b new project from a template: its files named after the project, its libraries kept; every template makes a project; an unknown one is refused",
+      ok:
+        before.cards === templates.length && templates.length > 10 && before.submitDisabled && suggested === "Arduino Uno Shield" && next.id !== "Arduino_Uno" && next.name !== suggested &&
+        /Arduino Uno Rev3/.test(about) && s.files?.join() === ["Arduino_MountingHole.pretty/MountingHole_1.2mm.kicad_mod", "Arduino_MountingHole.pretty/MountingHole_3.2mm.kicad_mod", "fp-lib-table", "Motor shield.kicad_pcb", "Motor shield.kicad_pro", "Motor shield.kicad_sch"].join() &&
+        !!meta.board && s.failed.length === 0 && unknown === 400,
+      ...s,
+    });
+
+    // P21c KiCad's archive
+    const get = async (project) => unzipSync(new Uint8Array(await (await fetch(`${base}/api/projects/${project}/download?format=native`)).arrayBuffer()));
+    const bare = (files) => Object.fromEntries(Object.entries(files).map(([p, d]) => [p.replace(/^[^/]+\//, ""), d]));
+    const archive = { ...bare(await get(id)), "Motor shield.wbk": Buffer.from('{ "version": 6 }\n') };
+    const upload = new FormData();
+    upload.set("org", TEST_ORG);
+    upload.set("title", "From an archive");
+    upload.set("zip", new Blob([zipSync(archive)]), "Motor shield-2026-01-01_120000.zip");
+    const unarchived = await fetch(`${base}/api/projects`, { method: "POST", body: upload });
+    const project = await unarchived.json();
+    const again = unarchived.ok ? bare(await get(project.id)) : {};
+    const differ = [...new Set([...Object.keys(archive), ...Object.keys(again)])].filter((p) => !archive[p] || !again[p] || Buffer.compare(Buffer.from(archive[p]), Buffer.from(again[p])) !== 0);
+    step({
+      name: "P21c KiCad's archive of a project uploads, and the download has every file of it again",
+      ok: unarchived.status === 201 && project.skipped?.length === 0 && Object.keys(archive).length === 7 && differ.length === 0,
+      status: unarchived.status,
+      error: project.error,
+      skipped: project.skipped,
+      files: Object.keys(archive),
+      differ,
     });
   }
 } catch (e) {

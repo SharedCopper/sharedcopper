@@ -27,8 +27,9 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
    admin. See [Accounts and organizations](accounts.md).
 2. **Choose an organization and start a project.** Click **New repository** on the home page (`/`), which opens
    `/new`, and choose the organization under **Organization** (the last one you used is selected; the first time,
-   your personal organization). To start from scratch, choose **Empty project** under **Start from**, enter a
-   **Project name**, optionally a **Title**, and click **Create and open**. To upload an existing design, keep
+   your personal organization). To start from scratch, choose **Empty project** under **Start from**, or
+   **Template** for an outline such as an Arduino shield's. Enter a **Project name**, optionally a **Title**, and click
+   **Create and open**. To upload an existing design, keep
    **Upload files** selected and drop a KiCad project folder or `.zip` archive, or click
    **Choose a folder…** or **Choose files…** to pick a project or a standalone `.kicad_pcb` (with an optional
    `.kicad_pro`). You can also drop a board file from Altium, Eagle, PADS, Allegro, or other tools to convert it. Enter

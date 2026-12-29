@@ -199,8 +199,8 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 - [x] a. Images in Import Graphics, on boards and in footprints: threshold, invert, preview, and a size whose ratio can be unlocked
 - [x] b. Import Graphics in the symbol editor and on schematics
 - [x] c. Convert Image to Outlines, for an image on a board or a sheet
-- [ ] d. New from template
-- [ ] e. Archive and unarchive: check that the zip holds the whole project, and that KiCad's own archive uploads
+- [x] d. New from template
+- [x] e. Archive and unarchive: check that the zip holds the whole project, and that KiCad's own archive uploads
 - [ ] f. A project's own drawing sheet shows in its editors and exports, and is chosen in page settings
 - [ ] g. The drawing sheet editor
 - [ ] The guide, tests, gate steps, and a Gemini review

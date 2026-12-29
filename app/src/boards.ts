@@ -19,6 +19,7 @@ import { icon } from "./icons";
 import { inDesignBlock } from "./libraries";
 import { accountMenu, loadMe, loginUrl } from "./pages/menu";
 import { canManageRepo, repoList } from "./pages/repo-list";
+import { TemplatePicker } from "./templates";
 import { thumbnailTile } from "./thumbnail";
 import { avatarBadge, caret, h, menuButton, roleArticle, roleLabel, segmented, time } from "./pages/ui";
 
@@ -617,16 +618,30 @@ function kindOfChoice(list: Chosen[]) {
   return { kind: "none" as const };
 }
 
-// ---- what the new repo starts from: an empty project (POST /api/projects with JSON; ?start=empty picks it), or files
+// ---- what the new repo starts from: files, or an empty project or one of KiCad's templates (POST /api/projects with JSON;
+// ?start=empty and ?start=template pick them)
 
-type Start = "upload" | "empty";
-let start: Start = new URLSearchParams(location.search).get("start") === "empty" ? "empty" : "upload";
+const STARTS = [
+  { value: "upload", label: "Upload files" },
+  { value: "empty", label: "Empty project" },
+  { value: "template", label: "Template" },
+] as const;
+type Start = (typeof STARTS)[number]["value"];
+let start: Start = STARTS.find((s) => s.value === new URLSearchParams(location.search).get("start"))?.value ?? "upload";
 const nameInput = $<HTMLInputElement>("name");
+/** The project name a template gave, which the next one may replace. */
+let suggested = "";
+const templates = new TemplatePicker((t) => {
+  if (!nameInput.value.trim() || nameInput.value === suggested) nameInput.value = suggested = t.title.replace(/[^A-Za-z0-9 ._-]/g, "").trim();
+  showSubmit();
+});
+templates.el.setAttribute("aria-labelledby", "templates-label");
+$("templates").append(templates.el, templates.about);
 
 /** The submit button and the convert choice, for what starts the repo now. */
 function showSubmit() {
-  if (start === "empty") {
-    submit.disabled = !nameInput.value.trim();
+  if (start !== "upload") {
+    submit.disabled = !nameInput.value.trim() || (start === "template" && !templates.chosen);
     submit.textContent = "Create and open";
     $("convert").hidden = true;
     $("convert-design").hidden = true;
@@ -641,10 +656,12 @@ function showSubmit() {
 }
 
 function showStart() {
-  const empty = start === "empty";
-  $("name-field").hidden = !empty;
-  $("drop").hidden = empty;
-  $("upload-formats").hidden = empty;
+  const upload = start === "upload";
+  $("name-field").hidden = upload;
+  $("templates").hidden = start !== "template";
+  $("drop").hidden = !upload;
+  $("upload-formats").hidden = !upload;
+  if (start === "template") void templates.load();
   $("convert-result").hidden = true;
   tell("");
   showSubmit();
@@ -654,10 +671,7 @@ $("start").replaceWith(
   Object.assign(
     segmented<Start>(
       "Start from",
-      [
-        { value: "upload", label: "Upload files" },
-        { value: "empty", label: "Empty project" },
-      ],
+      [...STARTS],
       start,
       (v) => {
         start = v;
@@ -885,15 +899,15 @@ drop.addEventListener("drop", (e) => {
   }
 });
 
-/** Make the empty project named in the form, and open it. */
-async function createEmpty(org: string, folder: string[]) {
+/** Make the project named in the form, empty or from the chosen template, and open it. */
+async function createProject(org: string, folder: string[]) {
   submit.disabled = true;
   tell("Creating the project…");
   try {
     const res = await fetch("/api/projects", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: nameInput.value.trim(), title: $<HTMLInputElement>("title").value, org, folder: folder.join("/") }),
+      body: JSON.stringify({ name: nameInput.value.trim(), title: $<HTMLInputElement>("title").value, org, folder: folder.join("/"), template: start === "template" ? templates.chosen!.id : undefined }),
     });
     const body = (await res.json()) as { url?: string; error?: string };
     if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
@@ -908,8 +922,9 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   e.preventDefault();
   // ("<org>[/<folder path>]": POST /api/projects takes them apart)
   const [org, ...folder] = into.split("/");
-  if (start === "empty") {
-    if (nameInput.value.trim()) await createEmpty(org, folder);
+  if (start !== "upload") {
+    // (Enter in a text box submits the form too)
+    if (!submit.disabled) await createProject(org, folder);
     return;
   }
   const k = kindOfChoice(chosen);

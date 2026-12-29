@@ -1,0 +1,7 @@
+# KiCad's official project templates and drawing sheets served by SharedCopper (scripts/templates/fetch.sh).
+# Shell syntax: KEY=value. CC-BY-SA 4.0 with the KiCad libraries exception (LICENSE.md in the release).
+TEMPLATES_VERSION=10.0.8
+TEMPLATES_URL=https://gitlab.com/kicad/libraries/kicad-templates/-/archive/10.0.8/kicad-templates-10.0.8.tar.gz
+# Commit of the tag, for humans: 3ed4538b0f96 (2025-02-19). GitLab generates the archive; if its
+# bytes ever change, check the new one and update the sum. 19 templates, 36 drawing sheets.
+TEMPLATES_SHA256=4e5b6fe99e532a5aa88afc2fa0c935674a5bf2b873491dbf15ac0c1212756eb9

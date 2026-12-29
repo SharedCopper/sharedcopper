@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every build input pinned by sha256, one per line: "<sha256> <file name> <url>..." (sorted), for the mirror
 # (scripts/inputs/mirror.sh). The pins stay where their fetchers read them: fonts.lock, fplib.lock, symlib.lock,
-# freerouting.lock, scripts/wasm/versions.sh (the wasm dependencies' sources).
+# templates.lock, freerouting.lock, scripts/wasm/versions.sh (the wasm dependencies' sources).
 #
 #   scripts/inputs/list.sh
 set -euo pipefail
@@ -23,6 +23,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
   line "$FPLIB_SHA256" "$FPLIB_URL"
   . "$ROOT/symlib.lock"
   line "$SYMLIB_SHA256" "$SYMLIB_URL"
+  . "$ROOT/templates.lock"
+  line "$TEMPLATES_SHA256" "$TEMPLATES_URL"
   . "$ROOT/freerouting.lock"
   line "$FREEROUTING_SHA256" "$FREEROUTING_URL"
   . "$ROOT/scripts/wasm/versions.sh"
