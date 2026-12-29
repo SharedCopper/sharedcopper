@@ -45,6 +45,9 @@ for r in rows("stm32g431.pdf", 51, 60):
 for r in rows("stm32g431.pdf", 61, 66):
     if len(r) == 18 and re.fullmatch(r"P[A-G]\d+", r[1]):
         lines.append(" ".join(["AF", r[1], *(f"{i}={c}" for i, c in enumerate(r[2:]) if c not in ("", "-"))]))
+text = " ".join(pymupdf.open(src / "stm32g431.pdf")[59].get_text().split())  # note 5 under table 12
+note = re.search(r"internal pull-up on ([PAB0-9, ]+) pins and the internal pull-down on (P\w+) pin are activated", text)
+lines += [f"RESET {p.strip()} Pull-Up" for p in note[1].split(",")] + [f"RESET {note[2]} Pull-Down"]
 write("stm32g431.txt", "STM32G431: DS12589 Rev 6, tables 12 and 13", lines)
 
 # ESP32 v5.3: table IO_MUX (page 69), the matrix (pages 63-68). The module's pins (its datasheet v2.1, pages 11-12).
@@ -54,6 +57,9 @@ for r in rows("esp32.pdf", 69, 69):
         analog = [c for c in r[5:8] if c]
         mux = [f"{i}={r[10 + 2 * i]}:{r[11 + 2 * i]}" for i in range(6) if r[10 + 2 * i]]
         lines.append(" ".join(["PAD", r[14], r[0], *analog, *mux]))
+        for name, pull in (("wpu", "Pull-Up"), ("wpd", "Pull-Down")):
+            if name in r[23] + r[24]:  # during reset, or right after
+                lines.append(f"RESET {r[14]} {pull}")
 for r in rows("esp32.pdf", 63, 68):
     if len(r) == 5 and r[0].isdigit():
         lines.append(" ".join(["MATRIX", r[0], r[1], r[4]]))
@@ -79,5 +85,7 @@ for page in doc:
             for r in rows("rp2040.pdf", n, n):
                 if len(r) > 2 and re.fullmatch(r"(GPIO\d+(/ADC\d)?|QSPI\w+|USBD[PM])", r[0]) and r[1].isdigit():
                     lines.append(f"PIN {r[0]} {r[1]}")
+                    if r[4].startswith("Pull"):
+                        lines.append(f"RESET {r[0].split('/')[0]} {r[4]}")
         break
 write("rp2040.txt", "RP2040 Datasheet, release 14: table 280 and section 5.5.3", lines)

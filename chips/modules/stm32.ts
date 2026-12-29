@@ -3,7 +3,7 @@
 // STM32: a table for each die (made by chips/scripts/stm32-table.ts) and the rules here, the same for all of them. For
 // chips with alternate function numbers; the F1, which remaps a whole peripheral at once, needs `takes` for that.
 
-import { type Chip, type Fn, instanceOf, matcher, type Pad } from '../format.ts';
+import { type Chip, type Fn, instanceOf, matcher, type Pad, type Startup } from '../format.ts';
 
 const KINDS: Chip['kinds'] = {
   GPIO: { IN: 'GPIO', OUT: 'GPIO', IO: 'GPIO', INT: 'EXTI#' },
@@ -36,6 +36,14 @@ const SHARED: Record<string, string> = {
   'ADC#': '', 'DAC#': '', 'SAI#': '', RCC: '', RTC: '', SYS: '',
 };
 
+/** After reset the debug port has its pins, with these pulls. */
+const PULLS: Record<string, Startup> = {
+  PA13: { idle: 'pulled up' },
+  PA14: { idle: 'pulled down' },
+  PA15: { idle: 'pulled up' },
+  PB4: { idle: 'pulled up' },
+};
+
 /** SPI and I2S are one block. */
 const I2S = matcher('I2S#');
 
@@ -44,6 +52,11 @@ export function stm32(about: {
   sources: Chip['sources'];
   table: { pads: string; packages: { name: string; parts: string; pins: string }[] };
   avoid: Record<string, string>;
+  /** What the pads do and are read for at reset, besides the debug pins' pulls. */
+  startup: Record<string, Startup>;
+  config: Chip['config'];
+  /** Pads that are something else until a setting in the option bytes frees them. */
+  only: Record<string, string>;
   /** Where ST's data and the datasheet differ: the function, the pad in the table, the pad it is on. */
   corrections?: [name: string, from: string, to: string][];
 }): Chip {
@@ -57,7 +70,9 @@ export function stm32(about: {
     });
     // An interrupt line has one pin: PA3 or PB3, not both.
     functions.push({ name: 'GPIO' }, { name: `EXTI${/\d+$/.exec(pad)![0]}` });
-    pads[pad] = { functions, ...(about.avoid[pad] && { avoid: about.avoid[pad] }) };
+    const [avoid, startup, only] = [about.avoid[pad], about.startup[pad] ?? PULLS[pad], about.only[pad]];
+    if (only) for (const f of functions) f.config = only;
+    pads[pad] = { functions, ...(avoid && { avoid }), ...(startup && { startup }) };
   }
   for (const [name, from, to] of about.corrections ?? []) {
     const at = pads[from].functions.findIndex(f => f.name === name);
@@ -86,6 +101,7 @@ export function stm32(about: {
     pads,
     kinds: Object.fromEntries(kinds),
     shared: Object.fromEntries(Object.entries(SHARED).filter(([p]) => instances.some(matcher(p)))),
+    config: about.config,
     same: Object.fromEntries(instances.filter(I2S).map(i => [i, i.replace('I2S', 'SPI')])),
   };
 }

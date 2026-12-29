@@ -3,7 +3,7 @@
 // From what a design needs of a chip to the choices it has: for each signal, every pin and function that would do, and
 // what each takes up. The solver, the panel, and the router all work on this list and know nothing else about chips.
 
-import { type Chip, type Fn, instanceOf, matcher, type Package, type Pattern, type Takes } from './format.ts';
+import { type Chip, type Fn, instanceOf, type Level, matcher, type Package, type Pattern, type Takes } from './format.ts';
 
 /** Something on the board that needs pins of the chip: a flash chip on SPI, an LED on PWM, a button. */
 export interface Use {
@@ -30,7 +30,20 @@ export interface Signal {
   locked?: boolean;
   /** How many pins it needs, in a row (the chip's `rows`). */
   width?: number;
+  /** What the board does to the pin while the chip starts: drives or pulls it to a level, or "nothing". */
+  holds?: Level | 'nothing';
+  /** The level the board needs there until the firmware runs: "low" for a transistor that must stay off. */
+  needs?: Level;
 }
+
+/** `holds` where a design doesn't say: lines that idle high on nearly every board, by kind and signal. */
+const HOLDS: Record<string, Record<string, Signal['holds']>> = {
+  I2C: { SDA: 'high', SCL: 'high' },
+  UART: { RX: 'high' },
+  CAN: { RX: 'high' },
+  'SD card': { CMD: 'high', D0: 'high', D1: 'high', D2: 'high', D3: 'high' },
+  Flash: { CS: 'nothing' },
+};
 
 export interface Need {
   uses: Use[];
@@ -38,6 +51,8 @@ export interface Need {
   occupied?: string[];
   /** The chip's features the design has on: "Wi-Fi". */
   features?: string[];
+  /** The chip's lasting settings (its `config`) the design relies on. */
+  config?: string[];
 }
 
 export interface Option {
@@ -62,6 +77,34 @@ export const agrees = (a: Takes, b: Takes): boolean => Object.entries(a).every((
 
 const repeated = (names: string[]) => names.find((n, i) => names.indexOf(n) !== i);
 
+/** What is wrong with a signal on a pad while the chip starts: it can't be there, or better not. */
+function atStartup(
+  chip: Chip,
+  pad: string,
+  { holds, needs }: Pick<Signal, 'holds' | 'needs'>,
+  config: Set<string>,
+): { wrong?: string; avoid?: string } {
+  const s = chip.pads[pad].startup;
+  if (!s) return {};
+  const idle = s.idle === 'pulled up' ? 'high' : s.idle === 'pulled down' ? 'low' : undefined;
+  if (needs && s.idle === 'driven') return { wrong: `${pad} is not steady while the chip starts, and must be ${needs}.` };
+  if ((s.low || s.high) && !(s.unless && config.has(s.unless))) {
+    const unless = s.unless ? ` The setting "${s.unless}" changes that.` : '';
+    const level = holds === 'nothing' ? idle : (holds ?? needs);
+    if (level && s[level]) {
+      const why = `${pad} is read at reset, and is ${level} then: ${s[level]}${unless}`;
+      return s.needs ? { wrong: why } : { avoid: why };
+    }
+    if (!level) {
+      const what = (['low', 'high'] as const).filter(l => s[l]).map(l => ` If ${l}, ${s[l]}`);
+      return { avoid: `${pad} is read at reset.${what.join('')}${unless}` };
+    }
+  }
+  if (needs && (!holds || holds === 'nothing') && idle && idle !== needs)
+    return { avoid: `${pad} is ${s.idle} until the firmware runs, and must be ${needs}: it needs a stronger resistor.` };
+  return {};
+}
+
 export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
   const pinOf = new Map<string, string>();
   for (const [pin, pads] of Object.entries(pkg.pins)) for (const pad of pads.split(' ')) pinOf.set(pad, pin);
@@ -72,6 +115,8 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
     if (!takes) throw new Error(`${chip.name} has no "${f}"`);
     Object.assign(always, takes);
   }
+  const config = new Set(need.config);
+  for (const c of config) if (!chip.config?.[c]) throw new Error(`${chip.name} has no setting "${c}"`);
   const shared = Object.entries(chip.shared ?? {}).map(([p, setting]) => ({ is: matcher(p), setting }));
   const rows = Object.entries(chip.rows ?? {}).map(([p, pads]) => ({ is: matcher(p), pads }));
   const twice = repeated(need.uses.map(u => u.name));
@@ -106,6 +151,7 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
       const at = signal.at ?? [];
       if (signal.locked && !at.length) throw new Error(`${id} is locked but has no pin`);
       const width = signal.width ?? Math.max(at.length, 1);
+      const board = { holds: signal.holds ?? HOLDS[use.kind ?? '']?.[signal.signal], needs: signal.needs };
       const notes = new Set<string>();
       const options: Option[] = [];
 
@@ -135,7 +181,19 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
             notes.add(`${gone} is not free: ${always[gone]} uses it`);
             continue;
           }
-          const avoid = pads.map((p, n) => fns[n]!.avoid ?? chip.pads[p].avoid).find(Boolean);
+          const off = fns.map(f => f!.config).find(c => c !== undefined && !config.has(c));
+          if (off) {
+            notes.add(`${pads.join(', ')} is free only with the setting "${off}".`);
+            continue;
+          }
+          const startup = pads.map(p => atStartup(chip, p, board, config));
+          const wrong = startup.find(s => s.wrong)?.wrong;
+          if (wrong) {
+            notes.add(wrong);
+            continue;
+          }
+          const reasons = pads.flatMap((p, n) => [fns[n]!.avoid ?? chip.pads[p].avoid, startup[n].avoid]);
+          const avoid = [...new Set(reasons.filter(Boolean))].join(' ');
           options.push({ pins, function: fn.name, takes, ...(fn.set && { set: fn.set }), ...(avoid && { avoid }) });
         }
       return { id, at, options, notes: [...notes] };
