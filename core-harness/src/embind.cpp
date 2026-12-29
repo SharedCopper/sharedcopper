@@ -197,6 +197,7 @@
 #include "track_edit.h"
 #include "cleanup_edit.h"
 #include "pcb_drc.h"
+#include "drc_libraries.h"
 #include "via_stitch.h"
 #include "pcb_find.h"
 #include "pcb_net_inspector.h"

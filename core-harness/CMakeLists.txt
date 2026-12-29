@@ -223,6 +223,7 @@ add_library( core_harness_sch STATIC
 target_include_directories( core_harness_sch PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/common
+    ${CMAKE_SOURCE_DIR}/common/dialogs
     ${CMAKE_SOURCE_DIR}/eeschema
     ${CMAKE_SOURCE_DIR}/eeschema/symbol_editor
     ${CMAKE_SOURCE_DIR}/eeschema/tools

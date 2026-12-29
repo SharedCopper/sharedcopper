@@ -284,7 +284,7 @@ std::string SHAREDCOPPER::BoardBlockPreview( int aSch, const std::string& aRefJs
     {
         SHAPE_POLY_SET polys;
 
-        for( PCB_LAYER_ID layer : ( lc.layers & enabled ).Seq() )
+        for( PCB_LAYER_ID layer : LSET( lc.layers & enabled ).Seq() )
         {
             auto add = [&]( BOARD_ITEM* aItem )
             {
