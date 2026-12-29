@@ -1625,6 +1625,43 @@ body:not(.collab) .inspector {
   display: none;
 }
 
+.sch-draw .draw-group {
+  flex: none;
+}
+
+.sch-draw .draw-group + .draw-group {
+  margin-left: 4px;
+}
+
+/* An editor's tools (collab/tool-bar.ts), a line between two groups */
+.draw-group {
+  display: flex;
+  gap: 2px;
+}
+
+.draw-group + .draw-group {
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+.draw-group [hidden] {
+  display: none;
+}
+
+/* A button for several tools: its menu's mark is in the corner */
+.draw-flyout {
+  position: relative;
+}
+
+.draw-flyout::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  border: 2.5px solid;
+  border-color: transparent currentColor currentColor transparent;
+}
+
 .draw-btn {
   flex: 0 0 auto;
 }
@@ -1746,8 +1783,10 @@ body:not(.collab) .inspector {
   overflow-y: auto;
 }
 
+/* (The panel scrolls: long properties don't squeeze the sheets out) */
 .sheet-tree {
   display: flex;
+  flex: none;
   flex-direction: column;
   max-height: 40vh;
   overflow-y: auto;
@@ -1839,6 +1878,9 @@ body.project:not(.showing-board) #selection-panel {
 body:not(.showing-3d) #view3d-panel,
 body:not(.only-3d) .hints-3d,
 body.only-3d #tool-hints,
+body.showing-sch:not(.showing-board) #tool-hints,
+body:not(.showing-sch) .hints-sch,
+body.showing-board .hints-sch,
 body.only-3d .collab-tools > :not(.icon-actions),
 body.only-3d #route-panel,
 body.only-3d #zone-panel,

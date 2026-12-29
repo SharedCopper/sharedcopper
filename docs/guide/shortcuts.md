@@ -189,12 +189,14 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `X` | Mirror horizontally (in place, while moving, or while placing) |
 | `Y` | Mirror vertically (in place, while moving, or while placing) |
 | `Alt+S` | Swap selected items' positions (in place or while moving) |
+| `E` | Open Table Properties of the selected table |
+| `Ctrl+Space` | Switch what dragging a point of the selected arc keeps: its center, its endpoints, or its radius |
 | `Ctrl+G` | Group the selected items |
 | `Ctrl+Shift+G` | Ungroup the selected groups |
-| `Delete` | Delete selection or item under pointer |
+| `Delete` | Delete the corner under pointer, selection, or item under pointer |
 | `Ctrl+C` | Copy selection or item under pointer |
 | `Ctrl+X` | Cut selection or item under pointer |
-| `Ctrl+V` | Paste at pointer |
+| `Ctrl+V` | Paste items or an image at pointer |
 | `Ctrl+D` | Duplicate selection or item under pointer |
 | `Ctrl+Shift+E` | Open the selected symbol in the symbol editor, in a new tab |
 
@@ -220,9 +222,10 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+Shift+F` | Import Graphics |
 | `Shift+Space` | Cycle line drawing mode (Free, 90°, 45°) |
 | `Shift` | Hold to turn off grid snapping while drawing or moving |
-| `/` | Flip corner posture while drawing a wire, bus, or line |
-| `Backspace` or `Delete` | Undo last segment while drawing a wire, bus, or line |
-| `End` | Finish wire, bus, or line |
+| `/` | Flip corner posture while drawing a wire, bus, or line, or draw the arc in the other direction |
+| `Alt+/` | Switch to the next arc mode |
+| `Backspace` or `Delete` | Undo last segment while drawing a wire, bus, or line, or take back the last point of an arc or curve |
+| `End` | Finish wire, bus, line, or polygon |
 
 ### Menus and selection
 

@@ -228,14 +228,17 @@ In three increments, each merged on its own. What is in them comes from reading 
 
 - eeschema's own tools run one event at a time, as in the symbol editor (KiCad patches 0148 and 0149): `EE_GRAPHIC_TOOL` for shapes and text boxes, `SCH_POINT_EDITOR` for points. They push their commits themselves, so patch 0172 lets the host say what kind of commit that is, and ours records the ops. Tables and images are drawn by `SCH_DRAWING_TOOLS`, which gets host steps like the ones it has for sheets (patch 0173).
 - Shapes don't hold back others' edits while they're drawn: each click is an edit of its own turn. Tables and images do, as sheets and symbols do.
+- The shapes share one toolbar button with a menu: with a button each, the row was longer than most screens.
+- A right-click menu came with 9a, because adding and removing corners needs one. It has what the Properties panel offers for the selection, the moves and turns, and the clipboard.
+- A table's points are on its cells, as in KiCad: a column's width and a row's height.
 - The points of what is selected are part of the selection's reply, so they are never out of date.
 
 ### Steps in 9a
 
-- [ ] KiCad patches 0172 and 0173
-- [ ] The core: tools, points, Table Properties; the symbol editor and boards on the same code
-- [ ] The page: tools, hints, pointers, dialogs, images dropped and pasted
-- [ ] Guide, shortcuts, browser tests, a native smoke, gate steps
+- [x] KiCad patches 0172 and 0173
+- [x] The core: tools, points, Table Properties; the symbol editor and boards on the same code
+- [x] The page: tools, hints, pointers, dialogs, images dropped and pasted
+- [x] Guide, shortcuts, browser test (`sheet-drawing`), a core test (`sch-shapes-smoke`), gate steps
 - [ ] Gemini review
 - [ ] The gate, merge
 

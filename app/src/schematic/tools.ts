@@ -6,6 +6,8 @@
 // (the wires follow) or Move, by its "drag is move" preference; M and G start a move or a drag that
 // follows the pointer until a click (Esc cancels); R / Shift+R rotate, X / Y mirror, Alt+S swaps, Delete deletes,
 // Ctrl+Z / Ctrl+Y undo and redo this user's edits (R, X and Y also turn items while they move). The
+// points of a shape, a sheet, a text box, an image, or a table that is selected (SCH_POINT_EDITOR,
+// core-harness/src/sch_points.h) go where they are dragged. The
 // drawing tools (wires, buses, labels, flags, junctions: drawing.ts) take the pointer and the keys while
 // one is active; a click on a pin or a wire's end starts a wire there, as eeschema's does. Every change
 // is a commit in the core, which makes it one op group of the schematic's collaboration session. The
@@ -22,9 +24,12 @@ import type {
   SchAttribute,
   SchDrawResult,
   SchDrawToolName,
+  SchEditPoints,
+  SchPointEvent,
   SchSelectionChoice,
   SchSelectionResult,
   SchSwapKind,
+  SymArcEditMode,
 } from "../protocol";
 import { groupingKey, type GroupingState, type GroupingTool } from "../collab/groups";
 import type { CollabSession } from "../collab/session";
@@ -50,8 +55,12 @@ export interface SchematicToolEvents {
   onMoving?(from: Point, to: Point | null): void;
   /** The drawing tools' state changed (the active tool, a line or label in progress). */
   onDrawState?(s: SchDrawResult): void;
-  /** `holding`, `box` or the picker changed: what the pointer does here. */
+  /** `holding`, `box`, `handle` or the picker changed: what the pointer does here. */
   onHold?(): void;
+  /** E, or a double click on something without a sheet or a group to enter. */
+  onProperties?(): void;
+  /** A right click, on what is selected now. */
+  onMenu?(world: Point, css: Point): void;
 }
 
 /**
@@ -104,6 +113,12 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   holding = false;
   /** The modifiers the selection box in progress began with (modsOf), or null. */
   box: number | null = null;
+  /** The points of what is selected. */
+  points: SchEditPoints | undefined;
+  /** One of them being dragged. */
+  private dragged: { moves: MoveQueue; ending: boolean } | null = null;
+  /** Which of them the pointer is over is asked one move at a time. */
+  private readonly over: MoveQueue;
   private pickerNow: SchematicPicker | null = null;
   private readonly clipboard = new TextClipboard((text) => this.events.onMessage?.(text));
 
@@ -120,8 +135,18 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     private readonly events: SchematicToolEvents = {},
   ) {
     this.menu = new PopupMenu(host);
+    this.over = new MoveQueue(async (p) => {
+      if (this.points && !this.dragged) this.notePoints((await this.point({ event: "motion", x: p.x, y: p.y, mods: p.mods ?? 0 })).points);
+    });
+    let tool = "";
     this.drawing = new SchematicDrawing(core, session, {
-      onState: (s) => this.events.onDrawState?.(s),
+      onState: (s) => {
+        // (KiCad selects what it drew: with the Select tool back, its points show)
+        if (tool && !s.tool) void this.refresh();
+        if (s.tool) this.notePoints(undefined);
+        tool = s.tool;
+        this.events.onDrawState?.(s);
+      },
       onMessage: (text) => this.events.onMessage?.(text),
     });
     const track = (e: KeyboardEvent) => (this.heldMods = modsOf(e));
@@ -160,7 +185,12 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     if (this.moving?.kind === "key") {
       this.moving.moves.push(world);
       this.events.onMoving?.(this.moving.from, world);
-    }
+    } else if (this.points && !this.dragged) this.over.push({ x: world.x, y: world.y, mods: this.heldMods });
+  }
+
+  /** The pointer is on a point, or drags one. */
+  get handle() {
+    return !!this.points?.hovered || !!this.dragged;
   }
 
   click(world: Point, css: Point, e: PointerEvent) {
@@ -190,6 +220,8 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       return;
     }
     const mods = modsOf(e);
+    // (A point takes the click)
+    if (this.points?.hovered) return;
     void this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
       this.core.request("sharedcopper.schselect.v1.Click", { x: world.x, y: world.y, mods }),
     ).then((r) => {
@@ -217,6 +249,21 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       this.core.request("sharedcopper.schselect.v1.DoubleClick", { x: world.x, y: world.y, mods }),
     ).then((r) => {
       if (r && "action" in r && r.action === "enterSheet" && r.sheet) this.events.onEnterSheet?.(r.sheet as string);
+      else if (r && "action" in r && r.action === "properties") this.events.onProperties?.();
+    });
+  }
+
+  contextMenu(world: Point, css: Point) {
+    this.longPress.stop();
+    if (this.moving || this.dragged || this.drawing.active || this.picker) return;
+    this.pointer = world;
+    const { x, y } = world;
+    if (this.boxes.some(([left, top, w, h]) => x >= left && x <= left + w && y >= top && y <= top + h)) {
+      this.events.onMenu?.(world, css);
+      return;
+    }
+    void this.step({ kind: "click", x, y, mods: 0 }, css, () => this.core.request("sharedcopper.schselect.v1.Click", { x, y, mods: 0 })).then((r) => {
+      if (r && !r.pending) this.events.onMenu?.(world, css);
     });
   }
 
@@ -233,9 +280,10 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     this.longPress.stop();
     const at = this.pressAt;
     this.pressAt = null;
-    if (!at || at.consumed || this.moving || this.drawing.active || this.picker) return "none";
+    if (!at || at.consumed || this.moving || this.dragged || this.drawing.active || this.picker) return "none";
     const start = at.world;
     const mods = modsOf(e);
+    if (await this.beginPoint(start, mods)) return "item";
     const r = await this.step({ kind: "click", x: start.x, y: start.y, mods }, at.css, () =>
       this.core.request("sharedcopper.schselect.v1.DragStart", { x: start.x, y: start.y, mods }),
     );
@@ -258,12 +306,14 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   dragMove(world: Point) {
     this.pointer = world;
     this.events.onPointer?.(world);
+    if (this.dragged && !this.dragged.ending) this.dragged.moves.push({ x: world.x, y: world.y, mods: this.heldMods });
     if (!this.moving || this.moving.kind === "fixed") return;
     this.moving.moves.push(world);
     this.events.onMoving?.(this.moving.from, world);
   }
 
   async dragEnd(world: Point) {
+    if (this.dragged) return this.endPoint(world);
     if (this.moving?.kind !== "drag") return;
     this.moving.moves.push(world);
     await this.finishMove();
@@ -283,6 +333,84 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       await moves.flush();
     }
     this.publish(await this.core.request("sharedcopper.schselect.v1.AreaEnd", { x: to.x, y: to.y }));
+  }
+
+  // ---- The points of what is selected
+
+  private point(event: SchPointEvent) {
+    return this.core.request("sharedcopper.schselect.v1.Points", event);
+  }
+
+  private notePoints(points: SchEditPoints | undefined) {
+    this.points = points;
+    this.events.onHold?.();
+  }
+
+  /** Take the point at @a at, if there is one. */
+  private async beginPoint(at: Point, mods: number): Promise<boolean> {
+    if (!this.points || this.session.readOnly) return false;
+    this.over.clear();
+    await this.over.flush();
+    const here = { x: at.x, y: at.y, mods };
+    this.notePoints((await this.point({ event: "motion", ...here })).points);
+    if (!this.points?.hovered) return false;
+    const down = this.session.beginDrag(() => this.point({ event: "down", ...here }));
+    this.dragged = {
+      ending: false,
+      moves: new MoveQueue(async (p) => {
+        await down;
+        this.notePoints((await this.point({ event: "drag", x: p.x, y: p.y, mods: p.mods ?? 0 })).points);
+      }),
+    };
+    this.events.onHold?.();
+    return true;
+  }
+
+  private async endPoint(at: Point) {
+    const p = this.dragged;
+    if (!p || p.ending) return;
+    const here = { x: at.x, y: at.y, mods: this.heldMods };
+    p.moves.push(here);
+    p.ending = true;
+    await p.moves.flush();
+    await this.session.endDrag(async () => {
+      const r = await this.point({ event: "up", ...here });
+      this.dragged = null;
+      this.publish(r);
+      return r;
+    });
+    this.events.onHold?.();
+  }
+
+  private async cancelPoint() {
+    const p = this.dragged;
+    if (!p || p.ending) return;
+    p.ending = true;
+    p.moves.clear();
+    await p.moves.flush();
+    await this.session.endDrag(async () => {
+      const r = await this.point({ event: "cancel" });
+      this.dragged = null;
+      this.publish(r);
+      return {} as Record<string, never>;
+    });
+    this.events.onHold?.();
+  }
+
+  /** KiCad's Create Corner and Remove Corner, at @a at. */
+  corner(event: "add" | "remove", at: Point) {
+    return this.edit(() => this.point({ event, x: at.x, y: at.y, mods: 0 }));
+  }
+
+  /** What can be done with a corner at @a at. */
+  async cornersAt(at: Point) {
+    if (this.points) this.notePoints((await this.point({ event: "motion", x: at.x, y: at.y, mods: 0 })).points);
+    return this.points?.corners ?? { add: false, remove: false };
+  }
+
+  /** What an arc's points keep as they're dragged, from now on. */
+  async setArcEditMode(mode: SymArcEditMode) {
+    this.publish(await this.point({ event: "arcEdit", mode }));
   }
 
   // ---- Moves (eeschema's Move and Drag: SCH_MOVE_TOOL in the core)
@@ -456,6 +584,10 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   key(e: KeyboardEvent): boolean {
     const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
     const k = e.key.toLowerCase();
+    if (this.dragged) {
+      if (e.key === "Escape") void this.cancelPoint();
+      return e.key === "Escape" || (ctrl && (k === "z" || k === "y"));
+    }
     if (this.moving && e.key === "Escape") {
       void this.cancelMove();
       return true;
@@ -515,6 +647,12 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       void this.session.redo();
       return true;
     }
+    // KiCad's Ctrl+Space: what an arc keeps as its points are dragged
+    if (ctrl && e.code === "Space" && this.points?.arcEditMode) {
+      const modes: SymArcEditMode[] = ["center", "endpoints", "angle"];
+      void this.setArcEditMode(modes[(modes.indexOf(this.points.arcEditMode) + 1) % modes.length]);
+      return true;
+    }
     if (ctrl || e.altKey || this.moving) return false;
     const at = this.pointer;
     switch (k) {
@@ -523,18 +661,41 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
         this.moveKey(k === "g", at);
         return true;
       case "r":
-        void this.edit(() => this.core.request("sharedcopper.schedit.v1.Rotate", { clockwise: e.shiftKey, x: at.x, y: at.y }));
+        void this.rotate(e.shiftKey);
         return true;
       case "x":
       case "y":
         // eeschema: X mirrors horizontally, Y vertically
-        void this.edit(() => this.core.request("sharedcopper.schedit.v1.Mirror", { vertical: k === "y", x: at.x, y: at.y }));
+        void this.mirror(k === "y");
+        return true;
+      case "e":
+        if (e.shiftKey) return false;
+        this.events.onProperties?.();
         return true;
       case "delete":
-        void this.edit(() => this.core.request("sharedcopper.schedit.v1.Delete", { x: at.x, y: at.y }));
+        // (The corner under the pointer goes first)
+        if (this.points?.hovered && this.points.corners.remove) void this.corner("remove", at);
+        else void this.remove();
         return true;
     }
     return false;
+  }
+
+  // ---- Edits of the selection, or of what is under the pointer
+
+  rotate(clockwise: boolean) {
+    const { x, y } = this.pointer;
+    return this.edit(() => this.core.request("sharedcopper.schedit.v1.Rotate", { clockwise, x, y }));
+  }
+
+  mirror(vertical: boolean) {
+    const { x, y } = this.pointer;
+    return this.edit(() => this.core.request("sharedcopper.schedit.v1.Mirror", { vertical, x, y }));
+  }
+
+  remove() {
+    const { x, y } = this.pointer;
+    return this.edit(() => this.core.request("sharedcopper.schedit.v1.Delete", { x, y }));
   }
 
   /** eeschema's Group Items, Ungroup Items, Add to Group and Remove from Group, on the selection. */
@@ -622,6 +783,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     this.groups = r.groups ?? 0;
     this.loose = r.loose ?? 0;
     this.grouped = !!r.grouped;
+    this.notePoints(r.points);
     this.events.onSelection?.(r);
   }
 

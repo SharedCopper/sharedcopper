@@ -283,33 +283,8 @@
   gap: 4px 6px;
 }
 
-.lib-draw-group {
-  display: flex;
+.lib-draw .draw-group {
   flex-wrap: wrap;
-  gap: 2px;
-}
-
-.lib-draw-group + .lib-draw-group {
-  padding-left: 6px;
-  border-left: 1px solid var(--border);
-}
-
-/* A button for several tools: its menu's mark is in the corner */
-.draw-flyout {
-  position: relative;
-}
-
-.draw-flyout::after {
-  content: "";
-  position: absolute;
-  right: 2px;
-  bottom: 2px;
-  border: 2.5px solid;
-  border-color: transparent currentColor currentColor transparent;
-}
-
-.lib-draw-group [hidden] {
-  display: none;
 }
 
 .lib-arc-keeps {
@@ -626,7 +601,7 @@ button.lib-layer-name[aria-pressed="true"] {
     scrollbar-width: none;
   }
 
-  .lib-draw-scrolls .lib-draw-group {
+  .lib-draw-scrolls .draw-group {
     flex: none;
     flex-wrap: nowrap;
   }

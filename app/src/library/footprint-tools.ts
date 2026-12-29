@@ -32,7 +32,7 @@ import { shownKey } from "../shortcut-key";
 import type { ThemeController } from "../theme";
 import type { BoardView } from "../view";
 import { RenumberPads } from "./renumber-pads";
-import { ToolBar, type BarTool, type ToolFlyout } from "./tool-bar";
+import { ToolBar, type BarTool, type ToolFlyout } from "../collab/tool-bar";
 
 const MM = 1e6;
 const MIL = 25_400;

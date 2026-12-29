@@ -18,6 +18,8 @@ export interface TextDialogDeps {
   client: CoreClient;
   session: ToolSession;
   status(text: string): void;
+  /** Its items are on a sheet (tables only; eeschema's dialog is the same without a layer), not on a board. */
+  sheet?: boolean;
 }
 
 /** What OK does: "" when done, or the error the dialog shows (it stays open). */
@@ -40,7 +42,7 @@ export class TextPropertiesDialog {
   last: { ok: boolean; error?: string; warnings?: string[] } | null = null;
 
   constructor(private readonly deps: TextDialogDeps) {
-    this.shell = new DialogShell("text-props", "Text Properties", "OK", () => this.ok());
+    this.shell = new DialogShell(deps.sheet ? "sch-table-props" : "text-props", "Text Properties", "OK", () => this.ok());
     this.shell.dialog.classList.add("text-props-dialog");
     this.title = this.shell.dialog.querySelector("h3")!;
     const menuHost = document.createElement("div");
@@ -60,7 +62,8 @@ export class TextPropertiesDialog {
 
   /** Properties… of a text, field, text box or table on the board: OK is one op group. */
   async open(kiid: string) {
-    const d = await this.deps.client.request("sharedcopper.edit.v1.TextProperties", { kiid });
+    const { client, sheet } = this.deps;
+    const d = await client.request(sheet ? "sharedcopper.schedit.v1.TableProperties" : "sharedcopper.edit.v1.TextProperties", { kiid });
     if (!d.ok) {
       this.deps.status(d.error ?? "Could not open the item's properties.");
       return;
@@ -68,7 +71,8 @@ export class TextPropertiesDialog {
     await this.run(d, async (controls) => {
       let warnings: string[] | undefined;
       const r = await this.deps.session.edit(async () => {
-        const result = await this.deps.client.request("sharedcopper.edit.v1.SetTextProperties", { kiid, controls });
+        if (sheet) return client.request("sharedcopper.schedit.v1.SetTableProperties", { kiid, controls: controls as TableControls });
+        const result = await client.request("sharedcopper.edit.v1.SetTextProperties", { kiid, controls });
         warnings = result.warnings;
         return result;
       });
@@ -344,13 +348,17 @@ export class TextPropertiesDialog {
     const layerItems = d.layers.map((l) => ({ id: String(l.id), label: l.name }));
     const props = fieldset(
       "Table",
-      this.labelled(
-        "Layer",
-        this.chooser("Layer", this.layerName(c.layer), layerItems, (id) => {
-          c.layer = Number(id);
-          this.rerender();
-        }),
-      ),
+      ...(this.deps.sheet
+        ? []
+        : [
+            this.labelled(
+              "Layer",
+              this.chooser("Layer", this.layerName(c.layer), layerItems, (id) => {
+                c.layer = Number(id);
+                this.rerender();
+              }),
+            ),
+          ]),
       this.sw("Locked", "locked"),
     );
 

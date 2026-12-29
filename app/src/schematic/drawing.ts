@@ -10,23 +10,35 @@
 // Esc drops what is in progress and then the tool), and shows the label and text dialog eeschema
 // opens before a label follows the pointer.
 //
+// Shapes and text boxes are drawn click by click (KiCad's EE_GRAPHIC_TOOL), each an edit of its own once it's done;
+// others' edits go on meanwhile. A text box then asks for its text, and a table for its cells and lines. An image comes
+// from the file picker, or dropped or pasted on the canvas.
+//
 // A wire chain or a label being placed holds back other people's edits until it is done (the
 // session's drag), as a move does: the items in progress are not in the sheet yet.
 
 import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
+import { ARC_MODES } from "../collab/arc-modes";
 import { Segmented } from "../collab/controls";
+import { base64Of, pickImageFile } from "../collab/image-file";
 import { MoveQueue } from "../collab/route";
+import { TextPropertiesDialog } from "../collab/text-dialog";
+import { askText } from "../library/text-dialog";
 import type {
   DesignBlockPlacement,
+  PcbArcMode,
   SchDrawResult,
   SchDrawSheetResult,
   SchDrawToolName,
+  SchImagePick,
   SchLabelProps,
   SchLabelShape,
+  SchShapeToolName,
   SchSheetDefaults,
   SchSheetProps,
   SchSymbolPick,
+  TableControls,
 } from "../protocol";
 
 type Point = { x: number; y: number };
@@ -50,7 +62,17 @@ export const DRAW_TOOLS: { tool: SchDrawToolName; label: string; key: string }[]
   { tool: "globalLabel", label: "Global Label", key: "Ctrl+L" },
   { tool: "hierLabel", label: "Hierarchical Label", key: "H" },
   { tool: "text", label: "Text", key: "T" },
+  { tool: "textBox", label: "Text Box", key: "" },
+  { tool: "table", label: "Table", key: "" },
   { tool: "lines", label: "Lines", key: "I" },
+  { tool: "rectangle", label: "Rectangle", key: "" },
+  { tool: "circle", label: "Circle", key: "" },
+  { tool: "ellipse", label: "Ellipse", key: "" },
+  { tool: "arc", label: "Arc", key: "" },
+  { tool: "ellipseArc", label: "Elliptical Arc", key: "" },
+  { tool: "bezier", label: "Bézier Curve", key: "" },
+  { tool: "polygon", label: "Polygon", key: "" },
+  { tool: "image", label: "Image", key: "" },
   { tool: "symbol", label: "Symbol", key: "A" },
   { tool: "power", label: "Power Symbol", key: "P" },
   { tool: "sheet", label: "Hierarchical Sheet", key: "S" },
@@ -58,6 +80,11 @@ export const DRAW_TOOLS: { tool: SchDrawToolName; label: string; key: string }[]
 
 /** Tools whose first click (or key) brings an item to place: a dialog or the chooser first. */
 const LABEL_TOOLS: SchDrawToolName[] = ["label", "globalLabel", "hierLabel", "classLabel", "text", "symbol", "power"];
+
+const SHAPE_TOOLS: readonly SchDrawToolName[] = ["rectangle", "circle", "ellipse", "arc", "ellipseArc", "bezier", "polygon", "textBox"] satisfies SchShapeToolName[];
+
+/** Drawn click by click, each shape an edit of its own. */
+export const isShape = (tool: SchDrawToolName): tool is SchShapeToolName => SHAPE_TOOLS.includes(tool);
 
 /** The sheet dialog's defaults for a design block's sheet: its name, and a file the project doesn't have. */
 export function blockSheet(name: string, defaults: SchSheetDefaults): SchSheetDefaults {
@@ -75,6 +102,8 @@ export class SchematicDrawing {
   readonly dialog: LabelDialog;
   /** The sheet dialog (tests fill it in). */
   readonly sheetDialog: SheetDialog;
+  /** eeschema's Table Properties. */
+  readonly tableDialog: TextPropertiesDialog;
   /** eeschema's symbol chooser (power symbols only for P): the pick, or null (the page sets it). */
   chooseSymbol: ((power: boolean) => Promise<SchSymbolPick | null>) | null = null;
   /** The design block the next sheet starts as (placeBlockSheet()). */
@@ -92,6 +121,7 @@ export class SchematicDrawing {
   ) {
     this.dialog = new LabelDialog();
     this.sheetDialog = new SheetDialog();
+    this.tableDialog = new TextPropertiesDialog({ client: core, session, status: (text) => this.events.onMessage?.(text), sheet: true });
     this.motions = new MoveQueue(async (p) => {
       this.core.notify("sharedcopper.schdraw.v1.Motion", { x: p.x, y: p.y, snap: this.snap });
     });
@@ -109,6 +139,7 @@ export class SchematicDrawing {
       const r = await this.core.request("sharedcopper.schdraw.v1.Tool", { tool });
       await this.release();
       this.block = null;
+      this.once = false;
       this.publish(r);
       if (tool) this.core.notify("sharedcopper.schdraw.v1.Motion", { x: this.pointer.x, y: this.pointer.y, snap: true });
       return r;
@@ -118,6 +149,11 @@ export class SchematicDrawing {
   /** eeschema's line mode (Shift+Space cycles free, 90°, 45°). */
   setLineMode(lineMode: "free" | "90" | "45") {
     return this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.Configure", { lineMode })));
+  }
+
+  /** What the clicks of an arc are. */
+  setArcMode(arcMode: PcbArcMode) {
+    return this.serial(() => this.shape(() => this.core.request("sharedcopper.schdraw.v1.Configure", { arcMode })));
   }
 
   hover(world: Point, shift: boolean) {
@@ -136,6 +172,20 @@ export class SchematicDrawing {
       // Where the pointer is first (a tap has no hover), then the click there
       this.core.notify("sharedcopper.schdraw.v1.Motion", { x: world.x, y: world.y, snap: !shift });
       const s = this.state;
+      const at = { x: world.x, y: world.y, snap: !shift };
+      if (isShape(s.tool)) {
+        // (Both its clicks came before a double click, the second at the point the first one set)
+        if (double && !(s.drawing && s.tool === "polygon")) return;
+        await this.shape(() => this.core.request("sharedcopper.schdraw.v1.Click", { ...at, double }));
+        return;
+      }
+      if (s.tool === "table" || s.tool === "image") {
+        if (double) return;
+        if (!s.placing) await (s.tool === "table" ? this.begin(world, !shift) : this.chooseImage(world, !shift));
+        else if (s.tool === "table") await this.placeTable(world, !shift);
+        else await this.after(await this.core.request("sharedcopper.schdraw.v1.Click", { ...at, double: false }));
+        return;
+      }
       const lines = s.tool === "wire" || s.tool === "bus" || s.tool === "lines";
       if (lines && !s.drawing) {
         if (!double) await this.begin(world, !shift);
@@ -178,6 +228,17 @@ export class SchematicDrawing {
     this.block = { block, keep };
   }
 
+  /** An image file dropped at @a at: it is placed there. Or pasted: it follows the pointer from there until a click. */
+  async placeImage(file: File, at: Point, drop: boolean) {
+    await this.setTool("image");
+    return this.serial(async () => {
+      this.once = true;
+      await this.beginImage(file, at, !drop);
+      if (!this.state.placing) await this.leave();
+      else if (drop) await this.after(await this.core.request("sharedcopper.schdraw.v1.Click", { x: at.x, y: at.y, snap: false, double: false }));
+    });
+  }
+
   /** A key while a drawing tool is active; true if taken. */
   key(e: KeyboardEvent): boolean {
     const s = this.state;
@@ -194,15 +255,27 @@ export class SchematicDrawing {
       return true;
     }
     if (e.key === "End" && s.drawing) {
-      void this.serial(async () => this.after(await this.core.request("sharedcopper.schdraw.v1.Finish", {})));
+      const finish = () => this.core.request("sharedcopper.schdraw.v1.Finish", {});
+      void this.serial(async () => (isShape(s.tool) ? this.shape(finish) : this.after(await finish())));
       return true;
     }
     if ((e.key === "Backspace" || e.key === "Delete") && s.drawing) {
       void this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.UndoSegment", {})));
       return true;
     }
+    // (KiCad's Alt+/ is the next arc mode)
+    if (s.tool === "arc" && e.code === "Slash" && e.altKey && !ctrl && !e.shiftKey) {
+      const i = ARC_MODES.findIndex((m) => m.mode === s.arcMode);
+      void this.setArcMode(ARC_MODES[(i + 1) % ARC_MODES.length].mode);
+      return true;
+    }
     if (e.key === "/" && s.drawing) {
       void this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.Posture", {})));
+      return true;
+    }
+    // (KiCad's Ctrl+Z drops the shape under way, not what was drawn before)
+    if (ctrl && !e.shiftKey && k === "z" && s.drawing && isShape(s.tool)) {
+      void this.cancel();
       return true;
     }
     if (!ctrl && !e.altKey && (k === "r" || k === "x" || k === "y") && (s.placing || s.tool === "busEntry")) {
@@ -223,11 +296,65 @@ export class SchematicDrawing {
       const r = await this.core.request("sharedcopper.schdraw.v1.Cancel", {});
       await this.release();
       this.publish(r);
+      // (A pasted image ends the tool with it)
+      if (this.once && r.tool) await this.leave();
       return r;
     });
   }
 
   // ---- Internals
+
+  /** The tool ends with the image that was dropped or pasted. */
+  private once = false;
+
+  /** Back to the Select tool, within a serial step. */
+  private async leave() {
+    this.once = false;
+    this.publish(await this.core.request("sharedcopper.schdraw.v1.Tool", { tool: "" }));
+  }
+
+  /** One step of a shape tool: the shape it finished, if it did, is one edit. A text box asks for its text first. */
+  private async shape(step: () => Promise<SchDrawResult>) {
+    let r!: SchDrawResult;
+    const run = (request: () => Promise<SchDrawResult>) =>
+      this.session.edit(async () => {
+        r = await request();
+        this.publish(r);
+        return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
+      });
+    await run(step);
+    if (r.needProps) {
+      const text = await askText("New Text Box");
+      await run(() => this.core.request("sharedcopper.schdraw.v1.Props", text === null ? null : { text }));
+    }
+    if (!r.ok && r.error) this.events.onMessage?.(r.error);
+  }
+
+  /** The table tool's second click: its size, then its properties; Cancel drops it. */
+  private async placeTable(world: Point, snap: boolean) {
+    const r = await this.core.request("sharedcopper.schdraw.v1.Click", { x: world.x, y: world.y, snap, double: false });
+    this.publish(r);
+    if (!r.needProps || !r.dialog) return;
+    let placed: SchDrawResult | null = null;
+    await this.tableDialog.ask(r.dialog, async (controls) => {
+      const p = await this.core.request("sharedcopper.schdraw.v1.Props", { controls: controls as TableControls });
+      if (p.ok) placed = p;
+      return p.ok ? "" : (p.error ?? "The table can't be placed.");
+    });
+    await this.after(placed ?? (await this.core.request("sharedcopper.schdraw.v1.Props", null)));
+  }
+
+  /** The image tool's first click: which file; then it follows the pointer. */
+  private async chooseImage(at: Point, snap: boolean) {
+    const file = await pickImageFile();
+    if (file) await this.beginImage(file, at, snap);
+  }
+
+  private async beginImage(file: File, at: Point, snap: boolean) {
+    const image = await base64Of(file).catch(() => null);
+    if (image === null) this.events.onMessage?.(`Couldn't read ${file.name}.`);
+    else await this.begin(at, snap, { image, name: file.name });
+  }
 
   /**
    * The sheet tool's second click: the sheet takes its size there, then eeschema's sheet dialog;
@@ -260,9 +387,9 @@ export class SchematicDrawing {
     }
   }
 
-  private async begin(at: Point, snap: boolean, props?: SchLabelProps | SchSymbolPick) {
+  private async begin(at: Point, snap: boolean, props?: SchLabelProps | SchSymbolPick | SchImagePick) {
     // In the session's queue: others' edits wait from here until the chain or the label is done
-    const start = async (p: Point, q?: SchLabelProps | SchSymbolPick) => {
+    const start = async (p: Point, q?: SchLabelProps | SchSymbolPick | SchImagePick) => {
       let r!: SchDrawResult;
       await this.session.beginDrag(async () => {
         r = await this.core.request("sharedcopper.schdraw.v1.Begin", { x: p.x, y: p.y, snap, props: q });
@@ -312,6 +439,7 @@ export class SchematicDrawing {
       this.held = false;
       await this.session.endDrag(async () => ({ ok: r.ok, error: r.error, ops: r.ops ?? [] }));
     }
+    if (this.once) await this.leave();
   }
 
   private async release() {

@@ -28,6 +28,7 @@ import type {
   RequestType,
   ResponseOf,
   SchAnnotateOptions,
+  SchSelectionResult,
   SchErcReport,
   SchHit,
   SchSheetPinLists,
@@ -436,7 +437,11 @@ interface KiCadCore extends CanvasCore {
   schDrawBegin(sch: number, x: number, y: number, snap: boolean, props: string): string;
   schDrawMotion(sch: number, x: number, y: number, snap: boolean): void;
   schDrawClick(sch: number, x: number, y: number, snap: boolean, double: boolean): string;
+  schDrawProps(sch: number, json: string): string;
   schDrawFinish(sch: number): string;
+  schPointEvent(sch: number, json: string): string;
+  schTableProperties(sch: number, json: string): string;
+  schSetTableProperties(sch: number, json: string): string;
   schDrawUndoSegment(sch: number): string;
   schDrawPosture(sch: number): string;
   schDrawCancel(sch: number): string;
@@ -1104,6 +1109,16 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.schselect.v1.Actions"() {
     return JSON.parse(need().schSelectionActions(needSch()));
   },
+  "sharedcopper.schselect.v1.Points"(event) {
+    const r = schEdit<SchSelectionResult & EditResult>((c, s) => c.schPointEvent(s, JSON.stringify(event)));
+    return { ...r, ops: r.ops ?? [] };
+  },
+  "sharedcopper.schedit.v1.TableProperties"(request) {
+    return JSON.parse(need().schTableProperties(needSch(), JSON.stringify(request)));
+  },
+  "sharedcopper.schedit.v1.SetTableProperties"(request) {
+    return schEdit((c, s) => c.schSetTableProperties(s, JSON.stringify(request)));
+  },
   "sharedcopper.schedit.v1.SetPinAlt"({ kiid, alt }) {
     return schEdit((c, s) => c.schEditSetPinAlt(s, kiid, alt));
   },
@@ -1219,6 +1234,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schdraw.v1.Click"({ x, y, snap, double }) {
     return schEdit((c, s) => c.schDrawClick(s, x, y, snap, double));
+  },
+  "sharedcopper.schdraw.v1.Props"(props) {
+    return schEdit((c, s) => c.schDrawProps(s, JSON.stringify(props)));
   },
   "sharedcopper.schdraw.v1.Finish"() {
     return schEdit((c, s) => c.schDrawFinish(s));

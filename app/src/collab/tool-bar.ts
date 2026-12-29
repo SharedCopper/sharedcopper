@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A library editor's tools as a toolbar over the canvas: a button each, one of them pressed (the tool in use). Alike ones
+// An editor's tools as a toolbar over the canvas: a button each, one of them pressed (the tool in use). Alike ones
 // can share a button, which has the last one used on it and opens a menu of them.
 
-import { PopupMenu } from "../collab/menu";
 import { iconSvg, type IconName } from "../icons";
 import { h } from "../pages/ui";
 import { attachTooltip } from "../tooltip";
 import { shownKey } from "../shortcut-key";
+import { PopupMenu } from "./menu";
 
 export interface BarTool<T extends string> {
   tool: T;
@@ -37,7 +37,7 @@ export class ToolBar<T extends string> {
     pick: (tool: T) => void,
   ) {
     for (const group of groups) {
-      const el = h("div", { className: "lib-draw-group" });
+      const el = h("div", { className: "draw-group" });
       for (const t of group) {
         const b = h("button", { type: "button", className: "icon-btn draw-btn", "aria-label": t.label });
         if ("of" in t) {

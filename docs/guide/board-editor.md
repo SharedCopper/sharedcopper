@@ -566,7 +566,7 @@ place them at once at **X** and **Y** from the **Page origin**, the **Drill/plac
 origin**. Placing them is one undo step.
 
 Import Graphics works the same way in the [footprint editor](libraries.md#draw-in-a-footprint), and, without the
-layers, on [schematics](schematic-editor.md#drawing-wires-buses-labels-and-graphics). In the
+layers, on [schematics](schematic-editor.md#drawing-shapes-text-boxes-tables-and-images). In the
 [symbol editor](libraries.md#draw-and-edit-graphics) and the [drawing sheet editor](drawing-sheets.md) it has no
 **Options** either.
 

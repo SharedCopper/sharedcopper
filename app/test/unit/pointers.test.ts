@@ -8,7 +8,7 @@ const SHIFT = 1, CTRL = 2, ALT = 4;
 const board = (s: Partial<BoardPointerState>) =>
   boardPointer({ mods: 0, box: null, holding: false, tool: "select", draw: "", drawing: false, handle: false, picking: false, readOnly: false, panning: false, ...s });
 const sch = (s: Partial<SchematicPointerState>) =>
-  schematicPointer({ mods: 0, box: null, holding: false, draw: "", placing: false, picking: false, panning: false, ...s });
+  schematicPointer({ mods: 0, box: null, holding: false, draw: "", placing: false, handle: false, picking: false, panning: false, ...s });
 const symbol = (s: Partial<SymbolPointerState>) =>
   symbolPointer({ mods: 0, box: null, holding: false, tool: "", placing: false, handle: false, panning: false, ...s });
 
@@ -39,6 +39,9 @@ describe("which pointer", () => {
     expect(board({ handle: true, tool: "route" })).toBe("route");
     expect(board({ handle: true, box: 0 })).toBe("select");
     expect(board({ panning: true, tool: "route" })).toBe("grabbing");
+    expect(sch({ handle: true, mods: SHIFT })).toBe("move");
+    expect(sch({ handle: true, draw: "arc" })).toBe("draw");
+    expect(sch({ handle: true, box: 0 })).toBe("select");
     expect(sch({ panning: true, draw: "wire" })).toBe("grabbing");
     expect(board({ picking: true, mods: SHIFT })).toBe("cross");
     expect(sch({ picking: true })).toBe("cross");
@@ -68,6 +71,11 @@ describe("which pointer", () => {
     expect(sch({ draw: "sheet" })).toBe("draw");
     expect(sch({ draw: "globalLabel" })).toBe("text");
     expect(sch({ draw: "globalLabel", placing: true })).toBe("cross");
+    expect(sch({ draw: "textBox" })).toBe("text");
+    expect(sch({ draw: "table" })).toBe("text");
+    expect(sch({ draw: "table", placing: true })).toBe("cross");
+    expect(sch({ draw: "bezier" })).toBe("draw");
+    expect(sch({ draw: "image" })).toBe("cross");
     expect(sch({ draw: "symbol" })).toBe("cross");
     expect(sch({ draw: "noConnect" })).toBe("cross");
   });

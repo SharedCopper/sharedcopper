@@ -6,13 +6,11 @@
 
 import { ARC_HINTS, ARC_MODES } from "../collab/arc-modes";
 import { PopupMenu } from "../collab/menu";
+import { SHAPE_HINTS, type Hints } from "../collab/shape-hints";
+import { ToolBar, type BarTool } from "../collab/tool-bar";
 import { h } from "../pages/ui";
 import type { PcbArcMode } from "../protocol";
 import type { SymbolTool, SymbolTools } from "./symbol-tools";
-import { ToolBar, type BarTool } from "./tool-bar";
-
-/** What a click does with the tool: before anything is drawn, and once something is. */
-type Hints = [idle: string, busy: string];
 
 const IMPORT: BarTool<SymbolTool | "importGraphics"> = {
   tool: "importGraphics",
@@ -25,15 +23,15 @@ export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints: Hints })[] = [
   { tool: "", label: "Select", key: "Esc", icon: "select", hints: ["", ""] },
   { tool: "pin", label: "Draw Pins", key: "P", icon: "pin", hints: ["Click where a new pin goes", "Click to place the pin (R rotates, X and Y mirror)"] },
   { tool: "text", label: "Draw Text", icon: "text", hints: ["Click to add text", "Click to place the text (R rotates)"] },
-  { tool: "textBox", label: "Draw Text Boxes", icon: "textBox", hints: ["Click a corner", "Click the opposite corner, then enter the text"] },
-  { tool: "rectangle", label: "Draw Rectangles", icon: "rectangle", hints: ["Click a corner", "Click the opposite corner"] },
-  { tool: "circle", label: "Draw Circles", icon: "circle", hints: ["Click the center", "Click a point on the circle"] },
-  { tool: "ellipse", label: "Draw Ellipses", icon: "ellipse", hints: ["Click a corner of the bounding box", "Click the opposite corner"] },
+  { tool: "textBox", label: "Draw Text Boxes", icon: "textBox", hints: SHAPE_HINTS.textBox },
+  { tool: "rectangle", label: "Draw Rectangles", icon: "rectangle", hints: SHAPE_HINTS.rectangle },
+  { tool: "circle", label: "Draw Circles", icon: "circle", hints: SHAPE_HINTS.circle },
+  { tool: "ellipse", label: "Draw Ellipses", icon: "ellipse", hints: SHAPE_HINTS.ellipse },
   { tool: "arc", label: "Draw Arcs", icon: "arc", hints: ["", ""] },
-  { tool: "ellipseArc", label: "Draw Elliptical Arcs", icon: "ellipseArc", hints: ["Click a corner of the bounding box", "Click the opposite corner, then set the start and end angles"] },
-  { tool: "bezier", label: "Draw Bézier Curves", icon: "bezier", hints: ["Click the start", "Click the first control point, the end, and then the second control point"] },
+  { tool: "ellipseArc", label: "Draw Elliptical Arcs", icon: "ellipseArc", hints: SHAPE_HINTS.ellipseArc },
+  { tool: "bezier", label: "Draw Bézier Curves", icon: "bezier", hints: SHAPE_HINTS.bezier },
   { tool: "lines", label: "Draw Lines", icon: "line", hints: ["Click the start", "Click the next point; double-click or press End to finish"] },
-  { tool: "polygon", label: "Draw Polygons", icon: "polygon", hints: ["Click the first corner", "Click the next corner; double-click or press End to close the outline"] },
+  { tool: "polygon", label: "Draw Polygons", icon: "polygon", hints: SHAPE_HINTS.polygon },
   { tool: "anchor", label: "Move Symbol Anchor", icon: "anchor", hints: ["Click the new anchor, the point that places the symbol on a schematic", ""] },
 ];
 

@@ -35,12 +35,14 @@ import { FootprintsPanel } from "./footprints-panel";
 import { FieldsPanel } from "./fields-panel";
 import { UpdatePcbPanel, UpdateSchematicPanel } from "./update-panel";
 import { SchematicFilterPanel } from "./filter-panel";
-import { SchematicInspector } from "./inspector";
+import { SheetContextMenu } from "./context-menu";
+import { SchematicInspector, type InspectorActions } from "./inspector";
 import { DesignBlockChooser, saveDesignBlock, type BlockDialogDeps } from "../collab/design-block-dialogs";
 import { DesignBlockLibrary } from "../collab/design-blocks";
 import { footprintFieldChooser } from "../collab/footprint-chooser";
 import { FootprintLibrary } from "../collab/footprints";
 import { GroupHint } from "../collab/groups";
+import { imageIn } from "../collab/image-file";
 import { ImportGraphicsDialog } from "../collab/import-dialog";
 import { OutlinesDialog } from "../collab/outlines-dialog";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
@@ -265,6 +267,12 @@ export async function openProject(opts: {
         drawingBar?.sync(s);
         groupHint?.allow(!s.tool);
       },
+      onProperties: async () => {
+        // (A double click selects as well: the panel hasn't read the new selection yet)
+        const a = session.readOnly ? null : await client.request("sharedcopper.schselect.v1.Actions", {});
+        if (a?.table) selectionRuns.tableProperties(a.table);
+      },
+      onMenu: (world, css) => void contextMenu.open(world, css).catch((e) => opts.status(String(e))),
       onRenderer: opts.onRenderer,
       status: opts.status,
       describe: opts.describe,
@@ -279,7 +287,7 @@ export async function openProject(opts: {
     !!board,
   );
   await pane.attach(opened.sheets, opts.renderer, opts.theme);
-  const tools = pane.enableEditing(session, $("sch-stage"), opts.themes);
+  const tools = pane.enableEditing(session, $("sch-canvas"), opts.themes);
   // eeschema's drawing tools: wires, buses, labels, flags, junctions, text
   drawingBar = new DrawingBar(tools.drawing, $("sch-draw"), $("sch-draw-hint"), $("sch-stage"));
   groupHint = new GroupHint($("sch-stage"), () => void tools.leaveGroup());
@@ -291,11 +299,12 @@ export async function openProject(opts: {
   // The Properties panel (eeschema's, in place of its properties dialogs), read again after every op
   let changeSymbols: ChangeSymbolsPanel | null = null;
   const outlinesDialog = new OutlinesDialog("schematic", { client, session, status: opts.status, select: (kiids) => tools.select(kiids) });
-  inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, {
+  const selectionRuns: InspectorActions = {
     swap: (kind) => tools.swap(kind),
     toggleAttribute: (name) => tools.toggleAttribute(name),
     grouping: tools,
     imageToOutlines: (kiid) => void outlinesDialog.open(kiid),
+    tableProperties: (kiid) => void tools.drawing.tableDialog.open(kiid),
     changeSymbols: (mode) => void changeSymbols?.show(mode),
     saveDesignBlock: () => void saveDesignBlock(blockDialogs),
     chooseFootprint: footprintFieldChooser(footprintLibrary, () => opts.libraryEditor.footprint),
@@ -312,7 +321,9 @@ export async function openProject(opts: {
       await client.request("sharedcopper.schselect.v1.Configure", { allowPinSwaps: on });
       await inspector?.refresh();
     },
-  });
+  };
+  inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, selectionRuns);
+  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.readOnly, selection: selectionRuns });
   // eeschema's pin swap preference as this browser left it
   try {
     if (localStorage.getItem(PIN_SWAPS_KEY) === "1") await client.request("sharedcopper.schselect.v1.Configure", { allowPinSwaps: true });
@@ -529,14 +540,33 @@ export async function openProject(opts: {
   // Watching only (view-only.ts): the drawing and edit bars are off, and so are the editing keys and pastes
   followViewOnly(session, (on) => {
     $("sch-draw").inert = on;
+    void client.request("sharedcopper.schselect.v1.Configure", { editPoints: !on });
   });
-  // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed)
+  // Ctrl+V: the browser's paste event carries the clipboard's text, or an image (no permission needed)
   document.addEventListener("paste", (e) => {
     if (!schematicKeys() || session.readOnly) return;
     const t = e.target as HTMLElement | null;
     if (t && t.closest("input, textarea, [contenteditable], dialog")) return;
     e.preventDefault();
-    void tools.paste(e.clipboardData?.getData("text/plain") ?? "");
+    const image = imageIn(e.clipboardData?.files);
+    if (!image) void tools.paste(e.clipboardData?.getData("text/plain") ?? "");
+    else if (!tools.moving) void tools.drawing.placeImage(image, tools.pointer, false);
+  });
+  // An image file dropped on the sheet goes where it's dropped
+  const canvas = $("sch-canvas");
+  canvas.addEventListener("dragover", (e) => {
+    if (session.readOnly || !e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  canvas.addEventListener("drop", (e) => {
+    if (session.readOnly || !e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    const image = imageIn(e.dataTransfer.files);
+    const r = canvas.getBoundingClientRect();
+    const at = pane.view.worldAt(e.clientX - r.left, e.clientY - r.top);
+    if (!image) opts.status("Only images can be dropped on a sheet: PNG, JPEG, or BMP files.");
+    else if (at && !tools.moving) void tools.drawing.placeImage(image, at, true);
   });
 
   // The sheets change as sheets are added, pasted or removed (anyone's edits): the tree, the crumbs
@@ -756,6 +786,7 @@ export async function openProject(opts: {
     tools,
     /** eeschema's drawing tools on this page (drawing.ts): setTool, click, key, and the label dialog. */
     drawing: tools.drawing,
+    contextMenu,
     /** eeschema's symbol chooser and the symbol libraries' index. */
     chooser,
     symbols,

@@ -22,7 +22,7 @@ import { followViewOnly } from "../collab/view-only";
 import { startCore } from "../core-start";
 import { $, failed, join, showPeople, status } from "../doc-page";
 import { LibraryHistory } from "../library/history";
-import { ToolBar } from "../library/tool-bar";
+import { ToolBar } from "../collab/tool-bar";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
 import { ToolPointer } from "../pointers/pointer";

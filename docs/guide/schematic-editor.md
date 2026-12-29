@@ -48,8 +48,10 @@ KiCad's eeschema selection and move tools run directly in the browser:
   `Ctrl+D` (**Duplicate**). Clipboard data uses KiCad's native format, so you can copy and paste between sheets,
   between projects, and to or from desktop KiCad. Pasted or duplicated items follow the pointer until you click (`Esc`
   cancels).
+- **Right-click menu**: right-click an item to select it and get what you can do with it. Right-click empty paper to
+  paste.
 
-### Drawing wires, buses, labels, and graphics
+### Drawing wires, buses, and labels
 
 Select a tool from the schematic toolbar above the sheet or press its eeschema hotkey to start at the pointer. The edit
 actions (**Annotate Schematic**, **Electrical Rules Checker**, **Symbol Fields Table**, and so on) are icon buttons at
@@ -66,16 +68,37 @@ the right of the same toolbar; hover one to see its name.
 - **No Connect** (`Q`): click a pin to place a no-connect flag (click again to remove).
 - **Junction** (`J`) and **Bus Entry** (`Z`): click to place (`R`, `X`, and `Y` orient a bus entry before placing).
 
+While a drawing tool is active, a hint bar at the bottom of the sheet shows instructions and a **Cancel** button
+(**Done** when nothing is in progress). Line tools add **Free** / **90°** / **45°**, and while a line is in progress,
+**Undo Segment** and **Finish**. Press `Esc` once to cancel what is in progress and again to return to **Select**.
+
+### Drawing shapes, text boxes, tables, and images
+
+Each of these is one undoable edit. The tool stays active, so you can draw another one.
+
+- **Shapes**: the button after **Lines** has the shape you used last. Click it to pick **Rectangle**, **Circle**,
+  **Ellipse**, **Arc**, **Elliptical Arc**, **Bézier Curve**, or **Polygon**, and follow the hint bar. To finish a
+  polygon, double-click, press `End`, or click **Finish**. The next Bézier curve starts where the last one ended; press
+  `Esc` to start it elsewhere.
+- **Arc modes**: choose what an arc's clicks set under **Mode** in the hint bar, or with `Alt+/`. Press `/` to draw the
+  arc in the other direction, and `Backspace` to take back the last point (also of a curve).
+- **Text Box**: click two corners, then enter the text.
+- **Table**: click two corners, then fill in the cells and set the borders and separators in **Table Properties**. To
+  change them later, double-click the table, or select it and press `E`.
+- **Image**: click where it goes, choose a PNG, JPEG, or BMP file, and click again to place it. You can also drop an
+  image file on the sheet, or copy an image anywhere and paste it with `Ctrl+V`.
+
+Select a shape, text box, image, or sheet to see its points, and drag one to resize or reshape it. In a table, click a
+cell and drag its points to change the column's width or the row's height. `Esc` while you drag puts it back. To add a corner to a polygon, right-click its edge and choose **Create Corner**; to remove one,
+right-click it and choose **Remove Corner**, or point at it and press `Delete`. `Ctrl+Space` switches what dragging a
+point of the selected arc keeps: its center, its endpoints, or its radius.
+
 **Import Graphics** (`Ctrl+Shift+F`) adds a DXF or SVG drawing, or an image such as a logo traced to filled shapes. The
 items follow the pointer until you click, or go to **X** and **Y** at once if you turn on **Place at**. **Group imported
 items** keeps them together. [Importing graphics](board-editor.md#importing-graphics) explains the dialog's options.
 
 **Convert to Outlines…**, in the right dock while an image is selected, traces an image that is on the sheet: a group of
 filled shapes takes its place. See [Reference images](board-editor.md#reference-images).
-
-While a drawing tool is active, a hint bar at the bottom of the sheet shows instructions and a **Cancel** button
-(**Done** when nothing is in progress). Line tools add **Free** / **90°** / **45°**, and while a line is in progress,
-**Undo Segment** and **Finish**. Press `Esc` once to cancel what is in progress and again to return to **Select**.
 
 ### Symbols and power symbols
 

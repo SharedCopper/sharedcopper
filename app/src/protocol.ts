@@ -550,14 +550,6 @@ export interface SymToolReply extends SchSelectionResult {
   drawing?: boolean;
   needsText?: boolean;
   arcMode?: PcbArcMode;
-  /** The edit points of what is selected, when it has any. */
-  points?: {
-    at: [number, number][];
-    hovered: boolean;
-    dragging: boolean;
-    corners: { add: boolean; remove: boolean };
-    arcEditMode?: SymArcEditMode;
-  };
   /** "copy" and "cut": KiCad's clipboard text. */
   text?: string;
   /** "anchor": where the symbol's origin was put, before it became the origin. */
@@ -654,7 +646,26 @@ export interface SchSelectionResult {
   loose?: number;
   /** Something selected is in a group. */
   grouped?: boolean;
+  points?: SchEditPoints;
 }
+
+/** The points to drag of what is selected, when it has any (KiCad's SCH_POINT_EDITOR). */
+export interface SchEditPoints {
+  at: [number, number][];
+  /** The pointer is over one. */
+  hovered: boolean;
+  dragging: boolean;
+  /** What can be done with a corner at the pointer. */
+  corners: { add: boolean; remove: boolean };
+  /** An arc's. */
+  arcEditMode?: SymArcEditMode;
+}
+
+/** One UI event for them (core-harness/src/sch_points.h). */
+export type SchPointEvent =
+  | { event: "motion" | "down" | "drag" | "up" | "add" | "remove"; x: number; y: number; mods: number }
+  | { event: "cancel" }
+  | { event: "arcEdit"; mode: SymArcEditMode };
 
 /** eeschema's drawing tools (core-harness/src/sch_drawing.h): "" is the selection tool. */
 export type SchDrawToolName =
@@ -672,7 +683,13 @@ export type SchDrawToolName =
   | "text"
   | "symbol"
   | "power"
-  | "sheet";
+  | "sheet"
+  | SchShapeToolName
+  | "table"
+  | "image";
+
+/** Those that draw a shape click by click, each its own edit (KiCad's EE_GRAPHIC_TOOL). */
+export type SchShapeToolName = Exclude<SymShapeTool, "lines">;
 
 /** What eeschema's sheet dialog takes for a new hierarchical sheet (sch_drawing.h SchDrawSheetPlace). */
 export interface SchSheetProps {
@@ -758,6 +775,12 @@ export interface SchSymbolPick {
   allUnits?: boolean;
 }
 
+/** The image tool's file. */
+export interface SchImagePick {
+  image: string; // base64
+  name: string;
+}
+
 /** The drawing tools' state after a step; `ops` when a commit was pushed. */
 export interface SchDrawResult {
   ok: boolean;
@@ -771,9 +794,14 @@ export interface SchDrawResult {
   ops?: CapturedOp[];
   /** eeschema's status text (why a junction was refused, an empty label). */
   message?: string;
-  /** The label or text dialog to show first (SchDrawBegin without its properties). */
+  /** The arc tool's. */
+  arcMode?: PcbArcMode;
+  /** The label or text dialog to show first (SchDrawBegin without its properties); or what a finished text box or table
+   *  waits for (the Props request). */
   needProps?: boolean;
   defaults?: SchLabelProps & { class?: string };
+  /** The new table's properties. */
+  dialog?: TextDialog;
   undone?: boolean;
   /** The symbol in hand (symbol tools). */
   symbol?: { libId: string; reference: string; unit: number };
@@ -810,6 +838,8 @@ export interface SchSelectionSettings {
   /** eeschema's "allow unconstrained pin swaps" preference (Swap Pins). */
   allowPinSwaps?: boolean;
   filter?: Record<string, boolean>;
+  /** The points of what is selected show, to drag (for who can edit). */
+  editPoints?: boolean;
 }
 
 /** A top-level schematic item (core-harness/src/sch_collab.h SchListItems); nm. */
@@ -2389,6 +2419,8 @@ export interface SchSelectionActions {
   attributes: Partial<Record<SchAttribute, boolean>>;
   /** One image: Convert to Outlines. */
   image: boolean;
+  /** The one table selected, or that the selected cells are in ("": none): Table Properties. */
+  table: string;
   /** A selection of symbols only: how many (Change / Update Symbol(s)). */
   symbols: number;
 }
@@ -3527,6 +3559,11 @@ export interface Requests extends GerberRequests {
   /** The Attributes menu's toggles on the selection (for the variant this browser views). */
   "sharedcopper.schedit.v1.ToggleAttribute": [{ name: SchAttribute; x: number; y: number }, EditResult & SchSelectionResult];
   "sharedcopper.schselect.v1.Actions": [Record<string, never>, SchSelectionActions];
+  /** The points of what is selected; "up", "add", and "remove" have ops. */
+  "sharedcopper.schselect.v1.Points": [SchPointEvent, SchSelectionResult & EditResult];
+  /** eeschema's Table Properties dialog, of a table on the sheet shown, or of the one a cell is in. */
+  "sharedcopper.schedit.v1.TableProperties": [{ kiid: string }, TextDialog];
+  "sharedcopper.schedit.v1.SetTableProperties": [{ kiid: string; controls: TableControls }, EditResult];
   /** A symbol pin's alternate function ("" or the pin's own name: its default). */
   "sharedcopper.schedit.v1.SetPinAlt": [{ kiid: string; alt: string }, EditResult];
   /** Change Symbols / Update Symbols from Library: the dialog's state for its choices (the libraries
@@ -3577,9 +3614,11 @@ export interface Requests extends GerberRequests {
     { ok: boolean; error?: string; layers?: Record<string, unknown>; report?: string },
   ];
   "sharedcopper.schdraw.v1.Tool": [{ tool: SchDrawToolName }, SchDrawResult];
-  "sharedcopper.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45" }, SchDrawResult];
-  "sharedcopper.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick }, SchDrawResult];
+  "sharedcopper.schdraw.v1.Configure": [{ lineMode?: "free" | "90" | "45"; arcMode?: PcbArcMode }, SchDrawResult];
+  "sharedcopper.schdraw.v1.Begin": [{ x: number; y: number; snap: boolean; props?: SchLabelProps | SchSymbolPick | SchImagePick }, SchDrawResult];
   "sharedcopper.schdraw.v1.Click": [{ x: number; y: number; snap: boolean; double: boolean }, SchDrawResult];
+  /** What a finished text box or table waits for; null drops it. Not ok: the table goes on waiting. */
+  "sharedcopper.schdraw.v1.Props": [{ text: string } | { controls: TableControls } | null, SchDrawResult];
   "sharedcopper.schdraw.v1.Finish": [Record<string, never>, SchDrawResult];
   "sharedcopper.schdraw.v1.UndoSegment": [Record<string, never>, SchDrawResult];
   "sharedcopper.schdraw.v1.Posture": [Record<string, never>, SchDrawResult];

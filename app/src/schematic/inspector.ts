@@ -27,6 +27,8 @@ export interface InspectorActions {
   grouping: GroupingState & GroupingTool;
   /** eeschema's Convert to Outlines…, on an image. */
   imageToOutlines(kiid: string): void;
+  /** eeschema's Table Properties…, on a table or its cells. */
+  tableProperties(kiid: string): void;
   /** eeschema's Change Symbol… / Update Symbol… (the dialog on the selection). */
   changeSymbols(mode: "change" | "update"): void;
   /** Save the selection as a design block (collab/design-block-dialogs.ts). */
@@ -54,6 +56,29 @@ const ATTRIBUTES: [SchAttribute, string][] = [
   ["excludeFromPosFiles", "Exclude from Position Files"],
   ["dnp", "Do not populate"],
 ];
+
+/** One of what can be done with the selection, beyond moving and turning it. */
+export interface SelectionAction {
+  id: string;
+  label: string;
+  key?: string;
+  run(): unknown;
+}
+
+/** What the selection allows of eeschema's context menus, in the panel (as buttons) and in the menu. */
+export function selectionActions(a: SchSelectionActions, kiids: string[], run: InspectorActions): SelectionAction[] {
+  const out: SelectionAction[] = SWAPS.filter(([kind]) => a[kind]).map(([kind, label]) => ({ id: kind, label, run: () => run.swap(kind) }));
+  if (a.table) out.push({ id: "tableProperties", label: "Table Properties…", key: "E", run: () => run.tableProperties(a.table) });
+  if (a.image) out.push({ id: "imageOutlines", label: "Convert to Outlines…", run: () => run.imageToOutlines(kiids[0]) });
+  const s = a.symbols > 1 ? "s" : "";
+  if (a.symbols > 0) {
+    out.push({ id: "changeSymbols", label: `Change Symbol${s}…`, run: () => run.changeSymbols("change") });
+    out.push({ id: "updateSymbols", label: `Update Symbol${s}…`, run: () => run.changeSymbols("update") });
+  }
+  for (const item of groupingActions(run.grouping)) out.push({ id: item.id, label: item.label, key: item.key, run: () => runGrouping(run.grouping, item.id) });
+  if (run.grouping.groups + run.grouping.loose > 0) out.push({ id: "saveDesignBlock", label: "Save as Design Block…", run: () => run.saveDesignBlock() });
+  return out;
+}
 
 export class SchematicInspector {
   /** What is shown (tests read it). */
@@ -154,42 +179,11 @@ export class SchematicInspector {
     const run = this.run!;
     const buttons = document.createElement("div");
     buttons.className = "props-actions";
-    for (const [kind, label] of SWAPS) {
-      if (!a[kind]) continue;
+    for (const { id, label, key, run: act } of selectionActions(a, this.selection, run)) {
       const b = Object.assign(document.createElement("button"), { type: "button", textContent: label });
-      b.dataset.action = kind;
-      b.addEventListener("click", () => void run.swap(kind));
-      buttons.append(b);
-    }
-    if (a.image) {
-      const [kiid] = this.selection;
-      const b = Object.assign(document.createElement("button"), { type: "button", textContent: "Convert to Outlines…" });
-      b.dataset.action = "imageOutlines";
-      b.addEventListener("click", () => run.imageToOutlines(kiid));
-      buttons.append(b);
-    }
-    if (a.symbols > 0) {
-      for (const [mode, label] of [["change", "Change Symbol"], ["update", "Update Symbol"]] as const) {
-        const b = Object.assign(document.createElement("button"), {
-          type: "button",
-          textContent: `${label}${a.symbols > 1 ? "s" : ""}…`,
-        });
-        b.dataset.action = `${mode}Symbols`;
-        b.addEventListener("click", () => run.changeSymbols(mode));
-        buttons.append(b);
-      }
-    }
-    for (const item of groupingActions(run.grouping)) {
-      const b = Object.assign(document.createElement("button"), { type: "button", textContent: item.label });
-      b.dataset.action = item.id;
-      if (item.key) b.setAttribute("aria-keyshortcuts", item.key.replace("Ctrl", "Control").replace("Esc", "Escape"));
-      b.addEventListener("click", () => void runGrouping(run.grouping, item.id));
-      buttons.append(b);
-    }
-    if (run.grouping.groups + run.grouping.loose > 0) {
-      const b = Object.assign(document.createElement("button"), { type: "button", textContent: "Save as Design Block…" });
-      b.dataset.action = "saveDesignBlock";
-      b.addEventListener("click", () => run.saveDesignBlock());
+      b.dataset.action = id;
+      if (key) b.setAttribute("aria-keyshortcuts", key.replace("Ctrl", "Control").replace("Esc", "Escape"));
+      b.addEventListener("click", () => void act());
       buttons.append(b);
     }
     // (one item: its properties have the same switches, as eeschema's Properties panel)

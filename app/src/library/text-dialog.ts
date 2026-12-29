@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The text of a new text or text box in a symbol. Everything else about it is in the panel once it's there
+// The text of a new text or text box in a symbol, or of a text box on a sheet. Everything else about it is in the panel once it's there
 // (item-panel.ts).
 
 import { DialogShell } from "../collab/dialog-shell";

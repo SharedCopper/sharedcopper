@@ -61,6 +61,7 @@ import type {
 } from "../protocol";
 import type { ToolHandler } from "../view";
 import { ARC_MODES } from "./arc-modes";
+import { base64Of, pickImageFile } from "./image-file";
 import { PopupMenu, type MenuItem } from "./menu";
 import { modsOf, MoveQueue } from "./route";
 import type { ToolSession } from "./session";
@@ -82,19 +83,6 @@ export const PCB_DRAW_TOOLS: { tool: Exclude<PcbDrawToolName, "">; label: string
   { tool: "table", label: "Draw Tables", key: "", icon: "table" },
   { tool: "image", label: "Place Reference Images", key: "", icon: "image" },
 ];
-
-/** The image files pcbnew's "Choose Image" lists (FILEEXT::ImageFileWildcard()) that the core's wxWidgets reads. */
-const IMAGE_ACCEPT = ".png,.jpg,.jpeg,.bmp";
-
-/** A file's bytes as base64. */
-function base64Of(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
 
 /** pcbnew's dimension tools and their keys (pcb_actions.cpp), in its Draw menu's order. */
 export const PCB_DIMENSION_TOOLS: { tool: PcbDimensionToolName; label: string; key: string; icon: IconName }[] = [
@@ -488,27 +476,14 @@ export class PcbDrawingTool implements ToolHandler {
    */
   private pickImage() {
     this.picking = true;
-    const input = Object.assign(document.createElement("input"), { type: "file", accept: IMAGE_ACCEPT });
-    let answered = false;
-    const answer = (data: string | null, name?: string) => {
-      if (answered) return;
-      answered = true;
-      void this.serial(() => {
+    void pickImageFile().then(async (file) => {
+      const data = file && (await base64Of(file).catch(() => null));
+      await this.serial(() => {
         // (Not before: the answer to a move that was still waiting asks for the image too, and opened a second picker)
         this.picking = false;
-        return this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "image", data, name }));
+        return this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "image", data, name: file?.name }));
       });
-    };
-    input.addEventListener("change", () => {
-      const file = input.files?.[0];
-      if (!file) return answer(null);
-      base64Of(file).then(
-        (data) => answer(data, file.name),
-        () => answer(null),
-      );
     });
-    input.addEventListener("cancel", () => answer(null));
-    input.click();
   }
 
   /** Place Reference Images' file picker is open (tests). */

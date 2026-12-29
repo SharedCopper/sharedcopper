@@ -43,6 +43,10 @@ export interface SchematicPaneEvents {
   onMoving?(from: { x: number; y: number }, to: { x: number; y: number } | null): void;
   /** The drawing tools' state (the active tool, a line or label in progress). */
   onDrawState?(s: SchDrawResult): void;
+  /** Properties… was asked for (E, a double click). */
+  onProperties?(): void;
+  /** A right click, on what is selected now. */
+  onMenu?(world: Point, css: Point): void;
   onRenderer?(info: RendererInfo): void;
   status?(text: string): void;
   /** What is under the pointer, for the status bar ("" when nothing). */
@@ -147,6 +151,8 @@ export class SchematicPane {
         this.events.onDrawState?.(s);
       },
       onHold: () => this.pointer?.refresh(),
+      onProperties: () => this.events.onProperties?.(),
+      onMenu: (world, css) => this.events.onMenu?.(world, css),
     });
     this.tools = tools;
     this.pointer = new ToolPointer(this.canvasHost, themes, "schematic", (mods) =>
@@ -156,6 +162,7 @@ export class SchematicPane {
         holding: tools.holding,
         draw: tools.drawing.state.tool,
         placing: tools.drawing.state.placing,
+        handle: tools.handle,
         picking: !!tools.picker,
         panning: this.view.panning,
       }),
@@ -172,6 +179,7 @@ export class SchematicPane {
       click: (w, c, e) => tools.click(w, c, e),
       pressEnded: () => tools.pressEnded(),
       doubleClick: (w, e) => tools.doubleClick(w, e),
+      contextMenu: (w, c) => tools.contextMenu(w, c),
       hover: (w, e) => {
         tools.hover(w, e);
         viewer.hover?.(w, e);

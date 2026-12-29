@@ -91,6 +91,8 @@ export interface SchematicPointerState extends Selecting {
   draw: SchDrawToolName;
   /** A label or text follows the pointer. */
   placing: boolean;
+  /** A point of what is selected is under the pointer, or being dragged. */
+  handle: boolean;
   picking: boolean;
   panning: boolean;
 }
@@ -105,12 +107,21 @@ const SCHEMATIC_DRAW: Partial<Record<SchDrawToolName, PointerName>> = {
   hierLabel: "text",
   classLabel: "text",
   text: "text",
+  textBox: "text",
+  table: "text",
+  rectangle: "draw",
+  circle: "draw",
+  ellipse: "draw",
+  arc: "draw",
+  ellipseArc: "draw",
+  bezier: "draw",
+  polygon: "draw",
 };
 
 export function schematicPointer(s: SchematicPointerState): Shown {
   if (s.panning) return "grabbing";
   if (s.picking) return "cross";
-  if (!s.draw) return selecting(s);
+  if (!s.draw) return s.handle && s.box === null ? "move" : selecting(s);
   return s.placing ? "cross" : (SCHEMATIC_DRAW[s.draw] ?? "cross");
 }
 
