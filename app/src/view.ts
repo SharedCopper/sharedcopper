@@ -651,6 +651,8 @@ export class BoardView {
       if (!drag) pointer = null;
     });
     c.addEventListener("contextmenu", (e) => e.preventDefault());
+    // The middle button pans: on Linux its release also pastes
+    for (const type of ["mouseup", "auxclick"] as const) c.addEventListener(type, (e) => e.button === 1 && e.preventDefault());
     c.addEventListener("dblclick", (e) => {
       if (e.button === 0) this.tool?.doubleClick?.(worldOf(e), e);
     });
