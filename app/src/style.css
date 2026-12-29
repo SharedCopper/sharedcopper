@@ -8,9 +8,12 @@
   --muted: #5d6675;
   --border: #d8dee8;
   --border-subtle: #e6ebf2;
-  --accent: #c96428;
+  /* Copper, as on the site's pages (pages/shell.css): the fill takes white text in both themes (5:1) */
+  --accent: #b4531c;
+  --accent-fill: #b4531c;
+  --accent-fill-hover: #9a4515;
   --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
-  --accent-strong: #b4531c;
+  --accent-strong: #9a4515;
   --danger: #d13838;
   --ok: #22863a;
   --warn: #b77200;
@@ -259,15 +262,15 @@ button:disabled {
 }
 
 .primary-btn {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
   color: #fff;
   font-weight: 550;
 }
 
 .primary-btn:hover:not(:disabled) {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
   color: #fff;
 }
 
@@ -436,11 +439,18 @@ input[type="search"] {
   min-width: 0;
 }
 
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 select:focus,
 input:focus {
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 input[readonly] {
@@ -856,8 +866,8 @@ body:not(.collab) .inspector {
 
 .net-pill:hover,
 .link-pill:hover {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
   color: #fff;
 }
 
@@ -1369,7 +1379,7 @@ body:not(.collab) .inspector {
 
 @keyframes chip-flash {
   from {
-    background: var(--accent);
+    background: var(--accent-fill);
     color: #fff;
   }
 }
@@ -1404,7 +1414,7 @@ body:not(.collab) .inspector {
 
 .segmented button[aria-checked="true"],
 .segmented button[aria-selected="true"] {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
 }
 
@@ -2476,7 +2486,7 @@ body.project:not(.showing-board) #selection-panel {
 }
 
 .switch[aria-checked="true"] .switch-track {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .switch[aria-checked="true"] .switch-track::after {
@@ -2606,7 +2616,7 @@ body > .popup-menu {
 }
 
 .popup-menu .popup-menu-choice button[aria-checked="true"] {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
 }
 
@@ -3880,7 +3890,7 @@ dialog::backdrop {
 
 .segmented.wrap:not(.stack) button[aria-checked="true"],
 .segmented.wrap:not(.stack) button[aria-selected="true"] {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 /* Find and Replace's options; the net navigator's nets and a net's items */
@@ -3915,7 +3925,7 @@ dialog::backdrop {
 }
 
 .netnav-net[aria-pressed="true"] {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
 }
 
@@ -4366,8 +4376,8 @@ dialog::backdrop {
 }
 
 .ft-check[aria-checked="true"] {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
 }
 
 .ft-check[aria-checked="mixed"] {

@@ -4,7 +4,8 @@
 
 import { currentAccount } from "../account";
 
-const PALETTE = ["#e8590c", "#1c7ed6", "#2f9e44", "#ae3ec9", "#f08c00", "#0c8599", "#d6336c"];
+/** Each at least 4.5:1 under the white initials, and clear on the dark canvas. */
+const PALETTE = ["#ca480a", "#1875c7", "#27843a", "#ae3ec9", "#9d6500", "#0c7f93", "#d6336c"];
 
 /** A user's colour (presence, previews), the same on every page. */
 export function colorFor(name: string) {

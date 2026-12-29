@@ -8,7 +8,7 @@
 //       the page; both boards download the same but for their UUIDs (compared by the caller)
 //   C4  an Eagle and a PADS board by each way: the same, and KiCad's notes listed before opening if any
 //   C5  a file no importer reads: KiCad's message in the page, in each way, and nothing is added
-//   C6  phone width (390 px): the choice fits, no horizontal scroll
+//   C6  phone width (390 px): the choice fits, no horizontal scroll; nor on the home page at 320 px, header and all
 //
 //   node convert.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                    --data <qa/data/pcbnew/plugins> --out <dir>
@@ -215,6 +215,10 @@ try {
     const box = await page.locator("#convert-where").boundingBox();
     check("C6 phone width: the choice fits", overflow <= 0 && box && box.x + box.width <= 390, `overflow ${overflow}`);
     await page.screenshot({ path: join(out, "choice-phone.png") });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(base, { waitUntil: "networkidle" });
+    const home = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - window.innerWidth, account: document.querySelector(".account-button").getBoundingClientRect().right }));
+    check("C6 a small phone: the whole header fits", home.over <= 0 && home.account <= 320, JSON.stringify(home));
     await page.close();
   }
 

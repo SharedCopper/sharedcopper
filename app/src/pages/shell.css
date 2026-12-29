@@ -520,8 +520,8 @@ input[type="text"]:focus,
 input[type="password"]:focus,
 input[type="search"]:focus {
   border-color: var(--accent);
-  outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
-  outline-offset: 0;
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 
 input[readonly] {
@@ -1271,6 +1271,19 @@ button.time:hover:not(:disabled) {
 
 .top-nav {
   align-items: center;
+  min-width: 0;
+}
+
+/* (An organization's name gives way before the header gets wider than the page) */
+.top-nav > :not(a),
+.top-nav-btn {
+  min-width: 0;
+}
+
+.top-nav-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .top-nav-btn {
@@ -1884,6 +1897,10 @@ button.copied {
     font-size: 13px;
   }
 
+  .top-actions {
+    flex: none;
+  }
+
   .workspaces-menu {
     left: auto;
     right: -40px;
@@ -1893,5 +1910,12 @@ button.copied {
     margin-left: 0;
     flex-basis: 100%;
     margin-top: 4px;
+  }
+}
+
+/* Signed in on a phone, the header has no room for every section: the logo goes to Repositories too */
+@media (max-width: 470px) {
+  .top-nav:has(.top-nav-btn) > a[data-section="home"] {
+    display: none;
   }
 }

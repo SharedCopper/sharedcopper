@@ -3,15 +3,6 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
-## The site header is wider than a phone: the convert test's C6 fails
-
-- **What:** since the UX overhaul (`5610b03`), at 390 px wide the new-repository page scrolls sideways by 7 px: the
-  header's Repositories, Organizations and Guide links, the feedback button and the avatar don't fit, and the avatar is
-  cut off. `scripts/convert-test.sh` fails C6 ("the choice fits: overflow 7") on master; seen in the M11 h and M11 b
-  gates (2026-12-17).
-- **Repro:** `bash scripts/convert-test.sh` on sentinel; the step's screenshot is `build/convert-test/choice-phone.png`.
-- **Why it matters:** every page with this header scrolls sideways on a phone, and the gate's convert step stays red.
-
 ## The import test's store and flow steps fail on the fixture its script makes
 
 - **What:** `scripts/testboards/esp-xb2-import.sh` with its default commit (`9e93807`) puts only the schematic and the
@@ -327,22 +318,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   drawn view since; the others still read the page after a fixed 300 to 600 ms.
 - **Repro:** `scripts/compare/m10-all.sh sch-collab` on sentinel a few times while something else builds.
 - **Why it matters:** a gate can't tell this from a real break, and each red costs a rerun.
-
-## Orange buttons, links, and the lighter avatars miss the contrast minimum
-
-- **What:** 2026-12-21 (M12 c's screens review): white on `--accent` (`#c96428`), as in `.primary-btn` and the chosen
-  segmented control, is 3.93:1, and `--accent` text on `--panel-elev` is 3.74:1; white initials on the `#f08c00` avatar
-  are 2.6:1. WCAG AA asks for 4.5:1. `--accent-strong` (`#b4531c`) gives 5.01:1 with white.
-- **Repro:** any page with a filled button; two people on a board until one gets the amber avatar.
-- **Why it matters:** the main buttons and people's initials are hard to read for some.
-
-## A focused text field has almost no outline
-
-- **What:** 2026-12-21 (M12 c's screens review): `input:focus` in `app/src/style.css` takes the browser's outline away and
-  draws a 14 % shadow, under the 3:1 that WCAG asks of a focus mark. Plain buttons, links, and `<summary>` have only the
-  browser's own ring.
-- **Repro:** tab through a dialog on any page.
-- **Why it matters:** someone who works by keyboard can lose their place.
 
 ## Import Graphics leaves out an SVG's text in the browser
 
