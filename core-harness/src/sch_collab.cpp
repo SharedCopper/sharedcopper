@@ -1559,8 +1559,11 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
         gone.insert( aPrepared.target );
 
         // (its members that stay are in no group then)
-        if( aPrepared.target->Type() == SCH_GROUP_T )
-            static_cast<SCH_GROUP*>( aPrepared.target )->RemoveAll();
+        if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( aPrepared.target ) )
+        {
+            SHAREDCOPPER::SchSelectionReleaseGroup( aSch, group );
+            group->RemoveAll();
+        }
     };
 
     for( PREPARED& p : prepared )
@@ -1612,6 +1615,16 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
             commit.Modify( p.target, p.screen );
             p.target->SwapItemData( p.item.get() );
 
+            // Its file's own page number (a file that is also a schematic by itself, as a design block is) is not
+            // in the state, but is in what the file saves
+            if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( p.target ) )
+            {
+                const SCH_SHEET* before = static_cast<const SCH_SHEET*>( p.item.get() );
+
+                if( before->HasRootInstance() && !sheet->HasRootInstance() )
+                    sheet->AddInstance( before->GetRootInstance() );
+            }
+
             if( p.target->IsConnectable() )
                 p.target->SetConnectivityDirty();
         }
@@ -1627,7 +1640,10 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
 
     // (all of them empty first: an item can go from one into another)
     for( const GROUP_STATE& g : groups )
+    {
+        SHAREDCOPPER::SchSelectionReleaseGroup( aSch, g.group );
         g.group->RemoveAll();
+    }
 
     for( const GROUP_STATE& g : groups )
         setGroupState( g.group, g.screen, g.state, made, gone, commit );

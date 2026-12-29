@@ -61,10 +61,12 @@ function share(name, r) {
 const fps = J(core.listItems(A, "FOOTPRINT", 0)).filter((f) => !f.locked);
 const F = fps[0].kiid;
 const o0 = J(core.itemInfo(A, F)).orientation;
+// (the layers can have names of the board's own)
+const front = J(core.itemInfo(A, F)).layer;
 share("rotate", J(core.editRotate(A, JSON.stringify([F]), 90)));
 check("rotate: +90°", ((J(core.itemInfo(A, F)).orientation - o0 + 360) % 360) === 90);
 share("flip", J(core.editFlip(A, JSON.stringify([F]))));
-check("flip: on B.Cu", J(core.itemInfo(A, F)).layer === "B.Cu");
+check("flip: on the other side", (front === "F.Cu" ? J(core.itemInfo(A, F)).layer === "B.Cu" : J(core.itemInfo(A, F)).layer !== front), { front, now: J(core.itemInfo(A, F)).layer });
 
 const [x, y, w, h] = fps[1].bbox;
 /** A selection box dragged from (x0, y0) to (x1, y1) with KiCad's selection tool. */
@@ -106,8 +108,10 @@ if (p.kiids?.length) {
   core.editDragMove(A, 1e6, 2e6);
   const e = J(core.editDragEnd(A));
   const i = J(core.itemInfo(A, pd2.kiids?.[0] ?? ""));
-  check("paste drag: the drop is one add, where it landed", e.ok && e.ops?.length === 1 && e.ops[0].kind === "add"
-    && e.ops[0].kiid === pd2.kiids[0] && i.x === pos.x + 4e6 && i.y === pos.y + 5e6,
+  // (a board with teardrops has them updated in the same group)
+  const own = e.ops?.filter((o) => o.type !== "ZONE");
+  check("paste drag: the drop is one add, where it landed", e.ok && own?.length === 1 && own[0].kind === "add"
+    && own[0].kiid === pd2.kiids[0] && i.x === pos.x + 4e6 && i.y === pos.y + 5e6,
     { ops: e.ops?.map((o) => `${o.kind} ${o.type}`), at: [i.x - pos.x, i.y - pos.y] });
   share("paste drag", e);
 }
@@ -157,7 +161,7 @@ if (p.kiids?.length) {
   const pi = J(core.itemInfo(A, p3.kiids?.[0] ?? ""));
   check("paste a group: selected as one, with its name and two members", p3.kiids?.length === 1 && p3.kiids[0] !== g
     && pi?.class === "PCB_GROUP" && pi.members === 2 && pi.name === "Input filter" && members(g) === 2
-    && J(core.listItems(A, "PCB_GROUP", 0)).length === groups0 + 1, { p: p3.kiids, pi });
+    && J(core.listItems(A, "PCB_GROUP", 0)).length === groups0 + 1, { p: p3.kiids, pi, first: members(g), groups: [groups0, J(core.listItems(A, "PCB_GROUP", 0)).length] });
   // Ungrouping the group one is in leaves it
   core.selectionSet(A, kiids(g));
   core.selectionEnterGroup(A);

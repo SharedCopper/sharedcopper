@@ -198,7 +198,7 @@ edit("add again", "add", [g, s3]);
   edit("one more", "group", [s1, s2, items(A, "SCH_LINE")[0].kiid], "Kept");
   const enc = new TextEncoder();
   const again = core.schLoad({ ...files, ...Object.fromEntries(Object.entries(J(save(A))).map(([p, t]) => [p, enc.encode(t)])) }, root);
-  check("saved, loaded, and saved: the same", J(save(again))[root] === J(save(A))[root] && Object.keys(groups(again)).length === 1, groups(again));
+  check("saved, loaded, and saved: the same", J(save(again))[root] === J(save(A))[root] && same(Object.keys(groups(again)).sort(), Object.keys(groups(A)).sort()), [groups(again), groups(A)]);
   check("a document with groups isn't the original", save(A) !== original);
 }
 

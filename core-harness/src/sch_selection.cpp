@@ -302,6 +302,21 @@ void SHAREDCOPPER::SchSelectionAfterCommit( int aSch )
 }
 
 
+void SHAREDCOPPER::SchSelectionReleaseGroup( int aSch, EDA_GROUP* aGroup )
+{
+    STATE* s = stateOf( aSch );
+
+    if( !s )
+        return;
+
+    for( EDA_GROUP* group = aGroup; group; group = group->AsEdaItem()->GetParentGroup() )
+    {
+        if( group->AsEdaItem()->IsSelected() )
+            s->sel->RemoveItemFromSel( group->AsEdaItem(), true );
+    }
+}
+
+
 std::string SHAREDCOPPER::SchSelectionConfigure( int aSch, const std::string& aJson )
 {
     STATE* s = stateOf( aSch );

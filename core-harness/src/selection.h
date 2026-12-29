@@ -25,6 +25,8 @@
 
 #include <string>
 
+class EDA_GROUP;
+
 namespace SHAREDCOPPER
 {
 /// Settings, every key optional: {"platform": "windows"|"mac"|"linux" (Alt disambiguates except on
@@ -112,6 +114,10 @@ std::string SelectionCandidates( int aBoard, double aX, double aY );
 /// After a commit on the board: items that a commit replaced (remote footprint edits are a remove
 /// and an add) are selected again by KIID; items that went are dropped.
 void SelectionAfterCommit( int aBoard );
+
+/// Before @a aGroup's members leave it: a group is selected with all its members, so it (or the group around it) is let
+/// go first, or they would stay marked as selected for good. SelectionAfterCommit() selects it again if it is still there.
+void SelectionReleaseGroup( int aBoard, EDA_GROUP* aGroup );
 
 /// The board's view is about to go (the viewer is freed) / a new view was attached.
 void SelectionViewDetach( int aBoard );

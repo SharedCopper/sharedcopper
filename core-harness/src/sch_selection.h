@@ -35,6 +35,7 @@ class VIEW;
 class VIEW_CONTROLS;
 }
 
+class EDA_GROUP;
 class SCH_COMMIT;
 class SCH_SELECTION_TOOL;
 class SCH_MOVE_TOOL;
@@ -149,6 +150,9 @@ std::string SchSelectionActions( int aSch );
 /// After a commit on the schematic: items it replaced are selected again by KIID, items that went
 /// are dropped (sch_collab.cpp calls it).
 void SchSelectionAfterCommit( int aSch );
+
+/// Before @a aGroup's members leave it, as SelectionReleaseGroup() (selection.h).
+void SchSelectionReleaseGroup( int aSch, EDA_GROUP* aGroup );
 
 /// The schematic's viewer was created (its view, which the tools draw into) / is about to go; the
 /// sheet shown changed (eeschema clears the selection).

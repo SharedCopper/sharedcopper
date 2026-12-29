@@ -9,6 +9,7 @@
 
 #include "sch_groups.h"
 #include "sch_collab.h"
+#include "sch_selection.h"
 #include "schematic.h"
 
 #include <lib_id.h>
@@ -70,8 +71,9 @@ void stageGroup( SCH_COMMIT& aCommit, EDA_GROUP* aGroup, SCH_SCREEN* aScreen )
 
 
 /// Take a group apart; what was in it
-std::vector<SCH_ITEM*> dissolve( SCH_COMMIT& aCommit, SCH_GROUP& aGroup, SCH_SCREEN* aScreen )
+std::vector<SCH_ITEM*> dissolve( int aSch, SCH_COMMIT& aCommit, SCH_GROUP& aGroup, SCH_SCREEN* aScreen )
 {
+    SHAREDCOPPER::SchSelectionReleaseGroup( aSch, &aGroup );
     std::vector<SCH_ITEM*> members;
 
     for( EDA_ITEM* member : aGroup.GetItems() )
@@ -203,7 +205,7 @@ std::string SHAREDCOPPER::SchEditGroup( int aSch, const std::string& aAction, co
               {
                   for( SCH_GROUP* group : groups )
                   {
-                      for( SCH_ITEM* member : dissolve( c, *group, screen ) )
+                      for( SCH_ITEM* member : dissolve( aSch, c, *group, screen ) )
                           select.push_back( member );
                   }
               } );
@@ -259,7 +261,7 @@ std::string SHAREDCOPPER::SchEditGroup( int aSch, const std::string& aAction, co
                   {
                       if( members.size() >= group->GetItems().size() )
                       {
-                          dissolve( c, *group, screen );
+                          dissolve( aSch, c, *group, screen );
                           continue;
                       }
 

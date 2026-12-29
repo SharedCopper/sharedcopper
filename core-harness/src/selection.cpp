@@ -1139,6 +1139,21 @@ void SHAREDCOPPER::SelectionAfterCommit( int aBoard )
 }
 
 
+void SHAREDCOPPER::SelectionReleaseGroup( int aBoard, EDA_GROUP* aGroup )
+{
+    auto it = g_states.find( aBoard );
+
+    if( it == g_states.end() || !it->second->tool || !it->second->view )
+        return;
+
+    for( EDA_GROUP* group = aGroup; group; group = group->AsEdaItem()->GetParentGroup() )
+    {
+        if( group->AsEdaItem()->IsSelected() )
+            it->second->tool->RemoveItemFromSel( group->AsEdaItem(), true );
+    }
+}
+
+
 void SHAREDCOPPER::SelectionViewDetach( int aBoard )
 {
     auto it = g_states.find( aBoard );

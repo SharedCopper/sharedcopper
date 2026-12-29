@@ -177,7 +177,7 @@ let group;
   const placed = share("a sheet", J(core.schDrawSheetPlace(A, JSON.stringify(props))));
   const text = J(save(B));
   check("a sheet: a file of its own, with the block's items", J(core.schSheets(B)).length === n + 1 && symbols(B, "Whole.kicad_sch").length === symbols(A, child.file).length, Object.keys(text));
-  check("a sheet: the block's fields", /\(property "Vout" "5V"/.test(text[root]));
+  check("a sheet: the block's fields", /\(property\s+"Vout" "5V"/.test(text[root]));
   const all = J(core.schSheets(A)).flatMap((s) => symbols(A, s.file)).filter((s, i, a) => a.findIndex((t) => t.kiid === s.kiid) === i);
   check("a sheet: nothing shared with the sheet it came from", all.length === new Set(all.map((s) => s.kiid)).size && !symbols(A, "Whole.kicad_sch").some((s) => whole.text.includes(s.kiid)));
   share("undo the sheet", inverse(placed));

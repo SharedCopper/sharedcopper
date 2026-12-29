@@ -46,6 +46,7 @@
 #include "project_file.h"
 #include "project_pieces.h"
 #include "viewer.h"
+#include "selection.h"
 
 #include <api/api_pcb_utils.h>
 #include <api/api_utils.h>
@@ -501,9 +502,11 @@ std::vector<KIID> memberIds( const google::protobuf::Any& aAny )
 
 /// Set a group's or generator's state, its members included, as the API's UpdateItems does
 /// (Deserialize, then FinalizeGroupDeserialization()), except that members still staged in @a aCommit
-/// (added by the same op group) are found too, and the generator is not regenerated: what it made
-/// arrives as the group's own ops. Its old members leave it first.
-bool setGroupState( BOARD* aBoard, PCB_GROUP* aGroup, const std::string& aState, BOARD_COMMIT& aCommit,
+/// (added by the same op group: @a aMade) are found too, one it replaces (@a aGone) is not, and the
+/// generator is not regenerated: what it made arrives as the group's own ops. Its old members leave it
+/// first.
+bool setGroupState( BOARD* aBoard, PCB_GROUP* aGroup, const std::string& aState,
+                    const std::map<KIID, BOARD_ITEM*>& aMade, const std::set<const EDA_ITEM*>& aGone,
                     std::string* aError )
 {
     google::protobuf::Any any;
@@ -524,15 +527,24 @@ bool setGroupState( BOARD* aBoard, PCB_GROUP* aGroup, const std::string& aState,
 
     aGroup->FinalizeGroupDeserialization();
 
-    // (COMMIT::ResolveItem() takes a non-const KIID)
-    for( KIID& id : memberIds( any ) )
+    // (it found the footprint that is about to go, not the one that takes its place)
+    std::vector<EDA_ITEM*> leaving;
+
+    for( EDA_ITEM* member : aGroup->GetItems() )
     {
-        EDA_ITEM* member = aBoard->ResolveItem( id, true );
+        if( aGone.count( member ) )
+            leaving.push_back( member );
+    }
 
-        if( !member )
-            member = aCommit.ResolveItem( id );
+    for( EDA_ITEM* member : leaving )
+        aGroup->RemoveItem( member );
 
-        if( member && member != aGroup && member->GetParentGroup() != aGroup )
+    for( const KIID& id : memberIds( any ) )
+    {
+        auto      it = aMade.find( id );
+        EDA_ITEM* member = it != aMade.end() ? it->second : aBoard->ResolveItem( id, true );
+
+        if( member && !aGone.count( member ) && member != aGroup && member->GetParentGroup() != aGroup )
             aGroup->AddItem( member );
     }
 
@@ -652,6 +664,10 @@ public:
 protected:
     void makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy, BASE_SCREEN* aScreen ) override
     {
+        // An edit that takes a group apart empties it once it has staged its removal
+        if( ( aType & CHT_TYPE ) == CHT_REMOVE && ( aItem->Type() == PCB_GROUP_T || aItem->Type() == PCB_GENERATOR_T ) )
+            m_groupsBefore.try_emplace( aItem->m_Uuid, serializeState( static_cast<BOARD_ITEM*>( aItem ) ) );
+
         BOARD_COMMIT::makeEntry( aItem, aType, aCopy, aScreen );
 
         if( m_inPush )
@@ -709,7 +725,8 @@ private:
         }
         else if( type == CHT_REMOVE )
         {
-            rec.beforeState = serializeState( item );
+            auto group = m_groupsBefore.find( item->m_Uuid );
+            rec.beforeState = group == m_groupsBefore.end() ? serializeState( item ) : group->second;
         }
 
         m_recs.push_back( std::move( rec ) );
@@ -886,6 +903,7 @@ private:
     }
 
     std::vector<REC>          m_recs;
+    std::map<KIID, std::string> m_groupsBefore; ///< groups and generators to remove, as they were
     bool                      m_inPush = false;
     std::vector<json>*        m_groupSink = nullptr;
     std::vector<BOARD_ITEM*>* m_orphanSink = nullptr;
@@ -1775,6 +1793,15 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
     // local edit's side effects (teardrops; zone refill needs a frame, so never runs here).
     CAPTURE_COMMIT commit( tools );
 
+    std::map<KIID, BOARD_ITEM*> made;
+    std::set<const EDA_ITEM*>   gone;
+
+    auto addItem = [&]( BOARD_ITEM* aItem )
+    {
+        commit.Add( aItem );
+        made[aItem->m_Uuid] = aItem;
+    };
+
     for( PREPARED& p : prepared )
     {
         // Groups and generators after everything else: their members may be among the items added
@@ -1783,11 +1810,12 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 
         if( p.kind == "add" )
         {
-            commit.Add( p.item.release() );
+            addItem( p.item.release() );
         }
         else if( p.kind == "remove" )
         {
             commit.Remove( p.target );
+            gone.insert( p.target );
         }
         else if( p.kind == "modify" && ( p.target->Type() == PCB_FOOTPRINT_T || p.replace ) )
         {
@@ -1795,8 +1823,9 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             // (and so is an item whose type changes)
             EDA_GROUP* parentGroup = p.target->GetParentGroup();
             commit.Remove( p.target );
+            gone.insert( p.target );
             BOARD_ITEM* added = p.item.release();
-            commit.Add( added );
+            addItem( added );
 
             if( PCB_GROUP* group = dynamic_cast<PCB_GROUP*>( parentGroup ) )
                 group->AddItem( added );
@@ -1824,6 +1853,13 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         }
     }
 
+    // (a group can be a member of another)
+    for( PREPARED& p : prepared )
+    {
+        if( !p.state.empty() && p.kind == "add" )
+            made[p.item->m_Uuid] = p.item.get();
+    }
+
     for( PREPARED& p : prepared )
     {
         if( p.state.empty() )
@@ -1833,16 +1869,19 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         std::string err;
 
         if( p.kind == "modify" )
+        {
             commit.Modify( p.target );
+            SHAREDCOPPER::SelectionReleaseGroup( aBoard, group );
+        }
 
-        if( !setGroupState( board, group, p.state, commit, &err ) )
+        if( !setGroupState( board, group, p.state, made, gone, &err ) )
         {
             commit.Revert();
             return errorJson( p.kind + ": " + err );
         }
 
         if( p.kind == "add" )
-            commit.Add( p.item.release() );
+            addItem( p.item.release() );
     }
 
     // What is left on layers the pieces disabled goes (items the group does not name: someone's
@@ -2914,6 +2953,9 @@ std::string SHAREDCOPPER::ListItems( int aBoard, const std::string& aClass, int 
 
     if( aClass == "ZONE" )
         items.insert( items.end(), board->Zones().begin(), board->Zones().end() );
+
+    if( aClass == "PCB_GROUP" )
+        items.insert( items.end(), board->Groups().begin(), board->Groups().end() );
 
     if( aClass == "PAD" )
     {

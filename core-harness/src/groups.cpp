@@ -9,6 +9,7 @@
 #include "groups.h"
 #include "capture.h"
 #include "harness.h"
+#include "selection.h"
 
 #include <board.h>
 #include <board_commit.h>
@@ -66,8 +67,9 @@ void stageGroup( BOARD_COMMIT& aCommit, EDA_GROUP* aGroup )
 
 
 /// Take a group apart; what was in it
-std::vector<BOARD_ITEM*> dissolve( BOARD_COMMIT& aCommit, PCB_GROUP& aGroup )
+std::vector<BOARD_ITEM*> dissolve( int aBoard, BOARD_COMMIT& aCommit, PCB_GROUP& aGroup )
 {
+    SHAREDCOPPER::SelectionReleaseGroup( aBoard, &aGroup );
     std::vector<BOARD_ITEM*> members;
 
     for( EDA_ITEM* member : aGroup.GetItems() )
@@ -217,7 +219,7 @@ std::string SHAREDCOPPER::EditGroup( int aBoard, const std::string& aAction, con
                 {
                     for( PCB_GROUP* group : groups )
                     {
-                        for( BOARD_ITEM* member : dissolve( c, *group ) )
+                        for( BOARD_ITEM* member : dissolve( aBoard, c, *group ) )
                             select.push_back( member );
                     }
                 },
@@ -280,7 +282,7 @@ std::string SHAREDCOPPER::EditGroup( int aBoard, const std::string& aAction, con
                     {
                         if( members.size() >= group->GetItems().size() )
                         {
-                            dissolve( c, *group );
+                            dissolve( aBoard, c, *group );
                             continue;
                         }
 
