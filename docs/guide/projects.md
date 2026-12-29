@@ -61,30 +61,44 @@ in standalone viewer mode (`/view`) or clicking **Open board…** there.
 ## Converting designs from other tools and older KiCad
 
 SharedCopper converts a schematic, a board, or a whole project from another tool to KiCad, with KiCad's own importers.
-A project from KiCad 5 or before is brought up to date the same way.
+A project from KiCad 5 or earlier is converted to the current KiCad the same way.
 
 1. On `/new`, add the design's files: drop them or their folder onto the drop zone, or use **Choose files…** or
-   **Choose a folder…**. A `.zip` of the design works too.
-2. Under **Convert to KiCad** (**Bring up to date** for an older KiCad project), choose where to convert. Your browser
-   remembers the choice:
+   **Choose a folder…**. A `.zip` of the design works too. For a project with several files, add its whole folder, so
+   that sheets and libraries come along.
+2. Under **Convert to KiCad** (**Convert to the current KiCad** for an older KiCad project), choose where to convert.
+   Your browser remembers the choice:
    - **In this browser** (default): the original files never leave your computer. Only the converted KiCad files are
      uploaded. The first conversion downloads the converter and KiCad's fonts.
-   - **On the server**: the files are uploaded and converted in memory. Only the converted KiCad files are kept.
+   - **On the server**: the files are uploaded and converted in memory. Only the converted KiCad files are kept. Use it
+     on a phone or a slow connection, or when a large design doesn't convert in the browser.
 3. Click **Convert and open**.
-4. If the files hold several designs, choose the one to convert and click **Convert and open** again.
+4. If the files hold several designs, choose the one to convert and click **Convert and open** again. Each design gets
+   its own repository, so repeat this for the others.
 
 A design with a schematic becomes a project. A board alone becomes a [standalone board](#standalone-boards).
 
-If something didn't come along, a summary opens before the design does. It lists KiCad's warnings, libraries and sheets
-that weren't among the files, and files that belong to another design. **Open the project** or **Open the board**
-continues.
+A summary opens before the design when there is something to know: a warning from KiCad, a schematic or board that
+couldn't be converted, a library or sheet that wasn't among the files, or files that belong to another design. The
+repository is made by then, and the summary is shown only once. **Open the project** or **Open the board** continues.
+
+### After converting
+
+Other tools don't work exactly as KiCad does, so check the design before you order boards:
+
+- Run [ERC](schematic-editor.md#electrical-rules-checker-erc-and-exclusions) and
+  [DRC](board-editor.md#design-rule-check-drc).
+- Compare the design rules and net classes in [Board Setup](board-editor.md#board-setup) with the original's.
+- Run [Update PCB from Schematic](sync.md#update-pcb-from-schematic). It lists where the board and the schematic differ.
+- Refill the zones and compare the copper with the original's.
 
 ### Which files to add
 
 Add everything the project has. SharedCopper picks out what belongs together:
 
-- **With a project file**: Altium (`.PrjPcb`), Easy-PC, and gEDA or Lepton EDA (`.prj`) projects name their
-  schematics, boards, and libraries. Files they name that you didn't add are listed in the summary.
+- **With a project file**: Altium (`.PrjPcb`), Easy-PC, and gEDA or Lepton EDA (`.prj`) projects name the files that
+  belong to them. If one of those isn't there, the summary says so. An Altium project's symbol and footprint libraries
+  (`.SchLib` and `.PcbLib`) come along too.
 - **Without one**: a schematic and a board with the same name go together. Several Altium sheets in one folder become
   one project.
 - **Everything in one file**: EasyEDA Pro and TARGET 3001! keep the schematic and the board in one file.
@@ -97,7 +111,7 @@ symbols and footprints go into libraries in the project.
 
 | Tool | Schematic | Board |
 | --- | --- | --- |
-| Altium Designer, CircuitStudio, and CircuitMaker | `.SchDoc` | `.PcbDoc`, `.CSPcbDoc`, `.CMPcbDoc` |
+| Altium Designer, CircuitStudio, and CircuitMaker | `.SchDoc`, `.PrjPcb` | `.PcbDoc`, `.CSPcbDoc`, `.CMPcbDoc` |
 | CADSTAR | `.csa` | `.cpa` |
 | DipTrace | `.dch` | `.dip` |
 | Eagle | `.sch` | `.brd` |
@@ -115,13 +129,15 @@ symbols and footprints go into libraries in the project.
 | SolidWorks PCB | | `.SWPcbDoc` |
 | Sprint Layout | | `.lay`, `.lay6` |
 
-### Projects from KiCad 5 and before
+A `.zip` can hold up to 1 GB of files.
+
+### Projects from KiCad 5 and earlier
 
 Add the project's folder or its files: the `.pro`, every `.sch` sheet, the `.kicad_pcb` or older `.brd`, the project's
 libraries (`.lib` and `.pretty`), its `sym-lib-table` and `fp-lib-table`, and the symbol cache, `<name>-cache.lib`.
 
-The symbol cache holds the drawing of every symbol the schematic uses. Without it, symbols from KiCad's libraries have
-no drawing until you run [Update Symbols from Library](schematic-editor.md#update-symbols-from-library-and-change-symbols).
+The symbol cache holds the graphics of every symbol the schematic uses. Without it, symbols from KiCad's libraries have
+no graphics until you run [Update Symbols from Library](schematic-editor.md#update-symbols-from-library-and-change-symbols).
 
 Net classes, design rules, and text settings move into the new project file. In projects from before KiCad 5, symbols
 don't say which library they came from, so they go into a library in the project. The oldest boards' footprints do too.

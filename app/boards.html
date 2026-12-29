@@ -75,7 +75,7 @@
           </label>
           <div class="drop" id="drop">
             <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
-            <span id="drop-text" class="drop-text">Drop a KiCad project folder or <code>.zip</code>, a <code>.kicad_pcb</code>, or another tool's design here</span>
+            <span id="drop-text" class="drop-text">Drop a KiCad project folder or <code>.zip</code>, a <code>.kicad_pcb</code>, or a design from Altium, Eagle, EasyEDA, or another tool</span>
             <span class="pick-buttons">
               <button id="pick-files" type="button">Choose files…</button>
               <button id="pick-folder" type="button">Choose a folder…</button>
@@ -106,7 +106,7 @@
         </form>
         <div id="convert-result" class="convert-result" hidden></div>
         <ul class="upload-notes muted small">
-          <li id="upload-formats">KiCad projects and boards. A project from KiCad 5 or before is brought up to date, and a schematic, a board, or a whole project from Altium, Eagle, EasyEDA, PADS, or another tool is converted to KiCad.</li>
+          <li id="upload-formats">Upload a KiCad project or board. Projects from KiCad 5 or earlier are converted to the current KiCad, and so are schematics, boards, and whole projects from Altium, Eagle, EasyEDA, PADS, and other tools (<a href="/docs/projects#supported-files" target="_blank" rel="noopener">supported files</a>). Add the whole folder or its <code>.zip</code>, so that sheets and libraries come along.</li>
           <li>A project opens with all its schematic sheets beside its board, with cross-probing between them.</li>
           <li>Editors and owners of the organization edit the same live documents. Download KiCad files any time.</li>
         </ul>

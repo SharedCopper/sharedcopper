@@ -47,6 +47,7 @@ export const HELP = {
   "footprint-models": "board-editor#a-parts-3d-models",
   "footprint-checks": "libraries#check-a-footprint-and-clean-up-its-graphics",
   "derived-symbols": "libraries#derived-symbols",
+  "convert-formats": "projects#supported-files",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",
   annotate: "schematic-editor#annotate-schematic",
   erc: "schematic-editor#electrical-rules-checker-erc-and-exclusions",

@@ -228,6 +228,11 @@
   overflow-wrap: anywhere;
 }
 
+.drop.refused {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
 .drop.chosen .drop-text {
   font-weight: 600;
 }
@@ -259,18 +264,40 @@
   gap: 8px 14px;
 }
 
+#upload-status.error {
+  color: var(--danger);
+}
+
 /* (The converted design is in its repository by then: only what KiCad said of it is left to read) */
 .upload-card.converted > :not(.convert-result) {
   display: none;
 }
 
 .card .convert-result h2 {
-  margin: 0 0 8px;
-  font-size: 16px;
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+.convert-result p {
+  margin: 0;
+}
+
+.convert-result .convert-halves {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  list-style: none;
+}
+
+.convert-halves strong {
+  display: inline-block;
+  min-width: 82px;
 }
 
 .card .convert-result h3 {
-  margin: 10px 0 0;
+  margin: 18px 0 0;
   font-size: 13.5px;
   letter-spacing: 0;
   text-transform: none;
@@ -278,7 +305,7 @@
 }
 
 .convert-result .btn {
-  margin-top: 10px;
+  margin-top: 16px;
 }
 
 .convert-result ul {

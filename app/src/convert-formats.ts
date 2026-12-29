@@ -4,6 +4,13 @@
 // page's worker (convert.worker.ts) and the server's (server/src/convert-worker.ts) share, and which
 // files are another tool's.
 
+/** An image as Import Graphics will trace it (GraphicsPreview()): a byte a pixel, 0 where it does. */
+export interface GraphicsPreview {
+  width: number;
+  height: number;
+  level: Uint8Array;
+}
+
 /** The Embind surface of kicad-web-import.mjs (core-harness/src/import_embind.cpp). */
 export interface ImporterModule {
   FS: { mkdirTree(path: string): void; writeFile(path: string, data: string | Uint8Array): void };
@@ -13,8 +20,10 @@ export interface ImporterModule {
   addFile(path: string, data: Uint8Array): void;
   /** The files added, as a KiCad project (core-harness/src/import_project.h). @a options: JSON `{choice?}`. */
   importProject(options: string): string;
-  /** pcbnew's Import Graphics (core-harness/src/import_graphics.h): what its dialog reads of a DXF or SVG file. */
+  /** pcbnew's Import Graphics (core-harness/src/import_graphics.h): what its dialog reads of a DXF, SVG, or image file. */
   graphicsInfo(name: string, data: Uint8Array, settings: string): string;
+  /** The image graphicsInfo() read last, as it will be traced. */
+  graphicsPreview(settings: string): GraphicsPreview;
   /** Import Graphics' items, as pcbnew's clipboard text. */
   importGraphics(name: string, data: Uint8Array, settings: string): string;
 }
@@ -82,8 +91,10 @@ export const OTHER_TOOL_EXTENSIONS = [
   ".prjpcb", ".prj",
 ] as const;
 
-/** Files that aren't a design, but that one uses: libraries, sheet templates, gEDA's symbols and settings, pictures. */
-const COMPANIONS = /(\.(schlib|pcblib|intlib|schdot|sym|fp|bmp|png|jpe?g|gif)|(^|\/)(gafrc|gschemrc|lepton\.conf))$/i;
+/** Files that aren't a design, but that one uses: libraries, sheet templates, gEDA's symbols, pictures. */
+export const COMPANION_EXTENSIONS = [".schlib", ".pcblib", ".intlib", ".schdot", ".sym", ".fp", ".bmp", ".png", ".jpg", ".jpeg", ".gif"] as const;
+/** gEDA's settings. */
+const COMPANION_NAMES = /(^|\/)(gafrc|gschemrc|lepton\.conf)$/i;
 
 /** Whether @a paths hold a KiCad project from before KiCad 6 (`.pro`, `.sch`): the converter brings those up to date.
  *  Its board alone may be a `.kicad_pcb` as today's are. */
@@ -98,22 +109,28 @@ export function isOlderKicadDesign(paths: string[]) {
 }
 
 /** Files that such a project has besides: its settings, libraries, drawing sheets, and 3D models. */
-const OLDER_KICAD =
-  /(\.(pro|lib|dcm|mod|kicad_(pro|pcb|mod|sym|wks|dru)|wrl|wrz|x3d|stp|step|stpz|stepz|igs|iges)|\.(stp|step)\.gz|(^|\/)(sym|fp)-lib-table)$/i;
+export const OLDER_KICAD_EXTENSIONS = [
+  ".pro", ".lib", ".dcm", ".mod", ".kicad_pro", ".kicad_pcb", ".kicad_mod", ".kicad_sym", ".kicad_wks", ".kicad_dru",
+  ".wrl", ".wrz", ".x3d", ".stp", ".step", ".stpz", ".stepz", ".stp.gz", ".step.gz", ".igs", ".iges",
+] as const;
+const LIBRARY_TABLE = /(^|\/)(sym|fp)-lib-table$/i;
+
+const endsIn = (path: string, extensions: readonly string[]) => extensions.some((x) => path.toLowerCase().endsWith(x));
 
 /** Whether @a paths (chosen files, a folder's, or a zip's) may be another tool's design: KiCad's own files go first. */
 export function isOtherToolDesign(paths: string[]) {
   if (paths.some((p) => /\.kicad_(pro|sch|pcb)$/i.test(p))) return false;
-  return paths.some((p) => OTHER_TOOL_EXTENSIONS.some((x) => p.toLowerCase().endsWith(x)));
+  return paths.some((p) => endsIn(p, OTHER_TOOL_EXTENSIONS));
 }
 
 /** Whether the converter has a use for the file at @a path (the rest of a dropped folder stays where it is). @a older:
  *  of an older KiCad project. */
 export const usedInConversion = (path: string, older = false) =>
   /\.zip$/i.test(path) ||
-  (older && OLDER_KICAD.test(path)) ||
-  COMPANIONS.test(path) ||
-  OTHER_TOOL_EXTENSIONS.some((x) => path.toLowerCase().endsWith(x));
+  (older && (endsIn(path, OLDER_KICAD_EXTENSIONS) || LIBRARY_TABLE.test(path))) ||
+  endsIn(path, COMPANION_EXTENSIONS) ||
+  COMPANION_NAMES.test(path) ||
+  endsIn(path, OTHER_TOOL_EXTENSIONS);
 
 /** The importer module's settings and fonts, then its start: what every use of it does first. @a fonts: the files
  *  (the server), or their index, the module fetching a file when a text uses it (a page: fonts.ts). */
@@ -195,7 +212,7 @@ export function convertedDesign(
   if (reply.schematic?.ok) return { kind: "project", files };
   const own = (ext: string) => files.find((f) => f.path.toLowerCase().endsWith(ext) && !f.path.includes("/"))?.file ?? null;
   const pcb = own(".kicad_pcb");
-  if (!pcb) throw new Error("the converter made no board");
+  if (!pcb) throw new Error("The converter made no board file.");
   return { kind: "board", pcb, pro: own(".kicad_pro"), dru: own(".kicad_dru") };
 }
 
@@ -203,5 +220,5 @@ export function convertedDesign(
 export function importFailure(reply: ImportReply): string {
   const said = [reply.schematic, reply.board].flatMap((half) => (half && !half.ok ? [half.error || half.report?.errors.join(" ")] : []));
   if (reply.error) said.unshift(reply.error);
-  return [...new Set(said.filter(Boolean))].join(" ") || "KiCad's importers gave no reason.";
+  return [...new Set(said.filter(Boolean))].join(" ") || "KiCad gave no reason. Check the original file, or export it again.";
 }

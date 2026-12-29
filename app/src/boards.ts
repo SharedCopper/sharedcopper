@@ -12,8 +12,9 @@ import "./feedback/errors";
 
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
 import { conversionNotes, convertHere, hasNotes, zipNames, type DesignFile } from "./convert";
-import { convertedDesign, importFailure, isOlderKicadDesign, isOtherToolDesign, OTHER_TOOL_EXTENSIONS, summaryOf, usedInConversion, type ImportChoice, type ImportSummary } from "./convert-formats";
+import { COMPANION_EXTENSIONS, convertedDesign, importFailure, isOlderKicadDesign, isOtherToolDesign, OLDER_KICAD_EXTENSIONS, OTHER_TOOL_EXTENSIONS, summaryOf, usedInConversion, type ImportChoice, type ImportSummary } from "./convert-formats";
 import type { InvitationForMe, Me, RepoList, RepoSummary } from "./account-types";
+import { helpUrl } from "./help";
 import { icon } from "./icons";
 import { inDesignBlock } from "./libraries";
 import { accountMenu, loadMe, loginUrl } from "./pages/menu";
@@ -582,6 +583,13 @@ const filesInput = $<HTMLInputElement>("files");
 const folderInput = $<HTMLInputElement>("folder");
 const submit = $<HTMLButtonElement>("submit");
 const uploadStatus = $("upload-status");
+/** What the upload is doing, or (@a failed) why it stopped. */
+function tell(text: string, failed = false) {
+  uploadStatus.classList.toggle("error", failed);
+  uploadStatus.setAttribute("role", failed ? "alert" : "status");
+  uploadStatus.textContent = text;
+}
+
 let chosen: Chosen[] = [];
 /** The files in the chosen zips, by the zip (choose()). */
 const zipped = new Map<File, string[]>();
@@ -628,7 +636,7 @@ function showSubmit() {
   submit.disabled = k.kind === "none";
   submit.textContent = k.kind === "convert" ? "Convert and open" : "Upload and open";
   $("convert").hidden = k.kind !== "convert";
-  $("convert-label").textContent = k.kind === "convert" && k.older ? "Bring up to date" : "Convert to KiCad";
+  $("convert-label").textContent = k.kind === "convert" && k.older ? "Convert to the current KiCad" : "Convert to KiCad";
   $("convert-design").hidden = k.kind !== "convert" || !designs.length;
 }
 
@@ -638,7 +646,7 @@ function showStart() {
   $("drop").hidden = empty;
   $("upload-formats").hidden = empty;
   $("convert-result").hidden = true;
-  uploadStatus.textContent = "";
+  tell("");
   showSubmit();
 }
 
@@ -674,7 +682,8 @@ async function choose(list: Chosen[]) {
   showSubmit();
   $("drop").classList.toggle("chosen", k.kind !== "none");
   $("convert-result").hidden = true;
-  uploadStatus.textContent = "";
+  tell("");
+  $("drop").classList.toggle("refused", k.kind === "none");
   $("drop-text").textContent =
     k.kind === "zip"
       ? `Project zip: ${k.zip.name}`
@@ -683,8 +692,9 @@ async function choose(list: Chosen[]) {
         : k.kind === "board"
           ? `Board ${k.pcb.name}${k.pro ? ` + ${k.pro.name}` : " (no .kicad_pro: default design rules)"}`
           : k.kind === "convert"
-            ? `${k.older ? "From KiCad 5 or before" : "To convert"}: ${namesOf(k.files)}`
-            : "That's not a KiCad project or board, or another tool's design. Choose a project folder or .zip, a .kicad_pcb, or another tool's files.";
+            ? `${k.older ? "From KiCad 5 or earlier" : "To convert"}: ${namesOf(k.files)}`
+            : "There's no design here that SharedCopper can read. Choose a KiCad project folder or .zip, a .kicad_pcb, or another tool's files. ";
+  if (k.kind === "none") $("drop-text").append(h("a", { href: helpUrl("convert-formats"), target: "_blank", text: "Supported files" }));
 }
 
 /** A folder's name with how many files, or the files' names. */
@@ -716,8 +726,8 @@ function chooseWhere(next: Where, focus = false) {
   }
   $("convert-hint").textContent =
     next === "browser"
-      ? "Converted in this browser: the original files are not uploaded, only the converted KiCad files. First use downloads the converter and KiCad's fonts (about 12 MB)."
-      : "The original files are uploaded and converted in memory; only the converted KiCad files are kept.";
+      ? "Your original files stay on this device. Only the converted KiCad files are uploaded. The first conversion downloads the converter and KiCad's fonts (about 12 MB)."
+      : "Your original files are uploaded and converted in memory. Only the converted KiCad files are kept.";
   try {
     localStorage.setItem(WHERE_KEY, next);
   } catch {
@@ -733,7 +743,7 @@ for (const b of whereButtons) {
     chooseWhere(b.dataset.where === "browser" ? "server" : "browser", true);
   });
 }
-filesInput.accept = `${filesInput.accept},.pro,.lib,${OTHER_TOOL_EXTENSIONS.join(",")}`;
+filesInput.accept = `${filesInput.accept},${[...OLDER_KICAD_EXTENSIONS, ...OTHER_TOOL_EXTENSIONS, ...COMPANION_EXTENSIONS].join(",")}`;
 
 // ---- which design, when the files hold several (an EasyEDA Pro project's boards): asked once the converter has looked
 
@@ -744,7 +754,7 @@ let design = "";
 function askDesign(found: ImportChoice[]) {
   designs = found;
   design = (found.find((d) => d.schematic && d.board) ?? found[0]).id;
-  const label = `${found.length} designs in these files. Choose one to convert.`;
+  const label = `${found.length} designs found. Choose one to convert.`;
   $("convert-design-label").textContent = label;
   const { el } = segmented(
     label,
@@ -760,7 +770,7 @@ function askDesign(found: ImportChoice[]) {
   );
   el.classList.add("stacked");
   $("convert-designs").replaceChildren(el);
-  uploadStatus.textContent = "";
+  tell("Choose a design, then click Convert and open.");
   showSubmit();
   el.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
 }
@@ -793,10 +803,10 @@ async function convert(files: DesignFile[], form: FormData) {
   if (where === "server") {
     appendFiles(form, files);
     if (choice !== undefined) form.append("choice", choice);
-    uploadStatus.textContent = "Uploading and converting on the server…";
+    tell("Uploading and converting on the server…");
     added = await post("/api/convert", form);
   } else {
-    const reply = await convertHere(files, choice, (text) => (uploadStatus.textContent = text));
+    const reply = await convertHere(files, choice, tell);
     if (reply.choices) return askDesign(reply.choices);
     if (!reply.ok) throw new Error(importFailure(reply));
     const out = convertedDesign(reply);
@@ -807,21 +817,24 @@ async function convert(files: DesignFile[], form: FormData) {
       if (out.pro) form.append("pro", out.pro, out.pro.name);
       if (out.dru) form.append("dru", out.dru, out.dru.name);
     }
-    uploadStatus.textContent = `Uploading the converted ${out.kind}…`;
-    added = { ...(await post(out.kind === "project" ? "/api/projects" : "/api/boards", form)), converted: summaryOf(reply) };
+    tell(`Uploading the converted ${out.kind}…`);
+    const sent = await post(out.kind === "project" ? "/api/projects" : "/api/boards", form).catch((err) => {
+      throw new Error(`The design was converted, but its upload failed: ${(err as Error).message}`, { cause: "upload" });
+    });
+    added = { ...sent, converted: summaryOf(reply) };
   }
   if (added.choices) return askDesign(added.choices);
   const { converted } = added;
-  if (!converted || !hasNotes(converted)) {
+  if (!converted || !hasNotes(converted, !!choice)) {
     location.href = added.url!;
     return;
   }
   const open = h("a", { className: "btn primary", href: added.url!, text: converted.schematic?.ok ? "Open the project" : "Open the board" });
   const result = $("convert-result");
-  result.replaceChildren(h("h2", { text: `${converted.name} is converted` }), ...conversionNotes(converted), open);
+  result.replaceChildren(...conversionNotes(converted), open);
   result.hidden = false;
   $("upload-card").classList.add("converted");
-  uploadStatus.textContent = "";
+  tell("");
   open.focus();
 }
 
@@ -849,6 +862,9 @@ async function readEntry(entry: FileSystemEntry, out: Chosen[]) {
 }
 
 const drop = $("drop");
+drop.addEventListener("click", (e) => {
+  if (!(e.target as Element).closest("button, input, a")) filesInput.click();
+});
 drop.addEventListener("dragover", (e) => {
   e.preventDefault();
   drop.classList.add("over");
@@ -863,7 +879,7 @@ drop.addEventListener("drop", (e) => {
     const out: Chosen[] = [];
     void Promise.all(entries.map((x) => readEntry(x, out)))
       .then(() => choose(out))
-      .catch((err) => (uploadStatus.textContent = `Couldn't read the folder: ${err}`));
+      .catch((err) => tell(`Couldn't read the folder: ${err}`, true));
   } else if (e.dataTransfer?.files.length) {
     void choose([...e.dataTransfer.files].map((file) => ({ file, path: "" })));
   }
@@ -872,7 +888,7 @@ drop.addEventListener("drop", (e) => {
 /** Make the empty project named in the form, and open it. */
 async function createEmpty(org: string, folder: string[]) {
   submit.disabled = true;
-  uploadStatus.textContent = "Creating the project…";
+  tell("Creating the project…");
   try {
     const res = await fetch("/api/projects", {
       method: "POST",
@@ -883,7 +899,7 @@ async function createEmpty(org: string, folder: string[]) {
     if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
     location.href = body.url;
   } catch (err) {
-    uploadStatus.textContent = `Couldn't create the project: ${(err as Error).message}`;
+    tell(`Couldn't create the project: ${(err as Error).message}`, true);
     submit.disabled = false;
   }
 }
@@ -907,7 +923,8 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
     try {
       await convert(k.files, form);
     } catch (err) {
-      uploadStatus.textContent = `Conversion failed: ${(err as Error).message}`;
+      const { message, cause } = err as Error;
+      tell(cause === "upload" ? message : `Conversion failed: ${message}`, true);
       submit.disabled = false;
     }
     return;
@@ -922,14 +939,14 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
     form.append("pcb", k.pcb, k.pcb.name);
     if (k.pro) form.append("pro", k.pro, k.pro.name);
   }
-  uploadStatus.textContent = k.kind === "board" ? "Uploading and checking the board…" : "Uploading and checking the project…";
+  tell(k.kind === "board" ? "Uploading and checking the board…" : "Uploading and checking the project…");
   try {
     const res = await fetch(url, { method: "POST", body: form });
     const body = (await res.json()) as { url?: string; error?: string };
     if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
     location.href = body.url;
   } catch (err) {
-    uploadStatus.textContent = `Upload failed: ${(err as Error).message}`;
+    tell(`Upload failed: ${(err as Error).message}`, true);
     submit.disabled = false;
   }
 });

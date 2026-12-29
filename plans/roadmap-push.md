@@ -180,7 +180,30 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] a. Patches 0168 to 0170 (importers apart; the schematic import job on its own; both jobs take a source project's libraries and netlist, and the footprints are linked to their symbols), the driver, `importProject()` in the module, `core-harness import`
 - [x] b. The home page and the server: files, folders, and zips; which board; the report of what didn't come along
 - [x] c. Older KiCad projects (`import_kicad.cpp`, `UpgradeSchematic()`)
-- [ ] The guide, tests (against `kicad-cli import`), a step in the gate, and a Gemini review
+- [x] The guide, tests (against `kicad-cli import`), a step in the gate, and a Gemini review
+- [ ] The gate, merge
+
+## M16: utilities
+
+What the code showed (2026-12-29): KiCad's `master` has no separate Image Converter any more. Import Graphics reads images too (black and white at a threshold, then traced: `BITMAP_IMPORT_PLUGIN`), in boards, footprints, symbols, schematics, and drawing sheets, and an image already on a board or sheet has Convert Image to Outlines. So the Image Converter here is our Import Graphics, not a new page. A project already downloads as a zip and a zip uploads as a project: that is KiCad's Archive and Unarchive.
+
+### Decisions in M16
+
+- The image's preview is what will be traced, drawn by KiCad's own code in the importer module, and it follows the slider while it moves.
+- Threshold and Invert colors show only for an image; the DXF settings show only for a DXF. KiCad greys them out.
+- Templates come from KiCad's own template library, at the version the build pins, beside the symbols and footprints. "Template" is a third choice under Start from on the New repository page.
+- The PCB Calculator waits for M18.
+
+### Steps
+
+- [ ] a. Images in Import Graphics, on boards and in footprints: threshold, invert, preview, and a size whose ratio can be unlocked
+- [ ] b. Import Graphics in the symbol editor and on schematics
+- [ ] c. Convert Image to Outlines, for an image on a board or a sheet
+- [ ] d. New from template
+- [ ] e. Archive and unarchive: check that the zip holds the whole project, and that KiCad's own archive uploads
+- [ ] f. A project's own drawing sheet shows in its editors and exports, and is chosen in page settings
+- [ ] g. The drawing sheet editor
+- [ ] The guide, tests, gate steps, and a Gemini review
 - [ ] The gate, merge
 
 ## Findings

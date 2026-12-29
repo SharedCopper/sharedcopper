@@ -190,7 +190,8 @@ void IMPORT_SOURCES::unzip()
                     unpacked += zip.LastRead();
 
                     if( unpacked > MAX_UNPACKED )
-                        THROW_IO_ERROR( wxS( "The zip holds more than 1 GB of files." ) );
+                        THROW_IO_ERROR( wxS( "This .zip unpacks to more than 1 GB. Leave out what isn't part of the design, "
+                                             "such as build outputs, and try again." ) );
                 }
             }
         }
@@ -287,7 +288,7 @@ wxString IMPORT_SOURCES::inFolder( const wxString& aFolder, const wxString& aSte
 
 void IMPORT_SOURCES::missing( const wxString& aNamed )
 {
-    m_reporter.Report( wxString::Format( wxS( "The project names '%s', which isn't among the files." ), aNamed ),
+    m_reporter.Report( wxString::Format( wxS( "The project names '%s', which wasn't among the files you added." ), aNamed ),
                        RPT_SEVERITY_WARNING );
 }
 

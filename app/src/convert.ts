@@ -41,42 +41,54 @@ export async function convertHere(files: DesignFile[], choice: string | undefine
   return new Promise<ImportReply>((resolve, reject) => {
     worker.onmessage = (e: MessageEvent<ConvertMessage>) => {
       const m = e.data;
-      if ("progress" in m) progress(m.progress === "loading" ? "Downloading KiCad's importers…" : "Converting in this browser…");
+      if ("progress" in m) progress(m.progress === "loading" ? "Downloading the converter…" : "Converting in this browser…");
       else if ("reply" in m) resolve(m.reply);
       else reject(new Error(m.error));
     };
-    worker.onerror = (e) => reject(new Error(e.message || "the converter stopped"));
+    worker.onerror = (e) => reject(new Error(e.message || "The converter stopped. Try again, or convert on the server."));
     const base = new URL(import.meta.env.BASE_URL, location.href).href;
     worker.postMessage({ files: sources, choice, base } satisfies ConvertRequest, sources.map((s) => s.data.buffer as ArrayBuffer));
   }).finally(() => worker.terminate());
 }
 
-/** Whether the person converting has something to read before the design opens. */
-export function hasNotes(s: ImportSummary) {
+/** Whether the person converting has something to read before the design opens. @a chosen: they picked this design of
+ *  several, so that the others' files weren't used is no news. */
+export function hasNotes(s: ImportSummary, chosen: boolean) {
   const halves = [s.schematic, s.board].filter((half) => half !== null);
-  return s.notes.length > 0 || s.unused.length > 0 || halves.some((half) => !half.ok || !!half.report?.warnings.length || !!half.report?.errors.length);
+  return s.notes.length > 0 || (s.unused.length > 0 && !chosen) || halves.some((half) => !half.ok || !!half.report?.warnings.length || !!half.report?.errors.length);
 }
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+type Counts = NonNullable<ImportHalf["report"]>["statistics"];
 const notesList = (notes: string[]) => h("ul", {}, ...notes.map((n) => h("li", { text: n })));
 
-function halfNotes(title: string, half: ImportHalf | null, counts: (s: NonNullable<ImportHalf["report"]>["statistics"]) => string) {
-  if (!half) return [];
-  const notes = [...(half.report?.errors ?? []), ...(half.report?.warnings ?? [])];
-  if (!half.ok) {
-    const why = half.error ? [half.error] : notes;
-    return [h("h3", { text: `${title}: not converted` }), notesList(why.length ? why : ["KiCad's importer gave no reason."])];
-  }
-  const from = half.report ? ` from ${half.report.source_format}` : "";
-  return [h("h3", { text: `${title}${from}: ${counts(half.report?.statistics ?? {})}` }), ...(notes.length ? [notesList(notes)] : [])];
-}
+const said = (half: ImportHalf) => [...(half.report?.errors ?? []), ...(half.report?.warnings ?? [])];
 
 /** What was converted, and what KiCad said about it. */
 export function conversionNotes(s: ImportSummary): HTMLElement[] {
+  const halves = [
+    { title: "Schematic", half: s.schematic, counts: (n: Counts) => `${count(n.symbols ?? 0, "symbol")} on ${count(n.sheets ?? 0, "sheet")}` },
+    { title: "Board", half: s.board, counts: (n: Counts) => `${count(n.footprints ?? 0, "footprint")} and ${count(n.tracks ?? 0, "track")}` },
+  ].flatMap(({ title, half, counts }) => (half ? [{ title, half, counts }] : []));
+  const failed = halves.filter(({ half }) => !half.ok).map(({ title }) => title.toLowerCase());
+  const section = (title: string, notes: string[]) => (notes.length ? [h("h3", { text: title }), notesList(notes)] : []);
   return [
-    ...halfNotes("Schematic", s.schematic, (n) => `${count(n.symbols ?? 0, "symbol")} on ${count(n.sheets ?? 0, "sheet")}`),
-    ...halfNotes("Board", s.board, (n) => `${count(n.footprints ?? 0, "footprint")}, ${count(n.tracks ?? 0, "track")}`),
-    ...(s.notes.length ? [h("h3", { text: "Libraries and files" }), notesList(s.notes)] : []),
-    ...(s.unused.length ? [h("h3", { text: "Not part of this design" }), notesList(s.unused)] : []),
+    h("h2", { text: failed.length ? `${s.name}: the ${failed.join(" and the ")} couldn't be converted` : `${s.name} is converted` }),
+    h("p", { className: "muted", text: "Your repository is ready. These notes are shown only here." }),
+    h(
+      "ul",
+      { className: "convert-halves" },
+      ...halves.map(({ title, half, counts }) => {
+        const from = half.report && half.report.source_format !== "KiCad" ? `, from ${half.report.source_format}` : "";
+        return h("li", {}, h("strong", { text: title }), ` ${half.ok ? `${counts(half.report?.statistics ?? {})}${from}` : "Not converted"}`);
+      }),
+    ),
+    ...halves.flatMap(({ title, half }) => {
+      if (half.ok) return section(`${title} notes`, said(half));
+      const why = half.error ? [half.error] : said(half);
+      return section(`Why the ${title.toLowerCase()} wasn't converted`, why.length ? why : ["KiCad gave no reason. Check the original file, or export it again."]);
+    }),
+    ...section("Libraries and files", s.notes),
+    ...section("Files of other designs, not converted", s.unused),
   ];
 }

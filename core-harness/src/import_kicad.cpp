@@ -174,7 +174,7 @@ private:
 
         if( from.IsEmpty() )
         {
-            m_notes.Report( wxString::Format( wxS( "The library '%s' (%s) isn't among the files." ), aRow.Nickname(),
+            m_notes.Report( wxString::Format( wxS( "The library '%s' (%s) wasn't among the files you added." ), aRow.Nickname(),
                                               wxFileName( named ).GetFullName() ),
                             RPT_SEVERITY_WARNING );
             return false;
@@ -207,7 +207,7 @@ private:
 
         if( !ok )
         {
-            m_notes.Report( wxString::Format( wxS( "The library '%s' could not be converted." ),
+            m_notes.Report( wxString::Format( wxS( "The library '%s' couldn't be converted." ),
                                               wxFileName( from ).GetFullName() ),
                             RPT_SEVERITY_WARNING );
             return false;
@@ -272,7 +272,7 @@ std::unique_ptr<BOARD> loadBoard( const wxString& aPath, PROJECT& aProject, REPO
             aPath, isLegacyBoard( aPath ) ? PCB_IO_MGR::LEGACY : PCB_IO_MGR::KICAD_SEXP, &aProject, options );
 
     if( !board )
-        THROW_IO_ERROR( wxS( "The board could not be read." ) );
+        THROW_IO_ERROR( wxS( "The board couldn't be read. Check that its file isn't damaged." ) );
 
     if( board->m_LegacyDesignSettingsLoaded && !board->m_LegacyCopperEdgeClearanceLoaded )
         board->GetDesignSettings().m_CopperEdgeClearance = edgeClearance( *board );
@@ -390,9 +390,10 @@ void noteUnlinked( const SHAREDCOPPER::SCH_UPGRADE& aUpgrade, REPORTER& aNotes )
     if( n > 5 )
         names << wxString::Format( wxS( ", and %d more" ), n - 5 );
 
-    aNotes.Report( wxString::Format( wxS( "These symbols have no drawing yet, because neither the project's libraries nor "
-                                          "its symbol cache ('%s-cache.lib') came with them: %s. If KiCad's libraries "
-                                          "have them, Update Symbols from Library brings them back." ),
+    aNotes.Report( wxString::Format( wxS( "These symbols have no graphics, because neither the project's libraries nor "
+                                          "'%s-cache.lib' was among the files you added: %s. Convert the project again "
+                                          "with that file, or run Update Symbols from Library in the schematic if "
+                                          "KiCad's own libraries have them." ),
                                      wxFileName( aUpgrade.input ).GetName(), names ),
                    RPT_SEVERITY_WARNING );
 }
@@ -471,7 +472,7 @@ void SHAREDCOPPER::UpgradeKicadProject( const IMPORT_DESIGN& aDesign, const wxSt
         if( UpgradeSchematic( upgrade, aProject, aReporter, &error ) )
         {
             aReply["schematic"] = { { "ok", true },
-                                    { "report", report( "KiCad 5 or before", { { "symbols", upgrade.symbols },
+                                    { "report", report( "KiCad 5 or earlier", { { "symbols", upgrade.symbols },
                                                                                { "sheets", upgrade.sheets } } ) } };
             noteUnlinked( upgrade, aNotes );
 
@@ -492,12 +493,12 @@ void SHAREDCOPPER::UpgradeKicadProject( const IMPORT_DESIGN& aDesign, const wxSt
                                     { "tracks", board->Tracks().size() - vias },
                                     { "vias", vias },
                                     { "zones", board->Zones().size() } };
-        const char*  format = isLegacyBoard( aDesign.board ) ? "KiCad 3 or before" : "KiCad";
+        const char*  format = isLegacyBoard( aDesign.board ) ? "KiCad 3 or earlier" : "KiCad";
         wxString     out = pcb.GetFullPath();
 
         if( BOARD_LOADER::SaveBoard( out, *board ) )
             aReply["board"] = { { "ok", true }, { "report", report( format, statistics ) } };
         else
-            aReply["board"] = failed( wxS( "The board could not be written." ) );
+            aReply["board"] = failed( wxS( "The converted board couldn't be saved." ) );
     }
 }

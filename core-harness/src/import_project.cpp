@@ -116,7 +116,7 @@ LIBRARIES convertLibraries( const IMPORT_DESIGN& aDesign, const wxString& aOutDi
 
     auto failed = [&]( const wxString& aPath )
     {
-        aNotes.Report( wxString::Format( wxS( "The library '%s' could not be converted." ),
+        aNotes.Report( wxString::Format( wxS( "The library '%s' couldn't be converted." ),
                                          wxFileName( aPath ).GetFullName() ),
                        RPT_SEVERITY_WARNING );
     };
@@ -179,7 +179,7 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
     PROJECT* project = mgr.GetProject( pro.GetFullPath() );
 
     if( !project )
-        THROW_IO_ERROR( wxS( "A project for the import could not be made." ) );
+        THROW_IO_ERROR( wxS( "KiCad couldn't make a project for the design." ) );
 
     struct UNLOAD
     {
@@ -238,7 +238,8 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
 
             if( !haveNetlist )
             {
-                aNotes.Report( wxString::Format( wxS( "The board keeps its own net names: %s" ), error ),
+                aNotes.Report( wxString::Format( wxS( "The board's nets couldn't be matched to the schematic (%s), so they keep their "
+                                                      "original names. Check them with Update PCB from Schematic." ), error ),
                                RPT_SEVERITY_WARNING );
             }
         }
@@ -286,7 +287,7 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
         project->GetProjectFile().GetBoards() = { { KIID(), pcb.GetFullName() } };
 
     if( !mgr.SaveProject( pro.GetFullPath(), project ) )
-        aNotes.Report( wxS( "The project file could not be saved." ), RPT_SEVERITY_WARNING );
+        aNotes.Report( wxS( "The project file (.kicad_pro) couldn't be saved." ), RPT_SEVERITY_WARNING );
 
     aReply["ok"] = true;
 
@@ -356,9 +357,12 @@ std::string SHAREDCOPPER::ImportProject( const std::string& aInDir, const std::s
         {
             const std::vector<wxString>& files = sources.Files();
 
-            reply["error"] = files.size() == 1 ? "None of KiCad's importers recognizes '"
-                                                         + utf8( sources.Relative( files.front() ) ) + "'."
-                                               : "None of KiCad's importers recognizes these files.";
+            reply["error"] = files.size() == 1
+                                     ? "'" + utf8( sources.Relative( files.front() ) )
+                                               + "' isn't a design that KiCad can read. Check that its format is "
+                                                 "supported, or export it again from its original tool."
+                                     : "None of these files is a design that KiCad can read. Check that their format is "
+                                       "supported, or add the whole project folder.";
         }
         else if( chosen == designs.size() )
         {
