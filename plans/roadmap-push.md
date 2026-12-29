@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-28): **M12 d is being built.** Branch `t3/sharedcopper-build-out-the-rest-of-the`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d to f and M13 a to e are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). Next: M13 f. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -21,11 +21,11 @@ This file says what is left, in what order, and what the code showed. The detail
 
 Checked against the code on 2026-12-28.
 
-1. **M12 d: library browsers, Save as copy, Edit in Library, the footprint chooser for symbols.** Not started before this thread. Steps below.
-2. **M12 e: design blocks.** They sit on groups, which our editors can't make yet, so groups come first. Steps below.
-3. **M12 f: organizations' libraries.** Steps below.
+1. **M12 d: library browsers, Save as copy, Edit in Library, the footprint chooser for symbols.** Written; its gate is half done. Steps below.
+2. **M12 e: design blocks.** Written, with the groups they sit on. Steps below.
+3. **M12 f: organizations' libraries.** Written. Steps below.
 4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, and the wall of library warnings in a first DRC are written. Left: the page crash in the history test, which happens only in the Linux test container (four runs on Windows were fine). The test now prints the crash's code.
-5. **M13: the 3D viewer.** The models module, the pinned models, and the server's 3D exports exist. Left: the canvas in the page, and Export 3D there.
+5. **M13: the 3D viewer.** The view, Render Image, and Export 3D are written. Left: the footprint properties' models, and presence. Steps below.
 6. **M14: the Gerber viewer.** Nothing yet.
 7. **M17: imports.** Boards of other tools convert (`server/src/convert.ts`, `app/src/convert-formats.ts`). Left: schematics and whole projects, and older formats KiCad reads.
 8. **M16: utilities.** Nothing yet: Image Converter, the drawing sheet editor, New from template, archive and unarchive. The PCB Calculator goes on M18.
@@ -80,12 +80,13 @@ A design block is a named piece of a design that can be placed again: a sheet's 
 
 ### Steps
 
-- [ ] e1. Groups on a board: Group, Ungroup, Add to Group, Remove from Group, enter and leave, the name, and copy and paste of groups (closes the ISSUES.md entry)
-- [ ] e2. Groups on a sheet: as ops first, then the same actions
-- [ ] e3. Design block libraries: the third library table, in the same dialog, resolver, and storage as the other two
-- [ ] e4. The Design Blocks panel in both editors: search, preview, place (as a group, as loose items, or on a sheet as a sheet), save the selection or the whole sheet or board as a block, update a block, its properties, delete it
-- [ ] e5. A placed block's layout: Apply Design Block Layout on a board's group, and its link through Update PCB
-- [ ] The guide, a Gemini review, the gate, merge. e1 and e2 merge on their own, since groups are useful without blocks.
+- [x] e1. Groups on a board: Group, Ungroup, Add to Group, Remove from Group, enter and leave, the name, and copy and paste of groups (closes the ISSUES.md entry)
+- [x] e2. Groups on a sheet: as ops first, then the same actions
+- [x] e3. Design block libraries: the third library table, in the same dialog, resolver, and storage as the other two
+- [x] e4. The Design Blocks panel in both editors: search, preview, place (as a group, as loose items, or on a sheet as a sheet), save the selection or the whole sheet or board as a block, update a block, its properties, delete it
+- [x] e5. A placed block's layout: Apply Design Block Layout on a board's group, and its link through Update PCB
+- [x] The guide, and a Gemini review
+- [ ] The gate, merge
 
 ## M12 f: organizations' libraries
 
@@ -105,8 +106,9 @@ A shared organization has library tables and libraries of its own, for every pro
 
 - [x] Written: core, server, page, guide, and tests (`scripts/library-tables/smoke.sh` case `org`, `server/test/owned-libs-test.ts`, `drc-libraries-test.ts`, `app/test/org-libraries.mjs`)
 - [x] What the published core can run passes on this machine (2026-12-28): the tab, saving and its conflict, who may do what, the library's page with two people, Save a Copy
-- [ ] The core built, and every step on it
-- [ ] A Gemini review, the gate, merge
+- [x] The core built (on this machine), and every step on it
+- [x] A Gemini review
+- [ ] The gate, merge
 
 ## M13: the 3D viewer
 
@@ -119,25 +121,33 @@ A shared organization has library tables and libraries of its own, for every pro
 - **Where it is:** a third view, beside Board and Schematic, and beside the board in Split. For a board alone, Board and 3D. Alt+3 as in KiCad. No new page.
 - **Live:** an edit by anyone shows in 3D a moment later. Selecting a part in one view selects it in the other.
 - three.js loads only when 3D is opened.
+- **Render Image runs in the page's own core**, the raytracer stepped in slices so that the page stays live, with no work for the server. It is made at twice the size and scaled down, instead of with KiCad's own anti-aliasing, up to 24 MP and 8192 px; larger ones (4K) are made at their size with it.
+- **Export 3D loads the core with OpenCASCADE only when it's used** (decided 2026-12-07 in [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md)), in a worker of its own. Closing the dialog ends the worker: a file with all the copper takes up to 2 GB, and wasm memory never shrinks.
+- **What goes in a file is kept apart for exact formats and for meshes:** STEP, BREP, and XAO start with the board's body and parts, GLB, STL, and PLY also with copper, silkscreen, and mask. VRML, U3D, and 3D PDF are left out: the exporter for the first isn't in the core, and browsers and most programs no longer read the others.
+- **The STEP file next to a VRML model is always taken** (kicad-cli's `--subst-models`), without a switch. A VRML model without one goes in mesh formats only, and the dialog says which parts that is.
 
 ### Steps
 
-- [ ] a. The core's scene of a board (`boardScene`), with a native smoke against KiCad's demos
-- [ ] b. Models as GLB, made by the server's job worker, and the page's way to them
-- [ ] c. The view: camera, standard views, perspective and orthographic, layers, model filters, selection, live updates, touch
-- [ ] d. Render Image: KiCad's raytracer from the current camera, to a PNG
-- [ ] e. Export 3D: STEP, STL, GLB, VRML, and the others, from the board's Export dialog
+- [x] a. The core's scene of a board (`boardScene`), with a native smoke against KiCad's demos
+- [x] b. Models as GLB, made by the server's job worker, and the page's way to them; a project's own, and those inside a board
+- [x] c. The view: camera, standard views, perspective and orthographic, layers, model filters, selection, live updates, touch
+- [x] d. Copy, Save, and Render Image: KiCad's raytracer from the current camera, to a PNG
+- [x] e. Export 3D: STEP, GLB, STL, PLY, BREP, and XAO, from the ⋯ menu and the 3D view
 - [ ] f. The footprint properties' list of models, with offset, rotation, and scale, shown in 3D
 - [ ] g. Others' presence in 3D
-- [ ] The guide, a Gemini review, the gate, merge (a to c first, then d to g)
+- [x] The guide for a to e, and a Gemini review of a to c
+- [ ] A Gemini review of d and e
+- [ ] The gate, merge (a to e first, then f and g)
 
 ## Findings
 
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
-- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on a branch from `m12c-web` (0159 is the last patch).
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0166 is the last patch).
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.
+- **A page can only use the threads its pool was made with** (`PTHREAD_POOL_SIZE_STRICT=2`), where node starts more as they're asked for. OpenCASCADE's own pool takes one per processor besides KiCad's, and then waited forever for threads that never started: a GLB with copper hung the page. `pcb_exports_3d.cpp` now caps it at KiCad's count, and the module's pool has room for both.
+- **"Page crashed" from Playwright can be the test's own time limit** ending the browser. The step was waiting for a download while the dialog said what was wrong. The 3D test now fails with the dialog's text.
 
 ## Open questions for Cameron
 

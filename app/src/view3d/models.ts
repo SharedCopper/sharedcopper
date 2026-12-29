@@ -4,66 +4,7 @@
 
 import type { Mesh } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-
-/** Where a model is fetched from, or why it can't be. */
-export type ModelSource = { url: string; library: boolean } | { problem: string };
-
-/** The variables KiCad's library models are named with (server/src/models.ts LIBRARY_MODEL_VARS). */
-const LIBRARY_VAR = /^(?:KICAD\d+_3DMODEL_DIR|KISYS3DMOD)$/;
-const NAMED = /^\$[{(]([^})]+)[})][/\\]*(.*)$/;
-
-/** "a/./b/../c" as "a/c", or null when it leaves the folder it starts in. */
-function within(path: string): string | null {
-  const out: string[] = [];
-  for (const s of path.split(/[/\\]+/)) {
-    if (s === "" || s === ".") continue;
-    if (s !== "..") out.push(s);
-    else if (out.pop() === undefined) return null;
-  }
-  return out.join("/");
-}
-
-/** A file embedded in a footprint or its board: what it holds, as a hash, and a footprint that uses it. */
-export interface Embedded {
-  hash: string;
-  footprint: string;
-}
-
-/** Where models are looked for: the project whose files a board's own models are, and the board (null: there is none). */
-export interface ModelPlace {
-  project: string | null;
-  board: string | null;
-}
-
-const EMBED = "kicad-embed://";
-
-/** Where the model a footprint names @a file is: KiCad's library, the project's files, or in the board itself. */
-export function modelSource(file: string, { project, board }: ModelPlace, embedded?: Embedded): ModelSource {
-  const library = (path: string): ModelSource => ({ url: `/api/models3d/${path.split("/").map(encodeURIComponent).join("/")}`, library: true });
-  const own = (path: string | null): ModelSource => {
-    if (path === null) return { problem: "It is outside the project's folder" };
-    if (!project) return { problem: "This board isn't in a project, so its own model files aren't here" };
-    return { url: `/api/projects/${encodeURIComponent(project)}/models3d?path=${encodeURIComponent(path)}`, library: false };
-  };
-  if (file.startsWith(EMBED)) {
-    if (!embedded || !board) return { problem: "Neither the footprint nor the board has a file of this name embedded" };
-    const query = new URLSearchParams({ footprint: embedded.footprint, name: file.slice(EMBED.length), v: embedded.hash });
-    return { url: `/api/boards/${encodeURIComponent(board)}/models3d?${query}`, library: false };
-  }
-  const named = NAMED.exec(file);
-  if (named) {
-    const path = within(named[2]);
-    if (named[1] === "KIPRJMOD") return own(path);
-    if (!LIBRARY_VAR.test(named[1])) return { problem: `The path variable ${named[1]} isn't set here` };
-    if (path === null || path.split("/").length !== 2) return { problem: "KiCad's 3D model library has no such model" };
-    return library(path);
-  }
-  if (/^(?:[A-Za-z]:|[/\\]|~)/.test(file)) return { problem: "It is a file on someone's computer" };
-  const path = within(file);
-  // (as KiCad's older boards name them: a path in the library, with nothing before it)
-  if (path && /^[^/]+\.3dshapes\/[^/]+$/.test(path)) return library(path);
-  return own(path);
-}
+import { modelSource, type Embedded, type ModelPlace } from "./model-source";
 
 /** A model that isn't there, or can't be read: @a retry when that may pass. */
 export class ModelProblem extends Error {

@@ -6,6 +6,7 @@
 //  - a scene the renders made is used instead of the file
 //  - a name that ends in .wrl finds the library's .step; one the library doesn't have isn't asked for again
 //  - a file no loader reads says why, and isn't tried again; one that ends the thread doesn't take the next with it
+//  - the file itself (Export 3D), a STEP one before the VRML one asked for
 //  - the library being out of reach is an error, not "no such model"
 //
 //   node --test server/test/model-glb-test.ts
@@ -79,6 +80,21 @@ test("library names: .wrl finds .step, a missing one is asked for once, and only
   for (const path of ["A.3dshapes/readme.txt", "../x.3dshapes/One.step", "A.3dshapes/b/One.step", "One.step"]) assert.equal(await glbs.library(path), null, path);
   assert.equal(asked.length, 1);
   await assert.rejects(glbs.library("A.3dshapes/Down.step"), (e: Error) => !(e instanceof ModelError) && /out of reach/.test(e.message));
+});
+
+test("the file itself: a STEP one is preferred to the VRML one asked for", async () => {
+  files["A.3dshapes/Both.wrl"] = "mesh";
+  files["A.3dshapes/Both.step"] = "solid";
+  files["A.3dshapes/Mesh.wrl"] = "mesh only";
+  const got = async (path: string, solid?: boolean) => {
+    const f = await glbs.libraryFile(path, solid);
+    return f && [f.name, new TextDecoder().decode(f.data)];
+  };
+  assert.deepEqual(await got("A.3dshapes/Both.wrl"), ["A.3dshapes/Both.wrl", "mesh"]);
+  assert.deepEqual(await got("A.3dshapes/Both.wrl", true), ["A.3dshapes/Both.step", "solid"]);
+  assert.deepEqual(await got("A.3dshapes/Mesh.wrl", true), ["A.3dshapes/Mesh.wrl", "mesh only"]);
+  assert.deepEqual(await got("A.3dshapes/Two.wrl", true), ["A.3dshapes/Two.step", "two"]);
+  assert.equal(await got("A.3dshapes/Never.wrl", true), null);
 });
 
 test("a file that doesn't load says why, and the next one still does", async () => {

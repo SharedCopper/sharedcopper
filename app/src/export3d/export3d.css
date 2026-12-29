@@ -1,0 +1,116 @@
+/* Export 3D (dialog.ts) */
+.export3d-dialog {
+  width: min(640px, 94vw);
+}
+
+/* (The options scroll; how the export goes and its buttons stay) */
+.export3d-dialog form,
+.export3d-dialog form > .dlg-stack {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.export3d-dialog form {
+  max-height: calc(92vh - 36px);
+}
+
+.export3d-dialog form > *,
+.export3d-form ~ * {
+  flex: none;
+}
+
+.export3d-dialog form > .dlg-stack,
+.export3d-form {
+  flex: 0 1 auto;
+}
+
+.export3d-form {
+  min-height: 0;
+  overflow: auto;
+}
+
+.export3d-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.export3d-columns > fieldset {
+  align-content: start;
+}
+
+.export3d-text {
+  width: 100%;
+  min-width: 0;
+}
+
+.export3d-more > summary {
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.export3d-more[open] {
+  display: grid;
+  gap: 10px;
+}
+
+.export3d-more[open] > summary {
+  color: var(--text);
+}
+
+/* (Its line is kept, so nothing moves when an export starts) */
+.export3d-foot {
+  display: grid;
+  gap: 6px;
+  min-height: 24px;
+  font-variant-numeric: tabular-nums;
+}
+
+.export3d-result:empty {
+  display: none;
+}
+
+.export3d-result {
+  display: grid;
+  gap: 6px;
+  max-height: 30vh;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  font-size: 12px;
+}
+
+.export3d-title {
+  font-weight: 650;
+}
+
+.export3d-result ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.export3d-result li {
+  display: grid;
+  gap: 1px;
+}
+
+.export3d-file {
+  padding-left: 10px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .export3d-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

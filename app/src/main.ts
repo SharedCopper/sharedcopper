@@ -55,6 +55,7 @@ import { tooltipsOf } from "./tooltip";
 import { LoadingScreen, projectParts } from "./loading";
 import { Views, type ViewMode } from "./views";
 import type { ViewState } from "./viewstate";
+import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
 import type { SceneFootprint } from "./view3d/scene";
 
@@ -736,6 +737,27 @@ function pick3d(footprint: SceneFootprint | null, add: boolean) {
   }
 }
 
+const place3d = () => ({ project: feedbackProject?.id ?? null, board: boardSession?.doc ?? null });
+/** What a picture or a 3D file of the board is named after. */
+const boardFileName = () =>
+  document.title
+    .replace(/ · SharedCopper$/, "")
+    .replace(/[\\/:*?"<>|]+/g, "-")
+    .replace(/\.kicad_pcb$/, "") || "board";
+
+let export3d: Export3DDialog | null = null;
+async function openExport3d() {
+  try {
+    if (!export3d) {
+      const { Export3DDialog } = await import("./export3d/dialog");
+      export3d ??= new Export3DDialog({ client, place: place3d, name: boardFileName, selected: () => selected3d, say: status });
+    }
+    export3d.open();
+  } catch (e) {
+    status(`Export 3D didn't load: ${(e as Error).message}`);
+  }
+}
+
 async function open3d() {
   if (pane3d || loading3d) return;
   loading3d = true;
@@ -745,12 +767,9 @@ async function open3d() {
       client,
       stage: stage3d,
       panel: $("view3d-options"),
-      place: () => ({ project: feedbackProject?.id ?? null, board: boardSession?.doc ?? null }),
-      name: () =>
-        document.title
-          .replace(/ · SharedCopper$/, "")
-          .replace(/[\\/:*?"<>|]+/g, "-")
-          .replace(/\.kicad_pcb$/, "") || "board",
+      place: place3d,
+      name: boardFileName,
+      exportFile: () => void openExport3d(),
       say: status,
       // (An edit's own number, once the server has given it one, is the one it was waiting for: the sum stays)
       version: () => `${boardsOpened}/${boardSession ? boardSession.serverSeq + boardSession.pendingCount : 0}`,
@@ -1028,7 +1047,7 @@ function failed(err: unknown, what: string) {
 }
 
 // ---- The page's document menu (⋯ in the toolbar): Board Setup…, Find…, Net Inspector, Edit Track & Via Properties…, Edit Text and Graphics Properties…,
-// Fabrication Outputs… and Link MCAD tool… (a live board), Manage Symbol and Footprint Libraries… and Update Files… (a project), Delete board… or Delete project…
+// Fabrication Outputs…, Export 3D…, and Link MCAD tool… (a live board), Manage Symbol and Footprint Libraries… and Update Files… (a project), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
@@ -1098,7 +1117,12 @@ function openDocMenu() {
         ...(placementAreas ? [{ id: "placement-areas", label: "Generate Placement Rule Areas…" }] : []),
       ],
       [
-        ...(fabOutputs ? [{ id: "fab-outputs", label: "Fabrication Outputs…" }] : []),
+        ...(fabOutputs
+          ? [
+              { id: "fab-outputs", label: "Fabrication Outputs…" },
+              { id: "export-3d", label: "Export 3D…" },
+            ]
+          : []),
         ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
       ],
       [
@@ -1145,6 +1169,7 @@ function openDocMenu() {
       else if (id === "teardrops") void teardrops?.open();
       else if (id === "cleanup") void cleanup?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
+      else if (id === "export-3d") void openExport3d();
       else if (id === "mcad") mcad?.openLink();
       else if (id === "share") void shareDialog?.open();
       else if (id === "repo-settings" && repoInfo) location.href = `${repoInfo.url}/-/settings`;
@@ -1320,4 +1345,4 @@ loadMe().then(
   (e) => console.error("feedback: who is signed in is unknown:", e),
 );
 
-installTestHooks({ client, ready, openUrl, getView: () => view, get3d: () => pane3d, views, themes });
+installTestHooks({ client, ready, openUrl, getView: () => view, get3d: () => pane3d, getExport3d: () => export3d, views, themes });

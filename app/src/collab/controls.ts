@@ -362,3 +362,13 @@ export function row(...children: HTMLElement[]) {
   r.append(...children);
   return r;
 }
+
+/** A control with its label beside it. */
+export function labelled(label: string, control: HTMLElement) {
+  const id = uid("label");
+  const l = Object.assign(document.createElement("span"), { id, className: "dlg-label", textContent: label });
+  control.setAttribute("aria-labelledby", id);
+  const r = row(l, control);
+  r.classList.add("dlg-labelled");
+  return r;
+}

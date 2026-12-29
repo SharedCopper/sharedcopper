@@ -6,8 +6,7 @@
  * commands, made as kicad_cli.cpp makes them, send the "3d" job, which KiCad's PCB_EXPORT_JOBS::
  * JobExportStep runs (KiCad patch 0099) with KiCad's STEP exporter on the loaded board. The board's models are
  * read from where KiCad's path resolver finds them, as kicad-cli reads them: the host writes them into the core's
- * filesystem first. Linked into the executable itself, so its static object registers. Compiled against pcbnew's
- * headers (no OpenCASCADE ones: only the exporter's own sources need them).
+ * filesystem first. Linked into the executable itself, so its static object registers.
  */
 
 #include "pcb_exports.h"
@@ -15,6 +14,9 @@
 #include <cli/command_pcb_export_3d.h>
 #include <jobs/job_export_pcb_3d.h>
 #include <pcb_export_jobs.h>
+#include <thread_pool.h>
+
+#include <OSD_ThreadPool.hxx>
 
 namespace
 {
@@ -41,6 +43,9 @@ struct REGISTER_3D_EXPORTS
                     name,
                     [name, format]
                     {
+                        // As many threads for OpenCASCADE as KiCad has: by itself it takes one for each processor,
+                        // and in a page, which can't start them all, it would wait for the rest forever
+                        OSD_ThreadPool::DefaultPool( static_cast<int>( GetKiCadThreadPool().get_thread_count() ) );
                         return std::make_unique<CLI::PCB_EXPORT_3D_COMMAND>( name, name, format );
                     },
                     "3d", &PCB_EXPORT_JOBS::JobExportStep );

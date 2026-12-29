@@ -14,6 +14,7 @@ import type { CoreClient } from "./client";
 import type { FrameEvent, Renderer, SheetInfo, ViewerOptions } from "./protocol";
 import type { ThemeController } from "./theme";
 import type { BoardView } from "./view";
+import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
 import type { Views } from "./views";
 
@@ -25,6 +26,7 @@ interface Hooks {
   themes?: ThemeController;
   /** The 3D view, once it was shown. */
   get3d?(): Pane3D | null;
+  getExport3d?(): Export3DDialog | null;
   views?: Views;
 }
 

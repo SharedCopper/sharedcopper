@@ -160,24 +160,25 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mcpRoute, type McpHost } from "./mcp.ts";
 import { existsSync, mkdirSync, readFileSync, writeSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { PlanRequest } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { openData } from "./data.ts";
 import { withDoc } from "./doc-host.ts";
 import { JobRunner, type PcbExportOptions, type SchExportKind } from "./jobs.ts";
-import { ModelError, ModelGlbs, type ModelGlb } from "./model-glb.ts";
+import { sha256 } from "./blobs.ts";
+import { ModelError, ModelGlbs, type ModelFile, type ModelGlb } from "./model-glb.ts";
 import { BoardRenderer, modelsBuildId, Packages3D, readModelsLock, SceneCache } from "./models.ts";
 import { freeroutingFromEnv } from "./router/freerouting.ts";
 import { metricsPortFromEnv, metricsServer } from "./metrics.ts";
 import { Routers, type AutorouteOptions, type Router } from "./router/router.ts";
 import { sharedCopperRouterFromEnv } from "./router/sharedcopper.ts";
 import { availableParallelism } from "node:os";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzip } from "node:zlib";
 import { checkGit, DbGitCommitStore, FileGitBridge, GIT_BRANCH } from "./git.ts";
 import { ProjectGitSource } from "./git-source.ts";
 import { Thumbnails } from "./thumbnails.ts";
@@ -850,6 +851,38 @@ async function sendModel(req: IncomingMessage, res: ServerResponse, get: () => P
   res.end(req.method === "HEAD" ? undefined : body);
 }
 
+const gzipped = promisify(gzip);
+
+/** A 3D model's own file (model-glb.ts, ?file=1), or why there is none. */
+async function sendModelFile(req: IncomingMessage, res: ServerResponse, get: () => Promise<ModelFile | null>, cache: Record<string, string>) {
+  if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+  let file: ModelFile | null;
+  try {
+    file = await get();
+  } catch (e) {
+    console.warn(`3D model ${req.url}: ${(e as Error).message}`);
+    return json(res, 503, { error: "The 3D model library can't be reached right now." }, { "Retry-After": "60", "Cache-Control": "no-store" });
+  }
+  if (!file) return json(res, 404, { error: "no such model" });
+  const headers = {
+    ...isolation,
+    ...cache,
+    ETag: `"${sha256(file.data)}-file"`,
+    Vary: "Accept-Encoding",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Type": "application/octet-stream",
+    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(posix.basename(file.name))}`,
+  };
+  if (req.headers["if-none-match"] === headers.ETag) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  const zip = /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
+  const body = zip ? await gzipped(file.data) : file.data;
+  res.writeHead(200, { ...headers, ...(zip ? { "Content-Encoding": "gzip" } : {}), "Content-Length": String(body.length) });
+  res.end(req.method === "HEAD" ? undefined : body);
+}
+
 async function dataHeaders(repo: Repo | null, immutable = false) {
   return repo && access ? repoHeaders(access, repo, immutable) : cacheHeaders("private");
 }
@@ -1227,7 +1260,9 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
     if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
     const name = query.get("name") ?? "";
     const data = isModelFile(name) ? doc.embeddedModel(query.get("footprint") ?? "", name) : null;
-    return sendModel(req, res, async () => data && modelGlbs!.glb(name, data), { "Cache-Control": "private, max-age=31536000, immutable" });
+    const cache = { "Cache-Control": "private, max-age=31536000, immutable" };
+    if (query.get("file")) return sendModelFile(req, res, async () => data && { name, data }, cache);
+    return sendModel(req, res, async () => data && modelGlbs!.glb(name, data), cache);
   }
 
   // Agents' proposals (B5 review; mcp.ts): GET lists them; POST .../<pid>/plan previews one (a History plan),
@@ -1806,6 +1841,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     const data = isModelFile(path) ? ((await projects.file(id, path)) ?? (await gitBridge?.file(id, `refs/heads/${GIT_BRANCH}`, path))?.bytes ?? null) : null;
     // (Asked for again each time, a 304 while it's the same: the file can change)
     const cache = { ...(await dataHeaders(repo)), "Cache-Control": `${repo?.visibility === "public" ? "public" : "private"}, no-cache` };
+    if (query.get("file")) return sendModelFile(req, res, async () => data && { name: path, data }, cache);
     return sendModel(req, res, async () => data && modelGlbs!.glb(path, data), cache);
   }
 
@@ -2061,7 +2097,10 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   // KiCad's library's 3D models: the same for everyone, and a file changes only with models.lock
   if (parts[0] === "api" && parts[1] === "models3d" && parts.length === 4) {
     if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
-    return sendModel(req, res, () => modelGlbs!.library(`${parts[2]}/${parts[3]}`), { "Cache-Control": "public, max-age=86400" });
+    const path = `${parts[2]}/${parts[3]}`;
+    const cache = { "Cache-Control": "public, max-age=86400" };
+    if (url.searchParams.get("file")) return sendModelFile(req, res, () => modelGlbs!.libraryFile(path, true), cache);
+    return sendModel(req, res, () => modelGlbs!.library(path), cache);
   }
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
   if (parts[0] === "api" && parts[1] === "convert" && parts.length === 2) return convertApi(req, res);

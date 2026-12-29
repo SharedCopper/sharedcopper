@@ -106,6 +106,8 @@ export interface BoardFiles {
 
 /** A footprint's 3D model as the board's 3D view finds it (core-harness/src/model_scenes.h PcbModels). */
 export interface PcbModel {
+  /** The footprint's KIID. */
+  footprint: string;
   reference: string;
   /** As the footprint names it. */
   model: string;

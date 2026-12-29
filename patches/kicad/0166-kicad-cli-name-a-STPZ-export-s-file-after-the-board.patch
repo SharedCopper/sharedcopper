@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 01:50:50 -0800
+Subject: [PATCH] kicad-cli: name a STPZ export's file after the board
+
+`kicad-cli pcb export stpz` without --output failed with "Unknown export
+format": the switch that picks the default file's extension had no case for
+it.
+
+Assisted-by: Claude Code
+---
+ pcbnew/exporters/step/pcb_export_jobs_3d.cpp | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/pcbnew/exporters/step/pcb_export_jobs_3d.cpp b/pcbnew/exporters/step/pcb_export_jobs_3d.cpp
+index d4b4a29a0f88f00ad229df80582c875013a0797c..ce3852a1b3c60d049bf72cab135e9101b7ecae83 100644
+--- a/pcbnew/exporters/step/pcb_export_jobs_3d.cpp
++++ b/pcbnew/exporters/step/pcb_export_jobs_3d.cpp
+@@ -61,6 +61,7 @@ int PCB_EXPORT_JOBS::JobExportStep( JOB* aJob )
+         {
+         case JOB_EXPORT_PCB_3D::FORMAT::VRML: fn.SetExt( FILEEXT::VrmlFileExtension ); break;
+         case JOB_EXPORT_PCB_3D::FORMAT::STEP: fn.SetExt( FILEEXT::StepFileExtension ); break;
++        case JOB_EXPORT_PCB_3D::FORMAT::STEPZ: fn.SetExt( FILEEXT::StepZFileAbrvExtension ); break;
+         case JOB_EXPORT_PCB_3D::FORMAT::BREP: fn.SetExt( FILEEXT::BrepFileExtension ); break;
+         case JOB_EXPORT_PCB_3D::FORMAT::XAO: fn.SetExt( FILEEXT::XaoFileExtension ); break;
+         case JOB_EXPORT_PCB_3D::FORMAT::GLB: fn.SetExt( FILEEXT::GltfBinaryFileExtension ); break;

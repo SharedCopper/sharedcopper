@@ -2147,6 +2147,57 @@ body.showing-3d .layers-section {
   overflow-wrap: anywhere;
 }
 
+/* How far a dialog's work is (--done: 0 to 1) */
+.dlg-progress {
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  opacity: 0;
+  background: var(--border-subtle);
+  transition: opacity 0.15s;
+}
+
+.dlg-progress.is-on {
+  opacity: 1;
+}
+
+.dlg-progress::before {
+  content: "";
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(var(--done, 0));
+  transform-origin: left;
+  transition: transform 0.2s linear;
+}
+
+/* (Going on, with no telling how far it is) */
+.dlg-progress.is-unknown::before {
+  width: 35%;
+  transform: none;
+  transition: none;
+  animation: dlg-progress 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes dlg-progress {
+  to {
+    transform: translateX(186%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dlg-progress.is-unknown::before {
+    width: 100%;
+    animation-name: dlg-progress-still;
+  }
+
+  @keyframes dlg-progress-still {
+    to {
+      opacity: 0.4;
+    }
+  }
+}
+
 .dlg-error {
   font-size: 12px;
   color: var(--danger);
@@ -4647,12 +4698,12 @@ dialog::backdrop {
   width: min(560px, 94vw);
 }
 
-.fab-row {
+.dlg-labelled {
   grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
   align-items: center;
 }
 
-.fab-label {
+.dlg-label {
   font-size: 12px;
   color: var(--muted);
 }
@@ -4663,7 +4714,7 @@ dialog::backdrop {
 }
 
 @media (max-width: 480px) {
-  .fab-row {
+  .dlg-labelled {
     grid-template-columns: 1fr;
   }
 }

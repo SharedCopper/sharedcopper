@@ -108,6 +108,7 @@ core-harness/src/text_properties.cpp -> pcb-drawing footprint-editor
 core-harness/src/reference_image_properties.cpp -> pcb-drawing footprint-editor
 core-harness/src/import_graphics.cpp -> import-graphics pcb-drawing footprint-editor
 core-harness/src/constraint_steps.* -> constraints
+core-harness/src/pcb_exports_3d.cpp -> view3d pcb-exports @corpus
 core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus
 core-harness/src/cvpcb.cpp -> cvpcb
 core-harness/src/lib_tables.* -> library-tables cvpcb project-sync sch-symbols exchange library-loop org-libraries
@@ -150,6 +151,7 @@ app/src/library/browse.ts -> library-loop
 app/src/library/library-tree.ts -> library-loop
 app/src/library/** -> library-editor footprint-editor
 app/src/view3d/** -> view3d
+app/src/export3d/** -> view3d
 app/src/views.ts -> view3d project viewstate layout sch-collab
 app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop

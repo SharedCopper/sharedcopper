@@ -129,7 +129,8 @@ std::string SHAREDCOPPER::PcbModels( int aBoard )
             if( expanded.IsAbsolute() )
                 expanded.Normalize( wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE );
 
-            models.push_back( { { "reference", std::string( fp->GetReference().utf8_str() ) },
+            models.push_back( { { "footprint", std::string( fp->m_Uuid.AsString().utf8_str() ) },
+                                { "reference", std::string( fp->GetReference().utf8_str() ) },
                                 { "model", std::string( model.m_Filename.utf8_str() ) },
                                 { "expanded", std::string( expanded.GetFullPath( wxPATH_UNIX ).utf8_str() ) },
                                 { "path", pathUtf8 },
@@ -137,8 +138,12 @@ std::string SHAREDCOPPER::PcbModels( int aBoard )
         }
     }
 
+    // (as KiCad's Export 3D Model finds the board's center)
+    const VECTOR2I center = board->ComputeBoundingBox( true, true ).GetCenter();
+
     return json{ { "ok", true },
                  { "projectDir", std::string( board->GetProject()->GetProjectPath().utf8_str() ) },
+                 { "center", { center.x, center.y } },
                  { "models", models } }
             .dump();
 }

@@ -23,8 +23,8 @@
  *                                 "data" (base64)}]}: `kicad-cli pcb export <command>` with its options
  *                                 (pcb_exports.h; the job may change the board: run it on a copy); "render"
  *                                 is `kicad-cli pcb render`
- *   pcbModels(h)                  -> JSON {"ok", "projectDir", "models": [{"reference", "model", "expanded",
- *                                 "path", "scene"}]}: the
+ *   pcbModels(h)                  -> JSON {"ok", "projectDir", "center", "models": [{"footprint", "reference",
+ *                                 "model", "expanded", "path", "scene"}]}: the
  *                                 footprints' 3D models as the raytracer resolves them, and the scene file
  *                                 each needs in the folder named by SHAREDCOPPER_3D_SCENES (model_scenes.h)
  *   stats(h), selfCheck(), version()

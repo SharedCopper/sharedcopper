@@ -33,8 +33,8 @@ std::string ModelSceneName( const std::string& aModelPath );
 
 /// The models of a loaded board's footprints as the 3D view resolves them (the raytracer's own loop:
 /// create_scene.cpp), for the host to provide scenes for before a render.
-/// @return JSON {"ok", "error"?, "projectDir" (the board's project folder, with a trailing slash), "models":
-///         [{"reference", "model" (as written), "expanded" (its variables expanded: where the file would be, absolute
+/// @return JSON {"ok", "error"?, "projectDir" (the board's project folder, with a trailing slash), "center" ([x, y] of
+///         the board's outline, nm), "models": [{"footprint" (KIID), "reference", "model" (as written), "expanded" (its variables expanded: where the file would be, absolute
 ///         or relative to the project), "path" (the file found; "" when not found), "scene" (ModelSceneName of the
 ///         file; "" when not found)}]}
 std::string PcbModels( int aBoard );

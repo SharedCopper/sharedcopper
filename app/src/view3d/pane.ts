@@ -11,8 +11,10 @@ import { icon, type IconName } from "../icons";
 import { attachTooltip } from "../tooltip";
 import type { StandardView } from "./camera";
 import { ViewCube } from "./cube";
-import { type ModelPlace, Models, RETRY_MS } from "./models";
-import { copyPng, RenderDialog, saveBlob } from "./render-dialog";
+import type { ModelPlace } from "./model-source";
+import { Models, RETRY_MS } from "./models";
+import { saveBlob } from "../save-blob";
+import { copyPng, RenderDialog } from "./render-dialog";
 import { readScene, type SceneFootprint } from "./scene";
 import { Board3D, HALF_ANGLE, SHOWN, type CameraState, type Grid, type ModelsState, type Projection, type Shown } from "./view";
 
@@ -33,6 +35,8 @@ export interface Pane3DOptions {
   place(): ModelPlace;
   /** The board's name, for the images made of it. */
   name(): string;
+  /** Opens Export 3D. */
+  exportFile(): void;
   /** Says how something went, in the status bar. */
   say(text: string): void;
   /** Changes when the board does. */
@@ -101,7 +105,7 @@ export class Pane3D {
     buttons.className = "buttons-3d";
     buttons.append(this.button("home", "Default view", "Home", () => this.view?.look("home")), this.button("flip", "Turn the board over", "F", () => this.view?.flip()));
     this.menu = new PopupMenu(stage);
-    const images: HTMLButtonElement = this.button("image", "Image of the board", "", () => this.imageMenu(images));
+    const images: HTMLButtonElement = this.button("image", "Images and 3D files", "", () => this.imageMenu(images));
     images.setAttribute("aria-haspopup", "menu");
     buttons.append(images);
     this.tools.append(buttons);
@@ -174,16 +178,18 @@ export class Pane3D {
     const at = button.getBoundingClientRect();
     this.menu.open({
       at: { x: at.right - host.left, y: at.bottom - host.top + 6 },
-      label: "Image of the board",
+      label: "Images and 3D files",
       items: [
         { id: "copy", label: "Copy Image", icon: "copy", disabled: !view },
         { id: "save", label: "Save Image", icon: "download", disabled: !view },
         "separator",
         { id: "render", label: "Render Image…", icon: "image", disabled: !view },
+        { id: "export", label: "Export 3D…", icon: "download", disabled: !view },
       ],
       returnFocus: button,
       onChoose: (id) => {
         if (id === "render") this.renderImage();
+        else if (id === "export") this.opts.exportFile();
         else void this.picture(id === "copy");
       },
     });

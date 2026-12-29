@@ -19,6 +19,7 @@
 //   D12 a browser without WebGL is told so
 //   D13 models of the project's own and embedded ones: one that's missing appears once the project has it
 //   D14 an image of the board: Save Image, and Render Image (the preview, a size, a background, Save, Copy)
+//   D15 Export 3D: a mesh and exact shapes, what is in them, their origin, the models left out, and Esc
 //
 //   node view3d.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
 //                   --out <dir> [--only "D1|D3"]
@@ -28,7 +29,7 @@ import { createServer } from "node:http";
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import { zstdCompressSync } from "node:zlib";
+import { gunzipSync, zstdCompressSync } from "node:zlib";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -469,7 +470,7 @@ try {
     const tapped = await waitFor("the tap selects", async () => (await selected(phone))[0] === part.id);
     const wide = await ev(phone, () => document.documentElement.scrollWidth);
     await phone.page.screenshot({ path: join(out, "phone.png") });
-    await phone.page.getByRole("button", { name: "Image of the board" }).tap();
+    await phone.page.getByRole("button", { name: "Images and 3D files" }).tap();
     await phone.page.tap('.popup-menu [data-id="render"]');
     await phone.page.waitForFunction(() => !window.sharedcopper.get3d().renderDialog.busy, null, { timeout: 60000 });
     const fits = await ev(phone, () => {
@@ -564,7 +565,7 @@ try {
     await show(p, "3d");
     await key(p, "Home");
     const menu = async (id) => {
-      await p.page.getByRole("button", { name: "Image of the board" }).click();
+      await p.page.getByRole("button", { name: "Images and 3D files" }).click();
       await p.page.click(`.popup-menu [data-id="${id}"]`);
     };
     /** An image's size, the color of its corner, and the box of what is drawn, as shares of it. */
@@ -652,6 +653,123 @@ try {
         "Esc ends it": stopped,
       },
       { plain, drawn, small, clip, began, refused, kept },
+    );
+    await p.ctx.close();
+  }
+
+  // ---- D15
+  if (runs("D15")) {
+    const p = await open("Eve");
+    const dialog = p.page.locator("#export-3d");
+    const show3d = async () => {
+      await p.page.click("#doc-menu-btn");
+      await p.page.click('.popup-menu [data-id="export-3d"]');
+      await dialog.waitFor();
+    };
+    const pick = (option, value) => dialog.locator(`[data-option="${option}"] [data-value="${value}"]`).click();
+    const has = (option) => dialog.locator(`[data-option="${option}"]`).getAttribute("aria-checked");
+    const flip = (option) => dialog.locator(`[data-option="${option}"]`).click();
+    const press = () => dialog.getByRole("button", { name: "Export", exact: true }).click();
+    const saved = async () => {
+      // (The download, or what the dialog says instead)
+      const said = dialog.getByRole("alert").filter({ hasText: /./ });
+      const refused = said.waitFor({ timeout: 180000 }).then(async () => Promise.reject(new Error(`the export: ${await said.textContent()}`)));
+      const [d] = await Promise.all([Promise.race([p.page.waitForEvent("download", { timeout: 180000 }), refused]), press()]);
+      refused.catch(() => {});
+      const file = join(out, `export-${Date.now()}-${d.suggestedFilename()}`);
+      await d.saveAs(file);
+      return { name: d.suggestedFilename(), data: await readFile(file) };
+    };
+    /** The box of a binary STL, mm. */
+    const stlBox = (b) => {
+      const min = [1e9, 1e9, 1e9];
+      const max = [-1e9, -1e9, -1e9];
+      for (let i = 84; i + 50 <= b.length; i += 50)
+        for (let v = 12; v < 48; v += 4) {
+          const at = ((v - 12) / 4) % 3;
+          const n = b.readFloatLE(i + v);
+          min[at] = Math.min(min[at], n);
+          max[at] = Math.max(max[at], n);
+        }
+      return { min, max };
+    };
+    const layers = ["tracks", "pads", "zones", "silkscreen", "soldermask"];
+
+    await show3d();
+    const solid = await Promise.all(["body", ...layers].map(has));
+    await pick("format", "glb");
+    const mesh = await Promise.all(["body", ...layers].map(has));
+    const nobody = await dialog.locator('[data-option="parts"] [data-value="selected"]').isDisabled();
+    const glb = await saved();
+    const left = await waitFor("what is left out is listed", async () => (await dialog.locator(".export3d-result").textContent()).includes(MISSING));
+    const said = {
+      result: await dialog.locator(".export3d-result").textContent(),
+      status: await dialog.getByRole("status").textContent(),
+      close: await dialog.locator(".dlg-actions button").first().textContent(),
+    };
+    await p.page.screenshot({ path: join(out, "export.png") });
+
+    // The board's body alone, about its center, then about a place on the sheet
+    await pick("format", "stl");
+    for (const l of layers) await flip(l);
+    await pick("parts", "none");
+    const centered = stlBox((await saved()).data);
+    const closed = await waitFor("it closes", async () => !(await dialog.isVisible()));
+    await show3d();
+    const kept = [await dialog.locator('[data-option="format"] [aria-checked="true"]').textContent(), await has("tracks")];
+    await pick("origin", "custom");
+    await dialog.locator('input[data-option="x"]').fill("100");
+    await dialog.locator('input[data-option="y"]').fill("50");
+    const moved = stlBox((await saved()).data);
+    await show3d();
+    await flip("body");
+    await press();
+    const empty = await waitFor("nothing to export is said", async () => /Choose something/.test(await dialog.getByRole("alert").textContent()));
+    await flip("body");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    // A compressed STEP file of one part, selected in 3D
+    await show(p, "3d");
+    const one = await ev(p, () => window.sharedcopper.get3d().board3d.footprints.find((f) => f.models.length && !f.reference.startsWith("RV")).id);
+    await ev(p, (id) => window.sharedcopper.collab.tool.select([id]), one);
+    await p.page.getByRole("button", { name: "Images and 3D files" }).click();
+    await p.page.click('.popup-menu [data-id="export"]');
+    const chosen = await dialog.locator('[data-option="parts"] [data-value="selected"]').textContent();
+    await pick("parts", "selected");
+    await pick("format", "step");
+    await dialog.getByText("More options").click();
+    await flip("compressed");
+    const zipped = await saved();
+    const exact = gunzipSync(zipped.data).toString("latin1");
+    const vrml = await waitFor("the VRML model is said", async () => /VRML/.test(await dialog.locator(".export3d-result").textContent()));
+    await pick("format", "glb");
+    await press();
+    const going = await waitFor("it is made", () => ev(p, () => window.sharedcopper.getExport3d().isBusy));
+    await p.page.keyboard.press("Escape");
+    const ended = await waitFor("Esc ends it", async () => !(await dialog.isVisible()));
+
+    const size = (b) => b.max.map((v, i) => v - b.min[i]);
+    const middle = (b) => b.max.map((v, i) => (v + b.min[i]) / 2);
+    const near = (a, b, by) => a.every((v, i) => Math.abs(v - b[i]) <= by);
+    step(
+      "D15 Export 3D",
+      {
+        "exact shapes start with the body only": String(solid) === "true,false,false,false,false,false",
+        "a mesh, with the copper, silkscreen, and mask": String(mesh) === "true,true,true,true,true,true",
+        "Selected needs a selection": nobody,
+        "a GLB file": glb.name === `${PROJECT}.glb` && glb.data.subarray(0, 4).toString() === "glTF" && glb.data.length > 100000,
+        "the missing model is named, once saved": left && /RV\d/.test(said.result) && said.status.startsWith(`Saved ${PROJECT}.glb`) && said.close === "Close",
+        "the board's center is the origin": near(middle(centered).slice(0, 2), [0, 0], 0.05) && size(centered)[2] > 1.4 && size(centered)[2] < 1.8,
+        "with nothing left out, it closes": closed,
+        "its settings are kept": String(kept) === "STL,false",
+        "another origin moves it": near(size(moved), size(centered), 0.01) && !near(middle(moved).slice(0, 2), [0, 0], 1),
+        "nothing to export is refused": empty,
+        "a selected part": chosen === "Selected (1)",
+        "a compressed STEP file": zipped.name === `${PROJECT}.stpz` && exact.startsWith("ISO-10303-21"),
+        "VRML models don't go in it, which is said": vrml,
+        "Esc ends an export": going && ended,
+      },
+      { solid, mesh, said, centered, moved, kept, chosen, names: [glb.name, zipped.name], bytes: [glb.data.length, zipped.data.length] },
     );
     await p.ctx.close();
   }

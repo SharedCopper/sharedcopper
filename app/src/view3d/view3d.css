@@ -232,29 +232,6 @@
   background: repeating-conic-gradient(color-mix(in srgb, var(--text) 9%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
 }
 
-.render-progress {
-  height: 3px;
-  border-radius: 2px;
-  overflow: hidden;
-  opacity: 0;
-  background: var(--border-subtle);
-  transition: opacity 0.15s;
-}
-
-.render-progress.is-on {
-  opacity: 1;
-}
-
-.render-progress::before {
-  content: "";
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  transform: scaleX(var(--done, 0));
-  transform-origin: left;
-  transition: transform 0.2s linear;
-}
-
 .render-status {
   font-variant-numeric: tabular-nums;
 }

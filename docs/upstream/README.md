@@ -102,6 +102,8 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   fractured (a `gr_poly` holds one outline), so one drawn or imported with arcs saves with corners instead.
 - **0103** 3D export's mesh formats (GLB, PLY, STL) tessellate at a fixed 0.14 mm and 30° ("We could make this a
   tunable parameter"); `--mesh-deflection` and `--mesh-angle` make a file smaller when it must fit a limit.
+- **0166** `kicad-cli pcb export stpz` without `--output` fails with "Unknown export format": the switch that names the
+  default file after the board has no case for it.
 - **0104** `PACKED_RTREE`'s Hilbert bulk load sorts with `std::sort` and no tie-break, so items with equal Hilbert
   values are visited in an order that depends on the standard library: DRC places a marker on a different
   colliding piece on Linux (libstdc++) than with libc++ (macOS, wasm).

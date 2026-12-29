@@ -37,7 +37,8 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { directionOf, distanceTo, ease, fitDistance, flipped, nearestTurn, POLE, toCamera, VIEWS, type Box3, type Direction, type StandardView, type Vec3 } from "./camera";
-import { type Embedded, ModelProblem, type Models } from "./models";
+import type { Embedded } from "./model-source";
+import { ModelProblem, type Models } from "./models";
 import { extrude, ringGroups, type BoardScene, type Faces, type MeshData, type Rgba, type SceneFootprint, type ScenePart } from "./scene";
 
 export type Projection = "perspective" | "orthographic";

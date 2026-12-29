@@ -7,6 +7,7 @@ import { Entry, fieldset, row, Segmented, Switch } from "../collab/controls";
 import { DialogShell } from "../collab/dialog-shell";
 import { icon } from "../icons";
 import type { BoardRenderImage, BoardRenderOptions } from "../protocol";
+import { saveBlob } from "../save-blob";
 import type { Models } from "./models";
 import { MAX_PIXELS, MAX_SIDE, MIN_SIDE, packModels, renderBoard } from "./render";
 import type { SceneFootprint } from "./scene";
@@ -60,16 +61,6 @@ export function pictureAngle(halfAngle: number, view: { width: number; height: n
   return Math.atan(Math.tan(halfAngle) * Math.max(1, narrower));
 }
 
-/** Save @a blob as a file. */
-export function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = Object.assign(document.createElement("a"), { href: url, download: name });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
 /** Copy a PNG that is still being made: asked for right away, while the click counts as the user's. */
 export function copyPng(png: Promise<Blob>): Promise<void> {
   if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") return Promise.reject(new Error("This browser can't copy images. Save the image instead."));
@@ -113,7 +104,7 @@ export class RenderDialog {
     this.canvas.setAttribute("aria-label", "Preview of the image");
     this.frame.className = "render-frame";
     this.frame.append(this.canvas);
-    this.bar.className = "render-progress";
+    this.bar.className = "dlg-progress";
     this.bar.setAttribute("role", "progressbar");
     this.bar.setAttribute("aria-label", "Rendering");
     this.status.className = "dlg-note render-status";

@@ -565,6 +565,7 @@ if( EMSCRIPTEN )
     add_dependencies( core_harness_3d_export pcbnew_kiface_objects )
 
     add_executable( kicad-web-core-mcad src/embind.cpp src/embind_sch.cpp src/pcb_exports_3d.cpp )
+    target_include_directories( kicad-web-core-mcad SYSTEM BEFORE PRIVATE ${SHAREDCOPPER_OCCT_INCLUDE_DIR} )
     target_include_directories( kicad-web-core-mcad PRIVATE
         ${CMAKE_SOURCE_DIR}/include
         ${CMAKE_SOURCE_DIR}/pcbnew
@@ -576,8 +577,11 @@ if( EMSCRIPTEN )
         )
     target_link_libraries( kicad-web-core-mcad PRIVATE core_harness_common core_harness_3d_export
                            pcbnew_core_registrars )
+    # (Its threads: KiCad's pool, as many again for OpenCASCADE's (pcb_exports_3d.cpp), and a few besides. A page can't
+    # start more than these.)
     target_link_options( kicad-web-core-mcad PRIVATE
         ${SHAREDCOPPER_LINK_COMMON}
+        "-sPTHREAD_POOL_SIZE=2*Math.min(8,globalThis.navigator?.hardwareConcurrency??4)+4"
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadCore
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
         -sEXPORTED_RUNTIME_METHODS=FS

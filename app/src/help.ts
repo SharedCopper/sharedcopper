@@ -32,6 +32,7 @@ export const HELP = {
   inspection: "board-editor#clearance-and-constraints-resolution",
   mcad: "board-editor#mcad-sync",
   "render-image": "board-editor#images-of-the-board",
+  "export-3d": "board-editor#export-3d",
   history: "history",
   libraries: "libraries#manage-libraries",
   "symbol-pins": "libraries#edit-pins",

@@ -4,7 +4,7 @@
 // 3D model is fetched from (src/view3d/models.ts).
 import { describe, expect, test } from "bun:test";
 import { axes, directionOf, distanceTo, fitDistance, flipped, nearestTurn, toCamera, VIEWS, type Box3, type Direction, type Vec3 } from "../../src/view3d/camera";
-import { modelSource } from "../../src/view3d/models";
+import { modelSource } from "../../src/view3d/model-source";
 
 const near = (a: number[], b: number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 3));
 
@@ -69,12 +69,12 @@ describe("camera", () => {
 describe("where a model is", () => {
   const IN = { project: "p1", board: "b1" };
   const ALONE = { project: null, board: "b1" };
-  const library = { url: "/api/models3d/Package_SO.3dshapes/SOIC-8%20x.step", library: true };
+  const library = { url: "/api/models3d/Package_SO.3dshapes/SOIC-8%20x.step", library: true, path: "Package_SO.3dshapes/SOIC-8 x.step" };
   test("KiCad's library, by any version's variable, or none", () => {
     for (const v of ["${KICAD10_3DMODEL_DIR}/", "${KICAD6_3DMODEL_DIR}/", "${KISYS3DMOD}/", "$(KISYS3DMOD)/", ""]) expect(modelSource(`${v}Package_SO.3dshapes/SOIC-8 x.step`, ALONE)).toEqual(library);
   });
   test("the project's own files, by its folder or beside the board", () => {
-    const own = { url: "/api/projects/p1/models3d?path=lib%2F3d%2Fa.step", library: false };
+    const own = { url: "/api/projects/p1/models3d?path=lib%2F3d%2Fa.step", library: false, path: "lib/3d/a.step" };
     expect(modelSource("${KIPRJMOD}/lib/3d/a.step", IN)).toEqual(own);
     expect(modelSource("${KIPRJMOD}/./lib\\x/../3d/a.step", IN)).toEqual(own);
     expect(modelSource("lib/3d/a.step", IN)).toEqual(own);

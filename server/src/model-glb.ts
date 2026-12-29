@@ -8,7 +8,8 @@
 //   GET /api/models3d/<library>.3dshapes/<file>            KiCad's library's (anyone)
 //   GET /api/projects/<id>/models3d?path=<path>            a file of the project, or of its repository (who can read it)
 //   GET /api/boards/<id>/models3d?footprint=<uuid>&name=<name>&v=<hash>   one embedded in a footprint or the board
-// All answer model/gltf-binary, gzipped.
+// All answer model/gltf-binary, gzipped; with &file=1, the model's file itself, which Export 3D needs (its name in
+// Content-Disposition: a library's STEP file stands for the VRML one a footprint names).
 
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -24,6 +25,12 @@ import { isModelFile } from "./projects.ts";
 export interface ModelGlb {
   gz: Buffer;
   tag: string;
+}
+
+/** A model's file as it is, and its name. */
+export interface ModelFile {
+  name: string;
+  data: Uint8Array;
 }
 
 /** A model that can't be shown, for a reason that stays until its file changes. */
@@ -66,13 +73,20 @@ export class ModelGlbs {
   /** A library's model by its path ("Package_SO.3dshapes/SOIC-8.step"), or null when the library has none there. A
    *  name from before the library was STEP only (".wrl") finds the STEP file. Throws when the library can't be reached. */
   async library(path: string): Promise<ModelGlb | null> {
+    const file = await this.libraryFile(path);
+    return file && this.glb(file.name, file.data);
+  }
+
+  /** The file itself. With @a solid, a STEP file before the VRML one asked for: the exact shape, not a mesh of it. */
+  async libraryFile(path: string, solid = false): Promise<ModelFile | null> {
     const p = libraryPath(path);
     if (!p || !isModelFile(p)) return null;
     const until = this.missing.get(p);
     if (until && until > Date.now()) return null;
-    for (const name of /\.wrl$/i.test(p) ? [p, p.replace(/\.wrl$/i, ".step")] : [p]) {
+    const names = /\.wrl$/i.test(p) ? [p, p.replace(/\.wrl$/i, ".step")] : [p];
+    for (const name of solid ? names.reverse() : names) {
       const data = await this.fetch(name);
-      if (data) return this.glb(name, data);
+      if (data) return { name, data };
     }
     if (this.missing.size > 20_000) this.missing.clear();
     this.missing.set(p, Date.now() + ModelGlbs.MISSING_MS);

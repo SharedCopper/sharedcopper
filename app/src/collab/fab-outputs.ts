@@ -8,7 +8,8 @@
 // settings and the board's plot settings).
 
 import { DialogShell } from "./dialog-shell";
-import { fieldset, row, Segmented, Switch } from "./controls";
+import { fieldset, labelled, Segmented, Switch } from "./controls";
+import { saveBlob } from "../save-blob";
 import type { CollabSession } from "./session";
 
 export type FabOutput = "gerbers" | "drill" | "pos" | "bom" | "ipc2581" | "odb" | "ipcd356" | "plot" | "gencad" | "hyperlynx" | "stats" | "stackup";
@@ -202,18 +203,6 @@ function fileName(res: Response, fallback: string) {
   return m ? decodeURIComponent(m[1]) : fallback;
 }
 
-let ids = 0;
-
-/** A control with its label beside it. */
-function labelled(label: string, control: HTMLElement) {
-  const id = `fab-l-${++ids}`;
-  const l = Object.assign(document.createElement("span"), { id, className: "fab-label", textContent: label });
-  control.setAttribute("aria-labelledby", id);
-  const r = row(l, control);
-  r.classList.add("fab-row");
-  return r;
-}
-
 export class FabOutputsDialog {
   options: FabOptions;
   /** The last download (tests read it). */
@@ -364,12 +353,7 @@ export class FabOutputsDialog {
     }
     const name = fileName(res, `${command}.zip`);
     const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = Object.assign(document.createElement("a"), { href: url, download: name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    saveBlob(blob, name);
     this.last = { name, size: blob.size, seq: Number(res.headers.get("X-SharedCopper-Seq")), type: res.headers.get("Content-Type") ?? "" };
     this.status.textContent = `Downloaded ${name}`;
     this.deps.onMessage(`Downloaded ${name}`);
