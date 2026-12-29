@@ -25,6 +25,7 @@ import { createGpu, readCanvas, withGpuErrors, type GpuState } from "./gpu";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "./fonts";
 import { fetchWasm } from "./wasm-fetch";
 import type {
+  BoardRenderImage,
   BoardStats,
   Camera,
   CameraOp,
@@ -180,6 +181,11 @@ interface KiCadCore {
   pcbInspectDrcItem(board: number, json: string): string;
   pcbInspectDrcCodes(): string;
   boardScene(board: number, json: string): Uint8Array<ArrayBuffer> | string;
+  boardRenderStart(board: number, json: string): string;
+  boardRenderModel(key: string, model: Uint8Array): string;
+  boardRenderStep(): string;
+  boardRenderImage(every: number): BoardRenderImage | null;
+  boardRenderEnd(): void;
   boardPadProperties(board: number, kiid: string): string;
   boardSetPadProperties(board: number, json: string): string;
   boardTextProperties(board: number, json: string): string;
@@ -1598,6 +1604,26 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     if (typeof scene === "string") throw new Error(scene);
     return { data: scene.buffer };
   },
+  "sharedcopper.board3d.v1.RenderStart"({ options, models }) {
+    const c = need();
+    const check = (json: string) => {
+      const r = JSON.parse(json) as { ok: boolean; error?: string };
+      if (!r.ok) throw new Error(r.error);
+    };
+    check(c.boardRenderStart(needBoard(), JSON.stringify(options)));
+    for (const m of models) check(c.boardRenderModel(m.key, new Uint8Array(m.data)));
+    return {};
+  },
+  "sharedcopper.board3d.v1.RenderStep"({ every }) {
+    const c = need();
+    const r = JSON.parse(c.boardRenderStep()) as { ok: boolean; error?: string; progress: number; done: boolean };
+    if (!r.ok) throw new Error(r.error);
+    return { progress: r.progress, done: r.done, image: r.done ? c.boardRenderImage(1) : every ? c.boardRenderImage(every) : null };
+  },
+  "sharedcopper.board3d.v1.RenderEnd"() {
+    need().boardRenderEnd();
+    return {};
+  },
   "sharedcopper.edit.v1.CleanupTracksAndVias"(request) {
     return edit((c, b) => c.boardCleanupTracksAndVias(b, JSON.stringify(request)));
   },
@@ -2386,7 +2412,9 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
         ? [(result as { rgba: ArrayBuffer }).rgba]
         : type === "sharedcopper.board.v1.Save" || type === "sharedcopper.board3d.v1.Scene"
           ? [(result as { data: ArrayBuffer }).data]
-          : [];
+          : type === "sharedcopper.board3d.v1.RenderStep" && (result as { image: BoardRenderImage | null }).image
+            ? [(result as { image: BoardRenderImage }).image.data.buffer]
+            : [];
     self.postMessage({ id, type, payload: result } satisfies Envelope, transfer);
   } catch (e) {
     self.postMessage({ id, type, payload: null, error: String((e as Error)?.stack ?? e) } satisfies Envelope);

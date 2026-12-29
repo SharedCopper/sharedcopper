@@ -59,6 +59,18 @@ files up to 50 MB work.
 
 If a model can't be shown, **Models not shown** in the panel gives the file, the reason, and the parts that use it. Your view and settings are saved for you alone.
 
+### Images of the board
+
+The image button under the cube makes a picture of the board from where you're looking at it:
+
+- **Copy Image** and **Save Image** take the 3D view as it is, with a transparent background.
+- **Render Image…** uses KiCad's raytracer, which adds shadows and reflections. The preview follows the settings. Choose a
+  **Size** (**Current** is the size of the 3D view), a **Background**, and what the picture shows, then **Save Image** as a
+  PNG or JPEG file, or **Copy Image**. A narrower image still shows everything from the view's left edge to its right.
+
+Images are rendered in your browser. A large one can take a minute or more, depending on your computer. An image can be from
+64 to 8192 pixels on each side and up to 24 megapixels.
+
 ## Selection, clarification, and basic edits
 
 KiCad's own pcbnew selection tool runs in your browser:

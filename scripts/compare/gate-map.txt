@@ -91,6 +91,7 @@ server/src/metrics.ts -> jobs metrics router
 core-harness/src/pcb_inspect.* -> inspect
 core-harness/src/pcb_find.* -> net-find
 core-harness/src/board_scene.* -> view3d
+core-harness/src/board_render.* -> view3d
 core-harness/src/model_glb.* -> view3d
 core-harness/src/pcb_measure.cpp -> measure footprint-editor
 core-harness/src/via_stitch.cpp -> via-stitch

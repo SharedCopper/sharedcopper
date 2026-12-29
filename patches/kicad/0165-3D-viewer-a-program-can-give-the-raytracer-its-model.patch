@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 01:16:49 -0800
+Subject: [PATCH] 3D viewer: a program can give the raytracer its models
+
+The raytracer reads a footprint's models from their files, through the 3D cache manager and the loader plugins. A program that shows them already, as a browser's 3D view does, can give it those instead.
+
+Assisted-by: Claude Code
+---
+ 3d-viewer/3d_canvas/board_adapter.h           |  6 ++++++
+ .../3d_rendering/raytracing/create_scene.cpp  | 21 +++++++++++++------
+ 2 files changed, 21 insertions(+), 6 deletions(-)
+
+diff --git a/3d-viewer/3d_canvas/board_adapter.h b/3d-viewer/3d_canvas/board_adapter.h
+index a27159a9a0c3b10a7e91fb831bea6786877a8c6f..1aa79e0f3513205a8abcf0fcb967d7909b35e0ac 100644
+--- a/3d-viewer/3d_canvas/board_adapter.h
++++ b/3d-viewer/3d_canvas/board_adapter.h
+@@ -23,6 +23,7 @@
+ #define BOARD_ADAPTER_H
+ 
+ #include <array>
++#include <functional>
+ #include <optional>
+ #include <vector>
+ #include "../3d_rendering/raytracing/accelerators/container_2d.h"
+@@ -47,6 +48,7 @@
+ 
+ class COLOR_SETTINGS;
+ class FOOTPRINT;
++class FP_3DMODEL;
+ class PAD;
+ class PCB_BARCODE;
+ class PCB_TEXTBOX;
+@@ -558,6 +560,10 @@ public:
+     bool                    m_IsPreviewer;          ///< true if we're in a 3D preview panel, false
+                                                     ///<   for the standard 3D viewer
+ 
++    /// Where the raytracer gets a footprint's models, for a program that has them loaded already.
++    /// Empty: from their files, through the 3D cache manager.
++    std::function<const S3DMODEL*( const FOOTPRINT&, const FP_3DMODEL& )> m_ModelSource;
++
+     SFVEC4F                 m_BgColorBot;           ///< background bottom color
+     SFVEC4F                 m_BgColorTop;           ///< background top color
+     SFVEC4F                 m_BoardBodyColor;
+diff --git a/3d-viewer/3d_rendering/raytracing/create_scene.cpp b/3d-viewer/3d_rendering/raytracing/create_scene.cpp
+index a6bc70e9a54eb9fbd5509f1bc820043a2ca529fa..2ae6a001ec035304a65bed083c8c1c6831611fd6 100644
+--- a/3d-viewer/3d_rendering/raytracing/create_scene.cpp
++++ b/3d-viewer/3d_rendering/raytracing/create_scene.cpp
+@@ -2311,13 +2311,22 @@ void RENDER_3D_RAYTRACE_BASE::load3DModels( CONTAINER_3D& aDstContainer, bool aS
+                 if( !model.m_Show || model.m_Filename.empty() )
+                     continue;
+ 
+-                // get it from cache
+-                std::vector<const EMBEDDED_FILES*> embeddedFilesStack;
+-                embeddedFilesStack.push_back( fp->GetEmbeddedFiles() );
+-                embeddedFilesStack.push_back( m_boardAdapter.GetBoard()->GetEmbeddedFiles() );
++                const S3DMODEL* modelPtr = nullptr;
+ 
+-                const S3DMODEL* modelPtr = cacheMgr->GetModel( model.m_Filename, footprintBasePath,
+-                                                               std::move( embeddedFilesStack ) );
++                if( m_boardAdapter.m_ModelSource )
++                {
++                    modelPtr = m_boardAdapter.m_ModelSource( *fp, model );
++                }
++                else
++                {
++                    // get it from cache
++                    std::vector<const EMBEDDED_FILES*> embeddedFilesStack;
++                    embeddedFilesStack.push_back( fp->GetEmbeddedFiles() );
++                    embeddedFilesStack.push_back( m_boardAdapter.GetBoard()->GetEmbeddedFiles() );
++
++                    modelPtr = cacheMgr->GetModel( model.m_Filename, footprintBasePath,
++                                                   std::move( embeddedFilesStack ) );
++                }
+ 
+                 // only add it if the return is not NULL.
+                 if( modelPtr )

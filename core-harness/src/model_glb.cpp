@@ -120,6 +120,15 @@ json materialJson( const SMATERIAL& aMaterial, bool aColored )
     if( alpha < 1.0 )
         out["alphaMode"] = "BLEND";
 
+    // (as it is in KiCad: what its raytracer goes by, in a picture made from the page's models)
+    auto rgb = []( const SFVEC3F& v ) { return json::array( { v.r, v.g, v.b } ); };
+    out["extras"]["kicad"] = { { "ambient", rgb( aMaterial.m_Ambient ) },
+                               { "diffuse", rgb( aMaterial.m_Diffuse ) },
+                               { "emissive", rgb( aMaterial.m_Emissive ) },
+                               { "specular", rgb( aMaterial.m_Specular ) },
+                               { "shininess", aMaterial.m_Shininess },
+                               { "transparency", aMaterial.m_Transparency } };
+
     return out;
 }
 

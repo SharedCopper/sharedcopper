@@ -252,7 +252,11 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   global nets).
 - **The 3D viewer's layers on the thread pool:** 0163 (`BOARD_ADAPTER::CreateLayers()` started detached threads for the
   zones and the copper layers and looked every 10 ms whether they had finished; it hands the same work to KiCad's thread
-  pool, which keeps to `MaximumThreads`. A host with few threads could not start them beside the pool's).
+  pool, which keeps to `MaximumThreads`. A host with few threads could not start them beside the pool's), 0164 (the
+  raytracer's shading, blur, and quick preview, and `IMAGE::EfxFilter()`, likewise).
+- **The raytracer without the 3D cache:** 0165 (`BOARD_ADAPTER::m_ModelSource`: a program that has the models already,
+  as a browser's 3D view does, gives them to the raytracer, which otherwise reads them through the cache manager and the
+  loader plugins).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

@@ -20,8 +20,16 @@
 #include <string>
 #include <vector>
 
+class BOARD;
+class FOOTPRINT;
+class FP_3DMODEL;
+
 namespace SHAREDCOPPER
 {
+/// What tells a footprint's model file from the others of a board: its name as written, and of an embedded file the
+/// hash of what it holds and a space before that (two footprints can have different files of one name).
+std::string BoardModelKey( const BOARD& aBoard, const FOOTPRINT& aFootprint, const FP_3DMODEL& aModel );
+
 /// A model file embedded in footprint @a aFootprint (a KIID) or, as KiCad looks it up next, in the board:
 /// {"ok", "data": base64} ("error" if neither has a file named @a aName).
 std::string BoardEmbeddedModel( int aBoard, const std::string& aFootprint, const std::string& aName );

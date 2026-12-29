@@ -1166,6 +1166,32 @@ export interface PcbFindHit {
 }
 
 /** A hit shown (PCB_SELECTION_TOOL::FindItem): the selection, and where to centre the view. */
+/** What a picture of the board is made with (core-harness/src/board_render.h). */
+export interface BoardRenderOptions {
+  width: number;
+  height: number;
+  camera: { projection: "perspective" | "orthographic"; direction: { azimuth: number; polar: number }; target: [number, number, number]; distance: number };
+  /** Half of the angle the picture's height takes in, radians. */
+  halfAngle: number;
+  shown: Record<"board" | "mask" | "silk" | "paste" | "tht" | "smd" | "other" | "dnp" | "notInPos", boolean>;
+  clipSilk: boolean;
+  /** KiCad's own smoothing of edges: not for a picture that is made larger, and scaled down. */
+  antialias: boolean;
+  /** One color is red, green, and blue, 0 to 1. */
+  background: "transparent" | "gradient" | [number, number, number];
+  shadows: boolean;
+  reflections: boolean;
+  textures: boolean;
+  floor: boolean;
+}
+
+/** RGBA, the top row first. */
+export interface BoardRenderImage {
+  width: number;
+  height: number;
+  data: Uint8Array<ArrayBuffer>;
+}
+
 export type PcbFindShown = SelectionResult & { x?: number; y?: number; bbox?: [number, number, number, number] };
 
 /** One net of the net inspector (core-harness/src/pcb_net_inspector.h); lengths in nm. */
@@ -3403,6 +3429,11 @@ export interface Requests {
   "sharedcopper.pcbinspect.v1.DrcCodes": [Record<string, never>, Record<string, "clearance" | "constraints">];
   /** What a 3D view of the board draws (core-harness/src/board_scene.h; read by app/src/view3d/scene.ts). */
   "sharedcopper.board3d.v1.Scene": [{ layers?: string[]; clipSilk?: boolean }, { data: ArrayBuffer }];
+  /** KiCad's raytracer (core-harness/src/board_render.h; used by app/src/view3d/render.ts): one picture at a time. */
+  "sharedcopper.board3d.v1.RenderStart": [{ options: BoardRenderOptions; models: { key: string; data: ArrayBuffer }[] }, Record<string, never>];
+  /** A step of it (under a second), with the picture so far: every @a every th pixel (0: none), all of them when it is done. */
+  "sharedcopper.board3d.v1.RenderStep": [{ every: number }, { progress: number; done: boolean; image: BoardRenderImage | null }];
+  "sharedcopper.board3d.v1.RenderEnd": [Record<string, never>, Record<string, never>];
   /** pcbnew's geometric constraint tool, one call at a time. */
   "sharedcopper.constraints.v1.Do": [ConstraintCall, ConstraintResult];
   /** pcbnew's Measure tool (core-harness/src/pcb_measure.h): the ruler, local to this page. */

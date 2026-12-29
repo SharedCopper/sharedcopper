@@ -746,6 +746,12 @@ async function open3d() {
       stage: stage3d,
       panel: $("view3d-options"),
       place: () => ({ project: feedbackProject?.id ?? null, board: boardSession?.doc ?? null }),
+      name: () =>
+        document.title
+          .replace(/ · SharedCopper$/, "")
+          .replace(/[\\/:*?"<>|]+/g, "-")
+          .replace(/\.kicad_pcb$/, "") || "board",
+      say: status,
       // (An edit's own number, once the server has given it one, is the one it was waiting for: the sum stays)
       version: () => `${boardsOpened}/${boardSession ? boardSession.serverSeq + boardSession.pendingCount : 0}`,
       saved: saved3d?.state ?? {},

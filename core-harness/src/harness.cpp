@@ -10,6 +10,7 @@
 #include "drc_libraries.h"
 #include "headless_app.h"
 #include "design_rules.h"
+#include "board_render.h"
 #include "pcb_drawing.h"
 #include "pcb_constraints.h"
 #include "pcb_measure.h"
@@ -705,6 +706,7 @@ SHAREDCOPPER::WEB_VIEW_CONTROLS* SHAREDCOPPER::GetSessionControls( int aHandle )
 
 void SHAREDCOPPER::FreeBoard( int aHandle )
 {
+    BoardRenderForget( aHandle );
     PcbDrawForget( aHandle );
     PcbMeasureForget( aHandle );
     PointEditForget( aHandle );

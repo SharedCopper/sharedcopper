@@ -225,7 +225,7 @@ export class Entry {
 
   setKind(kind: EntryKind) {
     this.kindNow = kind;
-    this.unitEl.textContent = kind === "length" ? "mm" : kind === "angle" ? "°" : kind === "number" ? this.unitText : "";
+    this.unitEl.textContent = kind === "length" ? "mm" : kind === "angle" ? "°" : this.unitText;
     this.input.inputMode = kind === "count" ? "numeric" : "decimal";
   }
 

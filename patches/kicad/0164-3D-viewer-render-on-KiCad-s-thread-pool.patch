@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 01:16:42 -0800
+Subject: [PATCH] 3D viewer: render on KiCad's thread pool
+
+The raytracer's post-processing, its preview while the view moves, and the image filter of the shadows under the board started detached threads, and slept 10 ms at a time until they had finished. They submit the same work to the thread pool, as the tracing itself does, which respects MaximumThreads, and wait for it.
+
+Where the number of threads is limited, as in a browser, they could not all start beside the pool's own.
+
+Assisted-by: Claude Code
+---
+ 3d-viewer/3d_rendering/image.cpp              | 20 +++----
+ .../raytracing/render_3d_raytrace_base.cpp    | 54 +++++++------------
+ 2 files changed, 25 insertions(+), 49 deletions(-)
+
+diff --git a/3d-viewer/3d_rendering/image.cpp b/3d-viewer/3d_rendering/image.cpp
+index f7d86d3d998bc414deff6f5ebdd8ca1b03a5cadb..0beebfb3e2901f6fd1ace4deffcde8cd0b3ba4d8 100644
+--- a/3d-viewer/3d_rendering/image.cpp
++++ b/3d-viewer/3d_rendering/image.cpp
+@@ -29,8 +29,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
+-#include <thread>
+-#include <chrono>
++#include <thread_pool.h>
+ 
+ 
+ #ifndef CLAMP
+@@ -475,13 +474,13 @@ void IMAGE::EfxFilter( IMAGE* aInImg, IMAGE_FILTER aFilterType )
+     m_wraping         = IMAGE_WRAP::CLAMP;
+ 
+     std::atomic<size_t> nextRow( 0 );
+-    std::atomic<size_t> threadsFinished( 0 );
+ 
+-    size_t parallelThreadCount = std::max<size_t>( std::thread::hardware_concurrency(), 2 );
++    thread_pool&           tp = GetKiCadThreadPool();
++    BS::multi_future<void> futures;
+ 
+-    for( size_t ii = 0; ii < parallelThreadCount; ++ii )
++    for( size_t ii = 0; ii < tp.get_thread_count(); ++ii )
+     {
+-        std::thread t = std::thread( [&]()
++        futures.push_back( tp.submit_task( [&]()
+         {
+             for( size_t iy = nextRow.fetch_add( 1 ); iy < m_height; iy = nextRow.fetch_add( 1 ) )
+             {
+@@ -508,15 +507,10 @@ void IMAGE::EfxFilter( IMAGE* aInImg, IMAGE_FILTER aFilterType )
+                     m_pixels[ix + iy * m_width] = v;
+                 }
+             }
+-
+-            threadsFinished++;
+-        } );
+-
+-        t.detach();
++        } ) );
+     }
+ 
+-    while( threadsFinished < parallelThreadCount )
+-        std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
++    futures.wait();
+ }
+ 
+ 
+diff --git a/3d-viewer/3d_rendering/raytracing/render_3d_raytrace_base.cpp b/3d-viewer/3d_rendering/raytracing/render_3d_raytrace_base.cpp
+index 19c770dbd48e711be89b9cd81f9cc51c8946ba50..705351ac95035122dd5a1d08ba501b254c667e76 100644
+--- a/3d-viewer/3d_rendering/raytracing/render_3d_raytrace_base.cpp
++++ b/3d-viewer/3d_rendering/raytracing/render_3d_raytrace_base.cpp
+@@ -23,7 +23,6 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
+-#include <thread>
+ 
+ #include <wx/log.h>
+ 
+@@ -693,13 +692,13 @@ void RENDER_3D_RAYTRACE_BASE::postProcessShading( uint8_t* /* ptrPBO */ )
+         m_postShaderSsao.SetShadowsEnabled( m_boardAdapter.m_Cfg->m_Render.raytrace_shadows );
+ 
+         std::atomic<size_t> nextBlock( 0 );
+-        std::atomic<size_t> threadsFinished( 0 );
+ 
+-        size_t parallelThreadCount = std::max<size_t>( std::thread::hardware_concurrency(), 2 );
++        thread_pool&           tp = GetKiCadThreadPool();
++        BS::multi_future<void> futures;
+ 
+-        for( size_t ii = 0; ii < parallelThreadCount; ++ii )
++        for( size_t ii = 0; ii < tp.get_thread_count(); ++ii )
+         {
+-            std::thread t = std::thread( [&]()
++            futures.push_back( tp.submit_task( [&]()
+             {
+                 for( size_t y = nextBlock.fetch_add( 1 ); y < m_realBufferSize.y;
+                      y = nextBlock.fetch_add( 1 ) )
+@@ -715,15 +714,10 @@ void RENDER_3D_RAYTRACE_BASE::postProcessShading( uint8_t* /* ptrPBO */ )
+                         ptr++;
+                     }
+                 }
+-
+-                threadsFinished++;
+-            } );
+-
+-            t.detach();
++            } ) );
+         }
+ 
+-        while( threadsFinished < parallelThreadCount )
+-            std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
++        futures.wait();
+ 
+         m_postShaderSsao.SetShadedBuffer( m_shaderBuffer );
+ 
+@@ -744,13 +738,13 @@ void RENDER_3D_RAYTRACE_BASE::postProcessBlurFinish( uint8_t* ptrPBO )
+     {
+         // Now blurs the shader result and compute the final color
+         std::atomic<size_t> nextBlock( 0 );
+-        std::atomic<size_t> threadsFinished( 0 );
+ 
+-        size_t parallelThreadCount = std::max<size_t>( std::thread::hardware_concurrency(), 2 );
++        thread_pool&           tp = GetKiCadThreadPool();
++        BS::multi_future<void> futures;
+ 
+-        for( size_t ii = 0; ii < parallelThreadCount; ++ii )
++        for( size_t ii = 0; ii < tp.get_thread_count(); ++ii )
+         {
+-            std::thread t = std::thread( [&]()
++            futures.push_back( tp.submit_task( [&]()
+             {
+                 for( size_t y = nextBlock.fetch_add( 1 ); y < m_realBufferSize.y;
+                      y = nextBlock.fetch_add( 1 ) )
+@@ -776,15 +770,10 @@ void RENDER_3D_RAYTRACE_BASE::postProcessBlurFinish( uint8_t* ptrPBO )
+                         ptr += 4;
+                     }
+                 }
+-
+-                threadsFinished++;
+-            } );
+-
+-            t.detach();
++            } ) );
+         }
+ 
+-        while( threadsFinished < parallelThreadCount )
+-            std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
++        futures.wait();
+ 
+         // Debug code
+         //m_postShaderSsao.DebugBuffersOutputAsImages();
+@@ -804,15 +793,13 @@ void RENDER_3D_RAYTRACE_BASE::renderPreview( uint8_t* ptrPBO )
+             ConvertSRGBAToLinear( premultiplyAlpha( m_boardAdapter.m_BgColorBot ) );
+ 
+     std::atomic<size_t> nextBlock( 0 );
+-    std::atomic<size_t> threadsFinished( 0 );
+ 
+-    size_t parallelThreadCount = std::min<size_t>(
+-            std::max<size_t>( std::thread::hardware_concurrency(), 2 ),
+-            m_blockPositions.size() );
++    thread_pool&           tp = GetKiCadThreadPool();
++    BS::multi_future<void> futures;
+ 
+-    for( size_t ii = 0; ii < parallelThreadCount; ++ii )
++    for( size_t ii = 0; ii < tp.get_thread_count(); ++ii )
+     {
+-        std::thread t = std::thread( [&]()
++        futures.push_back( tp.submit_task( [&]()
+         {
+             for( size_t iBlock = nextBlock.fetch_add( 1 ); iBlock < m_blockPositionsFast.size();
+                  iBlock = nextBlock.fetch_add( 1 ) )
+@@ -1388,15 +1375,10 @@ void RENDER_3D_RAYTRACE_BASE::renderPreview( uint8_t* ptrPBO )
+                     }
+                 }
+             }
+-
+-            threadsFinished++;
+-        } );
+-
+-        t.detach();
++        } ) );
+     }
+ 
+-    while( threadsFinished < parallelThreadCount )
+-        std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
++    futures.wait();
+ }
+ 
+ 

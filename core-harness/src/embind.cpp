@@ -87,6 +87,8 @@
  *   pcbInspectClearance(h, json), pcbInspectConstraints(h, json), pcbInspectDrcItem(h, json) -> the pages,
  *   pcbInspectDrcCodes();
  *   the 3D view's scene (board_scene.h): boardScene(h, json) -> Uint8Array, or what went wrong;
+ *   Render Image (board_render.h): boardRenderStart(h, json), boardRenderModel(key, Uint8Array), boardRenderStep()
+ *   -> JSON, boardRenderImage(every) -> {width, height, data} | null, boardRenderEnd();
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
  *   boardSetupStackup(h, json) -> the stackup for a copper layer count, and Export to Clipboard's text
  *
@@ -203,6 +205,7 @@
 #include "pcb_find.h"
 #include "pcb_net_inspector.h"
 #include "pcb_inspect.h"
+#include "board_render.h"
 #include "board_scene.h"
 #include "item_properties.h"
 #include "pad_properties.h"
@@ -431,6 +434,30 @@ val boardScene( int aHandle, std::string aOptsJson )
 }
 
 
+/// One of the models of the render that was started (board_render.h)
+std::string boardRenderModel( std::string aKey, std::string aModel )
+{
+    return SHAREDCOPPER::BoardRenderModel( aKey, std::vector<uint8_t>( aModel.begin(), aModel.end() ) );
+}
+
+
+/// The picture so far, every @a aEvery th pixel: {width, height, data: Uint8Array}, or null
+val boardRenderImage( int aEvery )
+{
+    int                  width = 0, height = 0;
+    std::vector<uint8_t> image = SHAREDCOPPER::BoardRenderImage( aEvery, &width, &height );
+
+    if( image.empty() )
+        return val::null();
+
+    val out = val::object();
+    out.set( "width", width );
+    out.set( "height", height );
+    out.set( "data", val::global( "Uint8Array" ).new_( val( emscripten::typed_memory_view( image.size(), image.data() ) ) ) );
+    return out;
+}
+
+
 int viewerCreate( int aBoard, int aWidth, int aHeight )
 {
     int v = SHAREDCOPPER::ViewerCreate( aBoard, aWidth, aHeight );
@@ -654,6 +681,11 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbInspectDrcItem", &SHAREDCOPPER::PcbInspectDrcItem );
     emscripten::function( "pcbInspectDrcCodes", &SHAREDCOPPER::PcbInspectDrcCodes );
     emscripten::function( "boardScene", &boardScene );
+    emscripten::function( "boardRenderStart", &SHAREDCOPPER::BoardRenderStart );
+    emscripten::function( "boardRenderModel", &boardRenderModel );
+    emscripten::function( "boardRenderStep", &SHAREDCOPPER::BoardRenderStep );
+    emscripten::function( "boardRenderImage", &boardRenderImage );
+    emscripten::function( "boardRenderEnd", &SHAREDCOPPER::BoardRenderEnd );
     emscripten::function( "pcbMeasureStart", &SHAREDCOPPER::PcbMeasureStart );
     emscripten::function( "pcbMeasureEvent", &SHAREDCOPPER::PcbMeasureEvent );
     emscripten::function( "pcbMeasureStop", &SHAREDCOPPER::PcbMeasureStop );

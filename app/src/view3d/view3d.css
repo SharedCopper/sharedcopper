@@ -191,3 +191,89 @@
     max-width: calc(100% - 180px);
   }
 }
+
+/* Render Image (view3d/render-dialog.ts) */
+.render-dialog {
+  width: min(880px, 94vw);
+}
+
+.render-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 270px;
+  gap: 16px;
+  align-items: start;
+}
+
+.render-preview {
+  display: grid;
+  gap: 8px;
+}
+
+.render-frame {
+  display: grid;
+  place-items: center;
+  height: min(420px, 50vh);
+  container-type: size;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--panel-elev);
+}
+
+/* (As large as fits, in the shape the image will have) */
+.render-frame canvas {
+  display: block;
+  width: min(100cqw, 100cqh * var(--aspect));
+  aspect-ratio: var(--aspect);
+}
+
+/* No background: the squares that say so */
+.render-frame.is-clear canvas {
+  background: repeating-conic-gradient(color-mix(in srgb, var(--text) 9%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+}
+
+.render-progress {
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  opacity: 0;
+  background: var(--border-subtle);
+  transition: opacity 0.15s;
+}
+
+.render-progress.is-on {
+  opacity: 1;
+}
+
+.render-progress::before {
+  content: "";
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(var(--done, 0));
+  transform-origin: left;
+  transition: transform 0.2s linear;
+}
+
+.render-status {
+  font-variant-numeric: tabular-nums;
+}
+
+.render-custom {
+  grid-template-columns: 1fr 1fr;
+}
+
+.render-dialog .dlg-actions button svg {
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+
+@media (max-width: 760px) {
+  .render-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .render-frame {
+    height: 34vh;
+  }
+}

@@ -96,7 +96,7 @@ export interface Board3DEvents {
 }
 
 /** Half of the perspective view's height. */
-const HALF_ANGLE = (17 * Math.PI) / 180;
+export const HALF_ANGLE = (17 * Math.PI) / 180;
 const TURN_MS = 380;
 /** From this far (CameraState's span), the whole board counts as in view. */
 const WHOLE = 0.95;
@@ -956,6 +956,25 @@ export class Board3D {
   /** For tests: a footprint as the scene has it, or null. */
   footprint(id: string) {
     return this.data?.head.footprints.find((f) => f.id === id) ?? null;
+  }
+
+  /** A picture of the view as it is, at the canvas's own size: without the marks of what is selected and pointed at. */
+  async picture(): Promise<Blob> {
+    this.marks.visible = false;
+    this.render();
+    const blob = new Promise<Blob>((done, fail) => this.canvas.toBlob((b) => (b ? done(b) : fail(new Error("the browser couldn't write the image"))), "image/png"));
+    this.marks.visible = true;
+    this.render();
+    return blob;
+  }
+
+  /** The canvas's size in its own pixels. */
+  get size() {
+    return { width: this.canvas.width, height: this.canvas.height };
+  }
+
+  get footprints(): SceneFootprint[] {
+    return this.data?.head.footprints ?? [];
   }
 
   /** The canvas's pixels now, drawn for this. */

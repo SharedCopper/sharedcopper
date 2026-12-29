@@ -85,6 +85,7 @@ target_include_directories( core_harness_sg PRIVATE ${CMAKE_SOURCE_DIR}/include 
 target_link_libraries( core_harness_sg PUBLIC ${wxWidgets_LIBRARIES} )
 
 add_library( core_harness_3d STATIC
+    src/board_render.cpp
     src/board_scene.cpp
     src/model_scenes.cpp
     src/model_scene_name.cpp

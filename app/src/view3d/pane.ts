@@ -6,13 +6,15 @@
 import "./view3d.css";
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
+import { PopupMenu } from "../collab/menu";
 import { icon, type IconName } from "../icons";
 import { attachTooltip } from "../tooltip";
 import type { StandardView } from "./camera";
 import { ViewCube } from "./cube";
 import { type ModelPlace, Models, RETRY_MS } from "./models";
+import { copyPng, RenderDialog, saveBlob } from "./render-dialog";
 import { readScene, type SceneFootprint } from "./scene";
-import { Board3D, SHOWN, type CameraState, type Grid, type ModelsState, type Projection, type Shown } from "./view";
+import { Board3D, HALF_ANGLE, SHOWN, type CameraState, type Grid, type ModelsState, type Projection, type Shown } from "./view";
 
 /** What a user's view state keeps of the 3D view of a board (viewstate.ts). */
 export interface View3DState {
@@ -29,6 +31,10 @@ export interface Pane3DOptions {
   panel: HTMLElement;
   /** The project the board is in (its own model files). */
   place(): ModelPlace;
+  /** The board's name, for the images made of it. */
+  name(): string;
+  /** Says how something went, in the status bar. */
+  say(text: string): void;
   /** Changes when the board does. */
   version(): string;
   saved: View3DState;
@@ -70,6 +76,8 @@ export class Pane3D {
   private readonly projection: Segmented<Projection>;
   private readonly grid: Segmented<string>;
   private readonly switches = new Map<keyof Shown, Switch>();
+  private readonly menu: PopupMenu;
+  private render: RenderDialog | null = null;
 
   constructor(private readonly opts: Pane3DOptions) {
     const { stage, panel, saved } = opts;
@@ -92,6 +100,10 @@ export class Pane3D {
     const buttons = document.createElement("div");
     buttons.className = "buttons-3d";
     buttons.append(this.button("home", "Default view", "Home", () => this.view?.look("home")), this.button("flip", "Turn the board over", "F", () => this.view?.flip()));
+    this.menu = new PopupMenu(stage);
+    const images: HTMLButtonElement = this.button("image", "Image of the board", "", () => this.imageMenu(images));
+    images.setAttribute("aria-haspopup", "menu");
+    buttons.append(images);
     this.tools.append(buttons);
 
     this.projection = new Segmented<Projection>(
@@ -151,8 +163,49 @@ export class Pane3D {
     b.setAttribute("aria-label", label);
     b.append(icon(name));
     b.addEventListener("click", run);
-    attachTooltip(b, `${label} (${key})`, document.body);
+    attachTooltip(b, key ? `${label} (${key})` : label, document.body);
     return b;
+  }
+
+  private imageMenu(button: HTMLButtonElement) {
+    if (this.menu.isOpen) return;
+    const view = this.view;
+    const host = this.opts.stage.getBoundingClientRect();
+    const at = button.getBoundingClientRect();
+    this.menu.open({
+      at: { x: at.right - host.left, y: at.bottom - host.top + 6 },
+      label: "Image of the board",
+      items: [
+        { id: "copy", label: "Copy Image", icon: "copy", disabled: !view },
+        { id: "save", label: "Save Image", icon: "download", disabled: !view },
+        "separator",
+        { id: "render", label: "Render Image…", icon: "image", disabled: !view },
+      ],
+      returnFocus: button,
+      onChoose: (id) => {
+        if (id === "render") this.renderImage();
+        else void this.picture(id === "copy");
+      },
+    });
+  }
+
+  /** The view as it is now, copied or saved. */
+  private async picture(copy: boolean) {
+    const name = `${this.opts.name()}.png`;
+    try {
+      const png = this.view!.picture();
+      if (copy) await copyPng(png);
+      else saveBlob(await png, name);
+      this.opts.say(copy ? "Copied an image of the board" : `Saved ${name}`);
+    } catch (e) {
+      this.opts.say(`The image couldn't be ${copy ? "copied" : "saved"}: ${(e as Error).message}`);
+    }
+  }
+
+  private renderImage() {
+    const view = this.view!;
+    this.render ??= new RenderDialog(this.opts.client, this.models, (text) => this.opts.say(text));
+    this.render.open({ camera: view.state, halfAngle: HALF_ANGLE, size: view.size, shown: { ...this.shown }, clipSilk: this.clipSilk, footprints: view.footprints, name: this.opts.name() });
   }
 
   /** On screen, or not: a hidden view draws nothing and lets the board change. */
@@ -325,6 +378,11 @@ export class Pane3D {
   /** For tests: the view, once it is there. */
   get board3d() {
     return this.view;
+  }
+
+  /** For tests: Render Image, once it was opened. */
+  get renderDialog() {
+    return this.render;
   }
 
   /** For tests: is everything asked for drawn? */

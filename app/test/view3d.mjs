@@ -18,6 +18,7 @@
 //   D11 a board alone (its core without the schematic editor) has 3D too, and it is remembered
 //   D12 a browser without WebGL is told so
 //   D13 models of the project's own and embedded ones: one that's missing appears once the project has it
+//   D14 an image of the board: Save Image, and Render Image (the preview, a size, a background, Save, Copy)
 //
 //   node view3d.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
 //                   --out <dir> [--only "D1|D3"]
@@ -468,7 +469,15 @@ try {
     const tapped = await waitFor("the tap selects", async () => (await selected(phone))[0] === part.id);
     const wide = await ev(phone, () => document.documentElement.scrollWidth);
     await phone.page.screenshot({ path: join(out, "phone.png") });
-    step("D10 a phone", { "the whole board in view": edge === false, tapped, "no sideways scrolling": wide <= 390 }, { edge, part, wide });
+    await phone.page.getByRole("button", { name: "Image of the board" }).tap();
+    await phone.page.tap('.popup-menu [data-id="render"]');
+    await phone.page.waitForFunction(() => !window.sharedcopper.get3d().renderDialog.busy, null, { timeout: 60000 });
+    const fits = await ev(phone, () => {
+      const d = document.querySelector("#render-image");
+      return d.scrollWidth <= d.clientWidth && d.getBoundingClientRect().right <= innerWidth;
+    });
+    await phone.page.screenshot({ path: join(out, "phone-render.png") });
+    step("D10 a phone", { "the whole board in view": edge === false, tapped, "no sideways scrolling": wide <= 390, "Render Image fits": fits }, { edge, part, wide });
     await phone.ctx.close();
   }
 
@@ -545,6 +554,104 @@ try {
         "it appears without a reload": shown && !/own\.wrl/.test(now) && (await ev(p, () => window.sameP)) === true,
       },
       { before, said, now, added: added.status, answer: added.ok ? undefined : await added.text() },
+    );
+    await p.ctx.close();
+  }
+
+  // ---- D14
+  if (runs("D14")) {
+    const p = await open("Dora", { permissions: ["clipboard-read", "clipboard-write"] });
+    await show(p, "3d");
+    await key(p, "Home");
+    const menu = async (id) => {
+      await p.page.getByRole("button", { name: "Image of the board" }).click();
+      await p.page.click(`.popup-menu [data-id="${id}"]`);
+    };
+    /** An image's size, the color of its corner, and the box of what is drawn, as shares of it. */
+    const look = (bytes) =>
+      ev(
+        p,
+        async (list) => {
+          const bitmap = await createImageBitmap(new Blob([new Uint8Array(list)]));
+          const c = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+          c.drawImage(bitmap, 0, 0);
+          const { data, width, height } = c.getImageData(0, 0, bitmap.width, bitmap.height);
+          const corner = [...data.slice(0, 4)];
+          const box = [1, 1, 0, 0];
+          for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+              const i = (y * width + x) * 4;
+              if (corner.every((v, k) => Math.abs(v - data[i + k]) < 100)) continue;
+              box[0] = Math.min(box[0], x / width);
+              box[1] = Math.min(box[1], y / height);
+              box[2] = Math.max(box[2], x / width);
+              box[3] = Math.max(box[3], y / height);
+            }
+          }
+          return { width, height, corner, box };
+        },
+        [...bytes],
+      );
+    const saved = async (press) => {
+      const [d] = await Promise.all([p.page.waitForEvent("download", { timeout: 180000 }), press()]);
+      const file = join(out, `image-${result.steps.length}-${d.suggestedFilename()}`);
+      await d.saveAs(file);
+      return { name: d.suggestedFilename(), ...(await look(await readFile(file))) };
+    };
+    const busy = () => ev(p, () => window.sharedcopper.get3d().renderDialog.busy);
+    const rendered = () => p.page.waitForFunction(() => !window.sharedcopper.get3d().renderDialog.busy, null, { timeout: 180000 });
+    const dialog = p.page.locator("#render-image");
+    const near = (a, b, by) => a.every((v, i) => Math.abs(v - b[i]) <= by);
+
+    const plain = await saved(() => menu("save"));
+    await menu("render");
+    const previewing = await waitFor("a preview is made", busy);
+    await rendered();
+    await p.page.screenshot({ path: join(out, "render.png") });
+    const drawn = await saved(() => dialog.getByRole("button", { name: "Save Image" }).click());
+    const closed = await waitFor("it closes", async () => !(await dialog.isVisible()));
+    await menu("render");
+    await dialog.getByRole("radio", { name: "White" }).click();
+    await dialog.getByRole("radio", { name: "JPEG" }).click();
+    await dialog.getByRole("radio", { name: "Custom" }).click();
+    const began = await dialog.getByLabel("Width").inputValue();
+    await dialog.getByLabel("Height").fill("300");
+    await dialog.getByLabel("Width").fill("9000");
+    await dialog.getByLabel("Width").press("Tab");
+    const refused = { said: await dialog.getByRole("alert").textContent(), off: await dialog.getByRole("button", { name: "Save Image" }).isDisabled() };
+    await dialog.getByLabel("Width").fill("300");
+    await dialog.getByLabel("Width").press("Tab");
+    await rendered();
+    await dialog.getByRole("button", { name: "Copy Image" }).click();
+    const copied = await waitFor("it is copied", async () => /Copied/.test(await dialog.getByRole("status").textContent()));
+    const clip = await look(
+      await ev(p, async () => {
+        const [item] = await navigator.clipboard.read();
+        return [...new Uint8Array(await (await item.getType("image/png")).arrayBuffer())];
+      }),
+    );
+    const small = await saved(() => dialog.getByRole("button", { name: "Save Image" }).click());
+    await menu("render");
+    const kept = await dialog.getByRole("radio", { name: "White" }).getAttribute("aria-checked");
+    await p.page.keyboard.press("Escape");
+    const stopped = await waitFor("Esc ends it", async () => !(await dialog.isVisible()) && !(await busy()));
+    step(
+      "D14 an image of the board",
+      {
+        "Save Image is the view as it is": plain.name === `${PROJECT}.png` && plain.corner[3] === 0 && plain.width === (await ev(p, () => window.sharedcopper.get3d().board3d.size.width)),
+        "Render Image shows a preview": previewing,
+        "it is as large as the view, on nothing": drawn.width === plain.width && drawn.height === plain.height && drawn.corner[3] === 0,
+        "the board is where the view has it": near(drawn.box, plain.box, 0.012),
+        "saving closes it": closed,
+        "Custom starts with the size there was": began === String(plain.width),
+        "a size too large is refused": /64 to 8192/.test(refused.said) && refused.off,
+        "white, at the size asked for": small.name === `${PROJECT}.jpg` && small.width === 300 && small.height === 300 && near(small.corner, [255, 255, 255, 255], 1),
+        "all of the view's width is in a narrower picture": near([small.box[0], small.box[2]], [plain.box[0], plain.box[2]], 0.02),
+        "copied as a PNG": copied && clip.width === 300 && String(clip.corner) === "255,255,255,255",
+        "its settings are kept": kept === "true",
+        "Esc ends it": stopped,
+      },
+      { plain, drawn, small, clip, began, refused, kept },
     );
     await p.ctx.close();
   }

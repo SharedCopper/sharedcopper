@@ -885,6 +885,18 @@ std::vector<uint8_t> SHAREDCOPPER::BoardScene( int aBoard, const std::string& aO
 }
 
 
+std::string SHAREDCOPPER::BoardModelKey( const BOARD& aBoard, const FOOTPRINT& aFootprint, const FP_3DMODEL& aModel )
+{
+    const std::string name( aModel.m_Filename.utf8_str() );
+
+    // (only looked at)
+    const EMBEDDED_FILES::EMBEDDED_FILE* file =
+            embeddedModel( const_cast<BOARD*>( &aBoard ), const_cast<FOOTPRINT*>( &aFootprint ), aModel.m_Filename );
+
+    return file ? file->data_hash + " " + name : name;
+}
+
+
 std::string SHAREDCOPPER::BoardEmbeddedModel( int aBoard, const std::string& aFootprint, const std::string& aName )
 {
     BOARD*      board = GetBoard( aBoard );
