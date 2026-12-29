@@ -60,7 +60,8 @@
  *   checkDesignRules(h, rules) -> JSON {"ok", "messages"}: KiCad's "Check rule syntax"
  *
  * Board Setup: the board's share of the project file (project_pieces.h, collab.h):
- *   boardProjectPieces(h) -> {"net-settings", "text-variables"}, boardProjectPieceSet(h, json) -> ops
+ *   boardProjectPieces(h) -> {"net-settings", "text-variables"}, boardProjectPieceSet(h, json) -> ops,
+ *   boardProjectPiecesSet(h, [json, ...]) -> ops (all of them, or none)
  *   Board Setup's Embedded Files: boardEmbeddedFileAdd(h, json) -> ops, boardEmbeddedFileData(h, name);
  *   Page Settings (board_page.h): boardPageSettings(h), boardPageApply(h, json) -> ops, boardPagePreview(h, json)
  *   -> its SVG; drawingSheetFilesChanged() (.kicad_wks files in the documents' folders changed)
@@ -163,6 +164,7 @@
  * Design blocks (design_blocks.h, pcb_design_blocks.h; a block is {"lib", "name"}): designBlockMeta(json) -> the text of
  *   its .json, boardBlockText(h, kiidsJson) -> a layout's text, boardBlockPreview(sch, json),
  *   editBlockDrag(h, sch, json, x, y) (its layout placed, as editPasteDrag),
+ *   boardAppendPreview(h, text), editAppendDrag(h, text, json, x, y) (another board's file, likewise),
  *   editApplyBlockLayout(h, sch, kiidsJson) (its layout given to the groups linked to it)
  *
  * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
@@ -669,6 +671,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardBlockText", &SHAREDCOPPER::BoardBlockText );
     emscripten::function( "boardBlockPreview", &SHAREDCOPPER::BoardBlockPreview );
     emscripten::function( "editBlockDrag", &SHAREDCOPPER::EditBlockDrag );
+    emscripten::function( "boardAppendPreview", &SHAREDCOPPER::BoardAppendPreview );
+    emscripten::function( "editAppendDrag", &SHAREDCOPPER::EditAppendDrag );
     emscripten::function( "editApplyBlockLayout", &SHAREDCOPPER::EditApplyBlockLayout );
     emscripten::function( "footprintInfoRows", &SHAREDCOPPER::FootprintInfoRows );
     emscripten::function( "fontIndex", &fontIndex );
@@ -681,6 +685,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
 
     emscripten::function( "boardProjectPieces", &SHAREDCOPPER::BoardProjectPieces );
     emscripten::function( "boardProjectPieceSet", &SHAREDCOPPER::BoardProjectPieceSet );
+    emscripten::function( "boardProjectPiecesSet", &SHAREDCOPPER::BoardProjectPiecesSet );
     emscripten::function( "boardSetupRemovals", &SHAREDCOPPER::BoardSetupRemovals );
     emscripten::function( "boardSetupStackup", &SHAREDCOPPER::BoardSetupStackup );
     emscripten::function( "boardEmbeddedFileAdd", &SHAREDCOPPER::BoardEmbeddedFileAdd );

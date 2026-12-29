@@ -45,6 +45,10 @@ std::vector<ZONE*> StaleZones( int aBoard, const nlohmann::json& aOps );
 nlohmann::json PushEdit( int aBoard, const std::function<void( BOARD_COMMIT& )>& aEdit, const wxString& aMessage,
                          const std::function<void( BOARD_COMMIT& )>& aThen = {} );
 
+/// What reading a board file does for its zones (BOARD::CacheTriangulation()), for an item made from its state or a
+/// clipboard's text: a fill comes as outlines only, and the connectivity finds what it joins through its triangles.
+void TriangulateFills( BOARD_ITEM& aItem );
+
 /// Is it in the footprint of a footprint holder (the footprint editor's board)? There the footprint's items are
 /// edited, one by one, and ops name them.
 bool InFootprintEditor( const BOARD_ITEM* aItem );

@@ -24,6 +24,8 @@ export const HELP = {
   teardrops: "board-editor#edit-teardrops",
   cleanup: "board-editor#cleanup-tracks-and-vias",
   reannotate: "board-editor#numbering-parts-by-position",
+  "append-board": "board-editor#adding-another-board",
+  "import-settings": "board-editor#settings-from-another-board",
   "board-setup": "board-editor#board-setup",
   "page-settings": "board-editor#page-settings",
   "preview-page": "drawing-sheets#try-it-on-another-page",

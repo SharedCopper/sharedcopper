@@ -2922,6 +2922,12 @@ export interface BoardSetupChoices {
   materials: Record<"silkscreen" | "soldermask" | "dielectric", { name: string; epsilon_r: number; loss_tangent: number }[]>;
   userLayers: { layer: string; name: string }[];
 }
+/** Several pages set as one edit: the page refused as `kiid`; the schematic's half as `schOps`. */
+export interface BoardPagesResult extends EditResult {
+  kiid?: BoardSetupPage;
+  schOps?: CapturedOp[];
+  schError?: string;
+}
 /** What a Board Setup change of the layers removes. */
 export interface BoardRemovals {
   ok: boolean;
@@ -3553,6 +3559,14 @@ export interface DesignBlockInfo {
  *  was saved is linked to. */
 export type DesignBlockText = { ok: boolean; error?: string; text?: string; name?: string; block?: DesignBlockRef; fields?: [string, string][] };
 
+/** pcbnew's Append Board (core-harness/src/pcb_design_blocks.h): what the other board holds, and how it goes with this. */
+export interface AppendPreview extends LayoutPreview {
+  items: number;
+  copperLayersHere: number;
+  /** The references both boards use. */
+  sameReferences: string[];
+}
+
 /** What a block's layout looks like (nm), as FootprintPreview's shapes. */
 export interface LayoutPreview {
   ok: boolean;
@@ -3998,6 +4012,10 @@ export interface Requests extends GerberRequests {
   /** Board Setup: every page of the board's (the pieces it shares with the schematic, KiCad's defaults), and a
    *  page's changes (one op group on the board; `invalid`: the pointer refused). */
   "sharedcopper.boardsetup.v1.Get": [Record<string, never>, BoardSetup];
+  /** Another board's settings, from its files' text. */
+  "sharedcopper.boardsetup.v1.Of": [{ pcb: string; pro: string | null }, BoardSetup];
+  /** Several pages' changes as one edit, all or none; the ones in `follow` go to the open schematic too. */
+  "sharedcopper.boardsetup.v1.SetPages": [{ pages: { kiid: BoardSetupPage; changes: Record<string, unknown> }[]; follow: BoardSetupPage[] }, BoardPagesResult];
   /** KiCad's "Check rule syntax" on custom rules for the open board (core-harness/src/design_rules.h). */
   "sharedcopper.boardsetup.v1.CheckRules": [{ rules: string }, RuleCheck];
   "sharedcopper.boardsetup.v1.Set": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, EditResult & { invalid?: string; state?: Record<string, unknown> }];
@@ -4251,6 +4269,12 @@ export interface Requests extends GerberRequests {
   /** A design block's layout placed as PasteDrag places a copy (core-harness/src/pcb_design_blocks.h). */
   /** Give the groups among @a kiids the layouts of the design blocks they are linked to. */
   "sharedcopper.edit.v1.ApplyBlockLayout": [{ kiids: string[] }, EditResult & { kiids?: string[] }];
+  /** Append Board: @a text is another board's file. */
+  "sharedcopper.board.v1.AppendPreview": [{ text: string }, AppendPreview];
+  "sharedcopper.edit.v1.AppendDrag": [
+    { text: string; name: string; group: boolean; x: number; y: number },
+    { ok: boolean; error?: string; kiids?: string[]; notice?: string },
+  ];
   "sharedcopper.edit.v1.BlockDrag": [DesignBlockPlacement & { x: number; y: number }, { ok: boolean; error?: string; kiids?: string[]; notice?: string }];
   /**
    * pcbnew's Align / Distribute on KiCad's code (core-harness/src/placement.h), on the items

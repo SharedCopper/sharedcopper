@@ -31,6 +31,8 @@ export interface PartListOptions<P> {
   listId: string;
   /** What the list is of, for screen readers ("Symbols"). */
   label: string;
+  /** What a part is called in the list, if not by its library and name. */
+  labelOf?(part: P): string;
   /** The matches of the search text, best first, and how many parts there are to search. */
   find(query: string): P[];
   total(): number;
@@ -123,7 +125,7 @@ export class PartList<P extends ListedPart> {
         o.setAttribute("aria-selected", "false");
         o.dataset.id = partId(p);
         const name = Object.assign(document.createElement("span"), { className: "sym-name" });
-        name.append(...breakable(partId(p)), scopeTag(p.scope));
+        name.append(...breakable(this.opts.labelOf?.(p) ?? partId(p)), scopeTag(p.scope));
         o.append(
           name,
           Object.assign(document.createElement("span"), { className: "sym-descr", textContent: p.descr }),

@@ -62,6 +62,7 @@ import type {
   ReferenceImageDialog,
   ViaStitchDialog,
   ViaStitchPreview,
+  BoardPagesResult,
   BoardRemovals,
   BoardSetup,
   FieldsTable,
@@ -286,6 +287,8 @@ interface KiCadCore extends CanvasCore {
   boardBlockText(board: number, kiidsJson: string): string;
   boardBlockPreview(sch: number, json: string): string;
   editBlockDrag(board: number, sch: number, json: string, x: number, y: number): string;
+  boardAppendPreview(board: number, text: string): string;
+  editAppendDrag(board: number, text: string, json: string, x: number, y: number): string;
   editApplyBlockLayout(board: number, sch: number, kiidsJson: string): string;
   libSymbolCatalog(sch: number, libRoot: string): string;
   /** Not in kicad-web-board, which has no schematic half: only that keeps what it read of a library. */
@@ -451,6 +454,7 @@ interface KiCadCore extends CanvasCore {
   schNetChainCreate(sch: number, json: string): string;
   boardProjectPieces(board: number): string;
   boardProjectPieceSet(board: number, json: string): string;
+  boardProjectPiecesSet(board: number, json: string): string;
   boardSetupRemovals(board: number, json: string): string;
   boardSetupStackup(board: number, json: string): string;
   boardEmbeddedFileAdd(board: number, json: string): string;
@@ -782,6 +786,12 @@ function takeDrawingSheets(files: Record<string, ArrayBuffer>, remove: string[])
   for (const b of openBoards) putFiles(need().boardProjectDir(b), changed, gone);
   need().drawingSheetFilesChanged();
   for (const s of [surfaces.board, surfaces.sch]) if (s.viewer) scheduleFrame(s, true);
+}
+
+/** A board's Board Setup (the core's board pieces: core-harness/src/collab.h BoardProjectPieces). */
+function boardSetupOf(b: number): BoardSetup {
+  const r = JSON.parse(need().boardProjectPieces(b)) as Omit<BoardSetup, "pages"> & { pieces?: BoardSetup["pages"] };
+  return { ok: r.ok, error: r.error, pages: r.pieces ?? ({} as BoardSetup["pages"]), defaults: r.defaults ?? {}, severities: r.severities, choices: r.choices };
 }
 
 /** A board was loaded: the project's drawing sheets beside it, before anything draws it. */
@@ -1250,11 +1260,30 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     return schEdit((c, s) => c.schNetChainCreate(s, JSON.stringify(request)));
   },
   "sharedcopper.boardsetup.v1.Get"() {
-    // (the core's board pieces: core-harness/src/collab.h BoardProjectPieces)
-    const none = {} as BoardSetup["pages"];
-    if (!board) return { ok: false, error: "no board open", pages: none, defaults: {} };
-    const r = JSON.parse(need().boardProjectPieces(board)) as Omit<BoardSetup, "pages"> & { pieces?: BoardSetup["pages"] };
-    return { ok: r.ok, error: r.error, pages: r.pieces ?? none, defaults: r.defaults ?? {}, severities: r.severities, choices: r.choices };
+    return board ? boardSetupOf(board) : { ok: false, error: "no board open", pages: {} as BoardSetup["pages"], defaults: {} };
+  },
+  "sharedcopper.boardsetup.v1.Of"({ pcb, pro }) {
+    // (read as a file of its own, and let go again: only its settings are wanted)
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    const other = need().loadBoardNamed(bytes(pcb), pro === null ? null : bytes(pro), "settings");
+    try {
+      return boardSetupOf(other);
+    } finally {
+      need().freeBoard(other);
+    }
+  },
+  "sharedcopper.boardsetup.v1.SetPages"({ pages, follow }) {
+    const r: BoardPagesResult = edit<BoardPagesResult>((c, b) => c.boardProjectPiecesSet(b, JSON.stringify(pages)));
+    const shared = pages.filter((p) => follow.includes(p.kiid));
+    if (!r.ok || !sch || !shared.length) return r;
+    // The schematic's copy of the project takes the same change to what both editors set
+    const schOps: EditResult["ops"] = [];
+    for (const page of shared) {
+      const s = schEdit<EditResult>((c, h) => c.schSetupSet(h, JSON.stringify(page)));
+      if (!s.ok) return { ...r, schOps: [], schError: s.error ?? "refused" };
+      schOps.push(...s.ops);
+    }
+    return { ...r, schOps };
   },
   "sharedcopper.boardsetup.v1.Set"(request) {
     return edit((c, b) => c.boardProjectPieceSet(b, JSON.stringify(request)));
@@ -1551,6 +1580,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.edit.v1.ApplyBlockLayout"({ kiids }) {
     return edit((c, b) => c.editApplyBlockLayout(b, sch, JSON.stringify(kiids)));
+  },
+  "sharedcopper.board.v1.AppendPreview"({ text }) {
+    return JSON.parse(need().boardAppendPreview(needBoard(), text));
+  },
+  "sharedcopper.edit.v1.AppendDrag"({ text, x, y, ...options }) {
+    return placedDrag(edit((c, b) => c.editAppendDrag(b, text, JSON.stringify(options), x, y)), x, y);
   },
   "sharedcopper.edit.v1.BlockDrag"({ x, y, ...block }) {
     return placedDrag(edit((c, b) => c.editBlockDrag(b, sch, JSON.stringify(block), x, y)), x, y);

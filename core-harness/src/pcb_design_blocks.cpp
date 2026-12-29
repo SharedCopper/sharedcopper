@@ -243,25 +243,26 @@ std::string SHAREDCOPPER::BoardBlockText( int aBoard, const std::string& aKiidsJ
 }
 
 
-std::string SHAREDCOPPER::BoardBlockPreview( int aSch, const std::string& aRefJson )
+namespace
 {
-    DESIGN_BLOCK_REF ref;
-    std::string      text, err;
 
-    if( !ParseDesignBlockRef( json::parse( aRefJson, nullptr, false ), &ref ) )
-        return errorText( "no design block" );
-
-    if( !DesignBlockText( aSch, ref, "kicad_pcb", &text, &err ) )
-        return errorText( err );
-
+/// The board in a board file's text, or null
+std::unique_ptr<BOARD> readBoard( const std::string& aText )
+{
     CLIPBOARD_IO io;
-    io.SetReader( [&]() { return wxString::FromUTF8( text ); } );
+    io.SetReader( [&]() { return wxString::FromUTF8( aText ); } );
     std::unique_ptr<BOARD_ITEM> parsed( io.Parse() );
 
     if( !parsed || parsed->Type() != PCB_T )
-        return errorText( "The layout of '" + ref.name + "' can't be read." );
+        return nullptr;
 
-    BOARD&    board = *static_cast<BOARD*>( parsed.get() );
+    return std::unique_ptr<BOARD>( static_cast<BOARD*>( parsed.release() ) );
+}
+
+
+/// What a board looks like, as FootprintPreview()
+json previewOf( BOARD& board )
+{
     const int maxError = 10000; // 10 µm: plenty for a preview
 
     struct LAYER_CLASS
@@ -337,8 +338,83 @@ std::string SHAREDCOPPER::BoardBlockPreview( int aSch, const std::string& aRefJs
                  { "bbox", { box.GetX(), box.GetY(), box.GetWidth(), box.GetHeight() } },
                  { "layers", layers },
                  { "footprints", board.Footprints().size() },
-                 { "copperLayers", board.GetCopperLayerCount() } }
-            .dump();
+                 { "copperLayers", board.GetCopperLayerCount() } };
+}
+
+} // namespace
+
+
+std::string SHAREDCOPPER::BoardBlockPreview( int aSch, const std::string& aRefJson )
+{
+    DESIGN_BLOCK_REF ref;
+    std::string      text, err;
+
+    if( !ParseDesignBlockRef( json::parse( aRefJson, nullptr, false ), &ref ) )
+        return errorText( "no design block" );
+
+    if( !DesignBlockText( aSch, ref, "kicad_pcb", &text, &err ) )
+        return errorText( err );
+
+    std::unique_ptr<BOARD> board = readBoard( text );
+    return board ? previewOf( *board ).dump() : errorText( "The layout of '" + ref.name + "' can't be read." );
+}
+
+
+std::string SHAREDCOPPER::BoardAppendPreview( int aBoard, const std::string& aText )
+{
+    BOARD*                 board = GetBoard( aBoard );
+    std::unique_ptr<BOARD> other = readBoard( aText );
+
+    if( !board || board->IsFootprintHolder() )
+        return errorText( "bad board handle" );
+
+    if( !other )
+        return errorText( "This board can't be read." );
+
+    json               r = previewOf( *other );
+    std::set<wxString> references, both;
+
+    for( const FOOTPRINT* footprint : board->Footprints() )
+        references.insert( footprint->GetReference() );
+
+    for( const FOOTPRINT* footprint : other->Footprints() )
+    {
+        // (a logo's or a mounting hole's "REF**" says nothing)
+        const wxString& ref = footprint->GetReference();
+
+        if( !ref.IsEmpty() && wxIsdigit( ref.Last() ) && references.count( ref ) )
+            both.insert( ref );
+    }
+
+    r["sameReferences"] = json::array();
+
+    for( const wxString& ref : both )
+        r["sameReferences"].push_back( utf8( ref ) );
+
+    r["copperLayersHere"] = board->GetCopperLayerCount();
+    r["items"] = other->GetItemSet().size();
+    return r.dump();
+}
+
+
+std::string SHAREDCOPPER::EditAppendDrag( int aBoard, const std::string& aText, const std::string& aJson, double aX,
+                                          double aY )
+{
+    const json  in = json::parse( aJson, nullptr, false );
+    BLOCK_PLACE place;
+
+    if( !in.is_object() )
+        return errorText( "no board to append" );
+
+    place.board = true;
+    place.ref.name = in.value( "name", "" );
+    place.group = in.value( "group", false );
+
+    return EditPlaceDrag( aBoard,
+                          [&]()
+                          {
+                              return EditPasteBlock( aBoard, aText, aX, aY, place );
+                          } );
 }
 
 

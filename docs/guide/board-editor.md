@@ -564,6 +564,22 @@ double-click a result). **Open in Footprint Editor** opens it in its library, in
 
 To place a saved piece of layout, or to arrange parts as in one, see [Design blocks](libraries.md#design-blocks).
 
+### Adding another board
+
+Choose **Append Board…** in the **Draw** menu to add everything from another board to this one, for example to build a
+panel or reuse a circuit. Pick one of **Your Boards**, or choose **Local File**: a KiCad board, or one from another tool,
+which is converted first. The dialog shows the board and what it brings. Click **Place**, move the board with the pointer
+(`R` rotates it, `F` flips it, `Esc` cancels), and click to place it.
+
+- **Place as**: a **Group**, which you can move as one, or **Separate Items**.
+- If the other board uses layers this one doesn't have, they are added. This board's own settings, title, and page stay.
+- Nets with the same name, such as `GND`, become one net. KiCad's automatic names, such as `Net-(R1-Pad1)`, stay apart.
+- Parts keep their references, so you may end up with duplicates. To renumber them, see
+  [Numbering parts by position](#numbering-parts-by-position).
+- The parts aren't on this board's schematic. If the project has one, add their symbols there too.
+
+Appending is one undo step, including any added layers.
+
 ### Updating and changing footprints
 
 - **Update**: select a footprint and click **Update** under **Library Footprint** in the **Inspector** (or right-click
@@ -929,6 +945,24 @@ Setup** panel's page buttons, grouped here as in KiCad:
 Click **Apply** to save the current page for everyone as one undo step (**Revert** discards unapplied edits; **Reset
 to Defaults** loads KiCad's defaults for that page). Changes take effect immediately in server DRC, and in a project
 **Net Classes** and **Text Variables** also update the schematic.
+
+### Settings from another board
+
+Click **Import from Another Board…** at the top of the **Board Setup** panel to copy settings from another board to this
+one. Pick one of **Your Boards**, or choose **Local Files**. KiCad keeps layers, stackup, finish, and solder mask and paste
+in the `.kicad_pcb` file, custom rules in the `.kicad_dru` file, and the rest in the `.kicad_pro` file, so choose them
+together. Boards from other tools are converted first.
+
+The list shows each group of settings and how much of it differs from this board. Turn on what you want, or click
+**Select All**, then click **Import**. Everything is applied as one undo step. In a project, **Net classes** also updates
+the schematic.
+
+- Imported groups replace this board's settings instead of merging with them. That includes lists such as **Net classes**,
+  **Track and via sizes**, and **Custom rules**.
+- **Layers, stackup, and finish** are imported together. If the other board doesn't have a layer used here, the dialog
+  lists the items that would be deleted, and the button says **Delete Items and Import**. What footprints have on such a
+  layer is hidden, not deleted.
+- Text variables, page settings, and individual net colors stay as they are.
 
 ## Page Settings
 

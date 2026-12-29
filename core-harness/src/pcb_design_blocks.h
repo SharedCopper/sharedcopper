@@ -31,6 +31,14 @@ std::string BoardBlockPreview( int aSch, const std::string& aRefJson );
 /// @a aJson: {"lib", "name", "group": bool}. {"ok", "kiids", "notice"?: what this board has no layers for} or an error.
 std::string EditBlockDrag( int aBoard, int aSch, const std::string& aJson, double aX, double aY );
 
+/// pcbnew's Append Board. What board file @a aText holds, and how it goes with this board: BoardBlockPreview()'s answer,
+/// "items", "copperLayersHere", and "sameReferences": [the references both boards use].
+std::string BoardAppendPreview( int aBoard, const std::string& aText );
+
+/// Place everything on board @a aText as EditBlockDrag() places a block, with the layers it uses that this board lacks.
+/// @a aJson: {"name": the group's name, "group": bool}. {"ok", "kiids", "notice"?} or an error.
+std::string EditAppendDrag( int aBoard, const std::string& aText, const std::string& aJson, double aX, double aY );
+
 /// Give @a aGroup the layout of the block it is linked to, staged in @a aCommit: its footprints take the places of the
 /// block's, around the first of them, and the block's routing and graphics replace the group's. "", or why not, in words
 /// for the user. @a aNetlessCopper: set if copper came that has no net.

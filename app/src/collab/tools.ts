@@ -901,6 +901,16 @@ export class SelectMoveTool implements ToolHandler {
     return r;
   }
 
+  /** pcbnew's Append Board: everything on another board (@a board.text: its file) follows the pointer. */
+  async placeBoard(board: { text: string; name: string; group: boolean }, at: Point = this.pointer) {
+    if (this.drag || this.rdrag || this.kbd) return null;
+    const r = await this.placing(at, `append ${board.name}`, (p) => this.core.request("sharedcopper.edit.v1.AppendDrag", { ...board, x: p.x, y: p.y }));
+    if (!r.ok || !this.drag) return r;
+    this.placed = board.name;
+    this.callbacks.onMessage?.(`Appending ${board.name}: click to place (R rotate, F flip, Esc cancel)`);
+    return r;
+  }
+
   /** A table KiCad makes of the board (board-table-dialogs.ts), placed as a paste is. @a shown: the layer it is on. */
   async placeBoardTable(kind: BoardTableKind, layer: number, shown: (layer: number) => Promise<void>, at: Point = this.pointer) {
     if (this.drag || this.rdrag || this.kbd) return;

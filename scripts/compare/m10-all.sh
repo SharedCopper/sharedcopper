@@ -121,6 +121,7 @@ step generator-edit-smoke bash "$S/generator-edit/smoke.sh"
 step generator-edit bash "$S/generator-edit-test.sh" cairo webgpu
 step board-setup-smoke bash "$S/board-setup/smoke.sh"
 step board-setup bash "$S/board-setup-test.sh" cairo webgpu
+step import-settings bash "$S/import-settings-test.sh" cairo webgpu
 step pcb-exports-smoke bash "$S/pcb-exports/smoke.sh"
 step pcb-exports bash "$S/pcb-exports-test.sh" cairo webgpu
 step drc-smoke bash "$S/drc/smoke.sh"
@@ -137,6 +138,8 @@ step board-tables-smoke bash "$S/board-tables/smoke.sh"
 step board-tables bash "$S/board-tables-test.sh" cairo webgpu
 step board-reannotate-smoke bash "$S/board-reannotate/smoke.sh"
 step board-reannotate bash "$S/board-reannotate-test.sh" cairo webgpu
+step board-append-smoke bash "$S/board-append/smoke.sh"
+step board-append bash "$S/board-append-test.sh" cairo webgpu
 step layer-pairs-smoke bash "$S/layer-pairs/smoke.sh"
 step layer-pairs bash "$S/layer-pairs-test.sh" cairo webgpu
 step net-colors-smoke bash "$S/net-colors/smoke.sh"

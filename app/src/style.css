@@ -1462,6 +1462,16 @@ body:not(.collab) .inspector {
   white-space: normal;
 }
 
+.block-place .segmented button,
+.board-source .segmented button {
+  flex-basis: auto;
+  white-space: nowrap;
+}
+
+.block-place .segmented button {
+  padding: 3px 10px;
+}
+
 .segmented button + button {
   border-left: 1px solid var(--border);
 }
@@ -2357,8 +2367,8 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
 }
 
 /* (A long one: OK, and what it refused, stay in view) */
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog) .dlg-actions,
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog) .dlg-error:not(:empty) {
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog) .dlg-actions,
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog) .dlg-error:not(:empty) {
   position: sticky;
   bottom: -16px;
   z-index: 2;
@@ -2368,11 +2378,11 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
   background: var(--panel);
 }
 
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog) .dlg-error:not(:empty) + .dlg-actions {
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog) .dlg-error:not(:empty) + .dlg-actions {
   border-top: 0;
 }
 
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog) .dlg-error:not(:empty) {
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog) .dlg-error:not(:empty) {
   bottom: 40px;
   margin-bottom: 0;
   padding: 8px 0;
@@ -5042,6 +5052,198 @@ dialog::backdrop {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* A board to take something from: one of the user's own, or a file (board-source.ts) */
+.append-board-dialog {
+  width: min(820px, 94vw);
+}
+
+.ab-cols {
+  display: flex;
+  gap: 12px;
+}
+
+.board-source {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.board-source input[type="search"] {
+  padding: 6px 10px;
+}
+
+.board-source .sym-list {
+  flex: none;
+  height: min(46vh, 330px);
+}
+
+.bs-file {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 10px;
+  height: min(46vh, 330px);
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  text-align: center;
+}
+
+.board-source [hidden] {
+  display: none;
+}
+
+.bs-pick {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+.bs-name {
+  overflow-wrap: anywhere;
+}
+
+.ab-side {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 8px;
+  width: 340px;
+}
+
+.ab-preview {
+  position: relative;
+}
+
+.ab-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ab-empty[hidden] {
+  display: none;
+}
+
+.ab-side canvas {
+  display: block;
+  width: 100%;
+  height: 255px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.ab-info {
+  min-height: 3em;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ab-info p {
+  margin: 0 0 6px;
+}
+
+/* Import Settings from Another Board: the groups beside the board */
+.import-settings-dialog {
+  width: min(860px, 94vw);
+}
+
+.is-side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.is-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.is-list {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.is-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 1px 10px;
+}
+
+.is-row + .is-row {
+  border-top: 1px solid var(--border);
+}
+
+.is-count {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.is-row .switch:disabled {
+  opacity: 0.55;
+}
+
+.is-info {
+  min-height: 1.4em;
+}
+
+.is-warning {
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warn) 9%, var(--panel));
+  color: var(--text);
+}
+
+.is-warning.deletes {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 9%, var(--panel));
+}
+
+.is-warning[hidden] {
+  display: none;
+}
+
+.setup-import {
+  justify-self: start;
+}
+
+@media (max-width: 720px) {
+  .ab-cols {
+    flex-direction: column;
+  }
+
+  .board-source .sym-list {
+    height: auto;
+    min-height: 90px;
+    max-height: 22vh;
+  }
+
+  .bs-file {
+    height: auto;
+    min-height: 22vh;
+  }
+
+  .ab-side {
+    width: 100%;
+  }
+
+  .ab-side canvas {
+    height: 22vh;
+  }
 }
 
 .block-place {

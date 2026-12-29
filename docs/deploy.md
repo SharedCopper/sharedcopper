@@ -724,7 +724,7 @@ Core board and project endpoints (see the feature sections below for exports, au
   conversions run at once, 10 minutes each.
 - `GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`
 - `GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`
-- `GET /api/boards/<id>/project-file?format=kicad10|native[&force=1][&seq=N]` (the `.kicad_pro`)
+- `GET /api/boards/<id>/project-file?format=kicad10|native|held[&force=1][&seq=N]` (the `.kicad_pro`)
 - `GET /api/projects`, `POST /api/projects` (multipart: `zip`, or `files` with `paths`, a JSON list of each file's path
   in the folder; `title`, and `by`)
 - `GET /api/projects/<id>`, `GET /api/projects/<id>/files/<path>` (as uploaded)

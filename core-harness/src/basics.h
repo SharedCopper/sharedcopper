@@ -49,16 +49,17 @@ std::string EditCopyFrom( int aBoard, const std::string& aKiidsJson, double aX, 
 /// "duplicate", or "increment" (a duplicate whose pads get the next numbers). {"ok", "ops", "kiids"}.
 std::string EditPaste( int aBoard, const std::string& aText, double aX, double aY, const std::string& aMode );
 
-/// A design block's layout to place (pcb_design_blocks.h).
+/// A design block's layout to place (pcb_design_blocks.h), or another board (@a board: ref.name is its name).
 struct BLOCK_PLACE
 {
     DESIGN_BLOCK_REF ref;
-    bool             group = false; ///< as one group, named after the block and linked to it
+    bool             group = false; ///< as one group, named after the block (and linked to it) or the board
+    bool             board = false; ///< the layers it uses that this board lacks are added
 };
 
 /// EditPaste() of a design block's layout, a whole board file: its top left item under the point, and its automatic net
 /// names renamed where the board has a net of that name, which is another part's. {..., "notice"?: some items were on
-/// layers this board doesn't have}.
+/// layers this board doesn't have}. Of a board, all of it comes: with the layers this board lacks (PCB_CONTROL::AppendBoard()).
 std::string EditPasteBlock( int aBoard, const std::string& aText, double aX, double aY, const BLOCK_PLACE& aBlock );
 
 /// PCB_CONTROL::pruneItemLayers(): keep of @a aItems, which are on no board yet, those @a aBoard has layers for, confined

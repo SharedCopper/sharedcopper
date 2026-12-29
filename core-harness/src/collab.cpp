@@ -467,22 +467,6 @@ std::unique_ptr<BOARD_ITEM> createFromState( BOARD* aBoard, const std::string& a
 }
 
 
-/// What reading a board file does for its zones (BOARD::CacheTriangulation()), for an item made from its state: the
-/// connectivity and the views use the fills' triangles.
-void triangulateFills( BOARD_ITEM& aItem )
-{
-    if( aItem.Type() == PCB_ZONE_T )
-    {
-        static_cast<ZONE&>( aItem ).CacheTriangulation();
-    }
-    else if( aItem.Type() == PCB_FOOTPRINT_T )
-    {
-        for( ZONE* zone : static_cast<FOOTPRINT&>( aItem ).Zones() )
-            zone->CacheTriangulation();
-    }
-}
-
-
 bool isGrouping( KICAD_T aType )
 {
     return aType == PCB_GROUP_T || aType == PCB_GENERATOR_T;
@@ -1032,17 +1016,17 @@ struct DRAG
 };
 
 
-/// Take a held paste back (Esc before the drop, as pcbnew's paste reverts its commit). Nothing was sent, so the board
-/// must be as it was: what the paste changed besides (the teardrops where it landed) is put back as well, which a
-/// removal of the items as an edit would only make anew.
-void removePasted( int aBoard, const json& aPasted )
+/// Take back ops only this copy has: a held paste (Esc before the drop, as pcbnew's paste reverts its commit), or an edit
+/// whose next part is refused. The board must be as it was: what a paste changed besides (the teardrops where it landed)
+/// is put back as well, which a removal of the items as an edit would only make anew.
+void takeBack( int aBoard, const json& aOps )
 {
-    if( !aPasted.is_array() )
+    if( !aOps.is_array() )
         return;
 
     json inverse = json::array();
 
-    for( auto op = aPasted.rbegin(); op != aPasted.rend(); ++op )
+    for( auto op = aOps.rbegin(); op != aOps.rend(); ++op )
     {
         const std::string kind = op->value( "kind", "" );
 
@@ -1055,7 +1039,7 @@ void removePasted( int aBoard, const json& aPasted )
     const json done = json::parse( SHAREDCOPPER::CollabApply( aBoard, inverse.dump(), false ), nullptr, false );
 
     if( !done.is_object() || !done.value( "ok", false ) )
-        wxLogError( wxS( "Cancel paste: %s" ), wxString::FromUTF8( done.is_object() ? done.value( "error", "" ) : "" ) );
+        wxLogError( wxS( "Take back an edit: %s" ), wxString::FromUTF8( done.is_object() ? done.value( "error", "" ) : "" ) );
 }
 
 
@@ -1214,6 +1198,20 @@ std::string dragTransform( int aBoard, const std::function<void( BOARD_ITEM& )>&
 }
 
 } // namespace
+
+
+void SHAREDCOPPER::TriangulateFills( BOARD_ITEM& aItem )
+{
+    if( aItem.Type() == PCB_ZONE_T )
+    {
+        static_cast<ZONE&>( aItem ).CacheTriangulation();
+    }
+    else if( aItem.Type() == PCB_FOOTPRINT_T )
+    {
+        for( ZONE* zone : static_cast<FOOTPRINT&>( aItem ).Zones() )
+            zone->CacheTriangulation();
+    }
+}
 
 
 bool SHAREDCOPPER::InFootprintEditor( const BOARD_ITEM* aItem )
@@ -1692,9 +1690,8 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             return errorJson( "unknown op kind '" + p.kind + "'", i );
         }
 
-        // A fill comes as outlines only, and what it joins is found through its triangles
         if( p.item )
-            triangulateFills( *p.item );
+            SHAREDCOPPER::TriangulateFills( *p.item );
 
         prepared.push_back( std::move( p ) );
     }
@@ -2116,9 +2113,10 @@ json pieceOp( const std::string& aKiid, const json& aBefore, const json& aAfter 
 }
 
 
-/// One of the board file's pieces set by this copy: what disabled layers held removed in the same
-/// group, and every board-file piece that changed reported.
-json setBoardFilePiece( int aBoard, const std::string& aKiid, json aWant )
+} // namespace
+
+
+json SHAREDCOPPER::EditBoardFile( int aBoard, const std::function<void( BOARD& )>& aEdit )
 {
     BOARD* board = SHAREDCOPPER::GetBoard( aBoard );
 
@@ -2127,12 +2125,8 @@ json setBoardFilePiece( int aBoard, const std::string& aKiid, json aWant )
     for( const std::string& kiid : SHAREDCOPPER::BoardFilePieceKiids() )
         before[kiid] = SHAREDCOPPER::BoardPieceJson( *board, kiid );
 
-    // (Physical Stackup's OK makes the stackup the file's)
-    if( aKiid == "board-stackup" && aWant != before[aKiid] )
-        aWant["has_stackup"] = true;
-
     const LSET enabledBefore = board->GetEnabledLayers();
-    SHAREDCOPPER::BoardPieceSet( *board, aKiid, aWant );
+    aEdit( *board );
     const LSET enabledAfter = board->GetEnabledLayers();
 
     json ops = json::array();
@@ -2168,7 +2162,30 @@ json setBoardFilePiece( int aBoard, const std::string& aKiid, json aWant )
         SHAREDCOPPER::ViewerProjectSettingsChanged( aBoard );
     }
 
-    return { { "ok", true }, { "ops", ops }, { "state", SHAREDCOPPER::BoardPieceJson( *board, aKiid ) } };
+    return ops;
+}
+
+
+namespace
+{
+
+/// One of the board file's pieces set by this copy
+json setBoardFilePiece( int aBoard, const std::string& aKiid, json aWant )
+{
+    json ops = SHAREDCOPPER::EditBoardFile(
+            aBoard,
+            [&]( BOARD& aEdited )
+            {
+                // (Physical Stackup's OK makes the stackup the file's)
+                if( aKiid == "board-stackup" && aWant != SHAREDCOPPER::BoardPieceJson( aEdited, aKiid ) )
+                    aWant["has_stackup"] = true;
+
+                SHAREDCOPPER::BoardPieceSet( aEdited, aKiid, aWant );
+            } );
+
+    return { { "ok", true },
+             { "ops", ops },
+             { "state", SHAREDCOPPER::BoardPieceJson( *SHAREDCOPPER::GetBoard( aBoard ), aKiid ) } };
 }
 
 } // namespace
@@ -2351,6 +2368,35 @@ std::string SHAREDCOPPER::BoardProjectPieceSet( int aBoard, const std::string& a
         ops.push_back( pieceOp( kiid, before, after ) );
 
     return json{ { "ok", true }, { "ops", ops }, { "state", after } }.dump();
+}
+
+
+std::string SHAREDCOPPER::BoardProjectPiecesSet( int aBoard, const std::string& aJson )
+{
+    const json        in = json::parse( aJson, nullptr, false );
+    std::vector<json> groups;
+
+    if( !in.is_array() )
+        return errorJson( "changes: [{\"kiid\", \"changes\"}]" );
+
+    for( const json& set : in )
+    {
+        json r = json::parse( BoardProjectPieceSet( aBoard, set.dump() ) );
+
+        if( !r.value( "ok", false ) )
+        {
+            // All of them, or none
+            for( auto it = groups.rbegin(); it != groups.rend(); ++it )
+                takeBack( aBoard, *it );
+
+            r["kiid"] = set.value( "kiid", "" );
+            return r.dump();
+        }
+
+        groups.push_back( r["ops"] );
+    }
+
+    return json{ { "ok", true }, { "ops", MergeOpGroups( aBoard, groups ) } }.dump();
 }
 
 
@@ -2730,7 +2776,7 @@ void SHAREDCOPPER::EditDragCancel( int aBoard )
     it->second.commit->Revert();
     json pasted = std::move( it->second.pasted );
     g_drags.erase( it );
-    removePasted( aBoard, pasted );
+    takeBack( aBoard, pasted );
     ViewerAfterCommit( aBoard );
 }
 
@@ -2759,7 +2805,7 @@ std::string SHAREDCOPPER::EditPlaceDrag( int aBoard, const std::function<std::st
 
     if( !begin.is_object() || !begin.value( "ok", false ) )
     {
-        removePasted( aBoard, pasted["ops"] );
+        takeBack( aBoard, pasted["ops"] );
         return begin.is_object() ? begin.dump() : errorJson( "paste: the copy cannot move" );
     }
 

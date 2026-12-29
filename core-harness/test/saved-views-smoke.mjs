@@ -195,6 +195,25 @@ function frame() {
   check("text as outlines, and filled again", filled > 0 && outline < filled * 0.8 && painted() === filled, { filled, outline });
 }
 
+// ---- Several pages of Board Setup at once (importing another board's settings): one op group, or nothing
+{
+  const all = (pages) => J(core.boardProjectPiecesSet(A, JSON.stringify(pages)));
+  const now = () => J(core.boardProjectPieces(A)).pieces;
+  const was = now();
+  const stackup = { kiid: "board-stackup", changes: { "/copper_layers": 6 } };
+  const layers = { kiid: "board-layers", changes: { "/copper/In3.Cu/name": "Deep" } };
+  const sizes = { kiid: "board-sizes", changes: { "/track_widths": [0, 0.4] } };
+  const r = all([stackup, layers, sizes]);
+  const set = now();
+  check("several pages at once: one of each, a layer that came with the count named", r.ok && same(r.ops.map((o) => o.kiid).sort(), ["board-layers", "board-sizes", "board-stackup"]) && set["board-layers"].copper["In3.Cu"].name === "Deep" && set["board-sizes"].track_widths[1] === 0.4, r);
+  share(r.ops);
+  check("the same in a second copy", same(J(core.boardProjectPieces(B)).pieces, set));
+  undo(r.ops);
+  check("undone", same(now(), was));
+  const no = all([stackup, sizes, { kiid: "board-layers", changes: { "/copper/F.Cu/name": "B.Cu" } }]);
+  check("one refused: named, and none of them set", !no.ok && no.kiid === "board-layers" && no.error && same(now(), was), no);
+}
+
 const failed = out.checks.filter((c) => !c.ok);
 console.error(`${out.checks.length - failed.length}/${out.checks.length} checks passed`);
 if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify(out, null, 2));

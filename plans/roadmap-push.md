@@ -366,6 +366,8 @@ Pin and gate swaps belong to the router's thread.
 - KiCad's Drill Groups dialog is "Drill Symbols" here, as choosing them is what it's for. What makes a group stays in Board Setup > Drill Chart, with a button that leads there.
 - **Reannotate by Position takes the schematic along**, on by default, as one undo step of both. KiCad leaves that to Update Schematic from PCB. Nets without a label are named after a pin, so the board's nets take the schematic's new names in the same step (`project_nets.h`, shared with pin swaps).
 - Its dialog lists the new references as the choices change, in place of KiCad's report. A reference that only the schematic uses isn't given out.
+- **Append Board** takes one of the person's other boards or a file (converted first if another tool made it), and follows the pointer like a paste. Layers it needs are added in the same undo step. Nets with the same name join, automatic ones stay apart. References stay, and the dialog names the ones both boards use.
+- **Settings from another board** shows how much of each group differs before anything changes, where KiCad only fills the pages of Board Setup. It is one undo step for the board and the schematic. Layers, stackup, and finish go together, and what a missing layer would delete is said first. A board without its project file or rules file only turns those groups off.
 - Zone tools, thieving, and placement rule areas were already there. Repeat Layout has KiCad patch 0162 to build on.
 
 ### Steps in 9c4
@@ -374,8 +376,9 @@ Pin and gate swaps belong to the router's thread.
 - [x] a: Gemini review. 12 of 13 points taken as they are, one in other words
 - [x] b1: Reannotate by Position (KiCad patch 0184): core, dialog, guide, a core test (`board-reannotate-smoke`), a browser test (`board-reannotate`), gate steps
 - [x] b1: Gemini review
-- [ ] b2: append a board
-- [ ] b3: settings from another board
+- [x] b2: append a board: core (`BoardAppendPreview`, `EditAppendDrag`), dialog, guide, a core test (`board-append-smoke`), a browser test (`board-append`), gate steps
+- [x] b3: settings from another board: core (`BoardProjectPiecesSet`), dialog, guide, a core test (in `saved-views-smoke`), a browser test (`import-settings`), a gate step
+- [x] b2, b3: Gemini review of both dialogs
 - [ ] c: Repeat Layout
 - [ ] d: Edit Teardrops' remaining options
 - [ ] e: VRML and IDF export, bounding boxes, missing model markers, courtyard conflicts during moves
@@ -384,6 +387,9 @@ Pin and gate swaps belong to the router's thread.
 ## Findings
 
 - The first whole-branch gate (`all1`, on `b0899f3a`, so M12 e/f, M13, M14, M17, M16, 9a, and 9b) found gaps in the checks themselves: `convert` compared schematics byte for byte, though KiCad's importers order them by memory address (now `canon-project.py`); its DipTrace sample loses connections in KiCad's importer (`ISSUES.md`); `import-graphics` has the same order question in one DXF; the board setup oracle didn't know the page settings piece; `library-tables` expected design block libraries in the wrong order.
+- **A page applied each of its own board edits a second time when the server sent them back.** An item's state names its board's id, which was random on every copy, so the echo never matched. A small edit cost little; placing a 9,000-item board took over a minute and crashed pages. Every board now has the same fixed id (`nameBoard()` in `harness.cpp`), and the page skips an echo that matches what it has. Schematics never had this.
+- Zones pasted or placed with their fills weren't connected until a refill: their triangles are made now too (`TriangulateFills()`).
+- The gate's `sch-collab` failed T2 and T9 with software WebGPU only: fixed waits after a click and a tap. Both wait for the selection now.
 - **Another copy of a board showed connections as unrouted after a zone was refilled** (39 on KiCad's `pic_programmer` demo): a fill arrives as outlines, and KiCad finds what it joins through its triangles, which only reading a file made. Also after an undo. It is older than this branch. `collabApply` now makes them; `board-reannotate-smoke` compares the copies' unrouted connections.
 - KiCad's 90° angle mode doesn't reach its edit handles: `Is45Limited()` is true for it too, and `PCB_POINT_EDITOR` asks `Is45Limited() ? 45.0 : 90.0`. It doesn't matter here, as handles stay free.
 - KiCad's snap-line manager also offers the line of a shown alignment guide as a point to snap to, above the alignments themselves. A move at any angle clears its directions, as `EDIT_TOOL` does.

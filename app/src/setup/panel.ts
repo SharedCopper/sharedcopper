@@ -227,8 +227,13 @@ export abstract class SetupPanel<P extends string> {
     this.apply = button("Apply", () => void this.applyPage(), "primary-btn");
     this.reset = button("Reset to Defaults", () => this.resetPage());
     actions.append(this.reset, this.revert, this.apply);
-    host.append(head, this.pager.el, this.body, this.confirm, actions, this.status);
+    host.append(head, ...this.tools(), this.pager.el, this.body, this.confirm, actions, this.status);
     host.hidden = true;
+  }
+
+  /** What stands above the pages: for all of them. */
+  protected tools(): HTMLElement[] {
+    return [];
   }
 
   /** Every page as the document has it now, or what went wrong. */

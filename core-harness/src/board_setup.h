@@ -43,6 +43,7 @@
 #ifndef SHAREDCOPPER_BOARD_SETUP_H
 #define SHAREDCOPPER_BOARD_SETUP_H
 
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -72,6 +73,10 @@ nlohmann::json BoardPieceDefault( BOARD& aBoard, const std::string& aKiid );
 /// The op of a piece this copy changed from @a aBefore to what it is now (collab.cpp): for an edit that
 /// changes a piece beside items (Edit Teardrops' targets), in the same op group.
 nlohmann::json BoardPieceOp( BOARD& aBoard, const std::string& aKiid, const nlohmann::json& aBefore );
+
+/// Change what the board file's setup pages hold (@a aEdit sets pieces with BoardPieceSet()): one op group, with every
+/// piece that changed by it, and what was on layers it disabled removed.
+nlohmann::json EditBoardFile( int aBoard, const std::function<void( BOARD& )>& aEdit );
 
 /// Set the parameters @a aState has, as loading them does. The JSON paths that changed.
 std::set<std::string> BoardPieceSet( BOARD& aBoard, const std::string& aKiid, const nlohmann::json& aState );

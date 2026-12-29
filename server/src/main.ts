@@ -1339,13 +1339,15 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
   return json(res, 404, { error: "unknown endpoint" });
 }
 
-/** GET /api/boards/<id>/project-file?format=kicad10|kicad9|native[&force=1][&seq=N]: `<board>.kicad_pro`. */
+/** GET /api/boards/<id>/project-file?format=kicad10|kicad9|native|held[&force=1][&seq=N]: `<board>.kicad_pro` ("held": as
+ *  the board's document has it, custom rules inside, for the page to read its settings). */
 function boardProjectFile(res: ServerResponse, doc: DocSession, query: URLSearchParams) {
   const at = query.get("seq");
   if (at !== null && !(Number.isInteger(Number(at)) && Number(at) >= 0 && Number(at) <= doc.seq))
     return json(res, 400, { error: `no seq ${at} (the board is at ${doc.seq})` });
   const held = at === null ? doc.pro : doc.projectFileAt(Number(at));
   if (!held) return json(res, 404, { error: "this board was uploaded without a project file" });
+  if (query.get("format") === "held") return attachment(res, `${doc.name}.kicad_pro`, held, { "Content-Type": "application/json; charset=utf-8", "X-SharedCopper-Seq": String(at ?? doc.seq) });
   // Custom rules come as KiCad keeps them: <board>.kicad_dru next to the .kicad_pro, both in a zip
   const { pro, rules } = splitRules(core, held);
   const headers: Record<string, string> = { "X-SharedCopper-Seq": String(at ?? doc.seq) };

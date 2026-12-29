@@ -43,6 +43,9 @@ std::string BoardProjectFileText( int aBoard );
 std::string BoardProjectPieces( int aBoard );
 std::string BoardProjectPieceSet( int aBoard, const std::string& aJson );
 
+/// Several of them in order, [{"kiid", "changes"}], as one op group: all, or none (with the page refused as "kiid").
+std::string BoardProjectPiecesSet( int aBoard, const std::string& aJson );
+
 /// Embedded Files' Add File ({"name", "data": base64}: a "board-embedded-files" change, as
 /// BoardProjectPieceSet()), and a file's bytes ({"ok", "name", "data": base64}).
 std::string BoardEmbeddedFileAdd( int aBoard, const std::string& aJson );

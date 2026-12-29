@@ -11,7 +11,7 @@
 // project the same change then goes to the schematic's session, as KiCad's two editors read one project file.
 
 import type { CoreClient } from "../client";
-import type { BoardSetupChoices, BoardSetupPage, SeverityRow, SharedSetupPage } from "../protocol";
+import type { BoardPagesResult, BoardSetupChoices, BoardSetupPage, SeverityRow, SharedSetupPage } from "../protocol";
 import { group } from "../schematic/update-panel";
 import { button, escape, labelled, note, SetupPanel, type Json, type NetClassColumn, type NumberSpec, type SendResult, type SetupData, type State } from "../setup/panel";
 import { CONDITION_TYPES, conditionKey, newProfile, type ClassAssignment, type TuningProfile, type ViaStackPreset } from "./board-setup-rules";
@@ -23,6 +23,8 @@ export interface BoardSetupDeps {
   core: CoreClient;
   board: CollabSession;
   onMessage(text: string): void;
+  /** Import Settings from Another Board (import-settings-dialog.ts). */
+  importSettings(): void;
 }
 
 const PAGES: [BoardSetupPage, string][] = [
@@ -180,6 +182,15 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
   setSchematic(session: CollabSession) {
     this.schematic = session;
     if (this.shown) this.render();
+  }
+
+  protected tools() {
+    return [button("Import from Another Board…", () => this.deps.importSettings(), "setup-import")];
+  }
+
+  /** Changes to several pages as one edit, the shared pages' to the schematic's copy too, undone together. */
+  setPages(pages: { kiid: BoardSetupPage; changes: Record<string, Json> }[]): Promise<BoardPagesResult> {
+    return this.deps.board.editBoth("the imported settings", "Import settings", () => this.deps.core.request("sharedcopper.boardsetup.v1.SetPages", { pages, follow: SHARED }));
   }
 
   protected async load(): Promise<SetupData<BoardSetupPage> | { error: string }> {

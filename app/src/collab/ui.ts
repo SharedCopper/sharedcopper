@@ -37,6 +37,8 @@ import { TrackSizeDialog } from "./track-size-dialog";
 import { TrackViaDialog } from "./track-via-dialog";
 import { CleanupDialog } from "./cleanup-dialog";
 import { ReannotateDialog } from "./reannotate-dialog";
+import { AppendBoardDialog } from "./append-board-dialog";
+import { ImportSettingsDialog } from "./import-settings-dialog";
 import { TeardropsDialog } from "./teardrops-dialog";
 import { PageSettingsDialog, type ProjectSheets } from "../page-settings";
 import { PadActions, PadDialog } from "./pad-dialog";
@@ -1100,6 +1102,17 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     await tool.placeBlock({ lib, name, group }, keep, page.coords.last ?? tool.pointer);
   };
 
+  // pcbnew's Append Board
+  const appendBoard = new AppendBoardDialog({
+    client: page.client,
+    self: session.doc,
+    locked: () => (session.readOnly ? "You can view this board but not change it." : ""),
+    place: (board) => {
+      setTool("select");
+      return tool.placeBoard(board, page.coords.last ?? tool.pointer);
+    },
+  });
+
   // ---- pcbnew's drawing tools (lines, arcs, rectangles, circles, polygons, curves): the toolbar's
   // Draw menu, their keys, and the hint card over the canvas while one runs
   // pcbnew's Measure tool (Ctrl+Shift+M): the ruler is this page's only
@@ -1241,6 +1254,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         ...toolMenuItems(toolName === "draw" ? drawing.state.tool : ""),
         "separator",
         { id: "design-block", label: "Design Block…", icon: "designBlock" },
+        { id: "append-board", label: "Append Board…", icon: "appendBoard" },
         boardTableMenu(),
         constraintMenu(constraints.state, false),
       ],
@@ -1251,6 +1265,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
           constraints.choose(id);
         } else if (id === "importGraphics") void importDialog.open();
         else if (id === "design-block") void placeDesignBlock();
+        else if (id === "append-board") void appendBoard.open();
         else if (id === "drill-symbols") void drillSymbolsDialog.open();
         else if (id === "drill-map") void addDrillMap();
         else if (id.startsWith("board-table:")) void placeBoardTable(id.slice(12) as BoardTableKind);
@@ -1720,7 +1735,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   setupHost.id = "board-setup";
   setupHost.className = "panel-card sch-panel board-setup";
   $("collab-panel").prepend(setupHost);
-  const boardSetup = new BoardSetupPanel({ core: page.client, board: session, onMessage: page.status }, setupHost, document.body);
+  const boardSetup: BoardSetupPanel = new BoardSetupPanel({ core: page.client, board: session, onMessage: page.status, importSettings: () => void importSettings.open() }, setupHost, document.body);
+  const importSettings = new ImportSettingsDialog({
+    client: page.client,
+    self: session.doc,
+    locked: () => (session.readOnly ? "You can view this board but not change it." : ""),
+    mine: () => page.client.request("sharedcopper.boardsetup.v1.Get", {}),
+    apply: (pages) => boardSetup.setPages(pages),
+    done: page.status,
+  });
   // pcbnew's Design Rules Checker: a card under Board Setup; the toolbar's DRC button shows and hides it
   const drcHost = document.createElement("section");
   drcHost.id = "drc-panel";
@@ -2388,6 +2411,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     trackVia,
     cleanup,
     reannotate,
+    appendBoard,
+    importSettings,
     teardrops,
     padDialog,
     textDialog,
