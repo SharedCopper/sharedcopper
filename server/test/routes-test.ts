@@ -904,7 +904,7 @@ test("an org's alias: 302 / 307 to the main slug after the access check; make ma
 });
 
 test("quotas: making a repo private, or moving one into an org, needs room there (a 403 naming the quota)", async () => {
-  const q = new Quotas({ limits: { ...NO_LIMITS, privateRepos: 1 }, accounts, db: meta, meter: { bytes: async () => 400 }, inUse: () => [], docRepo: () => null });
+  const q = new Quotas({ limits: { ...NO_LIMITS, privateRepos: 1 }, accounts, db: meta, meter: { bytes: async (paths) => (/^(users|orgs)\//.test(paths[0]) ? 0 : 400) }, inUse: () => [], docRepo: () => null });
   deps.quotas = q;
   try {
     const owner = await org("quota-a");
