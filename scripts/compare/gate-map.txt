@@ -17,7 +17,7 @@
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
 area pcb: view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
-area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor library-loop org-libraries sch-groups-smoke design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
+area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor library-loop org-libraries drawing-sheet-smoke drawing-sheet sch-groups-smoke design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
 area service: jobs router metrics loading image deploy
@@ -79,8 +79,8 @@ server/test/drc-libraries-test.ts -> drc
 server/test/owned-libs-test.ts -> library-tables
 server/src/owned-libs.ts -> library-tables library-editor footprint-editor org-libraries
 server/test/library-docs-test.ts -> library-editor
-server/src/library-docs.ts -> library-editor footprint-editor
-server/src/library-session.ts -> library-editor footprint-editor
+server/src/library-docs.ts -> library-editor footprint-editor drawing-sheet
+server/src/library-session.ts -> library-editor footprint-editor drawing-sheet
 server/src/owned-library-docs.ts -> library-editor footprint-editor library-tables org-libraries
 server/test/jobs-test-worker.ts -> jobs metrics
 server/test/metrics-test.ts -> metrics
@@ -104,9 +104,10 @@ core-harness/src/cleanup_edit.* -> cleanup-teardrops
 core-harness/src/item_properties.* -> item-properties footprint-editor
 core-harness/src/pad_properties.* -> item-properties footprint-editor
 core-harness/src/board_setup.cpp -> board-setup page-settings
-core-harness/src/drawing_sheets.* -> page-settings pcb-exports sch-exports drc board-setup sch-setup
+core-harness/src/drawing_sheets.* -> page-settings drawing-sheet pcb-exports sch-exports drc board-setup sch-setup
 core-harness/src/board_page.* -> page-settings board-setup pcb-exports
 core-harness/src/sch_page.* -> page-settings sch-setup sch-exports
+core-harness/src/wks_document.* -> drawing-sheet
 app/src/page-settings.ts -> page-settings
 app/test/page-settings.mjs -> page-settings
 scripts/page-settings-test.sh -> page-settings
@@ -120,9 +121,9 @@ core-harness/src/image_preview.h -> import-graphics pcb-drawing footprint-editor
 core-harness/src/sch_images.* -> sch-collab
 app/src/collab/image-trace.ts -> pcb-drawing footprint-editor library-editor sch-collab
 app/src/collab/outlines-dialog.ts -> pcb-drawing footprint-editor sch-collab
-core-harness/src/import_graphics.* -> import-graphics pcb-drawing footprint-editor
+core-harness/src/import_graphics.* -> import-graphics pcb-drawing footprint-editor drawing-sheet
 core-harness/src/import_graphics_sch.* -> import-graphics library-editor sch-collab
-app/src/collab/import-dialog.ts -> pcb-drawing footprint-editor library-editor sch-collab
+app/src/collab/import-dialog.ts -> pcb-drawing footprint-editor library-editor sch-collab drawing-sheet
 app/src/graphics.worker.ts -> pcb-drawing library-editor
 core-harness/src/constraint_steps.* -> constraints
 core-harness/src/pcb_exports_3d.cpp -> view3d pcb-exports @corpus
@@ -160,6 +161,10 @@ app/src/collab/footprint-chooser.ts -> library-loop project-sync library-tables 
 app/src/collab/part-list.ts -> design-blocks library-loop project-sync library-tables library-editor sch-collab layout
 app/src/collab/{name}-dialog.ts -> {name}
 app/library.html -> library-editor footprint-editor
+app/drawing-sheet.html -> drawing-sheet
+app/src/sheet/remembered-page.ts -> drawing-sheet page-settings
+app/src/sheet/** -> drawing-sheet
+app/src/doc-page.ts -> drawing-sheet library-editor footprint-editor
 app/src/library/symbol*.ts -> library-editor library-loop
 app/src/library/pin-*.ts -> library-editor
 app/src/library/item-panel.ts -> library-editor
@@ -180,7 +185,7 @@ app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop
 app/src/schematic/symbols-placed.ts -> library-loop
 server/src/library-parts.ts -> library-loop org-libraries
-app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks org-libraries
+app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet
 app/src/loading.ts -> loading app
 app/src/libraries.ts -> design-blocks library-tables cvpcb project-sync sch-symbols sch-collab exchange layout library-loop org-libraries
 app/src/collab/net-color-dialog.ts -> net-colors

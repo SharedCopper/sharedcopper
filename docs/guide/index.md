@@ -71,6 +71,7 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
   Setup**, **Find and Replace**, **Net Navigator**, plots, and netlists.
 - [Libraries and design blocks](libraries.md): the project's own libraries, your organization's, and yours, **Manage Symbol Libraries…**
   and **Manage Footprint Libraries…**, and sharing a project that uses your own.
+- [Drawing sheet editor](drawing-sheets.md): the border and title block around your boards and schematics.
 - [Schematic and board sync](sync.md): cross-probing, **Update PCB from Schematic** (`F8`), **Update Schematic from
   PCB**, **Assign Footprints**, and decoupling links across both editors.
 - [Gerber viewer](gerber-viewer.md): looking at Gerber and drill files from any design tool, measuring, comparing two

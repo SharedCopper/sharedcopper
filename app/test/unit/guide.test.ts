@@ -54,6 +54,12 @@ Intro.
 |---|---|
 | \`Ctrl+D\` | Duplicate |
 
+## Drawing sheet editor
+
+| Keys | Action |
+|---|---|
+| \`N\` | Next grid |
+
 ## Gerber viewer
 
 | Keys | Action |
@@ -92,7 +98,7 @@ test("a link the app can't serve, raw HTML, or a page without a title stops the 
 
 test("shortcuts.md's tables become the overlay's sections, groups, keys, and plain-text actions", () => {
   const s = renderGuidePage(SHORTCUTS, "shortcuts").shortcuts!;
-  expect(s.map((x) => x.name)).toEqual(["Everywhere", "Board editor", "3D view", "Schematic editor", "Symbol editor", "Footprint editor", "Gerber viewer"]);
+  expect(s.map((x) => x.name)).toEqual(["Everywhere", "Board editor", "3D view", "Schematic editor", "Symbol editor", "Footprint editor", "Drawing sheet editor", "Gerber viewer"]);
   expect(s[1].groups[0].name).toBe("Tools");
   expect(s[1].groups[0].rows).toEqual([
     { keys: ["X"], action: "Route a track" },

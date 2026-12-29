@@ -132,7 +132,7 @@ export class ShortcutsOverlay {
     const viewer = editor === "Gerber viewer";
     this.editorTable.replaceChildren(table(section(editor)));
     for (const el of this.everywhere) el.hidden = viewer;
-    this.guide.href = viewer ? "/docs/gerber-viewer" : "/docs";
+    this.guide.href = viewer ? "/docs/gerber-viewer" : editor === "Drawing sheet editor" ? "/docs/drawing-sheets" : "/docs";
   }
 
   /** Open it on @a editor's shortcuts (the one the user is in). */

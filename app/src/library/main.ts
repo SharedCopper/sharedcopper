@@ -12,12 +12,12 @@ import "./library.css";
 import { CoreClient } from "../client";
 import { footprintFieldChooser } from "../collab/footprint-chooser";
 import { FootprintLibrary } from "../collab/footprints";
-import { plural } from "../collab/history-panel";
 import { colorFor, resolveName } from "../collab/identity";
 import { Overlay } from "../collab/overlay";
 import { CollabSession, DocumentDeletedError } from "../collab/session";
 import { followViewOnly } from "../collab/view-only";
 import { savedRenderer, startCore } from "../core-start";
+import { $, failed, join, showPeople, status } from "../doc-page";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
 import { libraryOrg, libraryPagesOf, PageLibraries, userLibrariesChanged, type LibraryAt } from "../libraries";
@@ -36,10 +36,8 @@ import type { LibraryPage, PageTools } from "./page";
 import { saveCopy } from "./save-copy";
 import { symbolPage } from "./symbol-page";
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
 const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
-const status = (text: string) => ($("status").textContent = text);
 
 const client = new CoreClient();
 client.on("sharedcopper.core.v1.Log", ({ level, text }) => console[level](`[core] ${text}`));
@@ -47,16 +45,6 @@ const loading = new LoadingScreen($("stage"), $("placeholder"), "library");
 client.on("sharedcopper.core.v1.LoadProgress", (p) => loading.download(p));
 
 tooltipsOf(document.querySelector<HTMLElement>(".toolbar")!);
-
-/** The page can't go on: why, in place of the canvas's loading screen. */
-function failed(text: string) {
-  loading.close();
-  $("placeholder").textContent = text;
-  $("placeholder").hidden = false;
-  status("");
-  // (Nothing around it works any more)
-  document.body.classList.add("lib-failed");
-}
 
 /** The kinds of library this page opens. */
 const PAGES = [symbolPage({ client, status }), footprintPage({ client, status })];
@@ -109,23 +97,6 @@ function crumbs(repo: RepoInfo | null, owner: HTMLElement, name: string, kind: s
   else $("repo-crumbs").replaceChildren(link(repo.org, `/${encodeURIComponent(repo.org)}`), sep(), link(repo.name, repo.url), sep(), ...(all ? [link(kind, all), sep()] : []));
   $("library-name").textContent = name;
   document.title = `${name} · ${all || !repo ? kind : repo.name} · SharedCopper`;
-}
-
-/** Everyone here: this page's user first. */
-function showPeople(session: CollabSession) {
-  $("presence-pill").hidden = false;
-  $("conn-dot").classList.toggle("live", session.connected);
-  $("conn-dot").classList.toggle("offline", !session.connected);
-  const all = [{ name: `${session.name} (you)`, color: session.color }, ...session.peers.values()];
-  $("peers-avatars").replaceChildren(
-    ...all.slice(0, 5).map((p) => {
-      const a = h("span", { className: "peer-avatar", role: "img", "aria-label": p.name, text: (p.name.trim()[0] || "?").toUpperCase() });
-      a.style.background = p.color;
-      return a;
-    }),
-  );
-  const { pendingCount: n } = session;
-  $("sync").textContent = session.ended ? "" : !session.connected ? `Reconnecting…${n ? ` ${plural(n, "change")} waiting` : ""}` : n ? "Saving…" : "Saved";
 }
 
 /** The user's other pages in this browser (a schematic's chooser) read their libraries again soon after an edit here. */
@@ -209,12 +180,10 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   } else {
     const user = await resolveName(params);
     const s = (session = new CollabSession(client, { doc: owned?.doc ?? `lib:${project}/${found.path}`, name: user, color: params.get("color") || colorFor(user), kind: lib.session }));
-    const welcome = await s.connect(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`);
-    if (!welcome.board) throw new Error("the server's first welcome has no library");
+    const save = await join(s);
     loading.finish("receive");
-    s.reloadWhenNeeded(status, failed);
+    s.reloadWhenNeeded(status, (text) => failed(loading, text));
     await ready;
-    const save = new TextDecoder().decode(Uint8Array.from(atob(welcome.board), (c) => c.charCodeAt(0)));
     // (In the session's queue: the edits that follow the welcome apply after it)
     opened = await s.exclusive(() => lib.open({ save }));
   }
@@ -350,5 +319,5 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
 
 open().catch((e) => {
   console.error(e);
-  failed(e instanceof DocumentDeletedError || e instanceof NoSuchLibrary ? e.message : `Couldn't open this library: ${(e as Error).message}`);
+  failed(loading, e instanceof DocumentDeletedError || e instanceof NoSuchLibrary ? e.message : `Couldn't open this library: ${(e as Error).message}`);
 });

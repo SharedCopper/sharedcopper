@@ -2,7 +2,7 @@
 // The library editor's URLs (src/repo-urls.ts): what they name, and that a link comes apart the way it was made.
 
 import { expect, test } from "bun:test";
-import { kicadLibraryUrl, libraryProjects, libraryUrl, orgLibraryUrl, parseLibraryPage, parseOwnedLibraryPage, parseRepoPage, userLibraryUrl } from "../../src/repo-urls";
+import { drawingSheetUrl, kicadLibraryUrl, libraryProjects, libraryUrl, orgLibraryUrl, parseDrawingSheetPage, parseLibraryPage, parseOwnedLibraryPage, parseRepoPage, userLibraryUrl } from "../../src/repo-urls";
 
 test("a library's page", () => {
   expect(parseLibraryPage("/acme/widget/-/symbols/libs/My%20Parts.kicad_sym")).toEqual({ repo: "acme/widget", kind: "symbols", library: "libs/My Parts.kicad_sym" });
@@ -36,6 +36,15 @@ test("each kind's own query, and the user's and an organization's libraries", ()
   expect(parseOwnedLibraryPage("/acme/-/symbols/Our%20Parts.kicad_sym")).toEqual({ org: "acme", kind: "symbols", library: "libs/Our Parts.kicad_sym" });
   for (const other of ["/settings/tokens/x", "/acme/-/usage/x", "/acme/-/symbols", "/acme/widget/-/symbols/a.kicad_sym", "/acme/-/symbols/%E0%A4%A"])
     expect(parseOwnedLibraryPage(other)).toBeNull();
+});
+
+test("a drawing sheet's page", () => {
+  const url = new URL(drawingSheetUrl("/acme/boards/widget", "hw/main", "sheets/50% off #1.kicad_wks"), "https://example.com");
+  expect(parseDrawingSheetPage(url.pathname)).toEqual({ repo: "acme/boards/widget", sheet: "hw/main/sheets/50% off #1.kicad_wks" });
+  expect(parseDrawingSheetPage(drawingSheetUrl("/acme/widget", "", "a.kicad_wks"))).toEqual({ repo: "acme/widget", sheet: "a.kicad_wks" });
+  for (const other of ["/acme/widget", "/acme/widget/-/drawing-sheets", "/acme/-/drawing-sheets/a.kicad_wks", "/acme/widget/-/symbols/a.kicad_sym", "/acme/widget/-/drawing-sheets/%E0%A4%A"])
+    expect(parseDrawingSheetPage(other)).toBeNull();
+  expect(parseLibraryPage(url.pathname)).toBeNull();
 });
 
 test("the nearest project first", () => {

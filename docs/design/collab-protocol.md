@@ -387,6 +387,23 @@ its `.pretty` folder. What is said of symbols below goes for footprints but wher
 - **`libraries`** (server to page): the library files of the organization that the document is in changed. The page reads
   what changed (`app/src/libraries.ts`) and puts it into its core.
 
+## Drawing sheets
+
+A project's drawing sheet (`.kicad_wks`) is one more document of this kind, `lib:<project id>/<path>` (M16 g,
+`plans/roadmap-push.md`): the same session, history, and project file as a library's. Its items are not KiCad's text.
+
+- **Items** (`core-harness/src/wks_document.h`): lines, rectangles, texts, imported shapes, and images, without a
+  parent, and one more that is always there, `sheet-setup` (class `DS_SETUP`): the margins and the defaults.
+- **State**: JSON (base64 in ops) with its keys sorted, and every key there, so equal states are equal bytes. Each key is
+  a property of its own in the rebase: one person can change an item's text while another moves it. Lengths are
+  millimeters. `order` is the item's place in the file, which is what is drawn over what.
+- **The save** is the states, as JSON, since the file has no KIIDs. The project's file is KiCad's, written from them.
+- **A file changed somewhere else** (an import, a push) keeps the KIIDs of the items that are the same: of equal state,
+  then of the same type, in the file's order.
+- **Open boards and schematics** get the new file as they get a changed library, without a reload, and draw it.
+- **Presence**: cursors, selection boxes, and drags, in nanometers of the page. There is no `sheet` or `drawing`: everyone
+  sees the same page, whatever paper they try it on.
+
 ## Project settings (B3a)
 
 The `.kicad_pro` is a pseudo item of **both** documents, KIID `project-file`, type `PROJECT_FILE`

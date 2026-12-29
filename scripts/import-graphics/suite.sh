@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# M11 c5, M16 a and b: KiCad's Import Graphics, the file half (core-harness/src/import_graphics.h), for boards,
-# schematics, and symbols, on KiCad's own DXF and SVG test files and icons (in the fetched source; nothing of it is in
+# M11 c5, M16 a, b, and g: KiCad's Import Graphics, the file half (core-harness/src/import_graphics.h), for boards,
+# schematics, symbols, and drawing sheets, on KiCad's own DXF and SVG test files and icons (in the fetched source; nothing of it is in
 # this repository):
 #   native   core-harness import-graphics (native, patched tree)
 #   wasm     core-harness import-graphics (wasm, Node)
@@ -36,6 +36,8 @@ cases=(
   "resources/linux/icons/hicolor/128x128/apps/pcbnew.png|{\"target\":\"schematic\",\"scale\":1}"
   "common/import_gfx/examples/test_outlines.dxf|{\"target\":\"symbol\",\"dxfUnits\":2,\"lineWidth\":200000,\"scale\":0.5,\"x\":1100000,\"y\":2300000}"
   "resources/linux/icons/hicolor/128x128/apps/eeschema.png|{\"target\":\"symbol\",\"scale\":1}"
+  "common/import_gfx/examples/test_outlines.dxf|{\"target\":\"drawing-sheet\",\"dxfUnits\":2,\"lineWidth\":200000,\"scale\":1,\"x\":5000000,\"y\":3000000}"
+  "resources/linux/icons/hicolor/128x128/apps/pcbnew.png|{\"target\":\"drawing-sheet\",\"scale\":1}"
 )
 
 rm -rf "$C"

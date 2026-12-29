@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). M14 and M17 are written, reviewed, and pass here too. M16 is in progress. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). M14 and M17 are written, reviewed, and pass here too. M16 is written; its review is left. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -28,7 +28,7 @@ Checked against the code on 2026-12-28.
 5. **M13: the 3D viewer.** The view, Render Image, and Export 3D are written. So are a footprint's models, and presence. Steps below.
 6. **M14: the Gerber viewer.** Written; the gate is left. Steps below.
 7. **M17: imports.** Written; the gate is left. Steps below.
-8. **M16: utilities.** In progress: the drawing sheet editor is left. The PCB Calculator goes on M18.
+8. **M16: utilities.** Written; the gate is left. The PCB Calculator goes on M18.
 9. **KiCad's own tools that no milestone names.** For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
 10. **P6: project lifecycle.** A new empty project, rename, move, and delete exist. Left: duplicate, a file browser, and adding or removing single files.
 11. **P2: sharing.** Public and private repositories, organization and folder roles, and inviting someone by handle exist. Left: invite links to a project (expiry, uses, list, revoke). The comment role goes with B2.
@@ -200,7 +200,7 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 - **The drawing sheet editor (g).** A project's `.kicad_wks` file is a live document, like a library file: edits are ops, so several people can edit it, with history and undo, and it is written to the project's file, which open boards and schematics then show. The core half is `core-harness/src/wks_document.h`.
 - An item's state is JSON, not KiCad's text: its keys merge one by one, so two people can change an item's text and its position at once. Page defaults and margins are one more item, `sheet-setup`.
 - Its page is `/<repo>/-/drawing-sheets/<path>`. The canvas is SVG drawn from the shapes the core returns (KiCad's own text layout and repeats), so hover, selection, and dragging stay in the page.
-- Page Settings opens it: Edit for a project's drawing sheet, and New Drawing Sheet, which starts from the one shown. A board without a project has neither: its sheet is embedded.
+- Page Settings opens it: Edit for a project's drawing sheet, and Edit a Copy for any other, which makes the one shown a file of the project first. A board without a project has neither: its sheet is embedded. The editor starts with the page (paper and title block) that Page Settings has; after that it's kept in the browser, per drawing sheet.
 - KiCad's "Export to other sheets" boxes are a toggle on each field, shown only when the schematic has several sheets.
 
 ### Steps
@@ -211,8 +211,9 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 - [x] d. New from template
 - [x] e. Archive and unarchive: check that the zip holds the whole project, and that KiCad's own archive uploads
 - [x] f. A project's own drawing sheet shows in its editors and exports, and is chosen in page settings
-- [ ] g. The drawing sheet editor
-- [ ] The guide, tests, gate steps, and a Gemini review
+- [x] g. The drawing sheet editor: core (`drawing-sheet-smoke.mjs`), page (`app/test/drawing-sheet.mjs`), and the way in from Page Settings
+- [x] The guide (`drawing-sheets.md`), tests, and gate steps (`drawing-sheet-smoke`, `drawing-sheet`)
+- [ ] A Gemini review of all of M16
 - [ ] The gate, merge
 
 ## Findings

@@ -354,6 +354,30 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+C` | Copy the footprint |
 | `Ctrl+V` | Paste a footprint into the library |
 
+## Drawing sheet editor
+
+| Keys | Action |
+|---|---|
+| `E` | Go to the properties of the selection |
+| `M` | Move selection or item under pointer |
+| `←` or `→` or `↑` or `↓` | Move the selection one grid step (hold `Shift` for 10) |
+| `Shift` | Ignore the grid while moving or drawing (hold) |
+| `R` | Rotate texts and imported shapes 90° counter-clockwise |
+| `Shift+R` | Rotate them 90° clockwise |
+| `Alt+Click` | Select the next item below |
+| `Delete` | Delete selection |
+| `Ctrl+A` | Select everything |
+| `Ctrl+C` | Copy selection |
+| `Ctrl+X` | Cut selection |
+| `Ctrl+V` | Paste items or an image |
+| `Ctrl+D` | Duplicate selection |
+| `Ctrl+Shift+F` | Import Graphics |
+| `N` | Switch to the next grid (5, 2, 1, 0.5, 0.25, or 0.1 mm) |
+| `Shift+N` | Switch to the previous grid |
+| `Home` | Zoom to fit |
+| `Shift+Wheel` | Pan horizontally |
+| `Esc` | Stop drawing or moving, end the tool, or clear the selection |
+
 ## Gerber viewer
 
 | Keys | Action |

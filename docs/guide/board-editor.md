@@ -720,6 +720,8 @@ and click again to go back.
   you choose it. The menu has KiCad's default, **None**, the drawing sheets (`.kicad_wks`) in your project, **KiCad's
   drawing sheets** (ISO 7200 title blocks in English, German, and Greek, and GOST), and **From this computer…**.
   A drawing sheet made for one paper size sets the paper to match.
+  In a project, **Edit** opens one of the project's own in the [drawing sheet editor](drawing-sheets.md), and **Edit a
+  Copy…** first makes any other a file of the project.
 - **Title block**: title, date (**Today** fills it in), revision, company, and nine comments. KiCad's default drawing sheet
   shows the first four comments.
 

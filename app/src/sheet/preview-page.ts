@@ -28,7 +28,7 @@ const FIELDS: [TitleBlockField, string][] = [
 /** The page follows every change; there is nothing to save. */
 export function openPageDialog(choices: SheetChoices, page: PageState, onChange: (page: PageState) => void) {
   const state = structuredClone(page);
-  const shell = new DialogShell("sheet-page", "Preview Page", "Done", async () => true);
+  const shell = new DialogShell("sheet-page", "Preview Page", "Done", async () => true, "preview-page");
   shell.dialog.classList.add("sheet-page-dialog");
   shell.cancel.hidden = true;
   shell.dialog.addEventListener("close", () => shell.dialog.remove());
