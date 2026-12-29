@@ -354,6 +354,43 @@ std::vector<std::string> drillFunction( OPEN_LAYER& aLayer )
 }
 
 
+/// What a drill file doesn't say of its numbers, as KiCad's reader takes it: a METRIC or INCH header gives the units
+/// and the digits, its ",TZ" or ",LZ" the zeros; numbers with a decimal point need neither digits nor zeros.
+std::vector<std::string> drillAssumed( const OPEN_LAYER& aLayer )
+{
+    std::ifstream in( aLayer.path, std::ios::binary );
+    std::string   line;
+    bool          units = false, zeros = false, pointless = false;
+
+    while( std::getline( in, line ) )
+    {
+        if( line.starts_with( "METRIC" ) || line.starts_with( "INCH" ) || line.starts_with( "M71" ) || line.starts_with( "M72" ) )
+        {
+            units = true;
+            zeros = zeros || line.find( ",TZ" ) != std::string::npos || line.find( ",LZ" ) != std::string::npos;
+        }
+        else if( ( line.starts_with( "X" ) || line.starts_with( "Y" ) ) && line.find( '.' ) == std::string::npos )
+        {
+            pointless = true;
+            break;
+        }
+    }
+
+    std::vector<std::string> out;
+
+    if( !units )
+        out.push_back( "units" );
+
+    if( pointless && !zeros )
+        out.push_back( "zeros" );
+
+    if( pointless && !units )
+        out.push_back( "digits" );
+
+    return out;
+}
+
+
 void updateFunction( OPEN_LAYER& aLayer )
 {
     aLayer.function.clear();
@@ -361,6 +398,7 @@ void updateFunction( OPEN_LAYER& aLayer )
     if( aLayer.excellon )
     {
         aLayer.function = drillFunction( aLayer );
+        aLayer.assumed = drillAssumed( aLayer );
     }
     else if( X2_ATTRIBUTE_FILEFUNCTION* function = aLayer.image->m_FileFunction )
     {
@@ -1136,6 +1174,9 @@ std::string SHAREDCOPPER::GerberLayersJson( bool aLight )
                    { "mm", image->m_GerbMetric },
                    { "format", { image->m_FmtLen.x - image->m_FmtScale.x, image->m_FmtScale.x } },
                    { "messages", layer->messages } };
+
+        if( !layer->assumed.empty() )
+            j["assumed"] = layer->assumed;
 
         if( !image->m_MD5_value.IsEmpty() )
             j["md5"] = utf8( image->m_MD5_value );

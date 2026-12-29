@@ -5,8 +5,9 @@
 import type { CoreClient } from "./client";
 import type { Renderer } from "./protocol";
 
-/** Load a build of the core (core-harness/CMakeLists.txt): kicad-web-core, or kicad-web-board without the schematic. */
-export function startCore(client: CoreClient, module: "kicad-web-core" | "kicad-web-board") {
+/** Load a build of the core (core-harness/CMakeLists.txt): kicad-web-core, or kicad-web-board without the schematic; or the
+ *  Gerber viewer's module, in a Worker of its own (gerber/gerber.worker.ts). */
+export function startCore(client: CoreClient, module: "kicad-web-core" | "kicad-web-board" | "kicad-web-gerber") {
   const base = new URL(import.meta.env.BASE_URL, location.href);
   return client.request("sharedcopper.core.v1.Init", {
     coreUrl: new URL(`core/${module}.mjs`, base).href,

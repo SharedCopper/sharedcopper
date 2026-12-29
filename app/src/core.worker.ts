@@ -1,28 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The core Worker: runs KiCad's core (kicad-web-core, Embind) and draws the board viewer into an
-// OffscreenCanvas of its own. Core calls are synchronous and block on KiCad's thread pool, which is
+// The core Worker: runs KiCad's core (kicad-web-core, Embind) and draws its viewers into canvases of the Worker's own
+// (frames.ts: the frame loop and the two renderers). Core calls are synchronous and block on KiCad's thread pool, which is
 // legal here and never on the page's main thread.
-//
-// Camera ops arrive as notifications and only mark the frame dirty; one frame per animation tick
-// draws everything that accumulated, so a slow frame never queues up a backlog of frames.
-//
-// Each frame leaves as an ImageBitmap (transferToImageBitmap, in the task that drew it) inside the
-// Frame event, with the camera it was drawn with and the newest camera op it includes. The UI shows
-// the image and drops the CSS transform for those ops in one task, so image and transform always
-// change in the same rendering update. (The canvas used to be the page's, transferred here: the
-// Worker then presented on its own schedule and the UI moved the transform when the separate Frame
-// message landed, so for a frame or two a zoom showed twice or not at all.)
-//
-// Two renderers (protocol.ts Renderer): KiCad's Cairo GAL renders into a pixel buffer that is
-// blitted into a 2D canvas, or KiCad's GPU canvas (GAL_MODERN) draws on WebGPU straight into the
-// canvas, its render loop running one step per frame on this thread (placement A, gpu.ts). Any
-// WebGPU failure tells the UI (RendererLost), which attaches again with Cairo.
 
 /// <reference lib="webworker" />
 
-import { createGpu, readCanvas, withGpuErrors, type GpuState } from "./gpu";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "./fonts";
+import type { GerberRequests } from "./gerber/types";
+import { Frames, newCanvas, type CanvasCore, type CanvasState } from "./frames";
 import { fetchWasm } from "./wasm-fetch";
 import type {
   BoardRenderImage,
@@ -34,10 +20,8 @@ import type {
   FootprintModels,
   Events,
   FootprintPreview,
-  FrameStats,
   LayerInfo,
   OnSurface,
-  Renderer,
   RequestOf,
   Requests,
   RequestType,
@@ -92,7 +76,7 @@ import type { PcbDrcReport } from "./collab/protocol";
 declare const self: DedicatedWorkerGlobalScope;
 
 /** The Embind surface of kicad-web-core.mjs we use (core-harness/src/embind.cpp). */
-interface KiCadCore {
+interface KiCadCore extends CanvasCore {
   FS: {
     mkdirTree(path: string): void;
     writeFile(path: string, data: string | Uint8Array): void;
@@ -111,17 +95,6 @@ interface KiCadCore {
   viewerCreate(board: number, width: number, height: number): number;
   viewerCreateGpu(board: number, width: number, height: number, canvasKey: number): number;
   viewerGpuError(): string;
-  viewerBackend(viewer: number): string;
-  viewerFree(viewer: number): void;
-  viewerResize(viewer: number, width: number, height: number): void;
-  viewerZoomFit(viewer: number): void;
-  viewerPan(viewer: number, dx: number, dy: number): void;
-  viewerZoom(viewer: number, factor: number, x: number, y: number): void;
-  viewerSetViewport(viewer: number, x0: number, y0: number, nmPerPixel: number): void;
-  viewerCamera(viewer: number): string;
-  viewerRender(viewer: number, force: boolean): boolean;
-  viewerPixels(viewer: number): Uint8Array;
-  viewerFrameStats(viewer: number): string;
   viewerLayers(viewer: number): string;
   viewerSetLayerVisible(viewer: number, layer: number, visible: boolean): void;
   viewerPreviewLayer(viewer: number, layer: number): void;
@@ -525,38 +498,8 @@ let sch = 0;
 let symLib = 0;
 /** The open footprint library; `board` is then its board, with the footprint shown. */
 let fpLib = 0;
-let frameCount = 0;
-let frameScheduled = false;
 
-/** The WebGPU device (made on first use) and, once WebGPU failed, why: it is not tried again. */
-let gpu: GpuState | null = null;
-let gpuUnavailable: string | null = null;
-let nextCanvasKey = 1;
-
-/**
- * One canvas: the board's or the schematic's (protocol.ts Surface). Each has its own viewer in the
- * core, its own canvas, camera ops and frames; one animation tick draws every surface that changed.
- */
-interface SurfaceState {
-  id: Surface;
-  viewer: number;
-  /** What the viewer draws into; never on screen: each frame leaves as an ImageBitmap. */
-  canvas: OffscreenCanvas | null;
-  ctx: OffscreenCanvasRenderingContext2D | null;
-  image: ImageData | null;
-  /** Newest camera op applied (the UI numbers them page-wide; only ever grows). */
-  lastSeq: number;
-  /** A frame is due at the next tick (forced: even if the core thinks nothing changed). */
-  due: boolean;
-  force: boolean;
-  /** WhenDrawn answers waiting for the due frame. */
-  whenDrawn: (() => void)[];
-  /** Camera ops that arrived while a viewer was being attached: applied to the new one. */
-  heldOps: CameraOp[];
-  renderer: Renderer;
-  /** Key of the canvas the GPU viewer draws into, in gpu.canvases. */
-  canvasKey: number;
-  rendererLostSent: boolean;
+interface SurfaceState extends CanvasState {
   /** What the UI set on the viewer, replayed when it attaches a new canvas for the same document. */
   state: {
     layers: Map<number, boolean>;
@@ -583,19 +526,7 @@ interface SurfaceState {
 
 function newSurface(id: Surface): SurfaceState {
   return {
-    id,
-    viewer: 0,
-    canvas: null,
-    ctx: null,
-    image: null,
-    lastSeq: 0,
-    due: false,
-    force: false,
-    whenDrawn: [],
-    heldOps: [],
-    renderer: "cairo",
-    canvasKey: 0,
-    rendererLostSent: false,
+    ...newCanvas(id),
     state: { layers: new Map(), preview: -1, net: 0, options: {} },
   };
 }
@@ -606,16 +537,9 @@ const SURFACE_NAME: Record<Surface, string> = { board: "board", sch: "schematic"
 
 /** The surface's viewer is gone (its document closed): forget its canvas and what was set on it. */
 function resetSurface(s: SurfaceState) {
-  if (gpu && s.canvasKey) delete gpu.canvases[s.canvasKey];
-  // Nothing more is drawn for this viewer
-  for (const answer of s.whenDrawn.splice(0)) answer();
+  frames.forget(s);
   surfaces[s.id] = newSurface(s.id);
 }
-
-const raf: (cb: () => void) => void =
-  typeof self.requestAnimationFrame === "function"
-    ? (cb) => self.requestAnimationFrame(() => cb())
-    : (cb) => setTimeout(cb, 0);
 
 function need(): KiCadCore {
   if (!core) throw new Error("core not initialised");
@@ -630,6 +554,9 @@ function needViewer(s: SurfaceState = surfaces.board): number {
 function emit<T extends keyof Events>(type: T, payload: Events[T], transfer: Transferable[] = []) {
   self.postMessage({ id: 0, type, payload } satisfies Envelope, transfer);
 }
+
+const frames = new Frames<SurfaceState>(() => core, () => Object.values(surfaces), emit);
+const scheduleFrame = (s: SurfaceState, force = false) => frames.schedule(s, force);
 
 function needBoard(): number {
   if (!board) throw new Error("no board open");
@@ -735,131 +662,12 @@ function createViewer(c: KiCadCore, s: SurfaceState, doc: number, width: number,
 }
 
 function camera(s: SurfaceState = surfaces.board): Camera {
-  return JSON.parse(need().viewerCamera(needViewer(s))) as Camera;
+  needViewer(s);
+  return frames.camera(s);
 }
 
 function layers(s: SurfaceState = surfaces.board): LayerInfo[] {
   return JSON.parse(need().viewerLayers(needViewer(s))) as LayerInfo[];
-}
-
-/** The GPU canvas cannot go on: the UI attaches a new canvas, which falls back to Cairo. */
-function gpuFailed(reason: string) {
-  gpuUnavailable ??= reason;
-  for (const s of Object.values(surfaces)) {
-    if (s.renderer !== "webgpu" || s.rendererLostSent || !s.viewer) continue;
-    s.rendererLostSent = true;
-    emit("sharedcopper.core.v1.Log", { level: "warn", text: `WebGPU renderer stopped (${s.id}): ${reason}; falling back to Cairo` });
-    emit("sharedcopper.viewer.v1.RendererLost", { reason, surface: s.id });
-  }
-}
-
-/**
- * Draw if dirty: Cairo blits its pixels into the canvas, WebGPU has rendered into it already.
- * Returns the core stats when a frame was drawn; present() it in the same task.
- */
-function drawFrame(s: SurfaceState, force: boolean): { stats: FrameStats; blitMs: number } | null {
-  const c = need();
-  if (s.renderer === "webgpu" && (gpu?.lost || s.rendererLostSent)) return null;
-  if (!c.viewerRender(s.viewer, force)) {
-    // The render loop lost its device (a present reported it), which the GPUDevice may not show
-    if (s.renderer === "webgpu" && c.viewerBackend(s.viewer) === "webgpu-lost") gpuFailed("the GPU canvas lost its device");
-    return null;
-  }
-  const t = performance.now();
-  if (s.renderer === "cairo" && s.ctx && s.image) {
-    s.image.data.set(c.viewerPixels(s.viewer));
-    s.ctx.putImageData(s.image, 0, 0);
-  }
-  return { stats: JSON.parse(c.viewerFrameStats(s.viewer)) as FrameStats, blitMs: performance.now() - t };
-}
-
-/**
- * Send the frame just drawn to the UI: the canvas's image as an ImageBitmap, with the camera it was
- * drawn with and the newest camera op it includes. In the task that drew it (a WebGPU canvas's
- * texture is taken here; the next frame gets a fresh one).
- */
-function present(s: SurfaceState, f: { stats: FrameStats; blitMs: number }) {
-  if (!s.canvas) return;
-  const t = performance.now();
-  const bitmap = s.canvas.transferToImageBitmap();
-  const frame = ++frameCount;
-  emit(
-    "sharedcopper.viewer.v1.Frame",
-    { surface: s.id, seq: s.lastSeq, frame, stats: f.stats, blitMs: f.blitMs + performance.now() - t, camera: camera(s), bitmap },
-    [bitmap],
-  );
-  if (s.renderer === "webgpu" && gpu) {
-    // The GPU's time and errors arrive when it is done; the frame above did not wait for them
-    const done = performance.now();
-    const errorsBefore = gpu.errors;
-    const g = gpu;
-    void g.device.queue.onSubmittedWorkDone().then(() => {
-      if (g.errors > errorsBefore) gpuFailed(g.lastError ?? "WebGPU error");
-      emit("sharedcopper.viewer.v1.FrameGpu", { frame, gpuMs: performance.now() - done });
-    });
-  }
-}
-
-function scheduleFrame(s: SurfaceState, force = false) {
-  s.due = true;
-  s.force ||= force;
-  if (frameScheduled) return;
-  frameScheduled = true;
-  raf(() => {
-    frameScheduled = false;
-    if (!core) return;
-    for (const surface of Object.values(surfaces)) {
-      if (!surface.due) continue;
-      const f = surface.viewer ? drawFrame(surface, surface.force) : null;
-      surface.due = false;
-      surface.force = false;
-      if (f) present(surface, f);
-      // After the Frame event (or with none: the core had nothing new to draw)
-      for (const answer of surface.whenDrawn.splice(0)) answer();
-    }
-  });
-}
-
-function resizeCanvas(s: SurfaceState, width: number, height: number) {
-  // The GPU canvas sizes its canvas itself when it renders
-  if (!s.canvas || s.renderer !== "cairo") return;
-  s.canvas.width = width;
-  s.canvas.height = height;
-  s.ctx = s.canvas.getContext("2d", { alpha: false });
-  s.image = new ImageData(width, height);
-}
-
-/**
- * A GPU viewer drawing into the surface's canvas (made by @a create with the canvas's key), or why
- * there cannot be one.
- */
-async function attachGpu(c: KiCadCore, s: SurfaceState, create: (key: number) => number, error: () => string): Promise<number | string> {
-  if (gpuUnavailable) return gpuUnavailable;
-  if (!s.canvas) return "no canvas";
-  if (!gpu || gpu.lost) {
-    const g = await createGpu(
-      (level, text) => emit("sharedcopper.core.v1.Log", { level, text }),
-      (reason) => gpuFailed(`device lost: ${reason}`),
-    );
-    if (typeof g === "string") {
-      gpuUnavailable = g;
-      return g;
-    }
-    gpu = g;
-    (c as KiCadCore & { sharedCopperGpu?: GpuState }).sharedCopperGpu = g;
-  }
-  const key = nextCanvasKey++;
-  gpu.canvases[key] = s.canvas;
-  // The GPU canvas makes its pipelines here, whose errors WebGPU reports only asynchronously
-  const { result: v, error: gpuError } = await withGpuErrors(gpu, () => create(key));
-  if (!v || gpuError) {
-    if (v) c.viewerFree(v);
-    delete gpu.canvases[key];
-    gpuUnavailable = `the GPU canvas failed: ${gpuError ?? error()}`;
-    return gpuUnavailable;
-  }
-  s.canvasKey = key;
-  return v;
 }
 
 /** Re-apply what the UI set on the surface's previous viewer, and its camera. */
@@ -879,7 +687,8 @@ function restoreViewer(c: KiCadCore, s: SurfaceState, previous: Camera | null, w
   }
 }
 
-const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | ResponseOf<T> } = {
+/** (The Gerber viewer's are its own Worker's) */
+const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | ResponseOf<T> } = {
   async "sharedcopper.core.v1.Init"({ coreUrl, wasmUrl, fontsUrl, threads, loseGpuAt }) {
     let t = performance.now();
     const wasm = wasmUrl ? fetchWasm(wasmUrl, (p) => emit("sharedcopper.core.v1.LoadProgress", p)) : null;
@@ -2106,38 +1915,18 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
 
   async "sharedcopper.viewer.v1.Attach"(p) {
-    const { board: b, width, height, renderer: wanted } = p;
+    const { board: b, width, height, renderer = "cairo" } = p;
     const c = need();
     const s = surfaceOf(p);
     const doc = s.id === "sch" ? needSch() : s.id === "symbol" ? needSymLib() : b;
     if (s.id === "board") boardShown = b;
     // A new viewer for the document already shown keeps the view as the UI left it
-    const previous = s.viewer ? camera(s) : null;
-    if (s.viewer) c.viewerFree(s.viewer);
-    // Camera ops are held from here until the new viewer is up (WebGPU's setup awaits)
-    s.viewer = 0;
-    if (gpu && s.canvasKey) delete gpu.canvases[s.canvasKey];
-    s.canvasKey = 0;
-    s.canvas = new OffscreenCanvas(width, height);
-    s.ctx = null;
-    s.image = null;
-    s.rendererLostSent = false;
-
-    let fallback: string | undefined;
-    s.renderer = "cairo";
-    if (wanted === "webgpu") {
-      const v = await attachGpu(c, s, (key) => createViewer(c, s, doc, width, height, key), () => (s.id === "board" ? c.viewerGpuError() : c.schViewerGpuError()));
-      if (typeof v === "number") {
-        s.viewer = v;
-        s.renderer = "webgpu";
-      } else {
-        fallback = v;
-      }
-    }
-    if (!s.viewer) {
-      resizeCanvas(s, width, height);
-      s.viewer = createViewer(c, s, doc, width, height);
-    }
+    const { previous, fallback } = await frames.attach(
+      s,
+      { width, height, renderer },
+      (key) => createViewer(c, s, doc, width, height, key),
+      () => (s.id === "board" ? c.viewerGpuError() : c.schViewerGpuError()),
+    );
     if (s.id === "symbol") {
       const { symbol, display } = s.state;
       if (display) c.symViewerSetDisplay(s.viewer, JSON.stringify(display));
@@ -2156,25 +1945,13 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     restoreViewer(c, s, previous, width, height);
     // The constraint tool's badges belong to the viewer: a call brings them up in the new one
     if (s.state.constraints && b === board) c.pcbConstraints(b, JSON.stringify({ do: "stop" }));
-    const held = s.heldOps;
-    s.heldOps = [];
-    for (const op of held) applyCamera(op);
-    scheduleFrame(s, true);
-    return {
-      viewer: s.viewer,
-      layers: layers(s),
-      camera: camera(s),
-      renderer: s.renderer,
-      gpu: s.renderer === "webgpu" ? gpu?.name : undefined,
-      fallback,
-    };
+    return { layers: layers(s), fallback, ...frames.attached(s) };
   },
 
   "sharedcopper.viewer.v1.Resize"(p) {
     const s = surfaceOf(p);
-    resizeCanvas(s, p.width, p.height);
-    need().viewerResize(needViewer(s), p.width, p.height);
-    scheduleFrame(s, true);
+    needViewer(s);
+    frames.resize(s, p.width, p.height);
     return {};
   },
 
@@ -2237,51 +2014,19 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
 
   "sharedcopper.viewer.v1.SetViewport"(p) {
-    const c = need();
     const s = surfaceOf(p);
-    resizeCanvas(s, p.width, p.height);
-    c.viewerResize(needViewer(s), p.width, p.height);
-    c.viewerSetViewport(s.viewer, p.x0, p.y0, p.nmPerPixel);
-    scheduleFrame(s, true);
-    return { camera: camera(s) };
+    needViewer(s);
+    return { camera: frames.setViewport(s, p) };
   },
 
   "sharedcopper.viewer.v1.WhenDrawn"(p) {
-    const s = surfaceOf(p);
-    // No frame due: the frames for what was answered before went out before this answer
-    if (!s.due) return {};
-    return new Promise<Record<string, never>>((resolve) => s.whenDrawn.push(() => resolve({})));
+    return frames.whenDrawn(surfaceOf(p));
   },
 
-  async "sharedcopper.viewer.v1.Snapshot"(p) {
-    const c = need();
+  "sharedcopper.viewer.v1.Snapshot"(p) {
     const s = surfaceOf(p);
-    const v = needViewer(s);
-    const t = performance.now();
-    if (s.renderer === "webgpu" && gpu && s.canvas) {
-      const f = drawFrame(s, true);
-      if (!f) throw new Error(`the GPU canvas did not draw (${gpuUnavailable ?? "no frame"})`);
-      // The readback's copy is submitted before readCanvas first awaits, in the task that drew the
-      // frame, and so before present() takes the canvas's texture; the wall time includes the GPU's
-      // work and the readback
-      const reading = readCanvas(gpu, s.canvas);
-      present(s, f);
-      const frame = await reading;
-      const wallMs = performance.now() - t;
-      return {
-        width: frame.width,
-        height: frame.height,
-        rgba: frame.rgba.buffer as ArrayBuffer,
-        stats: JSON.parse(c.viewerFrameStats(v)),
-        wallMs,
-      };
-    }
-    const f = drawFrame(s, true);
-    const wallMs = performance.now() - t;
-    const cam = camera(s);
-    if (f) present(s, f);
-    const rgba = c.viewerPixels(v).slice().buffer;
-    return { width: cam.width, height: cam.height, rgba, stats: JSON.parse(c.viewerFrameStats(v)), wallMs };
+    needViewer(s);
+    return frames.snapshot(s);
   },
 
   // ---- Schematics (a project's sheets, eeschema's engine; drawn on the "sch" surface)
@@ -2351,29 +2096,6 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
 };
 
-function applyCamera(op: CameraOp) {
-  const c = need();
-  const s = surfaceOf(op);
-  if (!s.viewer) {
-    s.heldOps.push(op);
-    return;
-  }
-  const v = s.viewer;
-  switch (op.op) {
-    case "pan":
-      c.viewerPan(v, op.dx, op.dy);
-      break;
-    case "zoom":
-      c.viewerZoom(v, op.factor, op.x, op.y);
-      break;
-    case "fit":
-      c.viewerZoomFit(v);
-      break;
-  }
-  s.lastSeq = Math.max(s.lastSeq, op.seq);
-  scheduleFrame(s);
-}
-
 self.onmessage = async (event: MessageEvent<Envelope>) => {
   const { id, type, payload } = event.data;
   if (type === "sharedcopper.edit.v1.DragMove") {
@@ -2421,13 +2143,14 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
   }
   if (type === "sharedcopper.viewer.v1.Camera") {
     try {
-      applyCamera(payload as CameraOp);
+      const op = payload as CameraOp;
+      frames.applyCamera(surfaceOf(op), op);
     } catch (e) {
       emit("sharedcopper.core.v1.Log", { level: "error", text: String(e) });
     }
     return;
   }
-  const handler = handlers[type as RequestType] as ((p: unknown) => unknown) | undefined;
+  const handler = handlers[type as keyof typeof handlers] as ((p: unknown) => unknown) | undefined;
   try {
     if (!handler) throw new Error(`unknown message type ${type}`);
     const result = await handler(payload);

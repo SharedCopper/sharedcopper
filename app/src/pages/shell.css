@@ -167,6 +167,13 @@ a.brand {
   white-space: nowrap;
 }
 
+/* (On a phone there's no room for it: the footer has it too) */
+@media (max-width: 860px) {
+  .top-nav a.wide-only {
+    display: none;
+  }
+}
+
 .top-nav a:hover {
   color: var(--text);
   background: var(--panel-2);

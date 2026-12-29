@@ -39,6 +39,8 @@ export interface ColorPickerOptions {
   help?: HelpTopic;
   note?: string;
   clearable: boolean;
+  /** What Clear color says instead. */
+  clear?: string;
 }
 
 const NET_COLORS: ColorPickerOptions = {
@@ -98,18 +100,19 @@ export class NetColorDialog {
     this.preview.setAttribute("aria-hidden", "true");
     this.text.addEventListener("input", () => this.sync());
     this.clear.type = "button";
-    this.clear.textContent = "Clear color";
+    this.clear.textContent = opts.clear ?? "Clear color";
     this.clear.addEventListener("click", () => void this.send(null));
     this.shell.body.append(this.palette, label, this.clear);
     if (opts.note) this.shell.body.append(Object.assign(document.createElement("p"), { className: "dlg-note", textContent: opts.note }));
   }
 
-  /** Opens with @a title, starting from @a color; @a apply sends the color, or null to clear it (an error, or null). */
-  open(title: string, color: string | undefined, apply: (color: string | null) => Promise<string | null>) {
+  /** Opens with @a title, starting from @a color; @a apply sends the color, or null to clear it (an error, or null). There
+   *  is one to clear unless @a set says no. */
+  open(title: string, color: string | undefined, apply: (color: string | null) => Promise<string | null>, set = !!color) {
     this.apply = apply;
     this.shell.dialog.querySelector("h3")!.textContent = title;
     this.text.value = color ?? PALETTE[0][0];
-    this.clear.hidden = !color || !this.opts.clearable;
+    this.clear.hidden = !set || !this.opts.clearable;
     this.sync();
     this.shell.open();
     // (a color of the palette, else the text of a custom one)

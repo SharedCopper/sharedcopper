@@ -19,7 +19,7 @@ test("one color, one line width (but for the bus), and no letters from a font", 
 
 test("the pages' HTML is drawn with them", () => {
   const draw = iconPlugin().transformIndexHtml as (html: string) => string;
-  for (const page of ["index", "library"]) {
+  for (const page of ["index", "library", "gerbers"]) {
     const html = readFileSync(new URL(`../../${page}.html`, import.meta.url), "utf8");
     expect(html).toContain("data-icon=");
     expect(draw(html)).not.toContain("data-icon=");

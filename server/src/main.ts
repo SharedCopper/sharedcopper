@@ -2151,6 +2151,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     }
     if (parts[0] === "view" && parts.length === 1 && sendPage(req, res, appDir, "index.html", "shell", cfg.publicUrl)) return;
     // The user guide: /docs and /docs/<page> (the app's docs.html; plans/app-docs.md)
+    // The Gerber viewer: files opened in the browser, none sent here
+    if (parts[0] === "gerbers" && parts.length === 1 && sendPage(req, res, appDir, "gerbers.html", "shell", cfg.publicUrl)) return;
     if (parts[0] === "docs" && parts.length <= 2 && sendPage(req, res, appDir, "docs.html", "shell", cfg.publicUrl)) return;
     if (parts[0] === "assets" && sendFile(req, res, appDir, parts.join("/"), "immutable")) return;
     if (sendFile(req, res, appDir, parts.join("/"), "shared")) return;

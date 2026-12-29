@@ -138,6 +138,7 @@ step view3d-smoke bash "$S/view3d/smoke.sh"
 step view3d bash "$S/view3d-test.sh"
 # M14
 step gerber-smoke bash "$S/gerber/smoke.sh"
+step gerbers bash "$S/gerbers-test.sh" cairo webgpu
 # M12
 step library-tables-smoke bash "$S/library-tables/smoke.sh"
 step library-tables bash "$S/library-tables-test.sh" cairo webgpu

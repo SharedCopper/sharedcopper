@@ -248,6 +248,8 @@ export class BoardView {
   }
 
   fit(): number {
+    // (To the canvas's size now, also when a panel beside it has just come or gone)
+    void this.takeSize();
     return this.cameraOp({ op: "fit", seq: 0 }, IDENTITY);
   }
 
@@ -396,7 +398,7 @@ export class BoardView {
   worldToCss(x: number, y: number): Point | null {
     if (!this.camera) return null;
     const c = this.camera;
-    const px = (x - c.centerX) / c.nmPerPixel + c.width / 2;
+    const px = ((c.mirrored ? -1 : 1) * (x - c.centerX)) / c.nmPerPixel + c.width / 2;
     const py = (y - c.centerY) / c.nmPerPixel + c.height / 2;
     const t = this.pending.reduce((acc, p) => compose(acc, p.t), IDENTITY);
     return { x: (px / this.dpr) * t.s + t.tx, y: (py / this.dpr) * t.s + t.ty };
@@ -421,7 +423,7 @@ export class BoardView {
    * core has applied every op sent before the request, pending ones included, so its camera is the
    * one on screen (drawn camera + CSS transform).
    */
-  private toCorePixels(cssX: number, cssY: number) {
+  toCorePixels(cssX: number, cssY: number) {
     return { x: cssX * this.dpr, y: cssY * this.dpr };
   }
 
@@ -435,7 +437,7 @@ export class BoardView {
     if (!this.camera) return null;
     const { x, y } = this.toCanvasPixels(cssX, cssY);
     const c = this.camera;
-    return { x: c.centerX + (x - c.width / 2) * c.nmPerPixel, y: c.centerY + (y - c.height / 2) * c.nmPerPixel };
+    return { x: c.centerX + (c.mirrored ? -1 : 1) * (x - c.width / 2) * c.nmPerPixel, y: c.centerY + (y - c.height / 2) * c.nmPerPixel };
   }
 
   private pixelSize() {
@@ -447,13 +449,18 @@ export class BoardView {
   private queueResize() {
     if (this.resizeQueued) return;
     this.resizeQueued = true;
-    requestAnimationFrame(async () => {
+    requestAnimationFrame(() => {
       this.resizeQueued = false;
-      const { w, h } = this.pixelSize();
-      if (w === this.size.w && h === this.size.h) return;
-      this.size = { w, h };
-      await this.client.request("sharedcopper.viewer.v1.Resize", { width: w, height: h, surface: this.surface });
+      void this.takeSize();
     });
+  }
+
+  /** Tell the Worker the canvas's size, if it isn't what it was. */
+  private async takeSize() {
+    const { w, h } = this.pixelSize();
+    if (w === this.size.w && h === this.size.h) return;
+    this.size = { w, h };
+    await this.client.request("sharedcopper.viewer.v1.Resize", { width: w, height: h, surface: this.surface });
   }
 
   private bindInput(c: HTMLCanvasElement) {

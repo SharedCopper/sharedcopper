@@ -156,15 +156,18 @@ A shared organization has library tables and libraries of its own, for every pro
 ### Steps
 
 - [x] a. The module: open files, zips, and job files; layers; the canvas. `core-harness/test/gerber-smoke.mjs` passes on this machine; its comparison with `kicad-cli` waits for the build host
-- [ ] b. The page: open, layers, camera, display modes. The canvas loop is shared with the board's worker, not copied
-- [ ] c. Inspect, highlight, lists of nets, parts, and D-codes, messages of the readers, measure
-- [ ] d. From a board, export to a board, save as PNG, compare two layers
-- [ ] The guide, a browser test, and a step in the gate
+- [x] b. The page: open, layers, camera, display modes. The canvas loop is shared with the board's worker, not copied
+- [x] c. Inspect, highlight, lists of nets, parts, and D-codes, messages of the readers, measure
+- [x] d. From a board, export to a board, save as PNG, compare two layers
+- [x] The guide, a browser test (`app/test/gerbers.mjs`, `scripts/gerbers-test.sh`: all of it passes on this machine with Cairo, and with WebGPU in the installed Chrome), and a step in the gate
 - [ ] A Gemini review (with M13 g's one new line in the guide)
 - [ ] The gate, merge
 
 ## Findings
 
+- **WebGPU works headless on this machine** in the installed Chrome (`channel: "chrome"`, `--enable-unsafe-webgpu`), not in Playwright's headless shell. `gerbers.mjs` takes `--channel chrome`.
+- A Zoom to Fit right after a panel came or went fitted the canvas's old size. `BoardView.fit()` now tells the Worker the size first; the board editor has it too.
+- KiCad's reader ignores a chosen drill format when the file's header gives the units, so Drill File Format is offered only for what a file leaves out.
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
 - `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0167 is the last patch).
 

@@ -203,6 +203,26 @@ function fileName(res: Response, fallback: string) {
   return m ? decodeURIComponent(m[1]) : fallback;
 }
 
+/** Run one export of the board @a doc on the server; throws what KiCad had to say when it failed. */
+async function exportFrom(doc: string, o: FabOptions): Promise<{ name: string; blob: Blob; seq: number }> {
+  const { command, params } = fabRequest(o);
+  const res = await fetch(`/api/boards/${encodeURIComponent(doc)}/export/${command}?${new URLSearchParams(params)}`);
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string; report?: { severity: string; text: string }[] };
+    const errors = body.report?.filter((l) => l.severity === "error").map((l) => l.text.trim());
+    throw new Error(errors?.length ? errors.join(" ") : body.error || `Export failed (HTTP ${res.status}).`);
+  }
+  return { name: fileName(res, `${command}.zip`), blob: await res.blob(), seq: Number(res.headers.get("X-SharedCopper-Seq")) };
+}
+
+/** The board's Gerbers and drill files, made with this browser's options, for the Gerber viewer. */
+export async function boardFabFiles(doc: string): Promise<{ name: string; file: File }[]> {
+  // (Maps and reports aren't layers)
+  const o: FabOptions = { ...load(), drillMap: false, drillReport: false };
+  const made = await Promise.all((["gerbers", "drill"] as const).map((output) => exportFrom(doc, { ...o, output })));
+  return made.map(({ name, blob }) => ({ name, file: new File([blob], name) }));
+}
+
 export class FabOutputsDialog {
   options: FabOptions;
   /** The last download (tests read it). */
@@ -210,6 +230,7 @@ export class FabOutputsDialog {
   private readonly shell: DialogShell;
   private readonly status: HTMLDivElement;
   private readonly options_: HTMLDivElement;
+  private readonly look: HTMLElement;
 
   constructor(
     private readonly deps: {
@@ -232,7 +253,18 @@ export class FabOutputsDialog {
     this.status = document.createElement("div");
     this.status.className = "dlg-note";
     this.status.setAttribute("role", "status");
-    this.shell.body.append(fieldset("Output", outputs.el), this.options_, this.status);
+    const look = document.createElement("button");
+    look.type = "button";
+    look.id = "fab-look";
+    look.textContent = "Open in Gerber Viewer";
+    look.addEventListener("click", () => void this.openViewer());
+    const about = document.createElement("span");
+    about.className = "dlg-note";
+    about.textContent = "Checks the Gerbers and drill files together, in a new tab. Nothing is downloaded.";
+    this.look = document.createElement("div");
+    this.look.className = "fab-look";
+    this.look.append(look, about);
+    this.shell.body.append(fieldset("Output", outputs.el), this.options_, this.look, this.status);
     this.render();
   }
 
@@ -253,6 +285,13 @@ export class FabOutputsDialog {
     this.shell.dialog.close("cancel");
   }
 
+  /** The board's Gerbers and drill files, with these options, in the Gerber viewer. */
+  private async openViewer() {
+    // (With the last edits, as a download has)
+    await this.deps.session.settled();
+    if (!window.open(`/gerbers?board=${encodeURIComponent(this.deps.doc)}`, "_blank")) this.shell.error.textContent = "The browser blocked the new tab. Allow pop-ups for this site, and try again.";
+  }
+
   private set<K extends keyof FabOptions>(key: K, value: FabOptions[K]) {
     this.options = { ...this.options, [key]: value };
     store(this.options);
@@ -262,6 +301,7 @@ export class FabOutputsDialog {
     // (a Gerber placement file is one side's: kicad-cli refuses both)
     if (this.options.posFormat === "gerber" && this.options.posSide === "both") this.set("posSide", "front");
     const o = this.options;
+    this.look.hidden = o.output !== "gerbers" && o.output !== "drill";
     const sw = (key: { [K in keyof FabOptions]: FabOptions[K] extends boolean ? K : never }[keyof FabOptions], label: string, rerender = false) => {
       const s = new Switch(label, o[key] as boolean, (on) => {
         this.set(key, on as never);
@@ -340,21 +380,19 @@ export class FabOutputsDialog {
     // (the layers entry commits on change; a click on Generate comes first)
     const layers = this.shell.body.querySelector<HTMLInputElement>(".fab-layers");
     if (layers && layers.value.trim() !== this.options.layers) this.set("layers", layers.value.trim());
-    const { command, params } = fabRequest(this.options);
     this.status.textContent = "Generating…";
     await this.deps.session.settled();
-    const res = await fetch(`/api/boards/${encodeURIComponent(this.deps.doc)}/export/${command}?${new URLSearchParams(params)}`);
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string; report?: { severity: string; text: string }[] };
-      const errors = body.report?.filter((l) => l.severity === "error").map((l) => l.text.trim());
+    let made: Awaited<ReturnType<typeof exportFrom>>;
+    try {
+      made = await exportFrom(this.deps.doc, this.options);
+    } catch (e) {
       this.status.textContent = "";
-      this.shell.error.textContent = errors?.length ? errors.join(" ") : body.error || `Export failed (HTTP ${res.status}).`;
+      this.shell.error.textContent = (e as Error).message;
       return false;
     }
-    const name = fileName(res, `${command}.zip`);
-    const blob = await res.blob();
+    const { name, blob, seq } = made;
     saveBlob(blob, name);
-    this.last = { name, size: blob.size, seq: Number(res.headers.get("X-SharedCopper-Seq")), type: res.headers.get("Content-Type") ?? "" };
+    this.last = { name, size: blob.size, seq, type: blob.type };
     this.status.textContent = `Downloaded ${name}`;
     this.deps.onMessage(`Downloaded ${name}`);
     return true;

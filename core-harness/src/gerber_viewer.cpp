@@ -36,6 +36,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <set>
@@ -61,6 +62,10 @@ constexpr double GERBER_WORLD_UNIT = 1.0 / 1e5 / 25.4;
 /// How far from the pointer an item is still pointed at, and a point still snapped to
 constexpr double PICK_PIXELS = 4;
 constexpr double SNAP_PIXELS = 10;
+
+/// A center counts as this much of its distance: pointing at a pad or a hole means its center, also when a line's end
+/// is a little nearer to the pointer.
+constexpr double CENTER_WEIGHT = 0.6;
 
 /// What differs between two layers: a layer that a Gerber viewer has no other use for, behind the overlays
 constexpr int COMPARE_LAYER = LAYER_DRAWINGSHEET;
@@ -1128,11 +1133,12 @@ std::string SHAREDCOPPER::GerberViewerSnap( int aViewer, double aSx, double aSy 
             {
                 const VECTOR2I placed = item->GetABPosition( aPoint );
                 const double   distance = placed.Distance( at );
+                const double   weighed = distance * ( strcmp( aKind, "center" ) == 0 ? CENTER_WEIGHT : 1 );
 
                 // (Of points at the same place, the top layer's stays)
-                if( distance < least )
+                if( distance < radius && weighed < least )
                 {
-                    least = distance;
+                    least = weighed;
                     best = { { "at", point( placed ) }, { "kind", aKind }, { "layer", layer->id }, { "index", index } };
                 }
             };
@@ -1195,7 +1201,7 @@ std::string SHAREDCOPPER::GerberViewerMeasure( int aViewer, const std::string& a
                                                       units == "in"     ? EDA_UNITS::INCH
                                                       : units == "mils" ? EDA_UNITS::MILS
                                                                         : EDA_UNITS::MM,
-                                                      false, true );
+                                                      false, from->y != to->y ); // (Y up; 0 would read "-0")
     v->ruler->SetColor( v->painter->GetSettings()->GetLayerColor( LAYER_AUX_ITEMS ) );
     v->view->Add( v->ruler.get() );
 

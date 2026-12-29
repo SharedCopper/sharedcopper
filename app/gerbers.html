@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gerber Viewer · SharedCopper</title>
+    <meta name="description" content="Look at Gerber and drill files in your browser: layers, nets, apertures, and measurements, drawn by KiCad's own viewer. Your files stay on your computer." />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- The card a shared link shows; the server makes og:image absolute (PUBLIC_URL) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SharedCopper" />
+    <meta property="og:title" content="SharedCopper: Gerber Viewer" />
+    <meta property="og:description" content="Look at Gerber and drill files in your browser: layers, nets, apertures, and measurements, drawn by KiCad's own viewer. Your files stay on your computer." />
+    <meta property="og:image" content="/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="SharedCopper: Edit KiCad projects together, live. Boards and schematics in your browser. Standard KiCad files. Nothing to install." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body class="gv-page gv-empty">
+    <header class="toolbar">
+      <div class="toolbar-left">
+        <a class="brand" href="/">
+          <svg class="brand-mark" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="16" height="16" rx="4" stroke="currentColor" stroke-width="1.8" />
+            <circle cx="6.5" cy="13.5" r="2" fill="currentColor" />
+            <circle cx="13.5" cy="6.5" r="2" fill="currentColor" />
+            <path d="M8 12l2.5-2.5h1.5L13 8.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <span>SharedCopper</span>
+        </a>
+        <h1 class="gv-title">Gerber Viewer</h1>
+        <span id="files-title" class="gv-files"></span>
+      </div>
+      <div class="toolbar-right">
+        <div class="tool-group with-files" role="group" aria-label="Tools">
+          <button id="tool-select" type="button" aria-pressed="true" data-tip="Select items, drag to pan" data-key="Esc">
+            <svg data-icon="select"></svg>
+            <span>Select</span>
+          </button>
+          <button id="tool-measure" type="button" aria-pressed="false" data-tip="Measure distances" data-key="Ctrl+Shift+M" aria-keyshortcuts="Control+Shift+M">
+            <svg data-icon="measure"></svg>
+            <span>Measure</span>
+          </button>
+        </div>
+        <button id="flip" type="button" class="icon-btn with-files" aria-pressed="false" data-tip="Look from the back" data-key="F" aria-label="Look from the back" aria-keyshortcuts="F">
+          <svg data-icon="flip"></svg>
+        </button>
+        <button id="fit" type="button" class="icon-btn with-files" data-tip="Zoom to fit" data-key="Home" aria-label="Zoom to fit" aria-keyshortcuts="Home">
+          <svg data-icon="fit"></svg>
+        </button>
+        <button id="open" type="button" class="with-files" data-tip="Open Gerber and drill files, or a zip" data-key="Ctrl+O" aria-keyshortcuts="Control+O">
+          <svg data-icon="folder"></svg>
+          <span>Open…</span>
+        </button>
+        <button id="more" type="button" class="icon-btn with-files" aria-haspopup="menu" aria-expanded="false" data-tip="More actions" aria-label="More actions">
+          <svg data-icon="more"></svg>
+        </button>
+        <button id="help-btn" type="button" class="icon-btn" aria-haspopup="dialog" aria-keyshortcuts="?" data-tip="Keyboard shortcuts and help" data-key="?" aria-label="Keyboard shortcuts and help">
+          <svg data-icon="help"></svg>
+        </button>
+      </div>
+      <input id="files" type="file" multiple hidden />
+    </header>
+
+    <main class="gv-layout">
+      <aside id="inspector" class="inspector with-files" aria-label="Inspector"></aside>
+
+      <section id="stage" class="stage gv-stage" aria-label="Canvas">
+        <div id="canvas" class="gv-canvas"></div>
+        <div id="banner" class="gv-banner" role="status" hidden></div>
+        <div id="notes" class="gv-notes" role="status" hidden></div>
+        <div id="placeholder" class="placeholder" hidden></div>
+        <div id="welcome" class="gv-welcome">
+          <h2>Drop Gerber files here</h2>
+          <p>Gerber and drill files, a job file, a folder, or a zip of them.</p>
+          <button id="open-first" type="button" class="primary-btn">Open Files…</button>
+          <p class="gv-private">Your files stay on your computer: they're read in your browser and never uploaded.</p>
+        </div>
+      </section>
+
+      <aside class="right-dock with-files" aria-label="Layers and display">
+        <section id="layers" class="dock-section gv-layers-section" aria-label="Layers"></section>
+        <details id="display" class="dock-section gv-display" open>
+          <summary>Display</summary>
+        </details>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <span id="cursor" class="cursor-readout mono" aria-hidden="true"></span>
+      <span id="status" class="status" role="status"></span>
+      <span id="renderer-status" class="gv-renderer"></span>
+      <a class="status-source" href="/source" target="_blank" rel="noopener">Source (AGPL-3.0)</a>
+    </footer>
+    <script type="module" src="/src/gerber/main.ts"></script>
+  </body>
+</html>

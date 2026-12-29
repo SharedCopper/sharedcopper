@@ -1,0 +1,624 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The Gerber viewer (gerbers.html), over the editors' style.css: the inspector, the canvas, and the layers. */
+
+.gv-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.gv-files {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.gv-layout {
+  display: grid;
+  grid-template-columns: 268px minmax(0, 1fr) 250px;
+  min-height: 0;
+}
+
+/* Nothing open yet: only the place to drop files */
+.gv-empty .with-files {
+  display: none;
+}
+
+.gv-empty .gv-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* (style.css hides it on pages without the editors' tools) */
+body.gv-page:not(.gv-empty) .inspector {
+  display: flex;
+}
+
+.gv-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.gv-renderer {
+  margin-left: auto;
+}
+
+.gv-page .status {
+  flex: 0 1 auto;
+}
+
+/* ---- What's over the canvas ---- */
+
+.gv-welcome {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: #c8d3e3;
+  background: var(--stage);
+}
+
+.gv-welcome :is(h2, p) {
+  margin: 0;
+  max-width: 46ch;
+  text-wrap: balance;
+}
+
+.gv-welcome h2 {
+  font-size: 20px;
+  font-weight: 650;
+  color: #eef3fa;
+}
+
+.gv-welcome .primary-btn {
+  margin: 6px 0;
+  padding: 7px 16px;
+  font-size: 13.5px;
+}
+
+.gv-private {
+  font-size: 12px;
+  color: #9fb0c8;
+}
+
+.stage[data-theme="light"] .gv-welcome {
+  background: #f6f6f3;
+  color: #3d4654;
+}
+
+.stage[data-theme="light"] .gv-welcome h2 {
+  color: #16191f;
+}
+
+.stage[data-theme="light"] .gv-private {
+  color: #4a5568;
+}
+
+.gv-banner,
+.gv-notes {
+  position: absolute;
+  inset-inline: 12px;
+  width: fit-content;
+  margin-inline: auto;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+  user-select: text;
+}
+
+.gv-banner {
+  top: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  padding: 6px 8px 6px 14px;
+}
+
+.gv-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The colors of the comparison on the canvas (gerber_viewer.cpp) */
+.gv-diff-key {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: var(--gv-diff-color);
+}
+
+.gv-diff.added {
+  --gv-diff-color: #4ade78;
+}
+
+.gv-diff.removed {
+  --gv-diff-color: #ff5c5c;
+}
+
+.stage[data-theme="light"] .gv-diff.added {
+  --gv-diff-color: #1a8f3d;
+}
+
+.stage[data-theme="light"] .gv-diff.removed {
+  --gv-diff-color: #d42e2e;
+}
+
+.gv-diff-shift {
+  color: var(--muted);
+}
+
+.gv-notes {
+  bottom: 12px;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 7px 7px 14px;
+}
+
+.gv-notes ul {
+  margin: 3px 0;
+  padding: 0;
+  list-style: none;
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+/* Where a click with the ruler goes: a ring on a point it snaps to, a dot anywhere else */
+.gv-snap {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.gv-snap::before {
+  content: "";
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  left: -6.5px;
+  top: -6.5px;
+  border-radius: 50%;
+  border: 2px solid #ffb02e;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55);
+}
+
+.gv-snap[data-kind="free"]::before {
+  width: 5px;
+  height: 5px;
+  left: -2.5px;
+  top: -2.5px;
+  border: 0;
+  background: #ffb02e;
+}
+
+/* ---- Layers ---- */
+
+.gv-layers-section {
+  flex: 1 1 0;
+  min-height: 90px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.layer-presets button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.gv-layers {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -6px;
+  padding: 0 2px;
+}
+
+.gv-layer {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  border-radius: 6px;
+}
+
+.gv-layer:hover {
+  background: var(--hover);
+}
+
+.gv-layer:has(.gv-layer-name[aria-pressed="true"]) {
+  background: var(--accent-soft);
+}
+
+.gv-layer.dragging {
+  opacity: 0.5;
+}
+
+.gv-layer .icon-btn {
+  flex: none;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+
+.gv-layer .icon-btn:hover {
+  color: var(--text);
+}
+
+.gv-layer.off :is(.gv-swatch, .gv-layer-name) {
+  opacity: 0.5;
+}
+
+.gv-swatch {
+  flex: none;
+  display: inline-flex;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+}
+
+.gv-swatch .swatch {
+  width: 13px;
+  height: 13px;
+}
+
+.gv-swatch:hover:not(:disabled) {
+  background: none;
+}
+
+.gv-swatch:hover .swatch {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.gv-layer-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 3px 4px;
+  border: 0;
+  background: none;
+  text-align: left;
+  line-height: 1.25;
+}
+
+.gv-layer-name:hover:not(:disabled) {
+  background: none;
+}
+
+.gv-layer-name[aria-pressed="true"] .gv-layer-title {
+  font-weight: 650;
+}
+
+.gv-layer-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gv-layer-file {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.gv-flag {
+  flex: none;
+  display: inline-flex;
+  color: var(--warn);
+}
+
+/* (Seen on the row under the mouse, or with the focus in it; always where there's no mouse) */
+@media (hover: hover) {
+  .gv-layer:not(:hover, :focus-within) .gv-more:not([aria-expanded="true"]) {
+    opacity: 0;
+  }
+}
+
+.gv-drop-line {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+/* ---- Display ---- */
+
+.gv-display {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.gv-display summary {
+  cursor: pointer;
+  user-select: none;
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.gv-display > :not(summary) {
+  margin-top: 8px;
+}
+
+.gv-field {
+  display: grid;
+  gap: 3px;
+}
+
+.gv-field-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.gv-switches {
+  display: grid;
+  gap: 4px;
+}
+
+/* ---- The inspector ---- */
+
+.gv-page .inspector > .panel-card {
+  flex: none;
+}
+
+.gv-page .panel-card h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* (What was clicked, and the layer: their names, as they are) */
+.gv-page .panel-card:not(.gv-lists) h2 {
+  font-size: 12.5px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+.gv-head-actions {
+  display: inline-flex;
+  flex: none;
+}
+
+.gv-facts {
+  display: grid;
+  gap: 4px;
+}
+
+.gv-facts .health-val {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gv-path {
+  overflow-wrap: anywhere;
+}
+
+.gv-on-layer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* A net, part, use, or aperture that a click highlights */
+.gv-mark {
+  display: inline;
+  padding: 0 5px;
+  border-radius: 5px;
+  text-align: right;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+:is(.gv-mark, .gv-row)[aria-pressed="true"]:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.gv-stack,
+.gv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.gv-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 6px;
+  border-color: transparent;
+  background: none;
+  border-radius: 5px;
+  text-align: left;
+  font-size: 12px;
+}
+
+.gv-row-title {
+  flex: none;
+  max-width: 75%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gv-row-note {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.gv-stack .gv-row-note {
+  text-align: right;
+}
+
+.gv-row-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The lists take the room that is left, and scroll */
+.gv-page .inspector > .gv-lists {
+  flex: 1 0 220px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gv-lists .gv-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -5px;
+}
+
+.gv-list > .gv-row {
+  flex: none;
+}
+
+.gv-troubles {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Dialogs ---- */
+
+.gv-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+
+.gv-choice .caret {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+
+.gv-board-layers {
+  display: grid;
+  gap: 4px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.gv-board-layer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ---- On a phone: the canvas over the layers, over the inspector ---- */
+
+@media (max-width: 760px) {
+  .toolbar :is(.brand span, .gv-title) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .gv-empty .toolbar .gv-title {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+
+  .gv-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 3fr);
+  }
+
+  .gv-empty .gv-layout {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .gv-stage {
+    order: 1;
+    min-height: 0;
+  }
+
+  .gv-layout .right-dock {
+    order: 2;
+    height: auto;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    overflow-y: auto;
+  }
+
+  .gv-layout .inspector {
+    order: 3;
+    max-height: none;
+    border-right: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .gv-layers-section,
+  .gv-display {
+    flex: none;
+    overflow: visible;
+  }
+
+  .gv-layers {
+    overflow: visible;
+  }
+
+  .gv-page .inspector > .gv-lists,
+  .gv-lists .gv-list {
+    flex: none;
+    overflow: visible;
+  }
+
+  .gv-page #renderer-status,
+  .gv-page .status-source {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .gv-layer {
+    min-height: 42px;
+  }
+
+  .gv-row {
+    min-height: 34px;
+  }
+}

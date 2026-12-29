@@ -4720,6 +4720,16 @@ dialog::backdrop {
   width: min(560px, 94vw);
 }
 
+.fab-look {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fab-look button {
+  flex: none;
+}
+
 .dlg-labelled {
   grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
   align-items: center;
@@ -4766,6 +4776,19 @@ dialog::backdrop {
 
 .shortcuts-pick button {
   padding: 3px 14px;
+}
+
+/* (All six on a phone's width) */
+@media (max-width: 480px) {
+  .shortcuts-pick {
+    align-self: stretch;
+  }
+
+  .shortcuts-pick button {
+    flex: 1 1 auto;
+    padding: 3px 2px;
+    font-size: 10.5px;
+  }
 }
 
 .shortcut-section h4,

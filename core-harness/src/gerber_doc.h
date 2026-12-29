@@ -43,6 +43,9 @@ struct OPEN_LAYER
     std::string path;      ///< the file in the module's file system
     bool        excellon = false;
 
+    /// What a drill file leaves for KiCad's reader to assume (EXCELLON_DEFAULTS): some of "units", "zeros", "digits"
+    std::vector<std::string> assumed;
+
     /// What the file says it is: X2's file function ("Copper", "L1", "Top"), from the file or the job file
     std::vector<std::string> function;
 

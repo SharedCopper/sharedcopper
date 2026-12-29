@@ -351,3 +351,21 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Home` or `End` | Show the first or last footprint |
 | `Ctrl+C` | Copy the footprint |
 | `Ctrl+V` | Paste a footprint into the library |
+
+## Gerber viewer
+
+| Keys | Action |
+|---|---|
+| `Ctrl+O` | Open files |
+| `Ctrl+Shift+R` | Reload the files after they changed |
+| `Home` | Zoom to fit |
+| `F` | Look from the back, or from the front again |
+| `PageDown` or `PageUp` | Make the next or previous layer the active one |
+| `Alt+↑` or `Alt+↓` | Move a layer up or down (with the layer's name focused) |
+| `Alt+Click` | On a layer's eye: show only that layer |
+| `Ctrl+F` | Find a net |
+| `Ctrl+Shift+M` | Measure Tool |
+| `Ctrl` | Measure from anywhere, without snapping (hold) |
+| `Shift` | Measure at 0°, 45°, or 90° (hold) |
+| `Ctrl+C` | Copy the measurement |
+| `Esc` | End what you started last: a comparison, a measurement, the selection, the highlight, or the active layer |

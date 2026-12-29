@@ -72,6 +72,8 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
   and **Manage Footprint Libraries…**, and sharing a project that uses your own.
 - [Schematic and board sync](sync.md): cross-probing, **Update PCB from Schematic** (`F8`), **Update Schematic from
   PCB**, **Assign Footprints**, and decoupling links across both editors.
+- [Gerber viewer](gerber-viewer.md): looking at Gerber and drill files from any design tool, measuring, comparing two
+  versions, and checking a board's files before you order it.
 - [History](history.md): browsing versions read-only, naming versions, full and partial restore, revert, replay,
   visual diff comparison, and automatic DRC checks.
 - [Git and mirrors](git.md): cloning, pulling, and pushing over HTTPS with API tokens, commit and tag generation,
@@ -79,8 +81,8 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
 - [AI agents](agents.md): connecting Claude Code or another MCP agent through the browser or with an API token; what
   agents can read, check, and edit; reviewing their edits in **Agent proposals**; requiring review; and revoking
   access under **Connected apps**.
-- [Keyboard shortcuts](shortcuts.md): complete shortcut tables for global actions, the board editor, and the
-  schematic editor.
+- [Keyboard shortcuts](shortcuts.md): complete shortcut tables for global actions, each editor, the 3D view, and the
+  Gerber viewer.
 - [Sending feedback](feedback.md): the **Feedback** button, screenshots with highlight and black-out boxes, pointing at
   what you mean, the details you choose to include, and the **Feedback received** page for server admins.
 

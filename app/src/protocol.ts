@@ -11,6 +11,7 @@
 // "sharedcopper.*" messages. Names are versioned like protobuf packages.
 
 import type { ApplyOp, AutorouteSwap, AutorouteSwapped, CapturedOp, ErcViolation, ItemState, OpSource, PcbDrcReport } from "./collab/protocol";
+import type { GerberRequests } from "./gerber/types";
 export type { OpSource } from "./collab/protocol";
 
 export interface Envelope<T extends string = string, P = unknown> {
@@ -837,6 +838,8 @@ export interface Camera {
   nmPerPixel: number;
   width: number;
   height: number;
+  /** Seen from behind: x grows to the left (the Gerber viewer). */
+  mirrored?: boolean;
 }
 
 /** Core-side timings of one frame, ms. */
@@ -3072,7 +3075,7 @@ export interface FootprintExchangeResult extends EditResult {
 }
 
 /** Requests: type -> [request payload, response payload]. */
-export interface Requests {
+export interface Requests extends GerberRequests {
   "sharedcopper.core.v1.Init": [
     {
       coreUrl: string;

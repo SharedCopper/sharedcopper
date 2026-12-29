@@ -849,6 +849,9 @@ using KiCad's exporters (`kicad-cli pcb export`) against the live board:
 Adjust options and click **Generate**. Multi-file outputs download as a `.zip`. Your dialog options are remembered in
 your browser.
 
+To check the files before you send them out, click **Open in Gerber Viewer** under **Gerbers** or **Drill Files**. See
+[Gerber viewer](gerber-viewer.md).
+
 ## MCAD sync
 
 MCAD ProSTEP IDX exchange is in progress. It links a board with SolidWorks (via SharedCopper's IDX 4.5 add-in) or
