@@ -22,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 #include <wx/dir.h>
+#include <wx/ffile.h>
 #include <wx/file.h>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
@@ -31,6 +32,7 @@
 #include <wx/wfstream.h>
 #include <wx/zipstrm.h>
 
+#include <cstring>
 #include <memory>
 #include <optional>
 
@@ -114,6 +116,25 @@ SCH_SOURCE readsSchematic( const wxString& aPath )
     {
         return SCH_SOURCE::NONE;
     }
+}
+
+
+/// Whether the first line of @p aPath is what an older KiCad began its files with
+bool beginsWith( const wxString& aPath, const char* aText )
+{
+    char         head[32] = {};
+    const size_t length = strlen( aText );
+    wxFFile      file( aPath, "rb" );
+
+    return file.IsOpened() && file.Read( head, length ) == length && !memcmp( head, aText, length );
+}
+
+
+/// What an editor of KiCad's left of its own: a copy it saved by itself
+bool isAutosave( const wxString& aPath )
+{
+    const wxString name = wxFileName( aPath ).GetFullName();
+    return name.StartsWith( wxS( "_autosave-" ) ) || name.StartsWith( wxS( "_saved_" ) ) || name.StartsWith( wxS( "$" ) );
 }
 } // namespace
 
@@ -204,14 +225,27 @@ void IMPORT_SOURCES::list()
 
         SOURCE_FILE file{ path, readsSchematic( path ), readsBoard( path ) };
 
+        // Older KiCad's own: a schematic from before KiCad 6 that hasn't been saved by a newer one since, a board from
+        // before KiCad 4, and the boards between, which are what KiCad still writes
+        if( !isAutosave( path ) )
+        {
+            if( hasExt( path, wxS( "sch" ) ) && beginsWith( path, "EESchema Schematic" )
+                && !wxFileExists( path.BeforeLast( '.' ) + wxS( ".kicad_sch" ) ) )
+            {
+                file.sch = SCH_SOURCE::KICAD;
+            }
+
+            if( hasExt( path, wxS( "kicad_pcb" ) ) || ( hasExt( path, wxS( "brd" ) ) && beginsWith( path, "PCBNEW-BOARD" ) ) )
+                file.board = file.kicadBoard = true;
+        }
+
         if( file.sch != SCH_SOURCE::NONE || file.board )
             m_recognized.push_back( file );
     }
 }
 
 
-/// The file that @p aProject names, wherever its author's computer had it; empty if it isn't here.
-wxString IMPORT_SOURCES::find( const wxString& aProject, const wxString& aNamed ) const
+wxString IMPORT_SOURCES::Find( const wxString& aProject, const wxString& aNamed ) const
 {
     wxString named = aNamed;
     named.Replace( wxS( "\\" ), wxS( "/" ) );
@@ -320,7 +354,7 @@ void IMPORT_SOURCES::altiumProject( const wxString& aProject )
         if( !sheet && !board && !symbols && !footprints )
             continue;
 
-        const wxString path = find( aProject, named );
+        const wxString path = Find( aProject, named );
 
         if( path.IsEmpty() )
         {
@@ -499,7 +533,7 @@ void IMPORT_SOURCES::easyPcProject( const wxString& aProject )
     if( !document->Project->Boards.empty() )
     {
         const wxString named = document->Project->Boards.front()->Name;
-        design.board = find( aProject, named );
+        design.board = Find( aProject, named );
 
         if( design.board.IsEmpty() )
             missing( named );
@@ -556,7 +590,7 @@ void IMPORT_SOURCES::gedaProject( const wxString& aProject )
         while( keyword == wxS( "schematics" ) && tokens.HasMoreTokens() )
         {
             const wxString named = tokens.GetNextToken();
-            const wxString path = find( aProject, named );
+            const wxString path = Find( aProject, named );
 
             if( path.IsEmpty() )
                 absent.push_back( named );
@@ -655,10 +689,137 @@ void IMPORT_SOURCES::gedaSheets( const wxString& aPath, std::set<wxString>& aShe
         if( !line.StartsWith( wxS( "source=" ), &named ) )
             continue;
 
-        const wxString sheet = find( aPath, named.Trim() );
+        const wxString sheet = Find( aPath, named.Trim() );
 
         if( !sheet.IsEmpty() && sheet != aPath && aSheets.insert( sheet ).second )
             gedaSheets( sheet, aSheets );
+    }
+}
+
+
+/// A project of KiCad 5 or before: <name>.pro with the schematic and the board of its name
+void IMPORT_SOURCES::kicadProject( const wxString& aProject )
+{
+    const wxString folder = folderOf( aProject );
+    const wxString stem = stemOf( aProject );
+    IMPORT_DESIGN  design;
+
+    auto recognized = [&]( const wxString& aExt ) -> wxString
+    {
+        const wxString path = inFolder( folder, stem, aExt );
+
+        for( const SOURCE_FILE& file : m_recognized )
+        {
+            if( file.path == path && ( file.sch == SCH_SOURCE::KICAD || file.kicadBoard ) && !m_taken.count( path ) )
+                return path;
+        }
+
+        return wxEmptyString;
+    };
+
+    // (saved by KiCad 6 or later since: nothing to bring up to date)
+    if( !inFolder( folder, stem, wxS( "kicad_sch" ) ).IsEmpty() )
+        return;
+
+    design.name = stem;
+    design.project = aProject;
+    design.schematic = recognized( wxS( "sch" ) );
+    design.board = recognized( wxS( "kicad_pcb" ) );
+
+    if( design.board.IsEmpty() )
+        design.board = recognized( wxS( "brd" ) );
+
+    if( design.schematic.IsEmpty() && ( design.board.IsEmpty() || hasExt( aProject, wxS( "kicad_pro" ) ) ) )
+        return;
+
+    take( design, aProject );
+    take( design, design.board );
+    kicadFiles( design );
+    m_designs.push_back( design );
+}
+
+
+/// What a KiCad design uses besides its schematic and its board: the sheets, the symbols' cache, and the libraries that
+/// its project names (from before KiCad 5, which has a table of them).
+void IMPORT_SOURCES::kicadFiles( IMPORT_DESIGN& aDesign )
+{
+    const wxString& main = aDesign.schematic.IsEmpty() ? aDesign.board : aDesign.schematic;
+    const wxString  folder = folderOf( main );
+
+    aDesign.kicad = true;
+
+    if( !aDesign.schematic.IsEmpty() )
+    {
+        std::set<wxString> sheets = { aDesign.schematic };
+        kicadSheets( aDesign.schematic, sheets, true );
+
+        for( const wxString& path : sheets )
+            take( aDesign, path );
+
+        for( const wxString& cache : { wxS( "-cache" ), wxS( ".cache" ) } )
+            take( aDesign, inFolder( folder, stemOf( aDesign.schematic ) + cache, wxS( "lib" ) ) );
+    }
+
+    bool table = false;
+
+    for( const wxString& name : { wxS( "sym-lib-table" ), wxS( "fp-lib-table" ) } )
+    {
+        if( auto it = m_byLower.find( ( folder + wxFileName::GetPathSeparator() + name ).Lower() ); it != m_byLower.end() )
+        {
+            take( aDesign, it->second );
+            table |= name.StartsWith( wxS( "sym" ) );
+        }
+    }
+
+    if( table || !hasExt( aDesign.project, wxS( "pro" ) ) )
+        return;
+
+    wxFileConfig config( wxEmptyString, wxEmptyString, wxEmptyString, aDesign.project, wxCONFIG_USE_NO_ESCAPE_CHARACTERS );
+    config.SetPath( wxS( "/eeschema/libraries" ) );
+
+    // (most are KiCad's own, which aren't among a project's files)
+    for( int i = 1; config.HasEntry( wxString::Format( wxS( "LibName%d" ), i ) ); i++ )
+    {
+        const wxString path = Find( aDesign.project,
+                                    config.Read( wxString::Format( wxS( "LibName%d" ), i ), wxEmptyString ) + wxS( ".lib" ) );
+
+        if( path.IsEmpty() || !beginsWith( path, "EESchema-LIBRARY" ) || aDesign.sources.count( path ) )
+            continue;
+
+        aDesign.symbolLibraries.push_back( path );
+        take( aDesign, path );
+    }
+}
+
+
+/// The sheets that the KiCad schematic @p aPath names ("$Sheet" and its F1), and theirs. @p aNote: tells of those that
+/// aren't here.
+void IMPORT_SOURCES::kicadSheets( const wxString& aPath, std::set<wxString>& aSheets, bool aNote )
+{
+    static const wxRegEx fileName( wxS( "^F1 \"(.+)\" [0-9]+" ), wxRE_ADVANCED );
+    wxTextFile           file;
+    bool                 sheet = false;
+
+    if( !file.Open( aPath ) )
+        return;
+
+    for( size_t i = 0; i < file.GetLineCount(); i++ )
+    {
+        const wxString& line = file.GetLine( i );
+
+        if( line.StartsWith( wxS( "$Sheet" ) ) || line.StartsWith( wxS( "$EndSheet" ) ) )
+            sheet = line.StartsWith( wxS( "$Sheet" ) );
+
+        if( !sheet || !fileName.Matches( line ) )
+            continue;
+
+        const wxString named = fileName.GetMatch( line, 1 );
+        const wxString path = Find( aPath, named );
+
+        if( path.IsEmpty() && aNote )
+            missing( named );
+        else if( !path.IsEmpty() && aSheets.insert( path ).second )
+            kicadSheets( path, aSheets, aNote );
     }
 }
 
@@ -696,6 +857,9 @@ void IMPORT_SOURCES::pairs()
             take( design, aBoard->path );
         }
 
+        if( aSch ? aSch->sch == SCH_SOURCE::KICAD : aBoard->kicadBoard )
+            kicadFiles( design );
+
         m_designs.push_back( design );
     };
 
@@ -706,6 +870,8 @@ void IMPORT_SOURCES::pairs()
     {
         if( file.sch == SCH_SOURCE::GEDA && !sheets.count( file.path ) )
             gedaSheets( file.path, sheets );
+        else if( file.sch == SCH_SOURCE::KICAD && !sheets.count( file.path ) )
+            kicadSheets( file.path, sheets );
     }
 
     for( const SOURCE_FILE& file : m_recognized )
@@ -732,6 +898,7 @@ void IMPORT_SOURCES::pairs()
             for( const SOURCE_FILE* board : boards )
             {
                 if( stemOf( board->path ).CmpNoCase( stemOf( sch->path ) ) == 0
+                    && board->kicadBoard == ( sch->sch == SCH_SOURCE::KICAD )
                     && ( !sameFolder || folderOf( board->path ) == folderOf( sch->path ) ) )
                 {
                     match = board;
@@ -750,7 +917,8 @@ void IMPORT_SOURCES::pairs()
         std::erase( schematics, nullptr );
     }
 
-    if( schematics.size() == 1 && boards.size() == 1 )
+    if( schematics.size() == 1 && boards.size() == 1
+        && boards.front()->kicadBoard == ( schematics.front()->sch == SCH_SOURCE::KICAD ) )
     {
         add( schematics.front(), boards.front() );
         return;
@@ -780,6 +948,12 @@ const std::vector<IMPORT_DESIGN>& IMPORT_SOURCES::Designs()
     }
 
     altiumFolders();
+
+    for( const wxString& path : m_files )
+    {
+        if( hasExt( path, wxS( "pro" ) ) || hasExt( path, wxS( "kicad_pro" ) ) )
+            kicadProject( path );
+    }
 
     for( const SOURCE_FILE& file : m_recognized )
     {

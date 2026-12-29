@@ -220,7 +220,10 @@ core-harness/src/schematic.* -> all
 core-harness/src/sch_erc.* -> all
 core-harness/src/sch_netlist.* -> all
 core-harness/src/sch_hierarchy.* -> all
-core-harness/src/import_* -> all
+core-harness/src/import_* -> convert convert-test
+core-harness/src/sch_import.* -> convert convert-test
+app/src/convert* -> convert-test
+server/src/convert* -> convert-test
 core-harness/src/embind* -> all
 core-harness/src/** -> @pcb @sch @service
 

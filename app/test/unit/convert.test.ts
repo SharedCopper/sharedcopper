@@ -2,7 +2,7 @@
 // Which files the page and the server take for another tool's design (convert-formats.ts), and what a zip holds (convert.ts).
 import { expect, test } from "bun:test";
 import { createRequire } from "node:module";
-import { convertedDesign, importFailure, isOtherToolDesign, usedInConversion, type ImportReply } from "../../src/convert-formats";
+import { convertedDesign, importFailure, isOlderKicadDesign, isOtherToolDesign, usedInConversion, type ImportReply } from "../../src/convert-formats";
 import { zipNames } from "../../src/convert";
 
 const { zipSync } = createRequire(new URL("../../../server/package.json", import.meta.url))("fflate") as typeof import("fflate");
@@ -18,6 +18,19 @@ test("another tool's design, not KiCad's own", () => {
   expect(isOtherToolDesign(["a/Board.PcbDoc", "a/notes.pdf"])).toBe(true);
   expect(isOtherToolDesign(["a/x.kicad_pro", "a/x.kicad_sch", "a/old/x.sch"])).toBe(false);
   expect(isOtherToolDesign(["notes.pdf"])).toBe(false);
+});
+
+test("a KiCad project from before KiCad 6", () => {
+  for (const old of [
+    ["a/x.pro", "a/x.sch", "a/x.kicad_pcb"], ["x.pro", "x.brd"], ["a/X.SCH", "a/X.kicad_pcb"], ["x.sch", "x-cache.lib"], ["x.kicad_pro", "x.sch"],
+  ]) expect(isOlderKicadDesign(old)).toBe(true);
+  for (const other of [
+    ["x.kicad_pro", "x.kicad_sch", "x.pro", "x.sch"], ["x.sch", "x.brd"], ["fw/app.pro", "x.kicad_pro", "x.kicad_pcb"], ["x.kicad_pcb"],
+  ]) expect(isOlderKicadDesign(other)).toBe(false);
+  const files = ["a/x.pro", "a/x-cache.lib", "a/fp.pretty/r.kicad_mod", "a/3d/case.step.gz", "a/sym-lib-table"];
+  expect(files.every((f) => usedInConversion(f, true))).toBe(true);
+  expect(files.some((f) => usedInConversion(f))).toBe(false);
+  expect(usedInConversion("a/x.net", true)).toBe(false);
 });
 
 test("of a folder, only what the converter reads", () => {

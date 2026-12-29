@@ -46,6 +46,11 @@ projects=(
   'easyedapro|{"choice":"0"}|pcbnew/plugins/easyedapro/ProProject_Yuzuki Chameleon_2023-09-02.epro'
   'easyedapro-v3|{"choice":"0"}|pcbnew/plugins/easyedapro/ProProject_LS2K0300Core_2025-11-14.epro2'
   'geda|{}|eeschema/io/geda/hierarchy_test.sch;eeschema/io/geda/hierarchy_sub.sch'
+  # KiCad's own from before KiCad 6: .sch with .brd and no library names; a board alone; .sch with library tables
+  'kicad-video|{}|pcbnew/plugins/legacy_demos/video'
+  'kicad-pic|{}|pcbnew/plugins/legacy_demos/pic_programmer'
+  'kicad-board|{}|pcbnew/plugins/legacy_demos/microwave'
+  'kicad-tables|{}|eeschema/netlists/complex_hierarchy/complex_hierarchy.pro;eeschema/netlists/complex_hierarchy/complex_hierarchy.sch;eeschema/netlists/complex_hierarchy/ampli_ht.sch;eeschema/netlists/complex_hierarchy/complex_hierarchy-cache.lib;eeschema/netlists/complex_hierarchy/complex_hierarchy_schlib.lib;eeschema/netlists/complex_hierarchy/sym-lib-table;eeschema/netlists/complex_hierarchy/fp-lib-table'
 )
 [ $# -eq 0 ] || projects=()
 
@@ -75,7 +80,6 @@ files=("$@")
   "pads/synthetic_pad_shapes.asc"
   "pcad/pcad_4layer_glyph_test_ascii.PCB"
   "sprint_layout/12F629_SM.lay6"
-  "legacy_demos/microwave/microwave.brd"
 )
 
 rm -rf "$C"
@@ -233,13 +237,15 @@ for project in "${projects[@]}"; do
 
   opens=yes
   stem=$(basename "$(find "$d/module" -maxdepth 1 -name '*.kicad_pro')" .kicad_pro)
-  in_image emsdk node "$ROOT/core-harness/test/import-check.mjs" "$CORE" "$d/module" "$stem" \
-    >"$d/check.json" 2>"$d/check.log" || opens=NO
+  # (a board alone has no schematic to check it against)
+  [ ! -e "$d/module/$stem.kicad_sch" ] ||
+    in_image emsdk node "$ROOT/core-harness/test/import-check.mjs" "$CORE" "$d/module" "$stem" \
+      >"$d/check.json" 2>"$d/check.log" || opens=NO
   counts=$(python3 -I -c '
 import json, sys
 try:
     r = json.load(open(sys.argv[1]))
-except ValueError:
+except (OSError, ValueError):
     r = {}
 print(r.get("sheets", "-"), r.get("symbols", "-"))' "$d/check.json")
   read -r sheets symbols <<<"$counts"

@@ -7,6 +7,7 @@
  * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
  */
 
+#include "import_kicad.h"
 #include "import_project.h"
 #include "import_sources.h"
 #include "report_collector.h"
@@ -162,6 +163,15 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
     for( const wxString& path : aSources.Unused( aDesign ) )
         aReply["unused"].push_back( utf8( path ) );
 
+    if( aDesign.kicad )
+    {
+        for( const wxString& path : SHAREDCOPPER::PrepareKicadProject( aSources, aDesign, pro.GetFullPath(), aReporter,
+                                                                       aNotes ) )
+        {
+            aReply["sources"].push_back( utf8( aSources.Relative( path ) ) );
+        }
+    }
+
     // The project the import runs in, kept loaded so that its settings (net classes, design settings, the sheets) are
     // saved with it
     SETTINGS_MANAGER& mgr = Pgm().GetSettingsManager();
@@ -197,7 +207,13 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
     std::map<wxString, wxString>       netNames;
     bool                               haveNetlist = false;
 
-    if( !aDesign.schematic.IsEmpty() )
+    if( aDesign.kicad )
+    {
+        SHAREDCOPPER::UpgradeKicadProject( aDesign, name, aOutDir, libraries.symbols, *project, aReporter, aNotes,
+                                           aReply );
+    }
+
+    if( !aDesign.schematic.IsEmpty() && !aDesign.kicad )
     {
         const size_t   from = aReporter.Json().size();
         JOB_SCH_IMPORT job;
@@ -228,7 +244,7 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
         }
     }
 
-    if( !aDesign.board.IsEmpty() )
+    if( !aDesign.board.IsEmpty() && !aDesign.kicad )
     {
         const size_t   from = aReporter.Json().size();
         JOB_PCB_IMPORT job;
@@ -249,11 +265,7 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
         if( haveNetlist )
             job.m_netlistFile = netlist;
 
-        const int code = RunPcbImportJob( &job, aReporter );
-        aReply["board"] = half( code, report, aReporter, from );
-
-        if( code == CLI::EXIT_CODES::OK )
-            project->GetProjectFile().GetBoards() = { { KIID(), pcb.GetFullName() } };
+        aReply["board"] = half( RunPcbImportJob( &job, aReporter ), report, aReporter, from );
 
         if( haveNetlist )
             wxRemoveFile( netlist );
@@ -270,6 +282,9 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
         return;
     }
 
+    if( converted( "board" ) )
+        project->GetProjectFile().GetBoards() = { { KIID(), pcb.GetFullName() } };
+
     if( !mgr.SaveProject( pro.GetFullPath(), project ) )
         aNotes.Report( wxS( "The project file could not be saved." ), RPT_SEVERITY_WARNING );
 
@@ -283,9 +298,13 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
     {
         wxFileName fn( path );
 
-        // the editor's per-user state and its lock on the project, nothing of the import
-        if( fn.GetExt() == FILEEXT::ProjectLocalSettingsFileExtension || fn.GetExt() == FILEEXT::LockFileExtension )
+        // the editor's per-user state and its lock on the project, nothing of the import; an older KiCad's project file,
+        // which the new one replaces
+        if( fn.GetExt() == FILEEXT::ProjectLocalSettingsFileExtension || fn.GetExt() == FILEEXT::LockFileExtension
+            || fn.GetExt() == FILEEXT::LegacyProjectFileExtension )
+        {
             continue;
+        }
 
         fn.MakeRelativeTo( aOutDir );
         const std::string data = readFile( path );

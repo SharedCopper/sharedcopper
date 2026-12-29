@@ -34,6 +34,9 @@ struct IMPORT_DESIGN
     std::vector<wxString> footprintLibraries;
     wxArrayString         footprintNicknames; ///< the libraries the importers name the source's footprints by
 
+    bool     kicad = false; ///< an older KiCad's own (.pro, .sch): brought up to date, not imported (import_kicad.h)
+    wxString project;       ///< its .pro, or empty
+
     std::set<wxString> sources; ///< every file it uses
 };
 
@@ -60,17 +63,20 @@ public:
     /// The schematics and boards that @p aDesign doesn't use
     std::vector<wxString> Unused( const IMPORT_DESIGN& aDesign ) const;
 
+    /// The file that @p aProject names, wherever its author's computer had it; empty if it isn't here.
+    wxString Find( const wxString& aProject, const wxString& aNamed ) const;
+
 private:
     struct SOURCE_FILE
     {
         wxString   path;
         SCH_SOURCE sch = SCH_SOURCE::NONE;
         bool       board = false;
+        bool       kicadBoard = false;
     };
 
     void     unzip();
     void     list();
-    wxString find( const wxString& aProject, const wxString& aNamed ) const;
     wxString inFolder( const wxString& aFolder, const wxString& aStem, const wxString& aExt ) const;
     void     missing( const wxString& aNamed );
     void     take( IMPORT_DESIGN& aDesign, const wxString& aPath );
@@ -82,6 +88,9 @@ private:
     void easyPcProject( const wxString& aProject );
     void gedaProject( const wxString& aProject );
     void gedaSheets( const wxString& aPath, std::set<wxString>& aSheets ) const;
+    void kicadProject( const wxString& aProject );
+    void kicadFiles( IMPORT_DESIGN& aDesign );
+    void kicadSheets( const wxString& aPath, std::set<wxString>& aSheets, bool aNote = false );
     void pairs();
 
     wxString                     m_dir;

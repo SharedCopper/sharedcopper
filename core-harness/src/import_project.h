@@ -3,8 +3,9 @@
  *
  * SharedCopper: another tool's whole project (Altium, Eagle, DipTrace, EasyEDA, ...) converted to a KiCad project, as
  * KiCad's project manager imports one (kicad/import_proj.cpp), without its windows: the schematic first, then the board
- * with the schematic's references, net names, and libraries. A schematic or a board alone is converted the same way.
- * Part of the importer module and the command line harness.
+ * with the schematic's references, net names, and libraries. A schematic or a board alone is converted the same way,
+ * and a KiCad project from before KiCad 6 is brought up to date (import_kicad.h). Part of the importer module and the
+ * command line harness.
  */
 
 #ifndef SHAREDCOPPER_IMPORT_PROJECT_H

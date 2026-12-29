@@ -176,6 +176,7 @@ add_library( core_harness_base STATIC
 # Other tools' projects and boards (import_project.cpp): the command line and the importer module only. What links it
 # also links pcbnew_core_importers and eeschema_core_importers, where the importers register.
 add_library( core_harness_import STATIC
+    src/import_kicad.cpp
     src/import_project.cpp
     src/import_sources.cpp
     # pcbnew's Import Graphics, its file half (the importer of common/import_gfx's plugins)

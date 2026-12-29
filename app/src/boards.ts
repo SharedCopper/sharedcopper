@@ -12,7 +12,7 @@ import "./feedback/errors";
 
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
 import { conversionNotes, convertHere, hasNotes, zipNames, type DesignFile } from "./convert";
-import { convertedDesign, importFailure, isOtherToolDesign, OTHER_TOOL_EXTENSIONS, summaryOf, usedInConversion, type ImportChoice, type ImportSummary } from "./convert-formats";
+import { convertedDesign, importFailure, isOlderKicadDesign, isOtherToolDesign, OTHER_TOOL_EXTENSIONS, summaryOf, usedInConversion, type ImportChoice, type ImportSummary } from "./convert-formats";
 import type { InvitationForMe, Me, RepoList, RepoSummary } from "./account-types";
 import { icon } from "./icons";
 import { inDesignBlock } from "./libraries";
@@ -593,9 +593,10 @@ function kindOfChoice(list: Chosen[]) {
   const zip = list.find((c) => lower(c).endsWith(".zip"));
   // (a folder's zips count as what the folder itself holds: a KiCad project's is an archive of something)
   const names = list.flatMap((c) => zipped.get(c.file) ?? [c.path || c.file.name]);
-  if (isOtherToolDesign(names)) {
-    const files = list.map((c) => ({ path: c.path || c.file.name, file: c.file })).filter((f) => usedInConversion(f.path));
-    return { kind: "convert" as const, files };
+  const older = isOlderKicadDesign(names);
+  if (older || isOtherToolDesign(names)) {
+    const files = list.map((c) => ({ path: c.path || c.file.name, file: c.file })).filter((f) => usedInConversion(f.path, older));
+    return { kind: "convert" as const, files, older };
   }
   // (a design block's sheet and layout, in a library, are none of the project's own)
   const own = list.filter((c) => !inDesignBlock(c.path));
@@ -627,6 +628,7 @@ function showSubmit() {
   submit.disabled = k.kind === "none";
   submit.textContent = k.kind === "convert" ? "Convert and open" : "Upload and open";
   $("convert").hidden = k.kind !== "convert";
+  $("convert-label").textContent = k.kind === "convert" && k.older ? "Bring up to date" : "Convert to KiCad";
   $("convert-design").hidden = k.kind !== "convert" || !designs.length;
 }
 
@@ -681,7 +683,7 @@ async function choose(list: Chosen[]) {
         : k.kind === "board"
           ? `Board ${k.pcb.name}${k.pro ? ` + ${k.pro.name}` : " (no .kicad_pro: default design rules)"}`
           : k.kind === "convert"
-            ? `To convert: ${namesOf(k.files)}`
+            ? `${k.older ? "From KiCad 5 or before" : "To convert"}: ${namesOf(k.files)}`
             : "That's not a KiCad project or board, or another tool's design. Choose a project folder or .zip, a .kicad_pcb, or another tool's files.";
 }
 
@@ -731,7 +733,7 @@ for (const b of whereButtons) {
     chooseWhere(b.dataset.where === "browser" ? "server" : "browser", true);
   });
 }
-filesInput.accept = `${filesInput.accept},${OTHER_TOOL_EXTENSIONS.join(",")}`;
+filesInput.accept = `${filesInput.accept},.pro,.lib,${OTHER_TOOL_EXTENSIONS.join(",")}`;
 
 // ---- which design, when the files hold several (an EasyEDA Pro project's boards): asked once the converter has looked
 

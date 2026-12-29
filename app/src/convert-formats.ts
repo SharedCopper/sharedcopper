@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Converting another tool's design with the importer module (kicad-web-import.mjs): what the list
+// Converting another tool's design, or an older KiCad's, with the importer module (kicad-web-import.mjs): what the list
 // page's worker (convert.worker.ts) and the server's (server/src/convert-worker.ts) share, and which
 // files are another tool's.
 
@@ -85,15 +85,35 @@ export const OTHER_TOOL_EXTENSIONS = [
 /** Files that aren't a design, but that one uses: libraries, sheet templates, gEDA's symbols and settings, pictures. */
 const COMPANIONS = /(\.(schlib|pcblib|intlib|schdot|sym|fp|bmp|png|jpe?g|gif)|(^|\/)(gafrc|gschemrc|lepton\.conf))$/i;
 
+/** Whether @a paths hold a KiCad project from before KiCad 6 (`.pro`, `.sch`): the converter brings those up to date.
+ *  Its board alone may be a `.kicad_pcb` as today's are. */
+export function isOlderKicadDesign(paths: string[]) {
+  const names = new Set(paths.map((p) => p.toLowerCase()));
+  if (paths.some((p) => /\.kicad_sch$/i.test(p))) return false;
+  return [...names].some((p) => {
+    const has = (...ends: string[]) => ends.some((end) => names.has(p.replace(/\.[^./]+$/, "") + end));
+    if (p.endsWith(".pro")) return has(".sch", ".kicad_pcb", ".brd");
+    return p.endsWith(".sch") && has(".kicad_pcb", ".kicad_pro", "-cache.lib", ".cache.lib");
+  });
+}
+
+/** Files that such a project has besides: its settings, libraries, drawing sheets, and 3D models. */
+const OLDER_KICAD =
+  /(\.(pro|lib|dcm|mod|kicad_(pro|pcb|mod|sym|wks|dru)|wrl|wrz|x3d|stp|step|stpz|stepz|igs|iges)|\.(stp|step)\.gz|(^|\/)(sym|fp)-lib-table)$/i;
+
 /** Whether @a paths (chosen files, a folder's, or a zip's) may be another tool's design: KiCad's own files go first. */
 export function isOtherToolDesign(paths: string[]) {
   if (paths.some((p) => /\.kicad_(pro|sch|pcb)$/i.test(p))) return false;
   return paths.some((p) => OTHER_TOOL_EXTENSIONS.some((x) => p.toLowerCase().endsWith(x)));
 }
 
-/** Whether the converter has a use for the file at @a path (the rest of a dropped folder stays where it is). */
-export const usedInConversion = (path: string) =>
-  /\.zip$/i.test(path) || COMPANIONS.test(path) || OTHER_TOOL_EXTENSIONS.some((x) => path.toLowerCase().endsWith(x));
+/** Whether the converter has a use for the file at @a path (the rest of a dropped folder stays where it is). @a older:
+ *  of an older KiCad project. */
+export const usedInConversion = (path: string, older = false) =>
+  /\.zip$/i.test(path) ||
+  (older && OLDER_KICAD.test(path)) ||
+  COMPANIONS.test(path) ||
+  OTHER_TOOL_EXTENSIONS.some((x) => path.toLowerCase().endsWith(x));
 
 /** The importer module's settings and fonts, then its start: what every use of it does first. @a fonts: the files
  *  (the server), or their index, the module fetching a file when a text uses it (a page: fonts.ts). */

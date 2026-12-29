@@ -9,7 +9,7 @@
 //   C4  an Eagle and a PADS board by each way: the same, and KiCad's notes listed before opening if any
 //   C5  a file no importer reads: KiCad's message in the page, in each way, and nothing is added
 //   C7  whole projects by each way: an Altium folder, an Eagle schematic with its board, and those in a zip are
-//       projects with their sheets, symbols, and board
+//       projects with their sheets, symbols, and board; so is a KiCad project from before KiCad 6
 //   C8  an EasyEDA Pro project with several designs: which one is asked, with the complete one picked; nothing is
 //       added until it's answered; its custom rules come along
 //   C6  phone width (390 px): the choice fits, no horizontal scroll; nor on the home page at 320 px, header and all
@@ -217,6 +217,8 @@ try {
     ["altium-project", join(boards, "altium/eDP_adapter_dvt1_source"), { folder: true }, 2, 113],
     ["eagle-project", eagle, {}, 2, 22],
     ["eagle-zip", zip, {}, 2, 22],
+    // (from before KiCad 6: legacy_demos' boards are the older .brd too)
+    ["older-kicad", join(boards, "legacy_demos/pic_programmer"), { folder: true }, 2, 64],
   ];
   for (const [name, files, how, sheets, symbols] of only.test("C7") ? projects : []) {
     for (const where of ["browser", "server"]) {

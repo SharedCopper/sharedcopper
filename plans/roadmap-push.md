@@ -173,13 +173,13 @@ A shared organization has library tables and libraries of its own, for every pro
 - **The rules are the desktop's** (`kicad/import_proj.cpp`): which files belong together, the schematic first, then the board, whose nets take the schematic's names. Our driver (`core-harness/src/import_project.cpp`) follows them without a window. Where the desktop asks which board (EasyEDA Pro), the module answers with the choices and the page asks.
 - **What comes out**: a project when there's a schematic, a board alone otherwise, as now.
 - **Several files, a folder, or a zip** of another tool's project, dropped where projects are uploaded. No new page.
-- **Older KiCad projects** (`.pro`, `.sch` with `-cache.lib`, a legacy `.brd` or `.kicad_pcb`) are converted the same way.
+- **Older KiCad projects** (`.pro`, `.sch` with `-cache.lib`, a legacy `.brd` or `.kicad_pcb`) are converted the same way. Where nothing names a library (before KiCad 5), the symbols and footprints get one of the project's own, and the board's footprints are linked to the symbols by reference. Libraries of KiCad's own drop out of the project's tables, since the site has them.
 
 ### Steps
 
 - [x] a. Patches 0168 to 0170 (importers apart; the schematic import job on its own; both jobs take a source project's libraries and netlist, and the footprints are linked to their symbols), the driver, `importProject()` in the module, `core-harness import`
 - [x] b. The home page and the server: files, folders, and zips; which board; the report of what didn't come along
-- [ ] c. Older KiCad projects
+- [x] c. Older KiCad projects (`import_kicad.cpp`, `UpgradeSchematic()`)
 - [ ] The guide, tests (against `kicad-cli import`), a step in the gate, and a Gemini review
 - [ ] The gate, merge
 
