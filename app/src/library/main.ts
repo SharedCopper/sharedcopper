@@ -19,12 +19,14 @@ import { followViewOnly } from "../collab/view-only";
 import { savedRenderer, startCore } from "../core-start";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
-import { libraryPagesOf, PageLibraries, userLibrariesChanged } from "../libraries";
-import { libraryProjects, parseLibraryPage, parseUserLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
+import { libraryPagesOf, PageLibraries, userLibrariesChanged, type LibraryAt } from "../libraries";
+import { openedFrom } from "../placed";
+import { browserUrl, isBrowserPath, libraryProjects, parseLibraryPage, parseUserLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
 import { tooltipsOf } from "../tooltip";
 import { BoardView } from "../view";
+import { LibraryBrowser } from "./browse";
 import { DesignsPanel } from "./designs";
 import { LibraryEditor, type PartRow } from "./editor";
 import { footprintPage } from "./footprint-page";
@@ -58,8 +60,9 @@ function failed(text: string) {
 /** The kinds of library this page opens. */
 const PAGES = [symbolPage({ client, status }), footprintPage({ client, status })];
 
-/** Where the library is: a project's file, a user's own, or one of KiCad's. */
-type Found = { project: string; path: string } | { user: string; path: string } | { kicad: string };
+/** Where the library is: a project's file, a user's own, or one of KiCad's; or the page has all that a project uses (null: the
+ *  repo has no project there). */
+type Found = LibraryAt | { browse: string | null };
 
 /** Its message is shown as it is. */
 class NoSuchLibrary extends Error {}
@@ -78,8 +81,12 @@ async function findOwn(path: string): Promise<Found> {
 async function find(page: LibraryPageUrl, repo: RepoInfo): Promise<Found> {
   if (!page.library) {
     const kicad = params.get("kicad");
-    if (!kicad) throw new Error("This address names no library.");
-    return { kicad };
+    if (kicad) return { kicad };
+  }
+  if (isBrowserPath(page.library)) {
+    const at = repo.projects.find((p) => p.dirPath === page.library);
+    if (!at && page.library) throw new Error(`There is no project in ${page.library}.`);
+    return { browse: at?.id ?? null };
   }
   for (const at of libraryProjects(repo.projects, page.library)) {
     const { files } = await api<{ files: { path: string }[] }>(`/api/projects/${encodeURIComponent(at.project)}`);
@@ -88,13 +95,14 @@ async function find(page: LibraryPageUrl, repo: RepoInfo): Promise<Found> {
   throw new Error(`${page.library} isn't in this repository.`);
 }
 
-function crumbs(repo: RepoInfo | null, name: string, kind: string) {
+/** @a all: the page with every library, for a page with one. */
+function crumbs(repo: RepoInfo | null, name: string, kind: string, all: string | null) {
   const link = (text: string, href: string) => h("a", { className: "repo-crumb", href, text });
   const sep = () => h("span", { className: "repo-crumb-sep", "aria-hidden": "true", text: "/" });
   if (!repo) $("repo-crumbs").replaceChildren(h("span", { className: "repo-crumb", text: "Your libraries" }), sep(), h("span", { className: "repo-crumb", text: kind }), sep());
-  else $("repo-crumbs").replaceChildren(link(repo.org, `/${encodeURIComponent(repo.org)}`), sep(), link(repo.name, repo.url), sep(), h("span", { className: "repo-crumb", text: kind }), sep());
+  else $("repo-crumbs").replaceChildren(link(repo.org, `/${encodeURIComponent(repo.org)}`), sep(), link(repo.name, repo.url), sep(), ...(all ? [link(kind, all), sep()] : []));
   $("library-name").textContent = name;
-  document.title = `${name} · ${kind} · SharedCopper`;
+  document.title = `${name} · ${all || !repo ? kind : repo.name} · SharedCopper`;
 }
 
 /** Everyone here: this page's user first. */
@@ -162,14 +170,27 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
   ready.catch(() => {});
   const repo = page && (await api<RepoInfo>(`/api/repos/${encodePath(page.repo)}`));
   const found = own ? await findOwn(own) : await find(page!, repo!);
-  const name = "kicad" in found ? found.kicad : found.path.split("/").pop()!.replace(/\.(kicad_sym(dir)?|pretty)$/i, "");
-  const parts = `${lib.kind.noun}s`;
-  crumbs(repo, name, "kicad" in found ? `KiCad ${parts}` : parts[0].toUpperCase() + parts.slice(1));
+  const noun = lib.kind.noun[0].toUpperCase() + lib.kind.noun.slice(1);
+  const name = "browse" in found ? `${noun} libraries` : "kicad" in found ? found.kicad : found.path.split("/").pop()!.replace(/\.(kicad_sym(dir)?|pretty)$/i, "");
+  const project = "project" in found ? found.project : "browse" in found ? found.browse : null;
+  const dirPath = repo?.projects.find((p) => p.id === project)?.dirPath;
+  crumbs(repo, name, "kicad" in found ? `KiCad ${noun.toLowerCase()}s` : `${noun}s`, repo && !("browse" in found) ? browserUrl(repo.url, lib.pages, dirPath ?? "") : null);
   loading.details({ name });
 
   let session: CollabSession | null = null;
+  let browser: LibraryBrowser<Row> | null = null;
   let opened: { rows: Row[]; board: number };
-  if ("kicad" in found) {
+  /** The part the address asks for, and whether it's there. */
+  const wanted = params.get(lib.param);
+  let there = true;
+  if ("browse" in found) {
+    loading.finish("receive");
+    await ready;
+    browser = new LibraryBrowser({ client, page: lib, project, els: { list: $("parts"), search: $("part-filter"), count: $("part-count"), empty: $("parts-empty") }, status });
+    const first = await browser.start(params.get("library"), wanted);
+    there = first.found;
+    opened = first;
+  } else if ("kicad" in found) {
     const kicad = await lib.kicad(found.kicad);
     loading.finish("receive");
     await ready;
@@ -214,8 +235,9 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
   });
   void themes.hydrate();
 
-  const project = "project" in found ? found.project : null;
-  const here = "kicad" in found ? null : { owner: project ?? "", path: found.path };
+  /** Where the part shown is. */
+  const partAt = (): LibraryAt | null => browser?.at ?? ("browse" in found ? null : found);
+  const pages = libraryPagesOf(lib.pages, repo, dirPath);
   const placedItem = params.get("for");
   const designs = new DesignsPanel({ host: $("part-designs"), item: placedItem, saved: () => (session ? allSaved(session) : Promise.resolve()), status });
   let tools: PageTools | null = null;
@@ -225,36 +247,52 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
     session,
     view,
     els: {
-      list: $("parts"),
-      filter: $<HTMLInputElement>("part-filter"),
-      count: $("part-count"),
+      // (The browser's list is its own: library-tree.ts)
+      list: browser ? h("div") : $("parts"),
+      filter: browser ? h("input") : $<HTMLInputElement>("part-filter"),
+      count: browser ? h("span") : $("part-count"),
       bar: $("canvas-bar"),
       info: $("part-info"),
       add: $<HTMLButtonElement>("part-new"),
       paste: $<HTMLButtonElement>("part-paste"),
       undo: $<HTMLButtonElement>("undo"),
       redo: $<HTMLButtonElement>("redo"),
-      empty: $("parts-empty"),
+      empty: browser ? h("p") : $("parts-empty"),
     },
     status,
+    library: browser
+      ? () => {
+          const at = browser.at;
+          const part = browser.part!;
+          const page = !at || "kicad" in at ? null : "project" in at ? pages.project(at.path, part.name) : pages.user(at.path, part.name);
+          return { name: part.library.nickname + (at && "kicad" in at ? " (KiCad's)" : ""), edit: page && placedItem ? openedFrom(page, placedItem) : page };
+        }
+      : undefined,
     onShow: (row) => {
       const url = new URL(location.href);
+      if (browser?.part) url.searchParams.set("library", browser.part.library.nickname);
       if (row) url.searchParams.set(lib.param, row.name);
       else url.searchParams.delete(lib.param);
       history.replaceState(null, "", url);
       overlay?.draw();
-      designs.show(row && { kind: lib.pages === "symbols" ? "symbol" : "footprint", at: found, name: row.name });
+      const at = partAt();
+      designs.show(row && at && { kind: lib.pages === "symbols" ? "symbol" : "footprint", at, name: row.name });
     },
     onChange: () => void tools?.refresh().catch((e) => status(String(e))),
     toolKey: (e) => tools?.key(e) ?? false,
     toolPaste: async (text) => (await tools?.paste(text)) ?? false,
-    saveCopy: (part) => saveCopy({ kind: lib.pages, noun: lib.kind.noun, repo, project, here, placedItem, user: () => resolveName(params), status }, part),
+    saveCopy: (part) => {
+      const at = partAt();
+      const here = !at || "kicad" in at ? null : { owner: "project" in at ? at.project : "", path: at.path };
+      const onSaved = () => void (browser && PageLibraries.of(client).reload().then(() => browser.refresh()).catch((e) => status(String(e))));
+      return saveCopy({ kind: lib.pages, noun: lib.kind.noun, repo, project, here, placedItem, user: () => resolveName(params), status, onSaved }, part);
+    },
   });
-  if (project) PageLibraries.of(client).useProject(project, "footprint");
-  const footprintPages = libraryPagesOf("footprints", repo, repo?.projects.find((p) => p.id === project)?.dirPath);
+  if (project && !browser) PageLibraries.of(client).useProject(project, "footprint");
+  const footprintPages = libraryPagesOf("footprints", repo, dirPath);
   const chooseFootprint = footprintFieldChooser(new FootprintLibrary(client, new URL("/fplib/", location.href).href), () => footprintPages);
   const over = (overlay = new Overlay($("canvas"), view, session ?? { peers: new Map() }, (p) => !!editor.current && p.sheet === editor.current.kiid && p.drawing === kind.drawing));
-  tools = await lib.tools({ client, status, editor, view, session, stage, themes, chooseFootprint, redraw: () => over.draw(), painters: over.painters });
+  tools = await lib.tools({ client, status, editor, view, session, browsing: !!browser, stage, themes, chooseFootprint, redraw: () => over.draw(), painters: over.painters });
 
   $<HTMLButtonElement>("fit").addEventListener("click", () => view.fit());
   let shortcuts: ShortcutsOverlay | null = null;
@@ -277,23 +315,29 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
     people();
     const box = $<HTMLDetailsElement>("history");
     box.hidden = false;
-    if (!("kicad" in found)) {
+    if ("path" in found) {
       const history = "user" in found ? "/api/me/libraries/history" : `/api/projects/${encodeURIComponent(found.project)}/library/history`;
       new LibraryHistory(s, { history, path: found.path, own: "user" in found }, box, status);
     }
     if ("user" in found) announceEdits(s);
   }
 
-  const wanted = params.get(lib.param);
-  const there = await editor.open(opened.rows, wanted);
+  if (browser) {
+    browser.onShow = async ({ part, opened }) => {
+      if (opened) await view.showBoard(opened.board);
+      await editor.replace(opened?.rows ?? editor.rows, part.name);
+      await tools?.refresh();
+    };
+    await editor.open(opened.rows, browser.part!.name);
+  } else there = await editor.open(opened.rows, wanted);
   await view.drawn();
   loading.finish("draw");
   // (It covers the canvas, and is for what went wrong)
   $("placeholder").hidden = true;
   document.body.classList.remove("lib-loading");
-  status(there ? "Ready" : `${wanted} isn't in this library.`);
+  status(there ? "Ready" : wanted ? `${wanted} isn't in this library.` : `There is no library named ${params.get("library")} here.`);
   // For the browser tests (app/test/library-editor.mjs)
-  Object.assign(window, { sharedcopperLibrary: { client, session, editor, view, ...tools.test } });
+  Object.assign(window, { sharedcopperLibrary: { client, session, editor, view, browser, ...tools.test } });
 }
 
 open().catch((e) => {

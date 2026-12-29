@@ -103,7 +103,9 @@ export function watch(name, page) {
 }
 /** The library page is up: the symbol drawn, with the renderer asked for. */
 export async function ready(p) {
-  await p.page.waitForFunction(() => window.sharedcopperLibrary, null, { timeout: 180000 });
+  await p.page.waitForFunction(() => window.sharedcopperLibrary || document.body.classList.contains("lib-failed"), null, { timeout: 180000 });
+  const failed = await p.page.evaluate(() => (window.sharedcopperLibrary ? "" : document.querySelector("#placeholder").textContent));
+  if (failed) throw new Error(`${p.name}: the page says "${failed}"`);
   const drawn = await p.page.textContent("#renderer-status");
   if (drawn.toLowerCase() !== renderer) throw new Error(`${p.name}: asked for ${renderer}, drawn with ${drawn}`);
   await p.page.evaluate(() => (window.__same = true)); // (gone after a reload)

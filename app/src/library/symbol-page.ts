@@ -42,7 +42,7 @@ export function symbolPage({ client, status }: PageDeps): LibraryPage<LibSymbolR
   };
 }
 
-function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, themes, status, redraw, chooseFootprint }: PageParts<LibSymbolRow>): PageTools {
+function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, themes, status, redraw, chooseFootprint, browsing }: PageParts<LibSymbolRow>): PageTools {
   kind.dialogs = {
     properties: (row) => symbolProperties({ client, editor, row, status, chooseFootprint }).catch((e) => status(String(e))),
     check: (row) => checkSymbol(client, row, tools.grid).catch((e) => status(String(e))),
@@ -73,8 +73,9 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, t
   attachTooltip(syncPins.el, "An edit to a pin also changes the matching pins in the other units", stage);
   const openPinTable = () =>
     pinTable({ client, session, row: editor.current!, editable: ownEditable(), selection: tools.selection, status }).open().catch((e) => status(String(e)));
-  // (KiCad's defaults)
-  const display: LibSymbolDisplay = { pinTypes: true, hiddenPins: true, hiddenFields: true };
+  // (KiCad's defaults: its symbol editor shows everything, its symbol viewer what a schematic does)
+  const display: LibSymbolDisplay = { pinTypes: !browsing, hiddenPins: !browsing, hiddenFields: !browsing, dimDerived: !browsing };
+  if (browsing) void client.request("sharedcopper.symlibdoc.v1.SetDisplay", display).catch((e) => status(String(e)));
   const menu = new PopupMenu(document.body);
   const openView = () => {
     const r = viewMenu.getBoundingClientRect();

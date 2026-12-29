@@ -190,6 +190,14 @@ export const libraryUrl = (base: string, kind: LibraryPageKind, dirPath: string,
 export const kicadLibraryUrl = (base: string, kind: LibraryPageKind, name: string, part?: string) =>
   `${base}/-/${kind}?${new URLSearchParams({ kicad: name, ...(part ? { [LIBRARY_PAGES[kind]]: part } : {}) })}`;
 
+/** The page with every library of @a kind that the project in the directory @a dirPath uses, at @a part of the library
+ *  nicknamed @a library. */
+export const browserUrl = (base: string, kind: LibraryPageKind, dirPath: string, library?: string, part?: string) =>
+  `${base}/-/${kind}${dirPath ? `/${encodePath(dirPath)}` : ""}${library ? `?${new URLSearchParams({ library, ...(part ? { [LIBRARY_PAGES[kind]]: part } : {}) })}` : ""}`;
+
+/** Does a library page's path name a directory, not a library? Then it's the browser's. */
+export const isBrowserPath = (path: string) => !/\.(kicad_sym(dir)?|pretty)$/i.test(path);
+
 /** The page of the signed-in user's own library at @a path among their files ("libs/<name>": server/src/user-libs.ts). */
 export const userLibraryUrl = (kind: LibraryPageKind, path: string, part?: string) =>
   `/settings/${kind}/${encodeURIComponent(path.replace(/^libs\//, ""))}${partQuery(kind, part)}`;

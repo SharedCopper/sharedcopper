@@ -129,6 +129,64 @@
   margin-left: auto;
 }
 
+.lib-actions > a.button {
+  text-decoration: none;
+}
+
+/* The library browser's list */
+.lib-tree-library {
+  font-weight: 600;
+}
+
+.lib-tree-chevron {
+  display: inline-flex;
+  flex: none;
+  width: 12px;
+  color: var(--muted);
+}
+
+.lib-tree-chevron svg {
+  width: 12px;
+  height: 12px;
+}
+
+.lib-tree-library[aria-expanded="true"] > .lib-tree-chevron {
+  transform: rotate(90deg);
+}
+
+.lib-tree-count {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.lib-tree-part {
+  padding-left: 26px;
+}
+
+.lib-tree-found {
+  display: block;
+  contain-intrinsic-height: auto 42px;
+}
+
+.lib-tree-where {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-parts[role="tree"]:focus-visible {
+  outline: none;
+}
+
+:is(.lib-parts[role="tree"]:focus-visible, .lib-side:has(#part-filter:focus)) .lib-tree-at {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .lib-parts-empty {
   margin: 0;
   padding: 0 12px 12px;

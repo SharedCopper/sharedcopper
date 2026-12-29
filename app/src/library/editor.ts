@@ -56,6 +56,8 @@ export interface PartKind<Row extends PartRow> {
 }
 
 export interface EditorDeps<Row extends PartRow> {
+  /** A page that shows parts of several libraries (browse.ts): which the part shown is in, and the page it can be edited on. */
+  library?(): { name: string; edit: string | null };
   client: CoreClient;
   kind: PartKind<Row>;
   /** The document's session, or null: a library to look at. */
@@ -146,6 +148,13 @@ export class LibraryEditor<Row extends PartRow> {
     this.renderList();
     if (this.current) this.items.get(this.current.kiid)?.scrollIntoView({ block: "nearest" });
     return wanted === null || !!at;
+  }
+
+  /** Other parts are open in the core now: the list as they are, showing @a wanted. */
+  async replace(rows: Row[], wanted: string): Promise<boolean> {
+    this.current = null;
+    this.shownKey = "";
+    return this.open(rows, wanted);
   }
 
   // ---- The document changed
@@ -312,7 +321,8 @@ export class LibraryEditor<Row extends PartRow> {
     bar.replaceChildren(...kind.bar(row));
     if (!row) return info.replaceChildren(h("p", { className: "empty-note", text: `Pick a ${kind.noun} to see it.` }));
     const facts = h("dl", { className: "lib-facts" });
-    for (const [label, value] of kind.facts(row, this.rows)) if (value) facts.append(h("dt", { text: label }), h("dd", { text: value }));
+    const library = this.d.library?.().name ?? "";
+    for (const [label, value] of [["Library", library], ...kind.facts(row, this.rows)]) if (value) facts.append(h("dt", { text: label }), h("dd", { text: value }));
     info.replaceChildren(h("h2", { className: "lib-info-name", text: row.name }), facts, this.actions(row));
   }
 
@@ -325,7 +335,9 @@ export class LibraryEditor<Row extends PartRow> {
       .actions(row)
       .filter((a) => this.editable || !a.edits)
       .map((a) => h("button", { type: "button", text: a.label, onclick: () => void a.run() }));
-    if (!this.editable) return h("div", { className: "lib-actions" }, ...own, ...copies);
+    const editAt = this.d.library?.().edit;
+    const edit = editAt && h("a", { className: "button", href: editAt, text: `Open in ${capital(this.d.kind.noun)} Editor` });
+    if (!this.editable) return h("div", { className: "lib-actions" }, edit, ...own, ...copies);
     const remove = h("button", { type: "button", className: "danger-hover", text: "Delete…" });
     const box = h(
       "div",

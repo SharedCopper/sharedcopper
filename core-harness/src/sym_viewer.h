@@ -30,7 +30,8 @@ bool SymViewerShow( int aViewer, const std::string& aKiid, int aUnit, int aBodyS
 std::string SymViewerShown( int aViewer );
 
 /// The symbol editor's View menu, as JSON, every key optional: {"pinTypes": the pins' electrical types,
-/// "hiddenPins", "hiddenFields", "pinAltIcons"}. KiCad's defaults: all but the last on.
+/// "hiddenPins", "hiddenFields", "pinAltIcons", "dimDerived": a derived symbol's pins and graphics, which are its
+/// parent's, dimmed}. KiCad's defaults: all but "pinAltIcons" on.
 void SymViewerSetDisplay( int aViewer, const std::string& aJson );
 
 /// Around a change of the library (sym_library.cpp): the view lets go of the items, and shows the symbol again,

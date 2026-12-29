@@ -49,7 +49,7 @@ Why M12 e and f come before M13: they build on the library documents while those
 
 - **The footprint chooser is one component**, used by Add Footprint, Change Footprint, and the fields.
 - **Save a Copy is an edit on the library's document, made by the server**, not a replaced file: it shows live to whoever has the library open, and it is in its history.
-- **The browser is the library page without a session.** KiCad separates viewing and editing the same way.
+- **The browser is the library page without a session**, at `/<repo>/-/symbols[/<project's directory>]` (`app/src/library/browse.ts`). KiCad separates viewing and editing the same way. The core opens only the part picked, with its parents, so moving through the list doesn't wait for whole libraries.
 - **An update back is the design's own edit** (`app/src/placed.ts`). The library's page asks, on a channel between the browser's tabs, who has the part placed; an open board or sheet answers, and does the update with KiCad's own exchange code and the dialog's defaults. So it is one undo there, everyone there sees it, and view-only people can't. Which item a page was opened from is in its address (`for=`).
 - **A symbol's units are one part.** Changing one unit alone to a copy would split the part between two library symbols.
 - **Editing only the placed copy** (KiCad's Ctrl+E: the board's own footprint, or the sheet's own symbol, without its library) isn't in d. It needs the editor on a board's item instead of a library document. It is under item 9 above.
@@ -59,7 +59,7 @@ Why M12 e and f come before M13: they build on the library documents while those
 - [x] d1, committed. Its core part (`lib_tables.cpp`, `sch_properties.cpp`) hasn't been compiled yet, so F2, F3, F4, E1, and E2 of `library-loop` haven't run.
 - [x] d2, committed; C1 to C3 pass here
 - [x] d3, committed; U1 to U3 pass here
-- [ ] d4
+- [x] d4, committed; B1 and B2 pass here. B3, B4, and undimmed derived symbols need the new core.
 - [ ] The guide (d1 to d3 are in), a Gemini review, the gate, merge
 
 ## Findings
@@ -69,7 +69,6 @@ Why M12 e and f come before M13: they build on the library documents while those
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.
-- The gate's step list fails on `master` ("steps in no area: router metrics"). The router thread's pending push fixes it.
 
 ## Open questions for Cameron
 

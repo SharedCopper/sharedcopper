@@ -126,6 +126,8 @@ export interface LibSymbolDisplay {
   hiddenPins?: boolean;
   hiddenFields?: boolean;
   pinAltIcons?: boolean;
+  /** A derived symbol's pins and graphics dimmed, as its parent's. */
+  dimDerived?: boolean;
 }
 
 /** A column of the pin table or the pad table, as KiCad has them (core-harness/src/sym_pin_table.h, fp_pads.h). */

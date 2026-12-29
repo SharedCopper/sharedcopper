@@ -132,6 +132,8 @@ app/src/library/pad-table.ts -> footprint-editor
 app/src/library/renumber-pads.ts -> footprint-editor
 app/src/library/save-copy.ts -> library-loop
 app/src/library/designs.ts -> library-loop
+app/src/library/browse.ts -> library-loop
+app/src/library/library-tree.ts -> library-loop
 app/src/library/** -> library-editor footprint-editor
 app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop

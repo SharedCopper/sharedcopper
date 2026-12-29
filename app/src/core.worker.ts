@@ -645,10 +645,20 @@ function symEdit<T>(fn: (c: KiCadCore, lib: number) => string): T {
   return r;
 }
 
+/** A library's canvas is gone with it. What the page set on it stays for the next one (the library browser goes from one
+ *  to another), and camera ops go on counting from where they were. */
+function closeLibrarySurface(s: SurfaceState) {
+  const { layers, options, grid, display, tools } = s.state;
+  resetSurface(s);
+  const now = surfaces[s.id];
+  now.lastSeq = s.lastSeq;
+  now.state = { ...now.state, layers, options, grid, display, tools };
+}
+
 function closeSymLib() {
   if (!symLib) return;
   need().symLibFree(symLib); // frees its viewer too
-  resetSurface(surfaces.symbol);
+  closeLibrarySurface(surfaces.symbol);
   symLib = 0;
 }
 
@@ -667,7 +677,7 @@ function fpEdit<T>(fn: (c: KiCadCore, lib: number) => string): T {
 function closeFpLib() {
   if (!fpLib) return;
   need().fpLibFree(fpLib); // frees its board and viewer too
-  resetSurface(surfaces.board);
+  closeLibrarySurface(surfaces.board);
   fpLib = board = 0;
 }
 

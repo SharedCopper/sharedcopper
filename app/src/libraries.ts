@@ -125,6 +125,12 @@ export class PageLibraries {
     for (const l of this.listeners) l();
   }
 
+  /** Everything read again, as it is on the server now. */
+  async reload() {
+    await this.ready();
+    await Promise.all([this.refreshUser(), this.loadProject()]);
+  }
+
   /** Use the libraries of @a kind of the project @a id, whose schematic isn't open here (call it before any library is used). */
   useProject(id: string, kind: LibraryKind) {
     this.project = { id, kind };
@@ -244,6 +250,16 @@ export class PageLibraries {
   }
 }
 
+/** A library as the browser lists it. */
+export interface ListedLibrary {
+  /** What the tables call it. */
+  nickname: string;
+  scope: LibraryScope;
+  count: number;
+  /** Null: it's nowhere this page can read it from. */
+  at: LibraryAt | null;
+}
+
 /** What a chooser lists: [library (its nickname), name, description, keywords, pads or units, ...]. */
 type LibraryRow = [string, string, string, string, number, ...unknown[]];
 
@@ -271,6 +287,8 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
   private names = new Map<string, string[]>();
   /** The libraries' version (PageLibraries) these are of. */
   private read = -1;
+  /** The own libraries the choosers leave out. */
+  private hidden = new Set<string>();
   private problems: string[] = [];
   private readonly fetched = new Map<string, Promise<void>>();
 
@@ -305,12 +323,35 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
     const { catalog, rows, hidden } = await this.readOwn();
     if (!catalog.ok) throw new Error(`${this.kind} libraries: ${catalog.error}`);
     this.own = new Map(catalog.libs.map((l) => [l.nickname, l]));
+    this.hidden = hidden;
     this.ownRows = rows.filter(([lib]) => !hidden.has(lib));
     const names = (this.names = officialNicknames(catalog.official, index.libs.map((l) => l.name)));
     this.read = version;
     this.officialRows = this.rowsOf(index).flatMap((r) => (names.get(r[0]) ?? []).map((n) => (n === r[0] ? r : ([n, ...r.slice(1)] as Row))));
     this.problems = [...catalog.tableErrors, ...catalog.libs.filter((l) => l.error).map((l) => l.error!)];
     return this.problems;
+  }
+
+  /** The libraries there are to list: the project's (@a project: its id), the user's, and KiCad's, each by name. */
+  listed(project: string | null): ListedLibrary[] {
+    const counts = new Map<string, number>();
+    for (const rows of [this.ownRows, this.officialRows]) for (const [lib] of rows) counts.set(lib, (counts.get(lib) ?? 0) + 1);
+    const own = [...this.own]
+      .filter(([nickname]) => !this.hidden.has(nickname))
+      .map(([nickname, { scope, uri }]): ListedLibrary => {
+        const path = pathOf(scope, uri);
+        const at = path === null ? null : scope === "user" ? { user: "", path } : project ? { project, path } : null;
+        return { nickname, scope, count: counts.get(nickname) ?? 0, at };
+      });
+    const official = [...this.names].flatMap(([kicad, nicknames]) => nicknames.map((nickname): ListedLibrary => ({ nickname, scope: "official", count: counts.get(nickname) ?? 0, at: { kicad } })));
+    const rank = { project: 0, user: 1, official: 2 };
+    return [...own, ...official].sort((a, b) => rank[a.scope] - rank[b.scope] || a.nickname.localeCompare(b.nickname));
+  }
+
+  /** The parts of the library @a nickname, as they are listed. */
+  partsOf(nickname: string): { name: string; descr: string }[] {
+    const rows = this.own.has(nickname) ? this.ownRows : this.officialRows;
+    return rows.filter(([lib]) => lib === nickname).map(([, name, descr]) => ({ name, descr }));
   }
 
   /** How many rows there are to list. */

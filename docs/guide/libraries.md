@@ -74,6 +74,19 @@ You can also open a library from **Add Symbol** or **Add Footprint**: pick a sym
 Symbol Editor** or **Open in Footprint Editor** under its preview. For a part already on a sheet or a board, select it
 and press `Ctrl+Shift+E`.
 
+### Browse all libraries
+
+The library browsers are KiCad's symbol and footprint viewers: every library in one place, to look through without placing
+anything. In a project, click `⋯` (**More actions**) and choose **Symbol Library Browser** or **Footprint Library
+Browser**. From a library that's open, click **Symbols** or **Footprints** at the top of the page.
+
+The list has the project's libraries first, then your own, then KiCad's. Click a library to see what's in it, or type in
+the search box to search all of them at once. The arrow keys go from one part to the next, and each shows on the canvas
+with its details.
+
+You can only look at parts here. To change one, click **Open in Symbol Editor** or **Open in Footprint Editor** if it's in
+the project's library or your own, or [**Save a Copy…**](#save-a-copy-in-another-library) if it's KiCad's.
+
 ### Save a copy in another library
 
 **Save a Copy…**, in the symbol editor and the footprint editor, puts a copy of the symbol or footprint you're looking at

@@ -9,6 +9,7 @@
 //   /<repo path>/-/board[/<project path>]  a project's board alone (a page)
 //   /<repo path>/-/symbols/<path>          a symbol library's editor (a page); ?kicad=<name>: one of KiCad's
 //   /<repo path>/-/footprints/<path>       a footprint library's, the same
+//   /<repo path>/-/symbols[/<project path>], /-/footprints[/<project path>]: every library a project uses (a page)
 //   /<repo path>/-/settings                the repo's settings (a page: the account pages)
 //   /<repo path>/-/raw/<ref>/<path>        a file's bytes as git has them (the newest commit SharedCopper made
 //                                          or took: reading never commits live edits)
@@ -286,17 +287,18 @@ async function chrome(d: RepoHttp, req: IncomingMessage, res: ServerResponse, re
     if (!d.shell(req, res, "private", "account.html")) text(res, 404, "this server has no web app (APP_DIR)\n");
     return;
   }
-  // The library editors, at the library's path in the repo (?kicad= names an official one)
+  // The library editors, at the library's path in the repo (?kicad= names an official one), and the library browsers, at
+  // a project's directory
   if (what === "symbols" || what === "footprints") {
     if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
     const library = more.join("/");
     const at = libraryOf(library);
-    const found = library
-      ? at?.path === library &&
-        at.kind === what &&
-        libraryProjects(d.db.repoContent(repo.id).projects, library).some(({ project, path }) => d.db.projectFiles(project).some((f) => libraryOf(f.path)?.path === path))
-      : url.searchParams.has("kicad");
-    if (!found) return text(res, 404, `no ${what === "symbols" ? "symbol" : "footprint"} library there\n`);
+    const { projects } = d.db.repoContent(repo.id);
+    const found =
+      at?.path === library
+        ? at.kind === what && libraryProjects(projects, library).some(({ project, path }) => d.db.projectFiles(project).some((f) => libraryOf(f.path)?.path === path))
+        : !library || projects.some((p) => p.dirPath === library);
+    if (!found) return text(res, 404, `no ${what === "symbols" ? "symbol" : "footprint"} library or project there\n`);
     if (!d.shell(req, res, (await d.access.isPublic(repo)) ? "shell" : "private", "library.html")) text(res, 404, "this server has no web app (APP_DIR)\n");
     return;
   }

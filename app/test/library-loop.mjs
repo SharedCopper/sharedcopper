@@ -14,6 +14,10 @@
 //   U1  In use: a footprint changed in its editor goes to the board from there, one or all, at once; one undo each on the board
 //   U2  the same for a symbol and the schematic, and a copy of it (Save and Open) used for the symbol it was opened from
 //   U3  whoever can only look at the board isn't offered it
+//   B1  the symbol browser: a search over every library, the arrow keys, each part on the canvas, and the address
+//   B2  the footprint browser: a library opened by hand, with the keyboard; what it says of a part, and a copy of it
+//   B3  the project's libraries first, and from there to the editor
+//   B4  the way there: the menu, and the path at the top of a library's page
 //   P1  phone width (390 px)
 //
 //   node library-loop.mjs <library-editor.mjs's arguments>
@@ -488,6 +492,163 @@ try {
       after: after.buttons.join() === `Update ${ref}`,
       undone,
     }, { first, uses, edited, said, described, other, saidCopy, now, after });
+  }
+
+  // ---- The library browser
+  const browse = (kind, query = "") => openLibrary("Alice", { ctx: alice.page.context(), url: `${site.projectUrl}/-/${kind}${query}` });
+  const still = (p) => ev(p, async () => {
+    const { browser, view } = window.sharedcopperLibrary;
+    await browser.settled();
+    await view.drawn();
+  });
+  const seen = async (p) => {
+    await still(p);
+    return ev(p, () => {
+      const { browser, editor } = window.sharedcopperLibrary;
+      const selected = document.querySelector("#parts [aria-selected=true]");
+      return {
+        part: `${browser.part.library.nickname}:${browser.part.name}`,
+        shown: editor.current?.name,
+        title: document.querySelector(".lib-info-name").textContent,
+        selected: selected?.dataset.part ?? null,
+        address: decodeURIComponent(location.search),
+        facts: document.querySelector(".lib-facts").innerText.replace(/\s+/g, " "),
+        actions: [...document.querySelectorAll("#part-info .lib-actions > *")].map((e) => e.textContent),
+        status: document.querySelector("#status").textContent,
+      };
+    });
+  };
+  /** Is anything drawn? (More than the grid and the axes: many pixels of another color than the corner's.) */
+  const drawnPixels = (p) => ev(p, () => {
+    const c = document.querySelector("#canvas canvas");
+    const copy = new OffscreenCanvas(c.width, c.height);
+    const x = copy.getContext("2d");
+    x.drawImage(c, 0, 0);
+    const { data } = x.getImageData(0, 0, c.width, c.height);
+    const colors = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      const k = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+      colors.set(k, (colors.get(k) ?? 0) + 1);
+    }
+    return data.length / 4 - Math.max(...colors.values());
+  });
+
+  if (runs("B1")) {
+    const p = await browse("symbols", "?library=Device&symbol=R");
+    const first = await seen(p);
+    await shot(p, "b1-symbols");
+    await p.page.click("#part-filter");
+    await p.page.keyboard.type("Amplifier_Operational: LM");
+    await p.page.waitForFunction(() => /LM/.test(window.sharedcopperLibrary.browser.part.name), null, { timeout: 15000 });
+    const found = await seen(p);
+    const drawn = await drawnPixels(p);
+    const marks = await ev(p, () => document.querySelectorAll("#parts [role=treeitem]").length);
+    await shot(p, "b1-search");
+    // (Held down: only the last one matters, and the search box keeps the keyboard)
+    for (let i = 0; i < 6; i++) await p.page.keyboard.press("ArrowDown");
+    const later = await seen(p);
+    const sixth = await ev(p, () => document.querySelectorAll("#parts [role=treeitem]")[6].dataset.part);
+    const focus = await ev(p, () => document.activeElement.id);
+    await p.page.fill("#part-filter", "no such part anywhere");
+    await p.page.waitForSelector("#parts-empty:not([hidden])");
+    const none = await p.page.textContent("#parts-empty");
+    const kept = await seen(p);
+    await p.page.reload();
+    await p.page.waitForFunction(() => window.sharedcopperLibrary?.browser, null, { timeout: 120000 });
+    const again = await seen(p);
+    await p.page.close();
+    step("B1 the symbol browser: a search over every library, the arrow keys, each on the canvas; the address says which", {
+      first: first.part === "Device:R" && first.shown === "R" && first.selected === "Device:R",
+      readOnly: !first.actions.some((a) => /Rename|Delete|Duplicate/.test(a)) && first.actions.includes("Save a Copy…"),
+      library: first.facts.startsWith("Library Device"),
+      found: /^Amplifier_Operational:.*LM/.test(found.part) && found.shown === found.part.split(":")[1] && found.title === found.shown,
+      drawn: drawn > 3000,
+      many: marks > 5,
+      later: later.part === sixth && later.shown === sixth.split(":")[1] && later.selected === sixth,
+      focus: focus === "part-filter",
+      none: none === "No symbols match." && kept.part === later.part,
+      address: later.address.includes(`symbol=${later.shown}`),
+      again: again.part === later.part && again.status === "Ready",
+    }, { first, found, drawn, later, sixth, again, none });
+  }
+
+  if (runs("B2")) {
+    const p = await browse("footprints", "?library=Package_DIP");
+    const start = await seen(p);
+    const list = p.page.locator("#parts");
+    await p.page.click('#parts [data-library="Resistor_SMD"]');
+    const open = await p.page.getAttribute('#parts [data-library="Resistor_SMD"]', "aria-expanded");
+    await p.page.keyboard.press("ArrowRight");
+    const first = await seen(p);
+    await p.page.keyboard.press("ArrowDown");
+    await p.page.keyboard.press("ArrowDown");
+    const third = await seen(p);
+    const drawn = await drawnPixels(p);
+    await shot(p, "b2-footprints");
+    await p.page.keyboard.press("ArrowLeft");
+    const back = await ev(p, () => document.querySelector(".lib-tree-at").dataset.library);
+    await p.page.keyboard.press("ArrowLeft");
+    const closed = await p.page.getAttribute('#parts [data-library="Resistor_SMD"]', "aria-expanded");
+    const keyboard = await list.evaluate((l) => document.activeElement === l);
+    // A copy of the one shown, into a new library: the list has it, and this page stays
+    await askCopy(p);
+    await copyInto(p, "New library…");
+    await field(p, "Library name").fill("Browsed");
+    if (await p.page.locator(`${COPY} [role=radio]:text-is("All my projects")`).isVisible()) await p.page.click(`${COPY} [role=radio]:text-is("All my projects")`);
+    await p.page.click(`${COPY} button:text-is("Save")`);
+    const listed = await p.page.waitForSelector('#parts [data-library="Browsed"]', { timeout: 30000 }).then(() => true, () => false);
+    await p.page.click('#parts [data-library="Browsed"]');
+    await p.page.keyboard.press("ArrowRight");
+    const copy = await seen(p);
+    await shot(p, "b2-the-copy");
+    await p.page.click('#part-info .lib-actions a:text-is("Open in Footprint Editor")');
+    const at = await landed(p, third.shown, "Browsed.pretty");
+    await p.page.close();
+    step("B2 the footprint browser: a library opened with the keyboard, its parts one by one; a copy of one, listed at once", {
+      start: start.part.startsWith("Package_DIP:"),
+      open: open === "true",
+      first: first.part.startsWith("Resistor_SMD:") && first.shown === first.title,
+      third: third.part.startsWith("Resistor_SMD:") && third.part !== first.part && third.selected === third.part,
+      drawn: drawn > 3000,
+      back: back === "Resistor_SMD" && closed === "false" && keyboard,
+      listed,
+      copy: copy.part === `Browsed:${third.shown}` && copy.actions[0] === "Open in Footprint Editor",
+      at: at === "/settings/footprints/Browsed.pretty",
+    }, { start, open, first, third, drawn, back, closed, copy, at });
+  }
+
+  if (runs("B3")) {
+    const p = await browse("symbols");
+    const first = await seen(p);
+    const top = await ev(p, () => [...document.querySelectorAll("#parts [data-library]")].slice(0, 3).map((e) => e.innerText.replace(/\s+/g, " ")));
+    await shot(p, "b3-project");
+    await p.page.click('#part-info .lib-actions a:text-is("Open in Symbol Editor")');
+    const at = await landed(p, first.shown, `${OWN}.kicad_sym`);
+    const crumb = await p.page.getAttribute("#repo-crumbs a:last-of-type", "href");
+    await p.page.close();
+    step("B3 the browser has the project's own library first, and opens its parts in the editor", {
+      first: first.part.startsWith(`${OWN}:`),
+      top: /project/.test(top[0]),
+      at: at === `${site.projectUrl}/-/symbols/${OWN}.kicad_sym`,
+      crumb: crumb === `${site.projectUrl}/-/symbols`,
+    }, { first, top, at, crumb });
+  }
+
+  if (runs("B4")) {
+    await ev(alice, () => window.sharedcopper.project.setMode("sch"));
+    const offered = {};
+    for (const [kind, label] of [["symbols", "Symbol Library Browser"], ["footprints", "Footprint Library Browser"]]) {
+      await alice.page.click("#doc-menu-btn");
+      const [page] = await Promise.all([alice.page.context().waitForEvent("page", { timeout: 15000 }), alice.page.locator("[role=menuitem]", { hasText: label }).click()]);
+      await page.waitForFunction(() => window.sharedcopperLibrary?.browser?.part, null, { timeout: 120000 });
+      offered[kind] = decodeURIComponent(new URL(page.url()).pathname);
+      await page.close();
+    }
+    const kicad = await browse("symbols", "?kicad=Device&symbol=R");
+    await kicad.page.click("#repo-crumbs a:last-of-type");
+    const up = await kicad.page.waitForFunction(() => window.sharedcopperLibrary?.browser?.part, null, { timeout: 120000 }).then(() => true, () => false);
+    await kicad.page.close();
+    step("B4 the library browsers from the menu, and from the path at the top of a library's page", { symbols: offered.symbols === `${site.projectUrl}/-/symbols`, footprints: offered.footprints === `${site.projectUrl}/-/footprints`, up }, { offered });
   }
 
   if (runs("P1")) {

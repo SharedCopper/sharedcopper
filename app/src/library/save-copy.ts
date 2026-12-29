@@ -34,6 +34,8 @@ export interface SaveCopyDeps {
   /** The user's name, for a server without accounts. */
   user(): Promise<string>;
   status(text: string): void;
+  /** The copy is there, and this page stays. */
+  onSaved?(): void;
 }
 
 const libraryName = (path: string) => path.split("/").at(-1)!.replace(/\.(kicad_sym(dir)?|pretty)$/i, "");
@@ -154,6 +156,7 @@ export async function saveCopy(d: SaveCopyDeps, part: { name: string; text: () =
     d.status(`Saved ${saved.name} in ${libraryName(saved.path)}`);
     const url = to.url(saved.path, saved.name);
     if (opens) location.href = d.placedItem ? openedFrom(url, d.placedItem) : url;
+    else d.onSaved?.();
     return true;
   });
   shell.ok.addEventListener("click", () => (opens = true));

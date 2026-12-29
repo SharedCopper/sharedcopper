@@ -209,7 +209,7 @@ export class BoardView {
   /**
    * Draw another board the core has loaded (a version from the board's history, then the live board
    * again) in this view, with the same renderer, camera, layer toggles and highlight. The board drawn
-   * before stays loaded: the caller owns it.
+   * before stays loaded: the caller owns it. The symbol canvas: the library that was opened now.
    */
   showBoard(board: number): Promise<RendererInfo> {
     const run = async () => {

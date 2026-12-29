@@ -43,7 +43,7 @@ import { resolveName } from "./collab/identity";
 import { startCollab, type CollabPage } from "./collab/ui";
 import { libraryPagesOf } from "./libraries";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
-import { pageTargetOf, parseRepoPage, type LibraryPageKind, type PageTarget, type RepoInfo } from "./repo-urls";
+import { browserUrl, pageTargetOf, parseRepoPage, type LibraryPageKind, type PageTarget, type RepoInfo } from "./repo-urls";
 import { ShortcutsOverlay, typing } from "./shortcuts-overlay";
 import { setFeedbackPage, type Box, type FeedbackSurface } from "./feedback/hooks";
 import { editorFeedbackButton } from "./feedback/button";
@@ -752,6 +752,12 @@ async function fetchJson<T>(url: string): Promise<T> {
 /** Where the libraries of @a kind that project @a id uses open (undefined: a board that is in no project). */
 const libraryPages = (kind: LibraryPageKind, id: string | undefined) => libraryPagesOf(kind, repoInfo, repoInfo?.projects.find((p) => p.id === id)?.dirPath);
 
+/** The page with every library this page's project uses (null: a board of its own, outside a repo). */
+const browserAt = (kind: LibraryPageKind) => {
+  const at = repoInfo?.projects.find((p) => p.id === feedbackProject?.id);
+  return at ? browserUrl(repoInfo!.url, kind, at.dirPath) : null;
+};
+
 async function showProject(info: ProjectInfo, user: string, board: BoardSide | null) {
   pageUser = user;
   await ready;
@@ -965,6 +971,12 @@ function openDocMenu() {
               { id: "footprint-libraries", label: "Manage Footprint Libraries…" },
             ]
           : []),
+        ...(browserAt("symbols")
+          ? [
+              { id: "browse-symbols", label: "Symbol Library Browser" },
+              { id: "browse-footprints", label: "Footprint Library Browser" },
+            ]
+          : []),
       ],
       [
         ...(shareDialog ? [{ id: "share", label: "Share & access…" }] : []),
@@ -1001,6 +1013,8 @@ function openDocMenu() {
       else if (id === "project-file") projectFileDownload?.();
       else if (id === "symbol-libraries") manageLibraries?.("symbol");
       else if (id === "footprint-libraries") manageLibraries?.("footprint");
+      else if (id === "browse-symbols") window.open(browserAt("symbols")!, "_blank", "noopener");
+      else if (id === "browse-footprints") window.open(browserAt("footprints")!, "_blank", "noopener");
       else if (id === "update-files") updateFilesDialog?.open();
       else dialog?.open();
     },

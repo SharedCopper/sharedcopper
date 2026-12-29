@@ -142,6 +142,7 @@ struct SCH_VIEWER
     bool showHiddenPins = true;
     bool showHiddenFields = true;
     bool showPinAltIcons = false;
+    bool dimDerived = true;
 
     bool    printing = false;
     bool    darkTheme = false;
@@ -225,7 +226,7 @@ void applySymbolRenderSettings( SCH_VIEWER& aViewer )
     rs->m_IsSymbolEditor = true;
     rs->m_ShowUnit = aViewer.unit;
     rs->m_ShowBodyStyle = aViewer.bodyStyle;
-    rs->m_ShowGraphicsDisabled = symbol && symbol->IsDerived() && !aViewer.printing;
+    rs->m_ShowGraphicsDisabled = symbol && symbol->IsDerived() && aViewer.dimDerived && !aViewer.printing;
     rs->m_ShowPinsElectricalType = aViewer.showPinTypes && !aViewer.printing;
     rs->m_ShowHiddenPins = aViewer.showHiddenPins && !aViewer.printing;
     rs->m_ShowHiddenFields = aViewer.showHiddenFields && !aViewer.printing;
@@ -1548,6 +1549,7 @@ void SHAREDCOPPER::SymViewerSetDisplay( int aViewer, const std::string& aJson )
     v->showHiddenPins = j.value( "hiddenPins", v->showHiddenPins );
     v->showHiddenFields = j.value( "hiddenFields", v->showHiddenFields );
     v->showPinAltIcons = j.value( "pinAltIcons", v->showPinAltIcons );
+    v->dimDerived = j.value( "dimDerived", v->dimDerived );
 
     if( !v->suspended )
         displaySymbol( *v );
