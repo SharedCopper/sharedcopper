@@ -55,7 +55,7 @@ const loadedText = textOf(S);
 const out = { board: boardPath.split("/").pop(), checks: [] };
 const strip = (v) => J(JSON.stringify(v ?? {}, (k, x) => (typeof x === "string" && x.length > 200 ? `<${x.length} chars>` : k === "tracks" ? x?.length : x)));
 const check = (name, ok, extra) => {
-  out.checks.push({ name, ok: !!ok, ...(ok ? {} : strip(extra)) });
+  out.checks.push({ name, ...(ok ? {} : strip(extra)), ok: !!ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : " " + JSON.stringify(strip(extra))}`);
 };
 

@@ -49,7 +49,7 @@ function normalizeRects(u8) {
 const out = { board: boardPath.split("/").pop(), checks: [], timings: {}, routes: [] };
 const strip = (v) => JSON.parse(JSON.stringify(v ?? {}, (k, x) => (typeof x === "string" && x.length > 160 ? `<${x.length} chars>` : x)));
 const check = (name, ok, extra) => {
-  out.checks.push({ name, ok: !!ok, ...(ok ? {} : strip(extra)) });
+  out.checks.push({ name, ...(ok ? {} : strip(extra)), ok: !!ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : " " + JSON.stringify(strip(extra))}`);
 };
 const samples = {};

@@ -33,7 +33,7 @@ const out = { board: boardPath.split("/").pop(), checks: [], fidelity: {} };
 // Item states are long base64 strings: keep them out of the report
 const strip = (v) => JSON.parse(JSON.stringify(v ?? {}, (k, x) => (typeof x === "string" && x.length > 120 ? `<${x.length} chars>` : x)));
 const check = (name, ok, extra) => {
-  out.checks.push({ name, ok: !!ok, ...(ok ? {} : strip(extra)) });
+  out.checks.push({ name, ...(ok ? {} : strip(extra)), ok: !!ok });
   if (!ok) console.error(`FAIL ${name}`, JSON.stringify(strip(extra)));
 };
 const time = (fn) => {
