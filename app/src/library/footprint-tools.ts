@@ -9,7 +9,7 @@ import { BoardCommandDialogs } from "../collab/board-command-dialogs";
 import { BoardCommands, COPY_WITH_REFERENCE, selectedLayer } from "../collab/board-commands";
 import { DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "../collab/context-menu";
 import { DimensionPropertiesDialog } from "../collab/dimension-dialog";
-import { drawableLayers, PcbDrawingTool, PCB_ANCHOR_TOOL, PCB_DIMENSION_TOOLS, PCB_DRAW_TOOLS, PCB_PAD_TOOLS, PCB_POINT_TOOL } from "../collab/drawing";
+import { drawableLayers, isShapeEditTool, PcbDrawingTool, PCB_ANCHOR_TOOL, PCB_DIMENSION_TOOLS, PCB_DRAW_TOOLS, PCB_PAD_TOOLS, PCB_POINT_TOOL, PCB_SHAPE_EDIT_TOOLS } from "../collab/drawing";
 import { DrawingHint } from "../collab/drawing-bar";
 import { groupingKey, groupingMenu, insideGroup, runGrouping } from "../collab/groups";
 import { ReferenceImagePropertiesDialog } from "../collab/image-dialog";
@@ -68,7 +68,7 @@ const GRAPHICS = [...tools(PCB_DRAW_TOOLS), ...tools([PCB_POINT_TOOL])];
 const TOOLS: (BarTool<FootprintTool> | ToolFlyout<FootprintTool>)[][] = [
   [{ tool: "", label: "Select", key: "Esc", icon: "select" }],
   [...tools(PCB_PAD_TOOLS), RULE_AREA],
-  [...GRAPHICS, { label: "Draw Dimensions", of: tools(PCB_DIMENSION_TOOLS) }, IMPORT],
+  [...GRAPHICS, ...tools(PCB_SHAPE_EDIT_TOOLS), { label: "Draw Dimensions", of: tools(PCB_DIMENSION_TOOLS) }, IMPORT],
   tools([PCB_ANCHOR_TOOL]),
   [{ tool: "measure", label: "Measure Tool", key: "Ctrl+Shift+M", icon: "measure" }],
 ];
@@ -260,6 +260,7 @@ export class FootprintTools {
       status,
       copperLayers,
       activeLayer,
+      startTool: (name) => void this.setTool(name),
       dialogs: new BoardCommandDialogs({
         zoneDialog: this.zoneDialog,
         layers,
@@ -349,7 +350,10 @@ export class FootprintTools {
     await this.end();
     this.use(tool);
     if (tool === "measure") await this.measure.start();
-    else if (isDrawn(tool)) await this.drawing.setTool(tool, opts);
+    else if (isDrawn(tool)) {
+      if (isShapeEditTool(tool)) await this.select.select([]);
+      await this.drawing.setTool(tool, opts);
+    }
   }
 
   private async end() {

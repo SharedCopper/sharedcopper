@@ -366,7 +366,7 @@ export class SetOffsetDialog {
     this.shell = new DialogShell("set-offset-dialog", "Set Offset Between Points", "Move", () => this.apply(), "placement");
     this.offset = new OffsetEntries(deps.client, { x: "Offset X", y: "Offset Y" }, { ...offsetState, x: 0, y: 0 });
     this.shell.body.append(
-      note("How far the first point is from the second. The selection moves to match."),
+      note("Offset of the point on the selection from the reference point. The selection moves to match."),
       fieldset("Offset", row(this.offset.a.el, this.offset.b.el), this.offset.polarSwitch.el),
     );
   }
@@ -377,8 +377,8 @@ export class SetOffsetDialog {
     if (!a?.items?.length) return;
     this.items = a.items;
     this.hover = !!a.hover;
-    const p = await this.deps.pick("point", "Click a point on the selection.");
-    const from = p && (await this.deps.pick("point", "Click the point to measure from.", { from: p }));
+    const p = await this.deps.pick("point", "Click the point on the selection to position.");
+    const from = p && (await this.deps.pick("point", "Click the reference point to measure from.", { from: p }));
     if (p && from) {
       this.now = { x: p.x - from.x, y: p.y - from.y };
       await this.offset.show(this.now.x, this.now.y);
@@ -391,7 +391,7 @@ export class SetOffsetDialog {
   private async apply() {
     const entered = this.offset.read();
     if (!entered) {
-      this.shell.error.textContent = "Enter numbers (lengths in mm, or with a unit: mil, in)";
+      this.shell.error.textContent = "Enter numbers (lengths in mm, or with a unit: mil, in).";
       return false;
     }
     const { client, session, status, tool } = this.deps;
@@ -401,11 +401,11 @@ export class SetOffsetDialog {
       client.request("sharedcopper.edit.v1.MoveExact", { kiids, dx: to.x - this.now.x, dy: to.y - this.now.y, rotation: 0, anchor: "item", localOrigin: [0, 0] }),
     );
     if (!r.ok) {
-      this.shell.error.textContent = r.error ?? "Move refused";
+      this.shell.error.textContent = r.error ?? "Could not move the selection.";
       return false;
     }
     offsetState.polar = this.offset.polar;
-    status(`Moved ${kiids.length} item${kiids.length === 1 ? "" : "s"} to the offset`);
+    status(`Moved ${kiids.length} item${kiids.length === 1 ? "" : "s"} to the new offset.`);
     await tool.endAction(this.hover);
     return true;
   }
@@ -608,7 +608,7 @@ export class CreateArrayDialog {
 
   private async pickCentre(kind: "item" | "point") {
     this.shell.dialog.close("pick");
-    const p = await this.deps.pick(kind, kind === "item" ? "Click the item to put the center on." : "Click the center point.");
+    const p = await this.deps.pick(kind, kind === "item" ? "Click an item to use as the array center." : "Click the center point.");
     if (p) {
       this.e.centerX.setValue(p.x);
       this.e.centerY.setValue(p.y);

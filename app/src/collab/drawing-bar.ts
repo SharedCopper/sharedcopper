@@ -13,12 +13,14 @@ import {
   drawableLayers,
   isDimensionTool,
   isPadTool,
+  isShapeEditTool,
   isTuneTool,
   PCB_ANCHOR_TOOL,
   PCB_DIMENSION_TOOLS,
   PCB_DRAW_TOOLS,
   PCB_PAD_TOOLS,
   PCB_POINT_TOOL,
+  PCB_SHAPE_EDIT_TOOLS,
   PCB_TUNE_TOOLS,
   PCB_VIA_STITCH_TOOL,
   PCB_VIA_TOOL,
@@ -58,6 +60,8 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc" | "ellipseArc" | "bezier
   padPaste: PAD_HINT,
   point: ["Click to place a point that other items snap to", "Click to place a point that other items snap to"],
   anchor: ["Click where the footprint's anchor goes, the point that places it on a board", ""],
+  trim: ["Click the part of a shape to remove, up to where other shapes cross it", ""],
+  extend: ["Click a line or an arc near the end to extend, up to the next shape", ""],
   via: ["Click to place a via; it takes the net of any track, pad, or zone it lands on", "Choose the via's net"],
   viaStitch: [
     "Click the first corner of the stitching area",
@@ -82,6 +86,8 @@ export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
     ...PCB_DRAW_TOOLS.map(item),
     // pcbnew's Import Graphics… (its dialog first: ui.ts opens it)
     item({ tool: "importGraphics", label: "Import Graphics…", key: "Ctrl+Shift+F", icon: "importGraphics" }),
+    "separator",
+    ...PCB_SHAPE_EDIT_TOOLS.map(item),
     "separator",
     ...PCB_DIMENSION_TOOLS.map(item),
     "separator",
@@ -211,7 +217,7 @@ export class DrawingHint {
     }
     const busy = !!s.inProgress;
     const tuning = isTuneTool(s.tool);
-    const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL, ...PCB_PAD_TOOLS, PCB_POINT_TOOL, PCB_ANCHOR_TOOL].find((t) => t.tool === s.tool)?.label ?? "";
+    const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL, ...PCB_PAD_TOOLS, PCB_POINT_TOOL, PCB_ANCHOR_TOOL, ...PCB_SHAPE_EDIT_TOOLS].find((t) => t.tool === s.tool)?.label ?? "";
     const step = stepHint(s.tool, { busy, step: s.step, arcMode: s.arcMode });
     const hint = step ? step + (busy && s.tool === "arc" ? "; / switches direction" : "") : HINTS[s.tool as keyof typeof HINTS][busy ? 1 : 0];
     this.text.textContent = `${label}: ${hint}`;
@@ -228,7 +234,7 @@ export class DrawingHint {
     this.status.dataset.status = s.tuning?.placing ? (s.tuning.status ?? "") : "";
     this.turn.hidden = !isPadTool(s.tool);
     // (a pattern goes on its track's layer, with its width; a via through every layer; a pad on its own)
-    this.layerBtn.hidden = tuning || isPadTool(s.tool) || s.tool === "via" || s.tool === "viaStitch" || s.tool === "anchor";
+    this.layerBtn.hidden = tuning || isPadTool(s.tool) || s.tool === "via" || s.tool === "viaStitch" || s.tool === "anchor" || isShapeEditTool(s.tool);
     // (a text box's border is its dialog's; texts and tables have none)
     this.widthGroup.hidden = !LINE_TOOLS.has(s.tool) || s.tool === "textBox";
     this.tuneSteps.hidden = !(tuning && busy);

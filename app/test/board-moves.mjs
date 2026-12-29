@@ -269,7 +269,7 @@ try {
       listed = await labels(alice);
       await shot(alice, "move-menu");
       await entry(alice, "cmd:moveWithReference").click();
-      await waitHint(alice, "Click the point");
+      await waitHint(alice, "Click the reference point");
       asked = await hintText(alice);
       await pointAt(alice, 19.1, 20.1);
       await alice.page.waitForTimeout(200);
@@ -279,7 +279,7 @@ try {
       await click(alice, 30.1, 35.1);
     }, async () => ({
       listed: ["Move", "Move with Reference…"].every((l) => listed.includes(l)) && !listed.includes("Move Individually"),
-      asked: asked === "Click the point to hold the selection by.",
+      asked: asked === "Click the reference point to hold the selection by.",
       pad: same(await place(bob, 100), [31, 35]),
       hintGone: (await hintText(alice)) === "",
     }));
@@ -382,7 +382,7 @@ try {
     await select(alice, 100);
     await change("V5 Copy with Reference…: the paste has the picked pad at the pointer", async () => {
       await menu(alice, 20, 20.8, "cmd:copyWithReference");
-      await waitHint(alice, "Click the point");
+      await waitHint(alice, "Click the reference point");
       await click(alice, 21.05, 20.05);
       await alice.page.waitForFunction(() => document.querySelector("#status")?.textContent.includes("Copied 1 item"), null, { timeout: 10000 });
       await pointAt(alice, 40, 40);
@@ -499,7 +499,7 @@ try {
     const begin = async () => {
       await select(alice, 100);
       await menu(alice, 20, 20.8, "cmd:move-menu", "cmd:moveWithReference");
-      await waitHint(alice, "Click the point");
+      await waitHint(alice, "Click the reference point");
     };
     const gone = async () => (await hintText(alice)) === "" && !(await ev(alice, () => window.sharedcopper.collab.tool.holding));
     const checks = {};

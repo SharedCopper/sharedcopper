@@ -2025,6 +2025,9 @@ export type PcbDrawToolName =
   /** KiCad's Place Point, and the footprint editor's Place the Footprint Anchor. */
   | "point"
   | "anchor"
+  /** pcbnew's Trim Shape and Extend Line or Arc. */
+  | "trim"
+  | "extend"
   | PcbTuneToolName;
 
 /** The footprint editor's Add Pad (like the last pad, or the one selected), and its through-hole, SMD, NPTH, and paste

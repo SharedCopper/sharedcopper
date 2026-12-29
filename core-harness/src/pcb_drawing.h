@@ -46,6 +46,10 @@
  * its file dialog there; the tool waits for an "image" event, then the image (embedded in the
  * board, as KiCad keeps it) follows the pointer ("inProgress") and the next click places it.
  *
+ * "trim" and "extend" (pcbnew's Trim Shape and Extend Line or Arc, KiCad patch 0181): the graphic shape under the
+ * pointer lights up with what bounds it, and shows what a click removes or adds. A click does it, or says why not as
+ * "message". They stay on until a cancel.
+ *
  * The text tool's first click makes a text (with a hotkey's "at", or from the toolbar with pcbnew's
  * immediate actions, the tool's start does) and opens its dialog; after OK the text follows the
  * pointer and the next click places it (at once if the dialog moved it). A text box is drawn as a

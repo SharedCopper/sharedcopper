@@ -193,7 +193,7 @@ selected pin's properties and what you can do with it. Most keys are KiCad's:
 - `P`: **Draw Pins**. Fill in **New Pin**, click **Place Pin**, then click where the pin goes. Click again to add the
   next pin, or press `Esc` to stop.
 - `Insert`: add another pin next to the last one, with the next number.
-- `M`, or drag: move the selection. Hold `Shift` (not `Ctrl`, as in KiCad) to ignore the grid.
+- `M`, or drag: move the selection. Hold `Shift` (not `Ctrl`, as in KiCad) to move off the grid.
 - `R` and `Shift+R`: rotate. `X` and `Y`: mirror. They also work while you move or place a pin.
 - `Alt+S`: swap the positions of the selected pins.
 - `E`, or a double click: **Pin Properties**, with the pin's electrical type, graphic style, text sizes, and alternate
@@ -327,7 +327,8 @@ properties of what's selected. With several pads selected, a change there goes t
 commands. Most keys are KiCad's:
 
 - `M`, or drag: move the selection. It snaps to the grid, and to pads and graphics. Hold `Shift` to snap only to the grid,
-  or `Ctrl` to leave the grid. **Move** in the right-click menu has more [ways to move](board-editor.md#move).
+  or `Ctrl` to move off the grid. **Move** in the right-click menu also has **Move with Reference…** and **Move
+  Individually** (see [Move](board-editor.md#move)).
 - `R` and `Shift+R`: rotate. `F` (**Change Side / Flip**): flip to the other side. They also work while you move or
   place a pad.
 - `E`, or a double click: [**Pad Properties**](board-editor.md#pad-properties), as on a board, but without a net.

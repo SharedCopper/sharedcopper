@@ -106,7 +106,13 @@ export class SelectionPanel {
   /** What moves snap to besides the grid. */
   async setSnap(change: Partial<SnapOptions>) {
     this.snap = { ...this.snap, ...change };
-    for (const b of this.snapRoot.querySelectorAll<HTMLButtonElement>("[data-snap]")) b.setAttribute("aria-checked", String(this.snap[b.dataset.snap as keyof SnapOptions]));
+    const { pads, tracks, graphics } = this.snap;
+    for (const b of this.snapRoot.querySelectorAll<HTMLButtonElement>("[data-snap]")) {
+      const key = b.dataset.snap as keyof SnapOptions;
+      b.setAttribute("aria-checked", String(this.snap[key]));
+      // (it says where those three count)
+      if (key === "allLayers") b.disabled = !pads && !tracks && !graphics;
+    }
     await this.core.request("sharedcopper.viewer.v1.Configure", { snap: this.snap });
     store(SNAP_KEY, this.snap);
   }
@@ -195,7 +201,10 @@ export class SelectionPanel {
     });
     this.dragRoot.replaceChildren(...radios);
     this.snapRoot.replaceChildren(
-      ...SNAP_LABELS.map(([key, text]) => h("button", { type: "button", className: "chip", role: "checkbox", "data-snap": key, text, onclick: () => void this.setSnap({ [key]: !this.snap[key] }) })),
+      ...SNAP_LABELS.flatMap(([key, text]) => [
+        ...(key === "allLayers" ? [h("span", { className: "chips-break" })] : []),
+        h("button", { type: "button", className: "chip", role: "checkbox", "data-snap": key, text, onclick: () => void this.setSnap({ [key]: !this.snap[key] }) }),
+      ]),
     );
     this.sync();
     this.syncDrag();

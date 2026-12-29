@@ -129,6 +129,14 @@ export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; key: string; 
   { tool: "padPaste", label: "Add Paste Aperture Pad", key: "", icon: "padPaste" },
 ];
 
+/** pcbnew's Trim Shape and Extend Line or Arc: they change the shape under the pointer, one click after another. */
+export const PCB_SHAPE_EDIT_TOOLS: { tool: "trim" | "extend"; label: string; key: string; icon: IconName }[] = [
+  { tool: "trim", label: "Trim Shape", key: "", icon: "trim" },
+  { tool: "extend", label: "Extend Line or Arc", key: "", icon: "extend" },
+];
+
+export const isShapeEditTool = (tool: PcbDrawToolName) => PCB_SHAPE_EDIT_TOOLS.some((t) => t.tool === tool);
+
 /** KiCad's Place Point, and the footprint editor's Place the Footprint Anchor. */
 export const PCB_POINT_TOOL = { tool: "point" as const, label: "Place Point", key: "", icon: "point" as const };
 export const PCB_ANCHOR_TOOL = {
@@ -316,8 +324,8 @@ export class PcbDrawingTool implements ToolHandler {
       this.menu.open({ at: css, label: "Place Vias", items: [items[0]], onChoose: () => void this.action("cancel") });
       return;
     }
-    if (s.tool === "point" || s.tool === "anchor") {
-      this.menu.open({ at: css, label: "Place", items: [items[0]], onChoose: () => void this.action("cancel") });
+    if (s.tool === "point" || s.tool === "anchor" || isShapeEditTool(s.tool)) {
+      this.menu.open({ at: css, label: "Tool", items: [items[0]], onChoose: () => void this.action("cancel") });
       return;
     }
     if (isPadTool(s.tool)) {

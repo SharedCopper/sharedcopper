@@ -812,29 +812,6 @@ button.lib-layer-name[aria-pressed="true"] {
   white-space: normal;
 }
 
-/* ---- A choice picked by typing part of its name (collab/combo.ts) */
-.combo {
-  display: grid;
-  gap: 2px;
-}
-
-.combo-list {
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-.combo-option {
-  padding: 4px 8px;
-  border-radius: 5px;
-  cursor: pointer;
-}
-
-.combo-option:hover,
-.combo-option[aria-selected="true"] {
-  background: var(--accent-soft);
-}
-
 /* A tool's hint takes only the room it needs: the drawing goes on around it */
 .lib-stage .sch-draw-hint {
   right: auto;

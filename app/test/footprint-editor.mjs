@@ -31,6 +31,7 @@
 //   G6  the anchor: everything moves the other way
 //   G7  the menu's commands: two lines with a round corner, mirrored; a rule area in a rectangle's place; two pads
 //       swapped (Alt+S)
+//   G8  Trim Shape: a line cut off at the one that crosses it
 //   D1  Footprint Properties, and someone else's change meanwhile; what is refused
 //   D2  3D models, one embedded, with their offsets; an extruded body
 //   D3  net ties, jumper groups, a stackup, and private layers
@@ -1422,6 +1423,33 @@ try {
       swapped,
       converged: await converge([alice, bob]),
     }, { before, lines: await itemsOf(bob, "Commands", "fp_line"), area: String(area).slice(0, 300), pads: await padsOf(bob, "Commands") });
+  }
+
+  // G8 Trim Shape, from the menu of a line
+  if (runs("G8")) {
+    await makeFootprint([alice, bob], "Trimmed", "smd", 2, 1750);
+    const page = alice.page;
+    await page.click(drawButton("Draw Lines"));
+    await clickAt(alice, 0, -3);
+    await drawingIs(alice, true);
+    await clickAt(alice, 0, -1);
+    await counts(bob, "Trimmed", "fp_line", 2);
+    await selecting(alice);
+    await deselect(alice);
+    await clickAt(alice, -1, -2);
+    await selects(alice, 1);
+    const c = await at(alice, -1, -2);
+    await page.mouse.click(c.x, c.y, { button: "right" });
+    await page.click('[role="menu"] [data-id="cmd:shape-menu"]');
+    await page.click('[role="menu"] [data-id="cmd:trim"]');
+    const cleared = await selects(alice, 0);
+    await moveTo(alice, 1, -2);
+    await page.screenshot({ path: join(out, "trim.png") });
+    await clickAt(alice, 1, -2);
+    const ends = (l) => [l.start, l.end].map((p) => p.map(Number).join()).sort().join(" ");
+    const trimmed = await until(async () => (await itemsOf(bob, "Trimmed", "fp_line")).map(ends).includes("-2,-2 0,-2"));
+    await selecting(alice);
+    step("G8 Trim Shape: a line is cut off at the one that crosses it", { cleared, trimmed, converged: await converge([alice, bob]) }, { lines: await itemsOf(bob, "Trimmed", "fp_line") });
   }
 
   // D1 Footprint Properties, by two people at once

@@ -61,6 +61,7 @@
 #include <tool/tool_manager.h>
 #include <tools/drawing_tool.h>
 #include <tools/generator_tool.h>
+#include <tools/graphic_edit_tool.h>
 #include <tools/pad_tool.h>
 #include <tools/pcb_actions.h>
 #include <tools/pcb_selection_tool.h>
@@ -174,6 +175,7 @@ std::string utf8( const wxString& aStr )
 struct STATE
 {
     DRAWING_TOOL*            tool = nullptr;
+    GRAPHIC_EDIT_TOOL*       edit = nullptr; ///< Trim Shape and Extend Line or Arc
     bool                     needsReset = true;
     std::string              name;
     std::vector<json>        groups;     ///< this call's pushes
@@ -682,7 +684,7 @@ json stateJson( int aBoard, STATE& st )
 
     json j;
     j["ok"] = true;
-    j["tool"] = tool && tool->HostRunning() ? st.name : "";
+    j["tool"] = ( tool && tool->HostRunning() ) || ( st.edit && st.edit->HostRunning() ) ? st.name : "";
     j["inProgress"] = tool && tool->HostInProgress();
     j["step"] = tool ? tool->HostStep() : 0;
 
@@ -807,6 +809,34 @@ std::string noViewer()
 }
 
 
+/// The board's Trim Shape and Extend Line or Arc, registered on first use (toolOf() was there first: there is a viewer)
+GRAPHIC_EDIT_TOOL* editToolOf( int aBoard, STATE& st )
+{
+    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
+
+    if( !st.edit )
+    {
+        st.edit = tools->GetTool<GRAPHIC_EDIT_TOOL>();
+
+        if( !st.edit )
+        {
+            st.edit = new GRAPHIC_EDIT_TOOL;
+            tools->RegisterTool( st.edit );
+        }
+
+        STATE* raw = &st;
+
+        st.edit->SetHostCommitFactory(
+                [tools, raw]()
+                {
+                    return SHAREDCOPPER::MakeCaptureCommit( tools, &raw->groups, &raw->orphans );
+                } );
+    }
+
+    return st.edit;
+}
+
+
 /// After a call into the tool: the ops of what it pushed (one group), or of its undo
 void collect( int aBoard, STATE& st, json& aOut )
 {
@@ -850,7 +880,42 @@ void stop( STATE& st )
     if( st.tool && st.tool->HostRunning() )
         st.tool->HostStop();
 
+    if( st.edit )
+        st.edit->HostStop();
+
     st.name.clear();
+}
+
+
+/// An event for Trim Shape or Extend Line or Arc: what is under the pointer is what they work on, so it isn't snapped.
+std::string editEvent( int aBoard, STATE& st, const json& aReq )
+{
+    const std::string type = aReq.value( "type", "" );
+    wxString          why;
+
+    if( type == "motion" || type == "click" || type == "double" )
+    {
+        setPointer( aBoard, st, aReq.value( "x", 0.0 ), aReq.value( "y", 0.0 ) );
+
+        const VECTOR2I at( KiROUND( st.pointer.x ), KiROUND( st.pointer.y ) );
+
+        if( type == "motion" )
+            st.edit->HostMotion( at );
+        else
+            why = st.edit->HostClick( at );
+    }
+    else if( type == "action" && aReq.value( "action", "" ) == "cancel" )
+    {
+        stop( st );
+    }
+
+    json j = stateJson( aBoard, st );
+
+    if( !why.IsEmpty() )
+        j["message"] = utf8( why );
+
+    collect( aBoard, st, j );
+    return j.dump();
 }
 
 } // namespace
@@ -876,7 +941,18 @@ std::string SHAREDCOPPER::PcbDrawTool( int aBoard, const std::string& aJson )
     collect( aBoard, st, out );
     st.lastGroup = json();
 
-    if( !name.empty() )
+    if( name == "trim" || name == "extend" )
+    {
+        editToolOf( aBoard, st )->HostStart( name == "trim" );
+        st.name = name;
+
+        if( req.contains( "at" ) && req["at"].is_array() && req["at"].size() == 2 )
+        {
+            setPointer( aBoard, st, req["at"][0].get<double>(), req["at"][1].get<double>() );
+            st.edit->HostMotion( VECTOR2I( KiROUND( st.pointer.x ), KiROUND( st.pointer.y ) ) );
+        }
+    }
+    else if( !name.empty() )
     {
         auto it = toolActions().find( name );
 
@@ -1035,6 +1111,9 @@ std::string SHAREDCOPPER::PcbDrawEvent( int aBoard, const std::string& aJson )
 
     if( !req.is_object() )
         return R"({"ok":false,"error":"bad request","tool":""})";
+
+    if( st.edit && st.edit->HostRunning() )
+        return editEvent( aBoard, st, req );
 
     if( !tool->HostRunning() )
     {

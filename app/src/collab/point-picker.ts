@@ -21,6 +21,9 @@ export interface PickLine {
   angle45?: boolean;
 }
 
+/** A hint's button: what it does, and the key that does the same. */
+export type HintAction = (() => unknown) | { key: string; run: () => unknown };
+
 /** The note over the canvas while a command waits for a click: what to click, and the keys as buttons. */
 export class StepHint {
   private readonly text = h("span", { className: "draw-hint-text" });
@@ -39,9 +42,14 @@ export class StepHint {
     return !this.el.hidden;
   }
 
-  show(text: string, actions: Record<string, () => unknown>) {
+  show(text: string, actions: Record<string, HintAction>) {
     this.text.textContent = text;
-    this.actions.replaceChildren(...Object.entries(actions).map(([label, run]) => h("button", { type: "button", text: label, onclick: () => void run() })));
+    this.actions.replaceChildren(
+      ...Object.entries(actions).map(([label, action]) => {
+        const { key, run } = typeof action === "function" ? { key: "", run: action } : action;
+        return h("button", { type: "button", onclick: () => void run() }, label, ...(key ? [h("span", { className: "hint-key", text: ` (${key})` })] : []));
+      }),
+    );
     this.set(true);
   }
 
@@ -123,6 +131,8 @@ export class PointPicker {
       };
       this.done = done;
       view.tool = picker;
+      // (the point picked before is marked before the pointer moves on)
+      if (line) moves.push({ ...line.from, mods: 0 });
       say(prompt);
     });
   }

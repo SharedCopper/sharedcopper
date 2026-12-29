@@ -388,6 +388,49 @@ try {
     await change("B9 Alt+S: two parts change places", () => alice.page.keyboard.press("Alt+s"), async () => ({ swapped: (await x(100)) === was[1] && (await x(110)) === was[0] }));
   }
 
+  if (wanted("B11")) {
+    const hint = () => alice.page.locator(".board-draw-hint .draw-hint-text").textContent();
+    const toolOf = () => ev(alice, () => window.sharedcopper.collab.drawing.idle().then((s) => s.tool));
+    const click = async (x, y) => {
+      const q = await pointAt(alice, x, y);
+      await alice.page.mouse.click(q.x, q.y);
+      await toolOf();
+    };
+    await zoomTo(alice, 120, 10, 60);
+    await select(alice, 400);
+    await change("B11 Modify Shapes > Trim Shape: the part pointed at goes, and the tool stays on", async () => {
+      await menu(alice, 130, 27, "cmd:shape-menu", "cmd:trim");
+      await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "trim", null, { timeout: 5000 });
+      await pointAt(alice, 140, 28);
+      await toolOf();
+      await shot(alice, "trim");
+      await click(140, 28);
+    }, async (now, was) => ({
+      opened: count(now, "gr_rect") === count(was, "gr_rect") - 1 && count(now, "gr_line") > count(was, "gr_line"),
+      stays: (await toolOf()) === "trim",
+      hint: (await hint()).startsWith("Trim Shape: "),
+      nothingSelected: (await ev(alice, () => window.sharedcopper.collab.tool.selection.length)) === 0,
+      footer: (await alice.page.locator("#tool-hints").textContent()).includes("Esc done"),
+    }));
+    await click(150, 55);
+    const locked = await status(alice);
+    await zoomTo(alice, 90, 40, 60);
+    await alice.page.locator("#tool-draw").click();
+    await alice.page.locator('[role="menu"] [data-id="extend"]').click();
+    await change("B11 Draw > Extend Line or Arc: a line reaches the next shape", async () => {
+      await pointAt(alice, 109, 60);
+      await toolOf();
+      await shot(alice, "extend");
+      await click(109, 60);
+    }, async () => {
+      const { bbox } = await info(bob, 320);
+      return { reaches: Math.abs((bbox[0] + bbox[2]) / 1e6 - 110.6) < 0.01, locked: locked.includes("locked") };
+    });
+    await alice.page.keyboard.press("Escape");
+    step("B11 Esc ends the tool", { ended: (await toolOf()) === "" });
+    await alice.page.locator("#tool-select").click();
+  }
+
   if (wanted("B10")) {
     const phone = await open("Phone", doc.url, { width: 390, height: 780 });
     const fits = {};

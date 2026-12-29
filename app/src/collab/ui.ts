@@ -46,7 +46,7 @@ import { ReferenceImagePropertiesDialog } from "./image-dialog";
 import { ImportGraphicsDialog } from "./import-dialog";
 import { OutlinesDialog } from "./outlines-dialog";
 import { DecouplingDialog } from "./decoupling-dialog";
-import { drawableLayers, PcbDrawingTool } from "./drawing";
+import { drawableLayers, isShapeEditTool, PcbDrawingTool } from "./drawing";
 import { ConstraintTool, constraintMenu } from "./constraints";
 import { ConstraintsPanel } from "./constraints-panel";
 import { MeasureTool } from "./measure";
@@ -235,6 +235,9 @@ const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measu
   measure: `Click or drag · Shift 45°, no item snap · ${shownKey("Ctrl+").slice(0, -1)} off grid · ${shownKey("Ctrl+C")} copy · Esc clear / exit`,
   constrain: `Click shapes or points · Shift no item snap · ${shownKey("Ctrl+").slice(0, -1)} off grid · Esc exit`,
 };
+
+/** The draw tools that change the shape under the pointer have none of the drawing keys. */
+const SHAPE_EDIT_HINTS = "Click once for each change · Esc done";
 
 /** pcbnew's Ctrl+Shift keys of its drawing tools. */
 const DRAW_KEYS: Record<string, PcbDrawToolName> = {
@@ -1065,6 +1068,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onState(s) {
       drawHint.sync(s);
       pointer?.refresh();
+      if (s.tool && toolName === "draw") hintsEl.textContent = isShapeEditTool(s.tool) ? SHAPE_EDIT_HINTS : TOOL_HINTS.draw;
       // Esc with nothing in progress ends pcbnew's tool: back to selecting
       if (!s.tool && toolName === "draw") setTool("select");
     },
@@ -1115,6 +1119,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const drawMenu = new PopupMenu(document.body);
   /** Start a drawing tool: from the menu, or from its key with the pointer @a at (its first point). */
   const startDrawing = (name: PcbDrawToolName, at?: { x: number; y: number }) => {
+    // (the shape it changes is the one under the pointer, not the one selected)
+    if (isShapeEditTool(name)) void tool.select([]);
     setTool("draw");
     void drawing.setTool(name, { at });
     pointer?.refresh();
@@ -1315,6 +1321,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     copperLayers: () => route.info?.copperLayers ?? [],
     activeLayer: () => drawing.state.layer ?? route.activeLayer,
     routeSelected: (otherEnd) => routeSelection(otherEnd ? "otherEnd" : "route"),
+    startTool: (name) => startDrawing(name),
     dialogs: new BoardCommandDialogs({
       zoneDialog,
       layers: boardLayers,

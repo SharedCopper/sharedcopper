@@ -178,6 +178,8 @@ std::string SHAREDCOPPER::EditPickPoint( int aBoard, const std::string& aJson )
         if( in.value( "angle45", false ) && ( in.value( "mods", 0 ) & 2 ) )
             at = from + GetVectorSnapped45( at - from );
 
+        pick->line.AddDrawable( from, false, 2 );
+
         if( at != from )
             pick->line.AddDrawable( LINE( from, at ), false, 2 );
     }

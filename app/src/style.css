@@ -1382,6 +1382,15 @@ body:not(.collab) .inspector {
   content: "✓ ";
 }
 
+.chip:disabled {
+  opacity: 0.5;
+}
+
+/* What comes after it starts a new row of chips */
+.chips-break {
+  flex-basis: 100%;
+}
+
 .hidden-nets {
   align-items: center;
   margin-top: 6px;
@@ -1730,6 +1739,46 @@ body:not(.collab) .inspector {
 
 .draw-hint-actions [hidden] {
   display: none;
+}
+
+/* A command that waits for a click: its note takes only the room it needs */
+.step-hint {
+  right: auto;
+  max-width: calc(100% - 16px);
+}
+
+.step-hint .draw-hint-text {
+  flex: 0 1 auto;
+}
+
+/* (A button's key, where there is a keyboard) */
+@media (hover: none) {
+  .hint-key {
+    display: none;
+  }
+}
+
+/* ---- A choice picked by typing part of its name (collab/combo.ts) */
+.combo {
+  display: grid;
+  gap: 2px;
+}
+
+.combo-list {
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.combo-option {
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.combo-option:hover,
+.combo-option[aria-selected="true"] {
+  background: var(--accent-soft);
 }
 
 /* A tuning tool's status: the net, its length against the target, too short / too long / tuned */

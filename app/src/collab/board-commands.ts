@@ -26,6 +26,8 @@ export interface BoardCommandDeps extends MoveCommandDeps {
   activeLayer(): number;
   /** The router's Route Selected, or from the other end (not in the footprint editor). */
   routeSelected?(otherEnd: boolean): void;
+  /** Trim Shape, and Extend Line or Arc: drawing tools, which stay on. */
+  startTool(name: "trim" | "extend"): void;
 }
 
 /** Menu entries of the board's commands are "cmd:<name>". */
@@ -58,7 +60,7 @@ const SELECTS: Partial<Record<SelectionCommand, string>> = {
   selectConnection: "Point at a track, via, or pad to select its connection.",
   selectNet: "Select an item that has a net.",
   selectNetChain: "Select an item whose net is in a net chain.",
-  selectUnconnected: "Nothing here has a connection left to route.",
+  selectUnconnected: "Nothing selected has an unrouted connection.",
   selectSameSheet: "Select one footprint that comes from a schematic.",
 };
 
@@ -87,7 +89,7 @@ export interface CommandMenus {
 }
 
 /** Copy with Reference…, for any menu that has Copy. */
-export const COPY_WITH_REFERENCE = entry("copyWithReference", "Copy with Reference…");
+export const COPY_WITH_REFERENCE = entry("copyWithReference", "Copy with Reference…", { icon: "copyReference" });
 
 export class BoardCommands {
   readonly moves: MoveCommands;
@@ -100,6 +102,7 @@ export class BoardCommands {
   async menus(): Promise<CommandMenus> {
     const r = await this.d.client.request("sharedcopper.edit.v1.CommandState", {});
     const fits = new Set(r.commands ?? []);
+    if (this.d.tool.selectedItems.some((i) => i.class === "PCB_SHAPE")) fits.add("trim").add("extend");
     if (!this.d.routeSelected) fits.delete("routeSelected");
     else if (fits.has("routeSelected")) fits.add("routeOtherEnd");
     const some = (...groups: MenuEntry[][]) => {
@@ -133,6 +136,7 @@ export class BoardCommands {
           "fillet",
           some(
             [entry("filletLines", "Fillet Lines…"), entry("chamferLines", "Chamfer Lines…"), entry("dogboneCorners", "Dogbone Corners…"), entry("extendLines", "Extend Lines to Meet")],
+            [entry("trim", "Trim Shape", { icon: "trim" }), entry("extend", "Extend Line or Arc", { icon: "extend" })],
             [entry("healShapes", "Heal Shapes…"), entry("simplifyPolygons", "Simplify Polygons…")],
             [entry("mergePolygons", "Merge Polygons"), entry("subtractPolygons", "Subtract Polygons"), entry("intersectPolygons", "Intersect Polygons")],
           ),
@@ -205,6 +209,7 @@ export class BoardCommands {
     else if (name === "routeSelected" || name === "routeOtherEnd") this.d.routeSelected?.(name === "routeOtherEnd");
     else if (name === "deleteFull") await tool.deleteFullTrack();
     else if (name === "breakTrack") await this.breakTrack();
+    else if (name === "trim" || name === "extend") this.d.startTool(name);
     else if (name === "convertToZone" || name === "convertToRuleArea") await this.zones(name === "convertToRuleArea");
     else if (name === "unrouteSegment" || name === "unrouteSelected") await this.unroute(name);
     else if (name in SELECTS) await this.select(name as SelectionCommand);

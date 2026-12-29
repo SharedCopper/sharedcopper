@@ -134,6 +134,37 @@ for (const [command, w] of [["mergePolygons", 15.2], ["intersectPolygons", 5.2]]
   undone("subtract", r);
 }
 
+// ---- Trim Shape, and Extend Line or Arc: tools that change the shape under the pointer
+{
+  const tool = (name) => J(core.pcbDrawTool(A, JSON.stringify({ tool: name })));
+  const event = (type, x, y) => J(core.pcbDrawEvent(A, JSON.stringify(type === "cancel" ? { type: "action", action: "cancel" } : { type, x: x * MM, y: y * MM })));
+  const box = (n) => info(n).bbox.map((v) => v / MM);
+
+  check("extend: the tool is on", tool("extend").tool === "extend");
+  event("motion", 109, 60);
+  check("extend: pointing at a line changes nothing", sha(A) === start);
+  let r = event("click", 109, 60);
+  check("extend: the line reaches the next shape", r.ok && kinds(r) === "modify" && near(box(320)[0] + box(320)[2], 110.6, 0.01), { r, box: box(320) });
+  check("extend: the tool stays on", r.tool === "extend");
+  undone("extend", r);
+  r = event("click", 104, 40);
+  check("extend: with nothing to reach, it says so", !r.ops && /nothing to reach/.test(r.message ?? ""), r);
+  r = event("click", 60, 60);
+  check("extend: a click on nothing does nothing", r.ok && !r.ops && !r.message, r);
+
+  check("trim: takes over", tool("trim").tool === "trim");
+  r = event("click", 140, 28);
+  check("trim: a rectangle opens where the other crosses it", r.ok && r.ops?.length > 1 && kinds(r).includes("modify"), r);
+  const [, y, , h] = box(402);
+  check("trim: the shapes that cross it stay", near(y, 26.9, 0.01) && near(h, 2.2, 0.01) && near(box(401)[2], 10.2, 0.01), { r402: box(402), r401: box(401) });
+  undone("trim", r);
+  r = event("click", 150, 55);
+  check("trim: a locked shape says so", !r.ops && /locked/.test(r.message ?? ""), r);
+  r = event("cancel");
+  check("trim: Esc ends the tool", r.ok && r.tool === "", r);
+  check("trim: nothing is left of it", sha(A) === start);
+}
+
 // ---- Mirror and Swap
 {
   const a = take("mirror", 300, 301);

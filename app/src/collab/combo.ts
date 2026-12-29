@@ -17,19 +17,25 @@ export class Combo {
   private matches: string[] = [];
   private at = -1;
 
-  /** @a names: every choice; @a value: the one picked; @a onPick: one was picked from the list. */
+  /** @a names: every choice; @a value: the one picked; @a onPick: one was picked from the list; @a placeholder: what to
+   *  type (the list then opens with the input). */
   constructor(
     label: string,
     private readonly names: string[],
     value: string,
     private readonly onPick?: () => void,
+    placeholder?: string,
   ) {
     const id = `combo-${++ids}`;
     this.list = h("div", { id, className: "combo-list", role: "listbox", "aria-label": label, hidden: true });
-    this.input = h("input", { type: "text", role: "combobox", "aria-controls": id, "aria-expanded": "false", "aria-autocomplete": "list", autocomplete: "off", spellcheck: "false", value });
+    this.input = h("input", { type: "text", role: "combobox", "aria-controls": id, "aria-expanded": "false", "aria-autocomplete": "list", autocomplete: "off", spellcheck: "false", value, ...(placeholder && { placeholder }) });
     this.el = h("div", { className: "combo" }, h("label", { className: "field" }, h("span", { text: label }), this.input), this.list);
     this.input.addEventListener("input", () => this.show());
-    this.input.addEventListener("focus", () => this.input.select());
+    this.input.addEventListener("focus", () => {
+      this.input.select();
+      if (placeholder) this.show();
+    });
+    this.input.addEventListener("click", () => placeholder && this.list.hidden && this.show());
     this.input.addEventListener("blur", () => this.close());
     this.input.addEventListener("keydown", (e) => this.key(e));
     // (Before the blur: the click would come too late)

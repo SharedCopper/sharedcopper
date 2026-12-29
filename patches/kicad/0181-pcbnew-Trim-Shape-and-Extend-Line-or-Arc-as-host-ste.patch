@@ -1,0 +1,652 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 12:24:59 -0800
+Subject: [PATCH] pcbnew: Trim Shape and Extend Line or Arc as host steps
+
+The interactive loop's state moves into GRAPHIC_EDIT_TOOL::RUN: what the pointer is over, its preview, and what a
+click does.  KiCad's loop uses it, and HostStart(), HostMotion(), HostClick() and HostStop() let a program that doesn't
+run the tool manager's event loop drive it one event at a time.  HostClick() returns why nothing was done, and the
+commit comes from the host's factory if there is one.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/graphic_edit_tool.cpp | 486 +++++++++++++++++------------
+ pcbnew/tools/graphic_edit_tool.h   |  32 +-
+ 2 files changed, 324 insertions(+), 194 deletions(-)
+
+diff --git a/pcbnew/tools/graphic_edit_tool.cpp b/pcbnew/tools/graphic_edit_tool.cpp
+index 49c9cf07bc69f3e4899468f3120082d5675da012..f5182b59b5004083d325a826743123a27a26ac31 100644
+--- a/pcbnew/tools/graphic_edit_tool.cpp
++++ b/pcbnew/tools/graphic_edit_tool.cpp
+@@ -136,185 +136,332 @@ static wxString refusalMessage( GRAPHIC_EDIT_REFUSAL aRefusal, const wxString& a
+ }
+ 
+ 
+-GRAPHIC_EDIT_TOOL::GRAPHIC_EDIT_TOOL() :
+-        PCB_TOOL_BASE( "pcbnew.GraphicEdit" )
++/// Trimming or extending while it is on: what the pointer is over, its preview, and what a click does.
++class GRAPHIC_EDIT_TOOL::RUN
++{
++public:
++    RUN( GRAPHIC_EDIT_TOOL& aTool, const OPERATION& aOperation );
++    ~RUN();
++
++    /// The pointer moved: light the shape under it and show what a click would do.
++    void Motion( const VECTOR2I& aPointer ) { update( aPointer ); }
++
++    /// A click there.  Returns why nothing was done, or an empty string.
++    wxString Click( const VECTOR2I& aPointer );
++
++    /// Nothing lit and no preview, until the next motion.
++    void Reset();
++
++private:
++    PCB_SHAPE* hoveredSource( const VECTOR2I& aPointer ) const;
++
++    std::vector<const BOARD_ITEM*> collectBoundaries( const BOX2I& aQueryBounds, const PCB_SHAPE& aSource ) const;
++
++    /// Returns the source it planned against, so that a click can commit to the same one.
++    PCB_SHAPE* update( const VECTOR2I& aPointer );
++
++    GRAPHIC_EDIT_TOOL&       m_tool;
++    OPERATION                m_operation;
++    HOVER_PICKER             m_hover;
++    KIGFX::CONSTRUCTION_GEOM m_preview;
++    GRAPHIC_EDIT_RESULT      m_result;      ///< for where the pointer was last
++
++    /// Only bounds the extension ray.  A snapshot is enough if the board grows.
++    BOX2I                    m_worldBounds;
++};
++
++
++GRAPHIC_EDIT_TOOL::RUN::RUN( GRAPHIC_EDIT_TOOL& aTool, const OPERATION& aOperation ) :
++        m_tool( aTool ),
++        m_operation( aOperation ),
++        m_hover( aTool.m_toolMgr ),
++        m_worldBounds( aTool.board()->GetBoundingBox() )
+ {
++    KIGFX::VIEW*   view = m_tool.view();
++    KIGFX::COLOR4D color = view->GetPainter()->GetSettings()->GetLayerColor( m_operation.m_PreviewLayer );
++
++    // The borrowed colour is not always a good choice.  Compare with the background.
++    if( view->GetGAL()->GetClearColor().Distance( color ) < 0.5 )
++        color.Invert();
++
++    m_preview.SetColor( color );
++    view->Add( &m_preview );
+ }
+ 
+ 
+-bool GRAPHIC_EDIT_TOOL::Init()
++GRAPHIC_EDIT_TOOL::RUN::~RUN()
+ {
+-    m_selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
++    Reset();
++    m_tool.view()->Remove( &m_preview );
++}
+ 
+-    // Menu entries live in EDIT_TOOL's Shape Modification submenu.
+ 
+-    return true;
++void GRAPHIC_EDIT_TOOL::RUN::Reset()
++{
++    m_hover.ClearBrightening();
++    m_preview.ClearDrawables();
++    m_tool.view()->Update( &m_preview );
+ }
+ 
+ 
+-int GRAPHIC_EDIT_TOOL::Extend( const TOOL_EVENT& aEvent )
++PCB_SHAPE* GRAPHIC_EDIT_TOOL::RUN::hoveredSource( const VECTOR2I& aPointer ) const
+ {
+-    return runInteractive( aEvent,
+-                           { .m_NoResult = _( "There is nothing to reach in that direction." ),
+-                             .m_CommitDescription = _( "Extend Line or Arc" ),
+-                             .m_Accepts = IsGraphicExtendSource,
+-                             .m_PreviewLayer = LAYER_AUX_ITEMS,
+-                             .m_QueryBounds = GRAPHIC_EXTEND_PLANNER::QueryBounds,
+-                             .m_Plan = GRAPHIC_EXTEND_PLANNER::Plan } );
++    // A locked shape is still hovered.  The planner refuses it by name, which tells the user
++    // more than nothing lighting up.
++    auto accepts =
++            [&]( BOARD_ITEM& aItem )
++            {
++                const PCB_SHAPE* shape = GraphicEditShape( &aItem );
++
++                return shape && m_operation.m_Accepts( *shape );
++            };
++
++    return static_cast<PCB_SHAPE*>( m_hover.Pick( aPointer, accepts, outlineProximity ) );
+ }
+ 
+ 
+-int GRAPHIC_EDIT_TOOL::Trim( const TOOL_EVENT& aEvent )
++std::vector<const BOARD_ITEM*> GRAPHIC_EDIT_TOOL::RUN::collectBoundaries( const BOX2I&     aQueryBounds,
++                                                                          const PCB_SHAPE& aSource ) const
+ {
+-    return runInteractive( aEvent,
+-                           { .m_NoResult = _( "Nothing crosses the shape here." ),
+-                             .m_CommitDescription = _( "Trim Shape" ),
+-                             .m_Accepts = IsGraphicTrimSource,
+-                             .m_SuppressedSnaps = { SNAP_CANDIDATE_SUBTYPE::INTERSECTION,
+-                                                    SNAP_CANDIDATE_SUBTYPE::CONSTRUCTED_POINT },
+-                             .m_PreviewLayer = LAYER_DRC_ERROR,
+-                             .m_QueryBounds = nullptr,
+-                             .m_Plan = GRAPHIC_TRIM_PLANNER::Plan } );
++    std::set<const BOARD_ITEM*>    seen;
++    std::vector<const BOARD_ITEM*> boundaries;
++    const PCB_LAYER_ID             layer = aSource.GetLayer();
++    KIGFX::VIEW*                   view = m_tool.view();
++
++    // Selectable() is asked for visibility only, because we do want to include footprint graphics,
++    // even though the board editor will not consider them selectable.  Similarly, we also ignore
++    // the currently entered group (if any).  Selectable() is the costliest test, so it goes last.
++    view->Query( aQueryBounds,
++                 [&]( KIGFX::VIEW_ITEM* aViewItem )
++                 {
++                     if( !aViewItem->IsBOARD_ITEM() )
++                         return true;
++
++                     BOARD_ITEM* item = static_cast<BOARD_ITEM*>( aViewItem );
++
++                     if( item != &aSource
++                             && item->GetLayer() == layer
++                             && GraphicEditShape( item )
++                             && view->IsVisible( item )
++                             && m_tool.m_selectionTool->Selectable( item, true /* checkVisibilityOnly */ )
++                             && seen.insert( item ).second )
++                     {
++                         boundaries.push_back( item );
++                     }
++
++                     return true;
++                 } );
++
++    return boundaries;
+ }
+ 
+ 
+-int GRAPHIC_EDIT_TOOL::runInteractive( const TOOL_EVENT& aEvent, const OPERATION& aOperation )
++PCB_SHAPE* GRAPHIC_EDIT_TOOL::RUN::update( const VECTOR2I& aPointer )
+ {
+-    PCB_PICKER_TOOL*         picker = m_toolMgr->GetTool<PCB_PICKER_TOOL>();
+-    KIGFX::CONSTRUCTION_GEOM preview;
+-    HOVER_PICKER             hover( m_toolMgr );
+-    bool                     done = false;
++    PCB_SHAPE* source = hoveredSource( aPointer );
+ 
+-    // Nothing is picked up front, so a leftover selection would only be a distraction.
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    m_preview.ClearDrawables();
++    m_result = {};
++
++    if( !source )
++    {
++        m_hover.ClearBrightening();
++        m_tool.view()->Update( &m_preview );
++        return nullptr;
++    }
+ 
+-    // Only bounds the extension ray.  A snapshot is enough if the board grows.
+-    const BOX2I worldBounds = board()->GetBoundingBox();
++    BOX2I queryBounds = source->GetBoundingBox();
+ 
+-    // A locked shape is still hovered.  The planner refuses it by name, which tells the user
+-    // more than nothing lighting up.
+-    auto hoveredSource =
+-            [&]( const VECTOR2I& aPointer ) -> PCB_SHAPE*
+-            {
+-                auto accepts =
+-                        [&]( BOARD_ITEM& aItem )
+-                        {
+-                            const PCB_SHAPE* shape = GraphicEditShape( &aItem );
++    if( m_operation.m_QueryBounds )
++    {
++        BOX2I rayBounds = m_worldBounds;
+ 
+-                            return shape && aOperation.m_Accepts( *shape );
+-                        };
++        rayBounds.Merge( queryBounds );
++        queryBounds = m_operation.m_QueryBounds( *source, aPointer, rayBounds );
++    }
+ 
+-                return static_cast<PCB_SHAPE*>( hover.Pick( aPointer, accepts, outlineProximity ) );
+-            };
++    if( !queryBounds.IsValid() )
++    {
++        m_hover.BrightenOnly( { source } );
++        m_tool.view()->Update( &m_preview );
++        return source;
++    }
+ 
+-    auto collectBoundaries =
+-            [&]( const BOX2I& aQueryBounds, const PCB_SHAPE& aSource )
+-            {
+-                std::set<const BOARD_ITEM*>    seen;
+-                std::vector<const BOARD_ITEM*> boundaries;
+-                const PCB_LAYER_ID             layer = aSource.GetLayer();
+-
+-                // Selectable() is asked for visibility only, because we do want to include footprint graphics,
+-                // even though the board editor will not consider them selectable.  Similarly, we also ignore
+-                // the currently entered group (if any).  Selectable() is the costliest test, so it goes last.
+-                view()->Query( aQueryBounds,
+-                               [&]( KIGFX::VIEW_ITEM* aViewItem )
+-                               {
+-                                   if( !aViewItem->IsBOARD_ITEM() )
+-                                       return true;
+-
+-                                   BOARD_ITEM* item = static_cast<BOARD_ITEM*>( aViewItem );
+-
+-                                   if( item != &aSource
+-                                           && item->GetLayer() == layer
+-                                           && GraphicEditShape( item )
+-                                           && view()->IsVisible( item )
+-                                           && m_selectionTool->Selectable( item, true /* checkVisibilityOnly */ )
+-                                           && seen.insert( item ).second )
+-                                   {
+-                                       boundaries.push_back( item );
+-                                   }
+-
+-                                   return true;
+-                               } );
+-
+-                return boundaries;
+-            };
++    std::vector<const BOARD_ITEM*> candidates = collectBoundaries( queryBounds, *source );
+ 
+-    auto resetPreview =
+-            [&]()
+-            {
+-                hover.ClearBrightening();
+-                preview.ClearDrawables();
+-                view()->Update( &preview );
+-            };
++    m_result = m_operation.m_Plan( *source, aPointer, candidates );
+ 
+-    // Returns the source it planned against, so the click handler can commit to the same one.
+-    auto updatePreview =
+-            [&]( const VECTOR2I& aPointer, GRAPHIC_EDIT_RESULT& aResult ) -> PCB_SHAPE*
+-            {
+-                PCB_SHAPE* source = hoveredSource( aPointer );
++    // The shape under the pointer is worth marking whether or not it can be edited here.
++    std::vector<BOARD_ITEM*> lit{ source };
+ 
+-                preview.ClearDrawables();
++    if( m_result )
++    {
++        const std::vector<GRAPHIC_EDIT_GEOMETRY>& shown = m_result.m_Preview.empty() ? m_result.m_Geometry
++                                                                                     : m_result.m_Preview;
+ 
+-                if( !source )
+-                {
+-                    aResult = {};
+-                    hover.ClearBrightening();
+-                    view()->Update( &preview );
+-                    return nullptr;
+-                }
++        for( const GRAPHIC_EDIT_GEOMETRY& geometry : shown )
++            m_preview.AddDrawable( drawable( geometry ), false, 4 );
+ 
+-                BOX2I queryBounds = source->GetBoundingBox();
++        for( const BOARD_ITEM* boundary : m_result.m_Boundaries )
++            lit.push_back( const_cast<BOARD_ITEM*>( boundary ) );
++    }
+ 
+-                if( aOperation.m_QueryBounds )
+-                {
+-                    BOX2I rayBounds = worldBounds;
++    m_hover.BrightenOnly( lit );
++    m_tool.view()->Update( &m_preview );
++    return source;
++}
+ 
+-                    rayBounds.Merge( queryBounds );
+-                    queryBounds = aOperation.m_QueryBounds( *source, aPointer, rayBounds );
+-                }
+ 
+-                if( !queryBounds.IsValid() )
+-                {
+-                    aResult = {};
+-                    hover.BrightenOnly( { source } );
+-                    view()->Update( &preview );
+-                    return source;
+-                }
++wxString GRAPHIC_EDIT_TOOL::RUN::Click( const VECTOR2I& aPointer )
++{
++    PCB_SHAPE* source = update( aPointer );
+ 
+-                std::vector<const BOARD_ITEM*> candidates = collectBoundaries( queryBounds, *source );
++    if( !source )
++        return wxEmptyString;
+ 
+-                aResult = aOperation.m_Plan( *source, aPointer, candidates );
++    if( !m_result )
++        return refusalMessage( m_result.m_Refusal, m_operation.m_NoResult );
+ 
+-                // The shape under the pointer is worth marking whether or not it can be edited here.
+-                std::vector<BOARD_ITEM*> lit{ source };
++    // The commit may free the source, so let go of it first.
++    Reset();
+ 
+-                if( aResult )
+-                {
+-                    const std::vector<GRAPHIC_EDIT_GEOMETRY>& shown = aResult.m_Preview.empty() ? aResult.m_Geometry
+-                                                                                                : aResult.m_Preview;
++    const std::vector<GRAPHIC_EDIT_GEOMETRY> geometry = m_result.m_Geometry;
++    std::unique_ptr<BOARD_COMMIT>            commit = m_tool.makeCommit();
+ 
+-                    for( const GRAPHIC_EDIT_GEOMETRY& geometry : shown )
+-                        preview.AddDrawable( drawable( geometry ), false, 4 );
++    if( geometry.empty() )
++    {
++        commit->Remove( source );
++    }
++    else
++    {
++        std::vector<PCB_SHAPE*> pieces;
+ 
+-                    for( const BOARD_ITEM* boundary : aResult.m_Boundaries )
+-                        lit.push_back( const_cast<BOARD_ITEM*>( boundary ) );
+-                }
++        // Duplicate off the untouched source, before its own geometry is replaced.
++        for( size_t i = 1; i < geometry.size(); i++ )
++        {
++            PCB_SHAPE* piece = static_cast<PCB_SHAPE*>( source->Duplicate( true, commit.get() ) );
+ 
+-                hover.BrightenOnly( lit );
+-                view()->Update( &preview );
+-                return source;
+-            };
++            piece->ClearSelected();
++            pieces.push_back( piece );
++        }
+ 
+-    KIGFX::RENDER_SETTINGS* settings = view()->GetPainter()->GetSettings();
+-    KIGFX::COLOR4D          previewColor = settings->GetLayerColor( aOperation.m_PreviewLayer );
++        commit->Modify( source );
++        applyGeometry( *source, geometry.front() );
+ 
+-    // The borrowed colour is not always a good choice.  Compare with the background.
+-    if( view()->GetGAL()->GetClearColor().Distance( previewColor ) < 0.5 )
+-        previewColor.Invert();
++        for( size_t i = 0; i < pieces.size(); i++ )
++        {
++            applyGeometry( *pieces[i], geometry[i + 1] );
++            commit->Add( pieces[i] );
++        }
++    }
++
++    commit->Push( m_operation.m_CommitDescription );
++
++    update( aPointer );
++    return wxEmptyString;
++}
+ 
+-    preview.SetColor( previewColor );
++
++GRAPHIC_EDIT_TOOL::GRAPHIC_EDIT_TOOL() :
++        PCB_TOOL_BASE( "pcbnew.GraphicEdit" )
++{
++}
++
++
++GRAPHIC_EDIT_TOOL::~GRAPHIC_EDIT_TOOL() = default;
++
++
++bool GRAPHIC_EDIT_TOOL::Init()
++{
++    m_selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
++
++    // Menu entries live in EDIT_TOOL's Shape Modification submenu.
++
++    return true;
++}
++
++
++GRAPHIC_EDIT_TOOL::OPERATION GRAPHIC_EDIT_TOOL::extendOperation()
++{
++    return { .m_NoResult = _( "There is nothing to reach in that direction." ),
++             .m_CommitDescription = _( "Extend Line or Arc" ),
++             .m_Accepts = IsGraphicExtendSource,
++             .m_PreviewLayer = LAYER_AUX_ITEMS,
++             .m_QueryBounds = GRAPHIC_EXTEND_PLANNER::QueryBounds,
++             .m_Plan = GRAPHIC_EXTEND_PLANNER::Plan };
++}
++
++
++GRAPHIC_EDIT_TOOL::OPERATION GRAPHIC_EDIT_TOOL::trimOperation()
++{
++    return { .m_NoResult = _( "Nothing crosses the shape here." ),
++             .m_CommitDescription = _( "Trim Shape" ),
++             .m_Accepts = IsGraphicTrimSource,
++             .m_SuppressedSnaps = { SNAP_CANDIDATE_SUBTYPE::INTERSECTION,
++                                    SNAP_CANDIDATE_SUBTYPE::CONSTRUCTED_POINT },
++             .m_PreviewLayer = LAYER_DRC_ERROR,
++             .m_QueryBounds = nullptr,
++             .m_Plan = GRAPHIC_TRIM_PLANNER::Plan };
++}
++
++
++int GRAPHIC_EDIT_TOOL::Extend( const TOOL_EVENT& aEvent )
++{
++    return runInteractive( aEvent, extendOperation() );
++}
++
++
++int GRAPHIC_EDIT_TOOL::Trim( const TOOL_EVENT& aEvent )
++{
++    return runInteractive( aEvent, trimOperation() );
++}
++
++
++std::unique_ptr<BOARD_COMMIT> GRAPHIC_EDIT_TOOL::makeCommit()
++{
++    return m_hostCommits ? m_hostCommits() : std::make_unique<BOARD_COMMIT>( this );
++}
++
++
++void GRAPHIC_EDIT_TOOL::HostStart( bool aTrim )
++{
++    HostStop();
++
++    // Nothing is picked up front, so a leftover selection would only be a distraction.
++    m_selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
++    m_selectionTool->ClearSelection();
++    m_hostRun = std::make_unique<RUN>( *this, aTrim ? trimOperation() : extendOperation() );
++}
++
++
++void GRAPHIC_EDIT_TOOL::HostStop()
++{
++    m_hostRun.reset();
++}
++
++
++void GRAPHIC_EDIT_TOOL::HostMotion( const VECTOR2I& aPointer )
++{
++    if( m_hostRun )
++        m_hostRun->Motion( aPointer );
++}
++
++
++wxString GRAPHIC_EDIT_TOOL::HostClick( const VECTOR2I& aPointer )
++{
++    return m_hostRun ? m_hostRun->Click( aPointer ) : wxString();
++}
++
++
++int GRAPHIC_EDIT_TOOL::runInteractive( const TOOL_EVENT& aEvent, const OPERATION& aOperation )
++{
++    PCB_PICKER_TOOL* picker = m_toolMgr->GetTool<PCB_PICKER_TOOL>();
++    bool             done = false;
++
++    // Nothing is picked up front, so a leftover selection would only be a distraction.
++    m_toolMgr->RunAction( ACTIONS::selectionClear );
++
++    RUN run( *this, aOperation );
+ 
+     Activate();
+ 
+@@ -322,7 +469,6 @@ int GRAPHIC_EDIT_TOOL::runInteractive( const TOOL_EVENT& aEvent, const OPERATION
+     // Without this the committing click also selects, which cancels the picker.
+     frame()->PushTool( aEvent );
+ 
+-    view()->Add( &preview );
+     picker->SetCursor( KICURSOR::BULLSEYE );
+ 
+     // Snapping on is what makes the picker honour the modifiers that turn it off again, so
+@@ -336,69 +482,25 @@ int GRAPHIC_EDIT_TOOL::runInteractive( const TOOL_EVENT& aEvent, const OPERATION
+     picker->SetMotionHandler(
+             [&]( const VECTOR2D& aPointer )
+             {
+-                GRAPHIC_EDIT_RESULT result;
+-
+-                updatePreview( aPointer, result );
++                run.Motion( aPointer );
+             } );
+     picker->SetClickHandler(
+             [&]( const VECTOR2D& aPointer )
+             {
+-                GRAPHIC_EDIT_RESULT result;
+-                PCB_SHAPE*          source = updatePreview( aPointer, result );
+-
+-                if( !source )
+-                    return true;
+-
+-                if( !result )
+-                {
+-                    frame()->ShowInfoBarError( refusalMessage( result.m_Refusal, aOperation.m_NoResult ) );
+-                    return true;
+-                }
+-
+-                // The commit may free the source, so let go of it first.
+-                hover.ClearBrightening();
+-                preview.ClearDrawables();
+-                view()->Update( &preview );
+-
+-                BOARD_COMMIT commit( this );
+-
+-                if( result.m_Geometry.empty() )
+-                {
+-                    commit.Remove( source );
+-                }
+-                else
+-                {
+-                    std::vector<PCB_SHAPE*> pieces;
+-
+-                    // Duplicate off the untouched source, before its own geometry is replaced.
+-                    for( size_t i = 1; i < result.m_Geometry.size(); i++ )
+-                    {
+-                        PCB_SHAPE* piece = static_cast<PCB_SHAPE*>( source->Duplicate( true, &commit ) );
+-
+-                        piece->ClearSelected();
+-                        pieces.push_back( piece );
+-                    }
+-
+-                    commit.Modify( source );
+-                    applyGeometry( *source, result.m_Geometry.front() );
+-
+-                    for( size_t i = 0; i < pieces.size(); i++ )
+-                    {
+-                        applyGeometry( *pieces[i], result.m_Geometry[i + 1] );
+-                        commit.Add( pieces[i] );
+-                    }
+-                }
+-
+-                commit.Push( aOperation.m_CommitDescription );
+-
+-                updatePreview( aPointer, result );
++                if( wxString why = run.Click( aPointer ); !why.IsEmpty() )
++                    frame()->ShowInfoBarError( why );
++
+                 return true;
+             } );
+-    picker->SetCancelHandler( resetPreview );
++    picker->SetCancelHandler(
++            [&]()
++            {
++                run.Reset();
++            } );
+     picker->SetFinalizeHandler(
+             [&]( const int& )
+             {
+-                resetPreview();
++                run.Reset();
+                 done = true;
+             } );
+     m_toolMgr->RunAction( ACTIONS::pickerSubTool );
+@@ -416,8 +518,6 @@ int GRAPHIC_EDIT_TOOL::runInteractive( const TOOL_EVENT& aEvent, const OPERATION
+     }
+ 
+     picker->ClearHandlers();
+-    resetPreview();
+-    view()->Remove( &preview );
+     frame()->PopTool( aEvent );
+     return 0;
+ }
+diff --git a/pcbnew/tools/graphic_edit_tool.h b/pcbnew/tools/graphic_edit_tool.h
+index 815acdf07401a141e842a388037f96abccaad9d1..5f85e8a1bfe02463353e7eab4c9e054ca1a61ed5 100644
+--- a/pcbnew/tools/graphic_edit_tool.h
++++ b/pcbnew/tools/graphic_edit_tool.h
+@@ -24,19 +24,39 @@
+ #include <tools/graphic_edit.h>
+ #include <tools/pcb_tool_base.h>
+ 
++#include <functional>
++#include <memory>
+ #include <set>
+ 
++class BOARD_COMMIT;
+ class PCB_SELECTION_TOOL;
+ 
+ class GRAPHIC_EDIT_TOOL : public PCB_TOOL_BASE
+ {
+ public:
+     GRAPHIC_EDIT_TOOL();
++    ~GRAPHIC_EDIT_TOOL() override;
+ 
+     bool Init() override;
+     int  Extend( const TOOL_EVENT& aEvent );
+     int  Trim( const TOOL_EVENT& aEvent );
+ 
++    /// A host without a frame or an event loop gives the tool its commits, and drives it one step at a time.
++    void SetHostCommitFactory( std::function<std::unique_ptr<BOARD_COMMIT>()> aCommits )
++    {
++        m_hostCommits = std::move( aCommits );
++    }
++
++    /// Start trimming, or extending.
++    void HostStart( bool aTrim );
++    void HostStop();
++    bool HostRunning() const { return m_hostRun != nullptr; }
++
++    void HostMotion( const VECTOR2I& aPointer );
++
++    /// Returns why the click did nothing (what the info bar would say), or an empty string.
++    wxString HostClick( const VECTOR2I& aPointer );
++
+ private:
+     /**
+      * What one edit operation gives the shared interactive loop.
+@@ -66,10 +86,20 @@ private:
+                                          const std::vector<const BOARD_ITEM*>& aBoundaries );
+     };
+ 
++    class RUN;
++
++    static OPERATION extendOperation();
++    static OPERATION trimOperation();
++
++    /// A commit for the tool's own edits: the host's, or the edit frame's.
++    std::unique_ptr<BOARD_COMMIT> makeCommit();
++
+     int  runInteractive( const TOOL_EVENT& aEvent, const OPERATION& aOperation );
+     void setTransitions() override;
+ 
+-    PCB_SELECTION_TOOL* m_selectionTool = nullptr;
++    PCB_SELECTION_TOOL*                            m_selectionTool = nullptr;
++    std::function<std::unique_ptr<BOARD_COMMIT>()> m_hostCommits;
++    std::unique_ptr<RUN>                           m_hostRun;
+ };
+ 
+ #endif

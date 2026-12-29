@@ -73,7 +73,7 @@ export class MoveCommands {
     const { tool, picker } = this.d;
     const a = await tool.forAction("move");
     if (!a?.items?.length) return;
-    const p = await picker.pick("point", "Click the point to hold the selection by.");
+    const p = await picker.pick("point", "Click the reference point to hold the selection by.");
     if (p) await tool.follow(a.items, !!a.hover, { origin: [p.x, p.y] });
     else await tool.endAction(!!a.hover);
   }
@@ -89,9 +89,9 @@ export class MoveCommands {
       await tool.select([kiid]);
       const { info } = await client.request("sharedcopper.edit.v1.ItemInfo", { kiid });
       if (!info) continue;
-      hint.show(`Click to place ${info.reference || "the item"} (${i + 1} of ${items.length}). Tab skips it, and Esc stops.`, {
-        Skip: () => tool.skip(),
-        Stop: () => tool.cancel(),
+      hint.show(`Click to place ${info.reference || "the item"} (${i + 1} of ${items.length}).`, {
+        Skip: { key: "Tab", run: () => tool.skip() },
+        Stop: { key: "Esc", run: () => tool.cancel() },
       });
       if ((await tool.follow([kiid], false, { origin: "item" })) === "cancelled") break;
     }
@@ -105,7 +105,7 @@ export class MoveCommands {
     const a = await tool.forAction("pack");
     if (!a) return;
     if (a.items?.length) return void (await tool.follow(a.items, !!a.hover, { pack: true }));
-    if (!a.lockedFiltered) status("Select the footprints to pack first.");
+    if (!a.lockedFiltered) status("Select two or more footprints to pack.");
     await tool.endAction(!!a.hover);
   }
 
@@ -116,7 +116,7 @@ export class MoveCommands {
     const r = await tool.command("grabUnconnected");
     if (!r || r.pending) return;
     if (r.selection.length && r.selection.join() !== before) await this.moveIndividually();
-    else status("Nothing here has a connection left to route.");
+    else status("Nothing selected has an unrouted connection.");
   }
 
   /** BOARD_EDITOR_CONTROL's Get and Move Footprint: one found by its reference. */
@@ -135,7 +135,7 @@ export class MoveCommands {
     const { tool, picker, status } = this.d;
     const a = await tool.forAction("copy");
     if (!a?.items?.length) return;
-    const p = await picker.pick("point", "Click the point that a paste puts at the pointer.");
+    const p = await picker.pick("point", "Click the reference point. When you paste, this point lands at the pointer.");
     if (p) {
       const r = await tool.copyItems(a.items, p);
       if (r.ok) tool.sayCopied(r.count);
@@ -151,7 +151,7 @@ export class MoveCommands {
     if (!a?.items?.length) return;
     const kiids = a.items;
     const p = await picker.pick("point", "Click the first point of the mirror line.");
-    const q = p && (await picker.pick("point", "Click the second point of the mirror line. Ctrl keeps it at 45° steps.", { from: p, angle45: true }));
+    const q = p && (await picker.pick("point", "Click the second point of the mirror line. Hold Ctrl for 45° steps.", { from: p, angle45: true }));
     if (p && q) {
       const r = await session.edit(() => client.request("sharedcopper.edit.v1.MirrorLine", { kiids, from: [p.x, p.y], to: [q.x, q.y] }));
       if (!r.ok) status(`Can't mirror: ${r.error}`);
@@ -179,8 +179,8 @@ class GetFootprintDialog {
       this.byName.set(name, f);
     }
     const names = [...this.byName.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    this.pick = new Combo("Footprint", names, "", () => this.shell.form.requestSubmit());
-    this.shell.body.replaceChildren(this.pick.el, h("p", { className: "dlg-note", text: "It follows the pointer until you click to place it." }));
+    this.pick = new Combo("Footprint", names, "", () => this.shell.form.requestSubmit(), "Type a reference, such as R1");
+    this.shell.body.replaceChildren(this.pick.el, h("p", { className: "dlg-note", text: "The footprint follows the pointer until you click to place it." }));
     this.shell.open();
     return (await this.shell.closed()) === "ok" ? this.taken : null;
   }

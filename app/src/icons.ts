@@ -95,6 +95,7 @@ export const ICONS = {
   redo: line("M11.8 6H6a3.75 3.75 0 0 0 0 7.5h3.2M9.3 3.3 12 6 9.3 8.7"),
   cut: ring(4.4, 12, 1.9) + ring(11.6, 12, 1.9) + line("M5.5 10.4 11.2 2.5M10.5 10.4 4.8 2.5"),
   copy: DUPLICATE,
+  copyReference: DUPLICATE + dot(9.5, 9.5, 1.4),
   paste: box(3, 3.3, 10, 10.7, 1.4) + line("M6 3.3V2.6a.6.6 0 0 1 .6-.6h2.8a.6.6 0 0 1 .6.6v.7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1M5.8 8h4.4M5.8 11h4.4"),
   pasteSpecial: box(3, 3.3, 10, 10.7, 1.4) + line("M6 3.3V2.6a.6.6 0 0 1 .6-.6h2.8a.6.6 0 0 1 .6.6v.7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1M5.4 7.9h5.2M5.4 11.1h5.2") + dot(9.1, 7.9, 1.4) + dot(6.9, 11.1, 1.4),
   duplicate: DUPLICATE + line("M9.5 7.8v3.4M7.8 9.5h3.4"),
@@ -128,6 +129,9 @@ export const ICONS = {
   justifyCenter: line("M2.5 4h11M4.8 8h6.4M3.5 12h9"),
   justifyRight: line("M2.5 4h11M7 8h6.5M4.5 12h9"),
   fillet: line("M2.5 13.8V9a6.5 6.5 0 0 1 6.5-6.5h4.8") + `<path d="M2.5 6V2.5H6" ${DASH}/>`,
+  // A line cut off at the one it crosses, and one that goes on to the next
+  trim: line("M10 2v12M10 8h4") + `<path d="M2 8h8" ${DASH}/>`,
+  extend: line("M13 2v12M2 8h4.6M9.2 5.8 11.4 8 9.2 10.2") + `<path d="M6.6 8h4.8" ${DASH}/>`,
   breakWire: line("M2 12.2 8 5l6 7.2") + dot(8, 5, 2),
   sliceWire: line("M1.8 8h4.4M9.8 8h4.4M9.4 3.2 6.6 12.8"),
   repeat: line("M2.8 7.6V6.5a2 2 0 0 1 2-2h7.9M10.4 2.2l2.3 2.3-2.3 2.3M13.2 8.4v1.1a2 2 0 0 1-2 2H3.3M5.6 9.2l-2.3 2.3 2.3 2.3"),

@@ -185,38 +185,40 @@ Right-click an item and open **Select**:
 
 ### Move
 
-Press `M` to move the selection, or the item under the pointer, without holding the button. It follows the pointer until
-you click to place it. `Esc` puts it back. An item is held by its point nearest to the pointer, such as a pad, a corner,
-or its middle, and that point lands on the grid.
+Press `M` to move the selection, or the item under the pointer, without holding the mouse button. It follows the pointer
+until you click to place it. `Esc` puts it back. An item is held by its point nearest to the pointer, such as a pad, a
+corner, or its center, and that point lands on the grid.
 
 The other ways to move are under **Move** in the right-click menu. In each, the items follow the pointer until you click:
 
-- **Move with Reference…**: click a point first, and the selection is held by it.
+- **Move with Reference…**: click a reference point first to hold the selection by.
 - **Move Individually**: places the selected items one after another, in the order you selected them. `Tab` skips an item.
   `Esc` stops: the item you were moving goes back, and those already placed stay.
 - **Pack and Move Footprints** (`P`): puts the selected footprints close together and moves them as one.
 - **Grab Nearest Unconnected Footprints** (`Shift+O`): takes the nearest footprints with unrouted connections to the
   selected ones, and moves them one after another.
-- **Get and Move Footprint…** (`T`): choose a footprint by its reference, wherever it is on the board. Right-click empty
-  space to find it in the menu.
+
+**Get and Move Footprint…** (`T`) picks up a footprint by its reference, wherever it is on the board. It's also in the
+menu when you right-click empty space.
 
 **Snap to**, in the **Selection Filter** panel, sets what a move can snap to besides the grid:
 
 - **Pads**, **Tracks**, and **Graphics**: the points of these items on the active layer, or on every layer with **All
   layers**.
-- **Alignment guides**: lines a footprint up with the edges, middles, and pads of others on its side of the board, or
+- **Alignment guides**: lines a footprint up with the edges, centers, and pads of others on its side of the board, or
   puts the same gap between them. A line shows what it is aligned with. This can place it off the grid.
 
-While you move, hold `Shift` to snap only to the grid, or `Ctrl` to leave the grid. This browser remembers what you turn on.
+This browser remembers your **Snap to** choices. While you move, hold `Shift` to snap only to the grid, or `Ctrl` to move
+off the grid.
 
-To copy items by a point you choose, right-click them and choose **Copy with Reference…**. When you paste, that point is
-at the pointer.
+To copy items by a point you choose, right-click them and choose **Copy with Reference…**. When you paste, that point
+lands at the pointer.
 
 ### Change what is selected
 
 These commands are in the right-click menu when they fit what is selected. Each is one undoable change.
 
-- **Mirror Horizontally** and **Mirror Vertically**: around the middle of the selection. Footprints can't be mirrored on
+- **Mirror Horizontally** and **Mirror Vertically**: around the center of the selection. Footprints can't be mirrored on
   a board: flip them with `F`.
 - **Mirror About a Line…**: click two points of the line. Hold `Ctrl` to keep it at a multiple of 45°.
 - **Swap Positions** (`Alt+S`): two items change places. With more, each goes to the next one's place.
@@ -231,8 +233,13 @@ These commands are in the right-click menu when they fit what is selected. Each 
 | **Extend Lines to Meet** | Lengthens two lines to the point where they cross |
 | **Heal Shapes…** | Closes the small gaps between the ends of lines and arcs |
 | **Simplify Polygons…** | Removes corners that hardly change the outline |
+| **Trim Shape** | Removes the part of a shape you click, up to where other shapes cross it |
+| **Extend Line or Arc** | Lengthens the end you click until it reaches the next shape |
 | **Merge Polygons**, **Intersect Polygons** | Makes one polygon of them all, or of the area they share |
 | **Subtract Polygons** | Cuts the others out of the one you selected last |
+
+**Trim Shape** and **Extend Line or Arc** are also in the **Draw** menu. Point at a shape to see what a click will change.
+They stay on, so you can click one shape after another. Press `Esc` when you're done. Only shapes on the same layer count.
 
 **Create from Selection** makes something new from what is selected:
 
@@ -380,7 +387,7 @@ A via in the current size follows the pointer, and the card at the bottom of the
 drill; `'` / `\` step through the pre-defined via sizes. Each click places one via and readies the next.
 
 - The via snaps to the grid and to nearby tracks, pads, and copper shapes, as **Magnetic items** in KiCad. Hold
-  `Shift` to skip the item snapping, or `Ctrl` to ignore the grid.
+  `Shift` to skip the item snapping, or `Ctrl` to move off the grid.
 - It takes the net of the track, pad, or copper shape it snaps to; in empty space it has no net. A via snapped to a
   track splits the track there.
 - On a zone fill and nothing else, it takes the zone's net. Over overlapping fills of different nets, the
@@ -575,7 +582,7 @@ shape is in progress, **Delete Last Point** (`Backspace`), **Close Outline** (po
 elliptical arcs, and Bézier curves), plus **Cancel** (`Esc`; reads **Done** when nothing is in progress).
 
 Shapes snap to the grid, to other items' points, and (for lines, arcs, polygons, and curves) to 45° angles. Hold
-`Shift` to disable snapping to other items' points. Hold `Ctrl` to leave the grid and free angles (for rectangles,
+`Shift` to disable snapping to other items' points. Hold `Ctrl` to move off the grid and free angles (for rectangles,
 circles, ellipses, and elliptical arcs, which are free by default, holding `Ctrl` constrains to 45°).
 
 Selecting any drawn shape shows pcbnew's edit handles on the canvas. Drag a handle to reshape it (joined shapes with
