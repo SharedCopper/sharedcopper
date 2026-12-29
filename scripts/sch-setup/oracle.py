@@ -23,11 +23,12 @@ cli, cli_lib, harness, sync, work, boards = sys.argv[1], sys.argv[2], sys.argv[3
 failed = False
 
 # Which settings object holds each page in the project file (the net chains and embedded files are the
-# root sheet file's)
+# root sheet file's; the page settings are every sheet file's, and the drawing sheet's name the project's)
 OWNERS = {"sch-formatting": ["schematic"], "annotation": ["schematic"], "symbol-parity": ["schematic"],
           "erc-severities": ["erc"], "erc-pin-map": ["erc"], "field-templates": [], "net-settings": ["net_settings"],
           "bus-aliases": [], "text-variables": []}
-SHEET_PAGES = ("net-chains", "embedded-files")
+SHEET_PAGES = ("net-chains", "embedded-files", "sch-page")
+TITLE_KEYS = {"title": "title", "date": "date", "rev": "rev", "company": "company"}
 
 
 def leaves(value, at=()):
@@ -124,6 +125,19 @@ for pcb in boards:
     fonts = pages["embedded-files"]["embedded_fonts"]
     if ("(embedded_fonts yes)" in root) != fonts:
         sheet_missing.append(f"embedded_fonts {fonts}")
+
+    # Every sheet file's paper and title block, and the project's drawing sheet
+    page = pages["sch-page"]
+    if pro.get("schematic", {}).get("page_layout_descr_file", "") != page["drawing_sheet"]:
+        sheet_missing.append(f"drawing sheet {page['drawing_sheet']}")
+    for rel, sheet in page["sheets"].items():
+        text = open(os.path.join(final_dir, rel), encoding="utf-8").read()
+        want = [f'(paper "{sheet["paper"]["type"]}"']
+        for k, v in sheet["title_block"].items():
+            quoted = json.dumps(v, ensure_ascii=False)
+            if v:
+                want.append(f"({TITLE_KEYS[k]} {quoted})" if k in TITLE_KEYS else f"(comment {k.split('_')[1]} {quoted})")
+        sheet_missing += [f"{rel} {w}" for w in want if w not in text]
     print(f"  root sheet: {len(pages['net-chains']['chains'])} net chains, {len(files)} embedded files, "
           f"embedded fonts {'on' if fonts else 'off'}: {'as the last state' if not sheet_missing else 'MISSING ' + ', '.join(sheet_missing)}")
     failed |= bool(sheet_missing)
