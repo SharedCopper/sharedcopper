@@ -42,12 +42,12 @@ export const embeddedName = (file: string) => (file.startsWith(EMBED) ? file.sli
 export function modelSource(file: string, { project, board }: ModelPlace, embedded?: Embedded): ModelSource {
   const library = (path: string): ModelSource => ({ url: `/api/models3d/${path.split("/").map(encodeURIComponent).join("/")}`, library: true, path });
   const own = (path: string | null): ModelSource => {
-    if (path === null) return { problem: "It is outside the project's folder" };
-    if (!project) return { problem: "This board isn't in a project, so its own model files aren't here" };
+    if (path === null) return { problem: "The path points outside the project's folder" };
+    if (!project) return { problem: `This ${board ? "board" : "library"} isn't in a project, so it has no model files of its own` };
     return { url: `/api/projects/${encodeURIComponent(project)}/models3d?path=${encodeURIComponent(path)}`, library: false, path };
   };
   if (file.startsWith(EMBED)) {
-    if (!embedded || !board) return { problem: "Neither the footprint nor the board has a file of this name embedded" };
+    if (!embedded || !board) return { problem: `This embedded file isn't in the footprint${board ? " or the board" : ""}` };
     const query = new URLSearchParams({ footprint: embedded.footprint, name: file.slice(EMBED.length), v: embedded.hash });
     return { url: `/api/boards/${encodeURIComponent(board)}/models3d?${query}`, library: false };
   }
@@ -56,10 +56,10 @@ export function modelSource(file: string, { project, board }: ModelPlace, embedd
     const path = within(named[2]);
     if (named[1] === "KIPRJMOD") return own(path);
     if (!LIBRARY_VAR.test(named[1])) return { problem: `The path variable ${named[1]} isn't set here` };
-    if (path === null || path.split("/").length !== 2) return { problem: "KiCad's 3D model library has no such model" };
+    if (path === null || path.split("/").length !== 2) return { problem: "This model isn't in KiCad's 3D model library" };
     return library(path);
   }
-  if (/^(?:[A-Za-z]:|[/\\]|~)/.test(file)) return { problem: "It is a file on someone's computer" };
+  if (/^(?:[A-Za-z]:|[/\\]|~)/.test(file)) return { problem: "A path on someone's computer can't be opened here. Embed the file, or add it to the project" };
   const path = within(file);
   // (as KiCad's older boards name them: a path in the library, with nothing before it)
   if (path && /^[^/]+\.3dshapes\/[^/]+$/.test(path)) return library(path);

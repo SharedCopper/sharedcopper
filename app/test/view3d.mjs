@@ -862,7 +862,7 @@ try {
     await openFor(vera, id);
     const looks = await ev(vera, () => {
       const d = document.querySelector("#board-models");
-      return { off: [...d.querySelectorAll(".models-form input:not([hidden]), .models-form .fp-model button, .models-form .props-actions button")].every((e) => e.disabled), buttons: [...d.querySelectorAll(".dlg-actions button")].map((b) => b.textContent) };
+      return { off: [...d.querySelectorAll(".models-form input:not([hidden]), .models-form .switch")].every((e) => e.disabled) && ![...d.querySelectorAll(".props-actions button, .fp-model-file button")].some((e) => e.checkVisibility()), buttons: [...d.querySelectorAll(".dlg-actions button")].map((b) => b.textContent) };
     });
     await vera.page.screenshot({ path: join(out, "models-viewer.png") });
 

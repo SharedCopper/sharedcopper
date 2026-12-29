@@ -55,7 +55,7 @@ function fetchModel(url: string): Promise<FetchedModel> {
 async function get(url: string): Promise<FetchedModel> {
   try {
     const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}file=1`);
-    if (res.status === 404) return { problem: url.startsWith("/api/projects/") ? "The file isn't in the project. Add it with Update Files…" : "KiCad's 3D model library has no such model" };
+    if (res.status === 404) return { problem: url.startsWith("/api/projects/") ? "The file isn't in the project. Add it with Update Files… in the project's ⋯ menu" : "This model isn't in KiCad's 3D model library" };
     if (!res.ok) return { problem: ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `It couldn't be downloaded (HTTP ${res.status})` };
     const name = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get("Content-Disposition") ?? "");
     return { name: name ? decodeURIComponent(name[1]) : url, data: new Uint8Array(await res.arrayBuffer()) };

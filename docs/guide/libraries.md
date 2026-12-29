@@ -418,9 +418,9 @@ Click **Footprint Properties…** for everything about the footprint as a whole:
 - **Layers** sets a custom stackup (for a footprint that needs certain copper or user layers) and private layers.
   What's on a private layer shows only in the footprint editor, not on boards.
 - **3D Models** lists the models with their offset, scale, rotation, and opacity, and shows the footprint with them in
-  3D. **Add from Library…** finds a model in KiCad's 3D model library, and **Embed Model File…** keeps a file of yours
-  inside the footprint. If you don't have a model, **Extrude a body from the footprint** makes a simple one from its
-  outline. It's the page that a [part on a board](board-editor.md#a-parts-3d-models) has too.
+  3D. **Add from Library…** searches KiCad's 3D model library and the project's own model files, and **Embed Model
+  File…** keeps a file of yours inside the footprint. If you don't have a model, **Extrude a body from the footprint**
+  makes a simple one from its outline. A [part on a board](board-editor.md#a-parts-3d-models) has the same controls.
 - **Files** embeds files in the footprint (such as a datasheet) and the fonts it uses.
 
 **OK** saves everything as one change, so one undo takes it all back. If someone else changes the footprint while your

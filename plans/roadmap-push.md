@@ -25,7 +25,7 @@ Checked against the code on 2026-12-28.
 2. **M12 e: design blocks.** Written, with the groups they sit on. Steps below.
 3. **M12 f: organizations' libraries.** Written. Steps below.
 4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, and the wall of library warnings in a first DRC are written. Left: the page crash in the history test, which happens only in the Linux test container (four runs on Windows were fine). The test now prints the crash's code.
-5. **M13: the 3D viewer.** The view, Render Image, and Export 3D are written. Left: the footprint properties' models, and presence. Steps below.
+5. **M13: the 3D viewer.** The view, Render Image, and Export 3D are written. So are a footprint's models, and presence. Steps below.
 6. **M14: the Gerber viewer.** Nothing yet.
 7. **M17: imports.** Boards of other tools convert (`server/src/convert.ts`, `app/src/convert-formats.ts`). Left: schematics and whole projects, and older formats KiCad reads.
 8. **M16: utilities.** Nothing yet: Image Converter, the drawing sheet editor, New from template, archive and unarchive. The PCB Calculator goes on M18.
@@ -137,7 +137,7 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] g. Others' presence in 3D: pointers, selections, moves, and routes in progress. A pointer in 3D is on the others' boards too
 - [x] The guide for a to e, and a Gemini review of a to c
 - [x] A Gemini review of d and e
-- [ ] A Gemini review of f
+- [x] A Gemini review of f
 - [ ] The gate, merge (a to e first, then f and g)
 
 ## Findings

@@ -79,11 +79,11 @@ describe("where a model is", () => {
     expect(modelSource("${KIPRJMOD}/./lib\\x/../3d/a.step", IN)).toEqual(own);
     expect(modelSource("lib/3d/a.step", IN)).toEqual(own);
     expect(modelSource("${KIPRJMOD}/lib/3d/a.step", ALONE)).toHaveProperty("problem");
-    expect(modelSource("${KIPRJMOD}/../elsewhere/a.step", IN)).toEqual({ problem: "It is outside the project's folder" });
+    expect(modelSource("${KIPRJMOD}/../elsewhere/a.step", IN)).toEqual({ problem: "The path points outside the project's folder" });
   });
   test("what can't be here says why", () => {
     expect(modelSource("${MY_MODELS}/a.step", IN)).toEqual({ problem: "The path variable MY_MODELS isn't set here" });
-    for (const f of ["C:/models/a.step", "/usr/share/a.step", "~/a.step"]) expect(modelSource(f, IN)).toEqual({ problem: "It is a file on someone's computer" });
+    for (const f of ["C:/models/a.step", "/usr/share/a.step", "~/a.step"]) expect(modelSource(f, IN)).toEqual({ problem: "A path on someone's computer can't be opened here. Embed the file, or add it to the project" });
     expect(modelSource("${KICAD8_3DMODEL_DIR}/a.step", IN)).toHaveProperty("problem");
     expect(modelSource("kicad-embed://a.step", IN)).toHaveProperty("problem");
   });

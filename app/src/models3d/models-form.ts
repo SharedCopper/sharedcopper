@@ -42,6 +42,7 @@ export class ModelsForm {
   readonly el = h("div", { className: "models-form" });
   private readonly list = h("div", { className: "dlg-stack" });
   private readonly bodyBox = h("div", { className: "symbol-group" });
+  private readonly body: HTMLElement;
   private readonly stage = h("div", { className: "models-preview" });
   private preview: FootprintPreview | null = null;
   private started = false;
@@ -71,7 +72,8 @@ export class ModelsForm {
       h("button", { type: "button", text: "Add by Path", onclick: () => this.add("") }),
       picker,
     );
-    const fields = h("div", { className: "dlg-stack" }, group("3D models", this.list, add), group("Extruded body", note("A simple 3D body, for a footprint without a model."), body.el, this.bodyBox));
+    this.body = group("Extruded body", note("A simple 3D body for a footprint without a model."), body.el, this.bodyBox);
+    const fields = h("div", { className: "dlg-stack" }, group("3D models", this.list, add), this.body);
     this.el.append(this.stage, fields);
     this.render();
     this.renderBody();
@@ -100,6 +102,13 @@ export class ModelsForm {
     const { client, kiid, place, files } = this.opts;
     // (A library's footprint isn't on a board, where the server has its embedded files)
     return new FootprintPreview({ client, kiid, place, held: (name) => files.held(name, !place.board), onMissing });
+  }
+
+  /** Only to look at: the values, without what changes them. */
+  lock() {
+    for (const el of this.el.querySelectorAll<HTMLElement>(".props-actions, .fp-model-file button")) el.hidden = true;
+    this.body.hidden = !this.c.body;
+    for (const el of this.el.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) el.disabled = true;
   }
 
   /** The dialog closed. */

@@ -86,7 +86,7 @@ export async function chooseModel(opts: ModelChooserOptions): Promise<string | n
   list.search.placeholder = "Search by name or library";
   list.empty = () => {
     if (failed) return [h("p", { text: failed }), h("button", { type: "button", text: "Try Again", onclick: () => void load() })];
-    return [h("p", { text: loading ? "Loading the list of models…" : "No model matches. Try fewer words." })];
+    return [h("p", { text: loading ? "Loading the list of models…" : "No matching models. Try fewer or different words." })];
   };
   shell.dialog.classList.add("model-chooser");
   shell.dialog.querySelector(".dialog-head")!.append(list.count);

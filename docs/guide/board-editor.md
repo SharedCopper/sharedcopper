@@ -65,7 +65,7 @@ view and settings are saved for you alone.
 ### A part's 3D models
 
 Select a footprint and click **3D Models…** in the **Inspector**, or right-click it and choose **3D Models…**, to change
-the models of that part on this board. Its library stays as it is. The footprint in 3D follows each change you make.
+the models of that part on this board. Its library stays as it is. The 3D preview updates as you edit.
 
 - **Add from Library…** opens KiCad's 3D model library and the project's own model files. It starts with models named
   like the footprint. Pick one to see it on the footprint. **Choose…** beside a model picks another file for it, with
@@ -73,12 +73,13 @@ the models of that part on this board. Its library stays as it is. The footprint
 - **Embed Model File…** keeps a file of yours inside the footprint, so it goes wherever the footprint goes.
 - **Add by Path** adds an empty row, for a path you type. `${KIPRJMOD}` is the project's folder.
 - **Offset**, **Scale**, and **Rotation** put the model in place. The up and down arrow keys change a value in steps of
-  0.5 mm, 0.1, or 90°. With `Shift`, the steps are 0.1 mm, 0.02, or 1°.
+  0.5 mm, 0.1, or 90°. With `Shift`, the steps are 0.1 mm, 0.02, or 1°. **Opacity** makes a model see-through, and
+  **Show** hides it without removing it.
 - **Extrude a body from the footprint** makes a simple body from the footprint's outline, for a part without a model.
 
-If a file can't be shown, the reason is under its name. **OK** saves everything as one change. To change the footprint
-in its library instead, use the same page in the
-[footprint editor](libraries.md#footprint-properties).
+If a file can't be shown, the reason is below its path. **OK** saves everything as one change. To change the footprint
+in its library instead, use the **3D Models** page of [Footprint Properties](libraries.md#footprint-properties) in the
+footprint editor.
 
 ### Images of the board
 

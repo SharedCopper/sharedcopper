@@ -62,6 +62,17 @@
   align-items: center;
 }
 
+/* (Beside the opacity) */
+.fp-xyz > .switch {
+  grid-column: 3 / -1;
+}
+
+/* (As wide with any unit, so that the entries line up) */
+.symbol-group .fp-xyz .entry-box .unit {
+  display: inline;
+  min-width: 2.1em;
+}
+
 .fp-xyz .entry {
   position: relative;
 }
@@ -110,13 +121,33 @@
   z-index: 2;
   padding: 8px 0 16px;
   margin-bottom: -16px;
+  border-top: 1px solid var(--border);
   background: var(--panel);
+}
+
+.board-models-dialog .dlg-error:not(:empty) + .dlg-actions {
+  border-top: 0;
 }
 
 .board-models-dialog .dlg-error:not(:empty) {
   bottom: 40px;
   margin-bottom: 0;
   padding: 8px 0;
+}
+
+/* In Footprint Properties the footprint stays in view above the list, where there is room for both */
+@media (min-width: 641px) and (min-height: 700px) {
+  .footprint-properties-dialog .models-preview {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-bottom: 8px;
+    background: var(--panel);
+  }
+
+  .footprint-properties-dialog .preview-3d {
+    height: 230px;
+  }
 }
 
 @media (min-width: 900px) {
@@ -173,6 +204,11 @@
   .model-chooser .sym-list {
     flex: none;
     height: 30vh;
+  }
+
+  .model-chooser .fp-license {
+    flex-basis: 100%;
+    order: -1;
   }
 
   .preview-3d,

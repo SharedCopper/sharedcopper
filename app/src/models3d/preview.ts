@@ -143,7 +143,7 @@ export class FootprintPreview {
       view = new Board3D(this.el, this.models, { onCamera: (d) => this.cube.turn(d), onModels: (s) => this.modelsAre(s) });
     } catch (e) {
       console.error("3D preview:", e);
-      throw new Error("The 3D preview needs WebGL 2. Turn on graphics acceleration in the browser's settings, or use another browser.");
+      throw new Error("The 3D preview needs WebGL 2. Turn on graphics acceleration in your browser's settings, or use another browser.");
     }
     for (const type of ["pointerdown", "wheel"]) view.canvas.addEventListener(type, () => (this.touched = true), { passive: true });
     // (A part marked Do Not Populate is looked at here all the same)

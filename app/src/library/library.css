@@ -793,7 +793,12 @@ button.lib-layer-name[aria-pressed="true"] {
   z-index: 2;
   padding: 8px 0 16px;
   margin-bottom: -16px;
+  border-top: 1px solid var(--border);
   background: var(--panel);
+}
+
+.symbol-properties-dialog .dlg-error:not(:empty) + .dlg-actions {
+  border-top: 0;
 }
 
 .symbol-properties-dialog .dlg-error:not(:empty) {

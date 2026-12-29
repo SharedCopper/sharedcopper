@@ -57,7 +57,7 @@ export async function boardModels({ client, session, place, status }: BoardModel
   });
   if (!editable) {
     shell.cancel.remove();
-    for (const el of form.el.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) el.disabled = true;
+    form.lock();
   }
   shell.dialog.addEventListener("close", () => {
     form.stop();
