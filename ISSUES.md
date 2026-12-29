@@ -101,6 +101,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   `56a5f4fe` with the pic_programmer board (2026-12-28, 5:51–6:02 PM PST (2026-12-29 01:51–02:02Z), build host loaded).
 - **Repro:** `rbuild -- bash scripts/history-test.sh webgpu` (needs the `bench` and `ops` steps' output in
   `build/history/` first).
+- **Not seen outside that container:** three `cairo` runs at once on Windows, headless, went through all 37 steps
+  (2026-12-28, M12 d's core); each page used about 590 MB. The test now prints the crash's status and code.
 - **Why it matters:** the history checks after that point don't run, and a person's page might crash the same way.
 
 ## History browser test: B1b revert skips a zone too since zones refill automatically

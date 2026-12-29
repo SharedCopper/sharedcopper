@@ -73,6 +73,15 @@ const { id, url: pageUrl } = await up.json();
 const result = { board: basename(boardPath), id, renderer, steps: [] };
 const browser = await chromium.launch({ headless: true, args: [...(renderer === "webgpu" ? WEBGPU_FLAGS : []), ...LOG_FLAGS] });
 result.browser = `chromium ${browser.version()}`;
+// A page that dies says only "Target crashed" to its calls: how it ended (the signal's number, or Chromium's code) is here
+{
+  const cdp = await browser.newBrowserCDPSession();
+  cdp.on("Target.targetCrashed", (e) => {
+    (result.crashes ??= []).push({ at: new Date().toISOString(), status: e.status, errorCode: e.errorCode });
+    console.error(`a page crashed: ${e.status}, code ${e.errorCode}`);
+  });
+  await cdp.send("Target.setDiscoverTargets", { discover: true });
+}
 
 async function openClient(name) {
   const context = await browser.newContext(signedIn({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, timezoneId: "America/Los_Angeles" }, name));
