@@ -30,6 +30,7 @@
 #ifndef SHAREDCOPPER_SCH_COLLAB_H
 #define SHAREDCOPPER_SCH_COLLAB_H
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -106,6 +107,10 @@ int SchReplaceDuplicateKiids( int aSch );
 /// "ref"?, "pins"?, "power"?}] (nm; "ref": a symbol's reference on the first sheet showing it, a sheet's name;
 /// "pins": a symbol's unit's pins there; "power": a power symbol), at most @a aLimit (0: all).
 std::string SchListItems( int aSch, const std::string& aFile, int aLimit );
+
+/// A commit for the tools that push their edits themselves (SCH_TOOL_BASE::HostSetCommits()): Push() is SchPushCaptured(),
+/// and its ops go to @a aPushed.
+std::unique_ptr<SCH_COMMIT> SchMakeToolCommit( int aSch, std::function<void( const nlohmann::json& )> aPushed );
 
 /// Base64 as the op states use it.
 std::string SchBase64Encode( const std::string& aBytes );

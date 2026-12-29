@@ -10,6 +10,7 @@
  * Compiled against eeschema's headers only (as schematic.cpp).
  */
 
+#include "sch_shape_events.h"
 #include "sym_tools_state.h"
 #include "sym_viewer.h"
 
@@ -39,42 +40,6 @@ using namespace SHAREDCOPPER::SYM_TOOL;
 namespace
 {
 
-const std::vector<std::pair<std::string, const TOOL_ACTION*>>& drawActions()
-{
-    static const std::vector<std::pair<std::string, const TOOL_ACTION*>> all = {
-        { "rectangle", &SCH_ACTIONS::drawRectangle },   { "circle", &SCH_ACTIONS::drawCircle },
-        { "ellipse", &SCH_ACTIONS::drawEllipse },       { "arc", &SCH_ACTIONS::drawArc },
-        { "ellipseArc", &SCH_ACTIONS::drawEllipseArc }, { "bezier", &SCH_ACTIONS::drawBezier },
-        { "lines", &SCH_ACTIONS::drawSymbolLines },     { "polygon", &SCH_ACTIONS::drawSymbolPolygon },
-        { "textBox", &SCH_ACTIONS::drawSymbolTextBox },
-    };
-
-    return all;
-}
-
-
-/// By ARC_DRAW_MODE
-const char* const ARC_MODES[] = { "center", "startEndMid", "startEndCenter", "tangent", "startDirEnd" };
-
-/// By ARC_EDIT_MODE
-const char* const ARC_EDIT_MODES[] = { "center", "endpoints", "angle" };
-
-
-template <size_t N>
-std::optional<int> indexOf( const char* const ( &aNames )[N], const json& in )
-{
-    const std::string name = in.value( "mode", "" );
-
-    for( size_t i = 0; i < N; ++i )
-    {
-        if( name == aNames[i] )
-            return (int) i;
-    }
-
-    return std::nullopt;
-}
-
-
 SYMBOL_EDITOR_SETTINGS* settings()
 {
     return GetAppSettings<SYMBOL_EDITOR_SETTINGS>( "symbol_editor" );
@@ -84,14 +49,7 @@ SYMBOL_EDITOR_SETTINGS* settings()
 /// A mouse event at the pointer, which goes there.
 TOOL_EVENT mouse( TOOLS& s, const json& in, TOOL_ACTIONS aAction, int aButton )
 {
-    const int m = mods( in );
-    const int kicad = ( m & 1 ? MD_SHIFT : 0 ) | ( m & 2 ? MD_CTRL : 0 ) | ( m & 4 ? MD_ALT : 0 );
-
-    s.PointAt( x( in ), y( in ) );
-
-    TOOL_EVENT evt( TC_MOUSE, aAction, aButton | kicad );
-    evt.SetMousePosition( VECTOR2D( x( in ) / 100.0, y( in ) / 100.0 ) );
-    return evt;
+    return mouseEvent( s, x( in ), y( in ), mods( in ), aAction, aButton );
 }
 
 
@@ -128,13 +86,7 @@ json drawEvent( TOOLS& s, const std::function<void()>& aRun )
 json drawTool( TOOLS& s, const json& in )
 {
     const std::string  name = in.value( "tool", "" );
-    const TOOL_ACTION* action = nullptr;
-
-    for( const auto& [tool, itsAction] : drawActions() )
-    {
-        if( tool == name )
-            action = itsAction;
-    }
+    const TOOL_ACTION* action = shapeAction( name, true, in.value( "mode", "" ) );
 
     if( !action && !name.empty() )
         return fail( s, "no such drawing tool" );
@@ -150,9 +102,6 @@ json drawTool( TOOLS& s, const json& in )
         SymViewerRefresh( s.lib );
         return s.Reply();
     }
-
-    if( const std::optional<int> mode = indexOf( ARC_MODES, in ); mode && name == "arc" )
-        action = &SCH_ACTIONS::DrawArcForMode( (ARC_DRAW_MODE) *mode );
 
     // (From a hotkey, KiCad's tools start at the pointer; from a button they don't: ACTION_TOOLBAR::onToolEvent())
     TOOL_EVENT evt = action->MakeEvent();
@@ -176,21 +125,7 @@ json drawTool( TOOLS& s, const json& in )
 
 json drawKey( TOOLS& s, const json& in )
 {
-    const std::string  key = in.value( "key", "" );
-    const TOOL_ACTION* action = nullptr;
-
-    if( key == "finish" )
-        action = &ACTIONS::finishInteractive;
-    else if( key == "back" )
-        action = &ACTIONS::deleteLastPoint;
-    else if( key == "posture" )
-        action = &ACTIONS::arcPosture;
-    else if( key == "cycle" )
-        action = &ACTIONS::cycleArcDrawMode;
-    else if( key == "cancel" )
-        action = &ACTIONS::cancelInteractive;
-    else if( const std::optional<int> mode = indexOf( ARC_MODES, in ); key == "mode" && mode )
-        action = &SCH_ACTIONS::DrawArcForMode( (ARC_DRAW_MODE) *mode );
+    const TOOL_ACTION* action = shapeKey( in.value( "key", "" ), in.value( "mode", "" ) );
 
     if( !action )
         return fail( s, "key: finish, back, posture, cycle, cancel, or mode" );
@@ -377,46 +312,6 @@ json duplicateItems( TOOLS& s, const json& in )
 
 // ---- Edit points
 
-const SCH_SHAPE* editedArc( const TOOLS& s )
-{
-    const EDIT_POINTS* points = s.points->HostPoints();
-    const SCH_SHAPE*   shape = points ? dynamic_cast<const SCH_SHAPE*>( points->GetParent() ) : nullptr;
-    return shape && shape->GetShape() == SHAPE_T::ARC ? shape : nullptr;
-}
-
-
-json pointsJson( TOOLS& s )
-{
-    json at = json::array();
-
-    if( const EDIT_POINTS* points = s.points->HostPoints() )
-    {
-        auto add = [&]( const EDIT_POINT& aPoint )
-        {
-            at.push_back( { (double) aPoint.GetPosition().x * 100, (double) aPoint.GetPosition().y * 100 } );
-        };
-
-        for( unsigned i = 0; i < points->PointsSize(); ++i )
-            add( points->Point( i ) );
-
-        for( unsigned i = 0; i < points->LinesSize(); ++i )
-            add( points->Line( i ) );
-    }
-
-    json j = { { "at", at },
-               { "hovered", s.points->HasPoint() },
-               { "dragging", s.points->IsDragging() },
-               { "corners",
-                 { { "add", s.points->HostCanCorner( SCH_ACTIONS::pointEditorAddCorner ) },
-                   { "remove", s.points->HostCanCorner( SCH_ACTIONS::pointEditorRemoveCorner ) } } } };
-
-    if( editedArc( s ) )
-        j["arcEditMode"] = ARC_EDIT_MODES[(int) settings()->m_ArcEditMode];
-
-    return j;
-}
-
-
 /// The points of what is selected, if it has any and nothing else is under way.
 void syncPoints( TOOLS& s )
 {
@@ -574,10 +469,10 @@ const HANDLERS& SYM_TOOL::drawHandlers()
         { "arcEdit",
           []( TOOLS& s, const json& in )
           {
-              if( const std::optional<int> mode = indexOf( ARC_EDIT_MODES, in ) )
+              if( const std::optional<ARC_EDIT_MODE> mode = arcEditModeFrom( in.value( "mode", "" ) ) )
               {
                   drawEndPoints( s );
-                  s.points->HostSetArcEditMode( (ARC_EDIT_MODE) *mode );
+                  s.points->HostSetArcEditMode( *mode );
               }
 
               return s.Reply();
@@ -617,20 +512,11 @@ void SYM_TOOL::drawSettle( TOOLS& s, json& aReply )
     // Another symbol, unit or body style is shown: the tool goes on there, where it can
     if( !s.drawTool.empty() && !s.graphics->HostRunning() )
     {
-        for( const auto& [tool, action] : drawActions() )
-        {
-            if( tool != s.drawTool )
-                continue;
+        TOOL_EVENT evt = shapeAction( s.drawTool, true )->MakeEvent();
+        evt.SetHasPosition( false );
 
-            TOOL_EVENT evt = action->MakeEvent();
-            evt.SetHasPosition( false );
-
-            if( !s.graphics->HostStart( evt ) )
-            {
-                s.drawTool.clear();
-                break;
-            }
-        }
+        if( !s.graphics->HostStart( evt ) )
+            s.drawTool.clear();
     }
 
     syncPoints( s );
@@ -643,11 +529,11 @@ void SYM_TOOL::drawSettle( TOOLS& s, json& aReply )
         aReply["needsText"] = s.graphics->HostDialogItem() != nullptr;
 
         if( s.drawTool == "arc" )
-            aReply["arcMode"] = ARC_MODES[(int) settings()->m_ArcDrawMode];
+            aReply["arcMode"] = arcModeName( settings()->m_ArcDrawMode );
     }
 
     if( s.points->HostActive() )
-        aReply["points"] = pointsJson( s );
+        aReply["points"] = pointsJson( *s.points, settings()->m_ArcEditMode );
 }
 
 

@@ -27,6 +27,7 @@
 #include "sch_fields_table.h"
 #include "sch_symbol_edits.h"
 #include "sch_project_items.h"
+#include "sch_points.h"
 #include "sch_selection.h"
 #include "sch_setup.h"
 #include "project_pieces.h"
@@ -1218,6 +1219,8 @@ private:
 /// Push a capturing commit, free what it removed, redraw the viewers; returns the ops.
 json pushCaptured( int aSch, SCH_CAPTURE_COMMIT& aCommit, const wxString& aMessage, bool aRemote )
 {
+    SHAREDCOPPER::SchPointsSuspend( aSch );
+
     json ops = aCommit.PushAndCapture( aMessage, aRemote );
     aCommit.ReleaseGroups();
 
@@ -1232,12 +1235,45 @@ json pushCaptured( int aSch, SCH_CAPTURE_COMMIT& aCommit, const wxString& aMessa
 }
 
 
+/// What a tool pushes by itself (sch_collab.h's SchMakeToolCommit())
+class SCH_TOOL_COMMIT : public SCH_CAPTURE_COMMIT
+{
+public:
+    SCH_TOOL_COMMIT( int aSch, TOOL_MANAGER* aMgr, std::function<void( const json& )> aPushed ) :
+            SCH_CAPTURE_COMMIT( aSch, aMgr ),
+            m_handle( aSch ),
+            m_pushed( std::move( aPushed ) )
+    {
+    }
+
+    void Push( const wxString& aMessage, int aCommitFlags ) override
+    {
+        if( Empty() )
+            return;
+
+        // (The tool may have selected what it made already: it stays selected)
+        SHAREDCOPPER::SchSelectionSync( m_handle );
+        m_pushed( pushCaptured( m_handle, *this, aMessage, false ) );
+    }
+
+private:
+    int                                m_handle;
+    std::function<void( const json& )> m_pushed;
+};
+
+
 } // namespace
 
 
 std::unique_ptr<SCH_COMMIT> SHAREDCOPPER::SchMakeCaptureCommit( int aSch )
 {
     return std::make_unique<SCH_CAPTURE_COMMIT>( aSch, SchToolManager( aSch ) );
+}
+
+
+std::unique_ptr<SCH_COMMIT> SHAREDCOPPER::SchMakeToolCommit( int aSch, std::function<void( const json& )> aPushed )
+{
+    return std::make_unique<SCH_TOOL_COMMIT>( aSch, SchToolManager( aSch ), std::move( aPushed ) );
 }
 
 

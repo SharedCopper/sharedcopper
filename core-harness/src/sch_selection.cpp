@@ -14,6 +14,7 @@
 #include "sch_selection.h"
 #include "sch_collab.h"
 #include "sch_drawing.h"
+#include "sch_points.h"
 #include "sch_tool_state.h"
 #include "sch_viewer.h"
 #include "schematic.h"
@@ -30,11 +31,13 @@
 #include <settings/settings_manager.h>
 #include <tool/actions.h>
 #include <tool/tool_manager.h>
+#include <tools/ee_graphic_tool.h>
 #include <tools/sch_actions.h>
 #include <tools/sch_drawing_tools.h>
 #include <tools/sch_edit_tool.h>
 #include <tools/sch_line_wire_bus_tool.h>
 #include <tools/sch_move_tool.h>
+#include <tools/sch_point_editor.h>
 #include <tools/sch_selection_tool.h>
 #include <tools/sch_tool_utils.h>
 #include <view/view.h>
@@ -53,10 +56,14 @@ namespace
 
 struct STATE : SHAREDCOPPER::SCH_TOOL_STATE
 {
+    int                         sch = 0;
     SCH_MOVE_TOOL*              move = nullptr;
     SCH_EDIT_TOOL*              edit = nullptr;
     SCH_LINE_WIRE_BUS_TOOL*     wire = nullptr;
     SCH_DRAWING_TOOLS*          draw = nullptr;
+    EE_GRAPHIC_TOOL*            graphics = nullptr;
+    SCH_POINT_EDITOR*           points = nullptr;
+    bool                        editPoints = false;
     json                        autostart;
     std::unique_ptr<SCH_COMMIT> moveCommit;
 };
@@ -71,9 +78,24 @@ STATE* stateOf( int aSch )
 }
 
 
+/// The points of what is selected are shown, if nothing else is under way.
+void syncPoints( STATE& s )
+{
+    const SCH_SELECTION& selection = s.sel->GetSelection();
+
+    SHAREDCOPPER::SchPointsSync( s.sch, s.editPoints && selection.Size() == 1 && !selection.IsHover() && !s.areaActive
+                                                && !s.pending && !s.move->HostInProgress()
+                                                && !SHAREDCOPPER::SchDrawActive( s.sch ) );
+}
+
+
 json reply( STATE& s )
 {
+    syncPoints( s );
     json j = s.Reply();
+
+    if( const json points = SHAREDCOPPER::SchPointsJson( s.sch ); !points.is_null() )
+        j["points"] = points;
 
     if( !s.autostart.is_null() )
         j["autostart"] = s.autostart;
@@ -177,6 +199,7 @@ void SHAREDCOPPER::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
     if( !s )
         s = std::make_unique<STATE>();
 
+    s->sch = aSch;
     s->view = aView;
     s->controls = std::make_unique<WEB_VIEW_CONTROLS>( aView );
     tools->SetEnvironment( sch, aView, s->controls.get(), tools->GetSettings(), nullptr );
@@ -190,17 +213,25 @@ void SHAREDCOPPER::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
         s->edit = new SCH_EDIT_TOOL;
         s->wire = new SCH_LINE_WIRE_BUS_TOOL;
         s->draw = new SCH_DRAWING_TOOLS;
+        s->graphics = new EE_GRAPHIC_TOOL;
+        s->points = new SCH_POINT_EDITOR;
         tools->RegisterTool( s->sel );
         tools->RegisterTool( s->move );
         tools->RegisterTool( s->edit );
         tools->RegisterTool( s->wire );
         tools->RegisterTool( s->draw );
+        tools->RegisterTool( s->graphics );
+        tools->RegisterTool( s->points );
 
         // eeschema loads the project's selection filter over the tool's defaults; a project
         // without a .kicad_prl gets SCH_SELECTION_FILTER_OPTIONS() (everything, locked too)
         s->sel->GetFilter() = SCH_SELECTION_FILTER_OPTIONS();
         s->AttachHandlers();
         s->sel->Reset( TOOL_BASE::MODEL_RELOAD );
+
+        // (What these two draw or drag they push themselves)
+        SchDrawAttach( aSch );
+        SchPointsAttach( aSch );
     }
     else
     {
@@ -211,6 +242,8 @@ void SHAREDCOPPER::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
     s->edit->HostAttach();
     s->wire->HostAttach();
     s->draw->HostAttach();
+    s->graphics->HostAttach();
+    s->points->HostAttach();
 }
 
 
@@ -219,7 +252,7 @@ SHAREDCOPPER::SCH_TOOL_SET SHAREDCOPPER::SchTools( int aSch )
     SCH_TOOL_SET out;
 
     if( STATE* s = stateOf( aSch ) )
-        out = { s->sel, s->move, s->edit, s->wire, s->draw, s->controls.get() };
+        out = { s->sel, s->move, s->edit, s->wire, s->draw, s->graphics, s->points, s->controls.get(), s };
 
     return out;
 }
@@ -227,8 +260,31 @@ SHAREDCOPPER::SCH_TOOL_SET SHAREDCOPPER::SchTools( int aSch )
 
 std::string SHAREDCOPPER::SchSelectionReply( int aSch )
 {
+    return SchSelectionReplyJson( aSch ).dump();
+}
+
+
+json SHAREDCOPPER::SchSelectionReplyJson( int aSch )
+{
     STATE* s = stateOf( aSch );
-    return s ? reply( *s ).dump() : noViewer();
+    return s ? reply( *s ) : json::parse( noViewer() );
+}
+
+
+void SHAREDCOPPER::SchSelectionSync( int aSch )
+{
+    if( STATE* s = stateOf( aSch ) )
+        s->SyncKiids();
+}
+
+
+void SHAREDCOPPER::SchToolsRedrawn( int aSch )
+{
+    if( STATE* s = stateOf( aSch ) )
+    {
+        s->graphics->HostRedrawn();
+        s->points->HostRedrawn();
+    }
 }
 
 
@@ -241,7 +297,9 @@ void SHAREDCOPPER::SchToolsViewDetached( int aSch )
 
     STATE& s = *it->second;
     SchMoveCancel( aSch );
+    s.points->HostEnd();
     SchDrawReset( aSch );
+    s.graphics->HostStop();
 
     s.AreaCancel();
     s.sel->ExitGroup();
@@ -263,6 +321,7 @@ void SHAREDCOPPER::SchToolsSheetChanged( int aSch )
     {
         // eeschema's DisplayCurrentSheet() clears the selection
         SchMoveCancel( aSch );
+        s->points->HostEnd();
         SchDrawReset( aSch );
         s->sel->ExitGroup();
         s->sel->ClearSelection( true );
@@ -299,6 +358,7 @@ void SHAREDCOPPER::SchSelectionAfterCommit( int aSch )
     // The sheet was shown again (VIEW::Clear() dropped the selection's group)
     s->sel->Reset( TOOL_BASE::REDRAW );
     s->SyncKiids();
+    syncPoints( *s );
 }
 
 
@@ -341,6 +401,8 @@ std::string SHAREDCOPPER::SchSelectionConfigure( int aSch, const std::string& aJ
             if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ) )
                 cfg->m_Input.allow_unconstrained_pin_swaps = in["allowPinSwaps"].get<bool>();
         }
+
+        s->editPoints = in.value( "editPoints", s->editPoints );
 
         if( in.contains( "filter" ) && in["filter"].is_object() )
             filterFrom( s->sel->GetFilter(), in["filter"] );
@@ -874,6 +936,25 @@ std::string SHAREDCOPPER::SchEditToggleAttribute( int aSch, const std::string& a
 }
 
 
+/// The one table selected, or that all the selected cells are in; ""
+static std::string tableOf( const SCH_SELECTION& aSelection )
+{
+    const EDA_ITEM* table = nullptr;
+
+    for( const EDA_ITEM* item : aSelection )
+    {
+        const EDA_ITEM* itsTable = item->Type() == SCH_TABLECELL_T ? item->GetParent() : item;
+
+        if( itsTable->Type() != SCH_TABLE_T || ( table && table != itsTable ) )
+            return "";
+
+        table = itsTable;
+    }
+
+    return table ? utf8( table->m_Uuid.AsString() ) : "";
+}
+
+
 std::string SHAREDCOPPER::SchSelectionActions( int aSch )
 {
     STATE*     s = stateOf( aSch );
@@ -892,6 +973,7 @@ std::string SHAREDCOPPER::SchSelectionActions( int aSch )
     j["swap"] = sel.GetSize() > 1 && sel.OnlyContains( SCH_EDIT_TOOL::SwappableItems );
     j["swapPinLabels"] = multiplePins;
     j["image"] = sel.GetSize() == 1 && sel.OnlyContains( { SCH_BITMAP_T } );
+    j["table"] = tableOf( sel );
     j["swapUnitLabels"] = !GetSameSymbolMultiUnitSelection( sel ).empty();
     j["swapPins"] = multiplePins && cfg && cfg->m_Input.allow_unconstrained_pin_swaps;
 

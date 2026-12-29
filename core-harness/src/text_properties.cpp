@@ -8,6 +8,7 @@
  */
 
 #include "text_properties.h"
+#include "table_controls.h"
 #include "text_controls.h"
 #include "capture.h"
 #include "global_edit.h"
@@ -37,6 +38,9 @@
 #include <cstdio>
 
 using json = nlohmann::json;
+using SHAREDCOPPER::TABLE_CONTROLS::lineStyles;
+using SHAREDCOPPER::TABLE_CONTROLS::styleId;
+using SHAREDCOPPER::TABLE_CONTROLS::styleOf;
 
 namespace
 {
@@ -56,59 +60,6 @@ wxString wx( const std::string& aStr )
 std::string err( const std::string& aMessage )
 {
     return json{ { "ok", false }, { "error", aMessage }, { "ops", json::array() } }.dump();
-}
-
-
-/// The line styles the dialogs' style choices list (lineTypeNames, in its order)
-const std::vector<std::pair<LINE_STYLE, std::string>>& lineStyleIds()
-{
-    static const std::vector<std::pair<LINE_STYLE, std::string>> ids = {
-        { LINE_STYLE::SOLID, "solid" },
-        { LINE_STYLE::DASH, "dash" },
-        { LINE_STYLE::DOT, "dot" },
-        { LINE_STYLE::DASHDOT, "dashDot" },
-        { LINE_STYLE::DASHDOTDOT, "dashDotDot" },
-    };
-    return ids;
-}
-
-
-json lineStyles()
-{
-    json out = json::array();
-
-    for( const auto& [style, id] : lineStyleIds() )
-        out.push_back( { { "id", id }, { "label", utf8( lineTypeNames.at( style ).name ) } } );
-
-    return out;
-}
-
-
-/// The style choice's id of @a aStyle (DEFAULT shows as Solid, as the dialogs do)
-std::string styleId( LINE_STYLE aStyle )
-{
-    for( const auto& [style, id] : lineStyleIds() )
-    {
-        if( style == aStyle )
-            return id;
-    }
-
-    return "solid";
-}
-
-
-/// The style chosen (an unknown choice is Solid, as the dialogs' end-of-list case)
-LINE_STYLE styleOf( const json& aControls, const char* aKey )
-{
-    const std::string id = aControls.value( aKey, std::string() );
-
-    for( const auto& [style, name] : lineStyleIds() )
-    {
-        if( name == id )
-            return style;
-    }
-
-    return LINE_STYLE::SOLID;
 }
 
 
@@ -301,63 +252,18 @@ PCB_TABLECELL* gridCell( PCB_TABLE* aTable, int aRow, int aCol )
 
 json tableDialog( BOARD* aBoard, PCB_TABLE* aTable )
 {
-    json d = { { "ok", true }, { "kind", "table" }, { "title", "Table Properties" } };
-    json c;
-
-    json cells = json::array();
-    json covered = json::array();
-
-    for( int row = 0; row < aTable->GetRowCount(); ++row )
-    {
-        json texts = json::array();
-        json cov = json::array();
-
-        for( int col = 0; col < aTable->GetColCount(); ++col )
-        {
-            PCB_TABLECELL* cell = gridCell( aTable, row, col );
-            bool           isCovered = cell->GetColSpan() == 0 || cell->GetRowSpan() == 0;
-
-            // show text variable cross-references in a human-readable format
-            texts.push_back( isCovered ? std::string() : utf8( aBoard->ConvertKIIDsToCrossReferences( cell->GetText() ) ) );
-            cov.push_back( isCovered );
-        }
-
-        cells.push_back( texts );
-        covered.push_back( cov );
-    }
+    json d = SHAREDCOPPER::TABLE_CONTROLS::tableDialog<PCB_TABLE, PCB_TABLECELL>(
+            *aTable, 1, [&]( int aRow, int aCol ) { return gridCell( aTable, aRow, aCol ); },
+            [&]( const wxString& aText ) { return aBoard->ConvertKIIDsToCrossReferences( aText ); } );
 
     json colWidths = json::array();
-    json rowHeights = json::array();
 
     for( int col = 0; col < aTable->GetColCount(); ++col )
         colWidths.push_back( aTable->GetColWidth( IsBackLayer( aTable->GetLayer() ) ? aTable->GetColCount() - 1 - col : col ) );
 
-    for( int row = 0; row < aTable->GetRowCount(); ++row )
-        rowHeights.push_back( aTable->GetRowHeight( row ) );
-
-    c["cells"] = cells;
-    c["layer"] = (int) aTable->GetLayer();
-    c["locked"] = aTable->IsLocked();
-    c["border"] = aTable->StrokeExternal();
-    c["headerBorder"] = aTable->StrokeHeaderSeparator();
-    c["borderWidth"] = aTable->GetBorderStroke().GetWidth() >= 0 ? json( aTable->GetBorderStroke().GetWidth() ) : json( nullptr );
-    c["borderStyle"] = styleId( aTable->GetBorderStroke().GetLineStyle() );
-
-    bool rows = aTable->StrokeRows() && aTable->GetSeparatorsStroke().GetWidth() >= 0;
-    bool cols = aTable->StrokeColumns() && aTable->GetSeparatorsStroke().GetWidth() >= 0;
-
-    c["rowSeparators"] = rows;
-    c["colSeparators"] = cols;
-    c["separatorsWidth"] = aTable->GetSeparatorsStroke().GetWidth() >= 0 ? json( aTable->GetSeparatorsStroke().GetWidth() )
-                                                                         : json( nullptr );
-    c["separatorsStyle"] = styleId( aTable->GetSeparatorsStroke().GetLineStyle() );
-
-    d["controls"] = c;
-    d["covered"] = covered;
+    d["controls"]["layer"] = (int) aTable->GetLayer();
     d["colWidths"] = colWidths;
-    d["rowHeights"] = rowHeights;
     d["layers"] = layersFor( aBoard, aTable->GetLayer() );
-    d["lineStyles"] = lineStyles();
     d["defaultLineWidth"] = aBoard->GetDesignSettings().GetLineThickness( aTable->GetLayer() );
     return d;
 }
@@ -658,94 +564,17 @@ std::string applyTable( BOARD* aBoard, PCB_TABLE* aTable, const json& c )
     if( !layerOf( aBoard, c, aTable->GetLayer(), layer, error ) )
         return error;
 
-    const json& cells = c.contains( "cells" ) ? c["cells"] : json();
+    error = SHAREDCOPPER::TABLE_CONTROLS::applyTable<PCB_TABLE, PCB_TABLECELL>(
+            *aTable, c, 1, [&]( int aRow, int aCol ) { return gridCell( aTable, aRow, aCol ); },
+            [&]( const wxString& aText ) { return aBoard->ConvertCrossReferencesToKIIDs( aText ); } );
 
-    if( !cells.is_array() || (int) cells.size() != aTable->GetRowCount() )
-        return "The table's cells do not match it.";
+    if( !error.empty() )
+        return error;
 
-    for( const json& row : cells )
-    {
-        if( !row.is_array() || (int) row.size() != aTable->GetColCount() )
-            return "The table's cells do not match it.";
-
-        for( const json& cell : row )
-        {
-            if( !cell.is_string() )
-                return "The table's cells do not match it.";
-        }
-    }
-
-    const bool border = c.value( "border", false );
-    const bool header = c.value( "headerBorder", false );
-    const bool rows = c.value( "rowSeparators", false );
-    const bool cols = c.value( "colSeparators", false );
-    int        borderWidth = 0;
-    int        separatorsWidth = 0;
-
-    // GetIntValue() of a blank control is 0
-    if( ( border || header ) && c.contains( "borderWidth" ) && c["borderWidth"].is_number() )
-        borderWidth = (int) std::llround( c["borderWidth"].get<double>() );
-
-    if( ( rows || cols ) && c.contains( "separatorsWidth" ) && c["separatorsWidth"].is_number() )
-        separatorsWidth = (int) std::llround( c["separatorsWidth"].get<double>() );
-
-    // Set IN_EDIT flag to force undo/redo/abort proper operation and avoid new calls to
-    // SaveCopyInUndoList for the same text if is moved, and then rotated, edited, etc....
-    if( aTable->GetEditFlags() != 0 )
-        aTable->SetFlags( IN_EDIT );
-
-    for( int row = 0; row < aTable->GetRowCount(); ++row )
-    {
-        for( int col = 0; col < aTable->GetColCount(); ++col )
-        {
-            PCB_TABLECELL* tableCell = gridCell( aTable, row, col );
-            wxString       txt = wx( cells[row][col].get<std::string>() );
-
-            // Don't insert grey colour value back in to table cell
-            if( tableCell->GetColSpan() == 0 || tableCell->GetRowSpan() == 0 )
-                txt = wxEmptyString;
-
-            // convert any text variable cross-references to their UUIDs
-            txt = aBoard->ConvertCrossReferencesToKIIDs( txt );
-            txt.Replace( wxT( "\r\n" ), wxT( "\n" ) );
-            txt.Replace( wxT( "\r" ), wxT( "\n" ) );
-
-            tableCell->SetText( txt );
-            tableCell->SetLayer( layer );
-        }
-    }
+    for( PCB_TABLECELL* cell : aTable->GetCells() )
+        cell->SetLayer( layer );
 
     aTable->SetLayer( layer );
-    aTable->SetLocked( c.value( "locked", false ) );
-
-    aTable->SetStrokeExternal( border );
-    aTable->SetStrokeHeaderSeparator( header );
-    {
-        STROKE_PARAMS stroke = aTable->GetBorderStroke();
-
-        if( border || header )
-            stroke.SetWidth( std::max( 0, borderWidth ) );
-        else
-            stroke.SetWidth( -1 );
-
-        stroke.SetLineStyle( styleOf( c, "borderStyle" ) );
-        aTable->SetBorderStroke( stroke );
-    }
-
-    aTable->SetStrokeRows( rows );
-    aTable->SetStrokeColumns( cols );
-    {
-        STROKE_PARAMS stroke = aTable->GetSeparatorsStroke();
-
-        if( rows || cols )
-            stroke.SetWidth( std::max( 0, separatorsWidth ) );
-        else
-            stroke.SetWidth( -1 );
-
-        stroke.SetLineStyle( styleOf( c, "separatorsStyle" ) );
-        aTable->SetSeparatorsStroke( stroke );
-    }
-
     return "";
 }
 

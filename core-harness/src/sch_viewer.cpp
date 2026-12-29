@@ -953,6 +953,7 @@ void SHAREDCOPPER::SchViewerAfterEdit( int aSchHandle, const std::set<SCH_SCREEN
 
         std::optional<SCH_SHEET_PATH> still = findSheet( *v->sch, utf8( v->sheet.Path().AsString() ) );
         displaySheet( *v, still ? *still : v->sch->BuildSheetListSortedByPageNumbers()[0] );
+        SchToolsRedrawn( aSchHandle );
     }
 }
 

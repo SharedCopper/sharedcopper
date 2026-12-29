@@ -10,13 +10,17 @@
  * merged, and the label's defaults (a wire's driving name, the last shape and orientation) are
  * eeschema's.
  *
+ * The shape tools are EE_GRAPHIC_TOOL's (KiCad patch 0148; sch_shape_events.h), which draws until Esc, each shape a commit
+ * of its own: "rectangle", "circle", "ellipse", "arc", "ellipseArc", "bezier", "polygon", and "textBox". "table" and "image"
+ * are SCH_DRAWING_TOOLS' (patch 0173). A finished text box or table waits for its properties ("needProps"): SchDrawProps().
+ *
  * One tool is active at a time, as in eeschema: "wire" (W), "bus" (B), "lines" (I), "noConnect"
  * (Q), "junction" (J), "busEntry" (Z), "label" (L), "globalLabel" (Ctrl+L), "hierLabel" (H),
  * "classLabel" (net class directive), "text" (T), or "" (the selection tool). Points are world
  * coordinates in nm; aSnap is false with Shift held, as eeschema's tools read the modifier.
  *
  * Every call returns {"ok", "tool", "drawing" (a line in progress), "placing" (a label or text
- * following the pointer), "lineMode", "ops"? (a commit was pushed: its ops, as sch_collab.h's),
+ * following the pointer), "lineMode", "arcMode"? (the arc tool's), "ops"? (a commit was pushed: its ops, as sch_collab.h's),
  * "message"? (eeschema's status text, e.g. why a junction was refused)}.
  */
 
@@ -30,7 +34,8 @@ namespace SHAREDCOPPER
 /// Make @a aTool the active tool (anything in progress with the previous one is dropped).
 std::string SchDrawTool( int aSch, const std::string& aTool );
 
-/// {"lineMode": "free"|"90"|"45"} (eeschema's line mode, Shift+Space cycles it): the state.
+/// {"lineMode": "free"|"90"|"45"} (eeschema's line mode, Shift+Space cycles it), {"arcMode"} (sch_shape_events.h: what an
+/// arc's clicks are): the state.
 std::string SchDrawConfigure( int aSch, const std::string& aJson );
 std::string SchDrawState( int aSch );
 
@@ -39,7 +44,8 @@ std::string SchDrawState( int aSch );
 /// properties are @a aProps as eeschema's dialog takes them: {"text", "shape": "input"|"output"|
 /// "bidirectional"|"tristate"|"passive"|"dot"|"round"|"diamond"|"rectangle", "netclass"}. A label
 /// without text answers {"needProps": true, "defaults": {...}} (the dialog to show) unless a label
-/// drives the wire under it, which names it.
+/// drives the wire under it, which names it. An image is {"image": its file as base64, "name": the file's}: it follows
+/// the pointer until a click; without it the answer is {"needProps": true} (the file to choose).
 std::string SchDrawBegin( int aSch, double aX, double aY, bool aSnap, const std::string& aProps );
 
 void SchDrawMotion( int aSch, double aX, double aY, bool aSnap );
@@ -70,6 +76,17 @@ std::string SchDrawTransform( int aSch, bool aRotate, bool aCCWOrVertical );
 /// annotation does; {"ok", "ops"} or {"ok": false, "error"} (eeschema's message; the sheet stays in
 /// hand to try again or cancel).
 std::string SchDrawSheetPlace( int aSch, const std::string& aProps );
+
+/// The properties of what the last click finished: a text box's {"text"}, a table's {"controls"} (sch_table_properties.h;
+/// the click's answer has its "dialog"), or null to drop it. {"ok", "ops"}, or {"ok": false, "error"} with the table still
+/// waiting.
+std::string SchDrawProps( int aSch, const std::string& aProps );
+
+/// A drawing tool is active.
+bool SchDrawActive( int aSch );
+
+/// The tools have a view (sch_selection.cpp).
+void SchDrawAttach( int aSch );
 
 /// The sheet shown changed or the viewer goes: drop anything in progress (sch_selection.cpp).
 void SchDrawReset( int aSch );

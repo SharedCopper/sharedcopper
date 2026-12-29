@@ -127,11 +127,13 @@
 #include "sch_images.h"
 #include "sch_hierarchy.h"
 #include "sch_page.h"
+#include "sch_points.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
 #include "sch_setup.h"
 #include "sch_symbol_edits.h"
 #include "sch_symbols.h"
+#include "sch_table_properties.h"
 #include "sch_viewer.h"
 #include "sym_library.h"
 #include "fp_library.h"
@@ -405,6 +407,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schDrawPosture", &SHAREDCOPPER::SchDrawPosture );
     emscripten::function( "schDrawCancel", &SHAREDCOPPER::SchDrawCancel );
     emscripten::function( "schDrawTransform", &SHAREDCOPPER::SchDrawTransform );
+    emscripten::function( "schDrawProps", &SHAREDCOPPER::SchDrawProps );
+    emscripten::function( "schPointEvent", &SHAREDCOPPER::SchPointEvent );
+    emscripten::function( "schTableProperties", &SHAREDCOPPER::SchTableProperties );
+    emscripten::function( "schSetTableProperties", &SHAREDCOPPER::SchSetTableProperties );
     emscripten::function( "schLibSymbolPreview", &SHAREDCOPPER::SchLibSymbolPreview );
     emscripten::function( "schItemProperties", &SHAREDCOPPER::SchItemProperties );
     emscripten::function( "schEditSetField", &SHAREDCOPPER::SchEditSetField );

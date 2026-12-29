@@ -1,0 +1,376 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 08:50:08 -0800
+Subject: [PATCH] eeschema: draw tables and place images step by step for a
+ host
+
+Like the steps for symbols and sheets: a table's two clicks around a host's dialog, and an image that follows the
+pointer until it is placed.  DrawTable() makes and sizes its table with the same two functions.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/sch_drawing_tools.cpp | 258 ++++++++++++++++++++++-----
+ eeschema/tools/sch_drawing_tools.h   |  38 ++++
+ 2 files changed, 249 insertions(+), 47 deletions(-)
+
+diff --git a/eeschema/tools/sch_drawing_tools.cpp b/eeschema/tools/sch_drawing_tools.cpp
+index 7af98f4f046502d97711aceb687eefa9ed71d5b2..64f749534227b744a1ee043cc619661dcca6e428 100644
+--- a/eeschema/tools/sch_drawing_tools.cpp
++++ b/eeschema/tools/sch_drawing_tools.cpp
+@@ -2525,6 +2525,65 @@ int SCH_DRAWING_TOOLS::DrawRuleArea( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
++/// DrawTable()'s first click: a table of one cell at @a aPos.
++static SCH_TABLE* newTable( SCHEMATIC& aSchematic, const VECTOR2I& aPos )
++{
++    SCH_TABLE* table = new SCH_TABLE( 0 );
++    table->SetColCount( 1 );
++
++    SCH_TABLECELL* tableCell = new SCH_TABLECELL();
++    int defaultTextSize = aSchematic.Settings().m_DefaultTextSize;
++
++    tableCell->SetTextSize( VECTOR2I( defaultTextSize, defaultTextSize ) );
++    table->AddCell( tableCell );
++
++    table->SetParent( &aSchematic );
++    table->SetFlags( IS_NEW );
++    table->SetPosition( aPos );
++
++    return table;
++}
++
++
++/// Its opposite corner at @a aCorner: as many rows and columns as fit there.
++static void sizeTable( SCHEMATIC& aSchematic, SCH_TABLE* aTable, const VECTOR2I& aCorner, const VECTOR2I& aGridSize )
++{
++    int      fontSize = aSchematic.Settings().m_DefaultTextSize;
++    VECTOR2I origin( aTable->GetPosition() );
++    VECTOR2I requestedSize( aCorner - origin );
++
++    int colCount = std::max( 1, requestedSize.x / ( fontSize * 15 ) );
++    int rowCount = std::max( 1, requestedSize.y / ( fontSize * 2  ) );
++
++    VECTOR2I cellSize( std::max( aGridSize.x * 5, requestedSize.x / colCount ),
++                       std::max( aGridSize.y * 2, requestedSize.y / rowCount ) );
++
++    cellSize.x = KiROUND( (double) cellSize.x / aGridSize.x ) * aGridSize.x;
++    cellSize.y = KiROUND( (double) cellSize.y / aGridSize.y ) * aGridSize.y;
++
++    aTable->ClearCells();
++    aTable->SetColCount( colCount );
++
++    for( int col = 0; col < colCount; ++col )
++        aTable->SetColWidth( col, cellSize.x );
++
++    for( int row = 0; row < rowCount; ++row )
++    {
++        aTable->SetRowHeight( row, cellSize.y );
++
++        for( int col = 0; col < colCount; ++col )
++        {
++            SCH_TABLECELL* cell = new SCH_TABLECELL();
++
++            cell->SetTextSize( VECTOR2I( fontSize, fontSize ) );
++            cell->SetPosition( origin + VECTOR2I( col * cellSize.x, row * cellSize.y ) );
++            cell->SetEnd( cell->GetPosition() + cellSize );
++            aTable->AddCell( cell );
++        }
++    }
++}
++
++
+ int SCH_DRAWING_TOOLS::DrawTable( const TOOL_EVENT& aEvent )
+ {
+     SCHEMATIC* schematic = getModel<SCHEMATIC>();
+@@ -2625,18 +2684,7 @@ int SCH_DRAWING_TOOLS::DrawTable( const TOOL_EVENT& aEvent )
+         {
+             m_toolMgr->RunAction( ACTIONS::selectionClear );
+ 
+-            table = new SCH_TABLE( 0 );
+-            table->SetColCount( 1 );
+-
+-            SCH_TABLECELL* tableCell = new SCH_TABLECELL();
+-            int defaultTextSize = schematic->Settings().m_DefaultTextSize;
+-
+-            tableCell->SetTextSize( VECTOR2I( defaultTextSize, defaultTextSize ) );
+-            table->AddCell( tableCell );
+-
+-            table->SetParent( schematic );
+-            table->SetFlags( IS_NEW );
+-            table->SetPosition( cursorPos );
++            table = newTable( *schematic, cursorPos );
+ 
+             m_view->ClearPreview();
+             m_view->AddToPreview( table->Clone() );
+@@ -2672,41 +2720,7 @@ int SCH_DRAWING_TOOLS::DrawTable( const TOOL_EVENT& aEvent )
+         }
+         else if( table && ( evt->IsAction( &ACTIONS::refreshPreview ) || evt->IsMotion() ) )
+         {
+-            VECTOR2I gridSize = grid.GetGridSize( grid.GetItemGrid( table ) );
+-            int      fontSize = schematic->Settings().m_DefaultTextSize;
+-            VECTOR2I origin( table->GetPosition() );
+-            VECTOR2I requestedSize( cursorPos - origin );
+-
+-            int colCount = std::max( 1, requestedSize.x / ( fontSize * 15 ) );
+-            int rowCount = std::max( 1, requestedSize.y / ( fontSize * 2  ) );
+-
+-            VECTOR2I cellSize( std::max( gridSize.x * 5, requestedSize.x / colCount ),
+-                               std::max( gridSize.y * 2, requestedSize.y / rowCount ) );
+-
+-            cellSize.x = KiROUND( (double) cellSize.x / gridSize.x ) * gridSize.x;
+-            cellSize.y = KiROUND( (double) cellSize.y / gridSize.y ) * gridSize.y;
+-
+-            table->ClearCells();
+-            table->SetColCount( colCount );
+-
+-            for( int col = 0; col < colCount; ++col )
+-                table->SetColWidth( col, cellSize.x );
+-
+-            for( int row = 0; row < rowCount; ++row )
+-            {
+-                table->SetRowHeight( row, cellSize.y );
+-
+-                for( int col = 0; col < colCount; ++col )
+-                {
+-                    SCH_TABLECELL* cell = new SCH_TABLECELL();
+-                    int defaultTextSize = schematic->Settings().m_DefaultTextSize;
+-
+-                    cell->SetTextSize( VECTOR2I( defaultTextSize, defaultTextSize ) );
+-                    cell->SetPosition( origin + VECTOR2I( col * cellSize.x, row * cellSize.y ) );
+-                    cell->SetEnd( cell->GetPosition() + cellSize );
+-                    table->AddCell( cell );
+-                }
+-            }
++            sizeTable( *schematic, table, cursorPos, grid.GetGridSize( grid.GetItemGrid( table ) ) );
+ 
+             m_view->ClearPreview();
+             m_view->AddToPreview( table->Clone() );
+@@ -4065,6 +4079,156 @@ SCH_SHEET* SCH_DRAWING_TOOLS::HostSheet() const
+ }
+ 
+ 
++std::unique_ptr<EE_GRID_HELPER> SCH_DRAWING_TOOLS::hostGrid( bool aSnap ) const
++{
++    auto grid = std::make_unique<EE_GRID_HELPER>( m_toolMgr );
++    grid->SetSnap( aSnap );
++    grid->SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++    return grid;
++}
++
++
++SCH_TABLE* SCH_DRAWING_TOOLS::HostTableBegin( const VECTOR2I& aPos, bool aSnap )
++{
++    HostTableCancel();
++    toolClearSelection();
++
++    // DrawTable()'s first click
++    m_hostTable = std::make_unique<HOST_TABLE>();
++    m_hostTable->grid = hostGrid( aSnap );
++    m_hostTable->table.reset( newTable( toolSchematic(),
++                                        m_hostTable->grid->Align( aPos, GRID_HELPER_GRIDS::GRID_GRAPHICS ) ) );
++
++    m_view->ClearPreview();
++    m_view->AddToPreview( m_hostTable->table->Clone() );
++    return m_hostTable->table.get();
++}
++
++
++void SCH_DRAWING_TOOLS::HostTableMotion( const VECTOR2I& aPos, bool aSnap )
++{
++    if( !m_hostTable )
++        return;
++
++    // DrawTable() for a motion event
++    EE_GRID_HELPER& grid = *m_hostTable->grid;
++    SCH_TABLE*      table = m_hostTable->table.get();
++
++    grid.SetSnap( aSnap );
++    sizeTable( toolSchematic(), table, grid.Align( aPos, GRID_HELPER_GRIDS::GRID_GRAPHICS ),
++               grid.GetGridSize( grid.GetItemGrid( table ) ) );
++
++    m_view->ClearPreview();
++    m_view->AddToPreview( table->Clone() );
++}
++
++
++bool SCH_DRAWING_TOOLS::HostTablePlace( SCH_COMMIT* aCommit, const std::function<bool( SCH_TABLE* )>& aEdit )
++{
++    if( !m_hostTable )
++        return false;
++
++    // DrawTable()'s second click: the table's dialog (dropped when cancelled), then the table placed
++    SCH_TABLE* table = m_hostTable->table.get();
++
++    table->ClearEditFlags();
++    table->SetFlags( IS_NEW );
++    table->Normalize();
++
++    if( !aEdit( table ) )
++    {
++        HostTableCancel();
++        return false;
++    }
++
++    m_hostTable->table.release();
++    HostTableCancel();
++    table->ClearEditFlags();
++    aCommit->Add( table, toolScreen() );
++    m_selectionTool->AddItemToSel( table );
++    return true;
++}
++
++
++void SCH_DRAWING_TOOLS::HostTableCancel()
++{
++    if( !m_hostTable )
++        return;
++
++    m_view->ClearPreview();
++    m_hostTable.reset();
++}
++
++
++SCH_TABLE* SCH_DRAWING_TOOLS::HostTable() const
++{
++    return m_hostTable ? m_hostTable->table.get() : nullptr;
++}
++
++
++void SCH_DRAWING_TOOLS::HostImageBegin( std::unique_ptr<SCH_BITMAP> aImage, const VECTOR2I& aPos, bool aSnap )
++{
++    HostImageCancel();
++    toolClearSelection();
++
++    // PlaceImage() with its image read
++    m_hostImage = std::make_unique<HOST_IMAGE>();
++    m_hostImage->grid = hostGrid( aSnap );
++    m_hostImage->image = std::move( aImage );
++    m_hostImage->image->SetFlags( IS_NEW | IS_MOVING );
++    HostImageMotion( aPos, aSnap );
++}
++
++
++void SCH_DRAWING_TOOLS::HostImageMotion( const VECTOR2I& aPos, bool aSnap )
++{
++    if( !m_hostImage )
++        return;
++
++    // PlaceImage() for a motion event
++    SCH_BITMAP* image = m_hostImage->image.get();
++
++    m_hostImage->grid->SetSnap( aSnap );
++    image->SetPosition( m_hostImage->grid->Align( aPos, GRID_HELPER_GRIDS::GRID_GRAPHICS ) );
++
++    m_view->ClearPreview();
++    m_view->AddToPreview( image, false );   // Add, but not give ownership
++    m_view->RecacheAllItems();              // Bitmaps are cached in Opengl
++}
++
++
++bool SCH_DRAWING_TOOLS::HostImagePlace( SCH_COMMIT* aCommit )
++{
++    if( !m_hostImage )
++        return false;
++
++    // PlaceImage()'s click
++    SCH_BITMAP* image = m_hostImage->image.release();
++
++    HostImageCancel();
++    image->ClearEditFlags();
++    aCommit->Add( image, toolScreen() );
++    m_selectionTool->AddItemToSel( image );
++    return true;
++}
++
++
++void SCH_DRAWING_TOOLS::HostImageCancel()
++{
++    if( !m_hostImage )
++        return;
++
++    m_view->ClearPreview();
++    m_hostImage.reset();
++}
++
++
++SCH_BITMAP* SCH_DRAWING_TOOLS::HostImage() const
++{
++    return m_hostImage ? m_hostImage->image.get() : nullptr;
++}
++
++
+ void SCH_DRAWING_TOOLS::setTransitions()
+ {
+ #ifndef KICAD_WEB_CORE
+diff --git a/eeschema/tools/sch_drawing_tools.h b/eeschema/tools/sch_drawing_tools.h
+index 640174b67c9d7833fbec333b4a257ad97234d0bb..5b3f7dcdcc6b4374f8bdc52ade204bd09f13bed0 100644
+--- a/eeschema/tools/sch_drawing_tools.h
++++ b/eeschema/tools/sch_drawing_tools.h
+@@ -24,9 +24,11 @@
+ #include "sch_sheet_path.h"
+ #include <tools/sch_tool_base.h>
+ #include <sch_base_frame.h>
++#include <sch_bitmap.h>
+ #include <sch_label.h>
+ #include <sch_reference_list.h>
+ #include <sch_screen.h>
++#include <sch_table.h>
+ #include <status_popup.h>
+ #include <sync_sheet_pin/dialog_sync_sheet_pins.h>
+ #include <tools/ee_grid_helper.h>
+@@ -141,7 +143,29 @@ public:
+     void       HostSheetCancel();
+     SCH_SHEET* HostSheet() const;
+ 
++    /// DrawTable()'s first click at @a aPos: a new table whose opposite corner follows the pointer, with
++    /// the rows and columns that fit.
++    SCH_TABLE* HostTableBegin( const VECTOR2I& aPos, bool aSnap );
++    void       HostTableMotion( const VECTOR2I& aPos, bool aSnap );
++
++    /// The second click: @a aEdit does what the table's dialog does (false cancels, and the table is
++    /// dropped), then it is staged into @a aCommit and selected.
++    bool       HostTablePlace( SCH_COMMIT* aCommit, const std::function<bool( SCH_TABLE* )>& aEdit );
++    void       HostTableCancel();
++    SCH_TABLE* HostTable() const;
++
++    /// PlaceImage() with @a aImage read from its file: it follows the pointer from @a aPos until
++    /// HostImagePlace() stages it into @a aCommit, selected.
++    void        HostImageBegin( std::unique_ptr<SCH_BITMAP> aImage, const VECTOR2I& aPos, bool aSnap );
++    void        HostImageMotion( const VECTOR2I& aPos, bool aSnap );
++    bool        HostImagePlace( SCH_COMMIT* aCommit );
++    void        HostImageCancel();
++    SCH_BITMAP* HostImage() const;
++
+ private:
++    /// The grid of a host's placement.
++    std::unique_ptr<EE_GRID_HELPER> hostGrid( bool aSnap ) const;
++
+     void hostSymbolAdd( SCH_SYMBOL* aSymbol, bool aAnnotate, bool aAutoplace );
+ 
+     enum class SINGLE_CLICK
+@@ -249,10 +273,24 @@ private:
+         std::unique_ptr<EE_GRID_HELPER> grid;
+     };
+ 
++    struct HOST_TABLE
++    {
++        std::unique_ptr<SCH_TABLE>      table;
++        std::unique_ptr<EE_GRID_HELPER> grid;
++    };
++
++    struct HOST_IMAGE
++    {
++        std::unique_ptr<SCH_BITMAP>     image;
++        std::unique_ptr<EE_GRID_HELPER> grid;
++    };
++
+     std::unique_ptr<HOST_SINGLE>    m_hostSingle;
+     std::unique_ptr<HOST_TWO_CLICK> m_hostTwoClick;
+     std::unique_ptr<HOST_SYMBOL>    m_hostSymbol;
+     std::unique_ptr<HOST_SHEET>     m_hostSheet;
++    std::unique_ptr<HOST_TABLE>     m_hostTable;
++    std::unique_ptr<HOST_IMAGE>     m_hostImage;
+ };
+ 
+ #endif /* SCH_DRAWING_TOOLS_H */

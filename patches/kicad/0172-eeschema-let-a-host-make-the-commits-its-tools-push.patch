@@ -1,0 +1,226 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 08:50:07 -0800
+Subject: [PATCH] eeschema: let a host make the commits its tools push
+
+The graphic tool and the point editor make and push commits of their own.  HostSetCommits() has them ask the host for
+each, so that a host with its own kind of commit sees every shape drawn and every point moved.  Without a host nothing
+changes.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/ee_graphic_tool.cpp  | 10 ++++-----
+ eeschema/tools/sch_point_editor.cpp | 33 ++++++++++++++---------------
+ eeschema/tools/sch_tool_base.cpp    |  7 ++++++
+ eeschema/tools/sch_tool_base.h      | 13 ++++++++++++
+ 4 files changed, 41 insertions(+), 22 deletions(-)
+
+diff --git a/eeschema/tools/ee_graphic_tool.cpp b/eeschema/tools/ee_graphic_tool.cpp
+index 02464e4f76d5d66f60eb0052eefc972120c6c54e..e772291b2faf99ffd3eec767ec72be02befe398e 100644
+--- a/eeschema/tools/ee_graphic_tool.cpp
++++ b/eeschema/tools/ee_graphic_tool.cpp
+@@ -543,10 +543,10 @@ void EE_GRAPHIC_TOOL::SHAPE_RUN::commit()
+ 
+     m_tool.m_selectionTool->AddItemToSel( m_item.get() );
+ 
+-    SCH_COMMIT commit( m_tool.m_toolMgr );
+-    wxString   msg = wxString::Format( _( "Draw %s" ), m_item->GetClass() );
++    std::unique_ptr<SCH_COMMIT> commit = m_tool.toolCommit();
++    wxString                    msg = wxString::Format( _( "Draw %s" ), m_item->GetClass() );
+ 
+-    m_tool.commitItem( commit, std::move( m_item ), msg );
++    m_tool.commitItem( *commit, std::move( m_item ), msg );
+     m_item = nullptr;
+ 
+     m_tool.m_view->ClearPreview();
+@@ -593,8 +593,8 @@ public:
+ 
+             m_tool.m_selectionTool->AddItemToSel( m_shape.get() );
+ 
+-            SCH_COMMIT commit( m_tool.m_toolMgr );
+-            m_tool.commitItem( commit, std::move( m_shape ), m_description );
++            std::unique_ptr<SCH_COMMIT> commit = m_tool.toolCommit();
++            m_tool.commitItem( *commit, std::move( m_shape ), m_description );
+ 
+             m_tool.m_toolMgr->PostAction( ACTIONS::activatePointEditor );
+         }
+diff --git a/eeschema/tools/sch_point_editor.cpp b/eeschema/tools/sch_point_editor.cpp
+index fe7092bb19b82f63a3a38f10a6a7cf8a6458c37f..656891ed06da4576b145001c6b4936a290e3ac49 100644
+--- a/eeschema/tools/sch_point_editor.cpp
++++ b/eeschema/tools/sch_point_editor.cpp
+@@ -1107,15 +1107,14 @@ struct SCH_POINT_EDITOR::EDIT_LOOP
+ {
+     EDIT_LOOP( TOOL_MANAGER* aToolMgr, EDA_ITEM* aItem ) :
+             grid( std::make_unique<EE_GRID_HELPER>( aToolMgr ) ),
+-            item( aItem ),
+-            commit( aToolMgr )
++            item( aItem )
+     {
+         grid->SetPointEditProfile( true );
+     }
+ 
+     std::unique_ptr<EE_GRID_HELPER> grid;
+     EDA_ITEM*                       item;
+-    SCH_COMMIT                      commit;
++    std::unique_ptr<SCH_COMMIT>     commit;             ///< the drag's
+     bool                            inDrag = false;
+ };
+ 
+@@ -1198,7 +1197,6 @@ bool SCH_POINT_EDITOR::editEvent( EDIT_LOOP& aLoop, TOOL_EVENT* evt )
+     KIGFX::VIEW_CONTROLS* controls = getViewControls();
+     EE_GRID_HELPER*       grid = aLoop.grid.get();
+     EDA_ITEM*             item = aLoop.item;
+-    SCH_COMMIT&           commit = aLoop.commit;
+     bool&                 inDrag = aLoop.inDrag;
+     VECTOR2I              cursorPos;
+ 
+@@ -1224,7 +1222,8 @@ bool SCH_POINT_EDITOR::editEvent( EDIT_LOOP& aLoop, TOOL_EVENT* evt )
+             // not pop up mid-drag.
+             m_selectionTool->CancelDisambiguation();
+ 
+-            commit.Modify( m_editPoints->GetParent(), toolScreen() );
++            aLoop.commit = toolCommit();
++            aLoop.commit->Modify( m_editPoints->GetParent(), toolScreen() );
+ 
+             if( SCH_SHAPE* shape = dynamic_cast<SCH_SHAPE*>( item ) )
+             {
+@@ -1383,13 +1382,13 @@ bool SCH_POINT_EDITOR::editEvent( EDIT_LOOP& aLoop, TOOL_EVENT* evt )
+         cursorPos = m_editedPoint->GetPosition();
+         controls->ForceCursorPosition( true, cursorPos );
+ 
+-        updateParentItem( snap, commit );
++        updateParentItem( snap, *aLoop.commit );
+         updatePoints();
+     }
+     else if( inDrag && evt->IsMouseUp( BUT_LEFT ) )
+     {
+-        if( !commit.Empty() )
+-            commit.Push( _( "Move Point" ) );
++        if( !aLoop.commit->Empty() )
++            aLoop.commit->Push( _( "Move Point" ) );
+ 
+         controls->SetAutoPan( false );
+ 
+@@ -1422,7 +1421,7 @@ bool SCH_POINT_EDITOR::editEvent( EDIT_LOOP& aLoop, TOOL_EVENT* evt )
+             if( m_isSymbolEditor && !m_frame )
+                 removePoints();
+ 
+-            commit.Revert();
++            aLoop.commit->Revert();
+ 
+             if( m_editPoints )
+             {
+@@ -1713,10 +1712,10 @@ int SCH_POINT_EDITOR::addCorner( const TOOL_EVENT& aEvent )
+     if( shape->GetPolyShape().IsEmpty() )
+         return 0;
+ 
+-    SHAPE_LINE_CHAIN& poly = shape->GetPolyShape().Outline( 0 );
+-    SCH_COMMIT        commit( m_toolMgr );
++    SHAPE_LINE_CHAIN&           poly = shape->GetPolyShape().Outline( 0 );
++    std::unique_ptr<SCH_COMMIT> commit = toolCommit();
+ 
+-    commit.Modify( shape, toolScreen() );
++    commit->Modify( shape, toolScreen() );
+ 
+     VECTOR2I cursor = getViewControls()->GetCursorPosition( !aEvent.DisableGridSnapping() );
+     int      currentMinDistance = INT_MAX;
+@@ -1743,7 +1742,7 @@ int SCH_POINT_EDITOR::addCorner( const TOOL_EVENT& aEvent )
+     updateItem( shape, true );
+     updatePoints();
+ 
+-    commit.Push( _( "Add Corner" ) );
++    commit->Push( _( "Add Corner" ) );
+     return 0;
+ }
+ 
+@@ -1758,15 +1757,15 @@ int SCH_POINT_EDITOR::removeCorner( const TOOL_EVENT& aEvent )
+     if( shape->GetPolyShape().IsEmpty() )
+         return 0;
+ 
+-    SHAPE_LINE_CHAIN& poly = shape->GetPolyShape().Outline( 0 );
+-    SCH_COMMIT        commit( m_toolMgr );
++    SHAPE_LINE_CHAIN&           poly = shape->GetPolyShape().Outline( 0 );
++    std::unique_ptr<SCH_COMMIT> commit = toolCommit();
+ 
+     if( m_editPoints->GetParent()->Type() == SCH_SHAPE_T && poly.GetPointCount() <= 2 )
+         return 0;
+     if( m_editPoints->GetParent()->Type() == SCH_RULE_AREA_T && poly.GetPointCount() <= 3 )
+         return 0;
+ 
+-    commit.Modify( shape, toolScreen() );
++    commit->Modify( shape, toolScreen() );
+ 
+     int idx = getEditedPointIndex();
+     int last = (int) poly.GetPointCount() - 1;
+@@ -1788,7 +1787,7 @@ int SCH_POINT_EDITOR::removeCorner( const TOOL_EVENT& aEvent )
+     updateItem( shape, true );
+     updatePoints();
+ 
+-    commit.Push( _( "Remove Corner" ) );
++    commit->Push( _( "Remove Corner" ) );
+     return 0;
+ }
+ 
+diff --git a/eeschema/tools/sch_tool_base.cpp b/eeschema/tools/sch_tool_base.cpp
+index f932c3ccaddc758b1909d3d85230451d9dd0274c..839113f8b0f86c5af472c9be70916f33189540e9 100644
+--- a/eeschema/tools/sch_tool_base.cpp
++++ b/eeschema/tools/sch_tool_base.cpp
+@@ -388,6 +388,13 @@ void SCH_TOOL_BASE<T>::toolRebuildSymbolView() const
+ }
+ 
+ 
++template <class T>
++std::unique_ptr<SCH_COMMIT> SCH_TOOL_BASE<T>::toolCommit() const
++{
++    return m_hostCommits ? m_hostCommits() : std::make_unique<SCH_COMMIT>( m_toolMgr );
++}
++
++
+ template <class T>
+ void SCH_TOOL_BASE<T>::toolOnModify() const
+ {
+diff --git a/eeschema/tools/sch_tool_base.h b/eeschema/tools/sch_tool_base.h
+index c679d7b5713a2bd6afe350050276f5695e566357..047b3d593683080bc537da7ce6e915cce5ec38cc 100644
+--- a/eeschema/tools/sch_tool_base.h
++++ b/eeschema/tools/sch_tool_base.h
+@@ -24,6 +24,8 @@
+ #include <math/vector2d.h>
+ #include <sch_sheet_path.h>
+ #include <tools/symbol_edit_host.h>
++#include <functional>
++#include <memory>
+ #include <string>
+ 
+ class EDA_ITEM;
+@@ -82,6 +84,12 @@ public:
+      */
+     void HostAttach();
+ 
++    /**
++     * For such a host, too: what makes the commits the tool pushes on its own (a shape drawn, a point moved), so that
++     * the host's own kind of commit sees them.  Null for plain commits.
++     */
++    void HostSetCommits( std::function<std::unique_ptr<SCH_COMMIT>()> aMake ) { m_hostCommits = std::move( aMake ); }
++
+ protected:
+     template <class F = SCH_BASE_FRAME>
+     F* frame() const
+@@ -128,6 +136,9 @@ protected:
+     /// SYMBOL_EDIT_FRAME::RebuildView(), or without a frame the host's.
+     void               toolRebuildSymbolView() const;
+ 
++    /// A new commit for an edit the tool pushes itself: the host's (HostSetCommits()), or a plain one.
++    std::unique_ptr<SCH_COMMIT> toolCommit() const;
++
+     /// The frame's OnModify(); a host without a frame follows the commits and edits itself.
+     void               toolOnModify() const;
+ 
+@@ -153,6 +164,8 @@ protected:
+     bool                m_isSymbolEditor;
+     EDA_ITEM*           m_pickerItem;
+     mutable wxString    m_hostMessage;
++
++    std::function<std::unique_ptr<SCH_COMMIT>()> m_hostCommits;
+ };
+ 
+ extern template class SCH_TOOL_BASE<SCH_BASE_FRAME>;

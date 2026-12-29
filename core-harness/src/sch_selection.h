@@ -26,6 +26,8 @@
 #ifndef SHAREDCOPPER_SCH_SELECTION_H
 #define SHAREDCOPPER_SCH_SELECTION_H
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <memory>
 #include <string>
 
@@ -42,9 +44,13 @@ class SCH_MOVE_TOOL;
 class SCH_EDIT_TOOL;
 class SCH_LINE_WIRE_BUS_TOOL;
 class SCH_DRAWING_TOOLS;
+class EE_GRAPHIC_TOOL;
+class SCH_POINT_EDITOR;
 
 namespace SHAREDCOPPER
 {
+struct SCH_TOOL_STATE;
+
 /// eeschema's tools registered on a schematic with a viewer (sch_drawing.cpp drives the drawing
 /// ones); all null without a viewer.
 struct SCH_TOOL_SET
@@ -54,19 +60,27 @@ struct SCH_TOOL_SET
     SCH_EDIT_TOOL*          edit = nullptr;
     SCH_LINE_WIRE_BUS_TOOL* wire = nullptr;
     SCH_DRAWING_TOOLS*      draw = nullptr;
+    EE_GRAPHIC_TOOL*        graphics = nullptr;
+    SCH_POINT_EDITOR*       points = nullptr;
     KIGFX::VIEW_CONTROLS*   controls = nullptr;
+    SCH_TOOL_STATE*         state = nullptr;
 };
 
 SCH_TOOL_SET SchTools( int aSch );
 
-/// The selection as every selection call reports it (JSON).
-std::string SchSelectionReply( int aSch );
+/// The selection as every selection call reports it (JSON), with "points" where it has some (sch_points.h).
+std::string    SchSelectionReply( int aSch );
+nlohmann::json SchSelectionReplyJson( int aSch );
+
+/// Note what is selected now, for SchSelectionAfterCommit().
+void SchSelectionSync( int aSch );
 
 /// Settings, every key optional: {"dragAction": "select"|"dragSelected"|"dragAny" (KiCad's left
 /// button drag preference; eeschema's default is drag any), "dragIsMove": bool (eeschema's "drag
 /// is move" preference, default off: a drag of a selected item drags, wires following), "filter":
 /// {"lockedItems", "symbols", "text", "wires", "labels", "pins", "graphics", "images", "ruleAreas",
-/// "otherItems": bool}}. Returns the settings in effect and the selection.
+/// "otherItems": bool}, "editPoints": bool (the points of what is selected, to drag: for who can edit; default
+/// off)}. Returns the settings in effect and the selection.
 std::string SchSelectionConfigure( int aSch, const std::string& aJson );
 
 std::string SchSelectionClick( int aSch, double aX, double aY, int aMods );
@@ -143,7 +157,8 @@ std::string SchEditSwap( int aSch, const std::string& aKind, double aX, double a
 std::string SchEditToggleAttribute( int aSch, const std::string& aName, double aX, double aY );
 
 /// What the selection's context menus offer: {"ok", "swap", "swapPins", "swapPinLabels",
-/// "swapUnitLabels", "image" (one image: Convert to Outlines): bool, "attributes": {"<name>": checked} (only when the Attributes menu shows),
+/// "swapUnitLabels", "image" (one image: Convert to Outlines): bool, "table" (the table Table Properties is for: its
+/// KIID, or ""), "attributes": {"<name>": checked} (only when the Attributes menu shows),
 /// "symbols": n (a selection of symbols only: Change / Update Symbol(s))}.
 std::string SchSelectionActions( int aSch );
 
@@ -159,6 +174,9 @@ void SchSelectionReleaseGroup( int aSch, EDA_GROUP* aGroup );
 void SchToolsViewAttached( int aSch, KIGFX::VIEW* aView );
 void SchToolsViewDetached( int aSch );
 void SchToolsSheetChanged( int aSch );
+
+/// The sheet was shown again: what the tools draw over it goes back into the view.
+void SchToolsRedrawn( int aSch );
 } // namespace SHAREDCOPPER
 
 #endif

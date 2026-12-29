@@ -199,6 +199,9 @@ add_library( core_harness_sch STATIC
     src/embedded_piece.cpp
     src/project_pieces.cpp
     src/sch_drawing.cpp
+    src/sch_points.cpp
+    src/sch_shape_events.cpp
+    src/sch_table_properties.cpp
     src/sch_edit_script.cpp
     src/sch_erc.cpp
     src/sch_face.cpp

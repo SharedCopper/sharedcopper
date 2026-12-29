@@ -150,6 +150,8 @@ step library-loop bash "$S/library-loop-test.sh" cairo webgpu
 step org-libraries bash "$S/org-libraries-test.sh" cairo webgpu
 step design-blocks bash "$S/design-blocks-test.sh" cairo webgpu
 step sch-groups-smoke bash "$S/sch-groups/smoke.sh"
+step sch-shapes-smoke bash "$S/sch-shapes/smoke.sh"
+step sheet-drawing bash "$S/sheet-drawing-test.sh" cairo webgpu
 step design-blocks-smoke bash "$S/design-blocks/smoke.sh"
 # M10
 step project-sync-smoke bash "$S/project-sync/smoke.sh"

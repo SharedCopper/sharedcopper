@@ -13,8 +13,11 @@
 #include "sch_drawing.h"
 #include "sch_collab.h"
 #include "sch_design_blocks.h"
+#include "sch_points.h"
 #include "sch_selection.h"
+#include "sch_shape_events.h"
 #include "sch_symbols.h"
+#include "sch_table_properties.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 
@@ -22,9 +25,12 @@
 #include <eeschema_settings.h>
 #include <pgm_base.h>
 #include <project.h>
+#include <sch_bitmap.h>
 #include <sch_commit.h>
 #include <sch_group.h>
 #include <sch_sheet.h>
+#include <sch_table.h>
+#include <sch_textbox.h>
 #include <wildcards_and_files_ext.h>
 #include <wx_filename.h>
 #include <wx/filename.h>
@@ -38,7 +44,9 @@
 #include <schematic.h>
 #include <settings/settings_manager.h>
 #include <string_utils.h>
+#include <tool/actions.h>
 #include <tool/tool_manager.h>
+#include <tools/ee_graphic_tool.h>
 #include <tools/sch_actions.h>
 #include <tools/sch_drawing_tools.h>
 #include <tools/sch_edit_tool.h>
@@ -50,9 +58,11 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
+#include <utility>
 
 using json = nlohmann::json;
 
@@ -87,7 +97,10 @@ enum class TOOL
     TEXT,
     SYMBOL,
     POWER,
-    SHEET
+    SHEET,
+    TABLE,
+    IMAGE,
+    SHAPE ///< one of EE_GRAPHIC_TOOL's: STATE::shape
 };
 
 
@@ -109,6 +122,8 @@ const std::map<std::string, TOOL>& toolNames()
         { "symbol", TOOL::SYMBOL },
         { "power", TOOL::POWER },
         { "sheet", TOOL::SHEET },
+        { "table", TOOL::TABLE },
+        { "image", TOOL::IMAGE },
     };
     return names;
 }
@@ -224,6 +239,8 @@ EESCHEMA_SETTINGS* settings()
 struct STATE
 {
     TOOL                        tool = TOOL::NONE;
+    std::string                 shape;          ///< TOOL::SHAPE's name
+    json                        ops = json::array(); ///< what the shape tool pushed during an event
     std::unique_ptr<SCH_COMMIT> lineCommit;     ///< the line chain in progress
     bool                        placing = false;
 };
@@ -237,12 +254,20 @@ json stateJson( int aSch )
     SHAREDCOPPER::SCH_TOOL_SET t = SHAREDCOPPER::SchTools( aSch );
     EESCHEMA_SETTINGS*     cfg = settings();
 
+    // (Esc with nothing in progress ends the shape tool)
+    if( st.tool == TOOL::SHAPE && !( t.graphics && t.graphics->HostRunning() ) )
+        st.tool = TOOL::NONE;
+
     json j;
     j["ok"] = t.wire != nullptr;
-    j["tool"] = nameOf( st.tool );
-    j["drawing"] = t.wire && t.wire->HostDrawing();
+    j["tool"] = st.tool == TOOL::SHAPE ? st.shape : nameOf( st.tool );
+    j["drawing"] = t.wire && ( t.wire->HostDrawing() || t.graphics->HostInProgress() );
     j["placing"] = t.draw && ( t.draw->HostTwoClickItem() != nullptr || t.draw->HostSymbol() != nullptr
-                               || t.draw->HostSheet() != nullptr );
+                               || t.draw->HostSheet() != nullptr || t.draw->HostTable() != nullptr
+                               || t.draw->HostImage() != nullptr );
+
+    if( cfg && st.tool == TOOL::SHAPE && st.shape == "arc" )
+        j["arcMode"] = SHAREDCOPPER::SCH_TOOL::arcModeName( cfg->m_ArcDrawMode );
 
     if( t.draw && t.draw->HostSymbol() )
     {
@@ -263,6 +288,63 @@ json stateJson( int aSch )
 std::string noViewer()
 {
     return R"({"ok":false,"error":"the schematic's tools need its viewer","ops":[]})";
+}
+
+
+/// The action that starts the shape tool @a aShape.
+bool startShape( const SHAREDCOPPER::SCH_TOOL_SET& t, const std::string& aShape )
+{
+    // (From a hotkey, KiCad's tools start at the pointer; from a button they don't: ACTION_TOOLBAR::onToolEvent())
+    TOOL_EVENT evt = SHAREDCOPPER::SCH_TOOL::shapeAction( aShape, false )->MakeEvent();
+    evt.SetHasPosition( false );
+    return t.graphics->HostStart( evt );
+}
+
+
+/// One step of the shape tool: the state, with the ops of the shape it finished, if it did, or the text box that waits
+/// for its text.
+json shapeStep( int aSch, STATE& st, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::function<void()>& aStep )
+{
+    st.ops = json::array();
+    aStep();
+
+    // What was placed shows at once, not with the pointer's next move
+    if( t.graphics->HostRunning() )
+        t.graphics->HostEvent( ACTIONS::refreshPreview.MakeEvent() );
+
+    SHAREDCOPPER::SchViewerRefresh( aSch );
+
+    json j = stateJson( aSch );
+    j["ops"] = std::exchange( st.ops, json::array() );
+
+    if( SCH_TEXTBOX* box = dynamic_cast<SCH_TEXTBOX*>( t.graphics->HostDialogItem() ) )
+    {
+        j["needProps"] = true;
+        j["defaults"] = { { "class", "SCH_TEXTBOX" }, { "text", utf8( box->GetText() ) } };
+    }
+
+    return j;
+}
+
+
+json shapeKeyStep( int aSch, STATE& st, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::string& aKey,
+                   const std::string& aArcMode = "" )
+{
+    const TOOL_ACTION* action = SHAREDCOPPER::SCH_TOOL::shapeKey( aKey, aArcMode );
+
+    return shapeStep( aSch, st, t,
+                      [&]()
+                      {
+                          if( action )
+                              t.graphics->HostEvent( action->MakeEvent() );
+                      } );
+}
+
+
+TOOL_EVENT shapeMouse( const SHAREDCOPPER::SCH_TOOL_SET& t, double aX, double aY, bool aSnap, TOOL_ACTIONS aAction,
+                       int aButton )
+{
+    return SHAREDCOPPER::SCH_TOOL::mouseEvent( *t.state, aX, aY, aSnap ? 0 : 1, aAction, aButton );
 }
 
 
@@ -415,6 +497,18 @@ bool dropInProgress( int aSch, STATE& st, const SHAREDCOPPER::SCH_TOOL_SET& t )
     if( t.draw && t.draw->HostSheet() )
     {
         t.draw->HostSheetCancel();
+        dropped = true;
+    }
+
+    if( t.draw && t.draw->HostTable() )
+    {
+        t.draw->HostTableCancel();
+        dropped = true;
+    }
+
+    if( t.draw && t.draw->HostImage() )
+    {
+        t.draw->HostImageCancel();
         dropped = true;
     }
 
@@ -684,22 +778,30 @@ std::string SHAREDCOPPER::SchDrawTool( int aSch, const std::string& aTool )
     if( !t.wire || !t.draw )
         return noViewer();
 
-    auto it = toolNames().find( aTool );
+    auto       it = toolNames().find( aTool );
+    const bool shape = it == toolNames().end() && SCH_TOOL::shapeAction( aTool, false );
 
-    if( it == toolNames().end() )
+    if( it == toolNames().end() && !shape )
         return json{ { "ok", false }, { "error", "unknown tool " + aTool } }.dump();
 
     STATE& st = g_states[aSch];
     dropInProgress( aSch, st, t );
     t.draw->HostSingleEnd();
-    st.tool = it->second;
+    t.graphics->HostStop();
+    st.tool = shape ? TOOL::SHAPE : it->second;
+    st.shape = shape ? aTool : "";
 
     // eeschema's tools clear the selection as they start
     if( st.tool != TOOL::NONE )
         t.sel->ClearSelection();
 
+    // (The points go with the selection)
+    SchPointsSync( aSch, false );
+
     if( isSingle( st.tool ) )
         t.draw->HostSingleBegin( singleType( st.tool ) );
+    else if( shape )
+        startShape( t, aTool );
 
     SchViewerRefresh( aSch );
     return stateJson( aSch ).dump();
@@ -721,6 +823,13 @@ std::string SHAREDCOPPER::SchDrawConfigure( int aSch, const std::string& aJson )
             cfg->m_Drawing.line_mode = LINE_MODE::LINE_MODE_90;
         else if( mode == "45" )
             cfg->m_Drawing.line_mode = LINE_MODE::LINE_MODE_45;
+
+        STATE&             st = g_states[aSch];
+        const std::string  arcMode = in.value( "arcMode", "" );
+        const SCH_TOOL_SET t = SchTools( aSch );
+
+        if( !arcMode.empty() && st.tool == TOOL::SHAPE && st.shape == "arc" && t.graphics->HostRunning() )
+            return shapeKeyStep( aSch, st, t, "mode", arcMode ).dump();
     }
 
     return stateJson( aSch ).dump();
@@ -851,6 +960,53 @@ std::string SHAREDCOPPER::SchDrawBegin( int aSch, double aX, double aY, bool aSn
         return stateJson( aSch ).dump();
     }
 
+    if( st.tool == TOOL::SHAPE )
+        return SchDrawClick( aSch, aX, aY, aSnap, false );
+
+    if( st.tool == TOOL::TABLE )
+    {
+        if( t.draw->HostTable() )
+            return SchDrawClick( aSch, aX, aY, aSnap, false );
+
+        t.draw->HostTableBegin( toIU( aX, aY ), aSnap );
+        SchViewerRefresh( aSch );
+        return stateJson( aSch ).dump();
+    }
+
+    if( st.tool == TOOL::IMAGE )
+    {
+        if( t.draw->HostImage() )
+            return SchDrawClick( aSch, aX, aY, aSnap, false );
+
+        if( !props.is_object() )
+        {
+            json j = stateJson( aSch );
+            j["needProps"] = true;   // the file first
+            return j.dump();
+        }
+
+        const std::string bytes = SchBase64Decode( props.value( "image", "" ) );
+
+        // (ReadImageFile() reads the whole buffer, not its data alone)
+        wxMemoryBuffer buffer( bytes.size() );
+        buffer.AppendData( bytes.data(), bytes.size() );
+
+        auto image = std::make_unique<SCH_BITMAP>( toIU( aX, aY ) );
+
+        if( bytes.empty() || !image->GetReferenceImage().ReadImageFile( buffer ) )
+        {
+            json j = stateJson( aSch );
+            j["ok"] = false;
+            j["error"] = "Couldn't read " + props.value( "name", std::string( "the image" ) )
+                         + ". Use a PNG, JPEG, or BMP file.";
+            return j.dump();
+        }
+
+        t.draw->HostImageBegin( std::move( image ), toIU( aX, aY ), aSnap );
+        SchViewerRefresh( aSch );
+        return stateJson( aSch ).dump();
+    }
+
     json j = stateJson( aSch );
     j["ok"] = false;
     j["error"] = "no drawing tool is active";
@@ -878,6 +1034,12 @@ void SHAREDCOPPER::SchDrawMotion( int aSch, double aX, double aY, bool aSnap )
         t.draw->HostSymbolMotion( toIU( aX, aY ), aSnap );
     else if( st.tool == TOOL::SHEET && t.draw->HostSheet() )
         t.draw->HostSheetMotion( toIU( aX, aY ), aSnap );
+    else if( st.tool == TOOL::TABLE && t.draw->HostTable() )
+        t.draw->HostTableMotion( toIU( aX, aY ), aSnap );
+    else if( st.tool == TOOL::IMAGE && t.draw->HostImage() )
+        t.draw->HostImageMotion( toIU( aX, aY ), aSnap );
+    else if( st.tool == TOOL::SHAPE && t.graphics->HostRunning() )
+        t.graphics->HostEvent( shapeMouse( t, aX, aY, aSnap, TA_MOUSE_MOTION, BUT_NONE ) );
     else
         return;
 
@@ -966,6 +1128,51 @@ std::string SHAREDCOPPER::SchDrawClick( int aSch, double aX, double aY, bool aSn
         return j.dump();
     }
 
+    if( st.tool == TOOL::SHAPE )
+    {
+        return shapeStep( aSch, st, t,
+                          [&]()
+                          {
+                              t.graphics->HostEvent( shapeMouse( t, aX, aY, aSnap, TA_MOUSE_MOTION, BUT_NONE ) );
+                              t.graphics->HostEvent( shapeMouse( t, aX, aY, aSnap,
+                                                                 aDouble ? TA_MOUSE_DBLCLICK : TA_MOUSE_CLICK,
+                                                                 BUT_LEFT ) );
+                          } )
+                .dump();
+    }
+
+    if( st.tool == TOOL::TABLE )
+    {
+        if( !t.draw->HostTable() )
+            return aDouble ? stateJson( aSch ).dump() : SchDrawBegin( aSch, aX, aY, aSnap, "" );
+
+        // The second click sizes the table there, then eeschema opens the table's dialog
+        t.draw->HostTableMotion( toIU( aX, aY ), aSnap );
+        SchViewerRefresh( aSch );
+
+        json j = stateJson( aSch );
+        j["needProps"] = true;
+        j["dialog"] = SchTableDialogOf( *GetSchematic( aSch ), *t.draw->HostTable() );
+        return j.dump();
+    }
+
+    if( st.tool == TOOL::IMAGE )
+    {
+        if( !t.draw->HostImage() )
+            return stateJson( aSch ).dump();   // the file first (the page opens the picker)
+
+        t.draw->HostImageMotion( toIU( aX, aY ), aSnap );
+
+        std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+        t.draw->HostImagePlace( commit.get() );
+        SchSelectionSync( aSch );
+        json ops = SchPushCaptured( aSch, *commit, wxS( "Place Image" ) );
+        SchViewerRefresh( aSch );
+        json j = stateJson( aSch );
+        j["ops"] = ops;
+        return j.dump();
+    }
+
     if( isSingle( st.tool ) )
     {
         std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
@@ -1012,6 +1219,9 @@ std::string SHAREDCOPPER::SchDrawFinish( int aSch )
     STATE& st = g_states[aSch];
     json   ops = json::array();
 
+    if( st.tool == TOOL::SHAPE )
+        return shapeKeyStep( aSch, st, t, "finish" ).dump();
+
     if( t.wire->HostDrawFinish() )
         ops = pushLines( aSch, st, wxS( "Draw Wires" ) );
 
@@ -1029,6 +1239,14 @@ std::string SHAREDCOPPER::SchDrawUndoSegment( int aSch )
     if( !t.wire )
         return noViewer();
 
+    if( STATE& st = g_states[aSch]; st.tool == TOOL::SHAPE )
+    {
+        const bool drawing = t.graphics->HostInProgress();
+        json       j = shapeKeyStep( aSch, st, t, "back" );
+        j["undone"] = drawing;
+        return j.dump();
+    }
+
     json j = stateJson( aSch );
     j["undone"] = t.wire->HostDrawUndoSegment();
     SchViewerRefresh( aSch );
@@ -1042,6 +1260,9 @@ std::string SHAREDCOPPER::SchDrawPosture( int aSch )
 
     if( !t.wire )
         return noViewer();
+
+    if( STATE& st = g_states[aSch]; st.tool == TOOL::SHAPE )
+        return shapeKeyStep( aSch, st, t, "posture" ).dump();
 
     t.wire->HostDrawSwitchPosture();
     SchViewerRefresh( aSch );
@@ -1057,6 +1278,9 @@ std::string SHAREDCOPPER::SchDrawCancel( int aSch )
         return noViewer();
 
     STATE& st = g_states[aSch];
+
+    if( st.tool == TOOL::SHAPE )
+        return shapeKeyStep( aSch, st, t, "cancel" ).dump();
 
     // Esc drops what is in progress; with nothing in progress it ends the tool
     if( !dropInProgress( aSch, st, t ) )
@@ -1193,6 +1417,86 @@ std::string SHAREDCOPPER::SchDrawSheetPlace( int aSch, const std::string& aProps
 }
 
 
+std::string SHAREDCOPPER::SchDrawProps( int aSch, const std::string& aProps )
+{
+    SCH_TOOL_SET t = SchTools( aSch );
+
+    if( !t.draw )
+        return noViewer();
+
+    STATE&     st = g_states[aSch];
+    SCHEMATIC* sch = GetSchematic( aSch );
+    const json props = json::parse( aProps, nullptr, false );
+    const bool given = props.is_object();
+
+    if( SCH_TEXTBOX* box = dynamic_cast<SCH_TEXTBOX*>( t.graphics->HostDialogItem() ) )
+    {
+        return shapeStep( aSch, st, t,
+                          [&]()
+                          {
+                              if( given )
+                                  box->SetText( sch->ConvertRefsToKIIDs( wxString::FromUTF8( props.value( "text", "" ) ) ) );
+
+                              t.graphics->HostDialogDone( given );
+                          } )
+                .dump();
+    }
+
+    if( !t.draw->HostTable() )
+        return R"({"ok":false,"error":"nothing waits for its properties","ops":[]})";
+
+    json ops = json::array();
+
+    if( given )
+    {
+        // The dialog stays open on what it refuses: the table stays in hand
+        const std::string error = SchTableApply( *sch, *t.draw->HostTable(), props.value( "controls", json() ) );
+
+        if( !error.empty() )
+        {
+            json j = stateJson( aSch );
+            j["ok"] = false;
+            j["error"] = error;
+            j["ops"] = ops;
+            return j.dump();
+        }
+
+        std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+        t.draw->HostTablePlace( commit.get(), []( SCH_TABLE* ) { return true; } );
+        SchSelectionSync( aSch );
+        ops = SchPushCaptured( aSch, *commit, wxS( "Draw Table" ) );
+    }
+    else
+    {
+        t.draw->HostTableCancel();
+    }
+
+    SchViewerRefresh( aSch );
+    json j = stateJson( aSch );
+    j["ops"] = ops;
+    return j.dump();
+}
+
+
+bool SHAREDCOPPER::SchDrawActive( int aSch )
+{
+    auto it = g_states.find( aSch );
+    return it != g_states.end() && it->second.tool != TOOL::NONE;
+}
+
+
+void SHAREDCOPPER::SchDrawAttach( int aSch )
+{
+    auto pushed = [aSch]( const json& aOps )
+    {
+        json& ops = g_states[aSch].ops;
+        ops.insert( ops.end(), aOps.begin(), aOps.end() );
+    };
+
+    SchTools( aSch ).graphics->HostSetCommits( [aSch, pushed]() { return SchMakeToolCommit( aSch, pushed ); } );
+}
+
+
 void SHAREDCOPPER::SchDrawReset( int aSch )
 {
     auto it = g_states.find( aSch );
@@ -1209,5 +1513,11 @@ void SHAREDCOPPER::SchDrawReset( int aSch )
 
         if( isSingle( it->second.tool ) )
             t.draw->HostSingleBegin( singleType( it->second.tool ) );
+
+        // (The tool goes on, on the sheet shown now)
+        t.graphics->HostStop();
+
+        if( it->second.tool == TOOL::SHAPE )
+            startShape( t, it->second.shape );
     }
 }
