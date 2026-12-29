@@ -22,6 +22,8 @@ export interface SymbolPin {
 export interface DraftSignal extends PlannedSignal {
   /** `at` and `function` are where it is on the schematic. This is the pin chosen by hand in the plan. */
   to?: { pins: string[]; function?: string };
+  /** `at` was found by the names of nets, and isn't in the symbol's plan yet. */
+  found?: true;
 }
 
 export interface DraftUse extends PlannedUse {
@@ -179,14 +181,15 @@ const WORDS: Record<string, string[]> = {
   DM: ['DM', 'DN', 'D-'],
 };
 const wordsOf = (net: string): string[] => {
-  const words = net.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  const words = net.split('/').at(-1)!.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean); // without its sheets
   const sign = /[+-]$/.exec(net)?.[0]; // USB_D+
   return sign && words.length ? [...words, words.at(-1)! + sign] : words;
 };
 
 /**
  * Where a use's signals already are on the schematic, by the names of the nets: FLASH_SCK for the SCK of "flash", or the
- * only SCK there is. All of the signals without a place, together on one peripheral, or none.
+ * only SCK there is. Together on one peripheral, or none. Signals without such a net stay without a place, as long as the
+ * others are enough to go by: two of them, or the name of the use.
  */
 export function findOnSheet(subject: Subject, draft: Draft, use: DraftUse): DraftUse {
   const used = new Set(draft.uses.flatMap(u => u.signals.flatMap(s => s.to?.pins ?? s.at ?? [])));
@@ -202,23 +205,32 @@ export function findOnSheet(subject: Subject, draft: Draft, use: DraftUse): Draf
     const both = named.filter(p => right.includes(p));
     return both.length ? both : right.length === 1 ? right : [];
   });
-  if (candidates.some(c => !c.length)) return use;
+  const sure = candidates.some(c => c.length && (ONE_OF.has(use.kind) || open.length === 1 || c.some(p => name.every(w => wordsOf(p.net).includes(w)))));
+  if (!sure && candidates.filter(c => c.length).length < 2) return use;
   const { chip, pkg } = subject;
+  // (a signal with no net of its own can't be on one that is something else's)
   const list = choices(chip, pkg, { uses: [{ ...use, signals: use.signals.map(toSignal) }], ...switches(chip, draft) });
+  const nets = new Set(subject.pins.filter(p => p.net).map(p => p.number));
   open.forEach((s, i) => {
     const c = list[use.signals.indexOf(s)];
+    if (!candidates[i].length) {
+      c.options = c.options.filter(o => !o.pins.some(p => nets.has(p)));
+      return;
+    }
     c.options = c.options.filter(o => o.pins.length === 1 && candidates[i].some(p => p.number === o.pins[0]));
   });
   const found = solve(list);
   if (!found.ok) return use;
   const signals = use.signals.map((s, i) =>
-    open.includes(s) ? { ...s, at: found.picks[i].option.pins, function: found.picks[i].option.function } : s,
+    candidates[open.indexOf(s)]?.length
+      ? { ...s, at: found.picks[i].option.pins, function: found.picks[i].option.function, found: true as const }
+      : s,
   );
   return { ...use, signals };
 }
 
 /** A signal as the solver takes it: fixed where it was put by hand, or where it is and may not move. */
-function toSignal({ to, moves, ...s }: DraftSignal): PlannedSignal {
+function toSignal({ to, moves, found: _found, ...s }: DraftSignal): PlannedSignal {
   if (to) return { ...s, at: to.pins, function: to.function, locked: true };
   return s.at ? { ...s, locked: !moves } : s;
 }
@@ -259,29 +271,93 @@ export function work(subject: Subject, draft: Draft, last?: Live): Live {
   const s = solve(list);
   if (s.ok) return { picks: new Map(s.picks.map(p => [p.id, p.option])), choices: byId, clash: [], reasons: [] };
   if ('gaveUp' in s)
-    return { picks: new Map(), choices: byId, clash: [], reasons: ['There are too many ways to try. Choose pins for some of the signals.'] };
+    return { picks: new Map(), choices: byId, clash: [], reasons: ['There are too many combinations to search. Choose pins for some of the signals first.'] };
 
-  const signals = uses.flatMap(u => u.signals.map(signal => ({ id: idOf(u, signal), use: u, signal })));
+  const signals = uses.flatMap(u => u.signals.map(signal => ({ id: idOf(u, signal), signal })));
   const reasons: string[] = [];
   const said = new Set<string>();
-  for (const { id, use, signal } of signals) {
+  for (const { id, signal } of signals) {
     const c = byId.get(id)!;
     if (!s.clash.includes(id) || c.options.length) continue;
     c.notes.forEach(n => said.add(n));
     const at = signal.locked && signal.at![0];
-    if (at) reasons.push(`Pin ${at} (${pkg.pins[at]}) can't be ${signal.signal} of ${use.name}. ${c.notes.join(' ')}`.trim());
-    else reasons.push(`No free pin can be ${signal.signal} of ${use.name}. ${c.notes.join(' ')}`.trim());
+    if (at) reasons.push(`Pin ${at} (${pkg.pins[at]}) can't be used for ${id}. ${c.notes.join(' ')}`.trim());
+    else reasons.push(`No free pin can be used for ${id}. ${c.notes.join(' ')}`.trim());
   }
   const fixed = s.clash.map(id => byId.get(id)!).filter(c => c.options.length === 1);
   for (const { between, why } of clashes(fixed.map(c => ({ id: c.id, option: c.options[0] }))))
-    if (!why.includes(' is on: ')) reasons.push(`${between.join(' and ')}: ${why}.`);
+    if (!why.includes(' is on ')) reasons.push(`${between.join(' and ')}: ${why}.`);
   if (!reasons.length) reasons.push(`There is no way to place all of these: ${s.clash.join(', ')}.`);
   reasons.push(...s.notes.filter(n => !said.has(n)));
   return { picks: new Map(), choices: byId, clash: s.clash, reasons };
 }
 
+/** A pin and function a signal could have, in words for a menu. */
+export interface Offer extends Option {
+  /** The net on the pin that is in no use: the signal is that net, if it has no pin yet. */
+  net?: string;
+  /** The signals that would have to go elsewhere, or can't (they stay where they are). */
+  not?: string[];
+}
+
+/** Everywhere a signal could go, those that fit with what stays first. */
+export function offers(subject: Subject, draft: Draft, live: Live, id: string): Offer[] {
+  const { chip, pkg, pins } = subject;
+  let target: DraftSignal | undefined;
+  const uses = draft.uses.map(u => ({
+    ...u,
+    signals: u.signals.map((s): PlannedSignal => {
+      if (idOf(u, s) !== id) return toSignal(s);
+      target = s;
+      const { to: _to, function: _function, ...rest } = s;
+      return { ...rest, width: s.width ?? s.at?.length ?? 1 };
+    }),
+  }));
+  const mine = new Set(draft.uses.flatMap(u => u.signals.flatMap(s => s.at ?? [])));
+  const other = new Map(pins.filter(p => p.net && !mine.has(p.number)).map(p => [p.number, p.net]));
+  // A signal with a net can't go where another net is; one without is that net
+  const list = choices(chip, pkg, { uses, occupied: target?.at ? [...other.keys()] : [], ...switches(chip, draft) });
+  const stay = list.filter(c => c.id !== id && c.options.length === 1).map(c => ({ id: c.id, option: c.options[0] }));
+  const out = list
+    .find(c => c.id === id)!
+    .options.map((o): Offer => {
+      const net = o.pins.map(p => other.get(p)).find(Boolean);
+      const not = clashes([{ id, option: o }, ...stay]).flatMap(c => c.between.filter(b => b !== id && c.between.includes(id)));
+      return { ...o, ...(net && { net }), ...(not.length && { not: [...new Set(not)] }) };
+    });
+  const now = live.picks.get(id);
+  const rank = (o: Offer) =>
+    (o.not ? 4 : 0) + (o.avoid ? 2 : 0) + (o.pins.join() === now?.pins.join() && o.function === now.function ? 0 : 1);
+  return out.sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * The plan again after the sheet changed under it: its signals are where the symbol's own plan has them now, or where
+ * their nets went. @a was, @a pins: the symbol's pins then and now.
+ */
+export function rebase(draft: Draft, before: Draft, was: SymbolPin[], pins: SymbolPin[]): Draft {
+  const net = new Map(was.map(p => [p.number, p.net]));
+  const follow = (pin: string): string => {
+    const on = pins.filter(p => p.net && p.net === net.get(pin)).map(p => p.number);
+    return on.length && !on.includes(pin) ? on[0] : pin;
+  };
+  const now = new Map(before.uses.flatMap(u => u.signals.map(s => [idOf(u, s), s])));
+  const uses = draft.uses.map(u => ({
+    ...u,
+    signals: u.signals.map((s): DraftSignal => {
+      const there = now.get(idOf(u, s));
+      if (there) return { ...s, at: there.at, function: there.function };
+      const at = s.at?.map(follow);
+      // (On another pin its function is another too)
+      return at && at.join() !== s.at!.join() ? { ...s, at, function: undefined } : s;
+    }),
+  }));
+  return { ...draft, uses };
+}
+
 export interface Change {
   id: string;
+  /** The pins it leaves. */
   from?: string[];
   to: string[];
   function: string;
@@ -304,15 +380,17 @@ export function apply(subject: Subject, draft: Draft, live: Live, before: Draft)
   const moves: { from: string; to: string }[] = [];
   const functions = new Map<string, string>();
   const changes: Change[] = [];
+  const there = new Set(before.uses.flatMap(u => u.signals.map(s => `${s.at} ${s.function}`)));
   const uses = draft.uses.map((u): PlannedUse => {
     const signals = u.signals.map((signal): PlannedSignal => {
-      const { to: _to, at, function: was, width: _width, ...s } = signal;
+      const { to: _to, at, function: _function, width: _width, found: _found, ...s } = signal;
       const id = idOf(u, signal);
       const { pins, function: fn, set } = live.picks.get(id)!;
       pins.forEach(p => functions.set(p, fn));
       at?.forEach((from, i) => from !== pins[i] && moves.push({ from, to: pins[i] }));
-      if (at?.join() !== pins.join() || was !== fn)
-        changes.push({ id, ...(at && { from: at }), to: pins, function: fn, ...(set && { set }) });
+      const moved = at && at.join() !== pins.join();
+      if (moved || !there.has(`${pins} ${fn}`))
+        changes.push({ id, ...(moved && { from: at }), to: pins, function: fn, ...(set && { set }) });
       const said = pins.every(p => pinOf.get(p)!.alternates.includes(fn));
       return { ...s, at: pins, ...(!said && fn !== 'GPIO' && { function: fn }) };
     });

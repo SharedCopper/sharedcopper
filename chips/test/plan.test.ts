@@ -156,7 +156,7 @@ test('ESP32: input-only pins, pins to avoid, and Wi-Fi', () => {
   plan(adc(7, []));
   const s = solve(adc(7, ['Wi-Fi']));
   assert.ok(!s.ok && 'clash' in s);
-  assert.deepEqual(s.notes, ['ADC2 is not free: Wi-Fi uses it']);
+  assert.deepEqual(s.notes, ['ADC2 is not free: Wi-Fi uses it.']);
 });
 
 test('pins that are read at reset, or do something of their own then', () => {
@@ -211,7 +211,7 @@ test('a locked signal stays, and what the pins have now can be checked', () => {
   const [a, b] = optionsOf('STM32G431CBU6', { uses: [use('x', 'PWM', 'OUT'), use('y', 'PWM', 'OUT')] });
   const at = (c: Choice, fn: string, pin: string) => ({ id: c.id, option: c.options.find(o => o.function === fn && o.pins[0] === pin)! });
   assert.deepEqual(clashes([at(a, 'TIM2_CH1', '8'), at(b, 'TIM2_CH1', '13')]), [
-    { between: ['x.OUT', 'y.OUT'], why: 'TIM2_CH1: x.OUT or y.OUT, not both' },
+    { between: ['x.OUT', 'y.OUT'], why: 'both need TIM2_CH1' },
   ]);
 });
 

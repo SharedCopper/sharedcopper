@@ -6,6 +6,8 @@ A chip module says what each pin of a chip can do and which choices get in each 
 - `modules/`: one file for each chip or family. Three show the range: `rp2040.ts` (a rule), `stm32g431.ts` (a table), `esp32.ts` (nearly any pin).
 - `options.ts`: from what a design needs to a list of choices for each signal, and that list for the router.
 - `solve.ts`: picks one choice for each signal, or names the signals that can't all be placed.
+- `plan.ts`: a plan for one chip on a schematic while someone works on it, and what applying it changes. The app's Pin Planner shows it.
+- `field.ts`: the symbol field `SharedCopper Pins`, where the plan is kept.
 
 ## Writing a module
 
