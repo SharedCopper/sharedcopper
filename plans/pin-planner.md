@@ -1,0 +1,64 @@
+# Pin planner
+
+Goal: pick what each pin of a chip does, for any chip, see conflicts and why, and let the router move what may move. What STM32CubeMX does for pins, for all chips.
+
+Branch `pin-planner`. Status (2026-12-28): step 1 is built and tested, and waits for Cameron's word on the format.
+
+## What Cameron asked for (2026-12-28)
+
+- "I want to end up with something similar in functionality to STM32 CubeMX but that works for all chips. Some chips can map to any pin... some only every other... all the options. maybe each chip in the part library has it's own little code that helps codify this"
+- "I want to keep compatibility with native KiCAD too. so ideally extra feautures/fields we have are backwards compatible or clearly marked extensions to the format"
+- On permission to swap: "We might be able to set up the schematic ahead of time so that pre-tags the things that are swappable". A tag in the schematic is the yes: tagged pins move without asking, untagged ones never do, and at most are suggested in a list to accept.
+
+## Steps
+
+- [x] 1. The module format, proven on an STM32G4 (a table), an RP2040 (a regular rule), and an ESP32 (nearly any pin), each checked against the maker's datasheet
+- [ ] **Cameron sees the format with these three before the panel**
+- [ ] 2. The panel: functions per pin or per peripheral, conflicts and why, locks
+- [ ] 3. The choice in the schematic (below), and back from a routed board: a moved pin's new function, marked as a firmware change
+- [ ] 4. The router gets the uses (`pins` in its constraints) from the design
+- [ ] 5. More chips: every STM32 with alternate function numbers from ST's data, then what the repo's users need
+- [ ] 6. Modules from other people, sandboxed
+
+## The design
+
+`chips/README.md` explains the format and `chips/format.ts` every field. In short:
+
+- A module gives plain data and knows no design: packages with pins and pads, each pad's functions, the kinds of thing a design can ask for (SPI, UART, PWM, ...) in the same words for every chip, and what can be shared.
+- `options.ts` turns what a design needs into choices for each signal: pins, function, what it takes up. `solve.ts`, the panel, and the router see only that list. `routerPins()` writes it as the router's `pins` constraint.
+- The solver keeps what is where it is, stays off pins to avoid, and otherwise names the smallest set of signals that clash.
+
+Changes from the first proposal, and why:
+
+- **A module runs once per chip, not once per design.** The first idea was code that gets the functions a design uses and lists options. All the rules of these three chips fit in data that doesn't depend on the design, so the result can be kept and only a new or changed module ever needs the sandbox.
+- **No `check` function.** Every rule met so far fits in `takes`: interrupt lines, I2S and SPI as one block, timer frequencies, ADC2 with Wi-Fi, state machines, and on paper STM32F1 remaps, AVR PORTMUX, SAMD pad sets, and FPGA banks. A `check` would also refuse plans only after the router has made them. What `takes` can't say is a limit on a sum (current per port). Add a declared limit when a chip needs one.
+- **Pins to avoid** are new: strapping pins, the boot console, debug pins, weak outputs. Allowed, never chosen while anything else fits, with the reason shown. The router is not offered them unless the design is already there.
+
+## Findings
+
+- Datasheet against ST's STM32_open_pin_data (`45c0459`), all 86 pads and 9 packages of the STM32G431: one real difference. ST's data has `PVD_IN` on PA10; DS12589 Rev 6 and KiCad have it on PB7. The module corrects it. So ST's data makes the tables, and the datasheet check stays for each die.
+- Misprints in the datasheets, named in the test: DS12589's WLCSP49 ball "A43" for PB5 (A4), and the ESP32's matrix signal 92 "rmt_sig_out6" with no 93 (ESP-IDF's `gpio_sig_map.h`: 92 out5, 93 out6).
+- ST lists a function per package and drops it where the rest of the peripheral isn't brought out (UART4 on the LQFP48). One table for the die is enough: the solver can't use half a UART anyway.
+- All alternates of KiCad 10's 27 STM32G431 symbols are in the module but the ADC and DAC triggers (`ADC1_EXTI11`), which choose no function. Pin numbers agree for all three chips. (KiCad has a symbol for the ESP32-WROOM-32E but none for the bare chip.)
+- **KiCad drops a pin's `alternate` without a word if the symbol doesn't list that function** (`kicad-cli` 10.0.9, `sch upgrade --force`). With the function added to the symbol's copy in the schematic, it stays. KiCad's RP2040 and ESP32 symbols list none.
+- Sizes: the modules as JSON are 28, 17, and 201 KB (5, 1.4, and 5 KB gzipped). A design with 14 to 29 signals is planned in 6 to 14 ms, and its list for the router is 24 to 49 KB.
+- The router's side is tested only for its shape. No list from here has been through SharedCopper Router yet.
+
+## Open questions
+
+1. **Is the format right?** Recommended: yes, go on to the panel.
+2. **Where does a chosen function go when KiCad's symbol doesn't list it** (RP2040, ESP32)? Recommended: a pin's own `alternate` where the symbol has it, and otherwise a field on the symbol, `SharedCopper Pins`. The other way is to add the functions to the schematic's copy of the symbol: KiCad then shows them too, but it says the symbol differs from its library, and Update Symbols from Library takes them out again.
+3. **Which signals may move, and where is that written?** Recommended: the same `SharedCopper Pins` field, which also has the uses (flash, motor, ...); what isn't marked there stays. `Swap` stays as it is, for parts without a module.
+4. **What runs other people's modules?** Recommended: QuickJS compiled to WebAssembly, on the server, once when a module is added, with limits on time and memory; it has no network or files to begin with. Not before step 6: the modules here are our own code.
+
+## With other threads
+
+- The `Swap` field, the router's constraints, and carrying swaps back belong to the thread "SharedCopper Router as a second autorouter" (`plans/autoroute.md`, "Pin swaps"). Build on `swap_tags`, `sch_swap`, `autoroute_swap`, and `project_swap`.
+- "SharedCopper: build out the rest of the roadmap" works in the same editors (`plans/roadmap-push.md`). Look before changing shared files. Step 1 touches none: it is all in `chips/`.
+- Changes the router needs: none so far.
+
+## Things not to do
+
+- No token of our own in a KiCad file: KiCad refuses the whole file. Extras go in fields or embedded files whose names start with `SharedCopper`.
+- No code from CubeMX or other pin planners. No KiCad symbol data in the modules (CC-BY-SA): compare only.
+- No deploy, release, server change, or paid compute without Cameron's yes for that exact thing. No changes to the router from here.
