@@ -123,7 +123,7 @@ A shared organization has library tables and libraries of its own, for every pro
 - three.js loads only when 3D is opened.
 - **Render Image runs in the page's own core**, the raytracer stepped in slices so that the page stays live, with no work for the server. It is made at twice the size and scaled down, instead of with KiCad's own anti-aliasing, up to 24 MP and 8192 px; larger ones (4K) are made at their size with it.
 - **Export 3D loads the core with OpenCASCADE only when it's used** (decided 2026-12-07 in [pcb-3d-export-b3d3.md](pcb-3d-export-b3d3.md)), in a worker of its own. Closing the dialog ends the worker: a file with all the copper takes up to 2 GB, and wasm memory never shrinks.
-- **What goes in a file is kept apart for exact formats and for meshes:** STEP, BREP, and XAO start with the board's body and parts, GLB, STL, and PLY also with copper, silkscreen, and mask. VRML, U3D, and 3D PDF are left out: the exporter for the first isn't in the core, and browsers and most programs no longer read the others.
+- **What goes in a file is kept apart for exact formats and for meshes:** STEP, BREP, and XAO start with the board's body and parts; the meshes (GLB, STL, 3D PDF, PLY, and U3D) also with copper, silkscreen, and mask. VRML is left for later (item 9): KiCad's exporter for it triangulates with GLU, which a browser doesn't have (`web/stubs/GLU_stub.c`). IDF too: nothing in the way, only not done.
 - **The STEP file next to a VRML model is always taken** (kicad-cli's `--subst-models`), without a switch. A VRML model without one goes in mesh formats only, and the dialog says which parts that is.
 
 ### Steps
@@ -132,7 +132,7 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] b. Models as GLB, made by the server's job worker, and the page's way to them; a project's own, and those inside a board
 - [x] c. The view: camera, standard views, perspective and orthographic, layers, model filters, selection, live updates, touch
 - [x] d. Copy, Save, and Render Image: KiCad's raytracer from the current camera, to a PNG
-- [x] e. Export 3D: STEP, GLB, STL, PLY, BREP, and XAO, from the ⋯ menu and the 3D view
+- [x] e. Export 3D: STEP, GLB, STL, 3D PDF, PLY, U3D, BREP, and XAO, from the ⋯ menu and the 3D view
 - [ ] f. The footprint properties' list of models, with offset, rotation, and scale, shown in 3D
 - [ ] g. Others' presence in 3D
 - [x] The guide for a to e, and a Gemini review of a to c
@@ -142,7 +142,7 @@ A shared organization has library tables and libraries of its own, for every pro
 ## Findings
 
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
-- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0166 is the last patch).
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0167 is the last patch).
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.

@@ -100,8 +100,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   binary STL is about 3.5 MB, which every viewer and slicer reads too.
 - **0102** `SHAPE_POLY_SET::Fracture()` and `Unfracture()` drop arcs: every filled graphic polygon with holes is
   fractured (a `gr_poly` holds one outline), so one drawn or imported with arcs saves with corners instead.
-- **0103** 3D export's mesh formats (GLB, PLY, STL) tessellate at a fixed 0.14 mm and 30° ("We could make this a
-  tunable parameter"); `--mesh-deflection` and `--mesh-angle` make a file smaller when it must fit a limit.
+- **0103, 0167** 3D export's mesh formats (GLB, PLY, STL; 0167: U3D and PDF) tessellate at a fixed 0.14 mm and 30°
+  ("We could make this a tunable parameter"); `--mesh-deflection` and `--mesh-angle` make a file smaller when it must
+  fit a limit.
 - **0166** `kicad-cli pcb export stpz` without `--output` fails with "Unknown export format": the switch that names the
   default file after the board has no case for it.
 - **0104** `PACKED_RTREE`'s Hilbert bulk load sorts with `std::sort` and no tie-break, so items with equal Hilbert

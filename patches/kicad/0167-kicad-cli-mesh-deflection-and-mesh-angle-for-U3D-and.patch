@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 02:29:40 -0800
+Subject: [PATCH] kicad-cli: --mesh-deflection and --mesh-angle for U3D and 3D
+ PDF
+
+They are meshes as GLB, PLY and STL are, and the exporter already meshes
+them with the job's values.
+
+Assisted-by: Claude Code
+---
+ kicad/cli/command_pcb_export_3d.cpp | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/kicad/cli/command_pcb_export_3d.cpp b/kicad/cli/command_pcb_export_3d.cpp
+index 8f96fab0625fe4b19513634326993f8260488c32..6fa8590ae299a48d1e215f7d642888785d4ab290 100644
+--- a/kicad/cli/command_pcb_export_3d.cpp
++++ b/kicad/cli/command_pcb_export_3d.cpp
+@@ -194,7 +194,8 @@ CLI::PCB_EXPORT_3D_COMMAND::PCB_EXPORT_3D_COMMAND( const std::string&        aNa
+     }
+ 
+     if( m_format == JOB_EXPORT_PCB_3D::FORMAT::UNKNOWN || m_format == JOB_EXPORT_PCB_3D::FORMAT::GLB
+-        || m_format == JOB_EXPORT_PCB_3D::FORMAT::PLY || m_format == JOB_EXPORT_PCB_3D::FORMAT::STL )
++        || m_format == JOB_EXPORT_PCB_3D::FORMAT::PLY || m_format == JOB_EXPORT_PCB_3D::FORMAT::STL
++        || m_format == JOB_EXPORT_PCB_3D::FORMAT::U3D || m_format == JOB_EXPORT_PCB_3D::FORMAT::PDF )
+     {
+         m_argParser.add_argument( ARG_MESH_DEFLECTION )
+                 .default_value( 0.14 )
+@@ -272,7 +273,8 @@ int CLI::PCB_EXPORT_3D_COMMAND::doPerform( KIWAY& aKiway )
+     }
+ 
+     if( m_format == JOB_EXPORT_PCB_3D::FORMAT::UNKNOWN || m_format == JOB_EXPORT_PCB_3D::FORMAT::GLB
+-        || m_format == JOB_EXPORT_PCB_3D::FORMAT::PLY || m_format == JOB_EXPORT_PCB_3D::FORMAT::STL )
++        || m_format == JOB_EXPORT_PCB_3D::FORMAT::PLY || m_format == JOB_EXPORT_PCB_3D::FORMAT::STL
++        || m_format == JOB_EXPORT_PCB_3D::FORMAT::U3D || m_format == JOB_EXPORT_PCB_3D::FORMAT::PDF )
+     {
+         params.m_MeshLinearDeflection = m_argParser.get<double>( ARG_MESH_DEFLECTION );
+         params.m_MeshAngularDeflection = m_argParser.get<double>( ARG_MESH_ANGLE );

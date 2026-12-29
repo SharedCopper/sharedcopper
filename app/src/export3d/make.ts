@@ -4,7 +4,7 @@
 // exporter looks for them; the ones embedded in the board it reads itself.
 
 import { modelSource, type ModelPlace } from "../view3d/model-source";
-import { originText, type Command3D } from "./options";
+import { isMesh, originText, type Command3D } from "./options";
 
 /** The part of the core used here. */
 export interface Core3D {
@@ -91,7 +91,7 @@ const isVrml = (path: string) => /\.wr[lz]$/i.test(path);
 
 /** Makes the file. @a fetchModel gets the model file at one of modelSource()'s URLs. */
 export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url: string) => Promise<FetchedModel>, progress: (p: Export3DProgress) => void): Promise<Exported3D> {
-  const mesh = job.command === "glb" || job.command === "stl" || job.command === "ply";
+  const mesh = isMesh(job.command);
   const options = { ...job.options };
   const board = core.loadBoardNamed(job.pcb, job.pro, job.name.replace(/[^A-Za-z0-9._ -]/g, "_") || "board");
   try {
@@ -134,7 +134,7 @@ export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url:
         if (own && "problem" in got) got = await fetchModel(withExtension(source.url, ".stp"));
         if (own && "problem" in got) got = await fetchModel(source.url);
         if ("problem" in got) problems.set(model, got.problem);
-        else if (!mesh && isVrml(got.name)) problems.set(model, "VRML models only go in GLB, STL, and PLY files. For the others, add a STEP file of the same name to the project");
+        else if (!mesh && isVrml(got.name)) problems.set(model, "STEP, BREP, and XAO files can't hold VRML models. Add a STEP file of the same name to the project");
         else {
           const file = withExtension(to, extension(got.name));
           put(file, got.data);
@@ -165,7 +165,9 @@ export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url:
     const said = readReport(r.report, models, problems, [`${LIBRARY_DIR}/`, listed.projectDir]);
     if (!r.ok || r.files.length !== 1) throw new Error(said.errors.join(" ") || r.error || "KiCad's exporter made no file.");
     const bytes = Uint8Array.from(atob(r.files[0].data), (c) => c.charCodeAt(0));
-    return { name: `${job.name}${extension(r.files[0].name)}`, data: bytes, missing: said.missing, notes: [...said.errors, ...said.notes] };
+    // (A plot of the board is a PDF file of its name too)
+    const stem = job.command === "3dpdf" ? `${job.name}-3D` : job.name;
+    return { name: `${stem}${extension(r.files[0].name)}`, data: bytes, missing: said.missing, notes: [...said.errors, ...said.notes] };
   } finally {
     core.freeBoard(board);
   }

@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * SharedCopper: kicad-cli's 3D model exports in kicad-web-core-mcad, the core with OpenCASCADE (pcb_exports.h,
- * plans/pcb-3d-export-b3d3.md). kicad-cli's `pcb export step`, `stpz`, `stl`, `glb`, `brep`, `xao` and `ply`
- * commands, made as kicad_cli.cpp makes them, send the "3d" job, which KiCad's PCB_EXPORT_JOBS::
+ * plans/pcb-3d-export-b3d3.md). kicad-cli's `pcb export step`, `stpz`, `stl`, `glb`, `brep`, `xao`, `ply`, `u3d`
+ * and `3dpdf` commands, made as kicad_cli.cpp makes them, send the "3d" job, which KiCad's PCB_EXPORT_JOBS::
  * JobExportStep runs (KiCad patch 0099) with KiCad's STEP exporter on the loaded board. The board's models are
  * read from where KiCad's path resolver finds them, as kicad-cli reads them: the host writes them into the core's
  * filesystem first. Linked into the executable itself, so its static object registers.
@@ -25,13 +25,14 @@ struct REGISTER_3D_EXPORTS
 {
     REGISTER_3D_EXPORTS()
     {
-        // kicad_cli.cpp's names and formats. Left out: U3D and 3D PDF (their writer is a preview in KiCad), and VRML
-        // (its exporter tessellates with GLU, which the browser has none of: web/stubs/GLU_stub.c)
+        // kicad_cli.cpp's names and formats. Left out: VRML (its exporter tessellates with GLU, which the browser has
+        // none of: web/stubs/GLU_stub.c)
         static const std::pair<const char*, JOB_EXPORT_PCB_3D::FORMAT> formats[] = {
             { "step", JOB_EXPORT_PCB_3D::FORMAT::STEP }, { "stpz", JOB_EXPORT_PCB_3D::FORMAT::STEPZ },
             { "stl", JOB_EXPORT_PCB_3D::FORMAT::STL },   { "glb", JOB_EXPORT_PCB_3D::FORMAT::GLB },
             { "brep", JOB_EXPORT_PCB_3D::FORMAT::BREP }, { "xao", JOB_EXPORT_PCB_3D::FORMAT::XAO },
-            { "ply", JOB_EXPORT_PCB_3D::FORMAT::PLY },
+            { "ply", JOB_EXPORT_PCB_3D::FORMAT::PLY },   { "u3d", JOB_EXPORT_PCB_3D::FORMAT::U3D },
+            { "3dpdf", JOB_EXPORT_PCB_3D::FORMAT::PDF },
         };
 
         for( const auto& entry : formats )

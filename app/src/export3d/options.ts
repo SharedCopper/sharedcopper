@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Export 3D's choices (pcbnew's File > Export > STEP / GLB / … dialog), and the kicad-cli options they are.
 
-export type Format3D = "step" | "glb" | "stl" | "ply" | "brep" | "xao";
+export type Format3D = "step" | "glb" | "stl" | "3dpdf" | "ply" | "u3d" | "brep" | "xao";
 
 /** What is on the board besides its body and its parts. */
 export interface Layers3D {
@@ -17,7 +17,7 @@ export interface Export3DOptions {
   format: Format3D;
   /** STEP: compressed (.stpz). */
   compressed: boolean;
-  /** The layers in a file of exact shapes (STEP, BREP, XAO: for mechanical CAD), and in a mesh (GLB, STL, PLY). */
+  /** The layers in a file of exact shapes (STEP, BREP, XAO: for mechanical CAD), and in a mesh (the others). */
   solid: Layers3D;
   mesh: Layers3D;
   body: boolean;
@@ -67,7 +67,8 @@ export const DEFAULTS_3D: Readonly<Export3DOptions> = {
   detail: "standard",
 };
 
-export const isMesh = (f: Format3D) => f === "glb" || f === "stl" || f === "ply";
+/** A file of facets, rather than of exact shapes. */
+export const isMesh = (f: Command3D["command"]) => !["step", "stpz", "brep", "xao"].includes(f);
 
 /** The layers of the format chosen. */
 export const layersOf = (o: Export3DOptions) => (isMesh(o.format) ? o.mesh : o.solid);

@@ -89,7 +89,7 @@ describe("the models", () => {
       pcbModels: () => JSON.stringify({ ok: true, projectDir: "/work/1/", center: [1_000_000, 2_000_000], models: listed }),
       pcbExportJob: (_board, command, o) => {
         asked.push({ command, options: JSON.parse(o) as Record<string, unknown> });
-        return JSON.stringify({ ok: true, files: [{ name: `board.${command}`, data: btoa("made") }], report: [] });
+        return JSON.stringify({ ok: true, files: [{ name: `board.${command.replace("3d", "")}`, data: btoa("made") }], report: [] });
       },
     };
     return { c, files, asked };
@@ -130,6 +130,9 @@ describe("the models", () => {
     const mesh = core(["${KIPRJMOD}/3d/a.wrl"]);
     await export3d(mesh.c, job({ format: "glb" }), server({ [at("a.wrl")]: "a.wrl" }, []), () => undefined);
     expect([...mesh.files.keys()]).toEqual(["/work/1/3d/a.wrl"]);
+    // (A 3D PDF is a mesh too, and isn't named as a plot of the board is)
+    const pdf = core(["${KIPRJMOD}/3d/a.wrl"]);
+    expect(await export3d(pdf.c, job({ format: "3dpdf" }), server({ [at("a.wrl")]: "a.wrl" }, []), () => undefined)).toMatchObject({ name: "My board-3D.pdf", missing: [] });
   });
 
   test("only the parts asked for", async () => {

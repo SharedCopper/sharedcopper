@@ -81,20 +81,22 @@ Images are rendered in your browser. A large one can take a minute or more, depe
 | **STEP** | Exact shapes with colors | Mechanical CAD, such as SolidWorks, Fusion, or FreeCAD |
 | **GLB** | A mesh with colors | Web pages, Blender, and other 3D software |
 | **STL** | A mesh without colors | 3D printing and simple viewers |
+| **3D PDF** | A page with the board to turn and zoom | People without 3D software; it needs Adobe Acrobat Reader |
 | **PLY** | A mesh with colors | 3D scanning and mesh software |
+| **U3D** | A mesh with colors | Placing in a PDF document with Adobe Acrobat |
 | **BREP** | Exact shapes without colors | OpenCASCADE-based software |
 | **XAO** | Exact shapes with the names of nets and parts | Simulation in Gmsh or SALOME |
 
-- **Board**: STEP, BREP, and XAO start with just the board body. GLB, STL, and PLY also start with the copper, silkscreen, and
-  solder mask. Each group remembers its own choice. Copper in a STEP file makes it much larger.
+- **Board**: STEP, BREP, and XAO start with just the board body. The mesh formats also start with the copper, silkscreen,
+  and solder mask. Each group remembers its own choice. Copper in a STEP file makes it much larger.
 - **Parts**: all of them, the ones you selected, some **By name** (`U1, J*, R1?`), or none.
 - **Origin**: the board's center, the drill/place file origin, the grid origin, or a point you enter.
 - **More options**: only some nets' copper, how the copper is made, a compressed STEP file (`.stpz`), how fine a mesh is, and
   how large a gap in the board outline is closed.
 
 KiCad's own exporter makes the file in your browser. The first export downloads it, which can take a moment. If a part's
-model can't be in the file, Export 3D says which one and why. VRML models only go in GLB, STL, and PLY files; if a STEP file
-with the same name is beside the VRML one, STEP, BREP, and XAO files use that.
+model can't be in the file, Export 3D says which one and why. STEP, BREP, and XAO files can't hold VRML models; if a STEP
+file with the same name is beside the VRML one, they use that.
 
 ## Selection, clarification, and basic edits
 

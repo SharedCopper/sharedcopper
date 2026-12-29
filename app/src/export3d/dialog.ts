@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Export 3D (pcbnew's File > Export > STEP / GLB / BREP / XAO / PLY / STL): the board as a file for mechanical CAD, or as
+// Export 3D (pcbnew's File > Export > STEP / GLB / BREP / XAO / PLY / STL / U3D / PDF): the board as a file for mechanical CAD, or as
 // a mesh. KiCad's exporter makes it in this browser, in a worker with a core of its own (export3d.worker.ts), of the
 // board as it is on the page.
 
@@ -19,7 +19,9 @@ const FORMATS: [Format3D, string, string][] = [
   ["step", "STEP", "Exact shapes with colors, for mechanical CAD such as SolidWorks, Fusion, or FreeCAD."],
   ["glb", "GLB", "A mesh with colors, for web pages, Blender, and other 3D software."],
   ["stl", "STL", "A mesh without colors, for 3D printing and simple viewers."],
+  ["3dpdf", "3D PDF", "A page with the board to turn and zoom, for people without 3D software. It needs Adobe Acrobat Reader; other PDF viewers show an empty page."],
   ["ply", "PLY", "A mesh with colors, for 3D scanning and mesh software."],
+  ["u3d", "U3D", "A mesh with colors, for placing in a PDF document with Adobe Acrobat."],
   ["brep", "BREP", "Exact shapes without colors, in OpenCASCADE's own format."],
   ["xao", "XAO", "Exact shapes with the names of nets and parts, for simulation in Gmsh or SALOME."],
 ];
@@ -287,7 +289,7 @@ export class Export3DDialog {
           const { received, total } = p;
           this.busy(true, received && total ? received / total : null, received ? `Downloading KiCad's 3D exporter: ${fileSize(received)}${total ? ` of ${fileSize(total)}` : ""}` : "Loading KiCad's 3D exporter…");
         } else if (p.stage === "models") this.busy(true, p.done / p.total, `Downloading models: ${p.done} of ${p.total}`);
-        else this.busy(true, null, `Making the ${this.options.format.toUpperCase()} file…`);
+        else this.busy(true, null, `Making the ${FORMATS.find(([v]) => v === this.options.format)![1]} file…`);
       };
       worker.onerror = (e) => settle(() => reject(new Error(e.message || "The exporter stopped.")));
       const base = new URL(import.meta.env.BASE_URL, location.href).href;

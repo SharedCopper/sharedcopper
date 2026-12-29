@@ -742,6 +742,9 @@ try {
     const zipped = await saved();
     const exact = gunzipSync(zipped.data).toString("latin1");
     const vrml = await waitFor("the VRML model is said", async () => /VRML/.test(await dialog.locator(".export3d-result").textContent()));
+    await pick("format", "3dpdf");
+    const pdf = await saved();
+    if (!(await dialog.isVisible())) await show3d();
     await pick("format", "glb");
     await press();
     const going = await waitFor("it is made", () => ev(p, () => window.sharedcopper.getExport3d().isBusy));
@@ -767,6 +770,7 @@ try {
         "a selected part": chosen === "Selected (1)",
         "a compressed STEP file": zipped.name === `${PROJECT}.stpz` && exact.startsWith("ISO-10303-21"),
         "VRML models don't go in it, which is said": vrml,
+        "a 3D PDF": pdf.name === `${PROJECT}-3D.pdf` && ["%PDF-", "/Subtype /U3D"].every((s) => pdf.data.includes(s)),
         "Esc ends an export": going && ended,
       },
       { solid, mesh, said, centered, moved, kept, chosen, names: [glb.name, zipped.name], bytes: [glb.data.length, zipped.data.length] },
