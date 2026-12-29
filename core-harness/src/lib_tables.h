@@ -6,11 +6,13 @@
  * user's global ones
  * ($SHAREDCOPPER_USER_LIBS/<table>) are KiCad's files, read and written with KiCad's LIBRARY_TABLE, and combined
  * with LIBRARY_MANAGER::listRows()'s precedence: the user's rows in order with the nested tables among them, then
- * the project's, which replace a global row of the same nickname even when they are disabled.
+ * the project's, which replace a global row of the same nickname even when they are disabled. Between the two come
+ * the tables of the organization the project is in ($SHAREDCOPPER_ORG_LIBS/<table>), which KiCad doesn't have: they
+ * replace the user's rows as the project's do, so a nickname means one library to everyone who works there.
  *
  * KiCad's LIBRARY_MANAGER itself serves one active project and one user per process; a page's core holds several
  * projects, and the server's many users' projects. A row's URI is untrusted: whatever it expands to must be in
- * the project's folder, the served official libraries, or the user's own folder.
+ * the project's folder, the served official libraries, the organization's folder, or the user's own.
  *
  * Common code only (no pcbnew or eeschema headers): both halves use it.
  */
@@ -45,8 +47,12 @@ bool ParseLibKind( const std::string& aName, LIB_KIND* aKind );
 enum class LIB_SCOPE
 {
     USER,
+    ORG,
     PROJECT
 };
+
+/// "user", "org" or "project" (the JSON answers' name for it)
+const char* ScopeName( LIB_SCOPE aScope );
 
 /// One row of a table as it applies here.
 struct LIBRARY_ENTRY
@@ -109,6 +115,7 @@ private:
     std::string                       m_officialRoot;
     std::string                       m_projectDir;
     std::string                       m_userDir;
+    std::string                       m_orgDir;
     bool                              m_stock = false;       ///< a table nests KiCad's own
     bool                              m_stockRead = false;   ///< and its file is here, so its rows are known
     bool                              m_stockHidden = false;
@@ -156,9 +163,8 @@ std::string LibCheck( const std::string& aKind, const std::string& aPath );
 /// The row the dialogs add for a library file or folder at @a aUri: {"ok", "row"}.
 std::string LibTableRowFor( const std::string& aKind, const std::string& aUri );
 
-/// What a nickname means now: {"ok", "path", "uri" (as its row has it), "official"?, "scope": "project" | "user" |
-/// "official"} or {"ok":
-/// false, "error"}.
+/// What a nickname means now: {"ok", "path", "uri" (as its row has it), "official"?, "scope": "project" | "org" |
+/// "user" | "official"} or {"ok": false, "error"}.
 std::string LibFind( const std::string& aKind, int aSch, const std::string& aOfficialRoot,
                      const std::string& aNickname );
 } // namespace SHAREDCOPPER

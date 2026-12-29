@@ -29,7 +29,7 @@ export interface TreeOptions {
 
 type Item = { library: ListedLibrary; part: null } | { library: ListedLibrary; part: BrowsedPart };
 
-const SCOPE: Record<ListedLibrary["scope"], string> = { project: "project", user: "yours", official: "" };
+const SCOPE: Record<ListedLibrary["scope"], string> = { project: "project", org: "organization", user: "yours", official: "" };
 const same = (a: BrowsedPart | null, b: BrowsedPart | null) => !!a && !!b && a.name === b.name && a.library.nickname === b.library.nickname;
 
 export class LibraryTree {

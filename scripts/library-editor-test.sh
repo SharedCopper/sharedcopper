@@ -8,7 +8,7 @@
 # Output: build/library-editor-test/<renderer>/ (results-<renderer>.json, screenshots, the clone, the data dir)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
-EDITOR_TEST=${EDITOR_TEST:-library-editor} # (footprint-editor-test.sh runs the other)
+EDITOR_TEST=${EDITOR_TEST:-library-editor} # (footprint-editor-test.sh, library-loop-test.sh, and org-libraries-test.sh run theirs)
 renderers=("$@")
 [ ${#renderers[@]} -gt 0 ] || renderers=(cairo)
 DEMOS=$BUILD/src/kicad/demos

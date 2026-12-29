@@ -294,7 +294,8 @@ answer loop, the Anthropic backend, and the routes, with a scripted backend and 
 cd server && node --test test/ai-test.ts test/quotas-test.ts
 ```
 
-**Library tables** ([plan](../../plans/library-tables.md)): the project's and each user's own (M12 a; KiCad patch 0142):
+**Library tables** ([plan](../../plans/library-tables.md)): the project's, its organization's (M12 f), and each user's own
+(M12 a; KiCad patch 0142):
 which library a nickname means, with KiCad's precedence (`core-harness/src/lib_tables.h`), and the Manage Symbol
 Libraries and Manage Footprint Libraries dialogs:
 
@@ -305,6 +306,8 @@ bash scripts/library-tables/smoke.sh   # tables written and read back, KiCad's d
 bash scripts/library-tables-test.sh cairo webgpu   # server unit tests, then two browsers: libraries added to the
                                        # project and to one user's own, two people editing one table, a viewer, phone
                                        # width, and the KiCad 10.0.8 round trip
+bash scripts/org-libraries-test.sh cairo webgpu   # app/test/org-libraries.mjs: an organization's libraries, for its
+                                       # editor, a viewer, and someone outside it
 ```
 
 **Symbol editor** ([plan](../../plans/symbol-editor.md)): a symbol library as a live document (M12 b; KiCad patches

@@ -16,6 +16,7 @@ export interface KiCadCore {
     writeFile(path: string, data: string | Uint8Array): void;
     readFile(path: string): Uint8Array;
     unlink(path: string): void;
+    rmdir(path: string): void;
   };
   init(configJson: string): number;
   version(): string;

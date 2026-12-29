@@ -14,7 +14,7 @@ that are Python.
 
 ## What exists (checked in the code, 2026-12-21)
 
-- **Server.** `library-docs.ts`, `library-session.ts`, `user-library-docs.ts`, and `projects.ts` open, write out,
+- **Server.** `library-docs.ts`, `library-session.ts`, `owned-library-docs.ts`, and `projects.ts` open, write out,
   import, and journal a library by path. They name no symbol except `new SymbolLibraryModel` and `LIBRARY_KINDS`.
 - **Page.** `library/editor.ts` takes a `PartKind`; `history.ts`, `menu-pick.ts`, `combo.ts`, and `property-rows.ts` name
   no symbol. `library/main.ts` is symbols' throughout and has to be split by kind.

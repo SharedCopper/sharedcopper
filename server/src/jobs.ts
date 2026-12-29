@@ -31,6 +31,8 @@ export interface DrcJob {
   seq: number;
   /** The project's footprint library table and libraries, by path (fill has no use for them). */
   libraries?: Record<string, Uint8Array>;
+  /** The same of the organization it is in. */
+  orgLibraries?: Record<string, Uint8Array>;
 }
 
 export interface ExportJob {

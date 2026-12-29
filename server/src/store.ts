@@ -89,6 +89,8 @@ export class BoardStore {
   projectRules?: (project: string) => Promise<string | null>;
   /** The project's footprint library table and libraries, by path (projects.ts), for its board's DRC. */
   projectFootprints?: (project: string) => Promise<Record<string, Uint8Array>>;
+  /** The same of the organization that board @a id is in (main.ts). */
+  orgFootprints?: (id: string) => Promise<Record<string, Uint8Array>>;
   /** The current seq of another document (a project's schematic), for op groups computed from it
    *  (Update PCB from Schematic); set by main.ts once the project store exists. */
   seqOf: (doc: string) => number | undefined = () => undefined;
@@ -205,7 +207,7 @@ export class BoardStore {
       checkpointEvery: this.opts.checkpointEvery,
       checkpointReplayMs: this.opts.checkpointReplayMs,
       seqOf: (doc) => this.seqOf(doc),
-      libraries: async () => (meta.project ? ((await this.projectFootprints?.(meta.project)) ?? {}) : {}),
+      libraries: async () => ({ libraries: meta.project ? await this.projectFootprints?.(meta.project) : undefined, orgLibraries: await this.orgFootprints?.(id) }),
       log,
     });
     const from = session.startedFrom ? `save at seq ${session.startedFrom}` : "base";

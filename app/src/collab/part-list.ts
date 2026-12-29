@@ -16,7 +16,7 @@ export interface ListedPart {
 }
 
 /** How a list marks a library that isn't an official one. */
-export const scopeTag = (scope: LibraryScope) => (scope === "project" ? " · project" : scope === "user" ? " · yours" : "");
+export const scopeTag = (scope: LibraryScope) => (scope === "project" ? " · project" : scope === "org" ? " · organization" : scope === "user" ? " · yours" : "");
 
 export const partId = (p: { lib: string; name: string }) => `${p.lib}:${p.name}`;
 

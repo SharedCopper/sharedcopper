@@ -133,7 +133,7 @@ std::string SHAREDCOPPER::LibFootprintCatalog( int aSch, const std::string& aLib
         std::string err = utf8( entry.error );
         json        rows = err.empty() ? FootprintRows( entry.path, &err, true ) : json();
         json        lib = { { "nickname", utf8( entry.nickname ) },
-                            { "scope", entry.scope == LIB_SCOPE::PROJECT ? "project" : "user" },
+                            { "scope", ScopeName( entry.scope ) },
                             { "uri", utf8( entry.uri ) },
                             { "footprints", rows.is_null() ? json::array() : rows } };
 

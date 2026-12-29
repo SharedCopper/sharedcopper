@@ -110,7 +110,8 @@ export function offerPlaced(design: Design) {
     await libraries.ready();
     // (The last edits there may not be in the library's file here yet)
     if ("project" in part.at) await libraries.refreshProject(part.at.project, part.at.path);
-    else if ("user" in part.at) await libraries.refreshUser();
+    else if ("org" in part.at) await libraries.org?.refresh();
+    else if ("user" in part.at) await libraries.user.refresh();
     const ids = await idsOf(part);
     if (!ids.length) throw new Error("this library isn't in its library tables anymore.");
     const all = await design.placed();

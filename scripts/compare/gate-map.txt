@@ -17,7 +17,7 @@
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
 area pcb: pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
-area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor library-loop sch-groups-smoke design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
+area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor library-loop org-libraries sch-groups-smoke design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area corpus: convert convert-test sch m0 plotrefs
 area service: jobs router metrics loading image deploy
 
@@ -72,12 +72,12 @@ app/test/{name}.mjs -> {name}
 core-harness/test/{name}-smoke.mjs -> {name}
 server/test/jobs-test.ts -> jobs
 server/test/drc-libraries-test.ts -> drc
-server/test/user-libs-test.ts -> library-tables
-server/src/user-libs.ts -> library-tables library-editor footprint-editor
+server/test/owned-libs-test.ts -> library-tables
+server/src/owned-libs.ts -> library-tables library-editor footprint-editor org-libraries
 server/test/library-docs-test.ts -> library-editor
 server/src/library-docs.ts -> library-editor footprint-editor
 server/src/library-session.ts -> library-editor footprint-editor
-server/src/user-library-docs.ts -> library-editor footprint-editor library-tables
+server/src/owned-library-docs.ts -> library-editor footprint-editor library-tables org-libraries
 server/test/jobs-test-worker.ts -> jobs metrics
 server/test/metrics-test.ts -> metrics
 server/test/router-rules-test.ts -> router-rules
@@ -104,7 +104,7 @@ core-harness/src/import_graphics.cpp -> import-graphics pcb-drawing footprint-ed
 core-harness/src/constraint_steps.* -> constraints
 core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus
 core-harness/src/cvpcb.cpp -> cvpcb
-core-harness/src/lib_tables.* -> library-tables cvpcb project-sync sch-symbols exchange library-loop
+core-harness/src/lib_tables.* -> library-tables cvpcb project-sync sch-symbols exchange library-loop org-libraries
 core-harness/src/design_blocks.* -> library-tables design-blocks
 core-harness/src/{sch,pcb}_design_blocks.* -> design-blocks
 core-harness/src/sym_*.* -> library-editor
@@ -123,7 +123,7 @@ core-harness/src/sch_symbols.cpp -> sch-symbols
 core-harness/src/sch_exports.cpp -> sch-exports sch
 core-harness/src/sch_decoupling.cpp -> sch-decoupling
 core-harness/src/decoupling.cpp -> decoupling
-app/src/collab/library-tables-dialog.ts -> library-tables library-editor footprint-editor
+app/src/collab/library-tables-dialog.ts -> library-tables library-editor footprint-editor org-libraries
 app/src/collab/exchange-dialog.ts -> library-loop project-sync
 app/src/collab/design-block*.ts -> design-blocks
 app/src/collab/library-picker.ts -> library-loop design-blocks
@@ -138,7 +138,7 @@ app/src/library/text-dialog.ts -> library-editor
 app/src/library/footprint*.ts -> footprint-editor
 app/src/library/pad-table.ts -> footprint-editor
 app/src/library/renumber-pads.ts -> footprint-editor
-app/src/library/save-copy.ts -> library-loop
+app/src/library/save-copy.ts -> library-loop org-libraries
 app/src/library/designs.ts -> library-loop
 app/src/library/browse.ts -> library-loop
 app/src/library/library-tree.ts -> library-loop
@@ -146,10 +146,10 @@ app/src/library/** -> library-editor footprint-editor
 app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop
 app/src/schematic/symbols-placed.ts -> library-loop
-server/src/library-parts.ts -> library-loop
-app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks
+server/src/library-parts.ts -> library-loop org-libraries
+app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks org-libraries
 app/src/loading.ts -> loading app
-app/src/libraries.ts -> design-blocks library-tables cvpcb project-sync sch-symbols sch-collab exchange layout library-loop
+app/src/libraries.ts -> design-blocks library-tables cvpcb project-sync sch-symbols sch-collab exchange layout library-loop org-libraries
 app/src/collab/net-color-dialog.ts -> net-colors
 app/src/collab/cleanup-dialog.ts -> cleanup-teardrops
 app/src/collab/teardrops-dialog.ts -> cleanup-teardrops

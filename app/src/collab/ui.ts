@@ -81,7 +81,7 @@ import { colorFor, resolveName } from "./identity";
 import { CollabSession } from "./session";
 import { followViewOnly } from "./view-only";
 import { paintSelectionBox, SelectMoveTool, setMoveGrid, platformName } from "./tools";
-import type { LibraryPages } from "../libraries";
+import { PageLibraries, type LibraryPages } from "../libraries";
 import { offerPlaced, openedFrom } from "../placed";
 import { ToolPointer } from "../pointers/pointer";
 import { boardPointer } from "../pointers/when";
@@ -249,6 +249,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const name = await resolveName(params);
   const session = new CollabSession(page.client, { doc, name, color: params.get("color") || colorFor(name) });
   session.onNotice = (text) => page.status(text);
+  PageLibraries.of(page.client).follow(session);
   const wsUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`;
 
   page.status("Connecting…");
@@ -1957,7 +1958,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (k === "e" && mod && e.shiftKey && !e.altKey && toolName === "select") {
       e.preventDefault();
       if (inspector.libraryPage) inspector.libraryPage.click();
-      else page.status(inspector.shownFootprint ? "This footprint's library isn't in this project's libraries or yours" : "Select one footprint to open it in the Footprint Editor");
+      else page.status(inspector.shownFootprint ? "This footprint's library isn't one of the libraries in use here" : "Select one footprint to open it in the Footprint Editor");
       return;
     }
     // pcbnew's Draw Rule Area (Ctrl+Shift+K): the zone tool, drawing rule areas

@@ -29,6 +29,8 @@ import type { AccountsDb, Org } from "./accounts-db.ts";
 import type { MetaDb } from "./db.ts";
 import * as t from "./db/schema.ts";
 import type { JobMeter } from "./jobs.ts";
+import { parseOwnedLibraryDoc } from "./library-docs.ts";
+import { OWNERS } from "./owned-libs.ts";
 
 export const NO_LIMITS: QuotaLimits = { privateRepos: null, storageBytes: null, jobMinutes: null, openDocs: null, aiCredits: null };
 
@@ -144,8 +146,6 @@ export interface QuotasOptions {
   inUse: () => Iterable<string>;
   /** The repo document @a docId is in (main.ts docRepoId), or null. */
   docRepo: (docId: string) => string | null;
-  /** The user whose own library document @a docId is, or null. */
-  docUser?: (docId: string) => string | null;
   /** Whether the server has AI on (AI; plans/ai-allowance.md): personal orgs' usage shows their AI credits. */
   ai?: boolean;
   /** A repo's measured size is kept this long before it's measured again, unless it changed (ms). */
@@ -234,25 +234,26 @@ export class Quotas {
     this.sizes.delete(repoId);
   }
 
-  /** Org @a orgId's storage: its repos' bytes, outside the trash, and for a personal org its user's own libraries
-   *  (user-libs.ts). */
+  /** Org @a orgId's storage: its repos' bytes, outside the trash, and its libraries', which for a personal org are its
+   *  user's own (owned-libs.ts). */
   async storage(orgId: string): Promise<number> {
     let total = await this.libraryBytes(orgId);
     for (const r of await this.opts.accounts.orgRepos(orgId)) total += await this.repoBytes(r.id);
     return total;
   }
 
-  /** The bytes of the libraries of the user whose personal org @a orgId is, with the documents of those they edited. */
+  /** The bytes of the libraries of org @a orgId, or of the user whose personal org it is, with the documents of those
+   *  that were edited. */
   private async libraryBytes(orgId: string): Promise<number> {
     const user = (await this.opts.accounts.orgById(orgId))?.personalOf;
-    if (!user) return 0;
+    const owner = user ?? orgId;
+    const { files, dir } = OWNERS[user ? "user" : "org"];
     const row = await this.opts.accounts.drizzle
-      .select({ bytes: sql`coalesce(sum(${t.userLibraryFiles.bytes}), 0)`.mapWith(Number) })
-      .from(t.userLibraryFiles)
-      .innerJoin(t.organization, eq(t.organization.personalOf, t.userLibraryFiles.userId))
-      .where(eq(t.organization.id, orgId))
+      .select({ bytes: sql`coalesce(sum(${files.bytes}), 0)`.mapWith(Number) })
+      .from(files)
+      .where(eq(files.ownerId, owner))
       .get();
-    return (row?.bytes ?? 0) + (await this.opts.meter.bytes([`users/${user}/lib`]));
+    return (row?.bytes ?? 0) + (await this.opts.meter.bytes([`${dir}/${owner}/lib`]));
   }
 
   /** The ms org @a orgId's jobs ran in the month that time @a at is in. */
@@ -286,11 +287,11 @@ export class Quotas {
     return (row?.milli ?? 0) / 1000;
   }
 
-  /** The org document @a docId's repo is in (a user's own library: their personal org), or null (no such document, or a
+  /** The org document @a docId's repo is in, or whose library it is (a user's own: their personal org), or null (no such document, or a
    *  --doc one). */
   async docOrg(docId: string): Promise<string | null> {
-    const user = this.opts.docUser?.(docId);
-    if (user) return (await this.opts.accounts.personalOrg(user))?.id ?? null;
+    const library = parseOwnedLibraryDoc(docId);
+    if (library) return library.kind === "org" ? library.owner : ((await this.opts.accounts.personalOrg(library.owner))?.id ?? null);
     const repo = this.opts.docRepo(docId);
     return repo ? ((await this.opts.accounts.repo(repo))?.orgId ?? null) : null;
   }

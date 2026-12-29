@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M12 a end to end: the server's side of a user's own libraries (server/test/user-libs-test.ts), then Manage Symbol and
+# M12 a end to end: the server's side of a user's own libraries (server/test/owned-libs-test.ts), then Manage Symbol and
 # Footprint Libraries (app/test/library-tables.mjs) through the document server (data dir) and headless Chromium pages in
 # the Playwright image, on KiCad's complex_hierarchy demo: libraries added to the project and to one user's own, two
 # people editing one table, what is refused, precedence, a viewer, phone width; then the project downloaded for KiCad
@@ -23,8 +23,8 @@ FPLIB=$(bash "$ROOT/scripts/fplib/fetch.sh" | tail -1)
 # The official libraries' footprint info the server serves (as the image makes it)
 in_image playwright node "$ROOT/server/scripts/fp-info.mjs" "$CORE" "$FPLIB" >&2
 status=0
-log "the server's user libraries"
-in_image playwright node --test "$ROOT/server/test/user-libs-test.ts" >&2 || status=1
+log "the server's user and organization libraries"
+in_image playwright node --test "$ROOT/server/test/owned-libs-test.ts" >&2 || status=1
 for r in "${renderers[@]}"; do
   log "Library tables test ($r)"
   in_image playwright node "$ROOT/app/test/library-tables.mjs" --server "$ROOT/server/src/main.ts" \

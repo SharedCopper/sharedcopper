@@ -267,7 +267,7 @@ std::string SHAREDCOPPER::CvpcbSymbols( int aSch, const std::string& aLibRoot, b
             const char*   scope = "official";
 
             if( libs.Find( nickname, &entry ) && !entry.stock )
-                scope = entry.scope == LIB_SCOPE::PROJECT ? "project" : "user";
+                scope = ScopeName( entry.scope );
 
             libraries.push_back( { { "nickname", utf8( nickname ) }, { "scope", scope }, { "pinned", set == &pinned } } );
         }

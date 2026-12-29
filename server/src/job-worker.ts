@@ -70,14 +70,21 @@ const FPLIB_ROOT = "/fplib";
 /** The ones that are there ("library/footprint"): they stay for the next job. */
 const placed = new Set<string>();
 
-/** The footprints that board @a h's footprints are compared with: the project's libraries beside it, and the ones it
- *  names of KiCad's official libraries (only those: a whole library is megabytes). */
-function drcLibraries(c: KiCadCore, h: number, job: Pick<DrcJob, "pcb" | "libraries">) {
-  const dir = c.boardProjectDir(h);
-  for (const [path, data] of Object.entries(job.libraries ?? {})) {
-    c.FS.mkdirTree(posix.dirname(`${dir}/${path}`));
-    c.FS.writeFile(`${dir}/${path}`, data);
-  }
+/** Each DRC job's organization's libraries are in a folder of their own, which goes with the job: the next one may be of
+ *  another organization. */
+let orgDirs = 0;
+
+/** The footprints that board @a h's footprints are compared with: the project's libraries beside it, its organization's
+ *  in @a orgDir, and the ones it names of KiCad's official libraries (only those: a whole library is megabytes). */
+function drcLibraries(c: KiCadCore, h: number, orgDir: string, job: Pick<DrcJob, "pcb" | "libraries" | "orgLibraries">) {
+  const put = (dir: string, files: Record<string, Uint8Array> = {}) => {
+    for (const [path, data] of Object.entries(files)) {
+      c.FS.mkdirTree(posix.dirname(`${dir}/${path}`));
+      c.FS.writeFile(`${dir}/${path}`, data);
+    }
+  };
+  put(c.boardProjectDir(h), job.libraries);
+  put(orgDir, job.orgLibraries);
   const { fplibDir } = workerData as CoreOptions;
   if (!fplibDir) return;
   const named = new Map<string, Set<string>>();
@@ -100,8 +107,10 @@ function drcLibraries(c: KiCadCore, h: number, job: Pick<DrcJob, "pcb" | "librar
 function drc(c: KiCadCore, job: DrcJob): DrcResult {
   const t = performance.now();
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
+  const orgDir = `/orglibs-${++orgDirs}`;
+  c.setEnv("SHAREDCOPPER_ORG_LIBS", orgDir);
   try {
-    drcLibraries(c, h, job);
+    drcLibraries(c, h, orgDir, job);
     const r = JSON.parse(c.runDrc(h, JSON.stringify({ libRoot: FPLIB_ROOT }))) as DrcReport;
     if (r.summary.error) throw new Error(r.summary.error);
     // The report is kicad-cli's JSON (`pcb drc --format json --units mm`): positions in mm
@@ -129,6 +138,11 @@ function drc(c: KiCadCore, job: DrcJob): DrcResult {
     };
   } finally {
     c.freeBoard(h);
+    const files = Object.keys(job.orgLibraries ?? {});
+    for (const path of files) c.FS.unlink(`${orgDir}/${path}`);
+    const dirs = new Set(files.flatMap((path) => path.split("/").map((_, i, all) => all.slice(0, i).join("/"))));
+    for (const dir of [...dirs].sort((a, b) => b.length - a.length)) c.FS.rmdir(dir ? `${orgDir}/${dir}` : orgDir);
+    c.setEnv("SHAREDCOPPER_ORG_LIBS", "");
   }
 }
 

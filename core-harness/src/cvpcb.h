@@ -29,7 +29,7 @@ std::string CvpcbSetFootprintInfo( const std::string& aJson );
 /// CvPcb's symbol list for the schematic (re-read on each call; it also rebuilds the footprint list
 /// with the project's and the user's own libraries): {"ok", "symbols": [{"ref", "value", "fpid", "filters": [...],
 /// "pinCount", "known": bool (the footprint list has fpid)}], "libraries": [{"nickname",
-/// "scope": "project" | "user" | "official", "pinned"}], "libraryErrors"?: [{"library", "error"}],
+/// "scope": "project" | "org" | "user" | "official", "pinned"}], "libraryErrors"?: [{"library", "error"}],
 /// "footprints": n} or the netlist's error ({"ok": false, "error", "annotation"? |
 /// "duplicateSheetNames"?}, KiCad's "Assigning footprints requires a fully annotated schematic.").
 /// @a aAllowDuplicateSheetNames is the answer to KiCad's duplicate sheet names question.

@@ -225,6 +225,8 @@ export class CollabSession {
   reloadReason: "updated" | "files" | "reset" | null = null;
   /** Takes an import that changed only libraries into this page (project.ts); null: it changed more, so the page reloads. */
   libraryFiles: ((change: { import: number; files: string[]; by: string }) => Promise<void> | null) | null = null;
+  /** The libraries of the document's organization changed (libraries.ts). */
+  onOrgLibraries: (() => void) | null = null;
   /** The import that changed the project's files (B3a), when reloadReason is "files". */
   filesChange: { import: number; files: string[]; by: string } | null = null;
   /**
@@ -1128,6 +1130,9 @@ export class CollabSession {
       }
       case "proposals":
         for (const l of this.proposalListeners) l(msg.id, msg.status);
+        return;
+      case "libraries":
+        this.onOrgLibraries?.();
         return;
       case "files": {
         // Libraries: into the core as they are, when the page has the project open (libraries.ts)

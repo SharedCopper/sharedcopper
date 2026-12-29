@@ -134,7 +134,7 @@ std::string SHAREDCOPPER::LibSymbolCatalog( int aSch, const std::string& aLibRoo
         std::string err = utf8( entry.error );
         json        rows = err.empty() ? symbolRows( entry.path, &err ) : json();
         json        lib = { { "nickname", utf8( entry.nickname ) },
-                            { "scope", entry.scope == LIB_SCOPE::PROJECT ? "project" : "user" },
+                            { "scope", ScopeName( entry.scope ) },
                             { "uri", utf8( entry.uri ) },
                             { "hidden", entry.hidden },
                             { "symbols", rows.is_null() ? json::array() : rows } };

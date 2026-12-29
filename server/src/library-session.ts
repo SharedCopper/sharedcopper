@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A library as an open document (plans/symbol-editor.md), whoever's it is: a project's (projects.ts) or a user's own
-// (user-library-docs.ts). Those two know where its files are and what a new version of them brings with it; this opens
+// A library as an open document (plans/symbol-editor.md), whoever's it is: a project's (projects.ts), or a user's own or
+// an organization's (owned-library-docs.ts). Those two know where its files are and what a new version of them brings with it; this opens
 // the document over them, plans the ops that take a changed file in, and says whose edits a write-out holds.
 // library-docs.ts has the bookkeeping they share.
 

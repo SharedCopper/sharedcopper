@@ -203,7 +203,7 @@ Footprint field, and field name templates (Schematic Setup's).
 
 ## Steps for increment 5 (users' own libraries)
 
-- [x] Server: `user-library-docs.ts` (`ulib:<user>/<path>`, open to that user alone; written out before their files are
+- [x] Server: `owned-library-docs.ts` (`ulib:<user>/<path>`, open to that user alone; written out before their files are
       listed or saved; a replaced file comes in as a group; history), on `library-session.ts`, which projects use too
 - [x] Page: `/settings/symbols/<name>`; other tabs' choosers read the libraries again 3 s after an edit
 - [x] **Open** for one's own libraries in Manage Symbol Libraries, and **Open in Symbol Editor** in Add Symbol

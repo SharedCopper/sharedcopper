@@ -1,23 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The design blocks of a page (plans/roadmap-push.md, M12 e): the ones in the project's design block libraries and the
-// user's own, as the core reads them (core-harness/src/design_blocks.h), and saving, renaming, and deleting them. A
+// The design blocks of a page (plans/roadmap-push.md, M12 e): the ones in the project's design block libraries, its
+// organization's, and the user's own, as the core reads them (core-harness/src/design_blocks.h), and saving, renaming, and deleting them. A
 // block is a folder of its library's: <library>.kicad_blocks/<block>.kicad_block/<block>.{kicad_sch,kicad_pcb,json}.
 //
-// Saving is one import of the project's files, or one save of the user's, with the library's row in the table if the
+// Saving is one import of the project's files, or one save of the organization's or the user's, with the library's row in the table if the
 // library is new. The dialogs are in design-block-dialogs.ts.
 
 import type { CoreClient } from "../client";
-import { PageLibraries, pathOf, ROOT, sha256Hex, TABLE_FILE } from "../libraries";
+import { PageLibraries, pathOf, ROOT, sha256Hex, TABLE_FILE, type LibrarySide } from "../libraries";
 import type { DesignBlockCatalog, DesignBlockInfo, LibraryTableRow } from "../protocol";
 import type { LibraryOwner, LibraryPlace } from "./library-picker";
 import { LISTED, type ListedPart } from "./part-list";
 
-type Side = "project" | "user";
 type Bytes = Uint8Array<ArrayBuffer>;
 
 export interface DesignBlock extends ListedPart {
-  scope: Side;
+  scope: LibrarySide;
   keywords: string;
   /** What it has. */
   sheet: boolean;
@@ -81,9 +80,11 @@ export class DesignBlockLibrary {
   /** Whose libraries blocks can be saved in from here. */
   owners(): LibraryOwner[] {
     const { project } = this.deps;
+    const { org, user } = this.libraries;
     return [
       ...(project && !project.readOnly() ? [{ id: "project", label: "This Project" }] : []),
-      ...(this.libraries.user ? [{ id: "user", label: "All My Projects" }] : []),
+      ...(org?.write ? [{ id: "org", label: org.name }] : []),
+      ...(user.files ? [{ id: "user", label: "All My Projects" }] : []),
     ];
   }
 
@@ -112,7 +113,7 @@ export class DesignBlockLibrary {
    * name has besides stays. Its reference then ("Library:Block" is what its groups are linked to).
    */
   async save(to: { owner: string; place: LibraryPlace | null; create: string }, info: DesignBlockInfo, half: BlockHalf, text: string) {
-    const side = to.owner as Side;
+    const side = to.owner as LibrarySide;
     const files = new Map<string, Bytes>();
     const add = (library: string) => {
       files.set(fileOf(library, info.name, half), encode(text));
@@ -171,20 +172,17 @@ export class DesignBlockLibrary {
       if (!res.ok) throw missing(res.status);
       return new Uint8Array(await res.arrayBuffer());
     }
-    const res = await fetch("/api/me/libraries?contents=1");
-    if (!res.ok) throw missing(res.status);
-    const { files } = (await res.json()) as { files: { path: string; text?: string }[] };
-    const file = files.find((f) => f.path === path);
-    if (file?.text === undefined) throw missing(404);
+    const [file] = await this.libraries.owned(place.owner as "org" | "user")!.read(path);
+    if (!file) throw missing(404);
     return encode(file.text);
   }
 
-  private write(side: Side, files: Map<string, Bytes>, remove: string[], expect: Record<string, string | null>) {
-    return side === "project" ? this.libraries.saveProject(this.deps.project!.id, this.deps.user(), files, remove, expect) : this.libraries.saveUser(files, remove, expect);
+  private write(side: LibrarySide, files: Map<string, Bytes>, remove: string[], expect: Record<string, string | null>) {
+    return side === "project" ? this.libraries.saveProject(this.deps.project!.id, this.deps.user(), files, remove, expect) : this.libraries.saveOwned(side, files, remove, expect);
   }
 
   /** The table of @a side with a row for the library at @a path. */
-  private async tableWith(side: Side, path: string) {
+  private async tableWith(side: LibrarySide, path: string) {
     const { core, project } = this.deps;
     let now: string | null = null;
     let sha: string | null = null;
@@ -196,9 +194,10 @@ export class DesignBlockLibrary {
         [now, sha] = [new TextDecoder().decode(data), await sha256Hex(data)];
       }
     } else {
-      await this.libraries.refreshUser();
-      now = this.libraries.text.get(TABLE_FILE.block) ?? null;
-      sha = this.libraries.user?.get(TABLE_FILE.block) ?? null;
+      const owned = this.libraries.owned(side)!;
+      await owned.refresh();
+      now = owned.text.get(TABLE_FILE.block) ?? null;
+      sha = owned.files?.get(TABLE_FILE.block) ?? null;
     }
     let rows: LibraryTableRow[] = [];
     if (now !== null) {

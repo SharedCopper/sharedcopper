@@ -20,11 +20,11 @@ import {
   libraryOf,
   LibraryWriter,
   parseLibraryDoc,
-  parseUserLibraryDoc,
+  ownedLibraryDocId,
+  parseOwnedLibraryDoc,
   pathInProject,
   readRecord,
   reconcile,
-  userLibraryDocId,
   WRITE_AFTER_MS,
   WRITE_EVERY_MS,
   writeRecord,
@@ -61,12 +61,13 @@ test("a library document's id", () => {
     assert.equal(parseLibraryDoc(id), null, id);
 });
 
-test("a user's library document's id is never a project's", () => {
-  const id = userLibraryDocId("u1", "libs/a.kicad_sym");
-  assert.deepEqual(parseUserLibraryDoc(id), { user: "u1", path: "libs/a.kicad_sym" });
+test("the id of a user's or an organization's library document is never a project's", () => {
+  const id = ownedLibraryDocId("user", "u1", "libs/a.kicad_sym");
+  assert.deepEqual(parseOwnedLibraryDoc(id), { kind: "user", owner: "u1", path: "libs/a.kicad_sym" });
+  assert.deepEqual(parseOwnedLibraryDoc(ownedLibraryDocId("org", "o1", "libs/F.pretty")), { kind: "org", owner: "o1", path: "libs/F.pretty" });
   assert.equal(parseLibraryDoc(id), null);
-  assert.equal(parseUserLibraryDoc(libraryDocId("u1", "libs/a.kicad_sym")), null);
-  for (const other of ["ulib:u1", "ulib:/a.kicad_sym", "ulib:u1/sym-lib-table", "ulib:u1/libs/F.pretty/R.kicad_mod"]) assert.equal(parseUserLibraryDoc(other), null, other);
+  assert.equal(parseOwnedLibraryDoc(libraryDocId("u1", "libs/a.kicad_sym")), null);
+  for (const other of ["ulib:u1", "ulib:/a.kicad_sym", "ulib:u1/sym-lib-table", "ulib:u1/libs/F.pretty/R.kicad_mod", "olib:o1", "olib:/a.kicad_sym"]) assert.equal(parseOwnedLibraryDoc(other), null, other);
 });
 
 test("the files' hash", () => {

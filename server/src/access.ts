@@ -20,6 +20,9 @@
 // then the same bytes for every viewer, cached at the edge (http.ts class `public`) and purged by tag
 // (CachePurger) whenever any of the three changes.
 //
+// An organization's libraries (owned-libs.ts) are read by everyone with a role in it or in a folder of it, since every
+// project there may use them, and changed by its editors and owners. A public repo doesn't make them public.
+//
 // Someone who can't read a repo gets the same 404 as for a repo that doesn't exist: names don't leak.
 
 import { maxRole, type AccountsDb, type FolderTree, type Repo } from "./accounts-db.ts";
@@ -107,6 +110,14 @@ export class Access {
     if (!viewer) return null;
     const role = await this.accounts.roleIn(viewer.userId, orgId, folderId, tree);
     return role ? roleLevel(role) : viewer.admin ? "read" : null;
+  }
+
+  /** What @a viewer may do with the libraries of org @a orgId. */
+  async librariesLevel(viewer: Viewer | null, orgId: string): Promise<Level | null> {
+    const level = await this.folderLevel(viewer, orgId, null);
+    if (!viewer || level) return level;
+    const { byId } = await this.accounts.folderTree(orgId);
+    return [...(await this.accounts.folderMemberships(viewer.userId)).keys()].some((f) => byId.has(f)) ? "read" : null;
   }
 
   /**

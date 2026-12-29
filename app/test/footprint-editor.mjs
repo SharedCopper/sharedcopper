@@ -1663,7 +1663,7 @@ try {
     const theirs = await find("Parts:Header");
     const kicad = await find("Resistor_SMD:R_0402_1005Metric");
     await project.page.close();
-    const { user } = await ev(mine, async () => (await fetch("/api/me/libraries")).json());
+    const { id: user } = await ev(mine, async () => (await fetch("/api/me/libraries")).json());
     await mine.page.close();
     const page = watch("Bob (not his)", await bob.ctx.newPage());
     await page.page.goto(`${base}/settings/footprints/Mine.pretty`);

@@ -263,15 +263,15 @@ export function viewer(account) {
   return browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, storageState: { cookies, origins: [] } });
 }
 
-/** The project, with @a files (path -> text) in place of the demo's, and the library at @a library in it. */
-export async function createProject(library, files, kind) {
+/** The project, in @a org, with @a files (path -> text) in place of the demo's, and the library at @a library in it. */
+export async function createProject(library, files, kind, org = TEST_ORG) {
   site.library = library;
   requests = kind;
   const all = { ...(await demo()), ...Object.fromEntries(Object.entries(files).map(([p, text]) => [p, Buffer.from(text)])) };
   const form = new FormData();
   form.append("zip", new Blob([zipSync(Object.fromEntries(Object.entries(all).map(([p, d]) => [`${PROJECT}/${p}`, new Uint8Array(d)])))]), `${PROJECT}.zip`);
   form.append("by", "Alice");
-  form.set("org", TEST_ORG);
+  form.set("org", org);
   const up = await fetch(`${base}/api/projects`, { method: "POST", body: form });
   const meta = await up.json();
   if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(meta)}`);

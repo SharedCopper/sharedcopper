@@ -98,6 +98,7 @@ export function copyInto(doc: DocSession, copy: PartCopy, author: string): Copie
 /** Whose libraries they are: where a row of the table says they are, and the rows before there is a table. */
 const OWNER = {
   project: { root: "${KIPRJMOD}", rows: () => [] },
+  org: { root: "${SHAREDCOPPER_ORG_LIBS}", rows: () => [] },
   // (KiCad's default, its own table with the official libraries, as app/src/collab/library-tables-dialog.ts has it)
   user: {
     root: "${SHAREDCOPPER_USER_LIBS}",
@@ -105,7 +106,7 @@ const OWNER = {
   },
 };
 
-export type LibraryOwner = keyof typeof OWNER;
+export type PartsOwner = keyof typeof OWNER;
 
 /** What a new library needs of its owner's files: their paths, and what one has. */
 export interface OwnerFiles {
@@ -115,7 +116,7 @@ export interface OwnerFiles {
 
 /** The files of a new library with the part of @a copy in it, and the library table with its row. `expect`: the table as
  *  it was read, for the save to refuse if it changed meanwhile. */
-export async function newLibrary(core: KiCadCore, owner: LibraryOwner, copy: PartCopy, has: OwnerFiles) {
+export async function newLibrary(core: KiCadCore, owner: PartsOwner, copy: PartCopy, has: OwnerFiles) {
   const { kind, name, create } = copy;
   const table = TABLE[kind];
   const path = `libs/${create}.${kind === "symbols" ? "kicad_sym" : "pretty"}`;

@@ -13,7 +13,7 @@ import json
 import os
 import sys
 
-PROJECT, USER = "${KIPRJMOD}", "${SHAREDCOPPER_USER_LIBS}"
+PROJECT, USER, ORG = "${KIPRJMOD}", "${SHAREDCOPPER_USER_LIBS}", "${SHAREDCOPPER_ORG_LIBS}"
 TABLE_OFF = {"type": "Table", "enabled": False}
 
 # (nickname, uri, more of the row). In a uri, %s: the kind's extension; %o: the official libraries' variable; %t: the
@@ -54,6 +54,15 @@ USER_ROWS = [
     ("Gone", USER + "/%k-off", TABLE_OFF),
     ("MineUp", USER + "/../other/Secret%s", {}),
 ]
+# (the organization's: between the two)
+ORG_ROWS = [
+    ("Team", ORG + "/libs/Team%s", {}),
+    ("Mine", ORG + "/libs/Mine%s", {}),                     # replaces the user's
+    ("Shared", ORG + "/libs/Shared%s", {}),                 # as the project's does this one
+    ("Quiet", ORG + "/libs/Quiet%s", {"enabled": False}),   # hides the user's
+    ("Branch", ORG + "/%k-nested", {"type": "Table"}),
+    ("TeamUp", ORG + "/../other/Secret%s", {}),
+]
 OFFICIAL = ["Device", "Power", "Switched", "Unseen"]
 TABLES = {
     ("project", "%t"): PROJECT_ROWS,
@@ -62,11 +71,14 @@ TABLES = {
     ("user", "%t"): USER_ROWS,
     ("user", "%k-nested"): [("Deep", USER + "/libs/Deep%s", {})],
     ("user", "%k-off"): [("Deeper", USER + "/libs/Deeper%s", {})],
+    ("org", "%t"): ORG_ROWS,
+    ("org", "%k-nested"): [("Leaf", ORG + "/libs/Leaf%s", {})],
     ("official", "%t"): [(n, "%o/" + n + "%s", {"descr": n + " of KiCad"}) for n in OFFICIAL],
 }
 LIBRARIES = {
     "project": ["Own", "Shared", "Off", "Old", "Var", "odd \u00b5", "Inner"],
     "user": ["Mine", "Shared", "Off", "MineOff", "Quiet", "Power", "Deep", "Deeper"],
+    "org": ["Team", "Mine", "Shared", "Quiet", "Leaf"],
     "official": OFFICIAL,
     "other": ["Secret"],
     "project-other": ["Secret"],
@@ -119,7 +131,7 @@ def folder(root, where, kind):
 
 
 def put_library(root, where, kind, name, number):
-    base = os.path.join(folder(root, where, kind), "libs" if where in ("project", "user") else "")
+    base = os.path.join(folder(root, where, kind), "libs" if where in ("project", "user", "org") else "")
     if kind == "footprint":
         put(os.path.join(base, name + ".pretty", "X.kicad_mod"), footprint(number))
     elif kind == "block":
@@ -184,7 +196,7 @@ def build(root, answers):
         put(broken + inner, "(kicad_symbol_lib (version\n")
 
         calls += [{"call": "find", "kind": kind, "nickname": nick} for nick in nicknames()]
-        calls += [{"call": "status", "kind": kind, "rows": rows_of(root, kind, t)} for t in (PROJECT_ROWS, USER_ROWS)]
+        calls += [{"call": "status", "kind": kind, "rows": rows_of(root, kind, t)} for t in (PROJECT_ROWS, USER_ROWS, ORG_ROWS)]
         calls.append({"call": "catalog", "kind": kind})
     for f in demo_tables():
         calls.append({"call": "read", "kind": KIND_OF_TABLE[os.path.basename(f)], "file": f,

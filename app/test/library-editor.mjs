@@ -1454,7 +1454,7 @@ try {
     await page.page.goto(`${base}${mineUrl}`);
     const says = await until(async () => /have a library named Mine/.test(await page.page.textContent("#placeholder")) && page.page.textContent("#placeholder"), 60000);
     await page.page.screenshot({ path: join(out, "not-mine.png") });
-    const { user } = await ev(alice, async () => (await fetch("/api/me/libraries")).json());
+    const { id: user } = await ev(alice, async () => (await fetch("/api/me/libraries")).json());
     const socket = await ev(page, (doc) =>
       new Promise((resolve) => {
         const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`);

@@ -56,7 +56,7 @@ import type {
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
-import type { Jobs, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
+import type { DrcJob, Jobs, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
 import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, LibraryModel, type DocModel, type ItemSummary } from "./model.ts";
@@ -233,7 +233,7 @@ export class DocSession {
   lastChange = 0;
   /** Called after each accepted group (onChange). */
   private readonly changeListeners: ((seq: number) => void)[] = [];
-  private readonly libraries: () => Promise<Record<string, Uint8Array>>;
+  private readonly libraries: () => Promise<Pick<DrcJob, "libraries" | "orgLibraries">>;
   /** Closed or deleted: the document is freed; late messages and job results are dropped. */
   private closed = false;
   /** Jobs running on the document now (DRC, ERC, fill, exports), and when the last one ended (ms
@@ -263,8 +263,9 @@ export class DocSession {
     /** ...and once the groups since the last one cost this long to replay (ms; default
      *  CHECKPOINT_REPLAY_MS; 0: by the number of groups only). */
     checkpointReplayMs?: number;
-    /** A project's board: its footprint library table and libraries now, by path (DRC compares footprints with them). */
-    libraries?: () => Promise<Record<string, Uint8Array>>;
+    /** A board: the footprint library tables and libraries of its project and its organization now, by path (DRC compares
+     *  footprints with them). */
+    libraries?: () => Promise<Pick<DrcJob, "libraries" | "orgLibraries">>;
     /** The current seq of another open document, for groups that name their source (undefined if
      *  that document is unknown or not open). */
     seqOf?: (doc: string) => number | undefined;
@@ -882,7 +883,7 @@ export class DocSession {
         const libraries = await this.libraries();
         if (this.closed) throw new Error("the board was closed");
         seq = this.seq;
-        const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq, libraries });
+        const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq, ...libraries });
         if (!this.lastDrc || result.seq >= this.lastDrc.seq) this.lastDrc = result;
         this.broadcast({ t: "job", jid, kind: "drc", status: "done", by, seq, result });
         return result;
@@ -1236,6 +1237,11 @@ export class DocSession {
   /** The project's files changed outside this document (an import): open pages reload them. */
   filesChanged(change: { import: number; files: string[]; by: string }) {
     if (!this.closed) this.broadcast({ t: "files", ...change });
+  }
+
+  /** The libraries of its organization changed: open pages read them again. */
+  librariesChanged() {
+    if (!this.closed) this.broadcast({ t: "libraries" });
   }
 
   /** The board as KiCad's formatter writes it now, or as it was at an earlier @a seq. */

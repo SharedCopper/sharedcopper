@@ -18,6 +18,8 @@
 //                                           and ?kicad=<name> without a path, as symbols'
 //   /settings/symbols/<name>                one of the signed-in user's own symbol libraries (no repo's: theirs alone),
 //   /settings/footprints/<name>             or footprint libraries
+//   /<org>/-/symbols/<name>                 one of an organization's symbol libraries (its members'), or
+//   /<org>/-/footprints/<name>              footprint libraries
 //
 // The server also answers /-/tree, /-/blob and /-/raw/<ref>/<path> and /<org>/<repo>.git/... (server/src/repo-http.ts).
 // No imports: the server loads this file as it is.
@@ -45,6 +47,8 @@ export interface RepoInfo extends RepoContent {
   /** The org's slug, the folder's path in it ("": none), the repo's slug, and its whole path "<org>[/<folder>]/<slug>"
    *  (their current names, after a rename or move). */
   org: string;
+  /** Several people's organization, not a person's own: it can have libraries. */
+  sharedOrg: boolean;
   folder: string;
   slug: string;
   path: string;
@@ -198,16 +202,21 @@ export const browserUrl = (base: string, kind: LibraryPageKind, dirPath: string,
 /** Does a library page's path name a directory, not a library? Then it's the browser's. */
 export const isBrowserPath = (path: string) => !/\.(kicad_sym(dir)?|pretty)$/i.test(path);
 
-/** The page of the signed-in user's own library at @a path among their files ("libs/<name>": server/src/user-libs.ts). */
+/** The page of the signed-in user's own library at @a path among their files ("libs/<name>": server/src/owned-libs.ts). */
 export const userLibraryUrl = (kind: LibraryPageKind, path: string, part?: string) =>
   `/settings/${kind}/${encodeURIComponent(path.replace(/^libs\//, ""))}${partQuery(kind, part)}`;
 
-/** The library a page of the user's own libraries opens, by its kind and its path among their files, or null: another page. */
-export function parseUserLibraryPage(pathname: string): Pick<LibraryPageUrl, "kind" | "library"> | null {
-  const m = /^\/settings\/([^/]+)\/([^/]+)\/?$/.exec(pathname);
-  if (!m || !isLibraryPage(m[1])) return null;
+/** The page of organization @a org's library at @a path among its files. */
+export const orgLibraryUrl = (org: string, kind: LibraryPageKind, path: string, part?: string) =>
+  `/${encodeURIComponent(org)}/-/${kind}/${encodeURIComponent(path.replace(/^libs\//, ""))}${partQuery(kind, part)}`;
+
+/** The library of nobody's project that a page opens: an organization's, or (`org` null) the user's own, by its kind and
+ *  its path among its owner's files. Null: another page. */
+export function parseOwnedLibraryPage(pathname: string): (Pick<LibraryPageUrl, "kind" | "library"> & { org: string | null }) | null {
+  const m = /^\/(?:settings|([a-z0-9-]+)\/-)\/([^/]+)\/([^/]+)\/?$/.exec(pathname);
+  if (!m || !isLibraryPage(m[2])) return null;
   try {
-    return { kind: m[1], library: `libs/${decodeURIComponent(m[2])}` };
+    return { org: m[1] ?? null, kind: m[2], library: `libs/${decodeURIComponent(m[3])}` };
   } catch {
     return null;
   }

@@ -14,6 +14,7 @@ import fixture as fx  # noqa: E402
 mode, root, out = sys.argv[1:4]
 OUTSIDE = "isn't in the project or your libraries"
 NOT_LISTED = "isn't in the project's library table or yours"
+NOT_LISTED_ORG = "isn't in the library table of the project, its organization, or yours"
 OFF = "is turned off"
 NO_PROJECT = "only works when a project is open"
 REFUSED = {"Up": OUTSIDE, "Sibling": OUTSIDE, "Absolute": OUTSIDE, "VarUp": OUTSIDE, "OfficialUp": OUTSIDE,
@@ -26,7 +27,11 @@ USER = {"Mine": ("user", "Mine"), "MineOff": OFF, "Quiet": ("user", "Quiet"), "P
         "Unseen": ("official", "Unseen")}
 # (without KiCad's own table, any nickname may be one of its libraries: the page knows which ones are served)
 SERVED = {n: ("official", n) for n in fx.nicknames()}
+# With the organization's tables between the user's and the project's
+ORG = {"Team": ("org", "Team"), "Mine": ("org", "Mine"), "Shared": ("org", "Shared"), "Quiet": OFF, "Leaf": ("org", "Leaf"),
+       "TeamUp": OUTSIDE}
 FIND = {
+    "org": {**USER, **ORG, **PROJECT},
     "all": {**USER, **PROJECT},
     "project": {**SERVED, **PROJECT},
     "user": {**USER, "Shared": ("user", "Shared"), "Off": ("user", "Off")},
@@ -37,7 +42,10 @@ OWN = {
     "project": ["Own", "Shared", "Old", "Var", "R&D \u00b5 1", "Missing", "Broken", "Inner", *REFUSED],
 }
 OWN["all"] = [n for n in OWN["user"] if n != "Off"] + [n for n in OWN["project"] if n != "Shared"]
+# (a row that replaces another keeps its place)
+OWN["org"] = [n for n in OWN["user"] if n not in ("Off", "Quiet")] + ["Team", "Leaf", "TeamUp"] + [n for n in OWN["project"] if n != "Shared"]
 OFFICIAL = {
+    "org": {"stock": True, "off": ["Power", "Switched"], "hidden": ["Unseen"], "aliases": ["Alias"]},
     "all": {"stock": True, "off": ["Power", "Switched"], "hidden": ["Unseen"], "aliases": ["Alias"]},
     "user": {"stock": True, "off": ["Power", "Switched"], "hidden": ["Unseen"], "aliases": []},
     "project": {"stock": True, "off": [], "hidden": [], "aliases": ["Alias"]},
@@ -107,7 +115,7 @@ if mode == "again":
     json.dump(again, open(os.path.join(out, "again.json"), "w", encoding="utf-8"))
     sys.exit(0)
 
-for case in ("write", "all", "project", "user", "again"):
+for case in ("write", "all", "org", "project", "user", "again"):
     same = load(f"{case}-native.json") == load(f"{case}-wasm.json")
     ok(same, f"{case}: native and wasm answer the same")
     print(f"{case}: {len(load(f'{case}-native.json'))} calls, native == wasm: {'yes' if same else 'NO'}")
@@ -127,7 +135,7 @@ for case in FIND:
         where = f"{case} {kind}"
         if call["call"] == "find":
             nick = call["nickname"]
-            want = find.get(nick, NOT_LISTED)
+            want = find.get(nick, NOT_LISTED_ORG if case == "org" else NOT_LISTED)
             if isinstance(want, str):
                 ok(not got["ok"] and want in got["error"] and "path" not in got, f"{where}: {nick} must fail with {want!r}: {got}")
                 continue
@@ -140,13 +148,13 @@ for case in FIND:
             # (an official library a project's row names is the project's row)
             ok(got.get("scope") == ("project" if nick == "Alias" else scope), f"{where}: {nick} is the {scope}'s: {got}")
         elif call["call"] == "status":
-            table = fx.PROJECT_ROWS if "Own" in [r["nickname"] for r in call["rows"]] else fx.USER_ROWS
+            table = next(t for t in (fx.PROJECT_ROWS, fx.USER_ROWS, fx.ORG_ROWS) if t[-1][0] == call["rows"][-1]["nickname"])
             for (nick, _, more), status in zip(table, got["rows"], strict=True):
                 error = status.get("error", "")
                 what = f"{where}: the status of {nick}: {status}"
                 if more.get("type") == "Table":
                     ok(status == {"nested": True}, what)
-                elif nick in REFUSED or nick == "MineUp":
+                elif nick in REFUSED or nick in ("MineUp", "TeamUp"):
                     # A project's path without a project says so before anything else
                     want = REFUSED.get(nick, OUTSIDE)
                     uri = next(r["uri"] for r in call["rows"] if r["nickname"] == nick)
@@ -155,6 +163,8 @@ for case in FIND:
                     ok(want in error, what)
                 elif nick == "Alias":
                     ok(OUTSIDE in error if kind == "block" else status == {"official": "Device"}, what)
+                elif table is fx.ORG_ROWS:
+                    ok(status == {} if case == "org" else OUTSIDE in error, what)
                 elif table is fx.USER_ROWS:
                     ok(status == {} if case != "project" else OUTSIDE in error, what)
                 elif case == "user":

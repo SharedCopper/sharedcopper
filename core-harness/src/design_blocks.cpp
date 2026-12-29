@@ -157,7 +157,7 @@ std::string SHAREDCOPPER::LibDesignBlockCatalog( int aSch )
         json        lib = json::object();
 
         lib["nickname"] = utf8( entry.nickname );
-        lib["scope"] = entry.scope == LIB_SCOPE::PROJECT ? "project" : "user";
+        lib["scope"] = ScopeName( entry.scope );
         lib["uri"] = utf8( entry.uri );
         lib["blocks"] = rows.is_null() ? json::array() : rows;
 

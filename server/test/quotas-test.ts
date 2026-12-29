@@ -43,14 +43,14 @@ class FakeMeter implements StorageMeter {
   measured = 0;
   libraries: Record<string, number> = {};
   async bytes(paths: readonly string[]) {
-    const user = /^users\/([^/]+)\/lib$/.exec(paths[0])?.[1];
-    if (user) return this.libraries[user] ?? 0;
+    const owner = /^(?:users|orgs)\/([^/]+)\/lib$/.exec(paths[0])?.[1];
+    if (owner) return this.libraries[owner] ?? 0;
     this.measured++;
     return this.each;
   }
 }
 
-function quotas(o: { limits?: Partial<typeof NO_LIMITS>; meter?: StorageMeter; inUse?: string[]; docs?: Record<string, string>; users?: Record<string, string>; now?: () => number }) {
+function quotas(o: { limits?: Partial<typeof NO_LIMITS>; meter?: StorageMeter; inUse?: string[]; docs?: Record<string, string>; now?: () => number }) {
   return new Quotas({
     limits: { ...NO_LIMITS, ...o.limits },
     accounts,
@@ -58,7 +58,6 @@ function quotas(o: { limits?: Partial<typeof NO_LIMITS>; meter?: StorageMeter; i
     meter: o.meter ?? new FakeMeter(),
     inUse: () => o.inUse ?? [],
     docRepo: (doc) => o.docs?.[doc] ?? null,
-    docUser: (doc) => o.users?.[doc] ?? null,
     now: o.now,
   });
 }
@@ -172,12 +171,14 @@ test("a user's own libraries: their documents count to their personal org, as st
   const meter = new FakeMeter();
   meter.libraries["user-librarian"] = 700;
   const doc = "ulib:user-librarian/libs/a.kicad_sym";
-  const q = quotas({ limits: { storageBytes: 1000, openDocs: 1 }, meter, inUse: [doc], users: { [doc]: "user-librarian", other: "user-librarian" } });
+  const q = quotas({ limits: { storageBytes: 1000, openDocs: 1 }, meter, inUse: [doc] });
   assert.equal(await q.storage(o), 700);
   assert.equal(await q.storage(team), 0);
   await assert.rejects(q.checkStorage(o, 301), refused("storageBytes", /uses 700 B/));
   assert.equal(await q.docOrg(doc), o);
   assert.equal(await q.docOrg("nothing"), null);
+  // An organization's count to it
+  assert.equal(await q.docOrg(`olib:${team}/libs/a.kicad_sym`), team);
 });
 
 test("FsStorageMeter: the bytes under the data dir's paths, missing ones 0", async () => {

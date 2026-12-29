@@ -186,7 +186,10 @@ export class LibraryBrowser<Row extends PartRow> {
       const { symbols: s, footprints: f } = await kicadLibrary<{ symbols?: Record<string, string>; footprints?: Record<string, string> }>(symbols ? "symlib" : "fplib", this.d.page.kind.noun, at.kicad);
       return { parts: new Map(Object.entries(s ?? f ?? {}).map(([n, text]) => [n.replaceAll("{slash}", "/"), text])) };
     }
-    const { files } = await api<{ files: { path: string; text: string }[] }>("project" in at ? `/api/projects/${encodeURIComponent(at.project)}/library/files?path=${encodeURIComponent(at.path)}` : "/api/me/libraries?contents=1");
+    const files =
+      "project" in at
+        ? (await api<{ files: { path: string; text: string }[] }>(`/api/projects/${encodeURIComponent(at.project)}/library/files?path=${encodeURIComponent(at.path)}`)).files
+        : await PageLibraries.of(this.d.client).owned("org" in at ? "org" : "user")!.read(at.path);
     const one = files.find((f) => f.path === at.path);
     if (one) return { all: { files: { [fileName(one.path)]: one.text }, folder: false } };
     return { parts: new Map(files.filter((f) => f.path.startsWith(`${at.path}/`)).map((f) => [partName(fileName(f.path)), f.text])) };

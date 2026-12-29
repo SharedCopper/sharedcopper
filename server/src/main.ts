@@ -92,8 +92,8 @@
 // dir there are no accounts: only the --doc documents, which anyone who reaches the server may edit.
 //
 // HTTP: GET /health; GET /source (302 to the exact commit served);
-// GET/POST /api/me/libraries (?contents: with each file's text; the user's own library tables and libraries:
-// user-libs.ts); POST /api/me/libraries/parts and /api/projects/<id>/library/parts (Save a Copy: library-parts.ts);
+// GET/POST /api/me/libraries and /api/orgs/<org>/libraries (?contents: with each file's text; the user's own library
+// tables and libraries, and an organization's: owned-libs.ts); POST .../libraries/parts and /api/projects/<id>/library/parts (Save a Copy: library-parts.ts);
 // GET /api/projects/<id>/library/files?path=<library> (its files as text, up to the last edit made in its editor);
 // GET/PUT /api/viewstate/<key> (signed in: a page's view state, per user; JSON);
 // accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link), GET /setup/<code>
@@ -192,7 +192,9 @@ import { splitRules, withRules } from "./rules.ts";
 import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { emptyProjectFiles, projectName } from "./new-project.ts";
-import { libraryDocId, libraryOf, parseLibraryDoc, parseUserLibraryDoc, userLibraryDocId } from "./library-docs.ts";
+import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
+import { OwnedLibraries } from "./owned-libs.ts";
+import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
 import { isProjectPath, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
@@ -218,8 +220,6 @@ import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
 import { mcadApi, mcadPeerCall } from "./mcad/api.ts";
 import { docHostDocs, McadExchange } from "./mcad/exchange.ts";
-import { UserLibraries } from "./user-libs.ts";
-import { UserLibraryDocs } from "./user-library-docs.ts";
 import { copyInto, MAX_PART_KB, newLibrary, readPartCopy } from "./library-parts.ts";
 import "./mcad/idx.ts"; // registers the IDX formats (format.ts)
 
@@ -333,7 +333,7 @@ const converter = importer ? new Converter({ ...coreOptions, module: importer })
 jobs.warm();
 
 // The documents (each opened on first use, closed when idle: doc-host.ts) and the data dir (data.ts)
-const { host, db, blobs, boards: store, projects, openUserLibraries } = await openData({
+const { host, db, blobs, boards: store, projects, openOwnedLibraries } = await openData({
   dataDir: cfg.dataDir ?? null,
   core,
   jobs,
@@ -355,9 +355,8 @@ let access: Access | null = null;
 let purger: CachePurger | null = null;
 // Usage quotas (quotas.ts), with accounts: per org, the server's limits (QUOTAS) and an admin's per org
 let quotas: Quotas | null = null;
-// Each user's own libraries (user-libs.ts), with accounts
-let userLibraries: UserLibraries | null = null;
-let userLibraryDocs: UserLibraryDocs | null = null;
+// Each user's own libraries, and each organization's (owned-libs.ts), with accounts; they open in the editor as documents
+let ownedLibraries: Record<OwnerKind, { files: OwnedLibraries; docs: OwnedLibraryDocs }> | null = null;
 // The operator's terms (terms.ts; TERMS_DIR), with accounts
 let terms: Terms | null = null;
 if (env.TERMS_DIR && !db) throw new Error("TERMS_DIR needs a data dir: terms are accepted by accounts");
@@ -386,7 +385,6 @@ if (db) {
     signup: signupPolicy(env.SIGNUP),
   };
   accounts = new AccountsDb(db);
-  userLibraries = new UserLibraries({ accounts, blobs: blobs! });
   const publicRepos = publicReposPolicy(values["public-repos"] ?? env.PUBLIC_REPOS);
   access = new Access(accounts, { publicRepos });
   const ai = aiConfig({ ...env, AI: aiSetting });
@@ -398,7 +396,6 @@ if (db) {
     meter: new FsStorageMeter(resolve(cfg.dataDir!)),
     inUse: () => host.inUse(),
     docRepo: docRepoId,
-    docUser: (docId) => parseUserLibraryDoc(docId)?.user ?? null,
   }));
   console.log(`quotas: ${describeLimits(q.server)} per org (QUOTAS)`);
   if (ai) {
@@ -412,20 +409,37 @@ if (db) {
   const metered = (doc: string) => jobs.metered(q.docMeter(doc));
   if (store) store.jobsFor = metered;
   if (projects) projects.jobsFor = metered;
-  // Their symbol libraries open in the editor as documents (user-library-docs.ts)
-  userLibraryDocs = new UserLibraryDocs({
-    libraries: userLibraries,
-    dataDir: resolve(cfg.dataDir!),
-    core,
-    db,
-    host,
-    jobsFor: metered,
-    nameOf: async (userId) => (await accounts!.userInfo(userId))?.name ?? "someone",
-    checkpointEvery: cfg.checkpointEvery,
-    checkpointReplayMs: cfg.checkpointReplayMs,
-    log: (msg) => console.log(msg),
+  const owned = (kind: OwnerKind, o: Pick<OwnedLibraryDocsOptions, "nameOf" | "onSaved">) => {
+    const files = new OwnedLibraries({ kind, accounts: accounts!, blobs: blobs! });
+    const docs = new OwnedLibraryDocs({
+      ...o,
+      libraries: files,
+      dataDir: resolve(cfg.dataDir!),
+      core,
+      db,
+      host,
+      jobsFor: metered,
+      checkpointEvery: cfg.checkpointEvery,
+      checkpointReplayMs: cfg.checkpointReplayMs,
+      log: (msg) => console.log(msg),
+    });
+    return { files, docs };
+  };
+  const { user, org } = (ownedLibraries = {
+    user: owned("user", { nameOf: async (id) => (await accounts!.userInfo(id))?.name ?? "someone" }),
+    org: owned("org", {
+      nameOf: async (id) => (await accounts!.orgById(id))?.name ?? "someone",
+      onSaved: (id) => void orgLibrariesChanged(id).catch((e) => console.error(`the libraries of org ${id}:`, e)),
+    }),
   });
-  openUserLibraries(userLibraryDocs);
+  openOwnedLibraries({ user: user.docs, org: org.docs });
+  if (store)
+    store.orgFootprints = async (board) => {
+      const at = await sharedOrgOf(board);
+      if (!at) return {};
+      const files = (await org.files.files(at)).filter((f) => f.path === "fp-lib-table" || f.path.endsWith(".kicad_mod"));
+      return Object.fromEntries(await Promise.all(files.map(async (f) => [f.path, await org.files.data(at, f)] as const)));
+    };
   host.onChange((doc) => {
     const repo = docRepoId(doc);
     if (repo) q.storageChanged(repo);
@@ -626,10 +640,25 @@ async function orgChanged(orgId: string): Promise<void> {
   await accessChanged({ orgId });
 }
 
+/** The organization that document @a docId's repo is in, if it is a shared one: a personal one has its user's libraries. */
+async function sharedOrgOf(docId: string): Promise<string | null> {
+  const repoId = docRepoId(docId);
+  const repo = repoId && accounts ? await accounts.repo(repoId) : null;
+  const org = repo && (await accounts!.orgById(repo.orgId));
+  return org && !org.personalOf ? org.id : null;
+}
+
+/** Org @a orgId's libraries changed: the pages open on its projects read them again. */
+async function orgLibrariesChanged(orgId: string): Promise<void> {
+  for (const id of host.openIds()) if ((await sharedOrgOf(id)) === orgId) host.peek(id)?.librariesChanged();
+}
+
 async function accessChanged(scope: AccessScope): Promise<void> {
   await host.recheck(async (docId, user) => {
     if ("all" in scope) return true;
     if ("userId" in scope) return user?.userId === scope.userId;
+    const library = parseOwnedLibraryDoc(docId);
+    if (library) return library.kind === "org" && "orgId" in scope && library.owner === scope.orgId;
     const repoId = docRepoId(docId);
     if ("repoId" in scope) return repoId === scope.repoId;
     // (A repo that's gone: checked too, which closes it)
@@ -642,9 +671,13 @@ async function accessChanged(scope: AccessScope): Promise<void> {
 async function docLevel(viewer: Viewer | null, docId: string): Promise<"read" | "write" | null> {
   // No accounts: the --doc documents (and nothing else exists)
   if (!access || !accounts) return fileDocs.has(docId) ? "write" : null;
-  // A user's own library is theirs alone
-  const own = parseUserLibraryDoc(docId);
-  if (own) return viewer?.userId === own.user ? "write" : null;
+  // A user's own library is theirs alone; an organization's, its members'
+  const own = parseOwnedLibraryDoc(docId);
+  if (own?.kind === "user") return viewer?.userId === own.owner ? "write" : null;
+  if (own) {
+    const level = await access.librariesLevel(viewer, own.owner);
+    return level && (atLeast(level, "write") ? "write" : "read");
+  }
   const repoId = docRepoId(docId);
   const repo = repoId ? await accounts.repo(repoId) : null;
   const level = repo ? await access.level(viewer, repo) : null;
@@ -1834,64 +1867,79 @@ async function viewStateApi(req: IncomingMessage, res: ServerResponse, parts: st
   return json(res, 405, { error: "method not allowed" });
 }
 
+/** Whose libraries a request is about, and what its viewer may do with them. */
+interface LibrariesOwner {
+  kind: OwnerKind;
+  id: string;
+  name: string;
+  write: boolean;
+  /** The org whose storage they count in. */
+  storage: string | null;
+}
+
+/** The libraries of the viewer themselves (@a org null), or of the organization named so. Throws who may not. */
+async function librariesOwner(viewer: Viewer | null, org: string | null): Promise<LibrariesOwner> {
+  if (!viewer) throw bad(401, org === null ? "sign in to keep your own libraries" : "sign in to use an organization's libraries");
+  if (org === null) return { kind: "user", id: viewer.userId, name: viewer.name, write: true, storage: (await accounts!.personalOrg(viewer.userId))?.id ?? null };
+  const o = await accounts!.orgBySlug(org);
+  const level = o && !o.personalOf ? await access!.librariesLevel(viewer, o.id) : null;
+  if (!o || !level) throw bad(404, `no organization ${org}`);
+  return { kind: "org", id: o.id, name: o.name, write: atLeast(level, "write"), storage: o.id };
+}
+
 /**
- * The signed-in user's own library tables and libraries (user-libs.ts): GET /api/me/libraries ({user, files: [{path,
- * bytes, sha256}]}); with ?contents each has its `text`; POST /api/me/libraries (multipart as an import's: files +
- * paths, remove, expect), the files after it or a 409 when one isn't as `expect` says. An open library's edits are in
- * its file by then. /api/me/libraries/history[/...]?path=<library>: a library document's history (historyApi()).
- * POST /api/me/libraries/parts: Save a Copy into one of them, or a new one (library-parts.ts).
+ * Library tables and libraries that aren't a project's (owned-libs.ts): the signed-in user's own, /api/me/libraries, and
+ * an organization's, /api/orgs/<org>/libraries (@a org: its slug). GET: {kind, id, name, write, files: [{path, bytes,
+ * sha256}]}; with ?contents each has its `text`, or with ?contents&path=<path>... only those files, or the ones in those folders. POST (multipart as an
+ * import's: files + paths, remove, expect): the files after it, or a 409 when one isn't as `expect` says. An open
+ * library's edits are in its file by then. .../history[/...]?path=<library>: a library document's history (historyApi()).
+ * POST .../parts: Save a Copy into one of them, or a new one (library-parts.ts).
  */
-async function userLibrariesApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
-  if (!userLibraries || !userLibraryDocs || !accounts) return json(res, 400, { error: "this server has no data dir; accounts are off" });
+async function ownedLibrariesApi(req: IncomingMessage, res: ServerResponse, org: string | null, parts: string[], query: URLSearchParams) {
+  if (!ownedLibraries || !accounts || !access) return json(res, 400, { error: "this server has no data dir; accounts are off" });
   const viewer = await viewerOf(req);
-  if (!viewer) return json(res, 401, { error: "sign in to keep your own libraries" });
-  if (parts[3] === "history") {
+  const { kind, id, name, write, storage } = await librariesOwner(viewer, org);
+  const by = viewer!.name;
+  const { files: libraries, docs } = ownedLibraries[kind];
+  if (parts[0] === "history") {
     const at = libraryOf(query.get("path") ?? "");
-    const docId = at && userLibraryDocId(viewer.userId, at.path);
-    const origin = () => ({ at: userLibraryDocs!.madeAt(docId!), by: viewer.name, what: "Library as first opened" });
-    const found = docId !== null && (await withDoc(host, docId, (doc) => historyApi(req, res, doc, parts.slice(4), query, origin(), { viewer, write: true }))) !== null;
-    if (!found) json(res, 404, { error: "you have no such library" });
+    const docId = at && ownedLibraryDocId(kind, id, at.path);
+    const origin = () => ({ at: docs.madeAt(docId!), by: name, what: "Library as first opened" });
+    const found = docId !== null && (await withDoc(host, docId, (doc) => historyApi(req, res, doc, parts.slice(1), query, origin(), { viewer, write }))) !== null;
+    if (!found) json(res, 404, { error: "there is no such library" });
     return;
   }
-  if (parts[3] === "parts" && parts.length === 4) {
-    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
-    const { userId, name } = viewer;
-    try {
+  if (parts.length > (parts[0] === "parts" ? 1 : 0)) return json(res, 404, { error: "unknown endpoint" });
+  if (req.method === "GET" && !parts.length) {
+    await docs.settle(id);
+    const wanted = query.getAll("path");
+    const files = query.has("contents") ? await libraries.contents(id, (p) => !wanted.length || wanted.some((w) => p === w || p.startsWith(`${w}/`))) : await libraries.files(id);
+    return json(res, 200, { kind, id, name, write, files });
+  }
+  if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+  if (!write) return json(res, 403, { error: `you can use ${name}'s libraries but not change them (an editor or owner of it can)` });
+  try {
+    if (parts[0] === "parts") {
       const copy = readPartCopy(await readJson(req, MAX_PART_KB));
-      const org = await accounts.personalOrg(userId);
-      if (org) await quotas?.checkStorage(org.id, copy.text.length);
+      if (storage) await quotas?.checkStorage(storage, copy.text.length);
       if (copy.path) {
-        const copied = await withDoc(host, userLibraryDocId(userId, copy.path), (doc) => copyInto(doc, copy, name));
-        return copied ? json(res, 200, copied) : json(res, 404, { error: "You don't have that library anymore." });
+        const copied = await withDoc(host, ownedLibraryDocId(kind, id, copy.path), (doc) => copyInto(doc, copy, by));
+        return copied ? json(res, 200, copied) : json(res, 404, { error: "That library isn't there anymore." });
       }
-      const mine = new Map((await userLibraries.files(userId)).map((f) => [f.path, f]));
-      const has = { paths: [...mine.keys()], read: (p: string) => userLibraries!.data(userId, mine.get(p)!) };
-      const { copied, files, expect } = await newLibrary(core, "user", copy, has);
-      await userLibraryDocs.save(userId, { files, expect });
+      const there = new Map((await libraries.files(id)).map((f) => [f.path, f]));
+      const has = { paths: [...there.keys()], read: (p: string) => libraries.data(id, there.get(p)!) };
+      const { copied, files, expect } = await newLibrary(core, kind, copy, has);
+      await docs.save(id, { files, expect }, by);
       return json(res, 200, copied);
-    } catch (e) {
-      if (e instanceof ImportError) return json(res, e.status, e.body);
-      throw e;
     }
-  }
-  if (parts.length === 3 && req.method === "GET") {
-    await userLibraryDocs.settle(viewer.userId);
-    const files = query.has("contents") ? await userLibraries.contents(viewer.userId) : await userLibraries.files(viewer.userId);
-    return json(res, 200, { user: viewer.userId, files });
-  }
-  if (parts.length === 3 && req.method === "POST") {
     const form = await readForm(req);
     const change = { files: form.has("files") ? await readFormFiles(form, true) : new Map<string, Uint8Array>(), ...readFileChange(form) };
-    const org = await accounts.personalOrg(viewer.userId);
-    if (org && change.files.size) await quotas?.checkStorage(org.id, [...change.files.values()].reduce((n, d) => n + d.length, 0));
-    try {
-      return json(res, 200, { files: await userLibraryDocs.save(viewer.userId, change) });
-    } catch (e) {
-      if (e instanceof ImportError) return json(res, e.status, e.body);
-      throw e;
-    }
+    if (storage && change.files.size) await quotas?.checkStorage(storage, [...change.files.values()].reduce((n, d) => n + d.length, 0));
+    return json(res, 200, { files: await docs.save(id, change, by) });
+  } catch (e) {
+    if (e instanceof ImportError) return json(res, e.status, e.body);
+    throw e;
   }
-  return json(res, parts.length === 3 ? 405 : 404, { error: parts.length === 3 ? "method not allowed" : "unknown endpoint" });
 }
 
 async function route(req: IncomingMessage, res: ServerResponse) {
@@ -1946,7 +1994,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   }
   // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
   if (auth && accounts && access && setup && quotas && (await accountsRoute({ auth, accounts, access, thumbnailOf, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged, quotas, terms }, req, res, parts))) return;
-  if (parts[0] === "api" && parts[1] === "me" && parts[2] === "libraries") return userLibrariesApi(req, res, parts, url.searchParams);
+  if (parts[0] === "api" && parts[1] === "me" && parts[2] === "libraries") return ownedLibrariesApi(req, res, null, parts.slice(3), url.searchParams);
+  if (parts[0] === "api" && parts[1] === "orgs" && parts[3] === "libraries") return ownedLibrariesApi(req, res, parts[2], parts.slice(4), url.searchParams);
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
   if (parts[0] === "api" && parts[1] === "github" && parts[2] === "webhook" && parts.length === 3) {
     if (!webhookSecret || !mirrors) return json(res, 404, { error: "this server has no GitHub webhook (GITHUB_WEBHOOK_SECRET_FILE)" });
@@ -1970,6 +2019,9 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (parts[1] === "doc" && parts[3] === "info") return boardsApi(req, res, ["api", "boards", parts[2] ?? ""], url.searchParams);
     return boardsApi(req, res, ["api", "boards", ...parts.slice(2)], url.searchParams);
   }
+  // An organization's library in its editor: /<org>/-/symbols/<name> (the page asks /api/orgs/<org>/libraries, so the
+  // shell says nothing of it)
+  if (appDir && accounts && parts.length === 4 && parts[1] === "-" && (parts[2] === "symbols" || parts[2] === "footprints") && !slugProblem(parts[0]) && sendPage(req, res, appDir, "library.html", "shell", cfg.publicUrl)) return;
   // Repos (repo-http.ts): /api/repos/<repo path>, /<repo path>/..., /<repo path>.git/..., /<org>/<folder path>
   if (repoHttp && (await repoRoute(repoHttp, req, res, parts, url))) return;
   if (parts[0] === "api") return json(res, 404, { error: "unknown endpoint" });
@@ -2109,7 +2161,7 @@ const metricsHttp = metricsPort === null ? null : metricsServer(jobs.metrics.reg
 metricsHttp?.listen(metricsPort!, cfg.host, () => console.log(`metrics on http://${cfg.host}:${metricsPort}/metrics`));
 mirrors?.start();
 projects?.resumeLibraries();
-void userLibraryDocs?.resume().catch((e) => console.error("users' libraries:", e));
+for (const { docs } of Object.values(ownedLibraries ?? {})) void docs.resume().catch((e) => console.error("libraries:", e));
 feedbackHttp?.upstream?.start();
 
 let stopping = false;
@@ -2118,7 +2170,7 @@ const stop = async (signal: string) => {
   stopping = true;
   console.log(`${signal}: writing snapshots and stopping`);
   projects?.close();
-  userLibraryDocs?.close();
+  for (const { docs } of Object.values(ownedLibraries ?? {})) docs.close();
   host.close();
   clearInterval(keepalive);
   for (const c of wss.clients) c.close(1001, "server restarting");

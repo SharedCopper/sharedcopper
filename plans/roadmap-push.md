@@ -23,8 +23,8 @@ Checked against the code on 2026-12-28.
 
 1. **M12 d: library browsers, Save as copy, Edit in Library, the footprint chooser for symbols.** Not started before this thread. Steps below.
 2. **M12 e: design blocks.** They sit on groups, which our editors can't make yet, so groups come first. Steps below.
-3. **M12 f: organizations' libraries.** The resolver has project, user, and official scopes; an organization's is one more.
-4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, the page crash in the history test, and the wall of library warnings in a first DRC. Between the bigger items, each its own commit.
+3. **M12 f: organizations' libraries.** Steps below.
+4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, and the wall of library warnings in a first DRC are written. Left: the page crash in the history test, which happens only in the Linux test container (four runs on Windows were fine). The test now prints the crash's code.
 5. **M13: the 3D viewer.** The models module, the pinned models, and the server's 3D exports exist. Left: the canvas in the page, and Export 3D there.
 6. **M14: the Gerber viewer.** Nothing yet.
 7. **M17: imports.** Boards of other tools convert (`server/src/convert.ts`, `app/src/convert-formats.ts`). Left: schematics and whole projects, and older formats KiCad reads.
@@ -86,6 +86,27 @@ A design block is a named piece of a design that can be placed again: a sheet's 
 - [ ] e4. The Design Blocks panel in both editors: search, preview, place (as a group, as loose items, or on a sheet as a sheet), save the selection or the whole sheet or board as a block, update a block, its properties, delete it
 - [ ] e5. A placed block's layout: Apply Design Block Layout on a board's group, and its link through Update PCB
 - [ ] The guide, a Gemini review, the gate, merge. e1 and e2 merge on their own, since groups are useful without blocks.
+
+## M12 f: organizations' libraries
+
+A shared organization has library tables and libraries of its own, for every project in it, like a user's for every project they open.
+
+### Decisions in f
+
+- **Precedence: the project's, the organization's, the user's own, KiCad's.** Each replaces the rows after it that have the same nickname, also when it's turned off, as KiCad's project table does to the global one. What a team shares is the same for everyone in it, whatever they keep for themselves.
+- **Only a shared organization has them.** In a person's own space the user's own libraries already do this.
+- **Read by everyone with a role in the organization or in one of its folders, changed by its editors and owners.** Someone who works in one folder needs the libraries that its projects use. A public project doesn't make them public.
+- **No new page:** a tab in Manage Libraries, between This Project and All My Projects, in any project of the organization. A library's own page is `/<org>/-/symbols/<name>`, as a user's is under `/settings/`.
+- **The same code as a user's** (`server/src/owned-libs.ts`, `owned-library-docs.ts`; `OwnedLibraries` in `app/src/libraries.ts`), with the owner's kind. Files are at `${SHAREDCOPPER_ORG_LIBS}`, and count toward the organization's storage.
+- **Changes are live:** the server tells every open document of the organization's projects (`libraries`), and each page reads what changed.
+- **DRC reads them,** since its result is the same for everyone in the organization. A user's own stay out of it, as before.
+
+### Steps
+
+- [x] Written: core, server, page, guide, and tests (`scripts/library-tables/smoke.sh` case `org`, `server/test/owned-libs-test.ts`, `drc-libraries-test.ts`, `app/test/org-libraries.mjs`)
+- [x] What the published core can run passes on this machine (2026-12-28): the tab, saving and its conflict, who may do what, the library's page with two people, Save a Copy
+- [ ] The core built, and every step on it
+- [ ] A Gemini review, the gate, merge
 
 ## Findings
 

@@ -467,6 +467,8 @@ const symlibs = new Map<string, number>();
 const fplibs = new Map<string, number>();
 /** The user's own library tables and libraries (libraries.ts), as core-harness/src/lib_tables.h looks for them. */
 const USER_LIBS = "/userlibs";
+/** The organization's of what is open here (lib_tables.h); the core looks for it once it has any. */
+const ORG_LIBS = "/orglibs";
 /** The same for a project whose schematic isn't open here (the library editor's page). */
 const PROJECT_LIBS = "/projectlibs";
 /** Footprints of the official libraries' info the core has (Assign Footprints), once loaded. */
@@ -1794,8 +1796,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.libs.v1.Files"({ scope, files, remove }) {
     const c = need();
-    const root = scope === "user" ? USER_LIBS : scope === "project" ? (sch ? c.schProjectDir(sch) : PROJECT_LIBS) : LIB_ROOT[scope];
+    const root = scope === "user" ? USER_LIBS : scope === "org" ? ORG_LIBS : scope === "project" ? (sch ? c.schProjectDir(sch) : PROJECT_LIBS) : LIB_ROOT[scope];
     putFiles(root, files, remove);
+    if (scope === "org") c.setEnv("SHAREDCOPPER_ORG_LIBS", ORG_LIBS);
     c.libFilesChanged?.();
     return {};
   },

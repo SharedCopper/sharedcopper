@@ -3,23 +3,26 @@
 SharedCopper finds libraries the way KiCad does, through library tables that give each library a nickname. A symbol
 `Parts:LM358` is the symbol `LM358` in the library nicknamed `Parts`.
 
-Libraries come from three places:
+Libraries come from four places:
 
 - **The project's own**, in its `sym-lib-table` and `fp-lib-table`. They are stored with the project, so everyone who
   opens it has them. Lists mark them **project**.
+- **The organization's**, kept with the [organization](accounts.md#organizations-and-personal-organizations) and available in every project in it.
+  Everyone in the organization has them. A project in your personal space has none of these. Lists mark them
+  **organization**.
 - **Your own**, kept with your account and available in every project you open. Nobody else has them. They are desktop
   KiCad's Global Libraries. You need to be signed in to have any. Lists mark them **yours**.
 - **KiCad's official libraries**, at the release named in **Add Symbol** and **Add Footprint**. Everyone has them.
 
-When two libraries have the same nickname, the project's replaces yours and KiCad's. Between yours and KiCad's, the one
-later in your table is used. As in KiCad, a library turned off in the project's table still hides the others with that
-nickname.
+When libraries have the same nickname, the project's is used first, then the organization's, then yours or KiCad's.
+Between yours and KiCad's, the one later in your table is used. As in KiCad, a library turned off in one table still
+hides the ones with that nickname that come after it.
 
 ## Manage libraries
 
 Open a project, click the `⋯` (**More actions**) button in the toolbar, and choose **Manage Symbol Libraries…** or
-**Manage Footprint Libraries…**. Each opens on the project's table (**This Project**). Choose **All My Projects** for
-your own.
+**Manage Footprint Libraries…**. Each opens on the project's table (**This Project**). Choose the organization's name for
+the libraries of the organization, or **All My Projects** for your own.
 
 Each row is one library:
 
@@ -27,25 +30,25 @@ Each row is one library:
 - **Show in chooser** (symbols only): turn it off to leave a library out of **Add Symbol** and **Add Power Symbol**. It
   still works for symbols already placed from it.
 - **Nickname**: the name symbols and footprints refer to. Placed items keep the old name if you change it.
-- **Path**: where the library is. `${KIPRJMOD}` is the project's folder, and `${SHAREDCOPPER_USER_LIBS}` is where your
-  own libraries are kept.
+- **Path**: where the library is. `${KIPRJMOD}` is the project's folder, `${SHAREDCOPPER_ORG_LIBS}` is where the
+  organization's libraries are kept, and `${SHAREDCOPPER_USER_LIBS}` is where your own are.
 - **Description and options**: KiCad's other two columns.
 - The arrows move a row up or down. In **All My Projects**, put a row below **KiCad** to use your library instead of
   KiCad's with the same nickname.
 - **×** removes a row. If its library's files are stored here, **Delete its files too** also deletes them when you save:
-  it starts on for your own libraries and off for the project's. **Undo** brings such a row back.
+  it starts on for your own libraries and off for the others. **Undo** brings such a row back.
 
 **Add Empty Row** is for typing a path yourself. A row without a path isn't saved.
 
 A row whose library is missing or can't be read says why. If the whole table can't be read, **Start a New Table**
 replaces it with a new one.
 
-Nothing changes until you click **Save**, which saves both **This Project** and **All My Projects**.
+Nothing changes until you click **Save**, which saves all the tables.
 
 ### Add a library
 
-1. Choose **This Project** to share the library with everyone in the project, or **All My Projects** to keep it for
-   yourself.
+1. Choose **This Project** to share the library with everyone in the project, the organization's name to share it with
+   everyone in the organization, or **All My Projects** to keep it for yourself.
 2. For symbols, click **Add Libraries…** and choose `.kicad_sym` files. For footprints, click **Add Library Folder…** and
    choose a `.pretty` folder, or a folder with several in it. You can also drop them on the dialog.
 3. Click **Save**.
@@ -54,7 +57,10 @@ SharedCopper checks that KiCad can read each library before adding it.
 
 - Under **This Project**, files go in the project's `libs` folder, next to the table. They are in the project's
   [download](projects.md) and its [Git repository](git.md), and work in desktop KiCad as they are.
-- Under **All My Projects**, files are kept with your account. They aren't in any project's download or Git repository.
+- Under the organization's name, files are kept with the organization and count toward its storage. They aren't in any
+  project's download or Git repository.
+- Under **All My Projects**, files are kept with your account. They aren't in any project's download or Git repository
+  either.
 
 To update a library, add its new version with the same file or folder name. It replaces the old one.
 
@@ -67,6 +73,7 @@ In **Manage Symbol Libraries** or **Manage Footprint Libraries**, click **Open**
 before you open it.
 
 - The project's libraries are under **This Project**.
+- The organization's libraries are under its name. Everyone in the organization can open them.
 - Your own libraries are under **All My Projects**. Only you can open them.
 - KiCad's official libraries are under **All My Projects**, in **KiCad's libraries**. They open read-only.
 
@@ -79,12 +86,12 @@ select it and press `Ctrl+Shift+E`.
 The library browsers show every symbol or footprint library in one place, to look through without placing anything. In a project, click `⋯` (**More actions**) and choose **Symbol Library Browser** or **Footprint Library
 Browser**. From a library that's open, click **Symbols** or **Footprints** at the top of the page.
 
-The list has the project's libraries first, then your own, then KiCad's. Click a library to see what's in it, or type in
+The list has the project's libraries first, then the organization's, your own, and KiCad's. Click a library to see what's in it, or type in
 the search box to search all of them at once. The arrow keys go from one part to the next, and each shows on the canvas
 with its details.
 
 You can only look at parts here. To change one, click **Open in Symbol Editor** or **Open in Footprint Editor** if it's in
-the project's library or your own, or [**Save a Copy…**](#save-a-copy-in-another-library) if it's KiCad's.
+one of the project's, the organization's, or your own libraries, or [**Save a Copy…**](#save-a-copy-in-another-library) if it's KiCad's.
 
 ### Save a copy in another library
 
@@ -93,7 +100,7 @@ into another library, or into a new one. It's how to start from one of KiCad's o
 
 1. Pick the symbol or footprint and click **Save a Copy…**.
 2. Give the copy a name, and choose a library. For a new one, choose **New library…**, enter its name, and choose where
-   it's available: **This Project** or **All My Projects**. It's added to that library table for you.
+   it's available: **This Project**, the organization, or **All My Projects**. It's added to that library table for you.
 3. Click **Save and Open** to open the copy in its editor, or **Save** to stay where you are.
 
 ### Update a board or schematic from the library editor
@@ -109,9 +116,16 @@ to what you're looking at. All units of a symbol change together.
 Each update is one change in the board or schematic: undo it there. It uses the options that **Update Symbols from
 Library** and **Update Footprint** start with. If you can only view a board or schematic, you see what it uses, but can't update it.
 
+### Who can change an organization's libraries
+
+Everyone with a role in the organization, or in one of its folders, can use its libraries. The organization's editors
+and owners can change them; for everyone else the table is read-only. Making a project public doesn't make the
+organization's libraries public.
+
 ### Edit a table together
 
-Saved changes reach everyone who has the project open right away, without a reload. If someone else saved the same table
+Saved changes to the project's or the organization's libraries reach everyone who has a project open that uses them
+right away, without a reload. If someone else saved the same table
 while you were editing it, your changes to it aren't saved. Choose **Discard Mine and Load** to drop your edits and
 start from theirs, or **Overwrite with Mine** to replace theirs. The same question appears if your own table changed
 elsewhere, such as in another tab.
@@ -425,19 +439,19 @@ else's.
 
 ## Share a project that uses your own libraries
 
-A symbol or footprint placed from your own library is stored in the schematic or board, so others see it, edit it, and
-check it as usual. They can't place another one or update it from its library, because they don't have the library.
+A symbol or footprint placed from your own library, or an organization's, is stored in the schematic or board, so others see it, edit it, and
+check it as usual. They can't place another one or update it from its library if they don't have the library.
 **Update Symbols from Library** then reports that the library isn't found, and so does **Update PCB from Schematic** for
 a footprint that isn't on the board yet.
 
-To fix that, add the library under **This Project** with the same nickname. ERC and DRC read only the project's
-libraries and KiCad's, so everyone gets the same results.
+To fix that, add the library under **This Project** with the same nickname, or under the organization's name if
+everyone who needs it is in the organization.
 
 ## Design blocks
 
 A design block is a piece of a design to use again: part of a schematic, its board layout, or both. Blocks are kept in
-design block libraries, in the project (**This Project**) or with your account (**All My Projects**), like symbols and
-footprints. KiCad comes with none.
+design block libraries, in the project (**This Project**), with its organization, or with your account (**All My
+Projects**), like symbols and footprints. KiCad comes with none.
 
 ### Save a design block
 
@@ -483,8 +497,8 @@ To add a library from desktop KiCad (a `.kicad_blocks` folder), use **Manage Des
 
 ## Paths that work here
 
-A path can name a library in the project (`${KIPRJMOD}/…`), in your own libraries (`${SHAREDCOPPER_USER_LIBS}/…`), or in
-KiCad's official ones (`${KICAD10_SYMBOL_DIR}/…`, `${KICAD10_FOOTPRINT_DIR}/…`, and the equivalent variables from
+A path can name a library in the project (`${KIPRJMOD}/…`), in the organization's libraries
+(`${SHAREDCOPPER_ORG_LIBS}/…`), in your own (`${SHAREDCOPPER_USER_LIBS}/…`), or in KiCad's official ones (`${KICAD10_SYMBOL_DIR}/…`, `${KICAD10_FOOTPRINT_DIR}/…`, and the equivalent variables from
 earlier KiCad versions). Other paths, such as a folder on your computer or a web address, can't be opened here. Their
 rows stay in the table for desktop KiCad. To use such a library in SharedCopper, add its files under **This Project** or
 **All My Projects**. If the old row is in the project's table, remove it first: it would still hide yours, and a table

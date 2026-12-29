@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Save a Copy: the part shown, under a name of its choice, into another library of the project's or the user's own, or
-// into a new one. The server puts it there (server/src/library-parts.ts), so that library needn't be open anywhere.
+// Save a Copy: the part shown, under a name of its choice, into another library of the project's, its
+// organization's, or the user's own, or into a new one. The server puts it there (server/src/library-parts.ts), so that library needn't be open anywhere.
 
 import { DialogShell } from "../collab/dialog-shell";
 import { LibraryPicker, refuseEntry } from "../collab/library-picker";
 import { api, h } from "../pages/ui";
-import { userLibrariesChanged } from "../libraries";
+import { userLibrariesChanged, type LibraryAt } from "../libraries";
 import { openedFrom } from "../placed";
-import { libraryUrl, userLibraryUrl, type LibraryPageKind, type RepoInfo } from "../repo-urls";
+import { libraryUrl, orgLibraryUrl, userLibraryUrl, type LibraryPageKind, type RepoInfo } from "../repo-urls";
 
 /** Whose libraries a copy may go into. */
 interface Owner {
-  /** The project's id; "": the user. */
+  /** The project's id, or an organization's (ownerOf()); "": the user. */
   id: string;
   label: string;
   /** Its libraries' paths. */
@@ -27,8 +27,10 @@ export interface SaveCopyDeps {
   repo: RepoInfo | null;
   /** The project whose library this is, if it's one's: the others of the repo aren't offered. */
   project: string | null;
+  /** The organization whose libraries are used here (null: none's). */
+  org: string | null;
   /** Where the library shown is: it isn't offered (that's Duplicate). */
-  here: { owner: string; path: string } | null;
+  here: LibraryAt | null;
   /** The placed item this page was opened from (placed.ts): the copy's page offers to use it there. */
   placedItem: string | null;
   /** The user's name, for a server without accounts. */
@@ -37,6 +39,10 @@ export interface SaveCopyDeps {
   /** The copy is there, and this page stays. */
   onSaved?(): void;
 }
+
+const orgId = (slug: string) => `org:${slug}`;
+/** The Owner.id of the library at @a at. */
+const ownerOf = (at: LibraryAt) => ("project" in at ? at.project : "org" in at ? orgId(at.org) : "user" in at ? "" : null);
 
 const libraryName = (path: string) => path.split("/").at(-1)!.replace(/\.(kicad_sym(dir)?|pretty)$/i, "");
 
@@ -47,10 +53,10 @@ function libraryAt(kind: LibraryPageKind, path: string) {
 }
 
 /** Whose libraries the user may add to from here: the project's (or, from one of KiCad's libraries, each project's in the
- *  repo) and their own. */
-async function owners({ kind, repo, project, here }: SaveCopyDeps): Promise<Owner[]> {
+ *  repo), its organization's, and their own. */
+async function owners({ kind, repo, project, org, here }: SaveCopyDeps): Promise<Owner[]> {
   const libraries = (owner: string, files: { path: string }[]) =>
-    [...new Set(files.map((f) => libraryAt(kind, f.path)).filter((p) => p !== null))].filter((p) => here?.owner !== owner || here.path !== p).sort((a, b) => libraryName(a).localeCompare(libraryName(b)));
+    [...new Set(files.map((f) => libraryAt(kind, f.path)).filter((p) => p !== null))].filter((p) => !here || !("path" in here) || ownerOf(here) !== owner || here.path !== p).sort((a, b) => libraryName(a).localeCompare(libraryName(b)));
   const projects = (repo?.projects ?? []).filter((p) => !project || p.id === project);
   const found = await Promise.all(
     projects.map(async (p): Promise<Owner | null> => {
@@ -61,12 +67,18 @@ async function owners({ kind, repo, project, here }: SaveCopyDeps): Promise<Owne
       return { id: p.id, label, libraries: libraries(p.id, files), save: `${at}/library/parts`, url: (path, part) => libraryUrl(repo!.url, kind, p.dirPath, path, part) };
     }),
   );
-  const mine = await api<{ files: { path: string }[] }>("/api/me/libraries").catch((e: Error & { status?: number }) => {
-    if (e.status === 401 || e.status === 400) return null; // signed out, or a server without accounts
-    throw e;
-  });
+  const owned = (at: string) =>
+    api<{ name: string; write: boolean; files: { path: string }[] }>(at).catch((e: Error & { status?: number }) => {
+      if ([400, 401, 404].includes(e.status ?? 0)) return null; // signed out, a server without accounts, or not a member
+      throw e;
+    });
+  const orgApi = org && `/api/orgs/${encodeURIComponent(org)}/libraries`;
+  const [ours, mine] = await Promise.all([orgApi ? owned(orgApi) : null, owned("/api/me/libraries")]);
+  const shared: Owner | null = ours?.write
+    ? { id: orgId(org!), label: ours.name, libraries: libraries(orgId(org!), ours.files), save: `${orgApi}/parts`, url: (path, part) => orgLibraryUrl(org!, kind, path, part) }
+    : null;
   const user: Owner | null = mine && { id: "", label: "All My Projects", libraries: libraries("", mine.files), save: "/api/me/libraries/parts", url: (path, part) => userLibraryUrl(kind, path, part) };
-  return [...found, user].filter((o) => o !== null);
+  return [...found, shared, user].filter((o) => o !== null);
 }
 
 export async function saveCopy(d: SaveCopyDeps, part: { name: string; text: () => Promise<string> }) {

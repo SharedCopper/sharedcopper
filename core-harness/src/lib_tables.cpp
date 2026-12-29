@@ -176,6 +176,19 @@ bool SHAREDCOPPER::ParseLibKind( const std::string& aName, LIB_KIND* aKind )
 }
 
 
+const char* SHAREDCOPPER::ScopeName( LIB_SCOPE aScope )
+{
+    switch( aScope )
+    {
+    case LIB_SCOPE::USER:    return "user";
+    case LIB_SCOPE::ORG:     return "org";
+    case LIB_SCOPE::PROJECT: return "project";
+    }
+
+    return "";
+}
+
+
 bool SHAREDCOPPER::SetLibraryCheck( LIB_KIND aKind, LIBRARY_CHECK aCheck )
 {
     checkOf( aKind ) = aCheck;
@@ -234,6 +247,9 @@ SHAREDCOPPER::LIBRARIES::LIBRARIES( LIB_KIND aKind, const PROJECT* aProject, con
     if( const char* dir = std::getenv( "SHAREDCOPPER_USER_LIBS" ); dir && *dir )
         m_userDir = utf8( normalized( wx( dir ) ) );
 
+    if( const char* dir = std::getenv( "SHAREDCOPPER_ORG_LIBS" ); dir && *dir )
+        m_orgDir = utf8( normalized( wx( dir ) ) );
+
     wxString overrides = wx( m_userDir ) + wxS( "/overrides.json" );
 
     if( !m_userDir.empty() && m_kind != LIB_KIND::DESIGN_BLOCK && wxFileName::FileExists( overrides ) )
@@ -275,6 +291,14 @@ SHAREDCOPPER::LIBRARIES::LIBRARIES( LIB_KIND aKind, const PROJECT* aProject, con
         addTable( table, LIB_SCOPE::USER, false, false, seen );
     }
 
+    wxFileName org( wx( m_orgDir ), tableName( m_kind ) );
+
+    if( !m_orgDir.empty() && org.FileExists() )
+    {
+        addTable( LIBRARY_TABLE( org, LIBRARY_TABLE_SCOPE::GLOBAL, tableType( m_kind ) ), LIB_SCOPE::ORG, false, false,
+                  seen );
+    }
+
     wxFileName project( wx( m_projectDir ), tableName( m_kind ) );
 
     if( !m_projectDir.empty() && project.FileExists() )
@@ -300,6 +324,9 @@ wxString SHAREDCOPPER::LIBRARIES::expand( const wxString& aUri, const wxString& 
 
     if( !m_userDir.empty() )
         uri.Replace( wxS( "${SHAREDCOPPER_USER_LIBS}" ), wx( m_userDir ) );
+
+    if( !m_orgDir.empty() )
+        uri.Replace( wxS( "${SHAREDCOPPER_ORG_LIBS}" ), wx( m_orgDir ) );
 
     // KiCad's own libraries and their table, whichever version's variable names them
     if( m_kind != LIB_KIND::DESIGN_BLOCK )
@@ -361,7 +388,7 @@ void SHAREDCOPPER::LIBRARIES::Resolve( const LIBRARY_TABLE_ROW& aRow, LIB_SCOPE 
         aEntry->path = m_officialRoot + "/" + aEntry->official
                        + ( m_kind == LIB_KIND::SYMBOL ? ".kicad_symdir" : ".pretty" );
     }
-    else if( inside( path, m_projectDir ) || inside( path, m_userDir ) )
+    else if( inside( path, m_projectDir ) || inside( path, m_orgDir ) || inside( path, m_userDir ) )
     {
         aEntry->path = utf8( path );
     }
@@ -380,6 +407,8 @@ void SHAREDCOPPER::LIBRARIES::addTable( const LIBRARY_TABLE& aTable, LIB_SCOPE a
         wxString why = aTable.IsOk() ? wxString( _( "The library table is of wrong type" ) ) : aTable.ErrorDescription();
         m_errors.push_back( wxString::Format( aScope == LIB_SCOPE::PROJECT
                                                       ? _( "The project's library table can't be read: %s" )
+                                              : aScope == LIB_SCOPE::ORG
+                                                      ? _( "The organization's library table can't be read: %s" )
                                                       : _( "Your library table can't be read: %s" ),
                                               why ) );
         return;
@@ -413,7 +442,7 @@ void SHAREDCOPPER::LIBRARIES::addTable( const LIBRARY_TABLE& aTable, LIB_SCOPE a
                 m_stock = true;
                 m_stockHidden = hidden;
             }
-            else if( !inside( path, m_projectDir ) && !inside( path, m_userDir ) )
+            else if( !inside( path, m_projectDir ) && !inside( path, m_orgDir ) && !inside( path, m_userDir ) )
             {
                 continue;
             }
@@ -485,8 +514,10 @@ std::string SHAREDCOPPER::LIBRARIES::Path( const wxString& aNickname, wxString* 
 
     if( !Find( aNickname, &entry ) )
     {
-        why = wxString::Format( _( "Library '%s' isn't in the project's library table or yours. Add it to a "
-                                   "library table first." ),
+        why = wxString::Format( m_orgDir.empty() ? _( "Library '%s' isn't in the project's library table or yours. "
+                                                      "Add it to a library table first." )
+                                                 : _( "Library '%s' isn't in the library table of the project, its "
+                                                      "organization, or yours. Add it to a library table first." ),
                                 UnescapeString( aNickname ) );
     }
     else if( entry.disabled )
@@ -770,7 +801,7 @@ std::string SHAREDCOPPER::LibFind( const std::string& aKind, int aSch, const std
     json j = { { "ok", true },
                { "path", path },
                { "uri", utf8( entry.uri ) },
-               { "scope", entry.stock ? "official" : entry.scope == LIB_SCOPE::PROJECT ? "project" : "user" } };
+               { "scope", entry.stock ? "official" : ScopeName( entry.scope ) } };
 
     if( !entry.official.empty() )
         j["official"] = entry.official;

@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // KiCad's Manage Symbol Libraries, Manage Footprint Libraries, and Manage Design Block Libraries (M12 a and e,
-// plans/library-tables.md): the project's library table, and the user's own, which applies to every project they open. Rows are KiCad's (nickname, path, options,
-// description, enabled, and Show for symbols), read, checked and written by KiCad's code in the core.
+// plans/library-tables.md): the project's library table, its organization's, which applies to every project in it (M12 f),
+// and the user's own, which applies to every project they open. Rows are KiCad's (nickname, path, options, description,
+// enabled, and Show for symbols), read, checked and written by KiCad's code in the core.
 //
 // A library is added by uploading it: into the project's files (libs/), where the project's download and commits have it
-// and everyone gets it, or into the user's own, kept with their account. Save is one import of the project's files (POST
-// /api/projects/<id>/files) or one save of the user's (POST /api/me/libraries), with the table as it was when the dialog
-// read it: if someone changed it since, nothing is saved and the dialog says so.
+// and everyone gets it, into the organization's, or into the user's own, kept with their account. Save is one import of
+// the project's files (POST /api/projects/<id>/files) or one save of the others' (OwnedLibraries), with the table as it
+// was when the dialog read it: if someone changed it since, nothing is saved and the dialog says so.
 
 import type { CoreClient } from "../client";
 import type { HelpTopic } from "../help";
 import { iconSvg, type IconName } from "../icons";
-import { PageLibraries, pathOf, ROOT, sha256Hex, TABLE_FILE, type LibraryPages } from "../libraries";
+import { PageLibraries, pathOf, ROOT, sha256Hex, TABLE_FILE, type LibraryPages, type LibrarySide as Side } from "../libraries";
 import type { FpIndex, LibraryKind, LibraryRowStatus, LibraryTableRow, SymIndex, TableKind } from "../protocol";
 import { Segmented, Switch } from "./controls";
 import { DialogShell } from "./dialog-shell";
 import { readEntry, type Chosen } from "./update-files";
 
-type Side = "project" | "user";
+/** In this order: a nickname means the library of the first table that has it. */
+const SIDES: Side[] = ["project", "org", "user"];
 type Bytes = Uint8Array<ArrayBuffer>;
 
 /** The served index of the official libraries (a LibraryList has it). */
@@ -133,7 +135,8 @@ const inLibrary = (library: string, path: string) => path === library || path.st
 
 export class LibraryTablesDialog {
   readonly shell: DialogShell;
-  private readonly tabs: Segmented<Side> | null;
+  private tabs: Segmented<Side> | null = null;
+  private readonly tabBar = el("div");
   private readonly note = el("p", "dlg-note");
   private readonly list = el("div", "lib-rows");
   private readonly tools = el("div", "lib-tools");
@@ -142,7 +145,7 @@ export class LibraryTablesDialog {
   private readonly files: HTMLInputElement;
   private readonly folder: HTMLInputElement;
   private readonly libraries: PageLibraries;
-  private side: Side;
+  private side: Side = "user";
   /** The tables as edited (tests read them). */
   tables: Partial<Record<Side, Table>> = {};
   private overrides: Overrides = {};
@@ -163,13 +166,6 @@ export class LibraryTablesDialog {
     this.shell = new DialogShell(`${kind}-libraries-dialog`, title, "Save", () => this.save(), help);
     this.shell.dialog.classList.add("library-tables-dialog");
     this.libraries = PageLibraries.of(deps.core);
-    this.side = deps.project ? "project" : "user";
-    this.tabs = deps.project
-      ? new Segmented<Side>("Library table", [["project", "This Project"], ["user", "All My Projects"]], "project", (s) => {
-          this.side = s;
-          this.render();
-        })
-      : null;
     this.list.setAttribute("role", "list");
     this.list.setAttribute("aria-label", TEXT[kind].title);
     this.conflict.hidden = true;
@@ -181,8 +177,7 @@ export class LibraryTablesDialog {
         this.busy = this.upload([...(input.files ?? [])].map((file) => ({ file, path: file.webkitRelativePath || file.name })));
         input.value = "";
       });
-    if (this.tabs) this.shell.body.append(this.tabs.el);
-    this.shell.body.append(this.note, this.list, this.tools, this.stock, this.conflict, this.files, this.folder);
+    this.shell.body.append(this.tabBar, this.note, this.list, this.tools, this.stock, this.conflict, this.files, this.folder);
     this.shell.dialog.addEventListener("dragover", (e) => e.preventDefault());
     this.shell.dialog.addEventListener("drop", (e) => {
       e.preventDefault();
@@ -207,6 +202,7 @@ export class LibraryTablesDialog {
     this.shell.open();
     try {
       await this.load();
+      this.renderTabs();
       this.render();
     } catch (e) {
       this.note.textContent = "";
@@ -222,8 +218,28 @@ export class LibraryTablesDialog {
 
   private async load() {
     await Promise.all([this.libraries.ready(), this.deps.official?.load()]);
-    const [project, user] = await Promise.all([this.loadProject(), this.loadUser()]);
-    this.tables = { ...(project ? { project } : {}), user };
+    const [project, org, user] = await Promise.all([this.loadProject(), this.libraries.org?.files ? this.loadOwned("org") : null, this.loadOwned("user")]);
+    this.tables = { ...(project && { project }), ...(org && { org }), user };
+  }
+
+  /** What the tables of @a side are for, as its tab says. */
+  private label(side: Side) {
+    return { project: "This Project", org: this.libraries.org?.name ?? "", user: "All My Projects" }[side];
+  }
+
+  /** A tab for each table there is, when it's more than the user's own. The one shown last stays, else the first. */
+  private renderTabs() {
+    const sides = SIDES.filter((s) => this.tables[s]);
+    if (!this.tabs || !sides.includes(this.side)) this.side = sides[0];
+    this.tabs = null;
+    if (sides.length > 1) {
+      const pick = (s: Side) => {
+        this.side = s;
+        this.render();
+      };
+      this.tabs = new Segmented<Side>("Library table", sides.map((s) => [s, this.label(s)]), this.side, pick);
+    }
+    this.tabBar.replaceChildren(...(this.tabs ? [this.tabs.el] : []));
   }
 
   private async read(text: string | null): Promise<Pick<Table, "rows" | "error">> {
@@ -253,23 +269,29 @@ export class LibraryTablesDialog {
     };
   }
 
-  private async loadUser(): Promise<Table> {
-    const { user, text } = this.libraries;
+  /** The organization's table, or the user's own (with their switches for KiCad's libraries). */
+  private async loadOwned(side: "org" | "user"): Promise<Table> {
+    const { files, text, name, write } = this.libraries.owned(side)!;
     const own = text.get(TABLE_FILE[this.kind]);
-    const { rows, error } = own === undefined ? { rows: defaultRows(this.kind), error: null } : await this.read(own);
-    const overrides = text.get(OVERRIDES);
-    this.overridesSha = user?.get(OVERRIDES) ?? null;
-    this.overrides = overrides ? (JSON.parse(overrides) as Overrides) : {};
-    this.savedOverrides = JSON.stringify(this.overrides);
+    const { rows, error } = own === undefined ? { rows: side === "user" ? defaultRows(this.kind) : [], error: null } : await this.read(own);
+    if (side === "user") {
+      const overrides = text.get(OVERRIDES);
+      this.overridesSha = files?.get(OVERRIDES) ?? null;
+      this.overrides = overrides ? (JSON.parse(overrides) as Overrides) : {};
+      this.savedOverrides = JSON.stringify(this.overrides);
+    }
+    let locked: string | null = null;
+    if (side === "org" && !write) locked = `You can use ${name}'s libraries but not change them.`;
+    else if (!files) locked = "Sign in to add libraries of your own to every project you open.";
     return {
-      sha: user?.get(TABLE_FILE[this.kind]) ?? null,
+      sha: files?.get(TABLE_FILE[this.kind]) ?? null,
       saved: JSON.stringify(rows),
       rows,
-      files: new Set([...(user?.keys() ?? [])].filter((f) => libraryOf(this.kind, f))),
+      files: new Set([...(files?.keys() ?? [])].filter((f) => libraryOf(this.kind, f))),
       add: new Map(),
       removed: [],
       error,
-      locked: user ? null : "Sign in to add libraries of your own to every project you open.",
+      locked,
     };
   }
 
@@ -278,7 +300,7 @@ export class LibraryTablesDialog {
   }
 
   private changed() {
-    return this.tableChanged(this.tables.project) || this.tableChanged(this.tables.user) || JSON.stringify(this.overrides) !== this.savedOverrides;
+    return SIDES.some((s) => this.tableChanged(this.tables[s])) || JSON.stringify(this.overrides) !== this.savedOverrides;
   }
 
   // ---- Showing
@@ -286,11 +308,7 @@ export class LibraryTablesDialog {
   private render() {
     const t = this.table;
     if (!t) return;
-    this.note.textContent =
-      t.locked ??
-      (this.side === "project"
-        ? "Shared with everyone who opens this project. Libraries here override any with the same nickname in All My Projects."
-        : "Kept with your account for every project you open. Only you have these libraries; add a library under This Project to share it.");
+    this.note.textContent = t.locked ?? this.about();
     this.list.replaceChildren(...t.rows.map((r, i) => this.row(r, i)), ...t.removed.map((r) => this.removedRow(r)));
     if (t.error) this.list.prepend(el("p", "dlg-note update-warning", `This library table can't be read: ${t.error}`));
     else if (!t.rows.length && !t.removed.length) this.list.append(el("p", "dlg-note", "No libraries yet."));
@@ -300,9 +318,19 @@ export class LibraryTablesDialog {
     void this.refreshStatus();
   }
 
+  /** Who the table shown is for. */
+  private about(): string {
+    const org = this.tables.org && this.label("org");
+    if (this.side === "project")
+      return `Shared with everyone who opens this project. Libraries here override any with the same nickname in ${org ? `${org} or ` : ""}All My Projects.`;
+    if (this.side === "org") return `Shared with everyone in ${org}, for every project in it. Libraries here override any with the same nickname in All My Projects.`;
+    const shared = [this.tables.project && this.label("project"), org].filter(Boolean).join(" or ");
+    return `Kept with your account for every project you open. Only you have these libraries${shared ? `; add a library under ${shared} to share it` : ""}.`;
+  }
+
   /** Save: not while nothing here can be changed, nor while a conflict waits for its answer (it would only be refused again). */
   private renderSave() {
-    const locked = !!this.tables.user?.locked && (!this.tables.project || !!this.tables.project.locked);
+    const locked = SIDES.every((s) => !this.tables[s] || !!this.tables[s].locked);
     this.shell.ok.disabled = locked || !this.conflict.hidden;
   }
 
@@ -497,7 +525,8 @@ export class LibraryTablesDialog {
     this.status = r.rows ?? [];
     const index = this.deps.official?.index;
     const served = (name: string) => !!index?.libs.some((l) => l.name === name);
-    const names = new Set(this.side === "user" ? (this.tables.project?.rows ?? []).map((x) => x.nickname) : []);
+    // (the tables that come before this one)
+    const over = SIDES.slice(0, SIDES.indexOf(this.side)).filter((s) => this.tables[s]);
     t.rows.forEach((row, i) => {
       const s = this.status[i] ?? {};
       const state = this.list.querySelector(`[data-row="${i}"] .lib-state`);
@@ -509,7 +538,8 @@ export class LibraryTablesDialog {
       else if (!row.uri) text = "Enter a path, or this row won't be saved.";
       else if (s.official && !served(s.official)) [text, bad] = [`"${s.official}" isn't in KiCad's libraries (${index?.version}). Check the path, or add the library.`, true];
       else if (s.error) [text, bad] = [s.error, true];
-      if (!text && names.has(row.nickname)) text = "Overridden by a library with the same nickname in This Project.";
+      const by = text ? undefined : over.find((s) => this.tables[s]!.rows.some((x) => x.nickname === row.nickname));
+      if (by) text = `Overridden by a library with the same nickname in ${this.label(by)}.`;
       state.textContent = text;
       state.classList.toggle("bad", bad);
       const link = this.list.querySelector<HTMLAnchorElement>(`[data-row="${i}"] .lib-open`);
@@ -608,11 +638,11 @@ export class LibraryTablesDialog {
   private async save(): Promise<boolean> {
     await this.busy;
     this.conflict.hidden = true;
-    for (const side of ["project", "user"] as const) {
+    for (const side of SIDES) {
       const t = this.tables[side];
       if (!t || t.locked || t.error) continue;
       const table = this.tableChanged(t);
-      if (!table && (side === "project" || JSON.stringify(this.overrides) === this.savedOverrides)) continue;
+      if (!table && (side !== "user" || JSON.stringify(this.overrides) === this.savedOverrides)) continue;
       const files = new Map(t.add);
       const expect: Record<string, string | null> = {};
       if (table) {
@@ -638,7 +668,7 @@ export class LibraryTablesDialog {
         files.set(OVERRIDES, new TextEncoder().encode(JSON.stringify(this.overrides, null, 2)));
         expect[OVERRIDES] = this.overridesSha;
       }
-      const saved = side === "project" ? this.libraries.saveProject(this.deps.project!.id, this.deps.user(), files, remove, expect) : this.libraries.saveUser(files, remove, expect);
+      const saved = side === "project" ? this.libraries.saveProject(this.deps.project!.id, this.deps.user(), files, remove, expect) : this.libraries.saveOwned(side, files, remove, expect);
       if (!(await saved)) {
         this.show(side);
         this.refused(side);
@@ -665,8 +695,8 @@ export class LibraryTablesDialog {
       this.renderSave();
       const mine = this.tables[side]!;
       const overrides = this.overrides;
-      if (side === "user") await this.libraries.refreshUser();
-      const now = side === "project" ? (await this.loadProject())! : await this.loadUser();
+      if (side !== "project") await this.libraries.owned(side)!.refresh();
+      const now = side === "project" ? (await this.loadProject())! : await this.loadOwned(side);
       if (keep) {
         this.overrides = overrides;
         // (its content is replaced, whatever it says now)
@@ -678,18 +708,19 @@ export class LibraryTablesDialog {
       }
     };
     const fail = (e: unknown) => (this.shell.error.textContent = `${e instanceof Error ? e.message : e}`);
+    // (the tables are saved one by one, the project's first: it may be saved already when another is refused)
+    const what = {
+      project: "Someone else saved this project's library table while you were editing it. Nothing was saved.",
+      org: `Someone else saved ${this.label("org")}'s library table while you were editing it. Your changes to it weren't saved.`,
+      user: "Your own library table changed elsewhere while you were editing it. Your changes to it weren't saved.",
+    }[side];
     const actions = el("div", "dlg-actions");
     actions.append(
       button("Discard Mine and Load", () => void reread(false).catch(fail)),
       button("Overwrite with Mine", () => void reread(true).catch(fail)),
     );
     this.conflict.replaceChildren(
-      el(
-        "p",
-        "dlg-question",
-        // (the project's table is saved first, so it may be saved already when the user's is refused)
-        `${side === "project" ? "Someone else saved this project's library table while you were editing it. Nothing was saved." : "Your own library table changed elsewhere while you were editing it. Your changes to it weren't saved."} Discard your edits and load the new version, or overwrite it with yours.`,
-      ),
+      el("p", "dlg-question", `${what} Discard your edits and load the new version, or overwrite it with yours.`),
       actions,
     );
     this.conflict.hidden = false;

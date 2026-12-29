@@ -379,9 +379,13 @@ its `.pretty` folder. What is said of symbols below goes for footprints but wher
 - **Presence** carries the shown symbol's KIID as `sheet`, and its unit and body style as `drawing` (`2/1`): cursors,
   selection boxes, and drags show only to people looking at the same drawing.
 - **History**: `/api/projects/<id>/library/history?path=<path>`, as the schematic's.
-- **A user's own library** (`server/src/user-library-docs.ts`) is `ulib:<user id>/<path>`, open to that user alone. Its
-  file is among theirs (`/api/me/libraries`), written as a project's is, and before they are listed or saved. There is no
-  import log. Its history is at `/api/me/libraries/history?path=<path>`.
+- **A library that isn't a project's** (`server/src/owned-library-docs.ts`): a user's own is `ulib:<user id>/<path>`,
+  open to that user alone; an organization's is `olib:<organization id>/<path>`, open to everyone with a role in the
+  organization or one of its folders, and changed by its editors and owners. Its file is among its owner's
+  (`/api/me/libraries`, `/api/orgs/<org>/libraries`), written as a project's is, and before they are listed or saved.
+  There is no import log. Its history is at `<those>/history?path=<path>`.
+- **`libraries`** (server to page): the library files of the organization that the document is in changed. The page reads
+  what changed (`app/src/libraries.ts`) and puts it into its core.
 
 ## Project settings (B3a)
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # M12 a core-level test: library tables (core-harness/src/lib_tables.h), `core-harness libs` native and wasm.
 #  1. The dialogs' rows written as tables; KiCad's demos' tables read, written and read again; what the dialogs refuse.
-#  2. What each nickname means with the project's tables and the user's, with the project's alone (and no official
-#     library fetched yet), and with the user's and no project: precedence, disabled and hidden rows, nested tables,
+#  2. What each nickname means with the project's tables and the user's, with an organization's between them, with the
+#     project's alone (and no official library fetched yet), and with the user's and no project: precedence, disabled and hidden rows, nested tables,
 #     the user's switches on KiCad's own table, and the rows refused because they name something outside the
 #     project and the user's libraries (check.py says what each must be); native == wasm.
 #  3. KiCad reading the tables the core wrote (oracle.py): the pristine kicad-cli's ERC, with the user's table as its
@@ -36,8 +36,9 @@ libs() { # case, script, the official libraries' folder, the user's folder, sche
       printf '(fp_lib_table\n  (version 7)\n)\n' >"$v/fp-lib-table"
       printf '(sym_lib_table\n  (version 7)\n)\n' >"$v/sym-lib-table"
     done
-    local cmd=(in_image native env "KICAD_CONFIG_HOME=$cfg" "SHAREDCOPPER_USER_LIBS=$4" "$NATIVE")
-    [ "$side" = native ] || cmd=(in_image emsdk env "KICAD_CONFIG_HOME=$cfg" "SHAREDCOPPER_USER_LIBS=$4" node "$WASM")
+    local vars=("KICAD_CONFIG_HOME=$cfg" "SHAREDCOPPER_USER_LIBS=$4" "SHAREDCOPPER_ORG_LIBS=${ORG_LIBS-}")
+    local cmd=(in_image native env "${vars[@]}" "$NATIVE")
+    [ "$side" = native ] || cmd=(in_image emsdk env "${vars[@]}" node "$WASM")
     "${cmd[@]}" libs "$2" "$OUT/$1-$side.json" "$3/footprint" "$3/symbol" "${@:5}" >"$OUT/$1-$side.log" 2>&1 &
     pids+=($!)
   done
@@ -54,6 +55,7 @@ log "reading them"
 mkdir -p "$F/none/footprint" "$F/none/symbol"
 pids=()
 libs all "$F/calls.json" "$F/official" "$F/user" "$F/project/p.kicad_sch" & pids+=($!)
+ORG_LIBS=$F/org libs org "$F/calls.json" "$F/official" "$F/user" "$F/project/p.kicad_sch" & pids+=($!)
 libs project "$F/calls.json" "$F/none" "" "$F/project/p.kicad_sch" & pids+=($!)
 libs user "$F/calls.json" "$F/official" "$F/user" & pids+=($!)
 for pid in "${pids[@]}"; do wait "$pid" || die "reading failed"; done

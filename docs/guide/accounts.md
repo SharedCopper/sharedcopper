@@ -120,7 +120,8 @@ higher (see [Folder members](#folder-members); per-repo collaborators are not im
 - **Viewer**: read access. Open boards and schematics in read-only mode (edits and server jobs are disabled), browse
   history, download files, run exports, and `git fetch` or `git clone`.
 - **Editor**: read and write access. Edit live boards and schematics, run DRC and autoroute, upload new repositories
-  into the organization, import files with **Update Files…**, name versions, and `git push`.
+  into the organization, import files with **Update Files…**, name versions, and `git push`. An organization's editors
+  can also change its [libraries](libraries.md).
 - **Owner**: everything an editor can do, plus managing organization members and roles, changing organization
   settings, editing repository settings (`/<org>/<repo>/-/settings`), configuring Git mirrors, moving and transferring
   repositories, deleting repositories, projects, or boards, and managing folders and their members. A folder's owner

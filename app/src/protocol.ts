@@ -2800,7 +2800,7 @@ export type LibraryKind = "symbol" | "footprint";
 export type TableKind = LibraryKind | "block";
 
 /** Whose library table a library is in: the project's or the user's own ("official": KiCad's, which the user's nests). */
-export type LibraryScope = "project" | "user" | "official";
+export type LibraryScope = "project" | "org" | "user" | "official";
 
 /** A library table's row, as KiCad's dialogs edit it (core-harness/src/lib_tables.h; the nickname as shown). */
 export interface LibraryTableRow {
@@ -2841,7 +2841,7 @@ export type LibraryCatalog<Content> = {
   error?: string;
   libs: ({
     nickname: string;
-    scope: "project" | "user";
+    scope: "project" | "org" | "user";
     /** As its table writes it. */
     uri: string;
     /** Why it can't be used (missing, unreadable, outside the project). */
@@ -2861,7 +2861,7 @@ export type SymbolCatalog = LibraryCatalog<{ hidden: boolean; symbols: [string, 
 export interface DesignBlockCatalog {
   ok: boolean;
   error?: string;
-  libs: { nickname: string; scope: "project" | "user"; uri: string; error?: string; blocks: DesignBlockRow[] }[];
+  libs: { nickname: string; scope: "project" | "org" | "user"; uri: string; error?: string; blocks: DesignBlockRow[] }[];
   /** Tables that can't be read. */
   tableErrors: string[];
 }
@@ -3661,7 +3661,7 @@ export interface Requests {
    * its rows (Write refuses what KiCad's dialogs refuse: the row and why). Status: what each row names. Check: an
    * uploaded library can be read. RowFor: the row KiCad adds for a library's path. Find: the library a nickname means.
    */
-  "sharedcopper.libs.v1.Files": [{ scope: "project" | "user" | LibraryKind; files: Record<string, ArrayBuffer>; remove: string[] }, Record<string, never>];
+  "sharedcopper.libs.v1.Files": [{ scope: "project" | "org" | "user" | LibraryKind; files: Record<string, ArrayBuffer>; remove: string[] }, Record<string, never>];
   "sharedcopper.libs.v1.Read": [{ kind: TableKind; text: string }, { ok: boolean; error?: string; rows?: LibraryTableRow[] }];
   "sharedcopper.libs.v1.Write": [{ kind: TableKind; rows: LibraryTableRow[] }, { ok: boolean; error?: string; row?: number; text?: string }];
   "sharedcopper.libs.v1.Status": [{ kind: TableKind; rows: LibraryTableRow[] }, { ok: boolean; error?: string; rows?: LibraryRowStatus[] }];

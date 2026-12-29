@@ -41,7 +41,7 @@ import { icon } from "./icons";
 import type { Me } from "./account-types";
 import { resolveName } from "./collab/identity";
 import { startCollab, type CollabPage } from "./collab/ui";
-import { libraryPagesOf } from "./libraries";
+import { libraryOrg, libraryPagesOf, PageLibraries } from "./libraries";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
 import { browserUrl, pageTargetOf, parseRepoPage, type LibraryPageKind, type PageTarget, type RepoInfo } from "./repo-urls";
 import { ShortcutsOverlay, typing } from "./shortcuts-overlay";
@@ -130,6 +130,7 @@ function renderPopoverLinks() {
 
 function wireRepoChrome(info: RepoInfo) {
   repoInfo = info;
+  PageLibraries.of(client).useOrg(libraryOrg(info));
   // Clickable org / folder breadcrumbs beside the brand
   const crumbsEl = $("repo-crumbs");
   const encodeSeg = (s: string) => s.split("/").map(encodeURIComponent).join("/");

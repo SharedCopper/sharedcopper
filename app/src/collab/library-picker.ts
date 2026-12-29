@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Which library something is saved in: the project's and the user's own, in a list, with "New library…" last, which
+// Which library something is saved in: the project's, its organization's, and the user's own, in a list, with "New library…" last, which
 // asks for its name and whose it is (Save a Copy, Save as Design Block). It opens at the library used last.
 
 import { iconSvg } from "../icons";
@@ -11,7 +11,7 @@ import { breakable } from "./part-list";
 /** Whose libraries they are. */
 export interface LibraryOwner {
   id: string;
-  /** "This Project", "All My Projects" */
+  /** "This Project", the organization's name, "All My Projects" */
   label: string;
 }
 

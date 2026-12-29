@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The library editor's page (repo-urls.ts: /<org>/<repo>/-/symbols/<library path>, or ?kicad=<name> for one of KiCad's
-// libraries, and /settings/symbols/<name> for one of the user's own; the same with "footprints"): finds the library,
+// libraries, /<org>/-/symbols/<name> for an organization's, and /settings/symbols/<name> for one of the user's own; the
+// same with "footprints"): finds the library,
 // joins its document (or reads KiCad's), and puts the editor (editor.ts), the canvas, and the history around it. What
 // depends on the kind of library is its page's (page.ts). plans/symbol-editor.md, plans/footprint-editor.md
 
@@ -19,9 +20,9 @@ import { followViewOnly } from "../collab/view-only";
 import { savedRenderer, startCore } from "../core-start";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
-import { libraryPagesOf, PageLibraries, userLibrariesChanged, type LibraryAt } from "../libraries";
+import { libraryOrg, libraryPagesOf, PageLibraries, userLibrariesChanged, type LibraryAt } from "../libraries";
 import { openedFrom } from "../placed";
-import { browserUrl, isBrowserPath, libraryProjects, parseLibraryPage, parseUserLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
+import { browserUrl, isBrowserPath, libraryProjects, parseLibraryPage, parseOwnedLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
 import { tooltipsOf } from "../tooltip";
@@ -60,22 +61,27 @@ function failed(text: string) {
 /** The kinds of library this page opens. */
 const PAGES = [symbolPage({ client, status }), footprintPage({ client, status })];
 
-/** Where the library is: a project's file, a user's own, or one of KiCad's; or the page has all that a project uses (null: the
+/** Where the library is: a project's file, an organization's, a user's own, or one of KiCad's; or the page has all that a project uses (null: the
  *  repo has no project there). */
 type Found = LibraryAt | { browse: string | null };
 
 /** Its message is shown as it is. */
 class NoSuchLibrary extends Error {}
 
-/** One of the signed-in user's own libraries, by its path among their files. */
-async function findOwn(path: string): Promise<Found> {
-  const { user, files } = await api<{ user: string; files: { path: string }[] }>("/api/me/libraries").catch((e: Error & { status?: number }) => {
-    throw e.status === 401 ? new Error("Sign in to open your own libraries.") : e;
+/** An organization's library (@a org: its slug), or one of the signed-in user's own, by its path among their files. */
+async function findOwned({ org, library: path }: { org: string | null; library: string }) {
+  const server = org ? `/api/orgs/${encodeURIComponent(org)}/libraries` : "/api/me/libraries";
+  const { id, name, files } = await api<{ id: string; name: string; files: { path: string }[] }>(server).catch((e: Error & { status?: number }) => {
+    if (e.status === 401) throw new NoSuchLibrary(org ? "Sign in to open an organization's libraries." : "Sign in to open your own libraries.");
+    if (e.status === 404) throw new NoSuchLibrary("This library doesn't exist, or you aren't a member of the organization it belongs to.");
+    throw e;
   });
   if (!files.some((f) => f.path === path || f.path.startsWith(`${path}/`))) {
-    throw new NoSuchLibrary(`You don't have a library named ${path.replace(/^libs\/|\.(kicad_sym|pretty)$/g, "")}. Only the person it belongs to can open it.`);
+    const library = path.replace(/^libs\/|\.(kicad_sym|pretty)$/g, "");
+    throw new NoSuchLibrary(org ? `${name} doesn't have a library named ${library}.` : `You don't have a library named ${library}. Only the person it belongs to can open it.`);
   }
-  return { user, path };
+  const at: LibraryAt = org ? { org, path } : { user: id, path };
+  return { at, name, doc: `${org ? "olib" : "ulib"}:${id}/${path}`, history: `${server}/history` };
 }
 
 async function find(page: LibraryPageUrl, repo: RepoInfo): Promise<Found> {
@@ -95,11 +101,11 @@ async function find(page: LibraryPageUrl, repo: RepoInfo): Promise<Found> {
   throw new Error(`${page.library} isn't in this repository.`);
 }
 
-/** @a all: the page with every library, for a page with one. */
-function crumbs(repo: RepoInfo | null, name: string, kind: string, all: string | null) {
+/** @a owner: whose library it is, on a page that is in no repo. @a all: the page with every library, for a page with one. */
+function crumbs(repo: RepoInfo | null, owner: HTMLElement, name: string, kind: string, all: string | null) {
   const link = (text: string, href: string) => h("a", { className: "repo-crumb", href, text });
   const sep = () => h("span", { className: "repo-crumb-sep", "aria-hidden": "true", text: "/" });
-  if (!repo) $("repo-crumbs").replaceChildren(h("span", { className: "repo-crumb", text: "Your libraries" }), sep(), h("span", { className: "repo-crumb", text: kind }), sep());
+  if (!repo) $("repo-crumbs").replaceChildren(owner, sep(), h("span", { className: "repo-crumb", text: kind }), sep());
   else $("repo-crumbs").replaceChildren(link(repo.org, `/${encodeURIComponent(repo.org)}`), sep(), link(repo.name, repo.url), sep(), ...(all ? [link(kind, all), sep()] : []));
   $("library-name").textContent = name;
   document.title = `${name} · ${all || !repo ? kind : repo.name} · SharedCopper`;
@@ -156,25 +162,29 @@ function allSaved(session: CollabSession): Promise<void> {
 }
 
 async function open() {
-  const own = parseUserLibraryPage(location.pathname);
+  const own = parseOwnedLibraryPage(location.pathname);
   const page = own ? null : parseLibraryPage(location.pathname);
   const lib = PAGES.find((p) => p.pages === (own ?? page)?.kind);
   if (!lib) throw new Error("This address isn't a library's.");
   // (A page of one kind takes only its own parts: which one it is matters no more here)
-  await openLibrary(lib as LibraryPage<PartRow>, own?.library ?? null, page);
+  await openLibrary(lib as LibraryPage<PartRow>, own, page);
 }
 
-async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: string | null, page: LibraryPageUrl | null) {
+async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: ReturnType<typeof parseOwnedLibraryPage>, page: LibraryPageUrl | null) {
   const ready = startCore(client, "kicad-web-core").then(() => loading.finish("start"));
   // (Whichever fails first is what the page says; the other mustn't be an unhandled rejection)
   ready.catch(() => {});
   const repo = page && (await api<RepoInfo>(`/api/repos/${encodePath(page.repo)}`));
-  const found = own ? await findOwn(own) : await find(page!, repo!);
+  const owned = own && (await findOwned(own));
+  const found = owned ? owned.at : await find(page!, repo!);
+  const org = own ? own.org : libraryOrg(repo);
+  PageLibraries.of(client).useOrg(org);
   const noun = lib.kind.noun[0].toUpperCase() + lib.kind.noun.slice(1);
   const name = "browse" in found ? `${noun} Library Browser` : "kicad" in found ? found.kicad : found.path.split("/").pop()!.replace(/\.(kicad_sym(dir)?|pretty)$/i, "");
   const project = "project" in found ? found.project : "browse" in found ? found.browse : null;
   const dirPath = repo?.projects.find((p) => p.id === project)?.dirPath;
-  crumbs(repo, name, "kicad" in found ? `KiCad ${noun.toLowerCase()}s` : `${noun}s`, repo && !("browse" in found) ? browserUrl(repo.url, lib.pages, dirPath ?? "") : null);
+  const owner = own?.org ? h("a", { className: "repo-crumb", href: `/${encodeURIComponent(own.org)}`, text: owned!.name }) : h("span", { className: "repo-crumb", text: "Your libraries" });
+  crumbs(repo, owner, name, "kicad" in found ? `KiCad ${noun.toLowerCase()}s` : `${noun}s`, repo && !("browse" in found) ? browserUrl(repo.url, lib.pages, dirPath ?? "") : null);
   loading.details({ name });
 
   let session: CollabSession | null = null;
@@ -198,7 +208,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
     $("official").hidden = false;
   } else {
     const user = await resolveName(params);
-    const s = (session = new CollabSession(client, { doc: "user" in found ? `ulib:${found.user}/${found.path}` : `lib:${found.project}/${found.path}`, name: user, color: params.get("color") || colorFor(user), kind: lib.session }));
+    const s = (session = new CollabSession(client, { doc: owned?.doc ?? `lib:${project}/${found.path}`, name: user, color: params.get("color") || colorFor(user), kind: lib.session }));
     const welcome = await s.connect(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`);
     if (!welcome.board) throw new Error("the server's first welcome has no library");
     loading.finish("receive");
@@ -237,7 +247,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
 
   /** Where the part shown is. */
   const partAt = (): LibraryAt | null => browser?.at ?? ("browse" in found ? null : found);
-  const pages = libraryPagesOf(lib.pages, repo, dirPath);
+  const pages = libraryPagesOf(lib.pages, repo, dirPath, org);
   const placedItem = params.get("for");
   const designs = new DesignsPanel({ host: $("part-designs"), item: placedItem, saved: () => (session ? allSaved(session) : Promise.resolve()), status });
   let tools: PageTools | null = null;
@@ -264,7 +274,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
       ? () => {
           const at = browser.at;
           const part = browser.part!;
-          const page = !at || "kicad" in at ? null : "project" in at ? pages.project(at.path, part.name) : pages.user(at.path, part.name);
+          const page = !at || "kicad" in at ? null : "project" in at ? pages.project(at.path, part.name) : "org" in at ? pages.org(at.path, part.name) : pages.user(at.path, part.name);
           return { name: part.library.nickname + (at && "kicad" in at ? " (KiCad's)" : ""), edit: page && placedItem ? openedFrom(page, placedItem) : page };
         }
       : undefined,
@@ -282,14 +292,12 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
     toolKey: (e) => tools?.key(e) ?? false,
     toolPaste: async (text) => (await tools?.paste(text)) ?? false,
     saveCopy: (part) => {
-      const at = partAt();
-      const here = !at || "kicad" in at ? null : { owner: "project" in at ? at.project : "", path: at.path };
       const onSaved = () => void (browser && PageLibraries.of(client).reload().then(() => browser.refresh()).catch((e) => status(String(e))));
-      return saveCopy({ kind: lib.pages, noun: lib.kind.noun, repo, project, here, placedItem, user: () => resolveName(params), status, onSaved }, part);
+      return saveCopy({ kind: lib.pages, noun: lib.kind.noun, repo, project, org, here: partAt(), placedItem, user: () => resolveName(params), status, onSaved }, part);
     },
   });
   if (project && !browser) PageLibraries.of(client).useProject(project, "footprint");
-  const footprintPages = libraryPagesOf("footprints", repo, dirPath);
+  const footprintPages = libraryPagesOf("footprints", repo, dirPath, org);
   const chooseFootprint = footprintFieldChooser(new FootprintLibrary(client, new URL("/fplib/", location.href).href), () => footprintPages);
   const over = (overlay = new Overlay($("canvas"), view, session ?? { peers: new Map() }, (p) => !!editor.current && p.sheet === editor.current.kiid && p.drawing === kind.drawing));
   tools = await lib.tools({ client, status, editor, view, session, browsing: !!browser, stage, themes, chooseFootprint, redraw: () => over.draw(), painters: over.painters });
@@ -316,7 +324,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
     const box = $<HTMLDetailsElement>("history");
     box.hidden = false;
     if ("path" in found) {
-      const history = "user" in found ? "/api/me/libraries/history" : `/api/projects/${encodeURIComponent(found.project)}/library/history`;
+      const history = owned?.history ?? `/api/projects/${encodeURIComponent(project!)}/library/history`;
       new LibraryHistory(s, { history, path: found.path, own: "user" in found }, box, status);
     }
     if ("user" in found) announceEdits(s);

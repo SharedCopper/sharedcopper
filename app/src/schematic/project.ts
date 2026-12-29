@@ -150,6 +150,7 @@ export async function openProject(opts: {
       ? libraries.projectFilesChanged(project.id, change).then(() => opts.status(`${change.by || "Someone"} updated the project's libraries`))
       : null;
   session.libraryFiles = libraryFiles;
+  libraries.follow(session);
   if (board) board.session.libraryFiles = libraryFiles;
   // Loaded inside the session's queue: the edits that follow the welcome apply after it
   const opened = await session.exclusive(async () => {

@@ -717,6 +717,8 @@ export type ServerMessage =
    * the server), as its core read them when it opened.
    */
   | { t: "files"; import: number; files: string[]; by: string }
+  /** The libraries of the document's organization changed: a page that uses them reads them again. */
+  | { t: "libraries" }
   /** An MCAD tool's proposal arrived or was answered, or the board's linked tools changed. */
   | ({ t: "mcad" } & McadNotice)
   /** An agent's proposal arrived or was answered (B5 review): pages list them again (GET .../proposals). */

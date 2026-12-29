@@ -37,6 +37,7 @@ KiCad's hides it); a library change reaching open pages without reloading them.
    library. No table yet: KiCad's default global table (one nested row "KiCad" naming the stock table).
 4. **Precedence is KiCad's** (`LIBRARY_MANAGER::listRows`): the user's rows in order, the nested KiCad table, then the
    project's rows replacing a global one of the same nickname, disabled or not. Only then is a disabled row dropped.
+   Since M12 f an organization's rows come between the two ([roadmap-push.md](roadmap-push.md)).
 5. **A project opened by someone without the library** (its row is only in another user's table): as desktop KiCad.
    Placed symbols and footprints are in the documents and show and edit as usual; Update from Library, Change and
    Update PCB say the library isn't found for them. The guide says to add the library to the project when it is shared.
@@ -54,7 +55,7 @@ KiCad's hides it); a library change reaching open pages without reloading them.
       `fp_catalog`, symbol catalog, cache reset, upload check
 - [x] Smoke `scripts/library-tables/smoke.sh`: precedence, refusals, pristine kicad-cli finds the same libraries;
       native == wasm. `scripts/project-libs-test.sh` (its script moved to the new calls)
-- [x] Server: `expect` on imports; users' libraries (`user-libs.ts`, `/api/me/libraries`, quota); unit tests
+- [x] Server: `expect` on imports; users' libraries (`owned-libs.ts`, `/api/me/libraries`, quota); unit tests
 - [x] `scripts/import-test.sh`, every step (three `expect` checks in it)
 - [x] App written: `libraries.ts`, `collab/library-tables-dialog.ts`, choosers and panels, in-place updates
 - [x] `scripts/library-tables-test.sh cairo webgpu` (T1-T12); `update-files` (no reload for libraries now)

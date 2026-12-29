@@ -160,11 +160,11 @@ export const viewStates = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.key] })],
 );
 
-/** Each user's own library tables and libraries (user-libs.ts): the files, their content in the blob store. */
+/** Each user's own library tables and libraries (owned-libs.ts): the files, their content in the blob store. */
 export const userLibraryFiles = sqliteTable(
   "user_library_files",
   {
-    userId: text("user_id")
+    ownerId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     path: text().notNull(),
@@ -173,7 +173,24 @@ export const userLibraryFiles = sqliteTable(
     /** ms since the epoch */
     updatedAt: real("updated_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.path] })],
+  (t) => [primaryKey({ columns: [t.ownerId, t.path] })],
+);
+
+/** An organization's own library tables and libraries (owned-libs.ts), as userLibraryFiles is a user's; the contents are
+ *  blobs under orgs/<id>/. */
+export const orgLibraryFiles = sqliteTable(
+  "org_library_files",
+  {
+    ownerId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    path: text().notNull(),
+    sha256: text().notNull(),
+    bytes: integer().notNull(),
+    /** ms since the epoch */
+    updatedAt: real("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.path] })],
 );
 
 /** An org's other names: /<slug>/... answers as the org's main slug (accounts-db.ts orgAliases). Org slugs and

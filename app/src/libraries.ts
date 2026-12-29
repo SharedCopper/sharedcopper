@@ -1,44 +1,60 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The libraries of a page (M12 a, plans/library-tables.md): the project's (its sym-lib-table, fp-lib-table and
-// design-block-lib-table, and the libraries in its files), the user's own (kept with their account, /api/me/libraries), and KiCad's official ones
-// (fetched one by one as they're used: schematic/symbol-chooser.ts, collab/footprints.ts).
+// design-block-lib-table, and the libraries in its files), its organization's (/api/orgs/<org>/libraries), the user's own
+// (kept with their account, /api/me/libraries), and KiCad's official ones (fetched one by one as they're used:
+// schematic/symbol-chooser.ts, collab/footprints.ts).
 //
 // The core reads them with KiCad's code (core-harness/src/lib_tables.h: which library a nickname means, with KiCad's
-// precedence). This keeps the files it reads up to date: the user's from the first use of any library on, and the
-// project's when an import changes only libraries (nothing reloads then). `version` counts those changes; whoever lists
+// precedence). This keeps the files it reads up to date: the user's and the organization's from the first use of any
+// library on, and the project's when an import changes only libraries (nothing reloads then). `version` counts those changes; whoever lists
 // libraries reads them again when it moved.
 
 import type { CoreClient } from "./client";
 import type { FootprintCatalog, FpIndex, LibraryKind, LibraryScope, OfficialLibraries, SymbolCatalog, SymIndex, TableKind } from "./protocol";
-import { kicadLibraryUrl, libraryUrl, userLibraryUrl, type LibraryPageKind, type RepoInfo } from "./repo-urls";
+import { kicadLibraryUrl, libraryUrl, orgLibraryUrl, userLibraryUrl, type LibraryPageKind, type RepoInfo } from "./repo-urls";
 
 /** A library table's file name. */
 export const TABLE_FILE: Record<TableKind, string> = { symbol: "sym-lib-table", footprint: "fp-lib-table", block: "design-block-lib-table" };
 
 /** Where each side's libraries are, as a table's URIs write it. */
-export const ROOT = { project: "${KIPRJMOD}", user: "${SHAREDCOPPER_USER_LIBS}" } as const;
+export const ROOT = { project: "${KIPRJMOD}", org: "${SHAREDCOPPER_ORG_LIBS}", user: "${SHAREDCOPPER_USER_LIBS}" } as const;
+
+/** Whose tables they are, in the order that decides which library a nickname means: the first that has it. */
+export type LibrarySide = keyof typeof ROOT;
+
+const UNDER: Record<LibrarySide, RegExp> = {
+  project: /^\$[{(]KIPRJMOD[)}]\/(.+?)\/*$/,
+  org: /^\$\{SHAREDCOPPER_ORG_LIBS\}\/(.+?)\/*$/,
+  user: /^\$\{SHAREDCOPPER_USER_LIBS\}\/(.+?)\/*$/,
+};
 
 /** The path under its side's folder a row's URI names, or null (an official library, or somewhere else). */
-export function pathOf(side: keyof typeof ROOT, uri: string): string | null {
-  const m = (side === "project" ? /^\$[{(]KIPRJMOD[)}]\/(.+?)\/*$/ : /^\$\{SHAREDCOPPER_USER_LIBS\}\/(.+?)\/*$/).exec(uri);
+export function pathOf(side: LibrarySide, uri: string): string | null {
+  const m = UNDER[side].exec(uri);
   return m && !m[1].split("/").includes("..") ? m[1] : null;
 }
 
-/** Where a library is: in a project's files, among the user's own, or one of KiCad's. */
-export type LibraryAt = { project: string; path: string } | { user: string; path: string } | { kicad: string };
+/** Where a library is: in a project's files, an organization's (its slug), among the user's own, or one of KiCad's. */
+export type LibraryAt = { project: string; path: string } | { org: string; path: string } | { user: string; path: string } | { kicad: string };
 
-/** The pages of a kind of library's editor, each at @a part if there is one: a project's library by its path, the user's
- *  own by its path, and one of KiCad's. Null: this page is outside a repo. */
+/** The pages of a kind of library's editor, each at @a part if there is one: a project's library by its path, its
+ *  organization's and the user's own by theirs, and one of KiCad's. Null: this page is outside a repo. */
 export interface LibraryPages {
   project(path: string, part?: string): string | null;
+  org(path: string, part?: string): string | null;
   user(path: string, part?: string): string;
   kicad(name: string, part?: string): string | null;
 }
 
-/** The pages of the libraries of @a kind that a project in @a repo uses, its directory @a dirPath (undefined: no project). */
-export function libraryPagesOf(kind: LibraryPageKind, repo: RepoInfo | null, dirPath: string | undefined): LibraryPages {
+/** The organization whose libraries the pages of @a repo use: a person's own has none but theirs. */
+export const libraryOrg = (repo: RepoInfo | null) => (repo?.sharedOrg ? repo.org : null);
+
+/** The pages of the libraries of @a kind that a project in @a repo uses, its directory @a dirPath (undefined: no project);
+ *  @a org: its organization, or the one a page without a repo is about. */
+export function libraryPagesOf(kind: LibraryPageKind, repo: RepoInfo | null, dirPath: string | undefined, org = libraryOrg(repo)): LibraryPages {
   return {
+    org: (path, part) => org && orgLibraryUrl(org, kind, path, part),
     project: (path, part) => (repo && dirPath !== undefined ? libraryUrl(repo.url, kind, dirPath, path, part) : null),
     user: (path, part) => userLibraryUrl(kind, path, part),
     kicad: (name, part) => repo && kicadLibraryUrl(repo.url, kind, name, part),
@@ -87,11 +103,118 @@ function saveForm(files: Map<string, Uint8Array<ArrayBuffer>>, remove: string[],
   return form;
 }
 
-/** One of the signed-in user's library files (server/src/user-libs.ts). */
-interface UserFile {
+/** A library file of the user's or an organization's (server/src/owned-libs.ts). */
+interface OwnedFile {
   path: string;
   sha256: string;
   text?: string;
+}
+
+/** GET /api/me/libraries, /api/orgs/<org>/libraries */
+interface OwnedAnswer {
+  id: string;
+  name: string;
+  write: boolean;
+  files: OwnedFile[];
+}
+
+/** So many changed files are asked for one by one; more, and all are sent again. */
+const FEW = 20;
+
+/** The library files that aren't a project's, as they are in this page's core: the signed-in user's own, or an
+ *  organization's. */
+export class OwnedLibraries {
+  /** Path -> SHA-256, or null: there are none to have (signed out, not a member, or a server without accounts). */
+  files: Map<string, string> | null = null;
+  /** The library tables and switches as text (library-tables-dialog.ts edits them). */
+  readonly text = new Map<string, string>();
+  /** The user's or organization's name. */
+  name = "";
+  /** Whether this user may change them. */
+  write = false;
+  private running: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly core: CoreClient,
+    readonly side: "org" | "user",
+    readonly api: string,
+    private readonly changed: () => void,
+  ) {}
+
+  /** One at a time: each sees the files the last one left. */
+  private queued<T>(f: () => Promise<T>): Promise<T> {
+    const done = this.running.catch(() => {}).then(f);
+    this.running = done;
+    return done;
+  }
+
+  private async get(query: string): Promise<OwnedAnswer | null> {
+    const res = await fetch(`${this.api}${query}`);
+    if ([400, 401, 404].includes(res.status)) return null; // signed out, no accounts here, not a member
+    const body = (await res.json()) as OwnedAnswer & { error?: string };
+    if (!res.ok || !body.files) throw new Error(body.error ?? `${this.side === "org" ? "the organization's" : "your"} libraries: HTTP ${res.status}`);
+    return body;
+  }
+
+  /** The files as the server has them now. */
+  refresh(): Promise<void> {
+    return this.queued(async () => {
+      let body = await this.get(this.files ? "" : "?contents=1");
+      while (body) {
+        const changed = body.files.filter((f) => this.files?.get(f.path) !== f.sha256);
+        if (changed.every((f) => f.text !== undefined)) {
+          this.name = body.name;
+          this.write = body.write;
+          return this.take(body.files, new Map(changed.map((f) => [f.path, new TextEncoder().encode(f.text)])));
+        }
+        body = await this.get(`?contents=1${changed.length > FEW ? "" : changed.map((f) => `&path=${encodeURIComponent(f.path)}`).join("")}`);
+      }
+      // (they were a member's until now)
+      if (this.files?.size) await this.take([], new Map());
+      this.files = null;
+    });
+  }
+
+  /** The files are now @a files; @a contents holds at least the ones that changed. */
+  private async take(files: OwnedFile[], contents: Map<string, Uint8Array<ArrayBuffer>>) {
+    const before = this.files ?? new Map<string, string>();
+    const now = (this.files = new Map(files.map((f) => [f.path, f.sha256])));
+    const write: Record<string, ArrayBuffer> = {};
+    for (const f of files) if (before.get(f.path) !== f.sha256) write[f.path] = contents.get(f.path)!.slice().buffer;
+    const remove = [...before.keys()].filter((p) => !now.has(p));
+    for (const [path, data] of Object.entries(write)) if (!path.includes("/")) this.text.set(path, new TextDecoder().decode(data));
+    for (const path of remove) this.text.delete(path);
+    if (!Object.keys(write).length && !remove.length) return;
+    await this.core.request("sharedcopper.libs.v1.Files", { scope: this.side, files: write, remove }, Object.values(write));
+    this.changed();
+  }
+
+  /** The files of the library at @a path, or the file there, up to the last edit made in its editor. */
+  async read(path: string): Promise<{ path: string; text: string }[]> {
+    const body = await this.get(`?contents=1&path=${encodeURIComponent(path)}`);
+    return (body?.files ?? []).flatMap(({ path, text }) => (text === undefined ? [] : [{ path, text }]));
+  }
+
+  /**
+   * Save changes; @a expect: files as they were when the changes were made. False: one of them changed since (in another
+   * tab, or by someone else), and nothing was saved.
+   */
+  save(files: Map<string, Uint8Array<ArrayBuffer>>, remove: string[], expect: Record<string, string | null>): Promise<boolean> {
+    const saved = this.queued(async () => {
+      const res = await fetch(this.api, { method: "POST", body: saveForm(files, remove, expect) });
+      const body = (await res.json().catch(() => ({}))) as { files?: OwnedFile[]; error?: string };
+      if (res.status === 409) return "refused";
+      if (!res.ok || !body.files) throw new Error(body.error ?? `HTTP ${res.status}`);
+      // (somebody else's files may be among them: read those again)
+      if (body.files.some((f) => !files.has(f.path) && this.files?.get(f.path) !== f.sha256)) return "others";
+      await this.take(body.files, files);
+      return "saved";
+    });
+    return saved.then(async (r) => {
+      if (r === "others") await this.refresh();
+      return r !== "refused";
+    });
+  }
 }
 
 /** Where the official libraries are served, with KiCad's own table of them. */
@@ -109,10 +232,11 @@ export class PageLibraries {
 
   /** Moves when the core's library files changed. */
   version = 0;
-  /** The user's library files (path -> SHA-256), or null: signed out, or a server without accounts. */
-  user: Map<string, string> | null = null;
-  /** The user's library tables and switches as text (library-tables-dialog.ts edits them). */
-  readonly text = new Map<string, string>();
+  /** The signed-in user's own. */
+  readonly user: OwnedLibraries;
+  /** The organization's of what is open here, or null: it is in none (or in a person's own), and its slug. */
+  org: OwnedLibraries | null = null;
+  orgSlug: string | null = null;
   private loading: Promise<void> | null = null;
   /** A project without its schematic in the core, whose libraries of a kind are used here (the library editor's page). */
   private project: { id: string; kind: LibraryKind } | null = null;
@@ -123,10 +247,29 @@ export class PageLibraries {
   private readonly channel = new BroadcastChannel(CHANNEL);
 
   private constructor(private readonly core: CoreClient) {
-    this.channel.onmessage = () => {
-      // (a page that used no library yet reads them when it does)
-      if (this.loading) void this.refreshUser().catch((e) => console.error("your libraries:", e));
-    };
+    this.user = new OwnedLibraries(core, "user", "/api/me/libraries", () => this.changed());
+    this.channel.onmessage = () => this.refreshIn(this.user);
+  }
+
+  /** @a libraries changed somewhere else. (A page that used no library yet reads them when it does.) */
+  private refreshIn(libraries: OwnedLibraries | null) {
+    if (this.loading) void libraries?.refresh().catch((e) => console.error("the libraries:", e));
+  }
+
+  /** What is open here is the organization @a slug's (null: no organization's): call it before any library is used. */
+  useOrg(slug: string | null) {
+    this.orgSlug = slug;
+    this.org = slug === null ? null : new OwnedLibraries(this.core, "org", `/api/orgs/${encodeURIComponent(slug)}/libraries`, () => this.changed());
+  }
+
+  /** The server says on @a session when the organization's libraries change. */
+  follow(session: { onOrgLibraries: (() => void) | null }) {
+    session.onOrgLibraries = () => this.refreshIn(this.org);
+  }
+
+  /** The files of @a side, or null: there is no organization here. */
+  owned(side: "org" | "user") {
+    return side === "org" ? this.org : this.user;
   }
 
   onChange(l: () => void) {
@@ -142,7 +285,7 @@ export class PageLibraries {
   /** Everything read again, as it is on the server now. */
   async reload() {
     await this.ready();
-    await Promise.all([this.refreshUser(), this.loadProject()]);
+    await Promise.all([this.refreshOwned(), this.loadProject()]);
   }
 
   /** Use the libraries of @a kind of the project @a id, whose schematic isn't open here (call it before any library is used). */
@@ -160,36 +303,17 @@ export class PageLibraries {
     await this.takeProject(id, files.map((f) => f.path).filter((p) => wanted.test(p)));
   }
 
-  /** KiCad's tables and the user's libraries in the core, before anything reads a library. */
+  private async refreshOwned() {
+    await Promise.all([this.user.refresh(), this.org?.refresh()]);
+  }
+
+  /** KiCad's tables, and the user's and the organization's libraries in the core, before anything reads a library. */
   ready(): Promise<void> {
-    this.loading ??= this.loadStock().then(() => this.refreshUser()).then(() => this.loadProject()).catch((e) => {
+    this.loading ??= this.loadStock().then(() => this.refreshOwned()).then(() => this.loadProject()).catch((e) => {
       this.loading = null;
       throw e;
     });
     return this.loading;
-  }
-
-  /** The user's libraries as the server has them now. */
-  async refreshUser() {
-    const res = await fetch("/api/me/libraries?contents=1");
-    if (res.status === 401 || res.status === 400) return; // signed out, or no accounts here: the page has none
-    const body = (await res.json()) as { files?: UserFile[]; error?: string };
-    if (!res.ok || !body.files) throw new Error(body.error ?? `your libraries: HTTP ${res.status}`);
-    await this.takeUser(body.files, new Map(body.files.map((f) => [f.path, new TextEncoder().encode(f.text ?? "")])));
-  }
-
-  /** The user's files are now @a files; @a contents holds at least the ones that changed. */
-  private async takeUser(files: UserFile[], contents: Map<string, Uint8Array<ArrayBuffer>>) {
-    const before = this.user ?? new Map<string, string>();
-    this.user = new Map(files.map((f) => [f.path, f.sha256]));
-    const write: Record<string, ArrayBuffer> = {};
-    for (const f of files) if (before.get(f.path) !== f.sha256) write[f.path] = contents.get(f.path)!.slice().buffer;
-    const remove = [...before.keys()].filter((p) => !this.user!.has(p));
-    for (const [path, data] of Object.entries(write)) if (!path.includes("/")) this.text.set(path, new TextDecoder().decode(data));
-    for (const path of remove) this.text.delete(path);
-    if (!Object.keys(write).length && !remove.length) return;
-    await this.core.request("sharedcopper.libs.v1.Files", { scope: "user", files: write, remove }, Object.values(write));
-    this.changed();
   }
 
   /** KiCad's own tables of the official libraries into the core: a nickname in none of the tables is known to be wrong. */
@@ -205,21 +329,16 @@ export class PageLibraries {
     );
   }
 
-  /**
-   * Save changes to the user's libraries; @a expect: files as they were when the changes were made. False: one of them
-   * changed since (in another tab), and nothing was saved.
-   */
+  /** Save changes to the user's own libraries (OwnedLibraries.save()), and tell their other tabs. */
   async saveUser(files: Map<string, Uint8Array<ArrayBuffer>>, remove: string[], expect: Record<string, string | null>): Promise<boolean> {
-    const res = await fetch("/api/me/libraries", { method: "POST", body: saveForm(files, remove, expect) });
-    const body = (await res.json().catch(() => ({}))) as { files?: UserFile[]; error?: string };
-    if (res.status === 409) return false;
-    if (!res.ok || !body.files) throw new Error(body.error ?? `HTTP ${res.status}`);
-    // (another tab's files may be among them: read those again)
-    const unknown = body.files.some((f) => !files.has(f.path) && this.user?.get(f.path) !== f.sha256);
-    if (unknown) await this.refreshUser();
-    else await this.takeUser(body.files, files);
-    this.channel.postMessage("changed");
-    return true;
+    const saved = await this.user.save(files, remove, expect);
+    if (saved) this.channel.postMessage("changed");
+    return saved;
+  }
+
+  /** Save to @a side's libraries (the project's: saveProject()). */
+  saveOwned(side: "org" | "user", files: Map<string, Uint8Array<ArrayBuffer>>, remove: string[], expect: Record<string, string | null>): Promise<boolean> {
+    return side === "org" ? this.org!.save(files, remove, expect) : this.saveUser(files, remove, expect);
   }
 
   /** Save library files of the project @a id, by @a author: one import. False as saveUser(). */
@@ -250,7 +369,7 @@ export class PageLibraries {
   /** The library at @a path of the project whose schematic is open here, up to the last edit made in its editor. */
   async refreshProject(project: string, path: string) {
     const res = await fetch(`/api/projects/${encodeURIComponent(project)}/library/files?path=${encodeURIComponent(path)}`);
-    const body = (await res.json().catch(() => ({}))) as { files?: UserFile[]; error?: string };
+    const body = (await res.json().catch(() => ({}))) as { files?: OwnedFile[]; error?: string };
     if (!res.ok || !body.files) throw new Error(body.error ?? `${path}: HTTP ${res.status}`);
     const files = Object.fromEntries(body.files.map((f) => [f.path, new TextEncoder().encode(f.text ?? "").buffer]));
     await this.core.request("sharedcopper.libs.v1.Files", { scope: "project", files, remove: [] }, Object.values(files));
@@ -273,6 +392,8 @@ export class PageLibraries {
   }
 }
 
+const RANK: Record<LibraryScope, number> = { project: 0, org: 1, user: 2, official: 3 };
+
 /** A library as the browser lists it. */
 export interface ListedLibrary {
   /** What the tables call it. */
@@ -294,8 +415,8 @@ export interface LibraryMatch<Row extends LibraryRow> {
 }
 
 /**
- * The libraries of one kind as the choosers list them, with KiCad's precedence: the project's own, then the user's,
- * then the official ones the tables don't hide, under the nicknames they give them. The own ones' contents are read by
+ * The libraries of one kind as the choosers list them, with KiCad's precedence: the project's own, then its
+ * organization's, then the user's, then the official ones the tables don't hide, under the nicknames they give them. The own ones' contents are read by
  * the core, the official ones' come from the served index.
  */
 export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex | SymIndex> {
@@ -303,7 +424,7 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
   readonly libraries: PageLibraries;
   private loading: Promise<Index> | null = null;
   /** The own libraries by nickname. */
-  private own = new Map<string, { scope: keyof typeof ROOT; uri: string }>();
+  private own = new Map<string, { scope: LibrarySide; uri: string }>();
   private ownRows: Row[] = [];
   private officialRows: Row[] = [];
   /** The official libraries' nicknames here (officialNicknames()). */
@@ -355,7 +476,15 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
     return this.problems;
   }
 
-  /** The libraries there are to list: the project's (@a project: its id), the user's, and KiCad's, each by name. */
+  /** Where the own library at @a path of @a side is; @a project: the project's id, if one is open. */
+  private at(side: LibrarySide, path: string, project: string | null): LibraryAt | null {
+    if (side === "user") return { user: "", path };
+    if (side === "project") return project ? { project, path } : null;
+    return { org: this.libraries.orgSlug!, path };
+  }
+
+  /** The libraries there are to list: the project's (@a project: its id), its organization's, the user's, and KiCad's, each
+   *  by name. */
   listed(project: string | null): ListedLibrary[] {
     const counts = new Map<string, number>();
     for (const rows of [this.ownRows, this.officialRows]) for (const [lib] of rows) counts.set(lib, (counts.get(lib) ?? 0) + 1);
@@ -363,12 +492,10 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
       .filter(([nickname]) => !this.hidden.has(nickname))
       .map(([nickname, { scope, uri }]): ListedLibrary => {
         const path = pathOf(scope, uri);
-        const at = path === null ? null : scope === "user" ? { user: "", path } : project ? { project, path } : null;
-        return { nickname, scope, count: counts.get(nickname) ?? 0, at };
+        return { nickname, scope, count: counts.get(nickname) ?? 0, at: path === null ? null : this.at(scope, path, project) };
       });
     const official = [...this.names].flatMap(([kicad, nicknames]) => nicknames.map((nickname): ListedLibrary => ({ nickname, scope: "official", count: counts.get(nickname) ?? 0, at: { kicad } })));
-    const rank = { project: 0, user: 1, official: 2 };
-    return [...own, ...official].sort((a, b) => rank[a.scope] - rank[b.scope] || a.nickname.localeCompare(b.nickname));
+    return [...own, ...official].sort((a, b) => RANK[a.scope] - RANK[b.scope] || a.nickname.localeCompare(b.nickname));
   }
 
   /** The parts of the library @a nickname, as they are listed. */
@@ -396,8 +523,7 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
         const score = words.reduce((s, w) => s + (name.toLowerCase() === w ? 8 : id.includes(w) ? 3 : 1), 0);
         out.push({ row, scope: rows === this.ownRows ? (this.own.get(lib)?.scope ?? "user") : "official", score });
       }
-    const rank = { project: 0, user: 1, official: 2 };
-    out.sort((a, b) => b.score - a.score || rank[a.scope] - rank[b.scope] || a.row[1].length - b.row[1].length || a.row[1].localeCompare(b.row[1]));
+    out.sort((a, b) => b.score - a.score || RANK[a.scope] - RANK[b.scope] || a.row[1].length - b.row[1].length || a.row[1].localeCompare(b.row[1]));
     return out.slice(0, limit);
   }
 
@@ -405,7 +531,8 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
   async nicknames(at: LibraryAt): Promise<string[]> {
     if (this.read !== this.libraries.version || this.read < 0) await this.refresh();
     if ("kicad" in at) return this.names.get(at.kicad) ?? [];
-    const scope = "project" in at ? "project" : "user";
+    if ("org" in at && at.org !== this.libraries.orgSlug) return [];
+    const scope = "project" in at ? "project" : "org" in at ? "org" : "user";
     return [...this.own].filter(([, l]) => l.scope === scope && pathOf(scope, l.uri) === at.path).map(([nickname]) => nickname);
   }
 
@@ -415,7 +542,7 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
     const r = await this.core.request("sharedcopper.libs.v1.Find", { kind: this.kind, nickname });
     if (!r.ok) return null;
     if (r.official) return pages.kicad(r.official, name);
-    const scope = r.scope === "project" ? "project" : "user";
+    const scope = r.scope as LibrarySide;
     const path = pathOf(scope, r.uri!);
     return path && pages[scope](path, name);
   }

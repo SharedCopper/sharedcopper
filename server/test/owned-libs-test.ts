@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Each user's own libraries (server/src/user-libs.ts, plans/library-tables.md), on a fresh database, without the core:
+// Each user's own libraries and each organization's (server/src/owned-libs.ts, plans/library-tables.md), on a fresh
+// database, without the core:
 //
 //  - files added, replaced and removed, read back, one user's never another's; a blob no file is any more goes
 //  - `expect`: a save made from files that changed since is a 409 and saves nothing; two saves at once run in turn
 //  - only library tables, the switches and library files, by clean paths
 //  - their bytes count in the user's personal org, and go with the account
+//  - an organization's are nobody's own, count in it, and are read by everyone with a role in it or in a folder of it,
+//    changed by its editors and owners, and nothing to anyone else
 //  - a project's design block libraries: their sheets and layouts are library files, not the project's sheets and board
 //
-//   node --test server/test/user-libs-test.ts
+//   node --test server/test/owned-libs-test.ts
 
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { Access, type Viewer } from "../src/access.ts";
 import { AccountsDb } from "../src/accounts-db.ts";
 import { FsBlobStore, sha256 } from "../src/blobs.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
@@ -22,13 +26,14 @@ import * as t from "../src/db/schema.ts";
 import { ImportError } from "../src/import.ts";
 import { kindOf, selectProject } from "../src/projects.ts";
 import { NO_LIMITS, QuotaError, Quotas } from "../src/quotas.ts";
-import { isUserLibraryPath, UserLibraries } from "../src/user-libs.ts";
+import { isOwnedLibraryPath, OwnedLibraries } from "../src/owned-libs.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "sc-user-libs-"));
+const dir = mkdtempSync(join(tmpdir(), "sc-owned-libs-"));
 const meta = new MetaDb(join(dir, DB_FILE));
 const accounts = new AccountsDb(meta);
 const blobs = new FsBlobStore(dir);
-const libs = new UserLibraries({ accounts, blobs });
+const libs = new OwnedLibraries({ kind: "user", accounts, blobs });
+const orgLibs = new OwnedLibraries({ kind: "org", accounts, blobs });
 
 async function user(slug: string) {
   const userId = `user-${slug}`;
@@ -78,7 +83,8 @@ test("expect: what changed since is a 409, and saves nothing", async () => {
 });
 
 test("paths: library tables, switches and library files only", async () => {
-  for (const p of ["sym-lib-table", "fp-lib-table", "design-block-lib-table", "overrides.json", "libs/A.kicad_sym", "libs/R&D µ.pretty/R 0402.kicad_mod", "libs/B µ.kicad_blocks/Buck 5V.kicad_block/Buck 5V.kicad_sch", "libs/B.kicad_blocks/Buck.kicad_block/Buck.json"]) assert.ok(isUserLibraryPath(p), p);
+  for (const p of ["sym-lib-table", "fp-lib-table", "design-block-lib-table", "overrides.json", "libs/A.kicad_sym", "libs/R&D µ.pretty/R 0402.kicad_mod", "libs/B µ.kicad_blocks/Buck 5V.kicad_block/Buck 5V.kicad_sch", "libs/B.kicad_blocks/Buck.kicad_block/Buck.json"]) assert.ok(isOwnedLibraryPath("user", p), p);
+  assert.ok(!isOwnedLibraryPath("org", "overrides.json"));
   const { userId } = await user("paths");
   for (const p of ["../x.kicad_sym", "libs/../sym-lib-table", "/sym-lib-table", "libs\\A.kicad_sym", "libs/a/A.kicad_sym", "libs/A.txt", "libs/.pretty/../A.kicad_sym", "x/sym-lib-table", "A.kicad_sym", "libs/A.pretty/B/C.kicad_mod", "libs/~A.kicad_sym", "libs/B.kicad_blocks/Buck.kicad_block/Other.kicad_sch", "libs/B.kicad_blocks/Buck.kicad_block/Buck.kicad_pro", "libs/x/B.kicad_blocks/Buck.kicad_block/Buck.json", "libs/Buck.kicad_block/Buck.json"])
     await assert.rejects(libs.save(userId, { files: files({ "libs/Good.kicad_sym": "x", [p]: "x" }) }), refused(400, /isn't a library table or a library file/), p);
@@ -108,4 +114,32 @@ test("storage: in the personal org, gone with the account", async () => {
   await assert.rejects(q.checkStorage(org, 2), (e) => e instanceof QuotaError && e.quota === "storageBytes");
   await accounts.deleteUser(userId);
   assert.deepEqual(await libs.files(userId), []);
+});
+
+test("an organization's: its own, and who may read and change them", async () => {
+  const org = "org-shared";
+  meta.drizzle.insert(t.organization).values({ id: org, name: "Shared", slug: "shared", createdAt: new Date() }).run();
+  const people = Object.fromEntries(await Promise.all(["owner", "editor", "viewer", "guest", "outsider"].map(async (n) => [n, await user(`shared-${n}`)] as const)));
+  for (const role of ["owner", "editor", "viewer"] as const) await accounts.setMember(org, people[role].userId, role);
+  const folder = await accounts.createFolder({ orgId: org, name: "Customer" });
+  await accounts.setFolderMember(folder.id, people.guest.userId, "editor");
+
+  await orgLibs.save(org, { files: files({ "sym-lib-table": "team", "libs/Team.kicad_sym": "1234567" }) });
+  await libs.save(people.owner.userId, { files: files({ "sym-lib-table": "mine" }) });
+  assert.deepEqual((await orgLibs.files(org)).map((f) => f.path), ["libs/Team.kicad_sym", "sym-lib-table"]);
+  assert.deepEqual((await orgLibs.contents(org, (p) => p === "sym-lib-table")).map((f) => f.text ?? null), [null, "team"]);
+  assert.equal(await text(people.owner.userId, "sym-lib-table"), "mine");
+  assert.equal((await blobs.list(`orgs/${org}/blobs/`)).length, 2);
+  await assert.rejects(orgLibs.save(org, { files: files({ "overrides.json": "{}" }) }), refused(400, /isn't a library table or a library file/));
+  await assert.rejects(orgLibs.save(org, { files: files({ "sym-lib-table": "x" }), expect: { "sym-lib-table": null } }), refused(409, /organization's libraries changed/));
+
+  const q = new Quotas({ limits: { ...NO_LIMITS, storageBytes: 20 }, accounts, db: meta, meter: { bytes: async () => 0 }, inUse: () => [], docRepo: () => null });
+  assert.equal(await q.storage(org), 11);
+  assert.equal(await q.storage(people.owner.org), 4);
+
+  const access = new Access(accounts, { publicRepos: true });
+  const level = (who: string, admin = false) => access.librariesLevel({ userId: people[who].userId, name: who, admin, via: "session" } satisfies Viewer, org);
+  assert.deepEqual(await Promise.all(["owner", "editor", "viewer", "guest", "outsider"].map((w) => level(w))), ["admin", "write", "read", "read", null]);
+  assert.equal(await level("outsider", true), "read");
+  assert.equal(await access.librariesLevel(null, org), null);
 });

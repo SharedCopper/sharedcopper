@@ -468,6 +468,7 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
   const info: RepoInfo = {
     id: repo.id,
     org: name.org,
+    sharedOrg: !(await d.accounts.orgById(repo.orgId))?.personalOf,
     folder: name.folder,
     slug: name.repo,
     path: name.path,
