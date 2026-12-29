@@ -1581,6 +1581,42 @@ export interface UpdateSchematicResult extends EditResult {
   report?: ReportLine[];
 }
 
+/** Reannotate by Position (core-harness/src/board_reannotate.h). Lengths in nm; a start of 0 goes on from the front. */
+export interface ReannotateOptions {
+  along?: "rows" | "columns";
+  corner?: "topLeft" | "topRight" | "bottomLeft" | "bottomRight";
+  by?: "footprint" | "reference";
+  grid?: number;
+  scope?: "all" | "front" | "back" | "selection";
+  kiids?: string[];
+  skipLocked?: boolean;
+  /** Prefixes, or patterns that end in *, separated by spaces or commas. */
+  skip?: string;
+  frontStart?: number;
+  backStart?: number;
+  frontPrefix?: string;
+  backPrefix?: string;
+  removeFrontPrefix?: boolean;
+  removeBackPrefix?: boolean;
+}
+export interface ReannotateResult extends EditResult {
+  /** In the order the parts are numbered. */
+  changes: { kiid: string; from: string; to: string; front: boolean }[];
+  /** The parts in scope. */
+  parts: number;
+  /** Parts whose reference has no number. */
+  bad: number;
+  /** Parts on reused sheets that keep their reference, as the sheet's suffix can't be told. */
+  unknownSuffix: number;
+  /** Refused: references that more than one part would have. */
+  duplicates?: string[];
+  /** The schematic's own ops, and why it could not follow. */
+  schOps?: CapturedOp[];
+  schError?: string;
+  /** Nets whose class changed with their name, or why the board's nets keep theirs. */
+  notes?: string[];
+}
+
 /** A symbol in Assign Footprints' list (CvPcb's, core-harness/src/cvpcb.h). */
 export interface CvpcbSymbol {
   ref: string;
@@ -4010,6 +4046,8 @@ export interface Requests extends GerberRequests {
   "sharedcopper.project.v1.UpdatePcb": [{ options: Partial<UpdatePcbOptions>; dryRun: boolean }, UpdatePcbResult];
   "sharedcopper.project.v1.UpdateSchematicDefaults": [Record<string, never>, UpdateSchematicOptions];
   "sharedcopper.project.v1.UpdateSchematic": [{ options: Partial<UpdateSchematicOptions>; dryRun: boolean }, UpdateSchematicResult];
+  /** pcbnew's Geographical Reannotate; with `follow`, the schematic's references too (its ops as `schOps`). */
+  "sharedcopper.project.v1.Reannotate": [{ options: ReannotateOptions; dryRun: boolean; follow: boolean }, ReannotateResult];
   /** Pin swaps by the autorouter (core-harness/src/project_swap.h): what the schematic's Swap fields allow, and the
    *  schematic following `swapped`, whose routes are on the board as `ops` (`ops` back: with its nets' new names). */
   "sharedcopper.project.v1.Swaps": [Record<string, never>, { ok: boolean; error?: string; swaps?: AutorouteSwap[]; notes?: string[] }];

@@ -143,6 +143,31 @@ std::string SHAREDCOPPER::SchUpdateFromPcbDefaults()
 }
 
 
+std::string SHAREDCOPPER::SchReferences( int aSch )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    SCH_REFERENCE_LIST refs;
+    sch->Hierarchy().GetSymbols( refs, SYMBOL_FILTER_NON_POWER, true );
+
+    json symbols = json::array();
+
+    for( unsigned ii = 0; ii < refs.GetCount(); ii++ )
+    {
+        const SCH_SHEET_PATH& sheet = refs[ii].GetSheetPath();
+        const SCH_SYMBOL*     symbol = refs[ii].GetSymbol();
+
+        symbols.push_back( { { "path", utf8( sheet.PathAsString() + symbol->m_Uuid.AsString() ) },
+                             { "ref", utf8( symbol->GetRef( &sheet ) ) } } );
+    }
+
+    return json( { { "suffixes", sch->FormatRefSuffixes() }, { "symbols", symbols } } ).dump();
+}
+
+
 std::string SHAREDCOPPER::SchUpdateFromPcb( int aSch, const std::string& aPcbNetlist, const std::string& aOptsJson,
                                             bool aDryRun )
 {

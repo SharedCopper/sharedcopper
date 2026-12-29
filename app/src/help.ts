@@ -23,6 +23,7 @@ export const HELP = {
   "net-colors": "board-editor#net-colors-and-the-ratsnest",
   teardrops: "board-editor#edit-teardrops",
   cleanup: "board-editor#cleanup-tracks-and-vias",
+  reannotate: "board-editor#numbering-parts-by-position",
   "board-setup": "board-editor#board-setup",
   "page-settings": "board-editor#page-settings",
   "preview-page": "drawing-sheets#try-it-on-another-page",

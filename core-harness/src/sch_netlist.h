@@ -38,6 +38,10 @@ std::string SchUpdateFromPcbDefaults();
 std::string SchUpdateFromPcb( int aSch, const std::string& aPcbNetlist, const std::string& aOptsJson,
                               bool aDryRun );
 
+/// What renumbering the board's parts needs to know of the schematic (board_reannotate.h): {"suffixes": SCHEMATIC::
+/// FormatRefSuffixes(), "symbols": [{"path" (as a footprint's), "ref"}] (each unit on each sheet)}.
+std::string SchReferences( int aSch );
+
 /// eeschema's side of CvPcb's Apply (MAIL_ASSIGN_FOOTPRINTS): SCH_EDITOR_CONTROL::AssignFootprints()
 /// on CvPcb's netlist (NETLIST::FormatCvpcbNetlist()), one op group. {"ok", "ops", "changed"}.
 std::string SchAssignFootprints( int aSch, const std::string& aCvpcbNetlist );

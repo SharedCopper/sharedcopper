@@ -179,6 +179,8 @@ function inverse(op: CapturedOp, exists: boolean): ApplyOp | null {
  * redo) stacks now.
  */
 interface Pair {
+  /** What the edit did, for messages ("pin swaps"). */
+  what: string;
   board: { session: CollabSession; ops: CapturedOp[] };
   schematic: { session: CollabSession; ops: CapturedOp[] };
 }
@@ -777,8 +779,8 @@ export class CollabSession {
       };
       const there = other.session.kind === "schematic" ? "schematic" : "board";
       if (!last(other))
-        return refuse(`Can't ${origin}: this also ${origin === "undo" ? "reverts" : "repeats"} pin swaps on the ${there}, which you edited afterward. ${origin === "undo" ? "Undo" : "Redo"} those ${there} edits first.`);
-      if (halves.some((h) => h.session.dragging || h.session.readOnly || h.session.ended)) return refuse(`Can't ${origin} the pin swaps: the board and the schematic must both be editable.`);
+        return refuse(`Can't ${origin}: this also ${origin === "undo" ? "reverts" : "repeats"} ${pair.what} on the ${there}, which you edited afterward. ${origin === "undo" ? "Undo" : "Redo"} those ${there} edits first.`);
+      if (halves.some((h) => h.session.dragging || h.session.readOnly || h.session.ended)) return refuse(`Can't ${origin} the ${pair.what}: the board and the schematic must both be editable.`);
       const back = origin === "undo" ? "redo" : "undo";
       for (const [i, h] of halves.entries()) {
         const { session } = h;
@@ -796,10 +798,10 @@ export class CollabSession {
         pair.board.session.pairs.delete(pair.board.ops);
         pair.schematic.session.pairs.delete(pair.schematic.ops);
         if (i === 1 && !(await rest.session.invert(rest.session.stackOf(back), back)))
-          return refuse(`The schematic could not ${origin} the pin swaps, but the board did. Update one from the other.`);
+          return refuse(`The schematic could not ${origin} the ${pair.what}, but the board did. Update one from the other.`);
         rest.session.stackOf(origin).pop();
         rest.session.changed();
-        return refuse(`Couldn't ${origin} the pin swaps on the ${session.kind}, so nothing changed.`);
+        return refuse(`Couldn't ${origin} the ${pair.what} on the ${session.kind}, so nothing changed.`);
       }
       return true;
     });
@@ -817,11 +819,11 @@ export class CollabSession {
         if (stack.at(-1) !== other.ops || !(await session.invert(stack, origin))) continue;
         // (neither to be done again: the other document would not follow)
         session.stackOf(origin === "undo" ? "redo" : "undo").pop();
-        session.onNotice?.(`The server rejected the pin swaps on the ${this.kind}, so the ${session.kind} changes were reverted.`);
+        session.onNotice?.(`The server rejected the ${pair.what} on the ${this.kind}, so the ${session.kind} changes were reverted.`);
         session.changed();
         return;
       }
-      session.onNotice?.(`The server rejected the pin swaps on the ${this.kind}. Update it from the ${session.kind}.`);
+      session.onNotice?.(`The server rejected the ${pair.what} on the ${this.kind}. Update it from the ${session.kind}.`);
     });
   }
 
@@ -936,13 +938,7 @@ export class CollabSession {
         .request("sharedcopper.project.v1.FollowSwaps", { swapped: result.swapped, ops: routed.ops })
         .catch((e: unknown) => ({ ok: false as const, error: String(e) }));
       if (!r.ok) {
-        const back: ApplyOp[] = [];
-        for (const op of [...routed.ops].reverse()) {
-          const { state } = await this.core.request(this.api.stateOf, { kiid: op.kiid });
-          const inv = inverse(op, state !== null);
-          if (inv) back.push(inv);
-        }
-        const undone = await this.applyCore(back, false);
+        const undone = await this.takeBack(routed.ops);
         if (!undone.ok)
           return { ok: false, error: `couldn't apply the pin swaps to the schematic (${r.error}), and the routes could not be taken back (${undone.error}): reload the page` };
         return { ok: false, error: `couldn't apply the pin swaps to the schematic, so neither the board nor the schematic changed: ${r.error}` };
@@ -951,10 +947,52 @@ export class CollabSession {
       const ops = await this.refill(r.ops);
       const gid = this.commitLocal(ops, "edit", { doc: this.doc, seq: result.from, what: "Autoroute" });
       schematic.commitLocal(r.schOps, "edit", { doc: this.doc, seq: result.from, what: "Autoroute pin swaps" });
-      const pair: Pair = { board: { session: this, ops }, schematic: { session: schematic, ops: r.schOps } };
-      this.pairs.set(ops, pair);
-      schematic.pairs.set(r.schOps, pair);
+      this.pairUp("pin swaps", ops, schematic, r.schOps);
       return { ok: true, ops: ops.length, gid };
+    });
+  }
+
+  /** Take back @a ops, which only this copy has. */
+  private async takeBack(ops: CapturedOp[]) {
+    const back: ApplyOp[] = [];
+    for (const op of [...ops].reverse()) {
+      const { state } = await this.core.request(this.api.stateOf, { kiid: op.kiid });
+      const inv = inverse(op, state !== null);
+      if (inv) back.push(inv);
+    }
+    return this.applyCore(back, false);
+  }
+
+  /** Two groups just committed are one edit: they are undone and done again together. */
+  private pairUp(what: string, ops: CapturedOp[], schematic: CollabSession, schOps: CapturedOp[]) {
+    const pair: Pair = { what, board: { session: this, ops }, schematic: { session: schematic, ops: schOps } };
+    this.pairs.set(ops, pair);
+    schematic.pairs.set(schOps, pair);
+  }
+
+  /**
+   * An edit of the board that the schematic follows (`schOps`): one undo step of both. If the schematic can't
+   * (`schError`), the board's half is taken back. @a what: the edit in messages; @a source: what the
+   * schematic's history says it came from.
+   */
+  editBoth<R extends EditResult & { schOps?: CapturedOp[]; schError?: string }>(what: string, source: string, fn: () => Promise<R>): Promise<R> {
+    const { schematic } = this;
+    if (!schematic) return this.edit(fn);
+    return exclusiveBoth(this, schematic, async () => {
+      const refuse = (r: R, error: string): R => ({ ...r, ok: false, error, ops: [] });
+      const r = await fn();
+      if (!r.ok) return r;
+      if (r.schError) {
+        const undone = await this.takeBack(r.ops);
+        return refuse(r, undone.ok ? `The schematic could not follow, so nothing changed: ${r.schError}` : `The schematic could not follow (${r.schError}), and the board's changes could not be taken back. Reload the page.`);
+      }
+      const from: OpSource = { doc: this.doc, seq: this.serverSeq, what: source };
+      r.ops = await this.refill(r.ops);
+      this.commitLocal(r.ops, "edit");
+      if (!r.schOps?.length) return r;
+      schematic.commitLocal(r.schOps, "edit", from);
+      this.pairUp(what, r.ops, schematic, r.schOps);
+      return r;
     });
   }
 

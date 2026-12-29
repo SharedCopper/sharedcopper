@@ -4313,6 +4313,110 @@ dialog::backdrop {
   }
 }
 
+/* Reannotate by Position (reannotate-dialog.ts): the choices, and what they change beside them */
+.reannotate-dialog {
+  width: min(860px, 94vw);
+}
+
+.ra-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(230px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.ra-options {
+  display: grid;
+  gap: 12px;
+}
+
+.ra-result {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ra-summary {
+  margin: 0;
+  font-weight: 600;
+}
+
+.ra-list {
+  max-height: min(511px, 57vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: scroll;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.ra-list[hidden] {
+  display: none;
+}
+
+.ra-list li {
+  display: grid;
+  grid-template-columns: 5.5rem auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 4px 10px;
+}
+
+.ra-list li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ra-arrow,
+.ra-side {
+  color: var(--muted);
+}
+
+.ra-side {
+  font-size: 11.5px;
+}
+
+.ra-prefix,
+.ra-schematic {
+  display: grid;
+  gap: 4px;
+}
+
+.ra-prefix {
+  margin-top: 4px;
+}
+
+.ra-schematic p {
+  margin: 0;
+}
+
+.reannotate-dialog .dlg-row .entry {
+  flex: 1;
+}
+
+.reannotate-dialog .dlg-row .unit:empty {
+  display: none;
+}
+
+.ra-notes p {
+  margin: 0 0 6px;
+}
+
+@media (max-width: 720px) {
+  .ra-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ra-result {
+    position: static;
+  }
+
+  .ra-list {
+    max-height: 34vh;
+  }
+}
+
 /* Reference Image Properties (image-dialog.ts): the image buttons wrap; the queued changes are a short list */
 .image-actions {
   flex-wrap: wrap;

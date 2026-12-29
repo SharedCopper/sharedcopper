@@ -133,6 +133,7 @@
  *
  * The board's own tables, drill maps, and drill symbols (board_tables.h): placeBoardTable(h, json), addDrillMap(h, json),
  *   boardTableProperties(h, json), boardSetTableProperties(h, json), boardDrillSymbols(h)
+ * Reannotate by position (board_reannotate.h): boardReannotate(h, json, dryRun) -> {ok, changes, parts, bad, ops}
  * Barcode Properties (barcode_properties.h): boardBarcodeProperties(h, json), boardBarcodePreview(h, json),
  *   boardSetBarcodeProperties(h, json) -> ops
  * Zones (zones.h): listNets(h), zoneDefaults(h, layer), zoneInfo(h, kiid),
@@ -241,6 +242,7 @@
 #include "dimension_properties.h"
 #include "reference_image_properties.h"
 #include "barcode_properties.h"
+#include "board_reannotate.h"
 #include "board_tables.h"
 #include "pcb_exports.h"
 #include "saved_views.h"
@@ -898,6 +900,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editPositionRelative", &SHAREDCOPPER::EditPositionRelative );
     emscripten::function( "positionRelativeInfo", &SHAREDCOPPER::PositionRelativeInfo );
     emscripten::function( "editCreateArray", &SHAREDCOPPER::EditCreateArray );
+    emscripten::function( "boardReannotate", &SHAREDCOPPER::BoardReannotate );
     emscripten::function( "polarConvert", &SHAREDCOPPER::PolarConvert );
 
     emscripten::function( "listDecouplingLinks", &SHAREDCOPPER::ListDecouplingLinks );

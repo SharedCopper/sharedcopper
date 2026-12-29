@@ -46,6 +46,12 @@ std::string ProjectUpdateSchematicDefaults();
 /// "dryRun", "options", "report", "ops"} (one op group on the schematic).
 std::string ProjectUpdateSchematic( int aSch, int aBoard, const std::string& aOptsJson, bool aDryRun );
 
+/// After the board's references changed (@a aOpsJson: the op group that did it): the schematic takes them
+/// (ProjectUpdateSchematic() with @a aOptsJson), and the board's nets the names the schematic has for them
+/// then (project_nets.h). {"ok": true, "ops": the board's group with the new names in it, "schOps": the schematic's, "notes": [text]}, or
+/// {"ok": false, "error"} with the schematic as it was (taking the board's ops back is the caller's).
+std::string ProjectFollowReferences( int aBoard, int aSch, const std::string& aOptsJson, const std::string& aOpsJson );
+
 /// What Update Schematic from PCB with "relink" does to the board after the schematic
 /// (MAIL_PCB_UPDATE_LINKS): footprints linked to their symbols by reference, nothing replaced or
 /// deleted. {"ok", "report", "ops"} (one op group on the board).

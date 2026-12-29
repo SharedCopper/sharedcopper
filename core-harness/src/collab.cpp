@@ -467,6 +467,22 @@ std::unique_ptr<BOARD_ITEM> createFromState( BOARD* aBoard, const std::string& a
 }
 
 
+/// What reading a board file does for its zones (BOARD::CacheTriangulation()), for an item made from its state: the
+/// connectivity and the views use the fills' triangles.
+void triangulateFills( BOARD_ITEM& aItem )
+{
+    if( aItem.Type() == PCB_ZONE_T )
+    {
+        static_cast<ZONE&>( aItem ).CacheTriangulation();
+    }
+    else if( aItem.Type() == PCB_FOOTPRINT_T )
+    {
+        for( ZONE* zone : static_cast<FOOTPRINT&>( aItem ).Zones() )
+            zone->CacheTriangulation();
+    }
+}
+
+
 bool isGrouping( KICAD_T aType )
 {
     return aType == PCB_GROUP_T || aType == PCB_GENERATOR_T;
@@ -1675,6 +1691,10 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         {
             return errorJson( "unknown op kind '" + p.kind + "'", i );
         }
+
+        // A fill comes as outlines only, and what it joins is found through its triangles
+        if( p.item )
+            triangulateFills( *p.item );
 
         prepared.push_back( std::move( p ) );
     }

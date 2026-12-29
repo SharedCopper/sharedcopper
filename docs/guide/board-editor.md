@@ -601,6 +601,30 @@ Open placement tools from the toolbar's **Arrange** menu or by right-clicking a 
   Choose **Duplicate selection** or **Arrange selection**, and choose **Keep existing reference designators** or
   **Assign unique reference designators**.
 
+### Numbering parts by position
+
+Choose **Reannotate by Position…** in the **⋯** menu to number the parts by where they are, so that R1, R2, and R3 are easy
+to find on the finished board. Each kind of part (R, C, U) is numbered on its own. The dialog lists every change as you
+adjust the options, and nothing changes until you click **Renumber**.
+
+- **Parts**: all of them, one side, or only the ones you selected first. A part that isn't included keeps its reference,
+  and no other part gets it.
+- **Number along** rows or columns, **Start at** any corner (as seen from each side), and **Sort by** the part's position
+  or its reference text's.
+- **Round positions to**: parts whose positions round to the same line count as one row or column. Enter a larger length
+  if parts in one row are split up, and a smaller one if separate rows are mixed.
+- **Front starts at** and **Back starts at** set the first number on each side. Leave **Back starts at** blank to continue
+  after the front.
+- **Front prefix** and **Back prefix** put text such as `F_` before each reference on that side. Turn on **Remove this
+  prefix** to take it off the references that have it.
+- **Leave alone**: enter kinds of parts (`J, TP`) or patterns (`R1*`) in **References**, or turn on **Locked parts**.
+  These parts keep their references, and no other part gets them.
+
+**Update the schematic too** gives the symbols the same references in the same step, and one undo reverts both. Nets
+without a label are named after a part's pin (`Net-(D10-K)`), so their names change along with the references. A
+reference that only the schematic uses, for a part that isn't on the board, is never given out. If you turn this off, run
+**Update Schematic from PCB** afterward.
+
 ## Drawing graphic shapes and editing handles
 
 Click **Draw** in the toolbar to choose **Draw Lines** (`Ctrl+Shift+L`), **Draw Arcs** (`Ctrl+Shift+A`), **Draw

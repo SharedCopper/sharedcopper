@@ -364,13 +364,18 @@ Pin and gate swaps belong to the router's thread.
 - All of them go on a layer for drawings or comments, never on copper or silkscreen by accident, and that layer is shown.
 - **Drill symbols are kept when holes change**, KiCad's default. The edit that brings a new kind of hole to a board with a drill chart or map records its symbol in the same undo step.
 - KiCad's Drill Groups dialog is "Drill Symbols" here, as choosing them is what it's for. What makes a group stays in Board Setup > Drill Chart, with a button that leads there.
+- **Reannotate by Position takes the schematic along**, on by default, as one undo step of both. KiCad leaves that to Update Schematic from PCB. Nets without a label are named after a pin, so the board's nets take the schematic's new names in the same step (`project_nets.h`, shared with pin swaps).
+- Its dialog lists the new references as the choices change, in place of KiCad's report. A reference that only the schematic uses isn't given out.
 - Zone tools, thieving, and placement rule areas were already there. Repeat Layout has KiCad patch 0162 to build on.
 
 ### Steps in 9c4
 
 - [x] a: board characteristics, stackup table, drill chart, drill map, drill symbols: core, page, guide, a core test (`board-tables-smoke`), a browser test (`board-tables`), gate steps
-- [ ] a: Gemini review
-- [ ] b: geographical reannotation, append a board, settings from another board
+- [x] a: Gemini review. 12 of 13 points taken as they are, one in other words
+- [x] b1: Reannotate by Position (KiCad patch 0184): core, dialog, guide, a core test (`board-reannotate-smoke`), a browser test (`board-reannotate`), gate steps
+- [x] b1: Gemini review
+- [ ] b2: append a board
+- [ ] b3: settings from another board
 - [ ] c: Repeat Layout
 - [ ] d: Edit Teardrops' remaining options
 - [ ] e: VRML and IDF export, bounding boxes, missing model markers, courtyard conflicts during moves
@@ -379,6 +384,7 @@ Pin and gate swaps belong to the router's thread.
 ## Findings
 
 - The first whole-branch gate (`all1`, on `b0899f3a`, so M12 e/f, M13, M14, M17, M16, 9a, and 9b) found gaps in the checks themselves: `convert` compared schematics byte for byte, though KiCad's importers order them by memory address (now `canon-project.py`); its DipTrace sample loses connections in KiCad's importer (`ISSUES.md`); `import-graphics` has the same order question in one DXF; the board setup oracle didn't know the page settings piece; `library-tables` expected design block libraries in the wrong order.
+- **Another copy of a board showed connections as unrouted after a zone was refilled** (39 on KiCad's `pic_programmer` demo): a fill arrives as outlines, and KiCad finds what it joins through its triangles, which only reading a file made. Also after an undo. It is older than this branch. `collabApply` now makes them; `board-reannotate-smoke` compares the copies' unrouted connections.
 - KiCad's 90° angle mode doesn't reach its edit handles: `Is45Limited()` is true for it too, and `PCB_POINT_EDITOR` asks `Is45Limited() ? 45.0 : 90.0`. It doesn't matter here, as handles stay free.
 - KiCad's snap-line manager also offers the line of a shown alignment guide as a point to snap to, above the alignments themselves. A move at any angle clears its directions, as `EDIT_TOOL` does.
 - Five core tests counted a failed check as passed when its details had `ok: true` in them (collab, mcad, router, tuning, zones). Fixed; none had hidden a failure.
@@ -391,7 +397,7 @@ Pin and gate swaps belong to the router's thread.
 - A Zoom to Fit right after a panel came or went fitted the canvas's old size. `BoardView.fit()` now tells the Worker the size first; the board editor has it too.
 - KiCad's reader ignores a chosen drill format when the file's header gives the units, so Drill File Format is offered only for what a file leaves out.
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
-- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0183 is the last patch).
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0184 is the last patch).
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.

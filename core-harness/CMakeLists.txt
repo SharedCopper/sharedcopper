@@ -327,6 +327,7 @@ add_library( core_harness_common STATIC
     src/point_edit.cpp
     src/project_decoupling.cpp
     src/project_libs.cpp
+    src/project_nets.cpp
     src/project_swap.cpp
     src/project_sync.cpp
     src/constraint_steps.cpp
@@ -339,6 +340,7 @@ add_library( core_harness_common STATIC
     src/reference_image_properties.cpp
     src/barcode_properties.cpp
     src/board_tables.cpp
+    src/board_reannotate.cpp
     src/via_stitch.cpp
     src/track_edit.cpp
     src/board_commands.cpp

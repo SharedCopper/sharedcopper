@@ -5,6 +5,7 @@
  */
 
 #include "project_sync.h"
+#include "project_nets.h"
 #include "project_libs.h"
 #include "capture.h"
 #include "footprints.h"
@@ -296,6 +297,95 @@ std::string SHAREDCOPPER::ProjectUpdateSchematic( int aSch, int aBoard, const st
 
     // BACK_ANNOTATE::FetchNetlistFromPCB(): the board editor's answer to MAIL_PCB_GET_NETLIST
     return SchUpdateFromPcb( aSch, FormatBoardNetlist( board ), aOptsJson, aDryRun );
+}
+
+
+std::string SHAREDCOPPER::ProjectFollowReferences( int aBoard, int aSch, const std::string& aOptsJson,
+                                                   const std::string& aOpsJson )
+{
+    const json ops = json::parse( aOpsJson, nullptr, false );
+
+    if( !GetBoard( aBoard ) || !GetToolManager( aBoard ) || !ops.is_array() )
+        return errorReply( "bad board handle" ).dump();
+
+    const wxString                notAnnotated = wxS( "The schematic is not fully annotated." );
+    std::map<wxString, SCH_PART>  partsBefore, partsAfter;
+    std::map<PAD_ID, wxString>    before;
+
+    try
+    {
+        before = SchematicPadNets( aSch, notAnnotated, &partsBefore );
+    }
+    catch( const std::exception& e )
+    {
+        return errorReply( e.what() ).dump();
+    }
+
+    json sch = json::parse( ProjectUpdateSchematic( aSch, aBoard, aOptsJson, false ) );
+
+    if( !sch.value( "ok", false ) )
+        return errorReply( sch.value( "error", "refused" ) ).dump();
+
+    json reply = { { "ok", true }, { "ops", ops }, { "schOps", sch["ops"] }, { "notes", json::array() } };
+
+    if( sch["ops"].empty() )
+        return reply.dump();
+
+    try
+    {
+        const std::map<PAD_ID, wxString> after = SchematicPadNets( aSch, notAnnotated, &partsAfter );
+
+        // A part is what its symbols are (any of its units): what it was called
+        std::map<KIID_PATH, wxString>                was;
+        std::map<wxString, wxString>                 oldRef;
+        std::map<PAD_ID, PAD_ID>                     cameFrom;
+
+        auto symbolsOf = []( const SCH_PART& aPart )
+        {
+            std::vector<KIID_PATH> paths;
+
+            for( const KIID& symbol : aPart.symbols )
+            {
+                KIID_PATH path = aPart.sheet;
+                path.push_back( symbol );
+                paths.push_back( path );
+            }
+
+            return paths;
+        };
+
+        for( const auto& [ref, part] : partsBefore )
+        {
+            for( const KIID_PATH& path : symbolsOf( part ) )
+                was[path] = ref;
+        }
+
+        for( const auto& [ref, part] : partsAfter )
+        {
+            for( const KIID_PATH& path : symbolsOf( part ) )
+            {
+                if( auto it = was.find( path ); it != was.end() )
+                    oldRef[ref] = it->second;
+            }
+        }
+
+        for( const auto& [pad, net] : after )
+        {
+            if( auto it = oldRef.find( pad.first ); it != oldRef.end() )
+                cameFrom[pad] = { it->second, pad.second };
+        }
+
+        const json names = RenameBoardNets( aBoard, RenamedNets( before, after, cameFrom ), {}, {}, _( "Annotation" ),
+                                            reply["notes"] );
+        reply["ops"] = MergeOpGroups( aBoard, { ops, names } );
+    }
+    catch( const std::runtime_error& e )
+    {
+        // (the references stand on both; Update PCB from Schematic names the nets)
+        reply["notes"].push_back( "The board's nets keep their names, as " + std::string( e.what() ) + "." );
+    }
+
+    return reply.dump();
 }
 
 

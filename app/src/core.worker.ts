@@ -73,6 +73,7 @@ import type {
   UpdatePcbResult,
   UpdateSchematicOptions,
   UpdateSchematicResult,
+  ReannotateResult,
   ViewerOptions,
 } from "./protocol";
 import type { PcbDrcReport } from "./collab/protocol";
@@ -266,6 +267,9 @@ interface KiCadCore extends CanvasCore {
   projectUpdateSchematicDefaults(): string;
   projectUpdateSchematic(sch: number, board: number, optsJson: string, dryRun: boolean): string;
   projectRelinkFootprints(board: number, sch: number, libRoot: string): string;
+  boardReannotate(board: number, optsJson: string, dryRun: boolean): string;
+  schReferences(sch: number): string;
+  projectFollowReferences(board: number, sch: number, optsJson: string, opsJson: string): string;
   cvpcbSetFootprintInfo(json: string): string;
   cvpcbSymbols(sch: number, libRoot: string, allowDuplicateSheetNames: boolean): string;
   cvpcbFootprints(sch: number, requestJson: string): string;
@@ -1345,6 +1349,28 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.project.v1.UpdateSchematic"({ options, dryRun }) {
     const r = schEdit<UpdateSchematicResult>((c, s) => c.projectUpdateSchematic(s, needBoard(), JSON.stringify(options), dryRun));
     return { ...r, ops: r.ops ?? [] };
+  },
+  "sharedcopper.project.v1.Reannotate"({ options, dryRun, follow }) {
+    const schematic = sch ? JSON.parse(need().schReferences(sch)) : undefined;
+    const opts = JSON.stringify({ ...options, schematic });
+    const none = { changes: [], parts: 0, bad: 0, unknownSuffix: 0, ops: [] };
+    const r: ReannotateResult = { ...none, ...edit<ReannotateResult>((c, b) => c.boardReannotate(b, opts, dryRun)) };
+    if (!follow || dryRun || !r.ok || !r.ops.length) return r;
+    // The board's references into the schematic, and nothing else
+    const only: UpdateSchematicOptions = {
+      relink: false,
+      processReferences: true,
+      processFootprints: false,
+      processValues: false,
+      processNetNames: false,
+      processAttributes: false,
+      processOtherFields: false,
+      preferUnitSwaps: false,
+      preferPinSwaps: false,
+    };
+    const s = edit<ReannotateResult>((c, b) => JSON.stringify(schEdit((_, h) => c.projectFollowReferences(b, h, JSON.stringify(only), JSON.stringify(r.ops)))));
+    if (!s.ok) return { ...r, schOps: [], schError: s.error ?? "refused" };
+    return { ...r, ops: s.ops, schOps: s.schOps, notes: s.notes };
   },
   "sharedcopper.project.v1.Swaps"() {
     return JSON.parse(need().projectSwaps(needBoard(), needSch()));

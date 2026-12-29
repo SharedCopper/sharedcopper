@@ -87,7 +87,8 @@
  * Schematic from PCB on a project's board and schematic): projectUpdatePcbDefaults(),
  *   projectFootprintLibs(sch, libRoot), projectUpdatePcb(h, sch, libRoot, optsJson, dryRun) -> ops on
  *   the board, projectUpdateSchematicDefaults(), projectUpdateSchematic(sch, h, optsJson, dryRun) ->
- *   ops on the schematic, projectRelinkFootprints(h, sch, libRoot) -> ops on the board
+ *   ops on the schematic, projectRelinkFootprints(h, sch, libRoot) -> ops on the board,
+ *   projectFollowReferences(h, sch, optsJson, opsJson) -> ops on both
  *
  * Pin swaps by the autorouter (project_swap.h): projectSwaps(h, sch) -> what the schematic's Swap fields
  *   allow, projectFollowSwaps(h, sch, json) -> ops on the board and on the schematic
@@ -127,6 +128,7 @@
 #include "sch_find.h"
 #include "sch_groups.h"
 #include "sch_images.h"
+#include "sch_netlist.h"
 #include "sch_hierarchy.h"
 #include "sch_page.h"
 #include "sch_points.h"
@@ -449,6 +451,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "projectUpdatePcb", &SHAREDCOPPER::ProjectUpdatePcb );
     emscripten::function( "projectUpdateSchematicDefaults", &SHAREDCOPPER::ProjectUpdateSchematicDefaults );
     emscripten::function( "projectUpdateSchematic", &SHAREDCOPPER::ProjectUpdateSchematic );
+    emscripten::function( "projectFollowReferences", &SHAREDCOPPER::ProjectFollowReferences );
+    emscripten::function( "schReferences", &SHAREDCOPPER::SchReferences );
     emscripten::function( "projectRelinkFootprints", &SHAREDCOPPER::ProjectRelinkFootprints );
     // Pin swaps by the autorouter (project_swap.h)
     emscripten::function( "projectSwaps", &SHAREDCOPPER::ProjectSwaps );

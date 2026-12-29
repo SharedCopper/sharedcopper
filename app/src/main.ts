@@ -28,6 +28,7 @@ import type { FabOutputsDialog } from "./collab/fab-outputs";
 import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
 import type { TrackViaDialog } from "./collab/track-via-dialog";
 import type { CleanupDialog } from "./collab/cleanup-dialog";
+import type { ReannotateDialog } from "./collab/reannotate-dialog";
 import type { BoardFindPanel } from "./collab/find-panel";
 import type { ConstraintsPanel } from "./collab/constraints-panel";
 import type { NetInspectorPanel } from "./collab/net-inspector";
@@ -1018,6 +1019,7 @@ const collabPage: CollabPage = {
   footprintLibraryPages: () => libraryPages("footprints", feedbackProject?.id),
   projectId: () => feedbackProject?.id,
   projectSheets,
+  hasSchematic: () => !!feedbackProject?.sheets.length,
   manageBlockLibraries: () => manageLibraries?.("block"),
   layerVisibility,
   applyLayerVisibility,
@@ -1076,6 +1078,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   textGraphics = api.textGraphics;
   trackVia = api.trackVia;
   cleanup = api.cleanup;
+  reannotate = api.reannotate;
   teardrops = api.teardrops;
   boardSetup = api.boardSetup;
   pageSettings = api.pageSettings;
@@ -1144,6 +1147,7 @@ let fabOutputs: FabOutputsDialog | null = null;
 let textGraphics: TextGraphicsDialog | null = null;
 let trackVia: TrackViaDialog | null = null;
 let cleanup: CleanupDialog | null = null;
+let reannotate: ReannotateDialog | null = null;
 let teardrops: TeardropsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
 let pageSettings: PageSettingsDialog | null = null;
@@ -1204,6 +1208,7 @@ function openDocMenu() {
         ...(teardrops ? [{ id: "teardrops", label: "Edit Teardrops…" }] : []),
         ...(cleanup ? [{ id: "cleanup", label: "Cleanup Tracks & Vias…" }] : []),
         ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
+        ...(reannotate ? [{ id: "reannotate", label: "Reannotate by Position…" }] : []),
         ...(placementAreas ? [{ id: "placement-areas", label: "Generate Placement Rule Areas…" }] : []),
       ],
       [
@@ -1259,6 +1264,7 @@ function openDocMenu() {
       else if (id === "track-via") void trackVia?.open();
       else if (id === "teardrops") void teardrops?.open();
       else if (id === "cleanup") void cleanup?.open();
+      else if (id === "reannotate") void reannotate?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
       else if (id === "export-3d") void openExport3d();
       else if (id === "mcad") mcad?.openLink();

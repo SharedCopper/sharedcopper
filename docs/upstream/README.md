@@ -56,6 +56,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0183** Lines drawn while automatic constraints are on get a horizontal or vertical constraint whenever an angle mode is
   set, which reads the mode as a choice made for these lines. The patch leaves that out for a program without a frame,
   whose default may be 45°. KiCad's own lines are as before.
+- **0184** Geographical Reannotate rounds a position between half a grid step and one step left of or above the origin to
+  the other side of it, so a part there is numbered as if it were one row or column further on. The patch also makes its
+  sort stable and commits only the footprints whose reference changes.
 - **0118** A zone fill recomputes every via's and pad's conditional flashing outside its commit: undoing the fill
   leaves the flashing it set, and the commit's consumers never see the change.
 - **0124** `kicad-cli pcb export stats --format json` under `LC_ALL=C` (a container's default) writes every area as
@@ -212,7 +215,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   Create from Selection, Swap, and Mirror as functions on items and a commit, out of the edit and conversion tools), 0179
   (the board selection tool's Select Connection, net, sheet, unconnected footprints, and Unroute actions as host steps, on
   the host's commit), 0181 (Trim Shape and Extend Line or Arc as host steps, their hover and preview in a class that
-  KiCad's own loop uses too), 0099 (the 3D model export job,
+  KiCad's own loop uses too), 0184 (Geographical Reannotate's numbering as a class with its own options, out of its
+  dialog, which keeps the controls and the report), 0099 (the 3D model export job,
   STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
   OpenCASCADE leaves all of it out), 0109 (the length tuning tools' loop as begin / event / end steps, as the
   drawing tools', so a host drives Tune Length, Diff Pair Length and Skew one event at a time; their info bar

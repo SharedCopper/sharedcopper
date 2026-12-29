@@ -36,6 +36,7 @@ import { TextGraphicsDialog } from "./text-graphics-dialog";
 import { TrackSizeDialog } from "./track-size-dialog";
 import { TrackViaDialog } from "./track-via-dialog";
 import { CleanupDialog } from "./cleanup-dialog";
+import { ReannotateDialog } from "./reannotate-dialog";
 import { TeardropsDialog } from "./teardrops-dialog";
 import { PageSettingsDialog, type ProjectSheets } from "../page-settings";
 import { PadActions, PadDialog } from "./pad-dialog";
@@ -149,6 +150,8 @@ export interface CollabPage {
   projectId(): string | undefined;
   /** Its drawing sheets (null: a board alone). */
   projectSheets(): ProjectSheets | null;
+  /** Is there a schematic in the board's project? */
+  hasSchematic(): boolean;
   /** Manage Design Block Libraries (nothing on a board alone). */
   manageBlockLibraries(): void;
   /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
@@ -1657,6 +1660,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     select: (kiids) => void tool.select(kiids),
     fillAll: () => fillAll(),
   });
+  // pcbnew's Geographical Reannotate (Tools menu; here the ⋯ menu): one step, with the schematic's half
+  const reannotate = new ReannotateDialog({
+    client: page.client,
+    session,
+    status: page.status,
+    // (a selection without parts is not one of parts)
+    selection: () => tool.selectedItems.filter((i) => i.class === "FOOTPRINT" || i.class === "PCB_GROUP").map((i) => i.kiid),
+    hasSchematic: page.hasSchematic,
+  });
   // pcbnew's Page Settings (File menu; here the ⋯ menu): one op group
   const pageSettings = new PageSettingsDialog("board", { client: page.client, session, status: page.status, project: page.projectSheets });
   // pcbnew's Edit Teardrops (Edit menu; here the ⋯ menu): one op group
@@ -2375,6 +2387,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     textGraphics,
     trackVia,
     cleanup,
+    reannotate,
     teardrops,
     padDialog,
     textDialog,
