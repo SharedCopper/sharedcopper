@@ -376,6 +376,8 @@ interface KiCadCore {
   schSelectionCancel(sch: number): string;
   schSelectionSet(sch: number, kiidsJson: string): string;
   schSelectionGet(sch: number): string;
+  schSelectionEnterGroup(sch: number): string;
+  schSelectionLeaveGroup(sch: number): string;
   schMoveBegin(sch: number, drag: boolean, x: number, y: number): string;
   schMoveChoose(sch: number, drag: boolean, x: number, y: number, choice: string, more: boolean): string;
   schMoveTo(sch: number, x: number, y: number, snap: boolean): void;
@@ -384,6 +386,7 @@ interface KiCadCore {
   schEditRotate(sch: number, clockwise: boolean, x: number, y: number): string;
   schEditMirror(sch: number, vertical: boolean, x: number, y: number): string;
   schEditDeleteSelection(sch: number, x: number, y: number): string;
+  schEditGroup(sch: number, action: string, kiidsJson: string, name: string): string;
   schEditSwap(sch: number, kind: string, x: number, y: number): string;
   schEditToggleAttribute(sch: number, name: string, x: number, y: number): string;
   schSelectionActions(sch: number): string;
@@ -1118,6 +1121,12 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.schselect.v1.Get"() {
     return schEdit((c, s) => c.schSelectionGet(s));
   },
+  "sharedcopper.schselect.v1.EnterGroup"() {
+    return schEdit((c, s) => c.schSelectionEnterGroup(s));
+  },
+  "sharedcopper.schselect.v1.LeaveGroup"() {
+    return schEdit((c, s) => c.schSelectionLeaveGroup(s));
+  },
   "sharedcopper.schedit.v1.MoveBegin"({ drag, x, y, choice, more }) {
     return schEdit((c, s) =>
       choice === undefined ? c.schMoveBegin(s, drag, x, y) : c.schMoveChoose(s, drag, x, y, choice, !!more),
@@ -1139,6 +1148,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.schedit.v1.Delete"({ x, y }) {
     return schEdit((c, s) => c.schEditDeleteSelection(s, x, y));
+  },
+  "sharedcopper.schedit.v1.Group"({ action, kiids, name }) {
+    return schEdit((c, s) => c.schEditGroup(s, action, JSON.stringify(kiids), name ?? ""));
   },
   "sharedcopper.schedit.v1.Swap"({ kind, x, y }) {
     return schEdit((c, s) => c.schEditSwap(s, kind, x, y));

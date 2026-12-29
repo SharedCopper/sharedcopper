@@ -53,6 +53,7 @@ const NOUNS: Record<string, [string, string]> = {
   SCH_PIN: ["pin", "pins"],
   SCH_FIELD: ["field", "fields"],
   SCH_SHEET: ["sheet", "sheets"],
+  SCH_GROUP: ["group", "groups"],
   sheet: ["sheet", "sheets"],
   SheetSymbol: ["sheet", "sheets"],
   SCH_LINE: ["wire", "wires"],

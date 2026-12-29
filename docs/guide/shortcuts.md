@@ -168,6 +168,8 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `X` | Mirror horizontally (in place, while moving, or while placing) |
 | `Y` | Mirror vertically (in place, while moving, or while placing) |
 | `Alt+S` | Swap selected items' positions (in place or while moving) |
+| `Ctrl+G` | Group the selected items |
+| `Ctrl+Shift+G` | Ungroup the selected groups |
 | `Delete` | Delete selection or item under pointer |
 | `Ctrl+C` | Copy selection or item under pointer |
 | `Ctrl+X` | Cut selection or item under pointer |

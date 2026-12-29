@@ -176,7 +176,7 @@ dock — to open the **Update Symbols from Library** (or **Change Symbols**) pan
 4. Choose which fields and update options to apply, then click **Update** or **Change**. The panel displays KiCad's
    report and applies the change as one undoable edit for everyone.
 
-## Swaps, pin functions, and symbol attributes
+## Swaps, groups, pin functions, and symbol attributes
 
 Select items on the canvas and use the controls in the **Selection** group of the right dock:
 
@@ -184,6 +184,10 @@ Select items on the canvas and use the controls in the **Selection** group of th
 - **Swap Unit Labels**: available when two or more units of the same multi-unit symbol are selected.
 - **Swap Pin Labels** and **Swap Pins**: available when pins are selected. **Swap Pins** requires enabling **Allow
   unconstrained pin swaps** (a per-browser preference, off by default).
+- **Group** (`Ctrl+G`): a click then selects, moves, and copies the items as one. **Ungroup** (`Ctrl+Shift+G`) takes the
+  group apart. To change one item, double-click the group (or click **Enter Group**), then click the item; `Esc` or
+  **Leave Group** goes back out. Items you draw or paste while inside a group join it. **Add to Group** (select the group
+  and the items) and **Remove from Group** change what it holds.
 - **Pin function**: when a single selected pin has alternate functions in its library symbol, pick the active one under
   **Pin 7** (that pin's number) → **Pin Function**.
 - **Attributes**: with several symbols selected, toggle **Exclude from Simulation**, **Exclude from Bill of

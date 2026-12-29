@@ -38,12 +38,14 @@
  * call, on the sheet the schematic's viewer shows; points in nm, mods 1 Shift 2 Ctrl 4 Alt):
  *   schSelectionConfigure(sch, json), schSelectionClick/Disambiguate/DoubleClick/DragStart(sch, x, y,
  *   mods), schSelectionChoose(sch, json), schSelectionAreaMove/AreaEnd(sch, x, y),
- *   schSelectionCancel(sch), schSelectionSet(sch, kiidsJson), schSelectionGet(sch) -> JSON;
+ *   schSelectionCancel(sch), schSelectionSet(sch, kiidsJson), schSelectionGet(sch),
+ *   schSelectionEnterGroup(sch), schSelectionLeaveGroup(sch) -> JSON;
  *   schMoveBegin(sch, drag, x, y), schMoveChoose(sch, drag, x, y, choice, more) (after a "pending"),
  *   schMoveTo(sch, x, y, snap), schMoveEnd(sch) -> ops,
  *   schMoveCancel(sch); schEditRotate(sch, clockwise, x, y), schEditMirror(sch, vertical, x, y),
  *   schEditDeleteSelection(sch, x, y) -> ops; schEditSwap(sch, kind, x, y), schEditToggleAttribute(sch,
  *   name, x, y) -> ops; schSelectionActions(sch) -> what the context menus offer
+ *   schEditGroup(sch, action, kiidsJson, name) -> ops ("group", "ungroup", "add", "remove"; sch_groups.h)
  *
  * Symbol edits (sch_symbol_edits.h): schChangeSymbolsInfo(sch, json), schChangeSymbols(sch, json) -> ops
  *   (Change Symbols / Update Symbols from Library), schEditSetPinAlt(sch, pinKiid, alt) -> ops,
@@ -110,6 +112,7 @@
 #include "sch_exports.h"
 #include "sch_fields_table.h"
 #include "sch_find.h"
+#include "sch_groups.h"
 #include "sch_hierarchy.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
@@ -321,6 +324,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schSelectionAreaMove", &SHAREDCOPPER::SchSelectionAreaMove );
     emscripten::function( "schSelectionAreaEnd", &SHAREDCOPPER::SchSelectionAreaEnd );
     emscripten::function( "schSelectionCancel", &SHAREDCOPPER::SchSelectionCancel );
+    emscripten::function( "schSelectionEnterGroup", &SHAREDCOPPER::SchSelectionEnterGroup );
+    emscripten::function( "schSelectionLeaveGroup", &SHAREDCOPPER::SchSelectionLeaveGroup );
     emscripten::function( "schSelectionSet", &SHAREDCOPPER::SchSelectionSet );
     emscripten::function( "schSelectionGet", &SHAREDCOPPER::SchSelectionGet );
     emscripten::function( "schMoveBegin", &SHAREDCOPPER::SchMoveBegin );
@@ -331,6 +336,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schEditRotate", &SHAREDCOPPER::SchEditRotate );
     emscripten::function( "schEditMirror", &SHAREDCOPPER::SchEditMirror );
     emscripten::function( "schEditDeleteSelection", &SHAREDCOPPER::SchEditDeleteSelection );
+    emscripten::function( "schEditGroup", &SHAREDCOPPER::SchEditGroup );
     emscripten::function( "schEditSwap", &SHAREDCOPPER::SchEditSwap );
     emscripten::function( "schEditToggleAttribute", &SHAREDCOPPER::SchEditToggleAttribute );
     emscripten::function( "schSelectionActions", &SHAREDCOPPER::SchSelectionActions );

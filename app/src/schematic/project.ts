@@ -36,6 +36,7 @@ import { SchematicFilterPanel } from "./filter-panel";
 import { SchematicInspector } from "./inspector";
 import { footprintFieldChooser } from "../collab/footprint-chooser";
 import { FootprintLibrary } from "../collab/footprints";
+import { GroupHint } from "../collab/groups";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
 import { isLibraryFile, PageLibraries, type LibraryPages } from "../libraries";
 import { offerPlaced, openedFrom } from "../placed";
@@ -205,6 +206,7 @@ export async function openProject(opts: {
     patch({ viewports: { ...viewports } });
   };
   let drawingBar: DrawingBar | null = null;
+  let groupHint: GroupHint | null = null;
   let inspector: SchematicInspector | null = null;
   const pane = new SchematicPane(
     client,
@@ -228,6 +230,7 @@ export async function openProject(opts: {
         // The Properties panel shows one selected item (eeschema's shows the selection's common ones),
         // and what the selection's context menus offer
         void inspector?.select(r.selection);
+        groupHint?.sync(r.group ?? null);
       },
       onPointer: (w) => presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
       onMoving: (from, to) => {
@@ -242,7 +245,10 @@ export async function openProject(opts: {
         }
         presence({ drag: { kiids: pane.tools?.selection ?? [], bbox: [x0, y0, x1 - x0, y1 - y0], dx: to.x - from.x, dy: to.y - from.y } }, true);
       },
-      onDrawState: (s) => drawingBar?.sync(s),
+      onDrawState: (s) => {
+        drawingBar?.sync(s);
+        groupHint?.allow(!s.tool);
+      },
       onRenderer: opts.onRenderer,
       status: opts.status,
       describe: opts.describe,
@@ -260,6 +266,7 @@ export async function openProject(opts: {
   const tools = pane.enableEditing(session, $("sch-stage"), opts.themes);
   // eeschema's drawing tools: wires, buses, labels, flags, junctions, text
   drawingBar = new DrawingBar(tools.drawing, $("sch-draw"), $("sch-draw-hint"), $("sch-stage"));
+  groupHint = new GroupHint($("sch-stage"), () => void tools.leaveGroup());
   // eeschema's symbol chooser over the pinned symbol libraries the server serves (/symlib/)
   const symbols = new SymbolLibrary(client, new URL("/symlib/", location.href).href);
   const chooser = new SymbolChooser(symbols, opts.libraryEditor.symbol);
@@ -270,6 +277,7 @@ export async function openProject(opts: {
   inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, {
     swap: (kind) => tools.swap(kind),
     toggleAttribute: (name) => tools.toggleAttribute(name),
+    grouping: tools,
     changeSymbols: (mode) => void changeSymbols?.show(mode),
     chooseFootprint: footprintFieldChooser(footprintLibrary, () => opts.libraryEditor.footprint),
     symbolPage: async ({ lib, name }, kiid) => {

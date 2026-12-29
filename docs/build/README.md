@@ -706,6 +706,7 @@ Each helper script documents its purpose at the top:
 | `core-harness/src/sch_symbol_edits.cpp` | Change Symbols / Update Symbols from Library, pin alternate functions, design variants, and the `variants` project item |
 | `core-harness/src/sch_setup.cpp` | Schematic Setup's pages as project items (KiCad's `PARAM` objects for their state), per-value merge, save output, net chains, and embedded files |
 | `core-harness/src/sch_exports.cpp` | `kicad-cli`'s plot and netlist jobs on a loaded schematic (server exports) |
+| `core-harness/src/groups.cpp`, `sch_groups.cpp` | Group, Ungroup, Add to Group, and Remove from Group on the selection of a board or a sheet |
 | `core-harness/src/sch_find.cpp` | Find / Find and Replace (KiCad's matching), Net Navigator data, and sheet rename and page number |
 | `core-harness/src/project_pieces.cpp` | Project file pieces shared by the schematic and the board (net settings and text variables) and KiCad's `PARAM` helpers |
 | `core-harness/src/sch_decoupling.cpp`, `decoupling_common.cpp` | Decoupling links on the schematic (overlay item and links list), and code shared between board (`decoupling.cpp`) and schematic links: claim parser, ground names, capacitance, and dashes |

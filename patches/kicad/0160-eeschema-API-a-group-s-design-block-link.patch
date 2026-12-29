@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 28 Dec 2026 20:54:13 -0800
+Subject: [PATCH] eeschema API: a group's design block link
+
+PCB groups have their library link in the API's messages (lib_id). Schematic groups have the same link in the file, and
+now in the API too.
+
+Assisted-by: Claude Code
+---
+ api/proto/schematic/schematic_types.proto | 3 +++
+ eeschema/sch_group.cpp                    | 4 ++++
+ 2 files changed, 7 insertions(+)
+
+diff --git a/api/proto/schematic/schematic_types.proto b/api/proto/schematic/schematic_types.proto
+index 6e0c91563db52a1bdafaae2c09bfd230d85027e5..4a6e4b2bd1761fedc62c2097664d86d22e1a6187 100644
+--- a/api/proto/schematic/schematic_types.proto
++++ b/api/proto/schematic/schematic_types.proto
+@@ -240,6 +240,9 @@ message Group
+   kiapi.common.types.LockedState locked = 4;
+ 
+   repeated kiapi.common.types.CustomProperty custom_properties = 5;
++
++  // Optional design block identifier used for groups that have design block library links.
++  kiapi.common.types.LibraryIdentifier lib_id = 6;
+ }
+ 
+ message SchematicRuleArea
+diff --git a/eeschema/sch_group.cpp b/eeschema/sch_group.cpp
+index 1a289723c52de4b2554038007c8fd72f42a2a38c..3e26884e3c4ce835cbb6233c68c268d6067cae62 100644
+--- a/eeschema/sch_group.cpp
++++ b/eeschema/sch_group.cpp
+@@ -74,6 +74,9 @@ void SCH_GROUP::Serialize( google::protobuf::Any& aContainer ) const
+     for( EDA_ITEM* member : sortedItems )
+         group.add_items()->set_value( member->m_Uuid.AsStdString() );
+ 
++    if( HasDesignBlockLink() )
++        kiapi::common::PackLibId( group.mutable_lib_id(), GetDesignBlockLibId() );
++
+     kiapi::common::PackCustomProperties( group.mutable_custom_properties(), *this );
+ 
+     if( !aContainer.PackFrom( group ) )
+@@ -101,6 +104,7 @@ bool SCH_GROUP::DeserializeGroup( const google::protobuf::Any& aContainer, COMMI
+     const_cast<KIID&>( m_Uuid ) = KIID( group.id().value() );
+     SetName( wxString::FromUTF8( group.name() ) );
+     SetLocked( group.locked() == kiapi::common::types::LockedState::LS_LOCKED );
++    SetDesignBlockLibId( group.has_lib_id() ? kiapi::common::UnpackLibId( group.lib_id() ) : LIB_ID() );
+     kiapi::common::UnpackCustomProperties( group.custom_properties(), *this );
+ 
+     m_items.clear();

@@ -5,7 +5,7 @@
 // KiCad groups them, and a symbol's or sheet's fields (text and visibility, and a field to add).
 // It stands in for eeschema's properties dialogs (symbol, field, label, sheet), which the headless
 // core leaves out. For the selection it also offers what eeschema's context menus do (Swap, Swap Pins,
-// Swap Pin Labels, Swap Unit Labels, the Attributes toggles, Change / Update Symbol), and for a symbol
+// Swap Pin Labels, Swap Unit Labels, the Attributes toggles, Change / Update Symbol, grouping), and for a symbol
 // pin its function (the pin's alternates). Every change is a commit through the collaboration session:
 // one op group, one undo step. Text entries apply on Enter or when they lose focus; Esc puts the value back.
 // The properties' controls: property-rows.ts.
@@ -13,6 +13,7 @@
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import type { ChooseFootprint } from "../collab/footprint-chooser";
+import { groupingActions, runGrouping, type GroupingState, type GroupingTool } from "../collab/groups";
 import { PopupMenu } from "../collab/menu";
 import type { CollabSession } from "../collab/session";
 import type { EditResult, SchAttribute, SchProperties, SchSelectionActions, SchSwapKind } from "../protocol";
@@ -22,6 +23,8 @@ import { PropertyRows, addChooseButton, entry, labelled } from "./property-rows"
 export interface InspectorActions {
   swap(kind: SchSwapKind): Promise<unknown>;
   toggleAttribute(name: SchAttribute): Promise<unknown>;
+  /** Groups: what the selection allows, and what does it. */
+  grouping: GroupingState & GroupingTool;
   /** eeschema's Change Symbol… / Update Symbol… (the dialog on the selection). */
   changeSymbols(mode: "change" | "update"): void;
   /** A symbol's footprint, picked in the chooser. */
@@ -164,6 +167,13 @@ export class SchematicInspector {
         b.addEventListener("click", () => run.changeSymbols(mode));
         buttons.append(b);
       }
+    }
+    for (const item of groupingActions(run.grouping)) {
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: item.label });
+      b.dataset.action = item.id;
+      if (item.key) b.setAttribute("aria-keyshortcuts", item.key.replace("Ctrl", "Control").replace("Esc", "Escape"));
+      b.addEventListener("click", () => void runGrouping(run.grouping, item.id));
+      buttons.append(b);
     }
     // (one item: its properties have the same switches, as eeschema's Properties panel)
     const attrs = this.selection.length > 1 ? ATTRIBUTES.filter(([name]) => name in a.attributes) : [];

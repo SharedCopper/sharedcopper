@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 28 Dec 2026 20:54:32 -0800
+Subject: [PATCH] Schematic commit: an entered group without a frame
+
+With a group entered, a commit without a frame read the current screen from the missing frame. It uses the group's own
+screen now, and an item added to another screen no longer joins the group. SKIP_ENTERED_GROUP, as BOARD_COMMIT has, keeps
+a commit's new items out of the entered group, for changes that aren't the user's own.
+
+Assisted-by: Claude Code
+---
+ eeschema/sch_commit.cpp | 8 +++++---
+ eeschema/sch_commit.h   | 1 +
+ 2 files changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/eeschema/sch_commit.cpp b/eeschema/sch_commit.cpp
+index 9a6c9bad0f9bd7613f614b59431d8a36e42b6ce4..4a02b998134e0170e6ddd4d21587a44d6ab19d26 100644
+--- a/eeschema/sch_commit.cpp
++++ b/eeschema/sch_commit.cpp
+@@ -215,7 +215,8 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
+     SCH_EDIT_FRAME*     frame = static_cast<SCH_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
+     SCH_SCREEN*         currentScreen = frame ? frame->GetScreen() : nullptr;
+     SCH_SELECTION_TOOL* selTool = m_toolMgr->GetTool<SCH_SELECTION_TOOL>();
+-    SCH_GROUP*          enteredGroup = selTool ? selTool->GetEnteredGroup() : nullptr;
++    SCH_GROUP*          enteredGroup = selTool && !( aCommitFlags & SKIP_ENTERED_GROUP ) ? selTool->GetEnteredGroup()
++                                                                                         : nullptr;
+     bool                itemsDeselected = false;
+     bool                selectedModified = false;
+     bool                dirtyConnectivity = false;
+@@ -284,7 +285,7 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
+     // We don't know that anything will be added to the entered group, but it does no harm to
+     // add it to the commit anyway (well, as long as we're not trying to remove it).
+     if( enteredGroup && GetStatus( enteredGroup ) == 0 )
+-        Modify( enteredGroup, frame->GetScreen() );
++        Modify( enteredGroup, frame ? frame->GetScreen() : enteredGroup->GetParentScreen() );
+ 
+ 
+     // Handle wires with Hop Over shapes (view update only; skipped headless):
+@@ -388,7 +389,8 @@ void SCH_COMMIT::pushSchEdit( const wxString& aMessage, int aCommitFlags )
+         {
+         case CHT_ADD:
+         {
+-            if( enteredGroup && schItem->IsGroupableType() && !schItem->GetParentGroup() )
++            if( enteredGroup && screen == ( frame ? currentScreen : enteredGroup->GetParentScreen() )
++                && schItem->IsGroupableType() && !schItem->GetParentGroup() )
+                 selTool->GetEnteredGroup()->AddItem( schItem );
+ 
+             updateConnectivityFlag( schItem, screen );
+diff --git a/eeschema/sch_commit.h b/eeschema/sch_commit.h
+index 5d308342efa171b94ec3c3a8818b78e2c809920d..abcad2d351e4e988487159c9dc013084f99da64e 100644
+--- a/eeschema/sch_commit.h
++++ b/eeschema/sch_commit.h
+@@ -40,6 +40,7 @@ class SCH_TOOL_BASE;
+ #define APPEND_UNDO        0x0002
+ #define SKIP_SET_DIRTY     0x0004
+ #define SKIP_CONNECTIVITY  0x0008
++#define SKIP_ENTERED_GROUP 0x0020 ///< New items don't join the entered group
+ // With SKIP_UNDO (implicit headless), transfer ownership of removed items to the commit.
+ #define DELETE_REMOVED_ITEMS 0x0010
+ 

@@ -198,6 +198,7 @@ add_library( core_harness_sch STATIC
     src/sch_selection.cpp
     src/sch_setup.cpp
     src/sch_find.cpp
+    src/sch_groups.cpp
     src/sch_exports.cpp
     src/sch_swap.cpp
     src/sch_symbol_edits.cpp

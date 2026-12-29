@@ -114,6 +114,7 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   be regenerated or edited), the width, gap and net of its last regeneration, the targets of its other modes
   (the file keeps them all), and its name; an unconstrained target length (1 km) overflows `MinOptMax`'s 32
   bits and comes back negative. Adds seven `TuningPattern` fields.
+- **0160** IPC API: a schematic group's design block link is lost through Serialize/Deserialize; a board group's is kept.
 - **0109** (its `generator_tool.cpp` part) `GENERATOR_TOOL`'s property listeners stage on the managed commit
   without checking there is one: a property set outside the properties panel (the merge applier) on a generated
   item's Locked dereferences null. They now need a managed commit, and act only on their own tool's board.
@@ -234,6 +235,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   style, not the row's), 0148 (the schematic and symbol editors' point editor on that host, one event at a time), 0149
   (the graphic tool's loops as runs that take one event at a time, on the tool's event loop or from a host), 0150 (Copy,
   Paste, and Duplicate in a symbol apart from the clipboard and the move that follows).
+- **Schematic groups without the frame:** 0161 (a commit with a group entered takes the group's screen, not the missing
+  frame's; an item added to another screen no longer joins the group; and `SKIP_ENTERED_GROUP`, as `BOARD_COMMIT` has, for
+  changes that aren't the user's own).
 - **Zones without the frame:** 0133 (the point editor on zones for a host without a frame, 0096's split, and Create,
   Remove and Chamfer Corner under the conditions the context menu offers them), 0135 (the Zone
   Priority moves, Merge Zones' checks and merge, and the first unused priority as functions in `zone_edits.cpp` taking

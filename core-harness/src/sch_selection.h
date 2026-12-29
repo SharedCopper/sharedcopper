@@ -87,8 +87,14 @@ std::string SchSelectionDragStart( int aSch, double aX, double aY, int aMods );
 std::string SchSelectionAreaMove( int aSch, double aX, double aY );
 std::string SchSelectionAreaEnd( int aSch, double aX, double aY );
 
-/// Esc: clears the selection ({"cleared": "selection"|""}).
+/// Esc: clears the selection, or with nothing selected leaves the entered group ({"cleared": "selection"|"group"|""}).
 std::string SchSelectionCancel( int aSch );
+
+/// Enter the selected group (as a double click does): until it is left, a click takes its members one by one.
+/// Leaving selects the group. Every reply has "group": {"kiid", "name"} while one is entered, "groups" and "loose":
+/// how many selected items are groups or could go into one, and "grouped": true while something selected is in one.
+std::string SchSelectionEnterGroup( int aSch );
+std::string SchSelectionLeaveGroup( int aSch );
 
 /// Replace the selection with these items (JSON array of KIIDs on the sheet shown).
 std::string SchSelectionSet( int aSch, const std::string& aKiidsJson );

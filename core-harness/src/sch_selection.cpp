@@ -21,6 +21,7 @@
 #include <eeschema_settings.h>
 #include <pgm_base.h>
 #include <sch_commit.h>
+#include <sch_group.h>
 #include <sch_line.h>
 #include <sch_screen.h>
 #include <sch_sheet.h>
@@ -243,6 +244,7 @@ void SHAREDCOPPER::SchToolsViewDetached( int aSch )
     SchDrawReset( aSch );
 
     s.AreaCancel();
+    s.sel->ExitGroup();
     s.sel->ClearSelection( true );
     s.kiids.clear();
     s.view->Remove( &s.sel->GetSelection() );
@@ -262,6 +264,7 @@ void SHAREDCOPPER::SchToolsSheetChanged( int aSch )
         // eeschema's DisplayCurrentSheet() clears the selection
         SchMoveCancel( aSch );
         SchDrawReset( aSch );
+        s->sel->ExitGroup();
         s->sel->ClearSelection( true );
         s->kiids.clear();
         s->sel->Reset( TOOL_BASE::REDRAW );
@@ -471,6 +474,34 @@ std::string SHAREDCOPPER::SchSelectionCancel( int aSch )
 {
     STATE* s = stateOf( aSch );
     return s ? s->Cancel().dump() : noViewer();
+}
+
+
+std::string SHAREDCOPPER::SchSelectionEnterGroup( int aSch )
+{
+    STATE* s = stateOf( aSch );
+
+    if( !s )
+        return noViewer();
+
+    SCH_SELECTION& selection = s->sel->GetSelection();
+
+    if( selection.GetSize() == 1 && selection.Front()->Type() == SCH_GROUP_T )
+        s->sel->EnterGroup();
+
+    return reply( *s ).dump();
+}
+
+
+std::string SHAREDCOPPER::SchSelectionLeaveGroup( int aSch )
+{
+    STATE* s = stateOf( aSch );
+
+    if( !s )
+        return noViewer();
+
+    s->sel->ExitGroup( true );
+    return reply( *s ).dump();
 }
 
 

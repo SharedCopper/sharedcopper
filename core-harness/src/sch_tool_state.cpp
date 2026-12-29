@@ -11,6 +11,7 @@
 #include <base_units.h>
 #include <preview_items/selection_area.h>
 #include <sch_collectors.h>
+#include <sch_group.h>
 #include <tools/sch_selection_tool.h>
 #include <units_provider.h>
 
@@ -219,6 +220,32 @@ json SCH_TOOL_STATE::Reply()
     if( sel->GetSelection().GetSize() == 1 )
         j["description"] = utf8( sel->GetSelection().Front()->GetItemDescription( &unitsProvider(), true ) );
 
+    if( SCH_GROUP* group = sel->GetEnteredGroup() )
+        j["group"] = { { "kiid", kiidStr( group->m_Uuid ) }, { "name", utf8( group->GetName() ) } };
+
+    // What the grouping actions can do (GROUP_CONTEXT_MENU::update()): the groups selected, what else can go into
+    // one, and whether something is in one
+    int groups = 0, loose = 0;
+
+    for( EDA_ITEM* item : sel->GetSelection() )
+    {
+        SCH_ITEM* schItem = static_cast<SCH_ITEM*>( item );
+
+        if( item->Type() == SCH_GROUP_T )
+            groups++;
+        else if( schItem->IsGroupableType() && schItem->GetParent() && schItem->GetParent()->Type() == SCH_SCREEN_T )
+            loose++;
+
+        if( item->GetParentGroup() )
+            j["grouped"] = true;
+    }
+
+    if( groups )
+        j["groups"] = groups;
+
+    if( loose )
+        j["loose"] = loose;
+
     if( pending )
         j["pending"] = { { "candidates", pending->candidates }, { "more", pending->more } };
 
@@ -316,10 +343,16 @@ void SCH_TOOL_STATE::AreaCancel()
 
 json SCH_TOOL_STATE::Cancel()
 {
-    bool had = !sel->GetSelection().Empty();
+    // Main(), IsCancelInteractive(): the selection first, then an entered group
+    const char* cleared = !sel->GetSelection().Empty() ? "selection" : sel->GetEnteredGroup() ? "group" : "";
     AreaCancel();
-    sel->ClearSelection();
+
+    if( *cleared == 'g' )
+        sel->ExitGroup();
+    else
+        sel->ClearSelection();
+
     json j = Reply();
-    j["cleared"] = had ? "selection" : "";
+    j["cleared"] = cleared;
     return j;
 }

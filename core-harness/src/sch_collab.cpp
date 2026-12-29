@@ -39,6 +39,7 @@
 #include <jobs/job_sch_downgrade.h>
 #include <reporter.h>
 #include <api/api_utils.h>
+#include <api/schematic/schematic_types.pb.h>
 #include <diff_merge/property_diff.h>
 #include <lib_symbol.h>
 #include <project.h>
@@ -47,6 +48,7 @@
 #include <erc/erc_settings.h>
 #include <richio.h>
 #include <sch_commit.h>
+#include <sch_group.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr_parser.h>
 #include <sch_item.h>
@@ -60,6 +62,7 @@
 #include <schematic.h>
 #include <schematic_settings.h>
 #include <tool/tool_manager.h>
+#include <tools/sch_selection_tool.h>
 
 #include <google/protobuf/any.pb.h>
 #include <nlohmann/json.hpp>
@@ -525,12 +528,6 @@ std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, 
     std::unique_ptr<SCH_ITEM> item = bytes[0] == '(' ? parseSexpr( aSch, bytes, aError )
                                                      : parseProto( aContainer, bytes, aError );
 
-    if( item && item->Type() == SCH_GROUP_T )
-    {
-        *aError = "groups are not supported by the schematic ops yet";
-        return nullptr;
-    }
-
     // A symbol takes its library definition from its sheet file's cache when the file has it, as
     // loading the file links it (SCH_SCREEN::UpdateSymbolLinks). The definition parsed from the
     // state can differ from the cached one in what KiCad does not compare as the same (an empty
@@ -554,6 +551,54 @@ std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, 
         item->SetParent( aContainer );
 
     return item;
+}
+
+
+/// Give @a aGroup the name, lock, library link and members of @a aState. The members are looked up among the items
+/// this op group adds (@a aMade) and on the group's own sheet file, but not among those it removes (@a aGone); one
+/// that is missing (someone else deleted it) is left out. The groups they leave are staged in @a aCommit.
+void setGroupState( SCH_GROUP* aGroup, SCH_SCREEN* aScreen, const std::string& aState,
+                    const std::map<KIID, SCH_ITEM*>& aMade, const std::set<SCH_ITEM*>& aGone, SCH_COMMIT& aCommit )
+{
+    google::protobuf::Any          any;
+    kiapi::schematic::types::Group state;
+
+    // (decodeState() read it before anything changed)
+    if( !any.ParseFromString( b64decode( aState ) ) || !any.UnpackTo( &state ) || !aGroup->Deserialize( any ) )
+        return;
+
+    std::map<KIID, SCH_ITEM*> there;
+
+    for( SCH_ITEM* item : aScreen->Items() )
+    {
+        if( isSyncable( item ) && !aGone.count( item ) )
+            there.emplace( item->m_Uuid, item );
+    }
+
+    for( const kiapi::common::types::KIID& memberId : state.items() )
+    {
+        const KIID id( memberId.value() );
+        auto       made = aMade.find( id );
+        SCH_ITEM*  member = made != aMade.end() ? made->second : nullptr;
+
+        if( !member )
+        {
+            auto it = there.find( id );
+            member = it != there.end() ? it->second : nullptr;
+        }
+
+        if( !member || member == aGroup || member->GetParent() != aScreen )
+            continue;
+
+        // (two people put two groups into each other: the first one stays)
+        if( SCH_GROUP* inner = dynamic_cast<SCH_GROUP*>( member ); inner && inner->ContainsItem( aGroup ) )
+            continue;
+
+        if( EDA_GROUP* other = member->GetParentGroup(); other && other != aGroup )
+            aCommit.Modify( other->AsEdaItem(), aScreen );
+
+        aGroup->AddItem( member );
+    }
 }
 
 
@@ -727,6 +772,9 @@ void diffProps( SCHEMATIC& aSch, SCH_SCREEN* aScreen, const SCH_ITEM* aBefore, S
  * Ownership after a frameless push with SKIP_UNDO: items removed by the edit itself stay alive and
  * are ours to free (m_orphans); items the clean-up removes are freed by SCH_COMMIT. Removed items
  * leave the schematic's viewer when they are staged, before anything can free them.
+ *
+ * A group is an op of its own, its members in its state. One that an edit left empty goes with it: KiCad doesn't
+ * save an empty group, so the sheet file would not have it.
  */
 class SCH_CAPTURE_COMMIT : public SCH_COMMIT
 {
@@ -767,14 +815,36 @@ public:
             record( entry.m_item, entry.m_type, entry.m_copy, entry.m_screen, false );
 
         m_inPush = true;
-        SCH_COMMIT::Push( aMessage, SKIP_UNDO | ( aRemote ? SKIP_CONNECTIVITY : 0 ) );
+        // (what others add doesn't join the group this client is in)
+        SCH_COMMIT::Push( aMessage, SKIP_UNDO | ( aRemote ? SKIP_CONNECTIVITY | SKIP_ENTERED_GROUP : 0 ) );
         m_inPush = false;
 
         if( aRemote && sch )
             sch->RecalculateConnections( nullptr, NO_CLEANUP, SHAREDCOPPER::SchToolManager( m_sch ), nullptr, nullptr,
                                          nullptr, nullptr, true );
 
+        if( sch )
+            dropEmptyGroups( *sch );
+
         return collect();
+    }
+
+    /// Before the orphans are freed: whoever was in a group that goes leaves it, and members that stay no longer
+    /// point at it.
+    void ReleaseGroups()
+    {
+        SCH_SELECTION_TOOL* tool = SHAREDCOPPER::SchTools( m_sch ).sel;
+
+        for( SCH_ITEM* orphan : m_orphans )
+        {
+            if( orphan->Type() != SCH_GROUP_T )
+                continue;
+
+            if( tool && tool->GetEnteredGroup() == orphan )
+                tool->ExitGroup();
+
+            static_cast<SCH_GROUP*>( orphan )->RemoveAll();
+        }
     }
 
     /// Items removed by the edit (not by the clean-up), unowned after the push: free after capture.
@@ -786,6 +856,10 @@ public:
 protected:
     void makeEntry( EDA_ITEM* aItem, CHANGE_TYPE aType, EDA_ITEM* aCopy, BASE_SCREEN* aScreen ) override
     {
+        // A group's state holds its members, which the edit changes after it has staged the group
+        if( aItem->Type() == SCH_GROUP_T && ( aType & CHT_TYPE ) != CHT_ADD )
+            m_groupsBefore.try_emplace( aItem->m_Uuid, b64encode( serializeProto( static_cast<SCH_ITEM*>( aItem ) ) ) );
+
         SCH_COMMIT::makeEntry( aItem, aType, aCopy, aScreen );
 
         if( ( aType & CHT_TYPE ) == CHT_REMOVE )
@@ -833,7 +907,12 @@ private:
         rec.id = item->m_Uuid;
         rec.cls = utf8( item->GetClass() );
 
-        if( type == CHT_MODIFY && aCopy && dynamic_cast<SCH_ITEM*>( aCopy ) )
+        if( item->Type() == SCH_GROUP_T )
+        {
+            if( auto it = m_groupsBefore.find( rec.id ); type != CHT_ADD && it != m_groupsBefore.end() )
+                rec.beforeState = it->second;
+        }
+        else if( type == CHT_MODIFY && aCopy && dynamic_cast<SCH_ITEM*>( aCopy ) )
         {
             rec.before.reset( static_cast<SCH_ITEM*>( aCopy->Clone() ) );
             rec.beforeState = encodeState( *sch, screen, rec.before.get() );
@@ -844,6 +923,60 @@ private:
         }
 
         m_recs.push_back( std::move( rec ) );
+    }
+
+    void dropEmptyGroups( SCHEMATIC& aSch )
+    {
+        SCH_SELECTION_TOOL* tool = SHAREDCOPPER::SchTools( m_sch ).sel;
+
+        for( SCH_SCREEN* screen : std::set<SCH_SCREEN*>( m_touched ) )
+        {
+            std::vector<SCH_GROUP*> empty;
+
+            auto find = [&]()
+            {
+                empty.clear();
+
+                for( SCH_ITEM* item : screen->Items().OfType( SCH_GROUP_T ) )
+                {
+                    if( static_cast<SCH_GROUP*>( item )->GetItems().empty() )
+                        empty.push_back( static_cast<SCH_GROUP*>( item ) );
+                }
+
+                return !empty.empty();
+            };
+
+            // (a group can hold nothing but an empty one)
+            while( find() )
+            {
+                std::vector<SCH_ITEM*> removed;
+
+                for( SCH_GROUP* group : empty )
+                {
+                    m_groupsBefore.try_emplace( group->m_Uuid, b64encode( serializeProto( group ) ) );
+
+                    if( EDA_GROUP* outer = group->GetParentGroup() )
+                    {
+                        SCH_GROUP* outerGroup = static_cast<SCH_GROUP*>( outer->AsEdaItem() );
+                        m_groupsBefore.try_emplace( outerGroup->m_Uuid, b64encode( serializeProto( outerGroup ) ) );
+                        record( outerGroup, CHT_MODIFY, nullptr, screen, false );
+                        outer->RemoveItem( group );
+                    }
+
+                    if( tool && tool->GetEnteredGroup() == group )
+                        tool->ExitGroup();
+
+                    if( tool && group->IsSelected() )
+                        tool->RemoveItemFromSel( group, true );
+
+                    record( group, CHT_REMOVE, nullptr, screen, false );
+                    screen->Remove( group );
+                    removed.push_back( group );
+                }
+
+                aSch.OnItemsRemoved( removed );
+            }
+        }
     }
 
     json collect()
@@ -964,7 +1097,8 @@ private:
                     if( !c.beforeState.empty() )
                         op["before"] = c.beforeState;
 
-                    if( !c.before && !c.beforeState.empty() )
+                    // (a group's members are no property: it is set as a whole)
+                    if( live.item->Type() != SCH_GROUP_T && !c.before && !c.beforeState.empty() )
                     {
                         std::string err;
                         c.before = decodeState( *sch, live.screen, c.beforeState, &err );
@@ -1068,10 +1202,11 @@ private:
         aOps = std::move( kept );
     }
 
-    int                   m_sch;
-    std::vector<REC>      m_recs;
-    bool                  m_inPush = false;
-    std::set<SCH_SCREEN*> m_screensBefore;
+    int                         m_sch;
+    std::vector<REC>            m_recs;
+    bool                        m_inPush = false;
+    std::set<SCH_SCREEN*>       m_screensBefore;
+    std::map<KIID, std::string> m_groupsBefore;   ///< the groups' states when the edit first staged them
 };
 
 
@@ -1079,6 +1214,7 @@ private:
 json pushCaptured( int aSch, SCH_CAPTURE_COMMIT& aCommit, const wxString& aMessage, bool aRemote )
 {
     json ops = aCommit.PushAndCapture( aMessage, aRemote );
+    aCommit.ReleaseGroups();
 
     for( SCH_ITEM* orphan : aCommit.m_orphans )
         delete orphan;
@@ -1153,6 +1289,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
         SCH_ITEM*                 target = nullptr;
         SCH_SCREEN*               screen = nullptr;
         std::unique_ptr<SCH_ITEM> item;
+        std::string               state;             ///< as the op has it
         std::vector<wxString>     props;
         json                      files;
         bool                      replace = false;   ///< a modify that changes the item's type
@@ -1259,7 +1396,8 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
             if( !p.screen )
                 return errorJson( "add: no sheet file '" + op.value( "parent", "" ) + "'", i );
 
-            p.item = decodeState( *sch, p.screen, op.value( "state", "" ), &err );
+            p.state = op.value( "state", "" );
+            p.item = decodeState( *sch, p.screen, p.state, &err );
 
             if( !p.item )
                 return errorJson( "add: " + err, i );
@@ -1280,7 +1418,8 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
 
             if( p.kind != "remove" )
             {
-                p.item = decodeState( *sch, p.screen, op.value( "state", "" ), &err );
+                p.state = op.value( "state", "" );
+                p.item = decodeState( *sch, p.screen, p.state, &err );
 
                 if( !p.item )
                     return errorJson( p.kind + ": " + err, i );
@@ -1305,6 +1444,9 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
 
                 if( p.props.empty() )
                     return errorJson( "props: no property names", i );
+
+                if( existing.item->Type() == SCH_GROUP_T )
+                    return errorJson( "props: a group is set as a whole", i );
             }
         }
         else
@@ -1386,6 +1528,37 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
 
     SCH_CAPTURE_COMMIT commit( aSch, tools );
 
+    // A group's members can be anywhere in the op group: the groups are set once every item is there
+    struct GROUP_STATE
+    {
+        SCH_GROUP*  group;
+        SCH_SCREEN* screen;
+        std::string state;
+    };
+
+    std::vector<GROUP_STATE>  groups;
+    std::map<KIID, SCH_ITEM*> made;
+    std::set<SCH_ITEM*>       gone;
+
+    auto addItem = [&]( SCH_ITEM* aItem, const PREPARED& aPrepared )
+    {
+        commit.Add( aItem, aPrepared.screen );
+        made[aItem->m_Uuid] = aItem;
+
+        if( aItem->Type() == SCH_GROUP_T )
+            groups.push_back( { static_cast<SCH_GROUP*>( aItem ), aPrepared.screen, aPrepared.state } );
+    };
+
+    auto removeItem = [&]( const PREPARED& aPrepared )
+    {
+        commit.Remove( aPrepared.target, aPrepared.screen );
+        gone.insert( aPrepared.target );
+
+        // (its members that stay are in no group then)
+        if( aPrepared.target->Type() == SCH_GROUP_T )
+            static_cast<SCH_GROUP*>( aPrepared.target )->RemoveAll();
+    };
+
     for( PREPARED& p : prepared )
     {
         if( p.kind == "add" )
@@ -1398,19 +1571,35 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
             if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( item ) )
                 attachScreen( *sch, sheet, p.screen, p.files );
 
-            commit.Add( item, p.screen );
+            addItem( item, p );
         }
         else if( p.kind == "remove" )
         {
-            commit.Remove( p.target, p.screen );
+            removeItem( p );
         }
         else if( p.kind == "modify" && p.replace )
         {
-            // Another type under the same KIID: the old item goes, the new one takes its place
-            commit.Remove( p.target, p.screen );
+            // Another type under the same KIID: the old item goes, the new one takes its place, in its group too
+            EDA_GROUP* group = p.target->GetParentGroup();
+
+            if( group )
+                commit.Modify( group->AsEdaItem(), p.screen );
+
+            removeItem( p );
             SCH_ITEM* item = p.item.release();
             item->SetParent( p.screen );
-            commit.Add( item, p.screen );
+            addItem( item, p );
+
+            if( group )
+            {
+                group->RemoveItem( p.target );
+                group->AddItem( item );
+            }
+        }
+        else if( p.kind == "modify" && p.target->Type() == SCH_GROUP_T )
+        {
+            commit.Modify( p.target, p.screen );
+            groups.push_back( { static_cast<SCH_GROUP*>( p.target ), p.screen, p.state } );
         }
         else if( p.kind == "modify" )
         {
@@ -1431,6 +1620,13 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
                 p.target->SetConnectivityDirty();
         }
     }
+
+    // (all of them empty first: an item can go from one into another)
+    for( const GROUP_STATE& g : groups )
+        g.group->RemoveAll();
+
+    for( const GROUP_STATE& g : groups )
+        setGroupState( g.group, g.screen, g.state, made, gone, commit );
 
     json captured = pushCaptured( aSch, commit, wxS( "Remote edit" ), true );
 
@@ -1998,15 +2194,14 @@ std::string SHAREDCOPPER::SchApplyRoundTrip( int aSch )
     {
         for( SCH_ITEM* item : screen->Items() )
         {
-            if( !isSyncable( item ) || item->Type() == SCH_GROUP_T )
+            if( !isSyncable( item ) )
                 continue;
 
             std::string state = encodeState( *sch, screen, item );
             modify.push_back( { { "kind", "modify" }, { "kiid", kiidStr( item->m_Uuid ) }, { "state", state } } );
 
-            // Sheets stay (removing one drops its whole sub-hierarchy from the schematic), and so
-            // do the members of groups (groups are not ops yet: removing its members drops one)
-            if( item->Type() != SCH_SHEET_T && !item->GetParentGroup() )
+            // Sheets stay (removing one drops its whole sub-hierarchy from the schematic)
+            if( item->Type() != SCH_SHEET_T )
             {
                 removeAll.push_back( { { "kind", "remove" }, { "kiid", kiidStr( item->m_Uuid ) } } );
                 readd.push_back( { { "kind", "add" }, { "kiid", kiidStr( item->m_Uuid ) },

@@ -399,7 +399,7 @@ export class SchematicPane {
   /** Keys while the schematic is the active canvas; true if taken. */
   key(e: KeyboardEvent): boolean {
     if (this.tools?.key(e)) return true;
-    if (e.key === "Escape" && this.tools?.selection.length) {
+    if (e.key === "Escape" && (this.tools?.selection.length || this.tools?.group)) {
       void this.tools.cancel();
       this.picked = null;
       this.renderInfo();

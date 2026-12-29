@@ -640,6 +640,13 @@ export interface SchSelectionResult {
   rejected?: string[];
   /** eeschema would start drawing here (a click on a pin end or a line end; `source`: the line to continue). */
   autostart?: { tool: "wire" | "bus" | "lines"; x: number; y: number; source?: string };
+  /** The group entered (by a double click): clicks take its members one by one until it is left. */
+  group?: EnteredGroup;
+  /** How many of the selected items are groups, and how many others could go into one. */
+  groups?: number;
+  loose?: number;
+  /** Something selected is in a group. */
+  grouped?: boolean;
 }
 
 /** eeschema's drawing tools (core-harness/src/sch_drawing.h): "" is the selection tool. */
@@ -3164,6 +3171,9 @@ export interface Requests {
   "sharedcopper.schselect.v1.Cancel": [Record<string, never>, SchSelectionResult & { cleared?: string }];
   "sharedcopper.schselect.v1.Set": [{ kiids: string[] }, SchSelectionResult];
   "sharedcopper.schselect.v1.Get": [Record<string, never>, SchSelectionResult];
+  /** Enter the selected group, as a double click on it does; leave it, and it is selected. */
+  "sharedcopper.schselect.v1.EnterGroup": [Record<string, never>, SchSelectionResult];
+  "sharedcopper.schselect.v1.LeaveGroup": [Record<string, never>, SchSelectionResult];
   /** M / G; where the item under the pointer is ambiguous the reply has `pending` (eeschema's
    *  clarification menu) and nothing moves: again with `choice` (a candidate's KIID, "all", or ""
    *  with `more`), as sharedcopper.schselect.v1.Choose. */
@@ -3176,6 +3186,8 @@ export interface Requests {
   "sharedcopper.schedit.v1.Rotate": [{ clockwise: boolean; x: number; y: number }, EditResult & SchSelectionResult];
   "sharedcopper.schedit.v1.Mirror": [{ vertical: boolean; x: number; y: number }, EditResult & SchSelectionResult];
   "sharedcopper.schedit.v1.Delete": [{ x: number; y: number }, EditResult & SchSelectionResult];
+  /** As sharedcopper.edit.v1.Group, on the sheet shown (core-harness/src/sch_groups.h). */
+  "sharedcopper.schedit.v1.Group": [{ action: GroupAction; kiids: string[]; name?: string }, EditResult & { kiids?: string[] }];
   /** eeschema's Swap / Swap Pins / Swap Pin Labels / Swap Unit Labels on the selection; `message` is
    *  eeschema's info-bar reason when it refuses. During a move, Swap swaps the moving items. */
   "sharedcopper.schedit.v1.Swap": [

@@ -14,6 +14,8 @@
 //   G6  a pin's alternate function from the Properties panel (a symbol changed to one whose pins have them)
 //   G7  Annotate's Reused Sheets choice is the project's: the op joins the annotation's group; Bob's panel
 //       opens with it; the project file has it
+//   G9  groups: Ctrl+G groups the two capacitors for Bob too; entered from the panel, a member is selected on its own;
+//       Leave Group, Ungroup from the panel, and undo; the panel names the group
 //   G8  phone width (390 px): the Design Variants and Update Symbols panels fit; a tap shows a variant
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for
 // scripts/compare/sch-v10-check.sh; its .kicad_pro lists the variant.
@@ -385,6 +387,77 @@ try {
       }),
       ops: ops.slice(0, 8),
       proHasIt: /reused_sheet_suffixes"?\s*:\s*true/.test(pro),
+    });
+  }
+
+  // G9 groups: Ctrl+G, the panel's actions, the note while inside, undo
+  {
+    const pair = [c101.kiid, c102.kiid].sort();
+    const selected = () => ev(alice, () => [...window.sharedcopper.project.tools.selection].sort());
+    const until = (fn, arg) => alice.page.waitForFunction(fn, arg, { timeout: 30000 });
+    const isSelected = async (kiids) =>
+      until((k) => JSON.stringify([...window.sharedcopper.project.tools.selection].sort()) === k, JSON.stringify([...kiids].sort())).then(() => true, () => false);
+    /** The members of a group on a page (the IDs its state has besides its own); null without the group. */
+    const membersOf = (p, kiid) => ev(p, async (k) => {
+      const s = await window.sharedcopper.project.stateOf(k);
+      if (!s?.state) return null;
+      return [...atob(s.state).matchAll(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g)].map((m) => m[0]).filter((id) => id !== k).sort();
+    }, kiid);
+    const action = (id) => alice.page.locator(`#sch-props [data-action="group:${id}"]`);
+    const seq0 = (await schServer()).seq;
+    await ev(alice, (k) => window.sharedcopper.project.showAndSelect(k), pair);
+    await action("group").waitFor({ timeout: 30000 });
+    await alice.page.locator("#sch-canvas").hover();
+    await alice.page.keyboard.press("Control+KeyG");
+    await until(() => window.sharedcopper.project.tools.groups === 1 && window.sharedcopper.project.tools.selection.length === 1);
+    const [g] = await selected();
+    const c1 = await converge([alice, bob]);
+    const made = await membersOf(bob, g);
+    const oneGroup = (await schServer()).seq === seq0 + 1;
+    await action("enter").waitFor({ timeout: 30000 });
+    // The group's name, in the panel
+    const nameShown = await alice.page.locator("#sch-props", { hasText: "Name" }).isVisible();
+    await alice.page.screenshot({ path: join(out, `g9-group-${renderer}.png`) });
+    await action("enter").click();
+    await until(() => window.sharedcopper.project.tools.group);
+    await ev(alice, (k) => window.sharedcopper.project.showAndSelect([k]), pair[0]);
+    const alone = await isSelected([pair[0]]);
+    const note = await alice.page.locator(".group-hint").innerText();
+    await alice.page.screenshot({ path: join(out, `g9-inside-${renderer}.png`) });
+    await alice.page.locator(".group-hint").getByRole("button", { name: "Leave Group" }).click();
+    const left = await isSelected([g]);
+    const noteGone = await alice.page.locator(".group-hint").isHidden();
+    await action("ungroup").click();
+    const apart = await isSelected(pair);
+    const c2 = await converge([alice, bob]);
+    const gone = (await membersOf(bob, g)) === null;
+    await alice.page.locator("#sch-canvas").hover();
+    await alice.page.keyboard.press("Control+KeyZ");
+    await alice.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s + 2, seq0, { timeout: 30000 });
+    const c3 = await converge([alice, bob]);
+    const back = await membersOf(bob, g);
+    await alice.page.keyboard.press("Control+KeyZ");
+    await alice.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s + 3, seq0, { timeout: 30000 });
+    const c4 = await converge([alice, bob]);
+    step({
+      name: "G9 groups: Ctrl+G for everyone, enter and leave from the panel and the note, ungroup, undo (one op group each)",
+      ...checked({
+        converged: [c1, c2, c3, c4].every((c) => c.converged),
+        oneGroup,
+        made: JSON.stringify(made) === JSON.stringify(pair),
+        nameShown,
+        alone,
+        note: /Inside a group/.test(note),
+        left,
+        noteGone,
+        apart,
+        gone,
+        back: JSON.stringify(back) === JSON.stringify(pair),
+        undone: (await membersOf(bob, g)) === null,
+      }),
+      made,
+      note,
+      back,
     });
   }
 

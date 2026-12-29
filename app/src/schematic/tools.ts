@@ -15,6 +15,8 @@ import type { CoreClient } from "../client";
 import { TextClipboard } from "../clipboard";
 import type {
   EditResult,
+  EnteredGroup,
+  GroupAction,
   SchAttribute,
   SchDrawResult,
   SchDrawToolName,
@@ -22,6 +24,7 @@ import type {
   SchSelectionResult,
   SchSwapKind,
 } from "../protocol";
+import { groupingKey, type GroupingState, type GroupingTool } from "../collab/groups";
 import type { CollabSession } from "../collab/session";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
@@ -74,10 +77,15 @@ const DRAW_KEYS: Record<string, SchDrawToolName> = {
   s: "sheet",
 };
 
-export class SchematicTools implements ToolHandler {
+export class SchematicTools implements ToolHandler, GroupingTool, GroupingState {
   /** eeschema's selection: KIIDs, sorted. */
   selection: string[] = [];
   boxes: [number, number, number, number][] = [];
+  /** The group entered: clicks take its members one by one until it is left (Esc, or a click outside it). */
+  group: EnteredGroup | null = null;
+  groups = 0;
+  loose = 0;
+  grouped = false;
   /** The clarification menu (tests read its labels). */
   readonly menu: PopupMenu;
   /** Last pointer position (world nm): where keyboard actions act. */
@@ -450,6 +458,7 @@ export class SchematicTools implements ToolHandler {
       return true;
     }
     if (!this.moving && this.drawing.key(e)) return true;
+    if (!this.moving && !this.drawing.active && groupingKey(this, e)) return true;
     // The drawing tools' keys: the tool starts where the pointer is (a wire's first point, a label's
     // dialog, a flag placed), as eeschema's immediate actions; the key again while drawing clicks
     const tool = ctrl && !e.shiftKey && k === "l" ? "globalLabel" : !ctrl && !e.altKey && !e.shiftKey ? DRAW_KEYS[k] : undefined;
@@ -497,7 +506,31 @@ export class SchematicTools implements ToolHandler {
     return false;
   }
 
-  /** Esc with nothing moving: clear the selection (true if there was one). */
+  /** eeschema's Group Items, Ungroup Items, Add to Group and Remove from Group, on the selection. */
+  async editGroup(action: GroupAction) {
+    if (this.moving) return null;
+    const kiids = [...this.selection];
+    const r = await this.session.edit(() => this.core.request("sharedcopper.schedit.v1.Group", { action, kiids }));
+    if (!r.ok) {
+      this.events.onMessage?.(r.error ?? "Could not change the group.");
+      return r;
+    }
+    if (r.notice) this.events.onMessage?.(r.notice);
+    await this.select(r.kiids ?? []);
+    return r;
+  }
+
+  /** Enter the selected group, as a double click on it does. */
+  async enterGroup() {
+    this.publish(await this.core.request("sharedcopper.schselect.v1.EnterGroup", {}));
+  }
+
+  /** Leave the group entered; it is selected then. */
+  async leaveGroup() {
+    this.publish(await this.core.request("sharedcopper.schselect.v1.LeaveGroup", {}));
+  }
+
+  /** Esc with nothing moving: clear the selection, or leave the group (true if there was a selection). */
   async cancel() {
     this.menu.cancel();
     const r = await this.core.request("sharedcopper.schselect.v1.Cancel", {});
@@ -547,6 +580,10 @@ export class SchematicTools implements ToolHandler {
     if (!r.ok) return;
     this.selection = r.selection;
     this.boxes = r.boxes ?? [];
+    this.group = r.group ?? null;
+    this.groups = r.groups ?? 0;
+    this.loose = r.loose ?? 0;
+    this.grouped = !!r.grouped;
     this.events.onSelection?.(r);
   }
 
