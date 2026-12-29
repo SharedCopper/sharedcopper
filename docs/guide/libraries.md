@@ -462,6 +462,19 @@ Saving the same half again replaces it (**Replace**); blocks you already placed 
 
 Symbols get new reference designators, unless **Keep reference designators** is on.
 
+### Use a block's layout for parts already on the board
+
+A group placed from a block stays linked to it. To arrange the group as in the block again, right-click it on the board
+and choose **Apply Design Block Layout**. The group's first footprint stays where it is, the others are arranged around it,
+and the block's tracks and graphics replace the group's. The parts and connections must match the block's, and nothing in
+the group can be locked.
+
+To give new parts their block's layout as they arrive from the schematic, turn on **Group footprints based on symbol
+group** and **Apply design block layouts to new groups** in
+[Update PCB from Schematic](sync.md#update-pcb-from-schematic).
+
+### Change or delete a design block
+
 To change a block's name, description, keywords, or the fields its sheet gets, pick it and click **Edit Details…**.
 **Delete…** removes it from its library; what was placed from it stays.
 

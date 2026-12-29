@@ -75,7 +75,8 @@ A design block is a named piece of a design that can be placed again: a sheet's 
 - A board's groups are ops already (M11 h), and KiCad's selection enters one on a double click, but nothing here makes, changes, or takes apart a group, on a board or on a sheet. The private checklist has groups as `Tier: core`, a gap; ISSUES.md has "Groups and generated items don't copy".
 - On sheets groups aren't ops: `sch_collab.cpp` refuses them ("groups are not supported by the schematic ops yet"), and removing a group's member drops the group.
 - Pasting that follows the pointer exists on both sides (`EditPasteDrag`, `SchClipboardPaste`), and placing a block is that with the block's file as the source.
-- `Apply Design Block Layout` is `MULTICHANNEL_TOOL::RepeatLayout()`, which our Repeat Layout already runs.
+- `Apply Design Block Layout` is `MULTICHANNEL_TOOL::RepeatLayout()` underneath. Patch 0162 moves its matching and copying into `repeat_layout.cpp`, free of the tool, so Multichannel's Repeat Layout can build on it later. The block is read beside the board, not appended to it and taken away again.
+- Blocks are chosen in a dialog like the symbol and footprint choosers, not in KiCad's docked panel. A sheet placed from a block is linked to it (by a group around it) only when the block has a layout, since the link is for nothing else.
 
 ### Steps
 

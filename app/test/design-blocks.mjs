@@ -6,6 +6,8 @@
 //   S3  the block placed as a sheet of its own, its dialog filled in
 //   B1  part of the board saved under the same name: it is the block's layout, and its schematic stays
 //   B2  the layout placed twice in a row, then Esc
+//   B3  a placed layout with a part moved: Apply Design Block Layout puts it back; one undo
+//   U1  Update PCB from Schematic: its option for layouts, only with the one for groups
 //   D1  its details changed, its name too; then deleted, asked first
 //   D2  a block of Alice's own is not Bob's
 //   P1  phone width (390 px): both dialogs fit
@@ -190,11 +192,8 @@ try {
     }, { asked, sheets: sheets.length, before, inside });
   }
 
-  // B1 (B2 needs its layout)
-  if (runs("B1|B2")) {
-    await mode(alice, "board");
-    const two = await ev(alice, () => window.sharedcopper.client.request("sharedcopper.board.v1.List", { class: "FOOTPRINT" }).then((r) => r.items.slice(0, 2).map((i) => i.kiid)));
-    await ev(alice, (k) => window.sharedcopper.collab.select(k), two);
+  /** Right-click the board where @a kiid is, in the middle of the view. */
+  const rightClick = async (kiid) => {
     const at = await ev(alice, async (k) => {
       const { info } = await window.sharedcopper.client.request("sharedcopper.edit.v1.ItemInfo", { kiid: k });
       const { view } = window.sharedcopper.collab;
@@ -202,8 +201,15 @@ try {
       await view.setViewport(info.x - (r.width / 2) * 100000, info.y - (r.height / 2) * 100000, 100000);
       const c = view.worldToCss(info.x, info.y);
       return [r.left + c.x, r.top + c.y];
-    }, two[0]);
+    }, kiid);
     await alice.page.mouse.click(at[0], at[1], { button: "right" });
+  };
+  // B1 (B2 and B3 need its layout)
+  if (runs("B1|B2|B3")) {
+    await mode(alice, "board");
+    const two = await ev(alice, () => window.sharedcopper.client.request("sharedcopper.board.v1.List", { class: "FOOTPRINT" }).then((r) => r.items.slice(0, 2).map((i) => i.kiid)));
+    await ev(alice, (k) => window.sharedcopper.collab.select(k), two);
+    await rightClick(two[0]);
     await alice.page.click('[role=menuitem][data-id="save-block"]');
     await opened(alice, SAVE);
     await field(alice, SAVE, "Name").first().fill("Filter");
@@ -246,6 +252,61 @@ try {
       linked: (await boardLinks(alice)).length === 3,
       converged: await converged(alice, bob),
     }, { c, n, now });
+  }
+
+  if (runs("B3")) {
+    // B1's group is linked to the block its layout came from
+    const { group, parts } = await ev(alice, async () => {
+      const list = (c) => window.sharedcopper.client.request("sharedcopper.board.v1.List", { class: c }).then((r) => r.items.map((i) => i.kiid));
+      return { group: (await list("PCB_GROUP"))[0], parts: (await list("FOOTPRINT")).slice(0, 2) };
+    });
+    const apart = (p) =>
+      ev(p, async ([a, b]) => {
+        const [i, j] = await Promise.all([a, b].map((kiid) => window.sharedcopper.client.request("sharedcopper.edit.v1.ItemInfo", { kiid }).then((r) => r.info)));
+        return [j.x - i.x, j.y - i.y];
+      }, parts);
+    const was = await apart(alice);
+    await change(alice, "layout", () =>
+      ev(alice, (k) => window.sharedcopper.collab.session.edit(() => window.sharedcopper.client.request("sharedcopper.edit.v1.MoveExact", { kiids: [k], dx: 3000000, dy: 0 })), parts[1]));
+    const moved = await apart(alice);
+    await ev(alice, (k) => window.sharedcopper.collab.select([k]), group);
+    await rightClick(parts[0]);
+    await alice.page.waitForSelector('[role=menuitem][data-id="apply-block"]');
+    await shot(alice, "b3-menu");
+    const sent = await change(alice, "layout", () => alice.page.click('[role=menuitem][data-id="apply-block"]'));
+    const both = await converged(alice, bob);
+    const [hers, his] = await Promise.all([apart(alice), apart(bob)]);
+    await change(alice, "layout", () => alice.page.keyboard.press("Control+z"));
+    const undone = await apart(alice);
+    step("B3 a placed layout with a part moved: the block's again, and one undo", {
+      moved: !same(moved, was),
+      sent: sent === true,
+      back: same(hers, was) && same(his, was),
+      converged: both,
+      undone: same(undone, moved),
+    }, { was, moved, hers, his, undone });
+  }
+
+  if (runs("U1")) {
+    await mode(alice, "sch");
+    await ev(alice, () => window.sharedcopper.project.updatePcb.show());
+    const sw = (label) => alice.page.locator("#sch-update-pcb [role=switch]", { hasText: label });
+    const layouts = sw("Apply design block layouts to new groups");
+    const off = await layouts.isDisabled();
+    await sw("Group footprints based on symbol group").click();
+    const on = !(await layouts.isDisabled());
+    await layouts.click();
+    const asked = await ev(alice, () => window.sharedcopper.project.updatePcb.options());
+    await shot(alice, "u1-options");
+    await sw("Group footprints based on symbol group").click();
+    const none = await ev(alice, () => window.sharedcopper.project.updatePcb.options());
+    await ev(alice, () => window.sharedcopper.project.updatePcb.hide());
+    step("U1 Update PCB: layouts for new groups, only when groups come along", {
+      off,
+      on,
+      asked: asked.transferGroups === true && asked.applyBlockLayouts === true,
+      none: none.transferGroups === false && none.applyBlockLayouts === false && (await layouts.isDisabled()),
+    }, { asked, none });
   }
 
   if (runs("D1")) {

@@ -22,7 +22,8 @@ namespace SHAREDCOPPER
 {
 /// The Update PCB from Schematic dialog's options as pcbnew starts them (DIALOG_UPDATE_PCB_BASE):
 /// {"relink": false, "deleteExtraFootprints": false, "replaceFootprints": true, "transferGroups":
-/// false, "overrideLocks": false, "updateFields": true, "removeExtraFields": false}.
+/// false, "applyBlockLayouts": false, "overrideLocks": false, "updateFields": true, "removeExtraFields": false}.
+/// applyBlockLayouts (with transferGroups): new groups that come from a design block get its layout.
 std::string ProjectUpdatePcbDefaults();
 
 /// The footprint libraries the schematic's symbols name: {"ok", "libs": [{"nickname", "available": bool,

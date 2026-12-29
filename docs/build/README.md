@@ -340,7 +340,8 @@ bash scripts/library-loop-test.sh cairo webgpu   # app/test/library-loop.mjs, on
 ```
 
 **Design blocks** (M12 e): a selection, a sheet or a board saved as a block (`core-harness/src/sch_design_blocks.h`,
-`pcb_design_blocks.h`), and placed as items, as a group or as a sheet (`app/src/collab/design-block-dialogs.ts`):
+`pcb_design_blocks.h`), and placed as items, as a group or as a sheet (`app/src/collab/design-block-dialogs.ts`). A
+linked group on the board takes the block's layout by hand or in Update PCB (`ApplyBlockLayout()`, patch 0162):
 
 ```bash
 bash scripts/design-blocks/smoke.sh    # core-level: made, drawn and placed on a sheet and a board, shared through a
@@ -716,7 +717,7 @@ Each helper script documents its purpose at the top:
 | `core-harness/src/sch_setup.cpp` | Schematic Setup's pages as project items (KiCad's `PARAM` objects for their state), per-value merge, save output, net chains, and embedded files |
 | `core-harness/src/sch_exports.cpp` | `kicad-cli`'s plot and netlist jobs on a loaded schematic (server exports) |
 | `core-harness/src/groups.cpp`, `sch_groups.cpp` | Group, Ungroup, Add to Group, and Remove from Group on the selection of a board or a sheet |
-| `core-harness/src/design_blocks.cpp`, `sch_design_blocks.cpp`, `pcb_design_blocks.cpp` | Design blocks: what a block says about itself, the text of its sheet or layout from a selection or a whole sheet or board, its preview, and placing it as items, as a group linked to it, or as a sheet |
+| `core-harness/src/design_blocks.cpp`, `sch_design_blocks.cpp`, `pcb_design_blocks.cpp` | Design blocks: what a block says about itself, the text of its sheet or layout from a selection or a whole sheet or board, its preview, and placing it as items, as a group linked to it, or as a sheet, and giving its layout to a group on the board |
 | `core-harness/src/sch_find.cpp` | Find / Find and Replace (KiCad's matching), Net Navigator data, and sheet rename and page number |
 | `core-harness/src/project_pieces.cpp` | Project file pieces shared by the schematic and the board (net settings and text variables) and KiCad's `PARAM` helpers |
 | `core-harness/src/sch_decoupling.cpp`, `decoupling_common.cpp` | Decoupling links on the schematic (overlay item and links list), and code shared between board (`decoupling.cpp`) and schematic links: claim parser, ground names, capacitance, and dashes |

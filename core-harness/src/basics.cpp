@@ -528,55 +528,6 @@ void isolateAutoNets( BOARD& aClip, const BOARD& aBoard )
 }
 
 
-/// PCB_CONTROL::pruneItemLayers(): the items this board has layers for, confined to them; were there others?
-bool pruneItemLayers( const BOARD& aBoard, std::vector<BOARD_ITEM*>& aItems )
-{
-    const LSET               enabled = aBoard.GetEnabledLayers();
-    const int                copperLayers = aBoard.GetCopperLayerCount();
-    std::vector<BOARD_ITEM*> kept;
-
-    for( BOARD_ITEM* item : aItems )
-    {
-        if( !item->FitsEnabledLayers( enabled, copperLayers ) )
-        {
-            if( EDA_GROUP* group = item->GetParentGroup() )
-                group->RemoveItem( item );
-
-            delete item;
-            continue;
-        }
-
-        // Confine a kept item to the layers this board has; a layer-agnostic one has none to confine
-        if( !item->IsLayerAgnostic() )
-            item->SetLayerSet( item->GetLayerSet() & enabled );
-
-        kept.push_back( item );
-    }
-
-    const bool pruned = kept.size() < aItems.size();
-
-    // (a group that lost everything goes too)
-    if( pruned )
-    {
-        std::erase_if( kept,
-                       []( BOARD_ITEM* aItem )
-                       {
-                           if( aItem->Type() != PCB_GROUP_T || !static_cast<PCB_GROUP*>( aItem )->GetItems().empty() )
-                               return false;
-
-                           if( EDA_GROUP* group = aItem->GetParentGroup() )
-                               group->RemoveItem( aItem );
-
-                           delete aItem;
-                           return true;
-                       } );
-    }
-
-    aItems = std::move( kept );
-    return pruned;
-}
-
-
 std::string pasteItems( int aBoard, const std::string& aText, double aX, double aY, const std::string& aMode,
                         const SHAREDCOPPER::BLOCK_PLACE* aBlock )
 {
@@ -641,7 +592,7 @@ std::string pasteItems( int aBoard, const std::string& aText, double aX, double 
         return errorJson( "paste: nothing to place" ).dump();
     }
 
-    const bool pruned = pruneItemLayers( *board, items );
+    const bool pruned = SHAREDCOPPER::PruneItemLayers( *board, items );
 
     if( items.empty() )
     {
@@ -769,6 +720,54 @@ std::string pasteItems( int aBoard, const std::string& aText, double aX, double 
 }
 
 } // namespace
+
+
+bool SHAREDCOPPER::PruneItemLayers( const BOARD& aBoard, std::vector<BOARD_ITEM*>& aItems )
+{
+    const LSET               enabled = aBoard.GetEnabledLayers();
+    const int                copperLayers = aBoard.GetCopperLayerCount();
+    std::vector<BOARD_ITEM*> kept;
+
+    for( BOARD_ITEM* item : aItems )
+    {
+        if( !item->FitsEnabledLayers( enabled, copperLayers ) )
+        {
+            if( EDA_GROUP* group = item->GetParentGroup() )
+                group->RemoveItem( item );
+
+            delete item;
+            continue;
+        }
+
+        // Confine a kept item to the layers this board has; a layer-agnostic one has none to confine
+        if( !item->IsLayerAgnostic() )
+            item->SetLayerSet( item->GetLayerSet() & enabled );
+
+        kept.push_back( item );
+    }
+
+    const bool pruned = kept.size() < aItems.size();
+
+    // (a group that lost everything goes too)
+    if( pruned )
+    {
+        std::erase_if( kept,
+                       []( BOARD_ITEM* aItem )
+                       {
+                           if( aItem->Type() != PCB_GROUP_T || !static_cast<PCB_GROUP*>( aItem )->GetItems().empty() )
+                               return false;
+
+                           if( EDA_GROUP* group = aItem->GetParentGroup() )
+                               group->RemoveItem( aItem );
+
+                           delete aItem;
+                           return true;
+                       } );
+    }
+
+    aItems = std::move( kept );
+    return pruned;
+}
 
 
 std::string SHAREDCOPPER::EditPaste( int aBoard, const std::string& aText, double aX, double aY,

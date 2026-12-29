@@ -963,6 +963,8 @@ export interface ItemInfo {
   /** Groups: the name ("" for none), and how many items are in it. */
   name?: string;
   members?: number;
+  /** Groups: the design block one is linked to ("Library:Block"). */
+  block?: string;
   /** A via stitch, or one of its vias ("member"): the stitch, and whether it has exclusions. */
   stitch?: { kiid: string; member: boolean; hasExclusions: boolean };
 }
@@ -1335,6 +1337,8 @@ export interface UpdatePcbOptions {
   deleteExtraFootprints: boolean;
   replaceFootprints: boolean;
   transferGroups: boolean;
+  /** With transferGroups: new groups that come from a design block get its layout. */
+  applyBlockLayouts: boolean;
   overrideLocks: boolean;
   updateFields: boolean;
   removeExtraFields: boolean;
@@ -3474,6 +3478,8 @@ export interface Requests {
   /** Paste, the copy then following the pointer as a drag (edit.v1.DragMove / DragEnd / DragCancel): pcbnew's paste. */
   "sharedcopper.edit.v1.PasteDrag": [{ text: string; x: number; y: number; mode?: PasteMode }, { ok: boolean; error?: string; kiids?: string[]; notice?: string }];
   /** A design block's layout placed as PasteDrag places a copy (core-harness/src/pcb_design_blocks.h). */
+  /** Give the groups among @a kiids the layouts of the design blocks they are linked to. */
+  "sharedcopper.edit.v1.ApplyBlockLayout": [{ kiids: string[] }, EditResult & { kiids?: string[] }];
   "sharedcopper.edit.v1.BlockDrag": [DesignBlockPlacement & { x: number; y: number }, { ok: boolean; error?: string; kiids?: string[]; notice?: string }];
   /**
    * pcbnew's Align / Distribute on KiCad's code (core-harness/src/placement.h), on the items

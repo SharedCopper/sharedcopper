@@ -27,6 +27,8 @@ Schematic** in the schematic edit toolbar):
 2. Configure KiCad's update options as needed:
    - **Re-link footprints to schematic symbols based on their reference designators**
    - **Group footprints based on symbol group**
+   - **Apply design block layouts to new groups**: arranges and routes a group placed from a
+     [design block](libraries.md#design-blocks) as in the block (needs the option above)
    - **Replace footprints with those specified by symbols** (on by default)
    - **Delete footprints with no symbols**
    - **Override locks**

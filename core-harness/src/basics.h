@@ -13,6 +13,10 @@
 #include "design_blocks.h"
 
 #include <string>
+#include <vector>
+
+class BOARD;
+class BOARD_ITEM;
 
 namespace SHAREDCOPPER
 {
@@ -48,6 +52,10 @@ struct BLOCK_PLACE
 /// names renamed where the board has a net of that name, which is another part's. {..., "notice"?: some items were on
 /// layers this board doesn't have}.
 std::string EditPasteBlock( int aBoard, const std::string& aText, double aX, double aY, const BLOCK_PLACE& aBlock );
+
+/// PCB_CONTROL::pruneItemLayers(): keep of @a aItems, which are on no board yet, those @a aBoard has layers for, confined
+/// to them; the others are deleted. Were there any?
+bool PruneItemLayers( const BOARD& aBoard, std::vector<BOARD_ITEM*>& aItems );
 } // namespace SHAREDCOPPER
 
 #endif

@@ -2808,6 +2808,9 @@ std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
         PCB_GROUP* group = static_cast<PCB_GROUP*>( item );
         j["name"] = utf8( group->GetName() );
         j["members"] = group->GetItems().size();
+
+        if( group->HasDesignBlockLink() )
+            j["block"] = utf8( group->GetDesignBlockLibId().GetUniStringLibId() );
     }
 
     if( PAD* pad = dynamic_cast<PAD*>( item ) )

@@ -2,7 +2,8 @@
 // Core-level test of design blocks (core-harness/src/design_blocks.cpp, sch_design_blocks.cpp, pcb_design_blocks.cpp)
 // under Node: a selection, a sheet and part of a board saved as blocks in a library of the project's, drawn, and placed
 // (as loose items, as a linked group, as a sheet of its own), each placement shared through a server copy; the copies
-// must save the same files after every step, and what they save must load again.
+// must save the same files after every step, and what they save must load again. A block's layout is given back to a
+// group of its own, by hand and by Update PCB from Schematic.
 //
 //   node design-blocks-smoke.mjs <kicad-web-core.mjs> <project dir> <root.kicad_sch>
 
@@ -221,6 +222,7 @@ let group;
 
   const held = saved(AB);
   const n = list("FOOTPRINT").length;
+  const had = new Set(["FOOTPRINT", "PCB_TRACK"].flatMap(list).map((i) => i.kiid));
   let d = J(core.editBlockDrag(AB, A, ref("Filter", { group: true }), 10e6, 10e6));
   check("a layout: on the board, held", d.ok && d.kiids?.length === 1 && list("FOOTPRINT").length === n + 2, d);
   core.editDragCancel(AB);
@@ -235,10 +237,92 @@ let group;
   check("a layout: saved again, it knows its block", again.ok && again.block?.name === "Filter", { ...again, text: again.text?.length });
   const fresh = list("FOOTPRINT").filter((f) => ![f1.kiid, f2.kiid].includes(f.kiid));
   check("a layout: no footprint twice", fresh.length === n && new Set(list("FOOTPRINT").map((f) => f.kiid)).size === n + 2);
+
+  // ---- The group's own layout again (Apply Design Block Layout), after a part was moved and the track deleted
+  const at = (h, k) => J(core.itemInfo(h, k));
+  const apart = (h, [a, b]) => [at(h, b).x - at(h, a).x, at(h, b).y - at(h, a).y, at(h, b).orientation - at(h, a).orientation];
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 10);
+  {
+    const group = d.kiids[0];
+    const copies = list("FOOTPRINT").filter((f) => !had.has(f.kiid)).map((f) => f.kiid);
+    const tracks = () => list("PCB_TRACK").filter((t) => !had.has(t.kiid));
+    const was = apart(AB, copies);
+    const drawn = tracks().length;
+    check("apply: what it starts from", copies.length === 2 && drawn === (track ? 1 : 0), { copies, drawn });
+    shareBoard("a part moved away", J(core.editMoveExact(AB, JSON.stringify([copies[1]]), JSON.stringify({ dx: 3e6, dy: -2e6, rotation: 90 }))));
+    if (drawn) shareBoard("its track deleted", J(core.editDelete(AB, JSON.stringify(tracks().map((t) => t.kiid)))));
+    check("apply: the layout is spoiled", !near(apart(AB, copies), was) && !tracks().length, apart(AB, copies));
+
+    shareBoard("a part locked", J(core.editLock(AB, JSON.stringify([copies[1]]), "lock")));
+    const spoiled = saved(AB);
+    const locked = J(core.editApplyBlockLayout(AB, A, JSON.stringify([group])));
+    check("apply: refused with a part locked, in words, and the board stays", !locked.ok && /locked/.test(locked.error) && saved(AB) === spoiled, locked);
+    shareBoard("a part unlocked", J(core.editLock(AB, JSON.stringify([copies[1]]), "unlock")));
+
+    const applied = J(core.editApplyBlockLayout(AB, A, JSON.stringify([group])));
+    shareBoard("apply", applied);
+    check("apply: the parts are where the block has them", near(apart(BB, copies), was), { was, now: apart(BB, copies) });
+    check("apply: the same parts and the group, its track back in it", list("FOOTPRINT").length === n + 2 && tracks().length === drawn && at(BB, group).members === chosen.length && at(BB, group).block === "Blocks:Filter" && applied.kiids?.[0] === group,
+      { applied: applied.ops?.map((o) => `${o.kind} ${o.type}`), info: at(BB, group), tracks: tracks().length });
+
+    // A group the block doesn't match, and one of no block
+    const others = list("FOOTPRINT").filter((f) => !chosen.includes(f.kiid) && !copies.includes(f.kiid)).slice(0, 5).map((f) => f.kiid);
+    const odd = J(core.editGroup(AB, "block", JSON.stringify(others.slice(0, 3)), "Blocks:Filter"));
+    shareBoard("a group of other parts", odd);
+    const plain = J(core.editGroup(AB, "group", JSON.stringify(others.slice(3)), "Plain"));
+    shareBoard("a plain group", plain);
+    const stays = saved(AB);
+    const mismatch = J(core.editApplyBlockLayout(AB, A, JSON.stringify(odd.kiids)));
+    const unlinked = J(core.editApplyBlockLayout(AB, A, JSON.stringify(plain.kiids)));
+    check("apply: refused where the parts don't match, in words", !mismatch.ok && mismatch.error?.length > 20 && !/\n/.test(mismatch.error), mismatch);
+    check("apply: refused for a group of no block", !unlinked.ok && /design block/.test(unlinked.error), unlinked);
+    check("apply: refused leaves the board as it was", saved(AB) === stays);
+    const some = J(core.editApplyBlockLayout(AB, A, JSON.stringify([odd.kiids[0], group])));
+    check("apply: on several, it says which didn't work", some.ok && /Couldn't apply/.test(some.notice ?? ""), { ok: some.ok, notice: some.notice, error: some.error });
+    shareBoard("apply on several", some);
+  }
+
   // Loose, on a board that hasn't its nets
   const e = J(core.editBlockDrag(AB, A, ref("Filter", { group: false }), 60e6, 60e6));
   check("a loose layout: its items", e.ok && e.kiids?.length === chosen.length, e);
   shareBoard("a loose layout", J(core.editDragEnd(AB)));
+
+  // ---- Update PCB from Schematic: a schematic's linked group on the board, with the block's layout
+  {
+    const P = core.schLoad(files, root), PB = loadBoard();
+    core.schViewerCreate(P, 1000, 800);
+    core.viewerCreate(PB, 1000, 800);
+    const home = core.schProjectDir(P);
+    const fps = J(core.listItems(PB, "FOOTPRINT", 0));
+    const pair = symbols(P).filter((s) => fps.some((f) => f.ref === s.ref)).slice(0, 2);
+    const parts = pair.map((s) => fps.find((f) => f.ref === s.ref).kiid);
+    const layout = J(core.boardBlockText(PB, JSON.stringify(parts)));
+    const sheet = J(core.schBlockText(P, JSON.stringify(pair.map((s) => s.kiid))));
+    const was = apart(PB, parts);
+    const base = `${LIB}/Pair.kicad_block`;
+    for (const [path, text] of [["design-block-lib-table", J(core.libTableWrite("block", JSON.stringify([row]))).text], [`${base}/Pair.kicad_sch`, sheet.text], [`${base}/Pair.kicad_pcb`, layout.text], [`${base}/Pair.json`, info("Pair").text]]) {
+      core.FS.mkdirTree(dirname(`${home}/${path}`));
+      core.FS.writeFile(`${home}/${path}`, text);
+    }
+    core.libFilesChanged();
+    const linked = J(core.schEditGroup(P, "block", JSON.stringify(pair.map((s) => s.kiid)), "Blocks:Pair"));
+    core.editMoveExact(PB, JSON.stringify([parts[1]]), JSON.stringify({ dx: 4e6, dy: 5e6 }));
+    const spoiled = apart(PB, parts);
+    check("update: a linked group on the sheet, its parts moved on the board", pair.length === 2 && layout.ok && sheet.ok && linked.kiids?.length === 1 && !near(spoiled, was), { pair, layout: layout.error, sheet: sheet.error, linked });
+    const update = (o, dry) => J(core.projectUpdatePcb(PB, P, "/none", JSON.stringify({ replaceFootprints: false, updateFields: false, ...o }), dry));
+    const groups = () => J(core.listItems(PB, "PCB_GROUP", 0)).map((i) => at(PB, i.kiid)).filter((i) => i.block === "Blocks:Pair");
+    const before = saved(PB);
+    const dry = update({ transferGroups: true, applyBlockLayouts: true }, true);
+    check("update: the preview changes nothing", dry.ok && saved(PB) === before, dry.error);
+    const r = update({ transferGroups: true, applyBlockLayouts: true }, false);
+    check("update: the group, linked, with the block's layout", r.ok && groups().length === 1 && near(apart(PB, parts), was) && r.report.some((l) => /Applied the layout of design block 'Blocks:Pair'/.test(l.text)),
+      { groups: groups(), was, now: apart(PB, parts), report: r.report?.filter((l) => /block|group/i.test(l.text)), error: r.error });
+    const s = J(core.collabApply(loadBoard(), JSON.stringify([]), true));
+    check("update: one op group, the group's own op in it", s.ok && r.ops?.some((o) => o.type === "PCB_GROUP" || o.kiid === groups()[0]?.kiid), r.ops?.map((o) => `${o.kind} ${o.type}`));
+    core.editMoveExact(PB, JSON.stringify([parts[1]]), JSON.stringify({ dx: 4e6, dy: 5e6 }));
+    const again = update({ transferGroups: true, applyBlockLayouts: true }, false);
+    check("update: a group already there keeps its layout", again.ok && groups().length === 1 && near(apart(PB, parts), spoiled), { now: apart(PB, parts), spoiled });
+  }
 }
 
 const failed = checks.filter((c) => !c.ok);

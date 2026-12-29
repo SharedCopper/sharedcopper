@@ -9,6 +9,7 @@
 #include "capture.h"
 #include "footprints.h"
 #include "harness.h"
+#include "pcb_design_blocks.h"
 #include "report_collector.h"
 #include "sch_netlist.h"
 #include "viewer.h"
@@ -22,6 +23,7 @@
 #include <netlist_reader/netlist_reader.h>
 #include <netlist_reader/pcb_netlist.h>
 #include <netlist_reader/pcb_netlist_utils.h>
+#include <pcb_group.h>
 #include <project.h>
 #include <richio.h>
 
@@ -52,8 +54,8 @@ json errorReply( const std::string& aWhy )
 json updatePcbDefaults()
 {
     return { { "relink", false },         { "deleteExtraFootprints", false }, { "replaceFootprints", true },
-             { "transferGroups", false }, { "overrideLocks", false },         { "updateFields", true },
-             { "removeExtraFields", false } };
+             { "transferGroups", false }, { "applyBlockLayouts", false },     { "overrideLocks", false },
+             { "updateFields", true },    { "removeExtraFields", false } };
 }
 
 
@@ -81,9 +83,11 @@ void afterNetlistChanged( int aBoard, BOARD* aPcb, std::vector<FOOTPRINT*> aAdde
 }
 
 
-/// Run @a aUpdate on a capturing commit (or none, for a dry run) and return the merged op group.
+/// Run @a aUpdate on a capturing commit (or none, for a dry run), then @a aThen on another, once the new footprints have
+/// their places, and return the merged op group.
 json runUpdater( int aBoard, bool aDryRun,
-                 const std::function<std::vector<FOOTPRINT*>( std::optional<BOARD_NETLIST_UPDATER>& )>& aUpdate )
+                 const std::function<std::vector<FOOTPRINT*>( std::optional<BOARD_NETLIST_UPDATER>& )>& aUpdate,
+                 const std::function<void( BOARD_COMMIT& )>& aThen = {} )
 {
     BOARD*                   board = SHAREDCOPPER::GetBoard( aBoard );
     TOOL_MANAGER*            mgr = SHAREDCOPPER::GetToolManager( aBoard );
@@ -108,6 +112,15 @@ json runUpdater( int aBoard, bool aDryRun,
 
         if( !aDryRun )
             afterNetlistChanged( aBoard, board, added, &groups, &orphans );
+
+        if( !aDryRun && aThen )
+        {
+            std::unique_ptr<BOARD_COMMIT> then = SHAREDCOPPER::MakeCaptureCommit( mgr, &groups, &orphans );
+            aThen( *then );
+
+            if( !then->Empty() )
+                then->Push( _( "Update Netlist" ) );
+        }
     }
 
     json ops = SHAREDCOPPER::MergeOpGroups( aBoard, groups );
@@ -190,6 +203,34 @@ std::string SHAREDCOPPER::ProjectUpdatePcb( int aBoard, int aSch, const std::str
     int              errors = 0, warnings = 0, newFootprints = 0;
     json             added = json::array();
 
+    std::vector<PCB_GROUP*> newGroups;
+
+    // DIALOG_UPDATE_PCB::PerformUpdate(): the new groups that come from a design block get its layout
+    auto applyLayouts = [&]( BOARD_COMMIT& aCommit )
+    {
+        for( PCB_GROUP* group : newGroups )
+        {
+            if( !group->HasDesignBlockLink() )
+                continue;
+
+            const wxString    block = group->GetDesignBlockLibId().GetUniStringLibId();
+            const std::string why = ApplyBlockLayout( *board, aSch, *group, aCommit );
+
+            if( why.empty() )
+            {
+                reporter.Report( wxString::Format( _( "Applied the layout of design block '%s'." ), block ),
+                                 RPT_SEVERITY_ACTION );
+            }
+            else
+            {
+                warnings++;
+                reporter.Report( wxString::Format( _( "The layout of design block '%s' was not applied. %s" ), block,
+                                                   wxString::FromUTF8( why ) ),
+                                 RPT_SEVERITY_WARNING );
+            }
+        }
+    };
+
     json ops = runUpdater(
             aBoard, aDryRun,
             [&]( std::optional<BOARD_NETLIST_UPDATER>& u ) -> std::vector<FOOTPRINT*>
@@ -203,7 +244,7 @@ std::string SHAREDCOPPER::ProjectUpdatePcb( int aBoard, int aSch, const std::str
                 u->SetDeleteUnusedFootprints( o.value( "deleteExtraFootprints", false ) );
                 u->SetReplaceFootprints( replace );
                 u->SetTransferGroups( o.value( "transferGroups", false ) );
-                u->SetApplyDesignBlockLayouts( false );
+                u->SetApplyDesignBlockLayouts( o.value( "applyBlockLayouts", false ) );
                 u->SetOverrideLocks( o.value( "overrideLocks", false ) );
                 u->SetUpdateFields( o.value( "updateFields", true ) );
                 u->SetRemoveExtraFields( o.value( "removeExtraFields", false ) );
@@ -214,13 +255,17 @@ std::string SHAREDCOPPER::ProjectUpdatePcb( int aBoard, int aSch, const std::str
                 warnings = u->GetWarningCount();
                 newFootprints = u->GetNewFootprintCount();
 
+                if( o.value( "transferGroups", false ) && o.value( "applyBlockLayouts", false ) )
+                    newGroups = u->GetAddedGroups();
+
                 std::vector<FOOTPRINT*> fps = u->GetAddedFootprints();
 
                 for( FOOTPRINT* fp : fps )
                     added.push_back( utf8( fp->m_Uuid.AsString() ) );
 
                 return fps;
-            } );
+            },
+            applyLayouts );
 
     json j;
     j["ok"] = true;

@@ -3,13 +3,18 @@
  *
  * SharedCopper design blocks on a board (plans/roadmap-push.md, M12 e): a selection or the whole board as a block's
  * layout (PCB_EDIT_FRAME::saveSelectionToDesignBlock(), SaveBoardAsDesignBlock()), what a layout looks like, and
- * placing one (PCB_CONTROL::AppendBoard()). design_blocks.h has what both editors share.
+ * placing one (PCB_CONTROL::AppendBoard()), or giving it to the group of a block whose parts are on the board already
+ * (PCB_CONTROL::ApplyDesignBlockLayout()). design_blocks.h has what both editors share.
  */
 
 #ifndef SHAREDCOPPER_PCB_DESIGN_BLOCKS_H
 #define SHAREDCOPPER_PCB_DESIGN_BLOCKS_H
 
 #include <string>
+
+class BOARD;
+class BOARD_COMMIT;
+class PCB_GROUP;
 
 namespace SHAREDCOPPER
 {
@@ -25,6 +30,16 @@ std::string BoardBlockPreview( int aSch, const std::string& aRefJson );
 /// Place a block's layout with its top left item at (@a aX, @a aY), then drag it as EditPasteDrag() does.
 /// @a aJson: {"lib", "name", "group": bool}. {"ok", "kiids", "notice"?: what this board has no layers for} or an error.
 std::string EditBlockDrag( int aBoard, int aSch, const std::string& aJson, double aX, double aY );
+
+/// Give @a aGroup the layout of the block it is linked to, staged in @a aCommit: its footprints take the places of the
+/// block's, around the first of them, and the block's routing and graphics replace the group's. "", or why not, in words
+/// for the user. @a aNetlessCopper: set if copper came that has no net.
+std::string ApplyBlockLayout( BOARD& aBoard, int aSch, PCB_GROUP& aGroup, BOARD_COMMIT& aCommit,
+                              bool* aNetlessCopper = nullptr );
+
+/// ApplyBlockLayout() as an edit, on the linked groups of @a aKiidsJson. {"ok", "ops", "kiids": the groups, "notice"?:
+/// what didn't work} or an error.
+std::string EditApplyBlockLayout( int aBoard, int aSch, const std::string& aKiidsJson );
 } // namespace SHAREDCOPPER
 
 #endif

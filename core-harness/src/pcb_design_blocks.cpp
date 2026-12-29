@@ -2,16 +2,18 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * SharedCopper design blocks on a board (see pcb_design_blocks.h). Derived from KiCad sources
- * (pcbnew/pcb_design_block_utils.cpp; Copyright The KiCad Developers, GPL-3.0-or-later).
+ * (pcbnew/pcb_design_block_utils.cpp, pcbnew/tools/pcb_control.cpp; Copyright The KiCad Developers, GPL-3.0-or-later).
  */
 
 #include "pcb_design_blocks.h"
 #include "basics.h"
+#include "capture.h"
 #include "collab.h"
 #include "design_blocks.h"
 #include "harness.h"
 
 #include <board.h>
+#include <board_commit.h>
 #include <board_connected_item.h>
 #include <board_design_settings.h>
 #include <footprint.h>
@@ -22,12 +24,16 @@
 #include <pcb_generator.h>
 #include <pcb_group.h>
 #include <pcb_track.h>
+#include <tools/repeat_layout.h>
 #include <zone.h>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <map>
 #include <memory>
+#include <set>
+#include <unordered_set>
 #include <vector>
 
 using json = nlohmann::json;
@@ -355,4 +361,225 @@ std::string SHAREDCOPPER::EditBlockDrag( int aBoard, int aSch, const std::string
                           {
                               return EditPasteBlock( aBoard, text, aX, aY, block );
                           } );
+}
+
+namespace
+{
+
+/// The items of a block's layout, taken out of its board: @a aBoard is their parent, but they are not on it.
+class BLOCK_ITEMS
+{
+public:
+    /// A net of the block that the board has too is the board's, unless its name is automatic ("Net-(R1-Pad1)"): then
+    /// it is another part's. The others are the block's own.
+    BLOCK_ITEMS( BOARD& aBoard, BOARD& aBlock )
+    {
+        std::map<NETINFO_ITEM*, NETINFO_ITEM*> nets;
+        int                                    code = 0;
+
+        for( NETINFO_ITEM* net : aBoard.GetNetInfo() )
+            code = std::max( code, net->GetNetCode() );
+
+        for( NETINFO_ITEM* net : aBlock.GetNetInfo() )
+        {
+            const wxString& name = net->GetNetname();
+            NETINFO_ITEM*   there = net->GetNetCode() <= 0 ? aBoard.FindNet( NETINFO_LIST::UNCONNECTED ) : nullptr;
+
+            if( !there && !name.StartsWith( wxS( "Net-(" ) ) && !name.StartsWith( wxS( "unconnected-" ) ) )
+                there = aBoard.FindNet( name );
+
+            if( !there )
+            {
+                m_nets.push_back( std::make_unique<NETINFO_ITEM>( &aBoard, name, ++code ) );
+                there = m_nets.back().get();
+            }
+
+            nets[net] = there;
+        }
+
+        for( BOARD_CONNECTED_ITEM* item : aBlock.AllConnectedItems() )
+        {
+            auto it = nets.find( item->GetNet() );
+            item->SetNet( it != nets.end() ? it->second : aBoard.FindNet( NETINFO_LIST::UNCONNECTED ) );
+        }
+
+        for( BOARD_ITEM* item : aBlock.GetItemSet() )
+        {
+            if( item->Type() != PCB_MARKER_T && item->Type() != PCB_CONSTRAINT_T )
+                m_items.push_back( item );
+        }
+
+        aBlock.RemoveAll();
+        aBlock.RemoveAll( { PCB_POINT_T } ); // (not among its defaults)
+
+        // The block may be on the board already
+        std::set<BOARD_ITEM*> done;
+
+        auto rename = [&]( BOARD_ITEM* aItem )
+        {
+            if( done.insert( aItem ).second )
+                aItem->ResetUuidDirect();
+        };
+
+        for( BOARD_ITEM* item : m_items )
+        {
+            item->SetParent( &aBoard );
+            rename( item );
+            item->RunOnChildren( rename, RECURSE_MODE::RECURSE );
+        }
+
+        SHAREDCOPPER::PruneItemLayers( aBoard, m_items );
+    }
+
+    ~BLOCK_ITEMS()
+    {
+        for( BOARD_ITEM* item : m_items )
+        {
+            if( EDA_GROUP* group = dynamic_cast<EDA_GROUP*>( item ) )
+                group->RemoveAll();
+        }
+
+        for( BOARD_ITEM* item : m_items )
+            delete item;
+    }
+
+    std::unordered_set<EDA_ITEM*> Items() const { return { m_items.begin(), m_items.end() }; }
+
+    std::unordered_set<NETINFO_ITEM*> OwnNets() const
+    {
+        std::unordered_set<NETINFO_ITEM*> nets;
+
+        for( const std::unique_ptr<NETINFO_ITEM>& net : m_nets )
+            nets.insert( net.get() );
+
+        return nets;
+    }
+
+private:
+    std::vector<BOARD_ITEM*>                   m_items;
+    std::vector<std::unique_ptr<NETINFO_ITEM>> m_nets;
+};
+
+
+/// Something in the group, or the group, is locked
+bool hasLocked( PCB_GROUP& aGroup )
+{
+    bool locked = aGroup.IsLocked();
+
+    aGroup.RunOnChildren(
+            [&]( BOARD_ITEM* aItem )
+            {
+                locked |= aItem->IsLocked();
+            },
+            RECURSE_MODE::RECURSE );
+
+    return locked;
+}
+
+} // namespace
+
+
+std::string SHAREDCOPPER::ApplyBlockLayout( BOARD& aBoard, int aSch, PCB_GROUP& aGroup, BOARD_COMMIT& aCommit,
+                                            bool* aNetlessCopper )
+{
+    json             group;
+    DESIGN_BLOCK_REF ref;
+    std::string      text, err;
+
+    DescribeBlockGroup( aGroup, &group );
+
+    if( !group.contains( "block" ) || !ParseDesignBlockRef( group["block"], &ref ) )
+        return "It isn't linked to a design block.";
+
+    if( hasLocked( aGroup ) )
+        return "Something in it is locked.";
+
+    if( !DesignBlockText( aSch, ref, "kicad_pcb", &text, &err ) )
+        return err;
+
+    CLIPBOARD_IO io;
+    io.SetReader( [&]() { return wxString::FromUTF8( text ); } );
+    std::unique_ptr<BOARD_ITEM> parsed( io.Parse() );
+
+    if( !parsed || parsed->Type() != PCB_T )
+        return "The layout of '" + ref.name + "' can't be read.";
+
+    BLOCK_ITEMS                       block( aBoard, static_cast<BOARD&>( *parsed ) );
+    std::unordered_set<NETINFO_ITEM*> nets = block.OwnNets();
+    wxString                          why;
+
+    if( ApplyDesignBlockItems( &aBoard, block.Items(), nets, &aGroup, aCommit, why, aNetlessCopper ) )
+        return "";
+
+    // (KiCad's words, one mismatch a line)
+    why.Replace( wxS( "\n" ), wxS( " " ) );
+    return utf8( why.Left( 1 ).Upper() + why.Mid( 1 ) );
+}
+
+
+std::string SHAREDCOPPER::EditApplyBlockLayout( int aBoard, int aSch, const std::string& aKiidsJson )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   ids = json::parse( aKiidsJson, nullptr, false );
+
+    if( !board || !GetToolManager( aBoard ) )
+        return errorText( "bad board handle" );
+
+    std::vector<PCB_GROUP*> groups;
+
+    for( const json& id : ids )
+    {
+        BOARD_ITEM* item = id.is_string()
+                                   ? board->ResolveItem( KIID( wxString::FromUTF8( id.get<std::string>() ) ), true )
+                                   : nullptr;
+
+        if( item && item->Type() == PCB_GROUP_T && static_cast<PCB_GROUP*>( item )->HasDesignBlockLink() )
+            groups.push_back( static_cast<PCB_GROUP*>( item ) );
+    }
+
+    if( groups.empty() )
+        return errorText( "Select a group that was placed from a design block." );
+
+    std::string failed;
+    size_t      applied = 0;
+    bool        netless = false;
+
+    json r = PushEdit(
+            aBoard,
+            [&]( BOARD_COMMIT& aCommit )
+            {
+                for( PCB_GROUP* group : groups )
+                {
+                    const std::string why = ApplyBlockLayout( *board, aSch, *group, aCommit, &netless );
+
+                    if( why.empty() )
+                    {
+                        applied++;
+                        continue;
+                    }
+
+                    const std::string name = utf8( group->GetName() );
+                    failed += ( failed.empty() ? "" : " " )
+                              + ( "Couldn't apply the layout to " + ( name.empty() ? "the group" : "“" + name + "”" ) + ". " )
+                              + why;
+                }
+            },
+            wxS( "Apply Design Block Layout" ) );
+
+    if( applied == 0 )
+        return errorText( failed );
+
+    json kiids = json::array();
+
+    for( PCB_GROUP* group : groups )
+        kiids.push_back( utf8( group->m_Uuid.AsString() ) );
+
+    r["kiids"] = kiids;
+
+    if( !failed.empty() )
+        r["notice"] = failed;
+    else if( netless )
+        r["notice"] = "The copied copper has no net: the block has no footprints that say which.";
+
+    return r.dump();
 }

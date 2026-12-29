@@ -303,7 +303,8 @@ export class DesignBlockChooser {
       // private window: not remembered
     }
     const { as, annotations, keep } = options;
-    this.result = { lib: b.lib, name: b.name, as, group: as === "group", keep, ...(this.deps.half === "sheet" ? { keepAnnotations: annotations } : {}) };
+    // (a sheet is linked to its block, by a group around it, if the block has a layout to give its parts on the board)
+    this.result = { lib: b.lib, name: b.name, as, group: as === "group" || (as === "sheet" && !!b.layout), keep, ...(this.deps.half === "sheet" ? { keepAnnotations: annotations } : {}) };
     this.dialog.close();
   }
 }

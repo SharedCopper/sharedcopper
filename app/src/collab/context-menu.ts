@@ -101,6 +101,12 @@ export interface ContextMenuDeps {
 
 const SAVE_BLOCK: MenuItem = { id: "save-block", label: "Save as Design Block…", icon: "designBlock" };
 
+/** What a design block's group, or a selection, has to do with blocks. */
+const blockItems = (selected: ItemInfo[]): MenuItem[] => [
+  ...(selected.some((i) => i.block) ? [{ id: "apply-block", label: "Apply Design Block Layout", icon: "designBlock" } satisfies MenuItem] : []),
+  SAVE_BLOCK,
+];
+
 /** The menus' history entries: the last box selection's area, and the selection (top-level items). */
 function historyItems(tool: SelectMoveTool, selected: ItemInfo[]): MenuItem[] {
   const items: MenuItem[] = [];
@@ -247,7 +253,7 @@ export class BoardContextMenu {
       { id: "position-menu", label: "Position", icon: "position", submenu: positionMenuItems() },
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
       ...groupingMenu(tool),
-      ...(isTop ? [SAVE_BLOCK] : []),
+      ...(isTop ? blockItems([item]) : []),
     );
     if (isTop) {
       items.push({
@@ -379,7 +385,7 @@ export class BoardContextMenu {
       { id: "position-menu", label: "Position", icon: "position", submenu: positionMenuItems() },
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
       ...groupingMenu(this.deps.tool),
-      SAVE_BLOCK,
+      ...blockItems(top),
     );
     if (selected.some((i) => i.stitch?.member)) items.push("separator", { id: "stitch-exclude-multi", label: "Exclude From Stitching", icon: "trash" });
     if (selected.some((i) => !i.stitch?.member && i.stitch?.hasExclusions))
@@ -634,6 +640,9 @@ export class BoardContextMenu {
     const { tool, view } = this.deps;
     if (this.deps.constraints.choose(id) || runGrouping(tool, id)) return;
     switch (id) {
+      case "apply-block":
+        void tool.applyBlockLayout();
+        return;
       case "save-block":
         this.deps.saveDesignBlock();
         return;

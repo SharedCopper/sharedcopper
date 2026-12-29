@@ -245,6 +245,11 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   functions in `tools/placement_area_generator.cpp`; the Multichannel tool keeps its dialogs. A new area is on the
   board's copper layers, not all 32: the file keeps only the board's, so the area read back had another layer set,
   which the next save sorted elsewhere).
+- **Repeat Layout without the tool:** 0162 (matching two areas by what connects them, and copying one's layout onto the
+  other, as functions in `tools/repeat_layout.cpp` taking the board and a commit, with Apply Design Block Layout's part
+  that gives a group a block's layout; the Multichannel tool and `PCB_CONTROL` keep their dialogs. It also fixes a small
+  desktop bug: a design block's layout applied after Repeat Layout was used was matched with that tool's idea of the
+  global nets).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

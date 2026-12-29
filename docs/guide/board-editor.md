@@ -344,7 +344,7 @@ release and fetched one library at a time on demand). See [Symbol and footprint 
 libraries. Search by library, name, description, or keywords, preview the footprint, and click **Place** (or
 double-click a result). **Open in Footprint Editor** opens it in its library, in a new tab. Move the footprint with the pointer (`R` / `Shift+R` rotates, `F` flips to the back side), then click to place it.
 
-To place a saved piece of layout, see [Design blocks](libraries.md#design-blocks).
+To place a saved piece of layout, or to arrange parts as in one, see [Design blocks](libraries.md#design-blocks).
 
 ### Updating and changing footprints
 

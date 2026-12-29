@@ -2449,6 +2449,10 @@ body.project:not(.showing-board) #selection-panel {
   background: none;
 }
 
+.switch:disabled {
+  opacity: 0.5;
+}
+
 .switch-track {
   position: relative;
   width: 28px;
@@ -3627,7 +3631,6 @@ dialog::backdrop {
   background: var(--hover);
 }
 
-.teardrops-dialog .switch:disabled,
 .teardrops-dialog .props-menu-btn:disabled {
   opacity: 0.5;
 }

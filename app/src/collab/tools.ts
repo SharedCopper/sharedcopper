@@ -871,6 +871,19 @@ export class SelectMoveTool implements ToolHandler {
     else await this.select(r.kiids ?? kiids);
   }
 
+  /** Give the selected groups the layouts of the design blocks they are linked to. */
+  async applyBlockLayout() {
+    if (this.holding) return null;
+    const kiids = [...this.selection];
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.ApplyBlockLayout", { kiids }));
+    if (!r.ok) this.callbacks.onMessage?.(r.error ?? "The design block's layout could not be applied.");
+    else {
+      if (r.notice) this.callbacks.onMessage?.(r.notice);
+      await this.select(r.kiids ?? kiids);
+    }
+    return r;
+  }
+
   /** Enter the selected group, as a double click on it does. */
   async enterGroup() {
     this.setSelection(await this.core.request("sharedcopper.select.v1.EnterGroup", {}));

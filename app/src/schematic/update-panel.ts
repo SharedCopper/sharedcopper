@@ -131,7 +131,11 @@ export interface UpdatePanelDeps {
 /** pcbnew's Update PCB from Schematic (F8). */
 export class UpdatePcbPanel {
   private readonly relink = new Switch("Re-link footprints to schematic symbols based on their reference designators", false, () => this.preview());
-  private readonly transferGroups = new Switch("Group footprints based on symbol group", false, () => this.preview());
+  private readonly transferGroups = new Switch("Group footprints based on symbol group", false, () => {
+    this.blockLayouts.el.disabled = !this.transferGroups.get();
+    return this.preview();
+  });
+  private readonly blockLayouts = new Switch("Apply design block layouts to new groups", false, () => this.preview());
   private readonly replace = new Switch("Replace footprints with those specified by symbols", true, () => this.preview());
   private readonly deleteExtra = new Switch("Delete footprints with no symbols", false, () => this.preview());
   private readonly overrideLocks = new Switch("Override locks", false, () => this.preview());
@@ -172,7 +176,7 @@ export class UpdatePcbPanel {
 
     host.append(
       head,
-      group("Options", this.relink.el, this.transferGroups.el),
+      group("Options", this.relink.el, this.transferGroups.el, this.blockLayouts.el),
       group("Footprints", this.replace.el, this.deleteExtra.el, this.overrideLocks.el),
       group("Fields", this.updateFields.el, this.removeFields.el),
       actions,
@@ -191,6 +195,8 @@ export class UpdatePcbPanel {
     const o = await this.deps.core.request("sharedcopper.project.v1.UpdatePcbDefaults", {});
     this.relink.set(o.relink);
     this.transferGroups.set(o.transferGroups);
+    this.blockLayouts.set(o.applyBlockLayouts);
+    this.blockLayouts.el.disabled = !o.transferGroups;
     this.replace.set(o.replaceFootprints);
     this.deleteExtra.set(o.deleteExtraFootprints);
     this.overrideLocks.set(o.overrideLocks);
@@ -215,6 +221,7 @@ export class UpdatePcbPanel {
     return {
       relink: this.relink.get(),
       transferGroups: this.transferGroups.get(),
+      applyBlockLayouts: this.transferGroups.get() && this.blockLayouts.get(),
       replaceFootprints: this.replace.get(),
       deleteExtraFootprints: this.deleteExtra.get(),
       overrideLocks: this.overrideLocks.get(),

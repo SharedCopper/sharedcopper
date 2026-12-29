@@ -144,7 +144,8 @@
  *
  * Design blocks (design_blocks.h, pcb_design_blocks.h; a block is {"lib", "name"}): designBlockMeta(json) -> the text of
  *   its .json, boardBlockText(h, kiidsJson) -> a layout's text, boardBlockPreview(sch, json),
- *   editBlockDrag(h, sch, json, x, y) (its layout placed, as editPasteDrag)
+ *   editBlockDrag(h, sch, json, x, y) (its layout placed, as editPasteDrag),
+ *   editApplyBlockLayout(h, sch, kiidsJson) (its layout given to the groups linked to it)
  *
  * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
  *   footprintPreview(libDir, name), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
@@ -566,6 +567,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardBlockText", &SHAREDCOPPER::BoardBlockText );
     emscripten::function( "boardBlockPreview", &SHAREDCOPPER::BoardBlockPreview );
     emscripten::function( "editBlockDrag", &SHAREDCOPPER::EditBlockDrag );
+    emscripten::function( "editApplyBlockLayout", &SHAREDCOPPER::EditApplyBlockLayout );
     emscripten::function( "footprintInfoRows", &SHAREDCOPPER::FootprintInfoRows );
     emscripten::function( "fontIndex", &fontIndex );
 

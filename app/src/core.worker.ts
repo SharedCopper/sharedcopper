@@ -275,6 +275,7 @@ interface KiCadCore {
   boardBlockText(board: number, kiidsJson: string): string;
   boardBlockPreview(sch: number, json: string): string;
   editBlockDrag(board: number, sch: number, json: string, x: number, y: number): string;
+  editApplyBlockLayout(board: number, sch: number, kiidsJson: string): string;
   libSymbolCatalog(sch: number, libRoot: string): string;
   /** Not in kicad-web-board, which has no schematic half: only that keeps what it read of a library. */
   libFilesChanged?(): void;
@@ -1471,6 +1472,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.edit.v1.PasteDrag"({ text, x, y, mode = "" }) {
     return edit((c, b) => c.editPasteDrag(b, text, x, y, mode));
+  },
+  "sharedcopper.edit.v1.ApplyBlockLayout"({ kiids }) {
+    return edit((c, b) => c.editApplyBlockLayout(b, sch, JSON.stringify(kiids)));
   },
   "sharedcopper.edit.v1.BlockDrag"({ x, y, ...block }) {
     return edit((c, b) => c.editBlockDrag(b, sch, JSON.stringify(block), x, y));

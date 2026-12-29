@@ -1,0 +1,4250 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 28 Dec 2026 21:52:05 -0800
+Subject: [PATCH] pcbnew: repeat a layout without the multichannel tool
+
+Pairing up two areas by what connects them, and copying one's layout onto the other, only need the board and a commit.  Move both out of MULTICHANNEL_TOOL into repeat_layout.cpp, with the part of Apply Design Block Layout that gives a group a block's layout; the tools keep their dialogs, progress and undo.
+
+The block's items no longer have to be on the board, only to have it as their parent.  A block applied while the Repeat Layout tool holds areas from an earlier use is no longer matched with that tool's idea of the global nets.
+
+Assisted-by: Claude Code
+---
+ pcbnew/CMakeLists.txt                 |    1 +
+ pcbnew/tools/multichannel_tool.cpp    | 1736 +----------------------
+ pcbnew/tools/multichannel_tool.h      |   31 +-
+ pcbnew/tools/pcb_control.cpp          |  153 +-
+ pcbnew/tools/repeat_layout.cpp        | 1868 +++++++++++++++++++++++++
+ pcbnew/tools/repeat_layout.h          |  114 ++
+ qa/tests/pcbnew/test_multichannel.cpp |    5 +-
+ 7 files changed, 2032 insertions(+), 1876 deletions(-)
+ create mode 100644 pcbnew/tools/repeat_layout.cpp
+ create mode 100644 pcbnew/tools/repeat_layout.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index c2bc9442a8b56072c5709fbb1d7b1aea37660b4c..abbfb2681991e123335e374c8fc32f0f61ddd2f1 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -576,6 +576,7 @@ set( PCBNEW_CLASS_SRCS
+     tools/generator_tool_pns_proxy.cpp
+     tools/multichannel_tool.cpp
+     tools/placement_area_generator.cpp
++    tools/repeat_layout.cpp
+ 
+     footprint_preview_panel.cpp
+     footprint_tree_pane.cpp
+diff --git a/pcbnew/tools/multichannel_tool.cpp b/pcbnew/tools/multichannel_tool.cpp
+index b986b324e355ee771be37df5e98612ee296ab791..8e4b0c4f619c196b7f5ffaa1b1cf6ba2ec845fb6 100644
+--- a/pcbnew/tools/multichannel_tool.cpp
++++ b/pcbnew/tools/multichannel_tool.cpp
+@@ -34,6 +34,7 @@
+ 
+ #include "multichannel_tool.h"
+ #include "placement_area_generator.h"
++#include "repeat_layout.h"
+ 
+ #include <pcbexpr_evaluator.h>
+ 
+@@ -78,75 +79,6 @@
+ static const wxString traceMultichannelTool = wxT( "MULTICHANNEL_TOOL" );
+ 
+ 
+-static wxString FormatComponentList( const std::set<FOOTPRINT*>& aComponents )
+-{
+-    std::vector<wxString> refs;
+-
+-    for( FOOTPRINT* fp : aComponents )
+-    {
+-        if( !fp )
+-            continue;
+-
+-        refs.push_back( fp->GetReferenceAsString() );
+-    }
+-
+-    std::sort( refs.begin(), refs.end(),
+-               []( const wxString& aLhs, const wxString& aRhs )
+-               {
+-                   return aLhs.CmpNoCase( aRhs ) < 0;
+-               } );
+-
+-    if( refs.empty() )
+-        return _( "(none)" );
+-
+-    wxString result;
+-    wxString line;
+-    size_t   componentsOnLine = 0;
+-
+-    for( const wxString& ref : refs )
+-    {
+-        if( componentsOnLine == 10 )
+-        {
+-            if( !result.IsEmpty() )
+-                result += wxT( "\n" );
+-
+-            result += line;
+-            line.clear();
+-            componentsOnLine = 0;
+-        }
+-
+-        AccumulateDescription( line, ref );
+-        componentsOnLine++;
+-    }
+-
+-    if( !line.IsEmpty() )
+-    {
+-        if( !result.IsEmpty() )
+-            result += wxT( "\n" );
+-
+-        result += line;
+-    }
+-
+-    return result;
+-}
+-
+-
+-static wxString JoinMismatchReasons( const std::vector<wxString>& aReasons )
+-{
+-    wxString text;
+-
+-    for( const wxString& reason : aReasons )
+-    {
+-        if( !text.IsEmpty() )
+-            text += wxT( "\n" );
+-
+-        text += reason;
+-    }
+-
+-    return text;
+-}
+-
+-
+ static void ShowTopologyMismatchReasons( wxWindow* aParent, const wxString& aSummary,
+                                          const std::vector<wxString>& aReasons )
+ {
+@@ -159,25 +91,6 @@ static void ShowTopologyMismatchReasons( wxWindow* aParent, const wxString& aSum
+ }
+ 
+ 
+-// A linked channel made with its items grouped is exactly its group, so an update repeats what the first copy did
+-static EDA_GROUP* linkedChannelGroup( const BOARD* aBoard, const RULE_AREA* aArea )
+-{
+-    ZONE* zone = aArea->m_zone;
+-
+-    if( !zone || aArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK || zone->GetLinkSet() == niluuid
+-        || !zone->GetRepeatOptions().m_groupItems )
+-    {
+-        return nullptr;
+-    }
+-
+-    // Scratch zones carry the board pointer too, so membership is by the board's own index
+-    if( aBoard->ResolveItem( zone->m_Uuid, true ) != zone )
+-        return nullptr;
+-
+-    return zone->GetParentGroup();
+-}
+-
+-
+ MULTICHANNEL_TOOL::MULTICHANNEL_TOOL() : PCB_TOOL_BASE( "pcbnew.Multichannel" )
+ {
+ }
+@@ -209,58 +122,6 @@ static bool outlinesOverlap( const SHAPE_POLY_SET& aA, const SHAPE_POLY_SET& aB
+ }
+ 
+ 
+-// The matched pair whose reference part sorts first, so the choice does not follow heap addresses
+-static const std::pair<FOOTPRINT* const, FOOTPRINT*>& firstPair( const TMATCH::COMPONENT_MATCHES& aMatches )
+-{
+-    return *std::ranges::min_element( aMatches,
+-                                      []( const auto& aA, const auto& aB )
+-                                      {
+-                                          FOOTPRINT* a = aA.first;
+-                                          FOOTPRINT* b = aB.first;
+-
+-                                          if( int cmp = StrNumCmp( a->GetReference(), b->GetReference() ) )
+-                                              return cmp < 0;
+-
+-                                          return std::tuple( a->GetPosition().x, a->GetPosition().y, a->m_Uuid )
+-                                                 < std::tuple( b->GetPosition().x, b->GetPosition().y, b->m_Uuid );
+-                                      } );
+-}
+-
+-
+-// The matched pair holding the anchor footprint. An anchor outside the reference area falls back to the
+-// first pair, so the group is not shifted to center alignment
+-static const std::pair<FOOTPRINT* const, FOOTPRINT*>& anchorPair( const TMATCH::COMPONENT_MATCHES& aMatches,
+-                                                                  const KIID&                      aAnchor )
+-{
+-    auto it = std::ranges::find_if( aMatches, [&]( const auto& aPair ) { return aPair.first->m_Uuid == aAnchor; } );
+-    return it != aMatches.end() ? *it : firstPair( aMatches );
+-}
+-
+-
+-// The outline aTarget takes on when aRef is repeated onto it, and the transform that produces it
+-static SHAPE_LINE_CHAIN repeatedOutline( const RULE_AREA* aRef, const RULE_AREA* aTarget, const KIID& aAnchor,
+-                                         const TMATCH::COMPONENT_MATCHES& aMatches, VECTOR2I& aDisp, EDA_ANGLE& aRot )
+-{
+-    aDisp = aTarget->m_center - aRef->m_center;
+-    aRot = ANGLE_0;
+-
+-    if( aAnchor != niluuid && !aMatches.empty() )
+-    {
+-        const auto& [refAnchorFp, targetAnchorFp] = anchorPair( aMatches, aAnchor );
+-        VECTOR2I    oldpos = refAnchorFp->GetPosition();
+-
+-        aRot = targetAnchorFp->GetOrientation() - refAnchorFp->GetOrientation();
+-        RotatePoint( oldpos, aRot );
+-        aDisp = targetAnchorFp->GetPosition() - oldpos;
+-    }
+-
+-    SHAPE_LINE_CHAIN outline( aRef->m_zone->Outline()->COutline( 0 ) );
+-    outline.Rotate( aRot, VECTOR2I( 0, 0 ) );
+-    outline.Move( aDisp );
+-    return outline;
+-}
+-
+-
+ // The linked rule areas the selection stands for, whether as the area, a group holding it or a part of its channel
+ static std::set<ZONE*> linkedAreasIn( const SELECTION& aSelection )
+ {
+@@ -486,178 +347,6 @@ bool MULTICHANNEL_TOOL::findComponentsInRuleArea( RULE_AREA*            aRuleAre
+ }
+ 
+ 
+-bool MULTICHANNEL_TOOL::findOtherItemsInRuleArea( RULE_AREA* aRuleArea, std::set<BOARD_ITEM*>& aItems )
+-{
+-    if( !aRuleArea || !aRuleArea->m_zone )
+-        return false;
+-
+-    // When we're copying the layout of a design block, we are provided an exact list of items
+-    // rather than querying the board for items that are inside the area.
+-    if( aRuleArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK )
+-    {
+-        // Get all board items that aren't footprints.  Connected items are usually handled by the
+-        // routing path, except zones which are copied via "other items".
+-        for( EDA_ITEM* item : aRuleArea->m_designBlockItems )
+-        {
+-            if( item->Type() == PCB_FOOTPRINT_T )
+-                continue;
+-
+-            // Generators are copied whole by the routing pass. Nested groups are not yet
+-            // preserved (TODO) so they are skipped here.
+-            if( item->Type() == PCB_GROUP_T || item->Type() == PCB_GENERATOR_T )
+-                continue;
+-
+-            // Cells are copied with their owning PCB_TABLE, not as standalone items.
+-            if( item->Type() == PCB_TABLECELL_T )
+-                continue;
+-
+-            if( BOARD_ITEM* boardItem = dynamic_cast<BOARD_ITEM*>( item ) )
+-            {
+-                if( !boardItem->IsConnected() || boardItem->Type() == PCB_ZONE_T )
+-                    aItems.insert( boardItem );
+-            }
+-        }
+-
+-        if( aRuleArea->m_fromSelection )
+-        {
+-            const BOX2I areaBox = aRuleArea->m_zone->Outline()->BBox();
+-
+-            auto inside =
+-                    [&]( BOARD_ITEM* aItem )
+-                    {
+-                        return ( aRuleArea->m_zone->GetLayerSet() & aItem->GetLayerSet() ).any()
+-                               && areaBox.Contains( aItem->GetBoundingBox() );
+-                    };
+-
+-            for( ZONE* zone : board()->Zones() )
+-            {
+-                if( !zone->GetIsRuleArea() && inside( zone ) )
+-                    aItems.insert( zone );
+-            }
+-
+-            for( BOARD_ITEM* drawing : board()->Drawings() )
+-            {
+-                if( !drawing->IsConnected() && !drawing->GetParentGroup() && inside( drawing ) )
+-                    aItems.insert( drawing );
+-            }
+-        }
+-
+-        return aItems.size() > 0;
+-    }
+-
+-    if( EDA_GROUP* group = linkedChannelGroup( board(), aRuleArea ) )
+-    {
+-        std::set<BOARD_ITEM*> members;
+-        CollectGroupBoardItems( group, members );
+-
+-        for( BOARD_ITEM* boardItem : members )
+-        {
+-            if( boardItem == aRuleArea->m_zone || boardItem->Type() == PCB_FOOTPRINT_T
+-                || boardItem->Type() == PCB_GENERATOR_T || boardItem->Type() == PCB_TABLECELL_T )
+-            {
+-                continue;
+-            }
+-
+-            if( !boardItem->IsConnected() || boardItem->Type() == PCB_ZONE_T )
+-                aItems.insert( boardItem );
+-        }
+-
+-        return true;
+-    }
+-
+-    // The design-block apply target uses a scratch zone not on the board, so enclosedByArea()
+-    // below finds nothing. Resolve the group's items directly from the group.
+-    if( aRuleArea->m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT
+-        && ( !aRuleArea->m_components.empty() || aRuleArea->m_group ) )
+-    {
+-        bool zoneOnBoard = false;
+-
+-        for( ZONE* zone : board()->Zones() )
+-        {
+-            if( zone == aRuleArea->m_zone )
+-            {
+-                zoneOnBoard = true;
+-                break;
+-            }
+-        }
+-
+-        if( !zoneOnBoard )
+-        {
+-            EDA_GROUP* group = aRuleArea->m_group;
+-
+-            if( !group && !aRuleArea->m_components.empty() )
+-                group = ( *aRuleArea->m_components.begin() )->GetParentGroup();
+-
+-            if( group )
+-            {
+-                std::set<BOARD_ITEM*> members;
+-                CollectGroupBoardItems( group, members );
+-
+-                for( BOARD_ITEM* boardItem : members )
+-                {
+-                    if( boardItem->Type() == PCB_FOOTPRINT_T || boardItem->Type() == PCB_GENERATOR_T
+-                        || boardItem->Type() == PCB_TABLECELL_T )
+-                        continue;
+-
+-                    if( !boardItem->IsConnected() || boardItem->Type() == PCB_ZONE_T )
+-                        aItems.insert( boardItem );
+-                }
+-            }
+-
+-            return aItems.size() > 0;
+-        }
+-    }
+-
+-    PCBEXPR_COMPILER compiler( new PCBEXPR_UNIT_RESOLVER );
+-    PCBEXPR_UCODE    ucode;
+-    PCBEXPR_CONTEXT  ctx, preflightCtx;
+-
+-    auto reportError =
+-            [&]( const wxString& aMessage, int aOffset )
+-            {
+-                wxLogTrace( traceMultichannelTool, wxT( "ERROR: %s"), aMessage );
+-            };
+-
+-    ctx.SetErrorCallback( reportError );
+-    preflightCtx.SetErrorCallback( reportError );
+-    compiler.SetErrorCallback( reportError );
+-
+-    // Use the zone's UUID to identify it uniquely. Using the zone name could match other zones
+-    // with the same name (e.g., a copper fill zone with the same name as a rule area).
+-    wxString ruleText = wxString::Format( wxT( "A.enclosedByArea('%s')" ),
+-                                          aRuleArea->m_zone->m_Uuid.AsString() );
+-
+-    if( !compiler.Compile( ruleText, &ucode, &preflightCtx ) )
+-        return false;
+-
+-    auto testAndAdd =
+-            [&]( BOARD_ITEM* aItem )
+-            {
+-                ctx.SetItems( aItem, aItem );
+-                auto val = ucode.Run( &ctx );
+-
+-                if( val->AsDouble() != 0.0 )
+-                    aItems.insert( aItem );
+-            };
+-
+-    for( ZONE* zone : board()->Zones() )
+-    {
+-        if( zone == aRuleArea->m_zone )
+-            continue;
+-
+-        testAndAdd( zone );
+-    }
+-
+-    for( BOARD_ITEM* drawing : board()->Drawings() )
+-    {
+-        if( !drawing->IsConnected() )
+-            testAndAdd( drawing );
+-    }
+-
+-    return true;
+-}
+-
+-
+ PCB_GROUP* MULTICHANNEL_TOOL::findPlacementGroup( const wxString& aGroupName ) const
+ {
+     PCB_GROUP* found = nullptr;
+@@ -837,14 +526,6 @@ int MULTICHANNEL_TOOL::repeatLayout( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-// A net that belongs to a channel reaches at most one footprint outside it (a connector or the neighbouring
+-// block). Rails and buses reach many, so they never tie a channel together
+-static bool isChannelNet( const std::vector<FOOTPRINT*>& aOwners, const std::set<FOOTPRINT*>& aChannel )
+-{
+-    return std::ranges::count_if( aOwners, [&]( FOOTPRINT* aFp ) { return !aChannel.contains( aFp ); } ) <= 1;
+-}
+-
+-
+ static std::set<int> channelNets( const std::map<int, std::vector<FOOTPRINT*>>& aNetOwners,
+                                   const std::set<FOOTPRINT*>&                    aChannel )
+ {
+@@ -852,7 +533,7 @@ static std::set<int> channelNets( const std::map<int, std::vector<FOOTPRINT*>>&
+ 
+     for( const auto& [net, owners] : aNetOwners )
+     {
+-        if( owners.size() > 1 && isChannelNet( owners, aChannel )
++        if( owners.size() > 1 && IsChannelNet( owners, aChannel )
+             && std::ranges::any_of( owners, [&]( FOOTPRINT* aFp ) { return aChannel.contains( aFp ); } ) )
+         {
+             nets.insert( net );
+@@ -1234,7 +915,7 @@ std::vector<RULE_AREA_COMPAT_DATA> MULTICHANNEL_TOOL::findMatches( const std::se
+             {
+                 for( PAD* pad : fp->Pads() )
+                 {
+-                    if( pad->GetNetCode() > 0 && !isChannelNet( netOwners[pad->GetNetCode()], both ) )
++                    if( pad->GetNetCode() > 0 && !IsChannelNet( netOwners[pad->GetNetCode()], both ) )
+                         rails.insert( pad->GetNetCode() );
+                 }
+             }
+@@ -1242,7 +923,7 @@ std::vector<RULE_AREA_COMPAT_DATA> MULTICHANNEL_TOOL::findMatches( const std::se
+             // A flat match is only a guess until the topology agrees, so it claims nothing before that
+             RULE_AREA_COMPAT_DATA check;
+ 
+-            if( !resolveConnectionTopology( &refArea, &targetArea, check, {}, rails ) )
++            if( !ResolveConnectionTopology( m_areas.m_areas, &refArea, &targetArea, check, {}, rails ) )
+                 continue;
+ 
+             claimed.insert( targetArea.m_components.begin(), targetArea.m_components.end() );
+@@ -1580,7 +1261,7 @@ bool MULTICHANNEL_TOOL::updateSelectionCore()
+         EDA_ANGLE rot;
+ 
+         area->m_zone->RemoveAllContours();
+-        area->m_zone->AddPolygon( repeatedOutline( ref, area, m_areas.m_options.m_anchor, compat.m_matchingComponents,
++        area->m_zone->AddPolygon( RepeatedOutline( ref, area, m_areas.m_options.m_anchor, compat.m_matchingComponents,
+                                                    disp, rot ) );
+     }
+ 
+@@ -1621,7 +1302,7 @@ int MULTICHANNEL_TOOL::applySelectionRepeat()
+         // Each channel is named after its counterpart of the anchor
+         RULE_AREA* matched = area == ref ? channels[1] : area;
+         const auto& [refAnchor, targetAnchor] =
+-                anchorPair( m_areas.m_compatMap[matched].m_matchingComponents, m_areas.m_options.m_anchor );
++                RepeatAnchor( m_areas.m_compatMap[matched].m_matchingComponents, m_areas.m_options.m_anchor );
+         FOOTPRINT* anchor = area == ref ? refAnchor : targetAnchor;
+ 
+         wxString name = BOARD::MakeUniqueZoneName( wxString::Format( _( "%s channel" ), anchor->GetReference() ),
+@@ -1666,12 +1347,12 @@ int MULTICHANNEL_TOOL::applySelectionRepeat()
+                 nets.insert( pad->GetNetCode() );
+         }
+ 
+-        for( BOARD_CONNECTED_ITEM* item : findRepeatRouting( ref, nets, m_areas.m_options ) )
++        for( BOARD_CONNECTED_ITEM* item : FindRepeatRouting( board(), ref, nets, m_areas.m_options ) )
+             found.insert( item );
+     }
+ 
+     if( m_areas.m_options.m_copyOtherItems )
+-        findOtherItemsInRuleArea( ref, found );
++        FindOtherItemsInRuleArea( board(), ref, found );
+ 
+     for( BOARD_ITEM* item : found )
+     {
+@@ -1889,57 +1570,6 @@ void MULTICHANNEL_TOOL::hideMovedRatsnest()
+ }
+ 
+ 
+-std::set<BOARD_CONNECTED_ITEM*> MULTICHANNEL_TOOL::findRepeatRouting( RULE_AREA* aArea, const std::set<int>& aNets,
+-                                                                      const REPEAT_LAYOUT_OPTIONS& aOpts )
+-{
+-    std::shared_ptr<CONNECTIVITY_DATA> connectivity = board()->GetConnectivity();
+-    std::set<BOARD_CONNECTED_ITEM*>    scanned;
+-    std::set<BOARD_CONNECTED_ITEM*>    routing;
+-
+-    findRoutingInRuleArea( aArea, scanned );
+-
+-    for( BOARD_CONNECTED_ITEM* item : scanned )
+-    {
+-        if( aNets.contains( item->GetNetCode() ) )
+-            routing.insert( item );
+-    }
+-
+-    // A linked channel's group already holds everything it carries
+-    if( aOpts.m_connectedRoutingOnly || linkedChannelGroup( board(), aArea ) )
+-        return routing;
+-
+-    const std::set<BOARD_CONNECTED_ITEM*> inside = routing;
+-
+-    for( BOARD_CONNECTED_ITEM* item : inside )
+-    {
+-        if( item->Type() == PCB_PAD_T )
+-            continue;
+-
+-        for( CN_ITEM* cnItem : connectivity->GetConnectivityAlgo()->ItemEntry( item ).GetItems() )
+-        {
+-            for( CN_ITEM* touching : cnItem->ConnectedItems() )
+-            {
+-                BOARD_CONNECTED_ITEM* next = touching->Valid() ? touching->Parent() : nullptr;
+-
+-                if( !next || ( next->Type() != PCB_TRACE_T && next->Type() != PCB_ARC_T && next->Type() != PCB_VIA_T ) )
+-                    continue;
+-
+-                // Tracks of a meander travel with their generator
+-                EDA_GROUP* parent = next->GetParentGroup();
+-
+-                if( parent && parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
+-                    continue;
+-
+-                if( next->GetNetCode() == item->GetNetCode() && aNets.contains( next->GetNetCode() ) )
+-                    routing.insert( next );
+-            }
+-        }
+-    }
+-
+-    return routing;
+-}
+-
+-
+ void MULTICHANNEL_TOOL::HighlightRepeatAreas( const RULE_AREA* aArea )
+ {
+     KIGFX::VIEW* view = getView();
+@@ -2113,7 +1743,7 @@ bool MULTICHANNEL_TOOL::resolveTopologies( const wxString& aTitle, const std::ve
+     isoParams.m_totalComponents = &totalComponents;
+ 
+     // Process RA resolutions sequentially on a single background thread.
+-    // Each resolveConnectionTopology call internally parallelizes its MRV scan
++    // Each ResolveConnectionTopology call internally parallelizes its MRV scan
+     // across the thread pool, creating many short-lived tasks that fully utilize
+     // all available cores.  Running the outer loop sequentially avoids thread
+     // pool starvation from nested parallelism.
+@@ -2128,7 +1758,7 @@ bool MULTICHANNEL_TOOL::resolveTopologies( const wxString& aTitle, const std::ve
+                         break;
+ 
+                     matchedComponents.store( 0, std::memory_order_relaxed );
+-                    resolveConnectionTopology( job.m_ref, job.m_target, *job.m_compat, isoParams );
++                    ResolveConnectionTopology( m_areas.m_areas, job.m_ref, job.m_target, *job.m_compat, isoParams );
+ 
+                     if( cancelled.load( std::memory_order_relaxed ) )
+                         break;
+@@ -2218,81 +1848,35 @@ int MULTICHANNEL_TOOL::RepeatLayout( const TOOL_EVENT& aEvent, RULE_AREA& aRefAr
+     wxCHECK_MSG( aRefArea.m_zone, -1, wxT( "Reference Rule Area has no zone." ) );
+     wxCHECK_MSG( aTargetArea.m_zone, -1, wxT( "Target Rule Area has no zone." ) );
+ 
+-    const bool silent = aErrorOut != nullptr;
++    std::optional<BOARD_COMMIT> localCommit;
+ 
+-    auto reportError = [&]( const wxString& aMsg )
+-    {
+-        if( aErrorOut )
+-            *aErrorOut = aMsg;
+-        else if( Pgm().IsGUI() )
+-            frame()->ShowInfoBarError( aMsg, true );
+-    };
++    if( !aExternalCommit )
++        localCommit.emplace( GetManager(), true, false );
+ 
++    BOARD_COMMIT&         commit = aExternalCommit ? *aExternalCommit : *localCommit;
+     RULE_AREA_COMPAT_DATA compat;
+ 
+-    if( !resolveConnectionTopology( &aRefArea, &aTargetArea, compat ) )
++    if( !RepeatLayoutOnto( board(), m_areas.m_areas, aRefArea, aTargetArea, aOptions, commit, compat ) )
+     {
+-        if( silent )
++        if( !aExternalCommit )
++            commit.Revert();
++
++        if( aErrorOut )
+         {
+             *aErrorOut = compat.m_mismatchReasons.empty() ? compat.m_errorMsg
+                                                           : JoinMismatchReasons( compat.m_mismatchReasons );
+         }
+-        else if( Pgm().IsGUI() )
++        else if( Pgm().IsGUI() && !compat.m_mismatchReasons.empty() )
+         {
+             wxString summary = wxString::Format( _( "Rule Area topologies do not match: %s" ), compat.m_errorMsg );
+             ShowTopologyMismatchReasons( frame(), summary, compat.m_mismatchReasons );
+         }
+-
+-        return -1;
+-    }
+-
+-    std::optional<BOARD_COMMIT> localCommit;
+-
+-    if( !aExternalCommit )
+-        localCommit.emplace( GetManager(), true, false );
+-
+-    BOARD_COMMIT& commit = aExternalCommit ? *aExternalCommit : *localCommit;
+-
+-    // If no anchor is provided, pick the first matched pair to avoid center-alignment shifting
+-    // the whole group. This keeps Apply Design Block Layout from moving the group to wherever
+-    // the source design block happened to be placed.
+-    if( aRefArea.m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK
+-        && aTargetArea.m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT && aOptions.m_anchor == niluuid )
+-    {
+-        if( !compat.m_matchingComponents.empty() )
+-            aOptions.m_anchor = firstPair( compat.m_matchingComponents ).first->m_Uuid;
+-    }
+-
+-    copyRuleAreaContents( &aRefArea, &aTargetArea, &commit, aOptions, compat );
+-
+-    if( aTargetArea.m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT )
+-    {
+-        EDA_GROUP* group = aTargetArea.m_group;
+-
+-        if( !group && !aTargetArea.m_components.empty() )
+-            group = ( *aTargetArea.m_components.begin() )->GetParentGroup();
+-
+-        if( !group )
++        else if( Pgm().IsGUI() )
+         {
+-            if( !aExternalCommit )
+-                commit.Revert();
+-
+-            reportError( _( "Target group does not have a group." ) );
+-
+-            return -1;
++            frame()->ShowInfoBarError( compat.m_errorMsg, true );
+         }
+ 
+-        commit.Modify( group->AsEdaItem(), nullptr, RECURSE_MODE::NO_RECURSE );
+-
+-        for( BOARD_ITEM* item : compat.m_groupableItems )
+-        {
+-            // Items already in a nested group stay there so the nesting survives
+-            if( group->ContainsItem( item ) )
+-                continue;
+-
+-            commit.Modify( item );
+-            group->AddItem( item );
+-        }
++        return -1;
+     }
+ 
+     if( !aExternalCommit )
+@@ -2318,7 +1902,7 @@ int MULTICHANNEL_TOOL::applyRepeat( BOARD_COMMIT& aCommit )
+         if( !compatData.m_isOk )
+             continue;
+ 
+-        copyRuleAreaContents( m_areas.m_refRA, targetArea, &aCommit, m_areas.m_options, compatData );
++        CopyRuleAreaContents( board(), m_areas.m_refRA, targetArea, &aCommit, m_areas.m_options, compatData );
+         totalCopied++;
+     }
+ 
+@@ -2422,7 +2006,7 @@ void MULTICHANNEL_TOOL::linkAreas( BOARD_COMMIT& aCommit, ZONE* aRefZone, const
+ 
+         // Each area keeps its own counterpart of the anchor, so any of them can be the source later
+         if( opts.m_anchor != niluuid && !matches.empty() )
+-            anchor = anchorPair( matches, opts.m_anchor ).second->m_Uuid;
++            anchor = RepeatAnchor( matches, opts.m_anchor ).second->m_Uuid;
+ 
+         join( target->m_zone, anchor );
+     }
+@@ -2564,7 +2148,7 @@ bool MULTICHANNEL_TOOL::UpdateLinkedLayouts( ZONE* aSource )
+                                             } );
+             };
+ 
+-    const bool refGrouped = linkedChannelGroup( board(), ref ) != nullptr;
++    const bool refGrouped = LinkedChannelGroup( board(), ref ) != nullptr;
+ 
+     // A source lying over another linked area would copy that area's contents too
+     if( sharesParts( ref ) || ( !refGrouped && overlapsOtherArea( ref, *ref->m_zone->Outline() ) ) )
+@@ -2618,7 +2202,7 @@ bool MULTICHANNEL_TOOL::UpdateLinkedLayouts( ZONE* aSource )
+         // one the copy gives it must stay clear of every other linked area
+         VECTOR2I       disp;
+         EDA_ANGLE      rot;
+-        SHAPE_POLY_SET repeated( repeatedOutline( ref, target, m_areas.m_options.m_anchor,
++        SHAPE_POLY_SET repeated( RepeatedOutline( ref, target, m_areas.m_options.m_anchor,
+                                                   compat.m_matchingComponents, disp, rot ) );
+ 
+         bool overlapsAccepted = std::ranges::any_of( acceptedOutlines,
+@@ -2627,7 +2211,7 @@ bool MULTICHANNEL_TOOL::UpdateLinkedLayouts( ZONE* aSource )
+                                                          return outlinesOverlap( repeated, aOther );
+                                                      } );
+ 
+-        bool scoped = refGrouped && linkedChannelGroup( board(), target ) != nullptr;
++        bool scoped = refGrouped && LinkedChannelGroup( board(), target ) != nullptr;
+ 
+         if( sharesParts( target )
+             || ( !scoped && ( overlapsAccepted || overlapsOtherArea( target, *target->m_zone->Outline() )
+@@ -2659,1270 +2243,6 @@ bool MULTICHANNEL_TOOL::UpdateLinkedLayouts( ZONE* aSource )
+ }
+ 
+ 
+-int MULTICHANNEL_TOOL::findRoutingInRuleArea( RULE_AREA* aRuleArea, std::set<BOARD_CONNECTED_ITEM*>& aOutput ) const
+-{
+-    if( !aRuleArea || !aRuleArea->m_zone )
+-        return 0;
+-
+-    // The user also will consider tracks and vias that are inside the source area but
+-    // not connected to any of the source pads to count as "routing" (e.g. stitching vias)
+-
+-    int count = 0;
+-
+-    // When we're copying the layout of a design block, we are provided an exact list of items
+-    // rather than querying the board for items that are inside the area.
+-    if( aRuleArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK )
+-    {
+-        // Get all board connected items that are from the design block, except pads,
+-        // which shouldn't be copied
+-        for( EDA_ITEM* item : aRuleArea->m_designBlockItems )
+-        {
+-            // Include any connected items except pads.
+-            if( item->Type() == PCB_PAD_T )
+-                continue;
+-
+-            if( BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+-            {
+-                // Zones are handled by the "copy other items" path, we need this check here
+-                // because design blocks explicitly include them as part of the block contents,
+-                // but other RA types grab them by querying the board for items enclosed by the RA polygon
+-                if( bci->Type() == PCB_ZONE_T )
+-                    continue;
+-
+-                // Tracks inside a generator (meander) are copied with the generator.
+-                if( EDA_GROUP* parent = bci->GetParentGroup() )
+-                {
+-                    if( parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
+-                        continue;
+-                }
+-
+-                if( bci->IsConnected() )
+-                    aOutput.insert( bci );
+-            }
+-        }
+-
+-        if( !aRuleArea->m_fromSelection )
+-            return (int) aOutput.size();
+-
+-        count = (int) aOutput.size();
+-    }
+-
+-    if( EDA_GROUP* group = linkedChannelGroup( board(), aRuleArea ) )
+-    {
+-        std::set<BOARD_ITEM*> members;
+-        CollectGroupBoardItems( group, members );
+-
+-        for( BOARD_ITEM* member : members )
+-        {
+-            BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( member );
+-
+-            if( !bci || bci->Type() == PCB_PAD_T || bci->Type() == PCB_ZONE_T || !bci->IsConnected() )
+-                continue;
+-
+-            if( EDA_GROUP* parent = bci->GetParentGroup() )
+-            {
+-                if( parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
+-                    continue;
+-            }
+-
+-            aOutput.insert( bci );
+-            count++;
+-        }
+-
+-        return count;
+-    }
+-
+-    // The design-block apply target uses a scratch zone not on the board, so enclosedByArea()
+-    // below finds nothing. Match routing against the zone outline directly.
+-    if( aRuleArea->m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT || aRuleArea->m_fromSelection )
+-    {
+-        bool zoneOnBoard = false;
+-
+-        for( ZONE* zone : board()->Zones() )
+-        {
+-            if( zone == aRuleArea->m_zone )
+-            {
+-                zoneOnBoard = true;
+-                break;
+-            }
+-        }
+-
+-        if( !zoneOnBoard )
+-        {
+-            const SHAPE_POLY_SET& areaOutline = *aRuleArea->m_zone->Outline();
+-            const BOX2I           areaBox = areaOutline.BBox();
+-            int                   maxError = board()->GetDesignSettings().m_MaxError;
+-
+-            auto enclosedByZone = [&]( BOARD_CONNECTED_ITEM* aItem )
+-            {
+-                if( aOutput.contains( aItem ) )
+-                    return;
+-
+-                // Tracks inside a generator (meander) are removed with the generator.
+-                if( EDA_GROUP* parent = aItem->GetParentGroup() )
+-                {
+-                    if( parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
+-                        return;
+-                }
+-
+-                if( !( aRuleArea->m_zone->GetLayerSet() & aItem->GetLayerSet() ).any()
+-                    || !areaBox.Contains( aItem->GetBoundingBox() ) )
+-                {
+-                    return;
+-                }
+-
+-                SHAPE_POLY_SET itemShape;
+-                aItem->TransformShapeToPolygon( itemShape, aItem->GetLayer(), 0, maxError, ERROR_OUTSIDE );
+-
+-                if( itemShape.IsEmpty() )
+-                    return;
+-
+-                itemShape.BooleanSubtract( areaOutline );
+-
+-                if( itemShape.IsEmpty() )
+-                {
+-                    aOutput.insert( aItem );
+-                    count++;
+-                }
+-            };
+-
+-            for( PCB_TRACK* track : board()->Tracks() )
+-                enclosedByZone( track );
+-
+-            for( BOARD_ITEM* drawing : board()->Drawings() )
+-            {
+-                if( drawing->IsConnected() )
+-                    enclosedByZone( static_cast<BOARD_CONNECTED_ITEM*>( drawing ) );
+-            }
+-
+-            return count;
+-        }
+-    }
+-
+-    PCBEXPR_COMPILER compiler( new PCBEXPR_UNIT_RESOLVER );
+-    PCBEXPR_UCODE    ucode;
+-    PCBEXPR_CONTEXT  ctx, preflightCtx;
+-
+-    auto reportError =
+-            [&]( const wxString& aMessage, int aOffset )
+-            {
+-                wxLogTrace( traceMultichannelTool, wxT( "ERROR: %s" ), aMessage );
+-            };
+-
+-    ctx.SetErrorCallback( reportError );
+-    preflightCtx.SetErrorCallback( reportError );
+-    compiler.SetErrorCallback( reportError );
+-
+-    // Use the zone's UUID to identify it uniquely. Using the zone name could match other zones
+-    // with the same name (e.g., a copper fill zone with the same name as a rule area).
+-    wxString ruleText = wxString::Format( wxT( "A.enclosedByArea('%s')" ),
+-                                          aRuleArea->m_zone->m_Uuid.AsString() );
+-
+-    const BOX2I zoneBox = aRuleArea->m_zone->Outline()->BBox();
+-
+-    auto testAndAdd =
+-            [&]( BOARD_CONNECTED_ITEM* aItem )
+-            {
+-                if( aOutput.contains( aItem ) )
+-                    return;
+-
+-                // Tracks inside a generator (meander) are copied with the generator.
+-                if( EDA_GROUP* parent = aItem->GetParentGroup() )
+-                {
+-                    if( parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
+-                        return;
+-                }
+-
+-                // Items outside the area's box cannot be enclosed, so skip the costly evaluation
+-                if( !( aRuleArea->m_zone->GetLayerSet() & aItem->GetLayerSet() ).any()
+-                    || !zoneBox.Intersects( aItem->GetBoundingBox() ) )
+-                {
+-                    return;
+-                }
+-
+-                ctx.SetItems( aItem, aItem );
+-                LIBEVAL::VALUE* val = ucode.Run( &ctx );
+-
+-                if( val->AsDouble() != 0.0 )
+-                {
+-                    aOutput.insert( aItem );
+-                    count++;
+-                }
+-            };
+-
+-    if( compiler.Compile( ruleText, &ucode, &preflightCtx ) )
+-    {
+-        for( PCB_TRACK* track : board()->Tracks() )
+-            testAndAdd( track );
+-
+-        for( BOARD_ITEM* drawing : board()->Drawings() )
+-        {
+-            if( drawing->IsConnected() )
+-                testAndAdd( static_cast<BOARD_CONNECTED_ITEM*>( drawing ) );
+-        }
+-    }
+-
+-    return count;
+-}
+-
+-
+-void MULTICHANNEL_TOOL::copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aTargetArea, BOARD_COMMIT* aCommit,
+-                                              REPEAT_LAYOUT_OPTIONS aOpts, RULE_AREA_COMPAT_DATA& aCompatData )
+-{
+-    VECTOR2I         disp;
+-    EDA_ANGLE        rot;
+-    SHAPE_LINE_CHAIN newTargetOutline =
+-            repeatedOutline( aRefArea, aTargetArea, aOpts.m_anchor, aCompatData.m_matchingComponents, disp, rot );
+-
+-    // Reference net to the net of the first matching target pad, built once for all copied items
+-    std::map<int, int> netMap;
+-
+-    for( const auto& [refFP, targetFP] : aCompatData.m_matchingComponents )
+-    {
+-        for( const PAD* refPad : refFP->Pads() )
+-        {
+-            if( refPad->GetNetCode() <= 0 )
+-                continue;
+-
+-            std::vector<const PAD*> targetPads = targetFP->GetPads( refPad->GetNumber() );
+-
+-            if( !targetPads.empty() )
+-                netMap.emplace( refPad->GetNetCode(), targetPads[0]->GetNetCode() );
+-        }
+-    }
+-
+-    auto assignCopiedNet = [&]( BOARD_CONNECTED_ITEM* aRef, BOARD_CONNECTED_ITEM* aCopy )
+-    {
+-        auto it = netMap.find( aRef->GetNetCode() );
+-
+-        if( it != netMap.end() )
+-            aCopy->SetNetCode( it->second );
+-        else if( aCompatData.m_matchingComponents.empty() || aRefArea->m_temporaryNets.contains( aRef->GetNet() ) )
+-            aCopy->SetNetCode( 0 );
+-    };
+-
+-    SHAPE_POLY_SET refPoly;
+-    refPoly.AddOutline( aRefArea->m_zone->Outline()->COutline( 0 ) );
+-    refPoly.CacheTriangulation();
+-
+-    std::shared_ptr<CONNECTIVITY_DATA> connectivity = board()->GetConnectivity();
+-
+-    // Group placement targets let RepeatLayout() reuse the existing target group, and m_groupItems
+-    // flat-groups every copy into one rule-area group. Reconstructing source groups here in either
+-    // case strands their members and leaves empty phantom clones behind (issue 22316).
+-    const bool preserveGroups = aTargetArea->m_sourceType != PLACEMENT_SOURCE_T::GROUP_PLACEMENT
+-                                && !aOpts.m_groupItems;
+-
+-    // Defer reconstruction until every copy is made. Cloning a source group the moment one member
+-    // is copied would duplicate user groups that merely overlap the source area (issue 22316); a
+-    // group is rebuilt only once all of its members have been reproduced.
+-    std::vector<std::pair<BOARD_ITEM*, BOARD_ITEM*>> groupFixupPairs;
+-    std::set<BOARD_ITEM*>                            reproducedSourceItems;
+-
+-    auto fixupParentGroup =
+-            [&]( BOARD_ITEM* sourceItem, BOARD_ITEM* destItem )
+-            {
+-                // The copy inherits the source's parent-group pointer but is not a member of that
+-                // group; clear the dangling reference.
+-                destItem->SetParentGroup( nullptr );
+-
+-                if( !preserveGroups )
+-                    return;
+-
+-                if( sourceItem->GetParentGroup() )
+-                    groupFixupPairs.emplace_back( sourceItem, destItem );
+-
+-                reproducedSourceItems.insert( sourceItem );
+-            };
+-
+-    // Only stage changes for a target Rule Area zone if it actually belongs to the board.
+-    // In some workflows (e.g. ApplyDesignBlockLayout), the target area is a temporary zone
+-    // and is not added to the BOARD.
+-    bool targetZoneOnBoard = false;
+-
+-    if( aTargetArea->m_zone )
+-    {
+-        for( ZONE* z : board()->Zones() )
+-        {
+-            if( z == aTargetArea->m_zone )
+-            {
+-                targetZoneOnBoard = true;
+-                break;
+-            }
+-        }
+-    }
+-
+-    if( targetZoneOnBoard )
+-    {
+-        aCommit->Modify( aTargetArea->m_zone );
+-        aCompatData.m_affectedItems.insert( aTargetArea->m_zone );
+-        aCompatData.m_groupableItems.insert( aTargetArea->m_zone );
+-
+-        // The source rule-area zone maps to the target zone; treat it as reproduced so a group
+-        // containing it can still be rebuilt.
+-        if( preserveGroups )
+-        {
+-            if( aRefArea->m_zone->GetParentGroup() )
+-                groupFixupPairs.emplace_back( aRefArea->m_zone, aTargetArea->m_zone );
+-
+-            reproducedSourceItems.insert( aRefArea->m_zone );
+-        }
+-    }
+-
+-    if( aOpts.m_copyRouting )
+-    {
+-        std::set<BOARD_CONNECTED_ITEM*> refRouting;
+-        std::set<BOARD_CONNECTED_ITEM*> targetRouting;
+-
+-        wxLogTrace( traceMultichannelTool, wxT( "copying routing: %d fps\n" ),
+-                    (int) aCompatData.m_matchingComponents.size() );
+-
+-        std::set<int> refc;
+-        std::set<int> targc;
+-
+-        for( const auto& [refFP, targetFP] : aCompatData.m_matchingComponents )
+-        {
+-            for( PAD* pad : refFP->Pads() )
+-                refc.insert( pad->GetNetCode() );
+-
+-            for( PAD* pad : targetFP->Pads() )
+-                targc.insert( pad->GetNetCode() );
+-        }
+-
+-        // What is removed from the target spans the same run as what is copied from the reference
+-        if( aRefArea->ScansContents() )
+-        {
+-            targetRouting = findRepeatRouting( aTargetArea, targc, aOpts );
+-            refRouting = findRepeatRouting( aRefArea, refc, aOpts );
+-        }
+-        else
+-        {
+-            findRoutingInRuleArea( aTargetArea, targetRouting );
+-            findRoutingInRuleArea( aRefArea, refRouting );
+-        }
+-
+-        // Nets used by the target group's own items, footprint pads included. Taken from the area's
+-        // footprints too, since a channel created from a selection fills its group only when applied
+-        std::set<int> targetGroupNets;
+-
+-        for( FOOTPRINT* fp : aTargetArea->m_components )
+-        {
+-            for( PAD* pad : fp->Pads() )
+-                targetGroupNets.insert( pad->GetNetCode() );
+-        }
+-
+-        if( aTargetArea->m_group )
+-        {
+-            std::set<BOARD_ITEM*> members;
+-            CollectGroupBoardItems( aTargetArea->m_group, members );
+-
+-            for( BOARD_ITEM* member : members )
+-            {
+-                if( BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( member ) )
+-                    targetGroupNets.insert( bci->GetNetCode() );
+-            }
+-        }
+-
+-        // A channel made from a selection or a link replaces loose routing only on its own nets; buses
+-        // and rails it shares stay. A design block replaces it on every net of the group
+-        const bool    channelScope = aRefArea->m_fromSelection || linkedChannelGroup( board(), aTargetArea );
+-        std::set<int> targetChannelNets;
+-
+-        for( int net : targetGroupNets )
+-        {
+-            if( !channelScope )
+-            {
+-                targetChannelNets.insert( net );
+-                continue;
+-            }
+-
+-            std::vector<FOOTPRINT*> owners;
+-
+-            for( BOARD_CONNECTED_ITEM* pad : connectivity->GetNetItems( net, { PCB_PAD_T } ) )
+-            {
+-                if( std::ranges::find( owners, pad->GetParentFootprint() ) == owners.end() )
+-                    owners.push_back( pad->GetParentFootprint() );
+-            }
+-
+-            if( isChannelNet( owners, aTargetArea->m_components ) )
+-                targetChannelNets.insert( net );
+-        }
+-
+-        for( BOARD_CONNECTED_ITEM* item : targetRouting )
+-        {
+-            // Never remove pads as part of routing copy.
+-            if( item->Type() == PCB_PAD_T )
+-                continue;
+-
+-            if( aRefArea->m_designBlockItems.count( item ) )
+-                continue;
+-
+-            // Design block apply: replace only the group's own routing, nested groups included, and
+-            // loose routing on the group's nets. Other groups' routing belongs to stacked instances (issue 24767).
+-            // Everything else is unrelated and just sits inside the block's area (issue 24944).
+-            if( aTargetArea->m_group && !aTargetArea->m_group->ContainsItem( item ) )
+-            {
+-                if( item->GetParentGroup() )
+-                    continue;
+-
+-                if( item->IsLocked() )
+-                    continue;
+-
+-                if( item->GetNetCode() <= 0 || !targetChannelNets.contains( item->GetNetCode() ) )
+-                    continue;
+-            }
+-
+-            if( item->IsLocked() && !aOpts.m_includeLockedItems )
+-                continue;
+-
+-            if( ( aOpts.m_connectedRoutingOnly || aRefArea->ScansContents() ) && !targc.contains( item->GetNetCode() ) )
+-                continue;
+-
+-            // item already removed
+-            if( aCommit->GetStatus( item ) != 0 )
+-                continue;
+-
+-            if( !aTargetArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
+-            {
+-                continue;
+-            }
+-
+-            aCompatData.m_affectedItems.insert( item );
+-            aCommit->Remove( item );
+-        }
+-
+-        // Every target shares the commit, so copies staged for another target count as copper too
+-        std::vector<std::pair<BOX2I, BOARD_CONNECTED_ITEM*>> copper;
+-
+-        auto touchesOtherNet =
+-                [&]( BOARD_CONNECTED_ITEM* aCopy )
+-                {
+-                    if( copper.empty() )
+-                    {
+-                        std::set<EDA_ITEM*> removed;
+-
+-                        for( const auto& [staged, change] : aCommit->StagedItems() )
+-                        {
+-                            BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( staged );
+-
+-                            if( ( change & CHT_TYPE ) == CHT_REMOVE )
+-                                removed.insert( staged );
+-                            else if( bci && ( change & CHT_TYPE ) == CHT_ADD )
+-                                copper.emplace_back( bci->GetBoundingBox(), bci );
+-                        }
+-
+-                        for( PCB_TRACK* track : board()->Tracks() )
+-                        {
+-                            if( !removed.contains( track ) )
+-                                copper.emplace_back( track->GetBoundingBox(), track );
+-                        }
+-
+-                        for( FOOTPRINT* fp : board()->Footprints() )
+-                        {
+-                            for( PAD* pad : fp->Pads() )
+-                                copper.emplace_back( pad->GetBoundingBox(), pad );
+-                        }
+-                    }
+-
+-                    const BOX2I box = aCopy->GetBoundingBox();
+-
+-                    for( const auto& [otherBox, other] : copper )
+-                    {
+-                        if( other->GetNetCode() == aCopy->GetNetCode() || !box.Intersects( otherBox ) )
+-                            continue;
+-
+-                        for( PCB_LAYER_ID layer : aCopy->GetLayerSet().CuStack() )
+-                        {
+-                            if( other->IsOnLayer( layer )
+-                                && aCopy->GetEffectiveShape( layer )->Collide(
+-                                        other->GetEffectiveShape( layer ).get() ) )
+-                            {
+-                                return true;
+-                            }
+-                        }
+-                    }
+-
+-                    return false;
+-                };
+-
+-        for( BOARD_CONNECTED_ITEM* item : refRouting )
+-        {
+-            // Never copy pads as part of routing copy.
+-            if( item->Type() == PCB_PAD_T )
+-                continue;
+-
+-            if( item->IsLocked() && !aOpts.m_includeLockedItems )
+-                continue;
+-
+-            if( ( aOpts.m_connectedRoutingOnly || aRefArea->ScansContents() ) && !refc.contains( item->GetNetCode() ) )
+-                continue;
+-
+-            if( !aRefArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
+-                continue;
+-
+-            if( !aTargetArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
+-                continue;
+-
+-            BOARD_CONNECTED_ITEM* copied = static_cast<BOARD_CONNECTED_ITEM*>( item->Duplicate( false ) );
+-
+-            assignCopiedNet( item, copied );
+-            copied->Rotate( VECTOR2( 0, 0 ), rot );
+-            copied->Move( disp );
+-
+-            // Routing reaching past the area must not short the channel to a neighbour's copper
+-            if( !copied->HitTest( newTargetOutline, true ) && touchesOtherNet( copied ) )
+-            {
+-                delete copied;
+-                continue;
+-            }
+-
+-            fixupParentGroup( item, copied );
+-
+-            aCompatData.m_groupableItems.insert( copied );
+-            aCommit->Add( copied );
+-        }
+-
+-        // Copy generators (meanders) whole so they are not flattened to loose tracks. Design
+-        // block apply has an exact item list, other rule areas resolve them by area.
+-        std::vector<PCB_GENERATOR*> refGenerators;
+-        std::vector<PCB_GENERATOR*> targetGenerators;
+-
+-        auto appendGenerators =
+-                [&]( EDA_GROUP* aGroup, std::vector<PCB_GENERATOR*>& aOut )
+-                {
+-                    std::set<BOARD_ITEM*> members;
+-                    CollectGroupBoardItems( aGroup, members );
+-
+-                    for( BOARD_ITEM* member : members )
+-                    {
+-                        if( member->Type() == PCB_GENERATOR_T )
+-                            aOut.push_back( static_cast<PCB_GENERATOR*>( member ) );
+-                    }
+-                };
+-
+-        if( aRefArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK )
+-        {
+-            for( EDA_ITEM* item : aRefArea->m_designBlockItems )
+-            {
+-                if( item->Type() == PCB_GENERATOR_T )
+-                    refGenerators.push_back( static_cast<PCB_GENERATOR*>( item ) );
+-            }
+-
+-            EDA_GROUP* targetGroup = aTargetArea->m_group;
+-
+-            if( !targetGroup && !aTargetArea->m_components.empty() )
+-                targetGroup = ( *aTargetArea->m_components.begin() )->GetParentGroup();
+-
+-            if( targetGroup )
+-                appendGenerators( targetGroup, targetGenerators );
+-        }
+-        else
+-        {
+-            // Each side takes its generators from its group when it is a linked channel, else from its outline
+-            EDA_GROUP* refGroup = linkedChannelGroup( board(), aRefArea );
+-            EDA_GROUP* targetGroup = linkedChannelGroup( board(), aTargetArea );
+-
+-            if( refGroup )
+-                appendGenerators( refGroup, refGenerators );
+-
+-            if( targetGroup )
+-                appendGenerators( targetGroup, targetGenerators );
+-
+-            if( !refGroup || !targetGroup )
+-            {
+-                const SHAPE_LINE_CHAIN& refOut = aRefArea->m_zone->Outline()->COutline( 0 );
+-                const SHAPE_LINE_CHAIN& targetOut = aTargetArea->m_zone->Outline()->COutline( 0 );
+-
+-                for( PCB_GENERATOR* gen : board()->Generators() )
+-                {
+-                    if( gen->GetGeneratorType() != wxT( "tuning_pattern" ) )
+-                        continue;
+-
+-                    if( !refGroup && gen->HitTest( refOut, false ) )
+-                        refGenerators.push_back( gen );
+-                    else if( !targetGroup && !( refGroup && gen->HitTest( refOut, false ) )
+-                             && gen->HitTest( targetOut, false ) )
+-                        targetGenerators.push_back( gen );
+-                }
+-            }
+-        }
+-
+-        // Remove the target's existing generators so the copy replaces them.
+-        for( PCB_GENERATOR* gen : targetGenerators )
+-        {
+-            if( gen->IsLocked() && !aOpts.m_includeLockedItems )
+-                continue;
+-
+-            gen->RunOnChildren(
+-                    [&]( BOARD_ITEM* child )
+-                    {
+-                        aCommit->Remove( child );
+-                    },
+-                    RECURSE_MODE::RECURSE );
+-            aCommit->Remove( gen );
+-            aCompatData.m_affectedItems.insert( gen );
+-        }
+-
+-        for( PCB_GENERATOR* gen : refGenerators )
+-        {
+-            if( gen->IsLocked() && !aOpts.m_includeLockedItems )
+-                continue;
+-
+-            PCB_GENERATOR* clone = gen->DeepClone();
+-
+-            clone->ResetUuid();
+-            clone->RunOnChildren(
+-                    []( BOARD_ITEM* child )
+-                    {
+-                        child->ResetUuidDirect();
+-                    },
+-                    RECURSE_MODE::RECURSE );
+-
+-            clone->ClearFlags();
+-            clone->Rotate( VECTOR2( 0, 0 ), rot );
+-            clone->Move( disp );
+-            aCommit->Add( clone );
+-
+-            clone->RunOnChildren(
+-                    [&]( BOARD_ITEM* child )
+-                    {
+-                        child->ClearFlags();
+-
+-                        if( BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( child ) )
+-                            assignCopiedNet( bci, bci );
+-
+-                        aCommit->Add( child );
+-                    },
+-                    RECURSE_MODE::RECURSE );
+-
+-            aCompatData.m_groupableItems.insert( clone );
+-        }
+-    }
+-
+-    if( aOpts.m_copyOtherItems )
+-    {
+-        std::set<BOARD_ITEM*> sourceItems;
+-        std::set<BOARD_ITEM*> targetItems;
+-
+-        findOtherItemsInRuleArea( aRefArea, sourceItems );
+-        findOtherItemsInRuleArea( aTargetArea, targetItems );
+-
+-        // Apply Design Block Layout uses synthetic copper-only rule area zones that don't
+-        // reflect the layers the user actually drew on. The source items were collected by
+-        // explicit enumeration (m_designBlockItems) and the destination is a group bounding
+-        // box, so the per-item layer filter would incorrectly reject silkscreen, fab and
+-        // user drawings. Skip the layer filter only when both halves are the synthetic
+-        // design-block-to-group flow; regular GROUP_PLACEMENT rule areas have user-authored
+-        // layer sets that must still be honored.
+-        const bool skipLayerFilter = aRefArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK
+-                                     && aTargetArea->m_sourceType
+-                                                == PLACEMENT_SOURCE_T::GROUP_PLACEMENT;
+-
+-        for( BOARD_ITEM* item : targetItems )
+-        {
+-            if( item->GetParent() && item->GetParent()->Type() == PCB_FOOTPRINT_T )
+-                continue;
+-
+-            // Don't remove the appended source items: this geometric query can pick them up, but
+-            // they're deleted when the temporary append is reverted, leaving dangling pointers.
+-            if( aRefArea->m_designBlockItems.count( item ) )
+-                continue;
+-
+-            if( item->IsLocked() && !aOpts.m_includeLockedItems )
+-                continue;
+-
+-            // item already removed
+-            if( aCommit->GetStatus( item ) != 0 )
+-                continue;
+-
+-            if( item->Type() == PCB_ZONE_T )
+-            {
+-                ZONE* zone = static_cast<ZONE*>( item );
+-
+-                // Check all zone layers are included in the target rule area.
+-                if( skipLayerFilter
+-                    || aTargetArea->m_zone->GetLayerSet().ContainsAll( zone->GetLayerSet() ) )
+-                {
+-                    aCompatData.m_affectedItems.insert( zone );
+-                    aCommit->Remove( zone );
+-                }
+-            }
+-            else
+-            {
+-                if( skipLayerFilter
+-                    || aTargetArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
+-                {
+-                    aCompatData.m_affectedItems.insert( item );
+-                    aCommit->Remove( item );
+-                }
+-            }
+-        }
+-
+-        for( BOARD_ITEM* item : sourceItems )
+-        {
+-            if( item->GetParent() && item->GetParent()->Type() == PCB_FOOTPRINT_T )
+-                continue;
+-
+-            if( item->IsLocked() && !aOpts.m_includeLockedItems )
+-                continue;
+-
+-            BOARD_ITEM* copied = nullptr;
+-
+-            if( item->Type() == PCB_ZONE_T )
+-            {
+-                ZONE* zone = static_cast<ZONE*>( item );
+-
+-                if( !skipLayerFilter )
+-                {
+-                    LSET allowedLayers =
+-                            aRefArea->m_zone->GetLayerSet() & aTargetArea->m_zone->GetLayerSet();
+-
+-                    // Check all zone layers are included in both source and target rule areas.
+-                    if( !allowedLayers.ContainsAll( zone->GetLayerSet() ) )
+-                        continue;
+-                }
+-
+-                ZONE* targetZone = static_cast<ZONE*>( item->Duplicate( false ) );
+-                assignCopiedNet( zone, targetZone );
+-
+-                copied = targetZone;
+-            }
+-            else
+-            {
+-                if( !skipLayerFilter )
+-                {
+-                    if( !aRefArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
+-                        continue;
+-
+-                    if( !aTargetArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
+-                        continue;
+-                }
+-
+-                copied = static_cast<BOARD_ITEM*>( item->Clone() );
+-            }
+-
+-            if( copied )
+-            {
+-                fixupParentGroup( item, copied );
+-
+-                copied->ClearFlags();
+-                copied->Rotate( VECTOR2( 0, 0 ), rot );
+-                copied->Move( disp );
+-                aCompatData.m_groupableItems.insert( copied );
+-                aCommit->Add( copied );
+-            }
+-        }
+-    }
+-
+-    if( aOpts.m_copyPlacement )
+-    {
+-        for( const auto& [refFP, targetFP] : aCompatData.m_matchingComponents )
+-        {
+-            if( !aRefArea->m_zone->GetLayerSet().Contains( refFP->GetLayer() ) )
+-            {
+-                wxLogTrace( traceMultichannelTool, wxT( "discard ref:%s (ref layer)\n" ),
+-                            refFP->GetReference() );
+-                continue;
+-            }
+-            if( !aTargetArea->m_zone->GetLayerSet().Contains( refFP->GetLayer() ) )
+-            {
+-                wxLogTrace( traceMultichannelTool, wxT( "discard ref:%s (target layer)\n" ),
+-                            refFP->GetReference() );
+-                continue;
+-            }
+-
+-            // For regular Rule Area repeat, ignore source footprints outside the reference area.
+-            // For Design Block apply, use the exact source item set collected from the block.
+-            if( aRefArea->m_sourceType != PLACEMENT_SOURCE_T::DESIGN_BLOCK
+-                && !linkedChannelGroup( board(), aRefArea )
+-                && !refFP->GetEffectiveShape( refFP->GetLayer() )->Collide( &refPoly, 0 ) )
+-            {
+-                continue;
+-            }
+-
+-            if( targetFP->IsLocked() && !aOpts.m_includeLockedItems )
+-                continue;
+-
+-            aCommit->Modify( targetFP );
+-
+-            targetFP->SetLayerAndFlip( refFP->GetLayer() );
+-            targetFP->SetOrientation( refFP->GetOrientation() );
+-            targetFP->SetPosition( refFP->GetPosition() );
+-            targetFP->Rotate( VECTOR2( 0, 0 ), rot );
+-            targetFP->Move( disp );
+-
+-            for( PCB_FIELD* refField : refFP->GetFields() )
+-            {
+-                wxCHECK2( refField, continue );
+-
+-                PCB_FIELD* targetField = targetFP->GetField( refField->GetName() );
+-
+-                if( !targetField )
+-                    continue;
+-
+-                targetField->SetLayerSet( refField->GetLayerSet() );
+-                targetField->SetVisible( refField->IsVisible() );
+-                targetField->SetAttributes( refField->GetAttributes() );
+-                targetField->SetPosition( refField->GetPosition() );
+-                targetField->SetTextAngle( refField->GetTextAngle() );
+-                targetField->Rotate( VECTOR2( 0, 0 ), rot );
+-                targetField->Move( disp );
+-                targetField->SetIsKnockout( refField->IsKnockout() );
+-            }
+-
+-            // Copy non-field text items. Texts can share content (e.g. "${REFERENCE}" on both
+-            // F.SilkS and B.SilkS), so match one-to-one and prefer the same layer. Otherwise both
+-            // collapse onto one target item and the other side's text is lost.
+-            std::set<PCB_TEXT*> consumedTargets;
+-
+-            for( BOARD_ITEM* refItem : refFP->GraphicalItems() )
+-            {
+-                if( refItem->Type() != PCB_TEXT_T )
+-                    continue;
+-
+-                PCB_TEXT* refText = static_cast<PCB_TEXT*>( refItem );
+-                PCB_TEXT* targetText = nullptr;
+-
+-                for( BOARD_ITEM* targetItem : targetFP->GraphicalItems() )
+-                {
+-                    if( targetItem->Type() != PCB_TEXT_T )
+-                        continue;
+-
+-                    PCB_TEXT* candidate = static_cast<PCB_TEXT*>( targetItem );
+-
+-                    if( consumedTargets.contains( candidate ) || candidate->GetText() != refText->GetText() )
+-                    {
+-                        continue;
+-                    }
+-
+-                    targetText = candidate;
+-
+-                    if( candidate->GetLayer() == refText->GetLayer() )
+-                        break;
+-                }
+-
+-                if( !targetText )
+-                    continue;
+-
+-                consumedTargets.insert( targetText );
+-
+-                targetText->SetLayer( refText->GetLayer() );
+-                targetText->SetVisible( refText->IsVisible() );
+-                targetText->SetAttributes( refText->GetAttributes() );
+-                targetText->SetPosition( refText->GetPosition() );
+-                targetText->SetTextAngle( refText->GetTextAngle() );
+-                targetText->Rotate( VECTOR2( 0, 0 ), rot );
+-                targetText->Move( disp );
+-                targetText->SetIsKnockout( refText->IsKnockout() );
+-            }
+-
+-            // Copy 3D model settings
+-            targetFP->Models() = refFP->Models();
+-
+-            std::set<PAD*> consumedPads;
+-
+-            for( PAD* refPad : refFP->Pads() )
+-            {
+-                for( PAD* targetPad : targetFP->Pads() )
+-                {
+-                    if( consumedPads.contains( targetPad ) || targetPad->GetNumber() != refPad->GetNumber() )
+-                    {
+-                        continue;
+-                    }
+-
+-                    consumedPads.insert( targetPad );
+-                    targetPad->ImportSettingsFrom( *refPad );
+-                    break;
+-                }
+-            }
+-
+-            aCompatData.m_affectedItems.insert( targetFP );
+-            aCompatData.m_groupableItems.insert( targetFP );
+-
+-            // The matched footprint maps to its target; treat it as reproduced so a group
+-            // containing it can be rebuilt.
+-            if( preserveGroups && refFP->GetParentGroup() )
+-                groupFixupPairs.emplace_back( refFP, targetFP );
+-
+-            if( preserveGroups )
+-                reproducedSourceItems.insert( refFP );
+-        }
+-    }
+-
+-    // Rebuild a source group only when all of its members were reproduced. A group that merely
+-    // overlaps the source area keeps uncopied members, so it is left untouched rather than
+-    // partially duplicated (issue 22316).
+-    if( preserveGroups && !groupFixupPairs.empty() )
+-    {
+-        std::map<EDA_GROUP*, EDA_GROUP*> groupMap;
+-        std::map<EDA_GROUP*, bool>       fullyReproducedCache;
+-
+-        auto groupFullyReproduced =
+-                [&]( EDA_GROUP* aGroup )
+-                {
+-                    if( auto it = fullyReproducedCache.find( aGroup ); it != fullyReproducedCache.end() )
+-                        return it->second;
+-
+-                    bool reproduced = true;
+-
+-                    for( EDA_ITEM* member : aGroup->GetItems() )
+-                    {
+-                        // Nested groups are not reproduced, so a parent containing one can never
+-                        // be fully reproduced.
+-                        if( !member->IsBOARD_ITEM()
+-                            || !reproducedSourceItems.contains( static_cast<BOARD_ITEM*>( member ) ) )
+-                        {
+-                            reproduced = false;
+-                            break;
+-                        }
+-                    }
+-
+-                    fullyReproducedCache[aGroup] = reproduced;
+-                    return reproduced;
+-                };
+-
+-        for( const auto& [sourceItem, destItem] : groupFixupPairs )
+-        {
+-            EDA_GROUP* parentGroup = sourceItem->GetParentGroup();
+-
+-            if( !parentGroup || !groupFullyReproduced( parentGroup ) )
+-                continue;
+-
+-            if( !groupMap.contains( parentGroup ) )
+-            {
+-                PCB_GROUP* newGroup = static_cast<PCB_GROUP*>(
+-                        static_cast<PCB_GROUP*>( parentGroup->AsEdaItem() )->Duplicate( false ) );
+-                newGroup->GetItems().clear();
+-                newGroup->SetParentGroup( nullptr );
+-
+-                if( newGroup->Type() == PCB_GENERATOR_T )
+-                {
+-                    newGroup->Rotate( VECTOR2( 0, 0 ), rot );
+-                    newGroup->Move( disp );
+-                }
+-
+-                groupMap[parentGroup] = newGroup;
+-                aCommit->Add( newGroup );
+-            }
+-
+-            // AddItem reparents the footprint out of any group it already belongs to; stage that
+-            // group so the membership change is captured for undo.
+-            if( EDA_GROUP* oldGroup = destItem->GetParentGroup() )
+-            {
+-                if( oldGroup != groupMap[parentGroup] )
+-                    aCommit->Modify( oldGroup->AsEdaItem() );
+-            }
+-
+-            groupMap[parentGroup]->AddItem( destItem );
+-        }
+-    }
+-
+-    aTargetArea->m_zone->RemoveAllContours();
+-    aTargetArea->m_zone->AddPolygon( newTargetOutline );
+-    aTargetArea->m_zone->UnHatchBorder();
+-    aTargetArea->m_zone->HatchBorder();
+-}
+-
+-std::vector<NETINFO_ITEM*> MULTICHANNEL_TOOL::IsolateDesignBlockAutoNets( BOARD*                      aBoard,
+-                                                                          const std::set<FOOTPRINT*>& aFootprints,
+-                                                                          const std::unordered_set<EDA_ITEM*>& aItems )
+-{
+-    std::vector<NETINFO_ITEM*>   created;
+-    std::map<int, NETINFO_ITEM*> remap;
+-    int                          counter = 0;
+-
+-    // Auto-generated names are tied to a reference designator, so a block's Net-(D3-A) collides
+-    // with a different part's Net-(D3-A) on the board. Named/power nets are intentional and left
+-    // alone so the topology matcher keeps excluding real global rails.
+-    auto isAutoName = []( const wxString& aName )
+-    {
+-        return aName.StartsWith( wxT( "Net-(" ) ) || aName.StartsWith( wxT( "unconnected-" ) );
+-    };
+-
+-    auto remapItem = [&]( BOARD_CONNECTED_ITEM* aItem )
+-    {
+-        int code = aItem->GetNetCode();
+-
+-        if( code <= 0 )
+-            return;
+-
+-        NETINFO_ITEM* oldNet = aBoard->FindNet( code );
+-
+-        if( !oldNet || !isAutoName( oldNet->GetNetname() ) )
+-            return;
+-
+-        auto it = remap.find( code );
+-
+-        if( it == remap.end() )
+-        {
+-            wxString name;
+-
+-            do
+-            {
+-                name = wxString::Format( wxT( "__dbapply_%d_%d" ), code, counter++ );
+-            } while( aBoard->FindNet( name ) );
+-
+-            NETINFO_ITEM* newNet = new NETINFO_ITEM( aBoard, name );
+-            aBoard->Add( newNet );
+-            created.push_back( newNet );
+-            it = remap.emplace( code, newNet ).first;
+-        }
+-
+-        aItem->SetNet( it->second );
+-    };
+-
+-    for( FOOTPRINT* fp : aFootprints )
+-    {
+-        for( PAD* pad : fp->Pads() )
+-            remapItem( pad );
+-    }
+-
+-    for( EDA_ITEM* item : aItems )
+-    {
+-        if( BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+-            remapItem( bci );
+-    }
+-
+-    return created;
+-}
+-
+-
+-// Pairs footprints by their unique closest symbol instance path, independent of net topology
+-// Leaves aResult untouched unless that gives a full pad compatible bijection
+-static bool matchBySymbolInstancePath( const std::set<FOOTPRINT*>& aRef, const std::set<FOOTPRINT*>& aTarget,
+-                                       TMATCH::COMPONENT_MATCHES& aResult )
+-{
+-    if( aRef.empty() || aRef.size() != aTarget.size() )
+-        return false;
+-
+-    TMATCH::COMPONENT_MATCHES result;
+-    std::set<FOOTPRINT*>      used;
+-
+-    for( FOOTPRINT* refFp : aRef )
+-    {
+-        FOOTPRINT* targetFp = nullptr;
+-        size_t     bestLength = 0;
+-        bool       tied = false;
+-
+-        for( FOOTPRINT* candidate : aTarget )
+-        {
+-            size_t length = TMATCH::CommonPathTailLength( refFp->GetPath(), candidate->GetPath() );
+-
+-            if( length > bestLength )
+-            {
+-                targetFp = candidate;
+-                bestLength = length;
+-                tied = false;
+-            }
+-            else if( length == bestLength && length > 0 )
+-            {
+-                tied = true;
+-            }
+-        }
+-
+-        // A missing or ambiguous path (copy paste, hand built group) is not a clean instance link
+-        if( !targetFp || tied )
+-            return false;
+-
+-        // Routing and placement copy only makes sense between pad compatible footprints
+-        if( refFp->GetFPID() != targetFp->GetFPID() || refFp->Pads().size() != targetFp->Pads().size() )
+-            return false;
+-
+-        if( !used.insert( targetFp ).second )
+-            return false;
+-
+-        result[refFp] = targetFp;
+-    }
+-
+-    aResult = std::move( result );
+-    return true;
+-}
+-
+-
+-bool MULTICHANNEL_TOOL::resolveConnectionTopology( RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
+-                                                   RULE_AREA_COMPAT_DATA& aMatches,
+-                                                   const TMATCH::ISOMORPHISM_PARAMS& aParams,
+-                                                   const std::unordered_set<int>& aExtraGlobalNets )
+-{
+-    using namespace TMATCH;
+-
+-    // Footprint-free design block has nothing to match to
+-    if( aRefArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK && aRefArea->m_components.empty()
+-        && aTargetArea->m_components.empty() )
+-    {
+-        aMatches.m_matchingComponents.clear();
+-        aMatches.m_isOk = true;
+-        aMatches.m_errorMsg = _( "OK" );
+-        aMatches.m_mismatchReasons.clear();
+-        return true;
+-    }
+-
+-    // Placement areas resolve their components from their source, so two areas sharing a sheet,
+-    // component class or group resolve to identical footprints. Repeating into such a target would
+-    // move and delete the reference's own items, corrupting the placement rather than copying it.
+-    if( !aRefArea->m_components.empty() )
+-    {
+-        std::set<FOOTPRINT*> shared;
+-        std::set_intersection( aRefArea->m_components.begin(), aRefArea->m_components.end(),
+-                               aTargetArea->m_components.begin(), aTargetArea->m_components.end(),
+-                               std::inserter( shared, shared.begin() ) );
+-
+-        if( !shared.empty() )
+-        {
+-            aMatches.m_matchingComponents.clear();
+-            aMatches.m_isOk = false;
+-            aMatches.m_errorMsg = _( "Target Rule Area shares components with the reference area" );
+-            aMatches.m_mismatchReasons.clear();
+-            aMatches.m_mismatchReasons.push_back(
+-                    _( "This target Rule Area selects the same components as the reference area. "
+-                       "Repeat layout cannot copy a Rule Area onto itself. Give each placement Rule "
+-                       "Area a distinct sheet, component class or group." ) );
+-            aMatches.m_mismatchReasons.push_back( wxString::Format( _( "Shared components:\n%s" ),
+-                                                                    FormatComponentList( shared ) ) );
+-            return false;
+-        }
+-    }
+-
+-    // A global rail connects >=2 pads in more than one channel; find them across all areas so the
+-    // exclusion is the same for every target, not just the one being matched against.
+-    std::unordered_map<int, std::vector<const RULE_AREA*>> netInternalAreas;
+-
+-    for( const RULE_AREA& area : m_areas.m_areas )
+-    {
+-        std::unordered_map<int, int> areaNetPadCounts;
+-
+-        for( const FOOTPRINT* fp : area.m_components )
+-        {
+-            for( const PAD* pad : fp->Pads() )
+-            {
+-                if( pad->GetNetCode() > 0 )
+-                    areaNetPadCounts[pad->GetNetCode()]++;
+-            }
+-        }
+-
+-        for( const auto& [netCode, padCount] : areaNetPadCounts )
+-        {
+-            if( padCount >= 2 )
+-                netInternalAreas[netCode].push_back( &area );
+-        }
+-    }
+-
+-    // Require two component-disjoint areas so overlapping rule areas can't make a per-channel net
+-    // look global.
+-    auto disjoint =
+-            []( const RULE_AREA* aA, const RULE_AREA* aB )
+-            {
+-                for( FOOTPRINT* fp : aA->m_components )
+-                {
+-                    if( aB->m_components.count( fp ) )
+-                        return false;
+-                }
+-
+-                return true;
+-            };
+-
+-    std::unordered_set<int> globalNets = aExtraGlobalNets;
+-
+-    for( const auto& [netCode, areas] : netInternalAreas )
+-    {
+-        for( size_t i = 0; i < areas.size() && !globalNets.count( netCode ); i++ )
+-        {
+-            for( size_t j = i + 1; j < areas.size(); j++ )
+-            {
+-                if( disjoint( areas[i], areas[j] ) )
+-                {
+-                    globalNets.insert( netCode );
+-                    break;
+-                }
+-            }
+-        }
+-    }
+-
+-    PROF_TIMER timerBuild;
+-    std::unique_ptr<CONNECTION_GRAPH> cgRef( CONNECTION_GRAPH::BuildFromFootprintSet( aRefArea->m_components,
+-                                                                                       aTargetArea->m_components,
+-                                                                                       globalNets ) );
+-    std::unique_ptr<CONNECTION_GRAPH> cgTarget( CONNECTION_GRAPH::BuildFromFootprintSet( aTargetArea->m_components,
+-                                                                                         aRefArea->m_components,
+-                                                                                         globalNets ) );
+-    timerBuild.Stop();
+-
+-    wxLogTrace( traceMultichannelTool, wxT( "Graph construction: %s (%d + %d components)" ),
+-                timerBuild.to_string(),
+-                (int) aRefArea->m_components.size(),
+-                (int) aTargetArea->m_components.size() );
+-
+-    std::vector<TMATCH::TOPOLOGY_MISMATCH_REASON> mismatchReasons;
+-
+-    PROF_TIMER timerIso;
+-    bool status = cgRef->FindIsomorphism( cgTarget.get(), aMatches.m_matchingComponents,
+-                                          mismatchReasons, aParams );
+-    timerIso.Stop();
+-
+-    wxLogTrace( traceMultichannelTool, wxT( "FindIsomorphism: %s, result=%d" ),
+-                timerIso.to_string(), status ? 1 : 0 );
+-
+-    // Net topology can legitimately differ between a design block and its placed instance once the
+-    // user edits connectivity on the board (a wire tying two block pads onto one net, etc.). Fall
+-    // back to the symbol instance linkage, which still gives the correct mapping in that case. Skip
+-    // it on a cancelled scan so cancellation is not mistaken for a topology miss.
+-    const bool cancelled = aParams.m_cancelled && aParams.m_cancelled->load( std::memory_order_relaxed );
+-
+-    if( !status && !cancelled
+-        && matchBySymbolInstancePath( aRefArea->m_components, aTargetArea->m_components,
+-                                      aMatches.m_matchingComponents ) )
+-    {
+-        status = true;
+-    }
+-
+-    aMatches.m_isOk = status;
+-
+-    if( status )
+-    {
+-        aMatches.m_errorMsg = _( "OK" );
+-        aMatches.m_mismatchReasons.clear();
+-        return true;
+-    }
+-
+-    aMatches.m_mismatchReasons.clear();
+-
+-    for( const auto& reason : mismatchReasons )
+-    {
+-        if( reason.m_reason.IsEmpty() )
+-            continue;
+-
+-        if( !reason.m_reference.IsEmpty() && !reason.m_candidate.IsEmpty() )
+-            aMatches.m_mismatchReasons.push_back( reason.m_reason );
+-        else if( !reason.m_reference.IsEmpty() )
+-        {
+-            aMatches.m_mismatchReasons.push_back( wxString::Format( wxT( "%s: %s" ),
+-                                                                    reason.m_reference,
+-                                                                    reason.m_reason ) );
+-        }
+-        else
+-            aMatches.m_mismatchReasons.push_back( reason.m_reason );
+-    }
+-
+-    if( aMatches.m_mismatchReasons.empty() )
+-        aMatches.m_mismatchReasons.push_back( _( "The components in the two areas could not be paired up." ) );
+-
+-    // The reason above already gives both totals. Only the lists add anything, and only when
+-    // both sides have parts to compare.
+-    if( aRefArea->m_components.size() != aTargetArea->m_components.size() && !aRefArea->m_components.empty()
+-        && !aTargetArea->m_components.empty() )
+-    {
+-        aMatches.m_mismatchReasons.push_back( wxString::Format( _( "Reference area components:\n%s" ),
+-                                                                FormatComponentList( aRefArea->m_components ) ) );
+-        aMatches.m_mismatchReasons.push_back( wxString::Format( _( "Target area components:\n%s" ),
+-                                                                FormatComponentList( aTargetArea->m_components ) ) );
+-    }
+-
+-    aMatches.m_errorMsg = aMatches.m_mismatchReasons.front();
+-
+-    return status;
+-}
+-
+-
+ int MULTICHANNEL_TOOL::AutogenerateRuleAreas( const TOOL_EVENT& aEvent )
+ {
+     closeRepeatDialog();
+diff --git a/pcbnew/tools/multichannel_tool.h b/pcbnew/tools/multichannel_tool.h
+index 9330b9aef516936f546e8a6cea0facb7cd4c36ee..b0b9c05c5991fdce7d67b3ec0ba3471355b51ebd 100644
+--- a/pcbnew/tools/multichannel_tool.h
++++ b/pcbnew/tools/multichannel_tool.h
+@@ -51,9 +51,9 @@ struct RULE_AREA_COMPAT_DATA
+     wxString                  m_errorMsg;
+     TMATCH::COMPONENT_MATCHES m_matchingComponents;
+     std::vector<wxString>     m_mismatchReasons;
+-    /// Filled in by copyRuleAreaContents with items that were affected by the copy operation.
++    /// Filled in by CopyRuleAreaContents with items that were affected by the copy operation.
+     std::unordered_set<BOARD_ITEM*> m_affectedItems;
+-    /// Filled in by copyRuleAreaContents with affected items that can be grouped together.
++    /// Filled in by CopyRuleAreaContents with affected items that can be grouped together.
+     std::unordered_set<BOARD_ITEM*> m_groupableItems;
+     TMATCH::COMPONENT_MATCHES m_discovered;      ///< Pairing found by discovery
+     std::set<FOOTPRINT*>      m_unmatched;       ///< Selected footprints the channel lacks
+@@ -167,16 +167,6 @@ public:
+ 
+     static wxString JoinReferences( const std::set<FOOTPRINT*>& aFootprints );
+ 
+-    /**
+-     * Remap auto-generated nets (Net-(...), unconnected-...) of a design block that was appended
+-     * for layout matching onto fresh private nets, so they cannot fuse by name with same-named
+-     * nets that belong to different parts on the board (issue 24767). Returns the created nets so
+-     * the caller can remove them after the temporary block is reverted.
+-     */
+-    static std::vector<NETINFO_ITEM*> IsolateDesignBlockAutoNets( BOARD*                               aBoard,
+-                                                                  const std::set<FOOTPRINT*>&          aFootprints,
+-                                                                  const std::unordered_set<EDA_ITEM*>& aItems );
+-
+ private:
+     bool Init() override;
+     void Reset( RESET_REASON aReason ) override;
+@@ -203,12 +193,6 @@ private:
+     int  applySelectionRepeat();
+     void clearRepeatPreview();
+ 
+-    /**
+-     * The routing of aArea on aNets, the only nets a repeat ever carries. Unless the options restrict it to the
+-     * area, each run of routing continues to the first segment outside of it.
+-     */
+-    std::set<BOARD_CONNECTED_ITEM*> findRepeatRouting( RULE_AREA* aArea, const std::set<int>& aNets,
+-                                                       const REPEAT_LAYOUT_OPTIONS& aOpts );
+     void hideMovedRatsnest();
+     void setPreviewHidden( bool aHide );
+     void closeRepeatDialog();
+@@ -217,19 +201,8 @@ private:
+ 
+ 
+     bool findComponentsInRuleArea( RULE_AREA* aRuleArea, std::set<FOOTPRINT*>& aComponents );
+-    bool findOtherItemsInRuleArea( RULE_AREA* aRuleArea, std::set<BOARD_ITEM*>& aItems );
+-    int  findRoutingInRuleArea( RULE_AREA* aRuleArea, std::set<BOARD_CONNECTED_ITEM*>& aOutput ) const;
+-    void copyRuleAreaContents( RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
+-                               BOARD_COMMIT* aCommit, REPEAT_LAYOUT_OPTIONS aOpts,
+-                               RULE_AREA_COMPAT_DATA& aCompatData );
+-
+     PCB_GROUP*            findPlacementGroup( const wxString& aGroupName ) const;
+ 
+-    bool       resolveConnectionTopology( RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
+-                                          RULE_AREA_COMPAT_DATA& aMatches,
+-                                          const TMATCH::ISOMORPHISM_PARAMS& aParams = {},
+-                                          const std::unordered_set<int>& aExtraGlobalNets = {} );
+-
+     struct TOPOLOGY_JOB
+     {
+         RULE_AREA*             m_ref;
+diff --git a/pcbnew/tools/pcb_control.cpp b/pcbnew/tools/pcb_control.cpp
+index ca43b835369661f0537cf575a1f373aea1a795bb..ddaff8df170f2b08b7d77bc84e85f5b32c25d553 100644
+--- a/pcbnew/tools/pcb_control.cpp
++++ b/pcbnew/tools/pcb_control.cpp
+@@ -50,7 +50,6 @@
+ #include <dialogs/dialog_paste_special.h>
+ #include <dialogs/html_message_box.h>
+ #include <pcb_dimension.h>
+-#include <geometry/convex_hull.h>
+ #include <geometry/shape_utils.h>
+ #include <gal/graphics_abstraction_layer.h>
+ #include <footprint.h>
+@@ -95,7 +94,7 @@
+ #include <settings/color_settings.h>
+ #include <string>
+ #include <tool/tool_manager.h>
+-#include <tools/multichannel_tool.h>
++#include <tools/repeat_layout.h>
+ #include <footprint_edit_frame.h>
+ #include <footprint_editor_settings.h>
+ #include <footprint_viewer_frame.h>
+@@ -1565,8 +1564,7 @@ int PCB_CONTROL::ApplyDesignBlockLayout( const TOOL_EVENT& aEvent )
+         }
+     }
+ 
+-    MULTICHANNEL_TOOL* mct = m_toolMgr->GetTool<MULTICHANNEL_TOOL>();
+-    BOARD_COMMIT       sharedCommit( m_frame );
++    BOARD_COMMIT sharedCommit( m_frame );
+ 
+     struct Failure
+     {
+@@ -1586,24 +1584,6 @@ int PCB_CONTROL::ApplyDesignBlockLayout( const TOOL_EVENT& aEvent )
+                                                            (int) linkedGroups.size(), PR_CAN_ABORT );
+     }
+ 
+-    auto generateBoundingBox = []( const std::unordered_set<EDA_ITEM*>& aItems )
+-    {
+-        std::vector<VECTOR2I> bbCorners;
+-        bbCorners.reserve( aItems.size() * 4 );
+-
+-        for( EDA_ITEM* item : aItems )
+-        {
+-            const BOX2I bb = item->GetBoundingBox().GetInflated( 100000 );
+-            KIGEOM::CollectBoxCorners( bb, bbCorners );
+-        }
+-
+-        std::vector<VECTOR2I> hullVertices;
+-        BuildConvexHull( hullVertices, bbCorners );
+-
+-        SHAPE_LINE_CHAIN hull( hullVertices );
+-        return KIGEOM::RectifyPolygon( hull );
+-    };
+-
+     // Apply the linked design block's layout to a single group. Returns with a
+     // human-readable reason on failure.
+     auto applyOneGroup = [&]( PCB_GROUP* group, wxString& outErr ) -> bool
+@@ -1652,141 +1632,40 @@ int PCB_CONTROL::ApplyDesignBlockLayout( const TOOL_EVENT& aEvent )
+             return false;
+         }
+ 
+-        RULE_AREA dbRA;
+-        dbRA.m_sourceType = PLACEMENT_SOURCE_T::DESIGN_BLOCK;
+-        dbRA.m_generateEnabled = true;
++        std::unordered_set<EDA_ITEM*> blockItems;
+ 
+         brd->Visit(
+                 [&]( EDA_ITEM* item, void* )
+                 {
+                     if( !item->HasFlag( MCT_SKIP_STRUCT ) )
+-                    {
+-                        dbRA.m_designBlockItems.insert( item );
+-
+-                        if( item->Type() == PCB_FOOTPRINT_T )
+-                            dbRA.m_components.insert( static_cast<FOOTPRINT*>( item ) );
+-                    }
++                        blockItems.insert( item );
+ 
+                     return INSPECT_RESULT::CONTINUE;
+                 },
+                 nullptr, GENERAL_COLLECTOR::AllBoardItems );
+ 
+-        if( dbRA.m_designBlockItems.empty() )
+-        {
+-            tempCommit.Revert();
+-            clearFlags();
+-            outErr = _( "the design block's board layout is empty" );
+-            return false;
+-        }
+-
+-        // Footprint-free copper has no matched pads to map nets through, so it is copied as no-net.
+-        bool blockHasNetlessCopper = false;
+-
+-        if( dbRA.m_components.empty() )
+-        {
+-            for( EDA_ITEM* item : dbRA.m_designBlockItems )
+-            {
+-                if( BOARD_ITEM* bi = dynamic_cast<BOARD_ITEM*>( item ); bi && bi->IsConnected() )
+-                {
+-                    blockHasNetlessCopper = true;
+-                    break;
+-                }
+-            }
+-        }
+-
+-        dbRA.m_zone = new ZONE( brd );
+-        dbRA.m_zone->SetZoneName( group->GetDesignBlockLibId().GetUniStringLibId() );
+-        dbRA.m_zone->SetIsRuleArea( true );
+-        dbRA.m_zone->SetLayerSet( LSET::AllCuMask() );
+-        dbRA.m_zone->SetPlacementAreaEnabled( true );
+-        dbRA.m_zone->SetDoNotAllowZoneFills( false );
+-        dbRA.m_zone->SetDoNotAllowVias( false );
+-        dbRA.m_zone->SetDoNotAllowTracks( false );
+-        dbRA.m_zone->SetDoNotAllowPads( false );
+-        dbRA.m_zone->SetDoNotAllowFootprints( false );
+-        dbRA.m_zone->SetPlacementAreaSourceType( dbRA.m_sourceType );
+-        dbRA.m_zone->SetPlacementAreaSource( group->GetDesignBlockLibId().GetUniStringLibId() );
+-        dbRA.m_zone->SetHatchStyle( ZONE_BORDER_DISPLAY_STYLE::NO_HATCH );
+-        dbRA.m_zone->AddPolygon( generateBoundingBox( dbRA.m_designBlockItems ) );
+-        dbRA.m_center = dbRA.m_zone->Outline()->COutline( 0 ).Centre();
+-
+-        RULE_AREA destRA;
+-        destRA.m_sourceType = PLACEMENT_SOURCE_T::GROUP_PLACEMENT;
+-
+-        for( EDA_ITEM* item : group->GetItems() )
+-        {
+-            if( item->Type() == PCB_FOOTPRINT_T )
+-                destRA.m_components.insert( static_cast<FOOTPRINT*>( item ) );
+-        }
+-
+-        destRA.m_group = group;
+-
+-        if( group->GetItems().empty() )
+-        {
+-            tempCommit.Revert();
+-            clearFlags();
+-            delete dbRA.m_zone;
+-            outErr = _( "the group has no items" );
+-            return false;
+-        }
+-
+-        destRA.m_zone = new ZONE( brd );
+-        destRA.m_zone->SetZoneName( group->GetName().IsEmpty() ? _( "(unnamed group)" ) : group->GetName() );
+-        destRA.m_zone->SetIsRuleArea( true );
+-        destRA.m_zone->SetLayerSet( LSET::AllCuMask() );
+-        destRA.m_zone->SetPlacementAreaEnabled( true );
+-        destRA.m_zone->SetDoNotAllowZoneFills( false );
+-        destRA.m_zone->SetDoNotAllowVias( false );
+-        destRA.m_zone->SetDoNotAllowTracks( false );
+-        destRA.m_zone->SetDoNotAllowPads( false );
+-        destRA.m_zone->SetDoNotAllowFootprints( false );
+-        destRA.m_zone->SetPlacementAreaSourceType( destRA.m_sourceType );
+-        destRA.m_zone->SetPlacementAreaSource( group->GetName() );
+-        destRA.m_zone->SetHatchStyle( ZONE_BORDER_DISPLAY_STYLE::NO_HATCH );
+-        destRA.m_zone->AddPolygon( generateBoundingBox( group->GetItems() ) );
+-        destRA.m_center = destRA.m_zone->Outline()->COutline( 0 ).Centre();
+-
+-        REPEAT_LAYOUT_OPTIONS options = { .m_copyRouting = true,
+-                                          .m_connectedRoutingOnly = false,
+-                                          .m_copyPlacement = true,
+-                                          .m_copyOtherItems = true,
+-                                          .m_groupItems = false,
+-                                          .m_includeLockedItems = true };
+-
+-        // Give the appended block's auto-generated nets a private namespace so they cannot fuse by
+-        // name with a different part's net on the board, which would corrupt the topology match
+-        // (issue 24767). Record the private nets with the temporary block so rollback removes them.
+-        std::vector<NETINFO_ITEM*> isolatedNets =
+-                MULTICHANNEL_TOOL::IsolateDesignBlockAutoNets( brd, dbRA.m_components, dbRA.m_designBlockItems );
+-
+-        for( NETINFO_ITEM* net : isolatedNets )
+-            tempCommit.Added( net );
++        std::unordered_set<NETINFO_ITEM*> temporaryNets;
+ 
+         for( const auto& [item, change] : tempCommit.StagedItems() )
+         {
+             if( item && ( change & CHT_TYPE ) == CHT_ADD && item->Type() == PCB_NETINFO_T )
+-                dbRA.m_temporaryNets.insert( static_cast<NETINFO_ITEM*>( item ) );
++                temporaryNets.insert( static_cast<NETINFO_ITEM*>( item ) );
+         }
+ 
+-        wxString repeatErr;
+-        int      result = mct->RepeatLayout( aEvent, dbRA, destRA, options, &sharedCommit, &repeatErr );
+-
+-        tempCommit.Revert();
+-
+-        clearFlags();
+-        delete dbRA.m_zone;
+-        delete destRA.m_zone;
++        const std::unordered_set<NETINFO_ITEM*> appendedNets = temporaryNets;
++        const bool ok = ApplyDesignBlockItems( brd, blockItems, temporaryNets, group, sharedCommit, outErr,
++                                               &netlessCopperPlaced );
+ 
+-        if( result != 0 )
++        // Record the nets made for the block with the temporary block so rollback removes them.
++        for( NETINFO_ITEM* net : temporaryNets )
+         {
+-            outErr = repeatErr.IsEmpty() ? _( "the layout could not be copied onto the group" ) : repeatErr;
+-            return false;
++            if( !appendedNets.contains( net ) )
++                tempCommit.Added( net );
+         }
+ 
+-        if( blockHasNetlessCopper )
+-            netlessCopperPlaced = true;
+-
+-        return true;
++        tempCommit.Revert();
++        clearFlags();
++        return ok;
+     };
+ 
+     for( size_t i = 0; i < linkedGroups.size(); ++i )
+diff --git a/pcbnew/tools/repeat_layout.cpp b/pcbnew/tools/repeat_layout.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..dec3619a4c5b5036bdd2667b9bc25123e065d91d
+--- /dev/null
++++ b/pcbnew/tools/repeat_layout.cpp
+@@ -0,0 +1,1868 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 3
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "repeat_layout.h"
++#include "multichannel_tool.h"
++#include "placement_area_generator.h"
++
++#include <board.h>
++#include <board_commit.h>
++#include <board_design_settings.h>
++#include <connectivity/connectivity_algo.h>
++#include <connectivity/connectivity_data.h>
++#include <core/profile.h>
++#include <eda_group.h>
++#include <footprint.h>
++#include <geometry/convex_hull.h>
++#include <geometry/shape_utils.h>
++#include <netinfo.h>
++#include <pad.h>
++#include <pcb_generator.h>
++#include <pcb_group.h>
++#include <pcb_text.h>
++#include <pcb_track.h>
++#include <pcbexpr_evaluator.h>
++#include <string_utils.h>
++#include <trigo.h>
++#include <zone.h>
++
++#include <algorithm>
++#include <memory>
++#include <wx/log.h>
++
++
++static const wxString traceMultichannelTool = wxT( "MULTICHANNEL_TOOL" );
++
++
++static wxString FormatComponentList( const std::set<FOOTPRINT*>& aComponents )
++{
++    std::vector<wxString> refs;
++
++    for( FOOTPRINT* fp : aComponents )
++    {
++        if( !fp )
++            continue;
++
++        refs.push_back( fp->GetReferenceAsString() );
++    }
++
++    std::sort( refs.begin(), refs.end(),
++               []( const wxString& aLhs, const wxString& aRhs )
++               {
++                   return aLhs.CmpNoCase( aRhs ) < 0;
++               } );
++
++    if( refs.empty() )
++        return _( "(none)" );
++
++    wxString result;
++    wxString line;
++    size_t   componentsOnLine = 0;
++
++    for( const wxString& ref : refs )
++    {
++        if( componentsOnLine == 10 )
++        {
++            if( !result.IsEmpty() )
++                result += wxT( "\n" );
++
++            result += line;
++            line.clear();
++            componentsOnLine = 0;
++        }
++
++        AccumulateDescription( line, ref );
++        componentsOnLine++;
++    }
++
++    if( !line.IsEmpty() )
++    {
++        if( !result.IsEmpty() )
++            result += wxT( "\n" );
++
++        result += line;
++    }
++
++    return result;
++}
++
++
++wxString JoinMismatchReasons( const std::vector<wxString>& aReasons )
++{
++    wxString text;
++
++    for( const wxString& reason : aReasons )
++    {
++        if( !text.IsEmpty() )
++            text += wxT( "\n" );
++
++        text += reason;
++    }
++
++    return text;
++}
++
++
++// A linked channel made with its items grouped is exactly its group, so an update repeats what the first copy did
++EDA_GROUP* LinkedChannelGroup( const BOARD* aBoard, const RULE_AREA* aArea )
++{
++    ZONE* zone = aArea->m_zone;
++
++    if( !zone || aArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK || zone->GetLinkSet() == niluuid
++        || !zone->GetRepeatOptions().m_groupItems )
++    {
++        return nullptr;
++    }
++
++    // Scratch zones carry the board pointer too, so membership is by the board's own index
++    if( aBoard->ResolveItem( zone->m_Uuid, true ) != zone )
++        return nullptr;
++
++    return zone->GetParentGroup();
++}
++
++
++// The matched pair whose reference part sorts first, so the choice does not follow heap addresses
++static const std::pair<FOOTPRINT* const, FOOTPRINT*>& firstPair( const TMATCH::COMPONENT_MATCHES& aMatches )
++{
++    return *std::ranges::min_element( aMatches,
++                                      []( const auto& aA, const auto& aB )
++                                      {
++                                          FOOTPRINT* a = aA.first;
++                                          FOOTPRINT* b = aB.first;
++
++                                          if( int cmp = StrNumCmp( a->GetReference(), b->GetReference() ) )
++                                              return cmp < 0;
++
++                                          return std::tuple( a->GetPosition().x, a->GetPosition().y, a->m_Uuid )
++                                                 < std::tuple( b->GetPosition().x, b->GetPosition().y, b->m_Uuid );
++                                      } );
++}
++
++
++// The matched pair holding the anchor footprint. An anchor outside the reference area falls back to the
++// first pair, so the group is not shifted to center alignment
++const std::pair<FOOTPRINT* const, FOOTPRINT*>& RepeatAnchor( const TMATCH::COMPONENT_MATCHES& aMatches,
++                                                             const KIID&                      aAnchor )
++{
++    auto it = std::ranges::find_if( aMatches, [&]( const auto& aPair ) { return aPair.first->m_Uuid == aAnchor; } );
++    return it != aMatches.end() ? *it : firstPair( aMatches );
++}
++
++
++// The outline aTarget takes on when aRef is repeated onto it, and the transform that produces it
++SHAPE_LINE_CHAIN RepeatedOutline( const RULE_AREA* aRef, const RULE_AREA* aTarget, const KIID& aAnchor,
++                                  const TMATCH::COMPONENT_MATCHES& aMatches, VECTOR2I& aDisp, EDA_ANGLE& aRot )
++{
++    aDisp = aTarget->m_center - aRef->m_center;
++    aRot = ANGLE_0;
++
++    if( aAnchor != niluuid && !aMatches.empty() )
++    {
++        const auto& [refAnchorFp, targetAnchorFp] = RepeatAnchor( aMatches, aAnchor );
++        VECTOR2I    oldpos = refAnchorFp->GetPosition();
++
++        aRot = targetAnchorFp->GetOrientation() - refAnchorFp->GetOrientation();
++        RotatePoint( oldpos, aRot );
++        aDisp = targetAnchorFp->GetPosition() - oldpos;
++    }
++
++    SHAPE_LINE_CHAIN outline( aRef->m_zone->Outline()->COutline( 0 ) );
++    outline.Rotate( aRot, VECTOR2I( 0, 0 ) );
++    outline.Move( aDisp );
++    return outline;
++}
++
++
++// A net that belongs to a channel reaches at most one footprint outside it (a connector or the neighbouring
++// block). Rails and buses reach many, so they never tie a channel together
++bool IsChannelNet( const std::vector<FOOTPRINT*>& aOwners, const std::set<FOOTPRINT*>& aChannel )
++{
++    return std::ranges::count_if( aOwners, [&]( FOOTPRINT* aFp ) { return !aChannel.contains( aFp ); } ) <= 1;
++}
++
++
++bool FindOtherItemsInRuleArea( BOARD* aBoard, RULE_AREA* aRuleArea, std::set<BOARD_ITEM*>& aItems )
++{
++    if( !aRuleArea || !aRuleArea->m_zone )
++        return false;
++
++    // When we're copying the layout of a design block, we are provided an exact list of items
++    // rather than querying the board for items that are inside the area.
++    if( aRuleArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK )
++    {
++        // Get all board items that aren't footprints.  Connected items are usually handled by the
++        // routing path, except zones which are copied via "other items".
++        for( EDA_ITEM* item : aRuleArea->m_designBlockItems )
++        {
++            if( item->Type() == PCB_FOOTPRINT_T )
++                continue;
++
++            // Generators are copied whole by the routing pass. Nested groups are not yet
++            // preserved (TODO) so they are skipped here.
++            if( item->Type() == PCB_GROUP_T || item->Type() == PCB_GENERATOR_T )
++                continue;
++
++            // Cells are copied with their owning PCB_TABLE, not as standalone items.
++            if( item->Type() == PCB_TABLECELL_T )
++                continue;
++
++            if( BOARD_ITEM* boardItem = dynamic_cast<BOARD_ITEM*>( item ) )
++            {
++                if( !boardItem->IsConnected() || boardItem->Type() == PCB_ZONE_T )
++                    aItems.insert( boardItem );
++            }
++        }
++
++        if( aRuleArea->m_fromSelection )
++        {
++            const BOX2I areaBox = aRuleArea->m_zone->Outline()->BBox();
++
++            auto inside =
++                    [&]( BOARD_ITEM* aItem )
++                    {
++                        return ( aRuleArea->m_zone->GetLayerSet() & aItem->GetLayerSet() ).any()
++                               && areaBox.Contains( aItem->GetBoundingBox() );
++                    };
++
++            for( ZONE* zone : aBoard->Zones() )
++            {
++                if( !zone->GetIsRuleArea() && inside( zone ) )
++                    aItems.insert( zone );
++            }
++
++            for( BOARD_ITEM* drawing : aBoard->Drawings() )
++            {
++                if( !drawing->IsConnected() && !drawing->GetParentGroup() && inside( drawing ) )
++                    aItems.insert( drawing );
++            }
++        }
++
++        return aItems.size() > 0;
++    }
++
++    if( EDA_GROUP* group = LinkedChannelGroup( aBoard, aRuleArea ) )
++    {
++        std::set<BOARD_ITEM*> members;
++        CollectGroupBoardItems( group, members );
++
++        for( BOARD_ITEM* boardItem : members )
++        {
++            if( boardItem == aRuleArea->m_zone || boardItem->Type() == PCB_FOOTPRINT_T
++                || boardItem->Type() == PCB_GENERATOR_T || boardItem->Type() == PCB_TABLECELL_T )
++            {
++                continue;
++            }
++
++            if( !boardItem->IsConnected() || boardItem->Type() == PCB_ZONE_T )
++                aItems.insert( boardItem );
++        }
++
++        return true;
++    }
++
++    // The design-block apply target uses a scratch zone not on the board, so enclosedByArea()
++    // below finds nothing. Resolve the group's items directly from the group.
++    if( aRuleArea->m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT
++        && ( !aRuleArea->m_components.empty() || aRuleArea->m_group ) )
++    {
++        bool zoneOnBoard = false;
++
++        for( ZONE* zone : aBoard->Zones() )
++        {
++            if( zone == aRuleArea->m_zone )
++            {
++                zoneOnBoard = true;
++                break;
++            }
++        }
++
++        if( !zoneOnBoard )
++        {
++            EDA_GROUP* group = aRuleArea->m_group;
++
++            if( !group && !aRuleArea->m_components.empty() )
++                group = ( *aRuleArea->m_components.begin() )->GetParentGroup();
++
++            if( group )
++            {
++                std::set<BOARD_ITEM*> members;
++                CollectGroupBoardItems( group, members );
++
++                for( BOARD_ITEM* boardItem : members )
++                {
++                    if( boardItem->Type() == PCB_FOOTPRINT_T || boardItem->Type() == PCB_GENERATOR_T
++                        || boardItem->Type() == PCB_TABLECELL_T )
++                        continue;
++
++                    if( !boardItem->IsConnected() || boardItem->Type() == PCB_ZONE_T )
++                        aItems.insert( boardItem );
++                }
++            }
++
++            return aItems.size() > 0;
++        }
++    }
++
++    PCBEXPR_COMPILER compiler( new PCBEXPR_UNIT_RESOLVER );
++    PCBEXPR_UCODE    ucode;
++    PCBEXPR_CONTEXT  ctx, preflightCtx;
++
++    auto reportError =
++            [&]( const wxString& aMessage, int aOffset )
++            {
++                wxLogTrace( traceMultichannelTool, wxT( "ERROR: %s"), aMessage );
++            };
++
++    ctx.SetErrorCallback( reportError );
++    preflightCtx.SetErrorCallback( reportError );
++    compiler.SetErrorCallback( reportError );
++
++    // Use the zone's UUID to identify it uniquely. Using the zone name could match other zones
++    // with the same name (e.g., a copper fill zone with the same name as a rule area).
++    wxString ruleText = wxString::Format( wxT( "A.enclosedByArea('%s')" ),
++                                          aRuleArea->m_zone->m_Uuid.AsString() );
++
++    if( !compiler.Compile( ruleText, &ucode, &preflightCtx ) )
++        return false;
++
++    auto testAndAdd =
++            [&]( BOARD_ITEM* aItem )
++            {
++                ctx.SetItems( aItem, aItem );
++                auto val = ucode.Run( &ctx );
++
++                if( val->AsDouble() != 0.0 )
++                    aItems.insert( aItem );
++            };
++
++    for( ZONE* zone : aBoard->Zones() )
++    {
++        if( zone == aRuleArea->m_zone )
++            continue;
++
++        testAndAdd( zone );
++    }
++
++    for( BOARD_ITEM* drawing : aBoard->Drawings() )
++    {
++        if( !drawing->IsConnected() )
++            testAndAdd( drawing );
++    }
++
++    return true;
++}
++
++
++static int findRoutingInRuleArea( BOARD* aBoard, RULE_AREA* aRuleArea, std::set<BOARD_CONNECTED_ITEM*>& aOutput )
++{
++    if( !aRuleArea || !aRuleArea->m_zone )
++        return 0;
++
++    // The user also will consider tracks and vias that are inside the source area but
++    // not connected to any of the source pads to count as "routing" (e.g. stitching vias)
++
++    int count = 0;
++
++    // When we're copying the layout of a design block, we are provided an exact list of items
++    // rather than querying the board for items that are inside the area.
++    if( aRuleArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK )
++    {
++        // Get all board connected items that are from the design block, except pads,
++        // which shouldn't be copied
++        for( EDA_ITEM* item : aRuleArea->m_designBlockItems )
++        {
++            // Include any connected items except pads.
++            if( item->Type() == PCB_PAD_T )
++                continue;
++
++            if( BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
++            {
++                // Zones are handled by the "copy other items" path, we need this check here
++                // because design blocks explicitly include them as part of the block contents,
++                // but other RA types grab them by querying the board for items enclosed by the RA polygon
++                if( bci->Type() == PCB_ZONE_T )
++                    continue;
++
++                // Tracks inside a generator (meander) are copied with the generator.
++                if( EDA_GROUP* parent = bci->GetParentGroup() )
++                {
++                    if( parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
++                        continue;
++                }
++
++                if( bci->IsConnected() )
++                    aOutput.insert( bci );
++            }
++        }
++
++        if( !aRuleArea->m_fromSelection )
++            return (int) aOutput.size();
++
++        count = (int) aOutput.size();
++    }
++
++    if( EDA_GROUP* group = LinkedChannelGroup( aBoard, aRuleArea ) )
++    {
++        std::set<BOARD_ITEM*> members;
++        CollectGroupBoardItems( group, members );
++
++        for( BOARD_ITEM* member : members )
++        {
++            BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( member );
++
++            if( !bci || bci->Type() == PCB_PAD_T || bci->Type() == PCB_ZONE_T || !bci->IsConnected() )
++                continue;
++
++            if( EDA_GROUP* parent = bci->GetParentGroup() )
++            {
++                if( parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
++                    continue;
++            }
++
++            aOutput.insert( bci );
++            count++;
++        }
++
++        return count;
++    }
++
++    // The design-block apply target uses a scratch zone not on the board, so enclosedByArea()
++    // below finds nothing. Match routing against the zone outline directly.
++    if( aRuleArea->m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT || aRuleArea->m_fromSelection )
++    {
++        bool zoneOnBoard = false;
++
++        for( ZONE* zone : aBoard->Zones() )
++        {
++            if( zone == aRuleArea->m_zone )
++            {
++                zoneOnBoard = true;
++                break;
++            }
++        }
++
++        if( !zoneOnBoard )
++        {
++            const SHAPE_POLY_SET& areaOutline = *aRuleArea->m_zone->Outline();
++            const BOX2I           areaBox = areaOutline.BBox();
++            int                   maxError = aBoard->GetDesignSettings().m_MaxError;
++
++            auto enclosedByZone = [&]( BOARD_CONNECTED_ITEM* aItem )
++            {
++                if( aOutput.contains( aItem ) )
++                    return;
++
++                // Tracks inside a generator (meander) are removed with the generator.
++                if( EDA_GROUP* parent = aItem->GetParentGroup() )
++                {
++                    if( parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
++                        return;
++                }
++
++                if( !( aRuleArea->m_zone->GetLayerSet() & aItem->GetLayerSet() ).any()
++                    || !areaBox.Contains( aItem->GetBoundingBox() ) )
++                {
++                    return;
++                }
++
++                SHAPE_POLY_SET itemShape;
++                aItem->TransformShapeToPolygon( itemShape, aItem->GetLayer(), 0, maxError, ERROR_OUTSIDE );
++
++                if( itemShape.IsEmpty() )
++                    return;
++
++                itemShape.BooleanSubtract( areaOutline );
++
++                if( itemShape.IsEmpty() )
++                {
++                    aOutput.insert( aItem );
++                    count++;
++                }
++            };
++
++            for( PCB_TRACK* track : aBoard->Tracks() )
++                enclosedByZone( track );
++
++            for( BOARD_ITEM* drawing : aBoard->Drawings() )
++            {
++                if( drawing->IsConnected() )
++                    enclosedByZone( static_cast<BOARD_CONNECTED_ITEM*>( drawing ) );
++            }
++
++            return count;
++        }
++    }
++
++    PCBEXPR_COMPILER compiler( new PCBEXPR_UNIT_RESOLVER );
++    PCBEXPR_UCODE    ucode;
++    PCBEXPR_CONTEXT  ctx, preflightCtx;
++
++    auto reportError =
++            [&]( const wxString& aMessage, int aOffset )
++            {
++                wxLogTrace( traceMultichannelTool, wxT( "ERROR: %s" ), aMessage );
++            };
++
++    ctx.SetErrorCallback( reportError );
++    preflightCtx.SetErrorCallback( reportError );
++    compiler.SetErrorCallback( reportError );
++
++    // Use the zone's UUID to identify it uniquely. Using the zone name could match other zones
++    // with the same name (e.g., a copper fill zone with the same name as a rule area).
++    wxString ruleText = wxString::Format( wxT( "A.enclosedByArea('%s')" ),
++                                          aRuleArea->m_zone->m_Uuid.AsString() );
++
++    const BOX2I zoneBox = aRuleArea->m_zone->Outline()->BBox();
++
++    auto testAndAdd =
++            [&]( BOARD_CONNECTED_ITEM* aItem )
++            {
++                if( aOutput.contains( aItem ) )
++                    return;
++
++                // Tracks inside a generator (meander) are copied with the generator.
++                if( EDA_GROUP* parent = aItem->GetParentGroup() )
++                {
++                    if( parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
++                        return;
++                }
++
++                // Items outside the area's box cannot be enclosed, so skip the costly evaluation
++                if( !( aRuleArea->m_zone->GetLayerSet() & aItem->GetLayerSet() ).any()
++                    || !zoneBox.Intersects( aItem->GetBoundingBox() ) )
++                {
++                    return;
++                }
++
++                ctx.SetItems( aItem, aItem );
++                LIBEVAL::VALUE* val = ucode.Run( &ctx );
++
++                if( val->AsDouble() != 0.0 )
++                {
++                    aOutput.insert( aItem );
++                    count++;
++                }
++            };
++
++    if( compiler.Compile( ruleText, &ucode, &preflightCtx ) )
++    {
++        for( PCB_TRACK* track : aBoard->Tracks() )
++            testAndAdd( track );
++
++        for( BOARD_ITEM* drawing : aBoard->Drawings() )
++        {
++            if( drawing->IsConnected() )
++                testAndAdd( static_cast<BOARD_CONNECTED_ITEM*>( drawing ) );
++        }
++    }
++
++    return count;
++}
++
++
++std::set<BOARD_CONNECTED_ITEM*> FindRepeatRouting( BOARD* aBoard, RULE_AREA* aArea, const std::set<int>& aNets,
++                                                   const REPEAT_LAYOUT_OPTIONS& aOpts )
++{
++    std::shared_ptr<CONNECTIVITY_DATA> connectivity = aBoard->GetConnectivity();
++    std::set<BOARD_CONNECTED_ITEM*>    scanned;
++    std::set<BOARD_CONNECTED_ITEM*>    routing;
++
++    findRoutingInRuleArea( aBoard, aArea, scanned );
++
++    for( BOARD_CONNECTED_ITEM* item : scanned )
++    {
++        if( aNets.contains( item->GetNetCode() ) )
++            routing.insert( item );
++    }
++
++    // A linked channel's group already holds everything it carries
++    if( aOpts.m_connectedRoutingOnly || LinkedChannelGroup( aBoard, aArea ) )
++        return routing;
++
++    const std::set<BOARD_CONNECTED_ITEM*> inside = routing;
++
++    for( BOARD_CONNECTED_ITEM* item : inside )
++    {
++        if( item->Type() == PCB_PAD_T )
++            continue;
++
++        for( CN_ITEM* cnItem : connectivity->GetConnectivityAlgo()->ItemEntry( item ).GetItems() )
++        {
++            for( CN_ITEM* touching : cnItem->ConnectedItems() )
++            {
++                BOARD_CONNECTED_ITEM* next = touching->Valid() ? touching->Parent() : nullptr;
++
++                if( !next || ( next->Type() != PCB_TRACE_T && next->Type() != PCB_ARC_T && next->Type() != PCB_VIA_T ) )
++                    continue;
++
++                // Tracks of a meander travel with their generator
++                EDA_GROUP* parent = next->GetParentGroup();
++
++                if( parent && parent->AsEdaItem()->Type() == PCB_GENERATOR_T )
++                    continue;
++
++                if( next->GetNetCode() == item->GetNetCode() && aNets.contains( next->GetNetCode() ) )
++                    routing.insert( next );
++            }
++        }
++    }
++
++    return routing;
++}
++
++
++// Pairs footprints by their unique closest symbol instance path, independent of net topology
++// Leaves aResult untouched unless that gives a full pad compatible bijection
++static bool matchBySymbolInstancePath( const std::set<FOOTPRINT*>& aRef, const std::set<FOOTPRINT*>& aTarget,
++                                       TMATCH::COMPONENT_MATCHES& aResult )
++{
++    if( aRef.empty() || aRef.size() != aTarget.size() )
++        return false;
++
++    TMATCH::COMPONENT_MATCHES result;
++    std::set<FOOTPRINT*>      used;
++
++    for( FOOTPRINT* refFp : aRef )
++    {
++        FOOTPRINT* targetFp = nullptr;
++        size_t     bestLength = 0;
++        bool       tied = false;
++
++        for( FOOTPRINT* candidate : aTarget )
++        {
++            size_t length = TMATCH::CommonPathTailLength( refFp->GetPath(), candidate->GetPath() );
++
++            if( length > bestLength )
++            {
++                targetFp = candidate;
++                bestLength = length;
++                tied = false;
++            }
++            else if( length == bestLength && length > 0 )
++            {
++                tied = true;
++            }
++        }
++
++        // A missing or ambiguous path (copy paste, hand built group) is not a clean instance link
++        if( !targetFp || tied )
++            return false;
++
++        // Routing and placement copy only makes sense between pad compatible footprints
++        if( refFp->GetFPID() != targetFp->GetFPID() || refFp->Pads().size() != targetFp->Pads().size() )
++            return false;
++
++        if( !used.insert( targetFp ).second )
++            return false;
++
++        result[refFp] = targetFp;
++    }
++
++    aResult = std::move( result );
++    return true;
++}
++
++
++bool ResolveConnectionTopology( const std::vector<RULE_AREA>& aAreas, RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
++                                RULE_AREA_COMPAT_DATA& aMatches, const TMATCH::ISOMORPHISM_PARAMS& aParams,
++                                const std::unordered_set<int>& aExtraGlobalNets )
++{
++    using namespace TMATCH;
++
++    // Footprint-free design block has nothing to match to
++    if( aRefArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK && aRefArea->m_components.empty()
++        && aTargetArea->m_components.empty() )
++    {
++        aMatches.m_matchingComponents.clear();
++        aMatches.m_isOk = true;
++        aMatches.m_errorMsg = _( "OK" );
++        aMatches.m_mismatchReasons.clear();
++        return true;
++    }
++
++    // Placement areas resolve their components from their source, so two areas sharing a sheet,
++    // component class or group resolve to identical footprints. Repeating into such a target would
++    // move and delete the reference's own items, corrupting the placement rather than copying it.
++    if( !aRefArea->m_components.empty() )
++    {
++        std::set<FOOTPRINT*> shared;
++        std::set_intersection( aRefArea->m_components.begin(), aRefArea->m_components.end(),
++                               aTargetArea->m_components.begin(), aTargetArea->m_components.end(),
++                               std::inserter( shared, shared.begin() ) );
++
++        if( !shared.empty() )
++        {
++            aMatches.m_matchingComponents.clear();
++            aMatches.m_isOk = false;
++            aMatches.m_errorMsg = _( "Target Rule Area shares components with the reference area" );
++            aMatches.m_mismatchReasons.clear();
++            aMatches.m_mismatchReasons.push_back(
++                    _( "This target Rule Area selects the same components as the reference area. "
++                       "Repeat layout cannot copy a Rule Area onto itself. Give each placement Rule "
++                       "Area a distinct sheet, component class or group." ) );
++            aMatches.m_mismatchReasons.push_back( wxString::Format( _( "Shared components:\n%s" ),
++                                                                    FormatComponentList( shared ) ) );
++            return false;
++        }
++    }
++
++    // A global rail connects >=2 pads in more than one channel; find them across all areas so the
++    // exclusion is the same for every target, not just the one being matched against.
++    std::unordered_map<int, std::vector<const RULE_AREA*>> netInternalAreas;
++
++    for( const RULE_AREA& area : aAreas )
++    {
++        std::unordered_map<int, int> areaNetPadCounts;
++
++        for( const FOOTPRINT* fp : area.m_components )
++        {
++            for( const PAD* pad : fp->Pads() )
++            {
++                if( pad->GetNetCode() > 0 )
++                    areaNetPadCounts[pad->GetNetCode()]++;
++            }
++        }
++
++        for( const auto& [netCode, padCount] : areaNetPadCounts )
++        {
++            if( padCount >= 2 )
++                netInternalAreas[netCode].push_back( &area );
++        }
++    }
++
++    // Require two component-disjoint areas so overlapping rule areas can't make a per-channel net
++    // look global.
++    auto disjoint =
++            []( const RULE_AREA* aA, const RULE_AREA* aB )
++            {
++                for( FOOTPRINT* fp : aA->m_components )
++                {
++                    if( aB->m_components.count( fp ) )
++                        return false;
++                }
++
++                return true;
++            };
++
++    std::unordered_set<int> globalNets = aExtraGlobalNets;
++
++    for( const auto& [netCode, areas] : netInternalAreas )
++    {
++        for( size_t i = 0; i < areas.size() && !globalNets.count( netCode ); i++ )
++        {
++            for( size_t j = i + 1; j < areas.size(); j++ )
++            {
++                if( disjoint( areas[i], areas[j] ) )
++                {
++                    globalNets.insert( netCode );
++                    break;
++                }
++            }
++        }
++    }
++
++    PROF_TIMER timerBuild;
++    std::unique_ptr<CONNECTION_GRAPH> cgRef( CONNECTION_GRAPH::BuildFromFootprintSet( aRefArea->m_components,
++                                                                                       aTargetArea->m_components,
++                                                                                       globalNets ) );
++    std::unique_ptr<CONNECTION_GRAPH> cgTarget( CONNECTION_GRAPH::BuildFromFootprintSet( aTargetArea->m_components,
++                                                                                         aRefArea->m_components,
++                                                                                         globalNets ) );
++    timerBuild.Stop();
++
++    wxLogTrace( traceMultichannelTool, wxT( "Graph construction: %s (%d + %d components)" ),
++                timerBuild.to_string(),
++                (int) aRefArea->m_components.size(),
++                (int) aTargetArea->m_components.size() );
++
++    std::vector<TMATCH::TOPOLOGY_MISMATCH_REASON> mismatchReasons;
++
++    PROF_TIMER timerIso;
++    bool status = cgRef->FindIsomorphism( cgTarget.get(), aMatches.m_matchingComponents,
++                                          mismatchReasons, aParams );
++    timerIso.Stop();
++
++    wxLogTrace( traceMultichannelTool, wxT( "FindIsomorphism: %s, result=%d" ),
++                timerIso.to_string(), status ? 1 : 0 );
++
++    // Net topology can legitimately differ between a design block and its placed instance once the
++    // user edits connectivity on the board (a wire tying two block pads onto one net, etc.). Fall
++    // back to the symbol instance linkage, which still gives the correct mapping in that case. Skip
++    // it on a cancelled scan so cancellation is not mistaken for a topology miss.
++    const bool cancelled = aParams.m_cancelled && aParams.m_cancelled->load( std::memory_order_relaxed );
++
++    if( !status && !cancelled
++        && matchBySymbolInstancePath( aRefArea->m_components, aTargetArea->m_components,
++                                      aMatches.m_matchingComponents ) )
++    {
++        status = true;
++    }
++
++    aMatches.m_isOk = status;
++
++    if( status )
++    {
++        aMatches.m_errorMsg = _( "OK" );
++        aMatches.m_mismatchReasons.clear();
++        return true;
++    }
++
++    aMatches.m_mismatchReasons.clear();
++
++    for( const auto& reason : mismatchReasons )
++    {
++        if( reason.m_reason.IsEmpty() )
++            continue;
++
++        if( !reason.m_reference.IsEmpty() && !reason.m_candidate.IsEmpty() )
++            aMatches.m_mismatchReasons.push_back( reason.m_reason );
++        else if( !reason.m_reference.IsEmpty() )
++        {
++            aMatches.m_mismatchReasons.push_back( wxString::Format( wxT( "%s: %s" ),
++                                                                    reason.m_reference,
++                                                                    reason.m_reason ) );
++        }
++        else
++            aMatches.m_mismatchReasons.push_back( reason.m_reason );
++    }
++
++    if( aMatches.m_mismatchReasons.empty() )
++        aMatches.m_mismatchReasons.push_back( _( "The components in the two areas could not be paired up." ) );
++
++    // The reason above already gives both totals. Only the lists add anything, and only when
++    // both sides have parts to compare.
++    if( aRefArea->m_components.size() != aTargetArea->m_components.size() && !aRefArea->m_components.empty()
++        && !aTargetArea->m_components.empty() )
++    {
++        aMatches.m_mismatchReasons.push_back( wxString::Format( _( "Reference area components:\n%s" ),
++                                                                FormatComponentList( aRefArea->m_components ) ) );
++        aMatches.m_mismatchReasons.push_back( wxString::Format( _( "Target area components:\n%s" ),
++                                                                FormatComponentList( aTargetArea->m_components ) ) );
++    }
++
++    aMatches.m_errorMsg = aMatches.m_mismatchReasons.front();
++
++    return status;
++}
++
++
++void CopyRuleAreaContents( BOARD* aBoard, RULE_AREA* aRefArea, RULE_AREA* aTargetArea, BOARD_COMMIT* aCommit,
++                           const REPEAT_LAYOUT_OPTIONS& aOpts, RULE_AREA_COMPAT_DATA& aCompatData )
++{
++    VECTOR2I         disp;
++    EDA_ANGLE        rot;
++    SHAPE_LINE_CHAIN newTargetOutline =
++            RepeatedOutline( aRefArea, aTargetArea, aOpts.m_anchor, aCompatData.m_matchingComponents, disp, rot );
++
++    // Reference net to the net of the first matching target pad, built once for all copied items
++    std::map<int, int> netMap;
++
++    for( const auto& [refFP, targetFP] : aCompatData.m_matchingComponents )
++    {
++        for( const PAD* refPad : refFP->Pads() )
++        {
++            if( refPad->GetNetCode() <= 0 )
++                continue;
++
++            std::vector<const PAD*> targetPads = targetFP->GetPads( refPad->GetNumber() );
++
++            if( !targetPads.empty() )
++                netMap.emplace( refPad->GetNetCode(), targetPads[0]->GetNetCode() );
++        }
++    }
++
++    auto assignCopiedNet = [&]( BOARD_CONNECTED_ITEM* aRef, BOARD_CONNECTED_ITEM* aCopy )
++    {
++        auto it = netMap.find( aRef->GetNetCode() );
++
++        if( it != netMap.end() )
++            aCopy->SetNetCode( it->second );
++        else if( aCompatData.m_matchingComponents.empty() || aRefArea->m_temporaryNets.contains( aRef->GetNet() ) )
++            aCopy->SetNetCode( 0 );
++    };
++
++    SHAPE_POLY_SET refPoly;
++    refPoly.AddOutline( aRefArea->m_zone->Outline()->COutline( 0 ) );
++    refPoly.CacheTriangulation();
++
++    std::shared_ptr<CONNECTIVITY_DATA> connectivity = aBoard->GetConnectivity();
++
++    // Group placement targets let RepeatLayout() reuse the existing target group, and m_groupItems
++    // flat-groups every copy into one rule-area group. Reconstructing source groups here in either
++    // case strands their members and leaves empty phantom clones behind (issue 22316).
++    const bool preserveGroups = aTargetArea->m_sourceType != PLACEMENT_SOURCE_T::GROUP_PLACEMENT
++                                && !aOpts.m_groupItems;
++
++    // Defer reconstruction until every copy is made. Cloning a source group the moment one member
++    // is copied would duplicate user groups that merely overlap the source area (issue 22316); a
++    // group is rebuilt only once all of its members have been reproduced.
++    std::vector<std::pair<BOARD_ITEM*, BOARD_ITEM*>> groupFixupPairs;
++    std::set<BOARD_ITEM*>                            reproducedSourceItems;
++
++    auto fixupParentGroup =
++            [&]( BOARD_ITEM* sourceItem, BOARD_ITEM* destItem )
++            {
++                // The copy inherits the source's parent-group pointer but is not a member of that
++                // group; clear the dangling reference.
++                destItem->SetParentGroup( nullptr );
++
++                if( !preserveGroups )
++                    return;
++
++                if( sourceItem->GetParentGroup() )
++                    groupFixupPairs.emplace_back( sourceItem, destItem );
++
++                reproducedSourceItems.insert( sourceItem );
++            };
++
++    // Only stage changes for a target Rule Area zone if it actually belongs to the board.
++    // In some workflows (e.g. ApplyDesignBlockLayout), the target area is a temporary zone
++    // and is not added to the BOARD.
++    bool targetZoneOnBoard = false;
++
++    if( aTargetArea->m_zone )
++    {
++        for( ZONE* z : aBoard->Zones() )
++        {
++            if( z == aTargetArea->m_zone )
++            {
++                targetZoneOnBoard = true;
++                break;
++            }
++        }
++    }
++
++    if( targetZoneOnBoard )
++    {
++        aCommit->Modify( aTargetArea->m_zone );
++        aCompatData.m_affectedItems.insert( aTargetArea->m_zone );
++        aCompatData.m_groupableItems.insert( aTargetArea->m_zone );
++
++        // The source rule-area zone maps to the target zone; treat it as reproduced so a group
++        // containing it can still be rebuilt.
++        if( preserveGroups )
++        {
++            if( aRefArea->m_zone->GetParentGroup() )
++                groupFixupPairs.emplace_back( aRefArea->m_zone, aTargetArea->m_zone );
++
++            reproducedSourceItems.insert( aRefArea->m_zone );
++        }
++    }
++
++    if( aOpts.m_copyRouting )
++    {
++        std::set<BOARD_CONNECTED_ITEM*> refRouting;
++        std::set<BOARD_CONNECTED_ITEM*> targetRouting;
++
++        wxLogTrace( traceMultichannelTool, wxT( "copying routing: %d fps\n" ),
++                    (int) aCompatData.m_matchingComponents.size() );
++
++        std::set<int> refc;
++        std::set<int> targc;
++
++        for( const auto& [refFP, targetFP] : aCompatData.m_matchingComponents )
++        {
++            for( PAD* pad : refFP->Pads() )
++                refc.insert( pad->GetNetCode() );
++
++            for( PAD* pad : targetFP->Pads() )
++                targc.insert( pad->GetNetCode() );
++        }
++
++        // What is removed from the target spans the same run as what is copied from the reference
++        if( aRefArea->ScansContents() )
++        {
++            targetRouting = FindRepeatRouting( aBoard, aTargetArea, targc, aOpts );
++            refRouting = FindRepeatRouting( aBoard, aRefArea, refc, aOpts );
++        }
++        else
++        {
++            findRoutingInRuleArea( aBoard, aTargetArea, targetRouting );
++            findRoutingInRuleArea( aBoard, aRefArea, refRouting );
++        }
++
++        // Nets used by the target group's own items, footprint pads included. Taken from the area's
++        // footprints too, since a channel created from a selection fills its group only when applied
++        std::set<int> targetGroupNets;
++
++        for( FOOTPRINT* fp : aTargetArea->m_components )
++        {
++            for( PAD* pad : fp->Pads() )
++                targetGroupNets.insert( pad->GetNetCode() );
++        }
++
++        if( aTargetArea->m_group )
++        {
++            std::set<BOARD_ITEM*> members;
++            CollectGroupBoardItems( aTargetArea->m_group, members );
++
++            for( BOARD_ITEM* member : members )
++            {
++                if( BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( member ) )
++                    targetGroupNets.insert( bci->GetNetCode() );
++            }
++        }
++
++        // A channel made from a selection or a link replaces loose routing only on its own nets; buses
++        // and rails it shares stay. A design block replaces it on every net of the group
++        const bool    channelScope = aRefArea->m_fromSelection || LinkedChannelGroup( aBoard, aTargetArea );
++        std::set<int> targetChannelNets;
++
++        for( int net : targetGroupNets )
++        {
++            if( !channelScope )
++            {
++                targetChannelNets.insert( net );
++                continue;
++            }
++
++            std::vector<FOOTPRINT*> owners;
++
++            for( BOARD_CONNECTED_ITEM* pad : connectivity->GetNetItems( net, { PCB_PAD_T } ) )
++            {
++                if( std::ranges::find( owners, pad->GetParentFootprint() ) == owners.end() )
++                    owners.push_back( pad->GetParentFootprint() );
++            }
++
++            if( IsChannelNet( owners, aTargetArea->m_components ) )
++                targetChannelNets.insert( net );
++        }
++
++        for( BOARD_CONNECTED_ITEM* item : targetRouting )
++        {
++            // Never remove pads as part of routing copy.
++            if( item->Type() == PCB_PAD_T )
++                continue;
++
++            if( aRefArea->m_designBlockItems.count( item ) )
++                continue;
++
++            // Design block apply: replace only the group's own routing, nested groups included, and
++            // loose routing on the group's nets. Other groups' routing belongs to stacked instances (issue 24767).
++            // Everything else is unrelated and just sits inside the block's area (issue 24944).
++            if( aTargetArea->m_group && !aTargetArea->m_group->ContainsItem( item ) )
++            {
++                if( item->GetParentGroup() )
++                    continue;
++
++                if( item->IsLocked() )
++                    continue;
++
++                if( item->GetNetCode() <= 0 || !targetChannelNets.contains( item->GetNetCode() ) )
++                    continue;
++            }
++
++            if( item->IsLocked() && !aOpts.m_includeLockedItems )
++                continue;
++
++            if( ( aOpts.m_connectedRoutingOnly || aRefArea->ScansContents() ) && !targc.contains( item->GetNetCode() ) )
++                continue;
++
++            // item already removed
++            if( aCommit->GetStatus( item ) != 0 )
++                continue;
++
++            if( !aTargetArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
++            {
++                continue;
++            }
++
++            aCompatData.m_affectedItems.insert( item );
++            aCommit->Remove( item );
++        }
++
++        // Every target shares the commit, so copies staged for another target count as copper too
++        std::vector<std::pair<BOX2I, BOARD_CONNECTED_ITEM*>> copper;
++
++        auto touchesOtherNet =
++                [&]( BOARD_CONNECTED_ITEM* aCopy )
++                {
++                    if( copper.empty() )
++                    {
++                        std::set<EDA_ITEM*> removed;
++
++                        for( const auto& [staged, change] : aCommit->StagedItems() )
++                        {
++                            BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( staged );
++
++                            if( ( change & CHT_TYPE ) == CHT_REMOVE )
++                                removed.insert( staged );
++                            else if( bci && ( change & CHT_TYPE ) == CHT_ADD )
++                                copper.emplace_back( bci->GetBoundingBox(), bci );
++                        }
++
++                        for( PCB_TRACK* track : aBoard->Tracks() )
++                        {
++                            if( !removed.contains( track ) )
++                                copper.emplace_back( track->GetBoundingBox(), track );
++                        }
++
++                        for( FOOTPRINT* fp : aBoard->Footprints() )
++                        {
++                            for( PAD* pad : fp->Pads() )
++                                copper.emplace_back( pad->GetBoundingBox(), pad );
++                        }
++                    }
++
++                    const BOX2I box = aCopy->GetBoundingBox();
++
++                    for( const auto& [otherBox, other] : copper )
++                    {
++                        if( other->GetNetCode() == aCopy->GetNetCode() || !box.Intersects( otherBox ) )
++                            continue;
++
++                        for( PCB_LAYER_ID layer : aCopy->GetLayerSet().CuStack() )
++                        {
++                            if( other->IsOnLayer( layer )
++                                && aCopy->GetEffectiveShape( layer )->Collide(
++                                        other->GetEffectiveShape( layer ).get() ) )
++                            {
++                                return true;
++                            }
++                        }
++                    }
++
++                    return false;
++                };
++
++        for( BOARD_CONNECTED_ITEM* item : refRouting )
++        {
++            // Never copy pads as part of routing copy.
++            if( item->Type() == PCB_PAD_T )
++                continue;
++
++            if( item->IsLocked() && !aOpts.m_includeLockedItems )
++                continue;
++
++            if( ( aOpts.m_connectedRoutingOnly || aRefArea->ScansContents() ) && !refc.contains( item->GetNetCode() ) )
++                continue;
++
++            if( !aRefArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
++                continue;
++
++            if( !aTargetArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
++                continue;
++
++            BOARD_CONNECTED_ITEM* copied = static_cast<BOARD_CONNECTED_ITEM*>( item->Duplicate( false ) );
++
++            assignCopiedNet( item, copied );
++            copied->Rotate( VECTOR2( 0, 0 ), rot );
++            copied->Move( disp );
++
++            // Routing reaching past the area must not short the channel to a neighbour's copper
++            if( !copied->HitTest( newTargetOutline, true ) && touchesOtherNet( copied ) )
++            {
++                delete copied;
++                continue;
++            }
++
++            fixupParentGroup( item, copied );
++
++            aCompatData.m_groupableItems.insert( copied );
++            aCommit->Add( copied );
++        }
++
++        // Copy generators (meanders) whole so they are not flattened to loose tracks. Design
++        // block apply has an exact item list, other rule areas resolve them by area.
++        std::vector<PCB_GENERATOR*> refGenerators;
++        std::vector<PCB_GENERATOR*> targetGenerators;
++
++        auto appendGenerators =
++                [&]( EDA_GROUP* aGroup, std::vector<PCB_GENERATOR*>& aOut )
++                {
++                    std::set<BOARD_ITEM*> members;
++                    CollectGroupBoardItems( aGroup, members );
++
++                    for( BOARD_ITEM* member : members )
++                    {
++                        if( member->Type() == PCB_GENERATOR_T )
++                            aOut.push_back( static_cast<PCB_GENERATOR*>( member ) );
++                    }
++                };
++
++        if( aRefArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK )
++        {
++            for( EDA_ITEM* item : aRefArea->m_designBlockItems )
++            {
++                if( item->Type() == PCB_GENERATOR_T )
++                    refGenerators.push_back( static_cast<PCB_GENERATOR*>( item ) );
++            }
++
++            EDA_GROUP* targetGroup = aTargetArea->m_group;
++
++            if( !targetGroup && !aTargetArea->m_components.empty() )
++                targetGroup = ( *aTargetArea->m_components.begin() )->GetParentGroup();
++
++            if( targetGroup )
++                appendGenerators( targetGroup, targetGenerators );
++        }
++        else
++        {
++            // Each side takes its generators from its group when it is a linked channel, else from its outline
++            EDA_GROUP* refGroup = LinkedChannelGroup( aBoard, aRefArea );
++            EDA_GROUP* targetGroup = LinkedChannelGroup( aBoard, aTargetArea );
++
++            if( refGroup )
++                appendGenerators( refGroup, refGenerators );
++
++            if( targetGroup )
++                appendGenerators( targetGroup, targetGenerators );
++
++            if( !refGroup || !targetGroup )
++            {
++                const SHAPE_LINE_CHAIN& refOut = aRefArea->m_zone->Outline()->COutline( 0 );
++                const SHAPE_LINE_CHAIN& targetOut = aTargetArea->m_zone->Outline()->COutline( 0 );
++
++                for( PCB_GENERATOR* gen : aBoard->Generators() )
++                {
++                    if( gen->GetGeneratorType() != wxT( "tuning_pattern" ) )
++                        continue;
++
++                    if( !refGroup && gen->HitTest( refOut, false ) )
++                        refGenerators.push_back( gen );
++                    else if( !targetGroup && !( refGroup && gen->HitTest( refOut, false ) )
++                             && gen->HitTest( targetOut, false ) )
++                        targetGenerators.push_back( gen );
++                }
++            }
++        }
++
++        // Remove the target's existing generators so the copy replaces them.
++        for( PCB_GENERATOR* gen : targetGenerators )
++        {
++            if( gen->IsLocked() && !aOpts.m_includeLockedItems )
++                continue;
++
++            gen->RunOnChildren(
++                    [&]( BOARD_ITEM* child )
++                    {
++                        aCommit->Remove( child );
++                    },
++                    RECURSE_MODE::RECURSE );
++            aCommit->Remove( gen );
++            aCompatData.m_affectedItems.insert( gen );
++        }
++
++        for( PCB_GENERATOR* gen : refGenerators )
++        {
++            if( gen->IsLocked() && !aOpts.m_includeLockedItems )
++                continue;
++
++            PCB_GENERATOR* clone = gen->DeepClone();
++
++            clone->ResetUuid();
++            clone->RunOnChildren(
++                    []( BOARD_ITEM* child )
++                    {
++                        child->ResetUuidDirect();
++                    },
++                    RECURSE_MODE::RECURSE );
++
++            clone->ClearFlags();
++            clone->Rotate( VECTOR2( 0, 0 ), rot );
++            clone->Move( disp );
++            aCommit->Add( clone );
++
++            clone->RunOnChildren(
++                    [&]( BOARD_ITEM* child )
++                    {
++                        child->ClearFlags();
++
++                        if( BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( child ) )
++                            assignCopiedNet( bci, bci );
++
++                        aCommit->Add( child );
++                    },
++                    RECURSE_MODE::RECURSE );
++
++            aCompatData.m_groupableItems.insert( clone );
++        }
++    }
++
++    if( aOpts.m_copyOtherItems )
++    {
++        std::set<BOARD_ITEM*> sourceItems;
++        std::set<BOARD_ITEM*> targetItems;
++
++        FindOtherItemsInRuleArea( aBoard, aRefArea, sourceItems );
++        FindOtherItemsInRuleArea( aBoard, aTargetArea, targetItems );
++
++        // Apply Design Block Layout uses synthetic copper-only rule area zones that don't
++        // reflect the layers the user actually drew on. The source items were collected by
++        // explicit enumeration (m_designBlockItems) and the destination is a group bounding
++        // box, so the per-item layer filter would incorrectly reject silkscreen, fab and
++        // user drawings. Skip the layer filter only when both halves are the synthetic
++        // design-block-to-group flow; regular GROUP_PLACEMENT rule areas have user-authored
++        // layer sets that must still be honored.
++        const bool skipLayerFilter = aRefArea->m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK
++                                     && aTargetArea->m_sourceType
++                                                == PLACEMENT_SOURCE_T::GROUP_PLACEMENT;
++
++        for( BOARD_ITEM* item : targetItems )
++        {
++            if( item->GetParent() && item->GetParent()->Type() == PCB_FOOTPRINT_T )
++                continue;
++
++            // Don't remove the appended source items: this geometric query can pick them up, but
++            // they're deleted when the temporary append is reverted, leaving dangling pointers.
++            if( aRefArea->m_designBlockItems.count( item ) )
++                continue;
++
++            if( item->IsLocked() && !aOpts.m_includeLockedItems )
++                continue;
++
++            // item already removed
++            if( aCommit->GetStatus( item ) != 0 )
++                continue;
++
++            if( item->Type() == PCB_ZONE_T )
++            {
++                ZONE* zone = static_cast<ZONE*>( item );
++
++                // Check all zone layers are included in the target rule area.
++                if( skipLayerFilter
++                    || aTargetArea->m_zone->GetLayerSet().ContainsAll( zone->GetLayerSet() ) )
++                {
++                    aCompatData.m_affectedItems.insert( zone );
++                    aCommit->Remove( zone );
++                }
++            }
++            else
++            {
++                if( skipLayerFilter
++                    || aTargetArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
++                {
++                    aCompatData.m_affectedItems.insert( item );
++                    aCommit->Remove( item );
++                }
++            }
++        }
++
++        for( BOARD_ITEM* item : sourceItems )
++        {
++            if( item->GetParent() && item->GetParent()->Type() == PCB_FOOTPRINT_T )
++                continue;
++
++            if( item->IsLocked() && !aOpts.m_includeLockedItems )
++                continue;
++
++            BOARD_ITEM* copied = nullptr;
++
++            if( item->Type() == PCB_ZONE_T )
++            {
++                ZONE* zone = static_cast<ZONE*>( item );
++
++                if( !skipLayerFilter )
++                {
++                    LSET allowedLayers =
++                            aRefArea->m_zone->GetLayerSet() & aTargetArea->m_zone->GetLayerSet();
++
++                    // Check all zone layers are included in both source and target rule areas.
++                    if( !allowedLayers.ContainsAll( zone->GetLayerSet() ) )
++                        continue;
++                }
++
++                ZONE* targetZone = static_cast<ZONE*>( item->Duplicate( false ) );
++                assignCopiedNet( zone, targetZone );
++
++                copied = targetZone;
++            }
++            else
++            {
++                if( !skipLayerFilter )
++                {
++                    if( !aRefArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
++                        continue;
++
++                    if( !aTargetArea->m_zone->GetLayerSet().Contains( item->GetLayer() ) )
++                        continue;
++                }
++
++                copied = static_cast<BOARD_ITEM*>( item->Clone() );
++            }
++
++            if( copied )
++            {
++                fixupParentGroup( item, copied );
++
++                copied->ClearFlags();
++                copied->Rotate( VECTOR2( 0, 0 ), rot );
++                copied->Move( disp );
++                aCompatData.m_groupableItems.insert( copied );
++                aCommit->Add( copied );
++            }
++        }
++    }
++
++    if( aOpts.m_copyPlacement )
++    {
++        for( const auto& [refFP, targetFP] : aCompatData.m_matchingComponents )
++        {
++            if( !aRefArea->m_zone->GetLayerSet().Contains( refFP->GetLayer() ) )
++            {
++                wxLogTrace( traceMultichannelTool, wxT( "discard ref:%s (ref layer)\n" ),
++                            refFP->GetReference() );
++                continue;
++            }
++            if( !aTargetArea->m_zone->GetLayerSet().Contains( refFP->GetLayer() ) )
++            {
++                wxLogTrace( traceMultichannelTool, wxT( "discard ref:%s (target layer)\n" ),
++                            refFP->GetReference() );
++                continue;
++            }
++
++            // For regular Rule Area repeat, ignore source footprints outside the reference area.
++            // For Design Block apply, use the exact source item set collected from the block.
++            if( aRefArea->m_sourceType != PLACEMENT_SOURCE_T::DESIGN_BLOCK
++                && !LinkedChannelGroup( aBoard, aRefArea )
++                && !refFP->GetEffectiveShape( refFP->GetLayer() )->Collide( &refPoly, 0 ) )
++            {
++                continue;
++            }
++
++            if( targetFP->IsLocked() && !aOpts.m_includeLockedItems )
++                continue;
++
++            aCommit->Modify( targetFP );
++
++            targetFP->SetLayerAndFlip( refFP->GetLayer() );
++            targetFP->SetOrientation( refFP->GetOrientation() );
++            targetFP->SetPosition( refFP->GetPosition() );
++            targetFP->Rotate( VECTOR2( 0, 0 ), rot );
++            targetFP->Move( disp );
++
++            for( PCB_FIELD* refField : refFP->GetFields() )
++            {
++                wxCHECK2( refField, continue );
++
++                PCB_FIELD* targetField = targetFP->GetField( refField->GetName() );
++
++                if( !targetField )
++                    continue;
++
++                targetField->SetLayerSet( refField->GetLayerSet() );
++                targetField->SetVisible( refField->IsVisible() );
++                targetField->SetAttributes( refField->GetAttributes() );
++                targetField->SetPosition( refField->GetPosition() );
++                targetField->SetTextAngle( refField->GetTextAngle() );
++                targetField->Rotate( VECTOR2( 0, 0 ), rot );
++                targetField->Move( disp );
++                targetField->SetIsKnockout( refField->IsKnockout() );
++            }
++
++            // Copy non-field text items. Texts can share content (e.g. "${REFERENCE}" on both
++            // F.SilkS and B.SilkS), so match one-to-one and prefer the same layer. Otherwise both
++            // collapse onto one target item and the other side's text is lost.
++            std::set<PCB_TEXT*> consumedTargets;
++
++            for( BOARD_ITEM* refItem : refFP->GraphicalItems() )
++            {
++                if( refItem->Type() != PCB_TEXT_T )
++                    continue;
++
++                PCB_TEXT* refText = static_cast<PCB_TEXT*>( refItem );
++                PCB_TEXT* targetText = nullptr;
++
++                for( BOARD_ITEM* targetItem : targetFP->GraphicalItems() )
++                {
++                    if( targetItem->Type() != PCB_TEXT_T )
++                        continue;
++
++                    PCB_TEXT* candidate = static_cast<PCB_TEXT*>( targetItem );
++
++                    if( consumedTargets.contains( candidate ) || candidate->GetText() != refText->GetText() )
++                    {
++                        continue;
++                    }
++
++                    targetText = candidate;
++
++                    if( candidate->GetLayer() == refText->GetLayer() )
++                        break;
++                }
++
++                if( !targetText )
++                    continue;
++
++                consumedTargets.insert( targetText );
++
++                targetText->SetLayer( refText->GetLayer() );
++                targetText->SetVisible( refText->IsVisible() );
++                targetText->SetAttributes( refText->GetAttributes() );
++                targetText->SetPosition( refText->GetPosition() );
++                targetText->SetTextAngle( refText->GetTextAngle() );
++                targetText->Rotate( VECTOR2( 0, 0 ), rot );
++                targetText->Move( disp );
++                targetText->SetIsKnockout( refText->IsKnockout() );
++            }
++
++            // Copy 3D model settings
++            targetFP->Models() = refFP->Models();
++
++            std::set<PAD*> consumedPads;
++
++            for( PAD* refPad : refFP->Pads() )
++            {
++                for( PAD* targetPad : targetFP->Pads() )
++                {
++                    if( consumedPads.contains( targetPad ) || targetPad->GetNumber() != refPad->GetNumber() )
++                    {
++                        continue;
++                    }
++
++                    consumedPads.insert( targetPad );
++                    targetPad->ImportSettingsFrom( *refPad );
++                    break;
++                }
++            }
++
++            aCompatData.m_affectedItems.insert( targetFP );
++            aCompatData.m_groupableItems.insert( targetFP );
++
++            // The matched footprint maps to its target; treat it as reproduced so a group
++            // containing it can be rebuilt.
++            if( preserveGroups && refFP->GetParentGroup() )
++                groupFixupPairs.emplace_back( refFP, targetFP );
++
++            if( preserveGroups )
++                reproducedSourceItems.insert( refFP );
++        }
++    }
++
++    // Rebuild a source group only when all of its members were reproduced. A group that merely
++    // overlaps the source area keeps uncopied members, so it is left untouched rather than
++    // partially duplicated (issue 22316).
++    if( preserveGroups && !groupFixupPairs.empty() )
++    {
++        std::map<EDA_GROUP*, EDA_GROUP*> groupMap;
++        std::map<EDA_GROUP*, bool>       fullyReproducedCache;
++
++        auto groupFullyReproduced =
++                [&]( EDA_GROUP* aGroup )
++                {
++                    if( auto it = fullyReproducedCache.find( aGroup ); it != fullyReproducedCache.end() )
++                        return it->second;
++
++                    bool reproduced = true;
++
++                    for( EDA_ITEM* member : aGroup->GetItems() )
++                    {
++                        // Nested groups are not reproduced, so a parent containing one can never
++                        // be fully reproduced.
++                        if( !member->IsBOARD_ITEM()
++                            || !reproducedSourceItems.contains( static_cast<BOARD_ITEM*>( member ) ) )
++                        {
++                            reproduced = false;
++                            break;
++                        }
++                    }
++
++                    fullyReproducedCache[aGroup] = reproduced;
++                    return reproduced;
++                };
++
++        for( const auto& [sourceItem, destItem] : groupFixupPairs )
++        {
++            EDA_GROUP* parentGroup = sourceItem->GetParentGroup();
++
++            if( !parentGroup || !groupFullyReproduced( parentGroup ) )
++                continue;
++
++            if( !groupMap.contains( parentGroup ) )
++            {
++                PCB_GROUP* newGroup = static_cast<PCB_GROUP*>(
++                        static_cast<PCB_GROUP*>( parentGroup->AsEdaItem() )->Duplicate( false ) );
++                newGroup->GetItems().clear();
++                newGroup->SetParentGroup( nullptr );
++
++                if( newGroup->Type() == PCB_GENERATOR_T )
++                {
++                    newGroup->Rotate( VECTOR2( 0, 0 ), rot );
++                    newGroup->Move( disp );
++                }
++
++                groupMap[parentGroup] = newGroup;
++                aCommit->Add( newGroup );
++            }
++
++            // AddItem reparents the footprint out of any group it already belongs to; stage that
++            // group so the membership change is captured for undo.
++            if( EDA_GROUP* oldGroup = destItem->GetParentGroup() )
++            {
++                if( oldGroup != groupMap[parentGroup] )
++                    aCommit->Modify( oldGroup->AsEdaItem() );
++            }
++
++            groupMap[parentGroup]->AddItem( destItem );
++        }
++    }
++
++    aTargetArea->m_zone->RemoveAllContours();
++    aTargetArea->m_zone->AddPolygon( newTargetOutline );
++    aTargetArea->m_zone->UnHatchBorder();
++    aTargetArea->m_zone->HatchBorder();
++}
++
++
++bool RepeatLayoutOnto( BOARD* aBoard, const std::vector<RULE_AREA>& aAreas, RULE_AREA& aRefArea,
++                       RULE_AREA& aTargetArea, const REPEAT_LAYOUT_OPTIONS& aOptions, BOARD_COMMIT& aCommit,
++                       RULE_AREA_COMPAT_DATA& aCompatData )
++{
++    if( !ResolveConnectionTopology( aAreas, &aRefArea, &aTargetArea, aCompatData ) )
++        return false;
++
++    REPEAT_LAYOUT_OPTIONS options = aOptions;
++
++    // If no anchor is provided, pick the first matched pair to avoid center-alignment shifting
++    // the whole group. This keeps Apply Design Block Layout from moving the group to wherever
++    // the source design block happened to be placed.
++    if( aRefArea.m_sourceType == PLACEMENT_SOURCE_T::DESIGN_BLOCK
++        && aTargetArea.m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT && options.m_anchor == niluuid )
++    {
++        if( !aCompatData.m_matchingComponents.empty() )
++            options.m_anchor = firstPair( aCompatData.m_matchingComponents ).first->m_Uuid;
++    }
++
++    CopyRuleAreaContents( aBoard, &aRefArea, &aTargetArea, &aCommit, options, aCompatData );
++
++    if( aTargetArea.m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT )
++    {
++        EDA_GROUP* group = aTargetArea.m_group;
++
++        if( !group && !aTargetArea.m_components.empty() )
++            group = ( *aTargetArea.m_components.begin() )->GetParentGroup();
++
++        if( !group )
++        {
++            aCompatData.m_errorMsg = _( "Target group does not have a group." );
++            return false;
++        }
++
++        aCommit.Modify( group->AsEdaItem(), nullptr, RECURSE_MODE::NO_RECURSE );
++
++        for( BOARD_ITEM* item : aCompatData.m_groupableItems )
++        {
++            // Items already in a nested group stay there so the nesting survives
++            if( group->ContainsItem( item ) )
++                continue;
++
++            aCommit.Modify( item );
++            group->AddItem( item );
++        }
++    }
++
++    return true;
++}
++
++
++std::vector<NETINFO_ITEM*> IsolateDesignBlockAutoNets( BOARD* aBoard, const std::set<FOOTPRINT*>& aFootprints,
++                                                       const std::unordered_set<EDA_ITEM*>& aItems )
++{
++    std::vector<NETINFO_ITEM*>   created;
++    std::map<int, NETINFO_ITEM*> remap;
++    int                          counter = 0;
++
++    // Auto-generated names are tied to a reference designator, so a block's Net-(D3-A) collides
++    // with a different part's Net-(D3-A) on the board. Named/power nets are intentional and left
++    // alone so the topology matcher keeps excluding real global rails.
++    auto isAutoName = []( const wxString& aName )
++    {
++        return aName.StartsWith( wxT( "Net-(" ) ) || aName.StartsWith( wxT( "unconnected-" ) );
++    };
++
++    auto remapItem = [&]( BOARD_CONNECTED_ITEM* aItem )
++    {
++        int code = aItem->GetNetCode();
++
++        if( code <= 0 )
++            return;
++
++        NETINFO_ITEM* oldNet = aBoard->FindNet( code );
++
++        if( !oldNet || !isAutoName( oldNet->GetNetname() ) )
++            return;
++
++        auto it = remap.find( code );
++
++        if( it == remap.end() )
++        {
++            wxString name;
++
++            do
++            {
++                name = wxString::Format( wxT( "__dbapply_%d_%d" ), code, counter++ );
++            } while( aBoard->FindNet( name ) );
++
++            NETINFO_ITEM* newNet = new NETINFO_ITEM( aBoard, name );
++            aBoard->Add( newNet );
++            created.push_back( newNet );
++            it = remap.emplace( code, newNet ).first;
++        }
++
++        aItem->SetNet( it->second );
++    };
++
++    for( FOOTPRINT* fp : aFootprints )
++    {
++        for( PAD* pad : fp->Pads() )
++            remapItem( pad );
++    }
++
++    for( EDA_ITEM* item : aItems )
++    {
++        if( BOARD_CONNECTED_ITEM* bci = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
++            remapItem( bci );
++    }
++
++    return created;
++}
++
++
++// A right-angled outline around items, with a margin
++static SHAPE_LINE_CHAIN outlineAround( const std::unordered_set<EDA_ITEM*>& aItems )
++{
++    std::vector<VECTOR2I> bbCorners;
++    bbCorners.reserve( aItems.size() * 4 );
++
++    for( EDA_ITEM* item : aItems )
++    {
++        const BOX2I bb = item->GetBoundingBox().GetInflated( 100000 );
++        KIGEOM::CollectBoxCorners( bb, bbCorners );
++    }
++
++    std::vector<VECTOR2I> hullVertices;
++    BuildConvexHull( hullVertices, bbCorners );
++
++    SHAPE_LINE_CHAIN hull( hullVertices );
++    return KIGEOM::RectifyPolygon( hull );
++}
++
++
++// A rule area around items that never goes on the board
++static std::unique_ptr<ZONE> scratchArea( BOARD* aBoard, const wxString& aName, const wxString& aSource,
++                                          PLACEMENT_SOURCE_T aSourceType, const std::unordered_set<EDA_ITEM*>& aItems )
++{
++    auto zone = std::make_unique<ZONE>( aBoard );
++    zone->SetZoneName( aName );
++    zone->SetIsRuleArea( true );
++    zone->SetLayerSet( LSET::AllCuMask() );
++    zone->SetPlacementAreaEnabled( true );
++    zone->SetDoNotAllowZoneFills( false );
++    zone->SetDoNotAllowVias( false );
++    zone->SetDoNotAllowTracks( false );
++    zone->SetDoNotAllowPads( false );
++    zone->SetDoNotAllowFootprints( false );
++    zone->SetPlacementAreaSourceType( aSourceType );
++    zone->SetPlacementAreaSource( aSource );
++    zone->SetHatchStyle( ZONE_BORDER_DISPLAY_STYLE::NO_HATCH );
++    zone->AddPolygon( outlineAround( aItems ) );
++    return zone;
++}
++
++
++bool ApplyDesignBlockItems( BOARD* aBoard, const std::unordered_set<EDA_ITEM*>& aItems,
++                            std::unordered_set<NETINFO_ITEM*>& aTemporaryNets, PCB_GROUP* aGroup,
++                            BOARD_COMMIT& aCommit, wxString& aError, bool* aNetlessCopper )
++{
++    if( aItems.empty() )
++    {
++        aError = _( "the design block's board layout is empty" );
++        return false;
++    }
++
++    if( aGroup->GetItems().empty() )
++    {
++        aError = _( "the group has no items" );
++        return false;
++    }
++
++    const wxString blockName = aGroup->GetDesignBlockLibId().GetUniStringLibId();
++
++    RULE_AREA dbRA;
++    dbRA.m_sourceType = PLACEMENT_SOURCE_T::DESIGN_BLOCK;
++    dbRA.m_generateEnabled = true;
++    dbRA.m_designBlockItems = aItems;
++
++    for( EDA_ITEM* item : aItems )
++    {
++        if( item->Type() == PCB_FOOTPRINT_T )
++            dbRA.m_components.insert( static_cast<FOOTPRINT*>( item ) );
++    }
++
++    std::unique_ptr<ZONE> dbZone = scratchArea( aBoard, blockName, blockName, dbRA.m_sourceType, aItems );
++    dbRA.m_zone = dbZone.get();
++    dbRA.m_center = dbZone->Outline()->COutline( 0 ).Centre();
++
++    RULE_AREA destRA;
++    destRA.m_sourceType = PLACEMENT_SOURCE_T::GROUP_PLACEMENT;
++    destRA.m_group = aGroup;
++
++    for( EDA_ITEM* item : aGroup->GetItems() )
++    {
++        if( item->Type() == PCB_FOOTPRINT_T )
++            destRA.m_components.insert( static_cast<FOOTPRINT*>( item ) );
++    }
++
++    std::unique_ptr<ZONE> destZone =
++            scratchArea( aBoard, aGroup->GetName().IsEmpty() ? _( "(unnamed group)" ) : aGroup->GetName(),
++                         aGroup->GetName(), destRA.m_sourceType, aGroup->GetItems() );
++    destRA.m_zone = destZone.get();
++    destRA.m_center = destZone->Outline()->COutline( 0 ).Centre();
++
++    REPEAT_LAYOUT_OPTIONS options = { .m_copyRouting = true,
++                                      .m_connectedRoutingOnly = false,
++                                      .m_copyPlacement = true,
++                                      .m_copyOtherItems = true,
++                                      .m_groupItems = false,
++                                      .m_includeLockedItems = true };
++
++    // Give the block's auto-generated nets a private namespace so they cannot fuse by
++    // name with a different part's net on the board, which would corrupt the topology match
++    // (issue 24767).
++    for( NETINFO_ITEM* net : IsolateDesignBlockAutoNets( aBoard, dbRA.m_components, dbRA.m_designBlockItems ) )
++        aTemporaryNets.insert( net );
++
++    dbRA.m_temporaryNets = aTemporaryNets;
++
++    RULE_AREA_COMPAT_DATA compat;
++
++    if( !RepeatLayoutOnto( aBoard, {}, dbRA, destRA, options, aCommit, compat ) )
++    {
++        aError = compat.m_mismatchReasons.empty() ? compat.m_errorMsg
++                                                  : JoinMismatchReasons( compat.m_mismatchReasons );
++
++        if( aError.IsEmpty() )
++            aError = _( "the layout could not be copied onto the group" );
++
++        return false;
++    }
++
++    // Footprint-free copper has no matched pads to map nets through, so it is copied as no-net.
++    if( aNetlessCopper && dbRA.m_components.empty() )
++    {
++        for( EDA_ITEM* item : aItems )
++        {
++            if( BOARD_ITEM* bi = dynamic_cast<BOARD_ITEM*>( item ); bi && bi->IsConnected() )
++                *aNetlessCopper = true;
++        }
++    }
++
++    return true;
++}
+diff --git a/pcbnew/tools/repeat_layout.h b/pcbnew/tools/repeat_layout.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5c623126a1ed4ea4361e285151485f829eb0397d
+--- /dev/null
++++ b/pcbnew/tools/repeat_layout.h
+@@ -0,0 +1,114 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 3
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <set>
++#include <unordered_set>
++#include <utility>
++#include <vector>
++
++#include <connectivity/topo_match.h>
++#include <geometry/eda_angle.h>
++#include <geometry/shape_line_chain.h>
++#include <kiid.h>
++#include <wx/string.h>
++
++class BOARD;
++class BOARD_COMMIT;
++class BOARD_CONNECTED_ITEM;
++class BOARD_ITEM;
++class EDA_GROUP;
++class EDA_ITEM;
++class FOOTPRINT;
++class NETINFO_ITEM;
++class PCB_GROUP;
++
++struct REPEAT_LAYOUT_OPTIONS;
++struct RULE_AREA;
++struct RULE_AREA_COMPAT_DATA;
++
++/*
++ * Copying the layout of one area onto another: what Repeat Layout and Apply Design Block Layout do, apart from
++ * MULTICHANNEL_TOOL, its dialogs and the frame.
++ */
++
++/// Pair up the footprints of two areas by what connects them. @p aAreas are the areas that tell which nets are global
++/// rails. On failure @p aMatches says why.
++bool ResolveConnectionTopology( const std::vector<RULE_AREA>& aAreas, RULE_AREA* aRefArea, RULE_AREA* aTargetArea,
++                                RULE_AREA_COMPAT_DATA& aMatches, const TMATCH::ISOMORPHISM_PARAMS& aParams = {},
++                                const std::unordered_set<int>& aExtraGlobalNets = {} );
++
++/// Copy what @p aOpts asks for from one area onto another whose footprints are already paired up.
++void CopyRuleAreaContents( BOARD* aBoard, RULE_AREA* aRefArea, RULE_AREA* aTargetArea, BOARD_COMMIT* aCommit,
++                           const REPEAT_LAYOUT_OPTIONS& aOpts, RULE_AREA_COMPAT_DATA& aCompatData );
++
++/// Pair up two areas and copy one onto the other, into the target's group if it is one. On failure nothing useful is
++/// staged, and @p aCompatData has the error, with the mismatches if there are any.
++bool RepeatLayoutOnto( BOARD* aBoard, const std::vector<RULE_AREA>& aAreas, RULE_AREA& aRefArea,
++                       RULE_AREA& aTargetArea, const REPEAT_LAYOUT_OPTIONS& aOptions, BOARD_COMMIT& aCommit,
++                       RULE_AREA_COMPAT_DATA& aCompatData );
++
++/**
++ * Give a group the layout of a design block.
++ *
++ * @param aItems is the block's layout. Its items have @p aBoard as their parent; they need not be on it.
++ * @param aTemporaryNets are the nets that came with the block. Nets made here for it are added, and are the
++ *                       caller's to remove.
++ * @param aError says why it failed.
++ * @param aNetlessCopper is set if copper was copied that has no net, as the block has no footprints to tell it.
++ */
++bool ApplyDesignBlockItems( BOARD* aBoard, const std::unordered_set<EDA_ITEM*>& aItems,
++                            std::unordered_set<NETINFO_ITEM*>& aTemporaryNets, PCB_GROUP* aGroup,
++                            BOARD_COMMIT& aCommit, wxString& aError, bool* aNetlessCopper = nullptr );
++
++/**
++ * Remap auto-generated nets (Net-(...), unconnected-...) of a design block that was appended
++ * for layout matching onto fresh private nets, so they cannot fuse by name with same-named
++ * nets that belong to different parts on the board (issue 24767). Returns the created nets so
++ * the caller can remove them after the temporary block is reverted.
++ */
++std::vector<NETINFO_ITEM*> IsolateDesignBlockAutoNets( BOARD* aBoard, const std::set<FOOTPRINT*>& aFootprints,
++                                                       const std::unordered_set<EDA_ITEM*>& aItems );
++
++/**
++ * The routing of aArea on aNets, the only nets a repeat ever carries. Unless the options restrict it to the
++ * area, each run of routing continues to the first segment outside of it.
++ */
++std::set<BOARD_CONNECTED_ITEM*> FindRepeatRouting( BOARD* aBoard, RULE_AREA* aArea, const std::set<int>& aNets,
++                                                   const REPEAT_LAYOUT_OPTIONS& aOpts );
++
++/// The zones and graphics of an area.
++bool FindOtherItemsInRuleArea( BOARD* aBoard, RULE_AREA* aRuleArea, std::set<BOARD_ITEM*>& aItems );
++
++/// The matched pair whose placement a repeat keeps.
++const std::pair<FOOTPRINT* const, FOOTPRINT*>& RepeatAnchor( const TMATCH::COMPONENT_MATCHES& aMatches,
++                                                             const KIID&                      aAnchor );
++
++/// The outline @p aTarget gets from @p aRef, and the transform that takes it there.
++SHAPE_LINE_CHAIN RepeatedOutline( const RULE_AREA* aRef, const RULE_AREA* aTarget, const KIID& aAnchor,
++                                  const TMATCH::COMPONENT_MATCHES& aMatches, VECTOR2I& aDisp, EDA_ANGLE& aRot );
++
++/// The group that is a linked channel's contents, or null.
++EDA_GROUP* LinkedChannelGroup( const BOARD* aBoard, const RULE_AREA* aArea );
++
++/// Whether a net with pads on @p aOwners belongs to a channel.
++bool IsChannelNet( const std::vector<FOOTPRINT*>& aOwners, const std::set<FOOTPRINT*>& aChannel );
++
++wxString JoinMismatchReasons( const std::vector<wxString>& aReasons );
+diff --git a/qa/tests/pcbnew/test_multichannel.cpp b/qa/tests/pcbnew/test_multichannel.cpp
+index 795b3e13fd6f47d4983c68d57437bed8be653e4a..3d569234a7207c8422540dec2b6397881599c184 100644
+--- a/qa/tests/pcbnew/test_multichannel.cpp
++++ b/qa/tests/pcbnew/test_multichannel.cpp
+@@ -36,6 +36,7 @@
+ #include <settings/settings_manager.h>
+ #include <board_commit.h>
+ #include <tools/multichannel_tool.h>
++#include <tools/repeat_layout.h>
+ #include <wx/filename.h>
+ #include <wx/ffile.h>
+ #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
+@@ -1283,7 +1284,7 @@ BOOST_FIXTURE_TEST_CASE( TopoMatchReportsRefootprintedPart, MULTICHANNEL_TEST_FI
+  * Apply Design Block Layout must copy silkscreen graphics that are not associated with any
+  * footprint from the design block source to the destination group (issue 24372).
+  *
+- * The bug was that copyRuleAreaContents filtered "other items" by the rule area zone's
++ * The bug was that CopyRuleAreaContents filtered "other items" by the rule area zone's
+  * LayerSet, but the synthetic rule area zones created for the design block / group placement
+  * flow always use LSET::AllCuMask(). That filter rejected silkscreen, fab and user-layer
+  * graphics even though they were explicitly enumerated in m_designBlockItems.
+@@ -2851,7 +2852,7 @@ BOOST_FIXTURE_TEST_CASE( TopoMatchCollidingAutoNetName, MULTICHANNEL_TEST_FIXTUR
+ 
+     // The fix gives the block's auto nets private names so they cannot clash with the copy.
+     std::unordered_set<EDA_ITEM*> refItems( refFps.begin(), refFps.end() );
+-    MULTICHANNEL_TOOL::IsolateDesignBlockAutoNets( board.get(), refFps, refItems );
++    IsolateDesignBlockAutoNets( board.get(), refFps, refItems );
+ 
+     auto cgRef = CONNECTION_GRAPH::BuildFromFootprintSet( refFps, tgtFps );
+     auto cgTarget = CONNECTION_GRAPH::BuildFromFootprintSet( tgtFps, refFps );
