@@ -14,7 +14,9 @@ import {
   fromAlternates,
   type Live,
   newUse,
+  offers,
   readDraft,
+  rebase,
   release,
   type Subject,
   work,
@@ -118,6 +120,11 @@ test('nets: found by name, stay where they are, and move only if they may', () =
   ]);
   const led = findOnSheet(s, none, { ...newUse(s.chip, none, 'PWM'), name: 'led' });
   assert.deepEqual(led.signals[0].at, ['41']);
+  // A flash that is only written has no MISO net: the others are enough, and MISO goes with them.
+  const written = subject('STM32G431CBU6', { 13: '/FLASH_SCK', 15: '/FLASH_MOSI' });
+  const some = findOnSheet(written, none, { ...newUse(s.chip, none, 'SPI'), name: 'flash' });
+  assert.deepEqual(some.signals.map(x => x.at?.[0]), ['13', '15', undefined]);
+  assert.match(placed(work(written, { uses: [some], chip: [] }))['flash.MISO'], / SPI1_MISO$/);
   // Nothing on the sheet is like it: no guess.
   assert.equal(findOnSheet(s, none, newUse(s.chip, none, 'I2C')).signals[0].at, undefined);
 
@@ -176,13 +183,45 @@ test('pin by pin: functions join the use that has the peripheral', () => {
   );
 });
 
+test('where a signal could go', () => {
+  const s = subject('STM32G431CBU6', { 13: '/FLASH_SCK', 14: '/FLASH_MISO', 41: '/LED' });
+  const flash = findOnSheet(s, none, {
+    name: 'flash',
+    kind: 'SPI',
+    signals: [{ signal: 'SCK' }, { signal: 'MISO' }],
+  });
+  const draft: Draft = { uses: [flash, newUse(s.chip, none, 'UART', 'TX')], chip: [] };
+  const live = work(s, draft);
+  const sck = offers(s, draft, live, 'flash.SCK');
+  // First where it is; SPI2 is no use to it while MISO stays on SPI1; not onto the LED's net.
+  assert.deepEqual([sck[0].pins, sck[0].function, sck[0].not], [['13'], 'SPI1_SCK', undefined]);
+  assert.deepEqual(sck.find(o => o.function === 'SPI2_SCK')?.not, ['flash.MISO']);
+  assert.ok(!sck.some(o => o.pins[0] === '41'));
+  // A signal without a pin may be the net that is there.
+  const all = offers(s, draft, live, 'uart.TX');
+  assert.ok(all.length > 3 && all.every(o => o.function.endsWith('_TX')));
+  const led = offers(s, { ...draft, uses: [flash, newUse(s.chip, none, 'PWM')] }, live, 'pwm.OUT');
+  assert.equal(led.find(o => o.pins[0] === '41')?.net, '/LED');
+  assert.ok(led.find(o => o.pins[0] === '13')?.not);
+});
+
+test('a plan goes on after someone moved its nets', () => {
+  const field = (sck: string) => ({ chip: [], uses: [{ name: 'a', kind: 'SPI', signals: [{ signal: 'SCK', at: [sck], function: 'SPI1_SCK' }] }] });
+  const draft = { ...field('13'), chip: ['BOOT0 pin off'] };
+  assert.deepEqual(rebase(draft, field('41'), [], []), { ...field('41'), chip: ['BOOT0 pin off'] });
+  // Not in the symbol's plan yet: it goes with its net.
+  const [then, now] = [subject('STM32G431CBU6', { 13: '/A' }), subject('STM32G431CBU6', { 41: '/A' })];
+  assert.deepEqual(rebase(field('13'), none, then.pins, now.pins).uses[0].signals[0].at, ['41']);
+  assert.deepEqual(rebase(field('13'), none, then.pins, then.pins), field('13'));
+});
+
 test('what is wrong is said in words', () => {
   const s = subject('STM32G431CBU6', { 46: '/CAN_RX', 47: '/CAN_TX' });
   const can = { ...newUse(s.chip, none, 'CAN'), signals: [{ signal: 'TX', at: ['47'] }, { signal: 'RX', at: ['46'] }] };
   const draft = { uses: [can], chip: [] };
   const live = work(s, draft);
   assert.deepEqual(live.clash, ['can.RX']);
-  assert.match(live.reasons[0], /^Pin 46 \(PB8\) can't be RX of can\. PB8 is read at reset, and is high then: the loader starts/);
+  assert.match(live.reasons[0], /^Pin 46 \(PB8\) can't be used for can\.RX\. PB8 is read at reset, and is high then: the loader starts/);
   assert.equal(live.reasons.length, 1);
   assert.equal(placed(work(s, { ...draft, chip: ['BOOT0 pin off'] }))['can.RX'], '46 FDCAN1_RX');
 

@@ -87,7 +87,7 @@ function atStartup(
   const s = chip.pads[pad].startup;
   if (!s) return {};
   const idle = s.idle === 'pulled up' ? 'high' : s.idle === 'pulled down' ? 'low' : undefined;
-  if (needs && s.idle === 'driven') return { wrong: `${pad} is not steady while the chip starts, and must be ${needs}.` };
+  if (needs && s.idle === 'driven') return { wrong: `The chip drives ${pad} while it starts, so it can't stay ${needs}.` };
   if ((s.low || s.high) && !(s.unless && config.has(s.unless))) {
     const unless = s.unless ? ` The setting "${s.unless}" changes that.` : '';
     const level = holds === 'nothing' ? idle : (holds ?? needs);
@@ -101,7 +101,7 @@ function atStartup(
     }
   }
   if (needs && (!holds || holds === 'nothing') && idle && idle !== needs)
-    return { avoid: `${pad} is ${s.idle} until the firmware runs, and must be ${needs}: it needs a stronger resistor.` };
+    return { avoid: `${pad} is ${s.idle} until the firmware runs, and must be ${needs}: it needs an external pull-${needs === 'high' ? 'up' : 'down'}.` };
   return {};
 }
 
@@ -168,7 +168,7 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
           if (fns.length < width || fns.includes(undefined)) continue;
           const inside = pads.find(p => pkg.taken?.[p]);
           if (inside) {
-            notes.add(`${inside} is not free: ${pkg.taken![inside]}`);
+            notes.add(`${inside} is not free: ${pkg.taken![inside]}.`);
             continue;
           }
           if (!pads.every(p => pinOf.has(p))) continue; // not brought out in this package
@@ -178,12 +178,12 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
           const takes = takesOf(use, id, fn);
           const gone = Object.keys(always).find(k => k in takes && takes[k] !== always[k]);
           if (gone) {
-            notes.add(`${gone} is not free: ${always[gone]} uses it`);
+            notes.add(`${gone} is not free: ${always[gone]} uses it.`);
             continue;
           }
           const off = fns.map(f => f!.config).find(c => c !== undefined && !config.has(c));
           if (off) {
-            notes.add(`${pads.join(', ')} is free only with the setting "${off}".`);
+            notes.add(`The setting "${off}" would free ${pads.join(', ')}.`);
             continue;
           }
           const startup = pads.map(p => atStartup(chip, p, board, config));
@@ -217,7 +217,14 @@ export function clashes(picks: { id: string; option: Option }[]): Clash[] {
       if (pin !== undefined) out.push({ between: [a.id, b.id], why: `both are on pin ${pin}` });
       const [one, two] = [a.option.takes, b.option.takes];
       for (const k of Object.keys(one))
-        if (k in two && one[k] !== two[k]) out.push({ between: [a.id, b.id], why: `${k}: ${one[k]} or ${two[k]}, not both` });
+        if (k in two && one[k] !== two[k]) {
+          // (Their own names say nothing new; "20 kHz" and "30 kHz" do)
+          const names = `${a.id}.`.startsWith(`${one[k]}.`) && `${b.id}.`.startsWith(`${two[k]}.`);
+          const why = k.endsWith(' is on')
+            ? `${k} ${one[k]} or ${two[k]}, not both`
+            : `both need ${k}${names ? '' : `, one for ${one[k]} and one for ${two[k]}`}`;
+          out.push({ between: [a.id, b.id], why });
+        }
     }
   });
   return out;
