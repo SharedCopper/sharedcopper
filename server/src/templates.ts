@@ -17,11 +17,23 @@ export interface Template {
   image: string | null;
 }
 
+/** One of KiCad's drawing sheets (Page Settings offers them). */
+export interface TemplateSheet {
+  /** Its file name, under sheets/. */
+  file: string;
+  title: string;
+  /** What it's listed under, or null. */
+  group: string | null;
+  /** The paper it's drawn for, when it's for one. */
+  paper?: { type: string; portrait: boolean };
+}
+
 export interface TemplateIndex {
   version: string;
   source: string;
   license: string;
   templates: Template[];
+  sheets: TemplateSheet[];
 }
 
 /** A path in a project made from a template, whose project file is <@a from>.kicad_pro, for a project named @a to. */

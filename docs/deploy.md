@@ -105,7 +105,7 @@ All environment variables are optional unless noted; the image sets the bundled 
 | `MODELS_LOCK` | `/app/models.lock` | KiCad's 3D model library for the git renders' 3D views ([Git](#git-clone-pull-and-push-a-project-b3b)): `kicad-packages3D` at the lock's commit, fetched from `gitlab.com` over HTTPS one model at a time as boards name them (the server needs outbound HTTPS to `gitlab.com`) and kept in `/data/models3d` |
 | `FPLIB_DIR` | `/app/fplib` | KiCad's official footprint libraries, bundled at image build (`fplib.lock`: `kicad-footprints` 10.0.8), served at `/fplib/` |
 | `SYMLIB_DIR` | `/app/symlib` | KiCad's official symbol libraries, bundled at image build (`symlib.lock`: `kicad-symbols` 10.0.8), served at `/symlib/` |
-| `TEMPLATES_DIR` | `/app/templates` | KiCad's official project templates, bundled at image build (`templates.lock`: `kicad-templates` 10.0.8), listed at `/api/templates`; the New repository page offers them. Unset: it says there are none |
+| `TEMPLATES_DIR` | `/app/templates` | KiCad's official project templates, bundled at image build (`templates.lock`: `kicad-templates` 10.0.8), listed at `/api/templates`; the New repository page offers them, and Page Settings offers its drawing sheets. Unset: it says there are none |
 | `SHAREDCOPPER_SOURCE`, `SHAREDCOPPER_REVISION` | Build args `SOURCE_URL`, `GIT_SHA` (CI sets both) | The source offer: `GET /source` redirects to `<SOURCE>/tree/<REVISION>`, and every page links to it. Without both, it answers `503` and the server logs a warning at startup |
 
 #### AI assistant

@@ -234,6 +234,15 @@ loads KiCad's defaults without saving). Only changed settings are sent, so concu
 the same page merge cleanly. In a project with a board, applying **Net Classes** or **Text Variables** updates the
 board for everyone as well.
 
+## Page Settings
+
+Click **Page Settings** in the schematic toolbar to set the paper and title block of the sheet you're on, and the
+drawing sheet of the whole schematic. It works like the board's
+[Page Settings](board-editor.md#page-settings), including the live preview.
+
+In a schematic with several sheets, each field has a button to **use it on every sheet**. Turn it on for the company
+name, for example, and **OK** changes that field on every sheet, while the title changes only on this one.
+
 ## Find and Replace and Net Navigator
 
 - **Find and Replace** (`Ctrl+F`; `F3` finds the next match): enter **Search for** and optionally **Replace with**,

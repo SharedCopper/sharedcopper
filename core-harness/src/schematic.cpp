@@ -10,6 +10,7 @@
  */
 
 #include "schematic.h"
+#include "sch_page.h"
 #include "headless_app.h"
 #include "sch_viewer.h"
 #include "sch_clipboard.h"
@@ -137,7 +138,15 @@ int                                         g_nextHandle = 1;
 SCH_SESSION* session( int aHandle )
 {
     auto it = g_sessions.find( aHandle );
-    return it == g_sessions.end() ? nullptr : it->second.get();
+
+    if( it == g_sessions.end() )
+        return nullptr;
+
+    // Each document has a drawing sheet of its own (drawing_sheets.h): this one's is KiCad's now
+    if( SCHEMATIC* sch = it->second->schematic.get() )
+        SHAREDCOPPER::UseDrawingSheet( SHAREDCOPPER::SchDrawingSheet( *sch ) );
+
+    return it->second.get();
 }
 
 
@@ -266,6 +275,9 @@ int SHAREDCOPPER::SchLoad( const wxString& aPath, bool aRequireRoot, wxString* a
     // already loaded.
     SETTINGS_MANAGER& mgr = Pgm().GetSettingsManager();
     bool              setActive = !mgr.IsProjectOpenNotDummy();
+
+    // (a loader may write to the drawing sheet there is)
+    ReleaseDrawingSheet();
 
     WX_STRING_REPORTER rootReporter;
     SCHEMATIC*         sch = EESCHEMA_HELPERS::LoadSchematic( fn.GetFullPath(), setActive, false, nullptr, true,
@@ -515,5 +527,6 @@ void SHAREDCOPPER::SchFree( int aHandle )
     SchViewerFreeAllOf( aHandle );
     SchClipboardForget( aHandle );
     SchFieldsTableForget( aHandle );   // (it listens to the schematic)
+    ForgetDrawingSheet( GetSchematic( aHandle ) );
     g_sessions.erase( aHandle );
 }

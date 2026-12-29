@@ -8,6 +8,7 @@
  */
 
 #include "sch_exports.h"
+#include "drawing_sheets.h"
 #include "report_collector.h"
 #include "sch_collab.h"
 #include "schematic.h"
@@ -234,6 +235,9 @@ std::string SHAREDCOPPER::SchPlotJob( int aSch, const std::string& aOptionsJson 
         VARIANT_KEEPER keep( *sch );
         code = RunSchPlotJob( job.get(), sch, &reporter );
     }
+
+    // (the job read a drawing sheet into the document's: the one in its options, or its own again)
+    ReloadDrawingSheet( sch );
 
     json files = json::array();
 

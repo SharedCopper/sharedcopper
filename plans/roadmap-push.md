@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). M14 is written, reviewed, and passes here too. M17 is in progress. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). M14 and M17 are written, reviewed, and pass here too. M16 is in progress. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -27,8 +27,8 @@ Checked against the code on 2026-12-28.
 4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, and the wall of library warnings in a first DRC are written. Left: the page crash in the history test, which happens only in the Linux test container (four runs on Windows were fine). The test now prints the crash's code.
 5. **M13: the 3D viewer.** The view, Render Image, and Export 3D are written. So are a footprint's models, and presence. Steps below.
 6. **M14: the Gerber viewer.** Written; the gate is left. Steps below.
-7. **M17: imports.** Boards of other tools convert (`server/src/convert.ts`, `app/src/convert-formats.ts`). Left: schematics and whole projects, and older formats KiCad reads.
-8. **M16: utilities.** Nothing yet: Image Converter, the drawing sheet editor, New from template, archive and unarchive. The PCB Calculator goes on M18.
+7. **M17: imports.** Written; the gate is left. Steps below.
+8. **M16: utilities.** In progress: the drawing sheet editor is left. The PCB Calculator goes on M18.
 9. **KiCad's own tools that no milestone names.** For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
 10. **P6: project lifecycle.** A new empty project, rename, move, and delete exist. Left: duplicate, a file browser, and adding or removing single files.
 11. **P2: sharing.** Public and private repositories, organization and folder roles, and inviting someone by handle exist. Left: invite links to a project (expiry, uses, list, revoke). The comment role goes with B2.
@@ -193,6 +193,11 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 - Threshold and Invert colors show only for an image; the DXF settings show only for a DXF. KiCad greys them out.
 - Templates come from KiCad's own template library, at the version the build pins, beside the symbols and footprints. "Template" is a third choice under Start from on the New repository page.
 - The PCB Calculator waits for M18.
+- **Drawing sheets (f).** KiCad has one drawing sheet per program. Here every open document has its own (`core-harness/src/drawing_sheets.h`), and looking a document up or drawing it makes its sheet KiCad's. A page's settings are one piece per document (`board-page`, `sch-page`), merged per property like the setup pages, so a title someone else changes meanwhile isn't lost.
+- Choosing one of KiCad's drawing sheets, or a file from the computer, embeds it in the board or schematic in the same edit: one undo, it works for a board alone, and it travels with the file. The project's own `.kicad_wks` files are listed too and stay files.
+- The project's `.kicad_wks` files go into the folder of each open board in the browser, and beside the board's snapshot in the server's DRC and plots. An import of only those files doesn't reload open pages.
+- KiCad's drawing sheets come from the same pinned template release as the project templates. One drawn for a paper size sets the paper with it.
+- KiCad's "Export to other sheets" boxes are a toggle on each field, shown only when the schematic has several sheets.
 
 ### Steps
 
@@ -201,7 +206,7 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 - [x] c. Convert Image to Outlines, for an image on a board or a sheet
 - [x] d. New from template
 - [x] e. Archive and unarchive: check that the zip holds the whole project, and that KiCad's own archive uploads
-- [ ] f. A project's own drawing sheet shows in its editors and exports, and is chosen in page settings
+- [x] f. A project's own drawing sheet shows in its editors and exports, and is chosen in page settings
 - [ ] g. The drawing sheet editor
 - [ ] The guide, tests, gate steps, and a Gemini review
 - [ ] The gate, merge

@@ -32,6 +32,8 @@ export interface KiCadCore {
   runDrc(board: number, optsJson: string): string;
   /** Where the board's project is in the core's filesystem: its library table and libraries go there. */
   boardProjectDir(board: number): string;
+  /** Drawing sheets (.kicad_wks) were written into the documents' folders. */
+  drawingSheetFilesChanged(): void;
   /** The libraries the board's footprints name (core-harness/src/drc_libraries.h). */
   drcLibraryNeeds(board: number, sch: number, libRoot: string): string;
   /** A model file embedded in a footprint or the board (core-harness/src/board_scene.h): JSON {ok, data, error}. */

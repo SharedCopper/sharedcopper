@@ -9,6 +9,7 @@
 import { fetchFontIndex, fontFetcher, installFontIndex } from "./fonts";
 import type { GerberRequests } from "./gerber/types";
 import { Frames, newCanvas, type CanvasCore, type CanvasState } from "./frames";
+import { isDrawingSheet } from "./libraries";
 import { fetchWasm } from "./wasm-fetch";
 import type {
   BoardRenderImage,
@@ -412,6 +413,14 @@ interface KiCadCore extends CanvasCore {
   boardSetupStackup(board: number, json: string): string;
   boardEmbeddedFileAdd(board: number, json: string): string;
   boardEmbeddedFileData(board: number, name: string): string;
+  boardProjectDir(board: number): string;
+  boardPageSettings(board: number): string;
+  boardPageApply(board: number, json: string): string;
+  boardPagePreview(board: number, json: string): string;
+  schPageSettings(sch: number, sheetPath: string): string;
+  schPageApply(sch: number, json: string): string;
+  schPagePreview(sch: number, json: string): string;
+  drawingSheetFilesChanged(): void;
   schDrawTool(sch: number, tool: string): string;
   schDrawConfigure(sch: number, json: string): string;
   schDrawState(sch: number): string;
@@ -693,6 +702,31 @@ function restoreViewer(c: KiCadCore, s: SurfaceState, previous: Camera | null, w
   }
 }
 
+/** The project's drawing sheets (.kicad_wks) by path. Each open board has them in its folder too, as in KiCad, where the
+ *  board and the schematic have one folder. */
+const drawingSheets = new Map<string, ArrayBuffer>();
+/** The open board, and older versions of it (History). */
+const openBoards = new Set<number>();
+
+/** The project's files changed: its drawing sheets into the boards' folders, and drawn. */
+function takeDrawingSheets(files: Record<string, ArrayBuffer>, remove: string[]) {
+  const changed = Object.fromEntries(Object.entries(files).filter(([path]) => isDrawingSheet(path)));
+  const gone = remove.filter((path) => drawingSheets.delete(path));
+  if (!Object.keys(changed).length && !gone.length) return;
+  for (const [path, data] of Object.entries(changed)) drawingSheets.set(path, data);
+  for (const b of openBoards) putFiles(need().boardProjectDir(b), changed, gone);
+  need().drawingSheetFilesChanged();
+  for (const s of [surfaces.board, surfaces.sch]) if (s.viewer) scheduleFrame(s, true);
+}
+
+/** A board was loaded: the project's drawing sheets beside it, before anything draws it. */
+function boardOpened(b: number) {
+  openBoards.add(b);
+  if (!drawingSheets.size) return;
+  putFiles(need().boardProjectDir(b), Object.fromEntries(drawingSheets), []);
+  need().drawingSheetFilesChanged();
+}
+
 /** (The Gerber viewer's are its own Worker's) */
 const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | ResponseOf<T> } = {
   async "sharedcopper.core.v1.Init"({ coreUrl, wasmUrl, fontsUrl, threads, loseGpuAt }) {
@@ -739,6 +773,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     const t = performance.now();
     const stem = name.replace(/\.kicad_pcb$/, "").replace(/[^A-Za-z0-9._ -]/g, "_") || "board";
     board = c.loadBoardNamed(new Uint8Array(pcb), pro ? new Uint8Array(pro) : null, stem);
+    boardOpened(board);
     attachDecoupling();
     return { board, loadMs: performance.now() - t, stats: JSON.parse(c.stats(board)) as BoardStats };
   },
@@ -749,6 +784,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     c.routerCancel(b);
     c.routerDragCancel(b);
     c.freeBoard(b); // frees its viewers too
+    openBoards.delete(b);
     resetSurface(surfaces.board);
     if (b === board) board = 0;
     attachDecoupling();
@@ -760,6 +796,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     const t = performance.now();
     const stem = name.replace(/\.kicad_pcb$/, "").replace(/[^A-Za-z0-9._ -]/g, "_") || "board";
     const b = c.loadBoardNamed(new Uint8Array(pcb), pro ? new Uint8Array(pro) : null, stem);
+    boardOpened(b);
     return { board: b, loadMs: performance.now() - t };
   },
 
@@ -774,6 +811,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
       scheduleFrame(surfaces.board, true);
     }
     need().freeBoard(b);
+    openBoards.delete(b);
     return {};
   },
 
@@ -1044,6 +1082,24 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schsetup.v1.EmbeddedFile"({ name }) {
     return JSON.parse(need().schEmbeddedFileData(needSch(), name));
+  },
+  "sharedcopper.page.v1.Get"() {
+    return JSON.parse(need().boardPageSettings(needBoard()));
+  },
+  "sharedcopper.page.v1.Apply"(request) {
+    return edit((c, b) => c.boardPageApply(b, JSON.stringify(request)));
+  },
+  "sharedcopper.page.v1.Preview"(request) {
+    return JSON.parse(need().boardPagePreview(needBoard(), JSON.stringify(request)));
+  },
+  "sharedcopper.schpage.v1.Get"({ sheet }) {
+    return JSON.parse(need().schPageSettings(needSch(), sheet));
+  },
+  "sharedcopper.schpage.v1.Apply"(request) {
+    return schEdit((c, s) => c.schPageApply(s, JSON.stringify(request)));
+  },
+  "sharedcopper.schpage.v1.Preview"(request) {
+    return JSON.parse(need().schPagePreview(needSch(), JSON.stringify(request)));
   },
   "sharedcopper.schfind.v1.Find"(request) {
     return JSON.parse(need().schFind(needSch(), JSON.stringify(request)));
@@ -1684,6 +1740,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     const c = need();
     const root = scope === "user" ? USER_LIBS : scope === "org" ? ORG_LIBS : scope === "project" ? (sch ? c.schProjectDir(sch) : PROJECT_LIBS) : LIB_ROOT[scope];
     putFiles(root, files, remove);
+    if (scope === "project") takeDrawingSheets(files, remove);
     if (scope === "org") c.setEnv("SHAREDCOPPER_ORG_LIBS", ORG_LIBS);
     c.libFilesChanged?.();
     return {};
@@ -2062,6 +2119,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     const bytes: Record<string, Uint8Array> = {};
     for (const [path, data] of Object.entries(files)) bytes[path] = new Uint8Array(data);
     sch = c.schLoad(bytes, root);
+    takeDrawingSheets(files, [...drawingSheets.keys()].filter((path) => !(path in files)));
     attachDecoupling();
     return { sch, sheets: JSON.parse(c.schSheets(sch)) as SheetInfo[], loadMs: performance.now() - t };
   },

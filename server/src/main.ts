@@ -25,7 +25,7 @@
 //   SYMLIB_DIR / --symlib                      KiCad's symbol libraries, bundled (scripts/symlib/),
 //                                              served at /symlib/ (index.json, libs/<Library>.json)
 //   TEMPLATES_DIR / --templates                KiCad's project templates, bundled (scripts/templates/): GET /api/templates
-//                                              (its index.json), /api/templates/images/<file>
+//                                              (its index.json), /api/templates/images/<file>, /api/templates/sheets/<file>
 //   MODELS_LOCK                 ../../models.lock  KiCad's 3D model library (kicad-packages3D) for the git
 //                                              renders' 3D views (models.ts), with kicad-web-models in
 //                                              CORE_DIR and a data dir: files fetched as boards name them
@@ -2117,7 +2117,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (parts[0] === "api" && parts[1] === "templates") {
     if (!templates) return json(res, 404, { error: "this server has no project templates" });
     if (req.method === "GET" && parts.length === 2) return json(res, 200, templates.index);
-    if (req.method === "GET" && parts[2] === "images" && parts.length === 4 && sendFile(req, res, join(templates.dir, "images"), parts[3], "shared")) return;
+    if (req.method === "GET" && (parts[2] === "images" || parts[2] === "sheets") && parts.length === 4 && sendFile(req, res, join(templates.dir, parts[2]), parts[3], "shared")) return;
     return json(res, 404, { error: "not found" });
   }
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);

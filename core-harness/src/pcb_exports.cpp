@@ -8,6 +8,7 @@
  */
 
 #include "pcb_exports.h"
+#include "drawing_sheets.h"
 #include "harness.h"
 #include "headless_app.h"
 #include "report_collector.h"
@@ -407,6 +408,10 @@ std::string SHAREDCOPPER::PcbExportJob( int aBoard, const std::string& aCommand,
     }
 
     g_call = nullptr;
+
+    // (a "drawing-sheet" option was read into the board's)
+    ReloadDrawingSheet( board );
+
     std::string printed = stderrText.Finish();
 
     // Every file the job wrote, by its path in the folder (ODB++ uncompressed is a folder tree), and any it

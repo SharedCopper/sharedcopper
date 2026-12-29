@@ -911,6 +911,21 @@ void SHAREDCOPPER::SchViewerSettingsChanged( int aSchHandle )
 }
 
 
+void SHAREDCOPPER::SchViewerDrawingSheetsChanged()
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        DS_PROXY_VIEW_ITEM* sheet = v->sch && v->view ? v->view->GetDrawingSheet() : nullptr;
+
+        if( sheet )
+        {
+            v->view->Update( sheet, KIGFX::ALL );
+            v->view->MarkDirty();
+        }
+    }
+}
+
+
 void SHAREDCOPPER::SchViewerDecouplingChanged( int aSchHandle )
 {
     for( auto& [handle, v] : g_viewers )
@@ -1067,6 +1082,9 @@ bool SHAREDCOPPER::SchViewerRender( int aViewer, bool aForce )
 
     if( !aForce && !v->view->IsDirty() && !v->view->HasPendingItemUpdates() )
         return false;
+
+    // (looked up, the schematic's drawing sheet is KiCad's: drawing_sheets.h)
+    GetSchematic( v->schHandle );
 
     SCH_RENDER_SETTINGS* settings = v->painter->GetSettings();
     const COLOR4D        background = v->customBackground ? v->background : settings->GetBackgroundColor();

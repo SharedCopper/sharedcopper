@@ -11,6 +11,7 @@
 
 #include "board_setup.h"
 #include "board_file_setup.h"
+#include "board_page.h"
 #include "design_rules.h"
 #include "embedded_piece.h"
 #include "pcb_drc.h"
@@ -71,6 +72,7 @@ const char* const TUNING_KIID = "board-tuning-profiles";
 const char* const CLASSES_KIID = "board-component-classes";
 const char* const EMBEDDED_KIID = "board-embedded-files";
 const char* const PAIRS_KIID = "board-layer-pairs";
+using SHAREDCOPPER::BOARD_PAGE_KIID;
 
 /// The tuning profiles' parameter (TUNING_PROFILES)
 const char* const TUNING_PARAM = "tuning_profiles_impedance_geometric";
@@ -83,7 +85,8 @@ const std::vector<std::string> CLASSES_PATHS = { "sheet_component_classes", "ass
 
 bool customIs( const std::string& aKiid )
 {
-    return aKiid == TUNING_KIID || aKiid == CLASSES_KIID || aKiid == EMBEDDED_KIID || aKiid == PAIRS_KIID;
+    return aKiid == TUNING_KIID || aKiid == CLASSES_KIID || aKiid == EMBEDDED_KIID || aKiid == PAIRS_KIID
+           || aKiid == BOARD_PAGE_KIID;
 }
 
 
@@ -1155,6 +1158,7 @@ const std::vector<std::string>& SHAREDCOPPER::BoardPieceKiids()
         out.push_back( CLASSES_KIID );
         out.push_back( EMBEDDED_KIID );
         out.push_back( PAIRS_KIID );
+        out.push_back( BOARD_PAGE_KIID );
         out.push_back( RULES_KIID );
         out.push_back( NET_SETTINGS_KIID );
         out.push_back( TEXT_VARIABLES_KIID );
@@ -1178,10 +1182,11 @@ const char* SHAREDCOPPER::BoardPieceType( const std::string& aKiid )
 
     if( customIs( aKiid ) )
     {
-        return aKiid == TUNING_KIID    ? "TUNING_PROFILES"
-               : aKiid == CLASSES_KIID ? "COMPONENT_CLASSES"
-               : aKiid == PAIRS_KIID   ? "LAYER_PAIRS"
-                                       : "EMBEDDED_FILES";
+        return aKiid == TUNING_KIID       ? "TUNING_PROFILES"
+               : aKiid == CLASSES_KIID    ? "COMPONENT_CLASSES"
+               : aKiid == PAIRS_KIID      ? "LAYER_PAIRS"
+               : aKiid == BOARD_PAGE_KIID ? "PAGE_SETTINGS"
+                                          : "EMBEDDED_FILES";
     }
 
     if( BoardFilePieceIs( aKiid ) )
@@ -1219,6 +1224,9 @@ json SHAREDCOPPER::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
     if( aKiid == PAIRS_KIID )
         return pairsJson( aBoard );
 
+    if( aKiid == BOARD_PAGE_KIID )
+        return BoardPageJson( aBoard );
+
     return ProjectPieceJson( *aBoard.GetProject(), aKiid );
 }
 
@@ -1241,6 +1249,9 @@ json SHAREDCOPPER::BoardPieceDefault( BOARD& aBoard, const std::string& aKiid )
 
     if( aKiid == PAIRS_KIID )
         return json{ { "pairs", json::object() } };
+
+    if( aKiid == BOARD_PAGE_KIID )
+        return BoardPageDefault();
 
     // (the panel has no Reset to Defaults for embedded files)
     if( aKiid == EMBEDDED_KIID )
@@ -1294,10 +1305,21 @@ std::set<std::string> SHAREDCOPPER::BoardPieceSet( BOARD& aBoard, const std::str
     }
 
     if( aKiid == EMBEDDED_KIID )
-        return EmbeddedSet( *aBoard.GetEmbeddedFiles(), aState );
+    {
+        std::set<std::string> changed = EmbeddedSet( *aBoard.GetEmbeddedFiles(), aState );
+
+        // (the drawing sheet can be one of them)
+        if( !changed.empty() )
+            ReloadDrawingSheet( &aBoard );
+
+        return changed;
+    }
 
     if( aKiid == PAIRS_KIID )
         return pairsSet( aBoard, aState );
+
+    if( aKiid == BOARD_PAGE_KIID )
+        return BoardPageSet( aBoard, aState ) ? std::set<std::string>{ aKiid } : std::set<std::string>();
 
     if( !piece )
         return ProjectPieceSet( *aBoard.GetProject(), aKiid, aState );
@@ -1371,6 +1393,9 @@ std::vector<std::string> SHAREDCOPPER::BoardPiecePointers( const std::string& aK
     if( aKiid == PAIRS_KIID )
         return { "/pairs" };
 
+    if( aKiid == BOARD_PAGE_KIID )
+        return { "/paper", "/title_block", "/drawing_sheet" };
+
     for( const std::string& path : piece ? piece->paths : ProjectPiecePaths( aKiid ) )
         out.push_back( SettingsPointer( path ).to_string() );
 
@@ -1385,6 +1410,9 @@ void SHAREDCOPPER::BoardPieceNormalize( const std::string& aKiid, json& aState )
 {
     // (the shared pieces' values in KiCad's form, as the schematic's SchSetupSet())
     ProjectPieceNormalize( aKiid, aState );
+
+    if( aKiid == BOARD_PAGE_KIID )
+        PageNormalize( aState );
 
     if( aKiid == PAIRS_KIID )
     {
@@ -1531,6 +1559,9 @@ std::string SHAREDCOPPER::BoardPieceCheck( const std::string& aKiid, const json&
 
     if( aKiid == EMBEDDED_KIID )
         return EmbeddedCheck( aState, aInvalid );
+
+    if( aKiid == BOARD_PAGE_KIID )
+        return BoardPageCheck( aState, aInvalid );
 
     if( aKiid == PAIRS_KIID )
         return checkPairs( aBoard, aState, aBoard ? pairsJson( *aBoard ) : json(), aInvalid );

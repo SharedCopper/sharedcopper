@@ -151,6 +151,8 @@ jobs:
           # KiCad's project templates, for the New repository page
           curl -fsS http://127.0.0.1:8080/api/templates | grep -q '"id":"Arduino_Uno"'
           curl -fsS -o /dev/null http://127.0.0.1:8080/api/templates/images/Arduino_Uno.png
+          # and its drawing sheets, for Page Settings
+          curl -fsS http://127.0.0.1:8080/api/templates/sheets/A4_ISO5457-1999_ISO7200-2004_EN.kicad_wks | grep -q kicad_wks
           docker logs sc
           docker rm -f sc
 

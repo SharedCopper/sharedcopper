@@ -86,6 +86,7 @@ export async function openData(opts: DataOptions) {
   b.seqOf = (doc) => (doc.startsWith(SCH_DOC_PREFIX) ? p.schLastSeq(doc.slice(SCH_DOC_PREFIX.length)) : undefined);
   b.projectRules = (id) => p.rules(id);
   b.projectFootprints = (id) => p.footprintLibraries(id);
+  b.projectSheets = (id) => p.drawingSheets(id);
   boards = b;
   projects = p;
   return { host, db, blobs, trash, boards: b, projects: p, openOwnedLibraries };

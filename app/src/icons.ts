@@ -80,6 +80,8 @@ export const ICONS = {
   symbol: line("M4.8 3v10L12 8zM1.8 5.8h3M1.8 10.2h3M12 8h2.2"),
   power: line("M8 2v6.5M2.5 8.5h11M4.8 11.2h6.4M7 13.9h2"),
   sheet: box(2, 2.8, 12, 10.4) + line("M2 6.4h3M2 9.6h3"),
+  pageSettings: box(2, 2.8, 12, 10.4) + line("M8 13.2V9.6h6"),
+  everySheet: box(4.8, 2, 9.2, 7.6) + line("M11.2 12H3.4a1 1 0 0 1-1-1V5.2M8.6 14H1.6"),
   pin: ring(3.7, 8, 1.9) + line("M5.6 8h7M12.6 3.4v9.2"),
   footprint: box(4.5, 3, 7, 10) + line("M1.8 5.5h2.7M1.8 8h2.7M1.8 10.5h2.7M11.5 5.5h2.7M11.5 8h2.7M11.5 10.5h2.7"),
 

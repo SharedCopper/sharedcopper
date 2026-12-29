@@ -71,9 +71,13 @@ export function userLibrariesChanged() {
   channel.close();
 }
 
-/** A file only libraries are made of: an import of these alone is taken into open pages without reloading them. */
+/** A drawing sheet of the project's. */
+export const isDrawingSheet = (path: string) => /\.kicad_wks$/i.test(path);
+
+/** A file only libraries are made of, or a drawing sheet: an import of these alone is taken into open pages without
+ *  reloading them. */
 export const isLibraryFile = (path: string) =>
-  /(^|\/)(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(path) || /\.(kicad_sym|kicad_mod)$/i.test(path) || inDesignBlock(path);
+  /(^|\/)(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(path) || /\.(kicad_sym|kicad_mod)$/i.test(path) || inDesignBlock(path) || isDrawingSheet(path);
 
 /** A 3D model of the project's (server/src/projects.ts isModelFile): only the 3D view reads it. */
 export const isModelFile = (path: string) => /\.(stp|step|stpz|stepz|igs|iges|wrl|wrz|x3d)$|\.(stp|step)\.gz$/i.test(path);

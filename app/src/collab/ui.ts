@@ -36,6 +36,7 @@ import { TrackSizeDialog } from "./track-size-dialog";
 import { TrackViaDialog } from "./track-via-dialog";
 import { CleanupDialog } from "./cleanup-dialog";
 import { TeardropsDialog } from "./teardrops-dialog";
+import { PageSettingsDialog } from "../page-settings";
 import { PadActions, PadDialog } from "./pad-dialog";
 import { BoardContextMenu, DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "./context-menu";
 import { DimensionPropertiesDialog } from "./dimension-dialog";
@@ -1517,6 +1518,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     select: (kiids) => void tool.select(kiids),
     fillAll: () => fillAll(),
   });
+  // pcbnew's Page Settings (File menu; here the ⋯ menu): one op group
+  const pageSettings = new PageSettingsDialog("board", { client: page.client, session, status: page.status });
   // pcbnew's Edit Teardrops (Edit menu; here the ⋯ menu): one op group
   const teardrops = new TeardropsDialog({
     client: page.client,
@@ -2199,6 +2202,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     viaStitchDialog,
     padActions,
     boardSetup,
+    pageSettings,
     drcPanel,
     find: findPanel,
     netInspector,

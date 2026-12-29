@@ -1071,8 +1071,7 @@ Decisions (increment f, Claude, 2026-11-27, from the source at the pinned commit
 - **The panels** (`app/src/schematic/export-panel.ts`): Plot (DIALOG_PLOT_SCHEMATIC's format, drawing sheet, output
   mode, background, PDF and PNG options; Plot All Pages / Plot Current Page) and Export Netlist (the eight
   formats), each waiting for this page's edits to reach the server before it asks. Options per browser.
-- Left out of f: page settings and the drawing sheet choice (Page Settings edits the root sheet's title block and
-  paper, which are not document items yet: a new piece, as d2's root-sheet items), the color theme choice (the
+- Left out of f: page settings and the drawing sheet choice (since built: M16 f in `plans/roadmap-push.md`), the color theme choice (the
   server has KiCad's default theme only), the minimum line width (kicad-cli has no option for it), plotting to a
   folder on the server.
 

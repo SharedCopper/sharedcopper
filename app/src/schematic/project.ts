@@ -26,6 +26,7 @@ import { VariantsPanel } from "./variants-panel";
 import { SchematicNetlistPanel, SchematicPlotPanel } from "./export-panel";
 import { NetNavigatorPanel, SchematicFindPanel } from "./find-panel";
 import { SchematicSetupPanel } from "./setup-panel";
+import { PageSettingsDialog } from "../page-settings";
 import { DecouplingPanel } from "./decoupling-panel";
 import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
@@ -43,7 +44,7 @@ import { GroupHint } from "../collab/groups";
 import { ImportGraphicsDialog } from "../collab/import-dialog";
 import { OutlinesDialog } from "../collab/outlines-dialog";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
-import { isLibraryFile, isModelFile, PageLibraries, type LibraryPages } from "../libraries";
+import { isDrawingSheet, isLibraryFile, isModelFile, PageLibraries, type LibraryPages } from "../libraries";
 import { offerPlaced, openedFrom } from "../placed";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { symbolsPlaced } from "./symbols-placed";
@@ -161,7 +162,7 @@ export async function openProject(opts: {
       if (!parts.length) opts.status(`${who} updated the project's 3D models`);
     }
     if (!parts.length) return Promise.resolve();
-    return libraries.projectFilesChanged(project.id, { ...change, files: parts }).then(() => opts.status(`${who} updated the project's libraries`));
+    return libraries.projectFilesChanged(project.id, { ...change, files: parts }).then(() => opts.status(`${who} updated the project's ${parts.every(isDrawingSheet) ? "drawing sheets" : "libraries"}`));
   };
   session.libraryFiles = libraryFiles;
   libraries.follow(session);
@@ -484,6 +485,8 @@ export async function openProject(opts: {
     panelHost("sch-setup"),
     document.body,
   );
+  // eeschema's Page Settings, of the sheet on the canvas
+  const pageSettings = new PageSettingsDialog("schematic", { client, session, status: opts.status, sheet: () => pane.current?.path ?? "" });
   // eeschema's Find and Replace and the net navigator
   const findDeps = { core: client, schematic: session, pane, tools, onMessage: opts.status };
   const findPanel = new SchematicFindPanel(findDeps, panelHost("sch-find"));
@@ -515,6 +518,7 @@ export async function openProject(opts: {
     changeSymbols: () => void changeSymbols?.toggle(),
     variants: () => void variants.toggle(),
     setup: () => void setup.toggle(),
+    pageSettings: () => void pageSettings.open(),
     find: () => void findPanel.toggle(),
     netNav: () => void netNav.toggle(),
     plot: () => plotPanel.toggle(),
@@ -836,6 +840,7 @@ export async function openProject(opts: {
     /** eeschema's Plot and Export Netlist (the server's kicad-cli jobs). */
     plotPanel,
     netlistPanel,
+    pageSettings,
     /** The board's copy of the project file's shared pieces (net classes, text variables). */
     boardPieces: () => client.request("sharedcopper.boardsetup.v1.Get", {}).then((r) => ({ ...r, pieces: r.pages })),
     viewState,

@@ -3841,6 +3841,143 @@ dialog::backdrop {
   color: var(--muted);
 }
 
+/* Page Settings (page-settings.ts): the page beside its settings, in view while they scroll */
+.page-settings-dialog {
+  width: min(980px, 96vw);
+}
+
+.page-settings-dialog .dlg-stack {
+  grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.page-preview-box {
+  position: sticky;
+  top: 0;
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+  overflow: hidden;
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--panel-elev);
+}
+
+.page-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 62vh;
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.28);
+  cursor: zoom-in;
+  transition: transform 0.16s ease-out;
+}
+
+.page-preview.closer {
+  transform: scale(3);
+  cursor: zoom-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-preview {
+    transition: none;
+  }
+}
+
+.page-preview:not([src]) {
+  visibility: hidden;
+}
+
+.page-settings-fields {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.page-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.page-row .segmented {
+  flex: none;
+}
+
+.page-row .segmented button {
+  padding-inline: 10px;
+}
+
+.page-field label {
+  flex: none;
+  width: 76px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.page-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.page-custom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.page-everywhere {
+  flex: none;
+  margin-left: auto;
+}
+
+.page-everywhere[aria-pressed="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.page-problem {
+  color: var(--danger);
+}
+
+.page-more {
+  display: grid;
+  gap: 8px;
+}
+
+.page-more summary {
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.page-more[open] summary {
+  margin-bottom: 8px;
+}
+
+.page-more .page-field + .page-field {
+  margin-top: 8px;
+}
+
+@media (max-width: 760px) {
+  .page-settings-dialog .dlg-stack {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .page-preview-box {
+    position: static;
+    min-height: 0;
+  }
+
+  .page-preview {
+    max-height: 34vh;
+  }
+}
+
 /* Import Graphics (import-dialog.ts): the DXF layers' map */
 .import-gfx-map {
   display: grid;

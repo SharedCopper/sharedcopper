@@ -15,6 +15,7 @@ import {
   jobFailure,
   type BoardFiles,
   type DrcJob,
+  type PcbExportJob,
   type PcbExportOptions,
   type PcbModelJob,
   type PcbModelResult,
@@ -111,6 +112,7 @@ function drc(c: KiCadCore, job: DrcJob): DrcResult {
   c.setEnv("SHAREDCOPPER_ORG_LIBS", orgDir);
   try {
     drcLibraries(c, h, orgDir, job);
+    putSheets(c, h, job.sheets);
     const r = JSON.parse(c.runDrc(h, JSON.stringify({ libRoot: FPLIB_ROOT }))) as DrcReport;
     if (r.summary.error) throw new Error(r.summary.error);
     // The report is kicad-cli's JSON (`pcb drc --format json --units mm`): positions in mm
@@ -185,9 +187,10 @@ function schExport(c: KiCadCore, job: { files: Record<string, Uint8Array>; root:
 }
 
 /** kicad-cli's `pcb export <command>` (core-harness/src/pcb_exports.h) on the board as the snapshot has it. */
-function pcbExport(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; command: string; options: unknown }) {
+function pcbExport(c: KiCadCore, job: Omit<PcbExportJob, "options"> & { options: unknown }) {
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
   try {
+    putSheets(c, h, job.sheets);
     return JSON.parse(c.pcbExportJob(h, job.command, JSON.stringify(job.options ?? {}))) as unknown;
   } finally {
     c.freeBoard(h);
@@ -213,6 +216,13 @@ function pcbModels(c: KiCadCore, job: BoardFiles): PcbModelsResult {
 function put(fs: KiCadCore["FS"], path: string, data: Uint8Array) {
   fs.mkdirTree(posix.dirname(path));
   fs.writeFile(path, data);
+}
+
+/** The project's drawing sheets beside its board @a h, which may name one. */
+function putSheets(c: KiCadCore, h: number, sheets: Record<string, Uint8Array> = {}) {
+  const dir = c.boardProjectDir(h);
+  for (const [path, data] of Object.entries(sheets)) put(c.FS, `${dir}/${path}`, data);
+  if (Object.keys(sheets).length) c.drawingSheetFilesChanged();
 }
 
 /** 3D views of the board (kicad-cli's `pcb render`): the job's model files and scenes put where the core looks, the

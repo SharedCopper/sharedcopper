@@ -22,6 +22,7 @@ import { PopupMenu, type MenuItem } from "./collab/menu";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
 import type { BoardSetupPanel } from "./collab/board-setup";
+import type { PageSettingsDialog } from "./page-settings";
 import type { McadPanel } from "./collab/mcad-panel";
 import type { FabOutputsDialog } from "./collab/fab-outputs";
 import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
@@ -1007,6 +1008,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   cleanup = api.cleanup;
   teardrops = api.teardrops;
   boardSetup = api.boardSetup;
+  pageSettings = api.pageSettings;
   boardFind = api.find;
   netInspector = api.netInspector;
   zoneManager = api.zoneManager;
@@ -1060,7 +1062,7 @@ function failed(err: unknown, what: string) {
   );
 }
 
-// ---- The page's document menu (⋯ in the toolbar): Board Setup…, Find…, Net Inspector, Edit Track & Via Properties…, Edit Text and Graphics Properties…,
+// ---- The page's document menu (⋯ in the toolbar): Board Setup…, Page Settings…, Find…, Net Inspector, Edit Track & Via Properties…, Edit Text and Graphics Properties…,
 // Fabrication Outputs…, Export 3D…, and Link MCAD tool… (a live board), Manage Symbol and Footprint Libraries… and Update Files… (a project), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
@@ -1074,6 +1076,7 @@ let trackVia: TrackViaDialog | null = null;
 let cleanup: CleanupDialog | null = null;
 let teardrops: TeardropsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
+let pageSettings: PageSettingsDialog | null = null;
 let boardFind: BoardFindPanel | null = null;
 let netInspector: NetInspectorPanel | null = null;
 let zoneManager: ZoneManagerPanel | null = null;
@@ -1108,7 +1111,10 @@ function openDocMenu() {
     returnFocus: docMenuBtn,
     // (grouped: setup, inspection, bulk edits, outputs, the file)
     items: [
-      [...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : [])],
+      [
+        ...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : []),
+        ...(pageSettings ? [{ id: "page-settings", label: "Page Settings…" }] : []),
+      ],
       [
         ...(boardFind ? [{ id: "find", label: "Find…", key: "Ctrl+F", accel: "" }] : []),
         ...(netInspector ? [{ id: "net-inspector", label: "Net Inspector" }] : []),
@@ -1169,6 +1175,7 @@ function openDocMenu() {
     onChoose: (id) => {
       done();
       if (id === "board-setup") void boardSetup?.show();
+      else if (id === "page-settings") void pageSettings?.open();
       else if (id === "find") boardFind?.show();
       else if (id === "net-inspector") void netInspector?.show();
       else if (id === "zone-manager") void zoneManager?.show();

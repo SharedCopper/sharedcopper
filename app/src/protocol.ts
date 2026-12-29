@@ -2800,6 +2800,63 @@ export interface SchSetupSetRequest {
   changes: Record<string, unknown>;
 }
 
+/** A page's paper: a standard size, or "User" with its own (mm). */
+export type PagePaper = { type: string; portrait: boolean } | { type: "User"; width: number; height: number };
+export type TitleBlockField = "title" | "date" | "rev" | "company" | `comment_${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
+/** A page: a board's, or a sheet file's (core-harness/src/drawing_sheets.h PageJson()). */
+export interface PageState {
+  paper: PagePaper;
+  title_block: Record<TitleBlockField, string>;
+}
+/** What Page Settings offers (core-harness/src/drawing_sheets.h PageChoices()). */
+export interface PageChoices {
+  /** Landscape, in mm. */
+  papers: { type: string; width: number; height: number }[];
+  /** A custom size's sides, in mm. */
+  minSize: number;
+  maxSize: number;
+  /** The .kicad_wks files in the project, by path. */
+  projectSheets: string[];
+  /** The ones embedded in the board or schematic, by name. */
+  embeddedSheets: string[];
+  /** Why the default drawing sheet is shown instead of the one the project names, or "". */
+  problem: string;
+}
+export interface BoardPageSettings extends PageChoices {
+  ok: boolean;
+  error?: string;
+  state: PageState & { drawing_sheet: string };
+}
+export interface SchPageSettings extends PageChoices {
+  ok: boolean;
+  error?: string;
+  /** Each sheet file's page, by its path in the project. */
+  state: { sheets: Record<string, PageState>; drawing_sheet: string };
+  /** The file of the sheet asked for. */
+  page: string;
+  /** Every sheet file, the root first. */
+  pages: string[];
+}
+/** JSON pointers into the state, each with its new value; a drawing sheet to embed first (base64). */
+export interface PageChanges {
+  changes: Record<string, unknown>;
+  embed?: { name: string; data: string };
+}
+/** A page to draw with a drawing sheet: the one named, or @a layout (a .kicad_wks file's text). */
+export interface PagePreviewRequest {
+  state: PageState;
+  drawing_sheet: string;
+  layout?: string;
+}
+export interface PagePreview {
+  ok: boolean;
+  error?: string;
+  /** One color, "currentColor". */
+  svg?: string;
+  /** Why it shows the default drawing sheet instead, or "". */
+  problem?: string;
+}
+
 /** DIALOG_SCH_FIND's options (core-harness/src/sch_find.h). */
 export interface SchFindOptions {
   matchCase?: boolean;
@@ -3342,6 +3399,14 @@ export interface Requests extends GerberRequests {
   /** Embedded Files' Add (the file's bytes as base64; a file of that name is replaced) and a file's bytes. */
   "sharedcopper.schsetup.v1.EmbedFile": [{ name: string; data: string }, EditResult & { state?: Record<string, unknown> }];
   "sharedcopper.schsetup.v1.EmbeddedFile": [{ name: string }, { ok: boolean; error?: string; name?: string; data?: string }];
+  /** Page Settings: the board's page, and the schematic's (the sheet's at @a sheet); a change is one op group, and a
+   *  preview changes nothing. */
+  "sharedcopper.page.v1.Get": [Record<string, never>, BoardPageSettings];
+  "sharedcopper.page.v1.Apply": [PageChanges, EditResult & { invalid?: string }];
+  "sharedcopper.page.v1.Preview": [PagePreviewRequest, PagePreview];
+  "sharedcopper.schpage.v1.Get": [{ sheet: string }, SchPageSettings];
+  "sharedcopper.schpage.v1.Apply": [PageChanges, EditResult & { invalid?: string }];
+  "sharedcopper.schpage.v1.Preview": [PagePreviewRequest & { sheet: string }, PagePreview];
   /** Find and Replace (every match; one match replaced; Replace All) and the net navigator (nets, a net's items). */
   "sharedcopper.schfind.v1.Find": [SchFindRequest, { ok: boolean; error?: string; matches: SchFindMatch[]; message?: string }];
   "sharedcopper.schfind.v1.Replace": [SchFindRequest & { match: SchFindMatch }, EditResult & { replaced?: boolean }];

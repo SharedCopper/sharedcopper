@@ -21,6 +21,7 @@ export const HELP = {
   teardrops: "board-editor#edit-teardrops",
   cleanup: "board-editor#cleanup-tracks-and-vias",
   "board-setup": "board-editor#board-setup",
+  "page-settings": "board-editor#page-settings",
   drc: "board-editor#design-rule-check-drc",
   boardFind: "board-editor#find",
   netInspector: "board-editor#net-inspector",

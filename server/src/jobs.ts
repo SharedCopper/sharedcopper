@@ -33,6 +33,8 @@ export interface DrcJob {
   libraries?: Record<string, Uint8Array>;
   /** The same of the organization it is in. */
   orgLibraries?: Record<string, Uint8Array>;
+  /** The project's drawing sheets (.kicad_wks), by path. */
+  sheets?: Record<string, Uint8Array>;
 }
 
 export interface ExportJob {
@@ -82,6 +84,8 @@ export interface PcbExportJob {
   stem: string;
   command: string;
   options: PcbExportOptions;
+  /** The project's drawing sheets (.kicad_wks), by path. */
+  sheets?: Record<string, Uint8Array>;
 }
 
 /** kicad-cli's options by their long names: a switch, a value, a repeated option, define-var's NAME=value pairs. */

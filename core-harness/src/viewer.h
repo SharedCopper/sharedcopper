@@ -130,6 +130,9 @@ void ViewerAddFootprint( int aBoardHandle, FOOTPRINT* aFootprint );
 /// draws every item again.
 void ViewerProjectSettingsChanged( int aBoardHandle );
 
+/// Drawing sheet files changed (drawing_sheets.h): every board's viewers draw theirs again.
+void ViewerDrawingSheetsChanged();
+
 /// The board's local ratsnest (the lines of items being moved, CONNECTIVITY_DATA::GetLocalRatsnest)
 /// changed: redraw it on every viewer of the board.
 void ViewerLocalRatsnestChanged( int aBoardHandle );

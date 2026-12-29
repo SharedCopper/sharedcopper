@@ -13,6 +13,7 @@
 #include "sch_setup.h"
 #include "project_pieces.h"
 #include "sch_collab.h"
+#include "sch_page.h"
 #include "sch_project_items.h"
 #include "sch_symbol_edits.h"
 #include "sch_viewer.h"
@@ -57,7 +58,8 @@ enum class OWNER
     ERC_SETTINGS,       ///< nested at "erc"
     PROJECT_FILE,       ///< the project file's own parameters
     SHARED,             ///< a piece the board has too (project_pieces.h)
-    SCHEMATIC_DATA      ///< kept in the root sheet file (net chains, embedded files)
+    SCHEMATIC_DATA,     ///< kept in the root sheet file (net chains, embedded files)
+    PAGES               ///< Page Settings (sch_page.h): the sheet files' pages, and the drawing sheet's name
 };
 
 struct PIECE
@@ -104,6 +106,7 @@ const std::vector<PIECE>& pieces()
         { SHAREDCOPPER::TEXT_VARIABLES_KIID, "TEXT_VARIABLES", OWNER::SHARED,
           SHAREDCOPPER::ProjectPiecePaths( SHAREDCOPPER::TEXT_VARIABLES_KIID ) },
         { SHAREDCOPPER::EMBEDDED_FILES_KIID, "EMBEDDED_FILES", OWNER::SCHEMATIC_DATA, { "embedded_fonts", "files" } },
+        { SHAREDCOPPER::SCH_PAGE_KIID, "PAGE_SETTINGS", OWNER::PAGES, { "sheets", "drawing_sheet" } },
     };
     return all;
 }
@@ -337,6 +340,7 @@ json pieceJson( SCHEMATIC& aSch, const PIECE& aPiece )
     switch( aPiece.owner )
     {
     case OWNER::SHARED: return SHAREDCOPPER::ProjectPieceJson( aSch.Project(), aPiece.kiid );
+    case OWNER::PAGES: return SHAREDCOPPER::SchPageJson( aSch );
     case OWNER::SCHEMATIC_DATA:
         return std::string( aPiece.kiid ) == SHAREDCOPPER::NET_CHAINS_KIID ? netChainsJson( aSch )
                                                                : SHAREDCOPPER::EmbeddedJson( aSch );
@@ -361,7 +365,7 @@ std::optional<json> defaultJson( const PIECE& aPiece )
     if( aPiece.owner == OWNER::SHARED )
         return SHAREDCOPPER::ProjectPieceDefault( kiid );
 
-    if( aPiece.owner == OWNER::SCHEMATIC_DATA )
+    if( aPiece.owner == OWNER::SCHEMATIC_DATA || aPiece.owner == OWNER::PAGES )
         return std::nullopt;
 
     if( kiid == SHAREDCOPPER::FIELD_TEMPLATES_KIID )
@@ -386,6 +390,16 @@ std::set<std::string> setPiece( SCHEMATIC& aSch, const PIECE& aPiece, const json
     case OWNER::SCHEMATIC_DATA:
         changed = kiid == SHAREDCOPPER::NET_CHAINS_KIID ? setNetChains( aSch, aState )
                                                     : SHAREDCOPPER::EmbeddedSet( aSch, aState );
+
+        // (the drawing sheet can be an embedded file)
+        if( kiid == SHAREDCOPPER::EMBEDDED_FILES_KIID && !changed.empty() )
+            SHAREDCOPPER::ReloadDrawingSheet( &aSch );
+
+        break;
+    case OWNER::PAGES:
+        if( SHAREDCOPPER::SchPageSet( aSch, aState ) )
+            changed.insert( "sheets" );
+
         break;
     default: changed = SHAREDCOPPER::SettingsParamsSet( ownerOf( aSch, aPiece.owner ), aPiece.paths, aState );
     }
@@ -693,6 +707,10 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
     {
         return SHAREDCOPPER::EmbeddedCheck( aState, aInvalid );
     }
+    else if( kiid == SHAREDCOPPER::SCH_PAGE_KIID )
+    {
+        return SHAREDCOPPER::SchPageCheck( aState, aInvalid );
+    }
 
     return "";
 }
@@ -734,6 +752,12 @@ json setChecked( int aSch, SCHEMATIC& aSch_, const PIECE& aPiece, const json& aB
 
     if( aPiece.owner == OWNER::SHARED )
         SHAREDCOPPER::ProjectPieceNormalize( aPiece.kiid, want );
+
+    if( aPiece.owner == OWNER::PAGES && want["sheets"].is_object() )
+    {
+        for( auto& [file, page] : want["sheets"].items() )
+            SHAREDCOPPER::PageNormalize( page );
+    }
 
     std::string invalid;
     std::string problem = check( aPiece, want, &invalid );
@@ -846,6 +870,12 @@ void SHAREDCOPPER::SchSetupStoreToProjectFile( SCHEMATIC& aSch )
                 pro.Set( key, now[ptr] );
         }
     }
+
+    // (Page Settings' drawing sheet)
+    const std::string sheet = SchPageJson( aSch )["drawing_sheet"];
+
+    if( !sheet.empty() || pro.GetJson( "schematic.page_layout_descr_file" ) )
+        pro.Set( "schematic.page_layout_descr_file", sheet );
 }
 
 

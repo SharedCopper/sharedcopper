@@ -946,6 +946,9 @@ bool SHAREDCOPPER::ViewerRender( int aViewer, bool aForce )
     if( !aForce && !v->view->IsDirty() && !v->view->HasPendingItemUpdates() )
         return false;
 
+    // (looked up, the board's drawing sheet is KiCad's: drawing_sheets.h)
+    GetBoard( v->boardHandle );
+
     // Nothing else updates the cached board lines when a move starts or ends or a highlight changes
     // (PCB_DRAW_PANEL_GAL::beforeRedraw)
     if( v->localRatsnest && v->ratsnest->BoardInputsChanged( v->view.get() ) )
@@ -1402,6 +1405,19 @@ void SHAREDCOPPER::ViewerProjectSettingsChanged( int aBoardHandle )
         applyVisibility( *v );
         v->view->UpdateAllItems( KIGFX::ALL );
         v->view->MarkDirty();
+    }
+}
+
+
+void SHAREDCOPPER::ViewerDrawingSheetsChanged()
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->sheet )
+        {
+            v->view->Update( v->sheet.get(), KIGFX::ALL );
+            v->view->MarkDirty();
+        }
     }
 }
 

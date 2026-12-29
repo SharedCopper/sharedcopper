@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Bundle KiCad's official project templates (a kicad-templates release) for the SharedCopper server
 // (server/src/templates.ts): one JSON file per template with its files, the picture its page shows, and an index with
-// each template's title, description, and credits, from its page (meta/info.html).
+// each template's title, description, and credits, from its page (meta/info.html). And its drawing sheets, which Page
+// Settings offers: the files, and in the index what each is for, from its name.
 //
 //   node bundle.mjs <kicad-templates source dir> <out dir> <version>
-// Output: <out>/<version>/{index.json, LICENSE.md, projects/<Template>.json, images/<Template>.png}
+// Output: <out>/<version>/{index.json, LICENSE.md, projects/<Template>.json, images/<Template>.png,
+//         sheets/<name>.kicad_wks}
 //
 // The templates are CC-BY-SA 4.0 with an exception for designs that use them (LICENSE.md in the release).
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const [src, outRoot, version] = process.argv.slice(2);
 if (!src || !outRoot || !version) throw new Error("usage: bundle.mjs <src> <out> <version>");
 const out = join(outRoot, version);
-for (const d of ["projects", "images"]) mkdirSync(join(out, d), { recursive: true });
+for (const d of ["projects", "images", "sheets"]) mkdirSync(join(out, d), { recursive: true });
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", trade: "™", reg: "®", copy: "©", deg: "°", micro: "µ" };
 /** The text of some HTML, on one line. */
@@ -78,12 +80,40 @@ for (const t of templates) {
 }
 templates.sort((a, b) => a.title.localeCompare(b.title, "en"));
 
+/** The .kicad_wks files under @a dir. */
+const sheetsIn = (dir) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sheetsIn(join(dir, e.name)) : /\.kicad_wks$/i.test(e.name) ? [join(dir, e.name)] : []));
+const LANGUAGES = { EN: "English", DE: "German", GR: "Greek" };
+const OTHERS = {
+  gost_landscape: { title: "GOST, landscape", group: null },
+  gost_portrait: { title: "GOST, portrait", group: null },
+  pagelayout_logo: { title: "Default with the KiCad logo", group: null },
+};
+const sheets = [];
+for (const path of sheetsIn(join(src, "Worksheets"))) {
+  const file = basename(path);
+  const name = file.replace(/\.kicad_wks$/i, "");
+  // (the default one is built in)
+  if (name === "pagelayout_default") continue;
+  const iso = /^(A\d)(-portrait)?_ISO5457-1999_ISO7200-2004(-compact)?(_ASMEY1435-2014)?_([A-Z]{2})$/.exec(name);
+  const known = OTHERS[name] ?? (iso && LANGUAGES[iso[5]] ? { title: isoTitle(iso), group: `ISO 7200, ${LANGUAGES[iso[5]]}`, paper: { type: iso[1], portrait: !!iso[2] } } : null);
+  if (!known) throw new Error(`Worksheets/${file}: a new kind of drawing sheet: give it a title here`);
+  if (sheets.some((s) => s.file === file)) throw new Error(`two drawing sheets are named ${file}`);
+  copyFileSync(path, join(out, "sheets", file));
+  sheets.push({ file, ...known });
+}
+function isoTitle([, size, portrait, compact, revisions]) {
+  return [`${size}${portrait ? " portrait" : ""}`, compact && "compact", revisions && "with a revision table"].filter(Boolean).join(", ");
+}
+sheets.sort((a, b) => (a.group ?? "").localeCompare(b.group ?? "", "en") || a.title.localeCompare(b.title, "en"));
+
 const index = {
   version,
   source: `https://gitlab.com/kicad/libraries/kicad-templates/-/tree/${version}`,
   license: "CC-BY-SA-4.0 with the KiCad libraries exception (see LICENSE.md)",
   templates,
+  sheets,
 };
 writeFileSync(join(out, "index.json"), JSON.stringify(index));
 copyFileSync(join(src, "LICENSE.md"), join(out, "LICENSE.md"));
-console.log(JSON.stringify({ version, templates: templates.length, bundleBytes: bytes }));
+console.log(JSON.stringify({ version, templates: templates.length, sheets: sheets.length, bundleBytes: bytes }));

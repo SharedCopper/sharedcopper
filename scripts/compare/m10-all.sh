@@ -168,6 +168,7 @@ step sch-symbols-smoke bash "$S/sch-symbols/smoke.sh"
 step sch-symbols bash "$S/sch-symbols-test.sh" cairo webgpu
 step sch-setup-smoke bash "$S/sch-setup/smoke.sh"
 step sch-setup bash "$S/sch-setup-test.sh" cairo webgpu
+step page-settings bash "$S/page-settings-test.sh" cairo webgpu
 step sch-find-smoke bash "$S/sch-find/smoke.sh"
 step sch-find bash "$S/sch-find-test.sh" cairo webgpu
 step sch-exports-smoke bash "$S/sch-exports/smoke.sh"

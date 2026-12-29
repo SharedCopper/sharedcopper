@@ -152,8 +152,8 @@ numbers), `app-test.sh` 10/10, and the image built from it (`sharedcopper:m8-fin
 
 - Selection, the clarification menu and the selection filter are KiCad's `SCH_SELECTION_TOOL` in M9
   (frameless patch, as M5 did for pcbnew); M8's hit test follows its heuristics without them.
-- A project's custom drawing sheet (`.kicad_wks` named in the project) is not loaded: both the board and
-  the schematic draw KiCad's default sheet, and KiCad's drawing sheet model is one global for both.
+- A project's custom drawing sheet (`.kicad_wks` named in the project) was not loaded at M8; each document has its own
+  drawing sheet since M16 f (`core-harness/src/drawing_sheets.h`).
 - Sheet pins drawn brown and the other canvas-versus-plotter differences above are KiCad's own.
 - Cross-probing matches symbols and footprints by reference, as pcbnew and eeschema do; a project whose
   board was never updated from its schematic matches only what agrees.

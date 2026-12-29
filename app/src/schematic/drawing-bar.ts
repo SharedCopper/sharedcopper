@@ -53,6 +53,7 @@ const EDIT_ICONS: Record<keyof EditActions, IconName> = {
   changeSymbols: "changeSymbols",
   variants: "variants",
   setup: "sliders",
+  pageSettings: "pageSettings",
   find: "search",
   netNav: "netNav",
   plot: "plot",
@@ -77,6 +78,7 @@ export interface EditActions {
   changeSymbols(): void;
   variants(): void;
   setup(): void;
+  pageSettings(): void;
   find(): void;
   netNav(): void;
   plot(): void;
@@ -114,6 +116,7 @@ export class EditBar {
       ["changeSymbols", "Update Symbols from Library", ""],
       ["variants", "Design Variants", ""],
       ["setup", "Schematic Setup", ""],
+      ["pageSettings", "Page Settings", ""],
       ["find", "Find and Replace", "Ctrl+F"],
       ["netNav", "Net Navigator", ""],
       ["plot", "Plot", ""],

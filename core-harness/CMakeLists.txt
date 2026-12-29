@@ -194,6 +194,7 @@ add_library( core_harness_sch STATIC
     src/sch_decoupling.cpp
     src/sch_design_blocks.cpp
     src/decoupling_common.cpp
+    src/drawing_sheets.cpp
     src/embedded_piece.cpp
     src/project_pieces.cpp
     src/sch_drawing.cpp
@@ -204,6 +205,7 @@ add_library( core_harness_sch STATIC
     src/sch_hierarchy.cpp
     src/sch_import.cpp
     src/sch_netlist.cpp
+    src/sch_page.cpp
     src/sch_properties.cpp
     src/sch_selection.cpp
     src/sch_setup.cpp
@@ -286,6 +288,7 @@ add_library( core_harness_common STATIC
     src/autoroute_swap.cpp
     src/basics.cpp
     src/board_file_setup.cpp
+    src/board_page.cpp
     src/board_setup.cpp
     src/cleanup_edit.cpp
     src/collab.cpp

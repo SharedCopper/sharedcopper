@@ -66,6 +66,7 @@
  *   symViewerShow(v, kiid, unit, bodyStyle) -> bool, symViewerShown(v) -> JSON, symViewerSetDisplay(v, json)
  *
  * Schematic Setup (sch_setup.h): schSetup(sch) -> every page's settings, schSetupSet(sch, json) -> ops,
+ *   schPageSettings(sch, sheetPath), schPageApply(sch, json) -> ops, schPagePreview(sch, json) (sch_page.h),
  *   schEmbeddedFileAdd(sch, json) -> ops, schEmbeddedFileData(sch, name), schNetChainPotentials(sch),
  *   schNetChainCreate(sch, json) -> ops;
  *
@@ -120,6 +121,7 @@
 #include "sch_groups.h"
 #include "sch_images.h"
 #include "sch_hierarchy.h"
+#include "sch_page.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
 #include "sch_setup.h"
@@ -368,6 +370,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schSheetRename", &SHAREDCOPPER::SchSheetRename );
     emscripten::function( "schSheetSetPage", &SHAREDCOPPER::SchSheetSetPage );
     emscripten::function( "schEmbeddedFileAdd", &SHAREDCOPPER::SchEmbeddedFileAdd );
+    emscripten::function( "schPageSettings", &SHAREDCOPPER::SchPageSettings );
+    emscripten::function( "schPageApply", &SHAREDCOPPER::SchPageApply );
+    emscripten::function( "schPagePreview", &SHAREDCOPPER::SchPagePreview );
     emscripten::function( "schEmbeddedFileData", &SHAREDCOPPER::SchEmbeddedFileData );
     emscripten::function( "schNetChainPotentials", &SHAREDCOPPER::SchNetChainPotentials );
     emscripten::function( "schNetChainCreate", &SHAREDCOPPER::SchNetChainCreate );

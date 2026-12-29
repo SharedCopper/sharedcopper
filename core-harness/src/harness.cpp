@@ -7,6 +7,7 @@
  */
 
 #include "harness.h"
+#include "board_page.h"
 #include "drc_libraries.h"
 #include "headless_app.h"
 #include "design_rules.h"
@@ -95,7 +96,15 @@ int                                     g_nextHandle = 1;
 SESSION* session( int aHandle )
 {
     auto it = g_sessions.find( aHandle );
-    return it == g_sessions.end() ? nullptr : it->second.get();
+
+    if( it == g_sessions.end() )
+        return nullptr;
+
+    // Each document has a drawing sheet of its own (drawing_sheets.h): this one's is KiCad's now
+    if( BOARD* board = it->second->board.get(); board && board->GetProject() && !board->IsFootprintHolder() )
+        SHAREDCOPPER::UseDrawingSheet( SHAREDCOPPER::BoardDrawingSheet( *board ) );
+
+    return it->second.get();
 }
 
 
@@ -221,6 +230,9 @@ int SHAREDCOPPER::LoadBoard( const wxString& aPath, wxString* aError )
     }
 
     auto s = std::make_unique<SESSION>();
+
+    // (KiCad's loader reads the project's drawing sheet into the instance there is)
+    ReleaseDrawingSheet();
 
     try
     {
@@ -712,6 +724,7 @@ void SHAREDCOPPER::FreeBoard( int aHandle )
     PointEditForget( aHandle );
     ConstraintsForget( aHandle );
     SelectionForget( aHandle );
+    ForgetDrawingSheet( GetBoard( aHandle ) );
     g_sessions.erase( aHandle );
 }
 

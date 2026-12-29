@@ -61,6 +61,8 @@
  * Board Setup: the board's share of the project file (project_pieces.h, collab.h):
  *   boardProjectPieces(h) -> {"net-settings", "text-variables"}, boardProjectPieceSet(h, json) -> ops
  *   Board Setup's Embedded Files: boardEmbeddedFileAdd(h, json) -> ops, boardEmbeddedFileData(h, name);
+ *   Page Settings (board_page.h): boardPageSettings(h), boardPageApply(h, json) -> ops, boardPagePreview(h, json)
+ *   -> its SVG; drawingSheetFilesChanged() (.kicad_wks files in the documents' folders changed)
  *   The board's Properties panel (item_properties.h): boardItemProperties(h, kiidsJson),
  *   boardSetItemProperties(h, json) -> ops, boardItemPropertyKey(h, json) -> ops (fields and custom
  *   properties added, removed, renamed); Edit Text and Graphics Properties (global_edit.h):
@@ -206,6 +208,7 @@
 #include "pcb_find.h"
 #include "pcb_net_inspector.h"
 #include "pcb_inspect.h"
+#include "board_page.h"
 #include "board_render.h"
 #include "board_scene.h"
 #include "fp_models.h"
@@ -326,6 +329,15 @@ val collabSave( int aHandle ) { return saveBoardWith( aHandle, true ); }
 std::string boardProjectDir( int aHandle )
 {
     return g_paths[aHandle];
+}
+
+
+/// Drawing sheet files in the documents' folders changed: read again at the next use, and drawn again.
+void drawingSheetFilesChanged()
+{
+    SHAREDCOPPER::ReloadDrawingSheet( nullptr );
+    SHAREDCOPPER::ViewerDrawingSheetsChanged();
+    SHAREDCOPPER::SchViewerDrawingSheetsChanged();
 }
 
 
@@ -651,6 +663,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardSetupRemovals", &SHAREDCOPPER::BoardSetupRemovals );
     emscripten::function( "boardSetupStackup", &SHAREDCOPPER::BoardSetupStackup );
     emscripten::function( "boardEmbeddedFileAdd", &SHAREDCOPPER::BoardEmbeddedFileAdd );
+    emscripten::function( "boardPageSettings", &SHAREDCOPPER::BoardPageSettings );
+    emscripten::function( "boardPageApply", &SHAREDCOPPER::BoardPageApply );
+    emscripten::function( "boardPagePreview", &SHAREDCOPPER::BoardPagePreview );
+    emscripten::function( "drawingSheetFilesChanged", &drawingSheetFilesChanged );
     emscripten::function( "boardEmbeddedFileData", &SHAREDCOPPER::BoardEmbeddedFileData );
     emscripten::function( "boardEmbeddedModel", &SHAREDCOPPER::BoardEmbeddedModel );
     emscripten::function( "boardItemProperties", &SHAREDCOPPER::BoardItemProperties );

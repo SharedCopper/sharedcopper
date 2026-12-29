@@ -709,6 +709,27 @@ Click **Apply** to save the current page for everyone as one undo step (**Revert
 to Defaults** loads KiCad's defaults for that page). Changes take effect immediately in server DRC, and in a project
 **Net Classes** and **Text Variables** also update the schematic.
 
+## Page Settings
+
+Open the `⋯` (**More actions**) menu and click **Page Settings…** to set the paper, title block, and drawing sheet that
+frame the board on screen and in plots. The preview shows the page as you change it: click the preview to look closer,
+and click again to go back.
+
+- **Paper**: pick a standard size and **Landscape** or **Portrait**, or **Custom size** to enter the width and height.
+- **Drawing sheet**: the border and title block around the design. Point at one in the menu to see it on your page before
+  you choose it. The menu has KiCad's default, **None**, the drawing sheets (`.kicad_wks`) in your project, **KiCad's
+  drawing sheets** (ISO 7200 title blocks in English, German, and Greek, and GOST), and **From this computer…**.
+  A drawing sheet made for one paper size sets the paper to match.
+- **Title block**: title, date (**Today** fills it in), revision, company, and nine comments. KiCad's default drawing sheet
+  shows the first four comments.
+
+Click **OK** to save everything for everyone as one undo step. A drawing sheet from KiCad or from your computer is saved
+inside the board file, so it stays with the board when you download or share it. To delete one you no longer use, open
+**Board Setup…** and go to **Embedded Files**.
+
+A drawing sheet your project already uses in desktop KiCad works here too, in the editors, plots, and DRC. When you
+update that file in the project, open pages show the new version right away.
+
 ## Decoupling links
 
 SharedCopper draws amber dashed lines from bypass capacitors to the supply pins they decouple (brightening when

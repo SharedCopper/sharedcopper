@@ -60,6 +60,10 @@ std::string SchCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
 /// there: "erc-exclusions" (sch_erc.h) and "project-file", the whole .kicad_pro (project_file.h).
 std::string SchCollabStateOf( int aSch, const std::string& aKiid );
 
+/// The sheet files of the hierarchy, in KiCad's order, and one's path relative to the project ('/' separators).
+std::vector<SCH_SCREEN*> SchSheetFiles( SCHEMATIC& aSch );
+std::string              SchSheetFileRel( SCHEMATIC& aSch, SCH_SCREEN* aScreen );
+
 /// The project file as KiCad saves it (the ERC settings stored into it first): what the save holds
 /// for the .kicad_pro, and the "project-file" item's text.
 std::string SchProjectFileText( SCHEMATIC& aSch );

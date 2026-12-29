@@ -23,6 +23,7 @@
 #include "sch_collab.h"
 #include "sch_properties.h"
 #include "sch_erc.h"
+#include "sch_page.h"
 #include "sch_fields_table.h"
 #include "sch_symbol_edits.h"
 #include "sch_project_items.h"
@@ -1835,6 +1836,18 @@ std::string SHAREDCOPPER::SchProjectFileText( SCHEMATIC& aSch )
 }
 
 
+std::vector<SCH_SCREEN*> SHAREDCOPPER::SchSheetFiles( SCHEMATIC& aSch )
+{
+    return sheetFiles( aSch );
+}
+
+
+std::string SHAREDCOPPER::SchSheetFileRel( SCHEMATIC& aSch, SCH_SCREEN* aScreen )
+{
+    return relPath( aSch, aScreen );
+}
+
+
 std::string SHAREDCOPPER::SchCollabSave( int aSch )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
@@ -2430,6 +2443,8 @@ const std::vector<SHAREDCOPPER::SCH_PROJECT_ITEM>& SHAREDCOPPER::SchProjectItems
         setup( NET_CHAINS_KIID, "NET_CHAINS" ),
         setup( TEXT_VARIABLES_KIID, "TEXT_VARIABLES" ),
         setup( EMBEDDED_FILES_KIID, "EMBEDDED_FILES" ),
+        // Page Settings (sch_page.h)
+        setup( SCH_PAGE_KIID, "PAGE_SETTINGS" ),
     };
     return items;
 }

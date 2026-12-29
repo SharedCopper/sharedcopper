@@ -60,6 +60,9 @@ void SchViewerRefresh( int aSchHandle );
 /// (RefreshProjectSettings()).
 void SchViewerSettingsChanged( int aSchHandle );
 
+/// Drawing sheet files changed (drawing_sheets.h): every schematic's viewers draw theirs again.
+void SchViewerDrawingSheetsChanged();
+
 /// The decoupling links changed without a schematic edit (the project's board changed, or another
 /// board was attached; sch_decoupling.h): the viewers draw them again.
 void SchViewerDecouplingChanged( int aSchHandle );

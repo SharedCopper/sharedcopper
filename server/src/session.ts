@@ -234,6 +234,7 @@ export class DocSession {
   /** Called after each accepted group (onChange). */
   private readonly changeListeners: ((seq: number) => void)[] = [];
   private readonly libraries: () => Promise<Pick<DrcJob, "libraries" | "orgLibraries">>;
+  private readonly sheets: () => Promise<Record<string, Uint8Array>>;
   /** Closed or deleted: the document is freed; late messages and job results are dropped. */
   private closed = false;
   /** Jobs running on the document now (DRC, ERC, fill, exports), and when the last one ended (ms
@@ -266,6 +267,8 @@ export class DocSession {
     /** A board: the footprint library tables and libraries of its project and its organization now, by path (DRC compares
      *  footprints with them). */
     libraries?: () => Promise<Pick<DrcJob, "libraries" | "orgLibraries">>;
+    /** A board: its project's drawing sheets (.kicad_wks) now, by path. */
+    sheets?: () => Promise<Record<string, Uint8Array>>;
     /** The current seq of another open document, for groups that name their source (undefined if
      *  that document is unknown or not open). */
     seqOf?: (doc: string) => number | undefined;
@@ -273,6 +276,7 @@ export class DocSession {
   }) {
     this.seqOf = opts.seqOf ?? (() => undefined);
     this.libraries = opts.libraries ?? (async () => ({}));
+    this.sheets = opts.sheets ?? (async () => ({}));
     this.core = opts.core;
     this.model = opts.model ?? new BoardModel(opts.core, opts.pro);
     this.id = opts.id;
@@ -887,10 +891,10 @@ export class DocSession {
       let seq = this.seq;
       this.broadcast({ t: "job", jid, kind: "drc", status: "running", by, seq });
       try {
-        const libraries = await this.libraries();
+        const [libraries, sheets] = await Promise.all([this.libraries(), this.sheets()]);
         if (this.closed) throw new Error("the board was closed");
         seq = this.seq;
-        const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq, ...libraries });
+        const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq, ...libraries, sheets });
         if (!this.lastDrc || result.seq >= this.lastDrc.seq) this.lastDrc = result;
         this.broadcast({ t: "job", jid, kind: "drc", status: "done", by, seq, result });
         return result;
@@ -909,7 +913,8 @@ export class DocSession {
     if (!(this.model instanceof BoardModel)) throw Object.assign(new Error("not a board"), { status: 400 });
     const seq = this.seq;
     const pcb = this.model.save(this.h);
-    const r = await this.job(() => this.jobs.pcbExport({ pcb, pro: this.pro, stem: this.name, command, options }));
+    const { pro } = this;
+    const r = await this.job(async () => this.jobs.pcbExport({ pcb, pro, stem: this.name, command, options, sheets: await this.sheets() }));
     return { ...r, seq };
   }
 
