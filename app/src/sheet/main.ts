@@ -90,7 +90,7 @@ function pickFile(accept: string): Promise<File | null> {
 
 async function open() {
   const at = parseDrawingSheetPage(location.pathname);
-  if (!at) throw new Error("This address isn't a drawing sheet's.");
+  if (!at) throw new Error("This address isn't a drawing sheet's. Open one from Page Settings in a board or schematic.");
   const ready = startCore(client, "kicad-web-core").then(() => loading.finish("start"));
   // (Whichever fails first is what the page says; the other mustn't be an unhandled rejection)
   ready.catch(() => {});
@@ -100,6 +100,9 @@ async function open() {
   const link = (text: string, href: string) => h("a", { className: "repo-crumb", href, text });
   const sep = () => h("span", { className: "repo-crumb-sep", "aria-hidden": "true", text: "/" });
   $("repo-crumbs").replaceChildren(link(repo.org, `/${encodeURIComponent(repo.org)}`), sep(), link(repo.name, repo.projects.find((p) => p.id === found.project)?.url ?? repo.url), sep());
+  const back = $<HTMLAnchorElement>("back");
+  back.href = $("repo-crumbs").querySelector<HTMLAnchorElement>("a:last-of-type")!.href;
+  back.hidden = false;
   $("library-name").textContent = name;
   document.title = `${name} · ${repo.name} · SharedCopper`;
   loading.details({ name });
@@ -158,7 +161,7 @@ async function open() {
         again = false;
         const d = await draw({});
         if (d.ok) paint(d);
-        else status(d.error ?? "The page could not be drawn.");
+        else status(d.error ?? "Couldn't draw the page.");
       }
     })().finally(() => (painting = null)));
   };
@@ -200,6 +203,33 @@ async function open() {
   };
   const nm = (b: Box) => b.map((v) => Math.round(v * NM)) as Box;
 
+  // On a phone, one at a time under the page: the items, the properties, or the history
+  type Pane = "items" | "properties" | "history";
+  const showPane = (pane: Pane) => {
+    panes.set(pane);
+    document.querySelector<HTMLElement>(".lib-layout")!.dataset.pane = pane;
+    if (pane === "history") $<HTMLDetailsElement>("history").open = true;
+  };
+  const panes = new Segmented<Pane>("Under the page", [["items", "Items"], ["properties", "Properties"], ["history", "History"]], "items", showPane);
+  $("panes").append(panes.el);
+  showPane("items");
+  /** Items are being picked in the list, which stays. */
+  let listing = false;
+  const focusPanel = () => {
+    showPane("properties");
+    panel.focus();
+  };
+
+  /** Where the pointer is, measured from the corner the grid starts from. */
+  const showPointer = () => {
+    const p = tools.pointer;
+    const box = tools.shapeSize;
+    const [, corner] = CORNERS.find(([c]) => c === tools.corner)!;
+    const from = p && pointAt(p, tools.corner, tools.within);
+    const mm = (v: number) => v.toFixed(2);
+    $("pointer-at").textContent = !from ? "" : box ? `${mm(box.w)} × ${mm(box.h)} mm` : `X ${mm(from.x)}, Y ${mm(from.y)} mm from the ${corner.toLowerCase()}`;
+  };
+
   const tools: SheetTools = new SheetTools({
     view,
     editable,
@@ -209,6 +239,7 @@ async function open() {
     onSelection: () => {
       showSelection();
       list.reveal();
+      if (tools.selection.length && !listing) showPane("properties");
     },
     onTool: () => {
       bar.sync(tools.tool);
@@ -216,15 +247,18 @@ async function open() {
       hint();
     },
     onPointer: (p) => {
-      const box = tools.shapeSize;
-      const [, corner] = CORNERS.find(([c]) => c === tools.corner)!;
-      const from = p && pointAt(p, tools.corner, tools.within);
-      const mm = (v: number) => v.toFixed(2);
-      $("pointer-at").textContent = !from ? "" : box ? `${mm(box.w)} × ${mm(box.h)} mm` : `X ${mm(from.x)}, Y ${mm(from.y)} mm from the ${corner.toLowerCase()}`;
+      showPointer();
       presence({ cursor: p && { x: Math.round(p.x * NM), y: Math.round(p.y * NM) } }, true);
     },
     onMoving: (d) => presence({ drag: d && { kiids: d.kiids, bbox: nm(d.box), dx: Math.round(d.dx * NM), dy: Math.round(d.dy * NM) } }, !!d),
-    onEditText: () => panel.editText(),
+    onGrid: (step) => {
+      showGrid();
+      status(`Grid: ${step} mm`);
+    },
+    onEditText: () => {
+      showPane("properties");
+      panel.editText();
+    },
     onMenu: (e, under) => contextMenu(e, under),
     status,
   });
@@ -250,8 +284,10 @@ async function open() {
     count: $("part-count"),
     empty: $("parts-empty"),
     onSelect: (kiids, last) => {
+      listing = true;
       tools.setTool("");
       tools.select(kiids);
+      listing = false;
       const item = painted.items.find((i) => i.kiid === last);
       const box = item?.shown && boxAround(item.copies.map((c) => c.box));
       if (box) view.reveal(box);
@@ -299,6 +335,7 @@ async function open() {
     const { selected, selection } = tools;
     list.show(painted.items, selection);
     panel.show(selected, painted.setup);
+    showPointer();
     const boxes = selected.filter((i) => i.shown).flatMap((i) => i.copies.map((c) => nm(c.box)));
     const now = JSON.stringify([selection, boxes]);
     if (now === boxesTold) return;
@@ -328,7 +365,7 @@ async function open() {
   };
   const paste = async (text?: string) => {
     if (!editable()) return;
-    const items = await read(await clipboard.read(text), "There is nothing from a drawing sheet to paste.");
+    const items = await read(await clipboard.read(text), "Nothing to paste here. Copy items from a drawing sheet, or an image, first.");
     if (items) await tools.place(items);
   };
   const duplicate = async () => {
@@ -387,9 +424,9 @@ async function open() {
         { tool: "text", label: "Add Text", icon: "text" },
       ],
       [
-        { tool: "image", label: "Add an Image…", icon: "image" },
+        { tool: "image", label: "Add Image…", icon: "image" },
         { tool: "importGraphics", label: "Import Graphics…", key: "Ctrl+Shift+F", icon: "importGraphics" },
-        { tool: "append", label: "Add Another Drawing Sheet's Items…", icon: "sheet" },
+        { tool: "append", label: "Append Drawing Sheet…", icon: "sheet" },
       ],
     ],
     stage,
@@ -431,7 +468,7 @@ async function open() {
   const pageBtn = h("button", { type: "button", "aria-haspopup": "dialog", onclick: () => openPageDialog(choices, page, takePage) });
   pageBtn.dataset.control = "page";
   const showPage = () => {
-    pageBtn.textContent = `${pageName(page)}…`;
+    pageBtn.textContent = `Preview: ${pageName(page)}…`;
     pageBtn.setAttribute("aria-label", `Preview page: ${pageName(page)}`);
   };
   const takePage = (now: PageState) => {
@@ -442,7 +479,9 @@ async function open() {
     void refresh().then(() => resized && view.fit());
   };
   showPage();
-  const gridBtn = h("button", { type: "button", "aria-haspopup": "menu", text: "Grid" });
+  const gridBtn = h("button", { type: "button", "aria-haspopup": "menu" });
+  const showGrid = () => (gridBtn.textContent = `Grid: ${tools.grid} mm`);
+  showGrid();
   gridBtn.addEventListener("click", () => {
     const r = gridBtn.getBoundingClientRect();
     menu.open({
@@ -473,7 +512,7 @@ async function open() {
       items,
       onChoose: (id) => {
         if (id.startsWith("select:")) return tools.select([id.slice(7)]);
-        const act: Record<string, () => unknown> = { move: () => tools.move(), properties: () => panel.focus(), cut, copy, paste, duplicate, delete: () => tools.remove(), all: () => tools.selectAll(), fit: () => view.fit() };
+        const act: Record<string, () => unknown> = { move: () => tools.move(), properties: focusPanel, cut, copy, paste, duplicate, delete: () => tools.remove(), all: () => tools.selectAll(), fit: () => view.fit() };
         void act[id]?.();
       },
     });
@@ -517,7 +556,7 @@ async function open() {
     }
     if (e.key === "?") does(openShortcuts);
     else if (e.key === "Home") does(() => view.fit());
-    else if (k === "e" && !e.altKey) does(() => panel.focus());
+    else if (k === "e" && !e.altKey) does(focusPanel);
     else if (tools.key(e)) e.preventDefault();
   });
   // (Ctrl+V: the browser's paste event carries what is on the clipboard, with no permission needed)
@@ -537,7 +576,7 @@ async function open() {
     if (/\.kicad_wks$/i.test(file.name)) void append(file);
     else if (/\.(dxf|svg)$/i.test(file.name)) void importDialog.open().then(() => importDialog.choose(file));
     else if (file.type.startsWith("image/")) void placeImage(file);
-    else status(`${file.name} isn't an image, a drawing, or a drawing sheet.`);
+    else status(`Can't use ${file.name} here. Drop a PNG, JPEG, BMP, GIF, DXF, SVG, or .kicad_wks file.`);
   });
 
   // ---- The session

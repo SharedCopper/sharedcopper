@@ -240,8 +240,8 @@ Click **Page Settings** in the schematic toolbar to set the paper and title bloc
 drawing sheet of the whole schematic. It works like the board's
 [Page Settings](board-editor.md#page-settings), including the live preview.
 
-In a schematic with several sheets, each field has a button to **use it on every sheet**. Turn it on for the company
-name, for example, and **OK** changes that field on every sheet, while the title changes only on this one.
+In a schematic with several sheets, the paper and each title block field have a button under **All sheets**. Turn it on for
+the company name, for example, and **OK** changes that field on every sheet, while the title changes only on this one.
 
 ## Find and Replace and Net Navigator
 

@@ -104,7 +104,7 @@ export class SheetList {
       if (row.dataset.type !== i.state.type) icon.innerHTML = iconSvg(ICONS[i.state.type]);
       row.dataset.type = i.state.type;
       const { page } = i.state;
-      const where = page === "first" ? "First page only" : page === "later" ? "Not on the first page" : "";
+      const where = page === "first" ? "First page only" : page === "later" ? "Other pages only" : "";
       if (what.textContent !== d.what) what.textContent = d.what;
       detail.textContent = [d.detail, where].filter(Boolean).join(" · ");
       row.classList.toggle("elsewhere", !i.shown);
@@ -115,6 +115,6 @@ export class SheetList {
     if (focused && !list.contains(document.activeElement) && this.at) this.rows.get(this.at)?.focus();
     count.textContent = words.length ? `${shown.length} of ${this.items.length}` : `${this.items.length} item${this.items.length === 1 ? "" : "s"}`;
     empty.hidden = shown.length > 0;
-    empty.textContent = this.items.length ? "Nothing matches the filter." : "Nothing on this drawing sheet yet. Draw a line or a rectangle, or add a text.";
+    empty.textContent = this.items.length ? "Nothing matches the filter." : "Nothing on this drawing sheet yet. Draw a line or rectangle, or add text.";
   }
 }

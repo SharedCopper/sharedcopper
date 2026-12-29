@@ -31,6 +31,7 @@ export interface SheetToolsDeps {
   redraw(): void;
   onSelection(): void;
   onTool(): void;
+  onGrid(step: number): void;
   /** The pointer is at a point of the page (null: gone), and what is dragged is @a drag off its place. */
   onPointer(p: Point | null): void;
   onMoving(drag: { kiids: string[]; box: Box; dx: number; dy: number } | null): void;
@@ -149,7 +150,7 @@ export class SheetTools implements SheetInput {
   setGrid(step: number) {
     this.grid = step;
     this.showGrid();
-    this.d.status(`Grid: ${step} mm`);
+    this.d.onGrid(step);
   }
 
   private step(e?: { shiftKey: boolean } | null) {
@@ -668,6 +669,16 @@ export class SheetTools implements SheetInput {
     ctx.save();
     ctx.strokeStyle = ctx.fillStyle = accent;
     ctx.lineJoin = "round";
+    // Where the coordinates shown start
+    const zero = css(placeOf({ x: 0, y: 0, corner: this.corner }, this.frame));
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(zero.x, zero.y, 4, 0, Math.PI * 2);
+    ctx.moveTo(zero.x - 8, zero.y);
+    ctx.lineTo(zero.x + 8, zero.y);
+    ctx.moveTo(zero.x, zero.y - 8);
+    ctx.lineTo(zero.x, zero.y + 8);
+    ctx.stroke();
     const outline = (item: SheetDrawnItem, dx = 0, dy = 0) => {
       const { type } = item.state;
       for (const { x, y, box } of item.copies) {

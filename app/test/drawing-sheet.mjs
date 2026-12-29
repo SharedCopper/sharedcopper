@@ -12,7 +12,7 @@
 //   D8  the pointer says what a click does
 //   D9  the history: an older version comes back, and one undo takes it away; the project's file has the edits
 //   D10 watching only: everything shown, and nothing to change it with
-//   D11 phone width (390 px): the canvas, the list, and the properties fit
+//   D11 phone width (390 px): the canvas, and under it the list, the properties, or the history
 //
 //   node drawing-sheet.mjs <library-editor.mjs's arguments>
 import { join } from "node:path";
@@ -296,7 +296,7 @@ try {
       const [chooser] = await Promise.all([alice.page.waitForEvent("filechooser"), tool(alice, label)]);
       await chooser.setFiles(f);
     };
-    await file("Add an Image", { name: "logo.png", mimeType: "image/png", buffer: PNG });
+    await file("Add Image", { name: "logo.png", mimeType: "image/png", buffer: PNG });
     await until(() => ev(alice, () => window.sharedcopperSheet.tools.placingNow), 5000);
     await click(alice, 200, 100);
     await settled(alice, bob);
@@ -307,7 +307,7 @@ try {
     const scaled = (await added()).at(-1);
     const there = await until(() => ev(bob, () => document.querySelector(".sheet-canvas image")?.getAttribute("href")?.startsWith("blob:")), 5000);
     // Another drawing sheet's items, where they are there
-    await file("Add Another Drawing Sheet", { name: "other.kicad_wks", mimeType: "text/plain", buffer: Buffer.from(OTHER) });
+    await file("Append Drawing Sheet", { name: "other.kicad_wks", mimeType: "text/plain", buffer: Buffer.from(OTHER) });
     await until(async () => /^Added 2 items/.test(await status(alice)), 5000);
     await settled(alice);
     const more = (await added()).slice(-2);
@@ -397,7 +397,7 @@ try {
     await alice.page.waitForFunction(() => window.sharedcopperSheet, null, { timeout: 60000 });
     step(
       "D7 the other pages, texts with their variables, and another paper to try it on, which this browser keeps",
-      { other: other.rev === false && other.ticks === true && other.row.includes("elsewhere"), variables: !!variables, portrait: portrait === "true", size: !!size, longer, kept: near(kept?.width, 297, 0.1) && near(kept.height, 420, 0.1), label: label === "A3 portrait…", unedited: (await seq(alice)) === seqBefore },
+      { other: other.rev === false && other.ticks === true && other.row.includes("elsewhere"), variables: !!variables, portrait: portrait === "true", size: !!size, longer, kept: near(kept?.width, 297, 0.1) && near(kept.height, 420, 0.1), label: label === "Preview: A3 portrait…", unedited: (await seq(alice)) === seqBefore },
       { other, value, size, kept, label },
     );
   }
@@ -473,8 +473,14 @@ try {
     await phone.page.locator("#parts [role=option]").nth(2).tap();
     await sleep(300);
     await shot(phone, "phone-item");
+    const pane = () => ev(phone, () => ["parts", "item-info", "history"].filter((id) => document.getElementById(id).getBoundingClientRect().height > 100).join());
+    const listed = await pane();
+    await phone.page.click('#panes [data-value="properties"]');
+    const chosen = await pane();
+    await shot(phone, "phone-properties");
+    const back = await phone.page.locator("#back").isVisible();
     const s = await ev(phone, () => ({ page: document.documentElement.scrollWidth, canvas: document.getElementById("canvas").getBoundingClientRect().height, panel: document.getElementById("item-info").scrollWidth - document.getElementById("item-info").clientWidth }));
-    step("D11 phone width (390 px): the canvas, the list, and the properties fit", { page: s.page <= 390, canvas: s.canvas > 150, panel: s.panel <= 0 }, s);
+    step("D11 phone width (390 px): the canvas, and under it the list or the properties", { listed: listed === "parts", chosen: chosen === "item-info", back, page: s.page <= 390, canvas: s.canvas > 150, panel: s.panel <= 0 }, s);
   }
   step("no page errors", { none: pageErrors.length === 0 }, { pageErrors });
 } catch (e) {

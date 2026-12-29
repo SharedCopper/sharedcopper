@@ -49,7 +49,7 @@ export class OutlinesDialog {
     this.layer = undefined;
     if (this.target === "board") {
       const d = await client.request("sharedcopper.edit.v1.ReferenceImageProperties", { kiid });
-      if (!d.ok) return status(d.error ?? "Could not open Convert to Outlines.");
+      if (!d.ok) return status(d.error ?? "Couldn't open Convert to Outlines.");
       this.layer = d.controls.layer;
       parts.push(fieldset("Layer", row(this.layers(d.layers))));
     }
@@ -96,11 +96,11 @@ export class OutlinesDialog {
         : client.request("sharedcopper.schedit.v1.ImageToOutlines", request),
     );
     if (!r.ok) {
-      this.shell.error.textContent = r.error ?? "Could not convert the image.";
+      this.shell.error.textContent = r.error ?? "Couldn't convert the image.";
       return false;
     }
     await select(r.kiids ?? []);
-    status([`Added ${r.count} ${r.count === 1 ? "shape" : "shapes"}.`, r.warnings].filter(Boolean).join(" "));
+    status([`Converted the image to ${r.count} ${r.count === 1 ? "shape" : "shapes"}.`, r.warnings].filter(Boolean).join(" "));
     return true;
   }
 }

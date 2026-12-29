@@ -47,7 +47,9 @@ export function openPageDialog(choices: SheetChoices, page: PageState, onChange:
       const v = e.value();
       const mm = (v ?? 0) / NM;
       if (!("width" in state.paper)) return;
-      if (v === null || mm < choices.minSize || mm > choices.maxSize) return e.input.setAttribute("aria-invalid", "true");
+      const fits = v !== null && mm >= choices.minSize && mm <= choices.maxSize;
+      shell.error.textContent = fits ? "" : `Enter a size from ${choices.minSize} to ${choices.maxSize} mm.`;
+      if (!fits) return e.input.setAttribute("aria-invalid", "true");
       state.paper = { ...state.paper, [which]: mm };
       onChange(structuredClone(state));
     });
@@ -67,6 +69,7 @@ export function openPageDialog(choices: SheetChoices, page: PageState, onChange:
     } else orientation.set(p.portrait ? "portrait" : "landscape");
   };
   const changed = () => {
+    shell.error.textContent = "";
     sync();
     onChange(structuredClone(state));
   };
@@ -80,7 +83,7 @@ export function openPageDialog(choices: SheetChoices, page: PageState, onChange:
       items: [
         ...choices.papers.map((p) => ({ id: p.type, label: paperName(p.type), key: `${+(portrait ? p.height : p.width).toFixed(1)} × ${+(portrait ? p.width : p.height).toFixed(1)} mm`, accel: "", icon: state.paper.type === p.type ? ("check" as const) : undefined })),
         "separator",
-        { id: "User", label: "Custom size", icon: state.paper.type === "User" ? "check" : undefined },
+        { id: "User", label: "Custom Size", icon: state.paper.type === "User" ? "check" : undefined },
       ],
       onChoose: (type) => {
         const was = choices.papers.find((p) => p.type === state.paper.type) ?? choices.papers[0];
@@ -101,8 +104,8 @@ export function openPageDialog(choices: SheetChoices, page: PageState, onChange:
   });
   sync();
   shell.body.append(
-    h("p", { className: "dlg-note", text: "Try the drawing sheet with another paper or title block. Nothing here is saved in the drawing sheet: a board or schematic has its own in Page Settings." }),
-    h("div", { className: "page-row" }, paper, orientation.el),
+    h("p", { className: "dlg-note", text: "Try the drawing sheet with a different paper size or title block. Nothing here is saved in the drawing sheet: each board or schematic has its own in Page Settings." }),
+    h("div", { className: "page-row sheet-page-field" }, h("span", { "aria-hidden": "true", text: "Paper" }), paper, orientation.el),
     custom,
     h("div", { className: "sheet-page-fields" }, ...fields),
   );

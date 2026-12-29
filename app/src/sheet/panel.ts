@@ -109,6 +109,10 @@ export class SheetPanel {
     return there.length ? h("fieldset", { className: "sheet-group" }, h("legend", { text: title }), ...there) : null;
   }
 
+  private hint(text: string) {
+    return h("p", { className: "sheet-hint", text });
+  }
+
   private pair(...children: (HTMLElement | null)[]) {
     const there = children.filter((c) => c !== null);
     return there.length ? h("div", { className: "sheet-pair" }, ...there) : null;
@@ -187,11 +191,12 @@ export class SheetPanel {
     this.fields.push(() => this.typed !== mine && sync());
   }
 
-  private number(label: string, kind: EntryKind, get: () => number | undefined, set: (v: number) => SheetPatches, control: string, unit?: string) {
-    const e = new Entry(label, kind, 0, { unit });
+  private number(label: string, kind: EntryKind, get: () => number | undefined, set: (v: number) => SheetPatches, control: string, matters?: () => boolean) {
+    const e = new Entry(label, kind, 0);
     const { input } = e;
     input.dataset.control = control;
     e.disabled = !this.d.editable();
+    if (matters) this.fields.push(() => (e.disabled = !this.d.editable() || !matters()));
     const f = kind === "length" ? NM : 1;
     const value = () => {
       if (!input.value.trim()) return null;
@@ -217,9 +222,9 @@ export class SheetPanel {
     return e.el;
   }
 
-  private itemNumber(label: string, kind: EntryKind, key: keyof SheetItemState, control: string = key) {
+  private itemNumber(label: string, kind: EntryKind, key: keyof SheetItemState, matters?: () => boolean) {
     if (!this.has(key)) return null;
-    return this.number(label, kind, () => this.common((i) => i.state[key] as number), (v) => this.patches(v, () => ({ [key]: v })), control);
+    return this.number(label, kind, () => this.common((i) => i.state[key] as number), (v) => this.patches(v, () => ({ [key]: v })), key, matters);
   }
 
   /** @a set: a click is the edit. */
@@ -281,21 +286,28 @@ export class SheetPanel {
     const n = this.items.length;
     const title = n > 1 ? `${n} ${types.size === 1 ? `${NOUN[this.items[0].state.type].toLowerCase()}s` : "items"}` : NOUN[this.items[0].state.type];
     const step = this.has("labelStep");
+    const text = types.size === 1 && types.has("text");
+    // (A step means something from the second one on, also while the count is typed: Tab goes there)
+    const repeat = this.itemNumber("Count", "count", "repeat");
+    const count = repeat?.querySelector("input");
+    const repeats = () => this.items.some((i) => (i.state.repeat ?? 1) > 1) || Number(count?.value) > 1;
+    count?.addEventListener("input", () => this.fields.forEach((sync) => sync()));
     const parts = [
       this.itemHead(title),
-      types.size === 1 && types.has("text") ? this.textFields() : null,
+      text ? this.textFields() : null,
       this.point(this.has("end") ? "Start" : types.has("bitmap") && types.size === 1 ? "Center" : "Position", "start"),
       this.point("End", "end"),
       this.group("Size", ...this.imageSize()),
       this.group(
         "Style",
-        types.size === 1 && types.has("text") ? null : this.pair(this.itemNumber("Line width", "length", "lineWidth"), this.itemNumber("Rotation", "angle", "rotation")),
+        text ? null : this.pair(this.itemNumber("Line width", "length", "lineWidth"), this.itemNumber("Rotation", "angle", "rotation")),
+        !text && this.has("lineWidth") ? this.hint("A line width of 0 is the drawing sheet's default.") : null,
       ),
-      this.group("Show on", this.itemChoice("Show on", [["all", "All pages"], ["first", "First only"], ["later", "Not first"]], "page", false)),
+      this.group("Show on", this.itemChoice("Show on", [["all", "All pages"], ["first", "First page"], ["later", "Other pages"]], "page", false)),
       this.group(
         "Repeat",
-        this.pair(this.itemNumber("Count", "count", "repeat"), step ? this.itemNumber("Add to number", "count", "labelStep") : null),
-        this.pair(this.itemNumber("Step X", "length", "stepX"), this.itemNumber("Step Y", "length", "stepY")),
+        this.pair(repeat, step ? this.itemNumber("Increment by", "count", "labelStep", repeats) : null),
+        this.pair(this.itemNumber("Step X", "length", "stepX", repeats), this.itemNumber("Step Y", "length", "stepY", repeats)),
       ),
       this.group("Comment", this.comment()),
     ];
@@ -311,7 +323,7 @@ export class SheetPanel {
       attachTooltip(b, label, head);
     };
     if (this.d.editable()) {
-      if (this.items.some((i) => i.state.rotation !== undefined)) icon("rotateCcw", "Rotate 90°", () => this.d.rotate());
+      if (this.has("rotation")) icon("rotateCcw", "Rotate 90°", () => this.d.rotate());
       icon("duplicate", "Duplicate", () => this.d.duplicate());
       icon("trash", "Delete", () => this.d.remove());
     }
@@ -365,32 +377,33 @@ export class SheetPanel {
     const says = h("span");
     color.append(chip, says);
     color.addEventListener("click", () => {
-      this.colors ??= new NetColorDialog({ id: "sheet-text-color", clearable: true, clear: "Default color" });
+      this.colors ??= new NetColorDialog({ id: "sheet-text-color", clearable: true, clear: "Default Color" });
       const now = this.common((i) => i.state.color!);
       this.colors.open("Text Color", now || undefined, (c) => this.d.commit(this.patches(c, () => ({ color: c ?? "" }))));
     });
     this.fields.push(() => {
       const c = this.common((i) => i.state.color!);
       chip.style.background = c || "";
-      says.textContent = c === undefined ? MIXED : c ? c : "Default color";
+      says.textContent = c === undefined ? MIXED : c ? c : "Default color…";
       color.setAttribute("aria-label", `Text color: ${says.textContent}`);
     });
     return h(
       "div",
       { className: "sheet-text-fields" },
-      this.group("Text", text, variable),
+      h("div", { className: "sheet-group" }, text, variable),
       this.group(
         "Font",
         font,
         this.pair(this.itemNumber("Width", "length", "width"), this.itemNumber("Height", "length", "height")),
-        this.pair(this.itemNumber("Thickness", "length", "lineWidth"), this.itemNumber("Rotation", "angle", "rotation")),
-        h("p", { className: "sheet-hint", text: "0 is the sheet's default." }),
+        this.pair(this.itemNumber("Thickness", "length", "lineWidth")),
+        this.hint("0 is the drawing sheet's default."),
         h("div", { className: "sheet-switches" }, this.toggle("Bold", "bold"), this.toggle("Italic", "italic")),
         this.itemChoice("Horizontal alignment", [["left", "Left"], ["center", "Center"], ["right", "Right"]], "h", false),
         this.itemChoice("Vertical alignment", [["top", "Top"], ["center", "Middle"], ["bottom", "Bottom"]], "v", false),
+        this.pair(this.itemNumber("Rotation", "angle", "rotation")),
         color,
       ),
-      this.group("Shrink to fit", this.pair(this.itemNumber("Maximum width", "length", "maxWidth"), this.itemNumber("Maximum height", "length", "maxHeight")), h("p", { className: "sheet-hint", text: "0 is no limit." })),
+      this.group("Shrink to fit", this.pair(this.itemNumber("Maximum width", "length", "maxWidth"), this.itemNumber("Maximum height", "length", "maxHeight")), this.hint("0 is no limit.")),
     );
   }
 

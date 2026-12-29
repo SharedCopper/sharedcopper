@@ -785,28 +785,6 @@ button.lib-layer-name[aria-pressed="true"] {
   border-color: var(--accent);
 }
 
-/* (A long page: OK, and what it refused, stay in view) */
-.symbol-properties-dialog .dlg-actions,
-.symbol-properties-dialog .dlg-error:not(:empty) {
-  position: sticky;
-  bottom: -16px;
-  z-index: 2;
-  padding: 8px 0 16px;
-  margin-bottom: -16px;
-  border-top: 1px solid var(--border);
-  background: var(--panel);
-}
-
-.symbol-properties-dialog .dlg-error:not(:empty) + .dlg-actions {
-  border-top: 0;
-}
-
-.symbol-properties-dialog .dlg-error:not(:empty) {
-  bottom: 40px;
-  margin-bottom: 0;
-  padding: 8px 0;
-}
-
 .footprint-properties-dialog .dlg-row > * {
   flex: 1 1 0;
   min-width: 0;

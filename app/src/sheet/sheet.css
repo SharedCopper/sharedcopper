@@ -275,6 +275,11 @@
   color: var(--muted);
 }
 
+.sheet-panes,
+.sheet-back {
+  display: none;
+}
+
 .sheet-page-field > input {
   flex: 1 1 auto;
 }
@@ -292,6 +297,45 @@
 
 @media (max-width: 760px) {
   .statusbar #pointer-at {
+    display: none;
+  }
+
+  /* The page, and under it one of the three */
+  .lib-stage + .sheet-panes,
+  .sheet-back:not([hidden]) {
+    display: flex;
+  }
+
+  .lib-layout:has(> .sheet-panes) {
+    grid-template-rows: minmax(0, 6fr) auto minmax(0, 5fr);
+  }
+
+  .sheet-panes {
+    grid-row: 2;
+    justify-content: center;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+
+  .sheet-panes .segmented,
+  .sheet-panes .segmented button {
+    flex: 1 1 auto;
+  }
+
+  .lib-layout[data-pane] > .lib-side {
+    grid-row: 3;
+    border-top: 0;
+  }
+
+  .lib-layout[data-pane="items"] > .lib-panel,
+  .lib-layout:is([data-pane="properties"], [data-pane="history"]) > .lib-side:first-child,
+  .lib-layout[data-pane="properties"] .lib-history,
+  .lib-layout[data-pane="history"] .sheet-panel {
+    display: none;
+  }
+
+  .lib-failed .sheet-panes {
     display: none;
   }
 }

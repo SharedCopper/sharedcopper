@@ -164,6 +164,7 @@ export const ICONS = {
   chevronDown: line("M4 6l4 4 4-4"),
   chevronLeft: line("M10 4 6 8l4 4"),
   chevronRight: line("M6 4l4 4-4 4"),
+  newTab: line("M7 3.5H4.2a1 1 0 0 0-1 1v7.3a1 1 0 0 0 1 1h7.3a1 1 0 0 0 1-1V9M9.6 2.8h3.6v3.6M13 3 7.8 8.2"),
   arrowUp: line("M8 13V3.2M3.8 7.4 8 3.2l4.2 4.2"),
   arrowDown: line("M8 3v9.8M3.8 8.6 8 12.8l4.2-4.2"),
   toTop: line("M3.5 2.8h9M8 13.4V6M4.4 9.4 8 5.8l3.6 3.6"),

@@ -541,7 +541,7 @@ applied when you click **OK**. Drag a selected image's corner handles to scale i
 
 To turn an image into shapes, right-click it and choose **Convert to Outlines…**. The image is reduced to black and
 white, as the preview shows, and its black areas become filled polygons where the image was, in one group on the
-**Layer** you choose. Move **Black / white threshold** to choose what counts as black, or turn on **Invert colors** to
+**Layer** you choose. Move **Threshold** to choose what counts as black, or turn on **Invert colors** to
 trace the light areas instead. The shapes replace the image; undo brings it back. To trace an image that isn't on the
 board, use [Import Graphics](#importing-graphics).
 
@@ -552,23 +552,23 @@ circles, and polygons. It reads DXF and SVG drawings, and PNG, JPEG, BMP, and GI
 the dialog. Your browser reads it; the file is not uploaded or stored, and only the imported shapes are added to the
 board.
 
-- **Size**: set **Import scale**, or **Imported width** or **Imported height**, which keep the aspect ratio. A DXF file
-  also has **DXF default line width** and **DXF default units**.
 - **Image**: an image is reduced to black and white, and its black areas become filled polygons, as the preview shows.
-  Move **Black / white threshold** to choose what counts as black, or turn on **Invert colors** to trace the light areas
-  instead. Turn off **Keep height / width ratio** to stretch the image.
+  Move **Threshold** to choose what counts as black, or turn on **Invert colors** to trace the light areas instead.
+- **Size**: set **Import scale**, or **Imported width** or **Imported height**, which keep the aspect ratio. To stretch an
+  image, turn off **Keep aspect ratio**. A DXF file also has **DXF default line width** and **DXF default units**.
 - **Layers**: choose the **Current layer**, a **Single layer**, or, for a DXF file, **Map layers** to assign each of its
   layers to a board layer (set a layer to **Not imported** to skip it).
-- **Options**: **Group imported items** puts the graphics in one group, and **Fix discontinuities** joins endpoints
-  closer than **Tolerance**.
+- **Options**: **Group imported items** puts the graphics in one group, and, for a drawing, **Fix discontinuities** joins
+  endpoints closer than **Tolerance**.
 
 After **OK**, the graphics follow the pointer; click to place them (press `Esc` to cancel). Turn on **Place at** to
 place them at once at **X** and **Y** from the **Page origin**, the **Drill/place file origin**, or the **Grid
 origin**. Placing them is one undo step.
 
 Import Graphics works the same way in the [footprint editor](libraries.md#draw-in-a-footprint), and, without the
-layers, in the [symbol editor](libraries.md#draw-and-edit-graphics) and on
-[schematics](schematic-editor.md#drawing-wires-buses-labels-and-graphics).
+layers, on [schematics](schematic-editor.md#drawing-wires-buses-labels-and-graphics). In the
+[symbol editor](libraries.md#draw-and-edit-graphics) and the [drawing sheet editor](drawing-sheets.md) it has no
+**Options** either.
 
 ### Board outline from a courtyard
 
@@ -715,13 +715,13 @@ Open the `⋯` (**More actions**) menu and click **Page Settings…** to set the
 frame the board on screen and in plots. The preview shows the page as you change it: click the preview to look closer,
 and click again to go back.
 
-- **Paper**: pick a standard size and **Landscape** or **Portrait**, or **Custom size** to enter the width and height.
+- **Paper**: pick a standard size and **Landscape** or **Portrait**, or **Custom Size** to enter the width and height.
 - **Drawing sheet**: the border and title block around the design. Point at one in the menu to see it on your page before
-  you choose it. The menu has KiCad's default, **None**, the drawing sheets (`.kicad_wks`) in your project, **KiCad's
-  drawing sheets** (ISO 7200 title blocks in English, German, and Greek, and GOST), and **From this computer…**.
-  A drawing sheet made for one paper size sets the paper to match.
-  In a project, **Edit** opens one of the project's own in the [drawing sheet editor](drawing-sheets.md), and **Edit a
-  Copy…** first makes any other a file of the project.
+  you choose it. The menu has **Default** (KiCad's own), **None**, the drawing sheets (`.kicad_wks`) in your project,
+  **KiCad's Drawing Sheets** (ISO 7200 title blocks in English, German, and Greek, and GOST), and **From This
+  Computer…**. A drawing sheet made for one paper size sets the paper to match.
+  In a project, **Edit** opens one of the project's own in the [drawing sheet editor](drawing-sheets.md), and **Save a
+  Copy** first makes any other a file of the project.
 - **Title block**: title, date (**Today** fills it in), revision, company, and nine comments. KiCad's default drawing sheet
   shows the first four comments.
 
@@ -730,7 +730,8 @@ inside the board file, so it stays with the board when you download or share it.
 **Board Setup…** and go to **Embedded Files**.
 
 A drawing sheet your project already uses in desktop KiCad works here too, in the editors, plots, and DRC. When you
-update that file in the project, open pages show the new version right away.
+replace that file with **Update Files…**, open pages show the new version right away. Edits in the drawing sheet editor
+show about 20 seconds after the last one.
 
 ## Decoupling links
 

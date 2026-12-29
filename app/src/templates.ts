@@ -66,7 +66,7 @@ export class TemplatePicker {
       c.tabIndex = i === Math.max(at, 0) ? 0 : -1;
     });
     const t = this.chosen;
-    if (!t) return this.about.replaceChildren();
+    if (!t) return this.about.replaceChildren(h("p", { className: "muted", text: "Choose a template to see what it includes." }));
     const library = h("a", { href: this.source, target: "_blank", rel: "noopener", text: "KiCad's template library" });
     this.about.replaceChildren(h("p", { text: t.description }), h("p", {}, "From ", library, ` (CC BY-SA 4.0).${t.credits.length ? ` ${t.credits.join(", ")}.` : ""}`));
   }

@@ -528,7 +528,7 @@ try {
     const facts = await until(async () => /Pins\s*3/.test(await bob.page.textContent("#part-info .lib-facts")), 10000);
     await alice.page.screenshot({ path: join(out, "pins.png") });
     step("P1 Draw Pins asks for the pin's properties and puts it where the click is; Insert repeats it", {
-      controls: Array.isArray(controls) && controls.join() === "Pin Table…,View" && bar.length === 13,
+      controls: Array.isArray(controls) && controls.join() === "Pin Table…,View" && bar.length === 14,
       on: on === "true",
       unnamed: /name/.test(unnamed),
       early: early === 0,

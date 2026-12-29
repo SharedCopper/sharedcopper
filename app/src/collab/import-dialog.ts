@@ -124,7 +124,7 @@ export class ImportGraphicsDialog {
     if (this.deps.target === "board") {
       const s = await this.deps.client.request("sharedcopper.pcbdraw.v1.ImportGraphicsSetup", {});
       if (!s.ok) {
-        this.deps.status(s.error ?? "Could not open Import Graphics.");
+        this.deps.status(s.error ?? "Couldn't open Import Graphics.");
         return;
       }
       this.setup = s;
@@ -165,7 +165,7 @@ export class ImportGraphicsDialog {
         else p.reject(new Error(e.data.error));
       };
       this.worker.onerror = (e) => {
-        for (const p of this.pending.values()) p.reject(new Error(e.message || "KiCad's importer stopped"));
+        for (const p of this.pending.values()) p.reject(new Error(e.message || "The importer stopped unexpectedly. Choose the file again."));
         this.pending.clear();
       };
     }
@@ -190,7 +190,7 @@ export class ImportGraphicsDialog {
       this.shell.error.textContent = (err as Error).message;
     }
     if (this.info && !this.info.ok) {
-      this.shell.error.textContent = this.info.error ?? "Could not read the file.";
+      this.shell.error.textContent = this.info.error ?? "Couldn't read this file. Check that it's a valid DXF, SVG, or image file.";
       this.info = null;
     }
     this.layerMap = {};
@@ -253,6 +253,8 @@ export class ImportGraphicsDialog {
     // (updateSizeControls(): scaled apart, a drawing's circle would be an ellipse, which the importer can't make)
     const locked = () => !image || this.kept.lockRatio;
     if (locked()) this.kept.scaleY = this.kept.scale;
+    // (Stretched, there is no one scale)
+    this.scale.disabled = !locked();
     const sizeFromScale = () => {
       if (!known) {
         this.width.input.value = "";
@@ -284,10 +286,12 @@ export class ImportGraphicsDialog {
     this.height.input.addEventListener("input", () => scaleFromSize(false));
 
     // onLockAspectChanged(): locking the ratio again keeps the width
-    const lock = new Switch("Keep height / width ratio", this.kept.lockRatio, (on) => {
+    const lock = new Switch("Keep aspect ratio", this.kept.lockRatio, (on) => {
       this.kept.lockRatio = on;
+      this.scale.disabled = !on;
       if (!on) return;
       this.kept.scaleY = this.kept.scale;
+      this.scale.input.value = String(+this.kept.scale.toPrecision(6));
       sizeFromScale();
     });
     lock.el.dataset.control = "lockRatio";
@@ -320,10 +324,12 @@ export class ImportGraphicsDialog {
     );
     origin.el.classList.add("wrap", "compact");
     origin.el.dataset.control = "origin";
+    origin.el.inert = !this.kept.placeAt;
     const placeAt = new Switch("Place at", this.kept.placeAt, (on) => {
       this.kept.placeAt = on;
       this.x.disabled = !on;
       this.y.disabled = !on;
+      origin.el.inert = !on;
     });
     placeAt.el.dataset.control = "placeAt";
     const placeNote = Object.assign(document.createElement("div"), {
@@ -379,7 +385,7 @@ export class ImportGraphicsDialog {
       fieldset("Placement", row(placeAt.el), row(this.x.el, this.y.el), ...(board ? [this.labelled("From", origin.el)] : []), placeNote),
       ...(board ? [fieldset("Layers", ...layerParts)] : []),
       // (Symbols and drawing sheets have no groups)
-      ...(this.deps.target === "symbol" || this.deps.target === "drawing-sheet" ? [] : [fieldset("Options", row(group.el), ...(board ? [row(fix.el, this.tolerance.el)] : []))]),
+      ...(this.deps.target === "symbol" || this.deps.target === "drawing-sheet" ? [] : [fieldset("Options", row(group.el), ...(board && !image ? [row(fix.el, this.tolerance.el)] : []))]),
     );
   }
 
@@ -419,8 +425,8 @@ export class ImportGraphicsDialog {
       this.shell.error.textContent = text;
       return false;
     };
-    if (!this.file) return err("Please select a file to import.");
-    if (!this.info) return err(this.shell.error.textContent || "There is no plugin to handle this file type.");
+    if (!this.file) return err("Choose a file to import.");
+    if (!this.info) return err(this.shell.error.textContent || "This file type isn't supported. Choose a DXF, SVG, PNG, JPEG, BMP, or GIF file.");
     const scale = this.scale.value();
     if (scale === null || !(scale > 0)) return err("Import scale must be a positive number.");
     const lineWidth = this.lineWidth.value();
@@ -460,16 +466,16 @@ export class ImportGraphicsDialog {
     } catch (e) {
       return err((e as Error).message);
     }
-    if (!r.ok) return err(r.error || "Could not import the file.");
+    if (!r.ok) return err(r.error || "Couldn't import the file.");
     this.last = { ok: true, count: r.count };
-    if (!r.count) return err(image ? "Nothing to trace at this threshold." : "No graphic items found in file.");
+    if (!r.count) return err(image ? "Nothing to trace at this threshold. Move Threshold, or turn on Invert colors." : "This file has no graphics to import.");
 
     const error = await (deps.target === "board"
       ? deps.place({
           text: r.text,
           group: this.kept.group,
-          fixDiscontinuities: this.kept.fix,
-          tolerance: this.kept.fix ? tolerance : 0,
+          fixDiscontinuities: this.kept.fix && !image,
+          tolerance: this.kept.fix && !image ? tolerance : 0,
           interactive: !this.kept.placeAt,
         })
       : deps.place(r.text, this.kept.placeAt ? at : null));

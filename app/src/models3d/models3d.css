@@ -114,27 +114,6 @@
   width: min(1000px, 96vw);
 }
 
-.board-models-dialog .dlg-actions,
-.board-models-dialog .dlg-error:not(:empty) {
-  position: sticky;
-  bottom: -16px;
-  z-index: 2;
-  padding: 8px 0 16px;
-  margin-bottom: -16px;
-  border-top: 1px solid var(--border);
-  background: var(--panel);
-}
-
-.board-models-dialog .dlg-error:not(:empty) + .dlg-actions {
-  border-top: 0;
-}
-
-.board-models-dialog .dlg-error:not(:empty) {
-  bottom: 40px;
-  margin-bottom: 0;
-  padding: 8px 0;
-}
-
 /* In Footprint Properties the footprint stays in view above the list, where there is room for both */
 @media (min-width: 641px) and (min-height: 700px) {
   .footprint-properties-dialog .models-preview {

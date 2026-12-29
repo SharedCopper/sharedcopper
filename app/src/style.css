@@ -2233,6 +2233,28 @@ body.showing-3d .layers-section {
   gap: 8px;
 }
 
+/* (A long one: OK, and what it refused, stay in view) */
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog) .dlg-actions,
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog) .dlg-error:not(:empty) {
+  position: sticky;
+  bottom: -16px;
+  z-index: 2;
+  padding: 8px 0 16px;
+  margin-bottom: -16px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog) .dlg-error:not(:empty) + .dlg-actions {
+  border-top: 0;
+}
+
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog) .dlg-error:not(:empty) {
+  bottom: 40px;
+  margin-bottom: 0;
+  padding: 8px 0;
+}
+
 /* Update Files (B3a) */
 .update-files-dialog {
   width: min(520px, 94vw);
@@ -2518,6 +2540,10 @@ body.showing-3d .layers-section {
 .entry-box input {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.entry:has(input:disabled) {
+  opacity: 0.55;
 }
 
 .entry-box input[aria-invalid="true"] {
@@ -3950,6 +3976,38 @@ dialog::backdrop {
   margin-left: auto;
 }
 
+/* (Over the column of those buttons) */
+.dlg-group:has(> .page-all-sheets) {
+  position: relative;
+}
+
+.page-all-sheets {
+  position: absolute;
+  top: -15px;
+  right: 6px;
+  padding: 0 4px;
+  background: linear-gradient(var(--panel) 50%, var(--panel-elev) 50%);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.page-row > .props-menu-btn {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.page-edit-sheet {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.page-edit-sheet svg {
+  width: 13px;
+  height: 13px;
+}
+
 .page-everywhere[aria-pressed="true"] {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
@@ -3991,6 +4049,10 @@ dialog::backdrop {
   .page-preview {
     max-height: 34vh;
   }
+
+  .page-settings-fields .page-row .segmented button {
+    padding-inline: 6px;
+  }
 }
 
 /* Import Graphics (import-dialog.ts): the DXF layers' map */
@@ -4001,7 +4063,26 @@ dialog::backdrop {
   overflow: auto;
 }
 
-/* An image's preview, black where it will be traced */
+/* An image's preview, black where it will be traced, beside what it's traced by */
+.image-trace {
+  display: grid;
+  grid-template-columns: auto minmax(200px, 1fr);
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.image-trace-controls {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+@media (max-width: 520px) {
+  .image-trace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .image-trace-preview {
   display: block;
   width: auto;
@@ -4132,11 +4213,26 @@ dialog::backdrop {
 }
 
 .props-menu-btn {
+  position: relative;
   justify-self: start;
   max-width: 100%;
+  padding-right: 26px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* (It opens a menu) */
+.props-menu-btn::after {
+  position: absolute;
+  top: calc(50% - 6px);
+  right: 8px;
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  content: "";
+  opacity: 0.6;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 /* Wrapping: each choice its own width, onto more rows when they don't fit (1px gaps over the border colour

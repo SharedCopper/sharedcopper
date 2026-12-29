@@ -87,6 +87,13 @@ interface SheetChoice {
   layout?: string;
 }
 
+/** Over the column of "every sheet" buttons, which say the same to screen readers. */
+function allSheets() {
+  const el = Object.assign(document.createElement("span"), { className: "page-all-sheets", textContent: "All sheets" });
+  el.setAttribute("aria-hidden", "true");
+  return el;
+}
+
 export class PageSettingsDialog {
   private readonly shell: DialogShell;
   private readonly menu: PopupMenu;
@@ -202,7 +209,7 @@ export class PageSettingsDialog {
 
     const settings = document.createElement("div");
     settings.className = "page-settings-fields";
-    settings.append(this.paper(), this.drawingSheet(), fieldset("Title block", ...rows.slice(0, COMMENTS_SHOWN * 2), more));
+    settings.append(this.paper(), this.drawingSheet(), fieldset("Title block", ...(this.severalPages ? [allSheets()] : []), ...rows.slice(0, COMMENTS_SHOWN * 2), more));
     const shows = document.createElement("div");
     shows.className = "page-preview-box";
     shows.append(this.preview);
@@ -239,18 +246,21 @@ export class PageSettingsDialog {
     const head = document.createElement("div");
     head.className = "page-row";
     head.append(this.paperBtn, this.orientation.el);
-    if (this.severalPages) head.append(this.everywhereButton("paper", "paper"));
-    return fieldset("Paper", head, row);
+    if (!this.severalPages) return fieldset("Paper", head, row);
+    head.append(this.everywhereButton("paper", "paper"));
+    return fieldset("Paper", allSheets(), head, row);
   }
 
   private drawingSheet() {
     this.sheetBtn = this.menuButton("drawing-sheet", () => this.sheetMenu());
-    this.editBtn = Object.assign(document.createElement("a"), { className: "button", textContent: "Edit", target: "_blank", rel: "noopener" });
+    this.editBtn = Object.assign(document.createElement("a"), { className: "button page-edit-sheet", target: "_blank", rel: "noopener" });
+    this.editBtn.innerHTML = `Edit ${iconSvg("newTab")}`;
+    this.editBtn.setAttribute("aria-label", "Edit in a new tab");
     this.editBtn.dataset.control = "edit-sheet";
     // (The page as it is here now: the editor shows the drawing sheet on it)
     const address = () => (this.editBtn.href = this.deps.project()!.edit(this.sheet.name, this.state));
     for (const type of ["pointerdown", "focus", "click"]) this.editBtn.addEventListener(type, address);
-    this.copyBtn = Object.assign(document.createElement("button"), { type: "button", textContent: "Edit a Copy…" });
+    this.copyBtn = Object.assign(document.createElement("button"), { type: "button", textContent: "Save a Copy" });
     this.copyBtn.dataset.control = "copy-sheet";
     this.copyBtn.addEventListener("click", () => this.nameCopy());
     const head = document.createElement("div");
@@ -285,7 +295,7 @@ export class PageSettingsDialog {
       else close();
     });
     this.naming = { row, input, create };
-    return fieldset(this.severalPages ? "Drawing sheet (every sheet has the same)" : "Drawing sheet", head, row, this.sheetNote, this.problem);
+    return fieldset(this.severalPages ? "Drawing sheet (shared by all sheets)" : "Drawing sheet", head, row, this.sheetNote, this.problem);
   }
 
   /** Ask what the project's copy of the drawing sheet shown is called. */
@@ -313,7 +323,7 @@ export class PageSettingsDialog {
     create.disabled = true;
     try {
       const { file } = await this.request(this.sheet, true);
-      if (!file) throw new Error("The drawing sheet could not be read.");
+      if (!file) throw new Error("Couldn't read the drawing sheet.");
       if (!(await this.deps.project()!.create(path, file))) {
         error.textContent = `The project already has a file named ${path}.`;
         return input.focus();
@@ -321,7 +331,7 @@ export class PageSettingsDialog {
       this.choices.projectSheets = [...new Set([...this.choices.projectSheets, path])].sort();
       row.hidden = true;
       this.choose({ name: path });
-      this.sheetNote.textContent = `Added ${path} to the project. Choose OK to use it here.`;
+      this.sheetNote.textContent = `Added ${path} to the project. Click OK to use it here, or Edit to open it in a new tab.`;
       this.sheetNote.hidden = false;
       this.editBtn.focus();
     } catch (err) {
@@ -400,7 +410,7 @@ export class PageSettingsDialog {
     const own = !!this.deps.project() && this.choices.projectSheets.includes(this.sheet.name);
     this.editBtn.hidden = !own;
     this.copyBtn.hidden = own || !this.deps.project() || !this.naming.row.hidden;
-    this.sheetNote.textContent = this.sheet.layout !== undefined ? `Will be saved in the ${this.target}, so it goes where the file goes.` : "";
+    this.sheetNote.textContent = this.sheet.layout !== undefined ? `Saved inside the ${this.target} file, so it goes along with downloads and shares.` : "";
     this.sheetNote.hidden = !this.sheetNote.textContent;
   }
 
@@ -422,7 +432,7 @@ export class PageSettingsDialog {
     const portrait = "portrait" in paper && paper.portrait;
     const now = (type: string) => (paper.type === type ? ("check" as const) : undefined);
     const items: MenuItem[] = papers.map((p) => ({ id: p.type, label: paperName(p.type), key: this.sizeOf(p, portrait), accel: "", icon: now(p.type) }));
-    this.openMenu(this.paperBtn, "Size", [...items, "separator", { id: "User", label: "Custom size", icon: now("User") }], (type) => {
+    this.openMenu(this.paperBtn, "Size", [...items, "separator", { id: "User", label: "Custom Size", icon: now("User") }], (type) => {
       if (type !== "User") {
         this.state.paper = { type, portrait };
       } else if (!("width" in paper)) {
@@ -455,7 +465,7 @@ export class PageSettingsDialog {
       ["", NO_SHEET].map(named),
       projectSheets.map(named),
       embeddedSheets.map((n) => named(EMBEDDED + n)),
-      [...(kicad.length ? [{ id: "kicad", label: "KiCad's drawing sheets", submenu: kicad }] : []), { id: "file", label: "From this computer…" }],
+      [...(kicad.length ? [{ id: "kicad", label: "KiCad's Drawing Sheets", submenu: kicad }] : []), { id: "file", label: "From This Computer…" }],
     ];
     const items = sections.filter((s) => s.length).flatMap<MenuItem>((s, i) => (i ? ["separator", ...s] : s));
     let latest = 0;
@@ -591,7 +601,7 @@ export class PageSettingsDialog {
       this.target === "board" ? client.request("sharedcopper.page.v1.Apply", request) : client.request("sharedcopper.schpage.v1.Apply", request),
     );
     if (r.ok) return true;
-    this.shell.error.textContent = r.error ?? "Could not change the page.";
+    this.shell.error.textContent = r.error ?? "Couldn't change the page.";
     if (r.invalid?.endsWith("/paper/width")) width.input.setAttribute("aria-invalid", "true");
     if (r.invalid?.endsWith("/paper/height")) height.input.setAttribute("aria-invalid", "true");
     return false;

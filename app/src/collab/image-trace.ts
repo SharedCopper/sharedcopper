@@ -29,7 +29,7 @@ export class ImageTrace {
     this.canvas = Object.assign(document.createElement("canvas"), { className: "image-trace-preview", width: 1, height: 1 });
     this.canvas.setAttribute("role", "img");
     this.canvas.setAttribute("aria-label", "Preview: the black areas become filled shapes");
-    const threshold = new Slider("Black / white threshold", settings.threshold, (v) => {
+    const threshold = new Slider("Threshold", settings.threshold, (v) => {
       settings.threshold = v;
       void this.draw();
     });
@@ -40,7 +40,11 @@ export class ImageTrace {
     });
     invert.el.dataset.control = "invert";
     const note = Object.assign(document.createElement("div"), { className: "dlg-note", textContent: "The black areas become filled shapes." });
-    this.el = fieldset("Image", this.canvas, threshold.el, row(invert.el), note);
+    const controls = Object.assign(document.createElement("div"), { className: "image-trace-controls" });
+    controls.append(threshold.el, row(invert.el), note);
+    const beside = Object.assign(document.createElement("div"), { className: "image-trace" });
+    beside.append(this.canvas, controls);
+    this.el = fieldset("Image", beside);
     void this.draw();
   }
 

@@ -13,7 +13,7 @@
 //   W6  a drawing sheet from the computer is embedded in the schematic; a file that isn't one is refused
 //   W7  the project's drawing sheet replaced (Update Files): the open pages draw the new one
 //   W8  watching only: everything shown, no OK
-//   W10 Edit a Copy: a drawing sheet becomes the project's own file, opens in its editor in a new tab, and what is
+//   W10 Save a Copy: a drawing sheet becomes the project's own file, opens in its editor in a new tab, and what is
 //       edited there is on the schematic
 //   W9  phone width (390 px): the dialog fits
 //
@@ -284,7 +284,7 @@ try {
     const before = { page: await boardPage(alice), seq: (await seqs(alice)).board, plot: await plot(interf, "board") };
     await openDialog(alice, "board");
     await control(alice, "board", "drawing-sheet").click();
-    await menuItem(alice, "board", "KiCad's drawing sheets").click();
+    await menuItem(alice, "board", "KiCad's Drawing Sheets").click();
     await menuItem(alice, "board", "ISO 7200, English").click();
     await menuItem(alice, "board", "A3").click();
     await alice.page.waitForFunction((d) => /^A3 · /.test(document.querySelector(`${d} [data-control="paper"]`).textContent), DLG.board, { timeout: 20000 });
@@ -327,7 +327,7 @@ try {
     await control(alice, "board", "today").click();
     const today = await control(alice, "board", "date").inputValue();
     await control(alice, "board", "paper").click();
-    await menuItem(alice, "board", "Custom size").click();
+    await menuItem(alice, "board", "Custom Size").click();
     await control(alice, "board", "width").fill("9999999");
     await control(alice, "board", "height").fill("150");
     await alice.page.click(`${DLG.board} button[type=submit]`);
@@ -474,7 +474,7 @@ try {
     const again = await control(carol, "schematic", "edit-sheet").isVisible();
     await cancel(carol, "schematic");
     step(
-      "W10 Edit a Copy: the drawing sheet shown as the project's own file, in its editor in a new tab; the schematic follows the edits",
+      "W10 Save a Copy: the drawing sheet shown as the project's own file, in its editor in a new tab; the schematic follows the edits",
       { none: none === false, offered: offered === shown, refused: /name/.test(refused), address: at.path.endsWith("/-/drawing-sheets/house.kicad_wks"), items: at.items > 10, label: /landscape/.test(at.label), named: named === "house.kicad_wks", one: (await seqs(carol)).sch === seq + 1, follows: pixels > SAME * 4, again },
       { shown, offered, refused, at, named, pixels },
     );

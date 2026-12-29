@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). M14 and M17 are written, reviewed, and pass here too. M16 is written; its review is left. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). M14 and M17 are written, reviewed, and pass here too. M16 is written and reviewed. Next is item 9, being written (9a below). After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -200,7 +200,7 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 - **The drawing sheet editor (g).** A project's `.kicad_wks` file is a live document, like a library file: edits are ops, so several people can edit it, with history and undo, and it is written to the project's file, which open boards and schematics then show. The core half is `core-harness/src/wks_document.h`.
 - An item's state is JSON, not KiCad's text: its keys merge one by one, so two people can change an item's text and its position at once. Page defaults and margins are one more item, `sheet-setup`.
 - Its page is `/<repo>/-/drawing-sheets/<path>`. The canvas is SVG drawn from the shapes the core returns (KiCad's own text layout and repeats), so hover, selection, and dragging stay in the page.
-- Page Settings opens it: Edit for a project's drawing sheet, and Edit a Copy for any other, which makes the one shown a file of the project first. A board without a project has neither: its sheet is embedded. The editor starts with the page (paper and title block) that Page Settings has; after that it's kept in the browser, per drawing sheet.
+- Page Settings opens it: Edit for a project's drawing sheet, and Save a Copy for any other, which makes the one shown a file of the project first. A board without a project has neither: its sheet is embedded. The editor starts with the page (paper and title block) that Page Settings has; after that it's kept in the browser, per drawing sheet.
 - KiCad's "Export to other sheets" boxes are a toggle on each field, shown only when the schematic has several sheets.
 
 ### Steps
@@ -213,7 +213,30 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 - [x] f. A project's own drawing sheet shows in its editors and exports, and is chosen in page settings
 - [x] g. The drawing sheet editor: core (`drawing-sheet-smoke.mjs`), page (`app/test/drawing-sheet.mjs`), and the way in from Page Settings
 - [x] The guide (`drawing-sheets.md`), tests, and gate steps (`drawing-sheet-smoke`, `drawing-sheet`)
-- [ ] A Gemini review of all of M16
+- [x] A Gemini review of all of M16. Taken: buttons that stay in view on long dialogs, tabs on a phone, "All sheets" over its column, plainer texts and errors, the origin marked on the page. Not taken: that DRC doesn't read the drawing sheet (it does: it looks for variables with no value)
+- [ ] The gate, merge
+
+## Item 9: KiCad's own tools that no milestone names
+
+In three increments, each merged on its own. What is in them comes from reading the code against the private checklist.
+
+- **9a, drawing on sheets:** rectangles, circles, ellipses, arcs, curves, polygons, text boxes, tables, and images (also dropped or pasted); points to drag on shapes, sheets, images, text boxes, and tables; Table Properties.
+- **9b, editing on sheets:** align and distribute, align to grid, repeat last item, break and slice wires, change type, increment, lock, lasso, select connection, assign net class, unfold bus, sheet pin placement and clean-up, rule areas, paste special, copy as text, hyperlinks, hidden pins and fields, datasheet link, table rows and columns.
+- **9c, boards:** unroute, break and fillet tracks, delete a full track, select connection, change track layer, tracks and zones from a selection, swap, pack and move, move with reference, offset, flip the board view, lasso, barcodes, shape modification, edit corners, layer presets and viewports, outline modes, stackup and drill tables, append a board, settings from another board, repeat layout, geographical reannotation, and the rest of the zone and teardrop tools. Also what M13 left: VRML and IDF export, bounding boxes, and missing model markers. Pin and gate swaps belong to the router's thread.
+
+### Decisions in 9a
+
+- eeschema's own tools run one event at a time, as in the symbol editor (KiCad patches 0148 and 0149): `EE_GRAPHIC_TOOL` for shapes and text boxes, `SCH_POINT_EDITOR` for points. They push their commits themselves, so patch 0172 lets the host say what kind of commit that is, and ours records the ops. Tables and images are drawn by `SCH_DRAWING_TOOLS`, which gets host steps like the ones it has for sheets (patch 0173).
+- Shapes don't hold back others' edits while they're drawn: each click is an edit of its own turn. Tables and images do, as sheets and symbols do.
+- The points of what is selected are part of the selection's reply, so they are never out of date.
+
+### Steps in 9a
+
+- [ ] KiCad patches 0172 and 0173
+- [ ] The core: tools, points, Table Properties; the symbol editor and boards on the same code
+- [ ] The page: tools, hints, pointers, dialogs, images dropped and pasted
+- [ ] Guide, shortcuts, browser tests, a native smoke, gate steps
+- [ ] Gemini review
 - [ ] The gate, merge
 
 ## Findings
