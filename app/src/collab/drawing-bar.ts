@@ -25,19 +25,18 @@ import {
   type PcbDrawingTool,
 } from "./drawing";
 import { shownKey } from "../shortcut-key";
-import { ARC_HINTS, ARC_MODES } from "./arc-modes";
+import { ARC_MODES } from "./arc-modes";
 import { PopupMenu, type MenuItem } from "./menu";
+import { stepHint, type Hints } from "./shape-hints";
 
 /** (The pad already follows the pointer.) */
-const PAD_HINT: [string, string] = ["Click to place the pad (R rotates, F flips)", "Click to place the pad (R rotates, F flips)"];
+const PAD_HINT: Hints = ["Click to place the pad (R rotates, F flips)", "Click to place the pad (R rotates, F flips)"];
 
-const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc">, [string, string]> = {
+const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc" | "ellipseArc" | "bezier">, Hints> = {
   line: ["Click the start", "Click to place the next point; Esc stops the chain (drawn segments stay)"],
   rectangle: ["Click a corner", "Click the opposite corner"],
   circle: ["Click the center", "Click a point on the circle"],
   ellipse: ["Click a corner of the bounding box", "Click the opposite corner"],
-  ellipseArc: ["Click a corner of the bounding box", "Click the opposite corner, then set the start and end angles"],
-  bezier: ["Click the start", "Click the first control point, the end, and then the second control point"],
   polygon: ["Click the first corner", "Click the next corner; double-click or click the first corner to close"],
   text: ["Click where the text goes (opens Text Properties)", "Click to place the text"],
   textBox: ["Click a corner", "Click the opposite corner (opens Text Box Properties)"],
@@ -73,7 +72,8 @@ const LINE_TOOLS = new Set<PcbDrawToolName>(["line", "arc", "rectangle", "circle
 export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
   const item = (t: { tool: string; label: string; key: string; icon: IconName }): MenuItem => ({
     id: t.tool,
-    label: t.label + (t.tool === active ? " ✓" : ""),
+    label: t.label,
+    checked: t.tool === active,
     key: t.key ? shownKey(t.key) : undefined,
     accel: "",
     icon: t.icon,
@@ -153,6 +153,7 @@ export class DrawingHint {
     this.menu = new PopupMenu(document.body);
     this.layerBtn = button("", () => this.openLayers());
     this.layerBtn.setAttribute("aria-haspopup", "menu");
+    this.layerBtn.className = "props-menu-btn";
     this.narrower = button("−", () => void drawing.action("decWidth"), "Decrease Line Width");
     this.widthText = document.createElement("span");
     this.widthText.className = "draw-hint-width";
@@ -191,6 +192,7 @@ export class DrawingHint {
     );
     this.arcModeBtn = button("", () => this.openArcModes());
     this.arcModeBtn.setAttribute("aria-haspopup", "menu");
+    this.arcModeBtn.className = "props-menu-btn";
     this.undoPoint = button("Delete Last Point", () => void drawing.action("deleteLastPoint"));
     this.close = button("Close Outline", () => void drawing.action("closeOutline"));
     this.finish = button("Finish", () => void drawing.action("finish"));
@@ -210,8 +212,8 @@ export class DrawingHint {
     const busy = !!s.inProgress;
     const tuning = isTuneTool(s.tool);
     const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL, ...PCB_PAD_TOOLS, PCB_POINT_TOOL, PCB_ANCHOR_TOOL].find((t) => t.tool === s.tool)?.label ?? "";
-    const hint =
-      s.tool === "arc" ? `${ARC_HINTS[s.arcMode ?? "center"]}${busy ? "; / switches direction" : ""}` : HINTS[s.tool][busy ? 1 : 0];
+    const step = stepHint(s.tool, { busy, step: s.step, arcMode: s.arcMode });
+    const hint = step ? step + (busy && s.tool === "arc" ? "; / switches direction" : "") : HINTS[s.tool as keyof typeof HINTS][busy ? 1 : 0];
     this.text.textContent = `${label}: ${hint}`;
     const via = s.preview?.via;
     const pad = s.preview?.pad;
@@ -251,7 +253,7 @@ export class DrawingHint {
       at: { x: r.left, y: r.top },
       label: "Layer",
       returnFocus: this.layerBtn,
-      items: this.layers.map((l) => ({ id: String(l.id), label: l.name + (l.id === current ? " ✓" : ""), accel: "" })),
+      items: this.layers.map((l) => ({ id: String(l.id), label: l.name, checked: l.id === current, accel: "" })),
       onChoose: (id) => void this.drawing.setLayer(Number(id)),
     });
   }
@@ -263,7 +265,7 @@ export class DrawingHint {
       at: { x: r.left, y: r.top },
       label: "Arc mode",
       returnFocus: this.arcModeBtn,
-      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label + (m.mode === current ? " ✓" : ""), accel: "" })),
+      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label, checked: m.mode === current, accel: "" })),
       onChoose: (id) => void this.drawing.action("arcMode", id as PcbArcMode),
     });
   }

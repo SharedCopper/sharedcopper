@@ -346,28 +346,34 @@ export class TextPropertiesDialog {
     gridWrap.append(grid);
 
     const layerItems = d.layers.map((l) => ({ id: String(l.id), label: l.name }));
-    const props = fieldset(
-      "Table",
-      ...(this.deps.sheet
-        ? []
-        : [
-            this.labelled(
-              "Layer",
-              this.chooser("Layer", this.layerName(c.layer), layerItems, (id) => {
-                c.layer = Number(id);
-                this.rerender();
-              }),
-            ),
-          ]),
-      this.sw("Locked", "locked"),
-    );
+    const locked = this.sw("Locked", "locked");
+    // (A sheet's table has no layer to choose)
+    const props = this.deps.sheet
+      ? row(locked)
+      : fieldset(
+          "Table",
+          this.labelled(
+            "Layer",
+            this.chooser("Layer", this.layerName(c.layer), layerItems, (id) => {
+              c.layer = Number(id);
+              this.rerender();
+            }),
+          ),
+          locked,
+        );
+    // (On a sheet, a line of no width is as wide as Schematic Setup says)
+    const widthNote = () =>
+      this.deps.sheet ? [Object.assign(document.createElement("div"), { className: "dlg-note", textContent: "0 uses the default line width." })] : [];
 
     // onBorderChecked() / onHeaderChecked(): a line turned on gets the layer's line width
     const borderWidth = this.entry("borderWidth", "Border width", "length", c.borderWidth, !(c.border || c.headerBorder));
     const borderStyle = this.styleChoice("Border style", "borderStyle");
     const sepWidth = this.entry("separatorsWidth", "Separator width", "length", c.separatorsWidth, !(c.rowSeparators || c.colSeparators));
     const sepStyle = this.styleChoice("Separator style", "separatorsStyle");
+    const headed = () => grid.classList.toggle("headed", !!c.headerBorder);
+    headed();
     const enable = () => {
+      headed();
       const b = c.border || c.headerBorder;
       const s = c.rowSeparators || c.colSeparators;
       if (b && (borderWidth.value() ?? -1) < 0 && d.defaultLineWidth !== undefined) borderWidth.setValue(d.defaultLineWidth);
@@ -381,12 +387,14 @@ export class TextPropertiesDialog {
       "Borders",
       row(this.sw("External border", "border", enable), this.sw("Header border", "headerBorder", enable)),
       row(borderWidth.el),
+      ...widthNote(),
       this.labelled("Style", borderStyle),
     );
     const separators = fieldset(
       "Separators",
       row(this.sw("Row lines", "rowSeparators", enable), this.sw("Column lines", "colSeparators", enable)),
       row(sepWidth.el),
+      ...widthNote(),
       this.labelled("Style", sepStyle),
     );
     // (the disabled states as the dialog shows them, without filling in widths)

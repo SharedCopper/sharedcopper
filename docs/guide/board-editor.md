@@ -28,7 +28,7 @@ Phones, tablets, and browsers that don't support tool pointers always use the sy
 - **Pan**: middle-drag or right-drag on the canvas, or hold `Shift` while scrolling the wheel to pan horizontally.
 - **Local origin and coordinates**: press `Space` to set the local coordinate origin at the pointer (snapped to the
   active grid in live sessions). The status bar shows X/Y and dx/dy/dist from the local origin; click **r·θ** in the
-  status bar to add polar coordinates (θ measured counter-clockwise).
+  status bar to add polar coordinates (θ measured counterclockwise).
 - **Layers**: in the **Layers** panel (right dock), check or uncheck layers under **Copper**, **Technical**, **User**,
   and **Objects**, or click **All**, **Front**, or **Back** presets. Click the `▸` button on any copper layer row to
   make it the active routing layer (or the active drawing layer while a drawing tool is open). Hovering over a hidden

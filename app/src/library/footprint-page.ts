@@ -102,7 +102,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
       at: { x: r.left, y: r.bottom + 4 },
       label: "Grid",
       returnFocus: gridBtn,
-      items: GRIDS.map((g) => ({ id: String(g.nm), label: g.label + (g.nm === tools.grid ? " ✓" : ""), accel: "" })),
+      items: GRIDS.map((g) => ({ id: String(g.nm), label: g.label, checked: g.nm === tools.grid, accel: "" })),
       onChoose: (id) => void tools.setGrid(Number(id)).catch(failed),
     });
   };

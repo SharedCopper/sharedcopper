@@ -21,10 +21,13 @@ import type {
   DesignBlockRef,
   EnteredGroup,
   GroupAction,
+  PasteAnnotations,
   SchAttribute,
+  SchCommandName,
   SchDrawResult,
   SchDrawToolName,
   SchEditPoints,
+  SchMoveKind,
   SchPointEvent,
   SchSelectionChoice,
   SchSelectionResult,
@@ -35,7 +38,8 @@ import { groupingKey, type GroupingState, type GroupingTool } from "../collab/gr
 import type { CollabSession } from "../collab/session";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
-import { LongClick, modsOf } from "../collab/tools";
+import { LongClick, modsOf, platformName } from "../collab/tools";
+import { saveBlob } from "../save-blob";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import { SchematicDrawing } from "./drawing";
 
@@ -87,6 +91,31 @@ const DRAW_KEYS: Record<string, SchDrawToolName> = {
   p: "power",
   s: "sheet",
 };
+
+/** The commands that change nothing: someone who only watches has them too. */
+export const READING_COMMANDS: ReadonlySet<string> = new Set<SchCommandName>([
+  "selectConnection",
+  "selectRows",
+  "selectColumns",
+  "selectTable",
+  "selectAll",
+  "unselectAll",
+  "copyAsText",
+  "exportTableCsv",
+]);
+
+/** Where nothing is (nm). */
+const OFF_SHEET: Point = { x: -1e9, y: -1e9 };
+
+/** Repeat Last Item's key: KiCad's on this platform. */
+export const REPEAT_KEY = platformName() === "mac" ? "F1" : "Insert";
+
+/** What Paste Special makes of the designators. */
+export const PASTE_CHOICES: [PasteAnnotations, string][] = [
+  ["unique", "Paste with New Designators"],
+  ["keep", "Paste with the Same Designators"],
+  ["remove", "Paste without Designators"],
+];
 
 export class SchematicTools implements ToolHandler, GroupingTool, GroupingState {
   /** eeschema's selection: KIIDs, sorted. */
@@ -186,6 +215,11 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       this.moving.moves.push(world);
       this.events.onMoving?.(this.moving.from, world);
     } else if (this.points && !this.dragged) this.over.push({ x: world.x, y: world.y, mods: this.heldMods });
+  }
+
+  /** Shift is held. */
+  get shift() {
+    return (this.heldMods & 1) !== 0;
   }
 
   /** The pointer is on a point, or drags one. */
@@ -297,7 +331,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       return "box";
     }
     if (r.action === "move" || r.action === "drag") {
-      this.beginMove(r.action === "drag", start, "drag");
+      this.beginMove(r.action, start, "drag");
       return "item";
     }
     return "none";
@@ -416,11 +450,11 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   // ---- Moves (eeschema's Move and Drag: SCH_MOVE_TOOL in the core)
 
   /**
-   * Start a move (M) or drag (G, wires follow) of the selection, or the item at @a at; or, with
-   * @a begin, the move a paste or duplicate starts (what it pasted follows the pointer).
+   * Start a move (M) or drag (G, wires follow) of the selection, or the item at @a at, or split its wires there; or,
+   * with @a begin, the move a paste or duplicate starts (what it pasted follows the pointer).
    */
   beginMove(
-    drag: boolean,
+    what: SchMoveKind,
     at: Point,
     kind: "key" | "drag" | "fixed",
     begin?: () => Promise<SchSelectionResult & { error?: string; messages?: string[] }>,
@@ -436,7 +470,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       .beginDrag(async () => {
         const r: SchSelectionResult & { error?: string; messages?: string[] } = begin
           ? await begin()
-          : await this.core.request("sharedcopper.schedit.v1.MoveBegin", { drag, x: at.x, y: at.y });
+          : await this.core.request("sharedcopper.schedit.v1.MoveBegin", { kind: what, x: at.x, y: at.y });
         if (r.ok) this.publish(r);
         for (const m of r.messages ?? []) this.events.onMessage?.(m);
         if (!r.ok && begin && r.error) this.events.onMessage?.(r.error);
@@ -453,14 +487,14 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   }
 
   /**
-   * M / G: the move or drag of the selection or the item under the pointer. Where that item is
+   * M / G (or Break, Slice): the move or drag of the selection or the item under the pointer. Where that item is
    * ambiguous, eeschema's clarification menu first (nothing moves meanwhile), then the move of the
    * item picked, as the move tool's RequestSelection() does.
    */
-  moveKey(drag: boolean, at: Point, choice?: { choice: string; more: boolean }) {
+  moveKey(what: SchMoveKind, at: Point, choice?: { choice: string; more: boolean }) {
     let pending: SchSelectionResult["pending"];
-    void this.beginMove(drag, at, "key", async () => {
-      const r = await this.core.request("sharedcopper.schedit.v1.MoveBegin", { drag, x: at.x, y: at.y, ...choice });
+    void this.beginMove(what, at, "key", async () => {
+      const r = await this.core.request("sharedcopper.schedit.v1.MoveBegin", { kind: what, x: at.x, y: at.y, ...choice });
       if (r.ok) return r;
       // Nothing under the pointer is no message (eeschema's M on empty space does nothing)
       pending = r.pending;
@@ -468,7 +502,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     }).then((began) => {
       if (began || !pending) return;
       const css = this.view.worldToCss(at.x, at.y) ?? { x: 0, y: 0 };
-      this.clarify(pending, css, !!choice?.more, (id, more) => this.moveKey(drag, at, { choice: id, more }));
+      this.clarify(pending, css, !!choice?.more, (id, more) => this.moveKey(what, at, { choice: id, more }));
     });
   }
 
@@ -494,14 +528,28 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     return this.clipboard.write(text);
   }
 
-  /** Ctrl+V: paste @a text (the clipboard's) where the pointer is; it follows the pointer to a click. */
-  async paste(text?: string) {
+  /**
+   * Ctrl+V: paste @a text (the clipboard's) where the pointer is; it follows the pointer to a click. @a annotations:
+   * what becomes of the designators (Paste Special), or as Schematic Setup has it.
+   */
+  async paste(text?: string, annotations?: PasteAnnotations) {
     const content = await this.clipboard.read(text);
     if (!content) {
       this.events.onMessage?.("Nothing to paste");
       return;
     }
-    await this.startPasteMove((at) => this.core.request("sharedcopper.schclip.v1.Paste", { text: content, x: at.x, y: at.y }));
+    await this.startPasteMove((at) => this.core.request("sharedcopper.schclip.v1.Paste", { text: content, x: at.x, y: at.y, annotations }));
+  }
+
+  /** Ctrl+Shift+V: ask what becomes of the designators in @a text, at the pointer. */
+  pasteSpecial(text: string) {
+    if (this.moving) return;
+    this.menu.open({
+      at: this.view.worldToCss(this.pointer.x, this.pointer.y) ?? { x: 0, y: 0 },
+      label: "Paste Special",
+      items: PASTE_CHOICES.map(([id, label]) => ({ id, label })),
+      onChoose: (id) => void this.paste(text, id as PasteAnnotations),
+    });
   }
 
   /** Ctrl+D: eeschema's Duplicate of the selection (or the item under the pointer), following the pointer. */
@@ -537,7 +585,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     // eeschema's paste leaves the drawing tool it was in
     if (this.drawing.active) await this.drawing.setTool("");
     const at = this.pointer;
-    return this.beginMove(false, at, kind, () => begin(at));
+    return this.beginMove("move", at, kind, () => begin(at));
   }
 
   /** Drop the moving items where they are. */
@@ -643,6 +691,12 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       else void this.copy(k === "x");
       return true;
     }
+    // eeschema's Copy as Text, Select All, Unselect All, and Select/Expand Connection
+    if (ctrl && !this.moving && ((e.shiftKey && k === "c") || k === "a" || (!e.shiftKey && e.code === "Digit4"))) {
+      if (k === "c") void this.copyAsText();
+      else void this.command(k !== "a" ? "selectConnection" : e.shiftKey ? "unselectAll" : "selectAll");
+      return true;
+    }
     if (ctrl && (k === "y" || (k === "z" && e.shiftKey))) {
       void this.session.redo();
       return true;
@@ -654,11 +708,15 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       return true;
     }
     if (ctrl || e.altKey || this.moving) return false;
+    if (e.key === REPEAT_KEY && !e.shiftKey) {
+      void this.repeat();
+      return true;
+    }
     const at = this.pointer;
     switch (k) {
       case "m":
       case "g":
-        this.moveKey(k === "g", at);
+        this.moveKey(k === "g" ? "drag" : "move", at);
         return true;
       case "r":
         void this.rotate(e.shiftKey);
@@ -667,6 +725,10 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       case "y":
         // eeschema: X mirrors horizontally, Y vertically
         void this.mirror(k === "y");
+        return true;
+      case "o":
+        if (e.shiftKey) return false;
+        void this.command("autoplaceFields");
         return true;
       case "e":
         if (e.shiftKey) return false;
@@ -696,6 +758,48 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   remove() {
     const { x, y } = this.pointer;
     return this.edit(() => this.core.request("sharedcopper.schedit.v1.Delete", { x, y }));
+  }
+
+  /**
+   * A menu command, on the selection or what is under the pointer (@a at; null: from a panel, so nothing is); what
+   * eeschema says goes to the status line.
+   */
+  async command(command: SchCommandName, at: Point | null = this.pointer) {
+    const { drawing } = this;
+    if (this.moving || this.dragged || drawing.state.drawing || drawing.state.placing) return null;
+    if (drawing.active) await drawing.setTool("");
+    const { x, y } = at ?? OFF_SHEET;
+    let answer: { text?: string; follow?: boolean } | null = null;
+    const ask = async () => {
+      const r = await this.core.request("sharedcopper.schedit.v1.Command", { command, x, y });
+      if (r.message) this.events.onMessage?.(r.message);
+      if (r.ok) answer = r;
+      return r;
+    };
+    if (!READING_COMMANDS.has(command)) await this.edit(ask);
+    else {
+      const r = await ask();
+      this.publish(r);
+      if (!r.ok && r.error) this.events.onMessage?.(r.error);
+    }
+    return answer as { text?: string; follow?: boolean } | null;
+  }
+
+  /** eeschema's Repeat Last Item: a symbol follows the pointer, anything else is placed beside the last one. */
+  async repeat() {
+    const r = await this.command("repeat");
+    if (r?.follow) await this.startPasteMove((at) => this.core.request("sharedcopper.schedit.v1.Command", { command: "repeatSymbol", ...at }));
+  }
+
+  /** The selection's text on the clipboard. */
+  copyAsText() {
+    return this.clipboard.write(this.command("copyAsText").then((r) => r?.text ?? null));
+  }
+
+  /** The table the selected cells are in, as a CSV file. */
+  async downloadTable() {
+    const r = await this.command("exportTableCsv");
+    if (r?.text) saveBlob(new Blob([r.text], { type: "text/csv" }), "table.csv");
   }
 
   /** eeschema's Group Items, Ungroup Items, Add to Group and Remove from Group, on the selection. */

@@ -341,7 +341,7 @@ export class PcbDrawingTool implements ToolHandler {
     if (s.tool === "arc") {
       items.push({ id: "arcPosture", label: "Switch Arc Posture", key: "/" });
       items.push("separator");
-      for (const m of ARC_MODES) items.push({ id: `arc:${m.mode}`, label: `Draw Arc: ${m.label}${s.arcMode === m.mode ? " ✓" : ""}` });
+      for (const m of ARC_MODES) items.push({ id: `arc:${m.mode}`, label: `Draw Arc: ${m.label}`, checked: s.arcMode === m.mode });
       items.push({ id: "cycleArcMode", label: "Cycle Arc Drawing Mode", key: "Alt+/" });
     }
     this.menu.open({

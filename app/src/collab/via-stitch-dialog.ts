@@ -227,7 +227,7 @@ export class ViaStitchPropertiesDialog {
       this.menu.open({
         at: { x: r.left, y: r.bottom },
         label,
-        items: this.nets.map((n) => ({ id: String(n.code), label: n.code === get() ? `${n.name} ✓` : n.name })),
+        items: this.nets.map((n) => ({ id: String(n.code), label: n.name, checked: n.code === get() })),
         returnFocus: b,
         onChoose: (id) => {
           set(Number(id));

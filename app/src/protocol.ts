@@ -548,6 +548,8 @@ export interface SymToolReply extends SchSelectionResult {
   /** The shape tool in use, whether a shape is under way, and whether a text box waits for its text. */
   tool?: SymShapeTool | "";
   drawing?: boolean;
+  /** How many of the shape's points are placed. */
+  step?: number;
   needsText?: boolean;
   arcMode?: PcbArcMode;
   /** "copy" and "cut": KiCad's clipboard text. */
@@ -788,6 +790,8 @@ export interface SchDrawResult {
   tool: SchDrawToolName;
   /** A wire, bus or line chain in progress. */
   drawing: boolean;
+  /** How many of a shape's points are placed. */
+  step: number;
   /** A label or text follows the pointer until the click that places it. */
   placing: boolean;
   lineMode: "free" | "90" | "45";
@@ -2020,6 +2024,8 @@ export interface PcbDrawResult {
   tool: PcbDrawToolName;
   /** A shape's first point is placed. */
   inProgress?: boolean;
+  /** How many of its points are placed. */
+  step?: number;
   layer?: number;
   layerName?: string;
   /** The line width the shape gets, nm. */
@@ -2423,7 +2429,60 @@ export interface SchSelectionActions {
   table: string;
   /** A selection of symbols only: how many (Change / Update Symbol(s)). */
   symbols: number;
+  /** The commands that would do something here (break and slice start a move). */
+  commands: (SchCommandName | "break" | "slice")[];
+  /** How all the selected texts are justified ("": not all the same way, or none can be). */
+  justify: "left" | "center" | "right" | "";
 }
+
+/** What a move of the selection starts as: Move (M), Drag (G: wires follow), or a split of the selected wires. */
+export type SchMoveKind = "move" | "drag" | "break" | "slice";
+
+/** The schematic's menu commands (core-harness/src/sch_commands.h). */
+export type SchCommandName =
+  | "alignLeft"
+  | "alignCenterX"
+  | "alignRight"
+  | "alignTop"
+  | "alignCenterY"
+  | "alignBottom"
+  | "alignToGrid"
+  | "justifyLeft"
+  | "justifyCenter"
+  | "justifyRight"
+  | "autoplaceFields"
+  | "toLabel"
+  | "toGlobalLabel"
+  | "toHierLabel"
+  | "toDirectiveLabel"
+  | "toText"
+  | "toTextBox"
+  | "increment"
+  | "decrement"
+  | "lock"
+  | "unlock"
+  | "placeSheetPins"
+  | "cleanupSheetPins"
+  | "addRowAbove"
+  | "addRowBelow"
+  | "addColBefore"
+  | "addColAfter"
+  | "deleteRows"
+  | "deleteColumns"
+  | "mergeCells"
+  | "unmergeCells"
+  | "selectConnection"
+  | "selectRows"
+  | "selectColumns"
+  | "selectTable"
+  | "selectAll"
+  | "unselectAll"
+  | "copyAsText"
+  | "exportTableCsv"
+  | "repeat";
+
+/** Paste Special: what becomes of the pasted symbols' reference designators. */
+export type PasteAnnotations = "unique" | "keep" | "remove";
 
 export type SchAttribute = "excludeFromSim" | "excludeFromBOM" | "excludeFromBoard" | "excludeFromPosFiles" | "dnp";
 export type SchSwapKind = "swap" | "swapPins" | "swapPinLabels" | "swapUnitLabels";
@@ -3537,7 +3596,7 @@ export interface Requests extends GerberRequests {
    *  clarification menu) and nothing moves: again with `choice` (a candidate's KIID, "all", or ""
    *  with `more`), as sharedcopper.schselect.v1.Choose. */
   "sharedcopper.schedit.v1.MoveBegin": [
-    { drag: boolean; x: number; y: number; choice?: string; more?: boolean },
+    { kind: SchMoveKind; x: number; y: number; choice?: string; more?: boolean },
     SchSelectionResult & { items?: string[]; error?: string },
   ];
   "sharedcopper.schedit.v1.MoveEnd": [Record<string, never>, EditResult & SchSelectionResult];
@@ -3559,6 +3618,13 @@ export interface Requests extends GerberRequests {
   /** The Attributes menu's toggles on the selection (for the variant this browser views). */
   "sharedcopper.schedit.v1.ToggleAttribute": [{ name: SchAttribute; x: number; y: number }, EditResult & SchSelectionResult];
   "sharedcopper.schselect.v1.Actions": [Record<string, never>, SchSelectionActions];
+  /** A menu command on the selection, or on what is under the pointer (core-harness/src/sch_commands.h). `message`: why
+   *  nothing was done. `text`: what "copyAsText" or "exportTableCsv" makes. `follow`: "repeat" is of a symbol, which
+   *  "repeatSymbol" starts to move. */
+  "sharedcopper.schedit.v1.Command": [
+    { command: SchCommandName | "repeatSymbol"; x: number; y: number },
+    EditResult & SchSelectionResult & { message?: string; text?: string; follow?: boolean },
+  ];
   /** The points of what is selected; "up", "add", and "remove" have ops. */
   "sharedcopper.schselect.v1.Points": [SchPointEvent, SchSelectionResult & EditResult];
   /** eeschema's Table Properties dialog, of a table on the sheet shown, or of the one a cell is in. */
@@ -3634,7 +3700,7 @@ export interface Requests extends GerberRequests {
   "sharedcopper.schclip.v1.Copy": [{ x: number; y: number }, SchSelectionResult & { text?: string; error?: string }];
   "sharedcopper.schclip.v1.Cut": [{ x: number; y: number }, EditResult & SchSelectionResult & { text?: string }];
   "sharedcopper.schclip.v1.Paste": [
-    { text: string; x: number; y: number },
+    { text: string; x: number; y: number; annotations?: PasteAnnotations },
     SchSelectionResult & { items?: string[]; messages?: string[]; sheetsPasted?: boolean; error?: string },
   ];
   /** Import Graphics' items pasted: held by the drawing's origin, or left where they are. */

@@ -384,8 +384,8 @@ interface KiCadCore extends CanvasCore {
   schSelectionGet(sch: number): string;
   schSelectionEnterGroup(sch: number): string;
   schSelectionLeaveGroup(sch: number): string;
-  schMoveBegin(sch: number, drag: boolean, x: number, y: number): string;
-  schMoveChoose(sch: number, drag: boolean, x: number, y: number, choice: string, more: boolean): string;
+  schMoveBegin(sch: number, kind: string, x: number, y: number): string;
+  schMoveChoose(sch: number, kind: string, x: number, y: number, choice: string, more: boolean): string;
   schMoveTo(sch: number, x: number, y: number, snap: boolean): void;
   schMoveEnd(sch: number): string;
   schMoveCancel(sch: number): void;
@@ -397,6 +397,7 @@ interface KiCadCore extends CanvasCore {
   schImageToOutlines(sch: number, json: string): string;
   schEditSwap(sch: number, kind: string, x: number, y: number): string;
   schEditToggleAttribute(sch: number, name: string, x: number, y: number): string;
+  schCommand(sch: number, json: string): string;
   schSelectionActions(sch: number): string;
   schEditSetPinAlt(sch: number, pinKiid: string, alt: string): string;
   schChangeSymbolsInfo(sch: number, json: string): string;
@@ -452,7 +453,7 @@ interface KiCadCore extends CanvasCore {
   schDrawSheetPlace(sch: number, json: string): string;
   schClipboardCopy(sch: number, x: number, y: number): string;
   schClipboardCut(sch: number, x: number, y: number): string;
-  schClipboardPaste(sch: number, text: string, x: number, y: number): string;
+  schClipboardPaste(sch: number, text: string, x: number, y: number, annotations: string): string;
   schGraphicsPlace(sch: number, text: string, x: number, y: number, byOrigin: boolean): string;
   schBlockText(sch: number, kiidsJson: string): string;
   schBlockPreview(sch: number, json: string): string;
@@ -1069,9 +1070,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.schselect.v1.LeaveGroup"() {
     return schEdit((c, s) => c.schSelectionLeaveGroup(s));
   },
-  "sharedcopper.schedit.v1.MoveBegin"({ drag, x, y, choice, more }) {
+  "sharedcopper.schedit.v1.MoveBegin"({ kind, x, y, choice, more }) {
     return schEdit((c, s) =>
-      choice === undefined ? c.schMoveBegin(s, drag, x, y) : c.schMoveChoose(s, drag, x, y, choice, !!more),
+      choice === undefined ? c.schMoveBegin(s, kind, x, y) : c.schMoveChoose(s, kind, x, y, choice, !!more),
     );
   },
   "sharedcopper.schedit.v1.MoveEnd"() {
@@ -1105,6 +1106,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schedit.v1.ToggleAttribute"({ name, x, y }) {
     return schEdit((c, s) => c.schEditToggleAttribute(s, name, x, y));
+  },
+  "sharedcopper.schedit.v1.Command"(request) {
+    return schEdit((c, s) => c.schCommand(s, JSON.stringify(request)));
   },
   "sharedcopper.schselect.v1.Actions"() {
     return JSON.parse(need().schSelectionActions(needSch()));
@@ -1262,8 +1266,8 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.schclip.v1.Cut"({ x, y }) {
     return schEdit((c, s) => c.schClipboardCut(s, x, y));
   },
-  "sharedcopper.schclip.v1.Paste"({ text, x, y }) {
-    return schEdit((c, s) => c.schClipboardPaste(s, text, x, y));
+  "sharedcopper.schclip.v1.Paste"({ text, x, y, annotations }) {
+    return schEdit((c, s) => c.schClipboardPaste(s, text, x, y, annotations ?? ""));
   },
   "sharedcopper.schclip.v1.Graphics"({ text, x, y, byOrigin }) {
     return schEdit((c, s) => c.schGraphicsPlace(s, text, x, y, byOrigin));

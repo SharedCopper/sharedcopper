@@ -138,7 +138,13 @@ export class SchematicPane {
   enableEditing(session: CollabSession, host: HTMLElement, themes: ThemeController) {
     const tools = new SchematicTools(this.client, this.view, session, host, {
       onSelection: (r) => {
+        // What was clicked before isn't what is selected now (a shape just drawn, say). A click comes after this.
+        const changed = r.selection.join() !== this.selected.join();
         this.selected = r.selection;
+        if (changed) {
+          this.picked = null;
+          this.renderInfo();
+        }
         this.events.onSelection?.(r);
       },
       onClick: (_world, css) => void this.click(css, false),
@@ -576,11 +582,12 @@ export class SchematicPane {
       actions.append(action("Show on Board", () => this.events.onSymbols?.([hit.symbol!.reference])));
     if (this.net) actions.append(action("Clear Highlight", () => void this.highlightNet("")));
     if (actions.childElementCount) card.push(actions);
-    if (!card.length)
+    // (The Properties panel says what is selected)
+    if (!card.length && !(this.tools && this.selected.length))
       card.push(
         Object.assign(document.createElement("p"), {
           className: "empty-note",
-          textContent: "Click a symbol, pin, or wire to inspect it. Double-click a sheet to enter it.",
+          textContent: "Click an item to inspect it. Double-click a sheet to enter it.",
         }),
       );
     this.info.replaceChildren(...card);

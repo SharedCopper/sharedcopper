@@ -16,13 +16,17 @@ import type { ChooseFootprint } from "../collab/footprint-chooser";
 import { groupingActions, runGrouping, type GroupingState, type GroupingTool } from "../collab/groups";
 import { PopupMenu } from "../collab/menu";
 import type { CollabSession } from "../collab/session";
-import type { EditResult, SchAttribute, SchProperties, SchSelectionActions, SchSwapKind } from "../protocol";
+import type { EditResult, SchAttribute, SchCommandName, SchProperties, SchSelectionActions, SchSwapKind } from "../protocol";
+import { iconSvg, type IconName } from "../icons";
+import { attachTooltip } from "../tooltip";
 import { PropertyRows, addChooseButton, entry, labelled } from "./property-rows";
 
 /** What the selection's actions run (the page's tools and panels). */
 export interface InspectorActions {
   swap(kind: SchSwapKind): Promise<unknown>;
   toggleAttribute(name: SchAttribute): Promise<unknown>;
+  /** Align the selection: to the locked item, or the outermost one. */
+  align(command: SchCommandName): Promise<unknown>;
   /** Groups: what the selection allows, and what does it. */
   grouping: GroupingState & GroupingTool;
   /** eeschema's Convert to Outlines…, on an image. */
@@ -55,6 +59,16 @@ const ATTRIBUTES: [SchAttribute, string][] = [
   ["excludeFromBoard", "Exclude from Board"],
   ["excludeFromPosFiles", "Exclude from Position Files"],
   ["dnp", "Do not populate"],
+];
+
+/** eeschema's align actions, in its menu's order. */
+export const ALIGN_COMMANDS: [SchCommandName & IconName, string][] = [
+  ["alignLeft", "Align to Left"],
+  ["alignCenterX", "Align to Horizontal Center"],
+  ["alignRight", "Align to Right"],
+  ["alignTop", "Align to Top"],
+  ["alignCenterY", "Align to Vertical Center"],
+  ["alignBottom", "Align to Bottom"],
 ];
 
 /** One of what can be done with the selection, beyond moving and turning it. */
@@ -188,8 +202,10 @@ export class SchematicInspector {
     }
     // (one item: its properties have the same switches, as eeschema's Properties panel)
     const attrs = this.selection.length > 1 ? ATTRIBUTES.filter(([name]) => name in a.attributes) : [];
-    if (!buttons.childElementCount && !attrs.length) return out;
+    const aligns = a.commands.includes("alignLeft");
+    if (!buttons.childElementCount && !attrs.length && !aligns) return out;
     out.push(Object.assign(document.createElement("div"), { className: "props-group", textContent: "Selection" }));
+    if (aligns) out.push(this.alignRow());
     if (buttons.childElementCount) out.push(buttons);
     // Pins selected: eeschema's preference that offers Swap Pins (this browser's, off as KiCad's default)
     if (a.swapPinLabels) {
@@ -209,6 +225,22 @@ export class SchematicInspector {
       out.push(row);
     }
     return out;
+  }
+
+  private alignRow() {
+    const row = document.createElement("div");
+    row.className = "props-align";
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", "Align");
+    for (const [command, label] of ALIGN_COMMANDS) {
+      const b = Object.assign(document.createElement("button"), { type: "button", innerHTML: iconSvg(command) });
+      b.dataset.action = command;
+      b.setAttribute("aria-label", label);
+      b.addEventListener("click", () => void this.run!.align(command));
+      row.append(b);
+      attachTooltip(b, label, row);
+    }
+    return row;
   }
 
   /** A symbol pin's function: its own name or one of its alternates (ALT_PIN_FUNCTION_MENU's list). */

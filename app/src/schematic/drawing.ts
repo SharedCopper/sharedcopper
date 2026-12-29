@@ -95,7 +95,7 @@ export function blockSheet(name: string, defaults: SchSheetDefaults): SchSheetDe
 }
 
 export class SchematicDrawing {
-  state: SchDrawResult = { ok: true, tool: "", drawing: false, placing: false, lineMode: "90" };
+  state: SchDrawResult = { ok: true, tool: "", drawing: false, step: 0, placing: false, lineMode: "90" };
   /** The last pointer position on the canvas (world nm). */
   pointer: Point = { x: 0, y: 0 };
   /** The label dialog (tests fill it in). */
@@ -339,7 +339,7 @@ export class SchematicDrawing {
     await this.tableDialog.ask(r.dialog, async (controls) => {
       const p = await this.core.request("sharedcopper.schdraw.v1.Props", { controls: controls as TableControls });
       if (p.ok) placed = p;
-      return p.ok ? "" : (p.error ?? "The table can't be placed.");
+      return p.ok ? "" : (p.error ?? "Couldn't place the table. Close this and draw it again.");
     });
     await this.after(placed ?? (await this.core.request("sharedcopper.schdraw.v1.Props", null)));
   }
@@ -352,7 +352,7 @@ export class SchematicDrawing {
 
   private async beginImage(file: File, at: Point, snap: boolean) {
     const image = await base64Of(file).catch(() => null);
-    if (image === null) this.events.onMessage?.(`Couldn't read ${file.name}.`);
+    if (image === null) this.events.onMessage?.(`Couldn't read ${file.name}. Choose a PNG, JPEG, or BMP image.`);
     else await this.begin(at, snap, { image, name: file.name });
   }
 

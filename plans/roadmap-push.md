@@ -221,7 +221,8 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 In three increments, each merged on its own. What is in them comes from reading the code against the private checklist.
 
 - **9a, drawing on sheets:** rectangles, circles, ellipses, arcs, curves, polygons, text boxes, tables, and images (also dropped or pasted); points to drag on shapes, sheets, images, text boxes, and tables; Table Properties.
-- **9b, editing on sheets:** align and distribute, align to grid, repeat last item, break and slice wires, change type, increment, lock, lasso, select connection, assign net class, unfold bus, sheet pin placement and clean-up, rule areas, paste special, copy as text, hyperlinks, hidden pins and fields, datasheet link, table rows and columns.
+- **9b1, commands on sheets:** align, align to grid, justify, change type, increment, autoplace fields, lock, break and slice wires, select connection, sheet pins, table rows and columns with CSV, Paste Special, copy as text, select all, and repeat last item.
+- **9b2, the rest on sheets:** rule areas, placing one sheet pin, unfold bus, lasso, interactive delete, assign net class, hyperlinks, datasheet link (`D`), keys for a symbol's reference, value, and footprint (`U`, `V`, `F`), hidden pins and fields.
 - **9c, boards:** unroute, break and fillet tracks, delete a full track, select connection, change track layer, tracks and zones from a selection, swap, pack and move, move with reference, offset, flip the board view, lasso, barcodes, shape modification, edit corners, layer presets and viewports, outline modes, stackup and drill tables, append a board, settings from another board, repeat layout, geographical reannotation, and the rest of the zone and teardrop tools. Also what M13 left: VRML and IDF export, bounding boxes, and missing model markers. Pin and gate swaps belong to the router's thread.
 
 ### Decisions in 9a
@@ -239,16 +240,36 @@ In three increments, each merged on its own. What is in them comes from reading 
 - [x] The core: tools, points, Table Properties; the symbol editor and boards on the same code
 - [x] The page: tools, hints, pointers, dialogs, images dropped and pasted
 - [x] Guide, shortcuts, browser test (`sheet-drawing`), a core test (`sch-shapes-smoke`), gate steps
+- [x] Gemini review
+- [ ] The gate, merge
+
+### Decisions in 9b1
+
+- The core runs eeschema's own handlers (patch 0175) and says which commands would do something, so the right-click menu has only what applies. Repeat Last Item is the frame's in KiCad, so ours is written after it (`sch_commands.cpp`).
+- Align goes to the item right-clicked (or the locked one), as KiCad's does. From the right dock's buttons nothing is under the pointer, so it goes to the outermost item.
+- eeschema has no Distribute, so neither do sheets here.
+- Paste Special is a small menu at the pointer instead of a dialog. `Ctrl+Shift+V` waits for the browser's paste event, so there is no permission question.
+- Removing unmatched sheet pins doesn't ask first: it can be undone.
+- Someone who only watches gets the commands that change nothing: select connection, rows, columns, all; copy as text; a table's CSV.
+- Repeat Last Item is `Insert` (`F1` on a Mac), KiCad's keys.
+
+### Steps in 9b1
+
+- [x] KiCad patches 0174 and 0175; the core's commands
+- [x] The page: menu, keys, align buttons
+- [x] Guide, shortcuts, browser steps (`sheet-drawing` D12 to D16), a core test (`sch-commands-smoke`), gate step
 - [ ] Gemini review
 - [ ] The gate, merge
 
 ## Findings
 
+- A right-click on one via of a stitched area took the whole area: M12 e's groups treated the area as an ordinary group. Fixed before it was merged (`selection.cpp`); the `via-stitch` test caught it.
+
 - **WebGPU works headless on this machine** in the installed Chrome (`channel: "chrome"`, `--enable-unsafe-webgpu`), not in Playwright's headless shell. `gerbers.mjs` takes `--channel chrome`.
 - A Zoom to Fit right after a panel came or went fitted the canvas's old size. `BoardView.fit()` now tells the Worker the size first; the board editor has it too.
 - KiCad's reader ignores a chosen drill format when the file's header gives the units, so Drill File Format is offered only for what a file leaves out.
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
-- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0167 is the last patch).
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0175 is the last patch).
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.

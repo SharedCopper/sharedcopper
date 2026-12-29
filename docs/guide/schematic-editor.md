@@ -41,15 +41,38 @@ KiCad's eeschema selection and move tools run directly in the browser:
 - **Move and drag**: dragging a selected item with the mouse drags it with connected wires following. From the
   keyboard, press `M` to **Move** (detaching from wires) or `G` to **Drag** (keeping connected wires attached) the
   selection or the item under the pointer; click to drop or `Esc` to cancel.
-- **Rotate, mirror, swap, and delete**: press `R` to rotate 90° counter-clockwise (`Shift+R` clockwise), `X` to mirror
+- **Rotate, mirror, swap, and delete**: press `R` to rotate 90° counterclockwise (`Shift+R` clockwise), `X` to mirror
   horizontally, `Y` to mirror vertically, `Alt+S` to swap selected items' positions, and `Delete` to delete. `R`, `X`,
   `Y`, and `Alt+S` also work while a move is in progress.
 - **Clipboard**: use the toolbar buttons or `Ctrl+C` (**Copy**), `Ctrl+X` (**Cut**), `Ctrl+V` (**Paste**), and
   `Ctrl+D` (**Duplicate**). Clipboard data uses KiCad's native format, so you can copy and paste between sheets,
   between projects, and to or from desktop KiCad. Pasted or duplicated items follow the pointer until you click (`Esc`
   cancels).
-- **Right-click menu**: right-click an item to select it and get what you can do with it. Right-click empty paper to
-  paste.
+- **Paste Special**: press `Ctrl+Shift+V`, or right-click and choose **Paste Special**, to paste symbols with new
+  designators, the same ones, or none.
+- **Repeat Last Item** (`Insert`, or `F1` on macOS) places the last wire, label, or symbol again. A number at the end of
+  a label goes up by one each time.
+- **Copy as Text** (`Ctrl+Shift+C`) copies the text of labels, texts, and table cells.
+- **Right-click menu**: right-click an item to select it and open its menu. Right-click empty paper to paste, select
+  everything, or repeat the last item.
+
+### Aligning, changing, and locking items
+
+These are in the right-click menu when they apply to the selection:
+
+- **Align** lines up several selected items by an edge or their centers, or puts each on the grid. The item you
+  right-clicked stays where it is, or the locked one if there is one. The buttons in the right dock align to the
+  outermost item.
+- **Justify** sets a text's or label's alignment to **Left**, **Center**, or **Right**.
+- **Change To** turns a label or text into another kind: **Label**, **Global Label**, **Hierarchical Label**,
+  **Directive Label**, **Text**, or **Text Box**.
+- **Increase Number** and **Decrease Number** change the last number in the selected labels or texts.
+- **Autoplace Fields** (`O`) arranges a symbol's fields around it.
+- **Lock** keeps items from being moved or selected by accident. To select a locked item, turn on **Locked items** in
+  the **Selection Filter**.
+- **Break Wire** adds a corner to a wire at the pointer. **Slice Wire** cuts it in two there. Move the new end, then
+  click.
+- **Select Connection** (`Ctrl+4`) selects the wires connected to the selection. Choose it again to go further.
 
 ### Drawing wires, buses, and labels
 
@@ -80,21 +103,27 @@ Each of these is one undoable edit. The tool stays active, so you can draw anoth
   **Ellipse**, **Arc**, **Elliptical Arc**, **Bézier Curve**, or **Polygon**, and follow the hint bar. To finish a
   polygon, double-click, press `End`, or click **Finish**. The next Bézier curve starts where the last one ended; press
   `Esc` to start it elsewhere.
-- **Arc modes**: choose what an arc's clicks set under **Mode** in the hint bar, or with `Alt+/`. Press `/` to draw the
-  arc in the other direction, and `Backspace` to take back the last point (also of a curve).
+- **Arc modes**: choose what an arc's clicks set from **Mode** in the hint bar, or with `Alt+/`. Click **Switch
+  Direction** or press `/` to draw the arc the other way around. Click **Delete Last Point** or press `Backspace` to
+  take back the last point, also of an elliptical arc or a curve.
 - **Text Box**: click two corners, then enter the text.
 - **Table**: click two corners, then fill in the cells and set the borders and separators in **Table Properties**. To
-  change them later, double-click the table, or select it and press `E`.
-- **Image**: click where it goes, choose a PNG, JPEG, or BMP file, and click again to place it. You can also drop an
-  image file on the sheet, or copy an image anywhere and paste it with `Ctrl+V`.
+  change them later, double-click the table, or select it and press `E` or click **Table Properties…** in the right
+  dock.
+- **Image**: click the sheet to choose a PNG, JPEG, or BMP file, then click where it goes. You can also drop an image
+  file on the sheet, or copy an image anywhere and paste it with `Ctrl+V`.
 
 Select a shape, text box, image, or sheet to see its points, and drag one to resize or reshape it. In a table, click a
-cell and drag its points to change the column's width or the row's height. `Esc` while you drag puts it back. To add a corner to a polygon, right-click its edge and choose **Create Corner**; to remove one,
-right-click it and choose **Remove Corner**, or point at it and press `Delete`. `Ctrl+Space` switches what dragging a
-point of the selected arc keeps: its center, its endpoints, or its radius.
+cell and drag its points to change the column's width or the row's height. Press `Esc` while you drag to cancel. To add
+a corner to a polygon, right-click its edge and choose **Create Corner**. To remove a corner, right-click it and choose
+**Remove Corner**, or point at it and press `Delete`. Press `Ctrl+Space` to change what stays the same while you drag a
+point of an arc: its center, its endpoints, or its radius.
+
+To change a table's rows and columns, right-click a cell and choose **Table**: insert or delete them, select them, merge
+or unmerge the selected cells, or download the table as a CSV file.
 
 **Import Graphics** (`Ctrl+Shift+F`) adds a DXF or SVG drawing, or an image such as a logo traced to filled shapes. The
-items follow the pointer until you click, or go to **X** and **Y** at once if you turn on **Place at**. **Group imported
+items follow the pointer until you click, or go straight to **X** and **Y** when **Place at** is on. **Group imported
 items** keeps them together. [Importing graphics](board-editor.md#importing-graphics) explains the dialog's options.
 
 **Convert to Outlines…**, in the right dock while an image is selected, traces an image that is on the sheet: a group of

@@ -19,6 +19,8 @@ export interface MenuEntry {
   accel?: string;
   disabled?: boolean;
   danger?: boolean;
+  /** The choice in use: a check mark at the right. */
+  checked?: boolean;
   /** Shown before the label. */
   icon?: IconName;
   /** A submenu: choosing one of its entries chooses that entry's id. */
@@ -142,6 +144,14 @@ export class PopupMenu {
       text.className = "popup-menu-label";
       text.textContent = item.label;
       b.append(text);
+      if (item.checked) {
+        b.setAttribute("aria-current", "true");
+        const mark = document.createElement("span");
+        mark.className = "popup-menu-check";
+        mark.setAttribute("aria-hidden", "true");
+        mark.innerHTML = iconSvg("check");
+        b.append(mark);
+      }
       if (item.key) {
         const key = document.createElement("kbd");
         key.textContent = item.key;

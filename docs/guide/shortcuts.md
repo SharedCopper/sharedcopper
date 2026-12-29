@@ -45,7 +45,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, reference image, via stitch area, or zone; with a geometric constraint's badge selected, change its value (if it has one) |
 | `M` | Move selection or item under pointer: it follows the pointer until you click (`Esc` puts it back) |
 | `D` | Drag with the router: tracks and vias drag 45°, a footprint's tracks follow it; anything else moves as with `M` |
-| `R` | Rotate counter-clockwise by the rotation angle, 90° unless changed (in place, while dragging, or while placing a footprint) |
+| `R` | Rotate counterclockwise by the rotation angle, 90° unless changed (in place, while dragging, or while placing a footprint) |
 | `Shift+R` | Rotate clockwise by the rotation angle (in place, while dragging, or while placing a footprint) |
 | `F` | Flip to opposite side (in place, while dragging, or while placing a footprint) |
 | `L` | Lock or unlock the selection or the item under the pointer (if anything selected is locked, unlock all of it) |
@@ -184,20 +184,27 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 |---|---|
 | `M` | Move selection or item under pointer without dragging wires |
 | `G` | Drag selection or item under pointer with connected wires |
-| `R` | Rotate 90° counter-clockwise (in place, while moving, or while placing) |
+| `R` | Rotate 90° counterclockwise (in place, while moving, or while placing) |
 | `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing) |
 | `X` | Mirror horizontally (in place, while moving, or while placing) |
 | `Y` | Mirror vertically (in place, while moving, or while placing) |
 | `Alt+S` | Swap selected items' positions (in place or while moving) |
-| `E` | Open Table Properties of the selected table |
-| `Ctrl+Space` | Switch what dragging a point of the selected arc keeps: its center, its endpoints, or its radius |
+| `E` | Open **Table Properties** for the selected table |
+| `Ctrl+Space` | Change what stays the same while you drag a point of the selected arc: its center, its endpoints, or its radius |
 | `Ctrl+G` | Group the selected items |
 | `Ctrl+Shift+G` | Ungroup the selected groups |
-| `Delete` | Delete the corner under pointer, selection, or item under pointer |
+| `Delete` | Delete the corner under the pointer, the selection, or the item under the pointer |
 | `Ctrl+C` | Copy selection or item under pointer |
 | `Ctrl+X` | Cut selection or item under pointer |
 | `Ctrl+V` | Paste items or an image at pointer |
+| `Ctrl+Shift+V` | Paste with new, the same, or no designators |
+| `Ctrl+Shift+C` | Copy the selection's text |
 | `Ctrl+D` | Duplicate selection or item under pointer |
+| `Insert` or `F1` | Repeat the last item (`F1` on macOS only) |
+| `O` | Autoplace fields |
+| `Ctrl+A` | Select everything on the sheet |
+| `Ctrl+Shift+A` | Clear the selection |
+| `Ctrl+4` | Select the connected wires; again to go further |
 | `Ctrl+Shift+E` | Open the selected symbol in the symbol editor, in a new tab |
 
 ### Drawing and placement
@@ -222,7 +229,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+Shift+F` | Import Graphics |
 | `Shift+Space` | Cycle line drawing mode (Free, 90°, 45°) |
 | `Shift` | Hold to turn off grid snapping while drawing or moving |
-| `/` | Flip corner posture while drawing a wire, bus, or line, or draw the arc in the other direction |
+| `/` | Flip corner posture while drawing a wire, bus, or line, or draw the arc the other way around |
 | `Alt+/` | Switch to the next arc mode |
 | `Backspace` or `Delete` | Undo last segment while drawing a wire, bus, or line, or take back the last point of an arc or curve |
 | `End` | Finish wire, bus, line, or polygon |
@@ -268,17 +275,17 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 |---|---|
 | `E` | Pin Properties, or the panel's properties of anything else |
 | `M` | Move selection or item under pointer (hold `Shift` to ignore the grid) |
-| `R` | Rotate 90° counter-clockwise (in place, while moving, or while placing) |
+| `R` | Rotate 90° counterclockwise (in place, while moving, or while placing) |
 | `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing) |
 | `X` | Mirror horizontally (in place, while moving, or while placing) |
 | `Y` | Mirror vertically (in place, while moving, or while placing) |
 | `Alt+S` | Swap the positions of the selected pins |
-| `Delete` | Delete the corner under pointer, selection, or item under pointer |
+| `Delete` | Delete the corner under the pointer, the selection, or the item under the pointer |
 | `Ctrl+C` | Copy selection or item under pointer; in the list, copy the symbol |
 | `Ctrl+X` | Cut selection or item under pointer |
 | `Ctrl+V` | Paste at pointer; in the list, paste a symbol |
 | `Ctrl+D` | Duplicate selection or item under pointer |
-| `Ctrl+Space` | Switch what dragging a point of the selected arc keeps: its center, its endpoints, or its radius |
+| `Ctrl+Space` | Change what stays the same while you drag a point of the selected arc: its center, its endpoints, or its radius |
 
 ### Drawing and placement
 
@@ -288,7 +295,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Insert` | Add another pin next to the last one, with the next number |
 | `End` | Finish the lines or polygon |
 | `Backspace` | Take back the last point |
-| `/` | Draw the arc in the other direction |
+| `/` | Draw the arc the other way around |
 | `Alt+/` | Switch to the next arc mode |
 | `Ctrl+Shift+F` | Import Graphics |
 | `N` | Switch to the next grid (100, 50, 25, or 10 mil) |
@@ -311,7 +318,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `E` | Properties of the pad, text, table, dimension, image, or rule area, or the panel's of anything else |
 | `Ctrl+E` | Edit Pad as Graphic Shapes, or Finish Pad Edit |
 | `M` | Move selection or item under pointer (hold `Shift` to ignore the grid) |
-| `R` | Rotate 90° counter-clockwise (in place, while moving, or while placing a pad) |
+| `R` | Rotate 90° counterclockwise (in place, while moving, or while placing a pad) |
 | `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing a pad) |
 | `F` | Change Side / Flip (in place, while moving, or while placing a pad) |
 | `Delete` or `Backspace` | Delete selection or item under pointer |
@@ -365,7 +372,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `M` | Move selection or item under pointer |
 | `←` or `→` or `↑` or `↓` | Move the selection one grid step (hold `Shift` for 10) |
 | `Shift` | Ignore the grid while moving or drawing (hold) |
-| `R` | Rotate texts and imported shapes 90° counter-clockwise |
+| `R` | Rotate texts and imported shapes 90° counterclockwise |
 | `Shift+R` | Rotate them 90° clockwise |
 | `Alt+Click` | Select the next item below |
 | `Delete` or `Backspace` | Delete selection |

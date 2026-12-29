@@ -27,6 +27,7 @@ const ariaKey = (key: string) => key.replace("Esc", "Escape").replace("Ctrl", "C
 export class ToolBar<T extends string> {
   private readonly buttons = new Map<HTMLButtonElement, BarTool<T>[]>();
   private readonly menu = new PopupMenu(document.body);
+  private tool: T | null = null;
   private readonly groups: { el: HTMLElement; tools: T[] }[] = [];
 
   /** @a groups of tools, a line between two. */
@@ -78,13 +79,14 @@ export class ToolBar<T extends string> {
       at: { x: r.left, y: r.bottom + 4 },
       label,
       returnFocus: b,
-      items: of.map((t) => ({ id: t.tool, label: t.label, key: t.key ? shownKey(t.key) : undefined, accel: "", icon: t.icon })),
+      items: of.map((t) => ({ id: t.tool, label: t.label, key: t.key ? shownKey(t.key) : undefined, accel: "", icon: t.icon, checked: t.tool === this.tool })),
       onChoose: (id) => pick(id as T),
     });
   }
 
   /** The tool in use, and which there are now. */
   sync(tool: T, there: (tool: T) => boolean = () => true) {
+    this.tool = tool;
     for (const [b, tools] of this.buttons) {
       const used = tools.find((t) => t.tool === tool);
       b.hidden = !tools.some((t) => there(t.tool));

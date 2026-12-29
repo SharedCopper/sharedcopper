@@ -302,6 +302,7 @@ export async function openProject(opts: {
   const selectionRuns: InspectorActions = {
     swap: (kind) => tools.swap(kind),
     toggleAttribute: (name) => tools.toggleAttribute(name),
+    align: (command) => tools.command(command, null),
     grouping: tools,
     imageToOutlines: (kiid) => void outlinesDialog.open(kiid),
     tableProperties: (kiid) => void tools.drawing.tableDialog.open(kiid),
@@ -549,7 +550,10 @@ export async function openProject(opts: {
     if (t && t.closest("input, textarea, [contenteditable], dialog")) return;
     e.preventDefault();
     const image = imageIn(e.clipboardData?.files);
-    if (!image) void tools.paste(e.clipboardData?.getData("text/plain") ?? "");
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    // (Shift held: Ctrl+Shift+V)
+    if (!image && text && tools.shift) tools.pasteSpecial(text);
+    else if (!image) void tools.paste(text);
     else if (!tools.moving) void tools.drawing.placeImage(image, tools.pointer, false);
   });
   // An image file dropped on the sheet goes where it's dropped
@@ -565,7 +569,7 @@ export async function openProject(opts: {
     const image = imageIn(e.dataTransfer.files);
     const r = canvas.getBoundingClientRect();
     const at = pane.view.worldAt(e.clientX - r.left, e.clientY - r.top);
-    if (!image) opts.status("Only images can be dropped on a sheet: PNG, JPEG, or BMP files.");
+    if (!image) opts.status("Drop a PNG, JPEG, or BMP image on the sheet.");
     else if (at && !tools.moving) void tools.drawing.placeImage(image, at, true);
   });
 
@@ -828,7 +832,7 @@ export async function openProject(opts: {
      */
     move: async (kiids: string[], dx: number, dy: number, drag = false) => {
       const at = await showAndSelect(kiids);
-      tools.beginMove(drag, at, "drag");
+      tools.beginMove(drag ? "drag" : "move", at, "drag");
       tools.dragMove({ x: at.x + dx / 2, y: at.y + dy / 2 });
       tools.dragMove({ x: at.x + dx, y: at.y + dy });
       await tools.dragEnd({ x: at.x + dx, y: at.y + dy });
@@ -843,7 +847,7 @@ export async function openProject(opts: {
     /** What M at (x, y) nm with nothing selected would do: move (cancelled at once) or ask (`pending`). */
     probeMove: async (x: number, y: number) => {
       await client.request("sharedcopper.schselect.v1.Cancel", {});
-      const r = await client.request("sharedcopper.schedit.v1.MoveBegin", { drag: false, x, y });
+      const r = await client.request("sharedcopper.schedit.v1.MoveBegin", { kind: "move", x, y });
       if (r.ok) await client.request("sharedcopper.schedit.v1.MoveCancel", {});
       return r;
     },

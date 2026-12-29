@@ -64,7 +64,7 @@ export function constraintMenu(s: ConstraintResult, context: boolean): MenuItem 
   if (s.constrained || !context) items.push({ id: "constraint-remove", label: "Remove Geometric Constraints" });
   items.push(
     { id: "constraint-show", label: s.always ? "Show Geometric Constraints on Hover Only" : "Always Show Geometric Constraints" },
-    { id: "constraint-auto", label: `Automatic Constraints${s.auto ? " ✓" : ""}` },
+    { id: "constraint-auto", label: "Automatic Constraints", checked: s.auto },
     { id: "constraint-panel", label: "Geometric Constraints…" },
   );
   return { id: "constraint-menu", label: context ? "Constraints" : "Geometric Constraints", icon: "constraint", submenu: items };

@@ -509,7 +509,7 @@ export class ZonePropertiesDialog {
       this.menu.open({
         at: { x: r.left, y: r.bottom },
         label: SOURCES[place],
-        items: names.map((n, i) => ({ id: String(i), label: `${n}${n === this.chosen[place] ? " ✓" : ""}` })),
+        items: names.map((n, i) => ({ id: String(i), label: n, checked: n === this.chosen[place] })),
         returnFocus: b,
         onChoose: (id) => {
           this.chosen[place] = names[Number(id)];
@@ -530,7 +530,7 @@ export class ZonePropertiesDialog {
       this.menu.open({
         at: { x: r.left, y: r.bottom },
         label: "Net",
-        items: this.nets.map((n, i) => ({ id: String(i), label: `${n || "<no net>"}${n === this.netName ? " ✓" : ""}` })),
+        items: this.nets.map((n, i) => ({ id: String(i), label: n || "<no net>", checked: n === this.netName })),
         returnFocus: b,
         onChoose: (id) => {
           this.netName = this.nets[Number(id)];

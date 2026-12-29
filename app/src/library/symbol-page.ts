@@ -80,17 +80,16 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, t
   const menu = new PopupMenu(document.body);
   const openView = () => {
     const r = viewMenu.getBoundingClientRect();
-    const on = (label: string, yes?: boolean) => label + (yes ? " ✓" : "");
     menu.open({
       at: { x: r.left, y: r.bottom + 4 },
       label: "View",
       returnFocus: viewMenu,
       items: [
-        { id: "pinTypes", label: on("Pin Electrical Types", display.pinTypes) },
-        { id: "hiddenPins", label: on("Hidden Pins", display.hiddenPins) },
-        { id: "hiddenFields", label: on("Hidden Fields", display.hiddenFields) },
+        { id: "pinTypes", label: "Pin Electrical Types", checked: display.pinTypes },
+        { id: "hiddenPins", label: "Hidden Pins", checked: display.hiddenPins },
+        { id: "hiddenFields", label: "Hidden Fields", checked: display.hiddenFields },
         "separator",
-        { id: "grid", label: "Grid", submenu: GRIDS.map((g) => ({ id: `grid:${g}`, label: on(`${g} mil (${(g * MIL) / 1e6} mm)`, tools.grid === g * MIL) })) },
+        { id: "grid", label: "Grid", submenu: GRIDS.map((g) => ({ id: `grid:${g}`, label: `${g} mil (${(g * MIL) / 1e6} mm)`, checked: tools.grid === g * MIL })) },
       ],
       onChoose: (id) => {
         if (id.startsWith("grid:")) return void tools.setGrid(Number(id.slice(5)) * MIL).catch((e) => status(String(e)));

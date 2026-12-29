@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Item 9a end to end: shapes, text boxes, tables, and images on a schematic sheet, and the points to drag of what is selected
+// Items 9a and 9b end to end: shapes, text boxes, tables, and images on a schematic sheet, and the points to drag of what is selected
 // (app/src/schematic/drawing.ts, tools.ts, context-menu.ts; core-harness/src/sch_drawing.h, sch_points.h,
 // sch_table_properties.h), with the document server (data dir) and headless Chromium pages (Alice, Bob), on KiCad's
 // complex_hierarchy demo.
@@ -12,8 +12,13 @@
 //   D7  an image from the file picker, dropped, and pasted; a file that isn't one is refused
 //   D8  someone else's edit arrives while a shape is being drawn, and the shape goes on; a table holds edits back
 //   D9  the tool goes on, on another sheet
-//   D10 watching only: no points, and only Copy in the menu
-//   D11 phone width (390 px): a rectangle by taps
+//   D10 watching only: no points, and only what changes nothing in the menu
+//   D11 phone width (390 px): a rectangle by taps, and a submenu
+//   D12 Align from the menu and from the panel's buttons, for several items
+//   D13 Change To and Justify on a label; O, and Insert to repeat it
+//   D14 Break Wire and Slice Wire from the menu; Ctrl+4 takes the whole connection
+//   D15 a table's rows and columns from the menu, and its CSV file
+//   D16 Ctrl+Shift+V asks about the designators; Ctrl+A, Ctrl+Shift+A, Ctrl+Shift+C
 //
 //   node sheet-drawing.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
 //                          --out <dir> [--renderer cairo|webgpu] [--only <D..>]
@@ -514,7 +519,7 @@ try {
     await key(alice, "Delete");
     checks["Delete: a corner less"] = (await points(alice))?.at.length === n && (await items(alice, "SCH_SHAPE")).some((i) => i.kiid === poly.kiid);
     info.empty = await menu(70, 60);
-    checks["on nothing: Paste"] = info.empty.length === 1 && info.empty[0] === "Paste";
+    checks["on nothing: what empty paper has"] = info.empty.join() === "Select All,Paste,Paste Special";
     await key(alice, "Escape");
     step("D6 a polygon's corners from the menu, and Delete on one", checks, info);
   }
@@ -561,7 +566,7 @@ try {
     info.dropped = now;
     await drop("notes.txt", "text/plain", [104, 105], [20, -40]);
     await alice.page.waitForTimeout(300);
-    checks["a text file is refused"] = (await status(alice)).includes("Only images");
+    checks["a text file is refused"] = (await status(alice)).includes("Drop a PNG, JPEG, or BMP image");
     await drop("broken.png", "image/png", [1, 2, 3, 4], [20, -40]);
     await alice.page.waitForTimeout(600);
     info.broken = await status(alice);
@@ -636,15 +641,16 @@ try {
     checks["it is selected, without points"] = (await ev(vera, () => window.sharedcopper.project.tools.selection.length)) === 1 && (await points(vera)) === null;
     checks["no tools"] = await ev(vera, () => document.getElementById("sch-draw").inert);
     await click(vera, 60, 8, { button: "right" });
+    await vera.page.waitForSelector(".popup-menu", { timeout: 5000 });
     const menu = await vera.page.locator(".popup-menu [role=menuitem]").evaluateAll((all) => all.map((b) => b.dataset.label ?? b.textContent));
-    checks["only Copy"] = menu.length === 1 && menu[0].startsWith("Copy");
+    checks["only what changes nothing"] = menu.join() === "Select Connection,Copy";
     await vera.page.keyboard.press("Escape");
     const s0 = await seq(alice);
     for (const k of ["Delete", "r", "e"]) await key(vera, k);
     checks["the keys change nothing"] = (await seq(alice)) === s0 && (await vera.page.locator("dialog[open]").count()) === 0;
     await shot(vera, "viewer");
     await vera.ctx.close();
-    step("D10 watching only: no points, only Copy", checks, { menu });
+    step("D10 watching only: no points, only Select Connection and Copy", checks, { menu });
   }
 
   if (runs("D11")) {
@@ -673,6 +679,215 @@ try {
     checks["the page doesn't scroll sideways"] = await ev(phone, () => document.documentElement.scrollWidth <= innerWidth);
     await shot(phone, "phone");
     step("D11 phone width: a rectangle by taps", checks);
+    await phone.ctx.close();
+  }
+
+  // ---- 9b: the menu's commands
+  const FONT = "(effects (font (size 1.27 1.27)) (justify left bottom))";
+  const uuid = () => `(uuid "${crypto.randomUUID()}")`;
+  /** KiCad's clipboard text put down at (dx, dy); the items it made. */
+  const place = async (cls, text, dx, dy) => {
+    const before = await items(alice, cls);
+    const c = await pt(alice, dx, dy);
+    await alice.page.mouse.move(c.x - 4, c.y);
+    await alice.page.mouse.move(c.x, c.y);
+    await ev(alice, (t) => window.sharedcopper.project.tools.paste(t), text);
+    await alice.page.waitForTimeout(150);
+    await click(alice, dx, dy);
+    await settled(alice, bob);
+    return added(before, await items(alice, cls));
+  };
+  /** Right-click there, and choose: a submenu's id and an entry's, or an entry's alone. */
+  const choose = async (dx, dy, ...ids) => {
+    await click(alice, dx, dy, { button: "right" });
+    await alice.page.waitForSelector(".popup-menu", { timeout: 5000 });
+    for (const id of ids) await alice.page.locator(`.popup-menu [data-id="${id}"]`).last().click();
+    await idle(alice);
+  };
+  const boxOf = async (kiid) => (await ev(alice, () => window.sharedcopper.project.items())).find((i) => i.kiid === kiid)?.bbox;
+  /** Where the middle of an item is, as (dx, dy). */
+  const middle = async (kiid) => {
+    const [x, y, w, h] = await boxOf(kiid);
+    return [(x + w / 2 - AT.x) / MM, (y + h / 2 - AT.y) / MM];
+  };
+
+  if (runs("D12")) {
+    const checks = {};
+    const info = {};
+    await view(alice);
+    const three = [await rectangle(alice, -60, 32, -55, 35), await rectangle(alice, -50, 37, -40, 40), await rectangle(alice, -30, 42, -25, 47)].map((r) => r.kiid);
+    await select(alice, three);
+    const before = await Promise.all(three.map(boxOf));
+    const s0 = await seq(alice);
+    await click(alice, -45, 37, { button: "right" });
+    await alice.page.locator('.popup-menu [data-id="align"]').click();
+    await alice.page.waitForTimeout(250);
+    await shot(alice, "align-menu");
+    await alice.page.locator('.popup-menu [data-id="alignLeft"]').click();
+    await idle(alice);
+    await settled(alice, bob);
+    const after = await Promise.all(three.map(boxOf));
+    info.left = { before: before.map((b) => b[0]), after: after.map((b) => b[0]) };
+    checks["to the one that was clicked"] = after.every((b) => b[0] === before[1][0]);
+    checks["one group, with Bob"] = (await seq(alice)) === s0 + 1 && (await same(three[0], alice, bob));
+    await undo(alice);
+    checks["undo"] = JSON.stringify(await Promise.all(three.map(boxOf))) === JSON.stringify(before);
+    await select(alice, three);
+    await alice.page.waitForSelector(".props-align button");
+    await alice.page.hover('.props-align [data-action="alignTop"]');
+    await alice.page.waitForTimeout(400);
+    await shot(alice, "align-panel");
+    await alice.page.click('.props-align [data-action="alignTop"]');
+    await idle(alice);
+    checks["from the panel: to the highest"] = (await Promise.all(three.map(boxOf))).every((b) => b[1] === before[0][1]);
+    step("D12 Align from the menu and from the panel", checks, info);
+  }
+
+  if (runs("D13")) {
+    const checks = {};
+    const info = {};
+    await view(alice);
+    const [made] = await place("SCH_LABEL", `(label "ADC7" (at 50.8 50.8 0) ${FONT} ${uuid()})`, -70, 20);
+    const s0 = await seq(alice);
+    await choose(...(await middle(made.kiid)), "changeTo", "toGlobalLabel");
+    await settled(alice, bob);
+    const [global] = (await items(alice, "SCH_GLOBALLABEL")).slice(-1);
+    checks["a global label in its place, one group"] = !!global && (await seq(alice)) === s0 + 1 && !(await items(alice, "SCH_LABEL")).some((i) => i.kiid === made.kiid);
+    checks["Bob has it, with its text"] = await same(global.kiid, alice, bob) && (await says(bob, global.kiid, "ADC7"));
+    await shot(alice, "global-label");
+    const [text] = await place("SCH_TEXT", `(text "Note" (exclude_from_sim no) (at 50.8 50.8 0) ${FONT} ${uuid()})`, -70, 25);
+    await choose(...(await middle(text.kiid)), "justify", "justifyRight");
+    await click(alice, ...(await middle(text.kiid)), { button: "right" });
+    await alice.page.locator('.popup-menu [data-id="justify"]').click();
+    checks["the menu marks how it is justified"] = (await alice.page.locator('.popup-menu [data-id="justifyRight"]').getAttribute("aria-current")) === "true";
+    await shot(alice, "justify-menu");
+    await key(alice, "Escape");
+    await key(alice, "Escape");
+    await key(alice, "Escape");
+    // Insert: the label drawn last, once more
+    const labels = await items(alice, "SCH_LABEL");
+    await tool(alice, "label");
+    await click(alice, -70, 12, { quick: true });
+    await alice.page.waitForSelector("#sch-label-dialog[open]", { timeout: 5000 });
+    await alice.page.fill("#sch-label-text", "BIT3");
+    await alice.page.keyboard.press("Enter");
+    await alice.page.waitForTimeout(200);
+    await click(alice, -70, 12);
+    await key(alice, "Escape");
+    await key(alice, "Escape");
+    const drawn = added(labels, await items(alice, "SCH_LABEL"));
+    await key(alice, "Insert");
+    await key(alice, "Insert");
+    await settled(alice, bob);
+    const all = added(labels, await items(alice, "SCH_LABEL"));
+    info.labels = [drawn.length, all.length];
+    checks["Insert: two more, numbered on"] = drawn.length === 1 && all.length === 3 && (await says(bob, all.map((i) => i.kiid).find((k) => !drawn.some((d) => d.kiid === k)), "BIT"));
+    const texts = [];
+    for (const { kiid } of all) for (const t of ["BIT3", "BIT4", "BIT5"]) if (await says(bob, kiid, t)) texts.push(t);
+    checks["BIT3, BIT4, and BIT5"] = texts.sort().join() === "BIT3,BIT4,BIT5";
+    info.texts = texts;
+    await shot(alice, "repeat");
+    step("D13 Change To, Justify, and Insert", checks, info);
+  }
+
+  if (runs("D14")) {
+    const checks = {};
+    const info = {};
+    await view(alice);
+    const wires = () => items(alice, "SCH_LINE");
+    const [w] = await place("SCH_LINE", `(wire (pts (xy 50.8 50.8) (xy 76.2 50.8)) (stroke (width 0) (type default)) ${uuid()})`, -10, 30);
+    const [x, y] = await middle(w.kiid);
+    const [n, s0] = [(await wires()).length, await seq(alice)];
+    await choose(x, y, "break");
+    const to = await pt(alice, x, y + 10);
+    await alice.page.mouse.move(to.x, to.y, { steps: 4 });
+    await alice.page.waitForTimeout(250);
+    await shot(alice, "break");
+    await click(alice, x, y + 10);
+    await settled(alice, bob);
+    info.broken = [n, (await wires()).length];
+    checks["Break: two wires, one group"] = (await wires()).length === n + 1 && (await seq(alice)) === s0 + 1;
+    await select(alice, [w.kiid]);
+    await alice.page.mouse.move(to.x + 60, to.y + 60);
+    await key(alice, "Control+4");
+    checks["Ctrl+4: both"] = (await ev(alice, () => window.sharedcopper.project.tools.selection.length)) === 2;
+    await undo(alice);
+    checks["undo: one wire"] = (await wires()).length === n;
+    await choose(x, y, "slice");
+    await alice.page.mouse.move(to.x, to.y, { steps: 4 });
+    await key(alice, "Escape");
+    checks["Esc: not sliced"] = (await wires()).length === n && (await seq(alice)) === s0 + 2;
+    step("D14 Break Wire, Slice Wire, and the whole connection", checks, info);
+  }
+
+  if (runs("D15")) {
+    const checks = {};
+    const info = {};
+    await view(alice);
+    const cell = (t) => `(table_cell "${t}" (exclude_from_sim no) (at 0 0 0) (size 10.16 5.08) (margins 0.9525 0.9525 0.9525 0.9525) (span 1 1) (fill (type none)) (effects (font (size 1.27 1.27)) (justify left top)) ${uuid()})`;
+    const [t] = await place(
+      "SCH_TABLE",
+      `(table (column_count 2) (border (external yes) (header yes) (stroke (width 0) (type solid))) (separators (rows yes) (cols yes) (stroke (width 0) (type solid))) (column_widths 10.16 10.16) (row_heights 5.08 5.08) (cells ${["Pin", "Net", "1", "GND"].map(cell).join(" ")}) ${uuid()})`,
+      20,
+      35,
+    );
+    const inCell = async () => {
+      const [x0, y0] = await boxOf(t.kiid);
+      return [(x0 - AT.x) / MM + 5, (y0 - AT.y) / MM + 7.5];
+    };
+    const h0 = (await boxOf(t.kiid))[3];
+    const s0 = await seq(alice);
+    await click(alice, ...(await inCell()), { button: "right" });
+    await alice.page.locator('.popup-menu [data-id="table"]').click();
+    await alice.page.waitForTimeout(250);
+    await shot(alice, "table-menu");
+    await alice.page.locator('.popup-menu [data-id="addRowBelow"]').click();
+    await idle(alice);
+    await settled(alice, bob);
+    info.height = [h0, (await boxOf(t.kiid))[3]];
+    checks["a row more, one group"] = info.height[1] > h0 && (await seq(alice)) === s0 + 1 && (await same(t.kiid, alice, bob));
+    const saving = alice.page.waitForEvent("download");
+    await choose(...(await inCell()), "table", "exportTableCsv");
+    const file = await saving;
+    info.csv = await readFile(await file.path(), "utf8");
+    checks["its CSV file"] = file.suggestedFilename() === "table.csv" && /Pin.*Net/.test(info.csv) && info.csv.trim().split(/\r?\n/).length === 3;
+    step("D15 a table's rows from the menu, and its CSV file", checks, info);
+  }
+
+  if (runs("D16")) {
+    const checks = {};
+    const info = {};
+    await alice.ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    const symbols = () => items(alice, "SCH_SYMBOL");
+    const before = await symbols();
+    const source = before.find((i) => !i.power);
+    await view(alice);
+    await select(alice, [source.kiid]);
+    const c = await pt(alice, 50, 35);
+    await alice.page.mouse.move(c.x, c.y);
+    await key(alice, "Control+c");
+    await alice.page.keyboard.press("Control+Shift+v");
+    await alice.page.waitForSelector(".popup-menu", { timeout: 5000 });
+    info.asked = await alice.page.locator(".popup-menu [role=menuitem]").evaluateAll((all) => all.map((b) => b.dataset.label));
+    await shot(alice, "paste-special");
+    await alice.page.click('.popup-menu [data-id="remove"]');
+    await alice.page.waitForTimeout(300);
+    await click(alice, 50, 35);
+    await settled(alice, bob);
+    const [copy] = added(before, await symbols());
+    checks["it asks about the designators"] = info.asked.length === 3;
+    checks["pasted without one"] = !!copy && /\?/.test(JSON.stringify(await ev(alice, (k) => window.sharedcopper.project.item?.(k) ?? null, copy.kiid)) + Buffer.from((await stateOf(alice, copy.kiid)) ?? "", "base64").toString("latin1"));
+    await key(alice, "Control+a");
+    info.all = await ev(alice, () => window.sharedcopper.project.tools.selection.length);
+    await key(alice, "Control+Shift+A");
+    checks["Ctrl+A, then nothing"] = info.all > 40 && (await ev(alice, () => window.sharedcopper.project.tools.selection.length)) === 0;
+    const [note] = await place("SCH_TEXT", `(text "Rev B only" (exclude_from_sim no) (at 50.8 50.8 0) ${FONT} ${uuid()})`, 45, 45);
+    await select(alice, [note.kiid]);
+    await key(alice, "Control+Shift+C");
+    await alice.page.waitForTimeout(200);
+    info.text = await ev(alice, () => navigator.clipboard.readText());
+    checks["Ctrl+Shift+C: its text"] = info.text === "Rev B only";
+    step("D16 Paste Special, Select All, and Copy as Text", checks, info);
   }
 } catch (e) {
   failed = e;

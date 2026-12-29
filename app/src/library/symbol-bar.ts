@@ -4,9 +4,9 @@
 // in use, a hint over the canvas's bottom edge: what a click does now, the arc's mode, and the tool's keys as buttons
 // (the phone's way to them).
 
-import { ARC_HINTS, ARC_MODES } from "../collab/arc-modes";
+import { ARC_MODES } from "../collab/arc-modes";
 import { PopupMenu } from "../collab/menu";
-import { SHAPE_HINTS, type Hints } from "../collab/shape-hints";
+import { SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
 import { ToolBar, type BarTool } from "../collab/tool-bar";
 import { h } from "../pages/ui";
 import type { PcbArcMode } from "../protocol";
@@ -19,17 +19,17 @@ const IMPORT: BarTool<SymbolTool | "importGraphics"> = {
   icon: "importGraphics",
 };
 
-export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints: Hints })[] = [
-  { tool: "", label: "Select", key: "Esc", icon: "select", hints: ["", ""] },
+export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints?: Hints })[] = [
+  { tool: "", label: "Select", key: "Esc", icon: "select" },
   { tool: "pin", label: "Draw Pins", key: "P", icon: "pin", hints: ["Click where a new pin goes", "Click to place the pin (R rotates, X and Y mirror)"] },
   { tool: "text", label: "Draw Text", icon: "text", hints: ["Click to add text", "Click to place the text (R rotates)"] },
   { tool: "textBox", label: "Draw Text Boxes", icon: "textBox", hints: SHAPE_HINTS.textBox },
   { tool: "rectangle", label: "Draw Rectangles", icon: "rectangle", hints: SHAPE_HINTS.rectangle },
   { tool: "circle", label: "Draw Circles", icon: "circle", hints: SHAPE_HINTS.circle },
   { tool: "ellipse", label: "Draw Ellipses", icon: "ellipse", hints: SHAPE_HINTS.ellipse },
-  { tool: "arc", label: "Draw Arcs", icon: "arc", hints: ["", ""] },
-  { tool: "ellipseArc", label: "Draw Elliptical Arcs", icon: "ellipseArc", hints: SHAPE_HINTS.ellipseArc },
-  { tool: "bezier", label: "Draw Bézier Curves", icon: "bezier", hints: SHAPE_HINTS.bezier },
+  { tool: "arc", label: "Draw Arcs", icon: "arc" },
+  { tool: "ellipseArc", label: "Draw Elliptical Arcs", icon: "ellipseArc" },
+  { tool: "bezier", label: "Draw Bézier Curves", icon: "bezier" },
   { tool: "lines", label: "Draw Lines", icon: "line", hints: ["Click the start", "Click the next point; double-click or press End to finish"] },
   { tool: "polygon", label: "Draw Polygons", icon: "polygon", hints: SHAPE_HINTS.polygon },
   { tool: "anchor", label: "Move Symbol Anchor", icon: "anchor", hints: ["Click the new anchor, the point that places the symbol on a schematic", ""] },
@@ -73,6 +73,7 @@ export class SymbolBar {
     const action = (text: string, run: () => void) => h("button", { type: "button", text, onclick: run });
     this.arcMode = action("", () => this.openArcModes());
     this.arcMode.setAttribute("aria-haspopup", "menu");
+    this.arcMode.className = "props-menu-btn";
     this.direction = action("Switch Direction", () => void tools.drawKey("posture"));
     this.back = action("Delete Last Point", () => void tools.drawKey("back"));
     this.finish = action("Finish", () => void tools.drawKey("finish"));
@@ -84,7 +85,7 @@ export class SymbolBar {
 
   /** The tool in use, or what it is drawing, changed. */
   sync() {
-    const { tool, busy, arcMode } = this.tools;
+    const { tool, busy, placed: step, arcMode } = this.tools;
     this.bar.sync(tool);
     this.hint.hidden = !tool;
     if (!tool) {
@@ -93,7 +94,7 @@ export class SymbolBar {
     }
     const { label, hints } = SYMBOL_TOOLS.find((t) => t.tool === tool)!;
     const arc = tool === "arc";
-    this.text.textContent = `${label}: ${arc ? ARC_HINTS[arcMode] : busy && hints[1] ? hints[1] : hints[0]}`;
+    this.text.textContent = `${label}: ${stepHint(tool, { busy, step, arcMode }) ?? ((busy && hints?.[1]) || hints?.[0])}`;
     this.arcMode.hidden = !arc;
     this.arcMode.textContent = `Mode: ${ARC_MODES.find((m) => m.mode === arcMode)?.label ?? ""}`;
     this.direction.hidden = !(arc && busy);
@@ -109,7 +110,7 @@ export class SymbolBar {
       above: true,
       label: "Arc mode",
       returnFocus: this.arcMode,
-      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label + (m.mode === this.tools.arcMode ? " ✓" : ""), accel: "" })),
+      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label, checked: m.mode === this.tools.arcMode, accel: "" })),
       onChoose: (id) => void this.tools.setArcMode(id as PcbArcMode),
     });
   }

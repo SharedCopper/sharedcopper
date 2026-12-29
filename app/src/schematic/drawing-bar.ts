@@ -6,10 +6,10 @@
 // Segment, Cancel), with the line mode as a segmented control and the arc's mode as a menu: that is the phone's way to
 // them.
 
-import { ARC_HINTS, ARC_MODES } from "../collab/arc-modes";
+import { ARC_MODES } from "../collab/arc-modes";
 import { Segmented } from "../collab/controls";
 import { PopupMenu } from "../collab/menu";
-import { SHAPE_HINTS } from "../collab/shape-hints";
+import { SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
 import { ToolBar, type BarTool } from "../collab/tool-bar";
 import { iconSvg, type IconName } from "../icons";
 import type { PcbArcMode, SchDrawResult, SchDrawToolName } from "../protocol";
@@ -38,7 +38,7 @@ const EDIT_GROUPS: ReadonlySet<string> = new Set(["annotate", "updatePcb", "assi
 /** Drawn in steps, of which KiCad takes back the last one. */
 const STEPS: ReadonlySet<SchDrawToolName> = new Set(["arc", "ellipseArc", "bezier"]);
 
-const HINTS: Partial<Record<SchDrawToolName, [string, string]>> = {
+const HINTS: Partial<Record<SchDrawToolName, Hints>> = {
   wire: ["Click to start a wire", "Click to add a corner; to finish, double-click, press End, or click a pin, wire, or label"],
   bus: ["Click to start a bus", "Click to add a corner; to finish, double-click, press End, or click a bus"],
   lines: ["Click to start a line", "Click to add a corner; double-click or press End to finish"],
@@ -201,6 +201,7 @@ export class DrawingBar {
     this.cancel = action("Cancel", () => void this.drawing.cancel());
     this.arcMode = action("", () => this.openArcModes());
     this.arcMode.setAttribute("aria-haspopup", "menu");
+    this.arcMode.className = "props-menu-btn";
     this.direction = action("Switch Direction", () => void this.drawing.key(new KeyboardEvent("keydown", { key: "/" })));
     this.lineMode = new Segmented<"free" | "90" | "45">(
       "Line mode",
@@ -228,9 +229,10 @@ export class DrawingBar {
     this.hint.hidden = !s.tool;
     const arc = s.tool === "arc";
     const shape = isShape(s.tool);
-    const [idle, busy] = arc ? [ARC_HINTS[s.arcMode ?? "center"], ""] : (HINTS[s.tool] ?? ["", ""]);
+    const [idle, busy] = HINTS[s.tool] ?? ["", ""];
+    const click = stepHint(s.tool, { busy: s.drawing, step: s.step, arcMode: s.arcMode }) ?? ((s.drawing || s.placing) && busy ? busy : idle);
     const name = DRAW_TOOLS.find((t) => t.tool === s.tool)?.label ?? "";
-    this.hintText.textContent = s.tool ? `${name}: ${(s.drawing || s.placing) && busy ? busy : idle}` : "";
+    this.hintText.textContent = s.tool ? `${name}: ${click}` : "";
     this.lineMode.el.hidden = !lines;
     this.arcMode.hidden = !arc;
     this.arcMode.textContent = `Mode: ${ARC_MODES.find((m) => m.mode === s.arcMode)?.label ?? ""}`;
@@ -249,7 +251,7 @@ export class DrawingBar {
       above: true,
       label: "Arc mode",
       returnFocus: this.arcMode,
-      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label + (m.mode === now ? " ✓" : ""), accel: "" })),
+      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label, checked: m.mode === now, accel: "" })),
       onChoose: (id) => void this.drawing.setArcMode(id as PcbArcMode),
     });
   }

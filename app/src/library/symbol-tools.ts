@@ -91,6 +91,8 @@ export class SymbolTools implements ToolHandler {
   tool: SymbolTool = "";
   /** The shape tool has begun a shape. */
   drawing = false;
+  /** How many of its points are placed. */
+  placed = 0;
   arcMode: PcbArcMode = "center";
   /** The edit points of what is selected. */
   points: SymToolReply["points"];
@@ -399,7 +401,7 @@ export class SymbolTools implements ToolHandler {
   }
 
   private noteTool() {
-    const key = [this.tool, this.busy, this.arcMode].join();
+    const key = [this.tool, this.busy, this.placed, this.arcMode].join();
     if (key === this.toolKey) return;
     this.toolKey = key;
     this.toolPointer.refresh();
@@ -795,6 +797,7 @@ export class SymbolTools implements ToolHandler {
       // (Another symbol is shown, say, where nothing can be drawn)
       if (r.tool !== this.tool) this.tool = "";
       this.drawing = !!this.tool && !!r.drawing;
+      this.placed = r.step ?? 0;
       this.arcMode = r.arcMode ?? this.arcMode;
       this.noteTool();
     }
