@@ -9,6 +9,7 @@ import type { AiKeyInfo, AiKeyStatus } from "../collab/protocol";
 import type { ConnectedApp, Me, Settings, SignInMethods } from "../account-types";
 import { personalKind, setPersonalKind } from "../thumbnail";
 import { PERSONAL_KINDS, THUMBNAIL_HINTS, THUMBNAIL_LABELS, type PersonalKind } from "../thumbnail-kinds";
+import { toolPointersOffered } from "../pointers/pointer";
 import { isSyncedToSystem, loadThemePrefs, saveThemePrefs, withSystemSync, type CanvasThemeMode, type ThemePrefs } from "../theme";
 import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
@@ -199,6 +200,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
     pcbTheme.set(next.pcb);
     schTheme.set(next.schematic);
     syncBoth.set(isSyncedToSystem(next));
+    pointers.set(next.toolPointers);
     try {
       await saveThemePrefs(next);
       themeStatus.set("Saved.");
@@ -207,7 +209,10 @@ export async function settingsPage(main: HTMLElement, me: Me) {
     }
   };
   const syncBoth = toggle("Sync both editors to system light/dark mode", isSyncedToSystem(themePrefs), (on) => {
-    void applyThemePrefs(withSystemSync(on));
+    void applyThemePrefs({ ...themePrefs, ...withSystemSync(on) });
+  });
+  const pointers = toggle("Tool pointers: the pointer over a canvas shows the active tool", themePrefs.toolPointers, (on) => {
+    void applyThemePrefs({ ...themePrefs, toolPointers: on });
   });
   const pcbTheme = segmented<CanvasThemeMode>(
     "PCB editor theme",
@@ -246,7 +251,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
         title: "Appearance",
         subtitle: "Canvas color themes for the PCB and schematic editors, and how project thumbnails appear in your lists.",
         icon: "palette",
-        keywords: "theme dark light darkfield brightfield system canvas thumbnail preview",
+        keywords: "theme dark light darkfield brightfield system canvas pointer cursor thumbnail preview",
       },
       h(
         "div",
@@ -263,6 +268,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
           h("div", { className: "field" }, h("span", { text: "PCB editor" }), pcbTheme.el),
           h("div", { className: "field" }, h("span", { text: "Schematic editor" }), schTheme.el),
         ),
+        toolPointersOffered() && pointers.el,
         themeStatus.el,
       ),
       h(

@@ -120,6 +120,12 @@ export function modsOf(e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolea
   return (e.shiftKey ? 1 : 0) | ((IS_MAC ? e.metaKey : e.ctrlKey) ? 2 : 0) | (e.altKey ? 4 : 0);
 }
 
+/** The modifiers held once @a e is over: some browsers report a modifier's own press or release without it. */
+export function modsAfterKey(e: KeyboardEvent) {
+  const own = e.key === "Shift" ? 1 : e.key === (IS_MAC ? "Meta" : "Control") ? 2 : e.key === "Alt" ? 4 : 0;
+  return e.type === "keyup" ? modsOf(e) & ~own : modsOf(e) | own;
+}
+
 export interface ToolCallbacks {
   onSelection?(kiids: string[], info: ItemInfo | null, items: ItemInfo[]): void;
   /** KiCad's description of what a click took (one item), for the status line. */
@@ -127,6 +133,8 @@ export interface ToolCallbacks {
   onMessage?(text: string): void;
   /** The selection box changed (redraw the overlay). */
   onBox?(): void;
+  /** A move or router drag of items began or ended (`holding`). */
+  onHold?(): void;
   /** The selection filter took everything under a click: flash those boxes, as pcbnew does. */
   onRejected?(categories: FilterCategory[]): void;
   /** A double click asks for the selection's properties. */
@@ -167,6 +175,13 @@ export function paintSelectionBox(ctx: CanvasRenderingContext2D, view: BoardView
   ctx.restore();
 }
 
+/** A drag of tracks, vias or a footprint with KiCad's router. */
+interface RouterDrag {
+  began: Promise<boolean>;
+  moves: MoveQueue;
+  hover: boolean;
+}
+
 /** The pcbnew message for an edit held back by locked items. */
 const LOCKED = "Selection contains locked items: unlock them to change them";
 
@@ -181,6 +196,8 @@ export class SelectMoveTool implements ToolHandler {
   pointEditor: PointEditor | null = null;
   /** The selection box being dragged (world nm), for the overlay. */
   box: SelectionBox | null = null;
+  /** The modifiers it began with (modsOf): what it does until it ends. */
+  boxMods = 0;
   /**
    * The last box selection's area [x, y, w, h] (world nm), until the next press, Esc or a selection made
    * another way: what "Restore Area to Version…" restores (history, B1b).
@@ -199,8 +216,7 @@ export class SelectMoveTool implements ToolHandler {
   private heldMods = 0;
   /** A press on a shape's or zone's handle: the point editor drags it. */
   private pointDrag = false;
-  private drag: MoveDrag | null = null;
-  private rdrag: { began: Promise<boolean>; moves: MoveQueue; hover: boolean } | null = null;
+  private held: { drag: MoveDrag | null; rdrag: RouterDrag | null } = { drag: null, rdrag: null };
   /**
    * A move or drag started from the keyboard (pcbnew's M and D): the items follow the pointer with
    * no button held, a click drops them, Esc puts them back.
@@ -367,6 +383,8 @@ export class SelectMoveTool implements ToolHandler {
     if (!r || !r.action || r.pending) return "none";
     if (r.action === "area") {
       this.box = { from: start, to: start, mode: "inside", additive: false, subtractive: false };
+      this.boxMods = mods;
+      this.callbacks.onBox?.();
       this.areaMoves = new MoveQueue(async (p) => {
         const a = await this.core.request("sharedcopper.select.v1.AreaMove", { x: p.x, y: p.y });
         if (this.box) Object.assign(this.box, { mode: a.mode, additive: a.additive, subtractive: a.subtractive });
@@ -517,6 +535,29 @@ export class SelectMoveTool implements ToolHandler {
     const { items } = await this.core.request("sharedcopper.select.v1.Candidates", { x: this.pointer.x, y: this.pointer.y });
     const hit = items.find((i: HitItem) => i.net > 0);
     await this.view.highlightNet(hit && hit.net !== this.view.highlightedNet ? hit.net : 0);
+  }
+
+  private get drag() {
+    return this.held.drag;
+  }
+
+  private set drag(d: MoveDrag | null) {
+    this.held.drag = d;
+    this.callbacks.onHold?.();
+  }
+
+  private get rdrag() {
+    return this.held.rdrag;
+  }
+
+  private set rdrag(d: RouterDrag | null) {
+    this.held.rdrag = d;
+    this.callbacks.onHold?.();
+  }
+
+  /** Items follow the pointer. */
+  get holding() {
+    return !!(this.drag || this.rdrag);
   }
 
   /** A keyboard move or drag in progress (M, D, a paste that follows the pointer). */

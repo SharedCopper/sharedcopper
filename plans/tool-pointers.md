@@ -1,0 +1,69 @@
+# Tool pointers
+
+## Goal
+
+The pointer over a canvas shows what the active tool will do there, in the board and schematic editors. User (2026-12-28): "only if we can replace the native pointer... it's no good with both pointers I think. give users choice", "I like our distinct modern look", and "most important thing is that if feels "right". like a fancy modern web app. and we can do that better with our own UI layer".
+
+**Status: a working prototype on the branch `t3/tool-specific-pointers-in-the-editors`. It isn't landed or deployed: that waits for the user's yes.**
+
+## Decisions
+
+- **One pointer, always.** The drawn pointer is the system's own, through the CSS `cursor` property. Nothing is drawn on the canvas to follow the mouse. Where a browser can't do that well, the setting isn't offered and the system's pointers stay.
+- **Our own drawings**, not KiCad's images (`app/src/pointers/art.ts`). KiCad guides *when* a pointer appears. Two families, each with one hotspot, so the point aimed with never shifts: the toolbar's Select arrow with a small badge, and a crosshair with the tool's toolbar icon beside it. White on the dark canvas, dark on the light one, each with a halo.
+- **13 pointers.** A tool whose item is already in hand (a via, a part, a placed label) shows the plain crosshair: the item says the rest.
+- **The page picks the pointer** (`app/src/pointers/when.ts`), not the core. KiCad sets its pointers inside interactive loops that our one-event-at-a-time ports don't run, so using the core's choice needs more KiCad patches and a core rebuild. The page already knows the tool, what it holds, and the keys, and a trip through the Worker would delay a key's change. No KiCad patch changes.
+- **Drawn at build time** to PNGs at 1x, 1.5x, 2x, and 3x (`app/pointer-plugin.ts`), loaded only when the setting is on (114 kB compressed).
+- **The setting** is a switch, "Tool pointers", with the canvas themes: the settings popover's Appearance, and Appearance in /settings. It is saved with them, per account. Off is exactly what the editors did before.
+
+## When each appears
+
+- Selecting: arrow. Shift adds, Ctrl toggles, Ctrl+Shift removes. A selection box keeps the keys it began with (either key adds, both remove).
+- Moving items (M, D, paste, a drag), or over a shape's or zone's handle: arrow with the move badge.
+- Route, zone (and via stitching areas), draw (shapes, schematic lines, sheets), text (text, text boxes, tables, labels), measure (and dimensions), wire, bus: crosshair with that icon.
+- Everything that places or picks a point: plain crosshair.
+- Panning with a drag: the system's closed hand.
+
+Where this leaves KiCad's choices, and why:
+
+- No "move" just for hovering over the selection: the page knows only the selection's boxes, so it would promise a move over empty space inside a zone's box.
+- Box selection has no pointer of its own for inside or touching: the box's color already says which, right at the pointer.
+- A handle shows "move" (KiCad keeps the arrow there): it says a press will drag it.
+
+## Findings
+
+- **The recursion suspected in patch 0047 is already fixed** later in the series: 0049 (`setCursor()`) and 0144 (`refreshCanvas()`).
+- **The real pointer, read from the display server** on Linux with headed browsers on a virtual display and the real app:
+  - Chromium 156: one image change per key or tool, 30–90 ms on a loaded machine, first use included. None while the mouse moves or while a held item pans the view at the edge. 32×32 at 1x and 64×64 at 2x, hotspots right at both.
+  - Firefox 157: the same, once the images are decoded beforehand. Without that, a pointer's first use with the mouse still didn't show until the mouse moved, so `pointer.ts` decodes them all first.
+  - WebKitGTK 27.2: right at 1x. At 2x the image is 64×64 but the hotspot stays at its 1x place, so WebKit on Linux isn't offered the setting.
+- **A modifier's own key event can lie.** Firefox missed 4 of 24 changes and WebKit 12 of 24 with the mouse still: the event's `shiftKey` was still the old state. `modsAfterKey()` reads the key's name too: 0 of 40 missed in each.
+- **iPhone and iPad:** Safari there has no cursor hotspots (MDN's compatibility data), so they aren't offered it. Nor is any device without a mouse or trackpad.
+- **Not tested on real hardware:** Windows and macOS, so also Safari on a Mac.
+- **An operating system's own pointer size and color don't apply to a drawn pointer.** That is a reason to keep the off switch.
+- **KiCad's images**, if ever wanted: several come from Inkscape (GPL-2.0-or-later), the rest are under KiCad's GPL-3.0-or-later (`resources/bitmaps_png/cursors/README.md`). Both fit our AGPL-3.0 with attribution. None are used here.
+- **Plain http on a LAN address can't run the editor** (no secure context, so no `SharedArrayBuffer`): try a local copy on `localhost`.
+
+## Checks
+
+- `app/test/unit/pointers.test.ts`: which pointer for every state, and the images' sizes, margins, and hotspots.
+- `scripts/tool-pointers-test.sh`: the computed `cursor` under the mouse through the tools, keys, gestures, both themes, and the setting, in Chromium, Firefox, and WebKit. All steps passed (2026-12-28).
+
+## Steps
+
+1. [x] Drawings, build plugin, choice of pointer, setting, tests
+2. [x] Real pointer checked in three engines
+3. [ ] The user tries it and decides (below)
+4. [ ] Before landing: a review of the setting's wording and the guide's text as public-facing copy
+5. [ ] Land, then check on Windows and on a Mac (Chrome and Safari)
+
+## Open questions
+
+- **Land it?**
+- **Default on or off?** Recommended: on. The prototype has it off.
+- **The redrawn set or KiCad's images?** Recommended: the redrawn set.
+- **The symbol and footprint editors next?** They share these tools and still show the system's pointers. Recommended: yes, as a follow-up once this feels right.
+
+## Not to do
+
+- No second pointer or crosshair of ours at the snapped point. Collaborators' arrows stay as they are.
+- No KiCad button icons, menu bar, or other restyling as part of this.

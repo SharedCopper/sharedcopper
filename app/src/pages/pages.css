@@ -80,6 +80,10 @@
   margin-top: 12px;
 }
 
+.theme-grid + .switch-row {
+  margin-top: 16px;
+}
+
 /* A member's handle beside their name */
 .handle {
   margin-left: 6px;

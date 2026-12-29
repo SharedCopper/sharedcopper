@@ -45,6 +45,8 @@ export interface SchematicToolEvents {
   onMoving?(from: Point, to: Point | null): void;
   /** The drawing tools' state changed (the active tool, a line or label in progress). */
   onDrawState?(s: SchDrawResult): void;
+  /** `holding`, `box` or the picker changed: what the pointer does here. */
+  onHold?(): void;
 }
 
 /**
@@ -86,8 +88,11 @@ export class SchematicTools implements ToolHandler {
   moving: { kind: "key" | "drag"; moves: MoveQueue; began: Promise<boolean>; from: Point } | null = null;
   /** eeschema's drawing tools (drawing.ts). */
   readonly drawing: SchematicDrawing;
-  /** A page tool taking the clicks (SchematicPicker), or null. */
-  picker: SchematicPicker | null = null;
+  /** The items of `moving` follow the pointer (the core took them up). */
+  holding = false;
+  /** The modifiers the selection box in progress began with (modsOf), or null. */
+  box: number | null = null;
+  private pickerNow: SchematicPicker | null = null;
   private readonly clipboard = new TextClipboard((text) => this.events.onMessage?.(text));
 
   private pressAt: { world: Point; css: Point; consumed: boolean; second: boolean } | null = null;
@@ -110,6 +115,16 @@ export class SchematicTools implements ToolHandler {
     const track = (e: KeyboardEvent) => (this.heldMods = modsOf(e));
     window.addEventListener("keydown", track, true);
     window.addEventListener("keyup", track, true);
+  }
+
+  /** A page tool taking the clicks, or null. */
+  get picker() {
+    return this.pickerNow;
+  }
+
+  set picker(p: SchematicPicker | null) {
+    this.pickerNow = p;
+    this.events.onHold?.();
   }
 
   // ---- Pointer input (view.ts ToolHandler)
@@ -217,6 +232,8 @@ export class SchematicTools implements ToolHandler {
       this.areaMoves = new MoveQueue(async (p) => {
         this.publish(await this.core.request("sharedcopper.schselect.v1.AreaMove", { x: p.x, y: p.y }));
       });
+      this.box = mods;
+      this.events.onHold?.();
       return "box";
     }
     if (r.action === "move" || r.action === "drag") {
@@ -247,6 +264,8 @@ export class SchematicTools implements ToolHandler {
   async boxEnd(_from: Point, to: Point) {
     const moves = this.areaMoves;
     this.areaMoves = null;
+    this.box = null;
+    this.events.onHold?.();
     if (moves) {
       moves.clear();
       await moves.flush();
@@ -285,7 +304,10 @@ export class SchematicTools implements ToolHandler {
       })
       .then((r) => {
         resolveBegan(r.ok);
-        if (!r.ok && this.moving?.began === began) this.moving = null;
+        if (this.moving?.began !== began) return;
+        if (r.ok) this.holding = true;
+        else this.moving = null;
+        this.events.onHold?.();
       });
     return began;
   }
@@ -360,6 +382,8 @@ export class SchematicTools implements ToolHandler {
     const m = this.moving;
     if (!m) return;
     this.moving = null;
+    this.holding = false;
+    this.events.onHold?.();
     this.events.onMoving?.(m.from, null);
     await m.moves.flush();
     if (!(await m.began)) return;
@@ -374,6 +398,8 @@ export class SchematicTools implements ToolHandler {
     const m = this.moving;
     if (!m) return;
     this.moving = null;
+    this.holding = false;
+    this.events.onHold?.();
     this.events.onMoving?.(m.from, null);
     m.moves.clear();
     await m.moves.flush();

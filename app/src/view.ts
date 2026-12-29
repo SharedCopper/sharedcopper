@@ -115,6 +115,9 @@ export class BoardView {
   camera: Camera | null = null;
   highlightedNet = 0;
   tool: ToolHandler | null = null;
+  /** A drag moves the view; onPanning is told when that begins and ends. */
+  panning = false;
+  onPanning: (() => void) | null = null;
   rendererInfo: RendererInfo = { renderer: "cairo" };
 
   /** Camera ops sent but not in the frame on screen yet, applied to it as a CSS transform. */
@@ -477,6 +480,11 @@ export class BoardView {
       released?: PointerEvent;
     };
     let drag: Drag | null = null;
+    const setPanning = (on: boolean) => {
+      if (on === this.panning) return;
+      this.panning = on;
+      this.onPanning?.();
+    };
     // Auto-pan: the last pointer position over (or, captured, beyond) the canvas, and the frame loop
     let pointer: PointerEvent | null = null;
     let panFrame = 0;
@@ -514,6 +522,7 @@ export class BoardView {
       }
       if (d.toolTakes === undefined) return;
       d.mode = d.toolTakes ? "item" : d.button === 0 && this.tool?.boxEnd ? "box" : "pan";
+      if (d.mode === "pan" && drag === d) setPanning(true);
       if (d.mode === "pan" && d.last) {
         this.pan(d.last.clientX - d.x, d.last.clientY - d.y);
         d.x = d.last.clientX;
@@ -605,6 +614,7 @@ export class BoardView {
       if (!this.host.matches(":hover")) pointer = null;
       const d = drag;
       drag = null;
+      setPanning(false);
       if (d.starting) {
         // The tool is still deciding what this drag does: it finishes once it has
         d.released = e;
@@ -627,6 +637,7 @@ export class BoardView {
       if (drag?.id !== e.pointerId) return;
       if (drag.button === 0 && drag.mode !== "item" && drag.mode !== "box") this.tool?.pressEnded?.();
       drag = null;
+      setPanning(false);
     });
     c.addEventListener("pointerleave", () => this.callbacks.onCursor?.(null));
     // Auto-pan follows the pointer over the host, not the canvas: a pan's CSS transform moves the canvas

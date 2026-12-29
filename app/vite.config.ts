@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { defineConfig } from "vite";
 import { guidePlugin } from "./guide-plugin";
+import { pointerPlugin } from "./pointer-plugin";
 
 // The core uses SharedArrayBuffer (pthreads), which needs a cross-origin isolated page.
 const isolation = {
@@ -10,8 +11,9 @@ const isolation = {
 };
 
 export default defineConfig({
-  // The user guide's pages (../docs/guide/*.md) are modules (guide-plugin.ts)
-  plugins: [guidePlugin()],
+  // The user guide's pages (../docs/guide/*.md) are modules (guide-plugin.ts), and so are the tool pointers' images
+  // (pointer-plugin.ts)
+  plugins: [guidePlugin(), pointerPlugin()],
   server: { headers: isolation, fs: { allow: [".", "../docs/guide"] } },
   preview: { headers: isolation },
   worker: { format: "es" },

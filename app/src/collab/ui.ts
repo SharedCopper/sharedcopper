@@ -76,6 +76,9 @@ import { CollabSession } from "./session";
 import { followViewOnly } from "./view-only";
 import { paintSelectionBox, SelectMoveTool, setMoveGrid, platformName } from "./tools";
 import type { LibraryPages } from "../libraries";
+import { ToolPointer } from "../pointers/pointer";
+import { boardPointer } from "../pointers/when";
+import type { ThemeController } from "../theme";
 import { ZoneDrawTool } from "./zone";
 import { ZonePropertiesDialog } from "./zone-dialog";
 import { PlacementAreasDialog } from "./placement-areas-dialog";
@@ -102,6 +105,7 @@ export interface CollabPage {
   client: CoreClient;
   ready: Promise<unknown>;
   stage: HTMLElement;
+  themes: ThemeController;
   /** Shared with BoardView: the page forwards the view's callbacks here too. */
   viewHooks: ViewCallbacks;
   openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer): Promise<{ board: number; view: BoardView }>;
@@ -277,6 +281,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   // Forward declarations for cross-wired modules
   let inspector!: PropertiesInspector;
+  let pointer: ToolPointer | null = null;
   let contextMenu!: BoardContextMenu;
   let zoneSelectedHook: (kiid: string | null) => Promise<void> = async () => {};
   let zoneManagerSelection = () => {};
@@ -293,7 +298,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     onDescribe: (text) => ($("pick").textContent = text),
     onMessage: (text) => page.status(text),
-    onBox: () => overlay.draw(),
+    onBox: () => {
+      overlay.draw();
+      pointer?.refresh();
+    },
+    onHold: () => pointer?.refresh(),
     onRejected: (categories) => selectionPanel.flash(categories),
     onProperties: () => inspector.focusPrimary(),
     onConstraint: (row) => constraints.badgeSelected(row),
@@ -671,9 +680,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     return { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
   };
   // pcbnew's point editor on selected graphic shapes and zones: the core draws the handles
-  const pointEditor = new PointEditor(page.client, session, (s) => {
-    view.canvas.style.cursor = s.active && s.hovered ? "move" : "";
-  });
+  const pointEditor = new PointEditor(page.client, session, () => pointer?.refresh());
   tool.pointEditor = pointEditor;
   const zoneTool = new ZoneDrawTool(page.client, view, session, {
     newZoneSettings: () => ({ ...newZoneExtra, ...readZoneSettings() }),
@@ -1051,6 +1058,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const drawing = new PcbDrawingTool(page.client, session, document.body, {
     onState(s) {
       drawHint.sync(s);
+      pointer?.refresh();
       // Esc with nothing in progress ends pcbnew's tool: back to selecting
       if (!s.tool && toolName === "draw") setTool("select");
     },
@@ -1166,7 +1174,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     view.tool =
       { select: tool, route, zone: zoneTool, draw: drawing, place: placeTool, measure, constrain: constraints }[next];
     if (next === "measure") void measure.start();
-    page.stage.classList.toggle("routing-tool", next !== "select");
+    pointer?.refresh();
     for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === next || (n === "select" && next === "place")));
     drawBtn.setAttribute("aria-pressed", String(next === "draw"));
     hintsEl.textContent = TOOL_HINTS[next];
@@ -1224,11 +1232,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       const done = (p: Picked) => {
         picking = null;
         view.tool = before;
-        page.stage.classList.remove("picking");
+        pointer?.refresh();
         resolve(p);
       };
       picking = done;
-      page.stage.classList.add("picking");
+      pointer?.refresh();
       page.status(`${prompt} Click on the board (Esc cancels)`);
       const picker: ToolHandler = {
         press: async () => false,
@@ -1700,7 +1708,28 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     $("collab-panel").inert = historyReadOnly;
     page.stage.classList.toggle("history-preview", historyReadOnly);
     view.tool = on ? null : tool;
+    pointer?.refresh();
   };
+  pointer = new ToolPointer(
+    page.stage,
+    page.themes,
+    "pcb",
+    (mods) =>
+      boardPointer({
+        mods,
+        box: tool.box && tool.boxMods,
+        holding: tool.holding,
+        tool: toolName,
+        draw: drawing.state.tool,
+        drawing: !!drawing.state.inProgress,
+        handle: pointEditor.hovered || pointEditor.dragging,
+        picking: !!picking,
+        readOnly: historyReadOnly || watchOnly,
+        panning: view.panning,
+      }),
+    () => (pointEditor.hovered ? "move" : ""),
+  );
+  view.onPanning = () => pointer?.refresh();
   const history = new HistoryPanel({
     client: page.client,
     session,
@@ -2174,6 +2203,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     drawMenu,
     startDrawing,
     pointEditor,
+    toolPointer: pointer,
     fplib,
     placeTool,
     openChooser,

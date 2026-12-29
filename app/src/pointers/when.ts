@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Which pointer the editors show, from the page's own state: the active tool, what it holds, and the modifier keys.
+// KiCad's choices are the guide (plans/tool-pointers.md has where these differ, and why).
+
+import type { PcbDrawToolName, SchDrawToolName } from "../protocol";
+import type { ArrowPointer, PointerName } from "./art";
+
+/** A drawn pointer, or the system's closed hand while the view is panned. */
+export type Shown = PointerName | "grabbing";
+
+/** modsOf()'s bits (collab/tools.ts). */
+const SHIFT = 1;
+const CTRL = 2;
+const BOTH = SHIFT | CTRL;
+
+/** What a click does to the selection: SELECTION_TOOL::setModifiersState(). */
+export const clickPointer = (mods: number): ArrowPointer =>
+  (mods & BOTH) === BOTH ? "remove" : mods & SHIFT ? "add" : mods & CTRL ? "toggle" : "select";
+
+/** What a selection box does, by the keys held when it began: Shift and Ctrl both add, together they take away. */
+export const boxPointer = (mods: number): ArrowPointer => ((mods & BOTH) === BOTH ? "remove" : mods & BOTH ? "add" : "select");
+
+/** What either editor's selection does with the pointer. */
+export interface Selecting {
+  mods: number;
+  /** The modifiers a selection box in progress began with; null: none in progress. */
+  box: number | null;
+  /** Items follow the pointer. */
+  holding: boolean;
+}
+
+const selecting = (s: Selecting): PointerName => (s.holding ? "move" : s.box !== null ? boxPointer(s.box) : clickPointer(s.mods));
+
+export interface BoardPointerState extends Selecting {
+  tool: "select" | "route" | "zone" | "draw" | "place" | "measure" | "constrain";
+  /** The drawing tool running (tool "draw"), and whether its item is begun. */
+  draw: PcbDrawToolName;
+  drawing: boolean;
+  /** The point editor's handle is under the pointer. */
+  handle: boolean;
+  /** A dialog waits for a click on the board. */
+  picking: boolean;
+  /** Nothing here can change (an old version shown, or a page that only watches). */
+  readOnly: boolean;
+  panning: boolean;
+}
+
+const BOARD_DRAW: Partial<Record<PcbDrawToolName, PointerName>> = {
+  line: "draw",
+  rectangle: "draw",
+  circle: "draw",
+  ellipse: "draw",
+  arc: "draw",
+  ellipseArc: "draw",
+  bezier: "draw",
+  polygon: "draw",
+  text: "text",
+  textBox: "text",
+  table: "text",
+  viaStitch: "zone",
+  alignedDimension: "measure",
+  orthogonalDimension: "measure",
+  centerDimension: "measure",
+  radialDimension: "measure",
+  leader: "measure",
+};
+
+export function boardPointer(s: BoardPointerState): Shown {
+  if (s.panning) return "grabbing";
+  if (s.picking) return "cross";
+  if (s.readOnly) return "select";
+  switch (s.tool) {
+    case "select":
+      return s.handle && s.box === null ? "move" : selecting(s);
+    case "route":
+    case "zone":
+    case "measure":
+      return s.tool;
+    case "draw":
+      // Text in hand shows where it goes itself: the pointer only marks the point
+      return s.draw === "text" && s.drawing ? "cross" : (BOARD_DRAW[s.draw] ?? "cross");
+    default:
+      return "cross";
+  }
+}
+
+export interface SchematicPointerState extends Selecting {
+  draw: SchDrawToolName;
+  /** A label or text follows the pointer. */
+  placing: boolean;
+  picking: boolean;
+  panning: boolean;
+}
+
+const SCHEMATIC_DRAW: Partial<Record<SchDrawToolName, PointerName>> = {
+  wire: "wire",
+  bus: "bus",
+  lines: "draw",
+  sheet: "draw",
+  label: "text",
+  globalLabel: "text",
+  hierLabel: "text",
+  classLabel: "text",
+  text: "text",
+};
+
+export function schematicPointer(s: SchematicPointerState): Shown {
+  if (s.panning) return "grabbing";
+  if (s.picking) return "cross";
+  if (!s.draw) return selecting(s);
+  return s.placing ? "cross" : (SCHEMATIC_DRAW[s.draw] ?? "cross");
+}

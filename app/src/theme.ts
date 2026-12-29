@@ -5,6 +5,7 @@
 //   - Alternate modes: brightfield PCB ("light"), darkfield schematic ("dark").
 //   - System sync: either or both editors can follow prefers-color-scheme ("system"), with a
 //     convenience "Sync both to system" switch.
+//   - Tool pointers: whether the pointer over the canvases shows the active tool (pointers/pointer.ts).
 //
 // Persisted per account in the view-state store under PREFS_VIEW_KEY (/api/viewstate/prefs when
 // signed in; localStorage when signed out) and mirrored in localStorage so the stage background
@@ -23,6 +24,8 @@ export type CanvasThemeMode = CanvasTheme | "system";
 export interface ThemePrefs {
   pcb: CanvasThemeMode;
   schematic: CanvasThemeMode;
+  /** The pointer over a canvas shows the active tool; off: the system's pointers. */
+  toolPointers: boolean;
 }
 
 export interface ResolvedThemes {
@@ -34,6 +37,7 @@ export interface ResolvedThemes {
 export const DEFAULT_THEME_PREFS: Readonly<ThemePrefs> = Object.freeze({
   pcb: "dark",
   schematic: "light",
+  toolPointers: false,
 });
 
 /** Stage CSS background colors matching core-harness/src/color_themes.cpp. */
@@ -60,6 +64,7 @@ export function normalizeThemePrefs(raw: unknown): ThemePrefs {
   return {
     pcb: normalizeThemeMode(obj.pcb, DEFAULT_THEME_PREFS.pcb),
     schematic: normalizeThemeMode(obj.schematic, DEFAULT_THEME_PREFS.schematic),
+    toolPointers: typeof obj.toolPointers === "boolean" ? obj.toolPointers : DEFAULT_THEME_PREFS.toolPointers,
   };
 }
 
@@ -69,7 +74,7 @@ export function resolveCanvasTheme(mode: CanvasThemeMode, systemDark: boolean): 
 }
 
 /** Resolve both editors' themes for a given system dark-mode state. */
-export function resolveThemes(prefs: ThemePrefs, systemDark: boolean): ResolvedThemes {
+export function resolveThemes(prefs: Pick<ThemePrefs, "pcb" | "schematic">, systemDark: boolean): ResolvedThemes {
   return {
     pcb: resolveCanvasTheme(prefs.pcb, systemDark),
     schematic: resolveCanvasTheme(prefs.schematic, systemDark),
@@ -77,17 +82,17 @@ export function resolveThemes(prefs: ThemePrefs, systemDark: boolean): ResolvedT
 }
 
 /** Whether both PCB and schematic are synchronized to the system theme. */
-export function isSyncedToSystem(prefs: ThemePrefs): boolean {
+export function isSyncedToSystem(prefs: Pick<ThemePrefs, "pcb" | "schematic">): boolean {
   return prefs.pcb === "system" && prefs.schematic === "system";
 }
 
-/** Return updated prefs when toggling "Sync both to system" on or off. */
-export function withSystemSync(sync: boolean): ThemePrefs {
-  return sync ? { pcb: "system", schematic: "system" } : { ...DEFAULT_THEME_PREFS };
+/** Both editors' themes when toggling "Sync both to system" on or off. */
+export function withSystemSync(sync: boolean): Pick<ThemePrefs, "pcb" | "schematic"> {
+  return sync ? { pcb: "system", schematic: "system" } : { pcb: DEFAULT_THEME_PREFS.pcb, schematic: DEFAULT_THEME_PREFS.schematic };
 }
 
 export function sameThemePrefs(a: ThemePrefs, b: ThemePrefs): boolean {
-  return a.pcb === b.pcb && a.schematic === b.schematic;
+  return a.pcb === b.pcb && a.schematic === b.schematic && a.toolPointers === b.toolPointers;
 }
 
 /** Current OS dark-mode preference. */

@@ -1435,7 +1435,17 @@ body:not(.collab) .inspector {
   left: 0;
   top: 0;
   transform-origin: 0 0;
-  cursor: crosshair;
+  /* The tool's pointer (pointers/pointer.ts), set on the canvas's host */
+  cursor: var(--tool-pointer, crosshair);
+}
+
+/* Under the canvas, and seen where a pan has moved it until its next frame: the pointer stays the same there */
+#stage::before,
+.sch-canvas::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  cursor: var(--tool-pointer, auto);
 }
 
 .overlay-canvas {
@@ -1465,10 +1475,6 @@ body:not(.collab) .inspector {
 .stage.dragover {
   outline: 3px dashed var(--accent);
   outline-offset: -6px;
-}
-
-.stage.routing-tool .board-canvas {
-  cursor: crosshair;
 }
 
 /* ---- Stages: the board's canvas and a project's schematic canvas (Board / Schematic / Split) ---- */
@@ -2024,10 +2030,6 @@ body.project:not(.showing-board) #selection-panel {
     height: 16px;
     margin-left: -8px;
   }
-}
-
-.stage.picking .board-canvas {
-  cursor: crosshair;
 }
 
 .place-dialog [hidden] {

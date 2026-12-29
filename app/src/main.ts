@@ -10,6 +10,7 @@
 import "./feedback/errors";
 import { CoreClient } from "./client";
 import type { CanvasTheme, FrameEvent, FrameGpuEvent, HitItem, LayerInfo, LibraryKind, Renderer } from "./protocol";
+import { toolPointersOffered } from "./pointers/pointer";
 import { ThemeController, type CanvasThemeMode } from "./theme";
 import { Segmented, Switch } from "./collab/controls";
 import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
@@ -321,6 +322,8 @@ const syncThemeSwitch = new Switch("Sync both to system", themes.syncedToSystem,
 $("theme-pcb").replaceWith(pcbThemeControl.el);
 $("theme-sch").replaceWith(schThemeControl.el);
 $("theme-sync").replaceWith(syncThemeSwitch.el);
+const toolPointersSwitch = new Switch("Tool pointers", themes.current.toolPointers, (on) => void themes.set({ toolPointers: on }));
+$("tool-pointers").replaceWith(...(toolPointersOffered() ? [toolPointersSwitch.el] : []));
 
 async function syncViewerThemes() {
   const r = themes.resolved;
@@ -348,6 +351,7 @@ themes.subscribe((_resolved, prefs) => {
   pcbThemeControl.set(prefs.pcb);
   schThemeControl.set(prefs.schematic);
   syncThemeSwitch.set(themes.syncedToSystem);
+  toolPointersSwitch.set(prefs.toolPointers);
   void syncViewerThemes();
 });
 void themes.hydrate();
@@ -772,6 +776,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     board,
     renderer: wantedRenderer,
     theme: schTheme,
+    themes,
     status,
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
@@ -793,6 +798,7 @@ const collabPage: CollabPage = {
   client,
   ready,
   stage,
+  themes,
   viewHooks,
   openBoard,
   status,

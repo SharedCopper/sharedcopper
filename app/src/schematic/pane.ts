@@ -13,6 +13,9 @@ import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
 import type { CanvasTheme, Renderer, SchDrawResult, SchHit, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
 import { BoardView, type RendererInfo, type ToolHandler } from "../view";
+import { ToolPointer } from "../pointers/pointer";
+import { schematicPointer } from "../pointers/when";
+import type { ThemeController } from "../theme";
 import { SchematicTools } from "./tools";
 
 type Point = { x: number; y: number };
@@ -74,6 +77,7 @@ export class SchematicPane {
   private future: string[] = [];
   /** eeschema's tools (set by enableEditing()). */
   tools: SchematicTools | null = null;
+  pointer: ToolPointer | null = null;
   private hoverTimer: ReturnType<typeof setTimeout> | null = null;
   private hoverAt: Point | null = null;
   private readonly crumbs: HTMLElement;
@@ -127,7 +131,7 @@ export class SchematicPane {
   }
 
   /** Edit through @a session: eeschema's tools take the pointer and the keys. */
-  enableEditing(session: CollabSession, host: HTMLElement) {
+  enableEditing(session: CollabSession, host: HTMLElement, themes: ThemeController) {
     const tools = new SchematicTools(this.client, this.view, session, host, {
       onSelection: (r) => {
         this.selected = r.selection;
@@ -138,9 +142,25 @@ export class SchematicPane {
       onMessage: (text) => this.events.status?.(text),
       onPointer: (w) => this.events.onPointer?.(w),
       onMoving: (from, to) => this.events.onMoving?.(from, to),
-      onDrawState: (s) => this.events.onDrawState?.(s),
+      onDrawState: (s) => {
+        this.pointer?.refresh();
+        this.events.onDrawState?.(s);
+      },
+      onHold: () => this.pointer?.refresh(),
     });
     this.tools = tools;
+    this.pointer = new ToolPointer(this.canvasHost, themes, "schematic", (mods) =>
+      schematicPointer({
+        mods,
+        box: tools.box,
+        holding: tools.holding,
+        draw: tools.drawing.state.tool,
+        placing: tools.drawing.state.placing,
+        picking: !!tools.picker,
+        panning: this.view.panning,
+      }),
+    );
+    this.view.onPanning = () => this.pointer?.refresh();
     const viewer = this.tool();
     this.view.tool = {
       press: (w, c, e) => tools.press(w, c, e),

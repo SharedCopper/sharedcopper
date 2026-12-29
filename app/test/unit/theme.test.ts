@@ -12,7 +12,7 @@ import { matchesOpacityPreset, OPAQUE_OPACITY, TRANSLUCENT_OPACITY } from "../..
 
 describe("editor themes", () => {
   test("traditional defaults: darkfield PCB and brightfield schematic", () => {
-    expect(DEFAULT_THEME_PREFS).toEqual({ pcb: "dark", schematic: "light" });
+    expect(DEFAULT_THEME_PREFS).toEqual({ pcb: "dark", schematic: "light", toolPointers: false });
     expect(resolveThemes(DEFAULT_THEME_PREFS, false)).toEqual({ pcb: "dark", schematic: "light" });
     expect(resolveThemes(DEFAULT_THEME_PREFS, true)).toEqual({ pcb: "dark", schematic: "light" });
     expect(isSyncedToSystem(DEFAULT_THEME_PREFS)).toBe(false);
@@ -32,8 +32,8 @@ describe("editor themes", () => {
     expect(resolveThemes(synced, false)).toEqual({ pcb: "light", schematic: "light" });
     expect(resolveThemes(synced, true)).toEqual({ pcb: "dark", schematic: "dark" });
 
-    // Turning sync off restores the traditional defaults
-    expect(withSystemSync(false)).toEqual(DEFAULT_THEME_PREFS);
+    // Turning sync off restores the traditional defaults (and no other preference)
+    expect(withSystemSync(false)).toEqual({ pcb: "dark", schematic: "light" });
     // Only one editor synced is not "both synced"
     expect(isSyncedToSystem({ pcb: "system", schematic: "light" })).toBe(false);
     expect(resolveCanvasTheme("system", true)).toBe("dark");
@@ -43,8 +43,9 @@ describe("editor themes", () => {
   test("normalizeThemePrefs falls back cleanly for missing or invalid stored data", () => {
     expect(normalizeThemePrefs(null)).toEqual(DEFAULT_THEME_PREFS);
     expect(normalizeThemePrefs({})).toEqual(DEFAULT_THEME_PREFS);
-    expect(normalizeThemePrefs({ pcb: "bogus", schematic: "dark" })).toEqual({ pcb: "dark", schematic: "dark" });
-    expect(normalizeThemePrefs({ pcb: "light", schematic: 123 })).toEqual({ pcb: "light", schematic: "light" });
+    expect(normalizeThemePrefs({ pcb: "bogus", schematic: "dark" })).toEqual({ pcb: "dark", schematic: "dark", toolPointers: false });
+    expect(normalizeThemePrefs({ pcb: "light", schematic: 123, toolPointers: 1 })).toEqual({ pcb: "light", schematic: "light", toolPointers: false });
+    expect(normalizeThemePrefs({ toolPointers: true })).toEqual({ ...DEFAULT_THEME_PREFS, toolPointers: true });
   });
 });
 

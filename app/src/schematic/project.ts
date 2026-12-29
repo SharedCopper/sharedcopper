@@ -17,6 +17,7 @@ import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/identity";
 import type { CanvasTheme, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SheetInfo } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
+import type { ThemeController } from "../theme";
 import { ViewStateController, viewStateStore, type SchematicView } from "../viewstate";
 import { AnnotatePanel } from "./annotate-panel";
 import { ChangeSymbolsPanel } from "./change-symbols-panel";
@@ -98,6 +99,7 @@ export async function openProject(opts: {
   board: BoardSide | null;
   renderer: Renderer;
   theme?: CanvasTheme;
+  themes: ThemeController;
   status(text: string): void;
   /** The project is gone: the page's notice ("This project was deleted"). */
   deleted(text: string): void;
@@ -251,7 +253,7 @@ export async function openProject(opts: {
     !!board,
   );
   await pane.attach(opened.sheets, opts.renderer, opts.theme);
-  const tools = pane.enableEditing(session, $("sch-stage"));
+  const tools = pane.enableEditing(session, $("sch-stage"), opts.themes);
   // eeschema's drawing tools: wires, buses, labels, flags, junctions, text
   drawingBar = new DrawingBar(tools.drawing, $("sch-draw"), $("sch-draw-hint"), $("sch-stage"));
   // eeschema's symbol chooser over the pinned symbol libraries the server serves (/symlib/)
