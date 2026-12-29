@@ -449,8 +449,8 @@ try {
       const c = await client(found.p.x, found.p.y);
       await alice.page.mouse.move(c.x, c.y);
       await alice.page.mouse.down();
-      await alice.page.waitForTimeout(900);
-      const open = await alice.page.evaluate(() => window.sharedcopper.project.tools.menu.isOpen);
+      // (Software rendering can be slow to answer: the menu is waited for, not a time)
+      const open = await alice.page.waitForFunction(() => window.sharedcopper.project.tools.menu.isOpen, null, { timeout: 10000 }).then(() => true, () => false);
       const labels = await alice.page.evaluate(() => window.sharedcopper.project.tools.menu.labels);
       await alice.page.mouse.up();
       await alice.page.keyboard.press("1");
@@ -1383,7 +1383,11 @@ try {
       const here = await alice.page.evaluate(() => window.sharedcopper.project.current().path);
       const v = r.violations.find((x) => x.sheet && x.sheet !== here) ?? r.violations[0];
       await alice.page.locator(`#sch-erc .erc-row[data-key="${v.key.replace(/"/g, '\\"')}"] .erc-go`).click();
-      await alice.page.waitForTimeout(500);
+      const there = ([x, y]) => {
+        const at = window.sharedcopper.project.pane.viewport();
+        return !!at && Math.abs(at.cx - x) < 254000 && Math.abs(at.cy - y) < 254000;
+      };
+      await alice.page.waitForFunction(there, [v.x, v.y], { timeout: 15000 }).catch(() => {});
       const now = await alice.page.evaluate(() => window.sharedcopper.project.current().path);
       const vp = await alice.page.evaluate(() => window.sharedcopper.project.pane.viewport());
       const centred = !!vp && Math.abs(vp.cx - v.x) < 254000 && Math.abs(vp.cy - v.y) < 254000;
