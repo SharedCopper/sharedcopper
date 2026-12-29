@@ -7,6 +7,7 @@
 
 import type { CoreClient } from "../client";
 import type {
+  BoardTableKind,
   FieldChange,
   FootprintExchangeRequest,
   DesignBlockRef,
@@ -43,6 +44,7 @@ import { BoardCommands, selectedLayer } from "./board-commands";
 import { BoardContextMenu, DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "./context-menu";
 import { DimensionPropertiesDialog } from "./dimension-dialog";
 import { BARCODE_CLASS, BarcodePropertiesDialog } from "./barcode-dialog";
+import { BOARD_TABLE_CLASSES, boardTableMenu, BoardTablePropertiesDialog, DrillSymbolsDialog } from "./board-table-dialogs";
 import { ReferenceImagePropertiesDialog } from "./image-dialog";
 import { ImportGraphicsDialog } from "./import-dialog";
 import { OutlinesDialog } from "./outlines-dialog";
@@ -152,6 +154,8 @@ export interface CollabPage {
   /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
   layerVisibility(): Record<string, boolean>;
   applyLayerVisibility(saved: Record<string, boolean>): Promise<void>;
+  /** Show a layer, as its box does. */
+  showLayer(layerId: number): Promise<void>;
   /** Whether the board is seen from the back (KiCad's Flip Board View). */
   flipped(): boolean;
   setFlipped(on: boolean): Promise<void>;
@@ -1147,6 +1151,32 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     activeLayer,
     select: (kiids) => tool.select(kiids),
   });
+  const openGrouping = () => void boardSetup.show("board-drill-chart");
+  const drillSymbolsDialog = new DrillSymbolsDialog({ client: page.client, session, status: page.status, grouping: openGrouping, select: (kiids) => tool.select(kiids) });
+  const boardTableDialog = new BoardTablePropertiesDialog({
+    client: page.client,
+    session,
+    status: page.status,
+    grouping: openGrouping,
+    drillSymbols: () => void drillSymbolsDialog.open(),
+  });
+  // pcbnew's Add Board Characteristics, Add Stackup Table, Add Drill Chart, and Add Drill Map. They go on a layer for
+  // drawings or comments, which is shown then.
+  const placeBoardTable = async (kind: BoardTableKind) => {
+    const layer = await activeLayer();
+    setTool("select");
+    await tool.placeBoardTable(kind, layer, page.showLayer, page.coords.last ?? tool.pointer);
+  };
+  const addDrillMap = async () => {
+    const layer = await activeLayer();
+    setTool("select");
+    let map: { kiid?: string; layer?: number } = {};
+    const r = await session.edit(async () => (map = await page.client.request("sharedcopper.edit.v1.AddDrillMap", { layer })) as Awaited<ReturnType<typeof page.client.request<"sharedcopper.edit.v1.AddDrillMap">>>);
+    if (!r.ok || !map.kiid || map.layer === undefined) return page.status(r.error ?? "Could not add the drill map.");
+    await page.showLayer(map.layer);
+    await tool.select([map.kiid]);
+    page.status(`Drill map added on ${view.layers.find((l) => l.id === map.layer)?.name ?? "its layer"}`);
+  };
   const outlinesDialog = new OutlinesDialog("board", { client: page.client, session, status: page.status, select: (kiids) => tool.select(kiids) });
   const viaStitchDialog = new ViaStitchPropertiesDialog({ client: page.client, session, status: page.status });
   /** pcbnew's Exclude From Stitching (stitch vias) and Clear Via Stitching Exclusions (stitches): one op group each. */
@@ -1208,6 +1238,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         ...toolMenuItems(toolName === "draw" ? drawing.state.tool : ""),
         "separator",
         { id: "design-block", label: "Design Block…", icon: "designBlock" },
+        boardTableMenu(),
         constraintMenu(constraints.state, false),
       ],
       onChoose: (id) => {
@@ -1217,6 +1248,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
           constraints.choose(id);
         } else if (id === "importGraphics") void importDialog.open();
         else if (id === "design-block") void placeDesignBlock();
+        else if (id === "drill-symbols") void drillSymbolsDialog.open();
+        else if (id === "drill-map") void addDrillMap();
+        else if (id.startsWith("board-table:")) void placeBoardTable(id.slice(12) as BoardTableKind);
         else if (id === "barcode") {
           setTool("select");
           void barcodeDialog.add();
@@ -1449,6 +1483,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     openDimensionProperties: (kiid) => void dimensionDialog.open(kiid),
     openImageProperties: (kiid) => void imageDialog.open(kiid),
     openBarcodeProperties: (kiid) => void barcodeDialog.open(kiid),
+    openBoardTableProperties: (kiid) => void boardTableDialog.open(kiid),
+    openDrillSymbols: () => void drillSymbolsDialog.open(),
     imageToOutlines: (kiid) => void outlinesDialog.open(kiid),
     outlineFromCourtyards: (kiids) =>
       void session.edit(() => page.client.request("sharedcopper.edit.v1.OutlineFromCourtyards", { kiids })).then((r) => {
@@ -2166,6 +2202,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       else if (only && DIMENSION_CLASSES.has(only.class)) void dimensionDialog.open(only.kiid);
       else if (only?.class === REFERENCE_IMAGE_CLASS) void imageDialog.open(only.kiid);
       else if (only?.class === BARCODE_CLASS) void barcodeDialog.open(only.kiid);
+      else if (only && BOARD_TABLE_CLASSES.has(only.class)) void boardTableDialog.open(only.kiid);
       // a via stitch's, or one of its vias': Via Stitching Properties
       else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
       else if (only?.class === "ZONE") void openZoneProperties(only.kiid);
@@ -2344,6 +2381,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     dimensionDialog,
     imageDialog,
     barcodeDialog,
+    boardTableDialog,
+    drillSymbolsDialog,
     importDialog,
     viaStitchDialog,
     padActions,

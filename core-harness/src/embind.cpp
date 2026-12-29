@@ -131,6 +131,8 @@
  * Point editing (point_edit.h; {ok, active, hovered, dragging, points, ops?}): pointEditBegin(h),
  *   pointEditEvent(h, json), pointEditEnd(h)
  *
+ * The board's own tables, drill maps, and drill symbols (board_tables.h): placeBoardTable(h, json), addDrillMap(h, json),
+ *   boardTableProperties(h, json), boardSetTableProperties(h, json), boardDrillSymbols(h)
  * Barcode Properties (barcode_properties.h): boardBarcodeProperties(h, json), boardBarcodePreview(h, json),
  *   boardSetBarcodeProperties(h, json) -> ops
  * Zones (zones.h): listNets(h), zoneDefaults(h, layer), zoneInfo(h, kiid),
@@ -239,6 +241,7 @@
 #include "dimension_properties.h"
 #include "reference_image_properties.h"
 #include "barcode_properties.h"
+#include "board_tables.h"
 #include "pcb_exports.h"
 #include "saved_views.h"
 #include "selection.h"
@@ -761,6 +764,11 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "viewerBackend", &viewerBackend );
     emscripten::function( "viewerFree", &viewerFree );
     emscripten::function( "viewerResize", &viewerResize );
+    emscripten::function( "placeBoardTable", &SHAREDCOPPER::PlaceBoardTable );
+    emscripten::function( "addDrillMap", &SHAREDCOPPER::AddDrillMap );
+    emscripten::function( "boardTableProperties", &SHAREDCOPPER::BoardTableProperties );
+    emscripten::function( "boardSetTableProperties", &SHAREDCOPPER::BoardSetTableProperties );
+    emscripten::function( "boardDrillSymbols", &SHAREDCOPPER::BoardDrillSymbols );
     emscripten::function( "builtinLayerPresets", &SHAREDCOPPER::BuiltinLayerPresets );
     emscripten::function( "viewerZoomFit", &viewerZoomFit );
     emscripten::function( "viewerPan", &viewerPan );

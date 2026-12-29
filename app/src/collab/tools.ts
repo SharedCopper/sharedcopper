@@ -11,6 +11,7 @@
 
 import type { CoreClient } from "../client";
 import type {
+  BoardTableKind,
   ActionItems,
   ConstraintRow,
   DragAim,
@@ -28,6 +29,7 @@ import type {
   SelectionCommand,
   SelectionResult,
 } from "../protocol";
+import { BOARD_TABLE_NAMES } from "./board-table-dialogs";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import type { CapturedOp } from "./protocol";
 import type { ToolSession } from "./session";
@@ -897,6 +899,20 @@ export class SelectMoveTool implements ToolHandler {
     this.placed = `${block.lib}:${block.name}`;
     this.callbacks.onMessage?.(`Placing ${this.placed}: click to place (R rotate, F flip, Esc ${keep ? "when done" : "cancel"})`);
     return r;
+  }
+
+  /** A table KiCad makes of the board (board-table-dialogs.ts), placed as a paste is. @a shown: the layer it is on. */
+  async placeBoardTable(kind: BoardTableKind, layer: number, shown: (layer: number) => Promise<void>, at: Point = this.pointer) {
+    if (this.drag || this.rdrag || this.kbd) return;
+    const name = BOARD_TABLE_NAMES[kind];
+    const r = await this.placing(at, `add the ${name}`, async (p) => {
+      const r = await this.core.request("sharedcopper.edit.v1.PlaceBoardTable", { kind, layer, units: "mm", x: p.x, y: p.y });
+      if (r.layer !== undefined) await shown(r.layer);
+      return r;
+    });
+    if (!r.ok || !this.drag) return;
+    this.placed = `the ${name}`;
+    this.callbacks.onMessage?.(`Placing ${this.placed}: click to place (R rotate, Esc cancel)`);
   }
 
   /** What @a begin places at @a at follows the pointer from there. @a what: "paste", for "Can't paste". */

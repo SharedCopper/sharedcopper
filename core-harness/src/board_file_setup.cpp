@@ -20,11 +20,13 @@
 #include <board_stackup_manager/dielectric_material.h>
 #include <board_stackup_manager/stackup_predefined_prms.h>
 #include <collectors.h>
+#include <drill/drill_symbol_assigner.h>
 #include <drill/drill_symbol_profile.h>
 #include <footprint.h>
 #include <math/util.h>
 #include <pad.h>
 #include <pcb_plot_params.h>
+#include <plotters/drill_markers.h>
 #include <pcb_track.h>
 #include <zone_settings.h>
 
@@ -762,11 +764,37 @@ json drillJson( const DRILL_SYMBOL_PROFILE& aProfile )
             groups.push_back( DrillGroupKeyToken( key ) );
     }
 
+    json assignments = json::object();
+
+    // (only those are used: the others are worked out from the holes each time, AssignDrillSymbols())
+    if( aProfile.GetFreezeAssignments() )
+    {
+        for( const auto& [key, symbol] : aProfile.Assignments() )
+        {
+            assignments[key] = { { "mark", DrillMarkModeToken( symbol.m_MarkMode ) },
+                                 { "shape", symbol.m_ShapeIndex },
+                                 { "letter", utf8( symbol.m_Letter ) },
+                                 { "description", utf8( symbol.m_Description ) } };
+        }
+    }
+
     return json{ { "group_by", groups },
                  { "mark_policy", DrillMarkPolicyToken( aProfile.GetMarkPolicy() ) },
                  { "symbol_size", toMm( aProfile.GetSymbolSize() ) },
                  { "symbol_width", toMm( aProfile.GetSymbolWidth() ) },
-                 { "freeze_assignments", aProfile.GetFreezeAssignments() } };
+                 { "freeze_assignments", aProfile.GetFreezeAssignments() },
+                 { "assignments", assignments } };
+}
+
+
+DRILL_SYMBOL_ASSIGNMENT symbolOf( const json& aJson )
+{
+    DRILL_SYMBOL_ASSIGNMENT symbol;
+    DrillMarkModeFromToken( wx( textOr( aJson, "mark", "" ) ), symbol.m_MarkMode );
+    symbol.m_ShapeIndex = (int) numberOr( aJson, "shape", 0 );
+    symbol.m_Letter = wx( textOr( aJson, "letter", "" ) );
+    symbol.m_Description = wx( textOr( aJson, "description", "" ) );
+    return symbol;
 }
 
 
@@ -797,8 +825,30 @@ void setDrill( BOARD& aBoard, const json& aState )
     if( const json* v = member( aState, "symbol_width" ); v && v->is_number() )
         profile.SetSymbolWidth( toIU( v->get<double>() ) );
 
-    profile.SetFreezeAssignments( boolOr( aState, "freeze_assignments", profile.GetFreezeAssignments() ) );
-    aBoard.BumpDrillModelGeneration();
+    const bool  frozen = profile.GetFreezeAssignments();
+    const bool  freeze = boolOr( aState, "freeze_assignments", frozen );
+    const json* given = member( aState, "assignments" );
+
+    profile.SetFreezeAssignments( freeze );
+
+    if( freeze && given && given->is_object() && ( frozen || !given->empty() ) )
+    {
+        profile.ClearAssignments();
+
+        for( const auto& [key, symbol] : given->items() )
+            profile.SetAssignment( key, symbolOf( symbol ) );
+    }
+    else if( freeze && !frozen )
+    {
+        // Those that show now are the ones to keep
+        profile.SetFreezeAssignments( false );
+        const std::map<std::string, DRILL_SYMBOL_ASSIGNMENT> now = ResolveDrillSymbols( aBoard );
+        profile.SetFreezeAssignments( true );
+        profile.ClearAssignments();
+
+        for( const auto& [key, symbol] : now )
+            profile.SetAssignment( key, symbol );
+    }
 }
 
 
@@ -1011,6 +1061,32 @@ std::string checkDrill( const json& aState, std::string* aInvalid )
     if( !DrillMarkPolicyFromToken( wx( textOr( aState, "mark_policy", "" ) ), policy ) )
         return refuse( aInvalid, "/mark_policy", "Unknown mark style." );
 
+    if( const json* assignments = member( aState, "assignments" ) )
+    {
+        if( !assignments->is_object() )
+            return refuse( aInvalid, "/assignments", "The drill symbols are kept per group of holes." );
+
+        for( const auto& [key, symbol] : assignments->items() )
+        {
+            DRILL_MARK_MODE mark;
+            const double    shape = numberOr( symbol, "shape", 0 );
+
+            if( !symbol.is_object() || !DrillMarkModeFromToken( wx( textOr( symbol, "mark", "" ) ), mark )
+                || !( shape >= 0 && shape < DRILL_MARKERS::CuratedShapeCount() ) )
+            {
+                return refuse( aInvalid, "/assignments", "A drill symbol is a shape, a letter, or the hole's size." );
+            }
+
+            const std::string letter = textOr( symbol, "letter", "" );
+
+            if( mark == DRILL_MARK_MODE::LETTER && ( letter.empty() || wx( letter ).length() > 3 ) )
+                return refuse( aInvalid, "/assignments", "Enter one to three characters for the drill symbol." );
+
+            if( wx( textOr( symbol, "description", "" ) ).length() > 200 )
+                return refuse( aInvalid, "/assignments", "A drill symbol's description is up to 200 characters." );
+        }
+    }
+
     return "";
 }
 
@@ -1192,6 +1268,9 @@ void SHAREDCOPPER::BoardFilePieceSet( BOARD& aBoard, const std::string& aKiid, c
         setMask( aBoard.GetDesignSettings(), aState );
     else if( aKiid == DRILL_CHART )
         setDrill( aBoard, aState );
+
+    // (a drill chart shows layer names, the depth of holes, and how vias are finished)
+    aBoard.BumpDrillModelGeneration();
 }
 
 
@@ -1223,7 +1302,8 @@ std::vector<std::string> SHAREDCOPPER::BoardFilePiecePointers( const std::string
         return out;
     }
 
-    return { "/group_by", "/mark_policy", "/symbol_size", "/symbol_width", "/freeze_assignments" };
+    return { "/group_by", "/mark_policy", "/symbol_size", "/symbol_width", "/freeze_assignments",
+             "/assignments" };
 }
 
 

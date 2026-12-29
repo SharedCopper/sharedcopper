@@ -33,6 +33,8 @@ export const HELP = {
   zoneManager: "board-editor#zone-manager",
   placementAreas: "board-editor#placement-rule-areas",
   barcode: "board-editor#barcodes",
+  boardTables: "board-editor#board-information-and-drill-charts",
+  drillSymbols: "board-editor#drill-symbols",
   constraints: "board-editor#geometric-constraints",
   boardStatistics: "board-editor#board-statistics",
   inspection: "board-editor#clearance-and-constraints-resolution",

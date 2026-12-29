@@ -1021,6 +1021,12 @@ const collabPage: CollabPage = {
   manageBlockLibraries: () => manageLibraries?.("block"),
   layerVisibility,
   applyLayerVisibility,
+  showLayer: async (id) => {
+    const l = view?.layers.find((l) => l.id === id);
+    if (!l || l.visible) return;
+    await showLayer(l, true);
+    layersChanged();
+  },
   setLayersListener: (fn) => (onLayersChanged = fn),
   flipped: () => flipped,
   setFlipped,

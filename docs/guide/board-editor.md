@@ -609,7 +609,8 @@ Rectangles**, **Draw Circles** (`Ctrl+Shift+C`), **Draw Polygons** (`Ctrl+Shift+
 the browser reserves `Ctrl+Shift+T`), **Draw Text Boxes**, **Draw Tables**, **Draw Aligned Dimensions**, **Draw
 Orthogonal Dimensions** (`Ctrl+Shift+H`, or `Alt+Shift+H`), **Draw Center Dimensions**, **Draw Radial Dimensions**, or
 **Draw Leaders**. Pressing a shortcut starts the tool with its first point at the pointer. The menu also has **Place
-Reference Images**, **Import Graphics…** (`Ctrl+Shift+F`), and [**Add Barcode**](#barcodes).
+Reference Images**, **Import Graphics…** (`Ctrl+Shift+F`), [**Add Barcode**](#barcodes), and
+[**Board Information**](#board-information-and-drill-charts): tables and hole marks for the fabrication drawing.
 
 While a drawing tool is active, a hint card at the bottom of the canvas shows the active **Layer**, line width (`−` /
 `+`, or `Ctrl+-` / `Ctrl++`), arc **Mode** (**Center, Start, End**, **Start, End, Midpoint**, **Start, End, Center**,
@@ -696,6 +697,46 @@ drawn.
 Text variables such as `${REVISION}` work, and the barcode changes with them. To change a barcode, double-click it, or
 select it and press `E`. Before you order boards, scan the barcode in a [render](#images-of-the-board) or a print at full
 size: squares narrower than the manufacturer's smallest silkscreen line may not come out.
+
+### Board information and drill charts
+
+**Board Information** in the **Draw** menu adds what a manufacturer's drawing often shows. Choose one, move the pointer,
+and click to place it:
+
+- **Board Characteristics**: a table with the board's size, thickness, layer count, smallest track and hole, finish, and
+  more. It is filled in once, when you add it, and you can edit its text like any [table](#text-text-boxes-and-tables).
+- **Stackup Table**: the layers from **Physical Stackup** in [Board Setup](#board-setup), with their materials and
+  thicknesses.
+- **Drill Chart**: each kind of hole with its symbol, size, plating, and count.
+- **Drill Map**: marks each hole with its symbol, right where the hole is. It has nothing to place.
+
+Stackup tables, drill charts, and drill maps update themselves when the board changes. They go on the active layer if it
+is one for drawings or comments, and otherwise on the first such layer, such as **User.Drawings**. Plot that layer to
+include them.
+
+To change a stackup table or a drill chart, select it and press `E`:
+
+- **Units** and **Decimal places** set how lengths are written.
+- **Columns**: turn columns on or off, reorder them with the arrows, and change their headings and alignment. A column is
+  as wide as its text unless you enter a **Min width**. **Reset Columns** brings back the usual ones.
+- **Holes** (drill charts): choose which kinds of holes to count, and whether to show the total.
+
+A selected drill map has its **Symbol Size**, **Hole Span**, and other settings under **Properties** in the inspector.
+
+### Drill symbols
+
+Drill charts and drill maps mark holes of the same kind with the same symbol. To choose the symbols, open **Draw ▸ Board
+Information ▸ Drill Symbols…**, or right-click a drill chart or a drill map.
+
+Select a kind of hole in the list, and mark it with a **Shape**, with a **Letter** (up to three characters), or with its
+**Hole size**. A **Description** can appear in the drill chart's description column. A note warns you when two kinds of
+holes look the same. **Select Holes** closes the dialog and selects those holes on the board.
+
+**Keep these symbols when holes change** is on for new boards, so a drawing you already sent out stays right: new kinds of
+holes get symbols that aren't in use yet. Turn it off to hand out all symbols again whenever the holes change.
+
+**Group Holes By…** opens **Drill Chart** in [Board Setup](#board-setup), where you choose what makes two holes different,
+such as their size, plating, or layers.
 
 ### Importing graphics
 

@@ -7,6 +7,7 @@
  */
 
 #include "harness.h"
+#include "board_tables.h"
 #include "board_page.h"
 #include "collab.h"
 #include "drc_libraries.h"
@@ -281,7 +282,10 @@ bool SHAREDCOPPER::UpgradeSave( int aHandle, const wxString& aOutPath, wxString*
 
     try
     {
-        RefreshGeneratedTables( *s->board );
+        if( aReloadOrder )
+            RefreshBoardTables( *s->board );
+        else
+            RefreshGeneratedTables( *s->board );
 
         // A collaborative document's save: tracks in reload order (KiCad patch 0023) and teardrops with
         // their UUIDs (0063), so every copy that loads it names every item the same
@@ -725,6 +729,7 @@ void SHAREDCOPPER::FreeBoard( int aHandle )
     PcbMeasureForget( aHandle );
     PointEditForget( aHandle );
     ConstraintsForget( aHandle );
+    BoardTablesForget( aHandle );
     SelectionForget( aHandle );
     ForgetDrawingSheet( GetBoard( aHandle ) );
     g_sessions.erase( aHandle );

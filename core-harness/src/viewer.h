@@ -14,7 +14,9 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <vector>
 
+class BOARD_ITEM;
 class FOOTPRINT;
 
 namespace SHAREDCOPPER
@@ -124,6 +126,9 @@ void ViewerConfigure( int aViewer, const std::string& aJson );
 /// replaced items again (commits move items in the view themselves, through the session's tool
 /// manager).
 void ViewerAfterCommit( int aBoardHandle );
+
+/// Draw @a aItems again (VIEW::Update() with KiCad's @a aFlags) on every viewer of the board.
+void ViewerUpdateItems( int aBoardHandle, const std::vector<BOARD_ITEM*>& aItems, int aFlags );
 
 /// A footprint put on a footprint library's board (fp_library.h), drawn on every viewer of it.
 void ViewerAddFootprint( int aBoardHandle, FOOTPRINT* aFootprint );

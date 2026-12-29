@@ -357,6 +357,25 @@ Pin and gate swaps belong to the router's thread.
 - [x] Gemini review. All 14 points taken, some in other words
 - [ ] The gate (with 9c1's), merge
 
+### Decisions in 9c4: the rest of the board editor
+
+- **Tables that follow the board send no edits of their own.** A stackup table's and a drill chart's cells are worked out from the board on every copy, with ids that come from the table and the row, so all copies stay the same. Only placing one or changing its properties is an edit.
+- Board Characteristics is an ordinary table, made once (KiCad's too).
+- All of them go on a layer for drawings or comments, never on copper or silkscreen by accident, and that layer is shown.
+- **Drill symbols are kept when holes change**, KiCad's default. The edit that brings a new kind of hole to a board with a drill chart or map records its symbol in the same undo step.
+- KiCad's Drill Groups dialog is "Drill Symbols" here, as choosing them is what it's for. What makes a group stays in Board Setup > Drill Chart, with a button that leads there.
+- Zone tools, thieving, and placement rule areas were already there. Repeat Layout has KiCad patch 0162 to build on.
+
+### Steps in 9c4
+
+- [x] a: board characteristics, stackup table, drill chart, drill map, drill symbols: core, page, guide, a core test (`board-tables-smoke`), a browser test (`board-tables`), gate steps
+- [ ] a: Gemini review
+- [ ] b: geographical reannotation, append a board, settings from another board
+- [ ] c: Repeat Layout
+- [ ] d: Edit Teardrops' remaining options
+- [ ] e: VRML and IDF export, bounding boxes, missing model markers, courtyard conflicts during moves
+- [ ] The gate (with 9c1's), merge
+
 ## Findings
 
 - The first whole-branch gate (`all1`, on `b0899f3a`, so M12 e/f, M13, M14, M17, M16, 9a, and 9b) found gaps in the checks themselves: `convert` compared schematics byte for byte, though KiCad's importers order them by memory address (now `canon-project.py`); its DipTrace sample loses connections in KiCad's importer (`ISSUES.md`); `import-graphics` has the same order question in one DXF; the board setup oracle didn't know the page settings piece; `library-tables` expected design block libraries in the wrong order.

@@ -181,6 +181,11 @@ interface KiCadCore extends CanvasCore {
   boardBarcodeProperties(board: number, json: string): string;
   boardBarcodePreview(board: number, json: string): string;
   boardSetBarcodeProperties(board: number, json: string): string;
+  placeBoardTable(board: number, json: string): string;
+  addDrillMap(board: number, json: string): string;
+  boardTableProperties(board: number, json: string): string;
+  boardSetTableProperties(board: number, json: string): string;
+  boardDrillSymbols(board: number): string;
   boardReferenceImageProperties(board: number, json: string): string;
   boardSetReferenceImageProperties(board: number, json: string): string;
   boardImagePreview(board: number, json: string): GraphicsPreview;
@@ -1728,6 +1733,21 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.edit.v1.SetBarcodeProperties"(request) {
     return edit((c, b) => c.boardSetBarcodeProperties(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.PlaceBoardTable"(request) {
+    return placedDrag(edit((c, b) => c.placeBoardTable(b, JSON.stringify(request))), request.x, request.y);
+  },
+  "sharedcopper.edit.v1.AddDrillMap"(request) {
+    return edit((c, b) => c.addDrillMap(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.BoardTableProperties"(request) {
+    return JSON.parse(need().boardTableProperties(needBoard(), JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.SetBoardTableProperties"(request) {
+    return edit((c, b) => c.boardSetTableProperties(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.DrillSymbols"() {
+    return JSON.parse(need().boardDrillSymbols(needBoard()));
   },
   "sharedcopper.edit.v1.ReferenceImageProperties"(request) {
     return JSON.parse(need().boardReferenceImageProperties(needBoard(), JSON.stringify(request))) as ReferenceImageDialog;

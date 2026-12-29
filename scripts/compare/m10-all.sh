@@ -133,6 +133,8 @@ step measure-smoke bash "$S/measure/smoke.sh"
 step measure bash "$S/measure-test.sh" cairo webgpu
 step saved-views-smoke bash "$S/saved-views/smoke.sh"
 step saved-views bash "$S/saved-views-test.sh" cairo webgpu
+step board-tables-smoke bash "$S/board-tables/smoke.sh"
+step board-tables bash "$S/board-tables-test.sh" cairo webgpu
 step layer-pairs-smoke bash "$S/layer-pairs/smoke.sh"
 step layer-pairs bash "$S/layer-pairs-test.sh" cairo webgpu
 step net-colors-smoke bash "$S/net-colors/smoke.sh"

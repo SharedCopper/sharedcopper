@@ -11,6 +11,7 @@
  */
 
 #include "viewer.h"
+#include "board_tables.h"
 #include "buffer_gal.h"
 #include "capture.h"
 #include "color_themes.h"
@@ -761,6 +762,7 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
 
     int handle = g_nextViewer++;
     g_viewers[handle] = std::move( v );
+    SHAREDCOPPER::BoardTablesAfterEdit( aBoardHandle );
     SHAREDCOPPER::ViewerZoomFit( handle );
     return handle;
 }
@@ -1500,6 +1502,9 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
 
 void SHAREDCOPPER::ViewerProjectSettingsChanged( int aBoardHandle )
 {
+    // (a stackup table and a drill chart say what the settings do)
+    SHAREDCOPPER::BoardTablesAfterEdit( aBoardHandle );
+
     // PCB_EDIT_FRAME after Board Setup: every item drawn again (text variables, net class colours, layers
     // enabled or disabled, dashed lines)
     for( auto& [handle, v] : g_viewers )
@@ -1549,8 +1554,26 @@ void SHAREDCOPPER::ViewerAddFootprint( int aBoardHandle, FOOTPRINT* aFootprint )
 }
 
 
+void SHAREDCOPPER::ViewerUpdateItems( int aBoardHandle, const std::vector<BOARD_ITEM*>& aItems, int aFlags )
+{
+    for( auto& [handle, v] : g_viewers )
+    {
+        if( v->boardHandle != aBoardHandle )
+            continue;
+
+        for( BOARD_ITEM* item : aItems )
+            v->view->Update( item, aFlags );
+
+        v->view->MarkDirty();
+    }
+}
+
+
 void SHAREDCOPPER::ViewerAfterCommit( int aBoardHandle )
 {
+    // What reports the board follows it (board_tables.h)
+    SHAREDCOPPER::BoardTablesAfterEdit( aBoardHandle );
+
     for( auto& [handle, v] : g_viewers )
     {
         if( v->boardHandle != aBoardHandle )

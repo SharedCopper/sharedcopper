@@ -8,6 +8,7 @@ import type { CoreClient } from "../client";
 import type { HitItem, ItemInfo, PointEditCorner } from "../protocol";
 import type { BoardView } from "../view";
 import { BARCODE_CLASS } from "./barcode-dialog";
+import { BOARD_TABLE_CLASSES, DRILL_SYMBOL_CLASSES } from "./board-table-dialogs";
 import type { BoardCommands, CommandMenus } from "./board-commands";
 import { constraintMenu, type ConstraintTool } from "./constraints";
 import type { PlaceTool } from "./footprints";
@@ -56,6 +57,9 @@ export interface ContextMenuDeps {
   openImageProperties(kiid: string): void;
   /** pcbnew's Properties of a barcode (barcode-dialog.ts). */
   openBarcodeProperties(kiid: string): void;
+  /** pcbnew's Properties of a stackup table or a drill chart, and its Drill Groups (board-table-dialogs.ts). */
+  openBoardTableProperties(kiid: string): void;
+  openDrillSymbols(): void;
   /** pcbnew's Convert to Outlines… on an image. */
   imageToOutlines(kiid: string): void;
   /** Copy Courtyard to Edge.Cuts: the footprints' courtyard shapes copied onto Edge.Cuts (a board outline) */
@@ -222,6 +226,8 @@ export class BoardContextMenu {
     ];
 
     if (item.class === REFERENCE_IMAGE_CLASS) items.push({ id: "image-outlines", label: "Convert to Outlines…", icon: "polygon", disabled: item.locked });
+
+    if (DRILL_SYMBOL_CLASSES.has(item.class)) items.push({ id: "drill-symbols", label: "Drill Symbols…", icon: "drillMap" });
 
     // pcbnew's point editor entries: what it can do to the corner or edge under the pointer
     const corners = isZone || item.class === "PCB_SHAPE" ? await tool.pointEditor?.probe(world) : null;
@@ -683,10 +689,14 @@ export class BoardContextMenu {
         else if (target && !Array.isArray(target) && DIMENSION_CLASSES.has(target.class)) this.deps.openDimensionProperties(target.kiid);
         else if (target && !Array.isArray(target) && target.class === REFERENCE_IMAGE_CLASS) this.deps.openImageProperties(target.kiid);
         else if (target && !Array.isArray(target) && target.class === BARCODE_CLASS) this.deps.openBarcodeProperties(target.kiid);
+        else if (target && !Array.isArray(target) && BOARD_TABLE_CLASSES.has(target.class)) this.deps.openBoardTableProperties(target.kiid);
         // A via stitch's (or one of its vias'): Via Stitching Properties
         else if (target && !Array.isArray(target) && target.stitch) this.deps.stitch.open(target.stitch.kiid);
         else if (target && !Array.isArray(target) && target.class === "ZONE") this.deps.zones.properties(target.kiid);
         else this.deps.focusProperties();
+        return;
+      case "drill-symbols":
+        this.deps.openDrillSymbols();
         return;
       case "image-outlines":
         if (target && !Array.isArray(target)) this.deps.imageToOutlines(target.kiid);

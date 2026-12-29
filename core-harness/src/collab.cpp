@@ -36,6 +36,7 @@
 #include "basics.h"
 #include "board_file_setup.h"
 #include "board_setup.h"
+#include "board_tables.h"
 #include "capture.h"
 #include "constraint_solve.h"
 #include "design_rules.h"
@@ -654,6 +655,15 @@ public:
         }
     }
 
+    /// What is discarded leaves the board's drill symbols alone, though KiCad brings its tables up to date with them
+    /// (board_tables.h)
+    void Revert() override
+    {
+        const DRILL_SYMBOL_PROFILE symbols = GetBoard()->GetDesignSettings().GetDrillSymbolProfile();
+        BOARD_COMMIT::Revert();
+        GetBoard()->GetDesignSettings().GetDrillSymbolProfile() = symbols;
+    }
+
     void SetSinks( std::vector<json>* aGroups, std::vector<BOARD_ITEM*>* aOrphans )
     {
         m_groupSink = aGroups;
@@ -914,9 +924,33 @@ private:
 
 
 /// Push a capturing commit, free what it removed, refresh the viewers; returns the ops.
+json pieceOp( const std::string& aKiid, const json& aBefore, const json& aAfter );
+
+
+/// "Keep existing symbol assignments when holes change" (KiCad's default): the edit that brings the first holes of a
+/// kind to a board with a drill chart or map gives them their symbol for good, in the same change.
+void keepDrillSymbols( int aBoard, json& aOps )
+{
+    const json symbols = aOps.empty() ? json() : SHAREDCOPPER::DrillSymbolsToKeep( aBoard );
+
+    if( symbols.empty() )
+        return;
+
+    const std::string kiid = "board-drill-chart";
+    BOARD*            board = SHAREDCOPPER::GetBoard( aBoard );
+    const json        before = SHAREDCOPPER::BoardPieceJson( *board, kiid );
+    json              want = before;
+
+    want["assignments"].update( symbols );
+    SHAREDCOPPER::BoardPieceSet( *board, kiid, want );
+    aOps.push_back( pieceOp( kiid, before, SHAREDCOPPER::BoardPieceJson( *board, kiid ) ) );
+}
+
+
 json pushCaptured( int aBoard, CAPTURE_COMMIT& aCommit, const wxString& aMessage, int aFlags = 0 )
 {
     json ops = aCommit.PushAndCapture( aMessage, aFlags );
+    keepDrillSymbols( aBoard, ops );
 
     for( BOARD_ITEM* orphan : aCommit.m_orphans )
         delete orphan;
@@ -1220,6 +1254,7 @@ json SHAREDCOPPER::PushEdit( int aBoard, const std::function<void( BOARD_COMMIT&
     }
 
     json ops = MergeOpGroups( aBoard, groups );
+    keepDrillSymbols( aBoard, ops );
 
     for( BOARD_ITEM* item : orphans )
         delete item;

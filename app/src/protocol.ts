@@ -2439,6 +2439,83 @@ export interface BarcodeDialog {
   controls: BarcodeControls;
 }
 
+/** What KiCad makes of a board for its fabrication drawing (core-harness/src/board_tables.h). */
+export type BoardTableKind = "characteristics" | "stackup" | "drillChart";
+
+export interface BoardTableColumn {
+  id: string;
+  label: string;
+  heading: string;
+  align: "left" | "center" | "right";
+  /** At least this wide (nm); 0: as wide as its text. */
+  width: number;
+  shown: boolean;
+}
+
+/** DIALOG_GENERATED_TABLE_PROPERTIES' controls (nm). */
+export interface BoardTableControls {
+  layer: number;
+  locked: boolean;
+  units: "mm" | "inch" | "mils";
+  precision: number;
+  columns: BoardTableColumn[];
+  border: boolean;
+  headerBorder: boolean;
+  /** null: no line has a width. */
+  borderWidth: number | null;
+  rowSeparators: boolean;
+  colSeparators: boolean;
+  separatorsWidth: number | null;
+  /** A drill chart's: which holes it counts, and the total under them. */
+  totals?: boolean;
+  filter?: { plated: boolean; nonPlated: boolean; vias: boolean; slots: boolean; backdrills: boolean; castellated: boolean };
+}
+
+export interface BoardTableDialog {
+  ok: boolean;
+  error?: string;
+  type: "stackup" | "drillChart";
+  layers: { id: number; name: string }[];
+  /** The columns a new table has. */
+  defaults: BoardTableColumn[];
+  /** The width of the lines on the table's layer. */
+  lineWidth: number;
+  controls: BoardTableControls;
+}
+
+/** How a drill chart or a drill map marks a hole. */
+export interface DrillSymbol {
+  mark: "shape" | "letter" | "size_text";
+  shape: number;
+  letter: string;
+  description: string;
+}
+
+/** Holes that share a symbol (Board Setup > Drill Chart says which do). */
+export interface DrillSymbolGroup extends DrillSymbol {
+  key: string;
+  diameter: number;
+  slot?: [number, number];
+  plated: boolean;
+  from: string;
+  to: string;
+  backdrill: boolean;
+  operations: number;
+  sites: number;
+  /** The pads and vias. */
+  items: string[];
+}
+
+export interface DrillSymbols {
+  ok: boolean;
+  error?: string;
+  /** The symbols stay as they are when holes change; else they are given out anew. */
+  frozen: boolean;
+  groups: DrillSymbolGroup[];
+  /** Each shape as an SVG path in a circle of radius 1000 about the origin. */
+  shapes: string[];
+}
+
 export interface ReferenceImageDialog {
   ok: boolean;
   error?: string;
@@ -4049,6 +4126,15 @@ export interface Requests extends GerberRequests {
   "sharedcopper.edit.v1.BarcodePreview": [{ controls: BarcodeControls }, { ok: boolean; error?: string; path?: string; box?: [number, number, number, number] }];
   /** The dialog's OK: one commit; without a KIID it adds the barcode. */
   "sharedcopper.edit.v1.SetBarcodeProperties": [{ kiid?: string; controls: BarcodeControls }, EditResult & { kiid?: string }];
+  /** A new table follows the pointer from (x, y) as a paste does; "layer": the one it is on, for drawings or comments. */
+  "sharedcopper.edit.v1.PlaceBoardTable": [
+    { kind: BoardTableKind; layer: number; units: "mm" | "in" | "mils"; x: number; y: number },
+    { ok: boolean; error?: string; kiids?: string[]; layer?: number },
+  ];
+  "sharedcopper.edit.v1.AddDrillMap": [{ layer: number }, EditResult & { kiid?: string; layer?: number }];
+  "sharedcopper.edit.v1.BoardTableProperties": [{ kiid: string }, BoardTableDialog];
+  "sharedcopper.edit.v1.SetBoardTableProperties": [{ kiid: string; controls: BoardTableControls }, EditResult];
+  "sharedcopper.edit.v1.DrillSymbols": [Record<string, never>, DrillSymbols];
   "sharedcopper.edit.v1.ReferenceImageProperties": [{ kiid: string }, ReferenceImageDialog];
   /** "confirm": pcbnew's "very large" question (nothing changed): asked again with confirmLarge. */
   /** The image as Convert to Outlines will trace it (core-harness/src/image_preview.h). */
