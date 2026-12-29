@@ -78,7 +78,7 @@ const withSymbol = (text, symbol) => text.replace(/\)\s*$/, `  ${symbol}\n)\n`);
 const namesIn = (text) => [...text.matchAll(/^\t\(symbol "([^"]+)"/gm)].map((m) => m[1]).sort();
 
 /** What there is to do with a symbol of a library that's only read. */
-const LOOKS = "Symbol Properties…,Symbol Checker,Copy";
+const LOOKS = "Symbol Properties…,Symbol Checker,Copy,Save a Copy…";
 // ---- Pins
 /** The pins of the symbol @a name in @a p's own copy of the library, by unit and number: positions in mm, y down. */
 const pinsOf = async (p, name) => {

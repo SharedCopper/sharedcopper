@@ -97,7 +97,7 @@ const inLibrary = async () =>
     .sort();
 const part = (name) => fileOf(`${LIBRARY}/${name}.kicad_mod`);
 /** What there is to do with a footprint of a library that's only read. */
-const LOOKS = "Footprint Properties…,Footprint Checker,Copy";
+const LOOKS = "Footprint Properties…,Footprint Checker,Copy,Save a Copy…";
 /** The project's page with Manage Footprint Libraries open. */
 async function manageLibraries(ctx, name) {
   const project = watch(name, await ctx.newPage());
